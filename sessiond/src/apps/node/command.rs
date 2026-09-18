@@ -134,15 +134,15 @@ impl CommandStack {
                 if let Some(value) = value {
                     out.push(Response::Output(printed(&value)));
                 }
-                out.push(match control {
-                    Control::Stay => Response::Prompt,
-                    Control::Exit => Response::Disconnect,
-                    Control::Transition(next) => Response::Transition(next),
+                match control {
+                    Control::Stay => {}
+                    Control::Exit => out.push(Response::Disconnect),
+                    Control::Transition(next) => out.push(Response::Transition(next)),
                     Control::Run(_) => unreachable!("matched above"),
-                });
+                }
                 out
             }
-            Err(shown) => vec![Response::Output(format!("{shown}\n")), Response::Prompt],
+            Err(shown) => vec![Response::Output(format!("{shown}\n"))],
         }
     }
 
@@ -314,7 +314,6 @@ impl CommandStack {
             self.depth += 1;
             let verb = verb.to_ascii_uppercase();
             self.parsers.insert(0, Box::new(Scope(expansion.scope)));
-            let mut left = false;
             for form in &expansion.body {
                 if self.stopped {
                     break;
@@ -331,7 +330,7 @@ impl CommandStack {
                     Ok(Evaluated { control: Control::Run(inner), .. }) => {
                         let name = form.name();
                         let responses = self.run_body(&name, inner, state).await;
-                        left = responses
+                        let left = responses
                             .iter()
                             .any(|r| matches!(r, Response::Disconnect | Response::Transition(_)));
                         out.extend(responses);
@@ -347,12 +346,10 @@ impl CommandStack {
                             Control::Stay => {}
                             Control::Exit => {
                                 out.push(Response::Disconnect);
-                                left = true;
                                 break;
                             }
                             Control::Transition(next) => {
                                 out.push(Response::Transition(next));
-                                left = true;
                                 break;
                             }
                             Control::Run(_) => unreachable!("matched above"),
@@ -366,9 +363,6 @@ impl CommandStack {
             }
             self.parsers.remove(0);
             self.depth -= 1;
-            if self.depth == 0 && !left {
-                out.push(Response::Prompt);
-            }
             out
         })
     }
@@ -713,34 +707,28 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             stack.dispatch("[pick version]", &mut state).await,
-            vec![Response::Output("v1.0\n".into()), Response::Prompt]
+            vec![Response::Output("v1.0\n".into())]
         );
         assert_eq!(
             stack.dispatch("[pick list] /from=[me]", &mut state).await,
-            vec![Response::Output("list [new] from N7LEM\n".into()), Response::Prompt]
+            vec![Response::Output("list [new] from N7LEM\n".into())]
         );
         assert_eq!(
             stack.dispatch("send [me] [pick version]", &mut state).await,
-            vec![Response::Output("to N7LEM: [pick version]\n".into()), Response::Prompt],
+            vec![Response::Output("to N7LEM: [pick version]\n".into())],
             "text is never evaluated"
         );
         assert_eq!(
             stack.dispatch("[version] x", &mut state).await,
-            vec![
-                Response::Output("*** [version]: gives a word, not a command\n".into()),
-                Response::Prompt
-            ]
+            vec![Response::Output("*** [version]: gives a word, not a command\n".into())]
         );
         assert_eq!(
             stack.dispatch("[[pick me]] x", &mut state).await,
-            vec![
-                Response::Output("*** [[pick]]: gives a callsign, not a command\n".into()),
-                Response::Prompt
-            ]
+            vec![Response::Output("*** [[pick]]: gives a callsign, not a command\n".into())]
         );
         assert_eq!(
             stack.dispatch("[pick zz]", &mut state).await,
-            vec![Response::Output("*** Unknown command: ZZ\n".into()), Response::Prompt]
+            vec![Response::Output("*** Unknown command: ZZ\n".into())]
         );
     }
 
@@ -750,19 +738,16 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             stack.dispatch("list [count]", &mut state).await,
-            vec![Response::Output("list 3 from -\n".into()), Response::Prompt]
+            vec![Response::Output("list 3 from -\n".into())]
         );
         assert_eq!(
             stack.dispatch("list [[pick count]]", &mut state).await,
-            vec![Response::Output("list 3 from -\n".into()), Response::Prompt],
+            vec![Response::Output("list 3 from -\n".into())],
             "a computed form in a msglist place is widened once it has a value"
         );
         assert_eq!(
             stack.dispatch("list [[pick me]]", &mut state).await,
-            vec![
-                Response::Output("*** LIST: range takes a message list, not \"N7LEM\"\n".into()),
-                Response::Prompt
-            ]
+            vec![Response::Output("*** LIST: range takes a message list, not \"N7LEM\"\n".into())]
         );
     }
 
@@ -772,16 +757,16 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             stack.dispatch("sn hello", &mut state).await,
-            vec![Response::Output("to N7LEM: hello\n".into()), Response::Prompt]
+            vec![Response::Output("to N7LEM: hello\n".into())]
         );
         assert_eq!(
             stack.dispatch("l", &mut state).await,
-            vec![Response::Output("v1.0\n".into()), Response::Prompt],
+            vec![Response::Output("v1.0\n".into())],
             "an abbreviation above shadows a command beneath"
         );
         assert_eq!(
             stack.dispatch("li", &mut state).await,
-            vec![Response::Output("list [new] from -\n".into()), Response::Prompt]
+            vec![Response::Output("list [new] from -\n".into())]
         );
     }
 
@@ -791,12 +776,12 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             stack.dispatch("version", &mut state).await,
-            vec![Response::Output("v1.0\n".into()), Response::Prompt]
+            vec![Response::Output("v1.0\n".into())]
         );
         assert_eq!(stack.dispatch("bye", &mut state).await, vec![Response::Disconnect]);
         assert_eq!(
             stack.dispatch("zz", &mut state).await,
-            vec![Response::Output("*** Unknown command: zz\n".into()), Response::Prompt]
+            vec![Response::Output("*** Unknown command: zz\n".into())]
         );
     }
 
@@ -806,21 +791,21 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             stack.dispatch("list [new] /from=[me]", &mut state).await,
-            vec![Response::Output("list [new] from N7LEM\n".into()), Response::Prompt]
+            vec![Response::Output("list [new] from N7LEM\n".into())]
         );
         assert_eq!(
             stack.dispatch("list", &mut state).await,
-            vec![Response::Output("list [new] from -\n".into()), Response::Prompt],
+            vec![Response::Output("list [new] from -\n".into())],
             "the default is a call too"
         );
         assert_eq!(
             stack.dispatch("list 42", &mut state).await,
-            vec![Response::Output("list 42 from -\n".into()), Response::Prompt],
+            vec![Response::Output("list 42 from -\n".into())],
             "an int is the one-message list"
         );
         assert_eq!(
             stack.dispatch("send [me] hi [me] there", &mut state).await,
-            vec![Response::Output("to N7LEM: hi [me] there\n".into()), Response::Prompt],
+            vec![Response::Output("to N7LEM: hi [me] there\n".into())],
             "text is raw"
         );
     }
@@ -831,20 +816,17 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             stack.dispatch("list [version]", &mut state).await,
-            vec![
-                Response::Output(
-                    "*** LIST: range takes a message list, not \"[version]\"\n".into()
-                ),
-                Response::Prompt
-            ]
+            vec![Response::Output(
+                "*** LIST: range takes a message list, not \"[version]\"\n".into()
+            )]
         );
         assert_eq!(
             stack.dispatch("list /from=[me x]", &mut state).await,
-            vec![Response::Output("*** Usage: M[E]\n".into()), Response::Prompt]
+            vec![Response::Output("*** Usage: M[E]\n".into())]
         );
         assert_eq!(
             stack.dispatch("list [zz]", &mut state).await,
-            vec![Response::Output("*** Unknown command: zz\n".into()), Response::Prompt]
+            vec![Response::Output("*** Unknown command: zz\n".into())]
         );
     }
 

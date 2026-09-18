@@ -305,7 +305,7 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             stack.dispatch("mail", &mut state).await,
-            vec![Response::Output("*** Unknown command: mail\n".into()), Response::Prompt]
+            vec![Response::Output("*** Unknown command: mail\n".into())]
         );
     }
 
@@ -347,23 +347,17 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             stack.dispatch("cms", &mut state).await,
-            vec![Response::Output("CMS status: not running\n".into()), Response::Prompt]
+            vec![Response::Output("CMS status: not running\n".into())]
         );
         assert_eq!(
             stack.dispatch("flmsg", &mut state).await,
-            vec![Response::Output("FLMSG: not configured\n".into()), Response::Prompt]
+            vec![Response::Output("FLMSG: not configured\n".into())]
         );
         let summary = crate::apps::commands::cmd_wp(&shared.my_id, &shared.wp, "")
             .map_or_else(|e| format!("{e}\n"), |data| data.format());
-        assert_eq!(
-            stack.dispatch("wp", &mut state).await,
-            vec![Response::Output(summary), Response::Prompt]
-        );
+        assert_eq!(stack.dispatch("wp", &mut state).await, vec![Response::Output(summary)]);
         let looked_up = crate::apps::commands::cmd_wp(&shared.my_id, &shared.wp, "K1ABC")
             .map_or_else(|e| format!("{e}\n"), |data| data.format());
-        assert_eq!(
-            stack.dispatch("wp k1abc", &mut state).await,
-            vec![Response::Output(looked_up), Response::Prompt]
-        );
+        assert_eq!(stack.dispatch("wp k1abc", &mut state).await, vec![Response::Output(looked_up)]);
     }
 }

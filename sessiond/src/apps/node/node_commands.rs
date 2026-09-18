@@ -367,7 +367,7 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             say(&mut stack, &mut state, "telstatus").await,
-            vec![Response::Output("*** Unknown command: telstatus\n".into()), Response::Prompt]
+            vec![Response::Output("*** Unknown command: telstatus\n".into())]
         );
     }
 
@@ -377,27 +377,22 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             say(&mut stack, &mut state, "version").await,
-            vec![
-                Response::Output(format!("noded {}\n", env!("CARGO_PKG_VERSION"))),
-                Response::Prompt
-            ]
+            vec![Response::Output(format!("noded {}\n", env!("CARGO_PKG_VERSION")))]
         );
-        let [Response::Output(cal), Response::Prompt] =
-            &say(&mut stack, &mut state, "date").await[..]
-        else {
+        let [Response::Output(cal)] = &say(&mut stack, &mut state, "date").await[..] else {
             panic!("date")
         };
         assert!(cal.ends_with(" UTC\n"), "{cal}");
         for line in ["users", "info", "stats", "dump", "linked"] {
             let responses = say(&mut stack, &mut state, line).await;
             assert!(
-                matches!(&responses[..], [Response::Output(text), Response::Prompt] if text.ends_with('\n') && !text.ends_with("\n\n")),
+                matches!(&responses[..], [Response::Output(text)] if text.ends_with('\n') && !text.ends_with("\n\n")),
                 "{line}: {responses:?}"
             );
         }
         assert_eq!(
             say(&mut stack, &mut state, "version x").await,
-            vec![Response::Output("*** Usage: V[ERSION]\n".into()), Response::Prompt]
+            vec![Response::Output("*** Usage: V[ERSION]\n".into())]
         );
     }
 
@@ -407,43 +402,34 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             say(&mut stack, &mut state, "paclen").await,
-            vec![Response::Output("Paclen: 0\n".into()), Response::Prompt]
+            vec![Response::Output("Paclen: 0\n".into())]
         );
         assert_eq!(
             say(&mut stack, &mut state, "pac 128").await,
-            vec![Response::Output("Paclen: 128\n".into()), Response::Prompt]
+            vec![Response::Output("Paclen: 128\n".into())]
         );
         assert_eq!(state.paclen, 128);
         assert_eq!(
             say(&mut stack, &mut state, "paclen x").await,
-            vec![
-                Response::Output("*** PACLEN: length takes an integer, not \"x\"\n".into()),
-                Response::Prompt
-            ]
+            vec![Response::Output("*** PACLEN: length takes an integer, not \"x\"\n".into())]
         );
         assert_eq!(
             say(&mut stack, &mut state, "idle 60").await,
-            vec![Response::Output("Idle timeout: 60 seconds\n".into()), Response::Prompt]
+            vec![Response::Output("Idle timeout: 60 seconds\n".into())]
         );
         assert_eq!(state.idle_timeout_secs, 60);
         assert_eq!(
             say(&mut stack, &mut state, "listen 1,3 5").await,
-            vec![
-                Response::Output("Listen mode ON for port(s): 1, 3, 5\n".into()),
-                Response::Prompt
-            ]
+            vec![Response::Output("Listen mode ON for port(s): 1, 3, 5\n".into())]
         );
         assert_eq!(state.listen_mask, 0b10101);
         assert_eq!(
             say(&mut stack, &mut state, "listen").await,
-            vec![
-                Response::Output("Listen mode ON for port(s): 1, 3, 5\n".into()),
-                Response::Prompt
-            ]
+            vec![Response::Output("Listen mode ON for port(s): 1, 3, 5\n".into())]
         );
         assert_eq!(
             say(&mut stack, &mut state, "listen off").await,
-            vec![Response::Output("Listen mode OFF\n".into()), Response::Prompt]
+            vec![Response::Output("Listen mode OFF\n".into())]
         );
     }
 
@@ -476,13 +462,10 @@ mod tests {
         );
         assert_eq!(
             say(&mut stack, &mut state, "c 70000 N0CALL").await,
-            vec![
-                Response::Output(
-                    "*** CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)\n"
-                        .into()
-                ),
-                Response::Prompt
-            ]
+            vec![Response::Output(
+                "*** CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)\n"
+                    .into()
+            )]
         );
     }
 
@@ -564,12 +547,9 @@ mod tests {
         );
         assert_eq!(
             say(&mut stack, &mut state, "connect VK2DOT").await,
-            vec![
-                Response::Output(
-                    "*** CONNECT: prove your callsign here before transmitting\n".into()
-                ),
-                Response::Prompt
-            ]
+            vec![Response::Output(
+                "*** CONNECT: prove your callsign here before transmitting\n".into()
+            )]
         );
     }
 

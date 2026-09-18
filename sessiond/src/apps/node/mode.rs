@@ -32,6 +32,7 @@ use super::station_commands::{StationCommands, StationHandles};
 use super::{
     CommandParser, CommandStack, Response, TextUi, node_commands, service_commands,
     station_commands,
+    text_ui::{Collect, Collected},
 };
 use crate::apps::command::definitions::Definitions;
 
@@ -171,36 +172,83 @@ impl NodeMode {
     /// Reads lines, dispatches through the text UI, and sends
     /// responses to IO.  Returns `Some(Next)` for mode transitions
     /// or `None` to end the session.
+    async fn say<I: Io>(io: &mut I, responses: Vec<Response>) -> Result<(), Option<Next>> {
+        for resp in responses {
+            match resp {
+                Response::Output(text) => {
+                    if io.send(&text).await.is_err() {
+                        return Err(None);
+                    }
+                }
+                Response::Disconnect => {
+                    let _ = io.send("73 de noded\n").await;
+                    return Err(None);
+                }
+                Response::Transition(next) => return Err(Some(next)),
+            }
+        }
+        Ok(())
+    }
+
+    async fn next_line<I: Io>(io: &mut I, state: &mut State) -> Option<String> {
+        match Self::read_line(io, state).await {
+            Ok(line) => {
+                state.touch();
+                Some(line)
+            }
+            Err(e) => {
+                log::debug!("node command_loop: read_line error: {e} → None");
+                None
+            }
+        }
+    }
+
     async fn command_loop<I: Io>(&mut self, io: &mut I, state: &mut State) -> Option<Next> {
         loop {
-            let line = match Self::read_line(io, state).await {
-                Ok(l) => l,
-                Err(e) => {
-                    log::debug!("node command_loop: read_line error: {e} → None");
-                    return None;
-                }
-            };
-            state.touch();
+            if io.send(&state.prompt()).await.is_err() {
+                return None;
+            }
+            let line = Self::next_line(io, state).await?;
 
             let responses = self.ui.process_line(&line, state).await;
-            for resp in responses {
-                match resp {
-                    Response::Output(text) => {
-                        if io.send(&text).await.is_err() {
-                            return None;
-                        }
-                    }
-                    Response::Prompt => {
-                        if io.send(&state.prompt()).await.is_err() {
-                            return None;
-                        }
-                    }
-                    Response::Disconnect => {
-                        let _ = io.send("73 de noded\n").await;
-                        return None;
-                    }
-                    Response::Transition(next) => return Some(next),
+            if let Err(transition) = Self::say(io, responses).await {
+                return transition;
+            }
+            if let Some(collect) = self.ui.to_collect() {
+                let collected = match collect {
+                    Collect::Proof(token) => self.prove(io, state, token).await,
+                    Collect::Definition(definition) => self.define(io, state, *definition).await,
+                };
+                if let Err(transition) = collected {
+                    return transition;
                 }
+            }
+        }
+    }
+
+    async fn prove<I: Io>(
+        &mut self,
+        io: &mut I,
+        state: &mut State,
+        token: crate::identity::Token,
+    ) -> Result<(), Option<Next>> {
+        let Some(line) = Self::next_line(io, state).await else { return Err(None) };
+        let said = self.ui.proving(&line, state, token).await;
+        Self::say(io, said).await
+    }
+
+    async fn define<I: Io>(
+        &mut self,
+        io: &mut I,
+        state: &mut State,
+        mut definition: crate::apps::command::macros::Definition,
+    ) -> Result<(), Option<Next>> {
+        loop {
+            let Some(line) = Self::next_line(io, state).await else { return Err(None) };
+            match self.ui.defining(&mut definition, line.trim()) {
+                Collected::More => {}
+                Collected::Said(said) => Self::say(io, said).await?,
+                Collected::Done(said) => return Self::say(io, said).await,
             }
         }
     }
@@ -217,9 +265,6 @@ impl<I: Io> Mode<I> for NodeMode {
         Box::pin(async move {
             let greeting = !std::mem::replace(&mut self.resumed, true);
             if greeting && !self.ctext.is_empty() && io.send(&self.ctext).await.is_err() {
-                return None;
-            }
-            if io.send(&state.prompt()).await.is_err() {
                 return None;
             }
             self.command_loop(io, state).await

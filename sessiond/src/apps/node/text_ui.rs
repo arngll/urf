@@ -34,8 +34,6 @@ use crate::apps::session::mode::Next;
 pub enum Response {
     /// Text to send to the user.
     Output(String),
-    /// Re-display the node command prompt.
-    Prompt,
     /// End the session (BYE / QUIT).
     Disconnect,
     /// Switch to another session mode.
@@ -44,14 +42,16 @@ pub enum Response {
 
 // ── TextUi ───────────────────────────────────────────────────────
 
-/// Internal state for multi-step interactions.
-enum UiState {
-    /// Normal command dispatch.
-    Normal,
-    /// Waiting for the caller's proof of the challenge sent.
-    AwaitingProof(crate::identity::Token),
+pub enum Collect {
+    Proof(crate::identity::Token),
     /// Between `def name` and its `end`.
-    Defining(Box<crate::apps::command::macros::Definition>),
+    Definition(Box<crate::apps::command::macros::Definition>),
+}
+
+pub enum Collected {
+    More,
+    Said(Vec<Response>),
+    Done(Vec<Response>),
 }
 
 /// Node command text UI.
@@ -114,7 +114,7 @@ pub struct TextUi {
     stack: super::command::CommandStack,
     own: crate::apps::command::definitions::Definitions,
     macros: std::sync::Arc<std::sync::Mutex<crate::apps::command::macros::Macros>>,
-    ui_state: UiState,
+    collect: Option<Collect>,
 }
 
 impl TextUi {
@@ -143,7 +143,7 @@ impl TextUi {
                 .expect("the text UI's definitions are checked by their test"),
             stack,
             macros,
-            ui_state: UiState::Normal,
+            collect: None,
         }
     }
 
@@ -153,49 +153,40 @@ impl TextUi {
     /// Session-local commands (LISTEN, PACLEN, IDLETIME) modify
     /// `session` state directly.
     pub async fn process_line(&mut self, line: &str, session: &mut State) -> Vec<Response> {
-        match &self.ui_state {
-            UiState::Normal => self.dispatch_normal(line, session).await,
-            UiState::AwaitingProof(_) => {
-                // Take the token out of the state.
-                let UiState::AwaitingProof(token) =
-                    std::mem::replace(&mut self.ui_state, UiState::Normal)
-                else {
-                    unreachable!()
-                };
-                self.verify_proof(line, session, token).await
+        self.dispatch_normal(line, session).await
+    }
+
+    pub fn to_collect(&mut self) -> Option<Collect> {
+        self.collect.take()
+    }
+
+    pub async fn proving(
+        &mut self,
+        line: &str,
+        session: &mut State,
+        token: crate::identity::Token,
+    ) -> Vec<Response> {
+        self.verify_proof(line, session, token).await
+    }
+
+    pub fn defining(
+        &mut self,
+        definition: &mut crate::apps::command::macros::Definition,
+        line: &str,
+    ) -> Collected {
+        use crate::apps::command::macros::Step;
+        match definition.line(line, &self.stack) {
+            Ok(Step::More) => Collected::More,
+            Ok(Step::Done(defined)) => {
+                let name = defined.verb.name.clone();
+                let said =
+                    match self.macros.lock().unwrap_or_else(|e| e.into_inner()).define(*defined) {
+                        Ok(()) => format!("{name} defined\n"),
+                        Err(e) => format!("*** {e}\n"),
+                    };
+                Collected::Done(vec![Response::Output(said)])
             }
-            UiState::Defining(_) => {
-                let UiState::Defining(mut definition) =
-                    std::mem::replace(&mut self.ui_state, UiState::Normal)
-                else {
-                    unreachable!()
-                };
-                match definition.line(line, &self.stack) {
-                    Ok(crate::apps::command::macros::Step::More) => {
-                        self.ui_state = UiState::Defining(definition);
-                        vec![]
-                    }
-                    Ok(crate::apps::command::macros::Step::Done(defined)) => {
-                        let name = defined.verb.name.clone();
-                        match self.macros.lock().unwrap_or_else(|e| e.into_inner()).define(*defined)
-                        {
-                            Ok(()) => {
-                                vec![
-                                    Response::Output(format!("{name} defined\n")),
-                                    Response::Prompt,
-                                ]
-                            }
-                            Err(e) => {
-                                vec![Response::Output(format!("*** {e}\n")), Response::Prompt]
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        self.ui_state = UiState::Defining(definition);
-                        vec![Response::Output(format!("{e}\n"))]
-                    }
-                }
-            }
+            Err(e) => Collected::Said(vec![Response::Output(format!("{e}\n"))]),
         }
     }
 
@@ -203,7 +194,7 @@ impl TextUi {
     async fn dispatch_normal(&mut self, line: &str, session: &mut State) -> Vec<Response> {
         let trimmed = line.trim();
         if trimmed.is_empty() {
-            return vec![Response::Prompt];
+            return Vec::new();
         }
 
         let (word, rest) = trimmed.split_once(char::is_whitespace).unwrap_or((trimmed, ""));
@@ -211,17 +202,14 @@ impl TextUi {
             return match crate::apps::command::macros::Definition::start(rest) {
                 Ok(definition) => {
                     let name = definition.name().to_owned();
-                    self.ui_state = UiState::Defining(Box::new(definition));
+                    self.collect = Some(Collect::Definition(Box::new(definition)));
                     vec![Response::Output(format!("Defining {name}; end ends it\n"))]
                 }
-                Err(e) => vec![Response::Output(format!("*** {e}\n")), Response::Prompt],
+                Err(e) => vec![Response::Output(format!("*** {e}\n"))],
             };
         }
         if word.eq_ignore_ascii_case("end") {
-            return vec![
-                Response::Output("*** end outside a definition\n".into()),
-                Response::Prompt,
-            ];
+            return vec![Response::Output("*** end outside a definition\n".into())];
         }
 
         // PASSWORD is handled directly — it modifies TextUi state
@@ -235,11 +223,11 @@ impl TextUi {
                 Ok(UiCommands::Help) => return self.format_help(),
                 Ok(UiCommands::Names) => return self.format_names(),
                 Err(shown) => {
-                    return vec![Response::Output(format!("{shown}\n")), Response::Prompt];
+                    return vec![Response::Output(format!("{shown}\n"))];
                 }
             },
             Err(crate::apps::command::definitions::Diagnostic::Unknown(_)) => {}
-            Err(shown) => return vec![Response::Output(format!("{shown}\n")), Response::Prompt],
+            Err(shown) => return vec![Response::Output(format!("{shown}\n"))],
         }
 
         // Dispatch through the composable command stack.
@@ -251,7 +239,7 @@ impl TextUi {
         let mut entries = self.own.help();
         entries.extend(self.stack.help_entries());
         let text = super::command::format_help(&entries);
-        vec![Response::Output(text), Response::Prompt]
+        vec![Response::Output(text)]
     }
 
     fn format_names(&self) -> Vec<Response> {
@@ -259,7 +247,7 @@ impl TextUi {
         names.extend(
             self.own.commands().iter().filter(|c| c.bind != "names").map(|c| c.name.clone()),
         );
-        vec![Response::Output(super::command::format_names(names)), Response::Prompt]
+        vec![Response::Output(super::command::format_names(names))]
     }
 
     /// Handle the PASSWORD command (the caller proves who they are).
@@ -273,13 +261,10 @@ impl TextUi {
                     srp::to_hex(&challenge.salt),
                     srp::to_hex(&challenge.b_pub)
                 );
-                self.ui_state = UiState::AwaitingProof(challenge.token);
+                self.collect = Some(Collect::Proof(challenge.token));
                 vec![Response::Output(line)]
             }
-            None => vec![
-                Response::Output(format!("{call} has nothing to prove with\n")),
-                Response::Prompt,
-            ],
+            None => vec![Response::Output(format!("{call} has nothing to prove with\n"))],
         }
     }
 
@@ -307,7 +292,7 @@ impl TextUi {
             None => None,
         };
         let Some(proven) = proven else {
-            return vec![Response::Output("SRP FAIL\n".into()), Response::Prompt];
+            return vec![Response::Output("SRP FAIL\n".into())];
         };
         let mut said =
             vec![Response::Output(format!("SRP OK {}\n", srp::to_hex(&proven.server_proof)))];
@@ -333,7 +318,6 @@ impl TextUi {
             self.stack.push_front(Box::new(sysop));
             said.push(Response::Output("Ok\n".into()));
         }
-        said.push(Response::Prompt);
         said
     }
 }
@@ -424,7 +408,7 @@ mod tests {
         let mut ui = make_ui();
         let mut state = test_state();
         let responses = ui.process_line("", &mut state).await;
-        assert_eq!(responses, vec![Response::Prompt]);
+        assert_eq!(responses, Vec::new());
     }
 
     #[tokio::test]
@@ -432,7 +416,7 @@ mod tests {
         let mut ui = make_ui();
         let mut state = test_state();
         let responses = ui.process_line("   ", &mut state).await;
-        assert_eq!(responses, vec![Response::Prompt]);
+        assert_eq!(responses, Vec::new());
     }
 
     #[tokio::test]
@@ -456,7 +440,7 @@ mod tests {
         let mut ui = make_ui();
         let mut state = test_state();
         let responses = ui.process_line("HELP", &mut state).await;
-        assert_eq!(responses.len(), 2);
+        assert_eq!(responses.len(), 1);
         let text = match &responses[0] {
             Response::Output(s) => s.clone(),
             other => panic!("expected Output, got {other:?}"),
@@ -469,7 +453,6 @@ mod tests {
         assert!(text.contains("B[YE]"), "should list BYE");
         assert!(text.contains("H[ELP]"), "should list HELP");
         assert!(text.contains("P[ORTS]"), "should list PORTS");
-        assert_eq!(responses[1], Response::Prompt);
     }
 
     #[tokio::test]
@@ -492,7 +475,7 @@ mod tests {
         assert!(text.contains("  PASS[WORD]"), "{text}");
         assert_eq!(
             ui.process_line("help me", &mut state).await,
-            vec![Response::Output("*** Usage: H[ELP]\n".into()), Response::Prompt]
+            vec![Response::Output("*** Usage: H[ELP]\n".into())]
         );
     }
 
@@ -510,8 +493,7 @@ mod tests {
                         "VERSION WP\n",
                     )
                     .into()
-                ),
-                Response::Prompt
+                )
             ]
         );
     }
@@ -523,10 +505,7 @@ mod tests {
         let responses = ui.process_line("VERSION", &mut state).await;
         assert_eq!(
             responses,
-            vec![
-                Response::Output(format!("noded {}\n", env!("CARGO_PKG_VERSION"))),
-                Response::Prompt,
-            ]
+            vec![Response::Output(format!("noded {}\n", env!("CARGO_PKG_VERSION")))]
         );
     }
 
@@ -535,9 +514,8 @@ mod tests {
         let mut ui = make_ui();
         let mut state = test_state();
         let responses = ui.process_line("XYZZY", &mut state).await;
-        assert_eq!(responses.len(), 2);
+        assert_eq!(responses.len(), 1);
         assert!(matches!(&responses[0], Response::Output(s) if s.contains("Unknown command")));
-        assert_eq!(responses[1], Response::Prompt);
     }
 
     #[tokio::test]
@@ -547,9 +525,8 @@ mod tests {
         let mut ui = make_ui();
         let mut state = test_state();
         let responses = ui.process_line("CHAT", &mut state).await;
-        assert_eq!(responses.len(), 2);
+        assert_eq!(responses.len(), 1);
         assert!(matches!(&responses[0], Response::Output(s) if s.contains("Unknown")));
-        assert_eq!(responses[1], Response::Prompt);
     }
 
     #[tokio::test]
@@ -559,9 +536,8 @@ mod tests {
         let mut ui = make_ui();
         let mut state = test_state();
         let responses = ui.process_line("BBS", &mut state).await;
-        assert_eq!(responses.len(), 2);
+        assert_eq!(responses.len(), 1);
         assert!(matches!(&responses[0], Response::Output(s) if s.contains("Unknown")));
-        assert_eq!(responses[1], Response::Prompt);
     }
 
     #[tokio::test]
@@ -602,6 +578,13 @@ mod tests {
             .collect()
     }
 
+    async fn answered(ui: &mut TextUi, line: &str, state: &mut State) -> Vec<Response> {
+        let Some(Collect::Proof(token)) = ui.to_collect() else {
+            panic!("PASSWORD left no challenge to answer")
+        };
+        ui.proving(line, state, token).await
+    }
+
     #[tokio::test]
     async fn a_station_with_no_credential_is_told_there_is_nothing_to_prove() {
         let (mut ui, _auth) = make_ui_with_auth();
@@ -610,7 +593,6 @@ mod tests {
         let responses = ui.process_line("PASSWORD", &mut state).await;
 
         assert_eq!(said(&responses), "N7LEM has nothing to prove with\n");
-        assert_eq!(responses.last(), Some(&Response::Prompt));
         assert!(!state.sysop);
     }
 
@@ -623,7 +605,7 @@ mod tests {
 
         let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
         let answer = prove(&challenge, "N7LEM", "hunter2");
-        let said = said(&ui.process_line(&answer, &mut state).await);
+        let said = said(&answered(&mut ui, &answer, &mut state).await);
 
         assert!(said.starts_with("SRP OK "), "{said:?}");
         assert!(state.sysop, "the role is held, so proving it makes a sysop");
@@ -637,7 +619,7 @@ mod tests {
 
         let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
         let answer = prove(&challenge, "N7LEM", "hunter2");
-        let said = said(&ui.process_line(&answer, &mut state).await);
+        let said = said(&answered(&mut ui, &answer, &mut state).await);
 
         assert!(said.starts_with("SRP OK "), "{said:?}");
         assert!(!state.sysop, "proving who you are grants nothing on its own");
@@ -652,7 +634,7 @@ mod tests {
 
         let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
         let answer = prove(&challenge, "N7LEM", "hunter3");
-        let responses = ui.process_line(&answer, &mut state).await;
+        let responses = answered(&mut ui, &answer, &mut state).await;
 
         assert_eq!(said(&responses), "SRP FAIL\n");
         assert!(!state.sysop);
@@ -665,7 +647,7 @@ mod tests {
         let mut state = test_state();
 
         ui.process_line("PASSWORD", &mut state).await;
-        let responses = ui.process_line("hunter2", &mut state).await;
+        let responses = answered(&mut ui, "hunter2", &mut state).await;
 
         assert_eq!(said(&responses), "SRP FAIL\n");
         assert!(!state.sysop);
@@ -676,9 +658,8 @@ mod tests {
         let mut ui = make_ui();
         let mut state = test_state();
         let responses = ui.process_line("PORTS", &mut state).await;
-        assert_eq!(responses.len(), 2);
+        assert_eq!(responses.len(), 1);
         assert!(matches!(&responses[0], Response::Output(_)));
-        assert_eq!(responses[1], Response::Prompt);
     }
 
     #[tokio::test]
@@ -686,9 +667,8 @@ mod tests {
         let mut ui = make_ui();
         let mut state = test_state();
         let responses = ui.process_line("PACLEN", &mut state).await;
-        assert_eq!(responses.len(), 2);
+        assert_eq!(responses.len(), 1);
         assert!(matches!(&responses[0], Response::Output(s) if s.contains("Paclen")));
-        assert_eq!(responses[1], Response::Prompt);
     }
 
     #[tokio::test]
@@ -696,9 +676,8 @@ mod tests {
         let mut ui = make_ui();
         let mut state = test_state();
         let responses = ui.process_line("PACLEN 128", &mut state).await;
-        assert_eq!(responses.len(), 2);
+        assert_eq!(responses.len(), 1);
         assert!(matches!(&responses[0], Response::Output(_)));
-        assert_eq!(responses[1], Response::Prompt);
         assert_eq!(state.paclen, 128);
     }
 
@@ -753,10 +732,8 @@ mod tests {
                 })),
             ]
         );
-        let usage = vec![
-            Response::Output(format!("*** Usage: {}\n", super::super::connect::USAGE)),
-            Response::Prompt,
-        ];
+        let usage =
+            vec![Response::Output(format!("*** Usage: {}\n", super::super::connect::USAGE))];
         assert_eq!(ui.process_line("C 2043651001 VIA N1CALL", &mut state).await, usage);
         assert_eq!(ui.process_line("C 0000000001 N0CALL N1CALL", &mut state).await, usage);
     }
@@ -767,13 +744,10 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             ui.process_line("C 70000 N0CALL", &mut state).await,
-            vec![
-                Response::Output(
-                    "*** CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)\n"
-                        .into()
-                ),
-                Response::Prompt,
-            ]
+            vec![Response::Output(
+                "*** CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)\n"
+                    .into()
+            )]
         );
         assert_eq!(
             ui.process_line("C 20436510011", &mut state).await,
@@ -781,8 +755,7 @@ mod tests {
                 Response::Output(
                     "*** CONNECT: 20436510011 is not a port (1-65535) or an X.121 address (10 digits)\n"
                         .into()
-                ),
-                Response::Prompt,
+                )
             ]
         );
     }
@@ -793,10 +766,7 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             ui.process_line("C", &mut state).await,
-            vec![
-                Response::Output(format!("*** Usage: {}\n", super::super::connect::USAGE)),
-                Response::Prompt,
-            ]
+            vec![Response::Output(format!("*** Usage: {}\n", super::super::connect::USAGE))]
         );
     }
 
@@ -902,26 +872,26 @@ command "f*lag" returns="bool" help="Flag" {
 
     async fn define(ui: &mut TextUi, state: &mut State, signature: &str, body: &[&str]) {
         let name = signature.split_whitespace().next().unwrap();
+        let named = name.replace('*', "").to_ascii_uppercase();
         assert_eq!(
             ui.process_line(&format!("def {signature}"), state).await,
-            vec![Response::Output(format!(
-                "Defining {}; end ends it\n",
-                name.replace('*', "").to_ascii_uppercase()
-            ))]
+            vec![Response::Output(format!("Defining {named}; end ends it\n"))]
         );
+        let mut definition = taken(ui);
         for line in body {
-            assert_eq!(ui.process_line(line, state).await, vec![], "{line}");
+            assert!(matches!(ui.defining(&mut definition, line), Collected::More), "{line}");
         }
-        assert_eq!(
-            ui.process_line("end", state).await,
-            vec![
-                Response::Output(format!(
-                    "{} defined\n",
-                    name.replace('*', "").to_ascii_uppercase()
-                )),
-                Response::Prompt
-            ]
-        );
+        let Collected::Done(done) = ui.defining(&mut definition, "end") else {
+            panic!("end should settle {named}")
+        };
+        assert_eq!(done, vec![Response::Output(format!("{named} defined\n"))]);
+    }
+
+    fn taken(ui: &mut TextUi) -> crate::apps::command::macros::Definition {
+        match ui.to_collect() {
+            Some(Collect::Definition(definition)) => *definition,
+            _ => panic!("def left no definition to collect"),
+        }
     }
 
     #[tokio::test]
@@ -934,27 +904,28 @@ command "f*lag" returns="bool" help="Flag" {
         assert!(text.contains("Macros:") && text.contains("SW[EEP]"), "{text}");
         assert_eq!(
             ui.process_line("sweep", &mut state).await,
-            vec![Response::Output("1\n".into()), Response::Prompt]
+            vec![Response::Output("1\n".into())]
         );
         assert_eq!(
             ui.process_line("sw /n=5", &mut state).await,
-            vec![Response::Output("5\n".into()), Response::Prompt]
+            vec![Response::Output("5\n".into())]
         );
         assert_eq!(
             ui.process_line("end", &mut state).await,
-            vec![Response::Output("*** end outside a definition\n".into()), Response::Prompt]
+            vec![Response::Output("*** end outside a definition\n".into())]
         );
         assert_eq!(
             ui.process_line("DEF if", &mut state).await,
-            vec![Response::Output("*** if is a special form\n".into()), Response::Prompt]
+            vec![Response::Output("*** if is a special form\n".into())]
         );
         ui.process_line("def sw*ing", &mut state).await;
+        let mut swing = taken(&mut ui);
+        let Collected::Done(done) = ui.defining(&mut swing, "end") else {
+            panic!("end should settle SWING")
+        };
         assert_eq!(
-            ui.process_line("end", &mut state).await,
-            vec![
-                Response::Output("*** commands SWEEP and SWING both answer to SW\n".into()),
-                Response::Prompt
-            ]
+            done,
+            vec![Response::Output("*** commands SWEEP and SWING both answer to SW\n".into())]
         );
     }
 
@@ -963,23 +934,26 @@ command "f*lag" returns="bool" help="Flag" {
         let mut ui = repl_ui();
         let mut state = test_state();
         ui.process_line("def t*est", &mut state).await;
+        let mut definition = taken(&mut ui);
+        let mut said = |ui: &mut TextUi, line: &str| match ui.defining(&mut definition, line) {
+            Collected::Said(said) => said,
+            Collected::More => Vec::new(),
+            Collected::Done(_) => panic!("{line} should not have settled it"),
+        };
         assert_eq!(
-            ui.process_line("nosuchverb", &mut state).await,
+            said(&mut ui, "nosuchverb"),
             vec![Response::Output("*** Unknown command: nosuchverb\n".into())]
         );
         assert_eq!(
-            ui.process_line("show x", &mut state).await,
+            said(&mut ui, "show x"),
             vec![Response::Output("*** SHOW: n takes an integer, not \"x\"\n".into())]
         );
-        assert_eq!(ui.process_line("show 2", &mut state).await, vec![]);
-        assert_eq!(
-            ui.process_line("end", &mut state).await,
-            vec![Response::Output("TEST defined\n".into()), Response::Prompt]
-        );
-        assert_eq!(
-            ui.process_line("test", &mut state).await,
-            vec![Response::Output("2\n".into()), Response::Prompt]
-        );
+        assert_eq!(said(&mut ui, "show 2"), vec![]);
+        let Collected::Done(done) = ui.defining(&mut definition, "end") else {
+            panic!("end should settle TEST")
+        };
+        assert_eq!(done, vec![Response::Output("TEST defined\n".into())]);
+        assert_eq!(ui.process_line("test", &mut state).await, vec![Response::Output("2\n".into())]);
     }
 
     #[tokio::test]
@@ -993,7 +967,7 @@ command "f*lag" returns="bool" help="Flag" {
         );
         assert_eq!(
             ui.process_line("test /x", &mut state).await,
-            vec![Response::Output("*** Usage: T[EST]\n".into()), Response::Prompt]
+            vec![Response::Output("*** Usage: T[EST]\n".into())]
         );
     }
 
@@ -1004,15 +978,15 @@ command "f*lag" returns="bool" help="Flag" {
         define(&mut ui, &mut state, "fl*ip /m*ine:bool", &["flag [mine]"]).await;
         assert_eq!(
             ui.process_line("flip /mine", &mut state).await,
-            vec![Response::Output("yes\n".into()), Response::Prompt]
+            vec![Response::Output("yes\n".into())]
         );
         assert_eq!(
             ui.process_line("flip", &mut state).await,
-            vec![Response::Output("no\n".into()), Response::Prompt]
+            vec![Response::Output("no\n".into())]
         );
         assert_eq!(
             ui.process_line("flip /nomine", &mut state).await,
-            vec![Response::Output("no\n".into()), Response::Prompt]
+            vec![Response::Output("no\n".into())]
         );
     }
 
@@ -1023,7 +997,7 @@ command "f*lag" returns="bool" help="Flag" {
         define(&mut ui, &mut state, "th*ree", &["show 1", "show 3"]).await;
         assert_eq!(
             ui.process_line("show [three]", &mut state).await,
-            vec![Response::Output("3\n".into()), Response::Prompt]
+            vec![Response::Output("3\n".into())]
         );
     }
 
@@ -1034,7 +1008,7 @@ command "f*lag" returns="bool" help="Flag" {
         define(&mut ui, &mut state, "ch*oose n:int", &["[pick show] [n]"]).await;
         assert_eq!(
             ui.process_line("choose 4", &mut state).await,
-            vec![Response::Output("4\n".into()), Response::Prompt]
+            vec![Response::Output("4\n".into())]
         );
     }
 
@@ -1045,7 +1019,7 @@ command "f*lag" returns="bool" help="Flag" {
         define(&mut ui, &mut state, "lo*op", &["loop"]).await;
         assert_eq!(
             ui.process_line("loop", &mut state).await,
-            vec![Response::Output("*** LOOP stopped after 64 lines\n".into()), Response::Prompt]
+            vec![Response::Output("*** LOOP stopped after 64 lines\n".into())]
         );
     }
 
@@ -1058,7 +1032,7 @@ command "f*lag" returns="bool" help="Flag" {
 
         let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
         let answer = prove(&challenge, "N7LEM", "hunter2");
-        let said = said(&ui.process_line(&answer, &mut state).await);
+        let said = said(&answered(&mut ui, &answer, &mut state).await);
 
         assert!(said.starts_with("SRP OK "), "{said:?}");
         assert!(state.authenticated, "an SRP proof proves the callsign");
@@ -1073,7 +1047,7 @@ command "f*lag" returns="bool" help="Flag" {
 
         let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
         let answer = prove(&challenge, "N7LEM", "hunter3");
-        assert_eq!(said(&ui.process_line(&answer, &mut state).await), "SRP FAIL\n");
+        assert_eq!(said(&answered(&mut ui, &answer, &mut state).await), "SRP FAIL\n");
         assert!(!state.authenticated);
     }
 }

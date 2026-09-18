@@ -343,7 +343,7 @@ mod tests {
     }
 
     fn said(text: &str) -> Vec<Response> {
-        vec![Response::Output(text.to_owned()), Response::Prompt]
+        vec![Response::Output(text.to_owned())]
     }
 
     #[test]
@@ -426,7 +426,7 @@ mod tests {
         for line in ["mhu", "mhl 1", "mhv", "mhuv 2", "mhlv"] {
             let responses = ask(unattached.clone(), line).await;
             assert!(
-                matches!(&responses[..], [Response::Output(text), Response::Prompt] if text.ends_with('\n')),
+                matches!(&responses[..], [Response::Output(text)] if text.ends_with('\n')),
                 "{line}: {responses:?}"
             );
         }
@@ -468,8 +468,7 @@ mod tests {
             ask(knowing.clone(), "ROUTES").await,
             said("Routes:\n1 VK2DOT-2 192 3!\n2 VK2ABC 100 1\n")
         );
-        let [Response::Output(links), Response::Prompt] = &ask(knowing.clone(), "links").await[..]
-        else {
+        let [Response::Output(links)] = &ask(knowing.clone(), "links").await[..] else {
             panic!("links")
         };
         assert!(links.starts_with("Links:\n7 VK2DOT-2 N7LEM AX.25 P=1 Uplink "), "{links}");

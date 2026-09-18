@@ -328,11 +328,7 @@ mod tests {
             crate::apps::session::Proven::nothing(),
             id,
         );
-        ui.process_line(line, &mut session)
-            .await
-            .into_iter()
-            .filter(|r| *r != Response::Prompt)
-            .collect()
+        ui.process_line(line, &mut session).await.into_iter().collect()
     }
 
     fn said(text: &str) -> Vec<Response> {

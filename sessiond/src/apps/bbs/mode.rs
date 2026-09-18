@@ -133,7 +133,6 @@ impl BbsMode {
                         return Err(None);
                     }
                 }
-                Response::Prompt => {}
                 Response::Disconnect => return Err(None),
                 Response::Transition(next) => return Err(Some(next)),
             }
