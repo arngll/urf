@@ -42,6 +42,7 @@ pub enum BbsCommands {
     Node,
     Chat,
     Version,
+    Users,
     Categories,
     Info(Lookup),
     Reply {
@@ -125,6 +126,7 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "node", params: &[], quals: &[] },
     Signature { operation: "chat", params: &[], quals: &[] },
     Signature { operation: "version", params: &[], quals: &[] },
+    Signature { operation: "users", params: &[], quals: &[] },
     Signature { operation: "personal", params: &[], quals: &[] },
     Signature { operation: "traffic", params: &[], quals: &[] },
     Signature {
@@ -363,7 +365,7 @@ fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<message::Id>, Diagnostic> 
 }
 
 impl BbsCommands {
-    fn perform(self, bbs: &mut Bbs) -> Result<Evaluated, Diagnostic> {
+    fn perform(self, bbs: &mut Bbs, state: &State) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::SetPassword(password) => {
                 bbs.change_password(password);
@@ -486,6 +488,14 @@ impl BbsCommands {
             Self::Node => Ok(Evaluated::then(Control::Transition(Next::Node))),
             Self::Chat => Ok(Evaluated::then(Control::Transition(Next::Chat))),
             Self::Version => text(crate::apps::commands::cmd_version()),
+            Self::Users => {
+                let Some(sessions) = state.sessions() else {
+                    return text("No sessions.\n".to_owned());
+                };
+                text(crate::apps::format::ResponseFormat::format(
+                    &crate::apps::commands::query_users(&sessions),
+                ))
+            }
             Self::Name(Some(name)) => {
                 bbs.set_name(&name).map_err(store_error)?;
                 text("Name updated.\n".to_owned())
@@ -551,6 +561,7 @@ impl Bound for BbsCommands {
             "node" => Self::Node,
             "chat" => Self::Chat,
             "version" => Self::Version,
+            "users" => Self::Users,
             "personal" => Self::Select(Selection::Kind(message::Type::Personal)),
             "traffic" => Self::Select(Selection::Kind(message::Type::Traffic)),
             "status" => Self::Select(Selection::Status(status(bound)?)),
@@ -598,11 +609,11 @@ impl Commands for BbsCommands {
     fn run<'a>(
         self,
         context: &'a mut Self::Context,
-        _state: &'a mut State,
+        state: &'a mut State,
     ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
         let (result, change) = {
             let mut bbs = context.lock().unwrap_or_else(|e| e.into_inner());
-            let result = self.perform(&mut bbs);
+            let result = self.perform(&mut bbs, state);
             (
                 result,
                 bbs.take_password_change()

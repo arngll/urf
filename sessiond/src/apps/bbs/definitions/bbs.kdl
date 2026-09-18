@@ -4,6 +4,7 @@ command "qui*t" category="BBS" help="Disconnect" bind="bye" exits=#true
 command "node" category="BBS" help="Return to the node"
 command "ch*at" category="BBS" help="Go to chat"
 command "v*ersion" category="BBS" help="Software version" returns="text"
+command "u*sers" category="BBS" help="Active sessions" returns="text"
 command "s*end" category="Mail" bind="send" {
     help "Send a message: personal to a station, a bulletin to a category, or traffic"
     args {

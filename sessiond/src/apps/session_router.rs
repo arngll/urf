@@ -234,6 +234,7 @@ fn mode_for(
         Service::Chat => Some(Next::Chat),
         Service::Abtp => Some(Next::Abtp),
         Service::Spawn(cfg) => Some(Next::Spawn(SpawnCommand {
+            name: cfg.name.clone(),
             program: cfg.program.clone(),
             args: cfg.args.iter().map(|a| a.to_string_lossy().into_owned()).collect(),
         })),

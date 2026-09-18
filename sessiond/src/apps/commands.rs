@@ -33,6 +33,7 @@ pub(crate) fn build_user_entries(sessions: &SessionsView) -> Vec<crate::apps::co
         .map(|entry| crate::apps::command::UserEntry {
             local: arrival(&entry.record),
             placed: entry.record.placed.as_ref().map(call_placed),
+            doing: entry.record.doing.as_ref().map(ToString::to_string),
             on_for: entry.record.connect_time.map(|since| since.elapsed()),
         })
         .collect()

@@ -229,6 +229,7 @@ impl<T: Io> Session<T> {
         let mut next = self.initial.clone();
         loop {
             log::debug!("session loop: entering mode {:?}", next);
+            self.state.doing(crate::core::sessions::Doing::from(&next));
             let fallback = next.kind().map(|_| mode::Next::Node);
             let mode = cache
                 .get_or_create(
@@ -388,6 +389,18 @@ impl State {
     /// Return the session key, if this session is registered.
     pub fn session_key(&self) -> Option<SessionKey> {
         self.registered.as_ref().map(|r| r.key)
+    }
+
+    pub fn sessions(&self) -> Option<crate::core::sessions::SessionsView> {
+        self.registered.as_ref().map(|r| r.sessions.view())
+    }
+
+    pub fn doing(&self, doing: crate::core::sessions::Doing) {
+        let Some(registered) = &self.registered else { return };
+        let mut table = registered.sessions.inner().write().unwrap_or_else(|e| e.into_inner());
+        if let Some(record) = table.get_mut(registered.key) {
+            record.doing = Some(doing);
+        }
     }
 
     pub fn roles(&self) -> Vec<crate::identity::Role> {

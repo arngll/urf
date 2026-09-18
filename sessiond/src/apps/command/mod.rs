@@ -28,6 +28,7 @@ pub struct UserEntry {
     /// Left-hand side session description.
     pub local: String,
     pub placed: Option<String>,
+    pub doing: Option<String>,
     pub on_for: Option<std::time::Duration>,
 }
 

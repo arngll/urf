@@ -364,6 +364,7 @@ mod tests {
                 "NODE",
                 "CHAT",
                 "VERSION",
+                "USERS",
                 "SEND",
                 "REPLY",
                 "COPY",

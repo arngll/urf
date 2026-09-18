@@ -79,10 +79,26 @@ pub enum Next {
 /// and the child.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpawnCommand {
+    pub name: String,
     /// Path to the program to execute.
     pub program: std::path::PathBuf,
     /// Command-line arguments.
     pub args: Vec<String>,
+}
+
+impl From<&Next> for crate::core::sessions::Doing {
+    fn from(next: &Next) -> Self {
+        use crate::core::sessions::Doing;
+        match next {
+            Next::Node => Doing::Node,
+            Next::Bbs => Doing::Bbs,
+            Next::Chat => Doing::Chat,
+            Next::Abtp => Doing::Abtp,
+            Next::FbbRelay { .. } => Doing::Relay,
+            Next::Call(_) => Doing::Calling,
+            Next::Spawn(command) => Doing::Spawn(command.name.clone()),
+        }
+    }
 }
 
 // ── Kind ─────────────────────────────────────────────────────
@@ -698,6 +714,33 @@ mod tests {
     }
 
     #[test]
+    fn what_a_session_is_doing_is_the_mode_it_is_entering() {
+        use crate::core::sessions::Doing;
+        let said = |next: Next| Doing::from(&next).to_string();
+        assert_eq!(said(Next::Node), "node");
+        assert_eq!(said(Next::Bbs), "BBS");
+        assert_eq!(said(Next::Chat), "chat");
+        assert_eq!(said(Next::Abtp), "ABTP");
+        assert_eq!(
+            said(Next::FbbRelay { ours: SidFlags::default(), theirs: SidFlags::default() }),
+            "FBB"
+        );
+        assert_eq!(
+            said(Next::Call(Endpoint::Netrom { dst: id("N7LEM"), user: id("VK2DOT") })),
+            "call"
+        );
+        assert_eq!(
+            said(Next::Spawn(SpawnCommand {
+                name: "TIP".to_owned(),
+                program: "/opt/local/sbin/axpad".into(),
+                args: Vec::new()
+            })),
+            "TIP",
+            "a spawn is known by the name its service was given, not by its program"
+        );
+    }
+
+    #[test]
     fn next_kind_ephemeral() {
         assert_eq!(
             Next::Call(Endpoint::Netrom { dst: id("N7LEM"), user: id("VK2DOT") }).kind(),
@@ -708,8 +751,12 @@ mod tests {
             None
         );
         assert_eq!(
-            Next::Spawn(SpawnCommand { program: "/bin/echo".into(), args: vec!["hello".into()] })
-                .kind(),
+            Next::Spawn(SpawnCommand {
+                name: "TEST".to_owned(),
+                program: "/bin/echo".into(),
+                args: vec!["hello".into()]
+            })
+            .kind(),
             None
         );
         assert_eq!(Next::Abtp.kind(), None);
@@ -888,6 +935,7 @@ mod tests {
         let mut state = test_state();
 
         let cmd = SpawnCommand {
+            name: "TEST".to_owned(),
             program: "/bin/sh".into(),
             args: vec!["-c".into(), "echo hello".into()],
         };

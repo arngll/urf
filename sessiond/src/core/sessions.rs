@@ -134,6 +134,31 @@ pub enum Origin {
     Engine(Protocol),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Doing {
+    Node,
+    Bbs,
+    Chat,
+    Abtp,
+    Relay,
+    Spawn(String),
+    Calling,
+}
+
+impl std::fmt::Display for Doing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Node => f.write_str("node"),
+            Self::Bbs => f.write_str("BBS"),
+            Self::Chat => f.write_str("chat"),
+            Self::Abtp => f.write_str("ABTP"),
+            Self::Relay => f.write_str("FBB"),
+            Self::Spawn(name) => f.write_str(name),
+            Self::Calling => f.write_str("call"),
+        }
+    }
+}
+
 /// Session record for the display/lifecycle registry.
 ///
 /// Every active session has one entry, keyed by [`SessionKey`].
@@ -159,6 +184,7 @@ pub struct SessionRecord {
     pub stats: SessionStats,
     pub circuit: Option<crate::core::transport::CircuitId>,
     pub port: Option<crate::types::port::Num>,
+    pub doing: Option<Doing>,
 }
 
 impl SessionRecord {
@@ -175,6 +201,7 @@ impl SessionRecord {
             stats: SessionStats::default(),
             circuit: None,
             port: None,
+            doing: None,
         }
     }
 
