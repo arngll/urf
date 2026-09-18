@@ -46,3 +46,19 @@ identifiers.
 The length was compared the other way round, so a rule naming a length
 matched only messages shorter than it, and an operator refusing
 bulletins over ten thousand octets refused every small one instead.
+
+## Holding a user's mail
+
+A station whose mail should wait for the sysop is named in
+`hold_to`, and the station's own mail in `hold_from`.  What follows
+is the same for either: the message is stored held rather than
+delivered, the sysop is sent a notice naming its number, and the mail
+admin's **unhold** releases it.
+
+BPQMail answered this a second way, with a per-user `F_HOLDMAIL` bit
+in the user record, and usrv stored that bit and held nothing with it
+(usrv-dy2.10.1, usrv-gac).  The filters are the answer: they say who
+is held in one place an operator can read, they hold by sender and by
+recipient rather than only by recipient, and they are already what
+the held message, the notice and the release are built on.  A per-user
+bit would be a second place to look and a second thing to keep true.

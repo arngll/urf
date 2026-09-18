@@ -124,3 +124,17 @@ ours to choose and are chosen differently: a partner that names no
 world still reaches it; a partner with no personal routes directs by
 its bulletin routes; and a route that names a country names its
 continent too, so `USA` and `USA.NA` are one route.
+
+## What makes a partner a BBS
+
+Configuration does: a station is a forwarding partner because
+`forward_remote` names it, and `Partners::new` is built from those
+blocks alone.  Nothing asks a user record whether a callsign is a BBS.
+
+BPQMail marked it in the user record too, with `F_BBS`, and usrv
+stored that bit without reading it (usrv-dy2.10.1, usrv-52f).  It is
+not coming back.  A partner needs an address, a schedule and routes
+before it can be forwarded to, all of which live in its
+`forward_remote` block; a bit in a user record says a station is a BBS
+without saying how to reach it, so it could never be the answer on its
+own, and as a second answer it could only disagree with the first.
