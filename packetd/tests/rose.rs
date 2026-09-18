@@ -308,7 +308,7 @@ fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
         "hello from NODEA",
         "hello from the caller",
         usession::Protocol::Rose,
-        None,
+        Some("vhf"),
         Some(station("VK2DOT-5")),
     ));
 
@@ -454,7 +454,7 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
         "hello from NODEC",
         "hello from the caller",
         usession::Protocol::Rose,
-        None,
+        Some("vhf"),
         Some(station("N7LEM-5")),
     ));
 

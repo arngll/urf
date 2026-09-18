@@ -85,7 +85,7 @@ fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
         "hello over the socket",
         "hello from the caller",
         usession::Protocol::Ax25,
-        Some(1),
+        Some("vhf"),
         None,
     ));
 
@@ -97,7 +97,7 @@ fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
             "--protocol",
             "ax25",
             "--port",
-            "1",
+            "vhf",
             "--sessions",
             &b_sessions,
             "--send",
@@ -189,7 +189,6 @@ port "vhf" {{
     assert_eq!(
         ports,
         [usession::Port {
-            port: 1,
             name: "vhf".into(),
             station: Some(station("N7LEM")),
             modem: "ether".into(),

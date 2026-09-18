@@ -74,10 +74,11 @@ struct Args {
     #[arg(long, default_value = "http://127.0.0.1:50052")]
     sessions: String,
 
-    /// The port to transmit on.  Unset lets the node choose.  AX.25
-    /// only: a circuit rides whatever link its next hop is on.
+    /// The port to transmit on, by the name the engine gives it.
+    /// Unset lets the node choose.  AX.25 only: a circuit rides
+    /// whatever link its next hop is on.
     #[arg(long)]
-    port: Option<u32>,
+    port: Option<String>,
 
     /// The PID of an AX.25 datagram sent with --msg: 0xF0, no layer
     /// 3, unless given.
@@ -208,7 +209,7 @@ async fn send_msg(
             std::process::exit(2);
         }
     };
-    let Some(port) = args.port else {
+    let Some(port) = args.port.clone() else {
         eprintln!("--msg needs --port: a datagram goes out on one port");
         std::process::exit(2);
     };
@@ -234,7 +235,7 @@ async fn send_msg(
     };
     match sessions
         .send_msg(usession::SendMsgRequest {
-            port,
+            port: port.clone(),
             addressing: Some(addressing),
             payload: text.as_bytes().to_vec(),
             ack: args.no_ack.then_some(false),
@@ -275,7 +276,7 @@ async fn recv_msg(
     let mut heard = sessions
         .recv_msg(usession::RecvMsgRequest {
             protocols,
-            ports: args.port.into_iter().collect(),
+            ports: args.port.clone().into_iter().collect(),
         })
         .await?
         .into_inner();

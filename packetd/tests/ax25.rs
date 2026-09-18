@@ -119,7 +119,7 @@ fn an_ax25_call_between_two_ukza_reaches_the_listener_and_answers() {
         "hello from N7LEM",
         "hello from the caller",
         usession::Protocol::Ax25,
-        Some(1),
+        Some("vhf"),
         None,
     ));
 
@@ -132,7 +132,7 @@ fn an_ax25_call_between_two_ukza_reaches_the_listener_and_answers() {
             "--protocol",
             "ax25",
             "--port",
-            "1",
+            "vhf",
             "--sessions",
             b_sessions,
             "--send",
@@ -188,7 +188,7 @@ fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
         "hello from the BBS",
         "hello from the caller",
         usession::Protocol::Ax25,
-        Some(1),
+        Some("vhf"),
         None,
     ));
 
@@ -200,7 +200,7 @@ fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
             "--protocol",
             "ax25",
             "--port",
-            "1",
+            "vhf",
             "--sessions",
             b_sessions,
             "--send",
@@ -271,7 +271,7 @@ fn an_ax25_call_from_an_operators_callsign_is_heard_as_the_operator_and_answered
             "--protocol",
             "ax25",
             "--port",
-            "1",
+            "vhf",
             "--sessions",
             b_sessions,
             "--send",

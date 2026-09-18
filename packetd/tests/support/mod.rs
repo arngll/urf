@@ -423,14 +423,14 @@ pub async fn serve_netrom(listening: Listening, greeting: &str, hears: &str, use
         greeting,
         hears,
         usession::Protocol::Netrom,
-        None,
+        Some("vhf"),
         Some(station(user)),
     )
     .await;
 }
 
 /// Answer the first circuit `listening` takes, which must be over
-/// `protocol` on `port` (none for a circuit above the links), with
+/// `protocol` on `port` (none for a circuit this node placed), with
 /// `greeting`, and stay until the caller hangs up.
 ///
 /// `hears` is what the caller sends, which is the other half of the
@@ -442,12 +442,12 @@ pub async fn serve_circuit(
     greeting: &str,
     hears: &str,
     protocol: usession::Protocol,
-    port: Option<u32>,
+    port: Option<&str>,
     user: Option<usession::Station>,
 ) {
     let mut taken = listening.accept().await;
     assert_eq!(taken.established.protocol, protocol as i32);
-    assert_eq!(taken.established.port, port);
+    assert_eq!(taken.established.port.as_deref(), port);
     assert_eq!(
         taken.established.user, user,
         "the operator behind the circuit"

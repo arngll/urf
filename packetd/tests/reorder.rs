@@ -199,7 +199,7 @@ fn ax25_lines(peers: &str) {
         "--protocol",
         "ax25",
         "--port",
-        "1",
+        "vhf",
         "--sessions",
         &b_sessions,
         "--send",

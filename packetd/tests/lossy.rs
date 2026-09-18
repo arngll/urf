@@ -107,7 +107,7 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
         "hello from N7LEM",
         "hello from the caller",
         usession::Protocol::Ax25,
-        Some(1),
+        Some("vhf"),
         None,
     ));
 
@@ -119,7 +119,7 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
             "--protocol",
             "ax25",
             "--port",
-            "1",
+            "vhf",
             "--sessions",
             &b_sessions,
             "--send",
@@ -220,7 +220,7 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
             "--protocol",
             "ax25",
             "--port",
-            "1",
+            "vhf",
             "--sessions",
             &b_sessions,
             // A session on an AX.25 link is offered on its first text

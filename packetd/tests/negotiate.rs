@@ -138,7 +138,7 @@ fn call_between(
         "hello from N7LEM",
         "hello from the caller",
         usession::Protocol::Ax25,
-        Some(1),
+        Some("vhf"),
         None,
     ));
     // Watching before the call, so the whole setup goes by.
@@ -152,7 +152,7 @@ fn call_between(
             "--protocol",
             "ax25",
             "--port",
-            "1",
+            "vhf",
             "--sessions",
             &b_sessions,
             "--send",

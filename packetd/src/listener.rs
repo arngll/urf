@@ -68,9 +68,11 @@ pub(crate) enum Incoming {
         /// The session's end of the link, already connected.
         session: Session,
     },
-    /// A NET/ROM circuit a node asked for, above the links and on no
-    /// port, offered before it is accepted: taking it is accepting.
+    /// A NET/ROM circuit a node asked for, offered before it is
+    /// accepted: taking it is accepting.
     Circuit {
+        /// The port its frames arrived on.
+        port: port::Id,
         /// The node asking.
         node: station::Id,
         /// The operator at that node the circuit is for.
@@ -452,6 +454,7 @@ mod tests {
     fn circuit_to(dialled: &str, by_inp3: bool) -> Incoming {
         let (_attachment, session) = session::attach();
         Incoming::Circuit {
+            port: port::num(1),
             node: id("N7LEM"),
             user: id("N7LEM-5"),
             dialled: id(dialled),

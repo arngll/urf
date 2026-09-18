@@ -634,7 +634,7 @@ impl Router {
             self.table.learn(origin, via, policy);
         }
         match self.table.route(frame) {
-            Routed::Local(frame) => self.on_local(frame),
+            Routed::Local(frame) => self.on_local(via.port, frame),
             Routed::Forward { via: next, frame } => {
                 self.send_via(next, Bytes::from(frame.encode()));
             }
@@ -827,7 +827,7 @@ impl Router {
     }
 
     /// A frame for this node: to its circuit.
-    fn on_local(&mut self, frame: Frame) {
+    fn on_local(&mut self, port: port::Id, frame: Frame) {
         let origin = frame.network.origin().id();
         let dialled = frame.network.destination().id();
         let now = Instant::now();
@@ -835,7 +835,9 @@ impl Router {
             .circuits
             .on_frame(now, origin, &frame.transport, frame.info, &self.params)
         {
-            Demuxed::On(id, effects) => self.apply(id, origin, Some(dialled), effects),
+            Demuxed::On(id, effects) => {
+                self.apply(id, origin, Some(dialled), effects, Some(port));
+            }
             Demuxed::Unknown(named) => {
                 debug!(from = %origin, circuit = %named, "frame for no circuit of ours");
             }
@@ -907,7 +909,7 @@ impl Router {
                     },
                 );
                 info!(circuit = %id, %node, %user, "circuit requested");
-                self.apply(id, node, None, effects);
+                self.apply(id, node, None, effects, None);
             }
             Command::Advertise {
                 callsign,
@@ -980,7 +982,7 @@ impl Router {
             return;
         };
         if let Some(effects) = self.circuits.drive(id, act) {
-            self.apply(id, remote, None, effects);
+            self.apply(id, remote, None, effects, None);
         }
     }
 
@@ -994,6 +996,7 @@ impl Router {
         remote: station::Id,
         dialled: Option<station::Id>,
         effects: Effects,
+        heard_on: Option<port::Id>,
     ) {
         let now = Instant::now();
         debug!(
@@ -1015,8 +1018,15 @@ impl Router {
             match indication {
                 Indication::ConnectRequest { node, user, window } => {
                     info!(circuit = %id, %node, %user, %window, dialled = ?dialled, "circuit asked for");
-                    let by_inp3 = matches!(self.table.hop(node), Some(Hop::Inp3(_)));
-                    self.offer(id, node, user, dialled.unwrap_or(self.node), by_inp3);
+                    let hop = self.table.hop(node);
+                    let by_inp3 = matches!(hop, Some(Hop::Inp3(_)));
+                    // The port its frames arrived on; failing that,
+                    // the port this node answers it on.
+                    let Some(port) = heard_on.or_else(|| hop.map(|h| h.via().port)) else {
+                        warn!(circuit = %id, %node, "a circuit from a node on no port");
+                        continue;
+                    };
+                    self.offer(id, port, node, user, dialled.unwrap_or(self.node), by_inp3);
                 }
                 Indication::Connected { window } => {
                     info!(circuit = %id, %remote, %window, "circuit up");
@@ -1047,6 +1057,7 @@ impl Router {
     fn offer(
         &mut self,
         id: CircuitId,
+        port: port::Id,
         node: station::Id,
         user: station::Id,
         dialled: station::Id,
@@ -1054,6 +1065,7 @@ impl Router {
     ) {
         let (attachment, session) = session::attach();
         let call = Incoming::Circuit {
+            port,
             node,
             user,
             dialled,

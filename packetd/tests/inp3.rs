@@ -223,7 +223,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
                 && b.hops.is_some()
             {
                 assert_eq!(a.neighbour, Some(station("VK2DOT")));
-                assert_eq!(a.port, 1);
+                assert_eq!(a.port, "uhf", "C reaches its neighbour on its own port");
                 assert!(
                     a.quality < b.quality,
                     "two hops are worth less than one: {a:?} vs {b:?}"

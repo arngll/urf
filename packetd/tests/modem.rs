@@ -179,7 +179,7 @@ fn a_link_comes_down_when_its_modem_comes_back() {
                 "--protocol",
                 "ax25",
                 "--port",
-                "1",
+                "vhf",
                 "--sessions",
                 &b_sessions,
                 "--send",

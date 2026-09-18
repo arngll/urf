@@ -48,11 +48,6 @@ impl Id {
             None => None,
         }
     }
-
-    /// The number, as it appears to an operator and on the wire.
-    pub(crate) const fn get(self) -> u16 {
-        self.0.get()
-    }
 }
 
 /// The port numbered `n`, for a number known not to be zero.

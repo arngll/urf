@@ -106,7 +106,8 @@ struct Live {
     /// The operator behind the circuit, where the protocol names one
     /// apart from its addresses.
     user: Option<station::Id>,
-    /// The port a link is on; a circuit above the links has none.
+    /// The port a link is on, or a circuit's frames arrived on; a
+    /// circuit this node placed has none.
     port: Option<port::Id>,
     opened_unix_ms: i64,
     inbound: bool,
@@ -439,7 +440,7 @@ fn ham_of(address: Option<&usession::HamAddress>, field: &str) -> Result<HamAddr
 }
 
 /// A datagram heard, as the wire has it.
-fn wire_message(d: crate::datagram::Datagram) -> Message {
+fn wire_message(switch: &switch::Handle, d: crate::datagram::Datagram) -> Message {
     let addressing = match d.addressing {
         crate::datagram::Addressing::Ax25 { src, dst, via, pid } => {
             usession::message::Addressing::Ax25(usession::Ax25Datagram {
@@ -470,7 +471,7 @@ fn wire_message(d: crate::datagram::Datagram) -> Message {
         }
     };
     Message {
-        port: u32::from(d.port.get()),
+        port: switch.port_name(d.port),
         addressing: Some(addressing),
         payload: d.payload.to_vec(),
         at_unix_ms: d.at_unix_ms,
@@ -478,11 +479,11 @@ fn wire_message(d: crate::datagram::Datagram) -> Message {
 }
 
 /// A monitor event, as the wire has it.
-fn wire_event(event: crate::monitor::Event) -> usession::Event {
+fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> usession::Event {
     let event = match event {
         crate::monitor::Event::Frame(f) => {
             usession::event::Event::Frame(usession::MonitoredFrame {
-                port: u32::from(f.port.get()),
+                port: switch.port_name(f.port),
                 src: f.src.as_ref().map(wire_station),
                 dst: f.dst.as_ref().map(wire_station),
                 via: f.via.iter().map(wire_station).collect(),
@@ -494,7 +495,7 @@ fn wire_event(event: crate::monitor::Event) -> usession::Event {
         }
         crate::monitor::Event::Heard(h) => usession::event::Event::Heard(usession::Heard {
             station: Some(wire_station(&h.station)),
-            port: u32::from(h.port.get()),
+            port: switch.port_name(h.port),
             at_unix_ms: h.at_unix_ms,
             digipeated: h.digipeated,
         }),
@@ -787,7 +788,7 @@ impl Sessions for Service {
                 let ports = ax25
                     .ports
                     .iter()
-                    .map(|&p| port_number(p))
+                    .map(|p| port_named(&self.switch, p))
                     .collect::<Result<Vec<_>, _>>()?;
                 (
                     Kind::Ax25,
@@ -956,9 +957,10 @@ impl Sessions for Service {
                 Some(port),
                 session,
             ),
-            // A circuit above the links has no port; the remote is the
-            // node that asked, and what it dialled is ours.
+            // The remote is the node that asked, what it dialled is
+            // ours, and the port is the one its frames arrived on.
             listener::Incoming::Circuit {
+                port,
                 node,
                 user,
                 dialled,
@@ -975,7 +977,7 @@ impl Sessions for Service {
                     Address::Station(node),
                     Address::Station(dialled),
                     Some(user),
-                    None,
+                    Some(port),
                     session,
                 )
             }
@@ -1016,7 +1018,7 @@ impl Sessions for Service {
             message: Some(usession::from_engine::Message::Established(Established {
                 circuit_id,
                 protocol: protocol as i32,
-                port: port.map(|p| u32::from(p.get())),
+                port: port.map(|p| self.switch.port_name(p)),
                 remote: Some(wire_address(&remote)),
                 // What they called, which is what the daemon resolves
                 // the service from.
@@ -1102,7 +1104,15 @@ impl Sessions for Service {
                 .ok_or_else(|| Status::invalid_argument("no source address"))?,
             "src",
         )?;
-        let named = ax25.port.map(port_number).transpose()?;
+        let named = match ax25.port.as_deref() {
+            None => None,
+            Some(name) => match self.switch.port_named(name) {
+                Some(id) => Some(id),
+                None => {
+                    return refused(FailureReason::NoSuchPort, format!("no port named {name:?}"));
+                }
+            },
+        };
         // The source is an address of this station, or, on a port the
         // call names, an operator's callsign the call is placed for.
         // With no port named, only this station's addresses say which.
@@ -1163,7 +1173,7 @@ impl Sessions for Service {
             message: Some(usession::from_engine::Message::Established(Established {
                 circuit_id,
                 protocol: usession::Protocol::Ax25 as i32,
-                port: Some(u32::from(port_id.get())),
+                port: Some(self.switch.port_name(port_id)),
                 remote: Some(wire_address(&Address::Station(dst))),
                 local: Some(wire_address(&Address::Station(src))),
                 user: None,
@@ -1193,7 +1203,6 @@ impl Sessions for Service {
                 .port_list()
                 .into_iter()
                 .map(|p| Port {
-                    port: u32::from(p.id.get()),
                     name: p.name,
                     station: Some(wire_station(&p.station)),
                     modem: p.modem,
@@ -1214,7 +1223,11 @@ impl Sessions for Service {
                     listener: e.id.0,
                     protocol: wire_protocol(described.kind) as i32,
                     address: wire_listen_address(&described.address),
-                    ports: described.ports.iter().map(|p| u32::from(p.get())).collect(),
+                    ports: described
+                        .ports
+                        .iter()
+                        .map(|p| self.switch.port_name(p))
+                        .collect(),
                     backlog: described.backlog.get() as u32,
                     pending: e.calls.waiting() as u32,
                 })
@@ -1228,7 +1241,7 @@ impl Sessions for Service {
                 protocol: live.protocol as i32,
                 remote: Some(wire_address(&live.remote)),
                 local: Some(wire_address(&live.local)),
-                port: live.port.map(|p| u32::from(p.get())),
+                port: live.port.map(|p| self.switch.port_name(p)),
                 opened_unix_ms: live.opened_unix_ms,
                 inbound: live.inbound,
                 user: live.user.as_ref().map(wire_station),
@@ -1249,7 +1262,7 @@ impl Sessions for Service {
         request: Request<SendMsgRequest>,
     ) -> Result<Response<SendMsgReply>, Status> {
         let request = request.into_inner();
-        let port_id = port_number(request.port)?;
+        let port_id = port_named(&self.switch, &request.port)?;
         let Some(mac) = self.switch.mac(port_id) else {
             return Err(Status::not_found(format!("no port {}", request.port)));
         };
@@ -1346,14 +1359,15 @@ impl Sessions for Service {
         let ports = request
             .ports
             .iter()
-            .map(|&p| port_number(p))
+            .map(|p| port_named(&self.switch, p))
             .collect::<Result<Vec<_>, _>>()?;
+        let switch = self.switch.clone();
         let heard = self.switch.datagrams().subscribe(crate::datagram::Filter {
             protocols,
             ports: Ports::named(ports),
         });
-        let stream =
-            tokio_stream::wrappers::ReceiverStream::new(heard).map(|d| Ok(wire_message(d)));
+        let stream = tokio_stream::wrappers::ReceiverStream::new(heard)
+            .map(move |d| Ok(wire_message(&switch, d)));
         Ok(Response::new(Box::pin(stream)))
     }
 
@@ -1367,7 +1381,7 @@ impl Sessions for Service {
         let ports = request
             .ports
             .iter()
-            .map(|&p| port_number(p))
+            .map(|p| port_named(&self.switch, p))
             .collect::<Result<Vec<_>, _>>()?;
         let protocols = request
             .protocols
@@ -1387,6 +1401,7 @@ impl Sessions for Service {
             .iter()
             .map(|s| station_of(s, "stations"))
             .collect::<Result<_, _>>()?;
+        let switch = self.switch.clone();
         let watching = self.switch.monitor().subscribe(crate::monitor::Filter {
             heard: request.heard,
             frames: request.frames,
@@ -1394,8 +1409,8 @@ impl Sessions for Service {
             protocols,
             stations,
         });
-        let stream =
-            tokio_stream::wrappers::ReceiverStream::new(watching).map(|e| Ok(wire_event(e)));
+        let stream = tokio_stream::wrappers::ReceiverStream::new(watching)
+            .map(move |e| Ok(wire_event(&switch, e)));
         Ok(Response::new(Box::pin(stream)))
     }
 
@@ -1426,7 +1441,7 @@ impl Sessions for Service {
                         neighbour: Some(wire_station(&d.neighbour)),
                         quality: u32::from(d.quality.get()),
                         obsolescence: u32::from(obsolescence),
-                        port: u32::from(d.port.get()),
+                        port: self.switch.port_name(d.port),
                         hops,
                         rtt_ms,
                     }
@@ -1437,7 +1452,7 @@ impl Sessions for Service {
                 .into_iter()
                 .map(|n| usession::Neighbour {
                     station: Some(wire_station(&n.station)),
-                    port: u32::from(n.port.get()),
+                    port: self.switch.port_name(n.port),
                     quality: u32::from(n.quality.get()),
                     locked: n.locked,
                 })
@@ -1605,12 +1620,15 @@ impl Service {
     }
 }
 
-/// A port number off the wire, as the switch knows it.
-fn port_number(n: u32) -> Result<port::Id, Status> {
-    u16::try_from(n)
-        .ok()
-        .and_then(port::Id::new)
-        .ok_or_else(|| Status::invalid_argument(format!("{n} is not a port number (1-65535)")))
+/// A port name off the wire, as the switch knows it.
+fn port_named(switch: &switch::Handle, name: &str) -> Result<port::Id, Status> {
+    switch.port_named(name).ok_or_else(|| {
+        let names: Vec<String> = switch.port_list().into_iter().map(|p| p.name).collect();
+        Status::invalid_argument(format!(
+            "there is no port named {name:?}; the ports are {}",
+            names.join(", ")
+        ))
+    })
 }
 
 /// What a client's stream says to the link: data, or that the client
@@ -2254,7 +2272,7 @@ mod tests {
             Some(wire_address(&Address::Station(id("NJ7P")))),
             "what they called"
         );
-        assert_eq!(established.port, Some(1));
+        assert_eq!(established.port.as_deref(), Some("vhf"));
         assert_eq!(
             established.user, None,
             "an AX.25 link's remote is the operator"
@@ -2765,7 +2783,7 @@ mod tests {
         client: &mut SessionsClient<tonic::transport::Channel>,
         dst: &str,
         src: &str,
-        port: Option<u32>,
+        port: Option<String>,
     ) -> (
         tokio::sync::mpsc::Sender<usession::Outbound>,
         tonic::Streaming<usession::FromEngine>,
@@ -2892,7 +2910,8 @@ mod tests {
         let engine = engine().await;
         let mut client = client(&engine).await;
 
-        let (_to_engine, mut circuit) = connect_ax25(&mut client, "W1AW", "K7ABC", Some(9)).await;
+        let (_to_engine, mut circuit) =
+            connect_ax25(&mut client, "W1AW", "K7ABC", Some("uhf".to_owned())).await;
         let first = tokio::time::timeout(Duration::from_secs(5), circuit.message())
             .await
             .expect("Failed should arrive at once")
@@ -2902,20 +2921,20 @@ mod tests {
             panic!("expected Failed, got {:?}", first.message);
         };
         assert_eq!(failed.reason, FailureReason::NoSuchPort as i32);
-        assert_eq!(failed.detail, "no port 9");
+        assert_eq!(failed.detail, "no port named \"uhf\"");
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_listen_on_a_port_that_is_not_a_number_is_refused() {
+    async fn a_listen_on_a_port_this_engine_does_not_offer_is_refused() {
         let engine = engine().await;
         let mut client = client(&engine).await;
         for (bad, message) in [
-            (0u32, "0 is not a port number (1-65535)"),
-            (65537, "65537 is not a port number (1-65535)"),
+            ("", "there is no port named \"\"; the ports are vhf"),
+            ("uhf", "there is no port named \"uhf\"; the ports are vhf"),
         ] {
             let mut request = ax25_listen("NJ7P");
             if let Some(usession::listen_request::Listen::Ax25(ref mut ax25)) = request.listen {
-                ax25.ports = vec![bad];
+                ax25.ports = vec![bad.to_owned()];
             }
             let status = client.listen(request).await.unwrap_err();
             assert_eq!(status.code(), tonic::Code::InvalidArgument);
@@ -2926,7 +2945,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_call_on_a_port_that_is_not_a_number_is_refused() {
+    async fn a_call_on_a_port_this_engine_does_not_offer_is_refused() {
         let engine = engine().await;
         let mut client = client(&engine).await;
         let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
@@ -2937,18 +2956,23 @@ mod tests {
                         dst: Some(wire_station(&id("W1AW"))),
                         src: Some(wire_station(&id("NJ7P"))),
                         via: vec![],
-                        port: Some(0),
+                        port: Some(String::new()),
                     })),
                 })),
             })
             .await
             .unwrap();
-        let status = client
+        let mut circuit = client
             .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
             .await
-            .unwrap_err();
-        assert_eq!(status.code(), tonic::Code::InvalidArgument);
-        assert_eq!(status.message(), "0 is not a port number (1-65535)");
+            .unwrap()
+            .into_inner();
+        let first = circuit.message().await.unwrap().expect("Failed");
+        let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+            panic!("expected Failed, got {:?}", first.message);
+        };
+        assert_eq!(failed.reason, FailureReason::NoSuchPort as i32);
+        assert_eq!(failed.detail, "no port named \"\"");
         assert!(engine.wire.try_recv().is_err(), "nothing goes out");
     }
 
@@ -3036,7 +3060,7 @@ mod tests {
         assert_eq!(l.address, Some(wire_address(&Address::Station(id("NJ7P")))));
         assert_eq!(
             l.ports,
-            Vec::<u32>::new(),
+            Vec::<String>::new(),
             "a circuit above the links has no port"
         );
     }
@@ -3288,7 +3312,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(200)).await;
         };
         assert_eq!(learned.neighbour, Some(wire_station(&id("N7LEM"))));
-        assert_eq!(learned.port, 1);
+        assert_eq!(learned.port, "vhf");
         assert_eq!(learned.alias.map(|a| a.alias), Some("NODEA".into()));
         // (200 * 255 + 128) / 256 = 199: A's own entry for N7LEM is
         // not in its broadcast; B's route is the neighbour's own.
@@ -3337,7 +3361,11 @@ mod tests {
             panic!("expected Established on A, got {:?}", established_a.message);
         };
         assert_eq!(e.protocol, usession::Protocol::Netrom as i32);
-        assert_eq!(e.port, None, "a circuit above the links has no port");
+        assert_eq!(
+            e.port.as_deref(),
+            Some("vhf"),
+            "the port the circuit's frames arrived on"
+        );
         assert_eq!(
             e.remote,
             Some(wire_address(&Address::Station(id("VK2DOT"))))
@@ -3358,7 +3386,10 @@ mod tests {
             panic!("expected Established on B, got {:?}", established_b.message);
         };
         assert_eq!(e.protocol, usession::Protocol::Netrom as i32);
-        assert_eq!(e.port, None);
+        assert_eq!(
+            e.port, None,
+            "a circuit this node placed rides whatever link its next hop is on"
+        );
         assert_eq!(e.remote, Some(wire_address(&Address::Station(id("N7LEM")))));
         assert_eq!(
             e.local,
@@ -3401,14 +3432,15 @@ mod tests {
             ))
         );
 
-        // Both show the circuit, on no port.
+        // Both show the circuit: A took it on the port its frames
+        // arrived on, B placed it and rides whatever its next hop is on.
         let status = on_a.status(StatusRequest {}).await.unwrap().into_inner();
         assert_eq!(status.circuits.len(), 1);
         assert_eq!(
             status.circuits[0].protocol,
             usession::Protocol::Netrom as i32
         );
-        assert_eq!(status.circuits[0].port, None);
+        assert_eq!(status.circuits[0].port.as_deref(), Some("vhf"));
         assert!(status.circuits[0].inbound);
 
         // B hangs up; A hears the close.
@@ -3921,7 +3953,7 @@ mod tests {
         );
         engine.switch.route_frame(VHF, &ui.encode());
         let message = next_message(&mut heard).await;
-        assert_eq!(message.port, 1);
+        assert_eq!(message.port, "vhf");
         assert_eq!(
             message.addressing,
             Some(usession::message::Addressing::Ax25(
@@ -3961,7 +3993,7 @@ mod tests {
         let mut client = client(&engine).await;
         client
             .send_msg(SendMsgRequest {
-                port: 1,
+                port: "vhf".to_owned(),
                 addressing: Some(usession::send_msg_request::Addressing::Ax25(
                     usession::Ax25Datagram {
                         src: Some(wire_station(&id("NJ7P"))),
@@ -3994,7 +4026,7 @@ mod tests {
         // The PID given goes on the frame.
         client
             .send_msg(SendMsgRequest {
-                port: 1,
+                port: "vhf".to_owned(),
                 addressing: Some(usession::send_msg_request::Addressing::Ax25(
                     usession::Ax25Datagram {
                         src: Some(wire_station(&id("NJ7P"))),
@@ -4018,7 +4050,7 @@ mod tests {
         );
         let not_a_byte = client
             .send_msg(SendMsgRequest {
-                port: 1,
+                port: "vhf".to_owned(),
                 addressing: Some(usession::send_msg_request::Addressing::Ax25(
                     usession::Ax25Datagram {
                         src: Some(wire_station(&id("NJ7P"))),
@@ -4037,7 +4069,7 @@ mod tests {
 
         let refused = client
             .send_msg(SendMsgRequest {
-                port: 1,
+                port: "vhf".to_owned(),
                 addressing: Some(usession::send_msg_request::Addressing::Ax25(
                     usession::Ax25Datagram {
                         src: Some(wire_station(&id("K7ABC"))),
@@ -4052,7 +4084,7 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(refused.code(), tonic::Code::InvalidArgument);
-        assert_eq!(refused.message(), "K7ABC is not an address of port 1");
+        assert_eq!(refused.message(), "K7ABC is not an address of port vhf");
         assert!(
             engine.wire.try_recv().is_err(),
             "nothing goes out as somebody else"
@@ -4060,7 +4092,7 @@ mod tests {
 
         let no_port = client
             .send_msg(SendMsgRequest {
-                port: 9,
+                port: "uhf".to_owned(),
                 addressing: Some(usession::send_msg_request::Addressing::Ax25(
                     usession::Ax25Datagram {
                         src: Some(wire_station(&id("NJ7P"))),
@@ -4074,8 +4106,11 @@ mod tests {
             })
             .await
             .unwrap_err();
-        assert_eq!(no_port.code(), tonic::Code::NotFound);
-        assert_eq!(no_port.message(), "no port 9");
+        assert_eq!(no_port.code(), tonic::Code::InvalidArgument);
+        assert_eq!(
+            no_port.message(),
+            "there is no port named \"uhf\"; the ports are vhf"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -4215,7 +4250,7 @@ mod tests {
 
     fn arngll_send(dst: &str, payload: &[u8]) -> SendMsgRequest {
         SendMsgRequest {
-            port: 1,
+            port: "vhf".to_owned(),
             addressing: Some(usession::send_msg_request::Addressing::Arngll(
                 usession::ArngllDatagram {
                     src: Some(usession::HamAddress {
@@ -4626,7 +4661,7 @@ mod tests {
             .monitor(usession::MonitorRequest {
                 heard: true,
                 frames: true,
-                ports: vec![1],
+                ports: vec!["vhf".to_owned()],
                 protocols: vec![],
                 stations: vec![],
             })
@@ -4655,7 +4690,7 @@ mod tests {
         assert_eq!(
             event.event,
             Some(usession::event::Event::Frame(usession::MonitoredFrame {
-                port: 1,
+                port: "vhf".to_owned(),
                 src: Some(wire_station(&id("N7LEM"))),
                 dst: Some(wire_station(&id("APRS"))),
                 via: vec![wire_station(&id("WIDE1-1"))],
@@ -4677,13 +4712,13 @@ mod tests {
             panic!("expected Heard, got {:?}", event.event);
         };
         assert_eq!(h.station, Some(wire_station(&id("N7LEM"))));
-        assert_eq!(h.port, 1);
+        assert_eq!(h.port, "vhf");
         assert!(h.digipeated, "it reached us through WIDE1-1");
 
         // A frame transmitted: reported as ours.
         client
             .send_msg(SendMsgRequest {
-                port: 1,
+                port: "vhf".to_owned(),
                 addressing: Some(usession::send_msg_request::Addressing::Ax25(
                     usession::Ax25Datagram {
                         src: Some(wire_station(&id("NJ7P"))),
@@ -5070,7 +5105,6 @@ mod tests {
         assert_eq!(
             ports.ports,
             [usession::Port {
-                port: 1,
                 name: "vhf".into(),
                 station: Some(wire_station(&id("NJ7P"))),
                 modem: "tw".into(),

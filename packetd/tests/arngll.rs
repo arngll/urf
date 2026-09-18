@@ -116,7 +116,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
             "--protocol",
             "arngll",
             "--port",
-            "1",
+            "vhf",
             "--seconds",
             "20",
             "--sessions",
@@ -139,7 +139,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
             "--protocol",
             "arngll",
             "--port",
-            "1",
+            "vhf",
             "--msg",
             "hello from B",
             "--sessions",
@@ -149,7 +149,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
         .expect("run call");
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
-        output.status.success() && stderr.contains("acknowledged by N7LEM on port 1, try 1"),
+        output.status.success() && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
         "B's message was not acknowledged:\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
@@ -160,7 +160,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
     assert!(
         wait_for_line(
             &recv_log,
-            "ARNGLL VK2DOT > N7LEM on port 1: hello from B",
+            "ARNGLL VK2DOT > N7LEM on port vhf: hello from B",
             Duration::from_secs(5)
         ),
         "the message did not reach A's receiver: {}\nA:\n{}",
@@ -185,7 +185,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
             "--protocol",
             "arngll",
             "--port",
-            "1",
+            "vhf",
             "--relay",
             "VK3XX",
             "--msg",
@@ -197,7 +197,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
         .expect("run call");
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
-        output.status.success() && stderr.contains("acknowledged by N7LEM on port 1, try 1"),
+        output.status.success() && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
         "B's message through C was not acknowledged:\nstderr: {stderr}\nB:\n{}\nC:\n{}",
         tail(&dir.join("b.log")),
         tail(&dir.join("c.log"))
@@ -205,7 +205,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
     assert!(
         wait_for_line(
             &recv_log,
-            "ARNGLL VK2DOT > N7LEM via VK3XX outbound on port 1: hello via C",
+            "ARNGLL VK2DOT > N7LEM via VK3XX outbound on port vhf: hello via C",
             Duration::from_secs(5)
         ),
         "the message did not reach A's receiver through C: {}\nA:\n{}\nC:\n{}",
@@ -271,7 +271,7 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
             "--protocol",
             "arngll",
             "--port",
-            "1",
+            "vhf",
             "--seconds",
             "20",
             "--sessions",
@@ -294,7 +294,7 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
                 "--protocol",
                 "arngll",
                 "--port",
-                "1",
+                "vhf",
                 "--msg",
                 text,
                 "--sessions",
@@ -308,7 +308,7 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
     let output = send("VK2DOT", b_port, "sealed by B");
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
-        output.status.success() && stderr.contains("acknowledged by N7LEM on port 1, try 1"),
+        output.status.success() && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
         "B's message was not acknowledged:\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
@@ -316,7 +316,7 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
     assert!(
         wait_for_line(
             &recv_log,
-            "ARNGLL VK2DOT > N7LEM on port 1: sealed by B",
+            "ARNGLL VK2DOT > N7LEM on port vhf: sealed by B",
             Duration::from_secs(5)
         ),
         "B's message did not reach A's receiver: {}\nA:\n{}",

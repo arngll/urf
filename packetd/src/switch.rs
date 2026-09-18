@@ -600,6 +600,22 @@ impl Handle {
         self.ports.get(&id)
     }
 
+    /// The name the operator gave a port, which is what the session
+    /// interface calls it.
+    pub(crate) fn port_name(&self, id: port::Id) -> String {
+        self.ports
+            .get(&id)
+            .map_or_else(String::new, |mac| mac.name().to_owned())
+    }
+
+    /// The port a name stands for, of those this engine offers.
+    pub(crate) fn port_named(&self, name: &str) -> Option<port::Id> {
+        self.ports
+            .iter()
+            .find(|(_, mac)| mac.name() == name)
+            .map(|(&id, _)| id)
+    }
+
     /// Every port the engine offers, as `Ports` reports them.
     pub(crate) fn port_list(&self) -> Vec<port::Description> {
         self.ports

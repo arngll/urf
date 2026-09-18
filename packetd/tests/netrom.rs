@@ -285,7 +285,7 @@ fn a_link_to_the_node_from_a_station_that_is_not_a_neighbour_is_greeted_before_i
             "--protocol",
             "ax25",
             "--port",
-            "1",
+            "vhf",
             "--sessions",
             &nodes.b_sessions,
             "--seconds",
@@ -409,7 +409,7 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
             tokio::time::sleep(Duration::from_millis(200)).await;
         };
         assert_eq!(to_a.neighbour, Some(station("VK2DOT")));
-        assert_eq!(to_a.port, 1);
+        assert_eq!(to_a.port, "uhf", "C reaches its neighbour on its own port");
         assert_eq!(
             to_a.hops, None,
             "NODES says how good a route is, not how long it is"

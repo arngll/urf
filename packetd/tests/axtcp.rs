@@ -94,7 +94,7 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
             "--protocol",
             "ax25",
             "--port",
-            "1",
+            "tcp",
             "--sessions",
             &format!("http://127.0.0.1:{b_sessions}"),
             "--seconds",
