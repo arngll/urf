@@ -3055,10 +3055,12 @@ mod tests {
                 address: address(),
                 tls: None,
                 srp: false,
+                service: "telnet".to_owned(),
             }),
             usession::listen_request::Listen::Ssh(usession::SshListen {
                 address: address(),
                 host_key: String::new(),
+                service: "ssh".to_owned(),
             }),
         ] {
             let refused = client
