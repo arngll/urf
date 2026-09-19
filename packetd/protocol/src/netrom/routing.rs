@@ -616,11 +616,15 @@ pub struct Table<P> {
     /// This node's own entry, or an application's, has changed since
     /// the neighbours were last told what is new.
     own_new: bool,
+    /// The alias the node was configured with, which an application
+    /// advertising one replaces and withdrawing it restores.
+    configured: Alias,
 }
 
 impl<P: Copy + Ord + fmt::Debug> Table<P> {
     pub fn new(params: Params) -> Self {
         Self {
+            configured: params.alias,
             params,
             neighbors: BTreeMap::new(),
             destinations: BTreeMap::new(),
@@ -652,7 +656,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// No longer answered to.
     pub fn withdraw(&mut self, callsign: station::Id) {
         if callsign == self.params.node {
-            self.params.alias = Alias::BLANK;
+            self.params.alias = self.configured;
         } else {
             self.applications.remove(&callsign);
         }
@@ -1285,6 +1289,34 @@ mod tests {
 
     fn alias(s: &str) -> Alias {
         Alias::new(s).unwrap()
+    }
+
+    #[test]
+    fn withdrawing_an_application_leaves_the_node_the_alias_it_was_configured_with() {
+        let node = id("W5RLY");
+        let mut table: Table<u8> = Table::new(Params {
+            node,
+            alias: alias("RELAY"),
+            obsolescence_init: 6,
+            min_quality: 10,
+            max_destinations: 100,
+            inp3: None,
+        });
+        assert_eq!(table.params().alias, alias("RELAY"));
+
+        table.advertise(node, alias("NODE"), q(200));
+        assert_eq!(
+            table.params().alias,
+            alias("NODE"),
+            "an application advertising one for the node's own callsign replaces it"
+        );
+
+        table.withdraw(node);
+        assert_eq!(
+            table.params().alias,
+            alias("RELAY"),
+            "and withdrawing it leaves the configured alias, not nothing"
+        );
     }
 
     fn q(n: u8) -> Quality {
@@ -1992,7 +2024,11 @@ mod tests {
             ]
         );
         t.withdraw(id("NJ7P"));
-        assert_eq!(t.params().alias, Alias::BLANK);
+        assert_eq!(
+            t.params().alias,
+            alias("NJ7P"),
+            "withdrawing it leaves the alias the node was configured with"
+        );
         assert!(t.is_local(id("NJ7P")), "the node is still itself");
     }
 

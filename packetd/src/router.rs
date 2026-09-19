@@ -236,6 +236,9 @@ impl Handle {
 pub(crate) struct Setup {
     pub(crate) switch: switch::Handle,
     pub(crate) node: station::Id,
+    /// The name this node is known by, from its configuration.  An
+    /// application that advertises one of its own replaces it.
+    pub(crate) alias: Alias,
     pub(crate) config: NetromConfig,
     /// Each port's NET/ROM policy.
     pub(crate) ports: BTreeMap<port::Id, PortNetrom>,
@@ -405,7 +408,7 @@ impl Router {
         let config = setup.config;
         let mut table = Table::new(protocol::netrom::routing::Params {
             node: setup.node,
-            alias: Alias::BLANK,
+            alias: setup.alias,
             obsolescence_init: config.obsolescence_init,
             min_quality: config.min_quality,
             max_destinations: usize::from(config.max_destinations),
@@ -1496,6 +1499,7 @@ mod tests {
         let setup = Setup {
             switch,
             node: station::Id::try_from("NJ7P-1").expect("a station"),
+            alias: Alias::BLANK,
             config: NetromConfig {
                 callsign: None,
                 quality: Quality::new(192).expect("a quality"),

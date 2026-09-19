@@ -2009,6 +2009,7 @@ mod tests {
         let (router, _thread) = crate::router::start(crate::router::Setup {
             switch: switch.clone(),
             node: id(call),
+            alias: protocol::netrom::routing::Alias::BLANK,
             config: crate::config::NetromConfig {
                 callsign: None,
                 quality: Quality::new(200).unwrap(),

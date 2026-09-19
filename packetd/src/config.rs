@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use protocol::Callsign;
 use protocol::hamaddr::HamAddr;
-use protocol::netrom::routing::Quality;
+use protocol::netrom::routing::{Alias, Quality};
 use protocol::netrom::transport::Window;
 use protocol::rose::address::RoseAddress;
 use protocol::rose::neighbour::MaxCalls;
@@ -274,6 +274,10 @@ impl Default for Ax25Params {
 pub(crate) struct NodeConfig {
     pub(crate) callsign: Callsign,
     pub(crate) hamaddr: HamAddr,
+    /// The name this node is known by on the air, as LinBPQ's
+    /// NODEALIAS is.  Blank when it names none, in which case only an
+    /// application that advertises one gives the node a name.
+    pub(crate) alias: Alias,
     /// Enable OpenTelemetry metrics export.  Default false.
     pub(crate) telemetry: bool,
     /// Maximum number of concurrent AX.25 links.  Default 1024.
@@ -928,6 +932,20 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
             reason: e.to_string(),
         })?;
 
+    let alias = match children
+        .get("alias")
+        .and_then(|n| n.get(0))
+        .and_then(|v| v.as_string())
+    {
+        Some(text) => Alias::new(text).ok_or_else(|| ConfigError::InvalidValue {
+            node: "node".into(),
+            field: "alias",
+            value: text.to_owned(),
+            reason: "an alias is one to six characters".into(),
+        })?,
+        None => Alias::BLANK,
+    };
+
     let telemetry = children
         .get("telemetry")
         .and_then(|n| n.get(0))
@@ -942,6 +960,7 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
     Ok(NodeConfig {
         callsign,
         hamaddr,
+        alias,
         telemetry,
         max_links,
     })
@@ -2136,6 +2155,33 @@ mod tests {
             assert_eq!(modulation.baud_rate().get(), baud, "{spelled}");
             assert_eq!(modulation.to_string(), spelled);
         }
+    }
+
+    #[test]
+    fn a_node_names_the_alias_it_is_known_by_and_has_none_unless_it_does() {
+        let config = Config::parse(MINIMAL_CONFIG).expect("the minimal config parses");
+        assert_eq!(
+            config.node.alias,
+            Alias::BLANK,
+            "a node that names no alias advertises none"
+        );
+
+        let named = MINIMAL_CONFIG.replace(
+            "    hamaddr \"VK3XX\"",
+            "    hamaddr \"VK3XX\"\n    alias \"RELAY\"",
+        );
+        let config = Config::parse(&named).expect("an alias parses");
+        assert_eq!(config.node.alias, Alias::new("RELAY").unwrap());
+    }
+
+    #[test]
+    fn an_alias_of_seven_characters_is_refused() {
+        let named = MINIMAL_CONFIG.replace(
+            "    hamaddr \"VK3XX\"",
+            "    hamaddr \"VK3XX\"\n    alias \"TOOLONG\"",
+        );
+        let err = Config::parse(&named).expect_err("seven characters is too many");
+        assert!(err.to_string().contains("alias"), "{err}");
     }
 
     const MINIMAL_CONFIG: &str = r#"
