@@ -7,8 +7,8 @@ use crate::aprs::digi::DigiConfig;
 /// Complete APRS system configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// APRS callsign (with SSID).
-    pub call: String,
+    /// APRS station ID (with SSID).
+    pub id: String,
     /// Destination address for our beacons (e.g., "APBPQx").
     pub dst: String,
     pub ports: Vec<String>,
@@ -26,7 +26,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            call: String::new(),
+            id: String::new(),
             dst: "APBPQR".to_string(),
             ports: Vec::new(),
             rx_only: false,

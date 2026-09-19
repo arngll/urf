@@ -25,8 +25,8 @@ const APRS_CHANNEL_CAPACITY: usize = 64;
 /// A station overview entry returned by [`AprsHandle::query_overview`].
 #[derive(Debug, Clone)]
 pub struct OverviewEntry {
-    /// Station callsign.
-    pub call: String,
+    /// Station ID.
+    pub id: String,
     /// Position as a formatted string (e.g., "41.7147, -72.7272"), or "n/a".
     pub position: String,
     /// Number of packets received.
@@ -40,8 +40,8 @@ pub struct OverviewEntry {
 /// A station list entry with symbol and timing data.
 #[derive(Debug, Clone)]
 pub struct StationListEntry {
-    /// Station callsign.
-    pub call: String,
+    /// Station ID.
+    pub id: String,
     /// Human-readable symbol name.
     pub symbol_name: String,
     /// APRS symbol table character (`/` or `\`).
@@ -63,8 +63,8 @@ pub struct StationListEntry {
 /// Detailed information for a single station.
 #[derive(Debug, Clone)]
 pub struct StationDetail {
-    /// Station callsign.
-    pub call: String,
+    /// Station ID.
+    pub id: String,
     /// Latitude, if known.
     pub lat: Option<f64>,
     /// Longitude, if known.
@@ -97,8 +97,8 @@ pub struct TrackEntry {
 /// An APRS data export entry (for the text export endpoint).
 #[derive(Debug, Clone)]
 pub struct DataExportEntry {
-    /// Station callsign.
-    pub call: String,
+    /// Station ID.
+    pub id: String,
     /// Latitude.
     pub lat: f64,
     /// Longitude.
@@ -121,8 +121,8 @@ pub struct AprsCommandData {
 /// An individual station entry for the APRS command output.
 #[derive(Debug, Clone)]
 pub struct AprsCommandStation {
-    /// Station callsign.
-    pub call: String,
+    /// Station ID.
+    pub id: String,
     /// Position (lat, lon), if known.
     pub pos: Option<(f64, f64)>,
     /// Packet count.
@@ -263,7 +263,7 @@ fn build_overview(engine: &Engine) -> Vec<OverviewEntry> {
                 None => "n/a".to_string(),
             };
             OverviewEntry {
-                call: st.call.clone(),
+                id: st.id.clone(),
                 position,
                 packet_count: st.packet_count,
                 last_port: st.last_port.clone(),
@@ -300,7 +300,7 @@ fn build_station_list(engine: &Engine, filter: Option<&str>) -> Vec<StationListE
             let (sym_table, sym_code) =
                 st.symbol.map(|s| (s.table as char, s.code as char)).unwrap_or(('/', ' '));
             StationListEntry {
-                call: st.call.clone(),
+                id: st.id.clone(),
                 symbol_name: sym_name.to_string(),
                 symbol_table: sym_table,
                 symbol_code: sym_code,
@@ -319,7 +319,7 @@ fn build_station_detail(engine: &Engine, call: &str) -> Option<StationDetail> {
     let st = engine.stations.get(call)?;
     let now = unix_now();
     Some(StationDetail {
-        call: st.call.clone(),
+        id: st.id.clone(),
         lat: st.pos.as_ref().map(|p| p.lat),
         lon: st.pos.as_ref().map(|p| p.lon),
         comment: st.last_comment.clone(),
@@ -356,7 +356,7 @@ fn build_data_export(engine: &Engine) -> Vec<DataExportEntry> {
         .filter_map(|st| {
             let pos = st.pos.as_ref()?;
             Some(DataExportEntry {
-                call: st.call.clone(),
+                id: st.id.clone(),
                 lat: pos.lat,
                 lon: pos.lon,
                 comment: st.last_comment.clone(),
@@ -373,7 +373,7 @@ fn build_command_data(engine: &Engine) -> AprsCommandData {
         .iter()
         .take(20)
         .map(|st| AprsCommandStation {
-            call: st.call.clone(),
+            id: st.id.clone(),
             pos: st.pos.as_ref().map(|p| (p.lat, p.lon)),
             packet_count: st.packet_count,
             last_port: st.last_port.clone(),
@@ -471,7 +471,7 @@ async fn run_aprs_task(
                     AprsCommand::IsLine(line) => {
                         let now = unix_now();
                         let cfg = engine.config();
-                        let src = cfg.call.clone();
+                        let src = cfg.id.clone();
                         let dst = cfg.dst.clone();
                         let actions = engine.process_is_packet(&line, now);
                         dispatch_actions(actions, &src, &dst, connector.as_ref(), &aprs_is_tx).await;
@@ -482,7 +482,7 @@ async fn run_aprs_task(
             _ = tick.tick() => {
                 let now = unix_now();
                 let cfg = engine.config();
-                let src = cfg.call.clone();
+                let src = cfg.id.clone();
                 let dst = cfg.dst.clone();
                 let actions = engine.tick_second(now);
                 dispatch_actions(actions, &src, &dst, connector.as_ref(), &aprs_is_tx).await;
@@ -496,7 +496,7 @@ async fn run_aprs_task(
                         &src.to_string(), &dst.to_string(), &path, &payload, &port, when,
                     );
                     let cfg = engine.config();
-                    let (own, to) = (cfg.call.clone(), cfg.dst.clone());
+                    let (own, to) = (cfg.id.clone(), cfg.dst.clone());
                     dispatch_actions(actions, &own, &to, connector.as_ref(), &aprs_is_tx).await;
                 }
                 Ok(Datagram::Ui { .. } | Datagram::Arngll { .. }) => {}
@@ -533,7 +533,7 @@ mod tests {
 
     fn test_config() -> Config {
         Config {
-            call: "N0CALL-5".to_string(),
+            id: "N0CALL-5".to_string(),
             beacon: Some(crate::aprs::config::AprsBeacon {
                 interval: 60,
                 ..crate::aprs::config::AprsBeacon::new(crate::aprs::config::Position {
@@ -577,7 +577,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         };
         assert_eq!(overview.len(), 1);
-        assert_eq!(overview[0].call, "W1AW");
+        assert_eq!(overview[0].id, "W1AW");
         assert_eq!(overview[0].last_port, "vhf0");
         assert_eq!(overview[0].packet_count, 1);
         assert_eq!(overview[0].position, "42.0000, -72.0000");

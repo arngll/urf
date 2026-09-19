@@ -107,7 +107,7 @@ impl Engine {
             a.ports.clone()
         };
         let aprs_config = Config {
-            call: aprs_call.clone(),
+            id: aprs_call.clone(),
             dst: a.dest.clone(),
             ports,
             rx_only: a.rx_only,
@@ -127,7 +127,7 @@ impl Engine {
 
     pub fn new(config: Config) -> Self {
         let max_stations = config.max_stations;
-        let enabled = !config.call.is_empty();
+        let enabled = !config.id.is_empty();
         Self {
             config,
             stations: StationDb::with_limits(max_stations, 12 * 3600),
@@ -194,7 +194,7 @@ impl Engine {
 
         // Handle messages addressed to us
         if let Payload::Message(ref msg) = payload
-            && msg.addressee.eq_ignore_ascii_case(&self.config.call)
+            && msg.addressee.eq_ignore_ascii_case(&self.config.id)
         {
             let msg_actions =
                 self.messages.process_incoming_message(source, &msg.text, msg.msg_no.as_deref());
@@ -223,8 +223,7 @@ impl Engine {
 
         // Gate RF → IS
         let info_str = String::from_utf8_lossy(info);
-        if let Some(is_line) = gate::gate_rf_to_is(source, dst, path, &info_str, &self.config.call)
-        {
+        if let Some(is_line) = gate::gate_rf_to_is(source, dst, path, &info_str, &self.config.id) {
             actions.push(Action::SendToIs { line: is_line });
         }
 
@@ -296,7 +295,7 @@ impl Engine {
             return actions;
         }
 
-        let my_id = &self.config.call;
+        let my_id = &self.config.id;
 
         let mut should_gate = false;
         let mut gate_port: Option<String> = None;
@@ -315,7 +314,7 @@ impl Engine {
 
             // Check sender not recently heard on RF
             let sender_on_rf = self.stations.iter().any(|s| {
-                s.call.eq_ignore_ascii_case(&source)
+                s.id.eq_ignore_ascii_case(&source)
                     && !s.last_port.is_empty()
                     && now.saturating_sub(s.last_heard) < GATE_TIME_LIMIT
             });
@@ -325,7 +324,7 @@ impl Engine {
 
             // Check addressee heard on RF
             let addr_station = self.stations.iter().find(|s| {
-                s.call.eq_ignore_ascii_case(addressee)
+                s.id.eq_ignore_ascii_case(addressee)
                     && !s.last_port.is_empty()
                     && now.saturating_sub(s.last_heard) < GATE_TIME_LIMIT
             });
@@ -350,7 +349,7 @@ impl Engine {
                 let stn = self
                     .stations
                     .iter()
-                    .find(|s| s.call.eq_ignore_ascii_case(&source) && !s.last_port.is_empty());
+                    .find(|s| s.id.eq_ignore_ascii_case(&source) && !s.last_port.is_empty());
                 if let Some(s) = stn {
                     gate_port = Some(s.last_port.clone());
                 }
@@ -531,7 +530,7 @@ impl Engine {
                 self.beacon_timer = 0;
                 let info = beacon::format_position_beacon(beacon);
                 let is_line = beacon::format_tnc2_line(
-                    &self.config.call,
+                    &self.config.id,
                     &self.config.dst,
                     &beacon.path,
                     &info,
@@ -571,7 +570,7 @@ impl Engine {
                 );
                 let path = self.config.beacon.as_ref().map(|b| b.path.as_slice()).unwrap_or(&[]);
                 let is_line =
-                    beacon::format_tnc2_line(&self.config.call, &self.config.dst, path, &info);
+                    beacon::format_tnc2_line(&self.config.id, &self.config.dst, path, &info);
                 actions.push(Action::SendToIs { line: is_line });
             }
         }
@@ -638,7 +637,7 @@ mod tests {
 
     fn test_config() -> Config {
         Config {
-            call: "N0CALL-5".to_string(),
+            id: "N0CALL-5".to_string(),
             ports: vec!["vhf0".to_owned()],
             beacon: Some(AprsBeacon {
                 interval: 60,
@@ -702,7 +701,7 @@ mod tests {
     #[test]
     fn test_engine_tick_beacon() {
         let config = Config {
-            call: "N0CALL".to_string(),
+            id: "N0CALL".to_string(),
             beacon: Some(AprsBeacon {
                 interval: 2,
                 ..AprsBeacon::new(Position { lat: 42.0, lon: -72.0 })
@@ -970,7 +969,7 @@ mod tests {
 
     #[test]
     fn test_handle_query_rx_only() {
-        let config = Config { call: "N0CALL".to_string(), rx_only: true, ..Default::default() };
+        let config = Config { id: "N0CALL".to_string(), rx_only: true, ..Default::default() };
         let engine = Engine::new(config);
         let actions = engine.handle_query("APRS?");
         assert!(actions.is_empty(), "RX-only engine should not respond to queries");
@@ -993,7 +992,7 @@ mod tests {
 
     #[test]
     fn test_status_beacon_hourly() {
-        let config = Config { call: "N0CALL".to_string(), ..Default::default() };
+        let config = Config { id: "N0CALL".to_string(), ..Default::default() };
         let mut engine = Engine::new(config);
         // Tick for STATUS_BEACON_INTERVAL seconds
         let mut found_status = false;

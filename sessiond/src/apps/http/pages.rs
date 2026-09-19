@@ -50,7 +50,7 @@ pub struct ProfileEntry {
 /// Entry for the main APRS station overview.
 #[derive(Debug, Clone)]
 pub struct AprsEntry {
-    pub call: String,
+    pub id: String,
     pub position: String,
     pub packet_count: u32,
     pub last_port: String,
@@ -346,7 +346,7 @@ pub fn page_aprs_overview(node_id: &str, stations: &[AprsEntry]) -> Markup {
             } @else {
                 @for st in stations {
                     tr {
-                        td { a href=(format!("/aprs/station/{}", st.call)) { (st.call) } }
+                        td { a href=(format!("/aprs/station/{}", st.id)) { (st.id) } }
                         td { (st.position) }
                         td { (st.packet_count) }
                         td { (st.last_port) }
@@ -766,7 +766,7 @@ mod tests {
     #[test]
     fn aprs_overview_with_entries() {
         let entries = vec![AprsEntry {
-            call: "W1AW-9".into(),
+            id: "W1AW-9".into(),
             position: "41.7148N 072.7274W".into(),
             packet_count: 15,
             last_port: "udp0".to_owned(),

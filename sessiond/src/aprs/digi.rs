@@ -58,13 +58,13 @@ pub enum DigiResult {
 /// A single digipeater hop in the path.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DigiHop {
-    pub call: String,
+    pub id: String,
     pub has_been_repeated: bool,
 }
 
 impl DigiHop {
-    pub fn new(call: &str, repeated: bool) -> Self {
-        Self { call: call.to_string(), has_been_repeated: repeated }
+    pub fn new(id: &str, repeated: bool) -> Self {
+        Self { id: id.to_string(), has_been_repeated: repeated }
     }
 }
 
@@ -86,10 +86,10 @@ pub fn try_aprs_digi(config: &DigiConfig, path: &[DigiHop], rx_port: &str) -> Di
     };
 
     let hop = &path[next_hop_idx];
-    let hop_upper = hop.call.to_uppercase();
+    let hop_upper = hop.id.to_uppercase();
 
     // Check standard alias (exact match)
-    if config.standard_aliases.iter().any(|a| a.eq_ignore_ascii_case(&hop.call))
+    if config.standard_aliases.iter().any(|a| a.eq_ignore_ascii_case(&hop.id))
         || hop_upper == config.my_id.to_uppercase()
     {
         let mut new_path = path.to_vec();
@@ -215,9 +215,9 @@ mod tests {
             DigiResult::Digipeat { path, ports } => {
                 // Should have: N0CALL* WIDE2-1
                 assert_eq!(path.len(), 2);
-                assert_eq!(path[0].call, "N0CALL");
+                assert_eq!(path[0].id, "N0CALL");
                 assert!(path[0].has_been_repeated);
-                assert_eq!(path[1].call, "WIDE2-1");
+                assert_eq!(path[1].id, "WIDE2-1");
                 assert!(!path[1].has_been_repeated);
                 assert_eq!(ports, ["vhf0"]);
             }
@@ -233,9 +233,9 @@ mod tests {
             DigiResult::Digipeat { path, .. } => {
                 // W1AW*, N0CALL*, WIDE2-0*
                 assert_eq!(path.len(), 3);
-                assert_eq!(path[1].call, "N0CALL");
+                assert_eq!(path[1].id, "N0CALL");
                 assert!(path[1].has_been_repeated);
-                assert_eq!(path[2].call, "WIDE2-0");
+                assert_eq!(path[2].id, "WIDE2-0");
                 assert!(path[2].has_been_repeated);
             }
             _ => panic!("Expected Digipeat"),
@@ -250,7 +250,7 @@ mod tests {
             DigiResult::Digipeat { path, .. } => {
                 // No call insertion, just decrement: FLOOD2-1
                 assert_eq!(path.len(), 1);
-                assert_eq!(path[0].call, "FLOOD2-1");
+                assert_eq!(path[0].id, "FLOOD2-1");
                 assert!(!path[0].has_been_repeated);
             }
             _ => panic!("Expected Digipeat"),
@@ -263,7 +263,7 @@ mod tests {
         let path = vec![DigiHop::new("FLOOD2-1", false)];
         match try_aprs_digi(&config, &path, "vhf0") {
             DigiResult::Digipeat { path, .. } => {
-                assert_eq!(path[0].call, "FLOOD2-0");
+                assert_eq!(path[0].id, "FLOOD2-0");
                 assert!(path[0].has_been_repeated);
             }
             _ => panic!("Expected Digipeat"),

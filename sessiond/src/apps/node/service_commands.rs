@@ -247,7 +247,7 @@ async fn status(aprs: &AprsHandle) -> command::AprsData {
         .stations
         .into_iter()
         .filter_map(|st| {
-            let id = station::Id::parse(&st.call).ok()?;
+            let id = station::Id::parse(&st.id).ok()?;
             Some(command::AprsStation {
                 id,
                 pos: st.pos,

@@ -191,7 +191,7 @@ async fn handle_aprs(State(state): State<HttpState>) -> Result<impl IntoResponse
     let entries: Vec<pages::AprsEntry> = overview
         .into_iter()
         .map(|e| pages::AprsEntry {
-            call: e.call,
+            id: e.id,
             position: e.position,
             packet_count: e.packet_count,
             last_port: e.last_port,
@@ -353,7 +353,7 @@ async fn handle_aprsdata_txt(State(state): State<HttpState>) -> Result<Response,
     };
     let mut out = String::new();
     for e in entries {
-        out.push_str(&format!("{}|{:.6}|{:.6}|0|0|0|{}\n", e.call, e.lat, e.lon, e.comment));
+        out.push_str(&format!("{}|{:.6}|{:.6}|0|0|0|{}\n", e.id, e.lat, e.lon, e.comment));
     }
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
@@ -377,7 +377,7 @@ async fn handle_aisdata_txt(State(state): State<HttpState>) -> Result<Response, 
         // AIS format: MMSI|name|lat|lon|course|speed|type|comment
         out.push_str(&format!(
             "{}|{}|{:.6}|{:.6}|0|0|AIS|{}\n",
-            e.call, e.call, e.lat, e.lon, e.comment,
+            e.id, e.id, e.lat, e.lon, e.comment,
         ));
     }
     Ok(Response::builder()
@@ -418,7 +418,7 @@ async fn handle_aprs_station(
     let html = match detail {
         Some(st) => {
             let info = StationInfo {
-                call: st.call,
+                call: st.id,
                 lat: st.lat,
                 lon: st.lon,
                 comment: st.comment,
@@ -458,7 +458,7 @@ async fn handle_aprs_stations(
     let entries: Vec<aprs_pages::StationListEntry> = stations
         .into_iter()
         .map(|st| aprs_pages::StationListEntry {
-            call: st.call,
+            call: st.id,
             symbol_name: st.symbol_name,
             symbol_table: st.symbol_table,
             symbol_code: st.symbol_code,

@@ -18,7 +18,7 @@ const MAX_POSITION_HISTORY: usize = 50;
 /// A tracked APRS station.
 #[derive(Debug, Clone)]
 pub struct Station {
-    pub call: String,
+    pub id: String,
     pub pos: Option<Position>,
     pub symbol: Option<Symbol>,
     pub course_speed: Option<CourseSpeed>,
@@ -33,9 +33,9 @@ pub struct Station {
 }
 
 impl Station {
-    fn new(call: &str, now: u64) -> Self {
+    fn new(id: &str, now: u64) -> Self {
         Self {
-            call: call.to_string(),
+            id: id.to_string(),
             pos: None,
             symbol: None,
             course_speed: None,
@@ -283,7 +283,7 @@ mod tests {
         let mut db = StationDb::new();
         db.process_packet("A", &pos_payload(1.0, 1.0), "vhf0", 100);
         db.process_packet("B", &pos_payload(2.0, 2.0), "vhf0", 200);
-        let calls: Vec<&str> = db.iter().map(|s| s.call.as_str()).collect();
+        let calls: Vec<&str> = db.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(calls.len(), 2);
     }
 
@@ -332,8 +332,8 @@ mod tests {
         db.process_packet("NEW", &pos_payload(3.0, 3.0), "vhf0", 300);
         let all = db.all_stations();
         assert_eq!(all.len(), 3);
-        assert_eq!(all[0].call, "NEW");
-        assert_eq!(all[1].call, "MID");
-        assert_eq!(all[2].call, "OLD");
+        assert_eq!(all[0].id, "NEW");
+        assert_eq!(all[1].id, "MID");
+        assert_eq!(all[2].id, "OLD");
     }
 }
