@@ -630,10 +630,11 @@ impl Rose {
         called: station::Id,
         attachment: Attachment,
     ) {
-        // Our own address is served here.  There is no route to
-        // ourselves, and a call that found one would go out only to
-        // come straight back.
-        if dst == self.address {
+        // An address this station answers at is served here.  There is
+        // no route to ourselves, and a call that found one would go out
+        // only to come straight back.  This node's own address is its
+        // own to know; anything else it is called, the switch knows.
+        if dst == self.address || self.switch.answers_at(&crate::listener::Address::X121(dst)) {
             info!(%dst, %user, "ROSE: a call to this node, over the loopback");
             let here = self.address;
             crate::loopback::hand_over(&self.switch, attachment, dst, |session| {

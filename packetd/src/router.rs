@@ -893,8 +893,15 @@ impl Router {
                 };
                 // A callsign this node answers at has no hop and needs
                 // none: the circuit is served here rather than asked
-                // of a neighbour who would only send it back.
-                if self.table.is_local(node) {
+                // of a neighbour who would only send it back.  The
+                // table knows what this node advertises; the switch
+                // knows everything the station is called, including a
+                // service that answers on no advertised alias.
+                if self.table.is_local(node)
+                    || self
+                        .switch
+                        .answers_at(&crate::listener::Address::Station(node))
+                {
                     let _ = routing.send(Some(Routing::Netrom));
                     let me = self.node;
                     info!(%node, %user, "a circuit to ourselves, over the loopback");
@@ -1670,6 +1677,46 @@ mod tests {
             waited += std::time::Duration::from_millis(5);
         };
         assert_eq!(connected, session::Received::Connected);
+    }
+
+    /// A service that answers on no advertised alias is still ours.
+    ///
+    /// The table holds what this node advertises; a process attached
+    /// over the session interface registers a listener and advertises
+    /// nothing, so a circuit to it used to be refused as "no route"
+    /// even though the station answers there.
+    #[test]
+    fn a_circuit_to_a_service_we_answer_for_but_do_not_advertise_is_served_here() {
+        let call = |s: &str| station::Id::try_from(s).expect("a station");
+        let (mut router, _small, _large, _frames) = test_router();
+        assert!(
+            !router.table.is_local(call("NJ7P-4")),
+            "nothing advertises it, which is the point"
+        );
+        let (_listener, calls) = router.switch.listeners().register(
+            crate::listener::Kind::Netrom,
+            crate::listener::Address::Station(call("NJ7P-4")),
+            crate::listener::Ports::Every,
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
+
+        let (session, _caller) = session::attach();
+        let (routing, _routed) = tokio::sync::oneshot::channel();
+        router.on_command(Command::Connect {
+            node: call("NJ7P-4"),
+            user: call("N7LEM"),
+            session,
+            routing,
+        });
+
+        let crate::listener::Incoming::Circuit { port, dialled, .. } = calls
+            .try_take()
+            .expect("offered to the listener that answers there")
+        else {
+            panic!("a circuit over the loopback is a Circuit");
+        };
+        assert_eq!(port, port::LOCAL);
+        assert_eq!(dialled, call("NJ7P-4"));
     }
 
     #[test]

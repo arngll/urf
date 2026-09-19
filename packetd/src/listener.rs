@@ -336,16 +336,18 @@ impl Listeners {
     /// Whether any listener, of any kind, holds `dialled` as an
     /// address this station answers at.
     ///
-    /// Not "would this call be answered" but "is this one of ours":
-    /// a NET/ROM endpoint is ours even though no AX.25 listener holds
-    /// it, and a call to it still must not go on the air.
-    /// A listener that answers whatever is dialled does not make every
-    /// address ours: it says what this station serves, not what it is
+    /// Every protocol registers here under the same [`Address`], so
+    /// this is the one place that knows what the station is called,
+    /// whatever called it: a NET/ROM endpoint is ours to an AX.25
+    /// caller, and an X.121 address is ours to a ROSE one.
+    ///
+    /// Not "would this call be answered" but "is this one of ours", so
+    /// a listener that answers whatever is dialled does not make every
+    /// address ours: it says what the station serves, not what it is
     /// called.  Only a listener naming the address counts.
-    pub(crate) fn answers_anywhere(&self, dialled: &station::Id) -> bool {
+    pub(crate) fn answers_at(&self, dialled: &Address) -> bool {
         let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
-        let named = Address::Station(*dialled);
-        table.values().any(|l| l.address == named)
+        table.values().any(|l| l.address == *dialled)
     }
 
     /// Hand a connected call to whoever is listening for it.

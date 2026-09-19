@@ -665,15 +665,27 @@ impl Handle {
         named || self.listeners.answers(id, port)
     }
 
-    /// Whether this station answers to `id` at all: a port's own
-    /// callsign or digipeat alias, or an address some listener is
-    /// registered for.
+    /// Whether this station answers at `dialled`, whatever protocol
+    /// dialled it: a port's own callsign or digipeat alias, or an
+    /// address some listener of any kind is registered for.
     ///
-    /// Asked of a destination, not a source: a call to an address we
-    /// answer at is served over the loopback, because putting it on
-    /// the air would be calling ourselves.
-    pub(crate) fn answers_anywhere(&self, id: &station::Id) -> bool {
-        self.id_to_port.contains_key(id) || self.listeners.answers_anywhere(id)
+    /// The one place that question is asked.  Every protocol's connect
+    /// path asks it of its destination before it asks a route, because
+    /// a call to an address we answer at belongs on the loopback:
+    /// putting it on the air would be calling ourselves.
+    pub(crate) fn answers_at(&self, dialled: &crate::listener::Address) -> bool {
+        use crate::listener::Address;
+        match dialled {
+            // A port answers as the station, and to what it digipeats
+            // as; anything else the station is called, whatever the
+            // protocol, is a listener.
+            Address::Station(id) => {
+                self.id_to_port.contains_key(id) || self.listeners.answers_at(dialled)
+            }
+            Address::X121(_) => self.listeners.answers_at(dialled),
+            // Answering whatever is dialled is not being called it.
+            Address::Any => false,
+        }
     }
 
     /// `id` as one of this station's addresses: on `named`, when that
@@ -1199,7 +1211,7 @@ impl Handle {
         local: Identity,
         via: Vec<station::Id>,
     ) -> Result<session::Session, CallRefused> {
-        if self.answers_anywhere(&remote) {
+        if self.answers_at(&crate::listener::Address::Station(remote)) {
             return Ok(crate::loopback::serve(self, (local.id(), remote)));
         }
         let port_id = local.port();
