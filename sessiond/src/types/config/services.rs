@@ -322,6 +322,8 @@ pub struct ServicesConfig {
     pub bbs: Option<super::MailConfig>,
     /// Chat service.  Presence means enabled.
     pub chat: Option<ChatConfig>,
+    /// The CONVERS conference.  Presence means enabled.
+    pub convers: Option<super::ConversConfig>,
     pub relay: Option<super::RelayConfig>,
     /// External command services.
     pub spawn: Vec<SpawnServiceConfig>,
@@ -426,6 +428,7 @@ mod tests {
                 ..Default::default()
             }),
             chat: Some(ChatConfig { address: Vec::new(), welcome: "Hello".into(), links: vec![] }),
+            convers: Some(crate::types::config::ConversConfig::default()),
             relay: None,
             gateway: Vec::new(),
             spawn: vec![

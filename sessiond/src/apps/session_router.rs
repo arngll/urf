@@ -231,6 +231,7 @@ fn mode_for(
         Service::Node => Some(Next::Node),
         Service::Bbs => Some(Next::Bbs),
         Service::Chat => Some(Next::Chat),
+        Service::Convers => Some(Next::Convers),
         Service::Abtp => Some(Next::Abtp),
         Service::Spawn(cfg) => Some(Next::Spawn(SpawnCommand {
             name: cfg.name.clone(),
@@ -678,6 +679,7 @@ mod terminal_tests {
                 &stores.wp,
             )),
             chat: None,
+            convers: None,
             aprs: None,
             bbs_config: crate::mail::BbsConfig::from_station_config(ts.config),
         };

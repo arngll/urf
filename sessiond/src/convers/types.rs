@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT
+
+//! Who is in the conference, and what it wants said.
+//!
+//! Design: [convers](/docs/design/convers.md)
+
+use super::protocol::{Channel, Host};
+
+/// Names one caller this host is holding.
+pub type Id = u64;
+
+/// The channel a caller lands on before they move.
+pub const DEFAULT: Channel = 0;
+
+/// Someone in the conference, here or at another host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    pub name: String,
+    /// The host they are on; ours for a local caller.
+    pub host: String,
+    pub channel: Channel,
+    /// What `/personal` set, which `/who` shows.
+    pub personal: String,
+}
+
+/// What the conference wants said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Say {
+    /// To one caller of ours.
+    To(Id, String),
+    /// To every caller of ours on a channel, except `except`.
+    Channel(Channel, Option<Id>, String),
+    /// To every host we link to, except the one it came from.
+    Hosts(Host),
+    /// This caller is done.
+    Close(Id),
+}

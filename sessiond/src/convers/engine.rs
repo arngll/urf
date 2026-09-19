@@ -9,37 +9,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::wire::{Channel, Host, User, named};
-
-/// Names one caller this host is holding.
-pub type Id = u64;
-
-/// The channel a caller lands on before they move.
-pub const DEFAULT: Channel = 0;
-
-/// Someone in the conference, here or at another host.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Member {
-    pub name: String,
-    /// The host they are on; ours for a local caller.
-    pub host: String,
-    pub channel: Channel,
-    /// What `/personal` set, which `/who` shows.
-    pub personal: String,
-}
-
-/// What the conference wants said.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Say {
-    /// To one caller of ours.
-    To(Id, String),
-    /// To every caller of ours on a channel, except `except`.
-    Channel(Channel, Option<Id>, String),
-    /// To every host we link to, except the one it came from.
-    Hosts(Host),
-    /// This caller is done.
-    Close(Id),
-}
+use super::protocol::{Channel, Host, User, named};
+use super::types::{DEFAULT, Id, Member, Say};
 
 /// The conference this host holds.
 pub struct Conference {
@@ -49,13 +20,22 @@ pub struct Conference {
     local: BTreeMap<Id, Member>,
     /// Members at other hosts, keyed by name.
     remote: BTreeMap<String, Member>,
+    /// The name each link greeted us with, which is what the wire
+    /// calls that host and what its members are recorded under.
+    linked: BTreeMap<Id, String>,
     /// Channel numbers a name is accepted for.
     names: BTreeMap<String, Channel>,
 }
 
 impl Conference {
     pub fn new(host: &str, names: BTreeMap<String, Channel>) -> Self {
-        Self { host: named(host), local: BTreeMap::new(), remote: BTreeMap::new(), names }
+        Self {
+            host: named(host),
+            local: BTreeMap::new(),
+            remote: BTreeMap::new(),
+            linked: BTreeMap::new(),
+            names,
+        }
     }
 
     /// A caller arrived, with no name yet.
@@ -102,7 +82,7 @@ impl Conference {
 
     /// What a caller typed.
     pub fn typed(&mut self, id: Id, line: &str) -> Vec<Say> {
-        let command = crate::wire::user(line);
+        let command = super::protocol::user(line);
         let named_yet = self.local.get(&id).is_some_and(|m| !m.name.is_empty());
 
         // The conference asks who you are before it lets you speak.
@@ -257,13 +237,17 @@ impl Conference {
     }
 
     /// What another host told us.
-    pub fn told(&mut self, message: Host) -> Vec<Say> {
+    pub fn told(&mut self, link: Id, message: Host) -> Vec<Say> {
         match message {
             Host::Hello { name, .. } if named(&name) == self.host => {
                 // Our own name coming back is a cycle.
                 vec![Say::Hosts(Host::Loop { host: self.host.clone() })]
             }
-            Host::Hello { .. } | Host::Pong => Vec::new(),
+            Host::Hello { name, .. } => {
+                self.linked.insert(link, named(&name));
+                Vec::new()
+            }
+            Host::Pong => Vec::new(),
             Host::Ping => vec![Say::Hosts(Host::Pong)],
             Host::Loop { .. } => Vec::new(),
             Host::User { user, host, from, to, .. } => {
@@ -324,8 +308,11 @@ impl Conference {
     ///
     /// A member whose host we can no longer reach is not in the
     /// conference, whatever they are doing on their own node.
-    pub fn unlinked(&mut self, host: &str) -> Vec<Say> {
-        let host = named(host);
+    pub fn unlinked(&mut self, link: Id) -> Vec<Say> {
+        let Some(host) = self.linked.remove(&link) else {
+            // It never greeted us, so it brought nobody.
+            return Vec::new();
+        };
         let gone: Vec<Member> = self.remote.values().filter(|m| m.host == host).cloned().collect();
         self.remote.retain(|_, m| m.host != host);
         gone.into_iter()
@@ -377,8 +364,16 @@ Anything else goes to your channel.
 mod tests {
     use super::*;
 
+    /// The link the tests' other host is on.
+    const LINK: Id = 9;
+
     fn conference() -> Conference {
         Conference::new("kz2x", BTreeMap::from([("wx".to_owned(), 3)]))
+    }
+
+    /// The other host greets us, which is how we learn its name.
+    fn greeted(c: &mut Conference, host: &str) {
+        c.told(LINK, Host::Hello { name: host.to_owned(), revision: "1.0".to_owned() });
     }
 
     fn named_caller(c: &mut Conference, id: Id, name: &str) {
@@ -484,13 +479,16 @@ mod tests {
     fn a_personal_message_to_a_caller_elsewhere_goes_to_the_hosts() {
         let mut c = conference();
         named_caller(&mut c, 1, "N7LEM");
-        c.told(Host::User {
-            user: "VK2DOT".to_owned(),
-            host: "vk2dot".to_owned(),
-            timestamp: 0,
-            from: 0,
-            to: 0,
-        });
+        c.told(
+            LINK,
+            Host::User {
+                user: "VK2DOT".to_owned(),
+                host: "vk2dot".to_owned(),
+                timestamp: 0,
+                from: 0,
+                to: 0,
+            },
+        );
 
         let said = c.typed(1, "/msg VK2DOT are you there?");
         assert!(said.contains(&Say::Hosts(Host::Personal {
@@ -513,31 +511,36 @@ mod tests {
     #[test]
     fn what_another_host_says_reaches_the_channel_it_was_said_on() {
         let mut c = conference();
-        let said = c.told(Host::Channel {
-            user: "VK2DOT".to_owned(),
-            channel: 3,
-            text: "hello".to_owned(),
-        });
+        let said = c.told(
+            LINK,
+            Host::Channel { user: "VK2DOT".to_owned(), channel: 3, text: "hello".to_owned() },
+        );
         assert_eq!(said, vec![Say::Channel(3, None, "<VK2DOT> hello\n".to_owned())]);
     }
 
     #[test]
     fn a_caller_elsewhere_moving_channel_is_told_on_both() {
         let mut c = conference();
-        c.told(Host::User {
-            user: "VK2DOT".to_owned(),
-            host: "vk2dot".to_owned(),
-            timestamp: 0,
-            from: 0,
-            to: 0,
-        });
-        let said = c.told(Host::User {
-            user: "VK2DOT".to_owned(),
-            host: "vk2dot".to_owned(),
-            timestamp: 0,
-            from: 0,
-            to: 3,
-        });
+        c.told(
+            LINK,
+            Host::User {
+                user: "VK2DOT".to_owned(),
+                host: "vk2dot".to_owned(),
+                timestamp: 0,
+                from: 0,
+                to: 0,
+            },
+        );
+        let said = c.told(
+            LINK,
+            Host::User {
+                user: "VK2DOT".to_owned(),
+                host: "vk2dot".to_owned(),
+                timestamp: 0,
+                from: 0,
+                to: 3,
+            },
+        );
         assert_eq!(
             said,
             vec![
@@ -551,15 +554,19 @@ mod tests {
     fn a_host_going_unreachable_takes_its_members_with_it() {
         let mut c = conference();
         named_caller(&mut c, 1, "N7LEM");
-        c.told(Host::User {
-            user: "VK2DOT".to_owned(),
-            host: "vk2dot".to_owned(),
-            timestamp: 0,
-            from: 0,
-            to: 0,
-        });
+        greeted(&mut c, "vk2dot");
+        c.told(
+            LINK,
+            Host::User {
+                user: "VK2DOT".to_owned(),
+                host: "vk2dot".to_owned(),
+                timestamp: 0,
+                from: 0,
+                to: 0,
+            },
+        );
 
-        let said = c.unlinked("vk2dot");
+        let said = c.unlinked(LINK);
         assert_eq!(
             said,
             vec![Say::Channel(
@@ -580,21 +587,22 @@ mod tests {
     fn a_link_going_down_leaves_our_own_callers_alone() {
         let mut c = conference();
         named_caller(&mut c, 1, "N7LEM");
-        assert!(c.unlinked("vk2dot").is_empty());
+        assert!(c.unlinked(LINK).is_empty());
         assert_eq!(c.on(0), vec![1], "our caller is still here");
     }
 
     #[test]
     fn our_own_name_coming_back_is_a_cycle() {
         let mut c = conference();
-        let said = c.told(Host::Hello { name: "kz2x".to_owned(), revision: "1.0".to_owned() });
+        let said =
+            c.told(LINK, Host::Hello { name: "kz2x".to_owned(), revision: "1.0".to_owned() });
         assert_eq!(said, vec![Say::Hosts(Host::Loop { host: "kz2x".to_owned() })]);
     }
 
     #[test]
     fn a_ping_is_answered() {
         let mut c = conference();
-        assert_eq!(c.told(Host::Ping), vec![Say::Hosts(Host::Pong)]);
+        assert_eq!(c.told(LINK, Host::Ping), vec![Say::Hosts(Host::Pong)]);
     }
 
     #[test]
@@ -602,13 +610,16 @@ mod tests {
         let mut c = conference();
         named_caller(&mut c, 1, "N7LEM");
         c.typed(1, "/personal Portland");
-        c.told(Host::User {
-            user: "VK2DOT".to_owned(),
-            host: "vk2dot".to_owned(),
-            timestamp: 0,
-            from: 0,
-            to: 3,
-        });
+        c.told(
+            LINK,
+            Host::User {
+                user: "VK2DOT".to_owned(),
+                host: "vk2dot".to_owned(),
+                timestamp: 0,
+                from: 0,
+                to: 3,
+            },
+        );
 
         let Some(Say::To(_, shown)) = c.typed(1, "/who").into_iter().next() else {
             panic!("who says something");

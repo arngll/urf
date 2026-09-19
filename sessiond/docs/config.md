@@ -235,6 +235,7 @@ read the same way when `services` does not also have it.
 | `services.finger` | block | A finger listener; the listener keys. |
 | `services.finger.address` | `tcp "host" port`, repeats | As `services.telnet.address`.  Every service that only listens takes it. |
 | `services.chat` | block | The chat server. |
+| `services.convers` | block | The CONVERS conference. |
 | `services.aprs` | block | The APRS digipeater and IGate. |
 | `services.upnp` | block | Map the configured listeners through the router by UPnP; the block is empty. |
 | `services.mqtt` | block | Publish what the station hears to an MQTT broker. |
@@ -289,6 +290,15 @@ Every listening service takes these.
 | `services.chat.link.remote` | station ID | required | The node to link to. |
 | `services.chat.link.alias` | string | `""` | Its alias. |
 | `services.chat.chat_link` | blocks | none | The legacy spelling of `services.chat.link`. |
+
+### `services.convers`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `services.convers.address` | an address kind, repeats | none | Where the conference answers; empty means by command from the node alone. |
+| `services.convers.host` | string | the station's callsign | This host's name, as CONVERS spells it on the wire. |
+| `services.convers.channel` | string and number, repeats | none | `channel "wx" 3`, a name the conference accepts for a channel. |
+| `services.convers.link` | station IDs, repeats | none | Another conference host to keep a link to. |
 
 ### The address kinds, `services.node.address`
 

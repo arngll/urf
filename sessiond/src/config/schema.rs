@@ -505,6 +505,16 @@ static CHAT: Section = Section {
     ],
 };
 
+static CONVERS: Section = Section {
+    name: "convers",
+    keys: &[
+        key("address", Type::Addresses(&RADIO_ADDRESS)),
+        key("host", Type::Value),
+        with("channel", Type::Values, values(2)),
+        with("link", Type::Values, some_values()),
+    ],
+};
+
 static GATEWAY: Section = Section {
     name: "gateway",
     keys: &[
@@ -523,7 +533,7 @@ static SPAWN: Section = Section {
 
 /// The services a station may offer, so that one written at the top
 /// level can be reported as belonging under `services`.
-const SERVICE_KEYS: [Key; 15] = [
+const SERVICE_KEYS: [Key; 16] = [
     key("telnet", Type::Block(&TELNET)),
     key("ssh", Type::Block(&SSH)),
     key("http", Type::Block(&HTTP)),
@@ -532,6 +542,7 @@ const SERVICE_KEYS: [Key; 15] = [
     key("beacons", Type::Block(&BEACONS)),
     key("heard", Type::Block(&HEARD)),
     key("chat", Type::Block(&CHAT)),
+    key("convers", Type::Block(&CONVERS)),
     key("aprs", Type::Block(&APRS)),
     key("upnp", Type::Block(&UPNP)),
     key("mqtt", Type::Block(&MQTT)),

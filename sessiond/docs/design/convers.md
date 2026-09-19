@@ -88,6 +88,36 @@ so neither needs an SSID of its own.  That is what lets talk have
 A CONVERS host link is a circuit to another host, which is an address
 in configuration like any other.
 
+## How it is built
+
+The same way `services.chat` is, file for file, because a conference
+reachable from every station but the one hosting it is not reachable.
+
+| Piece | Where |
+| --- | --- |
+| The conference: who is on which channel, here and elsewhere | `src/convers/engine.rs`, `types.rs` — sans-IO |
+| The wire | `src/convers/protocol.rs` — sans-IO |
+| The task that owns the conference, and one task per link | `src/core/services/convers.rs` |
+| The relay between a caller's TTY and the task | `src/apps/session/mode/convers.rs` |
+| `CONVERS` at the node prompt | `src/apps/node/definitions/convers.kdl`, `ConversCommands` |
+| A caller from the air | `Service::Convers` in the destinations table |
+| What it is told | `services.convers` |
+
+The task owns the conference and every caller and link it can reach,
+so nothing is shared and there are no locks: a caller's mode and a
+link's task send it commands and it answers them.  `Conference`
+returns what it wants said and the task says it, which is what keeps
+the conference itself free of IO.
+
+A caller is closed by dropping them: `Say::Close` removes their
+sender, the mode's channel ends, and the mode returns the caller to
+the node prompt.  That is how `/bye` leaves without the conference
+knowing anything about sessions.
+
+A link is told apart from a caller by the greeting it opens with, and
+the name in that greeting is the host its members are recorded under
+-- not the callsign it was called at, which the wire never uses.
+
 ## What this is not
 
 * Not a replacement for `services.chat`.  CHATLINK reaches BPQ

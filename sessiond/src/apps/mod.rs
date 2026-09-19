@@ -54,6 +54,7 @@ pub(crate) mod test_helpers;
 
 use crate::core::services::aprs::AprsHandle;
 use crate::core::services::chat as chat_service;
+use crate::core::services::convers as convers_service;
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::BbsConfig;
 use crate::store::{message as message_store, mheard as mheard_store};
@@ -82,6 +83,7 @@ pub struct StoreHandles {
 pub struct ServiceHandles {
     pub forward: Option<ForwardHandle>,
     pub chat: Option<chat_service::Handle>,
+    pub convers: Option<convers_service::Handle>,
     pub aprs: Option<AprsHandle>,
     pub bbs_config: Option<BbsConfig>,
 }
@@ -93,6 +95,12 @@ const CHAT_MESSAGE_CHANNEL_CAPACITY: usize = 64;
 
 /// Chat input channel capacity (user → engine bridge).
 const CHAT_INPUT_CHANNEL_CAPACITY: usize = 32;
+
+/// How much the conference holds for one caller before it waits.
+const CONVERS_SAID_CHANNEL_CAPACITY: usize = 64;
+
+/// How much one caller may have typed and not yet been read.
+const CONVERS_TYPED_CHANNEL_CAPACITY: usize = 32;
 
 /// Assemble the application mode registry.
 ///
@@ -124,7 +132,38 @@ pub fn app_modes(
     if let Some(chat) = services.chat.clone() {
         modes.register(Kind::Chat, chat_mode_factory(chat));
     }
+    if let Some(convers) = services.convers.clone() {
+        modes.register(Kind::Convers, convers_mode_factory(convers));
+    }
     modes
+}
+
+/// Build the conference-mode factory.
+///
+/// The factory joins the conference for this session and spawns the
+/// bridge that gives it what the operator types, telling it they are
+/// gone when the mode is dropped.
+fn convers_mode_factory(convers: convers_service::Handle) -> AppModeFactory {
+    use session::mode::convers::ConversMode;
+    use tokio::sync::mpsc;
+
+    Box::new(move |_state| -> AppModeFuture {
+        let convers = convers.clone();
+        Box::pin(async move {
+            let (said_tx, said_rx) = mpsc::channel(CONVERS_SAID_CHANNEL_CAPACITY);
+            let id = convers.arrived(said_tx).await?;
+
+            let (typed_tx, mut typed_rx) = mpsc::channel::<String>(CONVERS_TYPED_CHANNEL_CAPACITY);
+            tokio::spawn(async move {
+                while let Some(line) = typed_rx.recv().await {
+                    convers.typed(id, line).await;
+                }
+                convers.left(id).await;
+            });
+
+            Some(Box::new(ConversMode::new(said_rx, typed_tx)) as Box<dyn session::mode::Mode>)
+        })
+    })
 }
 
 /// Build the chat-mode factory.

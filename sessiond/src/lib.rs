@@ -29,6 +29,7 @@ pub mod apps;
 pub mod aprs;
 pub mod chat;
 pub mod config;
+pub mod convers;
 pub mod core;
 pub mod identity;
 pub mod mail;

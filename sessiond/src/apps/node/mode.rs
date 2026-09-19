@@ -27,7 +27,7 @@ use crate::apps::{ServiceHandles, StoreHandles};
 use super::definitions_parser::DefinitionsParser;
 use super::node_commands::{NodeCommands, NodeHandles};
 use super::service_commands::{
-    AprsCommands, ChatCommands, CmsCommands, MailCommands, WpCommands, WpHandles,
+    AprsCommands, ChatCommands, CmsCommands, ConversCommands, MailCommands, WpCommands, WpHandles,
 };
 use super::station_commands::{StationCommands, StationHandles};
 use super::{
@@ -46,7 +46,7 @@ use crate::apps::command::definitions::Definitions;
 /// The parser stack is assembled per session.  Engine-backed command
 /// families (IP, AGW, AXIP) return with the
 /// protocol engine — their parsers are simply not on the stack until
-/// a backend is attached.  Config-gated parsers (mail, chat, APRS)
+/// a backend is attached.  Config-gated parsers (mail, chat, convers, APRS)
 /// are added only when their subsystem is configured.
 pub(crate) fn factory(
     station: &StationView,
@@ -64,6 +64,7 @@ pub(crate) fn factory(
     let aprs = services.aprs.clone();
     let mail_configured = services.bbs_config.is_some();
     let chat_configured = services.chat.is_some();
+    let convers_configured = services.convers.is_some();
     let auth = auth.clone();
 
     Box::new(move |_state| -> AppModeFuture {
@@ -110,6 +111,12 @@ pub(crate) fn factory(
             parsers.push(Box::new(
                 DefinitionsParser::<ChatCommands>::new(parse(service_commands::CHAT), ())
                     .expect("chat.kdl binds ChatCommands"),
+            ));
+        }
+        if convers_configured {
+            parsers.push(Box::new(
+                DefinitionsParser::<ConversCommands>::new(parse(service_commands::CONVERS), ())
+                    .expect("convers.kdl binds ConversCommands"),
             ));
         }
         if let Some(ref aprs) = aprs {
@@ -298,7 +305,13 @@ mod tests {
         let mut config = crate::test_util::test_config();
         config.station.ctext = "Welcome to N7LEM\n".into();
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
-        let services = ServiceHandles { forward: None, chat: None, aprs: None, bbs_config: None };
+        let services = ServiceHandles {
+            forward: None,
+            chat: None,
+            convers: None,
+            aprs: None,
+            bbs_config: None,
+        };
         let make = factory(
             &ts.station_view(),
             &ts.engine_handles(),
@@ -322,10 +335,54 @@ mod tests {
         assert_eq!(io.take_output().await, ["N7LEM > ", "Connecting to VK2DOT on port vhf0...\n"]);
     }
 
+    /// The station hosting the conference can reach it, which is the
+    /// whole point: a conference reachable from everywhere but here
+    /// is not reachable.
+    #[tokio::test]
+    async fn a_station_running_the_conference_reaches_it_from_its_own_node_prompt() {
+        let (ts, _cancel) = spawn_station();
+        let convers = crate::core::services::convers::spawn(
+            &crate::types::config::ConversConfig::default(),
+            ts.my_id.clone(),
+            ts.connector.clone(),
+            tokio_util::sync::CancellationToken::new(),
+        );
+        let services = ServiceHandles {
+            forward: None,
+            chat: None,
+            convers: Some(convers),
+            aprs: None,
+            bbs_config: None,
+        };
+        let make = factory(
+            &ts.station_view(),
+            &ts.engine_handles(),
+            &ts.store_handles(),
+            &services,
+            &ts.auth,
+        );
+        let mut state = test_state();
+        let mut mode = make(&state).await.expect("node factory always succeeds");
+
+        let mut io = MockIo::with_input(vec!["?"]);
+        mode.run(io.tty(), &mut state).await;
+        let listing = io.take_output().await.concat();
+        assert!(listing.contains("CONVERS"), "the conference is named at the prompt: {listing}");
+
+        let mut io = MockIo::with_input(vec!["CONVERS"]);
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Convers));
+    }
+
     #[tokio::test]
     async fn factory_creates_working_mode() {
         let (ts, _cancel) = spawn_station();
-        let services = ServiceHandles { forward: None, chat: None, aprs: None, bbs_config: None };
+        let services = ServiceHandles {
+            forward: None,
+            chat: None,
+            convers: None,
+            aprs: None,
+            bbs_config: None,
+        };
         let make = factory(
             &ts.station_view(),
             &ts.engine_handles(),

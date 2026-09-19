@@ -529,6 +529,44 @@ impl Default for ChatConfig {
 }
 
 // ---------------------------------------------------------------------------
+// CONVERS
+// ---------------------------------------------------------------------------
+
+/// The CONVERS conference.
+///
+/// Presence in [`ServicesConfig`](services::ServicesConfig) means the
+/// conference is offered.  `None` = no conference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Builder)]
+#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
+#[serde(default)]
+pub struct ConversConfig {
+    /// Where callers reach the conference: its own AX.25 station ID,
+    /// its NET/ROM alias, or both.  Empty means the conference is
+    /// reachable only by command from the node.
+    #[serde(default)]
+    #[builder(default)]
+    pub address: Vec<services::Address>,
+    /// This host's name, as it goes on the wire.  `None` takes the
+    /// station's callsign.
+    #[builder(default)]
+    pub host: Option<String>,
+    /// Channel numbers a name is accepted for.
+    #[serde(default)]
+    #[builder(default)]
+    pub channels: std::collections::BTreeMap<String, u32>,
+    /// The other conference hosts this one links to.
+    #[serde(default)]
+    #[builder(default)]
+    pub links: Vec<station::Id>,
+}
+
+impl Default for ConversConfig {
+    fn default() -> Self {
+        ConversConfigBuilder::default().build().expect("default ConversConfig is valid")
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Events
 // ---------------------------------------------------------------------------
 

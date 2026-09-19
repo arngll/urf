@@ -24,6 +24,7 @@ pub(crate) const WP: &str = include_str!("definitions/wp.kdl");
 pub(crate) const CMS: &str = include_str!("definitions/cms.kdl");
 pub(crate) const MAIL: &str = include_str!("definitions/mail.kdl");
 pub(crate) const CHAT: &str = include_str!("definitions/chat.kdl");
+pub(crate) const CONVERS: &str = include_str!("definitions/convers.kdl");
 pub(crate) const APRS: &str = include_str!("definitions/aprs.kdl");
 
 fn text(text: String) -> Result<Evaluated, Diagnostic> {
@@ -204,6 +205,40 @@ impl Commands for ChatCommands {
     }
 }
 
+// ── CONVERS ─────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversCommands {
+    Enter,
+}
+
+impl Bound for ConversCommands {
+    const NAME: &'static str = "ConversCommands";
+
+    fn signatures() -> &'static [Signature] {
+        &[Signature { operation: "convers", params: &[], quals: &[] }]
+    }
+
+    fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        match operation {
+            "convers" => Ok(Self::Enter),
+            other => Err(unknown(other)),
+        }
+    }
+}
+
+impl Commands for ConversCommands {
+    type Context = ();
+
+    fn run<'a>(
+        self,
+        _context: &'a mut Self::Context,
+        _state: &'a mut State,
+    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+        Box::pin(async move { Ok(Evaluated::then(Control::Transition(Next::Convers))) })
+    }
+}
+
 // ── APRS ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -284,6 +319,7 @@ mod tests {
         assert_eq!(defs(CMS).aligned_with(CmsCommands::signatures()), Ok(()));
         assert_eq!(defs(MAIL).aligned_with(MailCommands::signatures()), Ok(()));
         assert_eq!(defs(CHAT).aligned_with(ChatCommands::signatures()), Ok(()));
+        assert_eq!(defs(CONVERS).aligned_with(ConversCommands::signatures()), Ok(()));
         assert_eq!(defs(APRS).aligned_with(AprsCommands::signatures()), Ok(()));
         assert_eq!(defs(MAIL).binds(), Some("MailCommands"));
         let mail = defs(MAIL);
@@ -320,12 +356,25 @@ mod tests {
                 DefinitionsParser::<ChatCommands>::new(Definitions::parse(CHAT).unwrap(), ())
                     .unwrap(),
             ),
+            Box::new(
+                DefinitionsParser::<ConversCommands>::new(Definitions::parse(CONVERS).unwrap(), ())
+                    .unwrap(),
+            ),
         ]);
         let mut state = test_state();
         assert_eq!(stack.dispatch("bbs", &mut state).await, vec![Response::Transition(Next::Bbs)]);
         assert_eq!(
             stack.dispatch("chat", &mut state).await,
             vec![Response::Transition(Next::Chat)]
+        );
+        assert_eq!(
+            stack.dispatch("convers", &mut state).await,
+            vec![Response::Transition(Next::Convers)]
+        );
+        assert_eq!(
+            stack.dispatch("conv", &mut state).await,
+            vec![Response::Transition(Next::Convers)],
+            "the shortest the conference answers to"
         );
     }
 

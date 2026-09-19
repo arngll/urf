@@ -677,8 +677,13 @@ mod tests {
     async fn get(path: &str) -> (StatusCode, String) {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let auth_svc = ts.auth.clone();
-        let services =
-            crate::apps::ServiceHandles { forward: None, chat: None, aprs: None, bbs_config: None };
+        let services = crate::apps::ServiceHandles {
+            forward: None,
+            chat: None,
+            convers: None,
+            aprs: None,
+            bbs_config: None,
+        };
         let state = HttpState {
             node_id_str: ts.my_id.to_string(),
             station: ts.station_view(),

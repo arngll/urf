@@ -1,0 +1,2 @@
+binds "ConversCommands"
+command "conv*ers" category="Services" help="Enter the conference"

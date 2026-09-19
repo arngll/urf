@@ -25,6 +25,7 @@
 
 mod abtp;
 pub(crate) mod chat;
+pub(crate) mod convers;
 mod fbb_relay;
 pub mod gateway;
 mod spawn;
@@ -60,6 +61,8 @@ pub enum Next {
     Bbs,
     /// Chat (converse) mode.
     Chat,
+    /// The CONVERS conference.
+    Convers,
     /// An outbound call, over whichever protocol the endpoint names.
     Call(Endpoint),
     /// FBB B2F mail relay protocol.
@@ -94,6 +97,7 @@ impl From<&Next> for crate::core::sessions::Doing {
             Next::Node => Doing::Node,
             Next::Bbs => Doing::Bbs,
             Next::Chat => Doing::Chat,
+            Next::Convers => Doing::Convers,
             Next::Abtp => Doing::Abtp,
             Next::FbbRelay { .. } => Doing::Relay,
             Next::Call(_) => Doing::Calling,
@@ -117,6 +121,8 @@ pub enum Kind {
     Bbs,
     /// Chat mode.
     Chat,
+    /// The CONVERS conference.
+    Convers,
 }
 
 impl Next {
@@ -127,6 +133,7 @@ impl Next {
             Self::Node => Some(Kind::Node),
             Self::Bbs => Some(Kind::Bbs),
             Self::Chat => Some(Kind::Chat),
+            Self::Convers => Some(Kind::Convers),
             Self::Call(_) | Self::FbbRelay { .. } | Self::Spawn(_) | Self::Abtp => None,
         }
     }

@@ -432,6 +432,40 @@ fn parse_chat_config(doc: &KdlDocument) -> Result<config::ChatConfig, ConfigErro
     Ok(b.build()?)
 }
 
+fn parse_convers_config(doc: &KdlDocument) -> Result<config::ConversConfig, ConfigError> {
+    let mut b = config::ConversConfigBuilder::default();
+    b.host(kdl_str(doc, "host")?);
+    b.address(parse_address_block(doc)?);
+    let mut channels = std::collections::BTreeMap::new();
+    for node in doc.nodes().iter().filter(|n| n.name().value() == "channel") {
+        let mut values = node.entries().iter().filter(|e| e.name().is_none());
+        let name = values
+            .next()
+            .ok_or_else(|| ConfigError::Missing("services.convers.channel".to_string()))?;
+        let name = string_of("convers channel", name.value())?.to_ascii_lowercase();
+        let number = values
+            .next()
+            .and_then(|e| e.value().as_integer())
+            .ok_or_else(|| ConfigError::Missing(format!("a number for channel {name}")))?;
+        let number = u32::try_from(number)
+            .map_err(|e| invalid("convers channel", number.to_string(), e.to_string()))?;
+        channels.insert(name, number);
+    }
+    b.channels(channels);
+    let mut links = Vec::new();
+    for node in doc.nodes().iter().filter(|n| n.name().value() == "link") {
+        for entry in node.entries().iter().filter(|e| e.name().is_none()) {
+            let text = string_of("convers link", entry.value())?;
+            links.push(
+                station::Id::parse(&text)
+                    .map_err(|e| invalid("convers link", &text, e.to_string()))?,
+            );
+        }
+    }
+    b.links(links);
+    Ok(b.build()?)
+}
+
 fn parse_telemetry_config(doc: &KdlDocument) -> Result<config::TelemetryConfig, ConfigError> {
     let mut b = config::TelemetryConfigBuilder::default();
     bset_opt_str!(doc, b, otlp_endpoint);
@@ -1336,6 +1370,10 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     if let Some(d) = service("chat") {
         let chat_cfg = parse_chat_config(d)?;
         svc.chat = Some(chat_cfg);
+        has_services = true;
+    }
+    if let Some(d) = service("convers") {
+        svc.convers = Some(parse_convers_config(d)?);
         has_services = true;
     }
     if let Some(d) = services_doc.and_then(|d| kdl_children(d, "beacons")) {

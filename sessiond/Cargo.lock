@@ -742,23 +742,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "convers"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytes",
- "hyper-util",
- "kdl",
- "log",
- "tokio",
- "tokio-stream",
- "tonic 0.12.3",
- "tower 0.5.3",
- "usession",
- "usrv",
-]
-
-[[package]]
 name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -71,6 +71,14 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
         if let Some(chat) = &svc.chat {
             out.push(format!("chat: answers at {}", addresses(&chat.address)));
         }
+        if let Some(convers) = &svc.convers {
+            let where_at = if convers.address.is_empty() {
+                "the node prompt".to_owned()
+            } else {
+                addresses(&convers.address)
+            };
+            out.push(format!("convers: answers at {where_at}"));
+        }
         if let Some(relay) = &svc.relay {
             out.push(format!("relay: {}", bindings(&relay.tcp)));
         }
@@ -255,6 +263,9 @@ services {
         address ax25 "N7LEM-2"
         address netrom "LEMCHT" quality=255
     }
+    convers {
+        channel "wx" 3
+    }
     relay { address tcp "127.0.0.1" 8772 }
     spawn "WX" {
         command "/usr/local/bin/wx" "--raw"
@@ -288,6 +299,7 @@ isp {
                 "forward: VK2DOT every 600s by ABTP at VK2DOT-3 over AX.25 port vhf0",
                 "forward: W1AW every 3600s by FBB over NET/ROM",
                 "chat: answers at N7LEM-2, LEMCHT (quality 255)",
+                "convers: answers at the node prompt",
                 "relay: 127.0.0.1:8772",
                 "spawn WX: /usr/local/bin/wx --raw, answers at N7LEM-4",
                 "aprs: N7LEM-9, APRS-IS at noam.aprs2.net:14580",

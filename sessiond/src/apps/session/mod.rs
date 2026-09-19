@@ -876,6 +876,7 @@ mod tests {
                 &stores.wp,
             )),
             chat: None,
+            convers: None,
             aprs: None,
             bbs_config: Some(make_bbs_config()),
         };

@@ -71,6 +71,8 @@ pub enum Service {
     Bbs,
     /// Chat.
     Chat,
+    /// The CONVERS conference.
+    Convers,
     /// An external program.
     Spawn(Box<config::services::SpawnServiceConfig>),
     Gateway(Box<config::services::GatewayServiceConfig>),
@@ -136,6 +138,9 @@ impl Destinations {
         }
         if let Some(chat) = &services.chat {
             table.add("chat", &chat.address, Service::Chat, None)?;
+        }
+        if let Some(convers) = &services.convers {
+            table.add("the conference", &convers.address, Service::Convers, None)?;
         }
         for spawn in &services.spawn {
             let service = Service::Spawn(Box::new(spawn.clone()));
@@ -275,6 +280,7 @@ fn describe(service: &Service) -> String {
         Service::Node => "the node".to_string(),
         Service::Bbs => "the BBS".to_string(),
         Service::Chat => "chat".to_string(),
+        Service::Convers => "the conference".to_string(),
         Service::Spawn(cfg) => cfg.name.clone(),
         Service::Gateway(cfg) => cfg.name.clone(),
         Service::Abtp => "ABTP".to_string(),

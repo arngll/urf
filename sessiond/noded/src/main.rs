@@ -180,6 +180,16 @@ async fn main() -> anyhow::Result<()> {
         None
     };
 
+    // The CONVERS conference, and the links to other hosts it keeps up.
+    let convers_handle = sc.services.as_ref().and_then(|s| s.convers.as_ref()).map(|convers| {
+        usrv::core::services::convers::spawn(
+            convers,
+            my_id.clone(),
+            connector.clone(),
+            cancel.child_token(),
+        )
+    });
+
     // Forward engine task — spawned before the Maker so its handle is
     // available to SMTP, NNTP, the ISP gateway, and session modes.
     let forward_engine = usrv::mail::ForwardEngine::from_station_config(sc, node_id_str.clone());
@@ -271,6 +281,7 @@ async fn main() -> anyhow::Result<()> {
     let services = usrv::apps::ServiceHandles {
         forward: Some(forward_handle.clone()),
         chat: chat_handle.clone(),
+        convers: convers_handle.clone(),
         aprs: aprs_handle.clone(),
         bbs_config: usrv::mail::BbsConfig::from_station_config(sc),
     };

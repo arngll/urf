@@ -72,6 +72,17 @@ services {
         address ax25 "KZ2X-4"
     }
 
+    // The CONVERS conference, which NOS and JNOS speak.  KZ2X-7
+    // answers callers from the air and KZCONV advertises it into
+    // NET/ROM; CONVERS at the node prompt reaches the same room.
+    convers {
+        host "kz2x"
+        address ax25 "KZ2X-7"
+        address netrom "KZCONV" quality=180
+        channel "wx" 3
+        channel "swap" 11
+    }
+
     // The two beacons the station sends.  The first is the Kantronics
     // node advertisement: CALL/N addressed to ID tells a channel that
     // the callsign is a node.  The second is the informational one,
