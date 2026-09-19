@@ -12,7 +12,7 @@
 // where the engine is.
 
 station {
-    callsign "KZ2X"
+    id "KZ2X"
     storage "/var/lib/usrv"
 }
 

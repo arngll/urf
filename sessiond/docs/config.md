@@ -14,7 +14,7 @@ exception is `isp`, which also needs `enabled #true`.
 
 ```kdl usrv
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 sessions {
     address unix "/run/usrv/sessions.sock"
@@ -29,7 +29,7 @@ tnc_emu_port {
     mode "TNC2"
     pty_path "/dev/tnc0"
     streams 4
-    callsign "N7LEM-7"
+    id "N7LEM-7"
 }
 ```
 
@@ -37,7 +37,7 @@ tnc_emu_port {
 
 ```kdl noded
 station {
-    callsign "N7LEM"
+    id "N7LEM"
     position 47.6 -122.3
 }
 tls {
@@ -82,7 +82,7 @@ services {
             id "VK2DOT"
             fwd_interval 600
             ax25 port="vhf0"
-            abtp password="s3cret" call="VK2DOT-3"
+            abtp password="s3cret" id="VK2DOT-3"
         }
         forward_remote {
             id "W1AW"
@@ -114,7 +114,7 @@ An `address` names its kind first: `address tcp "127.0.0.1" 8010`,
 `address unix "/run/ukza/sessions.sock"`, `address url
 "http://host:port"`.  Which kinds a section takes is listed with it.
 
-Value types: a *string* is quoted; a *callsign* is a string such as
+Value types: a *string* is quoted; a *station ID* is a string such as
 `"N7LEM-1"`; a *bool* is `#true` or `#false`; an *integer* has the
 range shown; a *path* is a string naming a file or directory; a
 *list* is dash items, `bad_words { - "drat" }`; a *block* has
@@ -137,7 +137,7 @@ Each binary refuses a section the other one reads.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `station.callsign` | callsign | none; both binaries need it | The station's callsign: what the node answers at and calls as. |
+| `station.id` | station ID | none; both binaries need it | The station ID: what the node answers at and calls as. |
 | `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing. |
 | `station.ctext` | string | `""` | The connect text sent to a caller (noded). |
 | `station.info` | string | `""` | What the `INFO` command shows (noded). |
@@ -161,7 +161,7 @@ asking for `KZPAD` gets whichever service claimed it.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `netrom.id` | callsign | required in the block | The callsign NET/ROM circuits are addressed to, when it is not `station.callsign`. |
+| `netrom.id` | station ID | required in the block | The station ID NET/ROM circuits are addressed to, when it is not `station.id`. |
 
 ## `tls` (noded)
 
@@ -218,7 +218,7 @@ One block per emulated TNC.
 | `tnc_emu_port.mode` | string | `"TNC2"` | `"TNC2"` or `"DED"` (WA8DED hostmode). |
 | `tnc_emu_port.pty_path` | path | `""` | The PTY to present the TNC on. |
 | `tnc_emu_port.streams` | integer 0–255 | `1` | How many channels the TNC offers. |
-| `tnc_emu_port.callsign` | callsign | none | The callsign the emulated TNC identifies as. |
+| `tnc_emu_port.id` | station ID | none | The station ID the emulated TNC identifies as. |
 
 ## `services` (noded)
 
@@ -228,7 +228,7 @@ read the same way when `services` does not also have it.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `services.node` | block | The node's command interface: where it answers besides the station callsign. |
+| `services.node` | block | The node's command interface: where it answers besides the station ID. |
 | `services.telnet` | block | Telnet bindings, which usrv serves for noded (see `daemon`); the listener keys below. |
 | `services.ssh` | block | SSH bindings, which usrv serves for noded (see `daemon`). |
 | `services.http` | block | The web interface. |
@@ -245,12 +245,12 @@ read the same way when `services` does not also have it.
 
 ### `services.node`
 
-The node answers at the station callsign whatever this says; the
+The node answers at the station ID whatever this says; the
 block adds addresses of its own.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.node.address` | an address kind, repeats | none | Where the node also answers, and the NET/ROM aliases it is advertised under; the address kinds below. An alias here is the node's alias, reaching the callsign NET/ROM circuits are addressed to. |
+| `services.node.address` | an address kind, repeats | none | Where the node also answers, and the NET/ROM aliases it is advertised under; the address kinds below. An alias here is the node's alias, reaching the station ID NET/ROM circuits are addressed to. |
 
 ### The listener keys, `services.telnet`
 
@@ -286,7 +286,7 @@ Every listening service takes these.
 | `services.chat.address` | an address kind, repeats | none | Where chat answers; the address kinds. |
 | `services.chat.welcome` | string | `""` | The text shown on joining. |
 | `services.chat.link` | blocks | none | A link to another chat node. |
-| `services.chat.link.remote` | callsign | required | The node to link to. |
+| `services.chat.link.remote` | station ID | required | The node to link to. |
 | `services.chat.link.alias` | string | `""` | Its alias. |
 | `services.chat.chat_link` | blocks | none | The legacy spelling of `services.chat.link`. |
 
@@ -297,8 +297,8 @@ lines may repeat.
 
 | Form | Meaning |
 | --- | --- |
-| `address ax25 "N7LEM-1"` | Answer AX.25 calls to this callsign. |
-| `address ax25 "N7LEM-1" ports="vhf0,udp0"` | Answer AX.25 calls to this callsign on those ports only, named as ukza names them, as LinBPQ's PERMITTEDAPPLS keeps a service off a port; a call on another port is not answered at all. |
+| `address ax25 "N7LEM-1"` | Answer AX.25 calls to this station ID. |
+| `address ax25 "N7LEM-1" ports="vhf0,udp0"` | Answer AX.25 calls to this station ID on those ports only, named as ukza names them, as LinBPQ's PERMITTEDAPPLS keeps a service off a port; a call on another port is not answered at all. |
 | `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255). |
 | `address tcp "host" port` | Answer telnet here, through usrv (see `daemon`); a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
 
@@ -332,7 +332,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.hierarchical_address` | string | `""` | This station's own hierarchical address, such as `GB7XXX.GBR.EU`: the area a bulletin has reached when its address holds ours. |
 | `services.bbs.four_char_continents` | bool | `#false` | Match continents by four characters. |
 | `services.bbs.forward_personal_to_many` | bool | `#false` | Send a personal message to every matching route. |
-| `services.bbs.sys_messages_to_sysop` | bool | `#false` | Address the station's own notices to its sysop, such as a message the filters held, to `station.callsign` rather than to SYSOP, as LinBPQ's SendSYStoSYSOPCall does. |
+| `services.bbs.sys_messages_to_sysop` | bool | `#false` | Address the station's own notices to its sysop, such as a message the filters held, to `station.id` rather than to SYSOP, as LinBPQ's SendSYStoSYSOPCall does. |
 | `services.bbs.forward_remote` | blocks | none | A forwarding partner; below. |
 | `services.bbs.filters` | block | none | Message filters; below. |
 | `services.bbs.autofwd` | block | none | Automatic route selection; below. |
@@ -351,7 +351,7 @@ and its listeners.  Present, the BBS runs.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.bbs.forward_remote.id` | callsign | required | The partner BBS. |
+| `services.bbs.forward_remote.id` | station ID | required | The partner BBS. |
 | `services.bbs.forward_remote.enabled` | bool | `#true` | `#false` keeps the block but does not forward. |
 | `services.bbs.forward_remote.to_calls` | list of strings | none | Route messages to these callsigns here. |
 | `services.bbs.forward_remote.at_calls` | list of strings | none | Route messages at these BBSs here. |
@@ -371,7 +371,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.forward_remote.fwd_times` | list of strings | none | Bands of the day, `HHMM-HHMM` in UTC, when the timer may call; a band may pass midnight. |
 | `services.bbs.forward_remote.connect_script` | list of strings | none | The connect script. |
 | `services.bbs.forward_remote.ax25` | `port=` and `via=` | NET/ROM | Call on this AX.25 port, named as ukza names it, through `via="A,B"`; `port=` is required.  Absent, the partner is reached by NET/ROM. |
-| `services.bbs.forward_remote.abtp` | `password=` and `call=` | FBB | Forward by ABTP: the shared password, and the callsign to dial when it is not `id`. |
+| `services.bbs.forward_remote.abtp` | `password=` and `id=` | FBB | Forward by ABTP: the shared password, and the station ID to dial when it is not `id`. |
 
 ### `services.bbs.filters`
 
@@ -413,7 +413,7 @@ The APRS digipeater and IGate; `id` is required.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.aprs.id` | callsign | required | The station's APRS callsign. |
+| `services.aprs.id` | station ID | required | The station ID APRS transmits as. |
 | `services.aprs.dest` | string | `"APBPQR"` | The destination (tocall). |
 | `services.aprs.ports` | port names | none | The ports APRS hears and transmits on, named as ukza names them; none listed means every port the engine offers. |
 | `services.aprs.rx_only` | bool | `#false` | Receive only: no beacon, nothing gated to RF. |
@@ -477,7 +477,7 @@ services {
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.beacons.beacon` | text, and properties | none, repeats | One beacon, its text the node's own argument.  `to=` is the destination it is addressed to, such as `ID` or `BEACON`, and is required; `every=` is how often, and is required.  `from=` is the callsign it is transmitted as, `station.callsign` when absent; `via=` names digipeaters, comma separated; `port=` names the ports to send on, comma separated, by the names ukza gives them, every port when absent; `name=` is what the logs call it. |
+| `services.beacons.beacon` | text, and properties | none, repeats | One beacon, its text the node's own argument.  `to=` is the destination it is addressed to, such as `ID` or `BEACON`, and is required; `every=` is how often, and is required.  `from=` is the station ID it is transmitted as, `station.id` when absent; `via=` names digipeaters, comma separated; `port=` names the ports to send on, comma separated, by the names ukza gives them, every port when absent; `name=` is what the logs call it. |
 
 ### `services.heard`
 

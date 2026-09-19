@@ -134,7 +134,7 @@ mod tests {
     fn parse_hierarchical_kdl_station_config() {
         let kdl = r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
     ctext "Welcome to N7LEM!\r\n"
     storage "./data/db"
 }
@@ -166,7 +166,7 @@ services {
         let sc = parse_kdl_station_config(kdl).unwrap().into_config();
 
         // Identity
-        assert_eq!(sc.station.callsign.as_ref().unwrap().to_string(), "N7LEM");
+        assert_eq!(sc.station.id.as_ref().unwrap().to_string(), "N7LEM");
 
         // Services — per-service Option<Config>
         let svc = sc.services.as_ref().unwrap();
@@ -203,7 +203,7 @@ services {
     fn parse_explicit_tcp_bindings() {
         let kdl = r#"
 station {
-    callsign "N0CALL-1"
+    id "N0CALL-1"
     storage ":memory:"
 }
 services {

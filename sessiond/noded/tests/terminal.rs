@@ -24,7 +24,7 @@ fn station() -> (Station, ChildGuard, ChildGuard) {
         &format!(
             r#"
 station {{
-    callsign "N7LEM"
+    id "N7LEM"
     storage "{}"
 }}
 {}

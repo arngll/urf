@@ -196,11 +196,11 @@ static FTP: Section = Section {
     ],
 };
 
-/// The station: its callsigns, texts, locator and storage.
+/// The station: its ID, texts, locator and storage.
 static STATION_STANZA: Section = Section {
     name: "station",
     keys: &[
-        key("callsign", Type::Value),
+        key("id", Type::Value),
         key("ctext", Type::Value),
         key("info", Type::Value),
         key("locator", Type::Value),
@@ -285,7 +285,7 @@ static TNC_EMU: Section = Section {
         key("mode", Type::Value),
         key("pty_path", Type::Value),
         key("streams", Type::Value),
-        key("callsign", Type::Value),
+        key("id", Type::Value),
     ],
 };
 
@@ -426,7 +426,7 @@ static FORWARD_REMOTE: Section = Section {
         with(
             "abtp",
             Type::Value,
-            Args { positional: Positional::Exactly(0), properties: &["password", "call"] },
+            Args { positional: Positional::Exactly(0), properties: &["password", "id"] },
         ),
     ],
 };
@@ -987,11 +987,8 @@ mod tests {
 
     #[test]
     fn a_key_set_twice_in_a_section_is_reported() {
-        let err = report("station { callsign \"A\"\n callsign \"B\" }").expect("duplicate");
-        assert_eq!(
-            err.lines().last().unwrap().trim(),
-            "line 2: \"callsign\" is already set in station"
-        );
+        let err = report("station { id \"A\"\n id \"B\" }").expect("duplicate");
+        assert_eq!(err.lines().last().unwrap().trim(), "line 2: \"id\" is already set in station");
         let err = report("services { bbs { maint { interval \"1h\"\n interval { secs 10 } } } }")
             .expect("duplicate");
         assert!(
@@ -1044,19 +1041,19 @@ services {
             "line 1: unknown property \"qualiti\" on \"address netrom\" in services > bbs \
              (did you mean \"quality\"?)"
         );
-        let err = report("station { callsign \"A\" alias=\"x\" }").expect("bad property");
+        let err = report("station { id \"A\" alias=\"x\" }").expect("bad property");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 1: \"callsign\" in station takes no properties, got \"alias\""
+            "line 1: \"id\" in station takes no properties, got \"alias\""
         );
     }
 
     #[test]
     fn the_number_of_values_is_audited() {
-        let err = report("station { callsign \"A\" \"B\" }").expect("extra value");
+        let err = report("station { id \"A\" \"B\" }").expect("extra value");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 1: \"callsign\" in station takes 1 value, got 2"
+            "line 1: \"id\" in station takes 1 value, got 2"
         );
         let err =
             report("services { telnet { address tcp \"127.0.0.1\" } }").expect("short binding");
@@ -1099,7 +1096,7 @@ services {
         assert_eq!(
             report(
                 r#"
-station { callsign "N7LEM" }
+station { id "N7LEM" }
 services {
     bbs {
         maint { interval "1h" }
@@ -1107,7 +1104,7 @@ services {
         forward_remote {
             id "VK2DOT"
             ax25 port=1 via="A,B"
-            abtp password="s3cret" call="VK2DOT-3"
+            abtp password="s3cret" id="VK2DOT-3"
         }
         address ax25 "N7LEM-1"
         address netrom "LEMBBS" quality=200
@@ -1169,7 +1166,7 @@ services {
         }
         assert_eq!(
             report(
-                "station { callsign \"N7LEM\"; ctext \"hi\"; info \"x\"; locator \"FN20xx\"; storage \"/x\" }"
+                "station { id \"N7LEM\"; ctext \"hi\"; info \"x\"; locator \"FN20xx\"; storage \"/x\" }"
             ),
             None
         );
@@ -1288,7 +1285,7 @@ tnc {
 
     #[test]
     fn tls_is_at_the_top_level() {
-        let err = report("station { callsign \"N7LEM\"; tls { auto_cert #true } }")
+        let err = report("station { id \"N7LEM\"; tls { auto_cert #true } }")
             .expect("tls left the station stanza");
         assert!(err.contains("unknown key \"tls\" in station"), "{err}");
         assert_eq!(report("tls { auto_cert #true }"), None);
@@ -1296,7 +1293,7 @@ tnc {
 
     #[test]
     fn srp_is_the_bbs_s_own() {
-        let err = report("station { callsign \"N7LEM\"; srp_enable_bbs #true }")
+        let err = report("station { id \"N7LEM\"; srp_enable_bbs #true }")
             .expect("srp_enable_bbs left the station stanza");
         assert!(err.contains("unknown key \"srp_enable_bbs\" in station"), "{err}");
         assert_eq!(report("services { bbs { srp #true } }"), None);
@@ -1339,16 +1336,16 @@ tnc {
     fn report_names_the_line() {
         let err = report(
             r#"station {
-    callsign "N7LEM"
-    callsig "N7LEM"
+    id "N7LEM"
+    locater "FN20xx"
 }
 "#,
         )
         .expect("unknown key");
         assert_eq!(
             err,
-            "configuration does not match the schema:\n  line 3: unknown key \"callsig\" \
-             in station (did you mean \"callsign\"?)"
+            "configuration does not match the schema:\n  line 3: unknown key \"locater\" \
+             in station (did you mean \"locator\"?)"
         );
     }
 
@@ -1356,7 +1353,7 @@ tnc {
     fn every_problem_is_reported_together() {
         let err = report(
             r#"station {
-    callsig "N7LEM"
+    locater "FN20xx"
 }
 telemetryy {
     log_filter "debug"
@@ -1366,8 +1363,8 @@ telemetryy {
         .expect("unknown keys");
         assert_eq!(
             err,
-            "configuration does not match the schema:\n  line 2: unknown key \"callsig\" \
-             in station (did you mean \"callsign\"?)\n  line 4: unknown key \"telemetryy\" \
+            "configuration does not match the schema:\n  line 2: unknown key \"locater\" \
+             in station (did you mean \"locator\"?)\n  line 4: unknown key \"telemetryy\" \
              at the top level (did you mean \"telemetry\"?)"
         );
     }
@@ -1391,8 +1388,8 @@ telemetryy {
 
     #[test]
     fn a_value_key_may_not_have_a_block() {
-        let err = report("station { callsign \"N7LEM\" { surprise 1 } }").expect("block");
-        assert!(err.contains(r#""callsign" in station takes a value, not a block"#), "got: {err}");
+        let err = report("station { id \"N7LEM\" { surprise 1 } }").expect("block");
+        assert!(err.contains(r#""id" in station takes a value, not a block"#), "got: {err}");
     }
 
     #[test]
@@ -1405,7 +1402,7 @@ telemetryy {
     fn a_section_may_not_be_configured_twice() {
         let err = report(
             r#"station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 station {
     netrom { id "N7LEM-2" }
@@ -1496,7 +1493,7 @@ chat {
             report(
                 r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
     position 47.6 -122.3
 }
 services {

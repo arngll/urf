@@ -85,7 +85,7 @@ async fn main() -> anyhow::Result<()> {
 
     let my_id = sc
         .station
-        .callsign
+        .id
         .clone()
         .ok_or_else(|| anyhow::anyhow!("identity.node_id is not set in the configuration"))?;
     let my_alias: String = sc.node_alias().map_or_else(String::new, ToString::to_string);

@@ -288,7 +288,7 @@ impl Daemon {
         let config = write_config(
             &home,
             &format!(
-                "station {{\n    callsign \"N7LEM\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
+                "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
                 dir.join("data").display(),
                 socket.display()
             ),

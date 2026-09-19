@@ -131,7 +131,7 @@ fn daemon_boots_and_shuts_down_cleanly() {
         dir.path(),
         r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 "#,
     );
@@ -163,7 +163,7 @@ fn daemon_attaches_to_an_engine_that_is_not_answering() {
         &format!(
             r#"
 station {{
-    callsign "N7LEM"
+    id "N7LEM"
 }}
 tnc {{
     address url "http://127.0.0.1:{engine_port}"
@@ -199,7 +199,7 @@ fn daemon_rejects_application_config() {
         dir.path(),
         r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 services {
     telnet {
@@ -228,7 +228,7 @@ fn daemon_rejects_spawn_config() {
         dir.path(),
         r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 services {
     spawn "ECHO" {
@@ -255,7 +255,7 @@ fn check_says_what_the_daemon_would_run_and_exits() {
         dir.path(),
         r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 tnc_emu_port {
     mode "TNC2"
@@ -275,20 +275,18 @@ tnc_emu_port {
 #[test]
 fn check_reports_a_bad_config_and_fails() {
     let dir = tempfile::tempdir().unwrap();
-    let config = write_config(dir.path(), "station {\n    callsig \"N7LEM\"\n}\n");
+    let config = write_config(dir.path(), "station {\n    locater \"FN20xx\"\n}\n");
 
     let output = spawn_usrv_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains(r#"unknown key "callsig" in station (did you mean "callsign"?)"#),
+        stderr.contains(r#"unknown key "locater" in station (did you mean "locator"?)"#),
         "{stderr}"
     );
 
-    let config = write_config(
-        dir.path(),
-        "station {\n    callsign \"N7LEM\"\n}\nservices {\n    bbs { }\n}\n",
-    );
+    let config =
+        write_config(dir.path(), "station {\n    id \"N7LEM\"\n}\nservices {\n    bbs { }\n}\n");
     let output = spawn_usrv_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -319,7 +317,7 @@ fn the_daemon_serves_telnet_sessions_on_its_socket() {
         &format!(
             r#"
 station {{
-    callsign "N7LEM"
+    id "N7LEM"
     storage "{}"
 }}
 sessions {{

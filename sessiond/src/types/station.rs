@@ -630,7 +630,7 @@ mod config_tests {
     #[test]
     fn default_station_config_has_sensible_values() {
         let sc = Config::default();
-        assert!(sc.station.callsign.is_none());
+        assert!(sc.station.id.is_none());
         // A config that names no services stays honest: the binary
         // decides what "no services" means (noded applies the
         // station defaults; the daemon requires the absence).
@@ -644,14 +644,14 @@ mod config_tests {
     #[test]
     fn station_config_serde_roundtrip() {
         let mut sc = Config::default();
-        sc.station.callsign = Some(Id::parse("VK2DOT").unwrap());
+        sc.station.id = Some(Id::parse("VK2DOT").unwrap());
         let svc = sc.services.get_or_insert_with(Default::default);
         svc.chat =
             Some(config::ChatConfig { welcome: "Hi".into(), ..config::ChatConfig::default() });
 
         let json = serde_json::to_string(&sc).unwrap();
         let back: Config = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.station.callsign.as_ref().unwrap().to_string(), "VK2DOT");
+        assert_eq!(back.station.id.as_ref().unwrap().to_string(), "VK2DOT");
         assert!(back.services.as_ref().unwrap().chat.is_some());
     }
 

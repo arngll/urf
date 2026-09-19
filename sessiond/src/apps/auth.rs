@@ -28,7 +28,7 @@ impl Default for Config {
 impl From<&crate::types::station::Config> for Config {
     fn from(sc: &crate::types::station::Config) -> Self {
         Self {
-            node_id: sc.station.callsign.as_ref().map_or(String::new(), |id| id.to_string()),
+            node_id: sc.station.id.as_ref().map_or(String::new(), |id| id.to_string()),
             ..Default::default()
         }
     }
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn the_config_takes_its_texts_from_the_station() {
         let mut sc = crate::types::station::Config::default();
-        sc.station.callsign = Some(station::Id::parse(&who("N7LEM")).unwrap());
+        sc.station.id = Some(station::Id::parse(&who("N7LEM")).unwrap());
         let config = Config::from(&sc);
         assert_eq!(config.node_id, "N7LEM");
         assert_eq!(config.login_msg, "user: ");

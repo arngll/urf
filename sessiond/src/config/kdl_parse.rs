@@ -408,8 +408,8 @@ fn parse_tcp_bindings(
 
 fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, ConfigError> {
     let mut b = config::StationConfigBuilder::default();
-    if let Some(id) = kdl_station_id(doc, "callsign")? {
-        b.callsign(Some(id));
+    if let Some(id) = kdl_station_id(doc, "id")? {
+        b.id(Some(id));
     }
     bset_str!(doc, b, ctext);
     bset_str!(doc, b, info);
@@ -1045,10 +1045,10 @@ fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<config::AbtpPartner>, 
             ));
         }
     };
-    let call = match named("call") {
+    let call = match named("id") {
         Some(call) => Some(
             station::Id::parse(call)
-                .map_err(|e| invalid("forward_remote > abtp call", call, e.to_string()))?,
+                .map_err(|e| invalid("forward_remote > abtp id", call, e.to_string()))?,
         ),
         None => None,
     };
@@ -1124,7 +1124,7 @@ fn parse_tnc_emu_port_config(doc: &KdlDocument) -> Result<TncEmuPortConfig, Conf
     set_str!(doc, cfg, mode);
     set_str!(doc, cfg, pty_path);
     set_u8!(doc, cfg, streams);
-    set_station_id!(doc, cfg, callsign);
+    set_station_id!(doc, cfg, id);
     Ok(cfg)
 }
 
@@ -1422,17 +1422,17 @@ mod tests {
     fn parse_empty_document() {
         let doc: KdlDocument = "".parse().unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert!(cfg.station.callsign.is_none());
+        assert!(cfg.station.id.is_none());
         assert!(cfg.mail().is_none());
     }
 
     #[test]
     fn the_station_stanza_takes_a_source_for_links_this_node_places() {
-        let doc: KdlDocument = "station {\n    callsign \"N7LEM\"\n}\nservices {\n    node {\n        address ax25 \"N7LEM-5\"\n    }\n}\n"
+        let doc: KdlDocument = "station {\n    id \"N7LEM\"\n}\nservices {\n    node {\n        address ax25 \"N7LEM-5\"\n    }\n}\n"
             .parse()
             .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.station.callsign, Some(station::Id::parse("N7LEM").unwrap()));
+        assert_eq!(cfg.station.id, Some(station::Id::parse("N7LEM").unwrap()));
         assert_eq!(
             cfg.services.unwrap().node.unwrap().ax25_callsign(),
             Some(&station::Id::parse("N7LEM-5").unwrap())
@@ -1441,7 +1441,7 @@ mod tests {
 
     #[test]
     fn a_station_with_no_link_source_leaves_it_unset() {
-        let doc: KdlDocument = "station {\n    callsign \"N7LEM\"\n}\n".parse().unwrap();
+        let doc: KdlDocument = "station {\n    id \"N7LEM\"\n}\n".parse().unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         assert!(cfg.services.is_none_or(|svc| svc.node.is_none()));
     }
@@ -1474,7 +1474,7 @@ mod tests {
     /// working station rather than an error.
     #[test]
     fn a_config_with_no_engine_section_is_unattached() {
-        let doc: KdlDocument = "station {\n    callsign \"N7LEM\"\n}\n".parse().unwrap();
+        let doc: KdlDocument = "station {\n    id \"N7LEM\"\n}\n".parse().unwrap();
         assert_eq!(parse_station_config(&doc).unwrap().tnc, None);
     }
 
@@ -1553,20 +1553,20 @@ services {
     fn parse_station_stanza() {
         let doc: KdlDocument = r#"
 station {
-    callsign "VK2DOT"
+    id "VK2DOT"
 }
 "#
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.station.callsign.as_ref().unwrap().to_string(), "VK2DOT");
+        assert_eq!(cfg.station.id.as_ref().unwrap().to_string(), "VK2DOT");
     }
 
     #[test]
     fn the_top_level_holds_the_tls_certificate() {
         let doc: KdlDocument = r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 tls {
     cert_path "/etc/noded/cert.pem"
@@ -1590,7 +1590,7 @@ tls {
     fn the_bbs_offers_srp_to_its_callers() {
         let doc: KdlDocument = r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 services {
     bbs {
@@ -1607,7 +1607,7 @@ services {
     fn a_station_stanza_names_the_station() {
         let doc: KdlDocument = r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
     ctext "Welcome\r"
     info "A node in a shed"
     locator "FN20xx"
@@ -1620,7 +1620,7 @@ station {
         assert_eq!(
             cfg.station,
             config::StationConfig {
-                callsign: Some(station::Id::parse("N7LEM").unwrap()),
+                id: Some(station::Id::parse("N7LEM").unwrap()),
                 ctext: "Welcome\r".into(),
                 info: "A node in a shed".into(),
                 locator: "FN20xx".into(),
@@ -1635,7 +1635,7 @@ station {
         let cfg = accept(
             r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 services {
     mqtt {
@@ -1667,11 +1667,11 @@ services {
     #[test]
     fn upnp_is_a_service_that_runs_because_it_is_present() {
         let doc: KdlDocument =
-            "station {\n    callsign \"N7LEM\"\n}\nservices {\n    upnp {}\n}\n".parse().unwrap();
+            "station {\n    id \"N7LEM\"\n}\nservices {\n    upnp {}\n}\n".parse().unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(cfg.services.unwrap().upnp, Some(config::UpnpConfig {}));
         let doc: KdlDocument =
-            "station {\n    callsign \"N7LEM\"\n}\nservices {\n    telnet { address tcp \"*\" 8010 }\n}\n"
+            "station {\n    id \"N7LEM\"\n}\nservices {\n    telnet { address tcp \"*\" 8010 }\n}\n"
                 .parse()
                 .unwrap();
         assert_eq!(parse_station_config(&doc).unwrap().services.unwrap().upnp, None);
@@ -1682,7 +1682,7 @@ services {
         let cfg = accept(
             r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
     position 47.6 -122.3
 }
 services {
@@ -1750,7 +1750,7 @@ services {
 
     #[test]
     fn a_beacon_needs_the_station_position_and_an_igate_its_address() {
-        let aprs = accept("station { callsign \"N7LEM\" }\nservices { aprs { id \"N7LEM-9\" } }");
+        let aprs = accept("station { id \"N7LEM\" }\nservices { aprs { id \"N7LEM-9\" } }");
         assert!(aprs.aprs().is_some());
         assert_eq!(
             value_error("services { aprs { id \"N7LEM-9\"; beacon { } } }"),
@@ -1787,7 +1787,7 @@ services {
         let cfg = accept(
             r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 services {
     bbs {
@@ -1822,7 +1822,7 @@ services {
         let cfg = accept(
             r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 tnc {
     address unix "/run/ukza/sessions.sock"
@@ -1883,7 +1883,7 @@ services {
     fn the_node_service_answers_where_its_address_block_says() {
         let doc: KdlDocument = r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 services {
     node {
@@ -1918,7 +1918,7 @@ services {
         let cfg = parse(
             r#"
 "station" {
-    "callsign" "N7LEM"
+    "id" "N7LEM"
 }
 "services" {
     "bbs" {
@@ -1930,7 +1930,7 @@ services {
 "#,
         )
         .unwrap();
-        assert_eq!(cfg.station.callsign.as_ref().unwrap().to_string(), "N7LEM");
+        assert_eq!(cfg.station.id.as_ref().unwrap().to_string(), "N7LEM");
         let mail = cfg.mail().unwrap();
         assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "VK2DOT");
     }
@@ -1948,7 +1948,7 @@ services {
 
     #[test]
     fn a_value_of_the_wrong_type_is_an_error_not_a_default() {
-        assert_eq!(value_error("station { callsign 5 }"), "callsign = \"5\": expected a string");
+        assert_eq!(value_error("station { id 5 }"), "id = \"5\": expected a string");
         assert_eq!(
             value_error("services { bbs { wp_enabled \"yes\" } }"),
             "wp_enabled = \"yes\": expected #true or #false"
@@ -1966,7 +1966,7 @@ services {
     #[test]
     fn a_port_is_named_not_numbered() {
         let cfg = accept(
-            "station { callsign \"N7LEM\" }\nservices { aprs { id \"N7LEM-9\"; ports \"vhf1\" \"70cm\" } }",
+            "station { id \"N7LEM\" }\nservices { aprs { id \"N7LEM-9\"; ports \"vhf1\" \"70cm\" } }",
         );
         assert_eq!(cfg.aprs().unwrap().ports, ["vhf1", "70cm"]);
         assert_eq!(
@@ -1990,8 +1990,8 @@ services {
     #[test]
     fn a_value_that_does_not_parse_is_an_error() {
         assert_eq!(
-            value_error("station { callsign \"not a call\" }"),
-            "callsign = \"not a call\": not a callsign: callsign base too long (max 6 characters): \
+            value_error("station { id \"not a call\" }"),
+            "id = \"not a call\": not a callsign: callsign base too long (max 6 characters): \
              not a call"
         );
         assert_eq!(
@@ -2148,7 +2148,7 @@ services {
     fn maintenance_runs_only_where_a_station_asks_for_it() {
         let parse = |mail: &str| {
             let doc: KdlDocument =
-                format!("station {{ callsign \"N7LEM\" }}\nservices {{ bbs {{\n{mail}\n}} }}")
+                format!("station {{ id \"N7LEM\" }}\nservices {{ bbs {{\n{mail}\n}} }}")
                     .parse()
                     .unwrap();
             parse_station_config(&doc).map(|cfg| cfg.mail().unwrap().maint.clone())
@@ -2302,7 +2302,7 @@ services {
     fn parse_comprehensive_config() {
         let doc: KdlDocument = r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
     ctext "Welcome to N7LEM!\r\n"
     storage "./data/db"
 }
@@ -2335,7 +2335,7 @@ services {
 
         let sc = parse_station_config(&doc).unwrap();
 
-        assert_eq!(sc.station.callsign.as_ref().unwrap().to_string(), "N7LEM");
+        assert_eq!(sc.station.id.as_ref().unwrap().to_string(), "N7LEM");
         assert_eq!(sc.services.as_ref().unwrap().telnet.as_ref().unwrap().tcp[0].addr.port(), 9000);
         assert_eq!(sc.services.as_ref().unwrap().http.as_ref().unwrap().tcp[0].addr.port(), 9080);
         assert_eq!(sc.station.ctext, "Welcome to N7LEM!\r\n");
@@ -2386,7 +2386,7 @@ services {
                 address: config::tnc::Address::Unix("/run/usrv/sessions.sock".into()),
             })
         );
-        assert_eq!(accept("station { callsign \"N7LEM\" }").daemon, None);
+        assert_eq!(accept("station { id \"N7LEM\" }").daemon, None);
     }
 
     #[test]
@@ -2417,7 +2417,7 @@ services {
             cfg.sessions.map(|s| s.address),
             Some(config::sessions::Address::Tcp("127.0.0.1:50053".parse().unwrap()))
         );
-        assert_eq!(accept("station { callsign \"N7LEM\" }").sessions, None);
+        assert_eq!(accept("station { id \"N7LEM\" }").sessions, None);
     }
 
     #[test]
@@ -2516,7 +2516,7 @@ services {
     bbs {
         forward_remote {
             id "VK2DOT"
-            abtp password="s3cret" call="VK2DOT-3"
+            abtp password="s3cret" id="VK2DOT-3"
         }
         forward_remote {
             id "W1AW"
@@ -2574,7 +2574,7 @@ services {
     bbs {
         forward_remote {
             id "VK2DOT"
-            abtp call="VK2DOT-3"
+            abtp id="VK2DOT-3"
         }
     }
 }
@@ -2798,15 +2798,15 @@ services {
     fn a_misspelled_key_is_rejected_with_its_line_and_a_suggestion() {
         let err = parse(
             r#"station {
-    callsig "N7LEM"
+    locater "FN20xx"
 }
 "#,
         )
         .expect_err("misspelled key");
         assert_eq!(
             err.to_string(),
-            "configuration does not match the schema:\n  line 2: unknown key \"callsig\" \
-             in station (did you mean \"callsign\"?)"
+            "configuration does not match the schema:\n  line 2: unknown key \"locater\" \
+             in station (did you mean \"locator\"?)"
         );
     }
 
@@ -2815,7 +2815,7 @@ services {
         use config::Transmit;
         let parse = |telnet: &str| {
             let doc: KdlDocument = format!(
-                "station {{ callsign \"N7LEM\" }}\nservices {{\n  telnet {{\n    address tcp \"127.0.0.1\" 8010\n{telnet}\n  }}\n}}"
+                "station {{ id \"N7LEM\" }}\nservices {{\n  telnet {{\n    address tcp \"127.0.0.1\" 8010\n{telnet}\n  }}\n}}"
             )
             .parse()
             .unwrap();
@@ -2838,7 +2838,7 @@ services {
     fn a_partner_that_takes_no_blocks_is_forwarded_mbl_style() {
         let partner = |block: &str| {
             let doc: KdlDocument = format!(
-                "station {{ callsign \"N7LEM\" }}\nservices {{ bbs {{ forward_remote {{\n  id \"W1AW\"\n{block}\n}} }} }}"
+                "station {{ id \"N7LEM\" }}\nservices {{ bbs {{ forward_remote {{\n  id \"W1AW\"\n{block}\n}} }} }}"
             )
             .parse()
             .unwrap();

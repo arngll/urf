@@ -51,7 +51,7 @@ reverse.
 
 ```kdl
 station {
-    callsign "N7LEM"
+    id "N7LEM"
     ctext "Welcome to N7LEM\r"
     info "A node in a shed"
     locator "FN20xx"

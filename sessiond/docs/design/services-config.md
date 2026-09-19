@@ -58,7 +58,7 @@ level despite being fundamentally different things.
 
 ```kdl
 station {
-    callsign "N7LEM"
+    id "N7LEM"
     storage "/var/lib/noded"
 }
 daemon {

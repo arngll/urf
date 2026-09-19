@@ -13,7 +13,7 @@ fn noded_config(dir: &std::path::Path, daemon: &Daemon) -> std::path::PathBuf {
         &format!(
             r#"
 station {{
-    callsign "N7LEM"
+    id "N7LEM"
     storage "{}"
 }}
 {}

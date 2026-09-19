@@ -16,7 +16,7 @@
 // KZ2X-0, KZ2X-2 and KZ2X-15 are port callsigns and belong to ukza.
 
 station {
-    callsign "KZ2X"
+    id "KZ2X"
     locator "FN42ki"
     position 42.3736 -71.1097
     ctext "KZ2X Amateur Radio Computing Resource Complex, Cambridge MA.\n"

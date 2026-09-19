@@ -174,18 +174,12 @@ pub struct TncEmuPortConfig {
     /// Number of streams/channels.
     pub streams: u8,
     /// Station ID for TNC identification.
-    pub callsign: Option<station::Id>,
+    pub id: Option<station::Id>,
 }
 
 impl Default for TncEmuPortConfig {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            mode: "TNC2".into(),
-            pty_path: String::new(),
-            streams: 1,
-            callsign: None,
-        }
+        Self { enabled: true, mode: "TNC2".into(), pty_path: String::new(), streams: 1, id: None }
     }
 }
 
@@ -442,9 +436,9 @@ pub struct NetromStation {
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 #[serde(default)]
 pub struct StationConfig {
-    /// The station's callsign.
+    /// The station's ID.
     #[builder(default)]
-    pub callsign: Option<station::Id>,
+    pub id: Option<station::Id>,
     /// The connect text sent to a caller.
     #[builder(default)]
     pub ctext: String,

@@ -33,7 +33,7 @@ pub fn who(text: &str) -> station::Callsign {
 /// `TempDir`-backed path.
 pub fn test_config() -> station::Config {
     let mut sc = station::Config::default();
-    sc.station.callsign = Some(test_call());
+    sc.station.id = Some(test_call());
     sc.storage.sqlite_data_dir = ":memory:".to_string();
     sc
 }

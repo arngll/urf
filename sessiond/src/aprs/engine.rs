@@ -1045,7 +1045,7 @@ mod tests {
         };
         let station = |ports: &str| {
             crate::config::parse_kdl_station_config(&format!(
-                "station {{ callsign \"N7LEM\" }}\nservices {{ aprs {{ id \"N7LEM-9\"{ports} }} }}"
+                "station {{ id \"N7LEM\" }}\nservices {{ aprs {{ id \"N7LEM-9\"{ports} }} }}"
             ))
             .unwrap()
             .into_config()

@@ -65,7 +65,7 @@ impl From<&TncEmuPortConfig> for Config {
             mode: if pc.mode.eq_ignore_ascii_case("DED") { Mode::Ded } else { Mode::Tnc2 },
             pty_path: pc.pty_path.clone(),
             streams: pc.streams,
-            callsign: pc.callsign.as_ref().map(|id| id.to_string()).unwrap_or_default(),
+            callsign: pc.id.as_ref().map(|id| id.to_string()).unwrap_or_default(),
         }
     }
 }
@@ -357,7 +357,7 @@ mod tests {
             mode: "TNC2".into(),
             pty_path: "/tmp/tnc0".into(),
             streams: 4,
-            callsign: Some(station::Id::parse("VK2DOT").unwrap()),
+            id: Some(station::Id::parse("VK2DOT").unwrap()),
         };
         let c = Config::from(&pc);
         assert!(c.enabled);
@@ -374,7 +374,7 @@ mod tests {
             mode: "DED".into(),
             pty_path: "/tmp/ded0".into(),
             streams: 8,
-            callsign: Some(station::Id::parse("W1AW").unwrap()),
+            id: Some(station::Id::parse("W1AW").unwrap()),
         };
         let c = Config::from(&pc);
         assert_eq!(c.mode, Mode::Ded);
@@ -387,7 +387,7 @@ mod tests {
             mode: "ded".into(),
             pty_path: String::new(),
             streams: 1,
-            callsign: None,
+            id: None,
         };
         let c = Config::from(&pc);
         assert_eq!(c.mode, Mode::Ded);

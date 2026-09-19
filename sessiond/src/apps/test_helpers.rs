@@ -80,7 +80,7 @@ pub fn spawn_station_with_config(config: station::Config) -> (TestStation, Cance
         Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
 
     let my_id =
-        config.station.callsign.clone().unwrap_or_else(|| {
+        config.station.id.clone().unwrap_or_else(|| {
             station::Id::parse("N0CALL").expect("fallback test callsign is valid")
         });
     let my_alias = config.node_alias().map_or_else(String::new, ToString::to_string);

@@ -152,7 +152,7 @@ impl Destinations {
                 .netrom
                 .as_ref()
                 .map(|netrom| netrom.id.clone())
-                .or_else(|| config.station.callsign.clone());
+                .or_else(|| config.station.id.clone());
             table.add("the node", &node.address, Service::Node, circuits)?;
         }
         Ok(table)
@@ -324,7 +324,7 @@ mod tests {
     /// somewhere of their own.
     fn configured() -> station::Config {
         let mut config = station::Config::default();
-        config.station.callsign = Some(id("N7LEM"));
+        config.station.id = Some(id("N7LEM"));
         config.services = Some(ServicesConfig {
             bbs: Some(crate::types::config::MailConfig {
                 address: vec![

@@ -178,7 +178,7 @@ fn noded_config_for(
     format!(
         r#"
 station {{
-    callsign "{callsign}"
+    id "{callsign}"
     storage "{}"
 }}
 daemon {{
@@ -349,7 +349,7 @@ impl Stations {
             self.dir.path(),
             &format!("usrv-{name}.kdl"),
             &format!(
-                "station {{\n    callsign \"{callsign}\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
+                "station {{\n    id \"{callsign}\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
                 data_dir.display(),
                 socket.display()
             ),
@@ -842,7 +842,7 @@ fn a_message_posted_on_one_noded_reaches_another_over_abtp() {
             }}
             send_new #true
             ax25 port=1
-            abtp password="{ABTP_PASSWORD}" call="VK2DOT-3"
+            abtp password="{ABTP_PASSWORD}" id="VK2DOT-3"
         }}
 "#
         ),

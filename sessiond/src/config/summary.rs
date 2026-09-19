@@ -6,8 +6,7 @@ use crate::types::station;
 
 pub fn summary(sc: &station::Config) -> Vec<String> {
     let mut out = Vec::new();
-    let node =
-        sc.station.callsign.as_ref().map_or_else(|| "not set".to_string(), |id| id.to_string());
+    let node = sc.station.id.as_ref().map_or_else(|| "not set".to_string(), |id| id.to_string());
     out.push(format!("station: {node}"));
     out.push(match &sc.tnc {
         Some(tnc) => format!("tnc: {}", tnc.address),
@@ -216,7 +215,7 @@ mod tests {
         let got = lines(
             r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 tls {
     auto_cert #true
@@ -246,7 +245,7 @@ services {
             id "VK2DOT"
             fwd_interval 600
             ax25 port="vhf0"
-            abtp password="s3cret" call="VK2DOT-3"
+            abtp password="s3cret" id="VK2DOT-3"
         }
         forward_remote {
             id "W1AW"
@@ -304,7 +303,7 @@ isp {
         let got = lines(
             r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
     position 47.6 -122.3
 }
 services {
@@ -339,7 +338,7 @@ services {
         let got = lines(
             r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 services {
     aprs {
@@ -359,7 +358,7 @@ services {
     fn a_daemon_config_summarises_its_own_sections() {
         let got = lines(
             r#"
-station { callsign "N7LEM" }
+station { id "N7LEM" }
 tnc_emu_port {
     mode "DED"
     pty_path "/dev/ptmx"

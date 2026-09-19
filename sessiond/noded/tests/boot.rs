@@ -22,7 +22,7 @@ fn noded_boots_serves_and_shuts_down_cleanly() {
         &format!(
             r#"
 station {{
-    callsign "N7LEM"
+    id "N7LEM"
     storage "{}"
 }}
 services {{
@@ -74,7 +74,7 @@ fn noded_refuses_telnet_without_a_daemon_to_serve_it() {
         dir.path(),
         r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 services {
     telnet {
@@ -102,7 +102,7 @@ fn noded_rejects_daemon_config() {
         dir.path(),
         r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 tnc_emu_port {
     pty_path "/tmp/unused-tnc"
@@ -128,7 +128,7 @@ fn noded_accepts_a_spawn_service() {
         &format!(
             r#"
 station {{
-    callsign "N7LEM"
+    id "N7LEM"
     storage "{}"
 }}
 services {{
@@ -168,7 +168,7 @@ fn noded_rejects_two_services_at_one_callsign() {
         dir.path(),
         r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 services {
     bbs {
@@ -205,7 +205,7 @@ fn noded_boots_with_an_engine_that_is_not_answering() {
         &format!(
             r#"
 station {{
-    callsign "N7LEM"
+    id "N7LEM"
     storage "{}"
 }}
 tnc {{
@@ -243,7 +243,7 @@ fn noded_rejects_an_engine_address_that_is_not_an_endpoint() {
         dir.path(),
         r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 tnc {
     address url "not an endpoint"
@@ -268,7 +268,7 @@ fn check_says_what_noded_would_run_and_exits() {
         dir.path(),
         r#"
 station {
-    callsign "N7LEM"
+    id "N7LEM"
 }
 daemon {
     address unix "/run/usrv/sessions.sock"
@@ -295,7 +295,7 @@ fn check_reports_a_daemon_section_and_fails() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
-        "station {\n    callsign \"N7LEM\"\n}\ntnc_emu_port {\n    pty_path \"/tmp/x\"\n}\n",
+        "station {\n    id \"N7LEM\"\n}\ntnc_emu_port {\n    pty_path \"/tmp/x\"\n}\n",
     );
 
     let output = spawn_noded_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
