@@ -17,7 +17,7 @@
 //! test says so and does nothing.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -56,6 +56,34 @@ fn wait_for_port(what: &str, port: u16, timeout: Duration) {
             }
             Err(_) => std::thread::sleep(Duration::from_millis(50)),
         }
+    }
+}
+
+/// The address a child reported binding, from its log.
+///
+/// A port the kernel hands back is free for whoever asks next, so a
+/// test that picks one and writes it into a configuration can lose it
+/// to another test in the same run.  Writing 0 and reading back what
+/// the child bound cannot race: it holds the port before it says so.
+fn bound_at(log: &Path, what: &str, timeout: Duration) -> SocketAddr {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let said = std::fs::read_to_string(log).unwrap_or_default();
+        if let Some(address) = said
+            .lines()
+            .filter(|line| line.contains(what) && line.contains("is listening on"))
+            .filter_map(|line| line.rsplit("is listening on ").next())
+            .map(|rest| rest.split_whitespace().next().unwrap_or(rest))
+            .filter_map(|token| token.parse::<SocketAddr>().ok())
+            .next_back()
+        {
+            return address;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{what} did not say what it bound within {timeout:?}; it said:\n{said}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -136,7 +164,7 @@ fn rose_block(address: &str, other: &str, other_address: &str) -> String {
         r#"
 rose {{
     address "{address}"
-    route "{other_address}" via="{other}" port=1
+    route "{other_address}" via="{other}" port="vhf"
 }}
 "#
     )
@@ -205,7 +233,7 @@ fn spawn(program: &Path, args: &[&str], log: &Path) -> ChildGuard {
     ChildGuard(
         Command::new(program)
             .args(args)
-            .env("RUST_LOG", "ukza=debug")
+            .env("RUST_LOG", "ukza=debug,ether=info,axudp=info")
             .stdout(out)
             .stderr(err)
             .spawn()
@@ -267,8 +295,7 @@ impl Stations {
 
     /// An ether with these channels; its modem address.
     fn ether(&mut self, channels: &[&str]) -> String {
-        let [port] = free_ports::<1>();
-        let mut args = vec!["--listen".to_owned(), format!("127.0.0.1:{port}")];
+        let mut args = vec!["--listen".to_owned(), "127.0.0.1:0".to_owned()];
         for channel in channels {
             args.push("--channel".into());
             args.push((*channel).into());
@@ -276,8 +303,8 @@ impl Stations {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let log = self.dir.path().join("ether.log");
         self.children.push(spawn(&self.bin.join("ether"), &args, &log));
-        wait_for_port("ether", port, Duration::from_secs(10));
-        format!("http://127.0.0.1:{port}")
+        let at = bound_at(&log, "ether", Duration::from_secs(10));
+        format!("http://{at}")
     }
 
     /// A ukza named `callsign` on the modem at `modem`, serving
@@ -307,16 +334,15 @@ impl Stations {
     /// A ukza named `callsign` on the modem at `modem`, doing what
     /// `blocks` say; its session port.
     fn ukza(&mut self, callsign: &str, channel: &str, modem: &str, blocks: &str) -> u16 {
-        let [port] = free_ports::<1>();
         let name = callsign.to_lowercase();
         let config = write_file(
             self.dir.path(),
             &format!("{name}.kdl"),
-            &ukza_config(modem, &format!("tcp \"127.0.0.1\" {port}"), callsign, channel, blocks),
+            &ukza_config(modem, "tcp \"127.0.0.1\" 0", callsign, channel, blocks),
         );
         let log = self.dir.path().join(format!("{name}.log"));
         self.children.push(spawn(&self.bin.join("ukza"), &[config.to_str().unwrap()], &log));
-        wait_for_port(&format!("ukza {callsign}"), port, Duration::from_secs(10));
+        let port = bound_at(&log, "sessions", Duration::from_secs(10)).port();
         self.sessions.push(port);
         port
     }
@@ -574,7 +600,7 @@ fn an_inp3_call_from_two_hops_away_reaches_the_node_prompt() {
         "N7LEM",
         "2m",
         &modem,
-        &netrom_block(r#"    route "VK2DOT" port=1 quality=200 inp3=#true"#),
+        &netrom_block(r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#),
     );
     let [b_port] = free_ports::<1>();
     let b_config = format!(
@@ -610,7 +636,7 @@ port "uhf" {{
 {}
 "#,
         netrom_block(
-            "    route \"N7LEM\" port=1 quality=200 inp3=#true\n    route \"VK3XX\" port=2 quality=200 inp3=#true"
+            "    route \"N7LEM\" port=\"vhf\" quality=200 inp3=#true\n    route \"VK3XX\" port=\"uhf\" quality=200 inp3=#true"
         )
     );
     let config = write_file(stations.dir.path(), "vk2dot.kdl", &b_config);
@@ -623,7 +649,7 @@ port "uhf" {{
         "VK3XX",
         "70cm",
         &modem,
-        &netrom_block(r#"    route "VK2DOT" port=1 quality=200 inp3=#true"#),
+        &netrom_block(r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#),
     );
     stations.noded(a);
 
@@ -688,14 +714,14 @@ fn an_arngll_datagram_to_the_node_is_acknowledged_by_its_engine() {
         "--protocol",
         "arngll",
         "--port",
-        "1",
+        "vhf",
         "--msg",
         "hello from VK2DOT",
         "--sessions",
         &stations.sessions(1),
     ]);
     assert!(
-        ok && stderr.contains("acknowledged by N7LEM on port 1"),
+        ok && stderr.contains("acknowledged by N7LEM on port vhf"),
         "the datagram was not acknowledged:\nstdout: {stdout}\nstderr: {stderr}\n{}",
         stations.ukza_logs()
     );
@@ -841,7 +867,7 @@ fn a_message_posted_on_one_noded_reaches_another_over_abtp() {
                 - "VK2DOT"
             }}
             send_new #true
-            ax25 port=1
+            ax25 port="vhf"
             abtp password="{ABTP_PASSWORD}" id="VK2DOT-3"
         }}
 "#
