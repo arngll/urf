@@ -58,7 +58,7 @@ pub fn page_index(bbs_id: &str, msg_count: usize, user_count: usize) -> Markup {
     let body = html! {
         h2 { "Mail Administration" }
         table {
-            tr { td { "BBS station::Id" } td { (bbs_id) } }
+            tr { td { "BBS Callsign" } td { (bbs_id) } }
             tr { td { "Messages" } td { (msg_count) } }
             tr { td { "User Profiles" } td { (user_count) } }
         }
@@ -258,7 +258,7 @@ pub fn page_user_list(bbs_id: &str, users: &[UserListEntry]) -> Markup {
     let body = html! {
         h2 { "Users (" (users.len()) ")" }
         table {
-            tr { th { "station::Id" } th { "Name" } th { "HomeBBS" } th { "Last Connected" } }
+            tr { th { "Callsign" } th { "Name" } th { "HomeBBS" } th { "Last Connected" } }
             @if users.is_empty() {
                 tr { td colspan="4" { "(no users)" } }
             } @else {
@@ -297,7 +297,7 @@ pub fn page_user_detail(bbs_id: &str, user: &UserDetail) -> Markup {
         form method="post" action=(format!("/mail-admin/user/{}", user.call)) {
             div.section {
                 h3 { "Profile" }
-                div.field { label { "station::Id:" } (user.call) " (read only)" }
+                div.field { label { "Callsign:" } (user.call) " (read only)" }
                 div.field { label { "Name:" } input type="text" name="name" value=(user.name); }
                 div.field { label { "Home BBS:" } input type="text" name="homebbs" value=(user.homebbs); }
                 div.field { label { "QTH:" } input type="text" name="qth" value=(user.qth); }
@@ -336,7 +336,7 @@ pub fn page_fwd_list(bbs_id: &str, partners: &[FwdPartnerEntry]) -> Markup {
     let body = html! {
         h2 { "Forwarding Partners (" (partners.len()) ")" }
         table {
-            tr { th { "station::Id" } th { "Queue" } th { "Interval" } th { "Enabled" } }
+            tr { th { "Callsign" } th { "Queue" } th { "Interval" } th { "Enabled" } }
             @if partners.is_empty() {
                 tr { td colspan="4" { "(no forwarding partners)" } }
             } @else {
@@ -415,7 +415,7 @@ pub fn page_wp_list(bbs_id: &str, records: &[WpListEntry]) -> Markup {
     let body = html! {
         h2 { "White Pages (" (records.len()) ")" }
         table {
-            tr { th { "station::Id" } th { "Type" } th { "HomeBBS" } th { "Name" } th { "QTH" } th { "Seen" } }
+            tr { th { "Callsign" } th { "Type" } th { "HomeBBS" } th { "Name" } th { "QTH" } th { "Seen" } }
             @if records.is_empty() {
                 tr { td colspan="6" { "(no records)" } }
             } @else {
@@ -456,7 +456,7 @@ pub fn page_wp_detail(bbs_id: &str, wp: &WpDetail) -> Markup {
     let body = html! {
         h2 { "WP: " (wp.call) }
         table {
-            tr { td { "station::Id" } td { (wp.call) } }
+            tr { td { "Callsign" } td { (wp.call) } }
             tr { td { "Type" } td { (wp.wp_type) } }
             tr { td { "Name" } td { (wp.name) } }
             tr { td { "Primary HomeBBS" } td { (wp.first_homebbs) } }

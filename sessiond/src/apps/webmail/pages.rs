@@ -108,7 +108,7 @@ pub fn page_login(node_id: &str, error: Option<&str>) -> Markup {
                     p.error { (msg) }
                 }
                 form method="POST" action="/webmail/login" {
-                    label { "station::Id:" }
+                    label { "Callsign:" }
                     input type="text" name="call" required autofocus;
                     label { "Password:" }
                     input type="password" name="password" required;

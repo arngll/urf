@@ -174,7 +174,7 @@ async fn handle_login_submit(
     let password = form.password.clone();
 
     if call.is_empty() {
-        return pages::page_login(&node_id, Some("station::Id is required")).into_response();
+        return pages::page_login(&node_id, Some("Callsign is required")).into_response();
     }
 
     // Verify credentials via the unified auth service.

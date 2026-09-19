@@ -271,7 +271,7 @@ async fn deliver_inbound(
 /// Build the well-known `station::Id` used as the ISP remote in the send queue.
 fn isp_remote_id() -> station::Id {
     // SMTP is a valid 4-character callsign for use as a virtual remote.
-    station::Id::parse("SMTP").expect("SMTP is a valid station::Id")
+    station::Id::parse("SMTP").expect("SMTP is a valid station ID")
 }
 
 /// Scan for email-routable messages and enqueue any that lack queue entries.

@@ -189,7 +189,7 @@ pub fn page_chat_status(
         div.section {
             h3 { "Users" }
             table {
-                tr { th { "station::Id" } th { "Node" } th { "Name" } th { "Topic" } th { "Idle" } th { "QTH" } }
+                tr { th { "Callsign" } th { "Node" } th { "Name" } th { "Topic" } th { "Idle" } th { "QTH" } }
                 @if users.is_empty() {
                     tr { td colspan="6" { "(no users connected)" } }
                 } @else {
@@ -209,7 +209,7 @@ pub fn page_chat_status(
         div.section {
             h3 { "Links" }
             table {
-                tr { th { "station::Id" } th { "State" } }
+                tr { th { "Callsign" } th { "State" } }
                 @if links.is_empty() {
                     tr { td colspan="2" { "(no links configured)" } }
                 } @else {
