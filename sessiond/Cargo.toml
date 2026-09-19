@@ -85,5 +85,5 @@ tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 
 [workspace]
-members = [".", "noded", "ttylinkd"]
-default-members = [".", "noded", "ttylinkd"]
+members = [".", "noded", "ttylinkd", "convers"]
+default-members = [".", "noded", "ttylinkd", "convers"]
