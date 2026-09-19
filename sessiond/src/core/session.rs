@@ -6,10 +6,10 @@
 //!
 //! When the protocol engine delivers an incoming session (a network
 //! circuit or a direct link), the [`Router`] selects the service that
-//! handles it, by the destination callsign the remote called — the
+//! handles it, by the destination station ID the remote called — the
 //! ax25d model.  [`Destinations`] is that table, read from the
-//! services the station configures: each declares the callsigns it
-//! answers to, and a callsign no service claims belongs to the node.
+//! services the station configures: each declares the station IDs it
+//! answers to, and a station ID no service claims belongs to the node.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,7 +25,7 @@ use crate::types::{config, netrom, station};
 pub struct Info {
     /// The remote station (who is calling).
     pub remote: Address,
-    /// The local callsign the remote called (node call, BBS call,
+    /// The local station ID the remote called (node call, BBS call,
     /// chat call, …).  The router selects the service by this.
     pub local: Address,
     pub user: Option<station::Id>,
@@ -79,20 +79,20 @@ pub enum Service {
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// Two services cannot answer to the same callsign.
+    /// Two services cannot answer to the same station ID.
     #[error("{first} and {second} are both configured as {name}")]
     NameConflict { name: String, first: String, second: String },
-    #[error("{first} and {second} are both configured at {callsign}")]
+    #[error("{first} and {second} are both configured at {id}")]
     Conflict {
-        /// The callsign claimed twice.
-        callsign: station::Id,
+        /// The station ID claimed twice.
+        id: station::Id,
         /// The service that claimed it first.
         first: String,
         /// The service that claimed it second.
         second: String,
     },
     #[error(
-        "{service} advertises {alias} but answers on no callsign: a NET/ROM alias reaches a callsign of its own"
+        "{service} advertises {alias} but answers on no station ID: a NET/ROM alias reaches a station ID of its own"
     )]
     Unreachable { service: String, alias: netrom::Alias },
 }
@@ -105,15 +105,15 @@ struct Advertised {
     service: Service,
 }
 
-/// Which service answers at each callsign the station listens on.
+/// Which service answers at each station ID the station listens on.
 ///
 /// Built from configuration: every service declares the addresses it
 /// answers to, and a caller reaching one of them lands in that
-/// service rather than at the node prompt.  A callsign no service
+/// service rather than at the node prompt.  A station ID no service
 /// claims is the node's own — the node answers.
 #[derive(Debug, Clone, Default)]
 pub struct Destinations {
-    by_callsign: HashMap<station::Id, Service>,
+    by_id: HashMap<station::Id, Service>,
     ports: HashMap<station::Id, config::services::Ports>,
     by_name: HashMap<String, Service>,
     advertised: Vec<Advertised>,
@@ -122,7 +122,7 @@ pub struct Destinations {
 impl Destinations {
     /// Read the station's services into a table of who answers where.
     ///
-    /// Two services claiming one callsign is a configuration error:
+    /// Two services claiming one station ID is a configuration error:
     /// the station cannot know which the caller wanted.
     pub fn from_config(config: &station::Config) -> Result<Self, Error> {
         let mut table = Self::default();
@@ -145,7 +145,7 @@ impl Destinations {
             let service = Service::Gateway(Box::new(gateway.clone()));
             table.add(&gateway.name, &gateway.address, service, None)?;
         }
-        // The node's aliases reach the callsign NET/ROM circuits are
+        // The node's aliases reach the station ID NET/ROM circuits are
         // addressed to, which no address block need name.
         if let Some(node) = &services.node {
             let circuits = config
@@ -159,7 +159,7 @@ impl Destinations {
     }
 
     /// Enter a service at its addresses.  A NET/ROM alias reaches the
-    /// block's first AX.25 callsign, or `reaching` when the block
+    /// block's first AX.25 station ID, or `reaching` when the block
     /// names none.
     fn add(
         &mut self,
@@ -172,19 +172,19 @@ impl Destinations {
         for address in addresses {
             match address {
                 config::services::Address::Ax25 { id, ports } => {
-                    if let Some(existing) = self.by_callsign.get(id) {
+                    if let Some(existing) = self.by_id.get(id) {
                         return Err(Error::Conflict {
-                            callsign: id.clone(),
+                            id: id.clone(),
                             first: describe(existing),
                             second: name.to_string(),
                         });
                     }
-                    self.by_callsign.insert(id.clone(), service.clone());
+                    self.by_id.insert(id.clone(), service.clone());
                     self.ports.insert(id.clone(), ports.clone());
                     reaching.get_or_insert_with(|| id.clone());
                 }
                 config::services::Address::Netrom { .. } => {}
-                // A TCP address is a listening socket, not a callsign.
+                // A TCP address is a listening socket, not a station ID.
                 config::services::Address::Tcp(_) => {
                     if let Some(existing) = self.by_name.get(name) {
                         return Err(Error::NameConflict {
@@ -216,19 +216,19 @@ impl Destinations {
         Ok(())
     }
 
-    /// The service answering at `callsign`.
+    /// The service answering at `id`.
     ///
-    /// A service's own callsign is matched first, SSID and all.
+    /// A service's own station ID is matched first, SSID and all.
     /// Failing that, a caller who dialled a service's NET/ROM alias
     /// reaches it too — an alias names the service whatever SSID is
     /// attached.
     ///
-    /// The node answers for any callsign no service claimed, so a
+    /// The node answers for any station ID no service claimed, so a
     /// caller always reaches something, and for every X.121 number
     /// and HAM-64 address, since no service claims those.
     pub fn service_for(&self, dialled: &Address, named: Option<&str>) -> Service {
-        let callsign = match dialled {
-            Address::Station(callsign) => callsign,
+        let id = match dialled {
+            Address::Station(id) => id,
             Address::Socket(_) => {
                 return named
                     .and_then(|name| self.by_name.get(name))
@@ -237,18 +237,18 @@ impl Destinations {
             }
             Address::X121(_) => return Service::Node,
         };
-        if let Some(service) = self.by_callsign.get(callsign) {
+        if let Some(service) = self.by_id.get(id) {
             return service.clone();
         }
         self.advertised
             .iter()
-            .find(|a| a.alias.as_str().eq_ignore_ascii_case(callsign.callsign()))
+            .find(|a| a.alias.as_str().eq_ignore_ascii_case(id.callsign()))
             .map(|a| a.service.clone())
             .unwrap_or(Service::Node)
     }
 
     /// The NET/ROM aliases this station advertises: each with the
-    /// callsign it reaches and the quality to advertise it at.
+    /// station ID it reaches and the quality to advertise it at.
     ///
     /// The protocol engine broadcasts these; nothing else reads them.
     pub fn advertised(
@@ -257,14 +257,14 @@ impl Destinations {
         self.advertised.iter().map(|a| (&a.reaching, &a.alias, a.quality))
     }
 
-    /// The callsigns a service claims.
+    /// The station IDs a service claims.
     ///
     /// The engine is told to listen on each of them, since a caller
     /// reaching one is a session this station runs.  The node's own
-    /// callsign is not among them: no service claims it, and
+    /// station ID is not among them: no service claims it, and
     /// [`service_for`](Self::service_for) answers the node for
     /// anything unclaimed.
-    pub fn callsigns(&self) -> impl Iterator<Item = (&station::Id, &config::services::Ports)> {
+    pub fn ids(&self) -> impl Iterator<Item = (&station::Id, &config::services::Ports)> {
         self.ports.iter()
     }
 }
@@ -300,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn a_caller_at_the_abtp_callsign_reaches_abtp() {
+    fn a_caller_at_the_abtp_station_id_reaches_abtp() {
         let mut config = configured();
         let services = config.services.as_mut().unwrap();
         services.bbs.as_mut().unwrap().abtp = Some(AbtpService {
@@ -317,7 +317,7 @@ mod tests {
         assert_eq!(destinations.service_for(&at("N7LEM-5"), None), Service::Abtp);
         assert_eq!(destinations.service_for(&at("LEMABT"), None), Service::Abtp);
         assert_eq!(destinations.service_for(&at("N7LEM-1"), None), Service::Bbs);
-        assert!(destinations.callsigns().any(|(c, _)| *c == id("N7LEM-5")));
+        assert!(destinations.ids().any(|(c, _)| *c == id("N7LEM-5")));
     }
 
     /// A station whose BBS, chat and one spawn service each answer
@@ -379,7 +379,7 @@ mod tests {
         let table = Destinations::from_config(&config).unwrap();
         assert_eq!(table.service_for(&at("N7LEM-2"), None), Service::Node);
         assert_eq!(table.service_for(&at("LEMHUB"), None), Service::Node);
-        assert!(table.callsigns().any(|(c, _)| *c == id("N7LEM-2")));
+        assert!(table.ids().any(|(c, _)| *c == id("N7LEM-2")));
         assert_eq!(
             table
                 .advertised()
@@ -393,13 +393,13 @@ mod tests {
                 ("N7LEM-1".to_string(), "LEMBBS".to_string(), 200),
                 ("N7LEM-3".to_string(), "LEMHUB".to_string(), 200)
             ],
-            "the node's alias reaches the callsign NET/ROM circuits are addressed to"
+            "the node's alias reaches the station ID NET/ROM circuits are addressed to"
         );
         assert_eq!(config.node_alias().map(ToString::to_string), Some("LEMHUB".to_string()));
     }
 
     #[test]
-    fn a_caller_reaches_the_service_at_the_callsign_it_dialled() {
+    fn a_caller_reaches_the_service_at_the_station_id_it_dialled() {
         let table = Destinations::from_config(&configured()).unwrap();
         assert_eq!(table.service_for(&at("N7LEM-1"), None), Service::Bbs);
         assert_eq!(table.service_for(&at("N7LEM-4"), None), Service::Chat);
@@ -431,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn a_callsign_no_service_claims_reaches_the_node() {
+    fn a_station_id_no_service_claims_reaches_the_node() {
         let table = Destinations::from_config(&configured()).unwrap();
         assert_eq!(table.service_for(&at("N7LEM"), None), Service::Node);
         assert_eq!(table.service_for(&at("N7LEM-9"), None), Service::Node);
@@ -460,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn two_services_at_one_callsign_is_a_configuration_error() {
+    fn two_services_at_one_station_id_is_a_configuration_error() {
         let mut config = configured();
         let services = config.services.as_mut().unwrap();
         services.chat.as_mut().unwrap().address = vec![Address::Ax25 {
@@ -472,7 +472,7 @@ mod tests {
         assert_eq!(
             err,
             Error::Conflict {
-                callsign: id("N7LEM-1"),
+                id: id("N7LEM-1"),
                 first: "the BBS".to_owned(),
                 second: "chat".to_owned()
             }
@@ -481,7 +481,7 @@ mod tests {
     }
 
     #[test]
-    fn an_alias_is_advertised_as_reaching_the_services_own_callsign() {
+    fn an_alias_is_advertised_as_reaching_the_services_own_station_id() {
         let table = Destinations::from_config(&configured()).unwrap();
         let advertised: Vec<_> =
             table.advertised().map(|(at, a, q)| (at.clone(), a.to_string(), q.get())).collect();
@@ -489,7 +489,7 @@ mod tests {
     }
 
     #[test]
-    fn an_alias_with_no_callsign_to_reach_is_a_configuration_error() {
+    fn an_alias_with_no_station_id_to_reach_is_a_configuration_error() {
         let mut config = configured();
         let services = config.services.as_mut().unwrap();
         services.bbs.as_mut().unwrap().address =
@@ -502,7 +502,7 @@ mod tests {
         );
         assert_eq!(
             err.to_string(),
-            "the BBS advertises LEMBBS but answers on no callsign: a NET/ROM alias reaches a callsign of its own"
+            "the BBS advertises LEMBBS but answers on no station ID: a NET/ROM alias reaches a station ID of its own"
         );
     }
 }

@@ -56,7 +56,7 @@ const TIMER_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 pub enum Command {
     /// A local user joins chat.
     UserLogin {
-        call: station::Id,
+        id: station::Id,
         name: String,
         tx: mpsc::Sender<String>,
         reply: oneshot::Sender<Result<(UserId, String), String>>,
@@ -123,13 +123,13 @@ impl Handle {
     /// Log a user into chat.
     pub async fn user_login(
         &self,
-        call: station::Id,
+        id: station::Id,
         name: String,
         tx: mpsc::Sender<String>,
     ) -> Result<(UserId, String), ChatError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.cmd_tx
-            .send(Command::UserLogin { call, name, tx, reply: reply_tx })
+            .send(Command::UserLogin { id, name, tx, reply: reply_tx })
             .await
             .map_err(|_| ChatError::Gone)?;
         reply_rx.await.map_err(|_| ChatError::Gone)?.map_err(ChatError::Rejected)
@@ -524,8 +524,8 @@ async fn backoff_sleep(
 /// Process a single `Command`.
 fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Command) {
     match cmd {
-        Command::UserLogin { call, name, tx, reply } => {
-            let result = engine.user_login(call, &name, tx).map_err(|e| e.to_string());
+        Command::UserLogin { id, name, tx, reply } => {
+            let result = engine.user_login(id, &name, tx).map_err(|e| e.to_string());
             let _ = reply.send(result);
         }
 

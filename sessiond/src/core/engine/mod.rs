@@ -155,7 +155,7 @@ impl Listeners {
         destinations: &Destinations,
     ) -> Self {
         let mut ax25: BTreeMap<station::Id, config::services::Ports> =
-            destinations.callsigns().map(|(id, ports)| (id.clone(), ports.clone())).collect();
+            destinations.ids().map(|(id, ports)| (id.clone(), ports.clone())).collect();
         ax25.entry(node_id.clone()).or_default();
         let mut netrom: BTreeMap<station::Id, Vec<_>> = BTreeMap::new();
         netrom.entry(netrom_id.unwrap_or(node_id).clone()).or_default();

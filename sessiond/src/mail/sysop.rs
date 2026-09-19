@@ -8,13 +8,15 @@ use crate::types::{message, station};
 pub enum Address {
     #[default]
     Mailbox,
-    Callsign(station::Id),
+    Operator(station::Callsign),
 }
 
 impl Address {
     pub fn from_station_config(config: &station::Config) -> Self {
         match (config.mail(), &config.station.id) {
-            (Some(mail), Some(call)) if mail.sys_messages_to_sysop => Self::Callsign(call.clone()),
+            (Some(mail), Some(id)) if mail.sys_messages_to_sysop => {
+                Self::Operator(id.operator().clone())
+            }
             _ => Self::Mailbox,
         }
     }
@@ -26,7 +28,7 @@ impl Address {
     fn notice(&self, subject: String, body: String, now: Timestamp) -> (message::Header, String) {
         let to = match self {
             Self::Mailbox => "SYSOP".to_owned(),
-            Self::Callsign(call) => call.to_string(),
+            Self::Operator(operator) => operator.to_string(),
         };
         let header = message::Header {
             id: message::Id(0),
@@ -59,7 +61,7 @@ impl Address {
             format!("Held message {id}\nFrom {} to {}: {}\n", held.from, held.to, held.subject);
         let to = match self {
             Self::Mailbox => "SYSOP".to_owned(),
-            Self::Callsign(call) => call.to_string(),
+            Self::Operator(operator) => operator.to_string(),
         };
         let header = message::Header {
             id: message::Id(0),

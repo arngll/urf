@@ -26,7 +26,7 @@ fn malformed(what: String) -> Diagnostic {
     Diagnostic::Malformed { verb: "CONNECT".to_owned(), what }
 }
 
-fn callsign(raw: &str) -> Result<station::Id, Diagnostic> {
+fn station_id(raw: &str) -> Result<station::Id, Diagnostic> {
     if raw.eq_ignore_ascii_case("via") {
         return Err(usage());
     }
@@ -40,7 +40,7 @@ impl Target {
         let first = words.next().ok_or_else(usage)?;
         if first.bytes().all(|b| b.is_ascii_digit()) {
             if let Ok(dst) = rose::Address::parse(first) {
-                let called = words.next().map(callsign).transpose()?;
+                let called = words.next().map(station_id).transpose()?;
                 if words.next().is_some() {
                     return Err(usage());
                 }
@@ -53,13 +53,13 @@ impl Target {
                     "{first} is not a port (1-65535) or an X.121 address (10 digits)"
                 ))
             })?;
-            let dst = callsign(words.next().ok_or_else(usage)?)?;
+            let dst = station_id(words.next().ok_or_else(usage)?)?;
             let via = match words.next() {
                 None => Vec::new(),
                 Some(word) if word.eq_ignore_ascii_case("via") => words
                     .flat_map(|w| w.split(','))
                     .filter(|w| !w.is_empty())
-                    .map(callsign)
+                    .map(station_id)
                     .collect::<Result<_, _>>()?,
                 Some(_) => return Err(usage()),
             };
@@ -68,7 +68,7 @@ impl Target {
             }
             return Ok(Self::Ax25 { port, dst, via });
         }
-        let dst = callsign(first)?;
+        let dst = station_id(first)?;
         match words.next() {
             None => Ok(Self::Netrom { dst }),
             Some(word) if word.eq_ignore_ascii_case("via") => Err(malformed(
