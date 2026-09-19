@@ -15,7 +15,7 @@ use protocol::ax25::link::{Event, Link};
 use protocol::ax25::segment::{ReassembleResult, SegmentSession};
 use protocol::ax25::state::{
     Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, TimerControl, TimerId,
-    Timers, Transmit, Windows,
+    Timers, Transmit,
 };
 use protocol::ax25::{Addressed, Modulus, Pid};
 
@@ -53,9 +53,6 @@ pub(crate) struct LinkThread {
     port_name: String,
     /// AX.25 link state machine.
     link: Link,
-    /// Protocol I/O windows (receive + transmit), owned here and
-    /// passed by `&mut` reference into state machine methods.
-    windows: Windows,
     /// Link context (params, RTT estimator, version override).
     ctx: LinkContext,
     /// Receive frames from the switch/port dispatcher.
@@ -155,7 +152,6 @@ impl LinkThread {
         switch: switch::Handle,
         origin: &switch::Origin,
     ) -> Self {
-        let windows = link_params.params.windows();
         let ctx = link_params.context(&key);
 
         Self {
@@ -163,7 +159,6 @@ impl LinkThread {
             port_id,
             port_name,
             link: Link::Disconnected(Disconnected),
-            windows,
             ctx,
             frame_rx: inbox.frames,
             control_rx: inbox.control,
@@ -534,7 +529,7 @@ impl LinkThread {
             state = %link, event = %event, "dispatching link event"
         );
 
-        let (new_link, effects) = link.handle(&mut self.ctx, event, &mut self.windows);
+        let (new_link, effects) = link.handle(&mut self.ctx, event);
 
         if effects == Effects::EMPTY {
             trace!(
@@ -635,7 +630,7 @@ impl LinkThread {
         if !self.is_up() {
             return 0;
         }
-        self.held.len() + usize::from(self.windows.outstanding())
+        self.held.len() + usize::from(self.link.outstanding())
     }
 
     /// Take the link down if that is all the session was waiting for.
@@ -732,8 +727,8 @@ impl LinkThread {
                 }
             }
             let head = match self.link {
-                Link::Connected(ref connected) => connected.next_rx_pid(&self.windows),
-                Link::TimerRecovery(ref recovering) => recovering.next_rx_pid(&self.windows),
+                Link::Connected(ref connected) => connected.next_rx_pid(),
+                Link::TimerRecovery(ref recovering) => recovering.next_rx_pid(),
                 _ => return,
             };
             let Some(head) = head else {
@@ -753,15 +748,11 @@ impl LinkThread {
                 _ => None,
             };
             let taken = match self.link {
-                Link::Connected(ref mut connected) => {
-                    connected.take_rx_data(&self.ctx, &mut self.windows)
-                }
+                Link::Connected(ref mut connected) => connected.take_rx_data(&self.ctx),
                 // Recovery is about the peer answering our poll; what
                 // it sent before is delivered as the model has it
                 // (SessionConsumes in TimerRecovery).
-                Link::TimerRecovery(ref mut recovering) => {
-                    recovering.take_rx_data(&self.ctx, &mut self.windows)
-                }
+                Link::TimerRecovery(ref mut recovering) => recovering.take_rx_data(&self.ctx),
                 _ => return,
             };
             let Some((pid, data, effects)) = taken else {
@@ -1180,7 +1171,7 @@ impl LinkThread {
     fn process_effects(&mut self, effects: Effects) {
         match effects.transmit {
             Transmit::Ready => {
-                for mut frame in self.link.take_frames(&mut self.windows) {
+                for mut frame in self.link.take_frames() {
                     trace!(
                         port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                         control = ?frame.control(), "frame out"

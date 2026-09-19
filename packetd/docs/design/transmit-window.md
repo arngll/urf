@@ -148,10 +148,7 @@ All steps implemented and verified:
 6. Connected is now pure protocol flags (~6 fields)
 7. All 653 tests pass, 0 clippy
 
-### Windows Extraction
-
-After the TransmitWindow unification, all I/O buffers were extracted
-from Connected into a caller-owned `Windows` struct:
+### Where the Windows Live
 
 ```rust
 pub struct Windows {
@@ -160,28 +157,32 @@ pub struct Windows {
 }
 ```
 
-Connected methods accept `w: &mut Windows` explicitly.  LinkThread
-owns the Windows and passes them through Link::handle.  This means:
+`Connected` holds `windows: Box<Windows>`, and `TimerRecovery` through
+its `inner: Connected`.  Those are the only two states either window
+can be non-empty in, which is what `is_up()` tests.  `handle` is
+`(state, event) -> (state, effects)`: nothing is borrowed from the
+caller, which is the sans-IO shape.
 
-- Windows survive typestate transitions (caller owns them)
-- `apply_negotiated_params` uses `Windows::reset` (compiler-checked)
-- Connected is small enough for consume-and-produce
-- No hidden mutation — all state threading is explicit
+They were briefly extracted into a caller-owned struct, threaded into
+every method as `w: &mut Windows`, for four stated reasons: that they
+survive typestate transitions, that `Windows::reset` is then
+compiler-checked, that `Connected` stays small enough for
+consume-and-produce, and that no mutation is hidden.  None of them
+held.  Typestate consumes and produces, so a window moves from the old
+state into the new one, and the transitions into `Connected` already
+handed it back by value.  Boxing settles the size argument outright:
+the state moves one word, and one allocation per link buys it.
 
-**This rationale is under review (ukza-6tc).**  None of those four
-reasons requires the buffers to live outside the state.  Typestate
-consumes and produces, so a window can be moved from the old state
-into the new one, and the transitions into Connected already return it
-by value: `Disconnected::on_sabm`, `on_sabme`, `SabmSent::on_ua` and
-`SabmeSent::on_ua` all yield `(Connected, Windows, Effects)`.  Their
-lifetime is already exactly Connected's.  Both ring buffers are
-`Box<[…]>`, so `Windows` is a small struct of pointers and counters
-and the frames do not move with it; and the windows are needed in
-exactly Connected and TimerRecovery, which is what `is_up()` tests.
+What the extraction cost was paid at the seams.  The link thread kept
+its own `Windows` beside the state, so every place that reached them
+already matched on the variant and passed the buffers redundantly
+alongside; `answer_disconnected` fabricated a throwaway `Windows` to
+satisfy a signature for a stateless answer; and `Disconnected::handle`
+could be called with a previous link's unacknowledged frames, which
+the types now forbid.
 
-What the extraction bought was one `&mut` threaded through `handle`
-for every state, so the link thread reaches the buffers without
-matching on the variant.  What it cost is recorded on ukza-6tc: it is
-why `Transmit::Ready` exists at all, and two code comments still
-justify `Transmit::Send` by saying the tx_window dies with the state,
-which has not been true since (ukza-5d1).
+Two consequences outlived it and are tracked separately:
+`Transmit::Ready` exists because the caller had to be told to drain
+something it owned (ukza-6tc), and two comments still justify
+`Transmit::Send` by saying the tx_window dies with the state
+(ukza-5d1).
