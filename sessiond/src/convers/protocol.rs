@@ -239,7 +239,9 @@ impl Host {
         let mut out = b"/".to_vec();
         out.extend_from_slice(&MARK);
         out.extend_from_slice(self.body().as_bytes());
-        out.push(b'\n');
+        // CR, which is how a line ends on the air and the only thing
+        // a cooked TTY takes for the end of one.
+        out.push(b'\r');
         out
     }
 
@@ -382,7 +384,7 @@ mod tests {
     #[test]
     fn a_ping_is_answered_with_a_pong() {
         assert_eq!(host(&line("PING")), Some(Host::Ping));
-        assert_eq!(Host::Pong.encode(), line("PONG -1\n"), "the mark is bytes, not text");
+        assert_eq!(Host::Pong.encode(), line("PONG -1\r"), "the mark is bytes, not text");
     }
 
     #[test]

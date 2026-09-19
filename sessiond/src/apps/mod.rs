@@ -153,10 +153,10 @@ fn convers_mode_factory(convers: convers_service::Handle) -> AppModeFactory {
             let (said_tx, said_rx) = mpsc::channel(CONVERS_SAID_CHANNEL_CAPACITY);
             let id = convers.arrived(said_tx).await?;
 
-            let (typed_tx, mut typed_rx) = mpsc::channel::<String>(CONVERS_TYPED_CHANNEL_CAPACITY);
+            let (typed_tx, mut typed_rx) = mpsc::channel::<Vec<u8>>(CONVERS_TYPED_CHANNEL_CAPACITY);
             tokio::spawn(async move {
                 while let Some(line) = typed_rx.recv().await {
-                    convers.typed(id, line).await;
+                    convers.arrival(id, line).await;
                 }
                 convers.left(id).await;
             });

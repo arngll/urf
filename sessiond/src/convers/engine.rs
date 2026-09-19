@@ -12,6 +12,25 @@ use std::collections::BTreeMap;
 use super::protocol::{Channel, Host, User, named};
 use super::types::{DEFAULT, Id, Member, Say};
 
+/// What this station knows a linked host by.
+///
+/// The name is what the wire calls that host, which its members are
+/// recorded under; it is empty until the host greets us.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Greeting {
+    name: String,
+    /// Whether our own greeting has gone to them.  A link we opened
+    /// is greeted as it comes up; one that called us is greeted in
+    /// answer, once, so that each end learns the other's name.
+    ours: bool,
+    /// Whether this is the spare of two links to the same host, which
+    /// nothing is said on so that nothing is said twice.
+    mute: bool,
+}
+
+/// What the greeting says this host runs.
+const REVISION: &str = "1.0";
+
 /// The conference this host holds.
 pub struct Conference {
     /// This host's name, as it goes on the wire.
@@ -20,9 +39,8 @@ pub struct Conference {
     local: BTreeMap<Id, Member>,
     /// Members at other hosts, keyed by name.
     remote: BTreeMap<String, Member>,
-    /// The name each link greeted us with, which is what the wire
-    /// calls that host and what its members are recorded under.
-    linked: BTreeMap<Id, String>,
+    /// The hosts we are linked to, by the circuit each stands on.
+    linked: BTreeMap<Id, Greeting>,
     /// Channel numbers a name is accepted for.
     names: BTreeMap<String, Channel>,
 }
@@ -78,6 +96,67 @@ impl Conference {
             to: gone.channel,
         }));
         said
+    }
+
+    /// What came in on a circuit.
+    ///
+    /// A line carrying the mark is another host's, and a circuit that
+    /// sends one is a host from then on, wherever it stood before: no
+    /// terminal sends those two bytes, so nothing else can claim it.
+    pub fn arrived_on(&mut self, id: Id, line: &[u8]) -> Vec<Say> {
+        match super::protocol::host(line) {
+            Some(message) => {
+                self.local.remove(&id);
+                // A host before it has greeted us is a host with no
+                // name yet, which is still one to tell things to.
+                self.linked.entry(id).or_default();
+                self.told(id, message)
+            }
+            None if self.linked.contains_key(&id) => {
+                // A host says nothing a person would; whatever this
+                // was, it is not for the conference.
+                Vec::new()
+            }
+            None => {
+                let text = String::from_utf8_lossy(line).into_owned();
+                self.typed(id, &text)
+            }
+        }
+    }
+
+    /// Which circuits are hosts, which is everyone the conference
+    /// tells what happens here.
+    pub fn hosts(&self) -> Vec<Id> {
+        self.linked.iter().filter(|(_, known)| !known.mute).map(|(id, _)| *id).collect()
+    }
+
+    /// A link this station opened came up.
+    ///
+    /// The greeting is what says we are a host and not a person, so
+    /// it goes first; the far end learns our name from it, and we
+    /// learn theirs from the one they send back.
+    pub fn linked(&mut self, link: Id) -> Vec<Say> {
+        self.linked.insert(link, Greeting { name: String::new(), ours: true, mute: false });
+        vec![Say::ToHost(link, self.greeting())]
+    }
+
+    /// The spare of two links to the same host, if this greeting
+    /// makes one: the link opened by the higher-named host.
+    ///
+    /// We opened one end or they did, and each host names the same
+    /// spare, so both fall silent on the same circuit and one link
+    /// between the two of them speaks.
+    fn duplicate(&self, link: Id, name: &str) -> Option<Id> {
+        let ours = self.linked.get(&link).is_some_and(|known| known.ours);
+        let (other, older) =
+            self.linked.iter().find(|(id, known)| **id != link && known.name == name)?;
+        let opened_this = if ours { &self.host } else { name };
+        let opened_other = if older.ours { self.host.as_str() } else { name };
+        Some(if opened_this > opened_other { link } else { *other })
+    }
+
+    fn greeting(&self) -> Host {
+        Host::Hello { name: self.host.clone(), revision: REVISION.to_owned() }
     }
 
     /// What a caller typed.
@@ -244,12 +323,29 @@ impl Conference {
                 vec![Say::Hosts(Host::Loop { host: self.host.clone() })]
             }
             Host::Hello { name, .. } => {
-                self.linked.insert(link, named(&name));
+                let name = named(&name);
+                // Two stations that each link to the other end up with
+                // two circuits between them, and everything said would
+                // cross both.  One of them goes: the link the
+                // lower-named host opened is the one that stays, which
+                // both ends work out alike without asking.
+                let spare = self.duplicate(link, &name);
+                let known = self.linked.entry(link).or_default();
+                known.name = name;
+                let greet = !known.ours;
+                known.ours = true;
+                if let Some(spare) = spare {
+                    self.linked.entry(spare).or_default().mute = true;
+                }
+                if greet {
+                    // They called us, so they do not know our name yet.
+                    return vec![Say::ToHost(link, self.greeting())];
+                }
                 Vec::new()
             }
+            Host::Loop { .. } => Vec::new(),
             Host::Pong => Vec::new(),
             Host::Ping => vec![Say::Hosts(Host::Pong)],
-            Host::Loop { .. } => Vec::new(),
             Host::User { user, host, from, to, .. } => {
                 let name = named(&user);
                 if from == to && self.remote.contains_key(&name) {
@@ -309,7 +405,9 @@ impl Conference {
     /// A member whose host we can no longer reach is not in the
     /// conference, whatever they are doing on their own node.
     pub fn unlinked(&mut self, link: Id) -> Vec<Say> {
-        let Some(host) = self.linked.remove(&link) else {
+        let Some(host) =
+            self.linked.remove(&link).map(|known| known.name).filter(|n| !n.is_empty())
+        else {
             // It never greeted us, so it brought nobody.
             return Vec::new();
         };
@@ -589,6 +687,81 @@ mod tests {
         named_caller(&mut c, 1, "N7LEM");
         assert!(c.unlinked(LINK).is_empty());
         assert_eq!(c.on(0), vec![1], "our caller is still here");
+    }
+
+    #[test]
+    fn a_circuit_that_sends_the_mark_is_a_host_and_no_longer_a_caller() {
+        let mut c = conference();
+        c.arrived(LINK);
+        assert_eq!(c.hosts(), Vec::<Id>::new(), "a circuit is a person until it says otherwise");
+
+        let hello = Host::Hello { name: "vk2dot".to_owned(), revision: "1.0".to_owned() };
+        let said = c.arrived_on(LINK, &hello.encode());
+
+        assert_eq!(c.hosts(), vec![LINK]);
+        assert_eq!(
+            said,
+            vec![Say::ToHost(
+                LINK,
+                Host::Hello { name: "kz2x".to_owned(), revision: "1.0".to_owned() }
+            )],
+            "they called us, so they are told our name in answer"
+        );
+        // And a second greeting is not answered again.
+        assert_eq!(c.arrived_on(LINK, &hello.encode()), Vec::new());
+    }
+
+    #[test]
+    fn a_link_we_open_greets_the_far_end_and_is_a_host_at_once() {
+        let mut c = conference();
+        assert_eq!(
+            c.linked(LINK),
+            vec![Say::ToHost(
+                LINK,
+                Host::Hello { name: "kz2x".to_owned(), revision: "1.0".to_owned() }
+            )]
+        );
+        assert_eq!(c.hosts(), vec![LINK], "what happens here goes to it from now on");
+
+        // Their greeting back names them, and is not answered.
+        let theirs = Host::Hello { name: "vk2dot".to_owned(), revision: "1.0".to_owned() };
+        assert_eq!(c.arrived_on(LINK, &theirs.encode()), Vec::new());
+    }
+
+    /// Two stations that each link to the other have two circuits
+    /// between them.  Everything said would cross both and arrive
+    /// twice, so one of the pair says nothing — and both ends have to
+    /// choose the same one without asking each other.
+    #[test]
+    fn the_spare_of_two_links_to_one_host_falls_silent_at_both_ends() {
+        let hello = |name: &str| Host::Hello { name: name.to_owned(), revision: "1.0".to_owned() };
+
+        // Here at kz2x: we opened link 1, and vk2dot called us on 2.
+        let mut here = conference();
+        here.linked(1);
+        here.arrived_on(1, &hello("vk2dot").encode());
+        here.arrived_on(2, &hello("vk2dot").encode());
+
+        // There at vk2dot, the same two circuits the other way about.
+        let mut there = Conference::new("vk2dot", BTreeMap::new());
+        there.linked(2);
+        there.arrived_on(2, &hello("kz2x").encode());
+        there.arrived_on(1, &hello("kz2x").encode());
+
+        assert_eq!(here.hosts(), vec![1], "kz2x is the lower name, so the link it opened speaks");
+        assert_eq!(there.hosts(), vec![1], "and the far end says the same of the same circuit");
+    }
+
+    #[test]
+    fn what_a_caller_types_reaches_the_conference_through_the_same_door() {
+        let (mut door, mut direct) = (conference(), conference());
+        door.arrived(1);
+        direct.arrived(1);
+        assert_eq!(
+            door.arrived_on(1, b"/name N7LEM"),
+            direct.typed(1, "/name N7LEM"),
+            "a line with no mark is what someone typed"
+        );
     }
 
     #[test]

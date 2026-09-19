@@ -32,6 +32,8 @@ pub enum Say {
     Channel(Channel, Option<Id>, String),
     /// To every host we link to, except the one it came from.
     Hosts(Host),
+    /// To one host, which a greeting is.
+    ToHost(Id, Host),
     /// This caller is done.
     Close(Id),
 }

@@ -14,6 +14,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use bytes::Bytes;
 use tokio::sync::mpsc;
 
 use crate::apps::session::State;
@@ -21,17 +22,21 @@ use crate::apps::tty::Tty;
 
 use super::{Mode, Next};
 
-/// The conference, as one caller sees it.
+/// The conference, as one circuit sees it.
+///
+/// Bytes, not text, both ways: a circuit carrying another conference
+/// host sends lines marked with `0xFF 0x80`, which is no UTF-8, and
+/// the conference is the one that tells a host from a person.
 pub struct ConversMode {
-    /// What the conference wants this caller told.
-    said_rx: mpsc::Receiver<String>,
-    /// Lines this caller typed, for the conference.
-    typed_tx: mpsc::Sender<String>,
+    /// What the conference wants this circuit told.
+    said_rx: mpsc::Receiver<Bytes>,
+    /// Lines off this circuit, for the conference.
+    typed_tx: mpsc::Sender<Vec<u8>>,
 }
 
 impl ConversMode {
-    /// Relay between a caller and the conference.
-    pub fn new(said_rx: mpsc::Receiver<String>, typed_tx: mpsc::Sender<String>) -> Self {
+    /// Relay between a circuit and the conference.
+    pub fn new(said_rx: mpsc::Receiver<Bytes>, typed_tx: mpsc::Sender<Vec<u8>>) -> Self {
         Self { said_rx, typed_tx }
     }
 
@@ -42,16 +47,15 @@ impl ConversMode {
                 line = tty.read_line() => {
                     let Ok(line) = line else { return None };
                     state.touch();
-                    let line = String::from_utf8_lossy(&line).into_owned();
-                    if self.typed_tx.send(line).await.is_err() {
+                    if self.typed_tx.send(line.to_vec()).await.is_err() {
                         return Some(Next::Node);
                     }
                 }
 
                 said = self.said_rx.recv() => {
                     match said {
-                        Some(text) => {
-                            if tty.send(&text).await.is_err() {
+                        Some(line) => {
+                            if tty.send_raw(&line).await.is_err() {
                                 return None;
                             }
                         }
@@ -100,7 +104,7 @@ mod tests {
     }
 
     /// A mode with both ends of its channels in hand.
-    fn relay() -> (ConversMode, mpsc::Sender<String>, mpsc::Receiver<String>) {
+    fn relay() -> (ConversMode, mpsc::Sender<Bytes>, mpsc::Receiver<Vec<u8>>) {
         let (said_tx, said_rx) = mpsc::channel(16);
         let (typed_tx, typed_rx) = mpsc::channel(16);
         (ConversMode::new(said_rx, typed_tx), said_tx, typed_rx)
@@ -115,8 +119,8 @@ mod tests {
         assert_eq!(mode.run(io.tty(), &mut state).await, None, "the caller hung up");
         drop(mode);
 
-        assert_eq!(typed_rx.recv().await, Some("/name N7LEM".to_owned()));
-        assert_eq!(typed_rx.recv().await, Some("hello everyone".to_owned()));
+        assert_eq!(typed_rx.recv().await, Some(b"/name N7LEM".to_vec()));
+        assert_eq!(typed_rx.recv().await, Some(b"hello everyone".to_vec()));
         assert_eq!(typed_rx.recv().await, None, "and nothing else was said");
     }
 
@@ -126,14 +130,14 @@ mod tests {
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        said_tx.send("<VK2DOT> hello\n".to_owned()).await.unwrap();
+        said_tx.send(Bytes::from_static(b"<VK2DOT> hello\r\n")).await.unwrap();
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             drop(said_tx);
         });
 
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
-        assert_eq!(io.take_output().await, vec!["<VK2DOT> hello\n"]);
+        assert_eq!(io.take_output().await, vec!["<VK2DOT> hello\r\n"]);
     }
 
     #[tokio::test]

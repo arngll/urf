@@ -114,9 +114,31 @@ sender, the mode's channel ends, and the mode returns the caller to
 the node prompt.  That is how `/bye` leaves without the conference
 knowing anything about sessions.
 
-A link is told apart from a caller by the greeting it opens with, and
-the name in that greeting is the host its members are recorded under
--- not the callsign it was called at, which the wire never uses.
+A link is told apart from a caller by the mark on the lines it sends,
+which is the only way in for either: a circuit is a person until it
+sends those two bytes, and a host from then on.  The name in its
+greeting is what its members are recorded under -- not the callsign
+it was called at, which the wire never uses.
+
+Three things a station running this found out that the protocol
+reading did not say:
+
+* **A host line ends with CR.**  A conference host reaches a station
+  the way a person does, over a circuit whose TTY is in cooked mode,
+  and a cooked TTY takes CR for the end of a line and ignores LF.  A
+  greeting ending in LF is never read at all.
+* **Each end greets the other.**  A link greets the far end as it
+  comes up, and a host that is greeted answers with its own name,
+  once.  Without the answer only one of the two learns who it is
+  talking to, and the one left in the dark cannot tell that host's
+  members from anyone else's when the link drops.
+* **Two stations that each link to the other are linked twice.**
+  Everything said would cross both circuits and arrive twice.  The
+  spare is the one the higher-named host opened, and nothing is said
+  on it; each end works that out from the two greetings alone, so
+  both fall silent on the same circuit without asking.  It is kept
+  open rather than dropped: the station that opened it would only
+  open it again.
 
 ## What this is not
 
