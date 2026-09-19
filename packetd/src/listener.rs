@@ -88,6 +88,8 @@ pub(crate) enum Incoming {
     /// A ROSE virtual call to this node's X.121 address, offered
     /// before it is accepted: taking it is accepting.
     Rose {
+        /// The port its packets arrived on.
+        port: port::Id,
         /// What was dialled: this node's address.
         called: RoseAddress,
         /// The calling node's address.
@@ -122,11 +124,20 @@ impl Incoming {
         }
     }
 
-    /// The port it arrived on; none for a circuit above the links.
-    fn port(&self) -> Option<port::Id> {
+    /// The port a listener is matched on; none for a circuit above
+    /// the links, which any listener of its kind answers.
+    fn matched_on(&self) -> Option<port::Id> {
         match self {
             Self::Link { port, .. } => Some(*port),
             Self::Circuit { .. } | Self::Rose { .. } => None,
+        }
+    }
+
+    /// The port it arrived on.  Every call ukza takes came over a
+    /// link, so every one of them has one.
+    pub(crate) fn arrived_on(&self) -> port::Id {
+        match self {
+            Self::Link { port, .. } | Self::Circuit { port, .. } | Self::Rose { port, .. } => *port,
         }
     }
 }
@@ -339,7 +350,7 @@ impl Listeners {
         let answering_of = |kind: Kind| {
             let mut answering: Vec<&Registered> = table
                 .values()
-                .filter(|l| l.matches(kind, &call.dialled(), call.port()))
+                .filter(|l| l.matches(kind, &call.dialled(), call.matched_on()))
                 .collect();
             answering.sort_by_key(|l| std::cmp::Reverse(l.specificity()));
             answering

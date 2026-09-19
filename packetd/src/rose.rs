@@ -505,6 +505,7 @@ impl Rose {
         }
         let (attachment, session) = session::attach();
         let offered = self.switch.listeners().offer(Incoming::Rose {
+            port: via.port,
             called: facilities.called.address,
             calling: facilities.calling.address,
             user: facilities.calling.call,

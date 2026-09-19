@@ -948,24 +948,26 @@ impl Sessions for Service {
         };
 
         let circuit_id = self.next_circuit.fetch_add(1, Ordering::Relaxed);
-        let (protocol, remote, local, user, port, session) = match call {
-            listener::Incoming::Link { key, port, session } => (
+        // Every call came over a link, so every one of them names the
+        // port it arrived on; the client is told which.
+        let port = Some(call.arrived_on());
+        let (protocol, remote, local, user, session) = match call {
+            listener::Incoming::Link { key, session, .. } => (
                 usession::Protocol::Ax25,
                 Address::Station(key.0),
                 Address::Station(key.1),
                 None,
-                Some(port),
                 session,
             ),
-            // The remote is the node that asked, what it dialled is
-            // ours, and the port is the one its frames arrived on.
+            // The remote is the node that asked, and what it dialled
+            // is ours.
             listener::Incoming::Circuit {
-                port,
                 node,
                 user,
                 dialled,
                 by_inp3,
                 session,
+                ..
             } => {
                 info!(%node, %user, %dialled, by_inp3, "circuit taken");
                 (
@@ -977,7 +979,6 @@ impl Sessions for Service {
                     Address::Station(node),
                     Address::Station(dialled),
                     Some(user),
-                    Some(port),
                     session,
                 )
             }
@@ -988,6 +989,7 @@ impl Sessions for Service {
                 calling,
                 user,
                 session,
+                ..
             } => {
                 info!(%called, %calling, %user, "ROSE call taken");
                 (
@@ -995,7 +997,6 @@ impl Sessions for Service {
                     Address::X121(calling),
                     Address::X121(called),
                     Some(user),
-                    None,
                     session,
                 )
             }
@@ -3788,7 +3789,11 @@ mod tests {
             panic!("expected Established on A, got {:?}", established_a.message);
         };
         assert_eq!(e.protocol, usession::Protocol::Rose as i32);
-        assert_eq!(e.port, None);
+        assert_eq!(
+            e.port.as_deref(),
+            Some("vhf"),
+            "a ROSE call came over a link on a port, like any other"
+        );
         let x121 = |digits: &str| {
             Some(usession::Address {
                 address: Some(usession::address::Address::X121(usession::X121 {
