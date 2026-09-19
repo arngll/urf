@@ -329,6 +329,14 @@ impl Axudp {
         Ok(this)
     }
 
+    /// The UDP address it receives on, when any channel needs one.
+    ///
+    /// A bind that names port 0 asks the kernel for one, so this is
+    /// what a peer must send to, not what the argument said.
+    fn receiving_on(&self) -> Option<std::io::Result<SocketAddr>> {
+        self.socket.as_ref().map(|socket| socket.local_addr())
+    }
+
     /// Receive datagrams for as long as the socket lives, delivering
     /// each frame on the channel its peer is.
     async fn receive(self: Arc<Self>, socket: Arc<UdpSocket>) {
@@ -595,8 +603,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         mtu = args.mtu,
         "moving frames"
     );
+    if let Some(receiving_on) = axudp.receiving_on().transpose()? {
+        tracing::info!("axudp is receiving on {receiving_on}");
+    }
+    let bound = listen::bind(&args.listen).await?;
+    tracing::info!("axudp is listening on {}", bound.at()?);
     listen::serve(
-        &args.listen,
+        bound,
         tonic::transport::Server::builder().add_service(ModemServer::new(axudp)),
     )
     .await?;

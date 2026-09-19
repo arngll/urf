@@ -231,7 +231,7 @@ fn main() -> anyhow::Result<()> {
     // daemon that is already waiting can register its listeners before
     // the first frame arrives.
     let (health, health_service) = tonic_health::server::health_reporter();
-    sessions::serve(
+    let sessions_at = sessions::serve(
         runtime.handle(),
         &config.sessions,
         switch.clone(),
@@ -240,6 +240,7 @@ fn main() -> anyhow::Result<()> {
         health_service,
     )
     .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", config.sessions))?;
+    tracing::info!("sessions is listening on {sessions_at}");
     watch_modems(runtime.handle(), &modem, &modem_specs, &switch, health);
 
     // Spawn the switch management thread.

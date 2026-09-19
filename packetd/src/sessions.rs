@@ -1684,10 +1684,12 @@ fn server(service: Service) -> tonic::transport::server::Router {
         .add_service(usession::sessions_server::SessionsServer::new(service))
 }
 
-/// Serve the session interface on `addr` until the runtime stops.
+/// Serve the session interface on `addr` until the runtime stops,
+/// answering with the address it bound.
 ///
 /// Binds before returning, so that an address the engine cannot
-/// listen on is the caller's to refuse to run with.
+/// listen on is the caller's to refuse to run with, and so that a
+/// caller who asked for port 0 learns the one the kernel gave.
 pub(crate) fn serve(
     runtime: &tokio::runtime::Handle,
     listen: &crate::listen::Listen,
@@ -1697,13 +1699,14 @@ pub(crate) fn serve(
     health: tonic_health::pb::health_server::HealthServer<
         impl tonic_health::pb::health_server::Health,
     >,
-) -> std::io::Result<()> {
+) -> std::io::Result<crate::listen::Listen> {
     let service = Service::new(switch, router, rose);
     let server = server(service.clone()).add_service(health);
-    let at = listen.to_string();
-    match listen {
+    let bound = match listen {
         crate::listen::Listen::Tcp(addr) => {
             let listener = runtime.block_on(tokio::net::TcpListener::bind(addr))?;
+            let bound = crate::listen::Listen::Tcp(listener.local_addr()?);
+            let at = bound.to_string();
             let incoming =
                 service.incoming(tokio_stream::wrappers::TcpListenerStream::new(listener));
             runtime.spawn(async move {
@@ -1712,6 +1715,7 @@ pub(crate) fn serve(
                     warn!(error = %e, "session server stopped");
                 }
             });
+            bound
         }
         crate::listen::Listen::Unix(path) => {
             if path.exists() {
@@ -1721,6 +1725,8 @@ pub(crate) fn serve(
                 std::fs::create_dir_all(parent)?;
             }
             let listener = runtime.block_on(async { tokio::net::UnixListener::bind(path) })?;
+            let bound = crate::listen::Listen::Unix(path.clone());
+            let at = bound.to_string();
             let incoming =
                 service.incoming(tokio_stream::wrappers::UnixListenerStream::new(listener));
             runtime.spawn(async move {
@@ -1729,10 +1735,11 @@ pub(crate) fn serve(
                     warn!(error = %e, "session server stopped");
                 }
             });
+            bound
         }
-    }
+    };
     debug!("session server spawned");
-    Ok(())
+    Ok(bound)
 }
 
 #[cfg(test)]
@@ -3062,6 +3069,36 @@ mod tests {
             l.ports,
             Vec::<String>::new(),
             "a circuit above the links has no port"
+        );
+    }
+
+    #[test]
+    fn serving_the_session_interface_says_the_address_it_bound() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+        let (wire_tx, _wire) = crossbeam_channel::unbounded();
+        let mut ports = Map::new();
+        ports.insert(VHF, test_mac(wire_tx));
+        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+        let mgmt = switch.clone();
+        std::thread::spawn(move || switch::run_management(mgmt_rx, mgmt));
+        let (_reporter, health) = tonic_health::server::health_reporter();
+
+        let asked = crate::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap());
+        let bound = serve(runtime.handle(), &asked, switch, None, None, health).unwrap();
+
+        let crate::listen::Listen::Tcp(address) = bound else {
+            panic!("a TCP listen binds a TCP address, not {bound}");
+        };
+        assert_eq!(address.ip(), std::net::Ipv4Addr::LOCALHOST);
+        assert_ne!(
+            address.port(),
+            0,
+            "port 0 asks the kernel for one; what it gave is what a client must reach"
+        );
+        assert!(
+            std::net::TcpStream::connect(address).is_ok(),
+            "the address it reported is the one it is serving on"
         );
     }
 

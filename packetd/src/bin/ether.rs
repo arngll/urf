@@ -184,6 +184,10 @@ async fn relay(relay: Relay, index: u64, air: Impairments, seed: u64) {
             return;
         }
     };
+    match socket.local_addr() {
+        Ok(at) => tracing::info!("the {} relay is listening on {at}", relay.channel),
+        Err(e) => tracing::warn!(channel = %relay.channel, "the relay cannot say where it is: {e}"),
+    }
     tracing::info!(
         channel = %relay.channel, listen = %relay.listen,
         peers = ?relay.peers, ?air, "relaying AXIP"
@@ -672,8 +676,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let ether = Ether::new(channels, args.seed);
+    let bound = listen::bind(&args.listen).await?;
+    tracing::info!("ether is listening on {}", bound.at()?);
     listen::serve(
-        &args.listen,
+        bound,
         tonic::transport::Server::builder().add_service(ModemServer::new(ether)),
     )
     .await?;
