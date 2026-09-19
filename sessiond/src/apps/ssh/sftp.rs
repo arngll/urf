@@ -23,6 +23,7 @@ use russh_sftp::protocol::{
 
 use crate::store::message;
 use crate::types::message::Id as MsgId;
+use crate::types::station;
 
 use crate::apps::ftp;
 
@@ -41,8 +42,8 @@ enum OpenHandle {
 pub struct SftpSession {
     messages: message::Handle,
     node_id: String,
-    /// Authenticated user's callsign (uppercased).
-    user_call: String,
+    /// Authenticated user's callsign.
+    operator: Option<station::Callsign>,
     /// Open handles, keyed by handle string.
     handles: HashMap<String, OpenHandle>,
     /// Monotonic handle ID counter.
@@ -51,8 +52,12 @@ pub struct SftpSession {
 
 impl SftpSession {
     /// Create a new SFTP session for the given authenticated user.
-    pub fn new(messages: message::Handle, node_id: String, user_call: String) -> Self {
-        Self { messages, node_id, user_call, handles: HashMap::new(), next_handle: 0 }
+    pub fn new(
+        messages: message::Handle,
+        node_id: String,
+        operator: Option<station::Callsign>,
+    ) -> Self {
+        Self { messages, node_id, operator, handles: HashMap::new(), next_handle: 0 }
     }
 
     fn alloc_handle(&mut self) -> String {
@@ -102,7 +107,7 @@ impl SftpSession {
                     File::new("..", Self::dir_attrs()),
                     File::new("bulletins", Self::dir_attrs()),
                 ];
-                if !self.user_call.is_empty() {
+                if self.operator.is_some() {
                     entries.push(File::new("personal", Self::dir_attrs()));
                 }
                 Ok(entries)
@@ -136,12 +141,12 @@ impl SftpSession {
                 Ok(entries)
             }
             ftp::VPath::Personal => {
-                if self.user_call.is_empty() {
+                let Some(operator) = self.operator.as_ref() else {
                     return Err(StatusCode::PermissionDenied);
-                }
+                };
                 let headers = self
                     .messages
-                    .list_for_user(&self.user_call, MsgId(0), DIR_LIST_LIMIT)
+                    .list_for_user(operator, MsgId(0), DIR_LIST_LIMIT)
                     .map_err(|_| StatusCode::Failure)?;
                 let mut entries =
                     vec![File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];

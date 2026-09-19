@@ -10,7 +10,7 @@
 //! GROUP, LISTGROUP, ARTICLE, HEAD, BODY, STAT, LIST, XOVER, XHDR,
 //! NEWGROUPS, DATE, POST, AUTHINFO USER/PASS, MODE READER, QUIT.
 
-use crate::types::message;
+use crate::types::{message, station};
 
 /// NNTP session states.
 #[derive(Debug, PartialEq)]
@@ -18,7 +18,7 @@ pub enum State {
     /// Connected, not yet authenticated.
     Connected,
     /// Authenticated with a callsign.
-    Authenticated { call: String },
+    Authenticated { operator: station::Callsign },
 }
 
 /// Which parts of an article to fetch.
@@ -188,12 +188,13 @@ impl Session {
     }
 
     /// Confirm or reject authentication after VerifyAuth.
-    pub fn confirm_auth(&mut self, call: &str, accepted: bool) -> Vec<Response> {
-        if accepted {
-            self.state = State::Authenticated { call: call.to_string() };
-            vec![Response::Reply("281 Authentication accepted".into())]
-        } else {
-            vec![Response::Reply("481 Authentication rejected".into())]
+    pub fn confirm_auth(&mut self, proved: Option<&station::Callsign>) -> Vec<Response> {
+        match proved {
+            Some(operator) => {
+                self.state = State::Authenticated { operator: operator.clone() };
+                vec![Response::Reply("281 Authentication accepted".into())]
+            }
+            None => vec![Response::Reply("481 Authentication rejected".into())],
         }
     }
 
@@ -342,7 +343,7 @@ impl Session {
             .unwrap_or_else(|| newsgroups.to_ascii_uppercase());
 
         let from = match &self.state {
-            State::Authenticated { call } => call.clone(),
+            State::Authenticated { operator } => operator.to_string(),
             _ => "ANONYMOUS".into(),
         };
 
@@ -419,6 +420,7 @@ fn parse_nntp_datetime(date_str: &str, time_str: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::who;
 
     fn make_session() -> Session {
         let mut s = Session::new("N7LEM");
@@ -432,7 +434,7 @@ mod tests {
         let actions = s.process_line("AUTHINFO PASS secret");
         match &actions[0] {
             Response::VerifyAuth { call, .. } => {
-                s.confirm_auth(call, true);
+                s.confirm_auth(Some(&who(call)));
             }
             _ => panic!("expected VerifyAuth"),
         }
@@ -667,7 +669,7 @@ mod tests {
             _ => panic!("expected VerifyAuth"),
         }
 
-        let actions = session.confirm_auth("MYUSER", true);
+        let actions = session.confirm_auth(Some(&who("MYUSER")));
         match &actions[0] {
             Response::Reply(s) => assert!(s.starts_with("281")),
             _ => panic!("expected 281"),
@@ -684,7 +686,7 @@ mod tests {
             Response::VerifyAuth { .. } => {}
             _ => panic!("expected VerifyAuth"),
         }
-        let actions = session.confirm_auth("MYUSER", false);
+        let actions = session.confirm_auth(None);
         match &actions[0] {
             Response::Reply(s) => assert!(s.starts_with("481")),
             _ => panic!("expected 481"),

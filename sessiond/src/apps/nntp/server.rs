@@ -111,10 +111,10 @@ where
                     framed.get_mut().write_all(b".\r\n").await?;
                 }
                 Response::VerifyAuth { call, password } => {
-                    let operator = crate::types::station::Callsign::of(call);
+                    let operator = crate::types::station::Callsign::of(call).ok();
                     let accepted = match &operator {
-                        Err(_) => false,
-                        Ok(operator) => matches!(
+                        None => false,
+                        Some(operator) => matches!(
                             auth.verify_password(operator, password).await,
                             crate::identity::Verified::Authenticated { .. }
                         ),
@@ -125,7 +125,8 @@ where
                     } else {
                         log::info!("NNTP: auth failed for {call}");
                     }
-                    let confirm_actions = session.confirm_auth(call, accepted);
+                    let confirm_actions =
+                        session.confirm_auth(operator.as_ref().filter(|_| accepted));
                     send_nntp_replies(framed.get_mut(), &confirm_actions).await?;
                 }
                 Response::FetchGroup(group_name) => {

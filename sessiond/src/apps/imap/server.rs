@@ -148,7 +148,7 @@ async fn run_imap_session(
 
                         if accepted {
                             log::info!("IMAP: auth success for {user}");
-                            session.authenticate(user);
+                            session.authenticate(operator.expect("accepted means parsed"));
                             enqueue_ok(&mut server, tag, "LOGIN completed");
                         } else {
                             log::info!("IMAP: auth failed for {user}");
@@ -193,9 +193,12 @@ async fn run_imap_session(
                         }
 
                         let name = mailbox_name(&mailbox);
-                        let call = session.call().unwrap_or("").to_string();
+                        let Some(operator) = session.operator().cloned() else {
+                            enqueue_bad(&mut server, tag, "Not authenticated");
+                            continue;
+                        };
 
-                        match session::load_mailbox(messages, &call, &name) {
+                        match session::load_mailbox(messages, &operator, &name) {
                             Ok(msgs) => {
                                 let count = msgs.len() as u32;
                                 let uid_next = msgs.last().map(|m| m.uid.get() + 1).unwrap_or(1);

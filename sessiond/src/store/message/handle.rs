@@ -276,11 +276,11 @@ impl Handle {
     /// List personal messages for a user, starting after `since_id`, up to `limit`.
     pub fn list_for_user(
         &self,
-        call: &str,
+        operator: &station::Callsign,
         since_id: message::Id,
         limit: usize,
     ) -> Result<Vec<message::Header>, StoreError> {
-        let call = call.to_string();
+        let call = operator.to_string();
         self.db.call(move |conn| do_list_for_user(conn, &call, since_id, limit))?
     }
 
@@ -1170,7 +1170,8 @@ mod tests {
         let id =
             store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
         store.kill_message(id, "N7LEM", false).unwrap();
-        let list = store.list_for_user("VK2DOT", message::Id(0), 100).unwrap();
+        let list =
+            store.list_for_user(&crate::test_util::who("VK2DOT"), message::Id(0), 100).unwrap();
         assert!(list.is_empty());
         assert_eq!(store.message_count().unwrap(), 0);
     }

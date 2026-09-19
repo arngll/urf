@@ -401,16 +401,15 @@ impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
                     .collect())
             }
             VPath::Personal => {
-                let call = self.user_call.as_deref().unwrap_or("");
-                if call.is_empty() {
+                let Some(operator) = self.user_call.as_ref() else {
                     return Err(storage::Error::new(
                         storage::ErrorKind::PermissionDenied,
                         "not authenticated",
                     ));
-                }
+                };
                 let headers = self
                     .messages
-                    .list_for_user(call, crate::types::message::Id(0), 1000)
+                    .list_for_user(operator, crate::types::message::Id(0), 1000)
                     .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
                 Ok(headers
                     .iter()

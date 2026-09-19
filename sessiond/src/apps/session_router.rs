@@ -123,7 +123,7 @@ impl Router for ServiceRouter {
             let sftp = crate::apps::ssh::sftp::SftpSession::new(
                 self.messages.clone(),
                 self.node_id.to_string(),
-                user.to_string(),
+                Some(user.operator().clone()),
             );
             tokio::spawn(serve_sftp(sftp, adapter));
             return Answered::Transfer;

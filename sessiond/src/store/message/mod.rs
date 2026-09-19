@@ -99,7 +99,7 @@ pub trait Store: Send + Sync {
     /// List personal messages for a user, starting after `since_id`, up to `limit`.
     fn list_for_user(
         &self,
-        call: &str,
+        operator: &crate::types::station::Callsign,
         since_id: message::Id,
         limit: usize,
     ) -> Result<Vec<message::Header>, StoreError>;
@@ -263,11 +263,11 @@ impl Store for Handle {
 
     fn list_for_user(
         &self,
-        call: &str,
+        operator: &crate::types::station::Callsign,
         since_id: message::Id,
         limit: usize,
     ) -> Result<Vec<message::Header>, StoreError> {
-        self.list_for_user(call, since_id, limit)
+        self.list_for_user(operator, since_id, limit)
     }
 
     fn list_bulletins(

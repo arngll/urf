@@ -376,26 +376,26 @@ where
                     }
                 }
                 Response::FetchMailbox { call, password } => {
-                    let operator = crate::types::station::Callsign::of(call);
+                    let operator = crate::types::station::Callsign::of(call).ok();
                     let authenticated = match &operator {
-                        Err(_) => false,
-                        Ok(operator) => matches!(
+                        None => false,
+                        Some(operator) => matches!(
                             auth.verify_password(operator, password).await,
                             crate::identity::Verified::Authenticated { .. }
                         ),
                     };
 
-                    if !authenticated {
+                    let Some(operator) = operator.filter(|_| authenticated) else {
                         log::info!("POP3: auth failed for {call}");
                         let fail_actions = session.auth_failed();
                         send_pop3_replies(framed.get_mut(), &fail_actions).await?;
                         continue;
-                    }
+                    };
 
                     log::info!("POP3: auth success for {call}");
                     // Fetch mailbox: query for user's messages
                     let mailbox_data = match (|| -> Result<String, StoreError> {
-                        let headers = messages.list_for_user(call, message::Id(0), 1000)?;
+                        let headers = messages.list_for_user(&operator, message::Id(0), 1000)?;
                         let mut out = String::new();
                         for h in &headers {
                             // Format: id,body_length

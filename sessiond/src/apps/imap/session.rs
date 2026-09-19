@@ -18,7 +18,7 @@
 use std::num::NonZeroU32;
 
 use crate::store::StoreError;
-use crate::types::message;
+use crate::types::{message, station};
 
 /// A message in the selected mailbox snapshot.
 #[derive(Debug, Clone)]
@@ -35,19 +35,19 @@ pub(crate) struct MailboxMessage {
 
 /// IMAP session — tracks authenticated user, selected mailbox, messages.
 pub(crate) struct Session {
-    call: Option<String>,
+    operator: Option<station::Callsign>,
     mailbox: Option<String>,
     messages: Vec<MailboxMessage>,
 }
 
 impl Session {
     pub fn new() -> Self {
-        Self { call: None, mailbox: None, messages: Vec::new() }
+        Self { operator: None, mailbox: None, messages: Vec::new() }
     }
 
     /// Whether the user is authenticated.
     pub fn is_authenticated(&self) -> bool {
-        self.call.is_some()
+        self.operator.is_some()
     }
 
     /// Whether a mailbox is selected.
@@ -56,13 +56,13 @@ impl Session {
     }
 
     /// Get the authenticated user's callsign.
-    pub fn call(&self) -> Option<&str> {
-        self.call.as_deref()
+    pub fn operator(&self) -> Option<&station::Callsign> {
+        self.operator.as_ref()
     }
 
     /// Set the authenticated user.
-    pub fn authenticate(&mut self, call: String) {
-        self.call = Some(call);
+    pub fn authenticate(&mut self, operator: station::Callsign) {
+        self.operator = Some(operator);
     }
 
     /// Select a mailbox, replacing any current selection.
@@ -143,11 +143,11 @@ impl Session {
 /// Load messages for a mailbox from the store.
 pub(crate) fn load_mailbox(
     messages: &crate::store::message::Handle,
-    call: &str,
+    operator: &station::Callsign,
     mailbox: &str,
 ) -> Result<Vec<MailboxMessage>, StoreError> {
     let headers = if mailbox.eq_ignore_ascii_case("INBOX") {
-        messages.list_for_user(call, message::Id(0), 10_000)?
+        messages.list_for_user(operator, message::Id(0), 10_000)?
     } else if let Some(category) = mailbox.strip_prefix("Bulletins/") {
         messages.list_bulletins(category, message::Id(0), 10_000)?
     } else {
@@ -185,6 +185,7 @@ pub(crate) fn list_mailboxes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::who;
 
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
         message::Header {
@@ -223,21 +224,21 @@ mod tests {
         let s = Session::new();
         assert!(!s.is_authenticated());
         assert!(!s.is_selected());
-        assert!(s.call().is_none());
+        assert!(s.operator().is_none());
     }
 
     #[test]
     fn authenticate_sets_user() {
         let mut s = Session::new();
-        s.authenticate("N7LEM".into());
+        s.authenticate(who("N7LEM"));
         assert!(s.is_authenticated());
-        assert_eq!(s.call(), Some("N7LEM"));
+        assert_eq!(s.operator().map(|o| o.as_str()), Some("N7LEM"));
     }
 
     #[test]
     fn select_sets_mailbox() {
         let mut s = Session::new();
-        s.authenticate("N7LEM".into());
+        s.authenticate(who("N7LEM"));
         s.select("INBOX".into(), vec![test_msg(10, 1), test_msg(20, 2)]);
         assert!(s.is_selected());
         assert_eq!(s.messages().len(), 2);
@@ -354,7 +355,7 @@ mod tests {
     #[test]
     fn close_expunges_and_deselects() {
         let mut s = Session::new();
-        s.authenticate("N7LEM".into());
+        s.authenticate(who("N7LEM"));
         s.select("INBOX".into(), vec![test_msg(10, 1), test_msg(20, 2)]);
         s.set_deleted_at(0, true);
 
@@ -385,7 +386,7 @@ mod tests {
         let hdr = test_header(0, "W1AW", "N7LEM", "Hello");
         store.create_message(hdr, "body text").unwrap();
 
-        let msgs = load_mailbox(&store, "N7LEM", "INBOX").unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), "INBOX").unwrap();
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].header.from, "W1AW");
         assert_eq!(msgs[0].header.to, "N7LEM");
@@ -400,7 +401,7 @@ mod tests {
         hdr.msg_type = message::Type::Bulletin;
         store.create_message(hdr, "wx data").unwrap();
 
-        let msgs = load_mailbox(&store, "N7LEM", "Bulletins/WX").unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), "Bulletins/WX").unwrap();
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].header.subject, "Weather report");
     }
@@ -408,7 +409,7 @@ mod tests {
     #[test]
     fn load_mailbox_unknown_returns_empty() {
         let store = crate::store::message::Handle::open(std::path::Path::new(":memory:")).unwrap();
-        let msgs = load_mailbox(&store, "N7LEM", "Nonexistent").unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), "Nonexistent").unwrap();
         assert!(msgs.is_empty());
     }
 
