@@ -22,7 +22,7 @@ one.
 
 ## The missing half is answering
 
-Placing the call already works.  `C KZ2X-2` at the node prompt is an
+Placing the call already works.  `C KZ2X-4` at the node prompt is an
 outbound call: `Next::Call(Endpoint)` into `GatewayMode`, which is a
 bidirectional line relay between the session's IO and a circuit.  A
 station that answers keyboard-to-keyboard on some SSID is reachable
@@ -58,9 +58,11 @@ between them:
 1. **Someone can answer.**  The call is offered to a session that
    can take it.  On accept, the two sessions are bridged, and from
    then on the mode is the relay `GatewayMode` already is.
-2. **Nobody is there.**  The caller is told so and the circuit ends.
-   This is the case `ttylinkd` handles worst and the one a caller
-   meets most often.
+2. **Nobody can answer.**  Either nobody is logged in who may, or
+   the one who may is in the middle of something.  The caller is
+   told which -- the operator is busy, or nobody is home -- and told
+   to leave mail.  This is the case `ttylinkd` handles worst and the
+   one a caller meets most often.
 3. **The service is not configured.**  Nothing answers at that
    address, which the existing destination table already reports.
 
@@ -70,11 +72,10 @@ The station knows every session it holds: `Sessions`, which `USERS`
 renders (usrv-ts2).  Answering needs two things that are not there
 yet.
 
-A session must say whether it *may* answer — an operator this
-station will put on the air.  The natural reading, given that sysop
-is a role ([identity](authentication.md)), is that an operator
-holding the role may, and the open question below is whether anyone
-else may.
+A session must say whether it *may* answer -- an operator this
+station will put on the air.  The service names them: the operators
+configured with it, not the sysop role and not everyone the identity
+database knows.
 
 A session must also say whether it *can* answer right now.  A
 session sitting at the node prompt can be interrupted.  One in the
@@ -86,11 +87,15 @@ else can answer for it, so it belongs on the mode.
 ### Being asked
 
 An offer arrives at a session that is blocked reading a line.  The
-TTY design already provides for this: `TtyWriter` is cloneable while
-`TtyReader` is uniquely borrowed, precisely so that output can reach
-a session while a read is pending ([tty](tty.md)).  So the offer can
-be written to the operator's terminal without disturbing the read
-they are in, and their answer is the next line they type.
+TTY provides for this: `TtyWriter` is cloneable while `TtyReader` is
+uniquely owned, precisely so that output can reach a session while a
+read is pending ([tty](tty.md)).  So the offer can be written to the
+operator's terminal without disturbing the read they are in, and
+their answer is the next line they type.
+
+`src/apps/tty.rs` is built and holds that split, but nothing outside
+it uses either type: every session still runs on `session::Io`.
+Adopting it (`usrv-y69`) is the prerequisite.
 
 ## Line discipline
 
@@ -142,9 +147,8 @@ services {
 
 Presence means enabled, as everywhere else.  The texts a caller sees
 while the call is offered and when it is refused, and how long a
-call is offered before it is refused, are settings on the block; the
-names for them are an open question below rather than something to
-settle here.
+call is offered before it is refused, are settings on the block, as
+are the operators who may answer it.
 
 ## The conference next door
 
@@ -177,19 +181,42 @@ convention names.
 * Not a replacement for mail.  A caller who finds nobody home is
   told to leave mail, which the BBS already takes.
 
-## Open questions
+## What was ruled
 
-1. **Who may answer.**  The sysop role only, a configured list of
-   operators, or any operator the identity database knows?
-2. **What a missed call leaves.**  A log line, an entry the operator
-   sees on next login, or mail to the operator.  The heard list
-   already records that the station called at all.
-3. **Interruptibility.**  Whether a session in the middle of
-   something is offered the call and may decline, or is not asked.
-4. **Naming.**  The on-air command and the service block.  LinBPQ
-   and the Linux suite disagree, and [scope](scope.md) says to bias
-   toward convention, so this wants a ruling rather than a choice.
-5. **Where chat goes.**  The reference configuration already keeps
-   chat off `-4`, so this is only a question for the playground,
-   which put it there: an address that is not the ttylink SSID, or
-   none at all and the node command it already answers to.
+Owner, 2026-09-19:
+
+1. **Who may answer.**  The operators are configured with the
+   service.  Not the sysop role, and not everyone the identity
+   database knows: the block names them.
+2. **What a missed call leaves.**  Mail.  The BBS already takes it,
+   and the operator already reads it.
+3. **Interruptibility.**  No.  A session in the middle of something
+   is not asked; the caller is told the operator is busy.  So the
+   answer a session gives about itself is one a caller sees, which
+   makes the refusal text part of the service rather than a log line.
+4. **Naming.**  `ttylink`.
+5. **Where chat goes.**  It does not much matter, since only the
+   playground put chat on `-4`; `-6` or another SSID that is not the
+   ttylink one.
+
+The TTY is a prerequisite: `usrv-y69`, which puts sessions on
+`TtyReader`/`TtyWriter` instead of `session::Io`.  `src/apps/tty.rs`
+is built and nothing uses it yet, and an offer cannot reach a
+blocked reader until something does.
+
+## Does LinBPQ do this?
+
+It places the call and does not answer it.  Its NET/ROM service
+table reserves 87 as `NTTY`, "Netrom TTY - Keyboard to keyboard
+chat", so an operator types `C NTTY <node>`; nothing in the source
+answers service 87, which sits among the other reserved-for entries.
+
+How it asks matters to us.  A connect naming a service is not a
+NET/ROM connect request: LinBPQ sends `L4CREQX`, opcode 8, "Paula's
+extension", with the service number in the sequence bytes a plain
+request leaves zero.  Our `Opcode` knows 0x00 through 0x06, so a
+LinBPQ operator typing `C NTTY` at this station is refused by the
+stack before any service is reached, whatever answers at `-4`.
+`usrv-vpx.5` holds that question: whether to speak an extension
+LinBPQ invented, or to let a caller reach talk by its SSID and its
+alias and leave `NTTY` unanswered between the two stacks.
