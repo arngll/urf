@@ -25,19 +25,19 @@ pub enum Error {
 }
 
 pub struct Caller {
-    callsign: station::Id,
+    id: station::Id,
     session: ClientSession,
 }
 
 impl Caller {
-    pub fn new(callsign: &station::Id, password: &str) -> Self {
-        let session = ClientSession::new(callsign.to_string().as_bytes(), password.as_bytes());
-        Self { callsign: callsign.clone(), session }
+    pub fn new(id: &station::Id, password: &str) -> Self {
+        let session = ClientSession::new(id.to_string().as_bytes(), password.as_bytes());
+        Self { id: id.clone(), session }
     }
 
     pub fn hello(&self) -> Vec<u8> {
         let mut frame = vec![HELLO];
-        frame.extend_from_slice(self.callsign.to_string().as_bytes());
+        frame.extend_from_slice(self.id.to_string().as_bytes());
         frame
     }
 
@@ -95,7 +95,7 @@ fn key_of(premaster: &[u8]) -> Result<Key, Error> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Hello {
-    callsign: station::Id,
+    id: station::Id,
 }
 
 pub fn hello(frame: &[u8]) -> Result<Hello, Error> {
@@ -105,9 +105,9 @@ pub fn hello(frame: &[u8]) -> Result<Hello, Error> {
         return Err(Error::Malformed(format!("expected a hello, got {kind:#04x}")));
     }
     let named = String::from_utf8_lossy(rest);
-    let callsign = station::Id::parse(&named)
-        .map_err(|_| Error::Malformed(format!("hello names {named:?}, which is not a callsign")))?;
-    Ok(Hello { callsign })
+    let id = station::Id::parse(&named)
+        .map_err(|_| Error::Malformed(format!("hello names {named:?}, which is not a station")))?;
+    Ok(Hello { id })
 }
 
 pub fn refusal(reason: &str) -> Vec<u8> {
@@ -117,8 +117,8 @@ pub fn refusal(reason: &str) -> Vec<u8> {
 }
 
 impl Hello {
-    pub fn callsign(&self) -> &station::Id {
-        &self.callsign
+    pub fn id(&self) -> &station::Id {
+        &self.id
     }
 
     pub fn challenge(self, salt: &[u8], b_pub: &[u8]) -> Vec<u8> {
@@ -174,14 +174,14 @@ mod tests {
     fn the_hello_names_the_caller() {
         let caller = Caller::new(&n7lem(), "s3cret");
         assert_eq!(caller.hello(), b"\x01N7LEM");
-        assert_eq!(hello(b"\x01N7LEM").unwrap().callsign(), &n7lem());
+        assert_eq!(hello(b"\x01N7LEM").unwrap().id(), &n7lem());
     }
 
     #[test]
-    fn a_hello_that_is_not_a_callsign_is_malformed() {
+    fn a_hello_that_is_not_a_station_is_malformed() {
         assert_eq!(
             hello(b"\x01not a call"),
-            Err(Error::Malformed("hello names \"not a call\", which is not a callsign".into()))
+            Err(Error::Malformed("hello names \"not a call\", which is not a station".into()))
         );
         assert_eq!(hello(b"\x02"), Err(Error::Malformed("expected a hello, got 0x02".into())));
         assert_eq!(hello(b""), Err(Error::Malformed("an empty frame".into())));

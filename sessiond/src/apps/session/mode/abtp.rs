@@ -128,8 +128,8 @@ impl AbtpMode {
     ) -> Result<Key, String> {
         let frame = frames.next(io, idle).await.ok_or("the caller hung up before its hello")?;
         let hello = handshake::hello(&frame).map_err(|e| e.to_string())?;
-        if hello.callsign() != remote {
-            return Err(format!("the hello names {}, the caller is {remote}", hello.callsign()));
+        if hello.id() != remote {
+            return Err(format!("the hello names {}, the caller is {remote}", hello.id()));
         }
         let challenge = self
             .mail
