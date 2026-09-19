@@ -1165,8 +1165,20 @@ impl Handle {
             }
         };
         let effects = Link::answer_disconnected(&mut ctx, frame);
-        if let Transmit::Send(reply) = effects.transmit {
-            self.transmit_on_port(port_id, reply.encode().into());
+        match effects.transmit {
+            Transmit::Send(reply) => {
+                self.transmit_on_port(port_id, reply.encode().into());
+            }
+            // The answer went into the throwaway window this was
+            // composed with, and nothing here drains one: on a DAMA
+            // port the reply is lost (ukza-xhr).
+            Transmit::Ready | Transmit::Held => {
+                tracing::warn!(
+                    port = %mac.name(), remote = %key.0, local = %key.1,
+                    "the answer to a station we have no link to went to a window nobody drains"
+                );
+            }
+            Transmit::None => {}
         }
         // A UI frame's data was published as a datagram when it was
         // heard; only the answer to its poll is the link's business.

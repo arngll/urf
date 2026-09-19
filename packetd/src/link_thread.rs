@@ -1202,6 +1202,14 @@ impl LinkThread {
                 self.switch
                     .transmit_on_port(self.port_id, frame.encode().into());
             }
+            // The window holds frames the master has not given this
+            // link a turn for.  The poll that grants one says Ready.
+            Transmit::Held => {
+                trace!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    "holding for a turn"
+                );
+            }
             Transmit::None => {}
         }
 

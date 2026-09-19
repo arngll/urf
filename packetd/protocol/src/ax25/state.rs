@@ -260,6 +260,13 @@ pub enum Transmit {
     None,
     /// The transmit window has frames — caller should drain it.
     Ready,
+    /// The transmit window has frames, and they are not to be sent yet.
+    ///
+    /// A DAMA slave holds what it would send until the master gives it
+    /// a turn.  Distinct from [`None`](Transmit::None), which says
+    /// nothing was produced: a caller drains on neither, but one of
+    /// them is still holding frames, and only this says so.
+    Held,
     /// Bypass: send a single frame immediately (U-frames from lifecycle
     /// states that don't have a transmit window).
     Send(Frame),

@@ -166,7 +166,11 @@ impl Link {
             w.tx.push(frame);
         }
         if !polled {
-            effects.transmit = Transmit::None;
+            // Whatever it would have said goes in the window and waits
+            // for the master's turn.  Held, not None: there is
+            // something to send, and the difference is what tells a
+            // caller it is owed a turn rather than owed nothing.
+            effects.transmit = Transmit::Held;
             return (link, effects);
         }
         let again =
@@ -2364,9 +2368,13 @@ mod tests {
     fn a_link_under_a_dama_master_holds_what_it_sends_until_a_poll() {
         let (link, mut ctx, mut w) = under_master();
         let (link, effects) = link.handle(&mut ctx, data(b"one"), &mut w);
-        assert_eq!(effects.transmit, Transmit::None, "nothing goes unpolled");
+        assert_eq!(
+            effects.transmit,
+            Transmit::Held,
+            "nothing goes unpolled, and the link says it is holding rather than that it has nothing"
+        );
         let (link, effects) = link.handle(&mut ctx, data(b"two"), &mut w);
-        assert_eq!(effects.transmit, Transmit::None);
+        assert_eq!(effects.transmit, Transmit::Held);
         // What is held is in the window, and the link thread drains it
         // only when the effects say so.
 
@@ -2405,7 +2413,7 @@ mod tests {
 
         // The turn is over: what comes after waits for the next poll.
         let (_, effects) = link.handle(&mut ctx, data(b"three"), &mut w);
-        assert_eq!(effects.transmit, Transmit::None);
+        assert_eq!(effects.transmit, Transmit::Held);
     }
 
     #[test]
@@ -2439,7 +2447,7 @@ mod tests {
         // T2 builds the acknowledgment it owes, which waits for a turn
         // like everything else.
         let (next, effects) = link.handle(&mut ctx, Event::T2Expired, &mut w);
-        assert_eq!(effects.transmit, Transmit::None);
+        assert_eq!(effects.transmit, Transmit::Held);
         link = next;
 
         // T3 says no master has polled: the link is gone.
