@@ -365,6 +365,7 @@ mod tests {
             [
                 "BYE",
                 "QUIT",
+                "EXIT",
                 "NODE",
                 "CHAT",
                 "VERSION",

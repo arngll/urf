@@ -321,8 +321,8 @@ mod tests {
         assert_eq!(
             names,
             [
-                "BYE", "QUIT", "LISTEN", "PACLEN", "IDLETIME", "CONNECT", "VERSION", "DATE",
-                "USERS", "INFO", "STATS", "DUMP", "LINKED"
+                "BYE", "QUIT", "EXIT", "LISTEN", "PACLEN", "IDLETIME", "CONNECT", "VERSION",
+                "DATE", "USERS", "INFO", "STATS", "DUMP", "LINKED"
             ]
         );
         assert_eq!(defs.command("q").unwrap().bind, "bye");

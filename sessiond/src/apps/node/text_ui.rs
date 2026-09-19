@@ -488,16 +488,14 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             ui.process_line("?", &mut state).await,
-            vec![
-                Response::Output(
-                    concat!(
-                        "BYE CMS CONNECT DATE DUMP FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN MHEARD\n",
-                        "MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT ROUTES STATS USERS\n",
-                        "VERSION WP\n",
-                    )
-                    .into()
+            vec![Response::Output(
+                concat!(
+                    "BYE CMS CONNECT DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN\n",
+                    "MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT ROUTES STATS\n",
+                    "USERS VERSION WP\n",
                 )
-            ]
+                .into()
+            )]
         );
     }
 
