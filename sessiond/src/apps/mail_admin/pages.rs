@@ -325,7 +325,7 @@ pub fn page_user_detail(bbs_id: &str, user: &UserDetail) -> Markup {
 
 /// Forwarding partner list entry.
 pub struct FwdPartnerEntry {
-    pub call: String,
+    pub id: String,
     pub queue_len: usize,
     pub interval: u32,
     pub enabled: bool,
@@ -342,7 +342,7 @@ pub fn page_fwd_list(bbs_id: &str, partners: &[FwdPartnerEntry]) -> Markup {
             } @else {
                 @for p in partners {
                     tr {
-                        td { a href=(format!("/mail-admin/fwd/{}", p.call)) { (p.call) } }
+                        td { a href=(format!("/mail-admin/fwd/{}", p.id)) { (p.id) } }
                         td { (p.queue_len) }
                         td { (p.interval) "s" }
                         td { @if p.enabled { "Yes" } @else { "No" } }
@@ -356,7 +356,7 @@ pub fn page_fwd_list(bbs_id: &str, partners: &[FwdPartnerEntry]) -> Markup {
 
 /// Forwarding partner detail.
 pub struct FwdPartnerDetail {
-    pub call: String,
+    pub id: String,
     pub to_calls: String,
     pub at_calls: String,
     pub ha_patterns: String,
@@ -372,8 +372,8 @@ pub struct FwdPartnerDetail {
 /// Forwarding partner detail page.
 pub fn page_fwd_detail(bbs_id: &str, p: &FwdPartnerDetail) -> Markup {
     let body = html! {
-        h2 { "Forward Partner: " (p.call) }
-        form method="post" action=(format!("/mail-admin/fwd/{}", p.call)) {
+        h2 { "Forward Partner: " (p.id) }
+        form method="post" action=(format!("/mail-admin/fwd/{}", p.id)) {
             div.section {
                 h3 { "Routing" }
                 div.field { label { "TO Calls:" } input type="text" name="to_calls" value=(p.to_calls); }
@@ -661,7 +661,7 @@ mod tests {
     #[test]
     fn fwd_list_page() {
         let partners = vec![FwdPartnerEntry {
-            call: "W1AW".into(),
+            id: "W1AW".into(),
             queue_len: 5,
             interval: 3600,
             enabled: true,

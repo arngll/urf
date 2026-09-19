@@ -59,7 +59,7 @@ async fn handle_chat_status(
     let user_rows: Vec<pages::ChatStatusUser> = users
         .iter()
         .map(|user| pages::ChatStatusUser {
-            call: user.id.to_string(),
+            id: user.id.to_string(),
             name: user.name.clone(),
             node: user.node.to_string(),
             topic: user.topic.to_string(),
@@ -77,7 +77,7 @@ async fn handle_chat_status(
                 (true, None) => "Open".to_string(),
                 (false, _) => link.state.name().to_string(),
             };
-            pages::ChatStatusLink { call: link.node_id.to_string(), state: state_str }
+            pages::ChatStatusLink { id: link.node_id.to_string(), state: state_str }
         })
         .collect();
 

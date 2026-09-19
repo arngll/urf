@@ -476,7 +476,7 @@ async fn handle_fwd_list(_auth: SysopAuth, State(state): State<HttpState>) -> Re
         let call = id.to_string();
         let queue_len = queue_counts.get(id).copied().unwrap_or(0);
         let interval = cfg.fwd_interval;
-        partners.push(pages::FwdPartnerEntry { call, queue_len, interval, enabled: true });
+        partners.push(pages::FwdPartnerEntry { id: call, queue_len, interval, enabled: true });
     }
     let html = pages::page_fwd_list(&bbs_id, &partners).into_string();
     PreEscaped(html).into_response()
@@ -510,7 +510,7 @@ async fn handle_fwd_detail(
             let queue_len =
                 remote_id.as_ref().and_then(|id| queue_counts.get(id).copied()).unwrap_or(0);
             let detail = pages::FwdPartnerDetail {
-                call: cfg.id.as_ref().map(|id| id.to_string()).unwrap_or_default(),
+                id: cfg.id.as_ref().map(|id| id.to_string()).unwrap_or_default(),
                 to_calls: cfg.to_calls.join(","),
                 at_calls: cfg.at_calls.join(","),
                 ha_patterns: cfg.ha_patterns.join(","),

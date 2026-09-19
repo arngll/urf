@@ -95,7 +95,7 @@ pub struct BbsConfigView {
 /// View data for a forwarding partner.
 #[derive(Debug, Clone, Default)]
 pub struct FwdPartnerView {
-    pub call: String,
+    pub id: String,
     pub to_calls: String,
     pub at_calls: String,
     pub ha_patterns: String,
@@ -121,7 +121,7 @@ pub struct ConfigView {
 /// View data for a chat link partner.
 #[derive(Debug, Clone, Default)]
 pub struct ChatLinkView {
-    pub call: String,
+    pub id: String,
     pub alias: String,
 }
 
@@ -162,7 +162,7 @@ pub fn page_config_index(node_id: &str) -> Markup {
 
 /// View data for a connected chat user.
 pub struct ChatStatusUser {
-    pub call: String,
+    pub id: String,
     pub name: String,
     pub node: String,
     pub topic: String,
@@ -172,7 +172,7 @@ pub struct ChatStatusUser {
 
 /// View data for a chat link.
 pub struct ChatStatusLink {
-    pub call: String,
+    pub id: String,
     pub state: String,
 }
 
@@ -195,7 +195,7 @@ pub fn page_chat_status(
                 } @else {
                     @for u in users {
                         tr {
-                            td { (u.call) }
+                            td { (u.id) }
                             td { (u.node) }
                             td { (u.name) }
                             td { (u.topic) }
@@ -215,7 +215,7 @@ pub fn page_chat_status(
                 } @else {
                     @for l in links {
                         tr {
-                            td { (l.call) }
+                            td { (l.id) }
                             td { (l.state) }
                         }
                     }
@@ -247,14 +247,14 @@ mod tests {
     #[test]
     fn chat_status_page_shows_users_and_links() {
         let users = vec![ChatStatusUser {
-            call: "N7LEM".into(),
+            id: "N7LEM".into(),
             name: "John".into(),
             node: "RAZOR".into(),
             topic: "general".into(),
             idle_secs: 42,
             qth: "Portland".into(),
         }];
-        let links = vec![ChatStatusLink { call: "VK2DOT".into(), state: "Open".into() }];
+        let links = vec![ChatStatusLink { id: "VK2DOT".into(), state: "Open".into() }];
         let html = page_chat_status("N7LEM-5", &users, &links, 3).into_string();
         assert!(html.contains("N7LEM"));
         assert!(html.contains("John"));
@@ -296,7 +296,7 @@ mod tests {
     #[test]
     fn chat_status_escapes_user_input() {
         let users = vec![ChatStatusUser {
-            call: "CALL<xss>".into(),
+            id: "CALL<xss>".into(),
             name: "Name&bad".into(),
             node: "NODE".into(),
             topic: "".into(),

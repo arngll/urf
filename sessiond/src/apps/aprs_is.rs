@@ -26,8 +26,8 @@ pub struct IsClientConfig {
     pub host: String,
     /// APRS-IS server port.
     pub port: u16,
-    /// Station callsign.
-    pub call: String,
+    /// Station ID.
+    pub id: String,
     /// APRS-IS passcode (`None` = receive-only).
     pub passcode: Option<Passcode>,
     /// Server-side filter string.
@@ -111,11 +111,11 @@ async fn connect_and_run(
     }
 
     // Send login.
-    let login = build_login_string(&config.call, config.passcode, &config.filter, VERSION);
+    let login = build_login_string(&config.id, config.passcode, &config.filter, VERSION);
     writer.write_all(login.as_bytes()).await?;
     writer.write_all(b"\r\n").await?;
     writer.flush().await?;
-    log::info!("APRS-IS: sent login for {}", config.call);
+    log::info!("APRS-IS: sent login for {}", config.id);
 
     // Read login response.
     if let Some(response) = lines.next_line().await? {
@@ -175,7 +175,7 @@ mod tests {
         let config = IsClientConfig {
             host: "rotate.aprs2.net".to_string(),
             port: 14580,
-            call: "N7LEM-5".to_string(),
+            id: "N7LEM-5".to_string(),
             passcode: None,
             filter: "r/42/-72/100".to_string(),
         };

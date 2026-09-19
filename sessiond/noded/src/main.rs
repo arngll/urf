@@ -204,7 +204,7 @@ async fn main() -> anyhow::Result<()> {
         let is_config = aprs.igate.as_ref().map(|igate| usrv::apps::aprs_is::IsClientConfig {
             host: igate.host.clone(),
             port: igate.port,
-            call: aprs.id.to_string(),
+            id: aprs.id.to_string(),
             passcode: igate.passcode,
             filter: igate.filter.clone(),
         });
