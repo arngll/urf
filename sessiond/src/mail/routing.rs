@@ -136,7 +136,9 @@ impl Routes {
             return taken;
         }
         [
-            profiles.and_then(|p| p.lookup_homebbs(&msg.to).ok().flatten()),
+            station::Callsign::of(&msg.to)
+                .ok()
+                .and_then(|to| profiles.and_then(|p| p.lookup_homebbs(&to).ok().flatten())),
             wp.and_then(|w| w.lookup_homebbs(&msg.to).ok().flatten()),
         ]
         .into_iter()
@@ -256,6 +258,7 @@ mod tests {
     use super::*;
     use crate::store::profile::Store as _;
     use crate::store::wp::Store as _;
+    use crate::test_util::who;
     use crate::types::message;
     use crate::types::station;
     use jiff::Timestamp;
@@ -432,7 +435,8 @@ mod tests {
 
         let dir = TempDir::new().unwrap();
         let profiles = make_profile_store(&dir);
-        let mut p = profiles.get_or_create("N7LEM", Timestamp::from_second(1000).unwrap()).unwrap();
+        let mut p =
+            profiles.get_or_create(&who("N7LEM"), Timestamp::from_second(1000).unwrap()).unwrap();
         p.homebbs = "W1AW".into();
         profiles.put(p).unwrap();
 
@@ -454,7 +458,8 @@ mod tests {
 
         // Profile says N7LEM's home BBS is "PROFILE_BBS"
         let profiles = make_profile_store(&dir);
-        let mut p = profiles.get_or_create("N7LEM", Timestamp::from_second(1000).unwrap()).unwrap();
+        let mut p =
+            profiles.get_or_create(&who("N7LEM"), Timestamp::from_second(1000).unwrap()).unwrap();
         p.homebbs = "PROFILE_BBS".into();
         profiles.put(p).unwrap();
 
@@ -490,7 +495,7 @@ mod tests {
 
         // Profile exists but no homebbs set
         let profiles = make_profile_store(&dir);
-        profiles.get_or_create("N7LEM", Timestamp::from_second(1000).unwrap()).unwrap();
+        profiles.get_or_create(&who("N7LEM"), Timestamp::from_second(1000).unwrap()).unwrap();
 
         // WP has a homebbs
         let wp = make_wp_store(&dir, true);

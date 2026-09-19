@@ -14,6 +14,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+use crate::types::station;
+
 /// Unique identifier for a message in the store.
 ///
 /// An opaque, ordered identifier assigned sequentially by the message
@@ -217,11 +219,11 @@ pub struct Header {
 }
 
 impl Header {
-    pub fn readable_by(&self, call: &str, sysop: bool) -> bool {
+    pub fn readable_by(&self, operator: &station::Callsign, sysop: bool) -> bool {
         sysop
             || self.msg_type == Type::Bulletin
-            || self.from.eq_ignore_ascii_case(call)
-            || self.to.eq_ignore_ascii_case(call)
+            || self.from.eq_ignore_ascii_case(operator.as_str())
+            || self.to.eq_ignore_ascii_case(operator.as_str())
     }
 
     /// Compute the display status from the independent boolean attributes.
@@ -372,6 +374,7 @@ fn ranges(ids: &[Id]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::who;
 
     fn personal(from: &str, to: &str) -> Header {
         Header {
@@ -397,16 +400,16 @@ mod tests {
     #[test]
     fn a_personal_message_is_readable_by_its_sender_its_recipient_and_the_sysop() {
         let msg = personal("W1AW", "K1ABC");
-        assert!(msg.readable_by("w1aw", false));
-        assert!(msg.readable_by("K1ABC", false));
-        assert!(msg.readable_by("N7LEM", true));
-        assert!(!msg.readable_by("N7LEM", false));
+        assert!(msg.readable_by(&who("w1aw"), false));
+        assert!(msg.readable_by(&who("K1ABC"), false));
+        assert!(msg.readable_by(&who("N7LEM"), true));
+        assert!(!msg.readable_by(&who("N7LEM"), false));
     }
 
     #[test]
     fn a_bulletin_is_readable_by_anyone() {
         let msg = Header { msg_type: Type::Bulletin, ..personal("W1AW", "WX") };
-        assert!(msg.readable_by("N7LEM", false));
+        assert!(msg.readable_by(&who("N7LEM"), false));
     }
 
     fn ts(secs: i64) -> Timestamp {

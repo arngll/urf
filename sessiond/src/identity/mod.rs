@@ -7,6 +7,8 @@ pub mod store;
 
 use std::fmt;
 
+use crate::types::station;
+
 pub use local::Local;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,23 +82,26 @@ pub enum Error {
 
 #[async_trait::async_trait]
 pub trait Identity: Send + Sync {
-    async fn verify(&self, call: &str, password: &str) -> Result<Verified, Error>;
-    async fn is_sysop(&self, call: &str) -> Result<bool, Error>;
-    async fn set_password(&self, call: &str, password: &str) -> Result<(), Error>;
-    async fn srp_challenge(&self, call: &str) -> Result<Option<Challenge>, Error>;
+    async fn verify(&self, operator: &station::Callsign, password: &str)
+    -> Result<Verified, Error>;
+    async fn is_sysop(&self, operator: &station::Callsign) -> Result<bool, Error>;
+    async fn set_password(&self, operator: &station::Callsign, password: &str)
+    -> Result<(), Error>;
+    async fn srp_challenge(&self, operator: &station::Callsign)
+    -> Result<Option<Challenge>, Error>;
     async fn srp_prove(
         &self,
         token: Token,
         a_pub: &[u8],
         m1: &[u8],
     ) -> Result<Option<Proven>, Error>;
-    async fn ssh_keys(&self, call: &str) -> Result<String, Error>;
-    async fn set_ssh_keys(&self, call: &str, keys: &str) -> Result<(), Error>;
-    async fn flags(&self, call: &str) -> Result<Flags, Error>;
-    async fn set_flags(&self, call: &str, flags: Flags) -> Result<(), Error>;
-    async fn roles(&self, call: &str) -> Result<Vec<Role>, Error>;
-    async fn grant(&self, call: &str, role: Role) -> Result<(), Error>;
-    async fn revoke(&self, call: &str, role: Role) -> Result<(), Error>;
+    async fn ssh_keys(&self, operator: &station::Callsign) -> Result<String, Error>;
+    async fn set_ssh_keys(&self, operator: &station::Callsign, keys: &str) -> Result<(), Error>;
+    async fn flags(&self, operator: &station::Callsign) -> Result<Flags, Error>;
+    async fn set_flags(&self, operator: &station::Callsign, flags: Flags) -> Result<(), Error>;
+    async fn roles(&self, operator: &station::Callsign) -> Result<Vec<Role>, Error>;
+    async fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), Error>;
+    async fn revoke(&self, operator: &station::Callsign, role: Role) -> Result<(), Error>;
 }
 
 #[cfg(test)]

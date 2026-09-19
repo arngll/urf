@@ -376,10 +376,14 @@ where
                     }
                 }
                 Response::FetchMailbox { call, password } => {
-                    let authenticated = matches!(
-                        auth.verify_password(call, password).await,
-                        crate::identity::Verified::Authenticated { .. }
-                    );
+                    let operator = crate::types::station::Callsign::of(call);
+                    let authenticated = match &operator {
+                        Err(_) => false,
+                        Ok(operator) => matches!(
+                            auth.verify_password(operator, password).await,
+                            crate::identity::Verified::Authenticated { .. }
+                        ),
+                    };
 
                     if !authenticated {
                         log::info!("POP3: auth failed for {call}");

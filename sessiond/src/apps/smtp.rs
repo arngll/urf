@@ -539,10 +539,14 @@ where
                 stream.write_all(format!("{text}\r\n").as_bytes()).await?;
             }
             Response::VerifyAuth { username, password } => {
-                let accepted = matches!(
-                    auth.verify_password(username, password).await,
-                    crate::identity::Verified::Authenticated { .. }
-                );
+                let operator = crate::types::station::Callsign::of(username);
+                let accepted = match &operator {
+                    Err(_) => false,
+                    Ok(operator) => matches!(
+                        auth.verify_password(operator, password).await,
+                        crate::identity::Verified::Authenticated { .. }
+                    ),
+                };
 
                 if accepted {
                     log::info!("SMTP: auth success for {username}");

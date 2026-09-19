@@ -130,18 +130,18 @@ where
             telnet.write_raw(auth.login_msg().as_bytes()).await?;
             continue;
         };
-        let call = user.to_string();
-        if srp && srp_login(telnet, auth, &call).await? {
+        let operator = user.operator().clone();
+        if srp && srp_login(telnet, auth, &operator).await? {
             return Ok((user, true));
         }
-        let known = auth.is_sysop(&call).await
-            || auth.flags(&call).await.intersects(Flags::HAS_PASSWORD | Flags::HAS_SRP);
+        let known = auth.is_sysop(&operator).await
+            || auth.flags(&operator).await.intersects(Flags::HAS_PASSWORD | Flags::HAS_SRP);
         if !known {
             return Ok((user, false));
         }
         telnet.write_raw(auth.password_msg().as_bytes()).await?;
         let password = telnet.read_password().await?;
-        match auth.verify_password(&call, password.trim()).await {
+        match auth.verify_password(&operator, password.trim()).await {
             crate::identity::Verified::Authenticated { .. } => return Ok((user, true)),
             crate::identity::Verified::Disabled => {
                 telnet.write_raw(b"Account disabled\r\n").await?;
@@ -157,12 +157,12 @@ where
 async fn srp_login<S>(
     telnet: &mut TelnetStream<S>,
     auth: &AuthService,
-    call: &str,
+    operator: &crate::types::station::Callsign,
 ) -> Result<bool, Failure>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let Some(challenge) = auth.srp_challenge(call).await else {
+    let Some(challenge) = auth.srp_challenge(operator).await else {
         return Ok(false);
     };
     let line =

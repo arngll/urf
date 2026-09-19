@@ -111,10 +111,14 @@ where
                     framed.get_mut().write_all(b".\r\n").await?;
                 }
                 Response::VerifyAuth { call, password } => {
-                    let accepted = matches!(
-                        auth.verify_password(call, password).await,
-                        crate::identity::Verified::Authenticated { .. }
-                    );
+                    let operator = crate::types::station::Callsign::of(call);
+                    let accepted = match &operator {
+                        Err(_) => false,
+                        Ok(operator) => matches!(
+                            auth.verify_password(operator, password).await,
+                            crate::identity::Verified::Authenticated { .. }
+                        ),
+                    };
 
                     if accepted {
                         log::info!("NNTP: auth success for {call}");

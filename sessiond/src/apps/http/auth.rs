@@ -70,8 +70,11 @@ where
         let Some((user, password)) = extract_basic_auth(&parts.headers) else {
             return Err(unauthorized_response("noded config", &node_id));
         };
-        let call = if user.is_empty() { node_id.clone() } else { user };
-        match state.auth().verify_password(&call, &password).await {
+        let named = if user.is_empty() { node_id.clone() } else { user };
+        let Ok(operator) = crate::types::station::Callsign::of(&named) else {
+            return Err(unauthorized_response("noded config", &node_id));
+        };
+        match state.auth().verify_password(&operator, &password).await {
             Verified::Authenticated { sysop: true } => Ok(SysopAuth { node_id }),
             _ => Err(unauthorized_response("noded config", &node_id)),
         }
@@ -82,6 +85,7 @@ where
 mod tests {
     use super::*;
     use crate::identity::{Local, store};
+    use crate::test_util::who;
 
     #[derive(Clone)]
     struct Configured(AuthService);
@@ -100,8 +104,8 @@ mod tests {
         let local = Local::new(store::Handle::in_memory()).unwrap();
         let auth = AuthService::new(Default::default(), std::sync::Arc::new(local));
         if !password.is_empty() {
-            auth.set_password("N7LEM", password).await.unwrap();
-            auth.grant("N7LEM", crate::identity::Role::Sysop).await.unwrap();
+            auth.set_password(&who("N7LEM"), password).await.unwrap();
+            auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).await.unwrap();
         }
         Configured(auth)
     }
@@ -143,7 +147,7 @@ mod tests {
     #[tokio::test]
     async fn a_user_who_is_not_sysop_is_refused_even_with_the_right_password() {
         let state = configured("secret").await;
-        state.0.set_password("K1ABC", "hunter2").await.unwrap();
+        state.0.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         assert_eq!(
             sysop_status(&state, Some("Basic SzFBQkM6aHVudGVyMg==")).await,
             StatusCode::UNAUTHORIZED

@@ -9,14 +9,16 @@ use std::time::Instant;
 
 use rand::Rng;
 
+use crate::types::station;
+
 /// Session expiry timeout: 30 minutes.
 const SESSION_TIMEOUT_SECS: u64 = 30 * 60;
 
 /// An authenticated WebMail session.
 #[derive(Debug)]
 pub struct WebMailSession {
-    /// Station ID of the authenticated user.
-    pub call: String,
+    /// Callsign of the authenticated user.
+    pub call: station::Callsign,
     /// Whether this user has sysop privileges.
     pub sysop: bool,
     /// Opaque session key stored in the cookie.
@@ -39,10 +41,10 @@ impl SessionStore {
     /// Create a new session for an authenticated user.
     ///
     /// Returns the generated session key.
-    pub fn create(&mut self, call: &str, sysop: bool) -> String {
+    pub fn create(&mut self, operator: &station::Callsign, sysop: bool) -> String {
         let key = generate_session_key();
         let session = WebMailSession {
-            call: call.to_ascii_uppercase(),
+            call: operator.clone(),
             sysop,
             session_key: key.clone(),
             last_access: Instant::now(),
@@ -99,17 +101,18 @@ fn generate_session_key() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::who;
     use std::thread;
     use std::time::Duration;
 
     #[test]
     fn create_and_find_session() {
         let mut store = SessionStore::new();
-        let key = store.create("N7LEM", true);
+        let key = store.create(&who("N7LEM"), true);
         assert_eq!(key.len(), 32);
 
         let session = store.find(&key).unwrap();
-        assert_eq!(session.call, "N7LEM");
+        assert_eq!(session.call.as_str(), "N7LEM");
         assert!(session.sysop);
     }
 
@@ -122,7 +125,7 @@ mod tests {
     #[test]
     fn touch_updates_access() {
         let mut store = SessionStore::new();
-        let key = store.create("N7LEM", false);
+        let key = store.create(&who("N7LEM"), false);
         let before = store.find(&key).unwrap().last_access;
         thread::sleep(Duration::from_millis(10));
         store.touch(&key);
@@ -133,7 +136,7 @@ mod tests {
     #[test]
     fn remove_session() {
         let mut store = SessionStore::new();
-        let key = store.create("N7LEM", false);
+        let key = store.create(&who("N7LEM"), false);
         assert!(store.find(&key).is_some());
         store.remove(&key);
         assert!(store.find(&key).is_none());
@@ -142,7 +145,7 @@ mod tests {
     #[test]
     fn expire_removes_old_sessions() {
         let mut store = SessionStore::new();
-        let key = store.create("N7LEM", false);
+        let key = store.create(&who("N7LEM"), false);
         // Manually set the session's last_access to the past
         if let Some(session) = store.sessions.get_mut(&key) {
             session.last_access = Instant::now() - Duration::from_secs(SESSION_TIMEOUT_SECS + 1);
@@ -157,16 +160,16 @@ mod tests {
     #[test]
     fn case_normalizes_call() {
         let mut store = SessionStore::new();
-        let key = store.create("n7lem", false);
+        let key = store.create(&who("n7lem"), false);
         let session = store.find(&key).unwrap();
-        assert_eq!(session.call, "N7LEM");
+        assert_eq!(session.call.as_str(), "N7LEM");
     }
 
     #[test]
     fn unique_keys() {
         let mut store = SessionStore::new();
-        let key1 = store.create("N7LEM", false);
-        let key2 = store.create("VK2DOT", false);
+        let key1 = store.create(&who("N7LEM"), false);
+        let key2 = store.create(&who("VK2DOT"), false);
         assert_ne!(key1, key2);
         assert_eq!(store.count(), 2);
     }

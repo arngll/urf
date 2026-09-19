@@ -74,8 +74,11 @@ impl Authenticator for BbsAuth {
         creds: &Credentials,
     ) -> Result<Principal, AuthenticationError> {
         let password = creds.password.as_deref().unwrap_or("");
+        let Ok(operator) = crate::types::station::Callsign::of(username) else {
+            return Err(AuthenticationError::BadUser);
+        };
         if matches!(
-            self.auth.verify_password(username, password).await,
+            self.auth.verify_password(&operator, password).await,
             crate::identity::Verified::Authenticated { .. }
         ) {
             log::info!("FTP: auth success for {username}");
@@ -165,7 +168,7 @@ pub struct BbsStorage {
     messages: message::Handle,
     node_id: String,
     /// Set after `enter()` — the authenticated user's callsign.
-    user_call: Option<String>,
+    user_call: Option<station::Callsign>,
 }
 
 impl Debug for BbsStorage {
@@ -189,7 +192,7 @@ impl BbsStorage {
                     && hdr.to.eq_ignore_ascii_case(category)
             }
             VPath::PersonalMessage(_) => {
-                self.user_call.as_deref().is_some_and(|call| hdr.readable_by(call, false))
+                self.user_call.as_ref().is_some_and(|operator| hdr.readable_by(operator, false))
             }
             _ => false,
         }
@@ -333,7 +336,7 @@ impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
     type Metadata = BbsMeta;
 
     fn enter(&mut self, user: &U) -> io::Result<()> {
-        self.user_call = Some(user.to_string());
+        self.user_call = station::Callsign::of(&user.to_string()).ok();
         Ok(())
     }
 

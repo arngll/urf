@@ -253,8 +253,7 @@ impl TextUi {
     /// Handle the PASSWORD command (the caller proves who they are).
     async fn handle_password(&mut self, session: &State) -> Vec<Response> {
         use crate::types::crypto::srp;
-        let call = session.id.to_string();
-        match self.auth.srp_challenge(&call).await {
+        match self.auth.srp_challenge(session.id.operator()).await {
             Some(challenge) => {
                 let line = format!(
                     "SRP {} {}\n",
@@ -264,7 +263,9 @@ impl TextUi {
                 self.collect = Some(Collect::Proof(challenge.token));
                 vec![Response::Output(line)]
             }
-            None => vec![Response::Output(format!("{call} has nothing to prove with\n"))],
+            None => {
+                vec![Response::Output(format!("{} has nothing to prove with\n", session.id))]
+            }
         }
     }
 
@@ -297,7 +298,7 @@ impl TextUi {
         let mut said =
             vec![Response::Output(format!("SRP OK {}\n", srp::to_hex(&proven.server_proof)))];
         session.authenticated = true;
-        if self.auth.is_sysop(&session.id.to_string()).await {
+        if self.auth.is_sysop(session.id.operator()).await {
             session.set_sysop(true);
             let sysop = super::definitions_parser::DefinitionsParser::<
                 super::sysop_commands::SysopCommands,
@@ -332,6 +333,7 @@ mod tests {
         Bound, BoxFuture, Commands, Control, Evaluated, Reads, Signature,
     };
     use crate::apps::session::Proven;
+    use crate::test_util::who;
 
     use crate::core::transport::Endpoint;
     use crate::types::{rose, station};
@@ -600,8 +602,8 @@ mod tests {
     #[tokio::test]
     async fn a_proven_station_holding_the_role_becomes_sysop() {
         let (mut ui, auth) = make_ui_with_auth();
-        auth.set_password("N7LEM", "hunter2").await.unwrap();
-        auth.grant("N7LEM", crate::identity::Role::Sysop).await.unwrap();
+        auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+        auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).await.unwrap();
         let mut state = test_state();
 
         let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
@@ -615,7 +617,7 @@ mod tests {
     #[tokio::test]
     async fn a_proven_station_without_the_role_is_no_sysop() {
         let (mut ui, auth) = make_ui_with_auth();
-        auth.set_password("N7LEM", "hunter2").await.unwrap();
+        auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
         let mut state = test_state();
 
         let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
@@ -629,8 +631,8 @@ mod tests {
     #[tokio::test]
     async fn a_wrong_password_proves_nothing() {
         let (mut ui, auth) = make_ui_with_auth();
-        auth.set_password("N7LEM", "hunter2").await.unwrap();
-        auth.grant("N7LEM", crate::identity::Role::Sysop).await.unwrap();
+        auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+        auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).await.unwrap();
         let mut state = test_state();
 
         let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
@@ -644,7 +646,7 @@ mod tests {
     #[tokio::test]
     async fn a_line_that_is_no_proof_at_all_proves_nothing() {
         let (mut ui, auth) = make_ui_with_auth();
-        auth.set_password("N7LEM", "hunter2").await.unwrap();
+        auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
         let mut state = test_state();
 
         ui.process_line("PASSWORD", &mut state).await;
@@ -1027,7 +1029,7 @@ command "f*lag" returns="bool" help="Flag" {
     #[tokio::test]
     async fn proving_a_callsign_authenticates_the_session() {
         let (mut ui, auth) = make_ui_with_auth();
-        auth.set_password("N7LEM", "hunter2").await.unwrap();
+        auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
         let mut state = test_state();
         assert!(!state.authenticated, "a caller who has proved nothing is nobody in particular");
 
@@ -1043,7 +1045,7 @@ command "f*lag" returns="bool" help="Flag" {
     #[tokio::test]
     async fn a_failed_proof_authenticates_nothing() {
         let (mut ui, auth) = make_ui_with_auth();
-        auth.set_password("N7LEM", "hunter2").await.unwrap();
+        auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
         let mut state = test_state();
 
         let challenge = said(&ui.process_line("PASSWORD", &mut state).await);

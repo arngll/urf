@@ -148,7 +148,10 @@ impl russh::server::Handler for Caller {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
-        match self.auth.verify_password(user, password).await {
+        let Ok(operator) = crate::types::station::Callsign::of(user) else {
+            return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
+        };
+        match self.auth.verify_password(&operator, password).await {
             Verified::Authenticated { .. } => Ok(self.accepted(user)),
             Verified::Failed | Verified::Disabled => {
                 log::info!("SSH from {}: password refused for {user}", self.remote);
@@ -162,7 +165,10 @@ impl russh::server::Handler for Caller {
         user: &str,
         public_key: &russh::keys::PublicKey,
     ) -> Result<Auth, Self::Error> {
-        let registered = self.auth.ssh_keys(user).await;
+        let Ok(operator) = crate::types::station::Callsign::of(user) else {
+            return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
+        };
+        let registered = self.auth.ssh_keys(&operator).await;
         let known = registered
             .lines()
             .map(str::trim)

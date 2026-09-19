@@ -54,8 +54,23 @@ pub enum Error {
 /// let call = Callsign::new("vk2dot").unwrap();
 /// assert_eq!(call.as_str(), "VK2DOT");
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Callsign(String);
+
+impl TryFrom<String> for Callsign {
+    type Error = Error;
+
+    fn try_from(text: String) -> Result<Self, Error> {
+        Self::new(&text)
+    }
+}
+
+impl From<Callsign> for String {
+    fn from(call: Callsign) -> Self {
+        call.0
+    }
+}
 
 impl Callsign {
     /// Validate and construct a callsign, uppercasing the input.
@@ -77,6 +92,10 @@ impl Callsign {
     /// Return the callsign as a string slice.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub fn of(text: &str) -> Result<Self, Error> {
+        Id::parse(text).map(|id| id.call)
     }
 }
 
@@ -231,6 +250,10 @@ impl Id {
 
     /// The base callsign (without SSID).
     pub fn callsign(&self) -> &str {
+        &self.call
+    }
+
+    pub fn operator(&self) -> &Callsign {
         &self.call
     }
 

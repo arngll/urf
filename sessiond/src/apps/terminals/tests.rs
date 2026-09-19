@@ -62,7 +62,7 @@ impl Serving {
 async fn auth_with(users: &[(&str, &str)]) -> AuthService {
     let local = Local::new(store::Handle::in_memory()).unwrap();
     for (call, password) in users {
-        local.set_password(call, password).await.unwrap();
+        local.set_password(&crate::test_util::who(call), password).await.unwrap();
     }
     AuthService::new(Config::default(), Arc::new(local))
 }
@@ -431,7 +431,10 @@ async fn an_ssh_caller_may_authenticate_with_a_registered_public_key() {
     let key =
         russh::keys::PrivateKey::random(&mut rand::thread_rng(), russh::keys::Algorithm::Ed25519)
             .unwrap();
-    local.set_ssh_keys("K1ABC", &key.public_key().to_openssh().unwrap()).await.unwrap();
+    local
+        .set_ssh_keys(&crate::test_util::who("K1ABC"), &key.public_key().to_openssh().unwrap())
+        .await
+        .unwrap();
     let serving = Serving::start(AuthService::new(Config::default(), Arc::new(local))).await;
     let mut client = serving.client();
     let address = free_address();

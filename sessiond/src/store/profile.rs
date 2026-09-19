@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use crate::types::user;
+use crate::types::{station, user};
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -27,13 +27,17 @@ pub trait Store: Send + Sync {
     fn put(&self, profile: user::Profile) -> Result<(), StoreError>;
 
     /// Retrieve the profile for `call`, creating a default if absent.
-    fn get_or_create(&self, call: &str, now: Timestamp) -> Result<user::Profile, StoreError>;
+    fn get_or_create(
+        &self,
+        operator: &station::Callsign,
+        now: Timestamp,
+    ) -> Result<user::Profile, StoreError>;
 
     /// Record a login event for `call` (creates the profile if missing).
-    fn record_login(&self, call: &str, now: Timestamp) -> Result<(), StoreError>;
+    fn record_login(&self, operator: &station::Callsign, now: Timestamp) -> Result<(), StoreError>;
 
     /// Retrieve the profile for `call`, if it exists.
-    fn get(&self, call: &str) -> Result<Option<user::Profile>, StoreError>;
+    fn get(&self, operator: &station::Callsign) -> Result<Option<user::Profile>, StoreError>;
 
     /// Return the total number of stored profiles.
     fn profile_count(&self) -> Result<usize, StoreError>;
@@ -42,7 +46,7 @@ pub trait Store: Send + Sync {
     fn all_profiles(&self) -> Result<Vec<user::Profile>, StoreError>;
 
     /// Look up the home BBS for a callsign.
-    fn lookup_homebbs(&self, call: &str) -> Result<Option<String>, StoreError>;
+    fn lookup_homebbs(&self, operator: &station::Callsign) -> Result<Option<String>, StoreError>;
 
     fn matching(&self, query: &Query) -> Result<Vec<user::Profile>, StoreError>;
 }
@@ -66,15 +70,20 @@ impl Store for Handle {
         self.db.call(move |conn| upsert_profile(conn, &profile))?
     }
 
-    fn get_or_create(&self, call: &str, now: Timestamp) -> Result<user::Profile, StoreError> {
-        let call = call.to_string();
-        self.db.call(move |conn| do_get_or_create(conn, &call, now))?
+    fn get_or_create(
+        &self,
+        operator: &station::Callsign,
+        now: Timestamp,
+    ) -> Result<user::Profile, StoreError> {
+        let operator = operator.clone();
+        self.db.call(move |conn| do_get_or_create(conn, &operator, now))?
     }
 
-    fn record_login(&self, call: &str, now: Timestamp) -> Result<(), StoreError> {
-        let call = call.to_string();
+    fn record_login(&self, operator: &station::Callsign, now: Timestamp) -> Result<(), StoreError> {
+        let operator = operator.clone();
         self.db.call(move |conn| {
-            do_get_or_create(conn, &call, now)?;
+            let call = operator.as_str();
+            do_get_or_create(conn, &operator, now)?;
             conn.execute(
                 "UPDATE profiles SET last_connected = ?1, connects_in = connects_in + 1 \
                  WHERE call = ?2",
@@ -85,8 +94,8 @@ impl Store for Handle {
         })?
     }
 
-    fn get(&self, call: &str) -> Result<Option<user::Profile>, StoreError> {
-        let call = call.to_string();
+    fn get(&self, operator: &station::Callsign) -> Result<Option<user::Profile>, StoreError> {
+        let call = operator.to_string();
         self.db.call(move |conn| do_get_profile(conn, &call))?
     }
 
@@ -102,8 +111,8 @@ impl Store for Handle {
         self.db.call(do_all_profiles)?
     }
 
-    fn lookup_homebbs(&self, call: &str) -> Result<Option<String>, StoreError> {
-        let call = call.to_string();
+    fn lookup_homebbs(&self, operator: &station::Callsign) -> Result<Option<String>, StoreError> {
+        let call = operator.to_string();
         self.db.call(move |conn| {
             conn.query_row("SELECT homebbs FROM profiles WHERE call = ?1", params![call], |row| {
                 row.get(0)
@@ -125,8 +134,16 @@ impl Store for Handle {
 // ---------------------------------------------------------------------------
 
 fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
+    let call: String = row.get("call")?;
+    let call = station::Callsign::new(&call).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            format!("profile call {call:?}: {e}").into(),
+        )
+    })?;
     Ok(user::Profile {
-        call: row.get("call")?,
+        call,
         name: row.get("name")?,
         homebbs: row.get("homebbs")?,
         qth: row.get("qth")?,
@@ -175,14 +192,14 @@ fn do_get_profile(conn: &Connection, call: &str) -> Result<Option<user::Profile>
 
 fn do_get_or_create(
     conn: &Connection,
-    call: &str,
+    operator: &station::Callsign,
     now: Timestamp,
 ) -> Result<user::Profile, StoreError> {
-    if let Some(p) = do_get_profile(conn, call)? {
+    if let Some(p) = do_get_profile(conn, operator.as_str())? {
         return Ok(p);
     }
 
-    let profile = user::Profile::new(call, now);
+    let profile = user::Profile::new(operator, now);
 
     upsert_profile(conn, &profile)?;
     Ok(profile)
@@ -227,7 +244,7 @@ fn upsert_profile(conn: &Connection, p: &user::Profile) -> Result<(), StoreError
             bytes_forwarded_out = excluded.bytes_forwarded_out, \
             connects_in = excluded.connects_in, connects_out = excluded.connects_out",
         params![
-            p.call,
+            p.call.as_str(),
             p.name,
             p.homebbs,
             p.qth,
@@ -289,16 +306,16 @@ fn do_all_profiles(conn: &Connection) -> Result<Vec<user::Profile>, StoreError> 
 
 pub fn seed_station(
     profiles: &Handle,
-    call: &str,
+    operator: &station::Callsign,
     alias: &str,
     locator: &str,
 ) -> Result<(), StoreError> {
-    let mut profile = profiles.get_or_create(call, Timestamp::now())?;
+    let mut profile = profiles.get_or_create(operator, Timestamp::now())?;
     if profile.name.is_empty() {
         profile.name = alias.to_owned();
     }
     if profile.homebbs.is_empty() {
-        profile.homebbs = call.to_owned();
+        profile.homebbs = operator.to_string();
     }
     if profile.qth.is_empty() {
         profile.qth = locator.to_owned();
@@ -309,6 +326,7 @@ pub fn seed_station(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::who;
     use jiff::Timestamp;
 
     fn open_memory() -> Handle {
@@ -323,14 +341,14 @@ mod tests {
     fn empty_store() {
         let store = open_memory();
         assert_eq!(store.profile_count().unwrap(), 0);
-        assert!(store.get("N0CALL").unwrap().is_none());
+        assert!(store.get(&who("N0CALL")).unwrap().is_none());
     }
 
     #[test]
     fn get_or_create_creates_profile() {
         let store = open_memory();
-        let profile = store.get_or_create("n7lem", now()).unwrap();
-        assert_eq!(profile.call, "N7LEM"); // Uppercased.
+        let profile = store.get_or_create(&who("n7lem"), now()).unwrap();
+        assert_eq!(profile.call.as_str(), "N7LEM"); // Uppercased.
         assert_eq!(profile.last_connected, now());
         assert_eq!(profile.created, now());
     }
@@ -338,9 +356,9 @@ mod tests {
     #[test]
     fn get_or_create_returns_existing() {
         let store = open_memory();
-        let first = store.get_or_create("N7LEM", now()).unwrap();
+        let first = store.get_or_create(&who("N7LEM"), now()).unwrap();
         let later = Timestamp::from_second(1_800_000_000).unwrap();
-        let second = store.get_or_create("N7LEM", later).unwrap();
+        let second = store.get_or_create(&who("N7LEM"), later).unwrap();
         // Should return existing, not overwrite created time.
         assert_eq!(second.created, first.created);
         assert_eq!(store.profile_count().unwrap(), 1);
@@ -349,28 +367,28 @@ mod tests {
     #[test]
     fn get_returns_existing() {
         let store = open_memory();
-        store.get_or_create("N7LEM", now()).unwrap();
-        let profile = store.get("N7LEM").unwrap().unwrap();
-        assert_eq!(profile.call, "N7LEM");
+        store.get_or_create(&who("N7LEM"), now()).unwrap();
+        let profile = store.get(&who("N7LEM")).unwrap().unwrap();
+        assert_eq!(profile.call.as_str(), "N7LEM");
     }
 
     #[test]
     fn get_returns_none_for_missing() {
         let store = open_memory();
-        assert!(store.get("NOBODY").unwrap().is_none());
+        assert!(store.get(&who("NOBODY")).unwrap().is_none());
     }
 
     #[test]
     fn put_updates_profile() {
         let store = open_memory();
-        let mut profile = store.get_or_create("N7LEM", now()).unwrap();
+        let mut profile = store.get_or_create(&who("N7LEM"), now()).unwrap();
         profile.name = "Dan".to_string();
         profile.homebbs = "W1AW".to_string();
         profile.qth = "CT".to_string();
         profile.zip = "06117".to_string();
         store.put(profile).unwrap();
 
-        let loaded = store.get("N7LEM").unwrap().unwrap();
+        let loaded = store.get(&who("N7LEM")).unwrap().unwrap();
         assert_eq!(loaded.name, "Dan");
         assert_eq!(loaded.homebbs, "W1AW");
         assert_eq!(loaded.qth, "CT");
@@ -380,20 +398,20 @@ mod tests {
     #[test]
     fn profile_count_after_inserts() {
         let store = open_memory();
-        store.get_or_create("N7LEM", now()).unwrap();
-        store.get_or_create("W1AW", now()).unwrap();
+        store.get_or_create(&who("N7LEM"), now()).unwrap();
+        store.get_or_create(&who("W1AW"), now()).unwrap();
         assert_eq!(store.profile_count().unwrap(), 2);
     }
 
     #[test]
     fn all_profiles_sorted_by_call() {
         let store = open_memory();
-        store.get_or_create("W1AW", now()).unwrap();
-        store.get_or_create("N7LEM", now()).unwrap();
+        store.get_or_create(&who("W1AW"), now()).unwrap();
+        store.get_or_create(&who("N7LEM"), now()).unwrap();
         let all = store.all_profiles().unwrap();
         assert_eq!(all.len(), 2);
-        assert_eq!(all[0].call, "N7LEM");
-        assert_eq!(all[1].call, "W1AW");
+        assert_eq!(all[0].call.as_str(), "N7LEM");
+        assert_eq!(all[1].call.as_str(), "W1AW");
     }
 
     // ── record_login ─────────────────────────────────────────
@@ -401,9 +419,9 @@ mod tests {
     #[test]
     fn record_login_creates_and_updates() {
         let store = open_memory();
-        store.record_login("N7LEM", now()).unwrap();
+        store.record_login(&who("N7LEM"), now()).unwrap();
 
-        let profile = store.get("N7LEM").unwrap().unwrap();
+        let profile = store.get(&who("N7LEM")).unwrap().unwrap();
         assert_eq!(profile.connects_in, 1);
         assert_eq!(profile.last_connected, now());
     }
@@ -411,11 +429,11 @@ mod tests {
     #[test]
     fn record_login_increments_counter() {
         let store = open_memory();
-        store.record_login("N7LEM", now()).unwrap();
+        store.record_login(&who("N7LEM"), now()).unwrap();
         let later = Timestamp::from_second(1_800_000_000).unwrap();
-        store.record_login("N7LEM", later).unwrap();
+        store.record_login(&who("N7LEM"), later).unwrap();
 
-        let profile = store.get("N7LEM").unwrap().unwrap();
+        let profile = store.get(&who("N7LEM")).unwrap().unwrap();
         assert_eq!(profile.connects_in, 2);
         assert_eq!(profile.last_connected, later);
     }
@@ -425,24 +443,24 @@ mod tests {
     #[test]
     fn lookup_homebbs_returns_set_value() {
         let store = open_memory();
-        let mut profile = store.get_or_create("N7LEM", now()).unwrap();
+        let mut profile = store.get_or_create(&who("N7LEM"), now()).unwrap();
         profile.homebbs = "W1AW".to_string();
         store.put(profile).unwrap();
 
-        assert_eq!(store.lookup_homebbs("N7LEM").unwrap(), Some("W1AW".into()));
+        assert_eq!(store.lookup_homebbs(&who("N7LEM")).unwrap(), Some("W1AW".into()));
     }
 
     #[test]
     fn lookup_homebbs_empty_returns_none() {
         let store = open_memory();
-        store.get_or_create("N7LEM", now()).unwrap();
-        assert!(store.lookup_homebbs("N7LEM").unwrap().is_none());
+        store.get_or_create(&who("N7LEM"), now()).unwrap();
+        assert!(store.lookup_homebbs(&who("N7LEM")).unwrap().is_none());
     }
 
     #[test]
     fn lookup_homebbs_unknown_call() {
         let store = open_memory();
-        assert!(store.lookup_homebbs("NOBODY").unwrap().is_none());
+        assert!(store.lookup_homebbs(&who("NOBODY")).unwrap().is_none());
     }
 
     // ── put preserves counters ───────────────────────────────
@@ -450,14 +468,14 @@ mod tests {
     #[test]
     fn put_preserves_msg_counters() {
         let store = open_memory();
-        let mut profile = store.get_or_create("N7LEM", now()).unwrap();
+        let mut profile = store.get_or_create(&who("N7LEM"), now()).unwrap();
         profile.msgs_received = [10, 20, 30, 60];
         profile.msgs_sent = [5, 10, 15, 30];
         profile.bytes_forwarded_in = 1024;
         profile.bytes_forwarded_out = 2048;
         store.put(profile).unwrap();
 
-        let loaded = store.get("N7LEM").unwrap().unwrap();
+        let loaded = store.get(&who("N7LEM")).unwrap().unwrap();
         assert_eq!(loaded.msgs_received, [10, 20, 30, 60]);
         assert_eq!(loaded.msgs_sent, [5, 10, 15, 30]);
         assert_eq!(loaded.bytes_forwarded_in, 1024);

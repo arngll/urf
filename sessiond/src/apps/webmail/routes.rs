@@ -16,7 +16,7 @@ use axum::routing::get;
 use maud::{Markup, PreEscaped};
 
 use crate::store::StoreError;
-use crate::types::message;
+use crate::types::{message, station};
 
 use super::pages::{self, MailHeader};
 use super::session::SessionStore;
@@ -101,7 +101,7 @@ fn get_session_key(headers: &HeaderMap) -> Option<String> {
 fn check_session(
     sessions: &Arc<Mutex<SessionStore>>,
     headers: &HeaderMap,
-) -> Option<(String, bool)> {
+) -> Option<(station::Callsign, bool)> {
     let key = get_session_key(headers)?;
     let store = sessions.lock().ok()?;
     let session = store.find(&key)?;
@@ -178,11 +178,14 @@ async fn handle_login_submit(
     }
 
     // Verify credentials via the unified auth service.
-    match state.auth.verify_password(&call, &password).await {
+    let Ok(operator) = crate::types::station::Callsign::of(&call) else {
+        return pages::page_login(&node_id, Some("Invalid callsign or password")).into_response();
+    };
+    match state.auth.verify_password(&operator, &password).await {
         crate::identity::Verified::Authenticated { sysop } => {
             let session_key = if let Ok(mut store) = state.sessions.lock() {
                 store.expire();
-                store.create(&call, sysop)
+                store.create(&operator, sysop)
             } else {
                 return pages::page_login(&node_id, Some("Internal server error")).into_response();
             };
@@ -238,7 +241,7 @@ async fn handle_list(
 
     let result: Result<String, StoreError> = (|| {
         let all = state.messages.all_headers()?;
-        let caller_upper = caller.to_ascii_uppercase();
+        let caller_upper = caller.to_string();
 
         // Filter: show messages visible to the caller, optionally filtered
         let visible: Vec<&message::Header> = all
@@ -593,7 +596,16 @@ async fn handle_compose_submit(
     };
 
     let store_result = fwd
-        .receive_message(msg_type, caller, to, at_bbs, bid, subject, body.into_bytes(), attachments)
+        .receive_message(
+            msg_type,
+            caller.to_string(),
+            to,
+            at_bbs,
+            bid,
+            subject,
+            body.into_bytes(),
+            attachments,
+        )
         .await;
 
     match store_result {
@@ -883,6 +895,7 @@ async fn handle_template_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::who;
     use tower::ServiceExt;
 
     fn ts(secs: i64) -> jiff::Timestamp {
@@ -933,7 +946,7 @@ mod tests {
         assert_eq!(bulletin, message::Id(2));
 
         let sessions = Arc::new(Mutex::new(SessionStore::new()));
-        let key = sessions.lock().unwrap().create(caller, sysop);
+        let key = sessions.lock().unwrap().create(&who(caller), sysop);
         let auth = ts.auth.clone();
         let router = routes(WebMailState {
             node_id: "N7LEM".into(),

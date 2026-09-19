@@ -137,10 +137,14 @@ async fn run_imap_session(
                         let pass_astring = password.declassify();
                         let pass = std::str::from_utf8(pass_astring.as_ref()).unwrap_or("");
 
-                        let accepted = matches!(
-                            auth.verify_password(&user, pass).await,
-                            crate::identity::Verified::Authenticated { .. }
-                        );
+                        let operator = crate::types::station::Callsign::of(&user);
+                        let accepted = match &operator {
+                            Err(_) => false,
+                            Ok(operator) => matches!(
+                                auth.verify_password(operator, pass).await,
+                                crate::identity::Verified::Authenticated { .. }
+                            ),
+                        };
 
                         if accepted {
                             log::info!("IMAP: auth success for {user}");

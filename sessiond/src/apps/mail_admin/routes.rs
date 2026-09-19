@@ -360,7 +360,7 @@ async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> R
         let mut users: Vec<pages::UserListEntry> = profiles
             .into_iter()
             .map(|p| pages::UserListEntry {
-                call: p.call.clone(),
+                call: p.call.to_string(),
                 name: p.name.clone(),
                 homebbs: p.homebbs.clone(),
                 last_connected: format_datetime(p.last_connected),
@@ -377,12 +377,15 @@ async fn handle_user_detail(
     Path(call): Path<String>,
 ) -> Response {
     let bbs_id = bbs_id(&state);
-    let sysop = state.auth.is_sysop(&call.to_uppercase()).await;
+    let Ok(operator) = crate::types::station::Callsign::of(&call) else {
+        return store_query_response(Ok(String::new()));
+    };
+    let sysop = state.auth.is_sysop(&operator).await;
     store_query_response((|| -> Result<String, StoreError> {
-        match state.stores.profiles.get(&call.to_uppercase())? {
+        match state.stores.profiles.get(&operator)? {
             Some(p) => {
                 let user = pages::UserDetail {
-                    call: p.call.clone(),
+                    call: p.call.to_string(),
                     name: p.name.clone(),
                     homebbs: p.homebbs.clone(),
                     qth: p.qth.clone(),
@@ -426,9 +429,11 @@ async fn handle_user_save(
     Path(call): Path<String>,
     axum::Form(form): axum::Form<UserSaveForm>,
 ) -> Response {
-    let call_upper = call.to_uppercase();
+    let Ok(operator) = crate::types::station::Callsign::of(&call) else {
+        return store_query_response(Ok(String::new()));
+    };
     let now = jiff::Timestamp::now();
-    if let Ok(mut p) = state.stores.profiles.get_or_create(&call_upper, now) {
+    if let Ok(mut p) = state.stores.profiles.get_or_create(&operator, now) {
         p.name = form.name.clone();
         p.homebbs = form.homebbs.clone();
         p.qth = form.qth.clone();
@@ -440,17 +445,17 @@ async fn handle_user_save(
         let _ = state.stores.profiles.put(p);
     }
     let sysop = if form.sysop.is_some() {
-        state.auth.grant(&call_upper, crate::identity::Role::Sysop).await
+        state.auth.grant(&operator, crate::identity::Role::Sysop).await
     } else {
-        state.auth.revoke(&call_upper, crate::identity::Role::Sysop).await
+        state.auth.revoke(&operator, crate::identity::Role::Sysop).await
     };
     if let Err(e) = sysop {
-        log::warn!("mail admin: sysop role for {call_upper}: {e}");
+        log::warn!("mail admin: sysop role for {operator}: {e}");
     }
     if !form.password.is_empty()
-        && let Err(e) = state.auth.set_password(&call_upper, &form.password).await
+        && let Err(e) = state.auth.set_password(&operator, &form.password).await
     {
-        log::warn!("mail admin: password for {call_upper}: {e}");
+        log::warn!("mail admin: password for {operator}: {e}");
     }
     let bbs_id = bbs_id(&state);
     PreEscaped(pages::page_saved("User profile", &bbs_id).into_string()).into_response()

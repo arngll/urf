@@ -13,7 +13,7 @@ use crate::mail::filters::{self, FilterResult};
 use crate::store::profile::Store as _;
 use crate::store::wp::Store as _;
 use crate::store::{StoreError, message as message_store, profile};
-use crate::types::{message, user, wp};
+use crate::types::{message, station, user, wp};
 use jiff::Timestamp;
 
 /// Why a send did not happen.
@@ -60,7 +60,7 @@ impl From<ForwardError> for SendError {
 /// appropriate medium (text, HTML, etc.).
 pub struct Bbs {
     /// Callsign of the logged-in user.
-    call: String,
+    operator: station::Callsign,
     /// Whether the user has sysop privileges.
     is_sysop: bool,
     identity: std::sync::Arc<dyn crate::identity::Identity>,
@@ -95,7 +95,7 @@ impl Bbs {
     /// to render a welcome message appropriate for its medium.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        call: &str,
+        operator: station::Callsign,
         is_sysop: bool,
         identity: std::sync::Arc<dyn crate::identity::Identity>,
         messages: message_store::Handle,
@@ -104,14 +104,12 @@ impl Bbs {
         forward: ForwardHandle,
         config: BbsConfig,
     ) -> Self {
-        let call_upper = call.to_ascii_uppercase();
-
         // Record login in profile store.
         let now = Timestamp::now();
-        let _ = profiles.record_login(&call_upper, now);
+        let _ = profiles.record_login(&operator, now);
 
         Self {
-            call: call_upper,
+            operator,
             is_sysop,
             identity,
             last_listed: message::Id(0),
@@ -183,8 +181,12 @@ impl Bbs {
     }
 
     /// The callsign of the logged-in user.
+    pub fn operator(&self) -> &station::Callsign {
+        &self.operator
+    }
+
     pub fn call(&self) -> &str {
-        &self.call
+        self.operator.as_str()
     }
 
     /// Whether the user has sysop privileges.
@@ -196,7 +198,7 @@ impl Bbs {
     ///
     /// Updates `last_listed` to the highest ID returned.
     fn shown(&self, header: &message::Header) -> bool {
-        !header.killed && header.readable_by(&self.call, self.is_sysop)
+        !header.killed && header.readable_by(&self.operator, self.is_sysop)
     }
 
     /// The messages `which` selects, of those the user may see, in
@@ -217,7 +219,7 @@ impl Bbs {
         match which {
             Selection::All => all.to_vec(),
             Selection::New => keep(&|h| h.id > self.last_listed),
-            Selection::Mine => keep(&|h| h.to.eq_ignore_ascii_case(&self.call)),
+            Selection::Mine => keep(&|h| h.to.eq_ignore_ascii_case(self.operator.as_str())),
             Selection::Ids(ids) => keep(&|h| ids.contains(&h.id)),
             Selection::From(call) => keep(&|h| h.from.eq_ignore_ascii_case(call)),
             Selection::To(call) => keep(&|h| h.to.eq_ignore_ascii_case(call)),
@@ -304,14 +306,15 @@ impl Bbs {
             Some(h) => h,
             None => return Ok(Read::NotFound),
         };
-        if !header.readable_by(&self.call, self.is_sysop) {
+        if !header.readable_by(&self.operator, self.is_sysop) {
             return Ok(Read::NotYours);
         }
         let body = self.messages.read_body(id)?;
         self.last_read = id;
 
         // Mark personal messages as read.
-        if header.msg_type == message::Type::Personal && header.to.eq_ignore_ascii_case(&self.call)
+        if header.msg_type == message::Type::Personal
+            && header.to.eq_ignore_ascii_case(self.operator.as_str())
         {
             let _ = self.messages.mark_read(id);
         }
@@ -321,7 +324,7 @@ impl Bbs {
 
     /// Kill (delete) a message by ID.
     pub fn kill(&mut self, id: message::Id) -> Result<KillResult, StoreError> {
-        match self.messages.kill_message(id, &self.call, self.is_sysop) {
+        match self.messages.kill_message(id, self.operator.as_str(), self.is_sysop) {
             Ok(()) => Ok(KillResult::Killed(id)),
             Err(e) => Err(e),
         }
@@ -329,7 +332,7 @@ impl Bbs {
 
     /// Count new (unread) personal messages for the current user.
     pub fn count_new(&self) -> Result<usize, StoreError> {
-        self.messages.count_new_for(&self.call)
+        self.messages.count_new_for(self.operator.as_str())
     }
 
     /// Total message count.
@@ -349,14 +352,13 @@ impl Bbs {
     }
 
     /// List messages from a specific callsign.
-    pub fn known(&self, call: &str) -> Result<Option<Known>, StoreError> {
-        let call = call.to_ascii_uppercase();
-        if let Some(profile) = self.profiles.get(&call)?
+    pub fn known(&self, operator: &station::Callsign) -> Result<Option<Known>, StoreError> {
+        if let Some(profile) = self.profiles.get(operator)?
             && !profile.is_blank()
         {
             return Ok(Some(Known::from(profile)));
         }
-        Ok(self.wp.lookup(&call)?.map(Known::from))
+        Ok(self.wp.lookup(operator.as_str())?.map(Known::from))
     }
 
     pub fn white_pages_enabled(&self) -> bool {
@@ -441,7 +443,7 @@ impl Bbs {
         let type_char = filters::msg_type_to_char(msg_type);
         let filter_result = self.config.filter_config.what_to_do(&filters::Message {
             kind: type_char,
-            from: &self.call,
+            from: self.operator.as_str(),
             to,
             at,
             bid: "",
@@ -460,7 +462,7 @@ impl Bbs {
         let header = message::Header {
             id: message::Id(0),
             msg_type,
-            from: self.call.clone(),
+            from: self.operator.to_string(),
             to: to.to_string(),
             at: at.to_string(),
             bid: String::new(),
@@ -496,13 +498,13 @@ impl Bbs {
     /// Retrieve the user's profile.
     pub fn view_profile(&self) -> Result<user::Profile, StoreError> {
         let now = Self::now();
-        self.profiles.get_or_create(&self.call, now)
+        self.profiles.get_or_create(&self.operator, now)
     }
 
     /// Update the user's display name.
     pub fn set_name(&self, name: &str) -> Result<(), StoreError> {
         let now = Self::now();
-        let mut profile = self.profiles.get_or_create(&self.call, now)?;
+        let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.name = name.to_string();
         self.profiles.put(profile)?;
         self.wp_update(&wp::UpdateInfo { name: Some(name.to_string()), ..Default::default() }, now);
@@ -512,7 +514,7 @@ impl Bbs {
     /// Update the user's home BBS.
     pub fn set_homebbs(&self, homebbs: &str) -> Result<(), StoreError> {
         let now = Self::now();
-        let mut profile = self.profiles.get_or_create(&self.call, now)?;
+        let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.homebbs = homebbs.to_string();
         self.profiles.put(profile)?;
         self.wp_update(
@@ -525,7 +527,7 @@ impl Bbs {
     /// Update the user's QTH (location).
     pub fn set_qth(&self, qth: &str) -> Result<(), StoreError> {
         let now = Self::now();
-        let mut profile = self.profiles.get_or_create(&self.call, now)?;
+        let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.qth = qth.to_string();
         self.profiles.put(profile)?;
         self.wp_update(&wp::UpdateInfo { qth: Some(qth.to_string()), ..Default::default() }, now);
@@ -535,7 +537,7 @@ impl Bbs {
     /// Update the user's ZIP/postal code.
     pub fn set_zip(&self, zip: &str) -> Result<(), StoreError> {
         let now = Self::now();
-        let mut profile = self.profiles.get_or_create(&self.call, now)?;
+        let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.zip = zip.to_string();
         self.profiles.put(profile)?;
         self.wp_update(&wp::UpdateInfo { zip: Some(zip.to_string()), ..Default::default() }, now);
@@ -561,8 +563,8 @@ impl Bbs {
     fn wp_update(&self, info: &wp::UpdateInfo, now: Timestamp) {
         if self.wp.enabled().unwrap_or(false) {
             let ts = now.as_second() as u64;
-            if let Err(e) = self.wp.update(&self.call, wp::Type::User, info, ts) {
-                log::warn!("WP update for {}: {e}", self.call);
+            if let Err(e) = self.wp.update(self.operator.as_str(), wp::Type::User, info, ts) {
+                log::warn!("WP update for {}: {e}", self.operator);
             }
         }
     }
@@ -587,7 +589,7 @@ pub enum Source {
 impl From<user::Profile> for Known {
     fn from(profile: user::Profile) -> Self {
         Self {
-            call: profile.call,
+            call: profile.call.to_string(),
             name: profile.name,
             homebbs: profile.homebbs,
             qth: profile.qth,
@@ -732,11 +734,15 @@ mod tests {
         test_bbs_as(call, false)
     }
 
+    fn who(text: &str) -> station::Callsign {
+        station::Callsign::of(text).unwrap()
+    }
+
     fn test_bbs_as(call: &str, sysop: bool) -> (Bbs, message_store::Handle) {
         let (messages, profiles, wp) = test_stores();
         let forward = tests_support::forward_for(&messages, &profiles, &wp);
         let bbs = Bbs::new(
-            call,
+            who(call),
             sysop,
             test_identity(),
             messages.clone(),
@@ -758,7 +764,7 @@ mod tests {
             let (messages, profiles, wp) = test_stores();
             let forward = tests_support::forward_for(&messages, &profiles, &wp);
             let mut bbs = Bbs::new(
-                "KZ2X",
+                who("KZ2X"),
                 false,
                 test_identity(),
                 messages.clone(),
@@ -889,6 +895,20 @@ mod tests {
         assert_eq!(headers[0].subject, "For me");
     }
 
+    #[tokio::test]
+    async fn mail_reaches_the_operator_whatever_ssid_they_arrive_on() {
+        let (mut bbs, store) = test_bbs("N7LEM-7");
+        seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "For me", "hi");
+        seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Not mine", "hi");
+
+        let headers = bbs.list_mine().unwrap();
+        assert_eq!(
+            headers.iter().map(|h| h.subject.as_str()).collect::<Vec<_>>(),
+            ["For me"],
+            "an SSID says which station an operator called from, not who they are"
+        );
+    }
+
     // ── read ─────────────────────────────────────────────────
 
     #[tokio::test]
@@ -984,7 +1004,7 @@ mod tests {
         config.filter_config.rej_to = vec!["BANNED".to_string()];
         let forward = tests_support::forward_for(&messages, &profiles, &wp);
         let mut bbs =
-            Bbs::new("N7LEM", false, test_identity(), messages, profiles, wp, forward, config);
+            Bbs::new(who("N7LEM"), false, test_identity(), messages, profiles, wp, forward, config);
 
         let result = bbs.store(message::Type::Personal, "BANNED", "", "Hello", "body").unwrap();
         assert!(matches!(result, SendResult::Rejected));
@@ -997,7 +1017,7 @@ mod tests {
         config.filter_config.hold_to = vec!["SUSPECT".to_string()];
         let forward = tests_support::forward_for(&messages, &profiles, &wp);
         let mut bbs =
-            Bbs::new("N7LEM", false, test_identity(), messages, profiles, wp, forward, config);
+            Bbs::new(who("N7LEM"), false, test_identity(), messages, profiles, wp, forward, config);
 
         let result = bbs.store(message::Type::Personal, "SUSPECT", "", "Hello", "body").unwrap();
         assert!(matches!(result, SendResult::Held(_)));
@@ -1165,7 +1185,7 @@ mod tests {
     async fn view_profile() {
         let (bbs, _) = test_bbs("N7LEM");
         let profile = bbs.view_profile().unwrap();
-        assert_eq!(profile.call, "N7LEM");
+        assert_eq!(profile.call.as_str(), "N7LEM");
     }
 
     #[tokio::test]
@@ -1309,7 +1329,7 @@ mod tests {
 
         let forward = tests_support::forward_for(&messages, &profiles, &wp);
         let bbs = Bbs::new(
-            "K1ABC",
+            who("K1ABC"),
             false,
             test_identity(),
             messages,
@@ -1357,7 +1377,7 @@ mod tests {
         let (messages, profiles, wp) = test_stores();
         let forward = tests_support::forward_for(&messages, &profiles, &wp);
         let bbs = Bbs::new(
-            "K1ABC",
+            who("K1ABC"),
             false,
             test_identity(),
             messages,

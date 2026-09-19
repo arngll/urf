@@ -109,7 +109,7 @@ mod tests {
         config.station.callsign = Some(id("VK2DOT"));
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         if let Some(password) = registered {
-            ts.identity.set_password("N7LEM", password).await.unwrap();
+            ts.identity.set_password(&crate::test_util::who("N7LEM"), password).await.unwrap();
         }
         let (tx, mut rx) = mpsc::channel(4);
         let stored = tokio::spawn(async move {

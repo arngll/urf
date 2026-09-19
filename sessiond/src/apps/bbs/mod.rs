@@ -267,7 +267,7 @@ mod tests {
 
     use crate::mail::BbsConfig;
     use crate::store::{message as message_store, profile, wp};
-    use crate::types::message;
+    use crate::types::{message, station};
 
     use super::*;
 
@@ -281,6 +281,10 @@ mod tests {
         }
     }
 
+    fn who(text: &str) -> station::Callsign {
+        station::Callsign::of(text).unwrap()
+    }
+
     fn make_identity() -> std::sync::Arc<dyn crate::identity::Identity> {
         std::sync::Arc::new(
             crate::identity::Local::new(crate::identity::store::Handle::in_memory()).unwrap(),
@@ -292,7 +296,7 @@ mod tests {
         let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
         let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
         let bbs = Bbs::new(
-            "N7LEM",
+            who("N7LEM"),
             false,
             make_identity(),
             messages.clone(),
@@ -309,7 +313,7 @@ mod tests {
         let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
         let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
         let bbs = Bbs::new(
-            "N7LEM",
+            who("N7LEM"),
             true,
             make_identity(),
             messages.clone(),
@@ -717,7 +721,7 @@ mod tests {
         let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
         let identity = make_identity();
         let bbs = Bbs::new(
-            "N7LEM",
+            who("N7LEM"),
             false,
             identity.clone(),
             messages.clone(),
@@ -734,10 +738,10 @@ mod tests {
         );
         use crate::identity::Verified;
         let user = Verified::Authenticated { sysop: false };
-        assert_eq!(identity.verify("N7LEM", "The quick fox, 2 hops!").await.unwrap(), user);
-        assert_eq!(identity.verify("N7LEM", "The").await.unwrap(), Verified::Failed);
+        assert_eq!(identity.verify(&who("N7LEM"), "The quick fox, 2 hops!").await.unwrap(), user);
+        assert_eq!(identity.verify(&who("N7LEM"), "The").await.unwrap(), Verified::Failed);
         assert_eq!(
-            identity.verify("N7LEM", "the quick fox, 2 hops!").await.unwrap(),
+            identity.verify(&who("N7LEM"), "the quick fox, 2 hops!").await.unwrap(),
             Verified::Failed
         );
 
@@ -769,7 +773,7 @@ mod tests {
         };
         messages.create_message(hdr, "secret").unwrap();
         let bbs = Bbs::new(
-            "N7LEM",
+            who("N7LEM"),
             false,
             make_identity(),
             messages.clone(),
@@ -880,7 +884,7 @@ mod tests {
         let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
         let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
         let bbs = Bbs::new(
-            "N7LEM",
+            who("N7LEM"),
             false,
             make_identity(),
             messages.clone(),
@@ -901,7 +905,7 @@ mod tests {
         let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
         let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
         let bbs = Bbs::new(
-            "N7LEM",
+            who("N7LEM"),
             false,
             make_identity(),
             messages.clone(),

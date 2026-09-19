@@ -108,7 +108,7 @@ impl Router for ServiceRouter {
             Address::X121(_) | Address::Socket(_) => self.node_id.clone(),
         };
         let inet = matches!(info.protocol, Protocol::Telnet | Protocol::Ssh);
-        if self.auth.is_disabled(&user.to_string()).await {
+        if self.auth.is_disabled(user.operator()).await {
             log::info!("{user} called {}: refused, the station is barred", info.local);
             if info.protocol != Protocol::Sftp {
                 let ending: &[u8] = if inet { b".\r\n" } else { b".\r" };
@@ -149,7 +149,7 @@ impl Router for ServiceRouter {
         };
         let session_key = self.sessions.inner().write().unwrap().insert(record);
         let proven = if info.authenticated {
-            if self.auth.is_sysop(&user.to_string()).await {
+            if self.auth.is_sysop(user.operator()).await {
                 crate::apps::session::Proven::sysop()
             } else {
                 crate::apps::session::Proven::callsign()
@@ -266,6 +266,7 @@ mod tests {
     use crate::apps::test_helpers::spawn_station;
     use crate::core::transport::CircuitId;
     use crate::core::transport::Protocol;
+    use crate::test_util::who;
 
     fn incoming(protocol: Protocol) -> Info {
         Info {
@@ -510,7 +511,7 @@ mod tests {
     #[tokio::test]
     async fn a_disabled_station_is_refused_over_the_air() {
         let (ts, _cancel) = spawn_station();
-        ts.auth.set_flags("VK2DOT", crate::identity::Flags::DISABLED).await.unwrap();
+        ts.auth.set_flags(&who("VK2DOT"), crate::identity::Flags::DISABLED).await.unwrap();
         let (near, far) = crate::protocol::transport::pair(16);
         let answered = router(&ts).route(incoming(Protocol::Ax25), Arc::new(near)).await;
 
@@ -529,7 +530,7 @@ mod tests {
         let (ts, _cancel) = spawn_station();
         ts.auth
             .set_flags(
-                "VK2DOT",
+                &who("VK2DOT"),
                 crate::identity::Flags::HAS_PASSWORD | crate::identity::Flags::DISABLED,
             )
             .await
@@ -544,7 +545,7 @@ mod tests {
     #[tokio::test]
     async fn a_station_that_is_not_disabled_is_let_in() {
         let (ts, _cancel) = spawn_station();
-        ts.auth.set_flags("VK2DOT", crate::identity::Flags::HAS_PASSWORD).await.unwrap();
+        ts.auth.set_flags(&who("VK2DOT"), crate::identity::Flags::HAS_PASSWORD).await.unwrap();
         let (near, far) = crate::protocol::transport::pair(16);
         let answered = router(&ts).route(incoming(Protocol::Ax25), Arc::new(near)).await;
 
@@ -581,6 +582,7 @@ mod terminal_tests {
     use crate::apps::test_helpers::{TestStation, spawn_station, spawn_station_with_config};
     use crate::core::transport::{CircuitId, Protocol};
     use crate::protocol::transport::{Received, pair};
+    use crate::test_util::who;
 
     fn terminal(protocol: Protocol, user: &str, local: &str) -> Info {
         answering(protocol, user, local, "telnet")
@@ -654,7 +656,7 @@ mod terminal_tests {
     #[tokio::test]
     async fn a_disabled_station_is_refused_on_a_terminal() {
         let (ts, _cancel) = spawn_station();
-        ts.auth.set_flags("K1ABC", crate::identity::Flags::DISABLED).await.unwrap();
+        ts.auth.set_flags(&who("K1ABC"), crate::identity::Flags::DISABLED).await.unwrap();
         let (near, far) = pair(16);
         let answered = router(&ts, Destinations::default(), ts.app_modes())
             .route(terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8010"), Arc::new(near))
@@ -668,7 +670,7 @@ mod terminal_tests {
     #[tokio::test]
     async fn a_callsign_holding_the_sysop_role_is_sysop_on_a_terminal_circuit_and_nowhere_else() {
         let (ts, _cancel) = spawn_station_with_config(crate::test_util::test_config_with_bbs());
-        ts.auth.grant("K1ABC", crate::identity::Role::Sysop).await.unwrap();
+        ts.auth.grant(&who("K1ABC"), crate::identity::Role::Sysop).await.unwrap();
         let stores = ts.store_handles();
         let services = crate::apps::ServiceHandles {
             forward: Some(crate::apps::bbs::controller::tests_support::forward_for(

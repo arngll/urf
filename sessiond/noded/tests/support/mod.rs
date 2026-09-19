@@ -306,18 +306,19 @@ impl Daemon {
 /// holds rather than a secret the configuration names.
 pub fn add_sysop(data_dir: &std::path::Path, call: &str, password: &str) {
     use usrv::identity::Flags;
+    let operator = usrv::types::station::Callsign::of(call).expect("a callsign");
     std::fs::create_dir_all(data_dir).expect("the data directory");
     let store = usrv::identity::store::Handle::open(&data_dir.join("identity.db"))
         .expect("open the identity database");
     let hash = usrv::identity::local::hash_password(password).expect("hash the password");
     let registration = usrv::types::crypto::srp::register(call.as_bytes(), password.as_bytes());
     store
-        .update(call, move |record| {
+        .update(&operator, move |record| {
             record.password_hash = hash;
             record.srp_salt = registration.salt;
             record.srp_verifier = registration.verifier;
             record.flags.insert(Flags::HAS_PASSWORD | Flags::HAS_SRP);
         })
         .expect("write the row");
-    store.grant(call, usrv::identity::Role::Sysop).expect("grant the role");
+    store.grant(&operator, usrv::identity::Role::Sysop).expect("grant the role");
 }

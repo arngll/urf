@@ -43,7 +43,6 @@ pub(crate) fn factory<I: Io>(
     let profiles = stores.profiles.clone();
     let wp = stores.wp.clone();
     Box::new(move |state| -> AppModeFuture<I> {
-        let call = state.id.to_string();
         let id = state.id.clone();
         let authenticated_sysop = state.sysop;
         let auth = auth.clone();
@@ -53,17 +52,17 @@ pub(crate) fn factory<I: Io>(
         let forward = forward.clone();
         let config = config.clone();
         Box::pin(async move {
-            let sysop = authenticated_sysop || auth.is_sysop(&call).await;
+            let sysop = authenticated_sysop || auth.is_sysop(id.operator()).await;
             let caller = match forward.offer(&id).await {
                 Ok(Some(offer)) => Caller::ForwardingPartner(offer),
                 Ok(None) => Caller::User,
                 Err(e) => {
-                    log::warn!("BBS {call}: asking the forward task whether it is a partner: {e}");
+                    log::warn!("BBS {id}: asking the forward task whether it is a partner: {e}");
                     Caller::User
                 }
             };
             let bbs = Bbs::new(
-                &call,
+                id.operator().clone(),
                 sysop,
                 auth.identity().clone(),
                 messages,
@@ -330,8 +329,16 @@ mod tests {
         let identity: std::sync::Arc<dyn crate::identity::Identity> = std::sync::Arc::new(
             crate::identity::Local::new(crate::identity::store::Handle::in_memory()).unwrap(),
         );
-        let bbs =
-            Bbs::new("N7LEM", false, identity, messages, profiles, wp, forward, make_bbs_config());
+        let bbs = Bbs::new(
+            crate::test_util::who("N7LEM"),
+            false,
+            identity,
+            messages,
+            profiles,
+            wp,
+            forward,
+            make_bbs_config(),
+        );
         TextUi::new(bbs, Caller::User)
     }
 

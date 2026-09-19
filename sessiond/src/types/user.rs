@@ -9,13 +9,13 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::types::message;
+use crate::types::{message, station};
 
 /// A user profile stored in the profile database.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Profile {
-    /// Station ID (always uppercase).
-    pub call: String,
+    /// Callsign of the user.
+    pub call: station::Callsign,
     /// User's real name.
     pub name: String,
     /// Home BBS hierarchical address (e.g. "VK2RZA.NSW.AUS.OC").
@@ -70,9 +70,9 @@ impl Profile {
     }
 
     /// Create a new profile with defaults.
-    pub fn new(call: &str, now: Timestamp) -> Self {
+    pub fn new(operator: &station::Callsign, now: Timestamp) -> Self {
         Self {
-            call: call.to_ascii_uppercase(),
+            call: operator.clone(),
             name: String::new(),
             homebbs: String::new(),
             qth: String::new(),
@@ -125,6 +125,7 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::who;
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).expect("valid timestamp")
@@ -133,8 +134,8 @@ mod tests {
     #[test]
     fn new_defaults() {
         let now = ts(1000);
-        let p = Profile::new("n7lem", now);
-        assert_eq!(p.call, "N7LEM");
+        let p = Profile::new(&who("n7lem"), now);
+        assert_eq!(p.call.as_str(), "N7LEM");
         assert_eq!(p.page_len, 20);
         assert_eq!(p.last_listed, 0);
         assert_eq!(p.created, now);
@@ -146,13 +147,13 @@ mod tests {
 
     #[test]
     fn case_normalization() {
-        let p = Profile::new("vk2dot", Timestamp::UNIX_EPOCH);
-        assert_eq!(p.call, "VK2DOT");
+        let p = Profile::new(&who("vk2dot"), Timestamp::UNIX_EPOCH);
+        assert_eq!(p.call.as_str(), "VK2DOT");
     }
 
     #[test]
     fn serde_roundtrip() {
-        let mut p = Profile::new("N7LEM", ts(1000));
+        let mut p = Profile::new(&who("N7LEM"), ts(1000));
         p.name = "Test User".into();
         p.homebbs = "VK2RZA.NSW.AUS.OC".into();
         p.expert = true;
@@ -160,7 +161,7 @@ mod tests {
         let json = serde_json::to_string(&p).unwrap();
         let p2: Profile = serde_json::from_str(&json).unwrap();
 
-        assert_eq!(p2.call, "N7LEM");
+        assert_eq!(p2.call.as_str(), "N7LEM");
         assert_eq!(p2.name, "Test User");
         assert_eq!(p2.homebbs, "VK2RZA.NSW.AUS.OC");
         assert!(p2.expert);
@@ -168,7 +169,7 @@ mod tests {
 
     #[test]
     fn increment_stat_counts_the_type_and_the_total() {
-        let mut p = Profile::new("N7LEM", Timestamp::UNIX_EPOCH);
+        let mut p = Profile::new(&who("N7LEM"), Timestamp::UNIX_EPOCH);
         p.increment_stat("received", message::Type::Bulletin);
         p.increment_stat("received", message::Type::Personal);
         assert_eq!(p.msgs_received, [1, 1, 0, 2]);

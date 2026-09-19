@@ -134,7 +134,7 @@ impl AbtpMode {
         let challenge = self
             .mail
             .identity
-            .srp_challenge(&remote.to_string())
+            .srp_challenge(remote.operator())
             .await
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("{remote} has no password here"))?;

@@ -19,6 +19,7 @@ use crate::apps::command::eval::{
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
 use crate::types::message::{self, Selection};
+use crate::types::station;
 
 /// What the BBS does, one variant per operation its definitions bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,7 +230,7 @@ fn selection(bound: &Invocation<'_>, name: &str) -> Result<Selection, Diagnostic
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lookup {
-    Station(String),
+    Operator(station::Callsign),
     At(String),
     Zip(String),
     Home(String),
@@ -247,7 +248,7 @@ fn lookup(bound: &Invocation<'_>) -> Result<Lookup, Diagnostic> {
         return Ok(Lookup::Home(area.to_ascii_uppercase()));
     }
     match bound.param("call")? {
-        Some(Value::Callsign(id)) => Ok(Lookup::Station(id.to_string())),
+        Some(Value::Callsign(id)) => Ok(Lookup::Operator(id.operator().clone())),
         _ => Ok(Lookup::Nobody),
     }
 }
@@ -452,8 +453,8 @@ impl BbsCommands {
                 let by = |query: Query| bbs.known_by(&query).map_err(store_error);
                 let (found, nobody) = match lookup {
                     Lookup::Nobody => return text("Who?\n".to_owned()),
-                    Lookup::Station(call) => (
-                        bbs.known(&call)
+                    Lookup::Operator(operator) => (
+                        bbs.known(&operator)
                             .map_err(store_error)?
                             .map_or_else(Vec::new, |one| vec![one]),
                         "Nobody here by that name",
@@ -617,12 +618,12 @@ impl Commands for BbsCommands {
             (
                 result,
                 bbs.take_password_change()
-                    .map(|p| (bbs.identity().clone(), bbs.call().to_owned(), p)),
+                    .map(|p| (bbs.identity().clone(), bbs.operator().clone(), p)),
             )
         };
         Box::pin(async move {
-            if let Some((identity, call, password)) = change {
-                identity.set_password(&call, &password).await.map_err(|e| {
+            if let Some((identity, operator, password)) = change {
+                identity.set_password(&operator, &password).await.map_err(|e| {
                     Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() }
                 })?;
             }
@@ -793,7 +794,10 @@ mod tests {
             }
         );
         assert_eq!(bound("lc"), BbsCommands::Categories);
-        assert_eq!(bound("i w1aw"), BbsCommands::Info(Lookup::Station("W1AW".into())));
+        assert_eq!(
+            bound("i w1aw"),
+            BbsCommands::Info(Lookup::Operator(station::Callsign::of("W1AW").unwrap()))
+        );
         assert_eq!(bound("i@ w1aw"), BbsCommands::Info(Lookup::At("W1AW".into())));
         assert_eq!(bound("iz 06111"), BbsCommands::Info(Lookup::Zip("06111".into())));
         assert_eq!(bound("ih noam"), BbsCommands::Info(Lookup::Home("NOAM".into())));

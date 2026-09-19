@@ -36,7 +36,8 @@ pub enum Query {
     /// Empty query — list online users.
     ListUsers,
     /// Specific callsign query.
-    User(String),
+    User(station::Callsign),
+    Nobody,
 }
 
 /// Parse a Finger query line (the part before `\r\n`).
@@ -47,7 +48,10 @@ pub fn parse_query(line: &str) -> Query {
     } else {
         // Strip optional `/W` verbose flag (RFC 1288 §3.2.1).
         let call = trimmed.strip_prefix("/W ").unwrap_or(trimmed);
-        Query::User(call.trim().to_ascii_uppercase())
+        match station::Callsign::of(call.trim()) {
+            Ok(operator) => Query::User(operator),
+            Err(_) => Query::Nobody,
+        }
     }
 }
 
@@ -192,14 +196,15 @@ async fn handle_connection(
 
             format_users_response(&node_id, &users)
         }
-        Query::User(ref call) => {
+        Query::Nobody => format_user_response(&state.node_id.to_string(), None),
+        Query::User(ref operator) => {
             let node_id = state.node_id.to_string();
 
             let sessions = state.sessions.snapshot();
-            let profile: Option<user::Profile> = state.profiles.get(call).ok().flatten();
-            let online = sessions.iter().any(|e| e.record.user.callsign() == *call);
+            let profile: Option<user::Profile> = state.profiles.get(operator).ok().flatten();
+            let online = sessions.iter().any(|e| e.record.user.callsign() == operator.as_str());
             let info = profile.map(|p| UserInfo {
-                call: p.call.clone(),
+                call: p.call.to_string(),
                 name: p.name.clone(),
                 qth: p.qth.clone(),
                 homebbs: p.homebbs.clone(),
@@ -220,6 +225,7 @@ async fn handle_connection(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::who;
 
     #[test]
     fn parse_empty_query() {
@@ -230,13 +236,13 @@ mod tests {
 
     #[test]
     fn parse_callsign_query() {
-        assert_eq!(parse_query("G8BPQ\r\n"), Query::User("G8BPQ".into()));
-        assert_eq!(parse_query("  g8bpq  "), Query::User("G8BPQ".into()));
+        assert_eq!(parse_query("G8BPQ\r\n"), Query::User(who("G8BPQ")));
+        assert_eq!(parse_query("  g8bpq  "), Query::User(who("G8BPQ")));
     }
 
     #[test]
     fn parse_verbose_flag() {
-        assert_eq!(parse_query("/W G8BPQ\r\n"), Query::User("G8BPQ".into()));
+        assert_eq!(parse_query("/W G8BPQ\r\n"), Query::User(who("G8BPQ")));
     }
 
     #[test]

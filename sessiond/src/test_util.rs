@@ -20,6 +20,10 @@ pub fn test_call() -> station::Id {
     station::Id::parse(TEST_CALL).unwrap()
 }
 
+pub fn who(text: &str) -> station::Callsign {
+    station::Callsign::of(text).unwrap()
+}
+
 /// Build a minimal [`station::Config`] with in-memory SQLite databases.
 ///
 /// SQLite stores use `:memory:` for speed and to avoid stray WAL
