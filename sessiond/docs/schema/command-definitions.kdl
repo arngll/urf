@@ -19,7 +19,7 @@ document {
         // A type name, or #null for a command with no value.
         prop "returns" {
             type "string" "null"
-            enum "int" "word" "text" "callsign" "date" "msglist" "bool" "command"
+            enum "int" "word" "text" "station" "date" "msglist" "bool" "command"
         }
         prop "exits" { type "boolean" }
         // The operation a call is bound to; the name in lower case when absent.
@@ -57,7 +57,7 @@ document {
         value { type "string"; min 1; max 1 }
         prop "type" {
             type "string"
-            enum "int" "word" "text" "callsign" "date" "msglist" "bool" "command"
+            enum "int" "word" "text" "station" "date" "msglist" "bool" "command"
         }
         prop "default" { type "string" "number" "boolean" }
         prop "min" { type "number" }
@@ -75,7 +75,7 @@ document {
         value { type "string"; min 1; max 1 }
         prop "type" {
             type "string"
-            enum "int" "word" "text" "callsign" "date" "msglist" "bool" "command"
+            enum "int" "word" "text" "station" "date" "msglist" "bool" "command"
         }
         prop "default" { type "string" "number" "boolean" }
         prop "range" { type "string" }

@@ -71,7 +71,7 @@ pub enum BbsCommands {
 }
 
 const WHICH: &[Reads] = &[Reads::required("which", ValueType::MsgList)];
-const CALL: &[Reads] = &[Reads::required("call", ValueType::Callsign)];
+const CALL: &[Reads] = &[Reads::required("call", ValueType::Station)];
 const A_AND_B: &[Reads] =
     &[Reads::required("a", ValueType::MsgList), Reads::required("b", ValueType::MsgList)];
 
@@ -92,7 +92,7 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "categories", params: &[], quals: &[] },
     Signature {
         operation: "info",
-        params: &[Reads::optional("call", ValueType::Callsign)],
+        params: &[Reads::optional("call", ValueType::Station)],
         quals: &[
             Reads::optional("at", ValueType::Word),
             Reads::optional("zip", ValueType::Word),
@@ -104,7 +104,7 @@ const SIGNATURES: &[Signature] = &[
         operation: "copy",
         params: &[
             Reads::required("which", ValueType::MsgList),
-            Reads::required("call", ValueType::Callsign),
+            Reads::required("call", ValueType::Station),
         ],
         quals: &[],
     },
@@ -116,8 +116,8 @@ const SIGNATURES: &[Signature] = &[
         quals: &[
             Reads::optional("reverse", ValueType::Bool),
             Reads::optional("last", ValueType::Int),
-            Reads::optional("to", ValueType::Callsign),
-            Reads::optional("from", ValueType::Callsign),
+            Reads::optional("to", ValueType::Station),
+            Reads::optional("from", ValueType::Station),
             Reads::optional("at", ValueType::Word),
             Reads::optional("personal", ValueType::Bool),
             Reads::optional("bulletin", ValueType::Word),
@@ -248,7 +248,7 @@ fn lookup(bound: &Invocation<'_>) -> Result<Lookup, Diagnostic> {
         return Ok(Lookup::Home(area.to_ascii_uppercase()));
     }
     match bound.param("call")? {
-        Some(Value::Callsign(id)) => Ok(Lookup::Operator(id.operator().clone())),
+        Some(Value::Station(id)) => Ok(Lookup::Operator(id.operator().clone())),
         _ => Ok(Lookup::Nobody),
     }
 }
@@ -274,10 +274,10 @@ fn listed(bound: &Invocation<'_>) -> Result<Selection, Diagnostic> {
         };
         narrow(Selection::Bulletins(category));
     }
-    if let Some(Value::Callsign(id)) = bound.qual("to")? {
+    if let Some(Value::Station(id)) = bound.qual("to")? {
         narrow(Selection::To(id.to_string()));
     }
-    if let Some(Value::Callsign(id)) = bound.qual("from")? {
+    if let Some(Value::Station(id)) = bound.qual("from")? {
         narrow(Selection::From(id.to_string()));
     }
     if let Some(Value::Word(bbs)) = bound.qual("at")? {
@@ -538,7 +538,7 @@ impl Bound for BbsCommands {
     }
 
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
-        let call = |bound: &Invocation<'_>| bound.callsign("call").map(|id| id.to_string());
+        let call = |bound: &Invocation<'_>| bound.station("call").map(|id| id.to_string());
         Ok(match operation {
             "bye" => Self::Bye,
             "send" => Self::Send {
@@ -654,7 +654,7 @@ mod tests {
         assert_eq!(defs.command("na").unwrap().bind, "name");
         assert_eq!(
             defs.command("l").unwrap().usage(),
-            "L[IST] [which] [/R[EVERSE]] [/L[AST]=int] [/TO=callsign] [/F[ROM]=callsign] \
+            "L[IST] [which] [/R[EVERSE]] [/L[AST]=int] [/TO=station] [/F[ROM]=station] \
              [/A[T]=word] [/P[ERSONAL]] [/B[ULLETIN]=word] [/T[RAFFIC]]"
         );
         assert_eq!(defs.command("r").unwrap().usage(), "R[EAD] which");

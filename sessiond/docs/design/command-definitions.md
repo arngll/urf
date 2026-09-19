@@ -122,7 +122,7 @@ command "li*st" returns="msglist" help="List messages" {
     args {
         param "range" type="msglist" default="[new]" help="Which messages"
         qual "si*nce" type="date" help="Only since this date"
-        qual "fr*om" type="callsign" help="Only from this station"
+        qual "fr*om" type="station" help="Only from this station"
         qual "mi*ne" type="bool" default=#false help="Only mine"
         qual "pa*ge" type="int" default=1500 range="0..65535" help="Bytes per page"
     }
@@ -131,7 +131,7 @@ command "li*st" returns="msglist" help="List messages" {
 command "s*end" {
     help "Send a message to a station, or a bulletin to a category"
     args {
-        param "to" type="callsign" help="The station, or the bulletin category"
+        param "to" type="station" help="The station, or the bulletin category"
         param "subject" type="text"
         exclusive {
             qual "pe*rsonal" type="bool" default=#true
@@ -194,7 +194,7 @@ the line is read, so an operation never re-checks it:
 | `int` | a signed integer |
 | `word` | one word as typed |
 | `text` | the rest of the call, verbatim; never evaluated |
-| `callsign` | a `station::Id` |
+| `station` | a `station::Id` |
 | `date` | `MMDD` or `YYYYMMDD`: a month and day, and a year when given |
 | `msglist` | a message selection, kept as its text until the query it stands for exists |
 | `bool` | `yes` or `no`; a flag |
@@ -342,7 +342,7 @@ anywhere else.
   tree, so the widening is read, not done in Eval.
   A line that does not fit its definition is answered with the usage
   derived from it, `*** Usage: L[IST] [range] [/SI[NCE]=date]
-  [/FR[OM]=callsign] [/MI[NE]] [/PA[GE]=int]`; a word that names no
+  [/FR[OM]=station] [/MI[NE]] [/PA[GE]=int]`; a word that names no
   command with `*** Unknown command: <word>`.  The `***` prefix is the
   FBB convention clients and forwarding peers expect.
 - **Eval** eagerly evaluates a call's arguments, left to right and
@@ -369,7 +369,7 @@ Each definition is a help entry, `L[IST]` under its category with its
 
 ## Macros
 
-`def sw*eep range:msglist who:callsign=n7lem /da*ys:int=30 /mi*ne:bool`
+`def sw*eep range:msglist who:station=n7lem /da*ys:int=30 /mi*ne:bool`
 starts a macro.  The signature is the one-line spelling of a command
 definition, CPL's habit: the name with its least truncation marked,
 then `name:type[=default]` per positional parameter and

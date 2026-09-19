@@ -28,7 +28,7 @@ command "reply" category="Mail" help="Reply to a message" returns="text" {
 command "copy" category="Mail" help="Copy messages to another station" returns="text" {
     args {
         param "which" type="msglist" help="The messages to copy"
-        param "call" type="callsign" help="The station to copy them to"
+        param "call" type="station" help="The station to copy them to"
     }
 }
 abbrev "SR" "reply"
@@ -48,8 +48,8 @@ command "l*ist" category="Mail" help="List messages" returns="msglist" {
         param "which" type="msglist" min=0 help="Which messages; those since your last listing when not given"
         qual "r*everse" type="bool" default=#false help="Newest first"
         qual "l*ast" type="int" help="Only the last so many"
-        qual "to" type="callsign" help="Only messages to a station"
-        qual "f*rom" type="callsign" help="Only messages from a station"
+        qual "to" type="station" help="Only messages to a station"
+        qual "f*rom" type="station" help="Only messages from a station"
         qual "a*t" type="word" help="Only messages for a BBS"
         exclusive {
             qual "p*ersonal" type="bool" default=#false help="Only personal messages"
@@ -102,12 +102,12 @@ command "date" category="Selections" help="Today, or so many days from it" retur
 }
 command "from" category="Selections" help="Messages from a station" returns="msglist" {
     args {
-        param "call" type="callsign"
+        param "call" type="station"
     }
 }
 command "to" category="Selections" help="Messages to a station" returns="msglist" {
     args {
-        param "call" type="callsign"
+        param "call" type="station"
     }
 }
 command "at" category="Selections" help="Messages for a BBS" returns="msglist" {
@@ -174,7 +174,7 @@ command "pa*ssword" category="Profile" help="Set your password" returns="text" {
 command "pr*ofile" category="Profile" help="View your profile" returns="text"
 command "i*nfo" category="Profile" help="Look a station up in the White Pages" returns="text" {
     args {
-        param "call" type="callsign" min=0 help="The station to look up"
+        param "call" type="station" min=0 help="The station to look up"
         qual "a*t" type="word" help="Stations whose home BBS is this one"
         qual "z*ip" type="word" help="Stations in this postal code"
         qual "h*ome" type="word" help="Stations whose home BBS is in this area"

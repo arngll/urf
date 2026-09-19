@@ -297,7 +297,7 @@ command "p*ick" returns="command" help="Pick" {
     fn sweep() -> Macro {
         let outer = outer();
         let mut d =
-            Definition::start("sw*eep range:msglist who:callsign=n7lem /da*ys:int=30 /mi*ne:bool")
+            Definition::start("sw*eep range:msglist who:station=n7lem /da*ys:int=30 /mi*ne:bool")
                 .unwrap();
         assert_eq!(d.line("list [range] /days=[days] /mine=[mine]", &outer).unwrap(), Step::More);
         assert_eq!(d.line("", &outer).unwrap(), Step::More);
@@ -396,7 +396,7 @@ command "p*ick" returns="command" help="Pick" {
         assert_eq!(refused("sw*eep a:int=x"), "a takes an integer, not \"x\"");
         assert_eq!(refused("sw*eep a:int a:int"), "commands A and A both answer to A");
         let outer = outer();
-        let mut d = Definition::start("sw*eep range:msglist who:callsign").unwrap();
+        let mut d = Definition::start("sw*eep range:msglist who:station").unwrap();
         assert_eq!(
             d.line("nosuch [range]", &outer).unwrap_err().to_string(),
             "*** Unknown command: nosuch"
@@ -418,7 +418,7 @@ command "p*ick" returns="command" help="Pick" {
         let bound = Invocation {
             given: Vec::new(),
             verb: macros.command("sw").unwrap(),
-            params: vec![ids(&[1, 2, 3, 4, 5]), Value::Callsign(k1abc.clone())],
+            params: vec![ids(&[1, 2, 3, 4, 5]), Value::Station(k1abc.clone())],
             quals: [("DAYS".to_string(), Value::Int(14)), ("MINE".to_string(), Value::Bool(true))]
                 .into_iter()
                 .collect(),
@@ -431,7 +431,7 @@ command "p*ick" returns="command" help="Pick" {
             scope,
             vec![
                 ("RANGE".to_string(), Some(ValueType::MsgList), Some(ids(&[1, 2, 3, 4, 5]))),
-                ("WHO".to_string(), Some(ValueType::Callsign), Some(Value::Callsign(k1abc))),
+                ("WHO".to_string(), Some(ValueType::Station), Some(Value::Station(k1abc))),
                 ("DAYS".to_string(), Some(ValueType::Int), Some(Value::Int(14))),
                 ("MINE".to_string(), Some(ValueType::Bool), Some(Value::Bool(true))),
             ]

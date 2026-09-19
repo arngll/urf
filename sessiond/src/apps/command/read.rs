@@ -518,16 +518,16 @@ mod tests {
 command "l*ist" category="Mail" help="List" returns="msglist" {
     args {
         param "range" type="msglist" default="[new]"
-        qual "fr*om" type="callsign"
+        qual "fr*om" type="station"
         qual "si*nce" type="date"
     }
 }
 command "n*ew" category="Mail" help="New" returns="msglist"
-command "m*e" category="Info" help="Me" returns="callsign"
+command "m*e" category="Info" help="Me" returns="station"
 command "v*ersion" category="Info" help="Version" returns="word"
 command "s*end" category="Mail" help="Send" {
     args {
-        param "to" type="callsign"
+        param "to" type="station"
         param "subject" type="text"
     }
 }
@@ -581,7 +581,7 @@ abbrev "SS" "SK"
         assert_eq!(
             sent.params,
             vec![
-                Arg::Value(Value::Callsign(call("K1ABC"))),
+                Arg::Value(Value::Station(call("K1ABC"))),
                 Arg::Value(Value::Text("hi there".into()))
             ]
         );
@@ -723,14 +723,14 @@ abbrev "SS" "SK"
         assert_eq!(
             sent.params,
             vec![
-                Arg::Value(Value::Callsign(call("K1ABC"))),
+                Arg::Value(Value::Station(call("K1ABC"))),
                 Arg::Value(Value::Text("hi [me] there".into()))
             ]
         );
         let quoted = rd("echo \"[1]\"", &t).unwrap();
         assert_eq!(quoted.params[0], Arg::Value(Value::Word("[1]".into())));
         let from = rd("list /from=\"k1abc\"", &t).unwrap();
-        assert_eq!(from.quals["FROM"], Arg::Value(Value::Callsign(call("K1ABC"))));
+        assert_eq!(from.quals["FROM"], Arg::Value(Value::Station(call("K1ABC"))));
         let escaped = rd(r#"echo "a \" b \\ c""#, &t).unwrap();
         assert_eq!(escaped.params[0], Arg::Value(Value::Word("a \" b \\ c".into())));
         let doubled = rd("echo 1[[2", &t).unwrap();
@@ -761,7 +761,7 @@ abbrev "SS" "SK"
         );
         assert_eq!(
             rd("list /from=[list]", &t).unwrap_err().to_string(),
-            "*** LIST: /FROM takes a callsign, not \"[list]\""
+            "*** LIST: /FROM takes a station ID, not \"[list]\""
         );
         assert_eq!(
             rd("list [bye]", &t).unwrap_err().to_string(),

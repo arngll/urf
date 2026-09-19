@@ -28,7 +28,7 @@ pub enum ValueType {
     Int,
     Word,
     Text,
-    Callsign,
+    Station,
     Date,
     MsgList,
     Bool,
@@ -49,7 +49,7 @@ pub enum Value {
     Int(i64),
     Word(String),
     Text(String),
-    Callsign(station::Id),
+    Station(station::Id),
     Date(DateSpec),
     MsgList(message::Selection),
     Bool(bool),
@@ -234,10 +234,10 @@ impl Invocation<'_> {
         }
     }
 
-    pub fn callsign(&self, name: &str) -> Result<station::Id, Diagnostic> {
+    pub fn station(&self, name: &str) -> Result<station::Id, Diagnostic> {
         match self.required(name)? {
-            Value::Callsign(id) => Ok(id.clone()),
-            other => Err(self.mistyped(name, ValueType::Callsign, other)),
+            Value::Station(id) => Ok(id.clone()),
+            other => Err(self.mistyped(name, ValueType::Station, other)),
         }
     }
 
@@ -314,7 +314,7 @@ impl fmt::Display for Value {
                 f.write_str(&crate::apps::format::message_list(headers))
             }
             Self::MsgList(selection) => write!(f, "{selection}"),
-            Self::Callsign(id) => write!(f, "{id}"),
+            Self::Station(id) => write!(f, "{id}"),
             Self::Date(DateSpec { year: Some(y), month, day }) => {
                 write!(f, "{y:04}{month:02}{day:02}")
             }
@@ -333,7 +333,7 @@ impl Value {
             Self::Int(_) => ValueType::Int,
             Self::Word(_) => ValueType::Word,
             Self::Text(_) => ValueType::Text,
-            Self::Callsign(_) => ValueType::Callsign,
+            Self::Station(_) => ValueType::Station,
             Self::Date(_) => ValueType::Date,
             Self::MsgList(_) => ValueType::MsgList,
             Self::Bool(_) => ValueType::Bool,
@@ -361,7 +361,7 @@ impl ValueType {
             "int" => Self::Int,
             "word" => Self::Word,
             "text" => Self::Text,
-            "callsign" => Self::Callsign,
+            "station" => Self::Station,
             "date" => Self::Date,
             "msglist" => Self::MsgList,
             "bool" => Self::Bool,
@@ -375,7 +375,7 @@ impl ValueType {
             Self::Int => "int",
             Self::Word => "word",
             Self::Text => "text",
-            Self::Callsign => "callsign",
+            Self::Station => "station",
             Self::Date => "date",
             Self::MsgList => "msglist",
             Self::Bool => "bool",
@@ -388,7 +388,7 @@ impl ValueType {
             Self::Int => "an integer",
             Self::Word => "a word",
             Self::Text => "text",
-            Self::Callsign => "a callsign",
+            Self::Station => "a station ID",
             Self::Date => "a date, MMDD or YYYYMMDD",
             Self::MsgList => "a message list",
             Self::Bool => "yes or no",
@@ -401,7 +401,7 @@ impl ValueType {
             Self::Int => Value::Int(text.parse().ok()?),
             Self::Word => Value::Word(text.to_owned()),
             Self::Text => Value::Text(text.to_owned()),
-            Self::Callsign => Value::Callsign(station::Id::parse(text).ok()?),
+            Self::Station => Value::Station(station::Id::parse(text).ok()?),
             Self::Date => Value::Date(date(text)?),
             Self::MsgList => Value::MsgList(text.parse().ok()?),
             Self::Bool => Value::Bool(match text.to_ascii_lowercase().as_str() {
@@ -1007,7 +1007,7 @@ command "l*ist" category="Mail" help="List messages" {
     args {
         param "range" type="msglist" default="1"
         qual "si*nce" type="date"
-        qual "fr*om" type="callsign"
+        qual "fr*om" type="station"
         qual "mi*ne" type="bool"
         qual "pa*ge" type="int" default=1500
     }
@@ -1024,7 +1024,7 @@ command "k*ill" category="Mail" help="Kill messages" {
 }
 command "s*end" category="Mail" help="Send a message" {
     args {
-        param "to" type="callsign"
+        param "to" type="station"
         param "subject" type="text"
     }
 }
@@ -1051,7 +1051,7 @@ command "s*end" category="Mail" help="Send a message" {
         );
         assert_eq!(
             list.usage(),
-            "L[IST] [range] [/SI[NCE]=date] [/FR[OM]=callsign] [/MI[NE]] [/PA[GE]=int]"
+            "L[IST] [range] [/SI[NCE]=date] [/FR[OM]=station] [/MI[NE]] [/PA[GE]=int]"
         );
         assert_eq!(t.commands()[1].usage(), "R[EAD] range");
         assert_eq!(t.commands()[2].usage(), "K[ILL] range...");
@@ -1092,7 +1092,7 @@ command "s*end" category="Mail" help="Send a message" {
             full.quals,
             BTreeMap::from([
                 ("SINCE".to_string(), Value::Date(DateSpec { year: None, month: 9, day: 1 })),
-                ("FROM".to_string(), Value::Callsign(call("K1ABC"))),
+                ("FROM".to_string(), Value::Station(call("K1ABC"))),
                 ("MINE".to_string(), Value::Bool(true)),
                 ("PAGE".to_string(), Value::Int(500)),
             ])
@@ -1122,7 +1122,7 @@ command "s*end" category="Mail" help="Send a message" {
         let sent = t.resolve("s k1abc hello / world [[x]]  ").unwrap();
         assert_eq!(
             sent.params,
-            vec![Value::Callsign(call("K1ABC")), Value::Text("hello / world [[x]]".into())]
+            vec![Value::Station(call("K1ABC")), Value::Text("hello / world [[x]]".into())]
         );
     }
 
@@ -1130,7 +1130,7 @@ command "s*end" category="Mail" help="Send a message" {
     fn a_line_that_does_not_fit_its_command_shows_the_usage() {
         let t = mail();
         let usage =
-            "*** Usage: L[IST] [range] [/SI[NCE]=date] [/FR[OM]=callsign] [/MI[NE]] [/PA[GE]=int]";
+            "*** Usage: L[IST] [range] [/SI[NCE]=date] [/FR[OM]=station] [/MI[NE]] [/PA[GE]=int]";
         assert_eq!(t.resolve("l /sx=1").unwrap_err().to_string(), usage);
         assert_eq!(t.resolve("l 1 2").unwrap_err().to_string(), usage);
         assert_eq!(t.resolve("l /s=0901").unwrap_err().to_string(), usage);
@@ -1141,7 +1141,7 @@ command "s*end" category="Mail" help="Send a message" {
         );
         assert_eq!(
             t.resolve("l /fr=not-a-call").unwrap_err().to_string(),
-            "*** LIST: /FROM takes a callsign, not \"not-a-call\""
+            "*** LIST: /FROM takes a station ID, not \"not-a-call\""
         );
         assert_eq!(
             t.resolve("l /si=0931").unwrap_err().to_string(),
@@ -1149,7 +1149,7 @@ command "s*end" category="Mail" help="Send a message" {
         );
         assert_eq!(
             t.resolve("s toolongcall x").unwrap_err().to_string(),
-            "*** SEND: to takes a callsign, not \"toolongcall\""
+            "*** SEND: to takes a station ID, not \"toolongcall\""
         );
     }
 
@@ -1200,7 +1200,7 @@ command "l*ist" returns="msglist" help="List messages" {
     args {
         param "range" type="msglist" default="1" help="Which messages"
         qual "si*nce" type="date" help="Only since this date"
-        qual "fr*om" type="callsign"
+        qual "fr*om" type="station"
         qual "mi*ne" type="bool" default=#false
         qual "pa*ge" type="int" default=1500 range="0..65535"
     }
@@ -1209,7 +1209,7 @@ command "l*ist" returns="msglist" help="List messages" {
 command "s*end" returns=#null {
     help "Send a message to a station, or a bulletin to a category"
     args {
-        param "to" type="callsign" help="The station, or the bulletin category"
+        param "to" type="station" help="The station, or the bulletin category"
         param "subject" type="text"
         exclusive {
             qual "pe*rsonal" type="bool" default=#true
@@ -1256,7 +1256,7 @@ command "b*ye" help="Leave" exits=#true
         assert!(!send.exits && d.command("bye").unwrap().exits);
         assert_eq!(
             list.usage(),
-            "L[IST] [range] [/SI[NCE]=date] [/FR[OM]=callsign] [/MI[NE]] [/PA[GE]=int]"
+            "L[IST] [range] [/SI[NCE]=date] [/FR[OM]=station] [/MI[NE]] [/PA[GE]=int]"
         );
         assert_eq!(d.command("kill").unwrap().usage(), "K[ILL] range...");
         assert_eq!(send.usage(), "S[END] to subject [/PE[RSONAL]] [/BU[LLETIN]] [/TR[AFFIC]]");
@@ -1281,7 +1281,7 @@ command "b*ye" help="Leave" exits=#true
         );
         assert_eq!(
             d.resolve("l /nopage").unwrap_err().to_string(),
-            "*** Usage: L[IST] [range] [/SI[NCE]=date] [/FR[OM]=callsign] [/MI[NE]] [/PA[GE]=int]"
+            "*** Usage: L[IST] [range] [/SI[NCE]=date] [/FR[OM]=station] [/MI[NE]] [/PA[GE]=int]"
         );
     }
 

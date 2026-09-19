@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(bbs.abbrev("LN"), Some("list [status N]"));
         assert_eq!(
             bbs.command("l").unwrap().usage(),
-            "L[IST] [which] [/R[EVERSE]] [/L[AST]=int] [/TO=callsign] [/F[ROM]=callsign] \
+            "L[IST] [which] [/R[EVERSE]] [/L[AST]=int] [/TO=station] [/F[ROM]=station] \
              [/A[T]=word] [/P[ERSONAL]] [/B[ULLETIN]=word] [/T[RAFFIC]]"
         );
         assert_eq!(bbs.abbrev("lb"), Some("list /bulletin"));
@@ -629,8 +629,8 @@ mod tests {
         assert_eq!(
             say(&mut ui, "L>").await,
             said(
-                "*** Usage: L[IST] [which] [/R[EVERSE]] [/L[AST]=int] [/TO=callsign] \
-                 [/F[ROM]=callsign] [/A[T]=word] [/P[ERSONAL]] [/B[ULLETIN]=word] [/T[RAFFIC]]\n"
+                "*** Usage: L[IST] [which] [/R[EVERSE]] [/L[AST]=int] [/TO=station] \
+                 [/F[ROM]=station] [/A[T]=word] [/P[ERSONAL]] [/B[ULLETIN]=word] [/T[RAFFIC]]\n"
             )
         );
         assert_eq!(

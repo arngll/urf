@@ -556,13 +556,13 @@ mod tests {
         Signature {
             operation: "list",
             params: &[Reads::optional("range", ValueType::MsgList)],
-            quals: &[Reads::optional("from", ValueType::Callsign)],
+            quals: &[Reads::optional("from", ValueType::Station)],
         },
         Signature { operation: "new", params: &[], quals: &[] },
         Signature {
             operation: "send",
             params: &[
-                Reads::required("to", ValueType::Callsign),
+                Reads::required("to", ValueType::Station),
                 Reads::required("subject", ValueType::Text),
             ],
             quals: &[],
@@ -597,7 +597,7 @@ mod tests {
             state: &'a mut session::State,
         ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
             let result = Ok(match self {
-                Self::Me => Evaluated::value(Value::Callsign(state.id.clone())),
+                Self::Me => Evaluated::value(Value::Station(state.id.clone())),
                 Self::Version => Evaluated::value(Value::Word("v1.0".into())),
                 Self::Bye => Evaluated::then(Control::Exit),
                 Self::Pick(which) => Evaluated::value(Value::Command(which.to_ascii_uppercase())),
@@ -666,7 +666,7 @@ mod tests {
     fn repl() -> CommandStack {
         let info = Definitions::parse(
             "binds \"InfoSet\"\n\
-             command \"m*e\" category=\"Info\" help=\"Who I am\" returns=\"callsign\"\n\
+             command \"m*e\" category=\"Info\" help=\"Who I am\" returns=\"station\"\n\
              command \"v*ersion\" category=\"Info\" help=\"Version\" returns=\"word\"\n\
              command \"b*ye\" category=\"Session\" help=\"Leave\"\n\
              command \"p*ick\" category=\"Info\" help=\"Pick\" returns=\"command\" {\n\
@@ -683,14 +683,14 @@ mod tests {
              command \"l*ist\" category=\"Mail\" help=\"List\" returns=\"text\" {\n\
                  args {\n\
                  param \"range\" type=\"msglist\" default=\"[new]\"\n\
-                 qual \"fr*om\" type=\"callsign\"\n\
+                 qual \"fr*om\" type=\"station\"\n\
                  }\n\
              }\n\
              command \"n*ew\" category=\"Mail\" help=\"New\" returns=\"msglist\"\n\
              abbrev \"SN\" \"send [me]\"\n\
              command \"s*end\" category=\"Mail\" help=\"Send\" returns=\"word\" {\n\
                  args {\n\
-                 param \"to\" type=\"callsign\"\n\
+                 param \"to\" type=\"station\"\n\
                  param \"subject\" type=\"text\"\n\
                  }\n\
              }",
@@ -724,7 +724,7 @@ mod tests {
         );
         assert_eq!(
             stack.dispatch("[[pick me]] x", &mut state).await,
-            vec![Response::Output("*** [[pick]]: gives a callsign, not a command\n".into())]
+            vec![Response::Output("*** [[pick]]: gives a station ID, not a command\n".into())]
         );
         assert_eq!(
             stack.dispatch("[pick zz]", &mut state).await,
