@@ -24,6 +24,7 @@
 //! separate sessions with room to spare, and an end that never reads
 //! has stopped either way.
 
+use protocol::station;
 use tracing::{debug, info};
 
 use crate::listener::Incoming;
@@ -38,29 +39,41 @@ use crate::switch::{self, LinkKey};
 /// session is told [`Closed::NoRoute`] and no thread is left behind.
 pub(crate) fn serve(switch: &switch::Handle, key: LinkKey) -> session::Session {
     let (ours, caller) = session::attach();
-    let (theirs, callee) = session::attach();
-
-    let call = Incoming::Link {
+    hand_over(switch, ours, key.1, |session| Incoming::Link {
         key,
         port: port::LOCAL,
-        session: callee,
-    };
-    if switch.listeners().offer(call).is_err() {
-        info!(dialled = %key.1, caller = %key.0, "nobody answers there");
-        ours.send_closed(Closed::NoRoute);
-        drop(theirs);
-        return caller;
-    }
-
-    std::thread::Builder::new()
-        .name(format!("loopback {}", key.1))
-        .spawn(move || join(ours, theirs, key))
-        .expect("a thread for the loopback");
+        session,
+    });
     caller
 }
 
+/// Join a caller whose near end we already hold to whoever listens for
+/// `dialled`.
+///
+/// The router holds a circuit's caller end before it knows where the
+/// circuit goes, so it hands that end over rather than being given one
+/// back.  Nobody listening means the caller is told
+/// [`Closed::NoRoute`] and no thread is left behind.
+pub(crate) fn hand_over(
+    switch: &switch::Handle,
+    ours: Attachment,
+    dialled: station::Id,
+    call: impl FnOnce(session::Session) -> Incoming,
+) {
+    let (theirs, callee) = session::attach();
+    if switch.listeners().offer(call(callee)).is_err() {
+        info!(%dialled, "nobody answers there");
+        ours.send_closed(Closed::NoRoute);
+        return;
+    }
+    std::thread::Builder::new()
+        .name(format!("loopback {dialled}"))
+        .spawn(move || join(ours, theirs, dialled))
+        .expect("a thread for the loopback");
+}
+
 /// Pass what each end writes to the other until one of them goes.
-fn join(a: Attachment, b: Attachment, key: LinkKey) {
+fn join(a: Attachment, b: Attachment, dialled: station::Id) {
     if !(tell(&a, Received::Connected) && tell(&b, Received::Connected)) {
         return;
     }
@@ -76,7 +89,7 @@ fn join(a: Attachment, b: Attachment, key: LinkKey) {
             },
         }
     };
-    debug!(dialled = %key.1, caller = %key.0, "the loopback is down");
+    debug!(%dialled, "the loopback is down");
     a.send_closed(why_a);
     b.send_closed(why_b);
 }

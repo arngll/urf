@@ -891,6 +891,25 @@ impl Router {
                         .find(&node.to_string())
                         .map_or(node, |destination| destination.id),
                 };
+                // A callsign this node answers at has no hop and needs
+                // none: the circuit is served here rather than asked
+                // of a neighbour who would only send it back.
+                if self.table.is_local(node) {
+                    let _ = routing.send(Some(Routing::Netrom));
+                    let me = self.node;
+                    info!(%node, %user, "a circuit to ourselves, over the loopback");
+                    crate::loopback::hand_over(&self.switch, session, node, |s| {
+                        crate::listener::Incoming::Circuit {
+                            port: port::LOCAL,
+                            node: me,
+                            user,
+                            dialled: node,
+                            by_inp3: false,
+                            session: s,
+                        }
+                    });
+                    return;
+                }
                 let hop = self.table.hop(node);
                 let _ = routing.send(hop.map(|hop| match hop {
                     Hop::Inp3(_) => Routing::Inp3,
@@ -1587,6 +1606,70 @@ mod tests {
             (known("W1AW"), known("K1ABC"), known("N0NEW")),
             (true, false, true)
         );
+    }
+
+    /// A circuit to a callsign this node answers at is served here.
+    ///
+    /// It used to be refused as "no route": the connect path only ever
+    /// asked the table for a hop, and a local callsign has none.
+    #[test]
+    fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
+        let call = |s: &str| station::Id::try_from(s).expect("a station");
+        let (mut router, _small, _large, _frames) = test_router();
+        // A service of ours, advertised as this node answers for it.
+        router.table.advertise(
+            call("NJ7P-2"),
+            Alias::new("CHAT").expect("an alias"),
+            Quality::new(200).expect("a quality"),
+        );
+        let (_listener, calls) = router.switch.listeners().register(
+            crate::listener::Kind::Netrom,
+            crate::listener::Address::Station(call("NJ7P-2")),
+            crate::listener::Ports::Every,
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
+
+        let (session, mut caller) = session::attach();
+        let (routing, routed) = tokio::sync::oneshot::channel();
+        router.on_command(Command::Connect {
+            node: call("NJ7P-2"),
+            user: call("N7LEM"),
+            session,
+            routing,
+        });
+
+        assert_eq!(
+            routed.blocking_recv().expect("the caller is answered"),
+            Some(Routing::Netrom),
+            "a loopback circuit is a NET/ROM circuit like any other"
+        );
+
+        let crate::listener::Incoming::Circuit {
+            port,
+            node,
+            user,
+            dialled,
+            ..
+        } = calls.try_take().expect("offered to the service's listener")
+        else {
+            panic!("a circuit over the loopback is a Circuit");
+        };
+        assert_eq!(port, port::LOCAL, "it arrived on the loopback");
+        assert_eq!(node, call("NJ7P-1"), "this node is the one asking");
+        assert_eq!(user, call("N7LEM"));
+        assert_eq!(dialled, call("NJ7P-2"));
+
+        // And the caller is connected, not refused.
+        let mut waited = std::time::Duration::ZERO;
+        let connected = loop {
+            if let Some(received) = caller.try_recv() {
+                break received;
+            }
+            assert!(waited < std::time::Duration::from_secs(5), "nothing said");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            waited += std::time::Duration::from_millis(5);
+        };
+        assert_eq!(connected, session::Received::Connected);
     }
 
     #[test]
