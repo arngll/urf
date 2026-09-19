@@ -179,6 +179,17 @@ impl Attachment {
         }
     }
 
+    /// Give the session something, waiting until it has room.
+    ///
+    /// A link never waits: what it cannot pass on stays in the receive
+    /// window, which is what turns a slow session into RNR.  A
+    /// loopback has no window to leave anything in, so its
+    /// backpressure is this wait, and the writer at the far end feels
+    /// the reader at this one.  Off the async runtime only.
+    pub(crate) fn deliver(&self, what: Received) -> Result<(), Gone> {
+        self.up.blocking_send(what).map_err(|_| Gone)
+    }
+
     /// Tell the session the link is gone.
     ///
     /// The last thing a link says, into the slot reserved for it when

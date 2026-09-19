@@ -50,6 +50,27 @@ impl Id {
     }
 }
 
+/// The loopback: where a call to an address this station answers at is
+/// served, rather than being put on the air.
+///
+/// A port number like any other, so a session that arrived this way
+/// says where it came from and a listener can name it in the ports it
+/// answers on.  It has no [`Mac`]: there is no modem, no channel and
+/// nothing to transmit on, and the switch's accessors know it by name
+/// instead.
+pub(crate) const LOCAL: Id = Id(NonZeroU16::MAX);
+
+/// What the loopback is called, in `PORTS` and wherever a port is
+/// named.
+pub(crate) const LOCAL_NAME: &str = "LOCAL";
+
+/// The highest number a configured port may take.
+///
+/// One below [`LOCAL`], so the loopback's number is reserved by
+/// construction: a configuration cannot produce it, and nothing has to
+/// check that it did not.
+pub(crate) const HIGHEST: u16 = u16::MAX - 1;
+
 /// The port numbered `n`, for a number known not to be zero.
 ///
 /// A zero panics.  Where the compiler evaluates the call -- a const
@@ -717,7 +738,7 @@ mod tests {
             );
             let mut ports = BTreeMap::new();
             ports.insert(num(1), Arc::clone(&mac));
-            let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+            let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
             let shutdown = Arc::new(AtomicBool::new(false));
             let mut port = Port::new(
                 num(1),
@@ -1051,7 +1072,7 @@ mod tests {
 
         let mut ports = BTreeMap::new();
         ports.insert(num(1), Arc::clone(&mac));
-        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+        let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
 
         let switch_port = SwitchPort {
             switch: switch.clone(),
@@ -1242,7 +1263,7 @@ mod tests {
         let (out_tx, _out_rx) = tokio::sync::mpsc::channel(16);
         let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
-        let switch = switch::Handle::new(Arc::new(BTreeMap::new()), mgmt_tx);
+        let switch = switch::Handle::new(Arc::new(BTreeMap::new()), test_id("NJ7P"), mgmt_tx);
 
         let config = PortConfig {
             digipeat_to: None,
@@ -1334,7 +1355,7 @@ mod tests {
         // Register the Mac in the switch so route_frame can find it.
         let mut ports = BTreeMap::new();
         ports.insert(num(1), Arc::clone(&mac));
-        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+        let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
         // The node answers only calls a listener registered for.
         let (_listener, _calls) = switch.listeners().register(
             crate::listener::Kind::Ax25,

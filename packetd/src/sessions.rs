@@ -1905,7 +1905,7 @@ mod tests {
         let (wire_tx, wire) = crossbeam_channel::unbounded();
         let mut ports = Map::new();
         ports.insert(VHF, mac(wire_tx));
-        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+        let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
 
         let mgmt = switch.clone();
         std::thread::spawn(move || switch::run_management(mgmt_rx, mgmt));
@@ -1937,10 +1937,11 @@ mod tests {
         let mut ports = Map::new();
         ports.insert(VHF, test_mac_of(call, wire_tx));
         let (tap_tx, tap_rx) = crossbeam_channel::bounded(1024);
-        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx).with_taps(switch::Taps {
-            netrom: None,
-            rose: Some(tap_tx),
-        });
+        let switch =
+            switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx).with_taps(switch::Taps {
+                netrom: None,
+                rose: Some(tap_tx),
+            });
         let mgmt = switch.clone();
         std::thread::spawn(move || switch::run_management(mgmt_rx, mgmt));
         let mut table = protocol::rose::route::Routes::default();
@@ -2000,10 +2001,11 @@ mod tests {
         let mut ports = Map::new();
         ports.insert(VHF, test_mac_of(call, wire_tx));
         let (tap_tx, tap_rx) = crossbeam_channel::bounded(1024);
-        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx).with_taps(switch::Taps {
-            netrom: Some(tap_tx),
-            rose: None,
-        });
+        let switch =
+            switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx).with_taps(switch::Taps {
+                netrom: Some(tap_tx),
+                rose: None,
+            });
         let mgmt = switch.clone();
         std::thread::spawn(move || switch::run_management(mgmt_rx, mgmt));
         let (router, _thread) = crate::router::start(crate::router::Setup {
@@ -2938,8 +2940,11 @@ mod tests {
         let engine = engine().await;
         let mut client = client(&engine).await;
         for (bad, message) in [
-            ("", "there is no port named \"\"; the ports are vhf"),
-            ("uhf", "there is no port named \"uhf\"; the ports are vhf"),
+            ("", "there is no port named \"\"; the ports are vhf, LOCAL"),
+            (
+                "uhf",
+                "there is no port named \"uhf\"; the ports are vhf, LOCAL",
+            ),
         ] {
             let mut request = ax25_listen("NJ7P");
             if let Some(usession::listen_request::Listen::Ax25(ref mut ax25)) = request.listen {
@@ -3081,7 +3086,7 @@ mod tests {
         let (wire_tx, _wire) = crossbeam_channel::unbounded();
         let mut ports = Map::new();
         ports.insert(VHF, test_mac(wire_tx));
-        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+        let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
         let mgmt = switch.clone();
         std::thread::spawn(move || switch::run_management(mgmt_rx, mgmt));
         let (_reporter, health) = tonic_health::server::health_reporter();
@@ -4152,7 +4157,7 @@ mod tests {
         assert_eq!(no_port.code(), tonic::Code::InvalidArgument);
         assert_eq!(
             no_port.message(),
-            "there is no port named \"uhf\"; the ports are vhf"
+            "there is no port named \"uhf\"; the ports are vhf, LOCAL"
         );
     }
 
@@ -5147,12 +5152,23 @@ mod tests {
         let ports = client.ports(PortsRequest {}).await.unwrap().into_inner();
         assert_eq!(
             ports.ports,
-            [usession::Port {
-                name: "vhf".into(),
-                station: Some(wire_station(&id("NJ7P"))),
-                modem: "tw".into(),
-                channel: "2m".into(),
-            }]
+            [
+                usession::Port {
+                    name: "vhf".into(),
+                    station: Some(wire_station(&id("NJ7P"))),
+                    modem: "tw".into(),
+                    channel: "2m".into(),
+                },
+                // The loopback is a port a caller reaches the station
+                // over, so it is one the engine offers.  No modem and
+                // no channel: nothing is transmitted on it.
+                usession::Port {
+                    name: "LOCAL".into(),
+                    station: Some(wire_station(&id("NJ7P"))),
+                    modem: String::new(),
+                    channel: String::new(),
+                }
+            ]
         );
     }
 }

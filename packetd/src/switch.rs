@@ -394,6 +394,9 @@ pub(crate) struct Handle {
     id_to_port: Arc<BTreeMap<station::Id, port::Id>>,
     /// All station IDs across all ports (digipeat check list).
     all_ids: Arc<Vec<station::Id>>,
+    /// The station this engine is, which is what the loopback answers
+    /// as and what `PORTS` shows against it.
+    node: station::Id,
     mgmt: Sender<Command>,
     /// Maximum number of concurrent link entries.
     max_links: usize,
@@ -420,14 +423,16 @@ impl Handle {
     #[cfg(test)]
     pub(crate) fn new(
         ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
+        node: station::Id,
         mgmt: Sender<Command>,
     ) -> Self {
-        Self::with_max_links(ports, mgmt, DEFAULT_MAX_LINKS)
+        Self::with_max_links(ports, node, mgmt, DEFAULT_MAX_LINKS)
     }
 
     /// Create a new switch handle with an explicit link limit.
     pub(crate) fn with_max_links(
         ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
+        node: station::Id,
         mgmt: Sender<Command>,
         max_links: usize,
     ) -> Self {
@@ -444,6 +449,7 @@ impl Handle {
             ports,
             id_to_port: Arc::new(id_map),
             all_ids: Arc::new(all_ids),
+            node,
             mgmt,
             max_links,
             listeners: Listeners::new(),
@@ -602,7 +608,13 @@ impl Handle {
 
     /// The name the operator gave a port, which is what the session
     /// interface calls it.
+    ///
+    /// The loopback has no `Mac` and is named here, so a session that
+    /// arrived over it reports `LOCAL` rather than a port with no name.
     pub(crate) fn port_name(&self, id: port::Id) -> String {
+        if id == port::LOCAL {
+            return port::LOCAL_NAME.to_owned();
+        }
         self.ports
             .get(&id)
             .map_or_else(String::new, |mac| mac.name().to_owned())
@@ -610,6 +622,9 @@ impl Handle {
 
     /// The port a name stands for, of those this engine offers.
     pub(crate) fn port_named(&self, name: &str) -> Option<port::Id> {
+        if name == port::LOCAL_NAME {
+            return Some(port::LOCAL);
+        }
         self.ports
             .iter()
             .find(|(_, mac)| mac.name() == name)
@@ -617,10 +632,20 @@ impl Handle {
     }
 
     /// Every port the engine offers, as `Ports` reports them.
+    ///
+    /// The loopback is one of them: a caller reaches the station over
+    /// it, so an operator asking what the station has should see it.
     pub(crate) fn port_list(&self) -> Vec<port::Description> {
         self.ports
             .iter()
             .map(|(&id, mac)| mac.description(id))
+            .chain(std::iter::once(port::Description {
+                id: port::LOCAL,
+                name: port::LOCAL_NAME.to_owned(),
+                station: self.node,
+                modem: String::new(),
+                channel: String::new(),
+            }))
             .collect()
     }
 
@@ -638,6 +663,17 @@ impl Handle {
             .get(&port)
             .is_some_and(|mac| mac.local_id() == *id || mac.digipeat_ids().contains(id));
         named || self.listeners.answers(id, port)
+    }
+
+    /// Whether this station answers to `id` at all: a port's own
+    /// callsign or digipeat alias, or an address some listener is
+    /// registered for.
+    ///
+    /// Asked of a destination, not a source: a call to an address we
+    /// answer at is served over the loopback, because putting it on
+    /// the air would be calling ourselves.
+    pub(crate) fn answers_anywhere(&self, id: &station::Id) -> bool {
+        self.id_to_port.contains_key(id) || self.listeners.answers_anywhere(id)
     }
 
     /// `id` as one of this station's addresses: on `named`, when that
@@ -1139,13 +1175,21 @@ impl Handle {
     /// Call `remote` as `local`, building the link for it.
     ///
     /// Returns the session's end of the link.  The SABM goes out when
-    /// the link thread starts, from `local`'s port.
+    /// the link thread starts, from `local`'s port -- unless `remote`
+    /// is an address this station answers at, which is served over the
+    /// loopback instead.  Putting that call on the air would be the
+    /// station calling itself: the frame could only be answered by the
+    /// station that sent it, and it would key the transmitter to say
+    /// so.
     pub(crate) fn call(
         &self,
         remote: station::Id,
         local: Identity,
         via: Vec<station::Id>,
     ) -> Result<session::Session, CallRefused> {
+        if self.answers_anywhere(&remote) {
+            return Ok(crate::loopback::serve(self, (local.id(), remote)));
+        }
         let port_id = local.port();
         let mac = &self.ports[&port_id];
         let key = (remote, local.id());
@@ -1333,6 +1377,7 @@ impl Handle {
             ports: self.ports,
             id_to_port: self.id_to_port,
             all_ids: self.all_ids,
+            node: self.node,
             max_links: self.max_links,
             listeners: self.listeners,
             taps: self.taps,
@@ -1354,6 +1399,7 @@ struct MgmtHandle {
     ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
     id_to_port: Arc<BTreeMap<station::Id, port::Id>>,
     all_ids: Arc<Vec<station::Id>>,
+    node: station::Id,
     max_links: usize,
     listeners: Listeners,
     taps: Taps,
@@ -1397,6 +1443,7 @@ impl MgmtHandle {
             ports: Arc::clone(&self.ports),
             id_to_port: Arc::clone(&self.id_to_port),
             all_ids: Arc::clone(&self.all_ids),
+            node: self.node,
             mgmt: mgmt.clone(),
             listeners: self.listeners.clone(),
             max_links: self.max_links,
@@ -1649,7 +1696,7 @@ mod tests {
             ports.insert(id, test_mac(name, tx));
             port_rxs.insert(id, rx);
         }
-        let handle = Handle::new(Arc::new(ports), mgmt_tx);
+        let handle = Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
         (handle, mgmt_rx, port_rxs)
     }
 
@@ -1944,7 +1991,7 @@ mod tests {
         let (port_tx, _port_rx) = crossbeam_channel::unbounded();
         let mut ports = BTreeMap::new();
         ports.insert(VHF, test_mac("vhf", port_tx));
-        let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
+        let handle = Handle::with_max_links(Arc::new(ports), test_id("NJ7P"), mgmt_tx, 1);
         let (_listener, _calls) = handle.listeners().register(
             crate::listener::Kind::Ax25,
             crate::listener::Address::Station(test_id("NJ7P")),
@@ -1984,7 +2031,7 @@ mod tests {
         let (port_tx, _port_rx) = crossbeam_channel::unbounded();
         let mut ports = BTreeMap::new();
         ports.insert(VHF, test_mac("vhf", port_tx));
-        let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 0);
+        let handle = Handle::with_max_links(Arc::new(ports), test_id("NJ7P"), mgmt_tx, 0);
 
         let sabm = Frame::command_u(
             test_id("NJ7P"),
@@ -2238,7 +2285,7 @@ mod tests {
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let mut ports = BTreeMap::new();
         ports.insert(VHF, test_mac_with_digipeat("vhf", local, aliases, port_tx));
-        let handle = Handle::new(Arc::new(ports), mgmt_tx);
+        let handle = Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
         (handle, mgmt_rx, port_rx)
     }
 
@@ -2280,7 +2327,7 @@ mod tests {
         ));
         let mut ports = BTreeMap::new();
         ports.insert(VHF, mac);
-        let handle = Handle::new(Arc::new(ports), mgmt_tx);
+        let handle = Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
         (handle, mgmt_rx, port_rx)
     }
 
@@ -2382,7 +2429,7 @@ mod tests {
             uhf,
             test_mac_digipeating_to("uhf", "NJ7P-2", &[], Some(VHF), uhf_tx),
         );
-        let handle = Handle::new(Arc::new(ports), mgmt_tx);
+        let handle = Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
 
         let frame = Frame::command_u(
             test_id("VK3XX"),
@@ -2697,6 +2744,46 @@ mod tests {
         );
     }
 
+    /// A call to an address this station answers at is served here.
+    ///
+    /// It used to go on the air: the connect path tested only the
+    /// source, so the station keyed the transmitter and sent SABM to
+    /// itself until T1 gave up.
+    #[test]
+    fn a_call_to_an_address_we_answer_at_is_served_here_and_never_transmitted() {
+        let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        // A service on an SSID of ours: no port is named for it, and
+        // the station answers there because a listener is registered.
+        let (_listener, calls) = handle.listeners().register(
+            crate::listener::Kind::Ax25,
+            crate::listener::Address::Station(test_id("NJ7P-1")),
+            crate::listener::Ports::Every,
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
+        let local = handle
+            .identity(test_id("NJ7P"), Some(VHF))
+            .expect("NJ7P is the port's own address");
+
+        let _session = handle
+            .call(test_id("NJ7P-1"), local, vec![])
+            .expect("a session for the call");
+
+        assert!(
+            mgmt_rx.try_recv().is_err(),
+            "no link is built for it, so no SABM is ever sent"
+        );
+        assert!(port_rx.try_recv().is_err(), "and nothing goes on the air");
+
+        let crate::listener::Incoming::Link { key, port, .. } = calls
+            .try_take()
+            .expect("offered to the listener that answers there")
+        else {
+            panic!("a call served over the loopback is a Link");
+        };
+        assert_eq!(key, (test_id("NJ7P"), test_id("NJ7P-1")));
+        assert_eq!(port, port::LOCAL, "it arrived on the loopback");
+    }
+
     #[test]
     fn calling_out_builds_a_link_that_places_the_call() {
         let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
@@ -2975,7 +3062,7 @@ mod tests {
         let (port_tx, _port_rx) = crossbeam_channel::unbounded();
         let mut ports = BTreeMap::new();
         ports.insert(VHF, test_mac("vhf", port_tx));
-        let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
+        let handle = Handle::with_max_links(Arc::new(ports), test_id("NJ7P"), mgmt_tx, 1);
         let local = handle.identity(test_id("NJ7P"), None).unwrap();
 
         let _first = handle
@@ -3350,7 +3437,7 @@ mod tests {
             test_mac_with_digipeat("uhf", uhf_local, uhf_aliases, uhf_tx),
         );
         (
-            Handle::new(Arc::new(ports), mgmt_tx),
+            Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx),
             mgmt_rx,
             vhf_rx,
             uhf_rx,

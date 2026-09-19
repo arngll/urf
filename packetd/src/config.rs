@@ -1177,16 +1177,17 @@ fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, PortConfig>, C
     {
         // A port is numbered by where it stands in the file, so no
         // two can claim one number and none can be left out.
-        let number =
-            u16::try_from(at + 1)
-                .ok()
-                .and_then(port::Id::new)
-                .ok_or(ConfigError::OutOfRange {
-                    node: "port".into(),
-                    field: "count",
-                    value: at as i128 + 1,
-                    range: "1..=65535",
-                })?;
+        // The top number is the loopback's, which no port may take.
+        let number = u16::try_from(at + 1)
+            .ok()
+            .filter(|&n| n <= port::HIGHEST)
+            .and_then(port::Id::new)
+            .ok_or(ConfigError::OutOfRange {
+                node: "port".into(),
+                field: "count",
+                value: at as i128 + 1,
+                range: "1..=65534",
+            })?;
         let port = parse_port(node, number)?;
         if ports.contains_key(&port.name) {
             return Err(ConfigError::InvalidValue {

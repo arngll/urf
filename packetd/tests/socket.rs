@@ -188,11 +188,22 @@ port "vhf" {{
     });
     assert_eq!(
         ports,
-        [usession::Port {
-            name: "vhf".into(),
-            station: Some(station("N7LEM")),
-            modem: "ether".into(),
-            channel: "2m".into(),
-        }]
+        [
+            usession::Port {
+                name: "vhf".into(),
+                station: Some(station("N7LEM")),
+                modem: "ether".into(),
+                channel: "2m".into(),
+            },
+            // The loopback, where a call to an address this station
+            // answers at is served.  No modem and no channel: it is
+            // the one port nothing is transmitted on.
+            usession::Port {
+                name: "LOCAL".into(),
+                station: Some(station("N7LEM")),
+                modem: String::new(),
+                channel: String::new(),
+            }
+        ]
     );
 }

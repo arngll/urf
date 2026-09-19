@@ -333,6 +333,21 @@ impl Listeners {
             .any(|l| l.matches(Kind::Ax25, &Address::Station(*dialled), Some(port)))
     }
 
+    /// Whether any listener, of any kind, holds `dialled` as an
+    /// address this station answers at.
+    ///
+    /// Not "would this call be answered" but "is this one of ours":
+    /// a NET/ROM endpoint is ours even though no AX.25 listener holds
+    /// it, and a call to it still must not go on the air.
+    /// A listener that answers whatever is dialled does not make every
+    /// address ours: it says what this station serves, not what it is
+    /// called.  Only a listener naming the address counts.
+    pub(crate) fn answers_anywhere(&self, dialled: &station::Id) -> bool {
+        let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
+        let named = Address::Station(*dialled);
+        table.values().any(|l| l.address == named)
+    }
+
     /// Hand a connected call to whoever is listening for it.
     ///
     /// The listeners of the call's own kind are asked before those of

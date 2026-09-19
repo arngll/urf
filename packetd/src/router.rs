@@ -1493,7 +1493,11 @@ mod tests {
         let ports: BTreeMap<port::Id, std::sync::Arc<port::Mac>> =
             BTreeMap::from([(small, small_mac), (large, large_mac)]);
         let (mgmt, _mgmt_rx) = crossbeam_channel::unbounded();
-        let switch = switch::Handle::new(std::sync::Arc::new(ports), mgmt);
+        let switch = switch::Handle::new(
+            std::sync::Arc::new(ports),
+            station::Id::try_from("NJ7P-1").expect("a station"),
+            mgmt,
+        );
         let (_commands, commands_rx) = crossbeam_channel::unbounded();
         let (_nodes, nodes_rx) = tokio::sync::mpsc::channel(1);
         let setup = Setup {

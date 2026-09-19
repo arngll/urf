@@ -1600,7 +1600,7 @@ mod tests {
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let mut ports = BTreeMap::new();
         ports.insert(port::num(1), test_mac(port_tx));
-        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+        let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
         let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
         let frame_tx = FrameTx(frame_tx);
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
@@ -1647,7 +1647,7 @@ mod tests {
     fn link_thread_construction() {
         let (mgmt_tx, _mgmt_rx) = crossbeam_channel::bounded(16);
         let ports = Arc::new(BTreeMap::new());
-        let switch = switch::Handle::new(ports, mgmt_tx);
+        let switch = switch::Handle::new(ports, test_id("NJ7P"), mgmt_tx);
         let (_frame_tx, frame_rx) = crossbeam_channel::bounded(16);
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
@@ -3369,7 +3369,7 @@ mod tests {
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let mut ports = BTreeMap::new();
         ports.insert(port::num(1), test_mac(port_tx));
-        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+        let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
         let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
         let frame_tx = FrameTx(frame_tx);
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));

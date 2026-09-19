@@ -17,6 +17,7 @@ mod datagram;
 mod link_thread;
 mod listen;
 mod listener;
+mod loopback;
 mod metrics;
 mod modem_adapter;
 mod monitor;
@@ -183,12 +184,16 @@ fn main() -> anyhow::Result<()> {
     // given to the switch before any link is built.
     let (netrom_tap_tx, netrom_tap_rx) = crossbeam_channel::bounded(1024);
     let (rose_tap_tx, rose_tap_rx) = crossbeam_channel::bounded(1024);
-    let switch =
-        switch::Handle::with_max_links(Arc::new(switch_ports), mgmt_tx, config.node.max_links)
-            .with_taps(switch::Taps {
-                netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
-                rose: config.rose.as_ref().map(|_| rose_tap_tx),
-            });
+    let switch = switch::Handle::with_max_links(
+        Arc::new(switch_ports),
+        node_id,
+        mgmt_tx,
+        config.node.max_links,
+    )
+    .with_taps(switch::Taps {
+        netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
+        rose: config.rose.as_ref().map(|_| rose_tap_tx),
+    });
     let switch = switch.with_rose_neighbours(config.rose.iter().flat_map(|rose| {
         rose.routes
             .iter()
