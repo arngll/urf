@@ -80,10 +80,14 @@ fn ports_listing(
     let mut out = String::from("Ports:\n");
     for p in ports.values() {
         let station = p.station.as_ref().map_or_else(|| "-".to_string(), ToString::to_string);
-        out.push_str(&format!(
-            "{:>3} {:<8} {:<9} {}:{}\n",
-            p.num, p.name, station, p.modem, p.channel
-        ));
+        // The loopback is on no modem and no channel, which is what
+        // makes it the loopback.
+        let where_at = if p.modem.is_empty() && p.channel.is_empty() {
+            "-".to_string()
+        } else {
+            format!("{}:{}", p.modem, p.channel)
+        };
+        out.push_str(&format!("{:>3} {:<8} {:<9} {where_at}\n", p.num, p.name, station));
     }
     out
 }
