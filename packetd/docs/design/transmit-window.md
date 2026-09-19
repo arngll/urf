@@ -167,3 +167,21 @@ owns the Windows and passes them through Link::handle.  This means:
 - `apply_negotiated_params` uses `Windows::reset` (compiler-checked)
 - Connected is small enough for consume-and-produce
 - No hidden mutation — all state threading is explicit
+
+**This rationale is under review (ukza-6tc).**  None of those four
+reasons requires the buffers to live outside the state.  Typestate
+consumes and produces, so a window can be moved from the old state
+into the new one, and the transitions into Connected already return it
+by value: `Disconnected::on_sabm`, `on_sabme`, `SabmSent::on_ua` and
+`SabmeSent::on_ua` all yield `(Connected, Windows, Effects)`.  Their
+lifetime is already exactly Connected's.  Both ring buffers are
+`Box<[…]>`, so `Windows` is a small struct of pointers and counters
+and the frames do not move with it; and the windows are needed in
+exactly Connected and TimerRecovery, which is what `is_up()` tests.
+
+What the extraction bought was one `&mut` threaded through `handle`
+for every state, so the link thread reaches the buffers without
+matching on the variant.  What it cost is recorded on ukza-6tc: it is
+why `Transmit::Ready` exists at all, and two code comments still
+justify `Transmit::Send` by saying the tx_window dies with the state,
+which has not been true since (ukza-5d1).
