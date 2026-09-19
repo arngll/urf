@@ -55,7 +55,7 @@ impl Handle {
     /// here: a read shows the newest `keep` of them, and
     /// [`trim`](Handle::trim) deletes the rest in its own time.
     pub fn update(&self, heard: &mheard::Heard) -> Result<(), StoreError> {
-        let call_str = heard.id.to_string();
+        let station = heard.id.to_string();
         let digis_str = heard.digis.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(" ");
         let ts = heard.timestamp.to_string();
         let mode_ch = String::from(heard.mode.as_char());
@@ -63,7 +63,7 @@ impl Handle {
         let loc = heard.locator.clone();
         let port = heard.port.clone().unwrap_or_default();
         self.db.call(move |conn| {
-            do_update(conn, &port, &call_str, &digis_str, &mode_ch, &ts, &freq, &loc)
+            do_update(conn, &port, &station, &digis_str, &mode_ch, &ts, &freq, &loc)
         })?
     }
 
@@ -139,20 +139,20 @@ impl Handle {
 fn do_update(
     conn: &Connection,
     port: &str,
-    call: &str,
+    station: &str,
     digis: &str,
     mode: &str,
     timestamp: &str,
     frequency: &str,
     locator: &str,
 ) -> Result<(), StoreError> {
-    // Try to update existing entry first (same port, callsign, mode).
+    // Try to update existing entry first (same port, station, mode).
     let updated = conn
         .execute(
             "UPDATE mheard SET count = count + 1, last_heard = ?1, digis = ?2, \
              frequency = ?3, locator = ?4 \
-             WHERE port = ?5 AND callsign = ?6 AND mode = ?7",
-            params![timestamp, digis, frequency, locator, port, call, mode],
+             WHERE port = ?5 AND station = ?6 AND mode = ?7",
+            params![timestamp, digis, frequency, locator, port, station, mode],
         )
         .map_err(|e| StoreError::Database(format!("mheard update: {e}")))?;
 
@@ -162,9 +162,9 @@ fn do_update(
 
     // New entry — insert it.
     conn.execute(
-        "INSERT INTO mheard (port, callsign, mode, count, last_heard, digis, frequency, locator) \
+        "INSERT INTO mheard (port, station, mode, count, last_heard, digis, frequency, locator) \
          VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7)",
-        params![port, call, mode, timestamp, digis, frequency, locator],
+        params![port, station, mode, timestamp, digis, frequency, locator],
     )
     .map_err(|e| StoreError::Database(format!("mheard insert: {e}")))?;
 
@@ -184,7 +184,7 @@ fn parse_mode(s: &str) -> mheard::Mode {
 #[allow(clippy::too_many_arguments)]
 fn row_to_entry(
     port: &str,
-    callsign: &str,
+    station: &str,
     mode: &str,
     count: u32,
     last_heard_str: &str,
@@ -193,8 +193,8 @@ fn row_to_entry(
     locator: &str,
 ) -> Result<mheard::Entry, StoreError> {
     Ok(mheard::Entry {
-        id: station::Id::parse(callsign)
-            .map_err(|_| StoreError::Database(format!("bad callsign: {callsign}")))?,
+        id: station::Id::parse(station)
+            .map_err(|_| StoreError::Database(format!("bad station ID: {station}")))?,
         port: (!port.is_empty()).then(|| port.to_owned()),
         count,
         last_heard: parse_timestamp(last_heard_str)?,
@@ -212,7 +212,7 @@ fn do_entries_for_port(
 ) -> Result<Vec<mheard::Entry>, StoreError> {
     let mut stmt = conn
         .prepare(
-            "SELECT callsign, mode, count, last_heard, digis, frequency, locator \
+            "SELECT station, mode, count, last_heard, digis, frequency, locator \
              FROM mheard WHERE port = ?1 ORDER BY last_heard DESC LIMIT ?2",
         )
         .map_err(|e| StoreError::Database(format!("mheard entries prepare: {e}")))?;
@@ -232,8 +232,8 @@ fn do_entries_for_port(
         .map_err(|e| StoreError::Database(format!("mheard entries query: {e}")))?;
 
     rows.filter_map(|r| r.ok())
-        .map(|(callsign, mode, count, ts, digis, freq, loc)| {
-            row_to_entry(port, &callsign, &mode, count, &ts, &digis, &freq, &loc)
+        .map(|(station, mode, count, ts, digis, freq, loc)| {
+            row_to_entry(port, &station, &mode, count, &ts, &digis, &freq, &loc)
         })
         .collect()
 }
@@ -241,7 +241,7 @@ fn do_entries_for_port(
 fn do_all_entries(conn: &Connection, keep: usize) -> Result<Vec<mheard::Entry>, StoreError> {
     let mut stmt = conn
         .prepare(
-            "SELECT port, callsign, mode, count, last_heard, digis, frequency, locator \
+            "SELECT port, station, mode, count, last_heard, digis, frequency, locator \
              FROM mheard ORDER BY last_heard DESC LIMIT ?1",
         )
         .map_err(|e| StoreError::Database(format!("mheard all_entries prepare: {e}")))?;
@@ -262,8 +262,8 @@ fn do_all_entries(conn: &Connection, keep: usize) -> Result<Vec<mheard::Entry>, 
         .map_err(|e| StoreError::Database(format!("mheard all_entries query: {e}")))?;
 
     rows.filter_map(|r| r.ok())
-        .map(|(port, callsign, mode, count, ts, digis, freq, loc)| {
-            row_to_entry(&port, &callsign, &mode, count, &ts, &digis, &freq, &loc)
+        .map(|(port, station, mode, count, ts, digis, freq, loc)| {
+            row_to_entry(&port, &station, &mode, count, &ts, &digis, &freq, &loc)
         })
         .collect()
 }
