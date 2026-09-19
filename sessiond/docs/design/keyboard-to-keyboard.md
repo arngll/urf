@@ -109,15 +109,23 @@ client that wants two panes can make them.
 
 SSID 4 is the ttylink SSID by convention: a station that answers
 keyboard-to-keyboard answers there, and an operator calling one
-knows to try it without being told.  This station puts `services.chat`
-on it — `address ax25 "KZ2X-4"` in the reference configuration —
-which was new with the BPQ-style chat and is not what a caller to
-`-4` expects to find.
+knows to try it without being told.
 
+The reference configuration already reserves it.
+`docs/stations/kz2x/noded.kdl` spawns `ttylinkd` at `KZ2X-4` and
+says why in a comment: the BSD ntalk chat request, one conversation
+per call, "not the node's chat, which is a room several callers
+share".  That station runs no `services.chat` at all, and the
+example in [config](../config.md) puts chat on `-2`.  So the address
+a talk service wants is the address the station already means by it,
+and the work here is to answer at `-4` ourselves rather than spawn a
+daemon to do it.
+
+What has drifted is the running playground, which put
+`services.chat` on `KZ2X-4` — that is the repurposing, and it should
+follow the reference rather than the other way about.
 [scope](scope.md) says to bias toward convention on the on-air
-surface, so chat moves and talk takes `-4`.  That is a decision about
-chat as much as about talk, and it is the same decision as the
-conference question below.
+surface, and the reference already does.
 
 ## Configuration
 
@@ -181,6 +189,7 @@ convention names.
 4. **Naming.**  The on-air command and the service block.  LinBPQ
    and the Linux suite disagree, and [scope](scope.md) says to bias
    toward convention, so this wants a ruling rather than a choice.
-5. **Where chat goes.**  Talk wants `-4` back, so chat needs an
-   address that is not the ttylink SSID, or none at all and the node
-   command it already answers to.
+5. **Where chat goes.**  The reference configuration already keeps
+   chat off `-4`, so this is only a question for the playground,
+   which put it there: an address that is not the ttylink SSID, or
+   none at all and the node command it already answers to.
