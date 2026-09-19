@@ -41,61 +41,86 @@ on other nodes.  The engine is about a thousand lines and most of it
 is that: user lists, join and part notices, link tasks, reconnection.
 
 A keyboard-to-keyboard conversation is two parties on one circuit.
-Modelling it as a chat room of size two means suppressing the room —
-no join notices, no links, no user list — rather than using it.  The
-two belong as separate modes over the same session machinery, the
-way `BbsMode` and `ChatMode` already are.
+Modelling it as a chat room of size two means suppressing the room --
+no join notices, no links, no user list -- rather than using it.  The
+two are separate services, and as the next section says, talk does
+not belong inside the node at all.
 
-## Model
+## A service like any other, and a client of its own
 
-A talk service is a destination like any other.  It appears in
-`Service` and in `Next`, and it gets a mode beside the others in
-`src/apps/session/mode/`.
+LinBPQ answers this over NET/ROM alone.  Its service number rides
+`L4CREQX`, handled in the NET/ROM transport layer, so an AX.25
+connect never reaches it: on AX.25 an application is reached by its
+callsign instead.  A keyboard-to-keyboard call is not a NET/ROM idea
+and should not need one — it is a caller reaching an address, by
+whatever protocol they got here on.
+
+The session interface already says it that way.  A listener is
+registered by address — `Ax25Listen`, `NetromListen`, `RoseListen`
+— and a circuit is a circuit once it is taken.  A talk service
+listening there answers on any of them without knowing which.
+
+So talk is not a mode inside noded.  It is a client of the session
+interface in its own right, the way noded is: it registers a
+listener for the talk address, and `Accept` gives it a stream in
+each direction — what arrived from the network comes to it, what it
+sends goes to the far end.  That is the shape of our own `ttylinkd`,
+and it puts the operator's terminal where the Unix daemon always had
+it: in the daemon, not in the node.
+
+This keeps the node out of it.  noded does not gain a `Service`
+variant, a `Next` variant, or a mode; a station that wants talk runs
+the client, and a station that does not, does not.
 
 Answering has three outcomes, and the design lives in the difference
 between them:
 
-1. **Someone can answer.**  The call is offered to a session that
-   can take it.  On accept, the two sessions are bridged, and from
-   then on the mode is the relay `GatewayMode` already is.
+1. **Someone can answer.**  The client offers the call to an
+   operator it has a terminal for.  On accept it relays: what
+   `Accept` hands it goes to the terminal, what the terminal types
+   goes back on the stream.
 2. **Nobody can answer.**  Either nobody is logged in who may, or
    the one who may is in the middle of something.  The caller is
    told which -- the operator is busy, or nobody is home -- and told
    to leave mail.  This is the case `ttylinkd` handles worst and the
    one a caller meets most often.
-3. **The service is not configured.**  Nothing answers at that
-   address, which the existing destination table already reports.
+3. **The service is not configured.**  No client registered that
+   listener, so nothing answers at the address and the engine
+   refuses the call as it does any unclaimed one.
+4. **The service is full.**  A station says how many conversations
+   it will hold at once, and past that a caller is refused rather
+   than queued: the listener's backlog bounds what waits, and the
+   client bounds what it takes.
 
 ### Who can answer
 
-The station knows every session it holds: `Sessions`, which `USERS`
-renders (usrv-ts2).  Answering needs two things that are not there
-yet.
+The operators are named in the client's own configuration, not the
+sysop role and not everyone the identity database knows.
 
-A session must say whether it *may* answer -- an operator this
-station will put on the air.  The service names them: the operators
-configured with it, not the sysop role and not everyone the identity
-database knows.
-
-A session must also say whether it *can* answer right now.  A
-session sitting at the node prompt can be interrupted.  One in the
-middle of a BBS message body cannot, or at least should not be, and
-a session that is itself already in a talk certainly cannot.  This
-is a question the mode is able to answer about itself and nothing
-else can answer for it, so it belongs on the mode.
+Whether one of them *can* answer right now is the client's question
+too: it knows which terminals it holds and which are already in a
+conversation.  A caller who arrives when they are all busy is told
+so, which is a different answer from nobody being there, and the
+caller should be able to tell them apart.
 
 ### Being asked
 
-An offer arrives at a session that is blocked reading a line.  The
-TTY provides for this: `TtyWriter` is cloneable while `TtyReader` is
-uniquely owned, precisely so that output can reach a session while a
-read is pending ([tty](tty.md)).  So the offer can be written to the
-operator's terminal without disturbing the read they are in, and
-their answer is the next line they type.
+How an operator is told a call is waiting is the client's business,
+and a client whose operators sit at its own terminals has no more to
+answer than that.
 
-`src/apps/tty.rs` is built and holds that split, but nothing outside
-it uses either type: every session still runs on `session::Io`.
-Adopting it (`usrv-y69`) is the prerequisite.
+A client that instead wants to reach an operator already logged in
+to the node meets the harder version: the offer has to arrive at a
+session that is blocked reading a line.  The TTY provides for it --
+`TtyWriter` is cloneable while `TtyReader` is uniquely owned,
+precisely so output can reach a session while a read is pending
+([tty](tty.md)) -- so the offer can be written without disturbing
+the read, and the answer is the next line typed.
+
+`src/apps/tty.rs` is built and holds that split, and nothing outside
+it uses either type: every session still runs on `session::Io`.  A
+good abstraction going unadopted is its own problem (`usrv-y69`),
+and it is what this second path waits on.
 
 ## Line discipline
 
@@ -106,9 +131,10 @@ trade, and nothing in the path is built for it.
 Echo is the caller's own terminal's job on radio and the TTY's on
 telnet and SSH, which [tty](tty.md) settles; a talk mode adds
 nothing.  Lines from the far end interleave with the local
-operator's typing.  A split-screen display is a client concern, not
-a node one: what the node offers is the interleaved stream, and a
-client that wants two panes can make them.
+operator's typing.  A split-screen display belongs to whatever the
+operator is typing at, not to the station: what crosses the circuit
+is the interleaved stream, and a terminal program that wants two
+panes can make them.
 
 ## The SSID is already spoken for
 
@@ -123,8 +149,8 @@ per call, "not the node's chat, which is a room several callers
 share".  That station runs no `services.chat` at all, and the
 example in [config](../config.md) puts chat on `-2`.  So the address
 a talk service wants is the address the station already means by it,
-and the work here is to answer at `-4` ourselves rather than spawn a
-daemon to do it.
+and the work here is to answer at `-4` with a daemon of our own
+rather than spawn the Linux one per call.
 
 What has drifted is the running playground, which put
 `services.chat` on `KZ2X-4` — that is the repurposing, and it should
@@ -134,21 +160,27 @@ surface, and the reference already does.
 
 ## Configuration
 
-The services model gives the shape without inventing anything:
+Its own file, as usrv and noded have their own, naming the session
+interface it is a client of and the addresses it answers at:
 
 ```kdl
-services {
-    talk {
-        address ax25 "KZ2X-4"
-        address netrom "KZTALK" quality=200
-    }
+daemon {
+    address unix "/run/ukza/sessions.sock"
+}
+
+talk {
+    address ax25 "KZ2X-4"
+    address netrom "KZTALK" quality=200
+    at-once 2
 }
 ```
 
-Presence means enabled, as everywhere else.  The texts a caller sees
-while the call is offered and when it is refused, and how long a
-call is offered before it is refused, are settings on the block, as
-are the operators who may answer it.
+The addresses are the same kinds every listener takes, which is what
+makes talk reachable over AX.25 and NET/ROM alike.  `at-once` is how
+many conversations it will hold; past that a caller is refused
+rather than queued.  The operators who may answer, the texts a
+caller sees while a call is offered and when it is refused, and how
+long it is offered before it is refused belong here too.
 
 ## The conference next door
 
@@ -194,7 +226,8 @@ Owner, 2026-09-19:
    is not asked; the caller is told the operator is busy.  So the
    answer a session gives about itself is one a caller sees, which
    makes the refusal text part of the service rather than a log line.
-4. **Naming.**  `ttylink`.
+4. **Naming.**  `ttylink`.  LinBPQ calls it NTTY, but only over
+   NET/ROM and only to place the call.
 5. **Where chat goes.**  It does not much matter, since only the
    playground put chat on `-4`; `-6` or another SSID that is not the
    ttylink one.
