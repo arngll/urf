@@ -16,7 +16,6 @@ use std::sync::Arc;
 use crate::apps::radio;
 use crate::apps::session::mode::{AppModes, Maker};
 use crate::apps::session::mode::{Next, SpawnCommand};
-use crate::apps::tty::TtyIo;
 use crate::core::session::{Answered, Destinations, Info, Router, Service};
 use crate::core::sessions::{Origin, SessionRecord, Sessions};
 use crate::core::transport::{Address, Protocol};
@@ -27,7 +26,7 @@ use crate::types::station;
 pub struct ServiceRouter {
     destinations: Destinations,
     maker: Maker,
-    app_modes: Arc<AppModes<TtyIo>>,
+    app_modes: Arc<AppModes>,
     sessions: Sessions,
     node_id: station::Id,
     auth: crate::apps::auth::AuthService,
@@ -41,7 +40,7 @@ impl ServiceRouter {
     pub fn new(
         destinations: Destinations,
         maker: Maker,
-        app_modes: Arc<AppModes<TtyIo>>,
+        app_modes: Arc<AppModes>,
         sessions: Sessions,
         node_id: station::Id,
         auth: crate::apps::auth::AuthService,
@@ -604,7 +603,7 @@ mod terminal_tests {
     fn router(
         ts: &TestStation,
         destinations: Destinations,
-        app_modes: Arc<AppModes<TtyIo>>,
+        app_modes: Arc<AppModes>,
     ) -> ServiceRouter {
         ServiceRouter::new(
             destinations,

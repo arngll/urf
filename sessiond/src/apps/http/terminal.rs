@@ -84,7 +84,7 @@ async fn run_terminal_session(socket: axum::extract::ws::WebSocket, state: HttpS
         tty::Config { echo, line_ending: tty::LineEnding::Lf, mode: tty::Mode::Cooked };
     let (reader, writer, feed_tx) = tty::spawn(tty_config, network);
     tokio::spawn(super::ws_io::ws_bridge(socket, feed_tx, write_rx));
-    let io = tty::TtyIo::new(reader, writer, echo);
+    let io = tty::Tty::new(reader, writer, echo);
 
     let maker = state.maker.clone();
     let app_modes = state.app_modes.clone();

@@ -29,7 +29,7 @@ use crate::apps::tty;
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_radio_session(
     maker: session::mode::Maker,
-    app_modes: Arc<session::mode::AppModes<tty::TtyIo>>,
+    app_modes: Arc<session::mode::AppModes>,
     sessions: Sessions,
     session_key: SessionKey,
     remote: station::Id,
@@ -54,7 +54,7 @@ pub async fn handle_radio_session(
     // Bridging task: SessionEvent → TTY feed channel.
     tokio::spawn(io::radio_bridge(adapter.clone(), feed_tx));
 
-    let io = tty::TtyIo::new(tty_reader, tty_writer, echo);
+    let io = tty::Tty::new(tty_reader, tty_writer, echo);
 
     let mut session = session::Session::new(io, state, maker, app_modes, initial);
 
@@ -62,7 +62,7 @@ pub async fn handle_radio_session(
     let _ = session.run().await;
 
     // Tear down the link.
-    let _ = session.io.flush().await;
+    let _ = session.tty.flush().await;
     adapter.disconnect();
 
     Ok(())

@@ -100,13 +100,13 @@ const CHAT_INPUT_CHANNEL_CAPACITY: usize = 32;
 /// (the mandatory baseline), BBS when `bbs_config` is present, Chat
 /// when the chat engine is running.  The binary hands the result to
 /// every transport that runs sessions.
-pub fn app_modes<I: session::Io>(
+pub fn app_modes(
     station: &StationView,
     engine: &EngineHandles,
     stores: &StoreHandles,
     services: &ServiceHandles,
     auth: &auth::AuthService,
-) -> AppModes<I> {
+) -> AppModes {
     let mut modes = AppModes::new();
     modes.register(Kind::Node, node::mode::factory(station, engine, stores, services, auth));
     match (services.bbs_config.clone(), services.forward.clone()) {
@@ -135,11 +135,11 @@ pub fn app_modes<I: session::Io>(
 /// [`user_logout`](chat_service::Handle::user_logout) when the input
 /// channel closes (the `ChatMode` was dropped).  Returns `None` when
 /// the engine rejects the login.
-fn chat_mode_factory<I: session::Io>(chat: chat_service::Handle) -> AppModeFactory<I> {
+fn chat_mode_factory(chat: chat_service::Handle) -> AppModeFactory {
     use session::mode::chat::ChatMode;
     use tokio::sync::mpsc;
 
-    Box::new(move |state| -> AppModeFuture<I> {
+    Box::new(move |state| -> AppModeFuture {
         let chat = chat.clone();
         let id = state.id.clone();
         Box::pin(async move {
@@ -155,8 +155,7 @@ fn chat_mode_factory<I: session::Io>(chat: chat_service::Handle) -> AppModeFacto
                 chat.user_logout(user_id).await;
             });
 
-            Some(Box::new(ChatMode::new(chat_rx, input_tx, welcome))
-                as Box<dyn session::mode::Mode<I>>)
+            Some(Box::new(ChatMode::new(chat_rx, input_tx, welcome)) as Box<dyn session::mode::Mode>)
         })
     })
 }

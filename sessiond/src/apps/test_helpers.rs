@@ -150,9 +150,7 @@ impl TestStation {
     /// Assemble an [`AppModes`](crate::apps::session::mode::AppModes)
     /// registry with no optional services configured — Node only,
     /// with no forward/chat/APRS handles and no BBS.
-    pub fn app_modes<I: crate::apps::session::Io>(
-        &self,
-    ) -> Arc<crate::apps::session::mode::AppModes<I>> {
+    pub fn app_modes(&self) -> Arc<crate::apps::session::mode::AppModes> {
         let services =
             crate::apps::ServiceHandles { forward: None, chat: None, aprs: None, bbs_config: None };
         Arc::new(crate::apps::app_modes(

@@ -28,7 +28,8 @@ use crate::core::sessions::SessionEvent;
 use crate::protocol::transport::{Close, Reason, Reset};
 use tokio::sync::mpsc;
 
-use crate::apps::session::{Io, State};
+use crate::apps::session::State;
+use crate::apps::tty::Tty;
 
 use super::{Mode, Next};
 
@@ -83,11 +84,11 @@ impl GatewayMode {
     /// Multiplexes between user input, incoming events, and idle
     /// timeout using `tokio::select!`.  Returns `Ok(())` when the
     /// connection is established, or `Err(transition)` to leave.
-    async fn setup<I: Io>(&mut self, io: &mut I, state: &mut State) -> Result<(), Option<Next>> {
+    async fn setup(&mut self, tty: &mut Tty, state: &mut State) -> Result<(), Option<Next>> {
         loop {
             let idle_deadline = tokio::time::Instant::now() + state.remaining_idle_time();
             tokio::select! {
-                line = io.read_line() => {
+                line = tty.read_line() => {
                     match line {
                         Ok(line) => {
                             state.touch();
@@ -103,7 +104,7 @@ impl GatewayMode {
                             let mut data = line.to_vec();
                             data.push(b'\r');
                             if self.send_cmd(GatewayCmd::Data(data)).await.is_err() {
-                                let _ = io.send("Station gone\n").await;
+                                let _ = tty.send("Station gone\n").await;
                                 return Err(Some(Next::Node));
                             }
                         }
@@ -117,31 +118,31 @@ impl GatewayMode {
                 event = self.event_rx.recv() => {
                     match event {
                         Some(SessionEvent::Connected) => {
-                            let _ = io.send("Connected\n").await;
+                            let _ = tty.send("Connected\n").await;
                             log::debug!("gateway setup: Connected → entering relay");
                             return Ok(());
                         }
                         Some(SessionEvent::ConnectFailed { reason }) => {
-                            let _ = io.send(&format!("Connect failed: {reason}\n")).await;
+                            let _ = tty.send(&format!("Connect failed: {reason}\n")).await;
                             return Err(Some(Next::Node));
                         }
                         Some(SessionEvent::Data(data)) => {
                             let text = String::from_utf8_lossy(&data);
-                            if io.send(&text).await.is_err() {
+                            if tty.send(&text).await.is_err() {
                                 return Err(None);
                             }
                         }
                         Some(SessionEvent::Reset(reset)) => {
-                            if io.send(&was_reset(&reset)).await.is_err() {
+                            if tty.send(&was_reset(&reset)).await.is_err() {
                                 return Err(None);
                             }
                         }
                         Some(SessionEvent::Disconnected(close)) => {
-                            let _ = io.send(&disconnected(&close)).await;
+                            let _ = tty.send(&disconnected(&close)).await;
                             return Err(Some(Next::Node));
                         }
                         None => {
-                            let _ = io.send("Station gone\n").await;
+                            let _ = tty.send("Station gone\n").await;
                             return Err(Some(Next::Node));
                         }
                     }
@@ -149,7 +150,7 @@ impl GatewayMode {
 
                 () = tokio::time::sleep_until(idle_deadline) => {
                     let _ = self.send_cmd(GatewayCmd::Disconnect).await;
-                    let _ = io.send("Timeout\n").await;
+                    let _ = tty.send("Timeout\n").await;
                     return Err(Some(Next::Node));
                 }
             }
@@ -160,11 +161,11 @@ impl GatewayMode {
     ///
     /// Multiplexes between user input, incoming data, and idle
     /// timeout.  Returns the mode transition when the relay ends.
-    async fn relay<I: Io>(&mut self, io: &mut I, state: &mut State) -> Option<Next> {
+    async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
         loop {
             let idle_deadline = tokio::time::Instant::now() + state.remaining_idle_time();
             tokio::select! {
-                line = io.read_line() => {
+                line = tty.read_line() => {
                     match line {
                         Ok(line) => {
                             state.touch();
@@ -180,14 +181,14 @@ impl GatewayMode {
                             let mut data = line.to_vec();
                             data.push(b'\r');
                             if self.send_cmd(GatewayCmd::Data(data)).await.is_err() {
-                                let _ = io.send("Station gone\n").await;
+                                let _ = tty.send("Station gone\n").await;
                                 log::debug!("gateway relay: cmd_tx closed → Node");
                                 return Some(Next::Node);
                             }
                         }
                         Err(e) => {
                             let _ = self.send_cmd(GatewayCmd::Disconnect).await;
-                            log::debug!("gateway relay: io.read_line error: {e} → None");
+                            log::debug!("gateway relay: tty.read_line error: {e} → None");
                             return None;
                         }
                     }
@@ -197,24 +198,24 @@ impl GatewayMode {
                     match event {
                         Some(SessionEvent::Data(data)) => {
                             let text = String::from_utf8_lossy(&data);
-                            if io.send(&text).await.is_err() {
-                                log::debug!("gateway relay: io.send error → None");
+                            if tty.send(&text).await.is_err() {
+                                log::debug!("gateway relay: tty.send error → None");
                                 return None;
                             }
                         }
                         Some(SessionEvent::Reset(reset)) => {
-                            if io.send(&was_reset(&reset)).await.is_err() {
-                                log::debug!("gateway relay: io.send error → None");
+                            if tty.send(&was_reset(&reset)).await.is_err() {
+                                log::debug!("gateway relay: tty.send error → None");
                                 return None;
                             }
                         }
                         Some(SessionEvent::Disconnected(close)) => {
-                            let _ = io.send(&disconnected(&close)).await;
+                            let _ = tty.send(&disconnected(&close)).await;
                             log::debug!("gateway relay: Disconnected → Node");
                             return Some(Next::Node);
                         }
                         _ => {
-                            let _ = io.send("Station gone\n").await;
+                            let _ = tty.send("Station gone\n").await;
                             log::debug!("gateway relay: event_rx catch-all → Node");
                             return Some(Next::Node);
                         }
@@ -223,7 +224,7 @@ impl GatewayMode {
 
                 () = tokio::time::sleep_until(idle_deadline) => {
                     let _ = self.send_cmd(GatewayCmd::Disconnect).await;
-                    let _ = io.send("Timeout\n").await;
+                    let _ = tty.send("Timeout\n").await;
                     log::debug!("gateway relay: idle timeout → Node");
                     return Some(Next::Node);
                 }
@@ -243,25 +244,25 @@ fn was_reset(reset: &Reset) -> String {
     format!("Reset {reset}\n")
 }
 
-impl<I: Io> Mode<I> for GatewayMode {
+impl Mode for GatewayMode {
     fn run<'a>(
         &'a mut self,
-        io: &'a mut I,
+        tty: &'a mut Tty,
         state: &'a mut State,
     ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
         Box::pin(async move {
-            if let Err(transition) = self.setup(io, state).await {
+            if let Err(transition) = self.setup(tty, state).await {
                 log::debug!("gateway run: setup returned Err({transition:?})");
                 return transition;
             }
 
-            let result = self.relay(io, state).await;
+            let result = self.relay(tty, state).await;
             log::debug!("gateway run: relay returned {result:?}");
             result
         })
     }
 
-    fn suspend(&mut self, _io: &mut I) {
+    fn suspend(&mut self, _tty: &mut Tty) {
         // Gateway is ephemeral — no state to preserve.
     }
 }
@@ -270,13 +271,12 @@ impl<I: Io> Mode<I> for GatewayMode {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
 
     use crate::types::station;
     use bytes::Bytes;
 
     use super::*;
-    use crate::apps::session::Error;
+
     use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
     use crate::apps::session::mode::Mode;
@@ -288,49 +288,6 @@ mod tests {
 
     fn test_state() -> State {
         State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"))
-    }
-
-    /// Channel-backed IO mock for `tokio::select!` tests.
-    ///
-    /// Unlike [`MockIo`] (which returns synchronously), this mock's
-    /// `read_line` pends until input is available — making
-    /// `tokio::select!` deterministic when other branches are ready.
-    struct ChannelIo {
-        input_rx: mpsc::Receiver<String>,
-        output: Arc<Mutex<Vec<String>>>,
-    }
-
-    impl ChannelIo {
-        fn new(input_rx: mpsc::Receiver<String>) -> Self {
-            Self { input_rx, output: Arc::new(Mutex::new(Vec::new())) }
-        }
-
-        fn take_output(&self) -> Vec<String> {
-            self.output.lock().unwrap().drain(..).collect()
-        }
-    }
-
-    impl Io for ChannelIo {
-        async fn read_line(&mut self) -> Result<bytes::Bytes, Error> {
-            self.input_rx.recv().await.map(bytes::Bytes::from).ok_or(Error::Disconnected)
-        }
-
-        fn send(&mut self, text: &str) -> impl Future<Output = Result<(), Error>> + Send {
-            self.output.lock().unwrap().push(text.to_string());
-            async { Ok(()) }
-        }
-
-        fn send_raw(&mut self, bytes: &[u8]) -> impl Future<Output = Result<(), Error>> + Send {
-            self.output.lock().unwrap().push(String::from_utf8_lossy(bytes).into_owned());
-            async { Ok(()) }
-        }
-
-        async fn read_raw_bytes(&mut self, _buf: &mut [u8]) -> Result<usize, Error> {
-            Ok(0)
-        }
-
-        fn set_raw(&mut self, _raw: bool) {}
-        fn unread(&mut self, _bytes: &[u8]) {}
     }
 
     /// Create a GatewayMode with connected channels.
@@ -352,10 +309,11 @@ mod tests {
     async fn setup_connected_proceeds_to_relay() {
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = GatewayMode::new(event_rx, cmd_tx);
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         // Send Connected, then /B in relay phase to exit cleanly.
@@ -363,17 +321,17 @@ mod tests {
 
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            user_tx.send("/B".into()).await.unwrap();
+            user.send(bytes::Bytes::from("/B\r")).await.unwrap();
             // Keep event_tx alive so event_rx doesn't close before
             // /B is processed (avoids select non-determinism).
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             drop(event_tx);
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert_eq!(output[0], "Connected\n");
     }
 
@@ -381,24 +339,25 @@ mod tests {
     async fn setup_connect_failed_returns_to_node() {
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = GatewayMode::new(event_rx, cmd_tx);
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         event_tx.send(SessionEvent::ConnectFailed { reason: "No route".into() }).await.unwrap();
 
-        // Keep user_tx alive so read_line pends.
+        // Keep the feed alive so read_line pends.
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            drop(user_tx);
+            drop(user);
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert_eq!(output[0], "Connect failed: No route\n");
     }
 
@@ -408,7 +367,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["/B"]);
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
         // Should have sent a disconnect command.
@@ -422,7 +381,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["/bye"]);
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
         let cmd = cmd_rx.try_recv().unwrap();
@@ -433,24 +392,25 @@ mod tests {
     async fn setup_remote_disconnect_returns_to_node() {
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = GatewayMode::new(event_rx, cmd_tx);
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         event_tx.send(SessionEvent::Disconnected(Close::normal())).await.unwrap();
 
-        // Keep user_tx alive so read_line pends (not immediately ready).
+        // Keep the feed alive so read_line pends (not immediately ready).
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            drop(user_tx);
+            drop(user);
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert_eq!(output[0], "Disconnected by remote\n");
     }
 
@@ -458,10 +418,11 @@ mod tests {
     async fn a_circuit_the_engine_closed_tells_the_operator_why() {
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = GatewayMode::new(event_rx, cmd_tx);
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         let close =
@@ -470,13 +431,13 @@ mod tests {
 
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            drop(user_tx);
+            drop(user);
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert_eq!(output[0], "Disconnected: link failure: T1 retries exhausted\n");
     }
 
@@ -484,10 +445,11 @@ mod tests {
     async fn setup_data_before_connected_relayed() {
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = GatewayMode::new(event_rx, cmd_tx);
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         // Data arrives before Connected (e.g., banner from remote).
@@ -497,16 +459,16 @@ mod tests {
         // After setup, send /B to exit relay.
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            user_tx.send("/B".into()).await.unwrap();
+            user.send(bytes::Bytes::from("/B\r")).await.unwrap();
             // Keep event_tx alive until /B is processed.
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             drop(event_tx);
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert_eq!(output[0], "Welcome\n");
         assert_eq!(output[1], "Connected\n");
     }
@@ -515,26 +477,27 @@ mod tests {
     async fn setup_user_input_forwarded() {
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = GatewayMode::new(event_rx, cmd_tx);
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         // User types something, then Connected arrives, then /B.
-        user_tx.send("Hello".into()).await.unwrap();
+        user.send(bytes::Bytes::from("Hello\r")).await.unwrap();
 
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             event_tx.send(SessionEvent::Connected).await.unwrap();
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            user_tx.send("/B".into()).await.unwrap();
+            user.send(bytes::Bytes::from("/B\r")).await.unwrap();
             // Keep event_tx alive until /B is processed.
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             drop(event_tx);
         });
 
-        mode.run(&mut io, &mut state).await;
+        mode.run(io.tty(), &mut state).await;
 
         // User input should have been forwarded as data with trailing CR.
         let cmd = cmd_rx.try_recv().unwrap();
@@ -550,25 +513,26 @@ mod tests {
     async fn setup_station_gone_returns_to_node() {
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = GatewayMode::new(event_rx, cmd_tx);
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         // Drop event_tx — station is gone.
         drop(event_tx);
 
-        // Keep user_tx alive so read_line pends.
+        // Keep the feed alive so read_line pends.
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            drop(user_tx);
+            drop(user);
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert_eq!(output[0], "Station gone\n");
     }
 
@@ -578,10 +542,11 @@ mod tests {
     async fn relay_slash_b_returns_to_node() {
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = GatewayMode::new(event_rx, cmd_tx);
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         // Establish connection, then /B.
@@ -589,14 +554,14 @@ mod tests {
 
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            user_tx.send("/B".into()).await.unwrap();
+            user.send(bytes::Bytes::from("/B\r")).await.unwrap();
             // Keep event_tx alive so event_rx doesn't close before
             // /B is processed (avoids select non-determinism).
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             drop(event_tx);
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
         // Should have sent a disconnect command.
@@ -608,10 +573,11 @@ mod tests {
     async fn relay_data_forwarded_both_directions() {
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = GatewayMode::new(event_rx, cmd_tx);
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         // Establish connection.
@@ -627,19 +593,19 @@ mod tests {
                 .unwrap();
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             // User sends data.
-            user_tx.send("Hello from user".into()).await.unwrap();
+            user.send(bytes::Bytes::from("Hello from user\r")).await.unwrap();
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             // Exit cleanly.
-            user_tx.send("/B".into()).await.unwrap();
+            user.send(bytes::Bytes::from("/B\r")).await.unwrap();
             // Keep event_tx alive until /B is processed.
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             drop(event_tx);
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         // First output: "Connected\n", second: remote data.
         assert!(output.contains(&"Connected\n".to_string()));
         assert!(output.contains(&"Hello from remote\n".to_string()));
@@ -658,10 +624,11 @@ mod tests {
     async fn relay_remote_disconnect_returns_to_node() {
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = GatewayMode::new(event_rx, cmd_tx);
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         // Establish connection, then remote disconnects.
@@ -672,13 +639,13 @@ mod tests {
             event_tx.send(SessionEvent::Disconnected(Close::normal())).await.unwrap();
             // Keep user_tx alive so IO doesn't error.
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            drop(user_tx);
+            drop(user);
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert!(output.contains(&"Disconnected by remote\n".to_string()));
     }
 
@@ -686,10 +653,11 @@ mod tests {
     async fn a_reset_tells_the_operator_and_the_relay_goes_on() {
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = GatewayMode::new(event_rx, cmd_tx);
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         event_tx.send(SessionEvent::Connected).await.unwrap();
@@ -701,14 +669,14 @@ mod tests {
             event_tx.send(SessionEvent::Data(Bytes::from("still here\n"))).await.unwrap();
             event_tx.send(SessionEvent::Disconnected(Close::normal())).await.unwrap();
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            drop(user_tx);
+            drop(user);
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
         assert_eq!(
-            io.take_output(),
+            io.take_output().await,
             vec![
                 "Connected\n".to_owned(),
                 "Reset by remote\n".to_owned(),
@@ -722,10 +690,11 @@ mod tests {
     async fn relay_station_gone_returns_to_node() {
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = GatewayMode::new(event_rx, cmd_tx);
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         // Establish connection, then station gone (channel closes).
@@ -737,13 +706,13 @@ mod tests {
             drop(event_tx);
             // Keep user_tx alive.
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            drop(user_tx);
+            drop(user);
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert!(output.contains(&"Station gone\n".to_string()));
     }
 
@@ -752,13 +721,13 @@ mod tests {
     #[tokio::test]
     async fn disconnect_on_io_exhaustion() {
         let (mut mode, _event_tx, mut cmd_rx) = make_gateway_mode();
-        // No input — MockIo returns Disconnected immediately.
-        // _event_tx kept alive so event_rx pends (not ready), ensuring
-        // read_line wins the select! uncontested.
-        let mut io = MockIo::new();
+        // The caller hung up, so the read disconnects.  _event_tx is
+        // kept alive so event_rx pends and read wins the select!
+        // uncontested.
+        let mut io = MockIo::with_input(vec![]);
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, None);
         // Should have sent disconnect.
@@ -788,27 +757,28 @@ mod tests {
     async fn setup_timeout_returns_to_node() {
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = GatewayMode::new(event_rx, cmd_tx);
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = expired_state();
 
         // Keep channels alive so the timeout branch wins the select.
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             drop(event_tx);
-            drop(user_tx);
+            drop(user);
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(
             result,
             Some(Next::Node),
             "setup timeout should return to node prompt, not kill the session",
         );
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert!(output.iter().any(|s| s.contains("Timeout")), "should show timeout: {output:?}");
     }
 
@@ -817,10 +787,11 @@ mod tests {
     async fn relay_timeout_returns_to_node() {
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = GatewayMode::new(event_rx, cmd_tx);
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         // Establish connection first.
@@ -834,17 +805,17 @@ mod tests {
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             drop(event_tx);
-            drop(user_tx);
+            drop(user);
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(
             result,
             Some(Next::Node),
             "relay timeout should return to node prompt, not kill the session",
         );
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert!(output.iter().any(|s| s.contains("Timeout")), "should show timeout: {output:?}");
     }
 
@@ -855,7 +826,7 @@ mod tests {
         let (mut mode, _event_tx, _cmd_rx) = make_gateway_mode();
         let mut io = MockIo::new();
 
-        mode.suspend(&mut io);
+        mode.suspend(io.tty());
         // No panic, no side effects.
     }
 }

@@ -764,19 +764,17 @@ fn convert_line_endings<'a>(data: &'a [u8], mode: Mode, ending: LineEnding) -> C
     Cow::Owned(out)
 }
 
-// ── TtyIo: session::Io adapter ──────────────────────────────────
+// ── Tty: the session's handle ──────────────────────────────────
 
 /// Maximum line length for `read_line` before the TTY errors.
 const MAX_LINE: usize = 4096;
 
-/// Compatibility adapter implementing [`session::Io`] over a TTY.
+/// What a session holds: the read half, which only it has, and the
+/// write half, which it can hand out.
 ///
-/// Bridges the sync `set_raw` / `unread` methods to the TTY's async
-/// channel interface by deferring state changes to the next read or
-/// write.
-/// Enables incremental transport migration: each transport can switch
-/// to the TTY while sessions still use the [`session::Io`] trait.
-pub struct TtyIo {
+/// [`writer`](Tty::writer) is what the split is for: a clone reaches
+/// the session while it is blocked in [`read_line`](Tty::read_line).
+pub struct Tty {
     reader: TtyReader,
     writer: TtyWriter,
     /// Whether the session considers itself in raw mode.
@@ -785,16 +783,22 @@ pub struct TtyIo {
     tty_raw: bool,
     /// Echo policy to restore when leaving raw mode.
     cooked_echo: Option<EchoPolicy>,
-    /// Bytes pushed back via [`session::Io::unread`].
+    /// Bytes pushed back via [`Tty::unread`].
     unread_buf: Vec<u8>,
 }
 
-impl TtyIo {
+impl Tty {
     pub async fn flush(&self) -> Result<(), session::Error> {
         self.writer.flush().await.map_err(map_write_err)
     }
 
-    /// Create an adapter from a TTY reader/writer pair.
+    /// A clone of the write half, which reaches this session while
+    /// it is blocked reading.
+    pub fn writer(&self) -> TtyWriter {
+        self.writer.clone()
+    }
+
+    /// Build one from a TTY reader/writer pair.
     ///
     /// `echo` is the echo policy used in cooked mode; it is saved
     /// and restored across raw/cooked transitions.
@@ -825,8 +829,8 @@ impl TtyIo {
     }
 }
 
-impl session::Io for TtyIo {
-    async fn read_line(&mut self) -> Result<Bytes, session::Error> {
+impl Tty {
+    pub async fn read_line(&mut self) -> Result<Bytes, session::Error> {
         self.raw = false;
         self.sync_mode().await?;
 
@@ -845,17 +849,17 @@ impl session::Io for TtyIo {
         }
     }
 
-    async fn send(&mut self, text: &str) -> Result<(), session::Error> {
+    pub async fn send(&mut self, text: &str) -> Result<(), session::Error> {
         self.sync_mode().await?;
         self.writer.write_str(text).await.map_err(map_write_err)
     }
 
-    async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), session::Error> {
+    pub async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), session::Error> {
         self.sync_mode().await?;
         self.writer.write(Bytes::copy_from_slice(bytes)).await.map_err(map_write_err)
     }
 
-    async fn read_raw_bytes(&mut self, buf: &mut [u8]) -> Result<usize, session::Error> {
+    pub async fn read_raw_bytes(&mut self, buf: &mut [u8]) -> Result<usize, session::Error> {
         self.raw = true;
         self.sync_mode().await?;
 
@@ -878,11 +882,11 @@ impl session::Io for TtyIo {
         }
     }
 
-    fn set_raw(&mut self, raw: bool) {
+    pub fn set_raw(&mut self, raw: bool) {
         self.raw = raw;
     }
 
-    fn unread(&mut self, bytes: &[u8]) {
+    pub fn unread(&mut self, bytes: &[u8]) {
         let mut combined = bytes.to_vec();
         combined.append(&mut self.unread_buf);
         self.unread_buf = combined;
@@ -907,7 +911,7 @@ fn map_write_err(e: WriteError) -> session::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::apps::session;
+
     use std::sync::{Arc, Mutex};
 
     /// Test network handle that records all writes.
@@ -1583,7 +1587,7 @@ mod tests {
         }
     }
 
-    // ── TtyIo adapter tests ─────────────────────────────────────
+    // ── Tty adapter tests ─────────────────────────────────────
 
     #[tokio::test]
     async fn tty_io_read_line() {
@@ -1597,10 +1601,10 @@ mod tests {
             net,
         );
 
-        let mut io = TtyIo::new(reader, writer, Some(EchoPolicy::Character));
+        let mut io = Tty::new(reader, writer, Some(EchoPolicy::Character));
 
         feed_tx.send(Bytes::from_static(b"hello\r")).await.unwrap();
-        let line = session::Io::read_line(&mut io).await.unwrap();
+        let line = io.read_line().await.unwrap();
         assert_eq!(&line[..], b"hello");
     }
 
@@ -1610,9 +1614,9 @@ mod tests {
         let (reader, writer, _feed_tx) =
             spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
-        let mut io = TtyIo::new(reader, writer, None);
+        let mut io = Tty::new(reader, writer, None);
 
-        session::Io::send(&mut io, "hello\nworld\n").await.unwrap();
+        io.send("hello\nworld\n").await.unwrap();
         tokio::task::yield_now().await;
         tokio::task::yield_now().await;
 
@@ -1625,9 +1629,9 @@ mod tests {
         let (reader, writer, _feed_tx) =
             spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
-        let mut io = TtyIo::new(reader, writer, None);
+        let mut io = Tty::new(reader, writer, None);
 
-        session::Io::send_raw(&mut io, b"\x01\x02\n\x03").await.unwrap();
+        io.send_raw(b"\x01\x02\n\x03").await.unwrap();
         tokio::task::yield_now().await;
         tokio::task::yield_now().await;
 
@@ -1640,11 +1644,11 @@ mod tests {
         let (reader, writer, feed_tx) =
             spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
-        let mut io = TtyIo::new(reader, writer, None);
+        let mut io = Tty::new(reader, writer, None);
 
         feed_tx.send(Bytes::from_static(b"\x01\x02\x03")).await.unwrap();
         let mut buf = [0u8; 10];
-        let n = session::Io::read_raw_bytes(&mut io, &mut buf).await.unwrap();
+        let n = io.read_raw_bytes(&mut buf).await.unwrap();
         assert_eq!(&buf[..n], b"\x01\x02\x03");
     }
 
@@ -1654,17 +1658,17 @@ mod tests {
         let (reader, writer, feed_tx) =
             spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
-        let mut io = TtyIo::new(reader, writer, None);
+        let mut io = Tty::new(reader, writer, None);
 
         // Read raw bytes.
         feed_tx.send(Bytes::from_static(b"\x01\x02")).await.unwrap();
         let mut buf = [0u8; 10];
-        let n = session::Io::read_raw_bytes(&mut io, &mut buf).await.unwrap();
+        let n = io.read_raw_bytes(&mut buf).await.unwrap();
         assert_eq!(&buf[..n], b"\x01\x02");
 
         // Unread some bytes — they should come back on next raw read.
-        session::Io::unread(&mut io, b"\x03\x04");
-        let n = session::Io::read_raw_bytes(&mut io, &mut buf).await.unwrap();
+        io.unread(b"\x03\x04");
+        let n = io.read_raw_bytes(&mut buf).await.unwrap();
         assert_eq!(&buf[..n], b"\x03\x04");
     }
 
@@ -1674,20 +1678,20 @@ mod tests {
         let (reader, writer, feed_tx) =
             spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
-        let mut io = TtyIo::new(reader, writer, None);
+        let mut io = Tty::new(reader, writer, None);
 
         // Read a line.
         feed_tx.send(Bytes::from_static(b"first\rsecond\r")).await.unwrap();
-        let line = session::Io::read_line(&mut io).await.unwrap();
+        let line = io.read_line().await.unwrap();
         assert_eq!(line, "first");
 
         // Unread a complete line (with \n terminator for the TTY).
-        session::Io::unread(&mut io, b"pushed\n");
-        let line = session::Io::read_line(&mut io).await.unwrap();
+        io.unread(b"pushed\n");
+        let line = io.read_line().await.unwrap();
         assert_eq!(line, "pushed");
 
         // The original second line should still be available.
-        let line = session::Io::read_line(&mut io).await.unwrap();
+        let line = io.read_line().await.unwrap();
         assert_eq!(line, "second");
     }
 
@@ -1703,22 +1707,22 @@ mod tests {
             net,
         );
 
-        let mut io = TtyIo::new(reader, writer, Some(EchoPolicy::Character));
+        let mut io = Tty::new(reader, writer, Some(EchoPolicy::Character));
 
         // Switch to raw — echo should be suppressed.
-        session::Io::set_raw(&mut io, true);
+        io.set_raw(true);
         feed_tx.send(Bytes::from_static(b"raw")).await.unwrap();
         let mut buf = [0u8; 10];
-        let n = session::Io::read_raw_bytes(&mut io, &mut buf).await.unwrap();
+        let n = io.read_raw_bytes(&mut buf).await.unwrap();
         assert_eq!(&buf[..n], b"raw");
 
         // No echo in raw mode.
         assert!(writes.lock().unwrap().is_empty());
 
         // Switch back to cooked — echo should be restored.
-        session::Io::set_raw(&mut io, false);
+        io.set_raw(false);
         feed_tx.send(Bytes::from_static(b"cooked\r")).await.unwrap();
-        let line = session::Io::read_line(&mut io).await.unwrap();
+        let line = io.read_line().await.unwrap();
         assert_eq!(line, "cooked");
 
         // Character echo active again: "cooked" + CRLF.
@@ -1730,19 +1734,19 @@ mod tests {
         let (net, writes, raw_flag) = MockNetwork::new();
         let (reader, writer, feed_tx) =
             spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
-        let mut io = TtyIo::new(reader, writer, None);
+        let mut io = Tty::new(reader, writer, None);
 
-        session::Io::set_raw(&mut io, true);
+        io.set_raw(true);
         feed_tx.send(Bytes::from_static(b"\x01")).await.unwrap();
         let mut buf = [0u8; 10];
-        let _ = session::Io::read_raw_bytes(&mut io, &mut buf).await.unwrap();
+        let _ = io.read_raw_bytes(&mut buf).await.unwrap();
         assert!(*raw_flag.lock().unwrap());
         writes.lock().unwrap().clear();
 
         // Back to cooked, then written to with no read in between: the
         // line ending is converted, which it is not in raw mode.
-        session::Io::set_raw(&mut io, false);
-        session::Io::send(&mut io, "cancelled\n").await.unwrap();
+        io.set_raw(false);
+        io.send("cancelled\n").await.unwrap();
         tokio::task::yield_now().await;
         tokio::task::yield_now().await;
         assert_eq!(all_writes(&writes), b"cancelled\r\n");
@@ -1755,17 +1759,17 @@ mod tests {
         let (reader, writer, feed_tx) =
             spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
-        let mut io = TtyIo::new(reader, writer, None);
+        let mut io = Tty::new(reader, writer, None);
 
         // set_raw is sync and deferred — the network handle isn't
         // notified until the next read or write.
-        session::Io::set_raw(&mut io, true);
+        io.set_raw(true);
         assert!(!*raw_flag.lock().unwrap());
 
         // The read triggers the mode switch.
         feed_tx.send(Bytes::from_static(b"\x01")).await.unwrap();
         let mut buf = [0u8; 10];
-        let _ = session::Io::read_raw_bytes(&mut io, &mut buf).await.unwrap();
+        let _ = io.read_raw_bytes(&mut buf).await.unwrap();
         assert!(*raw_flag.lock().unwrap());
     }
 

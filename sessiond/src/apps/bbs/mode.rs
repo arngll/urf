@@ -16,8 +16,9 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::apps::StoreHandles;
+use crate::apps::session::State;
 use crate::apps::session::mode::{AppModeFactory, AppModeFuture, Mode, Next};
-use crate::apps::session::{Io, State};
+use crate::apps::tty::Tty;
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::BbsConfig;
 use crate::mail::fbb::sid;
@@ -33,16 +34,16 @@ use crate::apps::node::Response;
 /// Registered only when the BBS is configured — the `config` argument
 /// is the proof.  Each session gets its own [`Bbs`] controller opened
 /// for the authenticated callsign.
-pub(crate) fn factory<I: Io>(
+pub(crate) fn factory(
     stores: &StoreHandles,
     forward: ForwardHandle,
     config: BbsConfig,
     auth: crate::apps::auth::AuthService,
-) -> AppModeFactory<I> {
+) -> AppModeFactory {
     let messages = stores.messages.clone();
     let profiles = stores.profiles.clone();
     let wp = stores.wp.clone();
-    Box::new(move |state| -> AppModeFuture<I> {
+    Box::new(move |state| -> AppModeFuture {
         let id = state.id.clone();
         let authenticated_sysop = state.sysop;
         let auth = auth.clone();
@@ -72,7 +73,7 @@ pub(crate) fn factory<I: Io>(
                 config,
             );
             let mode = BbsMode::new(TextUi::new(bbs, caller));
-            Some(Box::new(mode) as Box<dyn Mode<I>>)
+            Some(Box::new(mode) as Box<dyn Mode>)
         })
     })
 }
@@ -108,13 +109,13 @@ impl BbsMode {
     ///
     /// Returns `Ok(line)` on success, or a mode transition:
     /// `None` for disconnect/timeout (end session).
-    async fn read_line<I: Io>(io: &mut I, state: &mut State) -> Result<String, Option<Next>> {
+    async fn read_line(tty: &mut Tty, state: &mut State) -> Result<String, Option<Next>> {
         let deadline = state.remaining_idle_time();
-        match tokio::time::timeout(deadline, io.read_line()).await {
+        match tokio::time::timeout(deadline, tty.read_line()).await {
             Ok(Ok(line)) => Ok(String::from_utf8_lossy(&line).into_owned()),
             Ok(Err(_)) => Err(None), // IO error → disconnect
             Err(_elapsed) => {
-                let _ = io.send("Timeout\n").await;
+                let _ = tty.send("Timeout\n").await;
                 Err(None) // idle timeout → disconnect
             }
         }
@@ -124,11 +125,11 @@ impl BbsMode {
     ///
     /// Sends all responses to the user.  Returns `Some(next)` if
     /// the mode should transition, or `None` to continue the loop.
-    async fn say<I: Io>(io: &mut I, responses: Vec<Response>) -> Result<(), Option<Next>> {
+    async fn say(tty: &mut Tty, responses: Vec<Response>) -> Result<(), Option<Next>> {
         for resp in responses {
             match resp {
                 Response::Output(text) => {
-                    if io.send(&text).await.is_err() {
+                    if tty.send(&text).await.is_err() {
                         return Err(None);
                     }
                 }
@@ -139,14 +140,14 @@ impl BbsMode {
         Ok(())
     }
 
-    async fn next_line<I: Io>(
+    async fn next_line(
         &mut self,
-        io: &mut I,
+        tty: &mut Tty,
         state: &mut State,
     ) -> Result<String, Option<Next>> {
         let line = if self.stage == Stage::Offered {
             let open_for = self.ui.offer().open_for;
-            match tokio::time::timeout(open_for, Self::read_line(io, state)).await {
+            match tokio::time::timeout(open_for, Self::read_line(tty, state)).await {
                 Ok(line) => line?,
                 Err(_elapsed) => {
                     log::info!("BBS {}: did not answer our SID", state.id);
@@ -154,18 +155,18 @@ impl BbsMode {
                 }
             }
         } else {
-            Self::read_line(io, state).await?
+            Self::read_line(tty, state).await?
         };
         state.touch();
         Ok(line)
     }
 
-    async fn command_loop<I: Io>(&mut self, io: &mut I, state: &mut State) -> Option<Next> {
+    async fn command_loop(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
         loop {
-            if io.send(&self.ui.prompt()).await.is_err() {
+            if tty.send(&self.ui.prompt()).await.is_err() {
                 return None;
             }
-            let line = match self.next_line(io, state).await {
+            let line = match self.next_line(tty, state).await {
                 Ok(l) => l,
                 Err(transition) => return transition,
             };
@@ -183,13 +184,13 @@ impl BbsMode {
             }
 
             let responses = self.ui.process_line(line.trim(), state).await;
-            if let Err(transition) = Self::say(io, responses).await {
+            if let Err(transition) = Self::say(tty, responses).await {
                 return transition;
             }
             if let Some(collect) = self.ui.to_collect() {
                 let collected = match collect {
-                    Collect::Message(composition) => self.compose(io, state, *composition).await,
-                    Collect::Definition(definition) => self.define(io, state, *definition).await,
+                    Collect::Message(composition) => self.compose(tty, state, *composition).await,
+                    Collect::Definition(definition) => self.define(tty, state, *definition).await,
                 };
                 if let Err(transition) = collected {
                     return transition;
@@ -198,93 +199,93 @@ impl BbsMode {
         }
     }
 
-    async fn compose<I: Io>(
+    async fn compose(
         &mut self,
-        io: &mut I,
+        tty: &mut Tty,
         state: &mut State,
         composition: Composition,
     ) -> Result<(), Option<Next>> {
         let subject = match &composition.subject {
             Some(subject) => subject.clone(),
             None => loop {
-                if io.send("Subject:\n").await.is_err() {
+                if tty.send("Subject:\n").await.is_err() {
                     return Err(None);
                 }
-                let line = self.next_line(io, state).await?;
+                let line = self.next_line(tty, state).await?;
                 let subject = line.trim().to_owned();
                 if !subject.is_empty() {
                     break subject;
                 }
-                if io.send("Subject cannot be empty\n").await.is_err() {
+                if tty.send("Subject cannot be empty\n").await.is_err() {
                     return Err(None);
                 }
             },
         };
 
-        if io.send("Enter message body. /EX to send, /ABORT to cancel.\n").await.is_err() {
+        if tty.send("Enter message body. /EX to send, /ABORT to cancel.\n").await.is_err() {
             return Err(None);
         }
         let mut lines: Vec<String> = Vec::new();
         let mut total = 0usize;
         loop {
-            let line = self.next_line(io, state).await?;
+            let line = self.next_line(tty, state).await?;
             let trimmed = line.trim();
             let upper = trimmed.to_ascii_uppercase();
 
             if upper == "/EX" || trimmed == "\x1A" {
                 let body = lines.join("\n");
                 let said = self.ui.store_message(&composition, &subject, &body).await;
-                return Self::say(io, said).await;
+                return Self::say(tty, said).await;
             }
             if upper == "/ABORT" {
-                return Self::say(io, vec![Response::Output("Message aborted.\n".into())]).await;
+                return Self::say(tty, vec![Response::Output("Message aborted.\n".into())]).await;
             }
 
             total += line.len() + 1;
             if total > MAX_BODY_BYTES {
                 let said = vec![Response::Output("Message too large — aborted.\n".into())];
-                return Self::say(io, said).await;
+                return Self::say(tty, said).await;
             }
             lines.push(line);
         }
     }
 
-    async fn define<I: Io>(
+    async fn define(
         &mut self,
-        io: &mut I,
+        tty: &mut Tty,
         state: &mut State,
         mut definition: crate::apps::command::macros::Definition,
     ) -> Result<(), Option<Next>> {
         loop {
-            let line = self.next_line(io, state).await?;
+            let line = self.next_line(tty, state).await?;
             match self.ui.defining(&mut definition, line.trim()) {
                 Collected::More => {}
-                Collected::Said(said) => Self::say(io, said).await?,
-                Collected::Done(said) => return Self::say(io, said).await,
+                Collected::Said(said) => Self::say(tty, said).await?,
+                Collected::Done(said) => return Self::say(tty, said).await,
             }
         }
     }
 }
 
-impl<I: Io> Mode<I> for BbsMode {
+impl Mode for BbsMode {
     fn run<'a>(
         &'a mut self,
-        io: &'a mut I,
+        tty: &'a mut Tty,
         state: &'a mut State,
     ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
         Box::pin(async move {
             if self.stage == Stage::Greeting {
                 self.stage = Stage::Offered;
-                if io.send(&self.ui.welcome()).await.is_err() {
+                if tty.send(&self.ui.welcome()).await.is_err() {
                     return None;
                 }
             }
 
-            self.command_loop(io, state).await
+            self.command_loop(tty, state).await
         })
     }
 
-    fn suspend(&mut self, _io: &mut I) {
+    fn suspend(&mut self, _tty: &mut Tty) {
         // BBS is line-oriented — no unconsumed bytes to push back.
     }
 }
@@ -357,7 +358,7 @@ mod tests {
             &stores.profiles,
             &stores.wp,
         );
-        let make = factory::<MockIo>(&stores, forward, make_bbs_config(), ts.auth.clone());
+        let make = factory(&stores, forward, make_bbs_config(), ts.auth.clone());
         let mut state = test_state();
 
         let mode = make(&state).await;
@@ -366,7 +367,7 @@ mod tests {
         // The constructed mode runs: /B returns to node.
         let mut mode = mode.unwrap();
         let mut io = MockIo::with_input(vec!["/B"]);
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, Some(Next::Node));
     }
 
@@ -379,14 +380,14 @@ mod tests {
             &stores.profiles,
             &stores.wp,
         );
-        let make = factory::<MockIo>(&stores, forward, make_bbs_config(), ts.auth.clone());
+        let make = factory(&stores, forward, make_bbs_config(), ts.auth.clone());
 
         for (caller, prompt) in [("W1AW", "W1AW BBS>\n"), ("KZ2X", "KZ2X BBS> ")] {
             let mut state = State::new(id(caller), Proven::nothing(), id("N7LEM"));
             let mut mode = make(&state).await.expect("a BBS");
             let mut io = MockIo::with_input(vec!["/B"]);
-            mode.run(&mut io, &mut state).await;
-            assert_eq!(io.take_output()[1], prompt, "{caller}");
+            mode.run(io.tty(), &mut state).await;
+            assert_eq!(io.take_output().await[1], prompt, "{caller}");
         }
     }
 
@@ -399,10 +400,10 @@ mod tests {
         let mut io = MockIo::with_input(vec!["/B"]);
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         // First output should be the welcome (contains SID).
         assert!(output[0].contains("[noded-"), "expected SID in welcome, got: {}", output[0]);
         assert!(
@@ -421,14 +422,14 @@ mod tests {
 
         // First run: /B returns to node.
         let mut io = MockIo::with_input(vec!["/B"]);
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, Some(Next::Node));
 
         // Second run (resume): no welcome, straight to command loop.
         let mut io = MockIo::with_input(vec!["/B"]);
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         // On resume, no welcome — should NOT contain SID.
         for line in &output {
             assert!(!line.contains("[noded-"), "resume should not re-send welcome, got: {line}");
@@ -446,8 +447,8 @@ mod tests {
         let mut state = test_state();
         let mut io =
             MockIo::with_input(vec!["S VK2DOT", "Hello there", "Line 1", "Line 2", "/EX", "/B"]);
-        assert_eq!(mode.run(&mut io, &mut state).await, Some(Next::Node));
-        let output = io.take_output().join("");
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        let output = io.take_output().await.join("");
         assert!(output.contains("Subject:\n"), "the subject was never asked for: {output:?}");
         assert!(
             output.contains("Enter message body. /EX to send, /ABORT to cancel.\n"),
@@ -462,8 +463,8 @@ mod tests {
         let mut state = test_state();
         let mut io =
             MockIo::with_input(vec!["S VK2DOT", "Subject", "Line 1", "Line 2", "/EX", "/B"]);
-        mode.run(&mut io, &mut state).await;
-        let prompts = io.take_output().iter().filter(|s| *s == "N7LEM BBS> ").count();
+        mode.run(io.tty(), &mut state).await;
+        let prompts = io.take_output().await.iter().filter(|s| *s == "N7LEM BBS> ").count();
         assert_eq!(
             prompts, 2,
             "one prompt for SEND and one for the line after the message, and none between"
@@ -475,8 +476,8 @@ mod tests {
         let mut mode = make_bbs_mode();
         let mut state = test_state();
         let mut io = MockIo::with_input(vec!["S VK2DOT", "Subject", "Some text", "/ABORT", "/B"]);
-        mode.run(&mut io, &mut state).await;
-        let output = io.take_output().join("");
+        mode.run(io.tty(), &mut state).await;
+        let output = io.take_output().await.join("");
         assert!(output.contains("Message aborted.\n"), "{output:?}");
         assert!(!output.contains("saved"), "an abandoned message was stored: {output:?}");
     }
@@ -486,8 +487,8 @@ mod tests {
         let mut mode = make_bbs_mode();
         let mut state = test_state();
         let mut io = MockIo::with_input(vec!["S VK2DOT", "", "Real subject", "Body", "/EX", "/B"]);
-        mode.run(&mut io, &mut state).await;
-        let output = io.take_output().join("");
+        mode.run(io.tty(), &mut state).await;
+        let output = io.take_output().await.join("");
         assert!(output.contains("Subject cannot be empty\n"), "{output:?}");
         assert!(output.contains("saved"), "the message was not stored: {output:?}");
     }
@@ -500,7 +501,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["/B"]);
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, Some(Next::Node));
     }
 
@@ -510,7 +511,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["BYE"]);
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, None);
     }
 
@@ -520,7 +521,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["QUIT"]);
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, None);
     }
 
@@ -531,7 +532,7 @@ mod tests {
         let mut state = test_state();
         let t0 = tokio::time::Instant::now();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, None);
         assert_eq!(t0.elapsed(), std::time::Duration::from_secs(120));
@@ -543,7 +544,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["[FBB-7.00-FHB$]"]);
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(
             result,
             Some(Next::FbbRelay {
@@ -567,10 +568,10 @@ mod tests {
         let mut io = MockIo::with_input(vec!["", "/B"]);
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, Some(Next::Node));
 
-        let output = io.take_output();
+        let output = io.take_output().await;
         // After welcome + initial prompt, empty line produces another prompt.
         // welcome, prompt, prompt (from empty line), then exit.
         let prompt_count = output.iter().filter(|s| *s == "N7LEM BBS> ").count();
@@ -584,7 +585,7 @@ mod tests {
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, None);
     }
 
@@ -596,7 +597,7 @@ mod tests {
         let mut io = MockIo::new();
 
         // suspend should not panic or modify IO.
-        mode.suspend(&mut io);
+        mode.suspend(io.tty());
     }
 
     // ── State preservation across resume ────────────────────────
@@ -608,13 +609,13 @@ mod tests {
 
         // First run: list messages (sets last_listed), then /B.
         let mut io = MockIo::with_input(vec!["LM", "/B"]);
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, Some(Next::Node));
 
         // Second run (resume): list again — should not crash and
         // should reflect the same BBS session state.
         let mut io = MockIo::with_input(vec!["LM", "/B"]);
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, Some(Next::Node));
     }
 }

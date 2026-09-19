@@ -22,7 +22,8 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use crate::apps::fbb_receive::{self, FbbIo};
-use crate::apps::session::{Error, Io, State};
+use crate::apps::session::{Error, State};
+use crate::apps::tty::Tty;
 use crate::mail::fbb::sid::SidFlags;
 
 use super::{MailHandles, Mode, Next};
@@ -40,20 +41,20 @@ use super::{MailHandles, Mode, Next};
 /// A lost connection is the end of input to the FBB loop, where the
 /// session reports it as an error, so a disconnect becomes EOF and
 /// everything else stays an error.
-struct Bridge<'a, I: Io> {
-    io: &'a mut I,
+struct Bridge<'a> {
+    tty: &'a mut Tty,
     idle: Duration,
 }
 
-impl<'a, I: Io> Bridge<'a, I> {
-    fn new(io: &'a mut I, idle: Duration) -> Self {
-        Self { io, idle }
+impl<'a> Bridge<'a> {
+    fn new(tty: &'a mut Tty, idle: Duration) -> Self {
+        Self { tty, idle }
     }
 }
 
-impl<I: Io> FbbIo for Bridge<'_, I> {
+impl FbbIo for Bridge<'_> {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, io::Error> {
-        match tokio::time::timeout(self.idle, self.io.read_raw_bytes(buf)).await {
+        match tokio::time::timeout(self.idle, self.tty.read_raw_bytes(buf)).await {
             Ok(Ok(n)) => Ok(n),
             Ok(Err(Error::Disconnected)) => Ok(0),
             Ok(Err(e)) => Err(io::Error::other(e.to_string())),
@@ -64,7 +65,7 @@ impl<I: Io> FbbIo for Bridge<'_, I> {
     async fn send_line(&mut self, line: &str) -> Result<(), io::Error> {
         let mut out = line.as_bytes().to_vec();
         out.push(b'\r');
-        self.io.send_raw(&out).await.map_err(|e| io::Error::other(e.to_string()))
+        self.tty.send_raw(&out).await.map_err(|e| io::Error::other(e.to_string()))
     }
 }
 
@@ -84,16 +85,16 @@ impl FbbRelayMode {
     }
 }
 
-impl<I: Io> Mode<I> for FbbRelayMode {
+impl Mode for FbbRelayMode {
     fn run<'a>(
         &'a mut self,
-        io: &'a mut I,
+        tty: &'a mut Tty,
         state: &'a mut State,
     ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
         Box::pin(async move {
             let remote = state.id.to_string();
             let label = format!("BBS {remote}");
-            let mut bridge = Bridge::new(io, state.idle_limit());
+            let mut bridge = Bridge::new(tty, state.idle_limit());
             let outcome = fbb_receive::run_fbb_receive(
                 &mut bridge,
                 &label,
@@ -115,7 +116,7 @@ impl<I: Io> Mode<I> for FbbRelayMode {
         })
     }
 
-    fn suspend(&mut self, _io: &mut I) {
+    fn suspend(&mut self, _tty: &mut Tty) {
         // Ephemeral mode — nothing to preserve.
     }
 }
@@ -128,8 +129,8 @@ mod tests {
     #[tokio::test]
     async fn a_kill_character_in_a_block_is_data() {
         let mut io = MockIo::new();
-        io.push_input("FS Y\r\u{1}\u{15}\u{17}");
-        let mut bridge = Bridge::new(&mut io, Duration::from_secs(30));
+        io.push_bytes(b"FS Y\r\x01\x15\x17");
+        let mut bridge = Bridge::new(io.tty(), Duration::from_secs(30));
 
         let mut buf = [0u8; 16];
         let n = bridge.read(&mut buf).await.unwrap();
@@ -140,9 +141,9 @@ mod tests {
     async fn a_line_written_ends_in_an_explicit_cr() {
         let mut io = MockIo::new();
         {
-            let mut bridge = Bridge::new(&mut io, Duration::from_secs(30));
+            let mut bridge = Bridge::new(io.tty(), Duration::from_secs(30));
             bridge.send_line("FS Y").await.unwrap();
         }
-        assert_eq!(io.take_output(), vec!["FS Y\r".to_owned()]);
+        assert_eq!(io.take_output().await, vec!["FS Y\r".to_owned()]);
     }
 }

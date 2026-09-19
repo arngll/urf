@@ -66,7 +66,7 @@ pub struct HttpState {
     /// Machinery mode factory (terminal WebSocket).
     pub maker: session::mode::Maker,
     /// Application mode registry (terminal WebSocket).
-    pub app_modes: Arc<session::mode::AppModes<crate::apps::tty::TtyIo>>,
+    pub app_modes: Arc<session::mode::AppModes>,
     /// Authentication service for webmail login.
     pub auth: crate::apps::auth::AuthService,
 }

@@ -27,7 +27,8 @@ use crate::types::abtp::Key;
 use crate::types::station;
 
 use super::{MailHandles, Mode, Next};
-use crate::apps::session::{Io, State};
+use crate::apps::session::State;
+use crate::apps::tty::Tty;
 
 pub(super) struct AbtpMode {
     mail: MailHandles,
@@ -44,7 +45,7 @@ impl Frames {
         Self { decoder: CobsFrameDecoder, buf: BytesMut::new(), chunk: [0; 4096] }
     }
 
-    async fn next<I: Io>(&mut self, io: &mut I, idle: Duration) -> Option<Vec<u8>> {
+    async fn next(&mut self, tty: &mut Tty, idle: Duration) -> Option<Vec<u8>> {
         loop {
             match self.decoder.decode(&mut self.buf) {
                 Ok(Some(frame)) => return Some(frame),
@@ -54,7 +55,7 @@ impl Frames {
                     return None;
                 }
             }
-            let read = tokio::time::timeout(idle, io.read_raw_bytes(&mut self.chunk));
+            let read = tokio::time::timeout(idle, tty.read_raw_bytes(&mut self.chunk));
             match read.await {
                 Err(_elapsed) => {
                     warn!("ABTP: nothing heard for {idle:?}");
@@ -72,22 +73,22 @@ impl AbtpMode {
         Self { mail }
     }
 
-    async fn run_inner<I: Io>(&mut self, io: &mut I, state: &mut State) -> Option<Next> {
+    async fn run_inner(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
         let remote = state.id.clone();
         let idle = state.idle_limit();
         let mut frames = Frames::new();
-        let key = match self.identify(io, &remote, &mut frames, idle).await {
+        let key = match self.identify(tty, &remote, &mut frames, idle).await {
             Ok(key) => key,
             Err(reason) => {
                 warn!("ABTP {remote}: {reason}");
-                let _ = io.send_raw(&framing::encode(&handshake::refusal(&reason))).await;
+                let _ = tty.send_raw(&framing::encode(&handshake::refusal(&reason))).await;
                 return None;
             }
         };
         info!("ABTP {remote}: authenticated");
         let mut inbound = Inbound::new(*key.as_bytes());
 
-        while let Some(frame) = frames.next(io, idle).await {
+        while let Some(frame) = frames.next(tty, idle).await {
             let steps = match inbound.on_frame(&frame) {
                 Ok(steps) => steps,
                 Err(e) => {
@@ -110,7 +111,7 @@ impl AbtpMode {
                     }
                 };
                 for frame in out {
-                    if io.send_raw(&framing::encode(&frame)).await.is_err() {
+                    if tty.send_raw(&framing::encode(&frame)).await.is_err() {
                         return None;
                     }
                 }
@@ -119,14 +120,14 @@ impl AbtpMode {
         None
     }
 
-    async fn identify<I: Io>(
+    async fn identify(
         &self,
-        io: &mut I,
+        tty: &mut Tty,
         remote: &station::Id,
         frames: &mut Frames,
         idle: Duration,
     ) -> Result<Key, String> {
-        let frame = frames.next(io, idle).await.ok_or("the caller hung up before its hello")?;
+        let frame = frames.next(tty, idle).await.ok_or("the caller hung up before its hello")?;
         let hello = handshake::hello(&frame).map_err(|e| e.to_string())?;
         if hello.id() != remote {
             return Err(format!("the hello names {}, the caller is {remote}", hello.id()));
@@ -139,8 +140,8 @@ impl AbtpMode {
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("{remote} has no password here"))?;
         let frame = hello.challenge(&challenge.salt, &challenge.b_pub);
-        io.send_raw(&framing::encode(&frame)).await.map_err(|e| e.to_string())?;
-        let frame = frames.next(io, idle).await.ok_or("the caller hung up before its proof")?;
+        tty.send_raw(&framing::encode(&frame)).await.map_err(|e| e.to_string())?;
+        let frame = frames.next(tty, idle).await.ok_or("the caller hung up before its proof")?;
         let (a_pub, m1) = handshake::proof(&frame).map_err(|e| e.to_string())?;
         let proven = self
             .mail
@@ -150,7 +151,7 @@ impl AbtpMode {
             .map_err(|e| e.to_string())?
             .ok_or_else(|| handshake::Error::BadProof.to_string())?;
         let confirmation = handshake::confirmation(&proven.server_proof);
-        io.send_raw(&framing::encode(&confirmation)).await.map_err(|e| e.to_string())?;
+        tty.send_raw(&framing::encode(&confirmation)).await.map_err(|e| e.to_string())?;
         handshake::key(&proven.session_key).map_err(|e| e.to_string())
     }
 
@@ -195,21 +196,21 @@ impl AbtpMode {
     }
 }
 
-impl<I: Io> Mode<I> for AbtpMode {
+impl Mode for AbtpMode {
     fn run<'a>(
         &'a mut self,
-        io: &'a mut I,
+        tty: &'a mut Tty,
         state: &'a mut State,
     ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
         Box::pin(async move {
-            io.set_raw(true);
-            let result = self.run_inner(io, state).await;
-            io.set_raw(false);
+            tty.set_raw(true);
+            let result = self.run_inner(tty, state).await;
+            tty.set_raw(false);
             result
         })
     }
 
-    fn suspend(&mut self, _io: &mut I) {
+    fn suspend(&mut self, _tty: &mut Tty) {
         // Ephemeral mode — nothing to preserve.
     }
 }

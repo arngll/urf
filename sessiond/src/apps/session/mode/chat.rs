@@ -16,7 +16,8 @@ use std::pin::Pin;
 
 use tokio::sync::mpsc;
 
-use crate::apps::session::{Io, State};
+use crate::apps::session::State;
+use crate::apps::tty::Tty;
 
 use super::{Mode, Next};
 
@@ -61,11 +62,11 @@ impl ChatMode {
     ///
     /// Multiplexes between user input, incoming chat messages, and
     /// idle timeout using `tokio::select!`.
-    async fn relay<I: Io>(&mut self, io: &mut I, state: &mut State) -> Option<Next> {
+    async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
         loop {
             let idle_deadline = tokio::time::Instant::now() + state.remaining_idle_time();
             tokio::select! {
-                line = io.read_line() => {
+                line = tty.read_line() => {
                     match line {
                         Ok(line) => {
                             state.touch();
@@ -94,7 +95,7 @@ impl ChatMode {
                 msg = self.chat_rx.recv() => {
                     match msg {
                         Some(text) => {
-                            if io.send(&text).await.is_err() {
+                            if tty.send(&text).await.is_err() {
                                 return None;
                             }
                         }
@@ -103,7 +104,7 @@ impl ChatMode {
                 }
 
                 () = tokio::time::sleep_until(idle_deadline) => {
-                    let _ = io.send("Timeout\n").await;
+                    let _ = tty.send("Timeout\n").await;
                     return Some(Next::Node);
                 }
             }
@@ -111,25 +112,25 @@ impl ChatMode {
     }
 }
 
-impl<I: Io> Mode<I> for ChatMode {
+impl Mode for ChatMode {
     fn run<'a>(
         &'a mut self,
-        io: &'a mut I,
+        tty: &'a mut Tty,
         state: &'a mut State,
     ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
         Box::pin(async move {
             if self.first_entry {
                 self.first_entry = false;
-                if !self.welcome.is_empty() && io.send(&self.welcome).await.is_err() {
+                if !self.welcome.is_empty() && tty.send(&self.welcome).await.is_err() {
                     return None;
                 }
             }
 
-            self.relay(io, state).await
+            self.relay(tty, state).await
         })
     }
 
-    fn suspend(&mut self, _io: &mut I) {
+    fn suspend(&mut self, _tty: &mut Tty) {
         // Chat session stays active while in another mode.
         // Messages buffer in chat_rx until the user returns.
     }
@@ -139,12 +140,11 @@ impl<I: Io> Mode<I> for ChatMode {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
 
     use crate::types::station;
 
     use super::*;
-    use crate::apps::session::Error;
+
     use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
     use crate::apps::session::mode::Mode;
@@ -155,49 +155,6 @@ mod tests {
 
     fn test_state() -> State {
         State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"))
-    }
-
-    /// Channel-backed IO mock for `tokio::select!` tests.
-    ///
-    /// Unlike [`MockIo`] (which returns synchronously), this mock's
-    /// `read_line` pends until input is available — making
-    /// `tokio::select!` deterministic when other branches are ready.
-    struct ChannelIo {
-        input_rx: mpsc::Receiver<String>,
-        output: Arc<Mutex<Vec<String>>>,
-    }
-
-    impl ChannelIo {
-        fn new(input_rx: mpsc::Receiver<String>) -> Self {
-            Self { input_rx, output: Arc::new(Mutex::new(Vec::new())) }
-        }
-
-        fn take_output(&self) -> Vec<String> {
-            self.output.lock().unwrap().drain(..).collect()
-        }
-    }
-
-    impl Io for ChannelIo {
-        async fn read_line(&mut self) -> Result<bytes::Bytes, Error> {
-            self.input_rx.recv().await.map(bytes::Bytes::from).ok_or(Error::Disconnected)
-        }
-
-        fn send(&mut self, text: &str) -> impl Future<Output = Result<(), Error>> + Send {
-            self.output.lock().unwrap().push(text.to_string());
-            async { Ok(()) }
-        }
-
-        fn send_raw(&mut self, bytes: &[u8]) -> impl Future<Output = Result<(), Error>> + Send {
-            self.output.lock().unwrap().push(String::from_utf8_lossy(bytes).into_owned());
-            async { Ok(()) }
-        }
-
-        async fn read_raw_bytes(&mut self, _buf: &mut [u8]) -> Result<usize, Error> {
-            Ok(0)
-        }
-
-        fn set_raw(&mut self, _raw: bool) {}
-        fn unread(&mut self, _bytes: &[u8]) {}
     }
 
     /// Create a ChatMode with connected channels.
@@ -220,10 +177,10 @@ mod tests {
         let mut io = MockIo::with_input(vec!["/B"]);
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert_eq!(output[0], "Welcome to chat!\n");
     }
 
@@ -234,12 +191,12 @@ mod tests {
 
         // First run.
         let mut io = MockIo::with_input(vec!["/B"]);
-        mode.run(&mut io, &mut state).await;
+        mode.run(io.tty(), &mut state).await;
 
         // Second run (resume).
         let mut io = MockIo::with_input(vec!["/B"]);
-        mode.run(&mut io, &mut state).await;
-        let output = io.take_output();
+        mode.run(io.tty(), &mut state).await;
+        let output = io.take_output().await;
         for line in &output {
             assert_ne!(line, "Welcome!\n", "resume should not re-send welcome");
         }
@@ -253,7 +210,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["/B"]);
         let mut state = test_state();
 
-        assert_eq!(mode.run(&mut io, &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
     }
 
     #[tokio::test]
@@ -262,7 +219,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["/bye"]);
         let mut state = test_state();
 
-        assert_eq!(mode.run(&mut io, &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
     }
 
     #[tokio::test]
@@ -271,7 +228,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["/QUIT"]);
         let mut state = test_state();
 
-        assert_eq!(mode.run(&mut io, &mut state).await, None);
+        assert_eq!(mode.run(io.tty(), &mut state).await, None);
     }
 
     // ── Input forwarding tests ──────────────────────────────────
@@ -282,7 +239,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["Hello world", "/B"]);
         let mut state = test_state();
 
-        mode.run(&mut io, &mut state).await;
+        mode.run(io.tty(), &mut state).await;
 
         let forwarded = input_rx.try_recv().unwrap();
         assert_eq!(forwarded, "Hello world");
@@ -295,7 +252,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["/T General", "/B"]);
         let mut state = test_state();
 
-        mode.run(&mut io, &mut state).await;
+        mode.run(io.tty(), &mut state).await;
 
         let forwarded = input_rx.try_recv().unwrap();
         assert_eq!(forwarded, "/T General");
@@ -312,10 +269,11 @@ mod tests {
     async fn chat_message_delivered_to_user() {
         let (chat_tx, chat_rx) = mpsc::channel(16);
         let (input_tx, _input_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = ChatMode::new(chat_rx, input_tx, String::new());
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         // Buffer a chat message before starting the relay.
@@ -327,13 +285,13 @@ mod tests {
             // Give the relay loop time to deliver the message.
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             drop(chat_tx_clone);
-            user_tx.send("/B".into()).await.unwrap();
+            user.send(bytes::Bytes::from("/B\r")).await.unwrap();
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert_eq!(output, vec!["VK2DOT: Hello!\n"]);
     }
 
@@ -341,10 +299,11 @@ mod tests {
     async fn multiple_chat_messages_delivered() {
         let (chat_tx, chat_rx) = mpsc::channel(16);
         let (input_tx, _input_rx) = mpsc::channel(16);
-        let (user_tx, user_rx) = mpsc::channel(16);
+        let mut io = MockIo::new();
+        let user = io.feed();
 
         let mut mode = ChatMode::new(chat_rx, input_tx, String::new());
-        let mut io = ChannelIo::new(user_rx);
+
         let mut state = test_state();
 
         // Buffer two messages.
@@ -355,7 +314,7 @@ mod tests {
         // down.  Send /B after a delay to exit cleanly.
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            user_tx.send("/B".into()).await.unwrap();
+            user.send(bytes::Bytes::from("/B\r")).await.unwrap();
             // Keep chat_tx alive until after /B is processed —
             // dropping it immediately makes chat_rx return None,
             // racing with the /B in tokio::select!.
@@ -363,10 +322,10 @@ mod tests {
             drop(chat_tx);
         });
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert_eq!(output, vec!["VK2DOT: First\n", "N7LEM: Second\n"]);
     }
 
@@ -375,10 +334,10 @@ mod tests {
     #[tokio::test]
     async fn disconnect_on_io_exhaustion() {
         let (mut mode, _chat_tx, _input_rx) = make_chat_mode("");
-        let mut io = MockIo::new(); // No input.
+        let mut io = MockIo::with_input(vec![]); // The caller hung up.
         let mut state = test_state();
 
-        assert_eq!(mode.run(&mut io, &mut state).await, None);
+        assert_eq!(mode.run(io.tty(), &mut state).await, None);
     }
 
     #[tokio::test]
@@ -388,7 +347,7 @@ mod tests {
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        assert_eq!(mode.run(&mut io, &mut state).await, None);
+        assert_eq!(mode.run(io.tty(), &mut state).await, None);
     }
 
     // ── Suspend test ────────────────────────────────────────────
@@ -398,7 +357,7 @@ mod tests {
         let (mut mode, _chat_tx, _input_rx) = make_chat_mode("");
         let mut io = MockIo::new();
 
-        mode.suspend(&mut io);
+        mode.suspend(io.tty());
         // No panic, no side effects.
     }
 }

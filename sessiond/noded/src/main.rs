@@ -284,7 +284,7 @@ async fn main() -> anyhow::Result<()> {
             identity: auth.identity().clone(),
         },
     );
-    let app_modes: Arc<usrv::apps::session::mode::AppModes<usrv::apps::tty::TtyIo>> =
+    let app_modes: Arc<usrv::apps::session::mode::AppModes> =
         Arc::new(usrv::apps::app_modes(&station, &engine, &stores, &services, &auth));
 
     // The router that hands each incoming session to its service.

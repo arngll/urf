@@ -20,7 +20,8 @@ use std::pin::Pin;
 use crate::apps::session::mode::{
     AppModeFactory, AppModeFuture, EngineHandles, Mode, Next, StationView,
 };
-use crate::apps::session::{Error, Io, State};
+use crate::apps::session::{Error, State};
+use crate::apps::tty::Tty;
 use crate::apps::{ServiceHandles, StoreHandles};
 
 use super::definitions_parser::DefinitionsParser;
@@ -47,13 +48,13 @@ use crate::apps::command::definitions::Definitions;
 /// protocol engine — their parsers are simply not on the stack until
 /// a backend is attached.  Config-gated parsers (mail, chat, APRS)
 /// are added only when their subsystem is configured.
-pub(crate) fn factory<I: Io>(
+pub(crate) fn factory(
     station: &StationView,
     engine: &EngineHandles,
     stores: &StoreHandles,
     services: &ServiceHandles,
     auth: &crate::apps::auth::AuthService,
-) -> AppModeFactory<I> {
+) -> AppModeFactory {
     let station = station.clone();
     let engine = engine.clone();
     let mheard = stores.mheard.clone();
@@ -65,7 +66,7 @@ pub(crate) fn factory<I: Io>(
     let chat_configured = services.chat.is_some();
     let auth = auth.clone();
 
-    Box::new(move |_state| -> AppModeFuture<I> {
+    Box::new(move |_state| -> AppModeFuture {
         let parse = |kdl: &str| {
             Definitions::parse(kdl).expect("the node's definitions are checked by their tests")
         };
@@ -129,7 +130,7 @@ pub(crate) fn factory<I: Io>(
             CommandStack::new(parsers),
         );
         let ctext = station.config.station.ctext.clone();
-        Box::pin(async move { Some(Box::new(NodeMode::new(ui, ctext)) as Box<dyn Mode<I>>) })
+        Box::pin(async move { Some(Box::new(NodeMode::new(ui, ctext)) as Box<dyn Mode>) })
     })
 }
 
@@ -157,12 +158,12 @@ impl NodeMode {
     }
 
     /// Read a line with idle-timeout enforcement.
-    async fn read_line<I: Io>(io: &mut I, state: &State) -> Result<String, Error> {
+    async fn read_line(tty: &mut Tty, state: &State) -> Result<String, Error> {
         let deadline = state.remaining_idle_time();
-        match tokio::time::timeout(deadline, io.read_line()).await {
+        match tokio::time::timeout(deadline, tty.read_line()).await {
             Ok(result) => result.map(|line| String::from_utf8_lossy(&line).into_owned()),
             Err(_elapsed) => {
-                let _ = io.send("Timeout\n").await;
+                let _ = tty.send("Timeout\n").await;
                 Err(Error::IdleTimeout)
             }
         }
@@ -173,16 +174,16 @@ impl NodeMode {
     /// Reads lines, dispatches through the text UI, and sends
     /// responses to IO.  Returns `Some(Next)` for mode transitions
     /// or `None` to end the session.
-    async fn say<I: Io>(io: &mut I, responses: Vec<Response>) -> Result<(), Option<Next>> {
+    async fn say(tty: &mut Tty, responses: Vec<Response>) -> Result<(), Option<Next>> {
         for resp in responses {
             match resp {
                 Response::Output(text) => {
-                    if io.send(&text).await.is_err() {
+                    if tty.send(&text).await.is_err() {
                         return Err(None);
                     }
                 }
                 Response::Disconnect => {
-                    let _ = io.send("73 de noded\n").await;
+                    let _ = tty.send("73 de noded\n").await;
                     return Err(None);
                 }
                 Response::Transition(next) => return Err(Some(next)),
@@ -191,8 +192,8 @@ impl NodeMode {
         Ok(())
     }
 
-    async fn next_line<I: Io>(io: &mut I, state: &mut State) -> Option<String> {
-        match Self::read_line(io, state).await {
+    async fn next_line(tty: &mut Tty, state: &mut State) -> Option<String> {
+        match Self::read_line(tty, state).await {
             Ok(line) => {
                 state.touch();
                 Some(line)
@@ -204,21 +205,21 @@ impl NodeMode {
         }
     }
 
-    async fn command_loop<I: Io>(&mut self, io: &mut I, state: &mut State) -> Option<Next> {
+    async fn command_loop(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
         loop {
-            if io.send(&state.prompt()).await.is_err() {
+            if tty.send(&state.prompt()).await.is_err() {
                 return None;
             }
-            let line = Self::next_line(io, state).await?;
+            let line = Self::next_line(tty, state).await?;
 
             let responses = self.ui.process_line(&line, state).await;
-            if let Err(transition) = Self::say(io, responses).await {
+            if let Err(transition) = Self::say(tty, responses).await {
                 return transition;
             }
             if let Some(collect) = self.ui.to_collect() {
                 let collected = match collect {
-                    Collect::Proof(token) => self.prove(io, state, token).await,
-                    Collect::Definition(definition) => self.define(io, state, *definition).await,
+                    Collect::Proof(token) => self.prove(tty, state, token).await,
+                    Collect::Definition(definition) => self.define(tty, state, *definition).await,
                 };
                 if let Err(transition) = collected {
                     return transition;
@@ -227,29 +228,29 @@ impl NodeMode {
         }
     }
 
-    async fn prove<I: Io>(
+    async fn prove(
         &mut self,
-        io: &mut I,
+        tty: &mut Tty,
         state: &mut State,
         token: crate::identity::Token,
     ) -> Result<(), Option<Next>> {
-        let Some(line) = Self::next_line(io, state).await else { return Err(None) };
+        let Some(line) = Self::next_line(tty, state).await else { return Err(None) };
         let said = self.ui.proving(&line, state, token).await;
-        Self::say(io, said).await
+        Self::say(tty, said).await
     }
 
-    async fn define<I: Io>(
+    async fn define(
         &mut self,
-        io: &mut I,
+        tty: &mut Tty,
         state: &mut State,
         mut definition: crate::apps::command::macros::Definition,
     ) -> Result<(), Option<Next>> {
         loop {
-            let Some(line) = Self::next_line(io, state).await else { return Err(None) };
+            let Some(line) = Self::next_line(tty, state).await else { return Err(None) };
             match self.ui.defining(&mut definition, line.trim()) {
                 Collected::More => {}
-                Collected::Said(said) => Self::say(io, said).await?,
-                Collected::Done(said) => return Self::say(io, said).await,
+                Collected::Said(said) => Self::say(tty, said).await?,
+                Collected::Done(said) => return Self::say(tty, said).await,
             }
         }
     }
@@ -257,22 +258,22 @@ impl NodeMode {
 
 // ── Mode implementation ──────────────────────────────────────────────
 
-impl<I: Io> Mode<I> for NodeMode {
+impl Mode for NodeMode {
     fn run<'a>(
         &'a mut self,
-        io: &'a mut I,
+        tty: &'a mut Tty,
         state: &'a mut State,
     ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
         Box::pin(async move {
             let greeting = !std::mem::replace(&mut self.resumed, true);
-            if greeting && !self.ctext.is_empty() && io.send(&self.ctext).await.is_err() {
+            if greeting && !self.ctext.is_empty() && tty.send(&self.ctext).await.is_err() {
                 return None;
             }
-            self.command_loop(io, state).await
+            self.command_loop(tty, state).await
         })
     }
 
-    fn suspend(&mut self, _io: &mut I) {
+    fn suspend(&mut self, _tty: &mut Tty) {
         // Node mode is line-oriented — no unconsumed bytes to push back.
     }
 }
@@ -298,7 +299,7 @@ mod tests {
         config.station.ctext = "Welcome to N7LEM\n".into();
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         let services = ServiceHandles { forward: None, chat: None, aprs: None, bbs_config: None };
-        let make = factory::<MockIo>(
+        let make = factory(
             &ts.station_view(),
             &ts.engine_handles(),
             &ts.store_handles(),
@@ -309,23 +310,23 @@ mod tests {
         let mut mode = make(&state).await.expect("node factory always succeeds");
 
         let mut io = MockIo::with_input(vec!["c 1 VK2DOT"]);
-        let left = mode.run(&mut io, &mut state).await;
+        let left = mode.run(io.tty(), &mut state).await;
         assert!(matches!(left, Some(Next::Call(_))), "{left:?}");
         assert_eq!(
-            io.take_output(),
+            io.take_output().await,
             ["Welcome to N7LEM\n", "N7LEM > ", "Connecting to VK2DOT on port vhf0...\n"]
         );
 
         let mut io = MockIo::with_input(vec!["c 1 VK2DOT"]);
-        mode.run(&mut io, &mut state).await;
-        assert_eq!(io.take_output(), ["N7LEM > ", "Connecting to VK2DOT on port vhf0...\n"]);
+        mode.run(io.tty(), &mut state).await;
+        assert_eq!(io.take_output().await, ["N7LEM > ", "Connecting to VK2DOT on port vhf0...\n"]);
     }
 
     #[tokio::test]
     async fn factory_creates_working_mode() {
         let (ts, _cancel) = spawn_station();
         let services = ServiceHandles { forward: None, chat: None, aprs: None, bbs_config: None };
-        let make = factory::<MockIo>(
+        let make = factory(
             &ts.station_view(),
             &ts.engine_handles(),
             &ts.store_handles(),
@@ -339,10 +340,10 @@ mod tests {
 
         // NodeMode should process empty input and return None
         // when IO is exhausted.
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, None);
         // Should have printed the prompt.
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert!(output.iter().any(|s| s.contains("N7LEM > ")), "expected prompt, got: {output:?}");
     }
 }

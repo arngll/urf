@@ -170,7 +170,7 @@ boundaries — it does not validate character encoding.  Packet radio
 can contain arbitrary byte sequences; assuming UTF-8 at the TTY layer
 would be wrong.  Session parsers should be written in terms of
 `&[u8]`, not `&str`.
-`session::Io::read_line` is bytes for the same reason; a mode that
+`Tty::read_line` is bytes for the same reason; a mode that
 is text, the node's and the BBS's command lines, decodes what it
 reads and says so, and the gateway and a spawned program pass the
 bytes through.
@@ -420,11 +420,20 @@ Echo is generated per-byte:
 Tab stops are at 8-column boundaries.  Backspace over a tab erases
 the correct number of visual columns, not just one.
 
-## What This Replaces
+## What This Replaced
+
+Done, 2026-09-19 (usrv-y69): `session::Io` and the `TtyIo` adapter
+that stood in for it are gone from the tree, and a session holds a
+`Tty` -- the `TtyReader` it alone may read from, and a `TtyWriter`
+it can clone out.  `Mode` is no longer generic over an IO type,
+because there is one.
 
 The TTY subsumes:
 
-- **`session::Io` trait** — replaced by `TtyReader` + `TtyWriter`.
+- **`session::Io` trait** -- replaced by `TtyReader` + `TtyWriter`.
+  The adapter written to stage the migration, `TtyIo`, collapsed the
+  pair behind `&mut self` and so cost the property the split is for;
+  it lasted until the sessions moved and went with the trait.
 - **`line_edit::LineEditor`** — the line editing logic moves
   directly into the TTY's cooked-mode processing.  No separate
   struct.

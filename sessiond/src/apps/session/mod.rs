@@ -23,13 +23,14 @@
 pub mod mode;
 
 use std::fmt;
-use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::core::sessions::{Origin, SessionRecord, Sessions};
 use crate::types::keys::SessionKey;
 use crate::types::station;
+
+use crate::apps::tty::Tty;
 
 pub(crate) fn calling_as(
     arrived: Option<Origin>,
@@ -54,85 +55,6 @@ pub(crate) fn calling_as(
     } else {
         user.clone()
     }
-}
-
-// ── Io trait ──────────────────────────────────────────────────────
-
-/// Abstract IO interface for interactive sessions.
-///
-/// Implementations wrap transport-specific primitives (TCP streams,
-/// session event channels, etc.) behind a uniform interface that
-/// supports both line-oriented text IO and raw binary IO.
-///
-/// By default the transport operates in **line mode**: `read_line`
-/// accumulates input until a CR/LF terminator and returns a decoded
-/// `String`.  When the session needs binary data, it calls
-/// [`read_raw_bytes`](Io::read_raw_bytes); the transport switches
-/// to **raw mode** internally, suppressing echo and line editing and
-/// draining any bytes buffered by the line codec.  The transition is
-/// transparent to the caller.
-///
-/// The `read_line` method must be cancel-safe — partially accumulated
-/// input must be preserved when the future is dropped (e.g. from a
-/// `tokio::select!` arm).
-pub trait Io: Send {
-    /// Read the next complete line of user input, as the bytes the
-    /// transport delivered: a session decides for itself what text
-    /// they are.
-    ///
-    /// Blocks until a full line (terminated by CR/LF) is available.
-    /// Returns the line contents without the terminator.
-    ///
-    /// # Cancel Safety
-    ///
-    /// This method must be cancel-safe. If the future is dropped
-    /// before completion, any partially buffered input must be
-    /// preserved for the next call.
-    fn read_line(&mut self) -> impl Future<Output = Result<bytes::Bytes, Error>> + Send;
-
-    /// Send a text string to the user.
-    ///
-    /// The implementation handles any necessary line-ending conversion
-    /// (e.g. LF → CRLF for telnet).
-    fn send(&mut self, text: &str) -> impl Future<Output = Result<(), Error>> + Send;
-
-    /// Send raw bytes to the user without line-ending conversion.
-    fn send_raw(&mut self, bytes: &[u8]) -> impl Future<Output = Result<(), Error>> + Send;
-
-    /// Read raw bytes from the transport without line processing.
-    ///
-    /// The first call internally switches the transport to raw mode:
-    /// echo and line editing are suppressed, and any bytes buffered by
-    /// the line codec are drained and returned before new data is read.
-    /// Returns the number of bytes read, or 0 on disconnect.
-    fn read_raw_bytes(
-        &mut self,
-        buf: &mut [u8],
-    ) -> impl Future<Output = Result<usize, Error>> + Send;
-
-    /// Switch between cooked and raw terminal discipline.
-    ///
-    /// Cooked mode (`raw = false`): the IO adapter handles echo, line
-    /// editing, and control character processing.  `read_line` returns
-    /// complete lines.
-    ///
-    /// Raw mode (`raw = true`): all processing is suppressed.
-    /// `read_raw_bytes` returns bytes as received.
-    ///
-    /// Also switches the transport level where applicable (e.g.,
-    /// telnet suppresses IAC negotiation in raw mode; SSH suppresses
-    /// echo; radio is already raw and this is a no-op).  An
-    /// implementation whose transport is asynchronous may defer that
-    /// switch to the next read or write, so the mode a caller asks for
-    /// is the mode the next of either happens in.
-    fn set_raw(&mut self, raw: bool);
-
-    /// Push unconsumed bytes back into the input stream.
-    ///
-    /// The next read (line or raw) drains these before reading new
-    /// data from the transport.  Used by [`mode::Mode::suspend`] to
-    /// preserve buffered data across mode transitions.
-    fn unread(&mut self, bytes: &[u8]);
 }
 
 // ── Error ─────────────────────────────────────────────────────────
@@ -187,20 +109,20 @@ impl From<Box<dyn std::error::Error + Send + Sync>> for Error {
 ///
 /// Transports provide an [`Io`] adapter and call [`Session::run`] to
 /// enter the lifecycle loop.
-pub struct Session<T: Io> {
+pub struct Session {
     /// Transport IO adapter.
-    pub io: T,
+    pub tty: Tty,
     /// Per-connection session state.
     pub state: State,
     /// Factory for constructing machinery modes (gateway, spawn, …).
     maker: mode::Maker,
     /// Registry of application mode factories (Node, BBS, Chat).
-    app_modes: Arc<mode::AppModes<T>>,
+    app_modes: Arc<mode::AppModes>,
     /// Which mode to start in.
     initial: mode::Next,
 }
 
-impl<T: Io> Session<T> {
+impl Session {
     /// Create a new session.
     ///
     /// `maker` constructs machinery modes; `app_modes` is the
@@ -208,13 +130,13 @@ impl<T: Io> Session<T> {
     /// selects the starting mode (typically
     /// [`Next::Node`](mode::Next::Node) for interactive sessions).
     pub fn new(
-        io: T,
+        tty: Tty,
         state: State,
         maker: mode::Maker,
-        app_modes: Arc<mode::AppModes<T>>,
+        app_modes: Arc<mode::AppModes>,
         initial: mode::Next,
     ) -> Self {
-        Self { io, state, maker, app_modes, initial }
+        Self { tty, state, maker, app_modes, initial }
     }
 
     /// Run the session until it ends.
@@ -238,13 +160,13 @@ impl<T: Io> Session<T> {
                     &self.app_modes,
                     &self.state,
                     fallback,
-                    &mut self.io,
+                    &mut self.tty,
                 )
                 .await;
-            match mode.run(&mut self.io, &mut self.state).await {
+            match mode.run(&mut self.tty, &mut self.state).await {
                 Some(n) => {
                     log::debug!("session loop: mode returned Some({n:?})");
-                    mode.suspend(&mut self.io);
+                    mode.suspend(&mut self.tty);
                     next = n;
                 }
                 None => {
@@ -518,138 +440,158 @@ impl State {
 
 #[cfg(test)]
 #[allow(dead_code)]
+/// A real TTY, driven by a test.
+///
+/// Not a double: `MockIo` was one, and it implemented the trait this
+/// module no longer has.  A session under test runs the TTY every
+/// other session runs, fed through the same channel a transport
+/// feeds, so a test exercises the line discipline rather than a
+/// second implementation of it.
 pub(crate) mod mock_io {
-    use super::*;
-    use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
-    /// A mock [`Io`] implementation for testing.
-    ///
-    /// Feed input lines via `push_input()`, then inspect output via
-    /// `take_output()`. When the input queue is exhausted, `read_line`
-    /// returns `Err(Error::Disconnected)`.
+    use bytes::Bytes;
+    use tokio::sync::mpsc;
+
+    use crate::apps::tty::{self, Config, EchoPolicy, LineEnding, Mode, NetworkHandle, Tty};
+
+    /// What the TTY wrote, as a transport would have seen it.
+    type Written = Arc<Mutex<Vec<Vec<u8>>>>;
+
+    struct Loopback(Written);
+
+    impl NetworkHandle for Loopback {
+        async fn write(&mut self, data: &[u8]) {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).push(data.to_vec());
+        }
+        async fn flush(&mut self) {}
+        fn set_raw(&mut self, _raw: bool) {}
+    }
+
+    /// A TTY and the ends of it a test holds.
     pub struct MockIo {
-        input: VecDeque<String>,
-        output: Arc<Mutex<Vec<String>>>,
-        raw_output: Vec<u8>,
-        raw: bool,
-        unread_buf: Vec<u8>,
-        stalls: bool,
+        tty: Option<Tty>,
+        feed: Option<mpsc::Sender<Bytes>>,
+        written: Written,
+        writer: crate::apps::tty::TtyWriter,
     }
 
     impl MockIo {
-        /// Create a new mock with no pre-loaded input.
+        /// A TTY with nothing fed to it yet.
         pub fn new() -> Self {
+            let written: Written = Arc::new(Mutex::new(Vec::new()));
+            let (reader, writer, feed) = tty::spawn(
+                Config { echo: None, line_ending: LineEnding::Lf, mode: Mode::Cooked },
+                Loopback(Arc::clone(&written)),
+            );
             Self {
-                input: VecDeque::new(),
-                output: Arc::new(Mutex::new(Vec::new())),
-                raw_output: Vec::new(),
-                raw: false,
-                unread_buf: Vec::new(),
-                stalls: false,
+                tty: Some(Tty::new(reader, writer.clone(), None::<EchoPolicy>)),
+                feed: Some(feed),
+                written,
+                writer,
             }
         }
 
-        /// Create a mock pre-loaded with the given input lines.
+        /// A TTY fed exactly these bytes, then closed.
+        pub fn with_bytes(chunks: Vec<&[u8]>) -> Self {
+            let mut this = Self::new();
+            for chunk in chunks {
+                this.push_bytes(chunk);
+            }
+            this.hang_up();
+            this
+        }
+
+        /// A TTY fed these lines, and closed after them: a read past
+        /// the last one is a disconnect, as a caller hanging up is.
         pub fn with_input(lines: Vec<&str>) -> Self {
-            Self {
-                input: lines.into_iter().map(String::from).collect(),
-                output: Arc::new(Mutex::new(Vec::new())),
-                raw_output: Vec::new(),
-                raw: false,
-                unread_buf: Vec::new(),
-                stalls: false,
+            let mut this = Self::new();
+            for line in lines {
+                this.push_input(line);
             }
+            this.hang_up();
+            this
         }
 
+        /// A TTY nothing is ever fed and which is never closed, so a
+        /// read on it waits forever.
         pub fn stalling() -> Self {
-            Self { stalls: true, ..Self::new() }
+            Self::new()
         }
 
+        /// Feed exactly these bytes, as a transport delivering them
+        /// would.  What a raw read sees is what was sent.
+        pub fn push_bytes(&self, bytes: &[u8]) {
+            self.feed
+                .as_ref()
+                .expect("the feed is open")
+                .try_send(Bytes::copy_from_slice(bytes))
+                .expect("the feed has room");
+        }
+
+        /// Feed a typed line, terminator and all.
+        pub fn push_input(&self, line: &str) {
+            let mut bytes = line.as_bytes().to_vec();
+            bytes.push(b'\r');
+            self.feed
+                .as_ref()
+                .expect("the feed is open")
+                .try_send(Bytes::from(bytes))
+                .expect("the feed has room");
+        }
+
+        /// Take the channel a transport feeds, for a test that
+        /// delivers input while the session is already reading.
+        ///
+        /// The harness keeps no sender of its own afterwards, so
+        /// dropping this one is the caller hanging up.
+        pub fn feed(&mut self) -> mpsc::Sender<Bytes> {
+            self.feed.take().expect("the feed is taken once")
+        }
+
+        /// Close the input, so the next read disconnects.
+        pub fn hang_up(&mut self) {
+            self.feed = None;
+        }
+
+        /// The TTY the session runs on.
+        pub fn tty(&mut self) -> &mut Tty {
+            self.tty.as_mut().expect("the TTY is still here")
+        }
+
+        /// Give the TTY to a session, keeping the ends a test reads.
+        pub fn take_tty(&mut self) -> Tty {
+            self.tty.take().expect("the TTY is taken once")
+        }
+
+        /// What was written, once the TTY has written it.
+        ///
+        /// A real TTY writes on its own task, so a test that reads
+        /// the wire without flushing races the last write.
+        pub async fn take_output(&self) -> Vec<String> {
+            let _ = self.writer.flush().await;
+            self.written()
+        }
+
+        /// What was written, without waiting.
+        pub fn written(&self) -> Vec<String> {
+            let mut held = self.written.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *held)
+                .into_iter()
+                .map(|w| String::from_utf8_lossy(&w).into_owned())
+                .collect()
+        }
+
+        /// What was written, as bytes.
         pub fn take_raw_output(&mut self) -> Vec<u8> {
-            std::mem::take(&mut self.raw_output)
+            let mut held = self.written.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *held).concat()
         }
 
-        /// Add an input line to the queue.
-        pub fn push_input(&mut self, line: &str) {
-            self.input.push_back(line.to_string());
-        }
-
-        /// Take all accumulated output.
-        pub fn take_output(&self) -> Vec<String> {
-            self.output.lock().unwrap().drain(..).collect()
-        }
-
-        /// Get a handle to the output buffer for inspection from
+        /// A handle on the written bytes, for a test watching from
         /// outside the session.
-        pub fn output_handle(&self) -> Arc<Mutex<Vec<String>>> {
-            Arc::clone(&self.output)
-        }
-    }
-
-    impl Io for MockIo {
-        fn read_line(&mut self) -> impl Future<Output = Result<bytes::Bytes, Error>> + Send {
-            // Drain unread_buf as a line if present, otherwise pop input.
-            let line = if !self.unread_buf.is_empty() {
-                Some(bytes::Bytes::from(std::mem::take(&mut self.unread_buf)))
-            } else {
-                self.input.pop_front().map(bytes::Bytes::from)
-            };
-            let stalls = self.stalls;
-            async move {
-                match line {
-                    Some(line) => Ok(line),
-                    None if stalls => std::future::pending().await,
-                    None => Err(Error::Disconnected),
-                }
-            }
-        }
-
-        fn send(&mut self, text: &str) -> impl Future<Output = Result<(), Error>> + Send {
-            self.output.lock().unwrap().push(text.to_string());
-            async { Ok(()) }
-        }
-
-        fn send_raw(&mut self, bytes: &[u8]) -> impl Future<Output = Result<(), Error>> + Send {
-            let text = String::from_utf8_lossy(bytes).into_owned();
-            self.output.lock().unwrap().push(text);
-            self.raw_output.extend_from_slice(bytes);
-            async { Ok(()) }
-        }
-
-        fn read_raw_bytes(
-            &mut self,
-            buf: &mut [u8],
-        ) -> impl Future<Output = Result<usize, Error>> + Send {
-            // Drain unread_buf first, otherwise pop from input.
-            let n = if !self.unread_buf.is_empty() {
-                let n = self.unread_buf.len().min(buf.len());
-                buf[..n].copy_from_slice(&self.unread_buf[..n]);
-                self.unread_buf.drain(..n);
-                n
-            } else {
-                match self.input.pop_front() {
-                    Some(s) => {
-                        let bytes = s.as_bytes();
-                        let n = bytes.len().min(buf.len());
-                        buf[..n].copy_from_slice(&bytes[..n]);
-                        n
-                    }
-                    None => 0,
-                }
-            };
-            async move { Ok(n) }
-        }
-
-        fn set_raw(&mut self, raw: bool) {
-            self.raw = raw;
-        }
-
-        fn unread(&mut self, bytes: &[u8]) {
-            // Prepend: unread bytes should be consumed before new input.
-            let mut combined = bytes.to_vec();
-            combined.append(&mut self.unread_buf);
-            self.unread_buf = combined;
+        pub fn output_handle(&self) -> Written {
+            Arc::clone(&self.written)
         }
     }
 }
@@ -777,96 +719,130 @@ mod tests {
         assert_eq!(session.idle_timeout_secs, 0);
     }
 
-    // ── Session<MockIo> tests ──────────────────────────────────────
+    // ── Session tests ──────────────────────────────────────
 
     use super::mock_io::MockIo;
     use super::mode;
     use crate::apps::test_helpers::spawn_station;
 
-    fn make_session_parts(io: MockIo) -> Session<MockIo> {
+    fn make_session_parts(io: &mut MockIo) -> Session {
         let (mut ts, _cancel) = spawn_station();
         ts.connector = std::sync::Arc::new(crate::core::transport::Unattached);
         let state = State::new(id("VK2DOT"), Proven::nothing(), id("N7LEM"));
-        Session::new(io, state, ts.maker(), ts.app_modes(), mode::Next::Node)
+        Session::new(io.take_tty(), state, ts.maker(), ts.app_modes(), mode::Next::Node)
+    }
+
+    /// The property the split exists for, which `TtyIo` could not
+    /// have: a clone of the writer reaches the session while the
+    /// session is blocked reading.  An offered call needs it
+    /// (usrv-vpx.4).
+    #[tokio::test]
+    async fn a_writer_clone_reaches_a_session_that_is_blocked_reading() {
+        let mut io = MockIo::new();
+        let interrupt = io.tty().writer();
+        let feed = io.feed();
+        let written = io.output_handle();
+        let mut tty = io.take_tty();
+
+        let read = tty.read_line();
+        tokio::pin!(read);
+
+        // The read is pending: nothing has been typed.
+        tokio::select! {
+            _ = &mut read => panic!("nothing was typed, so the read cannot be done"),
+            () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+        }
+
+        // The clone writes anyway, which is what an offer does.
+        interrupt.write_str("*** W1AW wants to talk\n").await.unwrap();
+        interrupt.flush().await.unwrap();
+
+        // And the read is still waiting for its line, undisturbed.
+        feed.send(bytes::Bytes::from_static(b"yes\r")).await.unwrap();
+        let line = read.await.expect("the line the operator then typed");
+        assert_eq!(&line[..], b"yes");
+
+        let said = written.lock().unwrap().concat();
+        assert_eq!(String::from_utf8_lossy(&said), "*** W1AW wants to talk\n");
     }
 
     #[tokio::test]
     async fn run_empty_line_shows_prompt() {
-        let io = MockIo::with_input(vec![""]);
-        let mut session = make_session_parts(io);
+        let mut io = MockIo::with_input(vec![""]);
+        let mut session = make_session_parts(&mut io);
         let _ = session.run().await;
-        let output = session.io.take_output();
+        let output = io.take_output().await;
         assert!(output.iter().any(|s| s.contains("N7LEM > ")));
     }
 
     #[tokio::test]
     async fn run_parse_error_shows_error() {
-        let io = MockIo::with_input(vec!["XYZNOTACMD"]);
-        let mut session = make_session_parts(io);
+        let mut io = MockIo::with_input(vec!["XYZNOTACMD"]);
+        let mut session = make_session_parts(&mut io);
         let _ = session.run().await;
-        let output = session.io.take_output();
+        let output = io.take_output().await;
         assert!(output.iter().any(|s| s.contains("N7LEM > ")));
     }
 
     #[tokio::test]
     async fn run_nodes_command() {
-        let io = MockIo::with_input(vec!["NODES"]);
-        let mut session = make_session_parts(io);
+        let mut io = MockIo::with_input(vec!["NODES"]);
+        let mut session = make_session_parts(&mut io);
         let _ = session.run().await;
-        let output = session.io.take_output();
+        let output = io.take_output().await;
         assert!(output.contains(&"No nodes \u{2014} protocol engine not attached\n".to_owned()));
         assert!(output.iter().any(|s| s.contains("N7LEM > ")));
     }
 
     #[tokio::test]
     async fn run_ports_command() {
-        let io = MockIo::with_input(vec!["PORTS"]);
-        let mut session = make_session_parts(io);
+        let mut io = MockIo::with_input(vec!["PORTS"]);
+        let mut session = make_session_parts(&mut io);
         let _ = session.run().await;
-        let output = session.io.take_output();
+        let output = io.take_output().await;
         assert!(output.iter().any(|s| s.contains("protocol engine not attached")));
     }
 
     #[tokio::test]
     async fn run_disconnect_command() {
-        let io = MockIo::with_input(vec!["BYE"]);
-        let mut session = make_session_parts(io);
+        let mut io = MockIo::with_input(vec!["BYE"]);
+        let mut session = make_session_parts(&mut io);
         let result = session.run().await;
-        let output = session.io.take_output();
+        let output = io.take_output().await;
         assert!(output.iter().any(|s| s.contains("73 de noded")));
         assert!(matches!(result, Err(Error::Disconnected)));
     }
 
     #[tokio::test]
     async fn run_listen_updates_session() {
-        let io = MockIo::with_input(vec!["LISTEN 1 2"]);
-        let mut session = make_session_parts(io);
+        let mut io = MockIo::with_input(vec!["LISTEN 1 2"]);
+        let mut session = make_session_parts(&mut io);
         let _ = session.run().await;
         assert_ne!(session.state.listen_mask, 0);
     }
 
     #[tokio::test]
     async fn run_paclen_updates_session() {
-        let io = MockIo::with_input(vec!["PACLEN 236"]);
-        let mut session = make_session_parts(io);
+        let mut io = MockIo::with_input(vec!["PACLEN 236"]);
+        let mut session = make_session_parts(&mut io);
         let _ = session.run().await;
         assert_eq!(session.state.paclen, 236);
     }
 
     #[tokio::test]
     async fn run_idletime_updates_session() {
-        let io = MockIo::with_input(vec!["IDLETIME 600"]);
-        let mut session = make_session_parts(io);
+        let mut io = MockIo::with_input(vec!["IDLETIME 600"]);
+        let mut session = make_session_parts(&mut io);
         let _ = session.run().await;
         assert_eq!(session.state.idle_timeout_secs, 600);
     }
 
     #[tokio::test]
     async fn run_multiple_commands() {
-        let io = MockIo::with_input(vec!["PORTS", "NODES", "BYE"]);
-        let mut session = make_session_parts(io);
+        let mut io = MockIo::with_input(vec!["PORTS", "NODES", "BYE"]);
+        let mut session = make_session_parts(&mut io);
         let result = session.run().await;
-        let output = session.io.take_output();
+        let output = io.take_output().await;
         assert!(output.contains(&"No ports \u{2014} protocol engine not attached\n".to_owned()));
         assert!(output.contains(&"No nodes \u{2014} protocol engine not attached\n".to_owned()));
         assert!(output.iter().any(|s| s.contains("73 de noded")));
@@ -888,7 +864,7 @@ mod tests {
         }
     }
 
-    fn make_bbs_session(io: MockIo) -> Session<MockIo> {
+    fn make_bbs_session(io: &mut MockIo) -> Session {
         let config = crate::test_util::test_config_with_bbs();
         let (ts, _cancel) = spawn_station_with_config(config);
         let state = State::new(id("W1AW"), Proven::nothing(), id("N7LEM"));
@@ -922,16 +898,16 @@ mod tests {
                 identity: ts.identity.clone(),
             },
         );
-        Session::new(io, state, maker, app_modes, mode::Next::Node)
+        Session::new(io.take_tty(), state, maker, app_modes, mode::Next::Node)
     }
 
     #[tokio::test]
     async fn bbs_welcome_includes_sid() {
         // Enter BBS, first line is a normal command (not a SID).
-        let io = MockIo::with_input(vec!["BBS", "H", "B"]);
-        let mut session = make_bbs_session(io);
+        let mut io = MockIo::with_input(vec!["BBS", "H", "B"]);
+        let mut session = make_bbs_session(&mut io);
         let _ = session.run().await;
-        let output = session.io.take_output();
+        let output = io.take_output().await;
 
         // The welcome should include our SID.
         assert!(
@@ -948,10 +924,10 @@ mod tests {
     #[tokio::test]
     async fn bbs_normal_command_after_welcome() {
         // Enter BBS, send a HELP command (not a SID).
-        let io = MockIo::with_input(vec!["BBS", "H", "B"]);
-        let mut session = make_bbs_session(io);
+        let mut io = MockIo::with_input(vec!["BBS", "H", "B"]);
+        let mut session = make_bbs_session(&mut io);
         let _ = session.run().await;
-        let output = session.io.take_output();
+        let output = io.take_output().await;
 
         // Should see help output from the BBS.
         assert!(
@@ -967,19 +943,19 @@ mod tests {
         // The caller proposes first, after our SID and prompt; this
         // one has nothing and says FF, so we say FQ and the session
         // is over.
-        let io = MockIo::with_input(vec![
+        let mut io = MockIo::with_input(vec![
             "BBS",
             "[FBB-7.00-FHB$]", // the partner's SID
             "FF\r",            // nothing to propose, as a raw wire line
         ]);
-        let mut session = make_bbs_session(io);
+        let mut session = make_bbs_session(&mut io);
         let result = session.run().await;
 
         assert!(
             matches!(result, Err(Error::Disconnected)),
             "expected disconnect once the partner had nothing to propose, got: {result:?}"
         );
-        let output = session.io.take_output();
+        let output = io.take_output().await;
         let sid_at = output.iter().position(|s| s.contains("[noded-")).expect("our SID goes out");
         assert_eq!(output[sid_at + 1], "W1AW BBS>\n", "the prompt follows the SID: {output:?}");
         assert_eq!(
@@ -993,10 +969,10 @@ mod tests {
     async fn maint_requires_sysop_auth() {
         // MAINT is a sysop-only command — unauthenticated users get
         // "Unknown command" (structural enforcement via SysopParser).
-        let io = MockIo::with_input(vec!["MAINT"]);
-        let mut session = make_session_parts(io);
+        let mut io = MockIo::with_input(vec!["MAINT"]);
+        let mut session = make_session_parts(&mut io);
         let _ = session.run().await;
-        let output = session.io.take_output();
+        let output = io.take_output().await;
         assert!(
             output.iter().any(|s| s.contains("Unknown command")),
             "expected unknown command for non-sysop session, got: {output:?}"
@@ -1013,11 +989,11 @@ mod tests {
     /// transition.
     #[tokio::test]
     async fn session_survives_gateway_abort() {
-        let io = MockIo::with_input(vec!["C G8BPQ", "/B", "BYE"]);
-        let mut session = make_session_parts(io);
+        let mut io = MockIo::with_input(vec!["C G8BPQ", "/B", "BYE"]);
+        let mut session = make_session_parts(&mut io);
         let result = session.run().await;
 
-        let output = session.io.take_output();
+        let output = io.take_output().await;
         // The session should survive the gateway abort and reach the
         // BYE command, proving the session loop continued.
         assert!(
@@ -1035,11 +1011,11 @@ mod tests {
     /// The session must not die during or after the transition.
     #[tokio::test]
     async fn session_survives_gateway_abort_then_commands() {
-        let io = MockIo::with_input(vec!["C G8BPQ", "PORTS", "BYE"]);
-        let mut session = make_session_parts(io);
+        let mut io = MockIo::with_input(vec!["C G8BPQ", "PORTS", "BYE"]);
+        let mut session = make_session_parts(&mut io);
         let result = session.run().await;
 
-        let output = session.io.take_output();
+        let output = io.take_output().await;
         assert!(
             output.iter().any(|s| s.contains("No protocol engine attached")),
             "connect should be refused by the unattached engine: {output:?}",

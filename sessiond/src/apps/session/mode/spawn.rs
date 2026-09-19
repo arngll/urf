@@ -18,7 +18,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 use super::{Mode, Next, SpawnCommand};
-use crate::apps::session::{Io, State};
+use crate::apps::session::State;
+use crate::apps::tty::Tty;
 
 const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -36,10 +37,10 @@ impl SpawnMode {
     }
 }
 
-impl<I: Io> Mode<I> for SpawnMode {
+impl Mode for SpawnMode {
     fn run<'a>(
         &'a mut self,
-        io: &'a mut I,
+        tty: &'a mut Tty,
         state: &'a mut State,
     ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
         Box::pin(async move {
@@ -57,7 +58,7 @@ impl<I: Io> Mode<I> for SpawnMode {
             {
                 Ok(child) => child,
                 Err(e) => {
-                    let _ = io
+                    let _ = tty
                         .send(&format!("Failed to spawn {}: {e}\n", self.cmd.program.display()))
                         .await;
                     return Some(Next::Node);
@@ -81,7 +82,7 @@ impl<I: Io> Mode<I> for SpawnMode {
                     line = stdout_lines.next_line() => {
                         match line {
                             Ok(Some(line)) => {
-                                if io.send(&format!("{line}\n")).await.is_err() {
+                                if tty.send(&format!("{line}\n")).await.is_err() {
                                     break;
                                 }
                             }
@@ -91,7 +92,7 @@ impl<I: Io> Mode<I> for SpawnMode {
 
                     // Session input → child stdin.
                     // Guard: only poll when stdin is open.
-                    line = io.read_line(), if child_stdin.is_some() => {
+                    line = tty.read_line(), if child_stdin.is_some() => {
                         match line {
                             Ok(line) => {
                                 let mut data = line.to_vec();
@@ -118,14 +119,14 @@ impl<I: Io> Mode<I> for SpawnMode {
                 && !status.success()
             {
                 let code = status.code().map_or("signal".into(), |c| c.to_string());
-                let _ = io.send(&format!("Process exited: {code}\n")).await;
+                let _ = tty.send(&format!("Process exited: {code}\n")).await;
             }
 
             Some(Next::Node)
         })
     }
 
-    fn suspend(&mut self, _io: &mut I) {
+    fn suspend(&mut self, _tty: &mut Tty) {
         // kill_on_drop handles cleanup when the child is dropped.
     }
 }
@@ -156,10 +157,10 @@ mod tests {
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert_eq!(output, vec!["hello\n"]);
     }
 
@@ -174,10 +175,10 @@ mod tests {
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert_eq!(output, vec!["KZ2X\n"]);
     }
 
@@ -212,8 +213,8 @@ mod tests {
         });
         let mut io = MockIo::new();
 
-        assert_eq!(mode.run(&mut io, &mut state).await, Some(Next::Node));
-        assert_eq!(io.take_output(), vec!["KZ2X|N7LEM|NETROM|KZ2X-7|vhf1|sysop|true\n"]);
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(io.take_output().await, vec!["KZ2X|N7LEM|NETROM|KZ2X-7|vhf1|sysop|true\n"]);
     }
 
     #[tokio::test]
@@ -227,8 +228,8 @@ mod tests {
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        assert_eq!(mode.run(&mut io, &mut state).await, Some(Next::Node));
-        assert_eq!(io.take_output(), vec!["KZ2X|N7LEM|[][][]|[]|false\n"]);
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(io.take_output().await, vec!["KZ2X|N7LEM|[][][]|[]|false\n"]);
     }
 
     #[tokio::test]
@@ -242,10 +243,10 @@ mod tests {
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert!(output[0].contains("Failed to spawn"), "expected spawn error, got: {output:?}");
     }
 
@@ -260,10 +261,10 @@ mod tests {
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert_eq!(output, vec!["Process exited: 42\n"]);
     }
 
@@ -279,10 +280,10 @@ mod tests {
         let mut io = MockIo::with_input(vec!["test input"]);
         let mut state = test_state();
 
-        let result = mode.run(&mut io, &mut state).await;
+        let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output();
+        let output = io.take_output().await;
         assert_eq!(output, vec!["GOT: test input\n"]);
     }
 
@@ -294,10 +295,10 @@ mod tests {
             args: vec!["-c".into(), "sleep 300".into()],
         };
         let mut mode = SpawnMode::new(cmd);
-        let mut io = MockIo::new();
+        let mut io = MockIo::with_input(vec![]);
         let mut state = test_state();
 
-        let ended = tokio::time::timeout(EXIT_GRACE * 3, mode.run(&mut io, &mut state)).await;
+        let ended = tokio::time::timeout(EXIT_GRACE * 3, mode.run(io.tty(), &mut state)).await;
         assert_eq!(ended.expect("the spawn mode should give up on the child"), Some(Next::Node));
     }
 }
