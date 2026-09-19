@@ -320,6 +320,28 @@ impl Conference {
         }
     }
 
+    /// A link went down: everyone at that host is gone with it.
+    ///
+    /// A member whose host we can no longer reach is not in the
+    /// conference, whatever they are doing on their own node.
+    pub fn unlinked(&mut self, host: &str) -> Vec<Say> {
+        let host = named(host);
+        let gone: Vec<Member> = self.remote.values().filter(|m| m.host == host).cloned().collect();
+        self.remote.retain(|_, m| m.host != host);
+        gone.into_iter()
+            .map(|m| {
+                Say::Channel(
+                    m.channel,
+                    None,
+                    format!(
+                        "*** {} has left channel {} ({host} is unreachable).\n",
+                        m.name, m.channel
+                    ),
+                )
+            })
+            .collect()
+    }
+
     /// Who is on a channel, of the callers we hold.
     pub fn on(&self, channel: Channel) -> Vec<Id> {
         self.local
@@ -523,6 +545,43 @@ mod tests {
                 Say::Channel(3, None, "*** VK2DOT has joined channel 3.\n".to_owned())
             ]
         );
+    }
+
+    #[test]
+    fn a_host_going_unreachable_takes_its_members_with_it() {
+        let mut c = conference();
+        named_caller(&mut c, 1, "N7LEM");
+        c.told(Host::User {
+            user: "VK2DOT".to_owned(),
+            host: "vk2dot".to_owned(),
+            timestamp: 0,
+            from: 0,
+            to: 0,
+        });
+
+        let said = c.unlinked("vk2dot");
+        assert_eq!(
+            said,
+            vec![Say::Channel(
+                0,
+                None,
+                "*** VK2DOT has left channel 0 (vk2dot is unreachable).\n".to_owned()
+            )]
+        );
+
+        // And they are out of the conference, not merely quiet.
+        assert_eq!(
+            c.typed(1, "/msg VK2DOT hello"),
+            vec![Say::To(1, "*** Nobody here is VK2DOT.\n".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_link_going_down_leaves_our_own_callers_alone() {
+        let mut c = conference();
+        named_caller(&mut c, 1, "N7LEM");
+        assert!(c.unlinked("vk2dot").is_empty());
+        assert_eq!(c.on(0), vec![1], "our caller is still here");
     }
 
     #[test]

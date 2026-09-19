@@ -23,11 +23,12 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use conference::{Conference, Id, Say};
 use config::{Address, Config};
+use wire::Host;
 
 use usession::sessions_client::SessionsClient;
 use usession::{
-    Ax25Listen, Inbound, ListenRequest, NetromListen, Station, Take, from_engine, inbound,
-    listen_request,
+    Ax25Listen, Inbound, ListenRequest, NetromListen, Outbound, Station, Take, from_engine,
+    inbound, listen_request, outbound,
 };
 
 /// How many calls to keep waiting on each listener.
@@ -112,7 +113,19 @@ async fn run(config: Arc<Config>) -> anyhow::Result<()> {
         }
     }
 
+    // Links get names below the callers, which start after them.
     let mut next: Id = 0;
+    for to in &config.links {
+        next += 1;
+        tokio::spawn(link(
+            Arc::clone(&station),
+            sessions.clone(),
+            to.clone(),
+            config.host.clone(),
+            next,
+        ));
+    }
+
     while let Some(joined) = taking.join_next().await {
         let (listener, to_caller, stream) = joined??;
         taking.spawn(take(sessions.clone(), listener));
@@ -133,6 +146,20 @@ async fn serve(
     let said = station.conference.lock().await.arrived(id);
     deliver(&station, said, None).await;
 
+    pump(&station, id, &mut stream).await;
+    finish(&station, id).await;
+}
+
+/// Read a circuit a line at a time until it ends.
+///
+/// The same loop for a caller and for a host: what tells them apart
+/// is the two bytes at the head of a line, and a circuit that sends
+/// them is moved from the callers to the hosts where it stands.
+async fn pump(
+    station: &Arc<Station_>,
+    id: Id,
+    stream: &mut tonic::Streaming<usession::FromEngine>,
+) {
     let mut line = Vec::new();
     while let Ok(Some(message)) = stream.message().await {
         let Some(from_engine::Message::Data(data)) = message.message else {
@@ -147,11 +174,10 @@ async fn serve(
             }
             let said = match wire::host(whole) {
                 Some(message) => {
-                    // A host link, told by the bytes no terminal sends.
                     let mut reach = station.reach.lock().await;
-                    if let Some(from_caller) = reach.callers.remove(&id) {
+                    if let Some(theirs) = reach.callers.remove(&id) {
                         log::info!("circuit {id} is another host");
-                        reach.hosts.insert(id, from_caller);
+                        reach.hosts.insert(id, theirs);
                     }
                     drop(reach);
                     station.conference.lock().await.told(message)
@@ -161,12 +187,100 @@ async fn serve(
                     station.conference.lock().await.typed(id, &text)
                 }
             };
-            if deliver(&station, said, Some(id)).await {
-                return finish(&station, id).await;
+            if deliver(station, said, Some(id)).await {
+                return;
             }
         }
     }
-    finish(&station, id).await;
+}
+
+/// Keep a link to another host up, opening it again when it is lost.
+///
+/// A link is a circuit like any other; what makes it a host link is
+/// the greeting it opens with.  The far end learns we are a host
+/// from that, and we learn the same from theirs.
+async fn link(
+    station: Arc<Station_>,
+    mut sessions: SessionsClient<tonic::transport::Channel>,
+    link: config::Link,
+    host: String,
+    id: Id,
+) {
+    loop {
+        match open(&mut sessions, &link, &host, &station, id).await {
+            Ok(()) => log::info!("the link to {} ended", link.dst),
+            Err(e) => log::warn!("the link to {} is not up: {e}", link.dst),
+        }
+        station.reach.lock().await.hosts.remove(&id);
+        let said = station.conference.lock().await.unlinked(&link.dst);
+        deliver(&station, said, Some(id)).await;
+        tokio::time::sleep(RELINK).await;
+    }
+}
+
+/// How long to wait before opening a link again.
+const RELINK: std::time::Duration = std::time::Duration::from_secs(30);
+
+async fn open(
+    sessions: &mut SessionsClient<tonic::transport::Channel>,
+    to: &config::Link,
+    host: &str,
+    station: &Arc<Station_>,
+    id: Id,
+) -> anyhow::Result<()> {
+    let (to_host, rx) = mpsc::channel::<Bytes>(QUEUE);
+    let first = Outbound {
+        message: Some(outbound::Message::Endpoint(usession::Endpoint {
+            endpoint: Some(usession::endpoint::Endpoint::Netrom(usession::NetromEndpoint {
+                dst: Some(station_of(&to.dst)?),
+                user: Some(station_of(&to.user)?),
+            })),
+        })),
+    };
+    let mut stream = sessions
+        .connect(outbounds(first, rx))
+        .await
+        .with_context(|| format!("opening a link to {}", to.dst))?
+        .into_inner();
+
+    match stream.message().await? {
+        Some(usession::FromEngine { message: Some(from_engine::Message::Established(_)) }) => {}
+        other => anyhow::bail!("the daemon answered a connect with {other:?}"),
+    }
+    log::info!("linked to {}", to.dst);
+
+    // The greeting is what says we are a host and not a person.
+    let hello = Host::Hello { name: host.to_owned(), revision: "1.0".to_owned() };
+    to_host.send(Bytes::from(hello.encode())).await?;
+    station.reach.lock().await.hosts.insert(id, to_host);
+
+    pump(station, id, &mut stream).await;
+    Ok(())
+}
+
+/// The stream of messages an outbound circuit sends the daemon.
+fn outbounds(
+    first: Outbound,
+    mut rx: mpsc::Receiver<Bytes>,
+) -> impl tokio_stream::Stream<Item = Outbound> + Send + 'static {
+    let (tx, out) = mpsc::channel(QUEUE);
+    tokio::spawn(async move {
+        if tx.send(first).await.is_err() {
+            return;
+        }
+        while let Some(data) = rx.recv().await {
+            let message = Outbound { message: Some(outbound::Message::Data(data.into())) };
+            if tx.send(message).await.is_err() {
+                return;
+            }
+        }
+        let _ = tx
+            .send(Outbound {
+                message: Some(outbound::Message::Disconnect(usession::Disconnect {})),
+            })
+            .await;
+    });
+    ReceiverStream::new(out)
 }
 
 /// A circuit ended.

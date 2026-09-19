@@ -22,6 +22,15 @@ pub enum Address {
     Netrom { alias: String, quality: u8 },
 }
 
+/// Another convers host to link to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    /// The node the circuit is opened to.
+    pub dst: String,
+    /// The operator it is opened for, as the circuit names one.
+    pub user: String,
+}
+
 /// The whole of a convers host's configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -32,6 +41,8 @@ pub struct Config {
     pub host: String,
     /// Channel numbers a name is accepted for.
     pub channels: BTreeMap<String, u32>,
+    /// The other hosts this one links to.
+    pub links: Vec<Link>,
 }
 
 impl Config {
@@ -96,7 +107,22 @@ impl Config {
             }
         }
 
-        Ok(Self { daemon, addresses, host, channels })
+        let mut links = Vec::new();
+        for node in convers.nodes().iter().filter(|n| n.name().value() == "link") {
+            let dst = node
+                .get(0)
+                .and_then(|v| v.as_string())
+                .context("a link names the host to reach")?
+                .to_owned();
+            let user = node
+                .get("as")
+                .and_then(|v| v.as_string())
+                .context("a link says who it is opened as: as=\"CALL\"")?
+                .to_owned();
+            links.push(Link { dst, user });
+        }
+
+        Ok(Self { daemon, addresses, host, channels, links })
     }
 }
 
