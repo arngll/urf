@@ -365,7 +365,9 @@ impl ForwardTask {
 fn endpoint(via: &ForwardVia, dst: station::Id, my_id: &station::Id) -> Endpoint {
     match via.clone() {
         ForwardVia::Netrom => Endpoint::Netrom { dst, user: my_id.clone() },
-        ForwardVia::Ax25 { port, via } => Endpoint::Ax25 { port, dst, via, src: my_id.clone() },
+        ForwardVia::Ax25 { port, via } => {
+            Endpoint::Ax25 { port: Some(port), dst, via, src: my_id.clone() }
+        }
     }
 }
 

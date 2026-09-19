@@ -78,8 +78,11 @@ pub enum Endpoint {
     /// digipeated.  `src` is the address the frames name as their
     /// source — the node's callsign, or a service's own.
     Ax25 {
-        /// The engine channel to transmit on, by name.
-        port: String,
+        /// The engine channel to transmit on, by name; `None` leaves
+        /// the choice to the engine, which is what a call to an
+        /// address this station answers at needs: it is served over
+        /// the loopback and no port transmits it.
+        port: Option<String>,
         /// The station being called.
         dst: station::Id,
         /// Digipeaters to route through, in order.
@@ -238,10 +241,13 @@ pub struct Status {
 impl std::fmt::Display for Endpoint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Ax25 { port, dst, via, .. } if via.is_empty() => {
+            // A call to an address this station answers at names no
+            // port: the engine serves it here.
+            Self::Ax25 { port: None, dst, .. } => write!(f, "{dst}"),
+            Self::Ax25 { port: Some(port), dst, via, .. } if via.is_empty() => {
                 write!(f, "{dst} on port {port}")
             }
-            Self::Ax25 { port, dst, via, .. } => {
+            Self::Ax25 { port: Some(port), dst, via, .. } => {
                 let path: Vec<String> = via.iter().map(ToString::to_string).collect();
                 write!(f, "{dst} on port {port} via {}", path.join(", "))
             }
@@ -462,7 +468,7 @@ mod tests {
     fn a_call_reads_back_as_the_operator_dialled_it() {
         assert_eq!(
             Endpoint::Ax25 {
-                port: "udp0".to_owned(),
+                port: Some("udp0".to_owned()),
                 dst: id("VK2DOT"),
                 via: Vec::new(),
                 src: id("N7LEM")
@@ -472,7 +478,7 @@ mod tests {
         );
         assert_eq!(
             Endpoint::Ax25 {
-                port: "udp0".to_owned(),
+                port: Some("udp0".to_owned()),
                 dst: id("VK2DOT"),
                 via: vec![id("N1CALL"), id("N2CALL")],
                 src: id("N7LEM"),

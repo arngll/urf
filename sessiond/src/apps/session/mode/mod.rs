@@ -637,7 +637,7 @@ mod tests {
         let key = ts.sessions.inner().write().unwrap().insert(record);
         let state = State::from_key(id("KZ2X"), Proven::nothing(), id("N7LEM"), key, &ts.sessions);
         let endpoint = Endpoint::Ax25 {
-            port: "vhf0".to_owned(),
+            port: Some("vhf0".to_owned()),
             dst: id("VK2DOT"),
             via: Vec::new(),
             src: id("KZ2X"),

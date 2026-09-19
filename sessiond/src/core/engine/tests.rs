@@ -487,7 +487,12 @@ fn established(local: &str, remote: &str, on: Option<&str>) -> Established {
 }
 
 fn a_call_to(dst: &str) -> Endpoint {
-    Endpoint::Ax25 { port: "port1".to_owned(), dst: id(dst), via: Vec::new(), src: id("N7LEM") }
+    Endpoint::Ax25 {
+        port: Some("port1".to_owned()),
+        dst: id(dst),
+        via: Vec::new(),
+        src: id("N7LEM"),
+    }
 }
 
 /// N7LEM, whose BBS answers at N7LEM-1 and advertises LEMBBS.

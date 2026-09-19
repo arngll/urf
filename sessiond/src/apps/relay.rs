@@ -232,7 +232,7 @@ async fn pat_gateway(
         Endpoint::Netrom { dst: dst.clone(), user: id.clone() }
     } else {
         Endpoint::Ax25 {
-            port: port.to_string(),
+            port: Some(port.to_string()),
             dst: dst.clone(),
             via: Vec::new(),
             src: id.clone(),
@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(
             endpoint,
             Endpoint::Ax25 {
-                port: "vhf0".to_owned(),
+                port: Some("vhf0".to_owned()),
                 dst: id("W1AW"),
                 via: Vec::new(),
                 src: id("K1ABC"),

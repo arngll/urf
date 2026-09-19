@@ -125,6 +125,16 @@ fn listen_mask(bound: &Invocation<'_>) -> Result<Option<u16>, Diagnostic> {
     Ok(Some(mask))
 }
 
+/// Whether this station answers at `dst`, by one of its services'
+/// addresses or by the node's own.
+///
+/// A call placed to one of them is a call to ourselves, and belongs on
+/// the engine's loopback rather than on the air or in the router.
+fn answers_here(handles: &NodeHandles, dst: &station::Id) -> bool {
+    crate::core::session::Destinations::from_config(handles.config)
+        .is_ok_and(|answering| answering.answers_at(dst))
+}
+
 fn calling_as(handles: &NodeHandles, state: &State) -> station::Id {
     crate::apps::session::calling_as(
         state.session_key().and_then(|key| handles.sessions.origin(key)),
@@ -172,6 +182,20 @@ impl NodeCommands {
                     );
                 }
                 let endpoint = match target {
+                    // An address this station answers at is reached
+                    // here, whatever protocol would otherwise route
+                    // it: naming no port leaves the engine to serve
+                    // it over the loopback, which is what a call to
+                    // ourselves is.  A NET/ROM circuit would not do —
+                    // the engine offers one only to a NET/ROM
+                    // listener, and most of what a station answers
+                    // for listens on AX.25.
+                    Target::Netrom { dst } if answers_here(handles, &dst) => Endpoint::Ax25 {
+                        port: None,
+                        dst,
+                        via: Vec::new(),
+                        src: calling_as(handles, state),
+                    },
                     Target::Netrom { dst } => Endpoint::Netrom { dst, user: state.id.clone() },
                     Target::Ax25 { port, dst, via } => {
                         let ports = handles.connector.ports();
@@ -179,7 +203,7 @@ impl NodeCommands {
                             return text(format!("*** CONNECT: there is no port {port}\n"));
                         };
                         Endpoint::Ax25 {
-                            port: port.to_owned(),
+                            port: Some(port.to_owned()),
                             dst,
                             via,
                             src: calling_as(handles, state),
@@ -482,6 +506,81 @@ mod tests {
                 "*** CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)\n"
                     .into()
             )]
+        );
+    }
+
+    /// A connect to an address this station answers at goes to the
+    /// loopback, not out.
+    ///
+    /// It used to be a NET/ROM circuit like any other bare callsign,
+    /// which the engine refused as "no route": a station's own
+    /// addresses are not in the routing table, and a NET/ROM circuit
+    /// is offered only to a NET/ROM listener anyway.
+    #[tokio::test]
+    async fn a_connect_to_an_address_we_answer_at_names_no_port() {
+        use crate::core::sessions::SessionRecord;
+        let id = |s: &str| station::Id::parse(s).unwrap();
+        let mut config = crate::test_util::test_config();
+        // A service of ours on its own SSID, as a spawn or an
+        // attached daemon has.
+        config.services.get_or_insert_with(Default::default).spawn = vec![
+            crate::types::config::services::SpawnServiceConfigBuilder::default()
+                .name("TTYLINK")
+                .program("/nonexistent")
+                .address(vec![crate::types::config::services::Address::Ax25 {
+                    id: id("N7LEM-4"),
+                    ports: crate::types::config::services::Ports::Every,
+                }])
+                .build()
+                .unwrap(),
+        ];
+        let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
+        std::mem::forget(cancel);
+        let handles = NodeHandles {
+            connector: std::sync::Arc::new(crate::apps::test_helpers::Offering),
+            my_id: ts.my_id.clone(),
+            my_alias: ts.my_alias.clone(),
+            config: ts.config,
+            monitor_log: ts.monitor_log.clone(),
+            started_at: ts.started_at,
+            sessions: ts.sessions.view(),
+            mheard: crate::apps::test_helpers::make_mheard(),
+        };
+        let parser = DefinitionsParser::<NodeCommands>::new(
+            Definitions::parse(DEFINITIONS).unwrap(),
+            handles,
+        )
+        .unwrap();
+        let mut stack = CommandStack::new(vec![Box::new(parser)]);
+        let record = SessionRecord::new(id("N7LEM"), id("N7LEM"), Origin::Terminal);
+        let key = ts.sessions.inner().write().unwrap().insert(record);
+        let mut state = State::from_key(
+            id("N7LEM"),
+            crate::apps::session::Proven::sysop(),
+            id("N7LEM"),
+            key,
+            &ts.sessions,
+        );
+
+        let responses = stack.dispatch("c N7LEM-4", &mut state).await;
+        let [_, Response::Transition(Next::Call(endpoint))] = responses.as_slice() else {
+            panic!("a call, got {responses:?}");
+        };
+        let Endpoint::Ax25 { port, dst, via, .. } = endpoint else {
+            panic!("a call to one of our own addresses is AX.25, got {endpoint:?}");
+        };
+        assert_eq!(*port, None, "no port: the engine serves it over the loopback");
+        assert_eq!(*dst, id("N7LEM-4"));
+        assert!(via.is_empty());
+
+        // A callsign we do not answer at is still a NET/ROM circuit.
+        let responses = stack.dispatch("c VK2DOT", &mut state).await;
+        let [_, Response::Transition(Next::Call(endpoint))] = responses.as_slice() else {
+            panic!("a call, got {responses:?}");
+        };
+        assert!(
+            matches!(endpoint, Endpoint::Netrom { .. }),
+            "someone else is the router's business, got {endpoint:?}"
         );
     }
 

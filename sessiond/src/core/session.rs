@@ -231,6 +231,15 @@ impl Destinations {
     /// The node answers for any station ID no service claimed, so a
     /// caller always reaches something, and for every X.121 number
     /// and HAM-64 address, since no service claims those.
+    /// Whether this station answers at `id`, by a service's own
+    /// address or by the node's.
+    ///
+    /// A call placed to one of these is a call to ourselves, and goes
+    /// to the engine's loopback rather than out over the air.
+    pub fn answers_at(&self, id: &station::Id) -> bool {
+        self.by_id.contains_key(id)
+    }
+
     pub fn service_for(&self, dialled: &Address, named: Option<&str>) -> Service {
         let id = match dialled {
             Address::Station(id) => id,

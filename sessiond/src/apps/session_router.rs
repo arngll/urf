@@ -240,7 +240,7 @@ fn mode_for(
         })),
         Service::Gateway(cfg) => Some(Next::Call(match cfg.call {
             GatewayCall::Ax25 { port, dst, via } => Endpoint::Ax25 {
-                port,
+                port: Some(port),
                 dst,
                 via,
                 src: crate::apps::session::calling_as(
@@ -499,7 +499,7 @@ mod tests {
         assert_eq!(
             endpoint,
             crate::core::transport::Endpoint::Ax25 {
-                port: "hf0".to_owned(),
+                port: Some("hf0".to_owned()),
                 dst: id("GB7XYZ-10"),
                 via: vec![id("RELAY")],
                 src: id("VK2DOT-15"),

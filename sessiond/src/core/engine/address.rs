@@ -350,7 +350,7 @@ impl From<&transport::Endpoint> for Endpoint {
                     dst: Some(dst.into()),
                     src: Some(src.into()),
                     via: via.iter().map(Station::from).collect(),
-                    port: Some(port.clone()),
+                    port: port.clone(),
                 })
             }
             transport::Endpoint::Netrom { dst, user } => {
@@ -531,7 +531,7 @@ mod tests {
     #[test]
     fn an_ax25_call_names_its_port_its_digipeaters_and_where_it_is_placed_from() {
         let endpoint = transport::Endpoint::Ax25 {
-            port: "udp0".to_owned(),
+            port: Some("udp0".to_owned()),
             dst: id("VK2DOT"),
             via: vec![id("N1CALL"), id("N2CALL-2")],
             src: id("N7LEM-1"),
