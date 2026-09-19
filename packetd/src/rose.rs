@@ -630,6 +630,23 @@ impl Rose {
         called: station::Id,
         attachment: Attachment,
     ) {
+        // Our own address is served here.  There is no route to
+        // ourselves, and a call that found one would go out only to
+        // come straight back.
+        if dst == self.address {
+            info!(%dst, %user, "ROSE: a call to this node, over the loopback");
+            let here = self.address;
+            crate::loopback::hand_over(&self.switch, attachment, dst, |session| {
+                crate::listener::Incoming::Rose {
+                    port: crate::port::LOCAL,
+                    called: here,
+                    calling: here,
+                    user,
+                    session,
+                }
+            });
+            return;
+        }
         let Some(via) = self.routes.neighbours_for(&dst).next().copied() else {
             warn!(%dst, "ROSE: no route");
             attachment.send_closed(session::Closed::NoRoute);
@@ -1098,6 +1115,74 @@ mod tests {
     use protocol::rose::facility::Failed;
 
     use super::{Cause, Lci, Packet, PacketBody, RoseAddress, refused_here, station};
+
+    /// A ROSE thread for this node at `address`, with no neighbours.
+    fn rose_at(address: &str) -> (super::Rose, crate::switch::Handle) {
+        let node = station::Id::try_from("NJ7P-3").expect("a station");
+        let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+        let switch = crate::switch::Handle::new(
+            std::sync::Arc::new(std::collections::BTreeMap::new()),
+            node,
+            mgmt_tx,
+        );
+        let (_tap_tx, tap) = crossbeam_channel::unbounded();
+        let (_commands_tx, commands) = crossbeam_channel::unbounded();
+        let setup = super::Setup {
+            switch: switch.clone(),
+            address: RoseAddress::parse_str(address).expect("an address"),
+            node,
+            routes: protocol::rose::route::Routes::default(),
+            params: protocol::rose::state::Params::default(),
+            max_calls: protocol::rose::neighbour::MaxCalls::LINUX,
+            tap,
+        };
+        (super::Rose::new(setup, commands), switch)
+    }
+
+    /// A call to this node's own address is served here.
+    ///
+    /// It used to go to `routes.neighbours_for`, which either found no
+    /// route or sent the call out to come straight back.
+    #[test]
+    fn a_call_to_our_own_address_is_served_over_the_loopback() {
+        let here = "2043651001";
+        let (mut rose, switch) = rose_at(here);
+        let (_listener, calls) = switch.listeners().register(
+            crate::listener::Kind::Rose,
+            crate::listener::Address::X121(RoseAddress::parse_str(here).expect("an address")),
+            crate::listener::Ports::Every,
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
+
+        let (attachment, mut caller) = crate::session::attach();
+        let user = station::Id::try_from("N7LEM").expect("a station");
+        rose.connect(
+            RoseAddress::parse_str(here).expect("an address"),
+            user,
+            station::Id::try_from("NJ7P-3").expect("a station"),
+            attachment,
+        );
+
+        let crate::listener::Incoming::Rose { port, called, .. } = calls
+            .try_take()
+            .expect("offered to the listener for our address")
+        else {
+            panic!("a ROSE call over the loopback is a Rose");
+        };
+        assert_eq!(port, crate::port::LOCAL, "it arrived on the loopback");
+        assert_eq!(called, RoseAddress::parse_str(here).expect("an address"));
+
+        // And the caller is connected, not refused.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let connected = loop {
+            if let Some(received) = caller.try_recv() {
+                break received;
+            }
+            assert!(std::time::Instant::now() < deadline, "nothing was said");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!(connected, crate::session::Received::Connected);
+    }
 
     /// A node that refuses a call says where it failed: itself.  A
     /// caller told only the cause learns nothing about how far the call

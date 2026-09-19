@@ -24,7 +24,6 @@
 //! separate sessions with room to spare, and an end that never reads
 //! has stopped either way.
 
-use protocol::station;
 use tracing::{debug, info};
 
 use crate::listener::Incoming;
@@ -57,23 +56,24 @@ pub(crate) fn serve(switch: &switch::Handle, key: LinkKey) -> session::Session {
 pub(crate) fn hand_over(
     switch: &switch::Handle,
     ours: Attachment,
-    dialled: station::Id,
+    dialled: impl std::fmt::Display,
     call: impl FnOnce(session::Session) -> Incoming,
 ) {
+    let named = dialled.to_string();
     let (theirs, callee) = session::attach();
     if switch.listeners().offer(call(callee)).is_err() {
-        info!(%dialled, "nobody answers there");
+        info!(dialled = %named, "nobody answers there");
         ours.send_closed(Closed::NoRoute);
         return;
     }
     std::thread::Builder::new()
-        .name(format!("loopback {dialled}"))
-        .spawn(move || join(ours, theirs, dialled))
+        .name(format!("loopback {named}"))
+        .spawn(move || join(ours, theirs, named))
         .expect("a thread for the loopback");
 }
 
 /// Pass what each end writes to the other until one of them goes.
-fn join(a: Attachment, b: Attachment, dialled: station::Id) {
+fn join(a: Attachment, b: Attachment, dialled: String) {
     if !(tell(&a, Received::Connected) && tell(&b, Received::Connected)) {
         return;
     }
