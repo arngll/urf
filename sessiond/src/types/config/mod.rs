@@ -261,7 +261,7 @@ pub enum ForwardVia {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AbtpPartner {
     pub password: crate::types::abtp::Password,
-    pub call: Option<station::Id>,
+    pub id: Option<station::Id>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

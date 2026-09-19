@@ -176,7 +176,7 @@ fn addresses(address: &[Address]) -> String {
 fn partner(p: &ForwardRemoteConfig) -> String {
     let id = p.id.as_ref().map_or_else(|| "?".to_string(), |id| id.to_string());
     let protocol = match &p.abtp {
-        Some(abtp) => match &abtp.call {
+        Some(abtp) => match &abtp.id {
             Some(call) => format!("ABTP at {call}"),
             None => "ABTP".to_string(),
         },

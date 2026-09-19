@@ -48,9 +48,9 @@ const MAX_LINE_LEN: usize = 512;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginResult {
     /// Normal relay mode — connect to the configured BBS application.
-    Normal { call: station::Id },
+    Normal { id: station::Id },
     /// PAT gateway mode — `password$port$call` directing an RF connect.
-    Pat { call: station::Id, port: String, remote: String },
+    Pat { id: station::Id, port: String, remote: String },
 }
 
 /// Parse a relay password for PAT gateway mode.
@@ -218,7 +218,7 @@ async fn handle_connection(
 
 async fn pat_gateway(
     mut framed: Framed<TcpStream, LinesCodec>,
-    call: &station::Id,
+    id: &station::Id,
     port: &str,
     remote: &str,
     connector: &std::sync::Arc<dyn crate::core::transport::Connector>,
@@ -229,13 +229,13 @@ async fn pat_gateway(
         return Ok(());
     };
     let endpoint = if port == "0" {
-        Endpoint::Netrom { dst: dst.clone(), user: call.clone() }
+        Endpoint::Netrom { dst: dst.clone(), user: id.clone() }
     } else {
         Endpoint::Ax25 {
             port: port.to_string(),
             dst: dst.clone(),
             via: Vec::new(),
-            src: call.clone(),
+            src: id.clone(),
         }
     };
     let established = match connector.connect(endpoint).await {
@@ -684,9 +684,9 @@ mod tests {
 
     #[test]
     fn login_result_types() {
-        let normal = LoginResult::Normal { call: station::Id::parse("W1AW").unwrap() };
+        let normal = LoginResult::Normal { id: station::Id::parse("W1AW").unwrap() };
         let pat = LoginResult::Pat {
-            call: station::Id::parse("W1AW").unwrap(),
+            id: station::Id::parse("W1AW").unwrap(),
             port: "2".into(),
             remote: "G8BPQ".into(),
         };

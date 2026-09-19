@@ -243,7 +243,7 @@ impl ForwardTask {
         }
 
         if let Some(abtp) = &config.abtp {
-            let dst = abtp.call.clone().unwrap_or_else(|| remote.clone());
+            let dst = abtp.id.clone().unwrap_or_else(|| remote.clone());
             log::info!("ABTP[{remote}]: initiating session to {dst} ({} messages)", tx_queue.len());
             let called = endpoint(&config.via, dst, &self.my_id);
             tokio::spawn(super::run_abtp_session(

@@ -1045,14 +1045,14 @@ fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<config::AbtpPartner>, 
             ));
         }
     };
-    let call = match named("id") {
+    let id = match named("id") {
         Some(call) => Some(
             station::Id::parse(call)
                 .map_err(|e| invalid("forward_remote > abtp id", call, e.to_string()))?,
         ),
         None => None,
     };
-    Ok(Some(config::AbtpPartner { password, call }))
+    Ok(Some(config::AbtpPartner { password, id }))
 }
 
 fn parse_forward_remote_config(doc: &KdlDocument) -> Result<ForwardRemoteConfig, ConfigError> {
@@ -2536,14 +2536,14 @@ services {
             remotes[0].abtp,
             Some(config::AbtpPartner {
                 password: crate::types::abtp::Password::new("s3cret").unwrap(),
-                call: Some(station::Id::parse("VK2DOT-3").unwrap()),
+                id: Some(station::Id::parse("VK2DOT-3").unwrap()),
             })
         );
         assert_eq!(
             remotes[1].abtp,
             Some(config::AbtpPartner {
                 password: crate::types::abtp::Password::new("other").unwrap(),
-                call: None,
+                id: None,
             })
         );
         assert_eq!(remotes[2].abtp, None);
