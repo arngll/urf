@@ -1,0 +1,19 @@
+[package]
+name = "ttylinkd"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+usrv = { path = ".." }
+anyhow = "1"
+bytes = "1"
+kdl = "6"
+log = "0.4"
+tokio = { version = "1", features = ["full"] }
+
+usession = { path = "../../usession" }
+tonic = "0.12"
+tokio-stream = { version = "0.1", features = ["net"] }
+tower = { version = "0.5", features = ["util"] }
+hyper-util = { version = "0.1", features = ["tokio"] }

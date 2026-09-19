@@ -1,0 +1,97 @@
+# CONVERS
+
+## Problem
+
+The station's conference is `services.chat`: a room, linked to other
+BPQ nodes by LinBPQ's CHATLINK.  That works and stays
+([keyboard-to-keyboard](keyboard-to-keyboard.md) settles that talk is
+a separate thing again).
+
+What is missing is the other conference network.  CONVERS, of the NOS
+and JNOS lineage, is what an operator coming from that side expects:
+numbered channels, slash commands, and a host-to-host protocol that
+makes a conference a *network* rather than one node's room.  The two
+do the same job over different wires, and a station that runs both
+reaches operators on either.
+
+## What is on the wire
+
+Read from JNOS 2.0q `convers.c`, which is the implementation
+operators actually run.
+
+Everything is a line of text.  A line beginning `/` is a command; any
+other line is what the user said, and goes to their channel.
+
+### Host commands
+
+A host-to-host command is a line beginning `/` then two bytes,
+`0xFF 0x80`, then a four-letter verb and its fields.  Those two bytes
+are what separates a host command from a user typing `/who`: no
+terminal sends them.  Written below as `/..` for readability.
+
+| Line | Meaning |
+| --- | --- |
+| `/..HOST <name> <rev>` | The greeting.  Identifies the peer; only the name is required.  A host that sends no name, or that the far end declines, is hung up on. |
+| `/..USER <user> <host> <timestamp> <fromchan> <tochan> [text]` | A user appeared, moved channel, or left.  `fromchan` and `tochan` say which, and the whole conference learns of a user this way. |
+| `/..CMSG <user> <channel> <text>` | What a user said, to everyone on a channel. |
+| `/..UMSG <from> <to> <text>` | What a user said to one other user, wherever they are. |
+| `/..UDAT <user> <host> <text>` | A user's personal data, so `/who` elsewhere can show it. |
+| `/..INVI <from> <to> <channel>` | An invitation to a channel. |
+| `/..TOPI <channel> <host> <timestamp> <by> <text>` | A channel's topic. |
+| `/..LOOP <host>` | Loop detection: a host that sees its own name has found a cycle and drops the link. |
+| `/..PING` | Answered with `/..PONG -1`. |
+
+Names and hosts are truncated to ten characters.
+
+### User commands
+
+A user's line beginning `/` is one of these, matched on a unique
+prefix: `?`, `bye`, `channel`, `exit`, `help`, `invite`, `links`,
+`msg`, `name`, `personal`, `quit`, `sounds`, `verbose`, `version`,
+`who`, `write`.  `exit` and `quit` are `bye`; `write` is `msg`.
+
+`name` is the only one a caller may use before they have given one:
+the conference asks who you are before it will let you speak.
+
+### Channels
+
+A channel is a number.  `/channel` with no argument says which one
+you are on; with one, it moves you, and the conference tells everyone
+with a `USER` line naming the channel you left and the one you
+joined.  The default is channel 0.
+
+A name may be mapped onto a number, and `/channel <name>` is then
+accepted: the implementation tries the name first and falls back to
+reading the argument as a number.  Names are a local convenience --
+what crosses between hosts is always the number.
+
+## Model
+
+A conference is rooms and the users in them, which is what
+`services.chat` already keeps.  What CONVERS adds is the network: a
+user on another host is in a room here, and what happens here is told
+to the hosts we link to.
+
+So the room bookkeeping is shared and the protocols are not.  The
+thing to look for when building this is whether `chat::Engine`'s user
+and room tables serve both; if they do, CONVERS is a second front end
+and a link protocol over them, and if they do not, it says so by
+resisting, and the two stay separate all the way down.
+
+## Where it answers
+
+Both conferences are reached by command from the node prompt, and
+`ChatConfig` already allows an empty address list for exactly that,
+so neither needs an SSID of its own.  That is what lets talk have
+`-4` back ([keyboard-to-keyboard](keyboard-to-keyboard.md)).
+
+A CONVERS host link is a circuit to another host, which is an address
+in configuration like any other.
+
+## What this is not
+
+* Not a replacement for `services.chat`.  CHATLINK reaches BPQ
+  neighbours and keeps working.
+* Not a gateway between the two conference networks.  A message
+  crossing from one to the other is a separate question, and a bad
+  one to answer by accident.
