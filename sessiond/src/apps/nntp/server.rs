@@ -111,7 +111,7 @@ where
                     framed.get_mut().write_all(b".\r\n").await?;
                 }
                 Response::VerifyAuth { call, password } => {
-                    let operator = crate::types::station::Callsign::of(call).ok();
+                    let operator = crate::types::station::Callsign::new(call).ok();
                     let accepted = match &operator {
                         None => false,
                         Some(operator) => matches!(

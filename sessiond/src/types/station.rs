@@ -72,6 +72,12 @@ impl From<Callsign> for String {
     }
 }
 
+impl From<Callsign> for Id {
+    fn from(call: Callsign) -> Self {
+        Self { call, ssid: Ssid::S0 }
+    }
+}
+
 impl Callsign {
     /// Validate and construct a callsign, uppercasing the input.
     pub fn new(s: &str) -> Result<Self, Error> {

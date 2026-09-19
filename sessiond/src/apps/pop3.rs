@@ -376,7 +376,7 @@ where
                     }
                 }
                 Response::FetchMailbox { call, password } => {
-                    let operator = crate::types::station::Callsign::of(call).ok();
+                    let operator = crate::types::station::Callsign::new(call).ok();
                     let authenticated = match &operator {
                         None => false,
                         Some(operator) => matches!(

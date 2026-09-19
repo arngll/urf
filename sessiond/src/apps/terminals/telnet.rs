@@ -125,12 +125,12 @@ where
         if typed.is_empty() {
             continue;
         }
-        let Ok(user) = station::Id::parse(&typed.to_ascii_uppercase()) else {
+        let Ok(operator) = station::Callsign::new(typed) else {
             telnet.write_raw(b"That is not a callsign.\r\n").await?;
             telnet.write_raw(auth.login_msg().as_bytes()).await?;
             continue;
         };
-        let operator = user.operator().clone();
+        let user = station::Id::from(operator.clone());
         if srp && srp_login(telnet, auth, &operator).await? {
             return Ok((user, true));
         }

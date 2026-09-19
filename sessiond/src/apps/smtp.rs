@@ -539,7 +539,7 @@ where
                 stream.write_all(format!("{text}\r\n").as_bytes()).await?;
             }
             Response::VerifyAuth { username, password } => {
-                let operator = crate::types::station::Callsign::of(username);
+                let operator = crate::types::station::Callsign::new(username);
                 let accepted = match &operator {
                     Err(_) => false,
                     Ok(operator) => matches!(

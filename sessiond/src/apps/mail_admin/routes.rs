@@ -377,7 +377,7 @@ async fn handle_user_detail(
     Path(call): Path<String>,
 ) -> Response {
     let bbs_id = bbs_id(&state);
-    let Ok(operator) = crate::types::station::Callsign::of(&call) else {
+    let Ok(operator) = crate::types::station::Callsign::new(&call) else {
         return store_query_response(Ok(String::new()));
     };
     let sysop = state.auth.is_sysop(&operator).await;
@@ -429,7 +429,7 @@ async fn handle_user_save(
     Path(call): Path<String>,
     axum::Form(form): axum::Form<UserSaveForm>,
 ) -> Response {
-    let Ok(operator) = crate::types::station::Callsign::of(&call) else {
+    let Ok(operator) = crate::types::station::Callsign::new(&call) else {
         return store_query_response(Ok(String::new()));
     };
     let now = jiff::Timestamp::now();

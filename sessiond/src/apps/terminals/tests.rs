@@ -254,6 +254,30 @@ async fn a_callsign_without_credentials_is_admitted_as_itself() {
 }
 
 #[tokio::test]
+async fn a_login_takes_a_callsign_and_refuses_an_ssid() {
+    let serving = Serving::start(auth_with(&[("K1ABC", "hunter2")]).await).await;
+    let mut client = serving.client();
+    let address = free_address();
+    let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
+    let (_to_usrv, accepting) = accept(&client, listener);
+
+    let mut caller = TcpStream::connect(&address).await.unwrap();
+    expect(&mut caller, "user: ").await;
+    caller.write_all(b"K1ABC-9\r\n").await.unwrap();
+    let said = expect(&mut caller, "user: ").await;
+    assert!(
+        said.contains("That is not a callsign."),
+        "an SSID names a station, not the operator logging in: {said:?}"
+    );
+
+    caller.write_all(b"K1ABC\r\n").await.unwrap();
+    expect(&mut caller, "password: ").await;
+    caller.write_all(b"hunter2\r\n").await.unwrap();
+    let (established, _circuit) = offered(accepting).await;
+    assert_eq!(established.user, station("K1ABC"));
+}
+
+#[tokio::test]
 async fn a_wrong_password_offers_nothing_and_asks_again() {
     let serving = Serving::start(auth_with(&[("K1ABC", "hunter2")]).await).await;
     let mut client = serving.client();

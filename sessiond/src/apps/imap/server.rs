@@ -137,7 +137,7 @@ async fn run_imap_session(
                         let pass_astring = password.declassify();
                         let pass = std::str::from_utf8(pass_astring.as_ref()).unwrap_or("");
 
-                        let operator = crate::types::station::Callsign::of(&user);
+                        let operator = crate::types::station::Callsign::new(&user);
                         let accepted = match &operator {
                             Err(_) => false,
                             Ok(operator) => matches!(

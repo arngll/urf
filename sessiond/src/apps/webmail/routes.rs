@@ -178,7 +178,7 @@ async fn handle_login_submit(
     }
 
     // Verify credentials via the unified auth service.
-    let Ok(operator) = crate::types::station::Callsign::of(&call) else {
+    let Ok(operator) = crate::types::station::Callsign::new(&call) else {
         return pages::page_login(&node_id, Some("Invalid callsign or password")).into_response();
     };
     match state.auth.verify_password(&operator, &password).await {

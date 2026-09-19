@@ -41,40 +41,46 @@ use crate::apps::auth;
 
 /// Authenticated FTP user.  Holds the callsign for personal mail access.
 #[derive(Debug, Clone)]
-pub struct BbsUser {
-    callsign: String,
+pub struct User {
+    call: station::Callsign,
 }
 
-impl Display for BbsUser {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.callsign)
+impl User {
+    pub fn call(&self) -> &station::Callsign {
+        &self.call
     }
 }
 
-impl UserDetail for BbsUser {}
+impl Display for User {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(self.call.as_str())
+    }
+}
+
+impl UserDetail for User {}
 
 // ── Authenticator ────────────────────────────────────────────────
 
 /// Authenticates FTP users against the station's auth service.
-pub struct BbsAuth {
+pub struct Auth {
     auth: auth::AuthService,
 }
 
-impl Debug for BbsAuth {
+impl Debug for Auth {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_struct("BbsAuth").finish_non_exhaustive()
+        f.debug_struct("Auth").finish_non_exhaustive()
     }
 }
 
 #[async_trait]
-impl Authenticator for BbsAuth {
+impl Authenticator for Auth {
     async fn authenticate(
         &self,
         username: &str,
         creds: &Credentials,
     ) -> Result<Principal, AuthenticationError> {
         let password = creds.password.as_deref().unwrap_or("");
-        let Ok(operator) = crate::types::station::Callsign::of(username) else {
+        let Ok(operator) = crate::types::station::Callsign::new(username) else {
             return Err(AuthenticationError::BadUser);
         };
         if matches!(
@@ -90,16 +96,18 @@ impl Authenticator for BbsAuth {
     }
 }
 
-/// Converts a [`Principal`] into a [`BbsUser`].
+/// Converts a [`Principal`] into a [`User`].
 #[derive(Debug)]
-struct BbsUserProvider;
+struct UserProvider;
 
 #[async_trait]
-impl UserDetailProvider for BbsUserProvider {
-    type User = BbsUser;
+impl UserDetailProvider for UserProvider {
+    type User = User;
 
-    async fn provide_user_detail(&self, principal: &Principal) -> Result<BbsUser, UserDetailError> {
-        Ok(BbsUser { callsign: principal.username.clone() })
+    async fn provide_user_detail(&self, principal: &Principal) -> Result<User, UserDetailError> {
+        let call = station::Callsign::new(&principal.username)
+            .map_err(|e| UserDetailError::with_source("not a callsign", e))?;
+        Ok(User { call })
     }
 }
 
@@ -107,13 +115,13 @@ impl UserDetailProvider for BbsUserProvider {
 
 /// Metadata for a virtual file or directory in the BBS store.
 #[derive(Debug, Clone)]
-pub struct BbsMeta {
+pub struct Meta {
     is_dir: bool,
     size: u64,
     modified: SystemTime,
 }
 
-impl BbsMeta {
+impl Meta {
     fn dir() -> Self {
         Self { is_dir: true, size: 0, modified: SystemTime::now() }
     }
@@ -126,7 +134,7 @@ impl BbsMeta {
     }
 }
 
-impl Metadata for BbsMeta {
+impl Metadata for Meta {
     fn len(&self) -> u64 {
         self.size
     }
@@ -164,25 +172,25 @@ impl Metadata for BbsMeta {
 
 /// Virtual filesystem backed by the BBS message store.
 #[derive(Clone)]
-pub struct BbsStorage {
+pub struct Storage {
     messages: message::Handle,
     node_id: String,
     /// Set after `enter()` — the authenticated user's callsign.
-    user_call: Option<station::Callsign>,
+    operator: Option<station::Callsign>,
 }
 
-impl Debug for BbsStorage {
+impl Debug for Storage {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_struct("BbsStorage")
+        f.debug_struct("Storage")
             .field("node_id", &self.node_id)
-            .field("user_call", &self.user_call)
+            .field("operator", &self.operator)
             .finish_non_exhaustive()
     }
 }
 
-impl BbsStorage {
+impl Storage {
     fn new(messages: message::Handle, node_id: String) -> Self {
-        Self { messages, node_id, user_call: None }
+        Self { messages, node_id, operator: None }
     }
 
     fn served(&self, path: &VPath<'_>, hdr: &crate::types::message::Header) -> bool {
@@ -192,7 +200,7 @@ impl BbsStorage {
                     && hdr.to.eq_ignore_ascii_case(category)
             }
             VPath::PersonalMessage(_) => {
-                self.user_call.as_ref().is_some_and(|operator| hdr.readable_by(operator, false))
+                self.operator.as_ref().is_some_and(|operator| hdr.readable_by(operator, false))
             }
             _ => false,
         }
@@ -332,11 +340,11 @@ fn list_categories(messages: &message::Handle) -> Result<Vec<String>, storage::E
 }
 
 #[async_trait]
-impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
-    type Metadata = BbsMeta;
+impl StorageBackend<User> for Storage {
+    type Metadata = Meta;
 
-    fn enter(&mut self, user: &U) -> io::Result<()> {
-        self.user_call = station::Callsign::of(&user.to_string()).ok();
+    fn enter(&mut self, user: &User) -> io::Result<()> {
+        self.operator = Some(user.call().to_owned());
         Ok(())
     }
 
@@ -346,16 +354,16 @@ impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
 
     async fn metadata<P: AsRef<Path> + Send + Debug>(
         &self,
-        _user: &U,
+        _user: &User,
         path: P,
     ) -> storage::Result<Self::Metadata> {
         match classify_path(path.as_ref()) {
             VPath::Root | VPath::Bulletins | VPath::BulletinCategory(_) | VPath::Personal => {
-                Ok(BbsMeta::dir())
+                Ok(Meta::dir())
             }
             path @ (VPath::BulletinMessage(_, file) | VPath::PersonalMessage(file)) => {
                 let hdr = self.header_at(&path, file)?;
-                Ok(BbsMeta::file(hdr.body_length as u64, hdr.created))
+                Ok(Meta::file(hdr.body_length as u64, hdr.created))
             }
             VPath::NotFound => {
                 Err(storage::Error::new(storage::ErrorKind::PermanentFileNotAvailable, "not found"))
@@ -365,18 +373,16 @@ impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
 
     async fn list<P: AsRef<Path> + Send + Debug>(
         &self,
-        _user: &U,
+        _user: &User,
         path: P,
     ) -> storage::Result<Vec<Fileinfo<PathBuf, Self::Metadata>>> {
         match classify_path(path.as_ref()) {
             VPath::Root => {
                 let mut entries =
-                    vec![Fileinfo { path: PathBuf::from("bulletins"), metadata: BbsMeta::dir() }];
-                if self.user_call.is_some() {
-                    entries.push(Fileinfo {
-                        path: PathBuf::from("personal"),
-                        metadata: BbsMeta::dir(),
-                    });
+                    vec![Fileinfo { path: PathBuf::from("bulletins"), metadata: Meta::dir() }];
+                if self.operator.is_some() {
+                    entries
+                        .push(Fileinfo { path: PathBuf::from("personal"), metadata: Meta::dir() });
                 }
                 Ok(entries)
             }
@@ -384,7 +390,7 @@ impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
                 let cats = list_categories(&self.messages)?;
                 Ok(cats
                     .into_iter()
-                    .map(|cat| Fileinfo { path: PathBuf::from(cat), metadata: BbsMeta::dir() })
+                    .map(|cat| Fileinfo { path: PathBuf::from(cat), metadata: Meta::dir() })
                     .collect())
             }
             VPath::BulletinCategory(cat) => {
@@ -396,12 +402,12 @@ impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
                     .iter()
                     .map(|hdr| Fileinfo {
                         path: PathBuf::from(msg_filename(hdr)),
-                        metadata: BbsMeta::file(hdr.body_length as u64, hdr.created),
+                        metadata: Meta::file(hdr.body_length as u64, hdr.created),
                     })
                     .collect())
             }
             VPath::Personal => {
-                let Some(operator) = self.user_call.as_ref() else {
+                let Some(operator) = self.operator.as_ref() else {
                     return Err(storage::Error::new(
                         storage::ErrorKind::PermissionDenied,
                         "not authenticated",
@@ -415,7 +421,7 @@ impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
                     .iter()
                     .map(|hdr| Fileinfo {
                         path: PathBuf::from(msg_filename(hdr)),
-                        metadata: BbsMeta::file(hdr.body_length as u64, hdr.created),
+                        metadata: Meta::file(hdr.body_length as u64, hdr.created),
                     })
                     .collect())
             }
@@ -428,7 +434,7 @@ impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
 
     async fn get<P: AsRef<Path> + Send + Debug>(
         &self,
-        _user: &U,
+        _user: &User,
         path: P,
         start_pos: u64,
     ) -> storage::Result<Box<dyn tokio::io::AsyncRead + Send + Sync + Unpin>> {
@@ -460,7 +466,7 @@ impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
         R: tokio::io::AsyncRead + Send + Sync + Unpin + 'static,
     >(
         &self,
-        _user: &U,
+        _user: &User,
         _input: R,
         _path: P,
         _start_pos: u64,
@@ -468,28 +474,44 @@ impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
         Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
     }
 
-    async fn del<P: AsRef<Path> + Send + Debug>(&self, _user: &U, _path: P) -> storage::Result<()> {
+    async fn del<P: AsRef<Path> + Send + Debug>(
+        &self,
+        _user: &User,
+        _path: P,
+    ) -> storage::Result<()> {
         Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
     }
 
-    async fn mkd<P: AsRef<Path> + Send + Debug>(&self, _user: &U, _path: P) -> storage::Result<()> {
+    async fn mkd<P: AsRef<Path> + Send + Debug>(
+        &self,
+        _user: &User,
+        _path: P,
+    ) -> storage::Result<()> {
         Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
     }
 
     async fn rename<P: AsRef<Path> + Send + Debug>(
         &self,
-        _user: &U,
+        _user: &User,
         _from: P,
         _to: P,
     ) -> storage::Result<()> {
         Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
     }
 
-    async fn rmd<P: AsRef<Path> + Send + Debug>(&self, _user: &U, _path: P) -> storage::Result<()> {
+    async fn rmd<P: AsRef<Path> + Send + Debug>(
+        &self,
+        _user: &User,
+        _path: P,
+    ) -> storage::Result<()> {
         Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
     }
 
-    async fn cwd<P: AsRef<Path> + Send + Debug>(&self, _user: &U, path: P) -> storage::Result<()> {
+    async fn cwd<P: AsRef<Path> + Send + Debug>(
+        &self,
+        _user: &User,
+        path: P,
+    ) -> storage::Result<()> {
         match classify_path(path.as_ref()) {
             VPath::Root | VPath::Bulletins | VPath::BulletinCategory(_) | VPath::Personal => Ok(()),
             _ => Err(storage::Error::new(
@@ -514,13 +536,13 @@ pub fn start_ftp_server(
     let node_str = node_id.to_string();
     let messages_clone = messages.clone();
 
-    let authenticator = Arc::new(BbsAuth { auth });
+    let authenticator = Arc::new(Auth { auth });
 
-    let server = ServerBuilder::with_authenticator(
-        Box::new(move || BbsStorage::new(messages_clone.clone(), node_str.clone())),
-        authenticator,
+    let server = ServerBuilder::with_user_detail_provider(
+        Box::new(move || Storage::new(messages_clone.clone(), node_str.clone())),
+        Arc::new(UserProvider),
     )
-    .user_detail_provider(Arc::new(BbsUserProvider))
+    .authenticator(authenticator)
     .passive_ports(passive_ports.0..=passive_ports.1)
     .greeting("220 noded BBS FTP server ready")
     .build()
@@ -550,7 +572,7 @@ pub fn start_ftp_server(
 mod tests {
     use super::*;
 
-    fn seeded() -> (BbsStorage, crate::types::message::Id, crate::types::message::Id) {
+    fn seeded() -> (Storage, crate::types::message::Id, crate::types::message::Id) {
         use crate::types::message::{Header, Id, Type};
         let store = message::Handle::open(Path::new(":memory:")).unwrap();
         let header = |msg_type, from: &str, to: &str| Header {
@@ -575,16 +597,19 @@ mod tests {
             store.create_message(header(Type::Personal, "W1AW", "K1ABC"), "their secret").unwrap();
         let bulletin =
             store.create_message(header(Type::Bulletin, "W1AW", "WX"), "weather").unwrap();
-        let mut storage = BbsStorage::new(store, "N7LEM".into());
-        StorageBackend::<BbsUser>::enter(&mut storage, &BbsUser { callsign: "N7LEM".into() })
-            .unwrap();
+        let mut storage = Storage::new(store, "N7LEM".into());
+        StorageBackend::<User>::enter(
+            &mut storage,
+            &User { call: station::Callsign::new("N7LEM").unwrap() },
+        )
+        .unwrap();
         (storage, theirs, bulletin)
     }
 
-    async fn fetched(storage: &BbsStorage, path: &str) -> Result<String, storage::ErrorKind> {
+    async fn fetched(storage: &Storage, path: &str) -> Result<String, storage::ErrorKind> {
         use tokio::io::AsyncReadExt;
-        let user = BbsUser { callsign: "N7LEM".into() };
-        let mut reader = StorageBackend::<BbsUser>::get(storage, &user, Path::new(path), 0)
+        let user = User { call: station::Callsign::new("N7LEM").unwrap() };
+        let mut reader = StorageBackend::<User>::get(storage, &user, Path::new(path), 0)
             .await
             .map_err(|e| e.kind())?;
         let mut text = String::new();
@@ -595,14 +620,14 @@ mod tests {
     #[tokio::test]
     async fn someone_elses_personal_message_is_not_served_under_any_path() {
         let (storage, theirs, _) = seeded();
-        let user = BbsUser { callsign: "N7LEM".into() };
+        let user = User { call: station::Callsign::new("N7LEM").unwrap() };
         for path in [format!("/personal/{theirs}_x.txt"), format!("/bulletins/WX/{theirs}_x.txt")] {
             assert_eq!(
                 fetched(&storage, &path).await,
                 Err(storage::ErrorKind::PermissionDenied),
                 "{path}"
             );
-            let meta = StorageBackend::<BbsUser>::metadata(&storage, &user, Path::new(&path)).await;
+            let meta = StorageBackend::<User>::metadata(&storage, &user, Path::new(&path)).await;
             assert_eq!(
                 meta.map(|_| ()).map_err(|e| e.kind()),
                 Err(storage::ErrorKind::PermissionDenied),

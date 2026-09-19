@@ -71,7 +71,7 @@ where
             return Err(unauthorized_response("noded config", &node_id));
         };
         let named = if user.is_empty() { node_id.clone() } else { user };
-        let Ok(operator) = crate::types::station::Callsign::of(&named) else {
+        let Ok(operator) = crate::types::station::Callsign::new(&named) else {
             return Err(unauthorized_response("noded config", &node_id));
         };
         match state.auth().verify_password(&operator, &password).await {

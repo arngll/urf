@@ -148,7 +148,7 @@ impl russh::server::Handler for Caller {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
-        let Ok(operator) = crate::types::station::Callsign::of(user) else {
+        let Ok(operator) = crate::types::station::Callsign::new(user) else {
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         };
         match self.auth.verify_password(&operator, password).await {
@@ -165,7 +165,7 @@ impl russh::server::Handler for Caller {
         user: &str,
         public_key: &russh::keys::PublicKey,
     ) -> Result<Auth, Self::Error> {
-        let Ok(operator) = crate::types::station::Callsign::of(user) else {
+        let Ok(operator) = crate::types::station::Callsign::new(user) else {
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         };
         let registered = self.auth.ssh_keys(&operator).await;
