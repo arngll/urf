@@ -42,6 +42,15 @@ impl Mode {
         }
     }
 
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Connected => "conn",
+            Self::Heard => "freq",
+            Self::Packet => "pkt",
+            Self::Monitor => "mon",
+        }
+    }
+
     /// Parse from LinBPQ's single-character code.
     pub fn from_char(ch: char) -> Option<Self> {
         match ch {

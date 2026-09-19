@@ -461,8 +461,8 @@ mod tests {
         assert_eq!(
             commands::cmd_links(&circuits_up(), now).format(),
             "Links:\n\
-             7 VK2DOT-2 N7LEM AX.25 P=vhf0 Uplink 00:05:12\n\
-             9 VK3XYZ N7LEM NET/ROM U=VK3XYZ-5 Downlink 00:04:42\n"
+             7 VK2DOT-2 N7LEM AX.25 P=vhf0 IN 00:05:12\n\
+             9 VK3XYZ N7LEM NET/ROM U=VK3XYZ-5 OUT 00:04:42\n"
         );
         assert_eq!(commands::cmd_links(&Status::default(), now).format(), "Links:\n  (none)\n");
     }
@@ -485,7 +485,7 @@ mod tests {
         let [Response::Output(links)] = &ask(knowing.clone(), "links").await[..] else {
             panic!("links")
         };
-        assert!(links.starts_with("Links:\n7 VK2DOT-2 N7LEM AX.25 P=vhf0 Uplink "), "{links}");
+        assert!(links.starts_with("Links:\n7 VK2DOT-2 N7LEM AX.25 P=vhf0 IN "), "{links}");
         assert_eq!(ask(knowing.clone(), "nodes a b").await, said("*** Usage: N[ODES] [node]\n"));
         assert_eq!(ask(knowing, "routes VK2DOT-2 1 100").await, said("*** Usage: R[OUTES]\n"));
     }

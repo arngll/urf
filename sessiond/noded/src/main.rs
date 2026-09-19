@@ -225,6 +225,10 @@ async fn main() -> anyhow::Result<()> {
         handle
     });
 
+    let trimming =
+        sc.services.as_ref().and_then(|svc| svc.heard.as_ref()).cloned().unwrap_or_default();
+    usrv::core::services::heard::spawn(&trimming, mheard.clone(), cancel.child_token());
+
     if let Some(beacons) = sc.services.as_ref().map(|svc| svc.beacons.as_slice())
         && !beacons.is_empty()
     {

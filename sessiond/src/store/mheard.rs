@@ -25,8 +25,9 @@ use crate::store::actor::DbActor;
 use crate::store::error::StoreError;
 use crate::store::schema;
 
-/// Maximum entries per port before oldest entries are evicted.
-const MAX_ENTRIES_PER_PORT: usize = 100;
+/// How many stations to remember, and to show, when the station's
+/// configuration says nothing.
+pub const KEEP: usize = 500;
 
 /// Cloneable handle to the SQLite MHeard store.
 ///
@@ -35,21 +36,24 @@ const MAX_ENTRIES_PER_PORT: usize = 100;
 #[derive(Clone)]
 pub struct Handle {
     db: DbActor,
+    keep: usize,
 }
 
 impl Handle {
-    /// Open an MHeard store backed by SQLite at `path`.
-    pub fn open(path: &Path) -> Result<Self, StoreError> {
+    /// Open an MHeard store backed by SQLite at `path`, remembering
+    /// `keep` stations.
+    pub fn open(path: &Path, keep: usize) -> Result<Self, StoreError> {
         let db = DbActor::open(path, schema::MHEARD_SCHEMA, "mheard-store")?;
-        Ok(Self { db })
+        Ok(Self { db, keep })
     }
 
     /// Record that a station was heard on a port.
     ///
     /// If the station (with matching mode) already exists for this port,
     /// increments its count and updates the timestamp, frequency, and
-    /// locator.  Otherwise, inserts a new entry, evicting the oldest if
-    /// the port is full.
+    /// locator.  Otherwise, inserts a new entry.  Nothing is deleted
+    /// here: a read shows the newest `keep` of them, and
+    /// [`trim`](Handle::trim) deletes the rest in its own time.
     pub fn update(&self, heard: &mheard::Heard) -> Result<(), StoreError> {
         let call_str = heard.id.to_string();
         let digis_str = heard.digis.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(" ");
@@ -66,12 +70,27 @@ impl Handle {
     /// Load all entries for a specific port, most recently heard first.
     pub fn entries_for_port(&self, port: &str) -> Result<Vec<mheard::Entry>, StoreError> {
         let port = port.to_owned();
-        self.db.call(move |conn| do_entries_for_port(conn, &port))?
+        let keep = self.keep;
+        self.db.call(move |conn| do_entries_for_port(conn, &port, keep))?
     }
 
     /// Load all entries across all ports, most recently heard first.
     pub fn all_entries(&self) -> Result<Vec<mheard::Entry>, StoreError> {
-        self.db.call(do_all_entries)?
+        let keep = self.keep;
+        self.db.call(move |conn| do_all_entries(conn, keep))?
+    }
+
+    pub fn trim(&self) -> Result<usize, StoreError> {
+        let keep = self.keep;
+        self.db.call(move |conn| {
+            conn.execute(
+                "DELETE FROM mheard WHERE rowid NOT IN (\
+                    SELECT rowid FROM mheard ORDER BY last_heard DESC LIMIT ?1\
+                 )",
+                params![keep as i64],
+            )
+            .map_err(|e| StoreError::Database(format!("mheard trim: {e}")))
+        })?
     }
 
     /// Remove all entries.
@@ -149,23 +168,6 @@ fn do_update(
     )
     .map_err(|e| StoreError::Database(format!("mheard insert: {e}")))?;
 
-    // Enforce per-port limit: delete oldest entries beyond MAX_ENTRIES_PER_PORT.
-    let port_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM mheard WHERE port = ?1", params![port], |row| row.get(0))
-        .map_err(|e| StoreError::Database(format!("mheard count: {e}")))?;
-
-    if port_count as usize > MAX_ENTRIES_PER_PORT {
-        let excess = port_count as usize - MAX_ENTRIES_PER_PORT;
-        conn.execute(
-            "DELETE FROM mheard WHERE rowid IN (\
-                SELECT rowid FROM mheard WHERE port = ?1 \
-                ORDER BY last_heard ASC LIMIT ?2\
-             )",
-            params![port, excess as i64],
-        )
-        .map_err(|e| StoreError::Database(format!("mheard evict: {e}")))?;
-    }
-
     Ok(())
 }
 
@@ -203,16 +205,20 @@ fn row_to_entry(
     })
 }
 
-fn do_entries_for_port(conn: &Connection, port: &str) -> Result<Vec<mheard::Entry>, StoreError> {
+fn do_entries_for_port(
+    conn: &Connection,
+    port: &str,
+    keep: usize,
+) -> Result<Vec<mheard::Entry>, StoreError> {
     let mut stmt = conn
         .prepare(
             "SELECT callsign, mode, count, last_heard, digis, frequency, locator \
-             FROM mheard WHERE port = ?1 ORDER BY last_heard DESC",
+             FROM mheard WHERE port = ?1 ORDER BY last_heard DESC LIMIT ?2",
         )
         .map_err(|e| StoreError::Database(format!("mheard entries prepare: {e}")))?;
 
     let rows = stmt
-        .query_map(params![port], |row| {
+        .query_map(params![port, keep as i64], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -232,16 +238,16 @@ fn do_entries_for_port(conn: &Connection, port: &str) -> Result<Vec<mheard::Entr
         .collect()
 }
 
-fn do_all_entries(conn: &Connection) -> Result<Vec<mheard::Entry>, StoreError> {
+fn do_all_entries(conn: &Connection, keep: usize) -> Result<Vec<mheard::Entry>, StoreError> {
     let mut stmt = conn
         .prepare(
             "SELECT port, callsign, mode, count, last_heard, digis, frequency, locator \
-             FROM mheard ORDER BY last_heard DESC",
+             FROM mheard ORDER BY last_heard DESC LIMIT ?1",
         )
         .map_err(|e| StoreError::Database(format!("mheard all_entries prepare: {e}")))?;
 
     let rows = stmt
-        .query_map([], |row| {
+        .query_map(params![keep as i64], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -274,7 +280,11 @@ fn parse_digi_path(s: &str) -> Vec<station::Id> {
 mod tests {
     use super::*;
     fn open_memory() -> Handle {
-        Handle::open(Path::new(":memory:")).unwrap()
+        Handle::open(Path::new(":memory:"), KEEP).unwrap()
+    }
+
+    fn open_keeping(keep: usize) -> Handle {
+        Handle::open(Path::new(":memory:"), keep).unwrap()
     }
 
     fn call(s: &str) -> station::Id {
@@ -455,34 +465,33 @@ mod tests {
     }
 
     #[test]
-    fn eviction_at_limit() {
-        let store = open_memory();
-        let total = MAX_ENTRIES_PER_PORT + 5;
-
-        for i in 1..=total {
-            let call_str = format!("AA{i}X");
-            station::Id::parse(&call_str)
-                .unwrap_or_else(|e| panic!("callsign '{call_str}' should parse: {e}"));
-            store.update(&heard("vhf0", &call_str, mheard::Mode::Packet, ts(i as i64))).unwrap();
+    fn a_read_shows_no_more_than_the_store_keeps() {
+        let store = open_keeping(10);
+        for i in 1..=15 {
+            let call = format!("AA{i}X");
+            store.update(&heard("vhf0", &call, mheard::Mode::Packet, ts(i as i64))).unwrap();
         }
 
-        let entries = store.entries_for_port("vhf0").unwrap();
+        assert_eq!(store.count().unwrap(), 15, "nothing is deleted as a station is heard");
 
-        assert_eq!(entries.len(), MAX_ENTRIES_PER_PORT);
+        let shown: Vec<String> =
+            store.entries_for_port("vhf0").unwrap().iter().map(|e| e.id.to_string()).collect();
+        assert_eq!(shown.len(), 10);
+        assert!(shown.contains(&"AA15X".to_owned()), "the newest are the ones shown");
+        assert!(!shown.contains(&"AA5X".to_owned()), "the oldest are not: {shown:?}");
+    }
 
-        let remaining_calls: Vec<String> = entries.iter().map(|e| e.id.to_string()).collect();
-        for i in 1..=5 {
-            let evicted = format!("AA{i}X");
-            assert!(
-                !remaining_calls.contains(&evicted),
-                "entry '{evicted}' should have been evicted",
-            );
+    #[test]
+    fn trim_deletes_what_a_read_would_not_show() {
+        let store = open_keeping(10);
+        for i in 1..=15 {
+            let call = format!("AA{i}X");
+            store.update(&heard("vhf0", &call, mheard::Mode::Packet, ts(i as i64))).unwrap();
         }
 
-        for i in (total - 4)..=total {
-            let kept = format!("AA{i}X");
-            assert!(remaining_calls.contains(&kept), "entry '{kept}' should be retained",);
-        }
+        assert_eq!(store.trim().unwrap(), 5, "the five past what it keeps");
+        assert_eq!(store.count().unwrap(), 10);
+        assert_eq!(store.trim().unwrap(), 0, "and nothing the next time");
     }
 
     #[test]

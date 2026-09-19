@@ -195,6 +195,18 @@ impl NodeService {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeardConfig {
+    pub keep: usize,
+    pub every: std::time::Duration,
+}
+
+impl Default for HeardConfig {
+    fn default() -> Self {
+        Self { keep: 500, every: std::time::Duration::from_secs(300) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BeaconConfig {
     pub name: String,
     pub from: Option<station::Id>,
@@ -286,6 +298,8 @@ pub struct ServicesConfig {
     pub node: Option<NodeService>,
     #[serde(default)]
     pub beacons: Vec<BeaconConfig>,
+    #[serde(default)]
+    pub heard: Option<HeardConfig>,
     /// The APRS digipeater and IGate.
     #[serde(default)]
     pub aprs: Option<super::AprsStationConfig>,
@@ -395,6 +409,7 @@ mod tests {
         let cfg = ServicesConfig {
             node: None,
             beacons: Vec::new(),
+            heard: None,
             aprs: None,
             upnp: None,
             mqtt: None,

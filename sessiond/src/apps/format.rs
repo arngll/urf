@@ -169,8 +169,9 @@ impl ResponseFormat for [command::MheardEntry] {
             let elapsed = format_elapsed(jiff::SignedDuration::from_secs(elapsed_secs));
             let via = if e.digis.is_empty() { String::new() } else { format_via(&e.digis) };
             let mut line = format!(
-                "  {:<11} Port={} {} Pkts={}{}",
-                e.call_mode(),
+                "  {:<10} {:<4} Port={} {} Pkts={}{}",
+                e.id,
+                e.mode.name(),
                 e.port(),
                 elapsed,
                 e.count,
@@ -202,8 +203,13 @@ impl ResponseFormat for command::MheardExtDisplay {
         };
         let mut out = label;
         for e in &self.entries {
-            let mut line =
-                format!("  {:<11} Port={:<4} {}", e.call_mode(), e.port(), e.heard_at(&self.tz));
+            let mut line = format!(
+                "  {:<10} {:<4} Port={:<4} {}",
+                e.id,
+                e.mode.name(),
+                e.port(),
+                e.heard_at(&self.tz)
+            );
             if self.verbose {
                 line.push_str(&format!(" Pkts={}", e.count));
                 if !e.digis.is_empty() {
@@ -351,7 +357,7 @@ impl ResponseFormat for command::LinksData {
         for c in &self.circuits {
             let user = c.user.as_ref().map(|u| format!(" U={u}")).unwrap_or_default();
             let port = c.port.as_ref().map(|p| format!(" P={p}")).unwrap_or_default();
-            let way = if c.inbound { "Uplink" } else { "Downlink" };
+            let way = if c.inbound { "IN" } else { "OUT" };
             let age = format_elapsed(self.now.duration_since(c.opened));
             out.push_str(&format!(
                 "{} {} {} {}{user}{port} {way} {age}\n",
@@ -644,7 +650,10 @@ mod tests {
             tz: jiff::tz::TimeZone::UTC,
             verbose: false,
         };
-        assert_eq!(data.format(), "MHeard (UTC):\n  N7LEM.      Port=vhf0 2026-03-04 14:30:00\n");
+        assert_eq!(
+            data.format(),
+            "MHeard (UTC):\n  N7LEM      pkt  Port=vhf0 2026-03-04 14:30:00\n"
+        );
     }
 
     #[test]
@@ -658,7 +667,7 @@ mod tests {
         };
         assert_eq!(
             data.format(),
-            "MHeard (UTC verbose):\n  N7LEM.      Port=vhf0 2026-03-04 14:30:00 Pkts=42 via W1AW,K1ABC\n",
+            "MHeard (UTC verbose):\n  N7LEM      pkt  Port=vhf0 2026-03-04 14:30:00 Pkts=42 via W1AW,K1ABC\n",
         );
     }
 
@@ -672,7 +681,7 @@ mod tests {
         // 2026-03-04 is before spring-forward (Mar 8), so EST = UTC-5.
         assert_eq!(
             data.format(),
-            "MHeard (US/Eastern):\n  N7LEM.      Port=vhf0 2026-03-04 09:30:00\n",
+            "MHeard (US/Eastern):\n  N7LEM      pkt  Port=vhf0 2026-03-04 09:30:00\n",
         );
     }
 }

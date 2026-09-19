@@ -71,10 +71,6 @@ impl MheardEntry {
         self.port.as_deref().unwrap_or("-")
     }
 
-    pub fn call_mode(&self) -> String {
-        format!("{}{}", self.id, self.mode.as_char())
-    }
-
     pub fn heard_at(&self, tz: &jiff::tz::TimeZone) -> String {
         self.last_heard.to_zoned(tz.clone()).strftime("%Y-%m-%d %H:%M:%S").to_string()
     }

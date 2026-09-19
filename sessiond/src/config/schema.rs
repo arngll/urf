@@ -480,6 +480,9 @@ static CHAT_LINK: Section =
 static NODE: Section =
     Section { name: "node", keys: &[key("address", Type::Addresses(&RADIO_ADDRESS))] };
 
+static HEARD: Section =
+    Section { name: "heard", keys: &[key("keep", Type::Value), key("every", Type::Value)] };
+
 static BEACONS: Section = Section {
     name: "beacons",
     keys: &[with(
@@ -520,42 +523,25 @@ static SPAWN: Section = Section {
 
 /// The services a station may offer, so that one written at the top
 /// level can be reported as belonging under `services`.
-const SERVICE_KEYS: [Key; 14] = [
-    key("aprs", Type::Block(&APRS)),
-    key("upnp", Type::Block(&UPNP)),
-    key("mqtt", Type::Block(&MQTT)),
-    key("bbs", Type::Block(&SERVICES_MAIL)),
-    key("node", Type::Block(&NODE)),
-    key("beacons", Type::Block(&BEACONS)),
-    with("spawn", Type::Blocks(&SPAWN), values(1)),
-    with("gateway", Type::Blocks(&GATEWAY), values(1)),
-    key("relay", Type::Block(&RELAY)),
+const SERVICE_KEYS: [Key; 15] = [
     key("telnet", Type::Block(&TELNET)),
     key("ssh", Type::Block(&SSH)),
     key("http", Type::Block(&HTTP)),
     key("finger", Type::Block(&LISTENER)),
+    key("node", Type::Block(&NODE)),
+    key("beacons", Type::Block(&BEACONS)),
+    key("heard", Type::Block(&HEARD)),
     key("chat", Type::Block(&CHAT)),
+    key("aprs", Type::Block(&APRS)),
+    key("upnp", Type::Block(&UPNP)),
+    key("mqtt", Type::Block(&MQTT)),
+    key("bbs", Type::Block(&SERVICES_MAIL)),
+    key("relay", Type::Block(&RELAY)),
+    with("spawn", Type::Blocks(&SPAWN), values(1)),
+    with("gateway", Type::Blocks(&GATEWAY), values(1)),
 ];
 
-static SERVICES: Section = Section {
-    name: "services",
-    keys: &[
-        key("telnet", Type::Block(&TELNET)),
-        key("ssh", Type::Block(&SSH)),
-        key("http", Type::Block(&HTTP)),
-        key("finger", Type::Block(&LISTENER)),
-        key("node", Type::Block(&NODE)),
-        key("beacons", Type::Block(&BEACONS)),
-        key("chat", Type::Block(&CHAT)),
-        key("aprs", Type::Block(&APRS)),
-        key("upnp", Type::Block(&UPNP)),
-        key("mqtt", Type::Block(&MQTT)),
-        key("bbs", Type::Block(&SERVICES_MAIL)),
-        key("relay", Type::Block(&RELAY)),
-        with("spawn", Type::Blocks(&SPAWN), values(1)),
-        with("gateway", Type::Blocks(&GATEWAY), values(1)),
-    ],
-};
+static SERVICES: Section = Section { name: "services", keys: &SERVICE_KEYS };
 
 /// The whole configuration file.
 pub static STATION: Section = Section {

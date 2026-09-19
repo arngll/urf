@@ -16,7 +16,8 @@ use crate::types::station;
 
 /// Create an in-memory MHeard store handle for tests.
 pub fn make_mheard() -> crate::store::mheard::Handle {
-    crate::store::mheard::Handle::open(std::path::Path::new(":memory:")).expect("open test mheard")
+    crate::store::mheard::Handle::open(std::path::Path::new(":memory:"), crate::store::mheard::KEEP)
+        .expect("open test mheard")
 }
 
 /// Leak a `station::Config` for test use (`&'static`).

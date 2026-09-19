@@ -81,7 +81,12 @@ pub fn open_stores(
     let wp_enabled = config.mail().is_some_and(|m| m.wp_enabled);
     let wp = wp::Handle::open(&db_path("wp.db"), wp_enabled)?;
     let hadr = hadr::Handle::open(&db_path("hadr.db"))?;
-    let mheard = mheard::Handle::open(&db_path("mheard.db"))?;
+    let keep = config
+        .services
+        .as_ref()
+        .and_then(|services| services.heard.as_ref())
+        .map_or(mheard::KEEP, |heard| heard.keep);
+    let mheard = mheard::Handle::open(&db_path("mheard.db"), keep)?;
     let messages = message::Handle::open(&db_path("messages.db"))?;
 
     Ok((profiles, wp, hadr, mheard, messages))

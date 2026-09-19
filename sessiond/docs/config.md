@@ -479,6 +479,29 @@ services {
 | --- | --- | --- | --- |
 | `services.beacons.beacon` | text, and properties | none, repeats | One beacon, its text the node's own argument.  `to=` is the destination it is addressed to, such as `ID` or `BEACON`, and is required; `every=` is how often, and is required.  `from=` is the callsign it is transmitted as, `station.callsign` when absent; `via=` names digipeaters, comma separated; `port=` names the ports to send on, comma separated, by the names ukza gives them, every port when absent; `name=` is what the logs call it. |
 
+### `services.heard`
+
+What the station remembers of the stations it has heard, which
+`MHEARD` lists.  A station is remembered once per port and per way it
+was heard, so one that both sends frames and connects is two lines.
+The list is trimmed in the background rather than as a station is
+heard: `MHEARD` never shows more than `keep` of them, and the rest
+are deleted on the next pass.
+
+```kdl
+
+services {
+    heard { keep 500; every "5m" }
+}
+```
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `services.heard` | block | `keep 500`, `every "5m"` | The heard list's size and how often it is trimmed.  Absent, the defaults apply: the list is always bounded. |
+| `services.heard.keep` | integer | `500` | The most stations to remember, and the most `MHEARD` shows.  Zero is refused. |
+| `services.heard.every` | duration | `"5m"` | How often the stations past `keep` are deleted. |
+
+
 ### `services.spawn`
 
 | Key | Type | Default | Meaning |

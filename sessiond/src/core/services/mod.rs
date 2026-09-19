@@ -6,4 +6,5 @@ pub mod aprs;
 pub mod beacon;
 pub mod chat;
 pub mod forward;
+pub mod heard;
 pub mod mail_timer;

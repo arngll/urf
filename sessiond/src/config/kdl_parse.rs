@@ -876,6 +876,27 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Addres
     Ok(addrs)
 }
 
+fn parse_heard(doc: &KdlDocument) -> Result<config::services::HeardConfig, ConfigError> {
+    let fallback = config::services::HeardConfig::default();
+    let keep = match kdl_usize(doc, "keep")? {
+        None => fallback.keep,
+        Some(0) => return Err(invalid("heard keep", 0, "expected a count of one or more")),
+        Some(keep) => keep,
+    };
+    let every = match kdl_str(doc, "every")? {
+        None => fallback.every,
+        Some(s) => {
+            let not_a_duration = || invalid("heard every", &s, "not a duration such as \"5m\"");
+            let span = s.parse::<jiff::Span>().map_err(|_| not_a_duration())?;
+            span.to_duration(jiff::SpanRelativeTo::days_are_24_hours())
+                .map_err(|_| not_a_duration())?
+                .try_into()
+                .map_err(|_| not_a_duration())?
+        }
+    };
+    Ok(config::services::HeardConfig { keep, every })
+}
+
 fn parse_beacons(doc: &KdlDocument) -> Result<Vec<config::services::BeaconConfig>, ConfigError> {
     let mut beacons = Vec::new();
     for node in doc.nodes().iter().filter(|n| n.name().value() == "beacon") {
@@ -1319,6 +1340,10 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     }
     if let Some(d) = services_doc.and_then(|d| kdl_children(d, "beacons")) {
         svc.beacons = parse_beacons(d)?;
+        has_services = true;
+    }
+    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "heard")) {
+        svc.heard = Some(parse_heard(d)?);
         has_services = true;
     }
     if let Some(d) = services_doc.and_then(|d| kdl_children(d, "node")) {
