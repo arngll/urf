@@ -252,49 +252,31 @@ impl Rose {
                 .next()
                 .map_or(POLL, |at| at.saturating_duration_since(now))
                 .min(POLL);
-            let picked = served::pick(&self.tap, &self.commands, &requests, timeout);
-            match picked {
-                Picked::Tap => match self.tap.try_recv() {
-                    Ok(tapped) => self.on_tapped(tapped),
-                    Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                        info!("the switch is gone; rose stopping");
-                        break;
-                    }
-                    Err(crossbeam_channel::TryRecvError::Empty) => {}
-                },
-                Picked::Command => match self.commands.try_recv() {
-                    Ok(Command::Shutdown) | Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                        self.shutdown();
-                        break;
-                    }
-                    Ok(Command::Connect {
-                        dst,
-                        user,
-                        called,
-                        session,
-                    }) => {
-                        self.connect(dst, user, called, session);
-                    }
-                    Err(crossbeam_channel::TryRecvError::Empty) => {}
-                },
-                Picked::Session(key) => {
-                    let request = requests
-                        .iter()
-                        .find(|(k, _)| *k == key)
-                        .map(|(_, rx)| rx.try_recv());
-                    match request {
-                        Some(Ok(Request::Data { data, .. })) => {
-                            self.drive(key, |c| c.send(data, false));
-                        }
-                        Some(Ok(Request::Disconnect)) => {
-                            self.drive(key, Call::goodbye);
-                        }
-                        Some(Err(crossbeam_channel::TryRecvError::Disconnected)) => {
-                            self.session_gone(key);
-                        }
-                        Some(Err(crossbeam_channel::TryRecvError::Empty)) | None => {}
-                    }
+            match served::pick(&self.tap, &self.commands, &requests, timeout) {
+                Picked::Tap(tapped) => self.on_tapped(tapped),
+                Picked::TapGone => {
+                    info!("the switch is gone; rose stopping");
+                    break;
                 }
+                Picked::Command(Command::Shutdown) | Picked::CommandsGone => {
+                    self.shutdown();
+                    break;
+                }
+                Picked::Command(Command::Connect {
+                    dst,
+                    user,
+                    called,
+                    session,
+                }) => {
+                    self.connect(dst, user, called, session);
+                }
+                Picked::Session(key, Ok(Request::Data { data, .. })) => {
+                    self.drive(key, |c| c.send(data, false));
+                }
+                Picked::Session(key, Ok(Request::Disconnect)) => {
+                    self.drive(key, Call::goodbye);
+                }
+                Picked::Session(key, Err(session::Gone)) => self.session_gone(key),
                 Picked::Nothing => {}
             }
             self.fire_timers();

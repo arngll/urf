@@ -468,43 +468,25 @@ impl Router {
                 .min()
                 .map_or(POLL, |at| at.saturating_duration_since(now))
                 .min(POLL);
-            let picked = served::pick(&self.tap, &self.commands, &requests, timeout);
-            match picked {
-                Picked::Tap => match self.tap.try_recv() {
-                    Ok(tapped) => self.on_tapped(tapped),
-                    Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                        info!("the switch is gone; router stopping");
-                        break;
-                    }
-                    Err(crossbeam_channel::TryRecvError::Empty) => {}
-                },
-                Picked::Command => match self.commands.try_recv() {
-                    Ok(Command::Shutdown) | Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                        self.shutdown();
-                        break;
-                    }
-                    Ok(command) => self.on_command(command),
-                    Err(crossbeam_channel::TryRecvError::Empty) => {}
-                },
-                Picked::Session(id) => {
-                    let request = requests
-                        .iter()
-                        .find(|(i, _)| *i == id)
-                        .map(|(_, rx)| rx.try_recv());
-                    match request {
-                        Some(Ok(Request::Data { data, .. })) => {
-                            let now = Instant::now();
-                            self.drive(id, |c| c.send(now, data));
-                        }
-                        Some(Ok(Request::Disconnect)) => self.drive(id, Circuit::disconnect),
-                        Some(Err(crossbeam_channel::TryRecvError::Disconnected)) => {
-                            // The session let go.
-                            self.served.remove(&id);
-                            self.drive(id, Circuit::disconnect);
-                        }
-                        Some(Err(crossbeam_channel::TryRecvError::Empty)) | None => {}
-                    }
+            match served::pick(&self.tap, &self.commands, &requests, timeout) {
+                Picked::Tap(tapped) => self.on_tapped(tapped),
+                Picked::TapGone => {
+                    info!("the switch is gone; router stopping");
+                    break;
                 }
+                Picked::Command(Command::Shutdown) | Picked::CommandsGone => {
+                    self.shutdown();
+                    break;
+                }
+                Picked::Command(command) => self.on_command(command),
+                Picked::Session(id, Ok(Request::Data { data, .. })) => {
+                    let now = Instant::now();
+                    self.drive(id, |c| c.send(now, data));
+                }
+                Picked::Session(id, Ok(Request::Disconnect)) => {
+                    self.drive(id, Circuit::disconnect);
+                }
+                Picked::Session(id, Err(session::Gone)) => self.session_gone(id),
                 Picked::Nothing => {}
             }
             self.fire_timers();

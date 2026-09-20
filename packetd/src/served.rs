@@ -284,21 +284,25 @@ pub(crate) trait Serving<K: Copy> {
     }
 }
 
-/// What a driver's loop woke for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Picked<K> {
+/// What a driver's loop woke for, with what woke it.
+#[derive(Debug)]
+pub(crate) enum Picked<T, C, K> {
     /// A frame off the switch.
-    Tap,
+    Tap(T),
+    /// The switch is gone.
+    TapGone,
     /// A command from the session server.
-    Command,
-    /// This session asked something of its circuit.
-    Session(K),
+    Command(C),
+    /// The session server is gone.
+    CommandsGone,
+    /// This session asked something of its circuit, or let go of it.
+    Session(K, Result<Request, session::Gone>),
     /// The timeout expired first.
     Nothing,
 }
 
 /// Wait for the tap, a command, or one of the sessions, whichever
-/// speaks first.
+/// speaks first, and take what it said.
 ///
 /// The index arithmetic is the reason this is one function: the
 /// router and the ROSE thread both register the tap, then the
@@ -310,10 +314,10 @@ pub(crate) fn pick<T, C, K: Copy>(
     commands: &Receiver<C>,
     requests: &[(K, Receiver<Request>)],
     timeout: Duration,
-) -> Picked<K> {
+) -> Picked<T, C, K> {
     let mut select = crossbeam_channel::Select::new();
-    let tap = select.recv(tap);
-    let commands = select.recv(commands);
+    let tap_at = select.recv(tap);
+    let commands_at = select.recv(commands);
     let first = requests
         .first()
         .map(|(_, rx)| select.recv(rx))
@@ -321,12 +325,20 @@ pub(crate) fn pick<T, C, K: Copy>(
     for (_, rx) in requests.iter().skip(1) {
         select.recv(rx);
     }
-    match select.ready_timeout(timeout) {
-        Ok(i) if i == tap => Picked::Tap,
-        Ok(i) if i == commands => Picked::Command,
-        Ok(i) => Picked::Session(requests[i - first].0),
-        Err(_) => Picked::Nothing,
+    let Ok(ready) = select.select_timeout(timeout) else {
+        return Picked::Nothing;
+    };
+    let at = ready.index();
+    if at == tap_at {
+        return ready.recv(tap).map_or(Picked::TapGone, Picked::Tap);
     }
+    if at == commands_at {
+        return ready
+            .recv(commands)
+            .map_or(Picked::CommandsGone, Picked::Command);
+    }
+    let (key, rx) = &requests[at - first];
+    Picked::Session(*key, ready.recv(rx).map_err(|_| session::Gone))
 }
 
 #[cfg(test)]
@@ -341,7 +353,7 @@ mod picking {
     }
 
     #[test]
-    fn the_session_that_spoke_is_the_one_named() {
+    fn the_session_that_spoke_is_the_one_named_and_what_it_said_comes_too() {
         let (_tap_tx, tap) = crossbeam_channel::unbounded::<u8>();
         let (_cmd_tx, commands) = crossbeam_channel::unbounded::<u8>();
         let (one_tx, one) = crossbeam_channel::unbounded();
@@ -350,27 +362,34 @@ mod picking {
         let requests = std::vec![("one", one), ("two", two), ("three", three)];
 
         let wait = Duration::from_millis(50);
-        assert_eq!(pick(&tap, &commands, &requests, wait), Picked::Nothing);
+        assert!(matches!(
+            pick(&tap, &commands, &requests, wait),
+            Picked::Nothing
+        ));
 
         two_tx.send(request()).unwrap();
-        assert_eq!(
-            pick(&tap, &commands, &requests, wait),
-            Picked::Session("two"),
-            "the second session, not the first"
+        assert!(
+            matches!(
+                pick(&tap, &commands, &requests, wait),
+                Picked::Session("two", Ok(Request::Data { .. }))
+            ),
+            "the second session, not the first, and taken"
         );
-        requests[1].1.recv().unwrap();
+        assert!(requests[1].1.is_empty(), "taken, not left to be read again");
 
-        three_tx.send(request()).unwrap();
-        assert_eq!(
+        three_tx.send(Request::Disconnect).unwrap();
+        assert!(matches!(
             pick(&tap, &commands, &requests, wait),
-            Picked::Session("three")
-        );
-        requests[2].1.recv().unwrap();
+            Picked::Session("three", Ok(Request::Disconnect))
+        ));
 
-        one_tx.send(request()).unwrap();
-        assert_eq!(
-            pick(&tap, &commands, &requests, wait),
-            Picked::Session("one")
+        drop(one_tx);
+        assert!(
+            matches!(
+                pick(&tap, &commands, &requests, wait),
+                Picked::Session("one", Err(session::Gone))
+            ),
+            "a session that let go is said to have"
         );
     }
 
@@ -382,10 +401,38 @@ mod picking {
         let wait = Duration::from_millis(50);
 
         tap_tx.send(1).unwrap();
-        assert_eq!(pick(&tap, &commands, &none, wait), Picked::Tap);
-        tap.recv().unwrap();
+        assert!(matches!(pick(&tap, &commands, &none, wait), Picked::Tap(1)));
 
-        cmd_tx.send(1).unwrap();
-        assert_eq!(pick(&tap, &commands, &none, wait), Picked::Command);
+        cmd_tx.send(2).unwrap();
+        assert!(matches!(
+            pick(&tap, &commands, &none, wait),
+            Picked::Command(2)
+        ));
+
+        // A channel gone is picked as gone every time until the caller
+        // drops it from the set, as the loops do by stopping; so each
+        // is seen gone on its own here.
+        drop(tap_tx);
+        assert!(matches!(
+            pick(&tap, &commands, &none, wait),
+            Picked::TapGone
+        ));
+        drop(cmd_tx);
+        assert!(matches!(
+            pick(&tap, &commands, &none, wait),
+            Picked::TapGone | Picked::CommandsGone
+        ));
+    }
+
+    #[test]
+    fn the_commands_gone_is_said_while_the_tap_is_still_there() {
+        let (_tap_tx, tap) = crossbeam_channel::unbounded::<u8>();
+        let (cmd_tx, commands) = crossbeam_channel::unbounded::<u8>();
+        let none: std::vec::Vec<(u8, Receiver<Request>)> = std::vec::Vec::new();
+        drop(cmd_tx);
+        assert!(matches!(
+            pick(&tap, &commands, &none, Duration::from_millis(50)),
+            Picked::CommandsGone
+        ));
     }
 }
