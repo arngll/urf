@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 mod support;
 use support::{
     Node, bpq_config, free_ports, greet_and_wait, linbpq_bin, listening, log_dir, netrom_listen,
-    say_and_hang_up, serve_netrom, spawn, station, tail, unnumbered, wait_for_port, watch,
+    plain, say_and_hang_up, serve_netrom, spawn, station, tail, unnumbered, wait_for_port, watch,
     write_file,
 };
 
@@ -1037,6 +1037,7 @@ fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_ukza() {
         listener,
         "hello from N7LEM",
         "hello from the caller",
+        "udp",
         "VK3XX-1",
     ));
 
@@ -1151,4 +1152,77 @@ fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
             .expect("the listener should finish")
             .unwrap();
     });
+}
+
+#[test]
+fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
+    // LinBPQ's operator can name a service rather than a callsign:
+    // C NTTY@NODEA goes out under its own opcode 8, L4CREQX, with the
+    // service number in the sequence bytes (asmstrucs.h:45,
+    // L4Code.c:466).  ukza does not speak it -- a service here is
+    // addressed by the callsign it answers at -- but it does name it,
+    // so the sysop sees who asked and for what rather than nothing
+    // (usrv-vpx.5).
+    let Some(bin) = linbpq_bin() else { return };
+    let pair = pair(&bin, "N7LEM", "G8BPQ-3", Some("G8BPQ-3"));
+
+    // A listener is up at ukza's node, so a request that did reach the
+    // router would be answered rather than refused for want of one.
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime.block_on(listening(&pair.sessions, netrom_listen("N7LEM", "NODEA")));
+    let _server = runtime.spawn(serve_netrom(
+        listener,
+        "hello from N7LEM",
+        "hello from the caller",
+        "udp",
+        "VK3XX-1",
+    ));
+
+    // LinBPQ must learn ukza's node before it can be asked for it.
+    let mut node = Node::login(pair.telnet);
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        let heard = node.ask("NODES", Duration::from_secs(2));
+        if heard.contains("NODEA") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "LinBPQ never learned ukza's node: {heard}\nlinbpq:\n{}\nukza:\n{}",
+            tail(&pair.dir.join("linbpq.log")),
+            tail(&pair.dir.join("ukza.log"))
+        );
+    }
+
+    let answer = node.ask("C NTTY@NODEA", Duration::from_secs(60));
+    assert!(
+        !answer.contains("not found"),
+        "LinBPQ did not know the node to ask, so nothing was sent: {answer}\nlinbpq:\n{}",
+        tail(&pair.dir.join("linbpq.log"))
+    );
+    assert!(
+        !answer.contains("Connected to"),
+        "a service asked for by number must not get a session: {answer}\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+
+    // What the sysop sees: who asked, on which port, and for which
+    // service.  NTTY is 87 (Cmd.c:244, after NOS's IPPORT_TTYLINK).
+    let log = plain(&std::fs::read_to_string(pair.dir.join("ukza.log")).unwrap());
+    assert!(
+        log.contains("a neighbour asked for a NET/ROM service by number"),
+        "ukza dropped the request without saying why:\nukza:\n{}",
+        tail(&pair.dir.join("ukza.log"))
+    );
+    assert!(
+        log.contains("service=87"),
+        "the refusal did not name the service asked for:\nukza:\n{}",
+        tail(&pair.dir.join("ukza.log"))
+    );
+    assert!(
+        log.contains("from=G8BPQ-3"),
+        "the refusal did not name who asked:\nukza:\n{}",
+        tail(&pair.dir.join("ukza.log"))
+    );
 }

@@ -189,6 +189,7 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
         listener,
         "hello from NODEA",
         "hello from the caller",
+        "vhf",
         "VK2DOT-5",
     ));
 
@@ -381,6 +382,7 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
         listener,
         "hello from NODEA",
         "hello from the caller",
+        "vhf",
         "VK3XX-5",
     ));
 

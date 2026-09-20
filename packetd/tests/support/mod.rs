@@ -416,14 +416,22 @@ pub async fn hear_then_say_and_hang_up(listening: Listening, greeting: &str) {
 }
 
 /// Answer the first NET/ROM circuit `listening` takes with `greeting`,
-/// hear `hears` from the caller, and stay until it hangs up.
-pub async fn serve_netrom(listening: Listening, greeting: &str, hears: &str, user: &str) {
+/// hear `hears` from the caller, and stay until it hangs up.  `port`
+/// is the one the circuit's last hop arrives on, which belongs to the
+/// configuration under test rather than to this helper.
+pub async fn serve_netrom(
+    listening: Listening,
+    greeting: &str,
+    hears: &str,
+    port: &str,
+    user: &str,
+) {
     serve_circuit(
         listening,
         greeting,
         hears,
         usession::Protocol::Netrom,
-        Some("vhf"),
+        Some(port),
         Some(station(user)),
     )
     .await;
