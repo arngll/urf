@@ -267,7 +267,7 @@ pub enum Timers {
 /// Structured effects from a state machine transition.
 ///
 /// Each transition says what to transmit, up to two timer operations,
-/// and at most one indication.
+/// and what the upper layer is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "ignoring effects loses transmissions and timer updates"]
 pub struct Effects {
@@ -279,16 +279,17 @@ pub struct Effects {
     pub transmit: Vec<Frame>,
     /// Timer start/stop/restart operations.
     pub timers: Timers,
-    /// Optional indication to the upper layer.
-    pub indication: Option<Indication>,
+    /// What the upper layer is told, in order.
+    pub indications: Vec<Indication>,
 }
 
 impl Effects {
-    /// Empty effects — no transmit, no timer changes, no indication.
+    /// Empty effects — nothing to transmit, no timer changes, nothing
+    /// told.
     pub const EMPTY: Self = Self {
         transmit: Vec::new(),
         timers: Timers::None,
-        indication: None,
+        indications: Vec::new(),
     };
 }
 
@@ -923,7 +924,7 @@ impl Connected {
         // Validate and advance V(A), drain acknowledged frames.
         if !nr.in_window(self.va(), self.vs()) {
             return Effects {
-                indication: Some(Indication::Error { code: ErrorCode::J }),
+                indications: vec![Indication::Error { code: ErrorCode::J }],
                 ..Effects::EMPTY
             };
         }
@@ -1038,7 +1039,7 @@ impl Connected {
         // Error O: I-frame exceeds maximum allowed length.
         if frame.info.len() > ctx.params.max_info_len as usize {
             return Effects {
-                indication: Some(Indication::Error { code: ErrorCode::O }),
+                indications: vec![Indication::Error { code: ErrorCode::O }],
                 ..Effects::EMPTY
             };
         }
@@ -1048,7 +1049,7 @@ impl Connected {
             self.acknowledge_up_to(nr);
         } else {
             return Effects {
-                indication: Some(Indication::Error { code: ErrorCode::J }),
+                indications: vec![Indication::Error { code: ErrorCode::J }],
                 ..Effects::EMPTY
             };
         }
@@ -1116,12 +1117,12 @@ impl Connected {
                     .push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
                 return Effects {
                     transmit: Vec::new(),
-                    indication: Some(Indication::Error { code: ErrorCode::P }),
+                    indications: vec![Indication::Error { code: ErrorCode::P }],
                     ..Effects::EMPTY
                 };
             }
             return Effects {
-                indication: Some(Indication::Error { code: ErrorCode::P }),
+                indications: vec![Indication::Error { code: ErrorCode::P }],
                 ..Effects::EMPTY
             };
         }
@@ -1269,9 +1270,9 @@ impl Connected {
                 TimerControl::Stop(TimerId::T1),
                 TimerControl::Stop(TimerId::T3),
             ),
-            indication: Some(Indication::Disconnect {
+            indications: vec![Indication::Disconnect {
                 remote: ctx.remote_id,
-            }),
+            }],
             ..Effects::EMPTY
         };
         (Disconnected, effects)
@@ -1290,9 +1291,9 @@ impl Connected {
                 TimerControl::Stop(TimerId::T1),
                 TimerControl::Stop(TimerId::T3),
             ),
-            indication: Some(Indication::Disconnect {
+            indications: vec![Indication::Disconnect {
                 remote: ctx.remote_id,
-            }),
+            }],
         };
         (Disconnected, effects)
     }
@@ -1312,7 +1313,7 @@ impl Connected {
                 TimerControl::Stop(TimerId::T1),
                 TimerControl::Stop(TimerId::T3),
             ),
-            indication: Some(Indication::ConnectRefused),
+            indications: vec![Indication::ConnectRefused],
         };
         (Disconnected, effects)
     }
@@ -1342,7 +1343,7 @@ impl Connected {
                 TimerControl::Stop(TimerId::T1),
                 TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
             ),
-            indication: Some(Indication::Error { code: ErrorCode::F }),
+            indications: vec![Indication::Error { code: ErrorCode::F }],
         };
         (connected, effects)
     }
@@ -1430,7 +1431,7 @@ impl TimerRecovery {
                 ErrorCode::T
             };
             let effects = Effects {
-                indication: Some(Indication::Error { code }),
+                indications: vec![Indication::Error { code }],
                 ..Effects::EMPTY
             };
             return TimerRecoveryT1Result::GiveUp(Disconnected, effects);
@@ -1762,7 +1763,7 @@ impl Disconnected {
             Disconnected,
             Effects {
                 transmit: vec![dm],
-                indication: Some(Indication::ConnectRefused),
+                indications: vec![Indication::ConnectRefused],
                 ..Effects::EMPTY
             },
         )
@@ -1817,9 +1818,9 @@ impl Disconnected {
         };
         let effects = Effects {
             transmit,
-            indication: Some(Indication::UnitData {
+            indications: vec![Indication::UnitData {
                 data: frame.info.clone(),
-            }),
+            }],
             ..Effects::EMPTY
         };
         (Disconnected, effects)
@@ -1857,9 +1858,9 @@ fn accept_connection(
     let effects = Effects {
         transmit: Vec::new(),
         timers: Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)),
-        indication: Some(Indication::Connect {
+        indications: vec![Indication::Connect {
             remote: ctx.remote_id,
-        }),
+        }],
     };
     (connected, effects)
 }
@@ -1885,7 +1886,7 @@ fn came_up(ctx: &mut LinkContext, modulus: Modulus, answer: Option<Frame>) -> (C
     }
     let effects = Effects {
         timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-        indication: Some(Indication::ConnectConfirm),
+        indications: vec![Indication::ConnectConfirm],
         ..Effects::EMPTY
     };
     (connected, effects)
@@ -1904,9 +1905,9 @@ fn collided_differently(ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effe
     let effects = Effects {
         transmit: vec![response_u_echoing(ctx, UnnumberedKind::Dm, frame)],
         timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-        indication: Some(Indication::Disconnect {
+        indications: vec![Indication::Disconnect {
             remote: ctx.remote_id,
-        }),
+        }],
     };
     (Disconnected, effects)
 }
@@ -2066,7 +2067,7 @@ fn gave_up() -> (Disconnected, Effects) {
     (
         Disconnected,
         Effects {
-            indication: Some(Indication::Error { code: ErrorCode::G }),
+            indications: vec![Indication::Error { code: ErrorCode::G }],
             ..Effects::EMPTY
         },
     )
@@ -2094,9 +2095,9 @@ impl SabmSent {
     pub fn on_dm(self, ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
         let effects = Effects {
             timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-            indication: Some(Indication::Disconnect {
+            indications: vec![Indication::Disconnect {
                 remote: ctx.remote_id,
-            }),
+            }],
             ..Effects::EMPTY
         };
         (Disconnected, effects)
@@ -2149,9 +2150,9 @@ impl SabmeSent {
     pub fn on_dm(self, ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
         let effects = Effects {
             timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-            indication: Some(Indication::Disconnect {
+            indications: vec![Indication::Disconnect {
                 remote: ctx.remote_id,
-            }),
+            }],
             ..Effects::EMPTY
         };
         (Disconnected, effects)
@@ -2210,7 +2211,7 @@ impl AwaitingRelease {
     fn release_confirmed(self) -> (Disconnected, Effects) {
         let effects = Effects {
             timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-            indication: Some(Indication::DisconnectConfirm),
+            indications: vec![Indication::DisconnectConfirm],
             ..Effects::EMPTY
         };
         (Disconnected, effects)
@@ -2220,7 +2221,7 @@ impl AwaitingRelease {
     pub fn on_t1_expired(self, ctx: &LinkContext) -> AwaitingReleaseT1Result {
         if self.retry_count >= ctx.params.max_retries {
             let effects = Effects {
-                indication: Some(Indication::Error { code: ErrorCode::H }),
+                indications: vec![Indication::Error { code: ErrorCode::H }],
                 ..Effects::EMPTY
             };
             return AwaitingReleaseT1Result::GiveUp(Disconnected, effects);
@@ -2842,7 +2843,7 @@ mod tests {
         let (connected, effects) = state.on_ua(&mut ctx, &ua);
         assert_eq!(connected.modulus(), Modulus::Mod128);
         assert!(effects.transmit.is_empty(), "no XID follows the UA");
-        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
+        assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
     }
 
     #[test]
@@ -2881,7 +2882,7 @@ mod tests {
             effects.timers,
             Timers::One(TimerControl::Start(TimerId::T3, t3))
         );
-        assert_eq!(effects.indication, Some(Indication::Connect { remote }));
+        assert_eq!(effects.indications, vec![Indication::Connect { remote }]);
     }
 
     #[test]
@@ -2904,10 +2905,10 @@ mod tests {
             }
         );
         assert_eq!(
-            effects.indication,
-            Some(Indication::Connect {
+            effects.indications,
+            vec![Indication::Connect {
                 remote: ctx.remote_id
-            })
+            }]
         );
     }
 
@@ -2960,10 +2961,10 @@ mod tests {
         assert_eq!(state, Disconnected);
         assert!(effects.transmit.is_empty());
         assert_eq!(
-            effects.indication,
-            Some(Indication::UnitData {
+            effects.indications,
+            vec![Indication::UnitData {
                 data: Bytes::from_static(b"hello"),
-            })
+            }]
         );
     }
 
@@ -2973,10 +2974,10 @@ mod tests {
         let (_, effects) = Disconnected.on_ui(&ctx, &ui_frame(true, b"poll"));
 
         assert_eq!(
-            effects.indication,
-            Some(Indication::UnitData {
+            effects.indications,
+            vec![Indication::UnitData {
                 data: Bytes::from_static(b"poll"),
-            })
+            }]
         );
 
         let [ref dm] = effects.transmit[..] else {
@@ -3017,7 +3018,7 @@ mod tests {
         // asked here and the link is up at once.
         assert!(effects.transmit.is_empty());
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
-        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
+        assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
     }
 
     #[test]
@@ -3029,7 +3030,7 @@ mod tests {
         assert_eq!(connected.modulus(), Modulus::Mod8);
         assert_eq!(connected.reject_mode, RejectMode::Rej);
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
-        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
+        assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
     }
 
     #[test]
@@ -3046,9 +3047,9 @@ mod tests {
             Effects {
                 transmit: Vec::new(),
                 timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-                indication: Some(Indication::Disconnect {
+                indications: vec![Indication::Disconnect {
                     remote: ctx.remote_id
-                }),
+                }],
             }
         );
 
@@ -3084,9 +3085,9 @@ mod tests {
             Effects {
                 transmit: Vec::new(),
                 timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-                indication: Some(Indication::Disconnect {
+                indications: vec![Indication::Disconnect {
                     remote: ctx.remote_id
-                }),
+                }],
             }
         );
     }
@@ -3178,8 +3179,8 @@ mod tests {
         };
         assert_eq!(next, Disconnected);
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error { code: ErrorCode::G })
+            effects.indications,
+            vec![Indication::Error { code: ErrorCode::G }]
         );
     }
 
@@ -3288,8 +3289,8 @@ mod tests {
         };
         assert_eq!(next, Disconnected);
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error { code: ErrorCode::G })
+            effects.indications,
+            vec![Indication::Error { code: ErrorCode::G }]
         );
     }
 
@@ -3303,7 +3304,7 @@ mod tests {
 
         assert_eq!(next, Disconnected);
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
-        assert_eq!(effects.indication, Some(Indication::DisconnectConfirm));
+        assert_eq!(effects.indications, vec![Indication::DisconnectConfirm]);
     }
 
     #[test]
@@ -3314,7 +3315,7 @@ mod tests {
 
         assert_eq!(next, Disconnected);
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
-        assert_eq!(effects.indication, Some(Indication::DisconnectConfirm));
+        assert_eq!(effects.indications, vec![Indication::DisconnectConfirm]);
     }
 
     #[test]
@@ -3358,8 +3359,8 @@ mod tests {
         };
         assert_eq!(next, Disconnected);
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error { code: ErrorCode::H })
+            effects.indications,
+            vec![Indication::Error { code: ErrorCode::H }]
         );
     }
 
@@ -3539,7 +3540,7 @@ mod tests {
         assert_eq!(conn.windows.rx.vr().value(), 0);
 
         // No data delivered.
-        assert_eq!(effects.indication, None);
+        assert!(effects.indications.is_empty());
     }
 
     #[test]
@@ -3687,8 +3688,8 @@ mod tests {
 
         // Error O: exceeds max length. Frame not inserted.
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error { code: ErrorCode::O }),
+            effects.indications,
+            vec![Indication::Error { code: ErrorCode::O }],
         );
         assert!(
             conn.windows.rx.take_next().is_none(),
@@ -3704,8 +3705,8 @@ mod tests {
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 5, b"bad_nr"));
 
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error { code: ErrorCode::J })
+            effects.indications,
+            vec![Indication::Error { code: ErrorCode::J }]
         );
         assert_eq!(conn.va().value(), 0);
     }
@@ -3966,8 +3967,8 @@ mod tests {
         assert!(conn.reject_exception, "reject_exception should be set");
         // Error P: N(S) out of window.
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error { code: ErrorCode::P }),
+            effects.indications,
+            vec![Indication::Error { code: ErrorCode::P }],
         );
 
         // ns=4: distance=4=modulus/2 → "below low" (stale), sends RR.
@@ -4293,8 +4294,8 @@ mod tests {
         let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 5, false));
 
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error { code: ErrorCode::J })
+            effects.indications,
+            vec![Indication::Error { code: ErrorCode::J }]
         );
         assert_eq!(conn.va().value(), 0);
     }
@@ -4338,8 +4339,8 @@ mod tests {
         let (mut strict, ctx) = connected_mod128();
         let effects = strict.on_i_frame(&ctx, &inbound_i_frame_mod128(0, 120));
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error { code: ErrorCode::J }),
+            effects.indications,
+            vec![Indication::Error { code: ErrorCode::J }],
             "the disagreement is reported, not swallowed"
         );
     }
@@ -4487,10 +4488,10 @@ mod tests {
 
         // Disconnect indication.
         assert_eq!(
-            effects.indication,
-            Some(Indication::Disconnect {
+            effects.indications,
+            vec![Indication::Disconnect {
                 remote: ctx.remote_id
-            })
+            }]
         );
     }
 
@@ -4606,8 +4607,8 @@ mod tests {
         };
         assert_eq!(next, Disconnected);
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error { code: ErrorCode::T })
+            effects.indications,
+            vec![Indication::Error { code: ErrorCode::T }]
         );
     }
 
@@ -4626,8 +4627,8 @@ mod tests {
         };
         assert_eq!(next, Disconnected);
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error { code: ErrorCode::U })
+            effects.indications,
+            vec![Indication::Error { code: ErrorCode::U }]
         );
     }
 
@@ -4814,8 +4815,8 @@ mod tests {
 
         // Error F indication; nothing is outstanding, so T1 stops.
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error { code: ErrorCode::F })
+            effects.indications,
+            vec![Indication::Error { code: ErrorCode::F }]
         );
         assert_eq!(
             effects.timers,
@@ -4847,8 +4848,8 @@ mod tests {
         // retransmitted into a station that is already up.
         let (mut connected, effects) = awaiting.on_peer_sabme(&mut ctx, &sabme);
         assert_eq!(
-            effects.indication,
-            Some(Indication::ConnectConfirm),
+            effects.indications,
+            vec![Indication::ConnectConfirm],
             "the call we placed is confirmed, by their request"
         );
         let frames = connected.windows.tx.take_frames();
@@ -4891,10 +4892,10 @@ mod tests {
             "our own request is no longer outstanding"
         );
         assert_eq!(
-            effects.indication,
-            Some(Indication::Disconnect {
+            effects.indications,
+            vec![Indication::Disconnect {
                 remote: station::Id::try_from("N7LEM").unwrap(),
-            }),
+            }],
             "the call we placed did not come up"
         );
     }
@@ -4917,8 +4918,8 @@ mod tests {
 
         let (mut connected, effects) = awaiting.on_peer_sabm(&mut ctx, &sabm);
         assert_eq!(
-            effects.indication,
-            Some(Indication::ConnectConfirm),
+            effects.indications,
+            vec![Indication::ConnectConfirm],
             "the call we placed is confirmed, by their request"
         );
         assert_eq!(
@@ -4989,7 +4990,7 @@ mod tests {
                 .get(),
             2
         );
-        assert_eq!(effects.indication, None, "the link was already up");
+        assert!(effects.indications.is_empty(), "the link was already up");
     }
 
     #[test]

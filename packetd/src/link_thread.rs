@@ -1196,7 +1196,7 @@ impl LinkThread {
             Timers::None => {}
         }
 
-        if let Some(indication) = effects.indication {
+        for indication in effects.indications {
             let is_teardown = indication.is_terminal();
             self.handle_indication(indication);
 
@@ -2075,7 +2075,7 @@ mod tests {
         let effects = Effects {
             transmit: vec![frame],
             timers: Timers::None,
-            indication: None,
+            indications: Vec::new(),
         };
         lt.process_effects(effects);
 

@@ -21,7 +21,7 @@ use bytes::Bytes;
 /// peer fell silent through N2 tries is.
 fn gone() -> (Link, Effects) {
     let effects = Effects {
-        indication: Some(Indication::Error { code: ErrorCode::T }),
+        indications: vec![Indication::Error { code: ErrorCode::T }],
         ..Effects::EMPTY
     };
     (Link::Disconnected(Disconnected), effects)
@@ -571,7 +571,7 @@ impl Link {
                     } => (
                         Link::Connected(s),
                         Effects {
-                            indication: Some(Indication::Error { code: ErrorCode::C }),
+                            indications: vec![Indication::Error { code: ErrorCode::C }],
                             ..Effects::EMPTY
                         },
                     ),
@@ -584,7 +584,7 @@ impl Link {
                     Err(data) => (
                         Link::Connected(s),
                         Effects {
-                            indication: Some(Indication::DataRequestRejected { pid, data }),
+                            indications: vec![Indication::DataRequestRejected { pid, data }],
                             ..Effects::EMPTY
                         },
                     ),
@@ -686,7 +686,7 @@ impl Link {
                     } => (
                         Link::TimerRecovery(tr),
                         Effects {
-                            indication: Some(Indication::Error { code: ErrorCode::C }),
+                            indications: vec![Indication::Error { code: ErrorCode::C }],
                             ..Effects::EMPTY
                         },
                     ),
@@ -820,7 +820,7 @@ mod tests {
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
         assert!(matches!(link, Link::Connected(_)));
         assert!(effects.transmit.is_empty());
-        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
+        assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
 
         // 4. Send data → I-frame transmitted via tx_window.
         let (link, effects) = link.handle(
@@ -853,8 +853,8 @@ mod tests {
             }
         );
         assert!(matches!(
-            effects.indication,
-            Some(Indication::Disconnect { .. })
+            effects.indications[..],
+            [Indication::Disconnect { .. }]
         ));
 
         // Verify final state.
@@ -884,7 +884,7 @@ mod tests {
         let (link, effects) = link.handle(ctx, Event::FrameReceived(ua_response()));
         assert!(matches!(link, Link::Connected(_)));
         // v2.0: ConnectConfirm emitted immediately (no XID).
-        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
+        assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
         link
     }
 
@@ -1020,8 +1020,8 @@ mod tests {
 
     fn refused(effects: &Effects) -> bool {
         matches!(
-            effects.indication,
-            Some(Indication::DataRequestRejected { .. })
+            effects.indications[..],
+            [Indication::DataRequestRejected { .. }]
         )
     }
 
@@ -1318,8 +1318,8 @@ mod tests {
         );
         // Disconnect indication.
         assert!(matches!(
-            effects.indication,
-            Some(Indication::Disconnect { .. })
+            effects.indications[..],
+            [Indication::Disconnect { .. }]
         ));
     }
 
@@ -1342,10 +1342,10 @@ mod tests {
         assert!(matches!(link, Link::Connected(_)));
         // Error F indication.
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error {
+            effects.indications,
+            vec![Indication::Error {
                 code: super::super::state::ErrorCode::F,
-            })
+            }]
         );
         // UA response sent via tx_window.
         let frames = effects.transmit;
@@ -1404,7 +1404,7 @@ mod tests {
     fn a_stray_rr_command_is_answered_dm_with_f_copied_from_p() {
         let effects = stray(stray_s(SupervisoryKind::Rr, Poll::Poll));
         assert_eq!(effects.transmit, dm_with(Final::Final));
-        assert_eq!(effects.indication, None);
+        assert!(effects.indications.is_empty());
         let effects = stray(stray_s(SupervisoryKind::Rr, Poll::NoPoll));
         assert_eq!(effects.transmit, dm_with(Final::NotFinal));
     }
@@ -1430,8 +1430,8 @@ mod tests {
         );
         let effects = stray(i_frame);
         assert_eq!(effects.transmit, dm_with(Final::NotFinal));
-        assert_eq!(
-            effects.indication, None,
+        assert!(
+            effects.indications.is_empty(),
             "nothing is delivered from a link that does not exist"
         );
     }
@@ -1493,7 +1493,7 @@ mod tests {
         let (link, _effects) = link.handle(ctx, Event::ConnectRequest);
         let (link, effects) = link.handle(ctx, Event::FrameReceived(ua_response()));
         assert!(matches!(link, Link::Connected(_)));
-        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
+        assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
         link
     }
 
@@ -1513,7 +1513,7 @@ mod tests {
                 Final::NotFinal
             )]
         );
-        assert_eq!(effects.indication, Some(Indication::ConnectRefused));
+        assert_eq!(effects.indications, vec![Indication::ConnectRefused]);
     }
 
     #[test]
@@ -1521,7 +1521,7 @@ mod tests {
         let mut ctx = test_ctx();
         let effects = Link::answer_disconnected(&mut ctx, inbound_command(UnnumberedKind::Disc));
         assert_eq!(effects.transmit, vec![dm_refusing()]);
-        assert_eq!(effects.indication, None);
+        assert!(effects.indications.is_empty());
     }
 
     #[test]
@@ -1533,10 +1533,10 @@ mod tests {
         let effects = Link::answer_disconnected(&mut ctx, ui);
         assert_eq!(effects.transmit, vec![dm_refusing()]);
         assert_eq!(
-            effects.indication,
-            Some(Indication::UnitData {
+            effects.indications,
+            vec![Indication::UnitData {
                 data: bytes::Bytes::from_static(b"hello")
-            })
+            }]
         );
     }
 
@@ -1551,8 +1551,8 @@ mod tests {
         assert_eq!(effects.transmit, vec![dm_refusing()]);
         assert_eq!(effects.timers, Timers::None);
         assert_eq!(
-            effects.indication,
-            Some(Indication::ConnectRefused),
+            effects.indications,
+            vec![Indication::ConnectRefused],
             "the daemon must hear that the call was refused"
         );
         assert_eq!(
@@ -1580,8 +1580,8 @@ mod tests {
             )
         );
         assert_eq!(
-            effects.indication,
-            Some(Indication::ConnectRefused),
+            effects.indications,
+            vec![Indication::ConnectRefused],
             "the daemon must hear that the link was refused a reset"
         );
         assert_eq!(ctx.params.modulus, Modulus::Mod8);
@@ -1603,7 +1603,7 @@ mod tests {
                 TimerControl::Stop(TimerId::T3)
             )
         );
-        assert_eq!(effects.indication, Some(Indication::ConnectRefused));
+        assert_eq!(effects.indications, vec![Indication::ConnectRefused]);
         assert_eq!(ctx.params.modulus, Modulus::Mod8);
     }
 
@@ -1692,7 +1692,7 @@ mod tests {
         // And nothing is settled by it: the modulus is still what the
         // SABM(E) that follows will say.
         assert_eq!(ctx.params.modulus, Modulus::Mod8);
-        assert_eq!(effects.indication, None);
+        assert!(effects.indications.is_empty());
     }
 
     #[test]
@@ -1755,7 +1755,7 @@ mod tests {
         assert_eq!(
             effects,
             Effects {
-                indication: Some(Indication::Error { code: ErrorCode::C }),
+                indications: vec![Indication::Error { code: ErrorCode::C }],
                 ..Effects::EMPTY
             },
             "reported, and nothing sent"
@@ -1773,7 +1773,7 @@ mod tests {
         assert_eq!(
             effects,
             Effects {
-                indication: Some(Indication::Error { code: ErrorCode::C }),
+                indications: vec![Indication::Error { code: ErrorCode::C }],
                 ..Effects::EMPTY
             }
         );
@@ -1802,10 +1802,10 @@ mod tests {
             }
         );
         assert_eq!(
-            effects.indication,
-            Some(Indication::Connect {
+            effects.indications,
+            vec![Indication::Connect {
                 remote: station::Id::try_from("N7LEM").unwrap(),
-            })
+            }]
         );
         // T3 started for idle supervision.
         assert_eq!(
@@ -1856,7 +1856,7 @@ mod tests {
             }
         );
         // No indication — peer sent DISC but we were already disconnected.
-        assert_eq!(effects.indication, None);
+        assert!(effects.indications.is_empty());
     }
 
     // --- Arm 3: Disconnected + UI received → stays Disconnected, UnitData indication ---
@@ -1870,10 +1870,10 @@ mod tests {
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
         assert!(matches!(link, Link::Disconnected(_)));
         assert_eq!(
-            effects.indication,
-            Some(Indication::UnitData {
+            effects.indications,
+            vec![Indication::UnitData {
                 data: Bytes::from_static(b"beacon"),
-            })
+            }]
         );
         // No P bit → no DM response.
         assert!(effects.transmit.is_empty());
@@ -1899,10 +1899,10 @@ mod tests {
             }
         );
         assert_eq!(
-            effects.indication,
-            Some(Indication::UnitData {
+            effects.indications,
+            vec![Indication::UnitData {
                 data: Bytes::from_static(b"poll-beacon"),
-            })
+            }]
         );
     }
 
@@ -1933,10 +1933,10 @@ mod tests {
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
         assert!(matches!(link, Link::Disconnected(_)));
         assert_eq!(
-            effects.indication,
-            Some(Indication::Disconnect {
+            effects.indications,
+            vec![Indication::Disconnect {
                 remote: remote_id()
-            })
+            }]
         );
     }
 
@@ -1971,10 +1971,10 @@ mod tests {
         let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
         assert!(matches!(link, Link::Disconnected(_)));
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error {
+            effects.indications,
+            vec![Indication::Error {
                 code: super::super::state::ErrorCode::G,
-            })
+            }]
         );
     }
 
@@ -1987,7 +1987,7 @@ mod tests {
 
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
         assert!(matches!(link, Link::Disconnected(_)));
-        assert_eq!(effects.indication, Some(Indication::DisconnectConfirm));
+        assert_eq!(effects.indications, vec![Indication::DisconnectConfirm]);
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
     }
 
@@ -2000,7 +2000,7 @@ mod tests {
 
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
         assert!(matches!(link, Link::Disconnected(_)));
-        assert_eq!(effects.indication, Some(Indication::DisconnectConfirm));
+        assert_eq!(effects.indications, vec![Indication::DisconnectConfirm]);
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
     }
 
@@ -2044,10 +2044,10 @@ mod tests {
         let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
         assert!(matches!(link, Link::Disconnected(_)));
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error {
+            effects.indications,
+            vec![Indication::Error {
                 code: super::super::state::ErrorCode::H,
-            })
+            }]
         );
     }
 
@@ -2069,7 +2069,7 @@ mod tests {
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr_command()));
         assert!(matches!(link, Link::Connected(_)));
         // No error indication.
-        assert_eq!(effects.indication, None);
+        assert!(effects.indications.is_empty());
     }
 
     // --- Arm 11: Connected + unhandled frame (e.g. DM) ---
@@ -2115,11 +2115,11 @@ mod tests {
         );
         assert!(matches!(link, Link::Connected(_)));
         assert_eq!(
-            effects.indication,
-            Some(Indication::DataRequestRejected {
+            effects.indications,
+            vec![Indication::DataRequestRejected {
                 pid: super::super::Pid::NoLayer3,
                 data: Bytes::from_static(b"rejected"),
-            })
+            }]
         );
         assert!(effects.transmit.is_empty());
     }
@@ -2185,7 +2185,7 @@ mod tests {
             link.handle(&mut ctx, Event::FrameReceived(rr_response(Final::NotFinal)));
         assert!(matches!(link, Link::TimerRecovery(_)));
         // No error.
-        assert_eq!(effects.indication, None);
+        assert!(effects.indications.is_empty());
     }
 
     #[test]
@@ -2251,10 +2251,10 @@ mod tests {
                 "{name}"
             );
             assert_eq!(
-                effects.indication,
-                Some(Indication::Disconnect {
+                effects.indications,
+                vec![Indication::Disconnect {
                     remote: remote_id()
-                }),
+                }],
                 "{name}"
             );
         }
@@ -2278,8 +2278,8 @@ mod tests {
             }
         );
         assert!(matches!(
-            effects.indication,
-            Some(Indication::Disconnect { .. })
+            effects.indications[..],
+            [Indication::Disconnect { .. }]
         ));
     }
 
@@ -2356,10 +2356,10 @@ mod tests {
         let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
         assert!(matches!(link, Link::Disconnected(_)));
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error {
+            effects.indications,
+            vec![Indication::Error {
                 code: super::super::state::ErrorCode::T,
-            })
+            }]
         );
     }
 
@@ -2497,7 +2497,7 @@ mod tests {
         let (next, effects) = link.handle(&mut ctx, Event::T1Expired);
         assert!(effects.transmit.is_empty(), "a poll is what sends");
         assert_eq!(effects.timers, Timers::None);
-        assert_eq!(effects.indication, None);
+        assert!(effects.indications.is_empty());
         assert!(matches!(next, Link::Connected(_)));
         link = next;
 
@@ -2511,10 +2511,10 @@ mod tests {
         let (link, effects) = link.handle(&mut ctx, Event::T3Expired);
         assert!(matches!(link, Link::Disconnected(_)));
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error {
+            effects.indications,
+            vec![Indication::Error {
                 code: super::super::state::ErrorCode::T
-            })
+            }]
         );
     }
 
@@ -2546,10 +2546,10 @@ mod tests {
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
         assert!(matches!(link, Link::Disconnected(_)));
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error {
+            effects.indications,
+            vec![Indication::Error {
                 code: super::super::state::ErrorCode::T
-            })
+            }]
         );
     }
 
