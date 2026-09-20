@@ -392,8 +392,8 @@ impl Packet {
     pub fn encode(&self) -> Vec<u8> {
         let lci_hi = ((self.lci.value() >> 8) & 0x0F) as u8;
         let lci_lo = (self.lci.value() & 0xFF) as u8;
-
-        let mut out = Vec::new();
+        let q = matches!(self.body, PacketBody::Data { q: true, .. });
+        let mut out = vec![GFI | if q { Q_BIT } else { 0 } | lci_hi, lci_lo];
 
         match &self.body {
             PacketBody::CallRequest {
@@ -401,117 +401,43 @@ impl Packet {
                 src,
                 facilities,
             } => {
-                out.push(GFI | lci_hi);
-                out.push(lci_lo);
-                out.push(CALL_REQUEST);
-                out.push(ADDR_LENGTHS);
+                out.extend_from_slice(&[CALL_REQUEST, ADDR_LENGTHS]);
                 out.extend_from_slice(dest.as_bytes());
                 out.extend_from_slice(src.as_bytes());
                 out.extend_from_slice(facilities);
             }
-
-            PacketBody::CallAccepted => {
-                out.push(GFI | lci_hi);
-                out.push(lci_lo);
-                out.push(CALL_ACCEPTED);
-                // No addresses and no facilities, as Linux writes it.
-                out.push(0x00);
-                out.push(0x00);
-            }
-
+            // No addresses and no facilities, as Linux writes it.
+            PacketBody::CallAccepted => out.extend_from_slice(&[CALL_ACCEPTED, 0x00, 0x00]),
             PacketBody::ClearRequest {
                 cause,
                 diagnostic,
                 facilities,
             } => {
-                out.push(GFI | lci_hi);
-                out.push(lci_lo);
-                out.push(CLEAR_REQUEST);
-                out.push(cause.to_byte());
-                out.push(*diagnostic);
+                out.extend_from_slice(&[CLEAR_REQUEST, cause.to_byte(), *diagnostic]);
                 if !facilities.is_empty() {
                     out.push(0x00);
                     out.extend_from_slice(facilities);
                 }
             }
-
-            PacketBody::ClearConfirmation => {
-                out.push(GFI | lci_hi);
-                out.push(lci_lo);
-                out.push(CLEAR_CONFIRMATION);
-            }
-
+            PacketBody::ClearConfirmation => out.push(CLEAR_CONFIRMATION),
             PacketBody::ResetRequest { cause, diagnostic } => {
-                out.push(GFI | lci_hi);
-                out.push(lci_lo);
-                out.push(RESET_REQUEST);
-                out.push(cause.to_byte());
-                out.push(*diagnostic);
+                out.extend_from_slice(&[RESET_REQUEST, cause.to_byte(), *diagnostic]);
             }
-
-            PacketBody::ResetConfirmation => {
-                out.push(GFI | lci_hi);
-                out.push(lci_lo);
-                out.push(RESET_CONFIRMATION);
-            }
-
+            PacketBody::ResetConfirmation => out.push(RESET_CONFIRMATION),
             PacketBody::RestartRequest { cause, diagnostic } => {
-                out.push(GFI | lci_hi);
-                out.push(lci_lo);
-                out.push(RESTART_REQUEST);
-                out.push(cause.to_byte());
-                out.push(*diagnostic);
+                out.extend_from_slice(&[RESTART_REQUEST, cause.to_byte(), *diagnostic]);
             }
-
-            PacketBody::RestartConfirmation => {
-                out.push(GFI | lci_hi);
-                out.push(lci_lo);
-                out.push(RESTART_CONFIRMATION);
-            }
-
-            PacketBody::Diagnostic { code } => {
-                out.push(GFI | lci_hi);
-                out.push(lci_lo);
-                out.push(DIAGNOSTIC);
-                out.push(*code);
-            }
-
+            PacketBody::RestartConfirmation => out.push(RESTART_CONFIRMATION),
+            PacketBody::Diagnostic { code } => out.extend_from_slice(&[DIAGNOSTIC, *code]),
             PacketBody::Data {
-                ns,
-                nr,
-                q,
-                more,
-                data,
+                ns, nr, more, data, ..
             } => {
-                let gfi_byte = if *q {
-                    GFI | Q_BIT | lci_hi
-                } else {
-                    GFI | lci_hi
-                };
-                out.push(gfi_byte);
-                out.push(lci_lo);
-                let type_byte = (nr << NR_SHIFT) | (ns << NS_SHIFT) | if *more { M_BIT } else { 0 };
-                out.push(type_byte);
+                out.push((nr << NR_SHIFT) | (ns << NS_SHIFT) | if *more { M_BIT } else { 0 });
                 out.extend_from_slice(data);
             }
-
-            PacketBody::Rr { nr } => {
-                out.push(GFI | lci_hi);
-                out.push(lci_lo);
-                out.push((nr << NR_SHIFT) | RR);
-            }
-
-            PacketBody::Rnr { nr } => {
-                out.push(GFI | lci_hi);
-                out.push(lci_lo);
-                out.push((nr << NR_SHIFT) | RNR);
-            }
-
-            PacketBody::Rej { nr } => {
-                out.push(GFI | lci_hi);
-                out.push(lci_lo);
-                out.push((nr << NR_SHIFT) | REJ);
-            }
+            PacketBody::Rr { nr } => out.push((nr << NR_SHIFT) | RR),
+            PacketBody::Rnr { nr } => out.push((nr << NR_SHIFT) | RNR),
+            PacketBody::Rej { nr } => out.push((nr << NR_SHIFT) | REJ),
         }
 
         out
