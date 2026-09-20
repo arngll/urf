@@ -615,6 +615,34 @@ mod tests {
     }
 
     #[test]
+    fn a_caller_off_the_air_calls_on_as_themselves_with_the_ssid_flipped() {
+        use crate::core::transport::Protocol;
+        assert_eq!(
+            calling_as(Some(Origin::Engine(Protocol::Ax25)), &id("W1AW-1"), &id("KZ2X"), None),
+            id("W1AW-14")
+        );
+    }
+
+    #[test]
+    fn a_caller_who_logged_in_calls_on_as_themselves() {
+        assert_eq!(calling_as(Some(Origin::Terminal), &id("W1AW"), &id("KZ2X"), None), id("W1AW"));
+        assert_eq!(
+            calling_as(Some(Origin::Terminal), &id("W1AW"), &id("KZ2X"), Some(&id("KZ2X-7"))),
+            id("W1AW"),
+            "the station's own calling address is not theirs to borrow"
+        );
+    }
+
+    #[test]
+    fn the_station_calling_as_itself_uses_the_callsign_it_is_configured_to_call_on() {
+        assert_eq!(
+            calling_as(Some(Origin::Terminal), &id("KZ2X"), &id("KZ2X"), Some(&id("KZ2X-7"))),
+            id("KZ2X-7")
+        );
+        assert_eq!(calling_as(Some(Origin::Terminal), &id("KZ2X"), &id("KZ2X"), None), id("KZ2X"));
+    }
+
+    #[test]
     fn prompt_format() {
         let session = State::new(id("N7LEM"), Proven::sysop(), id("N7LEM"));
         assert_eq!(session.prompt(), "N7LEM > ");
