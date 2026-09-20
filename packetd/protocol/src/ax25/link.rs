@@ -2533,6 +2533,47 @@ mod tests {
     }
 
     #[test]
+    fn a_dama_port_answers_a_station_it_has_no_link_to() {
+        // No link means no windows, and a DAMA port holds what it
+        // sends in the window.  So the answer to a station we have no
+        // link to must be in the effects themselves, where the switch
+        // reads it: a window that is never drained would lose it, and
+        // holding makes no sense for a link that does not exist
+        // (ukza-xhr).
+        let mut ctx = test_ctx().with_dama_slave();
+
+        // A master's SABM this station will not take.
+        let refused =
+            Link::answer_disconnected(&mut ctx, as_master(inbound_command(UnnumberedKind::Sabm)));
+        let Transmit::Send(ref dm) = refused.transmit else {
+            panic!(
+                "the refusal must be in hand, not held: {:?}",
+                refused.transmit
+            );
+        };
+        assert!(
+            matches!(
+                dm.control,
+                ControlField::U {
+                    kind: UnnumberedKind::Dm,
+                    ..
+                }
+            ),
+            "a DM refuses it: {:?}",
+            dm.control
+        );
+
+        // And a master's frame for a link that has already gone.
+        let stale =
+            Link::answer_disconnected(&mut ctx, as_master(inbound_command(UnnumberedKind::Disc)));
+        assert!(
+            matches!(stale.transmit, Transmit::Send(_)),
+            "the answer to a stale frame is in hand too: {:?}",
+            stale.transmit
+        );
+    }
+
+    #[test]
     fn a_link_on_a_dama_slave_port_is_standard_ax25_until_a_master_speaks() {
         let mut ctx = test_ctx().with_dama_slave();
         // A station that is no master: its SABM is answered and its

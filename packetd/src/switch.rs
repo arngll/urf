@@ -1191,13 +1191,17 @@ impl Handle {
             Transmit::Send(reply) => {
                 self.transmit_on_port(port_id, reply.encode().into());
             }
-            // The answer went into the throwaway window this was
-            // composed with, and nothing here drains one: on a DAMA
-            // port the reply is lost (ukza-xhr).
+            // Neither is reachable: holding is a window's doing, and
+            // the states an answer is composed from have none.  It was
+            // reachable while the windows lived beside the state
+            // rather than in it, and on a DAMA port the answer was
+            // then lost (ukza-xhr, fixed by ukza-6tc.5).  Said rather
+            // than asserted: a peer's frame must not be able to stop
+            // the switch.
             Transmit::Ready | Transmit::Held => {
                 tracing::warn!(
                     port = %mac.name(), remote = %key.0, local = %key.1,
-                    "the answer to a station we have no link to went to a window nobody drains"
+                    "the answer to a station we have no link to is held by nothing"
                 );
             }
             Transmit::None => {}
