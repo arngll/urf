@@ -28,14 +28,11 @@ pub fn relay(frame: &FrameInfo, our_addresses: &[HamAddr]) -> Option<FrameInfo> 
     })
 }
 
-/// CRC-16/X.25 (CRC-CCITT) used for ARNGLL MAC-layer ack CRC.
-const CRC_X25: crc::Crc<u16> = crc::Crc::<u16>::new(&crc::CRC_16_IBM_SDLC);
-
 /// The acknowledgment checksum (ACS) of a frame as it went on the
 /// air, without its FCS: what an Ack for it names, and what a sender
 /// awaiting one matches on.
 pub fn acknowledgment(raw_frame: &[u8]) -> u16 {
-    CRC_X25.checksum(raw_frame)
+    crate::fcs::X25.checksum(raw_frame)
 }
 
 /// Generate a MAC-layer Ack frame if `ack_requested` is set on the input frame.

@@ -55,9 +55,6 @@ use listen::Listen;
 
 use modem::modem_server::{Modem, ModemServer};
 
-/// The CRC LinBPQ and ax25ipd put after a frame: CRC-16/X.25.
-const CRC: crc::Crc<u16> = crc::Crc::<u16>::new(&crc::CRC_16_IBM_SDLC);
-
 /// What CRC-16/X.25 leaves over a frame and its own trailer, once
 /// the algorithm's final complement is applied: the residue 0xF0B8,
 /// complemented.
@@ -144,7 +141,7 @@ impl Unstream {
 fn with_trailer(frame: &[u8]) -> Vec<u8> {
     let mut datagram = Vec::with_capacity(frame.len() + 2);
     datagram.extend_from_slice(frame);
-    datagram.extend_from_slice(&CRC.checksum(frame).to_le_bytes());
+    datagram.extend_from_slice(&protocol::fcs::X25.checksum(frame).to_le_bytes());
     datagram
 }
 
@@ -154,7 +151,7 @@ fn frame_in(datagram: &[u8]) -> Option<&[u8]> {
     if datagram.len() == KEEPALIVE || datagram.len() < 3 {
         return None;
     }
-    if CRC.checksum(datagram) != GOOD {
+    if protocol::fcs::X25.checksum(datagram) != GOOD {
         return None;
     }
     Some(&datagram[..datagram.len() - 2])

@@ -13,6 +13,7 @@ pub mod ax25;
 pub mod netrom;
 pub mod rose;
 
+pub mod fcs;
 pub mod hamaddr;
 
 // ---------------------------------------------------------------------------
