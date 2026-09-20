@@ -196,49 +196,165 @@ fn addressed(addressing: &usession::message::Addressing) -> String {
     }
 }
 
+/// What the operator asked for, read from the arguments together:
+/// the endpoint or the datagram is built here, so what follows only
+/// sends.
+enum Command {
+    /// A call to `station_name`, its endpoint built.
+    Call {
+        station_name: String,
+        endpoint: endpoint::Endpoint,
+        send: Option<String>,
+        seconds: u64,
+    },
+    /// One datagram to `station` on `port`.
+    Msg {
+        station: String,
+        port: String,
+        addressing: usession::send_msg_request::Addressing,
+        text: String,
+        ack: Option<bool>,
+        arngll: bool,
+    },
+    /// The datagrams the node hears, until `seconds` are up.
+    Recv {
+        protocols: Vec<i32>,
+        ports: Vec<String>,
+        seconds: u64,
+    },
+}
+
+/// Why the arguments are not a command.
+#[derive(Debug, thiserror::Error)]
+enum Refused {
+    #[error("--msg needs the station to send to and --from")]
+    MsgNeedsStations,
+    #[error("--msg needs --port: a datagram goes out on one port")]
+    MsgNeedsPort,
+    #[error("a datagram goes by AX.25 or ARNGLL; NET/ROM, INP3 and ROSE are circuits")]
+    DatagramByCircuit,
+    #[error("a call needs the station to call and --from")]
+    CallNeedsStations,
+    #[error("ARNGLL has no connected mode: use --msg or --recv")]
+    ArngllNotConnected,
+    #[error("{0}")]
+    Address(Box<dyn std::error::Error>),
+}
+
+impl From<protocol::station::ParseError> for Refused {
+    fn from(e: protocol::station::ParseError) -> Self {
+        Self::Address(Box::new(e))
+    }
+}
+
+impl From<Box<dyn std::error::Error>> for Refused {
+    fn from(e: Box<dyn std::error::Error>) -> Self {
+        Self::Address(e)
+    }
+}
+
+impl Args {
+    /// The command the arguments make, or what is wrong with them.
+    fn command(self) -> Result<Command, Refused> {
+        if let Some(text) = self.msg {
+            let (Some(station_name), Some(from)) = (self.station, self.from) else {
+                return Err(Refused::MsgNeedsStations);
+            };
+            let Some(port) = self.port else {
+                return Err(Refused::MsgNeedsPort);
+            };
+            let addressing = match self.protocol {
+                Protocol::Ax25 => {
+                    usession::send_msg_request::Addressing::Ax25(usession::Ax25Datagram {
+                        src: Some(station(&from)?),
+                        dst: Some(station(&station_name)?),
+                        via: digipeaters(&self.digipeaters)?,
+                        pid: self.pid.map(u32::from),
+                    })
+                }
+                Protocol::Arngll => {
+                    usession::send_msg_request::Addressing::Arngll(usession::ArngllDatagram {
+                        src: Some(ham(&from)?),
+                        dst: Some(ham(&station_name)?),
+                        relay: self.relay.as_deref().map(ham).transpose()?,
+                        direction: usession::Direction::Unspecified as i32,
+                    })
+                }
+                Protocol::Netrom | Protocol::Inp3 | Protocol::Rose => {
+                    return Err(Refused::DatagramByCircuit);
+                }
+            };
+            return Ok(Command::Msg {
+                station: station_name,
+                port,
+                addressing,
+                text,
+                ack: self.no_ack.then_some(false),
+                arngll: self.protocol == Protocol::Arngll,
+            });
+        }
+        if self.recv {
+            let protocols = match self.protocol {
+                Protocol::Ax25 => vec![usession::Datagram::Ax25Ui as i32],
+                Protocol::Arngll => vec![usession::Datagram::Arngll as i32],
+                Protocol::Netrom | Protocol::Inp3 | Protocol::Rose => vec![],
+            };
+            return Ok(Command::Recv {
+                protocols,
+                ports: self.port.into_iter().collect(),
+                seconds: self.seconds,
+            });
+        }
+        let (Some(station_name), Some(from)) = (self.station, self.from) else {
+            return Err(Refused::CallNeedsStations);
+        };
+        let endpoint = match self.protocol {
+            Protocol::Ax25 => endpoint::Endpoint::Ax25(Ax25Endpoint {
+                dst: Some(station(&station_name)?),
+                src: Some(station(&from)?),
+                via: digipeaters(&self.digipeaters)?,
+                port: self.port,
+            }),
+            Protocol::Netrom => endpoint::Endpoint::Netrom(NetromEndpoint {
+                dst: Some(station(&station_name)?),
+                user: Some(station(&from)?),
+            }),
+            Protocol::Inp3 => endpoint::Endpoint::Inp3(Inp3Endpoint {
+                dst: Some(station(&station_name)?),
+                user: Some(station(&from)?),
+            }),
+            Protocol::Rose => endpoint::Endpoint::Rose(RoseEndpoint {
+                dst: Some(x121(&station_name)?),
+                user: Some(station(&from)?),
+                called: self.to_call.as_deref().map(station).transpose()?,
+            }),
+            Protocol::Arngll => return Err(Refused::ArngllNotConnected),
+        };
+        Ok(Command::Call {
+            station_name,
+            endpoint,
+            send: self.send,
+            seconds: self.seconds,
+        })
+    }
+}
+
 /// Send one datagram and say what became of it.
 async fn send_msg(
     sessions: &mut SessionsClient<tonic::transport::Channel>,
-    args: &Args,
+    station: &str,
+    port: String,
+    addressing: usession::send_msg_request::Addressing,
     text: &str,
+    ack: Option<bool>,
+    arngll: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (station, from) = match (&args.station, &args.from) {
-        (Some(station), Some(from)) => (station, from),
-        _ => {
-            eprintln!("--msg needs the station to send to and --from");
-            std::process::exit(2);
-        }
-    };
-    let Some(port) = args.port.clone() else {
-        eprintln!("--msg needs --port: a datagram goes out on one port");
-        std::process::exit(2);
-    };
-    let addressing = match args.protocol {
-        Protocol::Ax25 => usession::send_msg_request::Addressing::Ax25(usession::Ax25Datagram {
-            src: Some(self::station(from)?),
-            dst: Some(self::station(station)?),
-            via: digipeaters(&args.digipeaters)?,
-            pid: args.pid.map(u32::from),
-        }),
-        Protocol::Arngll => {
-            usession::send_msg_request::Addressing::Arngll(usession::ArngllDatagram {
-                src: Some(ham(from)?),
-                dst: Some(ham(station)?),
-                relay: args.relay.as_deref().map(ham).transpose()?,
-                direction: usession::Direction::Unspecified as i32,
-            })
-        }
-        Protocol::Netrom | Protocol::Inp3 | Protocol::Rose => {
-            eprintln!("a datagram goes by AX.25 or ARNGLL; NET/ROM, INP3 and ROSE are circuits");
-            std::process::exit(2);
-        }
-    };
     match sessions
         .send_msg(usession::SendMsgRequest {
             port: port.clone(),
             addressing: Some(addressing),
             payload: text.as_bytes().to_vec(),
-            ack: args.no_ack.then_some(false),
+            ack,
         })
         .await
     {
@@ -249,7 +365,7 @@ async fn send_msg(
                     "acknowledged by {station} on port {port}, try {}",
                     reply.tries
                 );
-            } else if args.protocol == Protocol::Arngll {
+            } else if arngll {
                 eprintln!("sent to {station} on port {port}, unacknowledged");
             } else {
                 eprintln!("sent to {station} on port {port}");
@@ -266,22 +382,16 @@ async fn send_msg(
 /// Print the datagrams the node hears until the timeout expires.
 async fn recv_msg(
     sessions: &mut SessionsClient<tonic::transport::Channel>,
-    args: &Args,
+    protocols: Vec<i32>,
+    ports: Vec<String>,
+    seconds: u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let protocols = match args.protocol {
-        Protocol::Ax25 => vec![usession::Datagram::Ax25Ui as i32],
-        Protocol::Arngll => vec![usession::Datagram::Arngll as i32],
-        Protocol::Netrom | Protocol::Inp3 | Protocol::Rose => vec![],
-    };
     let mut heard = sessions
-        .recv_msg(usession::RecvMsgRequest {
-            protocols,
-            ports: args.port.clone().into_iter().collect(),
-        })
+        .recv_msg(usession::RecvMsgRequest { protocols, ports })
         .await?
         .into_inner();
-    eprintln!("listening for {}s", args.seconds);
-    let deadline = tokio::time::sleep(std::time::Duration::from_secs(args.seconds));
+    eprintln!("listening for {seconds}s");
+    let deadline = tokio::time::sleep(std::time::Duration::from_secs(seconds));
     tokio::pin!(deadline);
     let mut out = std::io::stdout();
     loop {
@@ -310,46 +420,51 @@ async fn recv_msg(
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
-
-    let mut sessions = SessionsClient::new(dial::dial(&args.sessions).await?);
-
-    if let Some(text) = &args.msg {
-        return send_msg(&mut sessions, &args, text).await;
-    }
-    if args.recv {
-        return recv_msg(&mut sessions, &args).await;
-    }
-    let (Some(station_name), Some(from)) = (&args.station, &args.from) else {
-        eprintln!("a call needs the station to call and --from");
-        std::process::exit(2);
-    };
-
-    let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
-    let endpoint = match args.protocol {
-        Protocol::Ax25 => endpoint::Endpoint::Ax25(Ax25Endpoint {
-            dst: Some(station(station_name)?),
-            src: Some(station(from)?),
-            via: digipeaters(&args.digipeaters)?,
-            port: args.port,
-        }),
-        Protocol::Netrom => endpoint::Endpoint::Netrom(NetromEndpoint {
-            dst: Some(station(station_name)?),
-            user: Some(station(from)?),
-        }),
-        Protocol::Inp3 => endpoint::Endpoint::Inp3(Inp3Endpoint {
-            dst: Some(station(station_name)?),
-            user: Some(station(from)?),
-        }),
-        Protocol::Rose => endpoint::Endpoint::Rose(RoseEndpoint {
-            dst: Some(x121(station_name)?),
-            user: Some(station(from)?),
-            called: args.to_call.as_deref().map(station).transpose()?,
-        }),
-        Protocol::Arngll => {
-            eprintln!("ARNGLL has no connected mode: use --msg or --recv");
+    let sessions_at = args.sessions.clone();
+    let command = match args.command() {
+        Ok(command) => command,
+        Err(refused) => {
+            eprintln!("{refused}");
             std::process::exit(2);
         }
     };
+
+    let mut sessions = SessionsClient::new(dial::dial(&sessions_at).await?);
+
+    let (station_name, endpoint, send, seconds) = match command {
+        Command::Msg {
+            station,
+            port,
+            addressing,
+            text,
+            ack,
+            arngll,
+        } => {
+            return send_msg(
+                &mut sessions,
+                &station,
+                port,
+                addressing,
+                &text,
+                ack,
+                arngll,
+            )
+            .await;
+        }
+        Command::Recv {
+            protocols,
+            ports,
+            seconds,
+        } => return recv_msg(&mut sessions, protocols, ports, seconds).await,
+        Command::Call {
+            station_name,
+            endpoint,
+            send,
+            seconds,
+        } => (station_name, endpoint, send, seconds),
+    };
+
+    let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
     to_engine
         .send(Outbound {
             message: Some(outbound::Message::Endpoint(Endpoint {
@@ -395,7 +510,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    if let Some(line) = args.send {
+    if let Some(line) = send {
         let mut data = line.into_bytes();
         data.push(b'\r');
         to_engine
@@ -406,13 +521,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Deliver what comes back until the far end stops or we give up.
-    let deadline = tokio::time::sleep(std::time::Duration::from_secs(args.seconds));
+    let deadline = tokio::time::sleep(std::time::Duration::from_secs(seconds));
     tokio::pin!(deadline);
     let mut out = std::io::stdout();
     loop {
         tokio::select! {
             () = &mut deadline => {
-                eprintln!("giving up after {}s", args.seconds);
+                eprintln!("giving up after {seconds}s");
                 break;
             }
             message = circuit.next() => match message {
