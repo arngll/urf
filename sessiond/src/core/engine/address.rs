@@ -21,7 +21,7 @@ use std::num::NonZeroU32;
 use thiserror::Error;
 use usession::{
     Address, Ax25Endpoint, CircuitStatus, Destination, Endpoint, Established, Failed,
-    FailureReason, HamAddress, ListenerStatus, MonitoredFrame, Neighbour, NetromEndpoint,
+    FailureReason, HamAddress, ListenerStatus, MonitoredFrame, Neighbor, NetromEndpoint,
     PortsReply, Protocol, RoseEndpoint, RoutesReply, SendMsgReply, Station, StatusReply, X121,
     address, endpoint, message,
 };
@@ -294,7 +294,7 @@ impl TryFrom<&Destination> for routing::Destination {
         Ok(Self {
             station: dest.station.as_ref().ok_or(Error::Absent("destination"))?.try_into()?,
             alias,
-            neighbour: dest.neighbour.as_ref().ok_or(Error::Absent("neighbour"))?.try_into()?,
+            neighbor: dest.neighbor.as_ref().ok_or(Error::Absent("neighbor"))?.try_into()?,
             quality: quality(dest.quality)?,
             word,
             port: dest.port.clone(),
@@ -302,15 +302,15 @@ impl TryFrom<&Destination> for routing::Destination {
     }
 }
 
-impl TryFrom<&Neighbour> for routing::Neighbour {
+impl TryFrom<&Neighbor> for routing::Neighbor {
     type Error = Error;
 
-    fn try_from(neighbour: &Neighbour) -> Result<Self, Error> {
+    fn try_from(neighbor: &Neighbor) -> Result<Self, Error> {
         Ok(Self {
-            station: neighbour.station.as_ref().ok_or(Error::Absent("neighbour"))?.try_into()?,
-            port: neighbour.port.clone(),
-            quality: quality(neighbour.quality)?,
-            locked: neighbour.locked,
+            station: neighbor.station.as_ref().ok_or(Error::Absent("neighbor"))?.try_into()?,
+            port: neighbor.port.clone(),
+            quality: quality(neighbor.quality)?,
+            locked: neighbor.locked,
         })
     }
 }
@@ -320,7 +320,7 @@ impl TryFrom<&Neighbour> for routing::Neighbour {
 /// An entry usrv cannot name is dropped with a warning rather than
 /// failing the whole reply, as a port is in [`offered`].
 pub fn tables(reply: &RoutesReply) -> routing::Tables {
-    routing::Tables { destinations: kept(&reply.destinations), neighbours: kept(&reply.neighbours) }
+    routing::Tables { destinations: kept(&reply.destinations), neighbors: kept(&reply.neighbors) }
 }
 
 impl From<&station::Id> for Station {
@@ -767,7 +767,7 @@ mod tests {
                 usession::Destination {
                     station: Some(station("VK3XYZ", 0)),
                     alias: Some(usession::Alias { alias: "MELB".into() }),
-                    neighbour: Some(station("VK2DOT", 2)),
+                    neighbor: Some(station("VK2DOT", 2)),
                     quality: 192,
                     obsolescence: 6,
                     port: "vhf0".to_owned(),
@@ -777,7 +777,7 @@ mod tests {
                 usession::Destination {
                     station: Some(station("VK4QQQ", 0)),
                     alias: Some(usession::Alias { alias: String::new() }),
-                    neighbour: Some(station("VK2DOT", 2)),
+                    neighbor: Some(station("VK2DOT", 2)),
                     quality: 250,
                     obsolescence: 0,
                     port: "vhf0".to_owned(),
@@ -787,7 +787,7 @@ mod tests {
                 usession::Destination {
                     station: Some(station("VK2ABC", 0)),
                     alias: Some(usession::Alias { alias: String::new() }),
-                    neighbour: Some(station("VK2DOT", 2)),
+                    neighbor: Some(station("VK2DOT", 2)),
                     quality: 0,
                     obsolescence: 6,
                     port: "vhf0".to_owned(),
@@ -795,14 +795,14 @@ mod tests {
                     rtt_ms: None,
                 },
             ],
-            neighbours: vec![
-                usession::Neighbour {
+            neighbors: vec![
+                usession::Neighbor {
                     station: Some(station("VK2DOT", 2)),
                     port: "vhf0".to_owned(),
                     quality: 192,
                     locked: true,
                 },
-                usession::Neighbour {
+                usession::Neighbor {
                     station: None,
                     port: "vhf0".to_owned(),
                     quality: 192,
@@ -817,7 +817,7 @@ mod tests {
                     routing::Destination {
                         station: id("VK3XYZ"),
                         alias: Some(netrom::Alias::parse("MELB").unwrap()),
-                        neighbour: id("VK2DOT-2"),
+                        neighbor: id("VK2DOT-2"),
                         quality: routing::Quality::new(192).unwrap(),
                         word: routing::Word::Netrom { obsolescence: 6 },
                         port: "vhf0".to_owned(),
@@ -825,7 +825,7 @@ mod tests {
                     routing::Destination {
                         station: id("VK4QQQ"),
                         alias: None,
-                        neighbour: id("VK2DOT-2"),
+                        neighbor: id("VK2DOT-2"),
                         quality: routing::Quality::new(250).unwrap(),
                         word: routing::Word::Inp3 {
                             hops: 2,
@@ -834,7 +834,7 @@ mod tests {
                         port: "vhf0".to_owned(),
                     },
                 ],
-                neighbours: vec![routing::Neighbour {
+                neighbors: vec![routing::Neighbor {
                     station: id("VK2DOT-2"),
                     port: "vhf0".to_owned(),
                     quality: routing::Quality::new(192).unwrap(),
@@ -849,7 +849,7 @@ mod tests {
         let route = |hops: Option<u32>, rtt_ms: Option<u32>| usession::Destination {
             station: Some(station("VK4QQQ", 0)),
             alias: None,
-            neighbour: Some(station("VK2DOT", 2)),
+            neighbor: Some(station("VK2DOT", 2)),
             quality: 250,
             obsolescence: 0,
             port: "vhf0".to_owned(),

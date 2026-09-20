@@ -69,7 +69,7 @@ impl ProposalFormat {
 ///
 /// The FBB protocol and its extensions (Winlink, RMS Express, etc.) use
 /// several single-character codes in the `FS` response line. The full set
-/// recognised by C LinBPQ's `ProcessFBBLine()` is:
+/// recognized by C LinBPQ's `ProcessFBBLine()` is:
 ///
 /// - **Accept**: `+`, `Y`, `H` (FBB hold/accept)
 /// - **Reject**: `-`, `N`, `R`, `E`

@@ -143,7 +143,7 @@ reading did not say:
 ## What this is not
 
 * Not a replacement for `services.chat`.  CHATLINK reaches BPQ
-  neighbours and keeps working.
+  neighbors and keeps working.
 * Not a gateway between the two conference networks.  A message
   crossing from one to the other is a separate question, and a bad
   one to answer by accident.

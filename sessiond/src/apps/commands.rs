@@ -12,7 +12,7 @@ use jiff::SignedDuration;
 
 use crate::apps::command::{
     DumpData, DumpSessionEntry, FwdStatData, InfoData, LinkedEntry, LinksData, MheardEntry,
-    NeighbourEntry, NodeCtext, NodeName, NodeRoutes, NodesData, RoutesData, StatsData, SystemStats,
+    NeighborEntry, NodeCtext, NodeName, NodeRoutes, NodesData, RoutesData, StatsData, SystemStats,
     WpRecord, WpResult,
 };
 use crate::core::sessions::{Origin, Placed, SessionRecord, SessionsView};
@@ -229,25 +229,25 @@ pub fn cmd_node(tables: &crate::types::netrom::routing::Tables, name: &str) -> O
 }
 
 pub fn cmd_routes(tables: &crate::types::netrom::routing::Tables) -> RoutesData {
-    let mut neighbours: Vec<NeighbourEntry> = tables
-        .neighbours
+    let mut neighbors: Vec<NeighborEntry> = tables
+        .neighbors
         .iter()
-        .map(|neighbour| {
+        .map(|neighbor| {
             let mut via: Vec<&station::Id> = tables
                 .destinations
                 .iter()
-                .filter(|d| d.neighbour == neighbour.station && d.port == neighbour.port)
+                .filter(|d| d.neighbor == neighbor.station && d.port == neighbor.port)
                 .map(|d| &d.station)
                 .collect();
             via.sort();
             via.dedup();
-            NeighbourEntry { neighbour: neighbour.clone(), nodes: via.len() }
+            NeighborEntry { neighbor: neighbor.clone(), nodes: via.len() }
         })
         .collect();
-    neighbours.sort_by(|a, b| {
-        (&a.neighbour.port, &a.neighbour.station).cmp(&(&b.neighbour.port, &b.neighbour.station))
+    neighbors.sort_by(|a, b| {
+        (&a.neighbor.port, &a.neighbor.station).cmp(&(&b.neighbor.port, &b.neighbor.station))
     });
-    RoutesData { neighbours }
+    RoutesData { neighbors }
 }
 
 pub fn cmd_links(status: &crate::core::transport::Status, now: jiff::Timestamp) -> LinksData {

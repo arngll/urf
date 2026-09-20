@@ -131,7 +131,7 @@ port "vhf" {{
 }
 
 /// A NET/ROM node broadcasting every second, with INP3 to the
-/// configured neighbours when there are any, on fast timers.
+/// configured neighbors when there are any, on fast timers.
 fn netrom_block(routes: &str) -> String {
     format!(
         r#"
@@ -942,6 +942,6 @@ fn a_message_posted_on_one_noded_reaches_another_over_abtp() {
     );
     assert!(
         logs.contains("message #1 acknowledged"),
-        "the sender did not hear the acknowledgement:\n{logs}"
+        "the sender did not hear the acknowledgment:\n{logs}"
     );
 }

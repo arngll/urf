@@ -1,6 +1,6 @@
 // KZ2X — the station.
 //
-// Modelled on the station as https://kz2x.radio/posts/packet/
+// Modeled on the station as https://kz2x.radio/posts/packet/
 // describes it, moved off ax25-tools onto usrv/noded/ukza.  noded is
 // a client of both daemons: usrv brings it telnet and SSH callers,
 // ukza brings it callers off the air, and both arrive as circuits

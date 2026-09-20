@@ -140,7 +140,7 @@ pub mod outbound {
                     Action::SendFrame(frame) => steps.push(Step::Send(frame)),
                     Action::Acknowledged { crc32 } => {
                         let in_flight = self.in_flight.take().ok_or_else(|| {
-                            Error::Unexpected("an acknowledgement with nothing in flight".into())
+                            Error::Unexpected("an acknowledgment with nothing in flight".into())
                         })?;
                         if crc32 != in_flight.crc32 {
                             return Err(Error::WrongCrc {
@@ -469,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn an_acknowledgement_for_another_crc_is_an_error() {
+    fn an_acknowledgment_for_another_crc_is_an_error() {
         let mut outbound = Outbound::new(KEY, vec![entry(1, "1_N7LEM", b"first")]);
         let sent = sends(&outbound.start().unwrap());
         let data = Frame::decode(&sent[1], &KEY).unwrap();

@@ -1071,7 +1071,7 @@ mod tests {
     }
 
     #[test]
-    fn an_acknowledgement_names_the_crc_of_what_arrived() {
+    fn an_acknowledgment_names_the_crc_of_what_arrived() {
         let key = test_key();
         let mut sender = AbtpSession::new(key);
         let mut receiver = AbtpSession::new(key);
@@ -1134,7 +1134,7 @@ mod tests {
     }
 
     #[test]
-    fn a_short_acknowledgement_is_malformed() {
+    fn a_short_acknowledgment_is_malformed() {
         let key = test_key();
         let mut sender = AbtpSession::new(key);
         let short = Frame {

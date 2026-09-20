@@ -134,11 +134,11 @@ One answer: `is_sysop(call)` is whether the callsign holds the
 
 A session that reached the station over the internet and proved
 nothing does not get to put frames on the air: it would be an open
-relay onto the operator's licence, under whatever callsign the caller
+relay onto the operator's license, under whatever callsign the caller
 typed.  `CONNECT` refuses it.
 
 Three things lift the refusal.  A caller who proved the callsign may
-transmit, having done what the licence asks.  A station that arrived
+transmit, having done what the license asks.  A station that arrived
 over the air may, whatever it proved: it is transmitting already, and
 the hop through this node gains it nothing.  And a listener may say
 so — `services.telnet.transmit` and `services.ssh.transmit` take

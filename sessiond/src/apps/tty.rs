@@ -319,7 +319,7 @@ async fn run(
                             break;
                         }
                         ReadOutcome::Replaced { max_size, reply } => {
-                            // Previous caller cancelled; accept replacement.
+                            // Previous caller canceled; accept replacement.
                             cur_max = max_size;
                             cur_reply = reply;
                         }
@@ -386,7 +386,7 @@ struct TtyState {
 enum ReadOutcome {
     /// The read completed (success or error).
     Done(Result<Read, ReadError>),
-    /// The caller cancelled the read (dropped the future in a
+    /// The caller canceled the read (dropped the future in a
     /// `tokio::select!`) and a replacement `Cmd::Read` arrived.
     Replaced { max_size: usize, reply: oneshot::Sender<Result<Read, ReadError>> },
 }
@@ -419,7 +419,7 @@ async fn do_read(
 
 /// Internal read result — either a completed read, a signal to
 /// re-dispatch due to an inline mode switch, or a replacement read
-/// (previous caller cancelled via `tokio::select!`).
+/// (previous caller canceled via `tokio::select!`).
 enum ReadInner {
     Done(Result<Read, ReadError>),
     ModeChanged,
@@ -670,7 +670,7 @@ async fn read_raw(
 enum InlineResult {
     Continue,
     ModeChanged,
-    /// The previous read was cancelled and a new one should replace it.
+    /// The previous read was canceled and a new one should replace it.
     NewRead {
         max_size: usize,
         reply: oneshot::Sender<Result<Read, ReadError>>,
@@ -686,7 +686,7 @@ async fn handle_inline_cmd(
         Cmd::Read { reply, max_size } => {
             // A second read arrived while one is pending.  TtyReader
             // takes &mut self, so this only happens when the previous
-            // read's future was dropped (cancelled by tokio::select!).
+            // read's future was dropped (canceled by tokio::select!).
             // Accept the replacement — the old oneshot receiver is
             // already gone, so the current do_read result will be
             // silently discarded.
@@ -1756,10 +1756,10 @@ mod tests {
         // Back to cooked, then written to with no read in between: the
         // line ending is converted, which it is not in raw mode.
         io.set_raw(false);
-        io.send("cancelled\n").await.unwrap();
+        io.send("canceled\n").await.unwrap();
         tokio::task::yield_now().await;
         tokio::task::yield_now().await;
-        assert_eq!(all_writes(&writes), b"cancelled\r\n");
+        assert_eq!(all_writes(&writes), b"canceled\r\n");
         assert!(!*raw_flag.lock().unwrap());
     }
 
@@ -1786,12 +1786,12 @@ mod tests {
     // ── Cancel-safety tests ────────────────────────────────────
 
     #[tokio::test]
-    async fn cancelled_read_does_not_poison_tty() {
+    async fn canceled_read_does_not_poison_tty() {
         let (net, _writes, _raw) = MockNetwork::new();
         let (mut reader, _writer, feed_tx) =
             spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
-        // Simulate tokio::select! cancelling a read — exactly what
+        // Simulate tokio::select! canceling a read — exactly what
         // happens in GatewayMode::setup when a Connected event wins
         // the select race against io.read_line().
         tokio::select! {
@@ -1800,7 +1800,7 @@ mod tests {
             () = tokio::task::yield_now() => {}
         }
 
-        // The TTY task still holds the cancelled Cmd::Read.  A
+        // The TTY task still holds the canceled Cmd::Read.  A
         // subsequent read must succeed, not return Disconnected.
         feed_tx.send(Bytes::from_static(b"hello\r")).await.unwrap();
         let result = reader.read(4096).await.unwrap();
@@ -1811,7 +1811,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancelled_read_preserves_partial_input() {
+    async fn canceled_read_preserves_partial_input() {
         let (net, _writes, _raw) = MockNetwork::new();
         let (mut reader, _writer, feed_tx) =
             spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);

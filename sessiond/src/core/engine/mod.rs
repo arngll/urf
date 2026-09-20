@@ -795,7 +795,7 @@ async fn heartbeat(mut sessions: Interface) -> Result<Watch, Box<tonic::Status>>
     }
 }
 
-/// Name a listener as an operator would recognise it.
+/// Name a listener as an operator would recognize it.
 fn answers_for(request: &ListenRequest) -> Option<String> {
     match &request.listen {
         Some(listen_request::Listen::Telnet(telnet)) => Some(telnet.service.clone()),

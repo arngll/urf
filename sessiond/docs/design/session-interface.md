@@ -32,7 +32,7 @@ once, for both.
   circuits; usrv decides what each one means.
 * **listener** — what ukza holds on usrv's behalf to answer inbound
   circuits.  It names a protocol and whatever that protocol needs to
-  recognise a caller.  Creating one registers; it does not wait.
+  recognize a caller.  Creating one registers; it does not wait.
 * **accept** — usrv taking a waiting circuit.  It establishes a
   circuit that is already pending, and blocks if none is.
 * **connect** — usrv opening an outbound circuit to an address.
@@ -130,7 +130,7 @@ does not report every frame the station sees.
 **`Routes`** reads ukza's routing tables for the node's NODES and
 ROUTES commands.  A route says whose word it is: a NET/ROM route
 has its obsolescence count, an INP3 route its hops and round-trip
-time, which `NODES <node>` prints after the neighbour.
+time, which `NODES <node>` prints after the neighbor.
 
 **`Status`** reports what ukza is doing: its listeners and its live
 circuits, with their addresses, ports, and age.  This is netstat for
@@ -167,7 +167,7 @@ rather than to what ukza sends today.
 ## Listening
 
 A listener names a protocol and what that protocol needs to
-recognise a caller:
+recognize a caller:
 
 * **AX.25** — the callsign to listen on, and optionally the ports.
   Naming no port listens on all of them.
@@ -290,7 +290,7 @@ reaches usrv: a NET/ROM frame on a link belongs to a circuit, and
 that circuit is its own stream.  One AX.25 link therefore has on it a
 text circuit and any number of NET/ROM circuits, each separately —
 which is how a text frame arriving on a link that also has
-circuits on it reaches the right place, the behaviour
+circuits on it reaches the right place, the behavior
 [session-wiring.md](session-wiring.md) requires be preserved.
 
 usrv ends a circuit with `Disconnect`, which says only that it is

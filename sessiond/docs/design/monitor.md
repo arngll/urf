@@ -75,7 +75,7 @@ Every packet monitor since the 1980s prints a path as `call>call` with
 digipeaters after `via`, and sequence numbers as `s` and `r`, so an
 operator reads this without being taught.  The rest is ours: the times
 are ISO-ish and local, the direction is a word rather than a letter,
-the numbers are labelled rather than positional, and what the frame
+the numbers are labeled rather than positional, and what the frame
 says is indented under it rather than run together on one line, which
 matters when a text frame holds several lines.
 

@@ -341,7 +341,7 @@ impl ResponseFormat for command::NodeRoutes {
             };
             out.push_str(&format!(
                 "{mark} {} {count} {} {}{measured}\n",
-                route.quality, route.port, route.neighbour
+                route.quality, route.port, route.neighbor
             ));
         }
         out
@@ -371,11 +371,11 @@ impl ResponseFormat for command::LinksData {
 impl ResponseFormat for command::RoutesData {
     fn format(&self) -> String {
         let mut out = String::from("Routes:\n");
-        if self.neighbours.is_empty() {
+        if self.neighbors.is_empty() {
             out.push_str("  (none)\n");
         }
-        for entry in &self.neighbours {
-            let n = &entry.neighbour;
+        for entry in &self.neighbors {
+            let n = &entry.neighbor;
             let locked = if n.locked { "!" } else { "" };
             out.push_str(&format!(
                 "{} {} {} {}{locked}\n",

@@ -152,7 +152,7 @@ on other nodes.  The engine is about a thousand lines and most of it
 is that: user lists, join and part notices, link tasks, reconnection.
 
 A keyboard-to-keyboard conversation is two parties on one circuit.
-Modelling it as a chat room of size two means suppressing the room --
+Modeling it as a chat room of size two means suppressing the room --
 no join notices, no links, no user list -- rather than using it.  The
 two are separate services, and as the next section says, talk does
 not belong inside the node at all.
@@ -324,7 +324,7 @@ LinBPQ's CHATLINK, which that follows, is BPQ's alternative to
 CONVERS.
 
 CONVERS does not displace the chat that is here: CHATLINK reaches
-BPQ neighbours and works, and the two are separate conference
+BPQ neighbors and works, and the two are separate conference
 networks that happen to do the same job.  A station can run both and
 reach operators on either.
 
@@ -380,7 +380,7 @@ number in the sequence bytes a plain request leaves zero.  Our
 NTTY` at this station is refused by the stack before any service is
 reached, whatever answers at `-4`.
 
-This is an interop question about one neighbour's private extension,
+This is an interop question about one neighbor's private extension,
 not a question about what ttylink is.  `usrv-vpx.5` holds it:
 whether to speak an extension LinBPQ invented, or to let a caller
 reach talk by its SSID and its alias, the way JNOS and every other

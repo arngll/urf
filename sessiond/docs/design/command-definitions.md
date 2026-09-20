@@ -47,7 +47,7 @@ a flag, and a page size with a default.
 
 **DCL, CDU `.CLD`** (`DEFINE VERB`, `PARAMETER`, `QUALIFIER`,
 `VALUE(...)`, `DISALLOW`; abbreviation in DCL is by unique prefix,
-which the survey rejects in favour of a declared `*`):
+which the survey rejects in favor of a declared `*`):
 
 ```
 DEFINE VERB LIST

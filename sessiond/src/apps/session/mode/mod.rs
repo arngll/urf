@@ -390,7 +390,7 @@ impl Maker {
         tty.set_raw(false);
         tty.unread(&typed);
         let Some(answered) = answered else {
-            return Box::new(ErrorStub::new("Connect cancelled\n".into(), Some(Next::Node)));
+            return Box::new(ErrorStub::new("Connect canceled\n".into(), Some(Next::Node)));
         };
         let established = match answered {
             Ok(established) => established,

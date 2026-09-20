@@ -971,14 +971,14 @@ async fn the_routing_tables_are_read_from_the_engine() {
         destinations: vec![usession::Destination {
             station: Some(wire("VK3XYZ", 0)),
             alias: Some(Alias { alias: "MELB".to_owned() }),
-            neighbour: Some(wire("VK2DOT", 2)),
+            neighbor: Some(wire("VK2DOT", 2)),
             quality: 192,
             obsolescence: 6,
             port: "port1".to_owned(),
             hops: None,
             rtt_ms: None,
         }],
-        neighbours: vec![usession::Neighbour {
+        neighbors: vec![usession::Neighbor {
             station: Some(wire("VK2DOT", 2)),
             port: "port1".to_owned(),
             quality: 192,
@@ -993,12 +993,12 @@ async fn the_routing_tables_are_read_from_the_engine() {
             destinations: vec![netrom::routing::Destination {
                 station: id("VK3XYZ"),
                 alias: Some(netrom::Alias::parse("MELB").expect("an alias")),
-                neighbour: id("VK2DOT-2"),
+                neighbor: id("VK2DOT-2"),
                 quality: netrom::routing::Quality::new(192).expect("a quality"),
                 word: netrom::routing::Word::Netrom { obsolescence: 6 },
                 port: "port1".to_owned(),
             }],
-            neighbours: vec![netrom::routing::Neighbour {
+            neighbors: vec![netrom::routing::Neighbor {
                 station: id("VK2DOT-2"),
                 port: "port1".to_owned(),
                 quality: netrom::routing::Quality::new(192).expect("a quality"),

@@ -24,7 +24,7 @@ use bytes::BytesMut;
 /// Handshake initiation sent by the sender.
 const HANDSHAKE_INIT: &[u8] = b"\n#DIDADIT#\n";
 
-/// Handshake acknowledgement sent by the receiver.
+/// Handshake acknowledgment sent by the receiver.
 const HANDSHAKE_OK: &[u8] = b"\n#OK#\n";
 
 /// Default block size for DATA blocks.

@@ -496,7 +496,7 @@ session.  It now takes the session's `Io` and races the connect
 against a watch for the interrupt byte, 0x03: the first to finish
 decides.  On the interrupt the attempt is dropped, which ends the
 `Connect` call and with it the link the engine was placing, the
-operator is told `Connect cancelled`, and the mode falls back to the
+operator is told `Connect canceled`, and the mode falls back to the
 node.  Anything typed before the interrupt is put back with `unread`,
 so nothing the operator sent is lost.
 

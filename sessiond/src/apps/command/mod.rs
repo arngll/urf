@@ -212,14 +212,14 @@ pub struct NodeRoutes {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NeighbourEntry {
-    pub neighbour: routing::Neighbour,
+pub struct NeighborEntry {
+    pub neighbor: routing::Neighbor,
     pub nodes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoutesData {
-    pub neighbours: Vec<NeighbourEntry>,
+    pub neighbors: Vec<NeighborEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

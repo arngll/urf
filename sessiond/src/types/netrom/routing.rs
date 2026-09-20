@@ -53,7 +53,7 @@ impl std::fmt::Display for Quality {
 pub struct Destination {
     pub station: station::Id,
     pub alias: Option<Alias>,
-    pub neighbour: station::Id,
+    pub neighbor: station::Id,
     pub quality: Quality,
     pub word: Word,
     pub port: String,
@@ -66,7 +66,7 @@ pub enum Word {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Neighbour {
+pub struct Neighbor {
     pub station: station::Id,
     pub port: String,
     pub quality: Quality,
@@ -76,7 +76,7 @@ pub struct Neighbour {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tables {
     pub destinations: Vec<Destination>,
-    pub neighbours: Vec<Neighbour>,
+    pub neighbors: Vec<Neighbor>,
 }
 
 #[cfg(test)]

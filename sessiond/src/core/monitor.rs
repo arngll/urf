@@ -227,10 +227,10 @@ fn nodes_lines(info: &[u8]) -> Vec<String> {
     let mut lines = vec![format!("NODES from {alias}")];
     for entry in info[7..].as_chunks::<21>().0 {
         let Some((destination, _)) = address(&entry[0..7]) else { continue };
-        let Some((neighbour, _)) = address(&entry[13..20]) else { continue };
+        let Some((neighbor, _)) = address(&entry[13..20]) else { continue };
         let at = alias_of(Some(&entry[7..13])).unwrap_or_default();
         let quality = entry[20];
-        lines.push(format!("{destination} {at} via {neighbour} quality {quality}"));
+        lines.push(format!("{destination} {at} via {neighbor} quality {quality}"));
     }
     lines
 }
@@ -495,7 +495,7 @@ fn heard(frame: &MonitorFrame) -> Option<crate::types::mheard::Heard> {
 /// `PacketLog_YYYY-MM-DD.log`.  The directory is created if it does not
 /// exist.
 ///
-/// Returns a child `CancellationToken` — cancelling either the returned
+/// Returns a child `CancellationToken` — canceling either the returned
 /// token or the parent `cancel` stops the task.
 pub fn spawn_monitor_to_file(
     monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,

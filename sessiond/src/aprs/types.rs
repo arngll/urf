@@ -134,7 +134,7 @@ pub enum Payload {
     Item { name: String, state: ObjState, pos: Position, symbol: Symbol, comment: String },
     /// APRS message (`:addressee:text{msgno`).
     Message(Message),
-    /// Message acknowledgement.
+    /// Message acknowledgment.
     MessageAck { addressee: String, msg_no: String },
     /// Message rejection.
     MessageRej { addressee: String, msg_no: String },

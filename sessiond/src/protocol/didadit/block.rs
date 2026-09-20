@@ -48,7 +48,7 @@ pub enum BlockType {
     Fin = 5,
     /// Retransmit request (offset/length pairs).
     Req = 6,
-    /// Acknowledgement of completed transfer.
+    /// Acknowledgment of completed transfer.
     FinAck = 7,
     /// Echo request (keepalive).
     EchoReq = 9,

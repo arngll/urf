@@ -93,7 +93,7 @@ Envelope header fields: `from`, `to`, `at`, `bid`, `subject`,
 minus the header and the NUL; nothing repeats it.  A NUL cannot occur
 inside JSON, so the first NUL is the separator (`mail::abtp::Envelope`).
 
-### Acknowledgement
+### Acknowledgment
 
 The receiver answers every transfer.  Once the message is in the
 store, or the store already knew its BID, it sends a frame flagged

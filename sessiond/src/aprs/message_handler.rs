@@ -2,7 +2,7 @@
 
 //! APRS message queue with retry timers.
 //!
-//! Handles outbound message transmission with acknowledgement tracking
+//! Handles outbound message transmission with acknowledgment tracking
 //! and exponential backoff retries.
 
 /// Maximum retry attempts.

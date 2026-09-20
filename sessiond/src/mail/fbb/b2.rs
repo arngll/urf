@@ -140,7 +140,7 @@ pub fn parse_b2_message(data: &[u8]) -> Result<(B2Header, Vec<u8>, Vec<Vec<u8>>)
             }
         }
         // Silently ignore Content-Type, Content-Transfer-Encoding, and other
-        // unrecognised headers for forward compatibility.
+        // unrecognized headers for forward compatibility.
     }
 
     let msg_type = msg_type.ok_or_else(|| "missing Type header".to_string())?;

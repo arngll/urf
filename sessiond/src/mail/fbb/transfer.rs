@@ -44,7 +44,7 @@ pub const DEFAULT_BLOCK_SIZE: usize = 256;
 /// Errors that can occur during binary transfer decoding.
 #[derive(Debug, PartialEq)]
 pub enum TransferError {
-    /// An unrecognised marker byte was encountered.
+    /// An unrecognized marker byte was encountered.
     InvalidMarker(u8),
     /// The frame data ended prematurely.
     TruncatedFrame,

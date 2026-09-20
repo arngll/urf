@@ -4,7 +4,7 @@ usrv-e5w.6, usrv-dy2.4.  When a message is entered here or arrives from
 a partner, routing decides which partners it is queued for.  This
 document is the specification: it says what routing must do in terms of
 messages and partners, and the tests in `mail::routing` say the same in
-code.  The behaviour is what a network of packet BBSs expects of a BBS,
+code.  The behavior is what a network of packet BBSs expects of a BBS,
 so it is fixed by interoperability rather than by taste; how it is
 stated and how it is written are ours.
 
@@ -113,7 +113,7 @@ taking `EU`, `DB0FOO` at `DB0FOO.DEU.EU` taking `EU`, and `W1AW` at
 | personal `@W1AW.CT.USA` | W1AW | its `@BBS` names the partner |
 | personal `@VE3XYZ.ON.CAN` | W1AW | only its route, `WW`, holds North America |
 
-## Where the behaviour comes from
+## Where the behavior comes from
 
 LinBPQ routes this way, and a BBS that routes otherwise misroutes mail
 in a network of BBSs that do not.  The rules above were established by

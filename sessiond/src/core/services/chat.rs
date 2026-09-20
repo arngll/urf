@@ -432,7 +432,7 @@ async fn connect_link(
 /// Bridge loop: forward data bidirectionally until disconnect or cancel.
 ///
 /// Returns `true` if the link disconnected (should retry), `false` if
-/// cancelled (should shut down).
+/// canceled (should shut down).
 async fn bridge_loop(
     link_id: LinkId,
     adapter: &dyn Adapter,
@@ -484,8 +484,8 @@ async fn bridge_loop(
 
 /// Sleep for backoff duration, buffering incoming messages.
 ///
-/// Returns when the backoff expires, force-reconnect is signalled,
-/// or the task is cancelled.
+/// Returns when the backoff expires, force-reconnect is signaled,
+/// or the task is canceled.
 async fn backoff_sleep(
     retry_count: u8,
     msg_rx: &mut mpsc::Receiver<LinkMessage>,

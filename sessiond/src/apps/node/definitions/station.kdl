@@ -32,4 +32,4 @@ command "n*odes" category="NET/ROM" help="NET/ROM nodes" returns="text" {
     }
 }
 command "l*inks" category="NET/ROM" help="Live links and circuits" returns="text"
-command "r*outes" category="NET/ROM" help="NET/ROM neighbours" returns="text"
+command "r*outes" category="NET/ROM" help="NET/ROM neighbors" returns="text"

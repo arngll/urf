@@ -281,14 +281,14 @@ mod tests {
         routing::Destination {
             station: id(station),
             alias: alias.map(|a| Alias::parse(a).unwrap()),
-            neighbour: id(via),
+            neighbor: id(via),
             quality: quality(q),
             word: routing::Word::Netrom { obsolescence: 6 },
             port: on.to_owned(),
         }
     }
 
-    /// Two neighbours; MELB reachable through both, LEMBBS and a
+    /// Two neighbors; MELB reachable through both, LEMBBS and a
     /// bare callsign through one.
     fn tables() -> routing::Tables {
         routing::Tables {
@@ -298,14 +298,14 @@ mod tests {
                 dest("N7LEM-1", Some("LEMBBS"), "VK2DOT-2", 200, "vhf0"),
                 dest("VK4QQQ", None, "VK2DOT-2", 150, "vhf0"),
             ],
-            neighbours: vec![
-                routing::Neighbour {
+            neighbors: vec![
+                routing::Neighbor {
                     station: id("VK2ABC"),
                     port: "vhf1".to_owned(),
                     quality: quality(100),
                     locked: false,
                 },
-                routing::Neighbour {
+                routing::Neighbor {
                     station: id("VK2DOT-2"),
                     port: "vhf0".to_owned(),
                     quality: quality(192),
