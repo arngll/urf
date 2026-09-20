@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! A session attached to a circuit, and what the circuit delivered
-//! while the session had no room.
+//! Serving a session over a circuit: what it has not taken yet, and
+//! waiting for whichever of them speaks first.
 //!
 //! The router and the ROSE thread both serve sessions this way, and
 //! both had their own copy of it.  ROSE's had lost the ordering
@@ -10,11 +10,13 @@
 //! order, here.
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use bytes::Bytes;
+use crossbeam_channel::Receiver;
 use protocol::ax25::Pid;
 
-use crate::session::{self, Attachment, Received};
+use crate::session::{self, Attachment, Received, Request};
 
 /// What became of something handed to a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,5 +209,111 @@ mod tests {
         let mut served = Served::new(attachment);
         assert!(!served.waiting());
         assert_eq!(served.drain(), Handed::Sent);
+    }
+}
+
+/// What a driver's loop woke for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Picked<K> {
+    /// A frame off the switch.
+    Tap,
+    /// A command from the session server.
+    Command,
+    /// This session asked something of its circuit.
+    Session(K),
+    /// The timeout expired first.
+    Nothing,
+}
+
+/// Wait for the tap, a command, or one of the sessions, whichever
+/// speaks first.
+///
+/// The index arithmetic is the reason this is one function: the
+/// router and the ROSE thread both register the tap, then the
+/// commands, then a receiver per session, and both recover the key
+/// by subtracting the first session's index.  Getting that wrong
+/// wakes the wrong circuit, quietly.
+pub(crate) fn pick<T, C, K: Copy>(
+    tap: &Receiver<T>,
+    commands: &Receiver<C>,
+    requests: &[(K, Receiver<Request>)],
+    timeout: Duration,
+) -> Picked<K> {
+    let mut select = crossbeam_channel::Select::new();
+    let tap = select.recv(tap);
+    let commands = select.recv(commands);
+    let first = requests
+        .first()
+        .map(|(_, rx)| select.recv(rx))
+        .unwrap_or(usize::MAX);
+    for (_, rx) in requests.iter().skip(1) {
+        select.recv(rx);
+    }
+    match select.ready_timeout(timeout) {
+        Ok(i) if i == tap => Picked::Tap,
+        Ok(i) if i == commands => Picked::Command,
+        Ok(i) => Picked::Session(requests[i - first].0),
+        Err(_) => Picked::Nothing,
+    }
+}
+
+#[cfg(test)]
+mod picking {
+    use super::*;
+
+    fn request() -> Request {
+        Request::Data {
+            pid: Pid::NoLayer3,
+            data: Bytes::from_static(b"x"),
+        }
+    }
+
+    #[test]
+    fn the_session_that_spoke_is_the_one_named() {
+        let (_tap_tx, tap) = crossbeam_channel::unbounded::<u8>();
+        let (_cmd_tx, commands) = crossbeam_channel::unbounded::<u8>();
+        let (one_tx, one) = crossbeam_channel::unbounded();
+        let (two_tx, two) = crossbeam_channel::unbounded();
+        let (three_tx, three) = crossbeam_channel::unbounded();
+        let requests = std::vec![("one", one), ("two", two), ("three", three)];
+
+        let wait = Duration::from_millis(50);
+        assert_eq!(pick(&tap, &commands, &requests, wait), Picked::Nothing);
+
+        two_tx.send(request()).unwrap();
+        assert_eq!(
+            pick(&tap, &commands, &requests, wait),
+            Picked::Session("two"),
+            "the second session, not the first"
+        );
+        requests[1].1.recv().unwrap();
+
+        three_tx.send(request()).unwrap();
+        assert_eq!(
+            pick(&tap, &commands, &requests, wait),
+            Picked::Session("three")
+        );
+        requests[2].1.recv().unwrap();
+
+        one_tx.send(request()).unwrap();
+        assert_eq!(
+            pick(&tap, &commands, &requests, wait),
+            Picked::Session("one")
+        );
+    }
+
+    #[test]
+    fn the_tap_and_the_commands_are_told_apart_with_no_sessions() {
+        let (tap_tx, tap) = crossbeam_channel::unbounded::<u8>();
+        let (cmd_tx, commands) = crossbeam_channel::unbounded::<u8>();
+        let none: std::vec::Vec<(u8, Receiver<Request>)> = std::vec::Vec::new();
+        let wait = Duration::from_millis(50);
+
+        tap_tx.send(1).unwrap();
+        assert_eq!(pick(&tap, &commands, &none, wait), Picked::Tap);
+        tap.recv().unwrap();
+
+        cmd_tx.send(1).unwrap();
+        assert_eq!(pick(&tap, &commands, &none, wait), Picked::Command);
     }
 }

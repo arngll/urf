@@ -40,7 +40,7 @@ use tracing::{debug, info, warn};
 
 use crate::listener::Incoming;
 use crate::port;
-use crate::served::{self, Handed};
+use crate::served::{self, Handed, Picked};
 use crate::session::{self, Attachment, NotTaken, Received, Request};
 use crate::switch::{self, Tapped};
 
@@ -247,13 +247,6 @@ struct Rose {
     timers: Timers,
 }
 
-enum Picked {
-    Tap,
-    Command,
-    Call(CallKey),
-    Nothing,
-}
-
 impl Rose {
     fn new(setup: Setup, commands: crossbeam_channel::Receiver<Command>) -> Self {
         Self {
@@ -290,24 +283,7 @@ impl Rose {
                 .next()
                 .map_or(POLL, |at| at.saturating_duration_since(now))
                 .min(POLL);
-            let picked = {
-                let mut select = crossbeam_channel::Select::new();
-                let tap = select.recv(&self.tap);
-                let commands = select.recv(&self.commands);
-                let first = requests
-                    .first()
-                    .map(|(_, rx)| select.recv(rx))
-                    .unwrap_or(usize::MAX);
-                for (_, rx) in requests.iter().skip(1) {
-                    select.recv(rx);
-                }
-                match select.ready_timeout(timeout) {
-                    Ok(i) if i == tap => Picked::Tap,
-                    Ok(i) if i == commands => Picked::Command,
-                    Ok(i) => Picked::Call(requests[i - first].0),
-                    Err(_) => Picked::Nothing,
-                }
-            };
+            let picked = served::pick(&self.tap, &self.commands, &requests, timeout);
             match picked {
                 Picked::Tap => match self.tap.try_recv() {
                     Ok(tapped) => self.on_tapped(tapped),
@@ -332,7 +308,7 @@ impl Rose {
                     }
                     Err(crossbeam_channel::TryRecvError::Empty) => {}
                 },
-                Picked::Call(key) => {
+                Picked::Session(key) => {
                     let request = requests
                         .iter()
                         .find(|(k, _)| *k == key)
