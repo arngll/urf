@@ -55,45 +55,35 @@ pub enum ReassembleResult {
 ///
 /// Sits between the upper protocol and the state machine, alongside
 /// `CompressSession`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SegmentSession {
-    /// Accumulated segment data during reassembly.
-    buf: Vec<u8>,
-    /// Original PID from the first segment.
-    original_pid: Pid,
-    /// Number of segments still expected.
-    remaining: u8,
-    /// Whether a reassembly is in progress.
-    active: bool,
+    /// The reassembly in progress, while one is.
+    reassembly: Option<Reassembly>,
 }
 
-impl Default for SegmentSession {
-    fn default() -> Self {
-        Self::new()
-    }
+/// A segmented data unit being put back together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Reassembly {
+    /// The PID the first segment said the whole has.
+    pid: Pid,
+    /// What has arrived so far.
+    buf: Vec<u8>,
 }
 
 impl SegmentSession {
     /// Create a new session.
     pub fn new() -> Self {
-        Self {
-            buf: Vec::new(),
-            original_pid: Pid::NoLayer3,
-            remaining: 0,
-            active: false,
-        }
+        Self::default()
     }
 
     /// Whether a reassembly is in progress.
     pub fn is_accumulating(&self) -> bool {
-        self.active
+        self.reassembly.is_some()
     }
 
     /// Clear reassembly state.  Call on disconnect or link reset.
     pub fn reset(&mut self) {
-        self.buf.clear();
-        self.active = false;
-        self.remaining = 0;
+        self.reassembly = None;
     }
 
     /// TX: segment outbound data if it exceeds `max_info_len`.
@@ -163,7 +153,7 @@ impl SegmentSession {
     /// are accumulated until the final segment completes reassembly.
     pub fn reassemble_inbound(&mut self, pid: Pid, data: Bytes) -> ReassembleResult {
         if pid != Pid::SegmentationFragment {
-            if self.active {
+            if self.is_accumulating() {
                 // Non-segment frame while reassembling — protocol error.
                 self.reset();
                 return ReassembleResult::Error(Error::CountMismatch);
@@ -188,36 +178,27 @@ impl SegmentSession {
                 return ReassembleResult::Error(Error::HeaderTruncated);
             }
             // Start fresh reassembly (discard any stale state).
-            self.buf.clear();
-            self.original_pid = Pid::from_byte(data[1]);
-            self.remaining = remaining;
-            self.active = true;
-            self.buf.extend_from_slice(&data[2..]);
-
+            let reassembly = Reassembly {
+                pid: Pid::from_byte(data[1]),
+                buf: data[2..].to_vec(),
+            };
             if remaining == 0 {
                 // Single-segment "segmented" frame (unusual but valid).
-                let payload = Bytes::from(std::mem::take(&mut self.buf));
-                let pid = self.original_pid;
-                self.active = false;
-                return ReassembleResult::Reassembled(pid, payload);
+                return ReassembleResult::Reassembled(reassembly.pid, Bytes::from(reassembly.buf));
             }
+            self.reassembly = Some(reassembly);
             ReassembleResult::Accumulating
         } else {
             // Continuation segment.
-            if !self.active {
+            let Some(mut reassembly) = self.reassembly.take() else {
                 return ReassembleResult::Error(Error::NoActiveReassembly);
-            }
-            self.buf.extend_from_slice(&data[1..]);
-            self.remaining = self.remaining.saturating_sub(1);
-
+            };
+            reassembly.buf.extend_from_slice(&data[1..]);
             if remaining == 0 {
                 // Final segment.
-                let payload = Bytes::from(std::mem::take(&mut self.buf));
-                let pid = self.original_pid;
-                self.active = false;
-                self.remaining = 0;
-                ReassembleResult::Reassembled(pid, payload)
+                ReassembleResult::Reassembled(reassembly.pid, Bytes::from(reassembly.buf))
             } else {
+                self.reassembly = Some(reassembly);
                 ReassembleResult::Accumulating
             }
         }
