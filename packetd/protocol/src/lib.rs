@@ -20,8 +20,6 @@ pub mod hamaddr;
 // Frame classifier
 // ---------------------------------------------------------------------------
 
-use std::fmt;
-
 /// A classified link-layer frame: either AX.25 or ARNGLL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkFrame {
@@ -33,24 +31,15 @@ pub enum LinkFrame {
 }
 
 /// Error returned when raw bytes cannot be classified as any supported protocol.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ClassifyError {
     /// Frame is too short for any protocol.
+    #[error("frame too short to classify: {0} bytes")]
     TooShort(usize),
     /// Neither parser accepted the bytes.
+    #[error("unrecognized frame format")]
     Unrecognized,
 }
-
-impl fmt::Display for ClassifyError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooShort(n) => write!(f, "frame too short to classify: {n} bytes"),
-            Self::Unrecognized => f.write_str("unrecognized frame format"),
-        }
-    }
-}
-
-impl std::error::Error for ClassifyError {}
 
 // Shortest valid frame: ARNGLL (1-byte FCF MSB + 2-byte src + 2-byte CRC).
 // AX.25 requires at least 15 bytes; its parser rejects short inputs.

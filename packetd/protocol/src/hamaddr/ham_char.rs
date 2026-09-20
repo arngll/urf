@@ -89,16 +89,9 @@ impl fmt::Display for HamChar {
 pub struct Chunk(pub(crate) [HamChar; 3]);
 
 /// Error returned when a `u16` is not a valid ARNCE chunk.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid ARNCE chunk value")]
 pub struct InvalidChunk;
-
-impl fmt::Display for InvalidChunk {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("invalid ARNCE chunk value")
-    }
-}
-
-impl std::error::Error for InvalidChunk {}
 
 impl Chunk {
     /// The number of significant (non-NUL) characters in this chunk.

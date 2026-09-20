@@ -48,16 +48,9 @@ const M_BIT: u8 = 0x10; // More data
 pub struct Lci(u16);
 
 /// A logical channel number that does not fit twelve bits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("logical channel {0} does not fit twelve bits")]
 pub struct LciTooLarge(pub u16);
-
-impl fmt::Display for LciTooLarge {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "logical channel {} does not fit twelve bits", self.0)
-    }
-}
-
-impl std::error::Error for LciTooLarge {}
 
 impl TryFrom<u16> for Lci {
     type Error = LciTooLarge;
@@ -213,49 +206,35 @@ pub enum PacketBody {
 }
 
 /// ROSE packet parse error.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// Packet too short for the header.
+    #[error("ROSE packet too short")]
     TooShort,
     /// The GFI asks for delivery confirmation (the D bit), which
     /// amateur ROSE does not do.
+    #[error("ROSE packet asks for delivery confirmation")]
     DeliveryConfirmation,
     /// The GFI says modulo-128 sequencing; ROSE is modulo 8.
+    #[error("ROSE packet numbered modulo 128")]
     Modulo128,
     /// GFI field is not 0x10 (or 0x90 with Q bit).
+    #[error("bad ROSE GFI: 0x{0:02X}")]
     BadGfi(u8),
     /// Call Request is too short for addresses.
+    #[error("ROSE Call Request truncated")]
     CallRequestTruncated,
     /// A CALL REQUEST whose address-lengths byte is not two ten-digit
     /// addresses.
+    #[error("ROSE Call Request address lengths 0x{0:02X}, not two of ten digits")]
     AddressLengths(u8),
     /// An address in a CALL REQUEST with a digit above nine.
+    #[error("ROSE Call Request address with a digit above nine")]
     BadAddress,
     /// Unknown packet type identifier.
+    #[error("unknown ROSE packet type: 0x{0:02X}")]
     UnknownType(u8),
 }
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooShort => f.write_str("ROSE packet too short"),
-            Self::DeliveryConfirmation => f.write_str("ROSE packet asks for delivery confirmation"),
-            Self::Modulo128 => f.write_str("ROSE packet numbered modulo 128"),
-            Self::BadGfi(b) => write!(f, "bad ROSE GFI: 0x{b:02X}"),
-            Self::CallRequestTruncated => f.write_str("ROSE Call Request truncated"),
-            Self::AddressLengths(b) => {
-                write!(
-                    f,
-                    "ROSE Call Request address lengths 0x{b:02X}, not two of ten digits"
-                )
-            }
-            Self::BadAddress => f.write_str("ROSE Call Request address with a digit above nine"),
-            Self::UnknownType(b) => write!(f, "unknown ROSE packet type: 0x{b:02X}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 impl Packet {
     /// Parse a ROSE packet from the info field of a PID 0x01 frame.

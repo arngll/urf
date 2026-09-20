@@ -17,34 +17,25 @@ use crate::hamaddr::ham_char::{Chunk, HamChar};
 // ---------------------------------------------------------------------------
 
 /// Error returned when a string or byte sequence cannot be parsed as a `HamAddr`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// A character in the input is not in the ARNCE character set.
+    #[error("invalid ARNCE character 0x{1:02X} at position {0}")]
     InvalidChar(usize, u8),
     /// The callsign is too long (more than 12 ARNCE characters / 4 chunks).
+    #[error("callsign exceeds 12 ARNCE characters")]
     TooLong,
     /// Byte slice has an invalid length (must be 2, 4, 6, or 8).
+    #[error("invalid byte length {0} (must be 2, 4, 6, or 8)")]
     InvalidLength(usize),
     /// The empty address, which names nobody and must not go on the wire.
+    #[error("the empty address names nobody")]
     Empty,
     /// A special address this link layer does not take: a temporary
     /// short address, or one the specification reserves.  Names its
     /// first chunk.
+    #[error("reserved HAM-64 address {0:04X}-...")]
     Reserved(u16),
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidChar(pos, b) => {
-                write!(f, "invalid ARNCE character 0x{b:02X} at position {pos}")
-            }
-            Self::TooLong => f.write_str("callsign exceeds 12 ARNCE characters"),
-            Self::InvalidLength(n) => write!(f, "invalid byte length {n} (must be 2, 4, 6, or 8)"),
-            Self::Empty => f.write_str("the empty address names nobody"),
-            Self::Reserved(chunk) => write!(f, "reserved HAM-64 address {chunk:04X}-..."),
-        }
-    }
 }
 
 /// What a HAM-64 address is, by its first chunk (ARNCE, special
@@ -68,8 +59,6 @@ pub enum Kind {
     /// callsign form with a chunk that is not one.
     Reserved,
 }
-
-impl std::error::Error for Error {}
 
 // ---------------------------------------------------------------------------
 // HamAddr

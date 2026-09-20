@@ -16,8 +16,6 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
-use std::fmt;
-
 /// A beacon's payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Beacon {
@@ -99,33 +97,24 @@ pub struct SignalReport {
 }
 
 /// Why bytes are not a beacon or a MAC command.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The payload ended inside a field.
+    #[error("payload ends inside a field")]
     Truncated,
     /// The protocol number took more than three bytes.
+    #[error("protocol number longer than three bytes")]
     ProtocolTooLong,
     /// A parameter's number or length extension was the reserved 15.
+    #[error("parameter with a reserved extension")]
     BadOption,
     /// A nonce of this many bytes, which is not 1 to 8.
+    #[error("a nonce is 1 to 8 bytes, not {0}")]
     NonceLength(usize),
     /// A MAC command with no command byte.
+    #[error("MAC command frame with no command")]
     NoCommand,
 }
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Truncated => f.write_str("payload ends inside a field"),
-            Self::ProtocolTooLong => f.write_str("protocol number longer than three bytes"),
-            Self::BadOption => f.write_str("parameter with a reserved extension"),
-            Self::NonceLength(n) => write!(f, "a nonce is 1 to 8 bytes, not {n}"),
-            Self::NoCommand => f.write_str("MAC command frame with no command"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 /// The most a protocol number can be: three bytes of seven bits.
 pub const MAX_PROTOCOL: u32 = (1 << 21) - 1;

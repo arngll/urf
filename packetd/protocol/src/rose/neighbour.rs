@@ -31,16 +31,9 @@ pub const T0: Duration = Duration::from_secs(180);
 pub struct MaxCalls(u16);
 
 /// A channel limit outside 1 to 4095.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a channel limit is 1 to 4095, not {0}")]
 pub struct BadMaxCalls(pub u16);
-
-impl std::fmt::Display for BadMaxCalls {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "a channel limit is 1 to 4095, not {}", self.0)
-    }
-}
-
-impl std::error::Error for BadMaxCalls {}
 
 impl MaxCalls {
     /// The most the 12-bit LCI field allows.

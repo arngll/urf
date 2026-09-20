@@ -19,8 +19,6 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
-use std::fmt;
-
 use super::address::RoseAddress;
 use crate::station::{self, WireId};
 
@@ -76,40 +74,31 @@ pub struct Failed {
 }
 
 /// Why bytes are not a facilities block.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The block, or an item in it, ends before its length says.
+    #[error("facilities end inside an item")]
     Truncated,
     /// The length byte says more than the packet has, or nothing.
+    #[error("facilities length {0} does not fit the packet")]
     BadLength(usize),
     /// An NSAP item's length is outside 10 to 20.
+    #[error("NSAP facility of length {0}, not 10 to 20")]
     BadNsapLength(u8),
     /// A callsign in the block is not one.
+    #[error("facility callsign {0:?} is not a callsign")]
     BadCallsign(String),
     /// An address in the block has a digit above nine.
+    #[error("facility address with a digit above nine")]
     BadAddress,
     /// A digipeater list that is not whole 7-byte addresses, or has
     /// more than `MAX_DIGIS` on a side.
+    #[error("facility digipeater list is malformed")]
     BadDigis,
     /// The block names no called party, or no calling one.
+    #[error("facilities name no called or calling party")]
     NoParty,
 }
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Truncated => f.write_str("facilities end inside an item"),
-            Self::BadLength(n) => write!(f, "facilities length {n} does not fit the packet"),
-            Self::BadNsapLength(n) => write!(f, "NSAP facility of length {n}, not 10 to 20"),
-            Self::BadCallsign(s) => write!(f, "facility callsign {s:?} is not a callsign"),
-            Self::BadAddress => f.write_str("facility address with a digit above nine"),
-            Self::BadDigis => f.write_str("facility digipeater list is malformed"),
-            Self::NoParty => f.write_str("facilities name no called or calling party"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 /// What the national family said, before the parties are whole.
 #[derive(Default)]

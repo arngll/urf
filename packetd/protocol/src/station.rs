@@ -20,21 +20,12 @@ use crate::callsign::{self, Callsign};
 // ---------------------------------------------------------------------------
 
 /// Error returned when a value cannot be used as an SSID.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SsidError {
     /// Value exceeded the maximum SSID of 15.
+    #[error("SSID {0} out of range (0–15)")]
     OutOfRange(u8),
 }
-
-impl fmt::Display for SsidError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::OutOfRange(v) => write!(f, "SSID {v} out of range (0–15)"),
-        }
-    }
-}
-
-impl std::error::Error for SsidError {}
 
 /// An SSID (Secondary Station Identifier): a value in the range 0–15.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -63,39 +54,17 @@ impl TryFrom<u8> for Ssid {
 // ---------------------------------------------------------------------------
 
 /// Error returned when a string cannot be parsed as a station `Id`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError {
     /// The callsign portion was invalid.
-    Callsign(callsign::Error),
+    #[error("invalid callsign: {0}")]
+    Callsign(#[from] callsign::Error),
     /// The SSID portion could not be parsed as a number.
+    #[error("SSID is not a valid integer")]
     SsidNotANumber,
     /// The SSID value was out of range.
+    #[error("SSID {0} out of range (0–15)")]
     SsidOutOfRange(u8),
-}
-
-impl fmt::Display for ParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Callsign(e) => write!(f, "invalid callsign: {e}"),
-            Self::SsidNotANumber => f.write_str("SSID is not a valid integer"),
-            Self::SsidOutOfRange(v) => write!(f, "SSID {v} out of range (0–15)"),
-        }
-    }
-}
-
-impl std::error::Error for ParseError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Callsign(e) => Some(e),
-            _ => None,
-        }
-    }
-}
-
-impl From<callsign::Error> for ParseError {
-    fn from(e: callsign::Error) -> Self {
-        Self::Callsign(e)
-    }
 }
 
 /// The logical identity of an amateur radio station: callsign plus SSID.
@@ -192,40 +161,15 @@ pub(crate) fn decode_shifted_ascii(bytes: &[u8; 7]) -> Result<(Callsign, SsidByt
 // ---------------------------------------------------------------------------
 
 /// Error returned when 7 bytes cannot be decoded as an AX.25 address subfield.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DecodeError {
     /// A character byte, after shifting right 1, was not a valid callsign character
     /// or space (0x20).
+    #[error("invalid character byte 0x{raw:02X} at index {byte_index}")]
     InvalidChar { byte_index: usize, raw: u8 },
     /// The callsign portion was not valid.
-    Callsign(callsign::Error),
-}
-
-impl fmt::Display for DecodeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidChar { byte_index, raw } => write!(
-                f,
-                "invalid character byte 0x{raw:02X} at index {byte_index}"
-            ),
-            Self::Callsign(e) => write!(f, "invalid callsign in wire bytes: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for DecodeError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Callsign(e) => Some(e),
-            _ => None,
-        }
-    }
-}
-
-impl From<callsign::Error> for DecodeError {
-    fn from(e: callsign::Error) -> Self {
-        Self::Callsign(e)
-    }
+    #[error("invalid callsign in wire bytes: {0}")]
+    Callsign(#[from] callsign::Error),
 }
 
 /// AX.25 SSID byte layout: `[C/H:1][reserved:2][SSID:4][extension:1]`.

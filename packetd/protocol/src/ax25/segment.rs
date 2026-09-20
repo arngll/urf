@@ -19,35 +19,24 @@ const CONTINUATION_OVERHEAD: usize = 1; // control byte only
 const MAX_SEGMENTS: usize = 128; // 0..127 remaining
 
 /// Segmentation error.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// Segment header is missing or truncated.
+    #[error("segment header truncated")]
     HeaderTruncated,
     /// First segment flag expected but not set.
+    #[error("expected first segment (F=1)")]
     ExpectedFirstSegment,
     /// Continuation received without a preceding first segment.
+    #[error("continuation segment without active reassembly")]
     NoActiveReassembly,
     /// Segment count mismatch (received more segments than expected).
+    #[error("segment count mismatch")]
     CountMismatch,
     /// Data unit too large to segment (would exceed 127 segments).
+    #[error("data unit too large to segment")]
     TooLarge,
 }
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::HeaderTruncated => f.write_str("segment header truncated"),
-            Self::ExpectedFirstSegment => f.write_str("expected first segment (F=1)"),
-            Self::NoActiveReassembly => {
-                f.write_str("continuation segment without active reassembly")
-            }
-            Self::CountMismatch => f.write_str("segment count mismatch"),
-            Self::TooLarge => f.write_str("data unit too large to segment"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 /// Result of feeding a frame to the reassembler.
 #[derive(Debug, PartialEq, Eq)]

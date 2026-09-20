@@ -35,31 +35,22 @@ impl fmt::Debug for Key {
 }
 
 /// Why a frame could not be sealed or opened.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The bytes are not an ARNGLL frame.
+    #[error(transparent)]
     Frame(frame::Error),
     /// The frame has no security header to seal or open it by.
+    #[error("the ARNGLL frame is not secured")]
     NotSecured,
     /// The MIC does not check: the frame was altered, or sealed with
     /// another key.
+    #[error("the ARNGLL frame's MIC does not check")]
     Forged,
     /// The frame is longer than OCB seals.
+    #[error("{0} octets is too long to seal")]
     TooLong(usize),
 }
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Frame(e) => e.fmt(f),
-            Self::NotSecured => f.write_str("the ARNGLL frame is not secured"),
-            Self::Forged => f.write_str("the ARNGLL frame's MIC does not check"),
-            Self::TooLong(octets) => write!(f, "{octets} octets is too long to seal"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 /// Where the parts of a secured frame are in its bytes, read from its
 /// FCF rather than from the addresses it names.

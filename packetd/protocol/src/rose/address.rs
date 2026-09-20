@@ -14,27 +14,18 @@ use std::fmt;
 pub struct RoseAddress(pub [u8; 5]);
 
 /// Error parsing a ROSE address.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError {
     /// Input is not exactly 10 decimal digits.
+    #[error("ROSE address must be 10 digits, got {0}")]
     BadLength(usize),
     /// Non-digit character encountered.
+    #[error("ROSE address contains non-digit: '{0}'")]
     BadDigit(char),
     /// A BCD nibble off the wire above nine.
+    #[error("ROSE address BCD nibble {0:#X} is not a digit")]
     BadNibble(u8),
 }
-
-impl fmt::Display for ParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::BadLength(n) => write!(f, "ROSE address must be 10 digits, got {n}"),
-            Self::BadDigit(c) => write!(f, "ROSE address contains non-digit: '{c}'"),
-            Self::BadNibble(n) => write!(f, "ROSE address BCD nibble {n:#X} is not a digit"),
-        }
-    }
-}
-
-impl std::error::Error for ParseError {}
 
 impl RoseAddress {
     /// The null address (all zeros).

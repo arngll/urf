@@ -304,16 +304,9 @@ pub(crate) enum NotTaken {
 }
 
 /// The link is gone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the link is gone")]
 pub(crate) struct Gone;
-
-impl std::fmt::Display for Gone {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the link is gone")
-    }
-}
-
-impl std::error::Error for Gone {}
 
 #[cfg(test)]
 mod tests {

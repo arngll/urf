@@ -86,29 +86,15 @@ impl fmt::Display for NodeAddress {
 }
 
 /// Error decoding a NET/ROM node address.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DecodeError {
     /// Invalid shifted-ASCII character.
+    #[error("invalid NET/ROM address byte 0x{raw:02X} at index {byte_index}")]
     InvalidChar { byte_index: usize, raw: u8 },
     /// All-space callsign (empty).
+    #[error("empty callsign in NET/ROM address")]
     EmptyCallsign,
 }
-
-impl fmt::Display for DecodeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidChar { byte_index, raw } => {
-                write!(
-                    f,
-                    "invalid NET/ROM address byte 0x{raw:02X} at index {byte_index}"
-                )
-            }
-            Self::EmptyCallsign => f.write_str("empty callsign in NET/ROM address"),
-        }
-    }
-}
-
-impl std::error::Error for DecodeError {}
 
 // ---------------------------------------------------------------------------
 // Network header
@@ -477,42 +463,24 @@ impl ConnectAckInfo {
 // ---------------------------------------------------------------------------
 
 /// Error parsing a NET/ROM header.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// Not enough bytes.
+    #[error("NET/ROM header too short: {0} bytes")]
     TooShort(usize),
     /// Node address decode failure.
-    Address(DecodeError),
+    #[error("NET/ROM address error: {0}")]
+    Address(#[source] DecodeError),
     /// Unknown transport opcode.
+    #[error("unknown NET/ROM opcode: 0x{0:02X}")]
     UnknownOpcode(u8),
     /// A neighbour asked for a service by number rather than by
     /// the callsign it answers at.  LinBPQ does this; NET/ROM does
     /// not, and this station has no number to look up.
+    #[error(
+        "service {service} asked for by number (LinBPQ's CREQX); this station addresses a service by callsign"
+    )]
     ServiceByNumber { service: u16 },
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooShort(n) => write!(f, "NET/ROM header too short: {n} bytes"),
-            Self::Address(e) => write!(f, "NET/ROM address error: {e}"),
-            Self::UnknownOpcode(op) => write!(f, "unknown NET/ROM opcode: 0x{op:02X}"),
-            Self::ServiceByNumber { service } => write!(
-                f,
-                "service {service} asked for by number (LinBPQ's CREQX); \
-                 this station addresses a service by callsign"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Address(e) => Some(e),
-            _ => None,
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------

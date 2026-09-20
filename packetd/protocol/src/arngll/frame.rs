@@ -240,34 +240,25 @@ impl Security {
 // ---------------------------------------------------------------------------
 
 /// Error returned when bytes cannot be parsed as an ARNGLL frame.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// Frame is too short.
+    #[error("ARNGLL frame too short: {0} bytes")]
     TooShort(usize),
     /// Unsupported protocol version.
+    #[error("unsupported ARNGLL version: {0}")]
     UnsupportedVersion(u8),
     /// Address bytes could not be parsed.
+    #[error("invalid ARNGLL address")]
     InvalidAddress,
     /// Ack frame has non-zero destination address length (spec violation).
+    #[error("ARNGLL Ack frame has non-zero dst_len")]
     AckWithDst,
     /// A secured frame names its key by a mode the specification
     /// reserves.
+    #[error("ARNGLL key mode {0} is reserved")]
     ReservedKeyMode(u8),
 }
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooShort(n) => write!(f, "ARNGLL frame too short: {n} bytes"),
-            Self::UnsupportedVersion(v) => write!(f, "unsupported ARNGLL version: {v}"),
-            Self::AckWithDst => f.write_str("ARNGLL Ack frame has non-zero dst_len"),
-            Self::InvalidAddress => f.write_str("invalid ARNGLL address"),
-            Self::ReservedKeyMode(kim) => write!(f, "ARNGLL key mode {kim} is reserved"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 // ---------------------------------------------------------------------------
 // Version constants

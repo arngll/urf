@@ -27,21 +27,26 @@ use crate::port;
 // ---------------------------------------------------------------------------
 
 /// Error returned when configuration cannot be parsed.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub(crate) enum ConfigError {
     /// The KDL text could not be parsed.
-    Kdl(kdl::KdlError),
+    #[error("KDL parse error: {0}")]
+    Kdl(#[from] kdl::KdlError),
     /// A required node is missing from the document.
+    #[error("missing required node: {0}")]
     MissingNode(&'static str),
     /// A required field is missing from a node.
+    #[error("missing required field '{field}' in node '{node}'")]
     MissingField { node: String, field: &'static str },
     /// A field's value has the wrong type (expected a string, got integer, etc.).
+    #[error("field '{field}' in node '{node}' must be {expected}")]
     WrongType {
         node: String,
         field: &'static str,
         expected: &'static str,
     },
     /// A string field value is not valid for the domain type.
+    #[error("invalid value \"{value}\" for '{field}' in node '{node}': {reason}")]
     InvalidValue {
         node: String,
         field: &'static str,
@@ -49,68 +54,13 @@ pub(crate) enum ConfigError {
         reason: String,
     },
     /// An integer field value is out of range.
+    #[error("value {value} for '{field}' in node '{node}' out of range ({range})")]
     OutOfRange {
         node: String,
         field: &'static str,
         value: i128,
         range: &'static str,
     },
-}
-
-impl fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Kdl(e) => write!(f, "KDL parse error: {e}"),
-            Self::MissingNode(name) => write!(f, "missing required node: {name}"),
-            Self::MissingField { node, field } => {
-                write!(f, "missing required field '{field}' in node '{node}'")
-            }
-            Self::WrongType {
-                node,
-                field,
-                expected,
-            } => {
-                write!(f, "field '{field}' in node '{node}' must be {expected}")
-            }
-            Self::InvalidValue {
-                node,
-                field,
-                value,
-                reason,
-            } => {
-                write!(
-                    f,
-                    "invalid value \"{value}\" for '{field}' in node '{node}': {reason}"
-                )
-            }
-            Self::OutOfRange {
-                node,
-                field,
-                value,
-                range,
-            } => {
-                write!(
-                    f,
-                    "value {value} for '{field}' in node '{node}' out of range ({range})"
-                )
-            }
-        }
-    }
-}
-
-impl std::error::Error for ConfigError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Kdl(e) => Some(e),
-            _ => None,
-        }
-    }
-}
-
-impl From<kdl::KdlError> for ConfigError {
-    fn from(e: kdl::KdlError) -> Self {
-        Self::Kdl(e)
-    }
 }
 
 // ---------------------------------------------------------------------------

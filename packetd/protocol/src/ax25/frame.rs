@@ -24,21 +24,12 @@ use crate::station::{self, WireId};
 // ---------------------------------------------------------------------------
 
 /// Error returned when a byte cannot be decoded as a valid `ControlField`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ControlDecodeError {
     /// The M-bits in a U frame do not match any known frame type.
+    #[error("unknown U-frame control byte: 0x{0:02X}")]
     UnknownUFrame(u8),
 }
-
-impl fmt::Display for ControlDecodeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnknownUFrame(b) => write!(f, "unknown U-frame control byte: 0x{b:02X}"),
-        }
-    }
-}
-
-impl std::error::Error for ControlDecodeError {}
 
 // ---------------------------------------------------------------------------
 // Seq
@@ -670,52 +661,21 @@ impl Pid {
 // ---------------------------------------------------------------------------
 
 /// Error returned when raw bytes cannot be parsed as an AX.25 frame.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// Frame is too short to contain the minimum address + control fields
     /// (14 address bytes + 1 control byte = 15).
+    #[error("frame too short: {0} bytes (minimum 15)")]
     TooShort(usize),
     /// An address subfield could not be decoded.
-    Address(station::DecodeError),
+    #[error("address decode error: {0}")]
+    Address(#[from] station::DecodeError),
     /// The extension bit was never set — the address chain has no terminator.
+    #[error("address chain has no extension-bit terminator")]
     UnterminatedAddressChain,
     /// The control field byte could not be decoded.
-    Control(ControlDecodeError),
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooShort(n) => write!(f, "frame too short: {n} bytes (minimum 15)"),
-            Self::Address(e) => write!(f, "address decode error: {e}"),
-            Self::UnterminatedAddressChain => {
-                f.write_str("address chain has no extension-bit terminator")
-            }
-            Self::Control(e) => write!(f, "control field error: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Address(e) => Some(e),
-            Self::Control(e) => Some(e),
-            _ => None,
-        }
-    }
-}
-
-impl From<station::DecodeError> for Error {
-    fn from(e: station::DecodeError) -> Self {
-        Self::Address(e)
-    }
-}
-
-impl From<ControlDecodeError> for Error {
-    fn from(e: ControlDecodeError) -> Self {
-        Self::Control(e)
-    }
+    #[error("control field error: {0}")]
+    Control(#[from] ControlDecodeError),
 }
 
 // ---------------------------------------------------------------------------

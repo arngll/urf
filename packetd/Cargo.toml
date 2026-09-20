@@ -17,6 +17,7 @@ description = "A packet radio protocol engine: AX.25, NET/ROM, ROSE and ARNGLL o
 ignored = ["prost"]
 
 [dependencies]
+thiserror = "2"
 protocol = { path = "protocol" }
 usession = { path = "../usession" }
 async-stream = "0.3"

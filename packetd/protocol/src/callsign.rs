@@ -8,27 +8,18 @@
 use std::fmt;
 
 /// Error returned when a string cannot be parsed as a callsign.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// Input was empty.
+    #[error("callsign must not be empty")]
     Empty,
     /// Input exceeded 6 characters.
+    #[error("callsign must not exceed 6 characters")]
     TooLong,
     /// Input contained a character outside `[A-Z0-9]`.
+    #[error("invalid callsign character: {0:?}")]
     InvalidChar(char),
 }
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Empty => f.write_str("callsign must not be empty"),
-            Self::TooLong => f.write_str("callsign must not exceed 6 characters"),
-            Self::InvalidChar(c) => write!(f, "invalid callsign character: {c:?}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 /// A callsign: 1–6 uppercase ASCII alphanumeric chars,
 /// stored as 6 bytes right-padded with zero bytes.

@@ -1475,6 +1475,7 @@ dependencies = [
  "flate2",
  "ocb3",
  "proptest",
+ "thiserror",
 ]
 
 [[package]]
@@ -2308,6 +2309,7 @@ dependencies = [
  "protocol",
  "signal-hook",
  "tempfile",
+ "thiserror",
  "tokio",
  "tokio-stream",
  "tonic 0.12.3",

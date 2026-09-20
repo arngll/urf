@@ -69,62 +69,84 @@ impl fmt::Display for TimerId {
 /// Single-letter codes A–V are standard AX.25 nomenclature.
 /// All codes defined by the spec are represented; not all are
 /// currently raised — see doc comments on each variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum ErrorCode {
     /// F=1 received but P=1 not outstanding.
+    #[error("A: F=1 received but P=1 not outstanding")]
     A,
     /// Unexpected DM with F=1 in states 3, 4, or 5.
+    #[error("B: unexpected DM with F=1")]
     B,
     /// Unexpected UA in states 3, 4, or 5.
+    #[error("C: unexpected UA")]
     C,
     /// UA received without F=1 when SABM or DISC was sent P=1.
+    #[error("D: UA without outstanding P=1")]
     D,
     /// DM received in states 3, 4, or 5.
+    #[error("E: DM in connected state")]
     E,
     /// Data link reset: SABM received in states 3, 4, or 5.
+    #[error("F: data link reset (SABM(E) while connected)")]
     F,
     /// Connection timed out.
+    #[error("G: connection timed out")]
     G,
     /// Disconnect timed out.
+    #[error("H: disconnect timed out")]
     H,
     /// N2 timeouts: unacknowledged data.
+    #[error("I: N2 timeouts, unacknowledged data")]
     I,
     /// N(R) sequence error.
+    #[error("J: N(R) sequence error")]
     J,
     /// FRMR received.
+    #[error("K: FRMR received")]
     K,
     /// Control field invalid or not implemented.
+    #[error("L: control field invalid or not implemented")]
     L,
     /// Information field in U- or S-type frame.
     ///
     /// Not currently raised — lenient for interop (LinBPQ and
     /// Direwolf also ignore this condition).
+    #[error("M: info field in U- or S-frame")]
     M,
     /// Length of frame incorrect for frame type.
     ///
     /// Not currently raised — lenient for interop.
+    #[error("N: frame length incorrect for type")]
     N,
     /// I-frame exceeded maximum allowed length (N1).
+    #[error("O: I-frame exceeded max length")]
     O,
     /// N(S) out of the window.
+    #[error("P: N(S) out of the window")]
     P,
     /// UI response received, or UI command with P=1.
     ///
     /// Not currently raised — lenient for interop.
+    #[error("Q: UI response or UI command P=1")]
     Q,
     /// UI frame exceeded maximum allowed length.
     ///
     /// Not currently raised — lenient for interop.
+    #[error("R: UI frame exceeded max length")]
     R,
     /// I response received (I-frame should be a command).
     ///
     /// Not currently raised — lenient for interop.
+    #[error("S: I response received")]
     S,
     /// N2 timeouts: no response to enquiry.
+    #[error("T: N2 timeouts, no response to enquiry")]
     T,
     /// N2 timeouts: extended peer busy condition.
+    #[error("U: N2 timeouts, extended peer busy")]
     U,
     /// No DL machines available to establish connection.
+    #[error("V: no DL machines available")]
     V,
 }
 
@@ -157,37 +179,6 @@ impl ErrorCode {
     /// True if this error means the link is dead and should be torn down.
     pub fn is_terminal(&self) -> bool {
         self.fatal().is_some()
-    }
-}
-
-impl std::error::Error for ErrorCode {}
-
-impl fmt::Display for ErrorCode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::A => f.write_str("A: F=1 received but P=1 not outstanding"),
-            Self::B => f.write_str("B: unexpected DM with F=1"),
-            Self::C => f.write_str("C: unexpected UA"),
-            Self::D => f.write_str("D: UA without outstanding P=1"),
-            Self::E => f.write_str("E: DM in connected state"),
-            Self::F => f.write_str("F: data link reset (SABM(E) while connected)"),
-            Self::G => f.write_str("G: connection timed out"),
-            Self::H => f.write_str("H: disconnect timed out"),
-            Self::I => f.write_str("I: N2 timeouts, unacknowledged data"),
-            Self::J => f.write_str("J: N(R) sequence error"),
-            Self::K => f.write_str("K: FRMR received"),
-            Self::L => f.write_str("L: control field invalid or not implemented"),
-            Self::M => f.write_str("M: info field in U- or S-frame"),
-            Self::N => f.write_str("N: frame length incorrect for type"),
-            Self::O => f.write_str("O: I-frame exceeded max length"),
-            Self::P => f.write_str("P: N(S) out of the window"),
-            Self::Q => f.write_str("Q: UI response or UI command P=1"),
-            Self::R => f.write_str("R: UI frame exceeded max length"),
-            Self::S => f.write_str("S: I response received"),
-            Self::T => f.write_str("T: N2 timeouts, no response to enquiry"),
-            Self::U => f.write_str("U: N2 timeouts, extended peer busy"),
-            Self::V => f.write_str("V: no DL machines available"),
-        }
     }
 }
 

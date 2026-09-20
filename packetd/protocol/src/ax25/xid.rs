@@ -95,32 +95,21 @@ fn octets_to_bits(pv: &[u8]) -> u32 {
 }
 
 /// Error returned when XID info bytes cannot be parsed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// Info field too short for the FI/GI/GL header.
+    #[error("XID info too short")]
     TooShort,
     /// Format identifier is not 0x82.
+    #[error("bad XID format identifier: 0x{0:02X}")]
     BadFormatIdentifier(u8),
     /// Group identifier is not 0x80.
+    #[error("bad XID group identifier: 0x{0:02X}")]
     BadGroupIdentifier(u8),
     /// Group length exceeds available data.
+    #[error("XID group length exceeds data")]
     Truncated,
 }
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::TooShort => f.write_str("XID info too short"),
-            Self::BadFormatIdentifier(b) => {
-                write!(f, "bad XID format identifier: 0x{b:02X}")
-            }
-            Self::BadGroupIdentifier(b) => write!(f, "bad XID group identifier: 0x{b:02X}"),
-            Self::Truncated => f.write_str("XID group length exceeds data"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 /// Parameters extracted from an XID frame's info field.
 #[derive(Debug, Clone, PartialEq, Eq)]

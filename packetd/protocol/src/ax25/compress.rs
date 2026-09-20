@@ -12,29 +12,18 @@ use std::io::Write;
 pub(crate) const MAX_DECOMPRESS_OUTPUT: usize = 65536;
 
 /// Compression error.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// Decompression produced output exceeding the size bound.
+    #[error("decompressed output exceeds size bound")]
     OutputTooLarge,
     /// Zlib decompression failed (corrupt data).
+    #[error("zlib decompression failed")]
     DecompressFailed,
     /// Non-compressed PID while accumulating compressed fragments.
+    #[error("non-compressed PID while accumulating compressed fragments")]
     Interleaving,
 }
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::OutputTooLarge => f.write_str("decompressed output exceeds size bound"),
-            Self::DecompressFailed => f.write_str("zlib decompression failed"),
-            Self::Interleaving => {
-                f.write_str("non-compressed PID while accumulating compressed fragments")
-            }
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 /// Compress data using zlib deflate.
 ///
