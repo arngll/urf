@@ -110,7 +110,8 @@ impl fmt::Display for HamChar {
 /// Three ARNCE characters packed into a `u16`.
 ///
 /// Encoding: `chars[0] * 1600 + chars[1] * 40 + chars[2]`.
-/// Valid values: `0x0000` (all-NUL) or `0x0640..=0xF9FF`.
+/// Valid values: `0x0000` (all-NUL) or `0x0640..=0xF9FF`, with NUL
+/// only at the end.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Chunk(pub(crate) [HamChar; 3]);
 
@@ -173,15 +174,24 @@ impl From<Chunk> for u16 {
 impl TryFrom<u16> for Chunk {
     type Error = InvalidChunk;
     fn try_from(v: u16) -> Result<Self, Self::Error> {
-        if v == 0 || (0x0640..=0xF9FF).contains(&v) {
-            Ok(Chunk([
-                HamChar((v / BASE_SQUARED) as u8),
-                HamChar((v / BASE % BASE) as u8),
-                HamChar((v % BASE) as u8),
-            ]))
-        } else {
-            Err(InvalidChunk)
+        if v == 0 {
+            return Ok(Chunk([HamChar::NUL; 3]));
         }
+        if !(0x0640..=0xF9FF).contains(&v) {
+            return Err(InvalidChunk);
+        }
+        let chunk = Chunk([
+            HamChar((v / BASE_SQUARED) as u8),
+            HamChar((v / BASE % BASE) as u8),
+            HamChar((v % BASE) as u8),
+        ]);
+        // NUL pads the end of a chunk and nothing else: the range
+        // keeps a NUL out of the first place, and this one out of the
+        // middle.
+        if chunk.0[1].is_nul() && !chunk.0[2].is_nul() {
+            return Err(InvalidChunk);
+        }
+        Ok(chunk)
     }
 }
 
@@ -295,6 +305,20 @@ mod tests {
             HamChar::NUL,
         ]);
         assert_eq!(u16::from(chunk), 0x70F8);
+    }
+
+    #[test]
+    fn a_nul_with_a_character_after_it_is_no_chunk() {
+        // NUL pads the end of a chunk and nothing else: 1605 would be
+        // ['A', NUL, 'E'], one character long by len(), two by
+        // Display, and a station by HamAddr::parse (ukza-1nl.12).
+        assert_eq!(Chunk::try_from(1605), Err(InvalidChunk));
+        assert_eq!(
+            Chunk::try_from(1600).map(|c| c.len()),
+            Ok(1),
+            "'A' padded with two NULs"
+        );
+        assert_eq!(Chunk::try_from(1640 + 5).map(|c| c.len()), Ok(3), "'ABE'");
     }
 
     // All-NUL chunk → 0x0000.
