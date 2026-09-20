@@ -306,9 +306,6 @@ impl Inner {
                 "an advertisement needs a station to advertise",
             ));
         };
-        if self.router.is_none() {
-            return Err(Status::invalid_argument("this node does no NET/ROM"));
-        }
         wanted
             .iter()
             .map(|a| {
@@ -3149,6 +3146,28 @@ mod tests {
             .expect_err("no router, so no NET/ROM");
         assert_eq!(refused.code(), tonic::Code::Unimplemented);
         assert!(refused.message().contains("NET/ROM"), "{refused:?}");
+
+        // The same answer whether or not the listen advertises: the
+        // advertisement is read first, and used to have its own word
+        // for a node with no NET/ROM (ukza-1nl.5).
+        let refused = client
+            .listen(ListenRequest {
+                listen: Some(usession::listen_request::Listen::Netrom(
+                    usession::NetromListen {
+                        station: Some(wire_station(&id("NJ7P"))),
+                        advertise: std::vec![usession::Advertisement {
+                            alias: Some(usession::Alias {
+                                alias: "NODEA".into()
+                            }),
+                            quality: 200,
+                        }],
+                    },
+                )),
+                backlog: None,
+            })
+            .await
+            .expect_err("no router, so no NET/ROM, advertised or not");
+        assert_eq!(refused.code(), tonic::Code::Unimplemented, "{refused:?}");
 
         let refused = client
             .listen(ListenRequest {
