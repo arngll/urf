@@ -25,6 +25,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::num::NonZeroU8;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -49,8 +50,31 @@ pub struct Params {
     pub hold_back: Duration,
     /// A call silent this long is cleared; none, never.
     pub idle: Option<Duration>,
-    /// Frames unacknowledged at once, 1 to 7.
-    pub window: u8,
+    /// Frames unacknowledged at once.
+    pub window: Window,
+}
+
+/// How many frames a call may have unacknowledged at once: one to
+/// seven, the modulus leaving no room for an eighth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Window(NonZeroU8);
+
+impl Window {
+    /// Seven, the most the modulus allows.
+    pub const MAX: Self = Self(NonZeroU8::new(MODULUS - 1).unwrap());
+
+    /// `frames` as a window, while it is one to seven.
+    pub const fn new(frames: u8) -> Option<Self> {
+        match NonZeroU8::new(frames) {
+            Some(frames) if frames.get() < MODULUS => Some(Self(frames)),
+            _ => None,
+        }
+    }
+
+    /// How many frames.
+    pub const fn get(self) -> u8 {
+        self.0.get()
+    }
 }
 
 impl Default for Params {
@@ -61,7 +85,7 @@ impl Default for Params {
             t3: Duration::from_secs(180),
             hold_back: Duration::from_secs(5),
             idle: None,
-            window: 7,
+            window: Window::MAX,
         }
     }
 }
@@ -223,10 +247,7 @@ impl Call {
         Self {
             lci,
             state,
-            params: Params {
-                window: params.window.clamp(1, MODULUS - 1),
-                ..params
-            },
+            params,
             facilities,
             vs: 0,
             vr: 0,
@@ -502,7 +523,7 @@ impl Call {
                 }
                 // The window full is acknowledged now; else the
                 // acknowledgment waits for data to ride on.
-                if (self.vl + self.params.window) % MODULUS == self.vr {
+                if (self.vl + self.params.window.get()) % MODULUS == self.vr {
                     self.enquiry_response(out);
                     out.timers.timer = Some(TimerChange::Stop);
                 } else {
@@ -554,7 +575,7 @@ impl Call {
         if self.state != State::DataTransfer || self.peer_busy || self.outbox.is_empty() {
             return;
         }
-        let end = (self.va + self.params.window) % MODULUS;
+        let end = (self.va + self.params.window.get()) % MODULUS;
         if self.vs == end {
             return;
         }
@@ -889,9 +910,18 @@ mod tests {
     }
 
     #[test]
+    fn a_window_is_one_to_seven_frames() {
+        assert_eq!(Window::new(1).map(Window::get), Some(1));
+        assert_eq!(Window::new(7), Some(Window::MAX));
+        assert_eq!(Window::new(0), None);
+        assert_eq!(Window::new(8), None, "modulo 8 leaves no room for eight");
+        assert_eq!(Params::default().window, Window::MAX);
+    }
+
+    #[test]
     fn a_goodbye_waits_for_the_window_to_hand_over_what_it_holds() {
         let (mut a, mut b) = connected_with(Params {
-            window: 1,
+            window: Window::new(1).unwrap(),
             ..Params::default()
         });
         let first = a.send(Bytes::from_static(b"one"), false);

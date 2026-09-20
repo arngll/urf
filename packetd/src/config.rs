@@ -1903,15 +1903,14 @@ fn parse_rose(
         params.idle = (idle > 0).then(|| Duration::from_secs(idle));
     }
     if let Some(v) = opt_int(children, "window") {
-        params.window = to_u8(v, "rose", "window")?;
-        if !(1..=7).contains(&params.window) {
-            return Err(ConfigError::OutOfRange {
+        params.window = protocol::rose::state::Window::new(to_u8(v, "rose", "window")?).ok_or(
+            ConfigError::OutOfRange {
                 node: "rose".into(),
                 field: "window",
                 value: v,
                 range: "1..=7",
-            });
-        }
+            },
+        )?;
     }
     let max_calls = match opt_int(children, "max-calls") {
         None => MaxCalls::default(),
@@ -2911,7 +2910,7 @@ port \"vhf-il2p\" {{
             protocol::rose::state::Params {
                 t1: Duration::from_secs(30),
                 idle: Some(Duration::from_secs(600)),
-                window: 4,
+                window: protocol::rose::state::Window::new(4).unwrap(),
                 ..protocol::rose::state::Params::default()
             }
         );
