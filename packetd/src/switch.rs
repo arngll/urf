@@ -104,6 +104,36 @@ impl std::fmt::Debug for Tapped {
     }
 }
 
+/// Who besides its text session may own a link: the NET/ROM router,
+/// or ROSE.  Each has a PID whose frames are its, and a tap they go
+/// to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Owner {
+    Netrom,
+    Rose,
+}
+
+impl Owner {
+    pub(crate) const ALL: [Self; 2] = [Self::Netrom, Self::Rose];
+
+    /// The owner whose frames `pid` marks, if either's.
+    pub(crate) fn of(pid: protocol::ax25::Pid) -> Option<Self> {
+        match pid {
+            protocol::ax25::Pid::NetRom => Some(Self::Netrom),
+            protocol::ax25::Pid::X25Plp => Some(Self::Rose),
+            _ => None,
+        }
+    }
+
+    /// The name logs and metrics know it by.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Netrom => "netrom",
+            Self::Rose => "rose",
+        }
+    }
+}
+
 /// Where each PID that is not text goes, if anywhere yet.
 ///
 /// Set once at startup; every link is given a copy when it is built.
@@ -112,6 +142,21 @@ impl std::fmt::Debug for Tapped {
 pub(crate) struct Taps {
     pub(crate) netrom: Option<Sender<Tapped>>,
     pub(crate) rose: Option<Sender<Tapped>>,
+}
+
+impl Taps {
+    /// The tap `owner`'s frames go to, once it has one.
+    pub(crate) fn get(&self, owner: Owner) -> Option<&Sender<Tapped>> {
+        match owner {
+            Owner::Netrom => self.netrom.as_ref(),
+            Owner::Rose => self.rose.as_ref(),
+        }
+    }
+
+    /// Whether either owner has a tap.
+    pub(crate) fn any(&self) -> bool {
+        Owner::ALL.iter().any(|&owner| self.get(owner).is_some())
+    }
 }
 
 /// Why a call was not placed.
@@ -1087,8 +1132,7 @@ impl Handle {
         // on a link admitted for the network layer, with nobody to
         // take a session, disconnects it then.
         let dialled = key.1;
-        let network =
-            (self.taps.netrom.is_some() || self.taps.rose.is_some()) && dialled == mac.local_id();
+        let network = self.taps.any() && dialled == mac.local_id();
         let text = self.listeners.answers(&dialled, port_id);
         if !network && !text {
             tracing::debug!(
@@ -1494,8 +1538,8 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
                                 // it makes its own when it comes up.
                                 Served::Nobody | Served::Offer => {}
                                 Served::Session(session) => lt.attach(session),
-                                Served::Router(router) => lt.attach_netrom(router),
-                                Served::Rose(rose) => lt.attach_rose(rose),
+                                Served::Router(router) => lt.attach_owner(Owner::Netrom, router),
+                                Served::Rose(rose) => lt.attach_owner(Owner::Rose, rose),
                             }
                             if matches!(origin, Origin::Outbound { .. }) {
                                 lt.call();

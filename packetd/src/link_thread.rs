@@ -20,7 +20,7 @@ use protocol::ax25::{Addressed, Modulus, Pid};
 
 use crate::deadlines::Deadlines;
 use crate::session;
-use crate::switch::{self, LinkKey, LinkParams};
+use crate::switch::{self, LinkKey, LinkParams, Owner};
 
 /// Whether the session can take a message now.
 enum Room {
@@ -36,14 +36,6 @@ const TAP_RETRY: Duration = Duration::from_millis(20);
 const SHUTDOWN_CHECK: Duration = Duration::from_secs(1);
 
 /// Per-link thread state.
-/// Which owner of a link, besides its text session: the NET/ROM
-/// router, or ROSE.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Owner {
-    Netrom,
-    Rose,
-}
-
 pub(crate) struct LinkThread {
     /// Link key: (remote, local) station IDs.
     key: LinkKey,
@@ -78,9 +70,7 @@ pub(crate) struct LinkThread {
     /// router placed the link.  Its writes go down the link like the
     /// session's; what it hears is that the link is up or gone, since
     /// frames reach it by the tap.
-    netrom: Option<session::Attachment>,
-    /// ROSE's end of this link, for a link to a ROSE neighbour.
-    rose: Option<session::Attachment>,
+    owners: [Option<session::Attachment>; 2],
     /// What the session wrote, compressed and segmented as the link
     /// agreed, waiting for the transmit window: the window takes one
     /// piece at a time and refuses the rest until the peer
@@ -104,7 +94,7 @@ pub(crate) struct LinkThread {
     /// A NET/ROM or ROSE frame its tap had no room for, with the
     /// tap's name.  The drain stops here until it goes, and what is
     /// behind it fills the receive window as text does.
-    pending_tap: Option<(&'static str, switch::Tapped)>,
+    pending_tap: Option<(Owner, switch::Tapped)>,
     /// The session has been told the link is up.  A link that comes
     /// up again under it is one that started over, and the session is
     /// told that instead.
@@ -166,8 +156,7 @@ impl LinkThread {
             kill_timeout: link_params.kill_timeout,
             dcd: None,
             session: None,
-            netrom: None,
-            rose: None,
+            owners: [None, None],
             held: VecDeque::new(),
             segments: SegmentSession::new(),
             compression: CompressSession::disabled(),
@@ -243,38 +232,26 @@ impl LinkThread {
                     self.attach(session);
                 }
             }
-            switch::Served::Router(router) => {
-                if self.netrom.is_none() {
-                    self.attach_netrom(router);
-                } else {
-                    router.send_closed(session::Closed::AlreadyLinked);
-                }
-            }
-            switch::Served::Rose(rose) => {
-                if self.rose.is_none() {
-                    self.attach_rose(rose);
-                } else {
-                    rose.send_closed(session::Closed::AlreadyLinked);
-                }
-            }
+            switch::Served::Router(router) => self.attach_owner(Owner::Netrom, router),
+            switch::Served::Rose(rose) => self.attach_owner(Owner::Rose, rose),
         }
     }
 
-    /// Give this link ROSE's end, for a link placed to a ROSE
-    /// neighbour.  Told the link is up as a session would be.
-    pub(crate) fn attach_rose(&mut self, rose: session::Attachment) {
-        let up = self.is_up();
-        self.rose = Some(rose);
-        if up {
-            self.tell_owners_connected();
-        }
+    /// The link's end for `owner`, while it has one.
+    fn owner(&self, owner: Owner) -> Option<&session::Attachment> {
+        self.owners[owner as usize].as_ref()
     }
 
-    /// Give this link the router's end, for a link placed to a
-    /// neighbour node.  Told the link is up as a session would be.
-    pub(crate) fn attach_netrom(&mut self, router: session::Attachment) {
+    /// Give this link `owner`'s end, for a link placed to a neighbor.
+    /// Told the link is up as a session would be; an owner already
+    /// on the link keeps it.
+    pub(crate) fn attach_owner(&mut self, owner: Owner, attachment: session::Attachment) {
+        if self.owner(owner).is_some() {
+            attachment.send_closed(session::Closed::AlreadyLinked);
+            return;
+        }
         let up = self.is_up();
-        self.netrom = Some(router);
+        self.owners[owner as usize] = Some(attachment);
         if up {
             self.tell_owners_connected();
         }
@@ -349,14 +326,8 @@ impl LinkThread {
                 }
                 _ => crossbeam_channel::never(),
             };
-            let router_rx = match &self.netrom {
-                Some(router) if self.held.is_empty() => router.requests().clone(),
-                _ => crossbeam_channel::never(),
-            };
-            let rose_rx = match &self.rose {
-                Some(rose) if self.held.is_empty() => rose.requests().clone(),
-                _ => crossbeam_channel::never(),
-            };
+            let router_rx = self.owner_requests(Owner::Netrom);
+            let rose_rx = self.owner_requests(Owner::Rose);
             let attach_rx = self.attach_rx.clone();
             let control_rx = self.control_rx.clone();
             crossbeam_channel::select! {
@@ -678,18 +649,14 @@ impl LinkThread {
             self.session_gone();
             return;
         }
-        if self.netrom.as_ref().is_some_and(session::Attachment::gone)
-            && self.owner_gone(Owner::Netrom)
-        {
-            return;
-        }
-        if self.rose.as_ref().is_some_and(session::Attachment::gone) && self.owner_gone(Owner::Rose)
-        {
-            return;
+        for owner in Owner::ALL {
+            if self.owner(owner).is_some_and(session::Attachment::gone) && self.owner_gone(owner) {
+                return;
+            }
         }
         loop {
-            if let Some((name, tapped)) = self.pending_tap.take()
-                && !self.offer_tap(name, tapped)
+            if let Some((owner, tapped)) = self.pending_tap.take()
+                && !self.offer_tap(owner, tapped)
             {
                 return;
             }
@@ -732,8 +699,7 @@ impl LinkThread {
             // On a link the router uses, text nobody serves is taken
             // and dropped, so what follows it is not held up.
             let slot = match head {
-                Pid::NetRom if self.taps.netrom.as_ref().is_some_and(|t| t.is_full()) => return,
-                Pid::X25Plp if self.taps.rose.as_ref().is_some_and(|t| t.is_full()) => return,
+                pid if Owner::of(pid).is_some_and(|owner| self.tap_is_full(owner)) => return,
                 Pid::NoLayer3 => match self.text_room() {
                     Room::Slot(slot) => Some(slot),
                     Room::Gone if self.text_is_dropped() => None,
@@ -779,8 +745,8 @@ impl LinkThread {
                         Room::Gone => return,
                     },
                 },
-                Pid::NetRom => self.tap_netrom(data),
-                Pid::X25Plp => self.tap_rose(data),
+                Pid::NetRom => self.tap(Owner::Netrom, data),
+                Pid::X25Plp => self.tap(Owner::Rose, data),
                 other => {
                     crate::metrics::record_frame_dropped("no_consumer");
                     debug!(
@@ -851,8 +817,8 @@ impl LinkThread {
                     );
                 }
             },
-            Pid::NetRom => self.tap_netrom(data),
-            Pid::X25Plp => self.tap_rose(data),
+            Pid::NetRom => self.tap(Owner::Netrom, data),
+            Pid::X25Plp => self.tap(Owner::Rose, data),
             other => {
                 crate::metrics::record_frame_dropped("no_consumer");
                 debug!(
@@ -941,7 +907,22 @@ impl LinkThread {
 
     /// Whether the router or ROSE uses this link.
     fn has_owner(&self) -> bool {
-        self.netrom.is_some() || self.rose.is_some()
+        self.owners.iter().any(Option::is_some)
+    }
+
+    /// What `owner` asks of the link, while it has an end and the
+    /// window has taken everything before: a request would otherwise
+    /// wait in its channel.
+    fn owner_requests(&self, owner: Owner) -> crossbeam_channel::Receiver<session::Request> {
+        match self.owner(owner) {
+            Some(attached) if self.held.is_empty() => attached.requests().clone(),
+            _ => crossbeam_channel::never(),
+        }
+    }
+
+    /// Whether `owner`'s tap can take nothing more now.
+    fn tap_is_full(&self, owner: Owner) -> bool {
+        self.taps.get(owner).is_some_and(|tap| tap.is_full())
     }
 
     /// A slot in the session's channel, if the session has room.
@@ -979,99 +960,66 @@ impl LinkThread {
         slot.send(session::Received::Data { pid, data });
     }
 
-    /// A NET/ROM frame to the router.  The first one off a link the
-    /// router did not place brings the router its end of the link.
-    fn tap_netrom(&mut self, data: Bytes) {
-        if self.taps.netrom.is_none() {
-            self.no_tap("netrom", data.len());
+    /// A frame of `owner`'s to its tap.  The first one off a link the
+    /// owner did not place brings the owner its end of the link.
+    fn tap(&mut self, owner: Owner, data: Bytes) {
+        if self.taps.get(owner).is_none() {
+            self.no_tap(owner, data.len());
             return;
         }
-        let session = if self.netrom.is_none() {
-            let (router, session) = session::attach();
-            self.netrom = Some(router);
+        let session = if self.owner(owner).is_none() {
+            let (attachment, session) = session::attach();
+            self.owners[owner as usize] = Some(attachment);
             self.tell_owners_connected();
             Some(session)
         } else {
             None
         };
-        self.hand_to_tap("netrom", data, session);
-    }
-
-    /// A ROSE frame to the ROSE thread.  The first one off a link ROSE
-    /// did not place brings it its end of the link.
-    fn tap_rose(&mut self, data: Bytes) {
-        if self.taps.rose.is_none() {
-            self.no_tap("rose", data.len());
-            return;
-        }
-        let session = if self.rose.is_none() {
-            let (rose, session) = session::attach();
-            self.rose = Some(rose);
-            self.tell_owners_connected();
-            Some(session)
-        } else {
-            None
-        };
-        self.hand_to_tap("rose", data, session);
-    }
-
-    fn no_tap(&self, name: &str, len: usize) {
-        crate::metrics::record_frame_dropped("no_tap");
-        debug!(
-            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-            tap = name, len, "no tap for this PID yet"
-        );
-    }
-
-    /// Hand a frame to a tap without waiting on it.
-    fn hand_to_tap(&mut self, name: &'static str, data: Bytes, session: Option<session::Session>) {
         let tapped = switch::Tapped {
             key: self.key,
             port: self.port_id,
             data,
             session,
         };
-        self.offer_tap(name, tapped);
+        self.offer_tap(owner, tapped);
+    }
+
+    fn no_tap(&self, owner: Owner, len: usize) {
+        crate::metrics::record_frame_dropped("no_tap");
+        debug!(
+            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            tap = owner.name(), len, "no tap for this PID yet"
+        );
     }
 
     /// A frame to its tap: taken, or kept for the next try while the
     /// tap has no room.  Whether the drain may go on.
-    fn offer_tap(&mut self, name: &'static str, tapped: switch::Tapped) -> bool {
-        let tap = match name {
-            "netrom" => self.taps.netrom.clone(),
-            _ => self.taps.rose.clone(),
-        };
-        let Some(tap) = tap else {
-            self.no_tap(name, tapped.data.len());
+    fn offer_tap(&mut self, owner: Owner, tapped: switch::Tapped) -> bool {
+        let Some(tap) = self.taps.get(owner).cloned() else {
+            self.no_tap(owner, tapped.data.len());
             return true;
         };
         match tap.try_send(tapped) {
             Ok(()) => true,
             Err(crossbeam_channel::TrySendError::Full(tapped)) => {
-                self.pending_tap = Some((name, tapped));
+                self.pending_tap = Some((owner, tapped));
                 false
             }
             Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
                 crate::metrics::record_frame_dropped("tap_gone");
                 warn!(
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                    tap = name, "tap gone; frame lost"
+                    tap = owner.name(), "tap gone; frame lost"
                 );
                 true
             }
         }
     }
 
-    /// The router let go of the link.  With no session either, the
-    /// link comes down: there is nobody left to move anything for.
-    /// Returns whether it did.
     /// An owner let go of the link.  With no session and no other
     /// owner left, the link comes down; whether it did.
     fn owner_gone(&mut self, owner: Owner) -> bool {
-        match owner {
-            Owner::Netrom => self.netrom = None,
-            Owner::Rose => self.rose = None,
-        }
+        self.owners[owner as usize] = None;
         if self.session.is_some() || self.has_owner() {
             return false;
         }
@@ -1086,12 +1034,8 @@ impl LinkThread {
     /// Tell the router and ROSE the link is up, if they have room to
     /// hear it.  An owner that has gone is noticed here.
     fn tell_owners_connected(&mut self) {
-        for owner in [Owner::Netrom, Owner::Rose] {
-            let slot = match owner {
-                Owner::Netrom => self.netrom.as_ref().map(session::Attachment::room),
-                Owner::Rose => self.rose.as_ref().map(session::Attachment::room),
-            };
-            match slot {
+        for owner in Owner::ALL {
+            match self.owner(owner).map(session::Attachment::room) {
                 Some(Ok(Some(slot))) => {
                     slot.send(session::Received::Connected);
                 }
@@ -1342,11 +1286,8 @@ impl LinkThread {
         if let Some(attached) = self.session.take() {
             attached.send_closed(why);
         }
-        if let Some(router) = self.netrom.take() {
-            router.send_closed(why);
-        }
-        if let Some(rose) = self.rose.take() {
-            rose.send_closed(why);
+        for attached in self.owners.iter_mut().filter_map(Option::take) {
+            attached.send_closed(why);
         }
         // Nothing left to send it to.
         self.held.clear();
@@ -3026,7 +2967,7 @@ mod tests {
     fn a_link_placed_for_netrom_tells_the_router_it_is_up_and_that_it_is_gone() {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
         let (router, mut session) = session::attach();
-        lt.attach_netrom(router);
+        lt.attach_owner(Owner::Netrom, router);
         assert_eq!(session.try_recv(), None, "not up yet");
         // The far end opens the link; the router hears it come up.
         frame_tx.send(sabm_frame()).unwrap();
