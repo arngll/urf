@@ -40,7 +40,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::num::NonZeroU8;
+use std::num::{NonZeroU8, NonZeroUsize};
 
 use crate::station;
 
@@ -534,7 +534,9 @@ pub struct Params {
     pub obsolescence_init: u8,
     /// Routes heard at a lower quality are not taken.
     pub min_quality: u8,
-    pub max_destinations: usize,
+    /// How many destinations the table holds; past it the worst
+    /// unlocked, inactive one makes room.
+    pub max_destinations: NonZeroUsize,
     /// INP3, where the node does it.
     pub inp3: Option<Inp3Params>,
 }
@@ -1261,10 +1263,10 @@ fn reach<P: Copy + Ord + fmt::Debug>(
     destinations: &mut BTreeMap<station::Id, Destination<P>>,
     id: station::Id,
     alias: Alias,
-    max_destinations: usize,
+    max_destinations: NonZeroUsize,
 ) -> Option<&mut Destination<P>> {
     if !destinations.contains_key(&id) {
-        if destinations.len() >= max_destinations {
+        if destinations.len() >= max_destinations.get() {
             let victim = destinations
                 .values()
                 .filter(|d| !d.locked && !d.active)
@@ -1299,7 +1301,7 @@ mod tests {
             alias: alias("RELAY"),
             obsolescence_init: 6,
             min_quality: 10,
-            max_destinations: 100,
+            max_destinations: NonZeroUsize::new(100).unwrap(),
             inp3: None,
         });
         assert_eq!(table.params().alias, alias("RELAY"));
@@ -1333,7 +1335,7 @@ mod tests {
             alias: alias("NJ7P"),
             obsolescence_init: 6,
             min_quality: 10,
-            max_destinations: 200,
+            max_destinations: NonZeroUsize::new(200).unwrap(),
             inp3: Some(Inp3Params::default()),
         }
     }
@@ -1812,7 +1814,7 @@ mod tests {
     #[test]
     fn a_full_table_evicts_the_worst_idle_unlocked_destination_or_takes_nothing() {
         let mut t = Table::new(Params {
-            max_destinations: 3,
+            max_destinations: NonZeroUsize::new(3).unwrap(),
             ..params()
         });
         let from = via("VK2RZA", 1);
@@ -1844,7 +1846,7 @@ mod tests {
     #[test]
     fn eviction_takes_a_destination_with_no_routes_before_any_with() {
         let mut t = Table::new(Params {
-            max_destinations: 2,
+            max_destinations: NonZeroUsize::new(2).unwrap(),
             ..params()
         });
         let from = via("VK2RZA", 1);
@@ -2183,7 +2185,7 @@ mod tests {
     #[test]
     fn a_frame_from_an_unknown_origin_makes_no_destination_when_the_table_is_full() {
         let mut t = Table::new(Params {
-            max_destinations: 1,
+            max_destinations: NonZeroUsize::new(1).unwrap(),
             ..params()
         });
         t.set_active(id("NONE"), true);
@@ -2770,7 +2772,7 @@ mod tests {
 
         fn run(steps: &[Step], max_destinations: usize, locked: Option<Via<u8>>) -> Table<u8> {
             let mut t = Table::new(Params {
-                max_destinations,
+                max_destinations: NonZeroUsize::new(max_destinations).expect("room for one"),
                 ..params()
             });
             if let Some(via) = locked {

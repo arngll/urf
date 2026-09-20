@@ -39,7 +39,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
-use std::num::NonZeroU8;
+use std::num::{NonZeroU8, NonZeroUsize};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -137,7 +137,7 @@ pub struct Params {
     pub window: Window,
     /// The most information in one frame; more is split, with
     /// more-follows set on every piece but the last.
-    pub paclen: usize,
+    pub paclen: NonZeroUsize,
     /// T1 expiries before the circuit is given up.
     pub n2: u8,
     /// How long an acknowledgment waits for a frame to ride on.
@@ -489,7 +489,7 @@ impl Circuit {
         if data.is_empty() {
             return effects;
         }
-        let paclen = self.params.paclen.max(1);
+        let paclen = self.params.paclen.get();
         let mut rest = data;
         while rest.len() > paclen {
             let piece = rest.split_to(paclen);
@@ -1041,7 +1041,7 @@ mod tests {
     fn params() -> Params {
         Params {
             window: Window::new(4).unwrap(),
-            paclen: 236,
+            paclen: NonZeroUsize::new(236).unwrap(),
             n2: 3,
             ack_delay: Duration::from_secs(1),
             srtt: None,
@@ -1541,7 +1541,7 @@ mod tests {
     #[test]
     fn data_is_split_at_paclen_with_more_follows() {
         let mut c = connected(Params {
-            paclen: 4,
+            paclen: NonZeroUsize::new(4).unwrap(),
             ..params()
         });
         let effects = c.send(t0(), Bytes::from_static(b"0123456789"));

@@ -556,6 +556,10 @@ impl Default for Inp3Config {
     }
 }
 
+/// How much information a NET/ROM frame holds unless the config
+/// says: what LinBPQ and the TNCs before it settled on.
+const DEFAULT_PACLEN: NonZeroU16 = NonZeroU16::new(236).unwrap();
+
 /// NET/ROM layer-3 parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NetromConfig {
@@ -574,12 +578,12 @@ pub(crate) struct NetromConfig {
     pub(crate) broadcast_interval: Duration,
     pub(crate) ttl: u8,
     pub(crate) min_quality: u8,
-    pub(crate) max_destinations: u16,
+    pub(crate) max_destinations: NonZeroU16,
     pub(crate) obsolescence_init: u8,
     /// The window proposed for a circuit, and the most accepted.
     pub(crate) window: Window,
     /// The most information in one circuit frame.  Default 236.
-    pub(crate) paclen: u16,
+    pub(crate) paclen: NonZeroU16,
     /// T1 expiries before a circuit is given up.  Default 5.
     pub(crate) n2: u8,
     /// How long a circuit's acknowledgment waits for a frame to ride
@@ -777,6 +781,23 @@ fn to_u8(value: i128, parent: &str, field: &'static str) -> Result<u8, ConfigErr
         value,
         range: "0..=255",
     })
+}
+
+/// Convert an i128 to a u16 that is not zero.
+fn to_nonzero_u16(
+    value: i128,
+    parent: &str,
+    field: &'static str,
+) -> Result<NonZeroU16, ConfigError> {
+    u16::try_from(value)
+        .ok()
+        .and_then(NonZeroU16::new)
+        .ok_or(ConfigError::OutOfRange {
+            node: parent.to_owned(),
+            field,
+            value,
+            range: "1..=65535",
+        })
 }
 
 /// Convert an i128 to a bounded u16.
@@ -1863,7 +1884,7 @@ fn parse_netrom(
     let min_quality = to_u8(min_q_val, "netrom", "min-quality")?;
 
     let max_dest_val = require_int(children, "netrom", "max-destinations")?;
-    let max_destinations = to_u16(max_dest_val, "netrom", "max-destinations")?;
+    let max_destinations = to_nonzero_u16(max_dest_val, "netrom", "max-destinations")?;
 
     let obs_val = require_int(children, "netrom", "obsolescence-init")?;
     let obsolescence_init = to_u8(obs_val, "netrom", "obsolescence-init")?;
@@ -1881,8 +1902,8 @@ fn parse_netrom(
             })?;
 
     let paclen = match opt_int(children, "paclen") {
-        Some(v) => to_u16(v, "netrom", "paclen")?,
-        None => 236,
+        Some(v) => to_nonzero_u16(v, "netrom", "paclen")?,
+        None => DEFAULT_PACLEN,
     };
     let n2 = match opt_int(children, "n2") {
         Some(v) => to_u8(v, "netrom", "n2")?,
@@ -2563,10 +2584,10 @@ port \"vhf-il2p\" {{
         assert_eq!(netrom.broadcast_interval, Duration::from_secs(3600));
         assert_eq!(netrom.ttl, 7);
         assert_eq!(netrom.min_quality, 10);
-        assert_eq!(netrom.max_destinations, 200);
+        assert_eq!(netrom.max_destinations.get(), 200);
         assert_eq!(netrom.obsolescence_init, 6);
         assert_eq!(netrom.window, Window::new(4).unwrap());
-        assert_eq!(netrom.paclen, 236);
+        assert_eq!(netrom.paclen.get(), 236);
         assert_eq!(netrom.n2, 5);
         assert_eq!(netrom.ack_delay, Duration::from_millis(1000));
         assert_eq!(
@@ -2659,10 +2680,10 @@ port \"vhf-il2p\" {{
         assert_eq!(netrom.broadcast_interval, Duration::from_secs(3600));
         assert_eq!(netrom.ttl, 7);
         assert_eq!(netrom.min_quality, 10);
-        assert_eq!(netrom.max_destinations, 200);
+        assert_eq!(netrom.max_destinations.get(), 200);
         assert_eq!(netrom.obsolescence_init, 6);
         assert_eq!(netrom.window, Window::new(4).unwrap());
-        assert_eq!(netrom.paclen, 236);
+        assert_eq!(netrom.paclen.get(), 236);
         assert_eq!(netrom.n2, 5);
         assert_eq!(netrom.ack_delay, Duration::from_millis(1000));
         assert_eq!(

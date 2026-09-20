@@ -40,6 +40,7 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -349,7 +350,7 @@ impl Router {
             alias: setup.alias,
             obsolescence_init: config.obsolescence_init,
             min_quality: config.min_quality,
-            max_destinations: usize::from(config.max_destinations),
+            max_destinations: NonZeroUsize::from(config.max_destinations),
             inp3: config.inp3.as_ref().map(|inp3| Inp3Params {
                 max_hops: inp3.max_hops,
                 max_time: TargetTime::from_duration(inp3.max_rtt),
@@ -383,7 +384,7 @@ impl Router {
             inp3_neighbours,
             params: transport::Params {
                 window: config.window,
-                paclen: usize::from(config.paclen),
+                paclen: NonZeroUsize::from(config.paclen),
                 n2: config.n2,
                 ack_delay: config.ack_delay,
                 srtt: None,
@@ -709,7 +710,7 @@ impl Router {
     /// most of all, a broadcast being the frame most likely to be
     /// lost there.  A port that has gone leaves NET/ROM's own.
     fn broadcast_paclen(&self, port: port::Id) -> usize {
-        let netrom = self.params.paclen;
+        let netrom = self.params.paclen.get();
         self.switch.mac(port).map_or(netrom, |mac| {
             usize::from(mac.default_params().max_info_len()).min(netrom)
         })
@@ -1264,10 +1265,11 @@ mod tests {
                 broadcast_interval: Duration::from_secs(300),
                 ttl: 7,
                 min_quality: 10,
-                max_destinations,
+                max_destinations: std::num::NonZeroU16::new(max_destinations)
+                    .expect("room for one"),
                 obsolescence_init: 6,
                 window: protocol::netrom::transport::Window::new(4).expect("a window"),
-                paclen: 236,
+                paclen: std::num::NonZeroU16::new(236).unwrap(),
                 n2: 5,
                 ack_delay: Duration::from_millis(1000),
                 routes: ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"]
