@@ -6,6 +6,7 @@ pub mod callsign;
 pub use callsign::Callsign;
 
 pub mod station;
+pub mod timers;
 
 pub mod arngll;
 pub mod ax25;

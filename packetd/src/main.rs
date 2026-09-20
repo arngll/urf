@@ -31,6 +31,7 @@ mod session;
 mod sessions;
 mod subscribers;
 mod switch;
+mod timers;
 
 // tonic returns Result<Response<T>, Status>, and Status is large.
 // That is tonic's shape, not ours, and the code is generated, so the

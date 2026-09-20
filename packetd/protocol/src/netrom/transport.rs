@@ -47,6 +47,7 @@ use bytes::Bytes;
 use super::header::{ConnectAckInfo, ConnectRequestInfo, Opcode, TransportHeader};
 use crate::ax25::timer::JacobsonKarels;
 use crate::station;
+use crate::timers::TimerChange;
 
 // ---------------------------------------------------------------------------
 // Names and parameters
@@ -159,13 +160,6 @@ pub struct Params {
 pub struct Outgoing {
     pub header: TransportHeader,
     pub info: Bytes,
-}
-
-/// What becomes of a timer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TimerChange {
-    Start(Duration),
-    Stop,
 }
 
 /// At most one change per timer.

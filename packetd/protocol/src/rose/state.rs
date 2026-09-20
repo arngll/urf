@@ -28,6 +28,8 @@ use std::fmt;
 use std::num::NonZeroU8;
 use std::time::Duration;
 
+use crate::timers::TimerChange;
+
 use bytes::Bytes;
 
 use super::facility::Facilities;
@@ -105,13 +107,6 @@ pub enum State {
     AwaitingResetConfirmation,
     /// 5: a call to us the session has not yet answered.
     DeferredCallAcceptance,
-}
-
-/// A change to one timer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TimerChange {
-    Start(Duration),
-    Stop,
 }
 
 /// At most one change per timer: the state's own timer, and the idle

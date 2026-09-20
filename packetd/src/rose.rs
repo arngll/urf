@@ -34,7 +34,7 @@ use protocol::rose::facility::{Facilities, Failed, Party};
 use protocol::rose::neighbour::{MaxCalls, Neighbour};
 use protocol::rose::packet::{Cause, Lci, Packet, PacketBody};
 use protocol::rose::route::Routes;
-use protocol::rose::state::{self, Call, Closed, Indication, TimerChange};
+use protocol::rose::state::{self, Call, Closed, Indication};
 use protocol::station;
 use tracing::{debug, info, warn};
 
@@ -43,6 +43,7 @@ use crate::port;
 use crate::served::{self, Handed, Picked};
 use crate::session::{self, Attachment, NotTaken, Received, Request};
 use crate::switch::{self, Tapped};
+use crate::timers::Timers;
 
 /// A link with this much waiting for it is pressed: the sessions of
 /// the calls on it are not read until it drains.  What waits is never
@@ -186,52 +187,6 @@ enum Timer {
     T0(Via<port::Id>),
 }
 
-/// The timers by deadline, and each one's deadline.
-#[derive(Default)]
-struct Timers {
-    by_deadline: BTreeMap<(Instant, u64), Timer>,
-    of: BTreeMap<Timer, (Instant, u64)>,
-    seq: u64,
-}
-
-impl Timers {
-    fn change(&mut self, timer: Timer, change: Option<TimerChange>, now: Instant) {
-        match change {
-            Some(TimerChange::Start(after)) => {
-                self.cancel(timer);
-                self.seq += 1;
-                self.by_deadline.insert((now + after, self.seq), timer);
-                self.of.insert(timer, (now + after, self.seq));
-            }
-            Some(TimerChange::Stop) => self.cancel(timer),
-            None => {}
-        }
-    }
-
-    fn cancel(&mut self, timer: Timer) {
-        if let Some(key) = self.of.remove(&timer) {
-            self.by_deadline.remove(&key);
-        }
-    }
-
-    fn next(&self) -> Option<Instant> {
-        self.by_deadline.keys().next().map(|(at, _)| *at)
-    }
-
-    fn expired(&mut self, now: Instant) -> Vec<Timer> {
-        let mut fired = Vec::new();
-        while let Some((&key, &timer)) = self.by_deadline.iter().next() {
-            if key.0 > now {
-                break;
-            }
-            self.by_deadline.remove(&key);
-            self.of.remove(&timer);
-            fired.push(timer);
-        }
-        fired
-    }
-}
-
 struct Rose {
     switch: switch::Handle,
     address: RoseAddress,
@@ -244,7 +199,7 @@ struct Rose {
     links: BTreeMap<Via<port::Id>, Link>,
     calls: BTreeMap<CallKey, Served>,
     transits: BTreeMap<CallKey, Transit>,
-    timers: Timers,
+    timers: Timers<Timer>,
 }
 
 impl Rose {

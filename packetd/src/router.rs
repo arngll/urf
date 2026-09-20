@@ -54,7 +54,7 @@ use protocol::netrom::routing::{
     inp3_quality,
 };
 use protocol::netrom::transport::{
-    self, Circuit, CircuitId, Circuits, Demuxed, Effects, Indication, TimerChange,
+    self, Circuit, CircuitId, Circuits, Demuxed, Effects, Indication,
 };
 use protocol::station;
 use tracing::{debug, info, warn};
@@ -66,6 +66,7 @@ use crate::port;
 use crate::served::{self, Handed, Picked, Served};
 use crate::session::{self, Attachment, NotTaken, Received, Request};
 use crate::switch::{self, Tapped};
+use crate::timers::Timers;
 
 /// The most frames held for a neighbour whose link is not ready.
 const LINK_QUEUE: usize = 64;
@@ -305,74 +306,6 @@ enum Timer {
     Inp3Refresh,
 }
 
-impl Timer {
-    fn circuit(self) -> Option<(CircuitId, u8)> {
-        match self {
-            Self::T1(id) => Some((id, 1)),
-            Self::T2(id) => Some((id, 2)),
-            Self::Broadcast | Self::Inp3Negative | Self::Inp3Positive | Self::Inp3Refresh => None,
-        }
-    }
-}
-
-/// The timers, by deadline, with a way back from a circuit's to its
-/// deadline so it can be stopped or moved.
-#[derive(Default)]
-struct Timers {
-    by_deadline: BTreeMap<(Instant, u64), Timer>,
-    of_circuit: BTreeMap<(CircuitId, u8), (Instant, u64)>,
-    seq: u64,
-}
-
-impl Timers {
-    fn set(&mut self, timer: Timer, at: Instant) {
-        self.cancel(timer);
-        self.seq += 1;
-        self.by_deadline.insert((at, self.seq), timer);
-        if let Some(key) = timer.circuit() {
-            self.of_circuit.insert(key, (at, self.seq));
-        }
-    }
-
-    fn cancel(&mut self, timer: Timer) {
-        match timer.circuit() {
-            Some(key) => {
-                if let Some(deadline) = self.of_circuit.remove(&key) {
-                    self.by_deadline.remove(&deadline);
-                }
-            }
-            None => self.by_deadline.retain(|_, t| *t != timer),
-        }
-    }
-
-    fn change(&mut self, timer: Timer, change: Option<TimerChange>, now: Instant) {
-        match change {
-            Some(TimerChange::Start(after)) => self.set(timer, now + after),
-            Some(TimerChange::Stop) => self.cancel(timer),
-            None => {}
-        }
-    }
-
-    fn next(&self) -> Option<Instant> {
-        self.by_deadline.keys().next().map(|(at, _)| *at)
-    }
-
-    fn expired(&mut self, now: Instant) -> Vec<Timer> {
-        let mut fired = Vec::new();
-        while let Some((&(at, seq), &timer)) = self.by_deadline.iter().next() {
-            if at > now {
-                break;
-            }
-            self.by_deadline.remove(&(at, seq));
-            if let Some(key) = timer.circuit() {
-                self.of_circuit.remove(&key);
-            }
-            fired.push(timer);
-        }
-        fired
-    }
-}
-
 struct Router {
     switch: switch::Handle,
     node: station::Id,
@@ -389,7 +322,7 @@ struct Router {
     circuits: Circuits,
     links: BTreeMap<Via<port::Id>, Link>,
     served: BTreeMap<CircuitId, Served>,
-    timers: Timers,
+    timers: Timers<Timer>,
     tap: crossbeam_channel::Receiver<Tapped>,
     commands: crossbeam_channel::Receiver<Command>,
     nodes_heard: tokio::sync::mpsc::Receiver<Datagram>,
@@ -1396,10 +1329,6 @@ fn peer_of(probe: &Probe, transport: u32) -> Peer {
 mod tests {
     use super::*;
 
-    fn id(s: &str) -> CircuitId {
-        CircuitId::new(s.len() as u8, 1)
-    }
-
     fn test_mac(
         name: &str,
         max_info_len: u16,
@@ -1702,28 +1631,5 @@ mod tests {
                 frame.info().len()
             );
         }
-    }
-
-    #[test]
-    fn timers_fire_in_deadline_order_and_a_circuits_timer_is_replaced_or_stopped() {
-        let mut timers = Timers::default();
-        let now = Instant::now();
-        timers.set(Timer::Broadcast, now + Duration::from_secs(10));
-        timers.set(Timer::T1(id("a")), now + Duration::from_secs(3));
-        timers.set(Timer::T2(id("a")), now + Duration::from_secs(1));
-        assert_eq!(timers.next(), Some(now + Duration::from_secs(1)));
-        // Set again: moved, not doubled.
-        timers.set(Timer::T1(id("a")), now + Duration::from_secs(2));
-        assert_eq!(timers.by_deadline.len(), 3);
-        timers.change(Timer::T2(id("a")), Some(TimerChange::Stop), now);
-        assert_eq!(timers.by_deadline.len(), 2);
-        assert_eq!(
-            timers.expired(now + Duration::from_secs(5)),
-            vec![Timer::T1(id("a"))]
-        );
-        assert_eq!(timers.next(), Some(now + Duration::from_secs(10)));
-        timers.change(Timer::Broadcast, Some(TimerChange::Stop), now);
-        assert_eq!(timers.next(), None);
-        assert!(timers.of_circuit.is_empty());
     }
 }
