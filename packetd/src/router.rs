@@ -113,6 +113,10 @@ pub(crate) enum Routing {
     Inp3,
 }
 
+/// No way to the node: the circuit was not placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NoRoute;
+
 enum Command {
     /// A circuit to `node` for `user`; what becomes of it is said on
     /// the attachment, and whose word the route is on `routing`.
@@ -120,7 +124,7 @@ enum Command {
         node: station::Id,
         user: station::Id,
         session: Attachment,
-        routing: tokio::sync::oneshot::Sender<Option<Routing>>,
+        routing: tokio::sync::oneshot::Sender<Result<Routing, NoRoute>>,
     },
     Advertise {
         callsign: station::Id,
@@ -182,7 +186,7 @@ impl Handle {
     ) -> Result<
         (
             session::Session,
-            tokio::sync::oneshot::Receiver<Option<Routing>>,
+            tokio::sync::oneshot::Receiver<Result<Routing, NoRoute>>,
         ),
         NoRouter,
     > {
@@ -893,7 +897,7 @@ impl Router {
                         .switch
                         .answers_at(&crate::listener::Address::Station(node))
                 {
-                    let _ = routing.send(Some(Routing::Netrom));
+                    let _ = routing.send(Ok(Routing::Netrom));
                     let me = self.node;
                     info!(%node, %user, "a circuit to ourselves, over the loopback");
                     crate::loopback::hand_over(&self.switch, session, node, |s| {
@@ -908,16 +912,15 @@ impl Router {
                     });
                     return;
                 }
-                let hop = self.table.hop(node);
-                let _ = routing.send(hop.map(|hop| match hop {
+                let Some(hop) = self.table.hop(node) else {
+                    info!(%node, %user, "no route for a circuit");
+                    let _ = routing.send(Err(NoRoute));
+                    return;
+                };
+                let _ = routing.send(Ok(match hop {
                     Hop::Inp3(_) => Routing::Inp3,
                     Hop::Netrom(_) => Routing::Netrom,
                 }));
-                if hop.is_none() {
-                    info!(%node, %user, "no route for a circuit");
-                    session.send_closed(session::Closed::NoRoute);
-                    return;
-                }
                 let (id, effects) =
                     self.circuits
                         .connect(node, user, self.node, self.params.clone());
@@ -1588,7 +1591,7 @@ mod tests {
 
         assert_eq!(
             routed.blocking_recv().expect("the caller is answered"),
-            Some(Routing::Netrom),
+            Ok(Routing::Netrom),
             "a loopback circuit is a NET/ROM circuit like any other"
         );
 

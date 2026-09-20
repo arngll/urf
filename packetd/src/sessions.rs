@@ -1407,8 +1407,12 @@ impl Service {
         };
         // Whose word the route is: the router says before it sends.
         let protocol = match routed.await {
-            Ok(Some(router::Routing::Inp3)) => usession::Protocol::Inp3,
-            _ => usession::Protocol::Netrom,
+            Ok(Ok(router::Routing::Inp3)) => usession::Protocol::Inp3,
+            Ok(Ok(router::Routing::Netrom)) => usession::Protocol::Netrom,
+            Ok(Err(router::NoRoute)) => {
+                return refused(FailureReason::NoRoute, format!("no route to {dst}"));
+            }
+            Err(_) => return refused(FailureReason::Unspecified, "the router is gone"),
         };
         self.placed(
             Placed {
@@ -3894,7 +3898,7 @@ mod tests {
             panic!("expected Failed, got {:?}", first.message);
         };
         assert_eq!(failed.reason, FailureReason::NoRoute as i32);
-        assert_eq!(failed.detail, "");
+        assert_eq!(failed.detail, "no route to NOBODY");
         // And the table says so too.
         let routes = on_a.routes(RoutesRequest {}).await.unwrap().into_inner();
         assert!(routes.destinations.is_empty());
