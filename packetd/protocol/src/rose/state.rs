@@ -631,14 +631,7 @@ impl Call {
 
     /// Whether `nr` acknowledges something between V(A) and V(S).
     fn valid_nr(&self, nr: u8) -> bool {
-        let mut vc = self.va;
-        while vc != self.vs {
-            if nr == vc {
-                return true;
-            }
-            vc = (vc + 1) % MODULUS;
-        }
-        nr == self.vs
+        nr.wrapping_sub(self.va) % MODULUS <= self.vs.wrapping_sub(self.va) % MODULUS
     }
 
     /// Everything up to `nr` is acknowledged (rose_frames_acked).
