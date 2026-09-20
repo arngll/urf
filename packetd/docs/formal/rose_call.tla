@@ -32,10 +32,12 @@ EXTENDS Integers, FiniteSets
 
 CONSTANTS
     Window,     \* frames unacknowledged at once, 1 to 7
-    MaxEvents   \* bound on total events
+    MaxEvents,  \* bound on total events
+    MaxRejects  \* REJs in a row with nothing acknowledged before a reset
 
 ASSUME Window >= 1 /\ Window <= 7
 ASSUME MaxEvents >= 1
+ASSUME MaxRejects >= 1
 
 States == {"Ready", "AwaitingCallAccepted", "AwaitingClearConfirmation",
            "DataTransfer", "AwaitingResetConfirmation", "DeferredCallAcceptance"}
@@ -50,12 +52,13 @@ VARIABLES
     ack_pending,    \* an acknowledgment waits for data to ride on
     goodbye,        \* the session has said goodbye and the clear waits
     timer,          \* the state's timer runs: T1, T2, T3 or the hold-back
+    rejects,        \* REJ-driven resends in a row with nothing acknowledged since
     vr,             \* V(R): the next expected from the far end
     peer_vs,        \* the far end has sent 0..peer_vs-1
     events
 
 vars == <<state, vs, va, outbox, peer_busy, own_busy, ack_pending, timer,
-          goodbye, vr, peer_vs, events>>
+          rejects, goodbye, vr, peer_vs, events>>
 
 Hold == vs - va
 
@@ -68,6 +71,7 @@ Init ==
     /\ peer_busy = FALSE /\ own_busy = FALSE /\ ack_pending = FALSE
     /\ timer = (state = "AwaitingCallAccepted")
     /\ goodbye = FALSE
+    /\ rejects = 0
     /\ vr = 0 /\ peer_vs = 0
     /\ events = 0
 
@@ -111,11 +115,13 @@ Accept ==
     /\ state' = "DataTransfer"
     /\ KickIn("DataTransfer", peer_busy, outbox, Hold)
     /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr, peer_vs>>
+    /\ UNCHANGED rejects
 
 Clear ==
     /\ state \in {"AwaitingCallAccepted", "DataTransfer", "AwaitingResetConfirmation", "DeferredCallAcceptance"}
     /\ Tick
     /\ Clearing
+    /\ UNCHANGED rejects
 
 \* The session's goodbye: the clear waits on what it wrote, and goes
 \* at once when the far end owes nothing.
@@ -128,6 +134,7 @@ Goodbye ==
             /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy,
                            ack_pending, timer, vr, peer_vs>>
        ELSE Clearing
+    /\ UNCHANGED rejects
 
 \* The far end has acknowledged what the goodbye waited on.
 GoodbyeClears ==
@@ -136,6 +143,7 @@ GoodbyeClears ==
     /\ Owed = 0
     /\ Tick
     /\ Clearing
+    /\ UNCHANGED rejects
 
 SessionSend ==
     /\ ~goodbye
@@ -143,6 +151,7 @@ SessionSend ==
     /\ Tick
     /\ KickIn(state, peer_busy, outbox + 1, Hold)
     /\ UNCHANGED <<state, va, peer_busy, own_busy, goodbye, vr, peer_vs>>
+    /\ UNCHANGED rejects
 
 Room ==
     /\ state = "DataTransfer"
@@ -153,6 +162,7 @@ Room ==
     /\ ack_pending' = FALSE
     /\ timer' = FALSE
     /\ UNCHANGED <<state, vs, va, outbox, peer_busy, goodbye, vr, peer_vs>>
+    /\ UNCHANGED rejects
 
 \* --- the far end ---
 
@@ -162,18 +172,21 @@ PeerAccept ==
     /\ state' = "DataTransfer"
     /\ KickIn("DataTransfer", peer_busy, outbox, Hold)
     /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr, peer_vs>>
+    /\ UNCHANGED rejects
 
 PeerClear ==
     /\ state # "Ready"
     /\ Tick
     /\ End
     /\ UNCHANGED <<va, vr, peer_vs>>
+    /\ UNCHANGED rejects
 
 PeerClearConfirm ==
     /\ state = "AwaitingClearConfirmation"
     /\ Tick
     /\ End
     /\ UNCHANGED <<va, vr, peer_vs>>
+    /\ UNCHANGED rejects
 
 \* RR or RNR naming something we sent, or the next number.
 PeerAck ==
@@ -181,6 +194,7 @@ PeerAck ==
     /\ Tick
     /\ \E nr \in va..vs, busy \in BOOLEAN :
         /\ va' = nr
+        /\ rejects' = IF nr > va THEN 0 ELSE rejects
         /\ peer_busy' = busy
         /\ IF ~busy
            THEN LET room == Window - (vs - nr) IN
@@ -198,7 +212,7 @@ PeerData ==
     /\ Tick
     /\ peer_vs' = peer_vs + 1
     /\ vr' = vr + 1
-    /\ \E nr \in va..vs : va' = nr
+    /\ \E nr \in va..vs : va' = nr /\ rejects' = (IF nr > va THEN 0 ELSE rejects)
     /\ peer_busy' = FALSE
     \* The window full is acknowledged now, else on the hold-back.
     /\ LET owed == (vr' - vr) IN
@@ -219,7 +233,34 @@ BadNr ==
     /\ outbox' = outbox + Hold /\ vs' = va
     /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
     /\ timer' = TRUE
+    /\ rejects' = 0
     /\ UNCHANGED <<va, goodbye, vr, peer_vs>>
+
+\* A REJ naming something we sent, or the next number: what is not
+\* acknowledged goes again, at once as far as the window allows.  At
+\* most MaxRejects times in a row with nothing acknowledged since:
+\* past that it is a reset, as BadNr is, the far end not following
+\* the sequence at all (ukza-1nl.27; the code's bound is the modulus).
+PeerRej ==
+    /\ state = "DataTransfer"
+    /\ Tick
+    /\ \E nr \in va..vs :
+        LET r == IF nr > va THEN 0 ELSE rejects IN
+        IF r >= MaxRejects
+        THEN /\ state' = "AwaitingResetConfirmation"
+             /\ va' = nr /\ vs' = nr /\ outbox' = outbox + (vs - nr)
+             /\ rejects' = 0
+             /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
+             /\ timer' = TRUE
+        ELSE LET queued == outbox + (vs - nr) IN
+             LET n == IF queued < Window THEN queued ELSE Window IN
+             /\ va' = nr /\ vs' = nr + n /\ outbox' = queued - n
+             /\ rejects' = r + 1
+             /\ peer_busy' = FALSE
+             /\ ack_pending' = (ack_pending /\ n = 0)
+             /\ timer' = (ack_pending /\ n = 0)
+             /\ UNCHANGED <<state, own_busy>>
+    /\ UNCHANGED <<goodbye, vr, peer_vs>>
 
 \* The far end's reset while we are in Data Transfer: confirmed,
 \* everything unacknowledged goes again, at once as far as the
@@ -233,6 +274,7 @@ PeerReset ==
        /\ outbox' = queued - n
     /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
     /\ timer' = FALSE
+    /\ rejects' = 0
     /\ UNCHANGED <<state, va, goodbye, vr, peer_vs>>
 
 \* Our reset is confirmed, or the far end resets too: Data Transfer,
@@ -246,6 +288,7 @@ PeerResetConfirm ==
        /\ outbox' = outbox - n
     /\ ack_pending' = FALSE
     /\ timer' = FALSE
+    /\ rejects' = 0
     /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr, peer_vs>>
 
 \* --- the timers ---
@@ -264,6 +307,7 @@ TimerExpired ==
             /\ timer' = FALSE
             /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy, goodbye,
                            vr, peer_vs>>
+    /\ UNCHANGED rejects
 
 Next ==
     \/ Accept
@@ -277,6 +321,7 @@ Next ==
     \/ PeerClearConfirm
     \/ PeerAck
     \/ PeerData
+    \/ PeerRej
     \/ BadNr
     \/ PeerReset
     \/ PeerResetConfirm
@@ -294,6 +339,7 @@ TypeOK ==
     /\ peer_busy \in BOOLEAN /\ own_busy \in BOOLEAN
     /\ ack_pending \in BOOLEAN /\ timer \in BOOLEAN
     /\ goodbye \in BOOLEAN
+    /\ rejects \in 0..MaxRejects
 
 WindowHolds == Hold <= Window
 
@@ -313,6 +359,9 @@ TimerFitsState ==
 
 ClosedIsFinal == state = "Ready" => (outbox = 0 /\ Hold = 0 /\ ~timer)
 
+\* A REJ is answered at once only MaxRejects times in a row.
+RejectsBounded == rejects <= MaxRejects
+
 \* A goodbye waits only where there is something to wait for.
 GoodbyeOnlyWhileACallIsUp ==
     goodbye => state \in {"DataTransfer", "AwaitingResetConfirmation"}
@@ -324,6 +373,7 @@ NothingIsTakenAfterAGoodbye ==
 
 SafetyInvariant ==
     /\ TypeOK
+    /\ RejectsBounded
     /\ GoodbyeOnlyWhileACallIsUp
     /\ WindowHolds
     /\ DataOnlyInTransfer
