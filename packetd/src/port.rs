@@ -9,12 +9,13 @@
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
 
 use std::collections::BTreeMap;
-use std::num::{NonZeroU16, NonZeroU32};
+use std::num::{NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use lru::LruCache;
 use tracing::{info, warn};
 
 use protocol::ax25::state::NegotiatedParams;
@@ -438,26 +439,23 @@ pub(crate) struct Port {
     /// Shutdown flag (set by signal handler).
     shutdown: Arc<AtomicBool>,
     /// How each station was last heard on this port, so that a frame
-    /// to it goes out the same way.
-    heard: BTreeMap<station::Id, Heard>,
-    /// Counts the frames heard, so the oldest entry can be told.
-    heard_seq: u64,
+    /// to it goes out the same way; the station heard longest ago is
+    /// forgotten when the memory is full.
+    heard: LruCache<station::Id, Heard>,
 }
 
 /// How a station was last heard: the modulation and framing the
-/// modem reported (proto i32 values, zero where it did not say), and
-/// when, as a count of frames heard.
+/// modem reported (proto i32 values, zero where it did not say).
 struct Heard {
     modulation: i32,
     framing: i32,
-    seq: u64,
 }
 
 /// How often to check the shutdown flag when the select loop is idle.
 const SHUTDOWN_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// How many stations a port remembers hearing, and how.
-const HEARD_STATIONS: usize = 256;
+const HEARD_STATIONS: NonZeroUsize = NonZeroUsize::new(256).unwrap();
 
 // ---------------------------------------------------------------------------
 // Construction
@@ -520,8 +518,7 @@ impl Port {
             switch: switch_port.switch,
             port_rx: switch_port.port_rx,
             shutdown,
-            heard: BTreeMap::new(),
-            heard_seq: 0,
+            heard: LruCache::new(HEARD_STATIONS),
         }
     }
 
@@ -538,24 +535,13 @@ impl Port {
         let Ok(addressed) = protocol::ax25::Addressed::parse(&frame.payload) else {
             return;
         };
-        self.heard_seq += 1;
-        self.heard.insert(
+        self.heard.put(
             *addressed.src_id(),
             Heard {
                 modulation: frame.modulation,
                 framing: frame.framing,
-                seq: self.heard_seq,
             },
         );
-        if self.heard.len() > HEARD_STATIONS
-            && let Some(oldest) = self
-                .heard
-                .iter()
-                .min_by_key(|(_, h)| h.seq)
-                .map(|(id, _)| *id)
-        {
-            self.heard.remove(&oldest);
-        }
     }
 
     /// How to send `bytes`: the way the station it is addressed to
@@ -564,7 +550,7 @@ impl Port {
     fn how_to_send(&self, bytes: &[u8]) -> (i32, i32) {
         let heard = protocol::ax25::Addressed::parse(bytes)
             .ok()
-            .and_then(|addressed| self.heard.get(addressed.dst_id()));
+            .and_then(|addressed| self.heard.peek(addressed.dst_id()));
         let (modulation, framing) = self
             .transmission
             .map_or((UNSPECIFIED, UNSPECIFIED), |(modulation, framing)| {
@@ -1037,7 +1023,7 @@ mod tests {
     }
 
     fn test_port_channels() -> (Port, TestChannels) {
-        let (in_tx, in_rx) = crossbeam_channel::bounded(HEARD_STATIONS + 16);
+        let (in_tx, in_rx) = crossbeam_channel::bounded(HEARD_STATIONS.get() + 16);
         let (out_tx, out_rx) = tokio::sync::mpsc::channel(16);
 
         // Build a switch::Handle with a port transmit channel.
@@ -1203,7 +1189,7 @@ mod tests {
     fn the_stations_a_port_remembers_hearing_are_bounded() {
         let (mut port, mut ch) = test_port_channels();
         heard(&ch._in_tx, "N7LEM", 1, 3);
-        for n in 0..HEARD_STATIONS {
+        for n in 0..HEARD_STATIONS.get() {
             heard(&ch._in_tx, &format!("K{n:05}"), 1, 2);
         }
         drop(std::mem::replace(
