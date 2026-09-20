@@ -17,8 +17,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use tracing::{info, warn};
 
-use protocol::ax25::Modulus;
-use protocol::ax25::state::{NegotiatedParams, WindowSize};
+use protocol::ax25::state::NegotiatedParams;
 use protocol::hamaddr::HamAddr;
 use protocol::station;
 
@@ -174,13 +173,12 @@ impl Mac {
             digipeat_ids: config.digipeat_aliases.clone(),
             digipeat_to: config.digipeat_to,
             default_params: NegotiatedParams::from_config(
-                WindowSize::new(config.ax25.window_size, Modulus::Mod8)
-                    .expect("configured window_size out of range"),
-                config.ax25.max_frame_size,
+                config.ax25.window_size,
+                config.ax25.max_frame_size.get(),
                 config.ax25.t1,
                 config.ax25.t2,
                 config.ax25.t3,
-                config.ax25.n2,
+                config.ax25.n2.get(),
                 config.ax25.xid_retries,
             ),
             baud_rate: config.medium.rate(),
@@ -671,6 +669,8 @@ impl Port {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use protocol::ax25::Modulus;
+    use protocol::ax25::state::WindowSize;
     use std::collections::BTreeMap;
     use std::sync::Arc;
 

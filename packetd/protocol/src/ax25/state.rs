@@ -312,7 +312,7 @@ pub struct WindowSize(u8);
 impl WindowSize {
     /// Create a validated window size.  Returns `None` if `value` is
     /// 0 or exceeds the modulus limit.
-    pub fn new(value: u8, modulus: Modulus) -> Option<Self> {
+    pub const fn new(value: u8, modulus: Modulus) -> Option<Self> {
         if value == 0 || value > modulus.max_window() {
             None
         } else {

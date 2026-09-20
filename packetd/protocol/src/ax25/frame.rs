@@ -73,7 +73,7 @@ impl Modulus {
     }
 
     /// Maximum window size for this modulus: 7 or 127.
-    pub fn max_window(self) -> u8 {
+    pub const fn max_window(self) -> u8 {
         match self {
             Self::Mod8 => 7,
             Self::Mod128 => 127,
