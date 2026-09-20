@@ -583,7 +583,7 @@ impl Link {
                     ControlField::U {
                         kind: UnnumberedKind::Xid,
                         ..
-                    } if frame.dst.c_or_h && !frame.src.c_or_h => {
+                    } if frame.command_response() == CommandResponse::Command => {
                         // The peer's proposal on a live link, answered.
                         // Nothing of ours is ever out here: 6.3.2 has
                         // the negotiation happen before the connection
@@ -2412,7 +2412,7 @@ mod tests {
     /// The same frame, as a DAMA master sends it: the low reserved bit
     /// of its source address clear.
     fn as_master(mut frame: Frame) -> Frame {
-        frame.src.reserved = 0b10;
+        frame.path.src.reserved = 0b10;
         frame
     }
 

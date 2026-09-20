@@ -698,19 +698,166 @@ pub enum CommandResponse {
 // Frame
 // ---------------------------------------------------------------------------
 
-/// A parsed AX.25 frame.
+/// The address field of an AX.25 frame: whom it is for, whom it is
+/// from, and the digipeaters between, in the order it visits them.
 ///
-/// Destination and source are `WireId` values; zero or more digipeater
-/// entries follow.  The `control` field identifies the frame class (I/S/U),
-/// and I and UI frames have a `Pid` and optional info payload.
+/// The addresses come first on the wire and read the same under
+/// either modulus, so a [`Frame`] and an [`Addressed`] hold the same
+/// path; what differs is how much of the rest has been read.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Frame {
+pub struct Path {
     /// Destination address subfield.
     pub(crate) dst: WireId,
     /// Source address subfield.
     pub(crate) src: WireId,
     /// Digipeater address subfields (0–8 per spec, but we accept any count).
     pub(crate) digipeaters: Vec<WireId>,
+}
+
+impl Path {
+    /// A command's path: dst C=1, src C=0, no digipeaters.
+    pub(crate) fn command(dst: station::Id, src: station::Id) -> Self {
+        Self {
+            dst: WireId::new(dst, true),
+            src: WireId::new(src, false),
+            digipeaters: vec![],
+        }
+    }
+
+    /// A response's path: dst C=0, src C=1, no digipeaters.
+    pub(crate) fn response(dst: station::Id, src: station::Id) -> Self {
+        Self {
+            dst: WireId::new(dst, false),
+            src: WireId::new(src, true),
+            digipeaters: vec![],
+        }
+    }
+
+    /// Parse the address field: destination, source, digipeaters.  A
+    /// frame that ends inside them is too short at `whole`, its
+    /// length.
+    fn parse(input: &mut &[u8], whole: usize) -> Result<Self, Error> {
+        // Destination address (extension bit must be clear — more addresses follow).
+        let (dst, dst_ext) = parse_address(input, whole)?;
+        if dst_ext {
+            return Err(Error::TooShort(whole));
+        }
+
+        // Source address.
+        let (src, src_ext) = parse_address(input, whole)?;
+
+        // Digipeater chain: read until extension bit is set.
+        let mut digipeaters = Vec::new();
+        if !src_ext {
+            loop {
+                let (digi, ext) = parse_address(input, whole).map_err(|e| match e {
+                    // Running out of input during digipeater chain = unterminated.
+                    Error::TooShort(_) => Error::UnterminatedAddressChain,
+                    other => other,
+                })?;
+                digipeaters.push(digi);
+                if ext {
+                    break;
+                }
+            }
+        }
+        Ok(Self {
+            dst,
+            src,
+            digipeaters,
+        })
+    }
+
+    /// How many bytes [`encode`](Self::encode) gives.
+    fn encoded_len(&self) -> usize {
+        (2 + self.digipeaters.len()) * 7
+    }
+
+    /// The address field as it goes on the wire: the extension bit
+    /// set on the last address only.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.encoded_len());
+        out.extend_from_slice(&self.dst.encode(false));
+        out.extend_from_slice(&self.src.encode(self.digipeaters.is_empty()));
+        for (i, digi) in self.digipeaters.iter().enumerate() {
+            out.extend_from_slice(&digi.encode(i + 1 == self.digipeaters.len()));
+        }
+        out
+    }
+
+    /// Destination station identity.
+    pub fn dst_id(&self) -> &station::Id {
+        &self.dst.id
+    }
+
+    /// Source station identity.
+    pub fn src_id(&self) -> &station::Id {
+        &self.src.id
+    }
+
+    /// The digipeaters, in order.
+    pub fn digipeaters(&self) -> Vec<station::Id> {
+        self.digipeaters.iter().map(|d| d.id).collect()
+    }
+
+    /// Go by way of `via`, in the order given.
+    ///
+    /// Every hop is unrepeated: the H bit belongs to whoever repeats
+    /// it.
+    pub fn through(&mut self, via: &[station::Id]) {
+        self.digipeaters = via.iter().map(|id| WireId::new(*id, false)).collect();
+    }
+
+    /// Whether every digipeater has repeated the frame, or there are
+    /// none.
+    pub fn complete(&self) -> bool {
+        self.digipeaters.iter().all(|d| d.c_or_h)
+    }
+
+    /// Whether the frame reached here through a digipeater: some hop
+    /// has been repeated.
+    pub fn digipeated(&self) -> bool {
+        self.digipeaters.iter().any(|d| d.c_or_h)
+    }
+
+    /// Mark the next hop repeated, if it is one of `our_ids`, and
+    /// say which it was; `None` leaves the path as it was, and the
+    /// frame is not ours to repeat.
+    pub fn repeat(&mut self, our_ids: &[station::Id]) -> Option<station::Id> {
+        let next = self.digipeaters.iter_mut().find(|d| !d.c_or_h)?;
+        if !our_ids.contains(&next.id) {
+            return None;
+        }
+        next.c_or_h = true;
+        Some(next.id)
+    }
+
+    /// The command/response bit, read from the C bits of the addresses.
+    pub fn command_response(&self) -> CommandResponse {
+        match (self.dst.c_or_h, self.src.c_or_h) {
+            (true, false) => CommandResponse::Command,
+            (false, true) => CommandResponse::Response,
+            _ => CommandResponse::OldVersion,
+        }
+    }
+
+    /// Whether a DAMA master sent the frame, which its source address
+    /// says: a master clears the low reserved bit of its SSID byte,
+    /// where every other station sets both (ukza-aqi.23).
+    pub fn from_dama_master(&self) -> bool {
+        self.src.reserved & 0b01 == 0
+    }
+}
+
+/// A parsed AX.25 frame.
+///
+/// The [`Path`] says whom it is for and from; the `control` field
+/// identifies the frame class (I/S/U), and I and UI frames have a
+/// `Pid` and optional info payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    /// The address field.
+    pub(crate) path: Path,
     /// Control field (I, S, or U).
     pub(crate) control: ControlField,
     /// Protocol identifier (present for I and UI frames).
@@ -720,13 +867,14 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// Address this frame through `path`, in the order it visits the
-    /// digipeaters.
-    ///
-    /// Every hop is unrepeated: the H bit belongs to whoever repeats
-    /// it.
-    pub fn through(&mut self, path: &[station::Id]) {
-        self.digipeaters = path.iter().map(|id| WireId::new(*id, false)).collect();
+    /// The address field.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Address this frame through `via`, as [`Path::through`] does.
+    pub fn through(&mut self, via: &[station::Id]) {
+        self.path.through(via);
     }
 
     /// Parse raw bytes (after HDLC deframing) as a mod-8 frame.
@@ -746,15 +894,8 @@ impl Frame {
 
     /// Encode the frame back to bytes.
     pub fn encode(&self) -> Vec<u8> {
-        let n_addrs = 2 + self.digipeaters.len();
-        let mut out = Vec::with_capacity(n_addrs * 7 + 1 + 1 + self.info.len());
-
-        out.extend_from_slice(&self.dst.encode(false));
-        out.extend_from_slice(&self.src.encode(self.digipeaters.is_empty()));
-        for (i, digi) in self.digipeaters.iter().enumerate() {
-            out.extend_from_slice(&digi.encode(i + 1 == self.digipeaters.len()));
-        }
-
+        let mut out = Vec::with_capacity(self.path.encoded_len() + 2 + self.info.len());
+        out.extend_from_slice(&self.path.encode());
         match self.control {
             ControlField::I { ns, .. } | ControlField::S { nr: ns, .. }
                 if ns.modulus() == Modulus::Mod128 =>
@@ -772,16 +913,15 @@ impl Frame {
         out
     }
 
-    /// Derive the command/response classification from the C bits of the
-    /// destination and source address subfields.
+    /// The command/response classification, from the addresses' C bits.
     pub fn command_response(&self) -> CommandResponse {
-        command_response(&self.dst, &self.src)
+        self.path.command_response()
     }
 
     /// Whether a DAMA master sent this frame: what its source address
     /// says (ukza-aqi.23).
     pub fn from_dama_master(&self) -> bool {
-        from_dama_master(&self.src)
+        self.path.from_dama_master()
     }
 
     /// Whether the frame is a poll: a command with P set, which is
@@ -808,16 +948,14 @@ impl Frame {
     /// The same frame, as a DAMA master sends it: its source address
     /// says so (ukza-aqi.23).
     pub fn as_dama_master(mut self) -> Self {
-        self.src.reserved &= !0b01;
+        self.path.src.reserved &= !0b01;
         self
     }
 
     /// Build a command U-frame (dst C=1, src C=0).
     pub fn command_u(dst: station::Id, src: station::Id, kind: UnnumberedKind, poll: Poll) -> Self {
         Self {
-            dst: WireId::new(dst, true),
-            src: WireId::new(src, false),
-            digipeaters: vec![],
+            path: Path::command(dst, src),
             control: ControlField::U {
                 kind,
                 poll_final: PollFinal::Poll(poll),
@@ -835,9 +973,7 @@ impl Frame {
         final_bit: Final,
     ) -> Self {
         Self {
-            dst: WireId::new(dst, false),
-            src: WireId::new(src, true),
-            digipeaters: vec![],
+            path: Path::response(dst, src),
             control: ControlField::U {
                 kind,
                 poll_final: PollFinal::Final(final_bit),
@@ -869,9 +1005,7 @@ impl Frame {
     ) -> Self {
         debug_assert_eq!(ns.modulus(), nr.modulus());
         Self {
-            dst: WireId::new(dst, true),
-            src: WireId::new(src, false),
-            digipeaters: vec![],
+            path: Path::command(dst, src),
             control: ControlField::I { ns, nr, poll },
             pid: Some(pid),
             info: Bytes::copy_from_slice(info),
@@ -887,9 +1021,7 @@ impl Frame {
         final_bit: Final,
     ) -> Self {
         Self {
-            dst: WireId::new(dst, false),
-            src: WireId::new(src, true),
-            digipeaters: vec![],
+            path: Path::response(dst, src),
             control: ControlField::S {
                 kind,
                 nr,
@@ -909,9 +1041,7 @@ impl Frame {
         poll: Poll,
     ) -> Self {
         Self {
-            dst: WireId::new(dst, true),
-            src: WireId::new(src, false),
-            digipeaters: vec![],
+            path: Path::command(dst, src),
             control: ControlField::S {
                 kind,
                 nr,
@@ -924,12 +1054,12 @@ impl Frame {
 
     /// Destination station identity.
     pub fn dst_id(&self) -> &station::Id {
-        &self.dst.id
+        self.path.dst_id()
     }
 
     /// Source station identity.
     pub fn src_id(&self) -> &station::Id {
-        &self.src.id
+        self.path.src_id()
     }
 
     /// The control field.
@@ -937,19 +1067,16 @@ impl Frame {
         &self.control
     }
 
-    /// The information field payload.
     /// The PID, on an I or UI frame.
     pub fn pid(&self) -> Option<Pid> {
         self.pid
     }
 
+    /// The information field payload.
     pub fn info(&self) -> &Bytes {
         &self.info
     }
 
-    /// Add digipeater addresses to this frame (builder-style).
-    ///
-    /// Each ID starts unrepeated (H=0).
     /// A UI frame: `info` under `pid`, from `src` to `dst` by way of
     /// `via`, as a datagram goes.
     pub fn ui(
@@ -968,18 +1095,18 @@ impl Frame {
 
     /// The digipeaters, in order.
     pub fn digipeaters(&self) -> Vec<station::Id> {
-        self.digipeaters.iter().map(|d| d.id).collect()
+        self.path.digipeaters()
     }
 
-    pub fn with_digipeaters(mut self, ids: &[station::Id]) -> Self {
-        self.through(ids);
+    /// This frame, by way of `via`, as [`Path::through`] has it.
+    pub fn with_digipeaters(mut self, via: &[station::Id]) -> Self {
+        self.through(via);
         self
     }
 
-    /// Returns `true` if the digipeater path is fully traversed
-    /// (all entries have H=1, or no entries exist).
+    /// Whether the digipeater path is fully traversed.
     pub fn path_complete(&self) -> bool {
-        self.digipeaters.iter().all(|d| d.c_or_h)
+        self.path.complete()
     }
 }
 
@@ -1002,55 +1129,6 @@ fn parse_address(input: &mut &[u8], whole: usize) -> Result<(WireId, bool), Erro
         .ok_or(Error::TooShort(whole))?;
     *input = rest;
     WireId::decode(bytes).map_err(Error::Address)
-}
-
-/// Whether a DAMA master sent the frame, which its source address
-/// says: a master clears the low reserved bit of its SSID byte, where
-/// every other station sets both (ukza-aqi.23).
-fn from_dama_master(src: &WireId) -> bool {
-    src.reserved & 0b01 == 0
-}
-
-/// The command/response bit, read from the C bits of the addresses.
-fn command_response(dst: &WireId, src: &WireId) -> CommandResponse {
-    match (dst.c_or_h, src.c_or_h) {
-        (true, false) => CommandResponse::Command,
-        (false, true) => CommandResponse::Response,
-        _ => CommandResponse::OldVersion,
-    }
-}
-
-/// Parse the address field: destination, source, digipeaters.  A
-/// frame that ends inside them is too short at `whole`, its length.
-fn parse_addresses(
-    input: &mut &[u8],
-    whole: usize,
-) -> Result<(WireId, WireId, Vec<WireId>), Error> {
-    // Destination address (extension bit must be clear — more addresses follow).
-    let (dst, dst_ext) = parse_address(input, whole)?;
-    if dst_ext {
-        return Err(Error::TooShort(whole));
-    }
-
-    // Source address.
-    let (src, src_ext) = parse_address(input, whole)?;
-
-    // Digipeater chain: read until extension bit is set.
-    let mut digipeaters = Vec::new();
-    if !src_ext {
-        loop {
-            let (digi, ext) = parse_address(input, whole).map_err(|e| match e {
-                // Running out of input during digipeater chain = unterminated.
-                Error::TooShort(_) => Error::UnterminatedAddressChain,
-                other => other,
-            })?;
-            digipeaters.push(digi);
-            if ext {
-                break;
-            }
-        }
-    }
-    Ok((dst, src, digipeaters))
 }
 
 /// Parse what follows the addresses: control field, PID, info.
@@ -1099,19 +1177,17 @@ fn parse_body(
 
 /// An AX.25 frame parsed to its addresses, the rest held as it came.
 ///
-/// The addresses come first on the wire and read the same under
-/// either modulus, so this is all a switch may know of a frame before
-/// a link claims it: whom it is for, whom it is from, which
-/// digipeaters it has passed, and, since a U-frame's control field is
-/// one byte under either modulus, whether it asks for a connection.
-/// The width of an I- or S-frame's control field is the link's
-/// negotiated modulus, so it and everything after it stay bytes until
+/// The [`Path`] is all a switch may know of a frame before a link
+/// claims it: whom it is for, whom it is from, which digipeaters it
+/// has passed, and, since a U-frame's control field is one byte
+/// under either modulus, whether it asks for a connection.  The width
+/// of an I- or S-frame's control field is the link's negotiated
+/// modulus, so it and everything after it stay bytes until
 /// [`into_frame`](Self::into_frame).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Addressed {
-    pub(crate) dst: WireId,
-    pub(crate) src: WireId,
-    pub(crate) digipeaters: Vec<WireId>,
+    /// The address field.
+    pub(crate) path: Path,
     /// The control field and everything after it, uninterpreted.
     /// Never empty.
     pub(crate) rest: Bytes,
@@ -1130,14 +1206,12 @@ impl Addressed {
             return Err(Error::TooShort(bytes.len()));
         }
         let mut input = bytes;
-        let (dst, src, digipeaters) = parse_addresses(&mut input, bytes.len())?;
+        let path = Path::parse(&mut input, bytes.len())?;
         if input.is_empty() {
             return Err(Error::TooShort(bytes.len()));
         }
         let addressed = Self {
-            dst,
-            src,
-            digipeaters,
+            path,
             rest: Bytes::copy_from_slice(input),
         };
         if input[0] & 0x03 == 0x03 {
@@ -1147,41 +1221,55 @@ impl Addressed {
         Ok(addressed)
     }
 
-    /// Destination station ID.
-    pub fn dst_id(&self) -> &station::Id {
-        &self.dst.id
+    /// The address field.
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
-    /// Source station ID.
+    /// Destination station identity.
+    pub fn dst_id(&self) -> &station::Id {
+        self.path.dst_id()
+    }
+
+    /// Source station identity.
     pub fn src_id(&self) -> &station::Id {
-        &self.src.id
+        self.path.src_id()
     }
 
     /// Whether the digipeater path is fully traversed.
     pub fn path_complete(&self) -> bool {
-        self.digipeaters.iter().all(|d| d.c_or_h)
+        self.path.complete()
     }
 
     /// Whether the frame reached here through a digipeater: some hop
     /// has been repeated.
     pub fn digipeated(&self) -> bool {
-        self.digipeaters.iter().any(|d| d.c_or_h)
+        self.path.digipeated()
     }
 
     /// The digipeaters, in order.
     pub fn digipeaters(&self) -> Vec<station::Id> {
-        self.digipeaters.iter().map(|d| d.id).collect()
+        self.path.digipeaters()
     }
 
     /// The command/response classification, from the addresses' C bits.
     pub fn command_response(&self) -> CommandResponse {
-        command_response(&self.dst, &self.src)
+        self.path.command_response()
     }
 
     /// Whether a DAMA master sent this frame: what its source address
     /// says (ukza-aqi.23).
     pub fn from_dama_master(&self) -> bool {
-        from_dama_master(&self.src)
+        self.path.from_dama_master()
+    }
+
+    /// Repeat this frame, if its next hop is one of `our_ids`: the
+    /// hop is marked repeated and named, and the rest goes out as it
+    /// came.  `None` is a frame that is not ours to repeat, left as
+    /// it was.  A digipeater's business ends at the addresses, so
+    /// this is [`Path::repeat`] on a frame parsed no further.
+    pub fn digipeat(&mut self, our_ids: &[station::Id]) -> Option<station::Id> {
+        self.path.repeat(our_ids)
     }
 
     /// The kind of U-frame this is, if it is one.
@@ -1202,13 +1290,7 @@ impl Addressed {
     /// Encode back to bytes: the addresses as they now are, then the
     /// rest as it came.
     pub fn encode(&self) -> Vec<u8> {
-        let n_addrs = 2 + self.digipeaters.len();
-        let mut out = Vec::with_capacity(n_addrs * 7 + self.rest.len());
-        out.extend_from_slice(&self.dst.encode(false));
-        out.extend_from_slice(&self.src.encode(self.digipeaters.is_empty()));
-        for (i, digi) in self.digipeaters.iter().enumerate() {
-            out.extend_from_slice(&digi.encode(i + 1 == self.digipeaters.len()));
-        }
+        let mut out = self.path.encode();
         out.extend_from_slice(&self.rest);
         out
     }
@@ -1219,9 +1301,7 @@ impl Addressed {
         let mut input: &[u8] = &self.rest;
         let (control, pid, info) = parse_body(&mut input, cr, modulus, self.rest.len())?;
         Ok(Frame {
-            dst: self.dst,
-            src: self.src,
-            digipeaters: self.digipeaters,
+            path: self.path,
             control,
             pid,
             info,
@@ -1751,9 +1831,9 @@ mod tests {
     #[test]
     fn parse_fig34_no_digi() {
         let frame = Frame::parse(&FIG34).unwrap();
-        assert_eq!(frame.dst.id, station::Id::try_from("NJ7P").unwrap());
-        assert_eq!(frame.src.id, station::Id::try_from("N7LEM").unwrap());
-        assert!(frame.digipeaters.is_empty());
+        assert_eq!(frame.path.dst.id, station::Id::try_from("NJ7P").unwrap());
+        assert_eq!(frame.path.src.id, station::Id::try_from("N7LEM").unwrap());
+        assert!(frame.path.digipeaters.is_empty());
         assert_eq!(
             frame.control,
             ControlField::I {
@@ -1769,8 +1849,8 @@ mod tests {
     #[test]
     fn parse_fig34_c_bits() {
         let frame = Frame::parse(&FIG34).unwrap();
-        assert!(frame.dst.c_or_h, "destination C bit must be 1");
-        assert!(!frame.src.c_or_h, "source C bit must be 0");
+        assert!(frame.path.dst.c_or_h, "destination C bit must be 1");
+        assert!(!frame.path.src.c_or_h, "source C bit must be 0");
     }
 
     #[test]
@@ -1782,14 +1862,17 @@ mod tests {
     #[test]
     fn parse_fig38_with_digi() {
         let frame = Frame::parse(&FIG38).unwrap();
-        assert_eq!(frame.dst.id, station::Id::try_from("NJ7P").unwrap());
-        assert_eq!(frame.src.id, station::Id::try_from("N7LEM").unwrap());
-        assert_eq!(frame.digipeaters.len(), 1);
+        assert_eq!(frame.path.dst.id, station::Id::try_from("NJ7P").unwrap());
+        assert_eq!(frame.path.src.id, station::Id::try_from("N7LEM").unwrap());
+        assert_eq!(frame.path.digipeaters.len(), 1);
         assert_eq!(
-            frame.digipeaters[0].id,
+            frame.path.digipeaters[0].id,
             station::Id::try_from("N7OO-1").unwrap()
         );
-        assert!(frame.digipeaters[0].c_or_h, "digipeater H bit must be set");
+        assert!(
+            frame.path.digipeaters[0].c_or_h,
+            "digipeater H bit must be set"
+        );
         assert_eq!(
             frame.control,
             ControlField::I {
@@ -2073,9 +2156,10 @@ mod tests {
             poll: Poll::Poll,
         };
         let frame = Frame {
-            dst: station::WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
-            src: station::WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
-            digipeaters: vec![],
+            path: Path::command(
+                station::Id::try_from("NJ7P").unwrap(),
+                station::Id::try_from("N7LEM").unwrap(),
+            ),
             control: i_ctrl,
             pid: Some(Pid::NoLayer3),
             info: Bytes::from_static(b"mod128"),
@@ -2356,13 +2440,13 @@ mod tests {
         bytes.push(0x3F);
 
         let frame = Frame::parse(&bytes).unwrap();
-        assert_eq!(frame.digipeaters.len(), 2);
+        assert_eq!(frame.path.digipeaters.len(), 2);
         assert_eq!(
-            frame.digipeaters[0].id,
+            frame.path.digipeaters[0].id,
             station::Id::try_from("N7OO-1").unwrap()
         );
         assert_eq!(
-            frame.digipeaters[1].id,
+            frame.path.digipeaters[1].id,
             station::Id::try_from("NJ7P-2").unwrap()
         );
     }
@@ -2507,9 +2591,9 @@ mod tests {
         );
         let bytes = frame.encode();
         let parsed = Frame::parse(&bytes).unwrap();
-        assert_eq!(parsed.dst.id, station::Id::try_from("NJ7P").unwrap());
-        assert_eq!(parsed.src.id, station::Id::try_from("N7LEM").unwrap());
-        assert!(parsed.digipeaters.is_empty());
+        assert_eq!(parsed.path.dst.id, station::Id::try_from("NJ7P").unwrap());
+        assert_eq!(parsed.path.src.id, station::Id::try_from("N7LEM").unwrap());
+        assert!(parsed.path.digipeaters.is_empty());
         assert_eq!(
             parsed.control,
             ControlField::U {
@@ -2542,6 +2626,104 @@ mod tests {
         assert_eq!(Frame::parse(&[0x00; 10]), Err(Error::TooShort(10)));
     }
 
+    // --- The addresses are one path, whichever way the frame is held ---
+
+    #[test]
+    fn the_addresses_are_one_path_whichever_way_the_frame_is_held() {
+        let bytes = v22_i_frame().encode();
+        let addressed = Addressed::parse(&bytes).unwrap();
+        let frame = Frame::parse_with_modulus(&bytes, Modulus::Mod128).unwrap();
+        assert_eq!(addressed.path(), frame.path());
+        let path = frame.path();
+        assert_eq!(path.dst_id(), &station::Id::try_from("NJ7P").unwrap());
+        assert_eq!(path.src_id(), &station::Id::try_from("N7LEM").unwrap());
+        assert_eq!(path.digipeaters(), vec![]);
+        assert_eq!(path.command_response(), CommandResponse::Command);
+        assert!(path.complete());
+        assert!(!path.digipeated());
+        assert!(!path.from_dama_master());
+        assert_eq!(
+            path.encode(),
+            &bytes[..14],
+            "the address field, as it went out"
+        );
+    }
+
+    // --- Digipeating: the next unrepeated hop, if it is ours ---
+
+    fn wire(s: &str, c_or_h: bool) -> WireId {
+        WireId::new(station::Id::try_from(s).unwrap(), c_or_h)
+    }
+
+    fn id(s: &str) -> station::Id {
+        station::Id::try_from(s).unwrap()
+    }
+
+    /// NJ7P <- N7LEM, with `digipeaters` on the way.
+    fn path(digipeaters: Vec<WireId>) -> Path {
+        Path {
+            dst: wire("NJ7P", true),
+            src: wire("N7LEM", false),
+            digipeaters,
+        }
+    }
+
+    #[test]
+    fn the_next_hop_is_repeated_when_it_is_ours() {
+        let mut path = path(vec![wire("VK3XX-1", false)]);
+        assert_eq!(path.repeat(&[id("VK3XX-1")]), Some(id("VK3XX-1")));
+        assert!(path.digipeaters[0].c_or_h, "H bit set");
+        assert_eq!(path.dst, wire("NJ7P", true), "the ends are untouched");
+        assert_eq!(path.src, wire("N7LEM", false));
+        assert!(path.complete());
+    }
+
+    #[test]
+    fn a_hop_that_is_not_ours_is_left_alone() {
+        let mut path = path(vec![wire("OTHER", false)]);
+        assert_eq!(path.repeat(&[id("VK3XX-1")]), None);
+        assert!(!path.digipeaters[0].c_or_h, "H bit stays clear");
+    }
+
+    #[test]
+    fn an_alias_is_ours_too() {
+        let mut path = path(vec![wire("RELAY", false)]);
+        assert_eq!(path.repeat(&[id("RELAY")]), Some(id("RELAY")));
+        assert!(path.digipeaters[0].c_or_h);
+    }
+
+    #[test]
+    fn the_second_hop_is_repeated_once_the_first_has_been() {
+        let mut path = path(vec![wire("A", true), wire("B", false)]);
+        assert_eq!(path.repeat(&[id("B")]), Some(id("B")));
+        assert!(path.digipeaters[0].c_or_h, "first H stays set");
+        assert!(path.digipeaters[1].c_or_h, "second H set");
+    }
+
+    #[test]
+    fn a_later_hop_of_ours_waits_for_the_one_before_it() {
+        let mut path = path(vec![wire("A", false), wire("B", false)]);
+        assert_eq!(path.repeat(&[id("B")]), None, "A must repeat first");
+    }
+
+    #[test]
+    fn nothing_to_repeat_with_no_digipeaters_or_all_repeated() {
+        assert_eq!(path(vec![]).repeat(&[id("VK3XX-1")]), None);
+        let mut done = path(vec![wire("A", true), wire("B", true)]);
+        assert_eq!(done.repeat(&[id("A"), id("B")]), None);
+    }
+
+    #[test]
+    fn an_addressed_frame_is_digipeated_with_the_rest_as_it_came() {
+        let mut frame = Addressed {
+            path: path(vec![wire("RELAY", false)]),
+            rest: Bytes::from_static(&[0x03, 0xF0]),
+        };
+        assert_eq!(frame.digipeat(&[id("RELAY")]), Some(id("RELAY")));
+        assert_eq!(frame.encode()[21..], [0x03, 0xF0]);
+        assert!(frame.path_complete());
+    }
+
     // --- Parsed to the addresses, the rest as it came ---
 
     /// A mod-128 I-frame, NJ7P <- N7LEM, whose control field is two bytes.
@@ -2563,7 +2745,7 @@ mod tests {
         let addressed = Addressed::parse(&bytes).unwrap();
         assert_eq!(addressed.dst_id(), &station::Id::try_from("NJ7P").unwrap());
         assert_eq!(addressed.src_id(), &station::Id::try_from("N7LEM").unwrap());
-        assert!(addressed.digipeaters.is_empty());
+        assert!(addressed.path.digipeaters.is_empty());
         assert_eq!(
             &addressed.rest[..],
             &bytes[14..],

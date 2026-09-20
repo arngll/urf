@@ -5,7 +5,6 @@
 //! assembly, and digipeating logic.
 
 pub mod compress;
-pub mod digipeat;
 pub mod frame;
 pub mod link;
 pub(crate) mod recv_window;
@@ -20,6 +19,6 @@ mod proptest_connected;
 
 pub use frame::{
     Addressed, CommandResponse, ControlDecodeError, ControlField, Error, Final, Frame, Modulus,
-    Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
+    Path, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };
 pub use state::Version;

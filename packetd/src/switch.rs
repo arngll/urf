@@ -907,9 +907,7 @@ impl Handle {
             .and_then(|hearing| hearing.digipeat_to())
             .unwrap_or(port_id);
         let mut digipeated = false;
-        while let Some(matched_id) =
-            protocol::ax25::digipeat::digipeat(&mut frame, &self.shared.all_ids)
-        {
+        while let Some(matched_id) = frame.digipeat(&self.shared.all_ids) {
             if output_port == port_id
                 && let Some(&pid) = self.shared.id_to_port.get(&matched_id)
             {

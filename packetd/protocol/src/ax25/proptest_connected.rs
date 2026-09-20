@@ -11,13 +11,13 @@ use std::num::NonZeroU32;
 use bytes::Bytes;
 use proptest::prelude::*;
 
-use super::frame::{ControlField, Frame, Modulus, PollFinal, Seq, SupervisoryKind};
+use super::frame::{ControlField, Frame, Modulus, Path, PollFinal, Seq, SupervisoryKind};
 use super::state::{
     Connected, Disconnected, LinkContext, NegotiatedParams, RejectMode, Retry, TimerRecovery,
     WindowSize,
 };
 use super::{Final, Pid, Poll};
-use crate::station::{self, WireId};
+use crate::station;
 
 fn test_id(call: &str) -> station::Id {
     station::Id::try_from(call).unwrap()
@@ -669,9 +669,7 @@ fn apply_connected_event(
 
 fn make_final_response(nr: u8, modulus: Modulus, kind: SupervisoryKind) -> Frame {
     Frame {
-        dst: WireId::new(test_id("NJ7P"), false),
-        src: WireId::new(test_id("N7LEM"), true),
-        digipeaters: vec![],
+        path: Path::response(test_id("NJ7P"), test_id("N7LEM")),
         control: ControlField::S {
             kind,
             nr: Seq::new(nr, modulus).unwrap_or(Seq::zero(modulus)),

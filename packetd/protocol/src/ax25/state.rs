@@ -2264,9 +2264,8 @@ impl AwaitingRelease {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ControlField, PollFinal, SupervisoryKind, UnnumberedKind};
+    use super::super::{ControlField, Path, PollFinal, SupervisoryKind, UnnumberedKind};
     use super::*;
-    use crate::station::WireId;
     use bytes::Bytes;
 
     fn default_connected() -> Connected {
@@ -2705,9 +2704,10 @@ mod tests {
     /// Build a command U-frame from peer (NJ7P←N7LEM) for testing.
     fn inbound_u_frame(kind: UnnumberedKind, poll: bool) -> Frame {
         Frame {
-            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
-            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
-            digipeaters: vec![],
+            path: Path::command(
+                station::Id::try_from("NJ7P").unwrap(),
+                station::Id::try_from("N7LEM").unwrap(),
+            ),
             control: ControlField::U {
                 kind,
                 poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
@@ -2719,9 +2719,10 @@ mod tests {
 
     fn ui_frame(poll: bool, data: &[u8]) -> Frame {
         Frame {
-            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
-            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
-            digipeaters: vec![],
+            path: Path::command(
+                station::Id::try_from("NJ7P").unwrap(),
+                station::Id::try_from("N7LEM").unwrap(),
+            ),
             control: ControlField::U {
                 kind: UnnumberedKind::Ui,
                 poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
@@ -2749,10 +2750,10 @@ mod tests {
         let [ref frame] = effects.transmit[..] else {
             panic!("expected Send");
         };
-        assert_eq!(frame.dst.id, ctx.remote_id);
-        assert!(frame.dst.c_or_h);
-        assert_eq!(frame.src.id, ctx.local_id);
-        assert!(!frame.src.c_or_h);
+        assert_eq!(frame.path.dst.id, ctx.remote_id);
+        assert!(frame.path.dst.c_or_h);
+        assert_eq!(frame.path.src.id, ctx.local_id);
+        assert!(!frame.path.src.c_or_h);
         assert_eq!(
             frame.control,
             ControlField::U {
@@ -2891,8 +2892,8 @@ mod tests {
         let frames = state.windows.tx.take_frames();
         assert_eq!(frames.len(), 1);
         let ua = &frames[0];
-        assert!(!ua.dst.c_or_h);
-        assert!(ua.src.c_or_h);
+        assert!(!ua.path.dst.c_or_h);
+        assert!(ua.path.src.c_or_h);
         assert_eq!(
             ua.control,
             ControlField::U {
@@ -2947,8 +2948,8 @@ mod tests {
         let [ref dm] = effects.transmit[..] else {
             panic!("expected Send");
         };
-        assert!(!dm.dst.c_or_h);
-        assert!(dm.src.c_or_h);
+        assert!(!dm.path.dst.c_or_h);
+        assert!(dm.path.src.c_or_h);
         assert_eq!(
             dm.control,
             ControlField::U {
@@ -3449,9 +3450,10 @@ mod tests {
 
     fn inbound_i_frame(ns: u8, nr: u8, data: &[u8]) -> Frame {
         Frame {
-            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
-            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
-            digipeaters: vec![],
+            path: Path::command(
+                station::Id::try_from("NJ7P").unwrap(),
+                station::Id::try_from("N7LEM").unwrap(),
+            ),
             control: ControlField::I {
                 ns: Seq::new(ns, Modulus::Mod8).unwrap(),
                 nr: Seq::new(nr, Modulus::Mod8).unwrap(),
@@ -3478,8 +3480,8 @@ mod tests {
         let frames = conn.take_frames();
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
-        assert!(frame.dst.c_or_h); // command
-        assert!(!frame.src.c_or_h);
+        assert!(frame.path.dst.c_or_h); // command
+        assert!(!frame.path.src.c_or_h);
         assert_eq!(
             frame.control,
             ControlField::I {
@@ -4295,9 +4297,10 @@ mod tests {
 
     fn inbound_s_frame(kind: SupervisoryKind, nr: u8, poll: bool) -> Frame {
         Frame {
-            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
-            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
-            digipeaters: vec![],
+            path: Path::command(
+                station::Id::try_from("NJ7P").unwrap(),
+                station::Id::try_from("N7LEM").unwrap(),
+            ),
             control: ControlField::S {
                 kind,
                 nr: Seq::new(nr, Modulus::Mod8).unwrap(),
@@ -4385,9 +4388,10 @@ mod tests {
 
     fn inbound_i_frame_mod128(ns: u8, nr: u8) -> Frame {
         Frame {
-            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
-            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
-            digipeaters: vec![],
+            path: Path::command(
+                station::Id::try_from("NJ7P").unwrap(),
+                station::Id::try_from("N7LEM").unwrap(),
+            ),
             control: ControlField::I {
                 ns: Seq::new(ns, Modulus::Mod128).unwrap(),
                 nr: Seq::new(nr, Modulus::Mod128).unwrap(),
@@ -4543,7 +4547,7 @@ mod tests {
         let [ref disc] = effects.transmit[..] else {
             panic!("expected Send");
         };
-        assert!(disc.dst.c_or_h); // command
+        assert!(disc.path.dst.c_or_h); // command
         assert_eq!(
             disc.control,
             ControlField::U {
@@ -4574,7 +4578,7 @@ mod tests {
         let [ref ua] = effects.transmit[..] else {
             panic!("expected Send");
         };
-        assert!(!ua.dst.c_or_h); // response
+        assert!(!ua.path.dst.c_or_h); // response
         assert_eq!(
             ua.control,
             ControlField::U {
@@ -4683,7 +4687,7 @@ mod tests {
         let [ref rr] = effects.transmit[..] else {
             panic!("expected Send");
         };
-        assert!(rr.dst.c_or_h); // command
+        assert!(rr.path.dst.c_or_h); // command
         assert_eq!(
             rr.control,
             ControlField::S {
@@ -4754,9 +4758,10 @@ mod tests {
 
         // RR F=1 with N(R)=1 — acks our frame, recovery complete.
         let rr_response = Frame {
-            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), false),
-            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), true),
-            digipeaters: vec![],
+            path: Path::response(
+                station::Id::try_from("NJ7P").unwrap(),
+                station::Id::try_from("N7LEM").unwrap(),
+            ),
             control: ControlField::S {
                 kind: SupervisoryKind::Rr,
                 nr: Seq::new(1, Modulus::Mod8).unwrap(),
@@ -4816,9 +4821,10 @@ mod tests {
 
         // RR F=1 N(R)=1 — acks frame 0, frame 1 still outstanding.
         let rr_partial = Frame {
-            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), false),
-            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), true),
-            digipeaters: vec![],
+            path: Path::response(
+                station::Id::try_from("NJ7P").unwrap(),
+                station::Id::try_from("N7LEM").unwrap(),
+            ),
             control: ControlField::S {
                 kind: SupervisoryKind::Rr,
                 nr: Seq::new(1, Modulus::Mod8).unwrap(),
@@ -4858,9 +4864,10 @@ mod tests {
 
         // RNR F=1 N(R)=1 — acks the frame, but peer says "stop sending."
         let rnr_final = Frame {
-            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), false),
-            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), true),
-            digipeaters: vec![],
+            path: Path::response(
+                station::Id::try_from("NJ7P").unwrap(),
+                station::Id::try_from("N7LEM").unwrap(),
+            ),
             control: ControlField::S {
                 kind: SupervisoryKind::Rnr,
                 nr: Seq::new(1, Modulus::Mod8).unwrap(),
@@ -5096,8 +5103,8 @@ mod tests {
                 poll_final: PollFinal::Final(Final::Final),
             }
         );
-        assert_eq!(answer.src.id, station::Id::try_from("NJ7P").unwrap());
-        assert_eq!(answer.dst.id, station::Id::try_from("N7LEM").unwrap());
+        assert_eq!(answer.path.src.id, station::Id::try_from("NJ7P").unwrap());
+        assert_eq!(answer.path.dst.id, station::Id::try_from("N7LEM").unwrap());
         let said = super::super::xid::XidParams::parse(&answer.info).unwrap();
         assert_eq!(
             said.negotiate(&super::super::xid::XidParams::from_params(&proposed))
@@ -5140,9 +5147,10 @@ mod tests {
     /// Build an inbound I-frame with a specific PID.
     fn inbound_i_frame_with_pid(ns: u8, nr: u8, pid: super::super::Pid, data: &[u8]) -> Frame {
         Frame {
-            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
-            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
-            digipeaters: vec![],
+            path: Path::command(
+                station::Id::try_from("NJ7P").unwrap(),
+                station::Id::try_from("N7LEM").unwrap(),
+            ),
             control: ControlField::I {
                 ns: Seq::new(ns, Modulus::Mod8).unwrap(),
                 nr: Seq::new(nr, Modulus::Mod8).unwrap(),
@@ -5329,9 +5337,10 @@ mod tests {
         // 17 frames x 4096 = 69632 > 65536
         for i in 0u8..17 {
             let frame = Frame {
-                dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
-                src: WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
-                digipeaters: vec![],
+                path: Path::command(
+                    station::Id::try_from("NJ7P").unwrap(),
+                    station::Id::try_from("N7LEM").unwrap(),
+                ),
                 control: ControlField::I {
                     ns: Seq::new(i, Modulus::Mod128).unwrap(),
                     nr: Seq::new(0, Modulus::Mod128).unwrap(),

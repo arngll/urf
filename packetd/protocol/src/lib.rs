@@ -102,8 +102,8 @@ mod classify_tests {
         let LinkFrame::Ax25(frame) = result else {
             panic!("expected Ax25 variant");
         };
-        assert_eq!(frame.dst.id, station::Id::try_from("NJ7P").unwrap());
-        assert_eq!(frame.src.id, station::Id::try_from("N7LEM").unwrap());
+        assert_eq!(frame.path.dst.id, station::Id::try_from("NJ7P").unwrap());
+        assert_eq!(frame.path.src.id, station::Id::try_from("N7LEM").unwrap());
     }
 
     #[test]

@@ -99,11 +99,11 @@ Each alias has a configured maximum n; a hop with n above it, N of
 zero, or N greater than n is skipped.  The n-N grammar is a single
 digit each.
 
-**ukza:** `ax25::digipeat` repeats only by exact station identity
+**ukza:** `ax25::Path::repeat` repeats only by exact station identity
 (the standard case) and does not know WIDEn-N, which is an APRS
 convention rather than AX.25's.  If ukza ever repeats APRS, the
 flood and trace rules above are the whole of it; they belong beside
-`digipeat.rs` as pure path rewriting, with the aliases and their
+it on `Path` as pure path rewriting, with the aliases and their
 maximum hops in the port's configuration.
 
 ## Protecting an active session's route from eviction
