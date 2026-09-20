@@ -61,7 +61,7 @@ const HDLC_ALWAYS: u32 = HDLC_EXTENDED_ADDRESS | HDLC_TEST | HDLC_FCS16 | HDLC_S
 /// 16-bit FCS, TEST and modulo 128 in the second, synchronous transmit
 /// in the third.
 fn bits_to_octets(value: u32, octets: usize) -> Vec<u8> {
-    (0..octets).map(|i| (value >> (8 * i)) as u8).collect()
+    value.to_le_bytes()[..octets].to_vec()
 }
 
 /// The reverse, and tolerant of the other order.
