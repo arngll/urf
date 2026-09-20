@@ -5,8 +5,16 @@
 //! this way, and ukza serves the session interface this way; the
 //! binaries have no crate of their own to share it through.
 
+use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpStream, UnixStream};
+use tokio_stream::wrappers::{TcpListenerStream, UnixListenerStream};
+use tokio_stream::{Stream, StreamExt};
 
 /// A `--listen` argument: `host:port`, or a socket path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,7 +53,6 @@ impl std::fmt::Display for Listen {
 /// Binding is what turns a `Listen` into an address: one that names
 /// port 0 asks the kernel for a free port, and only the bound socket
 /// can say which it was given.
-#[allow(dead_code)]
 pub enum Bound {
     Tcp(tokio::net::TcpListener),
     Unix(tokio::net::UnixListener, PathBuf),
@@ -53,18 +60,148 @@ pub enum Bound {
 
 impl Bound {
     /// Where it is listening, as a client must reach it.
-    #[allow(dead_code)]
-    pub fn at(&self) -> std::io::Result<Listen> {
+    pub fn at(&self) -> io::Result<Listen> {
         match self {
             Self::Tcp(listener) => listener.local_addr().map(Listen::Tcp),
             Self::Unix(_, path) => Ok(Listen::Unix(path.clone())),
         }
     }
+
+    /// The connections accepted here, as they arrive, each numbered.
+    ///
+    /// Nagle is off on each TCP one, as `Server::builder().serve()`
+    /// would have it: a modem's frames and a session's data are
+    /// small, and latency is their cost.
+    pub fn incoming(self) -> Pin<Box<dyn Stream<Item = io::Result<Socket>> + Send + 'static>> {
+        let mut accepted = 0u64;
+        let mut socket = move |io: Io| {
+            accepted += 1;
+            Socket {
+                connection: Connection(accepted),
+                io,
+            }
+        };
+        match self {
+            Self::Tcp(listener) => {
+                Box::pin(TcpListenerStream::new(listener).map(move |accepted| {
+                    let tcp = accepted?;
+                    tcp.set_nodelay(true)?;
+                    Ok(socket(Io::Tcp(tcp)))
+                }))
+            }
+            Self::Unix(listener, _) => Box::pin(
+                UnixListenerStream::new(listener)
+                    .map(move |accepted| accepted.map(|unix| socket(Io::Unix(unix)))),
+            ),
+        }
+    }
+}
+
+/// A client's connection to a service, as the requests on it see it.
+///
+/// Numbered by the listener as it accepts, from 1, so that two
+/// connections are told apart whatever kind of socket they are on: a
+/// Unix socket's peer has no address, and two peers over one had
+/// none between them.  tonic puts it in every request's extensions,
+/// from [`Socket`]'s connect info, and [`connection_of`] reads it
+/// back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Connection(pub(crate) u64);
+
+/// The connection a request came in on.
+///
+/// A request that has none is the framework's fault, not the client's,
+/// and is refused as such.
+// tonic's Status is large; it is the shape of the interface.
+#[allow(dead_code, clippy::result_large_err)]
+pub fn connection_of<T>(request: &tonic::Request<T>) -> Result<Connection, tonic::Status> {
+    request
+        .extensions()
+        .get::<Connection>()
+        .copied()
+        .ok_or_else(|| tonic::Status::internal("a request from no connection"))
+}
+
+/// A connection accepted where a service is served, of whichever
+/// kind the listener was.
+pub struct Socket {
+    connection: Connection,
+    io: Io,
+}
+
+enum Io {
+    Tcp(TcpStream),
+    Unix(UnixStream),
+}
+
+impl tonic::transport::server::Connected for Socket {
+    type ConnectInfo = Connection;
+
+    fn connect_info(&self) -> Connection {
+        self.connection
+    }
+}
+
+impl AsyncRead for Socket {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match &mut self.get_mut().io {
+            Io::Tcp(socket) => Pin::new(socket).poll_read(cx, buf),
+            Io::Unix(socket) => Pin::new(socket).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for Socket {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        match &mut self.get_mut().io {
+            Io::Tcp(socket) => Pin::new(socket).poll_write(cx, buf),
+            Io::Unix(socket) => Pin::new(socket).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match &mut self.get_mut().io {
+            Io::Tcp(socket) => Pin::new(socket).poll_flush(cx),
+            Io::Unix(socket) => Pin::new(socket).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match &mut self.get_mut().io {
+            Io::Tcp(socket) => Pin::new(socket).poll_shutdown(cx),
+            Io::Unix(socket) => Pin::new(socket).poll_shutdown(cx),
+        }
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        match &mut self.get_mut().io {
+            Io::Tcp(socket) => Pin::new(socket).poll_write_vectored(cx, bufs),
+            Io::Unix(socket) => Pin::new(socket).poll_write_vectored(cx, bufs),
+        }
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        match &self.io {
+            Io::Tcp(socket) => socket.is_write_vectored(),
+            Io::Unix(socket) => socket.is_write_vectored(),
+        }
+    }
 }
 
 /// Bind where `listen` says, without serving anything yet.
-#[allow(dead_code)]
-pub async fn bind(listen: &Listen) -> std::io::Result<Bound> {
+pub async fn bind(listen: &Listen) -> io::Result<Bound> {
     match listen {
         Listen::Tcp(addr) => tokio::net::TcpListener::bind(addr).await.map(Bound::Tcp),
         Listen::Unix(path) => {
@@ -84,21 +221,8 @@ pub async fn bind(listen: &Listen) -> std::io::Result<Bound> {
 pub async fn serve(
     bound: Bound,
     router: tonic::transport::server::Router,
-) -> Result<(), Box<dyn std::error::Error>> {
-    match bound {
-        Bound::Tcp(listener) => {
-            // Nagle off, as `Server::builder().serve()` would have:
-            // a modem's frames are small and latency is their cost.
-            let incoming =
-                tonic::transport::server::TcpIncoming::from_listener(listener, true, None)
-                    .map_err(|e| format!("cannot serve on the bound listener: {e}"))?;
-            Ok(router.serve_with_incoming(incoming).await?)
-        }
-        Bound::Unix(listener, _) => {
-            let incoming = tokio_stream::wrappers::UnixListenerStream::new(listener);
-            Ok(router.serve_with_incoming(incoming).await?)
-        }
-    }
+) -> Result<(), tonic::transport::Error> {
+    router.serve_with_incoming(bound.incoming()).await
 }
 
 #[cfg(test)]
@@ -141,6 +265,35 @@ mod tests {
             std::net::TcpStream::connect(at).is_ok(),
             "what it answered is what it is listening on"
         );
+    }
+
+    #[tokio::test]
+    async fn a_connection_accepted_over_tcp_has_nagle_off() {
+        let bound = bind(&Listen::Tcp("127.0.0.1:0".parse().unwrap()))
+            .await
+            .expect("a free port binds");
+        let Listen::Tcp(at) = bound.at().unwrap() else {
+            panic!("a TCP listen binds a TCP address");
+        };
+        let mut incoming = bound.incoming();
+        let _first = tokio::net::TcpStream::connect(at).await.unwrap();
+        let _second = tokio::net::TcpStream::connect(at).await.unwrap();
+        let Some(Ok(Socket {
+            connection,
+            io: Io::Tcp(accepted),
+        })) = incoming.next().await
+        else {
+            panic!("the connection arrives as a TCP socket");
+        };
+        assert!(
+            accepted.nodelay().unwrap(),
+            "a frame or a session's data is small, and latency is its cost"
+        );
+        assert_eq!(connection, Connection(1), "numbered as accepted");
+        let Some(Ok(second)) = incoming.next().await else {
+            panic!("the second connection arrives");
+        };
+        assert_eq!(second.connection, Connection(2));
     }
 
     #[tokio::test]

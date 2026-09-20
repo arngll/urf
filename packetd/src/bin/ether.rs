@@ -53,7 +53,7 @@ pub mod modem {
 
 #[path = "../listen.rs"]
 mod listen;
-use listen::Listen;
+use listen::{Connection, Listen, connection_of};
 
 use modem::modem_server::{Modem, ModemServer};
 
@@ -304,7 +304,7 @@ fn duplicated(seed: u64, channel: u64, nth: u64, duplicate: f64) -> bool {
 /// A frame on a channel, and the connection that put it there.
 #[derive(Clone)]
 struct OnAir {
-    from: Option<std::net::SocketAddr>,
+    from: Connection,
     frame: modem::Frame,
 }
 
@@ -481,7 +481,7 @@ impl Modem for Ether {
         // One stream delivers every channel, as the real modem does;
         // each frame says which channel it came off.  What this
         // connection transmitted itself is not delivered back to it.
-        let own = request.remote_addr();
+        let own = connection_of(&request)?;
         let mut subscriptions = self
             .channels
             .by_name
@@ -494,7 +494,7 @@ impl Modem for Ether {
             |acc, next| Box::pin(acc.merge(tokio_stream::wrappers::BroadcastStream::new(next))),
         );
         let stream = merged.filter_map(move |item| match item {
-            Ok(OnAir { from, frame }) if from != own || own.is_none() => Some(Ok(frame)),
+            Ok(OnAir { from, frame }) if from != own => Some(Ok(frame)),
             Ok(_) => None,
             Err(e) => {
                 tracing::warn!(error = ?e, "a listener fell behind and missed frames");
@@ -508,7 +508,7 @@ impl Modem for Ether {
         &self,
         request: Request<modem::TransmitRequest>,
     ) -> Result<Response<modem::TransmitResponse>, Status> {
-        let from = request.remote_addr();
+        let from = connection_of(&request)?;
         let request = request.into_inner();
         let Ok(channel) = self.channel(&request.channel) else {
             return Ok(Response::new(modem::TransmitResponse {
@@ -731,7 +731,7 @@ mod tests {
         let mut on_70cm = channels.named("70cm").unwrap().listeners.subscribe();
         let mut on_23cm = channels.named("23cm").unwrap().listeners.subscribe();
         channels.deliver(OnAir {
-            from: None,
+            from: Connection(1),
             frame: modem::Frame {
                 channel: "2m".into(),
                 modulation: 0,
@@ -807,7 +807,7 @@ mod tests {
         let mut heard = channel.listeners.subscribe();
         let mut carrier = channel.carrier.subscribe();
         let frame = |byte: u8| OnAir {
-            from: None,
+            from: Connection(1),
             frame: modem::Frame {
                 channel: "2m".into(),
                 modulation: 0,
@@ -842,6 +842,41 @@ mod tests {
         assert!(
             !*carrier.borrow(),
             "nothing waited, so the carrier stayed down"
+        );
+    }
+
+    #[tokio::test]
+    async fn what_a_station_transmits_is_heard_by_the_others_and_not_by_itself() {
+        let names = ["2m".to_owned()];
+        let channels = Channels::new(&names, &[], &[], &[], &[], Duration::ZERO).unwrap();
+        let ether = Ether::new(channels, 1);
+        let on = |connection: u64| {
+            let mut request = Request::new(modem::ReceiveRequest {});
+            request.extensions_mut().insert(Connection(connection));
+            request
+        };
+        let mut one = ether.receive_frames(on(1)).await.unwrap().into_inner();
+        let mut two = ether.receive_frames(on(2)).await.unwrap().into_inner();
+
+        let mut transmit = Request::new(modem::TransmitRequest {
+            channel: "2m".into(),
+            modulation: 0,
+            framing: 0,
+            payload: vec![7],
+        });
+        transmit.extensions_mut().insert(Connection(1));
+        ether.transmit(transmit).await.unwrap();
+
+        assert_eq!(
+            two.next().await.unwrap().unwrap().payload,
+            vec![7],
+            "the other station hears it"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), one.next())
+                .await
+                .is_err(),
+            "the one that transmitted does not hear itself"
         );
     }
 }
