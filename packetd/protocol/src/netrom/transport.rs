@@ -294,6 +294,9 @@ pub struct Circuit {
     measuring: Option<(u8, Instant)>,
     rtt: JacobsonKarels,
     retries: u8,
+    /// NAK-driven resends in a row with nothing acknowledged since,
+    /// bounded by N2 as T1 expiries are.
+    naks: u8,
     t1_running: bool,
 
     // Receiving.
@@ -322,6 +325,7 @@ impl Circuit {
             measuring: None,
             rtt,
             retries: 0,
+            naks: 0,
             t1_running: false,
             vr: 0,
             last_acked: 0,
@@ -807,6 +811,7 @@ impl Circuit {
             self.hold.drain(..usize::from(count));
             self.va = self.va.wrapping_add(count);
             self.retries = 0;
+            self.naks = 0;
             if self.hold.is_empty() {
                 self.stop_t1(effects);
             } else {
@@ -814,9 +819,18 @@ impl Circuit {
             }
         }
         self.peer_choked = choke;
-        if nak && let Some(first) = self.hold.front().cloned() {
+        if nak
+            && self.naks < self.params.n2
+            && let Some(first) = self.hold.front().cloned()
+        {
             // The far end has a gap: the oldest unacknowledged frame
-            // again, and its round trip no longer counts.
+            // again, and its round trip no longer counts.  At most N2
+            // times in a row with nothing acknowledged since: a far
+            // end that answers every resend with another NAK would
+            // otherwise have the circuit resend as fast as the link
+            // takes it, uncounted, and past that it waits for T1 (the
+            // class of linux-netdev/mod-orphan PR 8; ukza-1nl.26).
+            self.naks += 1;
             self.measuring = None;
             self.send_information(effects, remote, &first);
         }
@@ -1380,6 +1394,28 @@ mod tests {
         // A NAK with nothing outstanding asks for nothing.
         let effects = c.on_frame(t0(), &iack(3).with_flags(false, true, false), Bytes::new());
         assert_eq!(effects.transmit, vec![]);
+    }
+
+    #[test]
+    fn a_nak_for_every_resend_is_answered_at_once_only_n2_times() {
+        // The class of linux-netdev/mod-orphan PR 8, on the NET/ROM
+        // NAK: a far end that answers every resend with another would
+        // otherwise have the circuit resend as fast as the link takes
+        // it, uncounted (ukza-1nl.26).
+        let mut c = connected(params());
+        for d in [b"a", b"b"] {
+            let _ = c.send(t0(), Bytes::from_static(d));
+        }
+        let nak = || iack(0).with_flags(false, true, false);
+        for _ in 0..params().n2 {
+            let effects = c.on_frame(t0(), &nak(), Bytes::new());
+            assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b"a"[..])]);
+        }
+        let effects = c.on_frame(t0(), &nak(), Bytes::new());
+        assert_eq!(effects.transmit, vec![], "past N2 the far end waits for T1");
+        // A frame that got through resets the count.
+        let effects = c.on_frame(t0(), &iack(1).with_flags(false, true, false), Bytes::new());
+        assert_eq!(sent(&effects), vec![(1, 0, Opcode::Information, &b"b"[..])]);
     }
 
     #[test]
