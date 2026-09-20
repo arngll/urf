@@ -23,13 +23,13 @@ pub struct Frame {
 impl Frame {
     /// The bytes of an I-frame's information field, as a frame.
     pub fn parse(payload: &[u8]) -> Result<Self, Error> {
-        if payload.len() < 20 {
-            return Err(Error::TooShort(payload.len()));
-        }
+        let too_short = || Error::TooShort(payload.len());
+        let (network, rest) = payload.split_first_chunk::<15>().ok_or_else(too_short)?;
+        let (transport, info) = rest.split_first_chunk::<5>().ok_or_else(too_short)?;
         Ok(Self {
-            network: NetworkHeader::parse(&payload[..15])?,
-            transport: TransportHeader::parse(&payload[15..20])?,
-            info: Bytes::copy_from_slice(&payload[20..]),
+            network: NetworkHeader::parse(network)?,
+            transport: TransportHeader::parse(transport)?,
+            info: Bytes::copy_from_slice(info),
         })
     }
 

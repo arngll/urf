@@ -131,13 +131,14 @@ impl NetworkHeader {
 
     /// Parse 15 bytes as a network header.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
-        if bytes.len() < 15 {
-            return Err(Error::TooShort(bytes.len()));
-        }
-        let origin = NodeAddress::parse(bytes[0..7].try_into().unwrap()).map_err(Error::Address)?;
-        let destination =
-            NodeAddress::parse(bytes[7..14].try_into().unwrap()).map_err(Error::Address)?;
-        let ttl = bytes[14];
+        let too_short = || Error::TooShort(bytes.len());
+        let (origin, rest) = bytes.split_first_chunk::<7>().ok_or_else(too_short)?;
+        let (destination, rest) = rest.split_first_chunk::<7>().ok_or_else(too_short)?;
+        let &[ttl, ..] = rest else {
+            return Err(too_short());
+        };
+        let origin = NodeAddress::parse(origin).map_err(Error::Address)?;
+        let destination = NodeAddress::parse(destination).map_err(Error::Address)?;
         Ok(NetworkHeader {
             origin,
             destination,
@@ -342,10 +343,9 @@ impl TransportHeader {
 
     /// Parse 5 bytes as a transport header.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
-        if bytes.len() < 5 {
+        let &[circuit_index, circuit_id, tx_seq, rx_seq, opcode_byte, ..] = bytes else {
             return Err(Error::TooShort(bytes.len()));
-        }
-        let opcode_byte = bytes[4];
+        };
         // A neighbour asking for a service by number, under an opcode
         // of LinBPQ's own (L4CREQX, asmstrucs.h:45), with the number
         // in the sequence bytes a connect request has no use for:
@@ -355,16 +355,16 @@ impl TransportHeader {
         // a number up in.  Naming it is what lets the refusal say so
         // (usrv-vpx.5).
         if opcode_byte & 0x0F == SERVICE_BY_NUMBER {
-            let service = u16::from(bytes[3]) << 8 | u16::from(bytes[2]);
+            let service = u16::from(rx_seq) << 8 | u16::from(tx_seq);
             return Err(Error::ServiceByNumber { service });
         }
         let opcode =
             Opcode::from_byte(opcode_byte).ok_or(Error::UnknownOpcode(opcode_byte & 0x0F))?;
         Ok(TransportHeader {
-            circuit_index: bytes[0],
-            circuit_id: bytes[1],
-            tx_seq: bytes[2],
-            rx_seq: bytes[3],
+            circuit_index,
+            circuit_id,
+            tx_seq,
+            rx_seq,
             opcode,
             more_follows: opcode_byte & 0x20 != 0,
             nak: opcode_byte & 0x40 != 0,
@@ -411,15 +411,14 @@ impl ConnectRequestInfo {
     pub const LEN: usize = 15;
 
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
-        if bytes.len() < Self::LEN {
-            return Err(Error::TooShort(bytes.len()));
-        }
-        let user = NodeAddress::parse(bytes[1..8].try_into().unwrap()).map_err(Error::Address)?;
-        let node = NodeAddress::parse(bytes[8..15].try_into().unwrap()).map_err(Error::Address)?;
+        let too_short = || Error::TooShort(bytes.len());
+        let (&window, rest) = bytes.split_first().ok_or_else(too_short)?;
+        let (user, rest) = rest.split_first_chunk::<7>().ok_or_else(too_short)?;
+        let (node, _) = rest.split_first_chunk::<7>().ok_or_else(too_short)?;
         Ok(Self {
-            window: bytes[0],
-            user: user.id,
-            node: node.id,
+            window,
+            user: NodeAddress::parse(user).map_err(Error::Address)?.id,
+            node: NodeAddress::parse(node).map_err(Error::Address)?.id,
         })
     }
 
