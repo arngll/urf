@@ -147,13 +147,18 @@ impl From<[u8; 6]> for Alias {
     }
 }
 
+impl Alias {
+    /// The alias's characters without the padding: ASCII by
+    /// construction.
+    pub fn trimmed(&self) -> &[u8] {
+        let end = self.0.iter().rposition(|&b| b != b' ').map_or(0, |i| i + 1);
+        &self.0[..end]
+    }
+}
+
 impl fmt::Display for Alias {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let end = self.0.iter().rposition(|&b| b != b' ').map_or(0, |i| i + 1);
-        for &b in &self.0[..end] {
-            write!(f, "{}", char::from(b))?;
-        }
-        Ok(())
+        f.write_str(str::from_utf8(self.trimmed()).expect("an alias is ASCII"))
     }
 }
 

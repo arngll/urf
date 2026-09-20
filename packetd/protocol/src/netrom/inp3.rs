@@ -127,7 +127,7 @@ impl RipOption {
 
     fn encode(&self, out: &mut Vec<u8>) {
         let (kind, data): (u8, Vec<u8>) = match self {
-            Self::Alias(alias) => (Self::ALIAS, alias.to_string().into_bytes()),
+            Self::Alias(alias) => (Self::ALIAS, alias.trimmed().to_vec()),
             Self::Ip { address, mask } => {
                 let mut data = address.to_vec();
                 data.push(*mask);
@@ -162,7 +162,7 @@ impl Rip {
                 .options
                 .iter()
                 .map(|o| match o {
-                    RipOption::Alias(alias) => 2 + alias.to_string().len(),
+                    RipOption::Alias(alias) => 2 + alias.trimmed().len(),
                     RipOption::Ip { .. } => 2 + 5,
                     RipOption::Other { data, .. } => 2 + data.len(),
                 })
