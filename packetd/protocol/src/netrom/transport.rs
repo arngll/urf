@@ -241,15 +241,22 @@ impl Effects {
 // The circuit
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Where the circuit is, and what only that place knows: the far
+/// end's name for the circuit once it has said, and our request
+/// while it is the thing being sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
-    /// Our connect request is out.
-    AwaitingAck,
+    /// Our connect request is out, to send again on T1.
+    AwaitingAck {
+        request: ConnectRequestInfo,
+    },
     /// The far end's connect request waits on the session.
     AwaitingAccept {
+        remote: CircuitId,
         proposed: Window,
     },
     Connected {
+        remote: CircuitId,
         /// Set when the session has said it is done and the far end
         /// has not yet taken everything the session wrote.  The
         /// disconnect request waits for it, since the far end would
@@ -257,7 +264,9 @@ enum State {
         goodbye: bool,
     },
     /// Our disconnect request is out.
-    AwaitingDisconnectAck,
+    AwaitingDisconnectAck {
+        remote: CircuitId,
+    },
     Closed,
 }
 
@@ -273,16 +282,12 @@ struct Held {
 #[derive(Debug, Clone)]
 pub struct Circuit {
     local: CircuitId,
-    /// The far end's name for the circuit, once it has said.
-    remote: Option<CircuitId>,
     /// The node at the far end.
     remote_node: station::Id,
     state: State,
     params: Params,
     /// The window in force once connected.
     window: Window,
-    /// Our connect request, to send again on T1.
-    request: Option<ConnectRequestInfo>,
 
     // Sending.
     vs: u8,
@@ -311,12 +316,10 @@ impl Circuit {
         let rtt = JacobsonKarels::new(params.srtt, params.max_rto);
         Self {
             local,
-            remote: None,
             remote_node,
             state,
             window: params.window,
             params,
-            request: None,
             vs: 0,
             va: 0,
             hold: VecDeque::new(),
@@ -347,10 +350,9 @@ impl Circuit {
             user,
             node: origin,
         };
-        let mut circuit = Self::new(local, node, State::AwaitingAck, params);
-        circuit.request = Some(request);
+        let mut circuit = Self::new(local, node, State::AwaitingAck { request }, params);
         let mut effects = Effects::default();
-        circuit.send_request(&mut effects);
+        circuit.send_request(&mut effects, &request);
         circuit.start_t1(&mut effects);
         (circuit, effects)
     }
@@ -366,8 +368,13 @@ impl Circuit {
     ) -> (Self, Effects) {
         let proposed = Window::new(request.window)
             .map_or(params.window, |proposed| proposed.min(params.window));
-        let mut circuit = Self::new(local, node, State::AwaitingAccept { proposed }, params);
-        circuit.remote = Some(CircuitId::new(header.circuit_index(), header.circuit_id()));
+        let remote = CircuitId::new(header.circuit_index(), header.circuit_id());
+        let circuit = Self::new(
+            local,
+            node,
+            State::AwaitingAccept { remote, proposed },
+            params,
+        );
         let mut effects = Effects::default();
         effects.tell(Indication::ConnectRequest {
             node: request.node,
@@ -381,16 +388,22 @@ impl Circuit {
         self.local
     }
 
-    /// The far end's name for the circuit, once known.
+    /// The far end's name for the circuit, once it has said.
     pub fn remote(&self) -> Option<CircuitId> {
-        self.remote
+        match self.state {
+            State::AwaitingAccept { remote, .. }
+            | State::Connected { remote, .. }
+            | State::AwaitingDisconnectAck { remote } => Some(remote),
+            State::AwaitingAck { .. } | State::Closed => None,
+        }
     }
 
     pub fn remote_node(&self) -> station::Id {
         self.remote_node
     }
 
-    pub fn is_connected(&self) -> bool {
+    #[cfg(test)]
+    fn is_connected(&self) -> bool {
         matches!(self.state, State::Connected { .. })
     }
 
@@ -399,7 +412,8 @@ impl Circuit {
         self.state == State::Closed
     }
 
-    pub fn window(&self) -> Window {
+    #[cfg(test)]
+    fn window(&self) -> Window {
         self.window
     }
 
@@ -414,12 +428,14 @@ impl Circuit {
     }
 
     /// The far end said stop.
-    pub fn peer_choked(&self) -> bool {
+    #[cfg(test)]
+    fn peer_choked(&self) -> bool {
         self.peer_choked
     }
 
     /// We said stop.
-    pub fn choked(&self) -> bool {
+    #[cfg(test)]
+    fn choked(&self) -> bool {
         self.choked
     }
 
@@ -428,22 +444,24 @@ impl Circuit {
     /// Take the far end's request, at the smaller of the windows.
     pub fn accept(&mut self) -> Effects {
         let mut effects = Effects::default();
-        let State::AwaitingAccept { proposed } = self.state else {
+        let State::AwaitingAccept { remote, proposed } = self.state else {
             return effects;
         };
         self.window = proposed;
-        self.state = State::Connected { goodbye: false };
-        self.send_ack_of_request(&mut effects);
+        self.state = State::Connected {
+            remote,
+            goodbye: false,
+        };
+        self.send_ack_of_request(&mut effects, remote);
         effects
     }
 
     /// Refuse the far end's request: its acknowledgment with choke.
     pub fn refuse(&mut self) -> Effects {
         let mut effects = Effects::default();
-        let State::AwaitingAccept { .. } = self.state else {
+        let State::AwaitingAccept { remote, .. } = self.state else {
             return effects;
         };
-        let remote = self.remote.expect("a request names the requester");
         let header = TransportHeader::new(
             remote.index,
             remote.id,
@@ -463,7 +481,14 @@ impl Circuit {
         let mut effects = Effects::default();
         // Nothing after the session's goodbye: that was the last
         // thing it had to say.
-        if !matches!(self.state, State::Connected { goodbye: false }) || data.is_empty() {
+        let State::Connected {
+            remote,
+            goodbye: false,
+        } = self.state
+        else {
+            return effects;
+        };
+        if data.is_empty() {
             return effects;
         }
         let paclen = self.params.paclen.max(1);
@@ -473,7 +498,7 @@ impl Circuit {
             self.outbox.push_back((true, piece));
         }
         self.outbox.push_back((false, rest));
-        self.pump(now, &mut effects);
+        self.pump(now, &mut effects, remote);
         effects
     }
 
@@ -485,8 +510,8 @@ impl Circuit {
             return effects;
         }
         self.choked = !has_room;
-        if self.is_connected() {
-            self.send_ack(&mut effects, false);
+        if let State::Connected { remote, .. } = self.state {
+            self.send_ack(&mut effects, remote, false);
         }
         effects
     }
@@ -495,13 +520,16 @@ impl Circuit {
     pub fn disconnect(&mut self) -> Effects {
         let mut effects = Effects::default();
         match self.state {
-            State::Connected { .. } if self.owed_to_the_far_end() > 0 => {
-                self.state = State::Connected { goodbye: true };
+            State::Connected { remote, .. } if self.owed_to_the_far_end() > 0 => {
+                self.state = State::Connected {
+                    remote,
+                    goodbye: true,
+                };
             }
-            State::Connected { .. } => self.ask_to_disconnect(&mut effects),
-            State::AwaitingAck => self.close(&mut effects, Closed::Local),
+            State::Connected { remote, .. } => self.ask_to_disconnect(&mut effects, remote),
+            State::AwaitingAck { .. } => self.close(&mut effects, Closed::Local),
             State::AwaitingAccept { .. } => return self.refuse(),
-            State::AwaitingDisconnectAck | State::Closed => {}
+            State::AwaitingDisconnectAck { .. } | State::Closed => {}
         }
         effects
     }
@@ -511,62 +539,69 @@ impl Circuit {
     /// A frame for this circuit.
     pub fn on_frame(&mut self, now: Instant, header: &TransportHeader, info: Bytes) -> Effects {
         let mut effects = Effects::default();
-        match (&self.state, header.opcode()) {
-            (State::AwaitingAck, Opcode::ConnectAck) => {
+        match (self.state, header.opcode()) {
+            (State::AwaitingAck { .. }, Opcode::ConnectAck) => {
                 self.stop_t1(&mut effects);
                 if header.is_connection_refused() {
                     self.close(&mut effects, Closed::Refused);
                     return effects;
                 }
-                self.remote = Some(CircuitId::new(header.tx_seq(), header.rx_seq()));
                 let window = ConnectAckInfo::parse(&info)
                     .ok()
                     .and_then(|ack| Window::new(ack.window))
                     .map_or(self.params.window, |w| w.min(self.params.window));
                 self.window = window;
-                self.state = State::Connected { goodbye: false };
-                self.request = None;
+                self.state = State::Connected {
+                    remote: CircuitId::new(header.tx_seq(), header.rx_seq()),
+                    goodbye: false,
+                };
                 effects.tell(Indication::Connected { window });
             }
-            (State::Connected { .. }, Opcode::ConnectRequest) => {
+            (State::Connected { remote, .. }, Opcode::ConnectRequest) => {
                 // Our acknowledgment was lost: the same answer again.
-                self.send_ack_of_request(&mut effects);
+                self.send_ack_of_request(&mut effects, remote);
             }
-            (State::Connected { .. }, Opcode::Information) => {
+            (State::Connected { remote, .. }, Opcode::Information) => {
                 // Its data first, so what its acknowledgment makes us
                 // send acknowledges it in turn.
-                self.on_data(&mut effects, header.tx_seq(), header.more_follows(), info);
+                self.on_data(
+                    &mut effects,
+                    remote,
+                    header.tx_seq(),
+                    header.more_follows(),
+                    info,
+                );
                 self.on_ack(
                     now,
                     &mut effects,
+                    remote,
                     header.rx_seq(),
                     header.nak(),
                     header.choke(),
                 );
             }
-            (State::Connected { .. }, Opcode::InformationAck) => {
+            (State::Connected { remote, .. }, Opcode::InformationAck) => {
                 self.on_ack(
                     now,
                     &mut effects,
+                    remote,
                     header.rx_seq(),
                     header.nak(),
                     header.choke(),
                 );
             }
             (
-                State::Connected { .. }
-                | State::AwaitingAccept { .. }
-                | State::AwaitingDisconnectAck,
+                State::Connected { remote, .. } | State::AwaitingAccept { remote, .. },
                 Opcode::DisconnectRequest,
             ) => {
-                let by_us = self.state == State::AwaitingDisconnectAck;
-                self.send_disconnect_ack(&mut effects);
-                self.close(
-                    &mut effects,
-                    if by_us { Closed::Local } else { Closed::Peer },
-                );
+                self.send_disconnect_ack(&mut effects, remote);
+                self.close(&mut effects, Closed::Peer);
             }
-            (State::AwaitingDisconnectAck, Opcode::DisconnectAck) => {
+            (State::AwaitingDisconnectAck { remote }, Opcode::DisconnectRequest) => {
+                self.send_disconnect_ack(&mut effects, remote);
+                self.close(&mut effects, Closed::Local);
+            }
+            (State::AwaitingDisconnectAck { .. }, Opcode::DisconnectAck) => {
                 self.close(&mut effects, Closed::Local);
             }
             _ => {}
@@ -579,34 +614,39 @@ impl Circuit {
         let mut effects = Effects::default();
         self.t1_running = false;
         match self.state {
-            State::AwaitingAck | State::AwaitingDisconnectAck => {
+            State::AwaitingAck { request } => {
                 self.retries += 1;
                 if self.retries > self.params.n2 {
                     self.close(&mut effects, Closed::Timeout);
                     return effects;
                 }
-                if self.state == State::AwaitingAck {
-                    self.send_request(&mut effects);
-                } else {
-                    self.send_disconnect_request(&mut effects);
-                }
+                self.send_request(&mut effects, &request);
                 self.start_t1(&mut effects);
             }
-            State::Connected { .. } => {
+            State::AwaitingDisconnectAck { remote } => {
+                self.retries += 1;
+                if self.retries > self.params.n2 {
+                    self.close(&mut effects, Closed::Timeout);
+                    return effects;
+                }
+                self.send_disconnect_request(&mut effects, remote);
+                self.start_t1(&mut effects);
+            }
+            State::Connected { remote, .. } => {
                 self.retries += 1;
                 // A choke that was never withdrawn is not waited on
                 // for ever.
                 self.peer_choked = false;
                 if self.retries > self.params.n2 {
-                    self.send_disconnect_request(&mut effects);
+                    self.send_disconnect_request(&mut effects, remote);
                     self.close(&mut effects, Closed::Timeout);
                     return effects;
                 }
                 self.measuring = None;
                 for held in self.hold.clone() {
-                    self.send_information(&mut effects, &held);
+                    self.send_information(&mut effects, remote, &held);
                 }
-                self.pump(now, &mut effects);
+                self.pump(now, &mut effects, remote);
                 if !self.hold.is_empty() {
                     self.start_t1(&mut effects);
                 }
@@ -620,8 +660,8 @@ impl Circuit {
     pub fn t2_expired(&mut self) -> Effects {
         let mut effects = Effects::default();
         self.t2_running = false;
-        if self.is_connected() {
-            self.send_ack(&mut effects, false);
+        if let State::Connected { remote, .. } = self.state {
+            self.send_ack(&mut effects, remote, false);
         }
         effects
     }
@@ -641,16 +681,16 @@ impl Circuit {
     }
 
     /// Ask the far end to bring the circuit down.
-    fn ask_to_disconnect(&mut self, effects: &mut Effects) {
-        self.state = State::AwaitingDisconnectAck;
+    fn ask_to_disconnect(&mut self, effects: &mut Effects, remote: CircuitId) {
+        self.state = State::AwaitingDisconnectAck { remote };
         self.retries = 0;
         self.stop_t2(effects);
-        self.send_disconnect_request(effects);
+        self.send_disconnect_request(effects, remote);
         self.restart_t1(effects, self.rto());
     }
 
     /// Send what the window and the far end's choke allow.
-    fn pump(&mut self, now: Instant, effects: &mut Effects) {
+    fn pump(&mut self, now: Instant, effects: &mut Effects, remote: CircuitId) {
         let was_idle = self.hold.is_empty();
         while !self.peer_choked
             && self.outstanding() < self.window.get()
@@ -665,20 +705,21 @@ impl Circuit {
             if self.measuring.is_none() {
                 self.measuring = Some((held.seq, now));
             }
-            self.send_information(effects, &held);
+            self.send_information(effects, remote, &held);
             self.hold.push_back(held);
         }
         if was_idle && !self.hold.is_empty() {
             self.restart_t1(effects, self.rto());
         }
         // The last acknowledgment the session's goodbye was waiting on.
-        if self.state == (State::Connected { goodbye: true }) && self.owed_to_the_far_end() == 0 {
-            self.ask_to_disconnect(effects);
+        if matches!(self.state, State::Connected { goodbye: true, .. })
+            && self.owed_to_the_far_end() == 0
+        {
+            self.ask_to_disconnect(effects, remote);
         }
     }
 
-    fn send_information(&mut self, effects: &mut Effects, held: &Held) {
-        let remote = self.remote.expect("connected");
+    fn send_information(&mut self, effects: &mut Effects, remote: CircuitId, held: &Held) {
         let header = TransportHeader::new(
             remote.index,
             remote.id,
@@ -691,8 +732,7 @@ impl Circuit {
         effects.send(header, held.data.clone());
     }
 
-    fn send_ack(&mut self, effects: &mut Effects, nak: bool) {
-        let remote = self.remote.expect("connected");
+    fn send_ack(&mut self, effects: &mut Effects, remote: CircuitId, nak: bool) {
         let header = TransportHeader::new(
             remote.index,
             remote.id,
@@ -711,8 +751,7 @@ impl Circuit {
         self.stop_t2(effects);
     }
 
-    fn send_request(&mut self, effects: &mut Effects) {
-        let request = self.request.expect("our request");
+    fn send_request(&mut self, effects: &mut Effects, request: &ConnectRequestInfo) {
         let header = TransportHeader::new(
             self.local.index,
             self.local.id,
@@ -723,8 +762,7 @@ impl Circuit {
         effects.send(header, Bytes::copy_from_slice(&request.encode()));
     }
 
-    fn send_ack_of_request(&mut self, effects: &mut Effects) {
-        let remote = self.remote.expect("a request names the requester");
+    fn send_ack_of_request(&mut self, effects: &mut Effects, remote: CircuitId) {
         let header = TransportHeader::new(
             remote.index,
             remote.id,
@@ -738,14 +776,12 @@ impl Circuit {
         effects.send(header, Bytes::copy_from_slice(&info.encode()));
     }
 
-    fn send_disconnect_request(&mut self, effects: &mut Effects) {
-        let remote = self.remote.expect("connected");
+    fn send_disconnect_request(&mut self, effects: &mut Effects, remote: CircuitId) {
         let header = TransportHeader::new(remote.index, remote.id, 0, 0, Opcode::DisconnectRequest);
         effects.send(header, Bytes::new());
     }
 
-    fn send_disconnect_ack(&mut self, effects: &mut Effects) {
-        let remote = self.remote.expect("connected");
+    fn send_disconnect_ack(&mut self, effects: &mut Effects, remote: CircuitId) {
         let header = TransportHeader::new(remote.index, remote.id, 0, 0, Opcode::DisconnectAck);
         effects.send(header, Bytes::new());
     }
@@ -753,7 +789,15 @@ impl Circuit {
     // --- receiving ---
 
     /// The far end's V(R), NAK and choke.
-    fn on_ack(&mut self, now: Instant, effects: &mut Effects, nr: u8, nak: bool, choke: bool) {
+    fn on_ack(
+        &mut self,
+        now: Instant,
+        effects: &mut Effects,
+        remote: CircuitId,
+        nr: u8,
+        nak: bool,
+        choke: bool,
+    ) {
         let count = nr.wrapping_sub(self.va);
         if count > self.outstanding() {
             // Not an acknowledgment of anything we sent.
@@ -780,13 +824,20 @@ impl Circuit {
             // The far end has a gap: the oldest unacknowledged frame
             // again, and its round trip no longer counts.
             self.measuring = None;
-            self.send_information(effects, &first);
+            self.send_information(effects, remote, &first);
         }
-        self.pump(now, effects);
+        self.pump(now, effects, remote);
     }
 
     /// A frame's information at this sequence number.
-    fn on_data(&mut self, effects: &mut Effects, seq: u8, more_follows: bool, data: Bytes) {
+    fn on_data(
+        &mut self,
+        effects: &mut Effects,
+        remote: CircuitId,
+        seq: u8,
+        more_follows: bool,
+        data: Bytes,
+    ) {
         if seq == self.vr {
             self.vr = self.vr.wrapping_add(1);
             effects.tell(Indication::Data { data, more_follows });
@@ -796,7 +847,7 @@ impl Circuit {
                 effects.tell(Indication::Data { data, more_follows });
             }
             if self.vr.wrapping_sub(self.last_acked) >= self.window.get() {
-                self.send_ack(effects, false);
+                self.send_ack(effects, remote, false);
             } else if !self.t2_running {
                 self.t2_running = true;
                 effects.timers.t2 = Some(TimerChange::Start(self.params.ack_delay));
@@ -806,10 +857,10 @@ impl Circuit {
             if !self.reseq.iter().any(|(s, _, _)| *s == seq) {
                 self.reseq.push_back((seq, more_follows, data));
             }
-            self.send_ack(effects, true);
+            self.send_ack(effects, remote, true);
         } else {
             // Behind us: our acknowledgment was lost.
-            self.send_ack(effects, false);
+            self.send_ack(effects, remote, false);
         }
     }
 
@@ -919,7 +970,7 @@ impl Circuits {
             let again = self
                 .circuits
                 .values()
-                .find(|c| c.remote_node == origin && c.remote == Some(named) && !c.is_closed())
+                .find(|c| c.remote_node == origin && c.remote() == Some(named) && !c.is_closed())
                 .map(Circuit::local);
             match again {
                 Some(local) => local,
