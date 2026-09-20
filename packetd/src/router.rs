@@ -45,7 +45,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use protocol::ax25::Pid;
 use protocol::netrom::frame::Frame;
-use protocol::netrom::header::{NetworkHeader, Opcode, TransportHeader};
+use protocol::netrom::header::{self, NetworkHeader, Opcode, TransportHeader};
 use protocol::netrom::inp3::{
     self, Flags, Measured, Probe, ProbeParams, Rif, RttMessage, TargetTime,
 };
@@ -623,6 +623,19 @@ impl Router {
         }
         let frame = match Frame::parse(&tapped.data) {
             Ok(frame) => frame,
+            // Worth an operator's attention rather than a debug line:
+            // the neighbour is speaking NET/ROM and waiting, and the
+            // only answer it would otherwise get is a timeout.
+            Err(header::Error::ServiceByNumber { service }) => {
+                warn!(
+                    from = %via.id, port = %via.port, service,
+                    "a neighbour asked for a NET/ROM service by number \
+                     (LinBPQ's CREQX); this station addresses a service \
+                     by callsign"
+                );
+                crate::metrics::record_frame_dropped("netrom_service_by_number");
+                return;
+            }
             Err(e) => {
                 debug!(from = %via.id, port = %via.port, error = %e, "not a NET/ROM frame");
                 return;

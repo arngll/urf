@@ -180,6 +180,12 @@ impl NetworkHeader {
 // Transport header
 // ---------------------------------------------------------------------------
 
+/// The opcode LinBPQ asks for a service by number under: 8,
+/// `L4CREQX` in `asmstrucs.h`.  Not one of NET/ROM's, and not
+/// spoken here — named so that a frame carrying it is refused for
+/// the reason it deserves rather than as an unknown opcode.
+const SERVICE_BY_NUMBER: u8 = 8;
+
 /// NET/ROM transport opcodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Opcode {
@@ -361,6 +367,18 @@ impl TransportHeader {
             return Err(Error::TooShort(bytes.len()));
         }
         let opcode_byte = bytes[4];
+        // A neighbour asking for a service by number, under an opcode
+        // of LinBPQ's own (L4CREQX, asmstrucs.h:45), with the number
+        // in the sequence bytes a connect request has no use for:
+        // RX seq the high byte, TX seq the low one (L4Code.c:2188).
+        // Named rather than spoken: this station addresses a service
+        // by the callsign it answers at, so there is nothing to look
+        // a number up in.  Naming it is what lets the refusal say so
+        // (usrv-vpx.5).
+        if opcode_byte & 0x0F == SERVICE_BY_NUMBER {
+            let service = u16::from(bytes[3]) << 8 | u16::from(bytes[2]);
+            return Err(Error::ServiceByNumber { service });
+        }
         let opcode =
             Opcode::from_byte(opcode_byte).ok_or(Error::UnknownOpcode(opcode_byte & 0x0F))?;
         Ok(TransportHeader {
@@ -467,6 +485,10 @@ pub enum Error {
     Address(DecodeError),
     /// Unknown transport opcode.
     UnknownOpcode(u8),
+    /// A neighbour asked for a service by number rather than by
+    /// the callsign it answers at.  LinBPQ does this; NET/ROM does
+    /// not, and this station has no number to look up.
+    ServiceByNumber { service: u16 },
 }
 
 impl fmt::Display for Error {
@@ -475,6 +497,11 @@ impl fmt::Display for Error {
             Self::TooShort(n) => write!(f, "NET/ROM header too short: {n} bytes"),
             Self::Address(e) => write!(f, "NET/ROM address error: {e}"),
             Self::UnknownOpcode(op) => write!(f, "unknown NET/ROM opcode: 0x{op:02X}"),
+            Self::ServiceByNumber { service } => write!(
+                f,
+                "service {service} asked for by number (LinBPQ's CREQX); \
+                 this station addresses a service by callsign"
+            ),
         }
     }
 }
@@ -985,6 +1012,42 @@ mod tests {
         assert!(hdr.more_follows);
         assert!(hdr.nak);
         assert!(hdr.choke);
+    }
+
+    // --- a service asked for by number ---
+
+    #[test]
+    fn service_by_number_is_named_not_parsed() {
+        // LinBPQ's CREQX: opcode 8, the service number in the
+        // sequence bytes — RX seq high, TX seq low.
+        let bytes = [0x01, 0x02, 87, 0x00, 0x08];
+        assert_eq!(
+            TransportHeader::parse(&bytes),
+            Err(Error::ServiceByNumber { service: 87 })
+        );
+        assert_eq!(
+            Error::ServiceByNumber { service: 87 }.to_string(),
+            "service 87 asked for by number (LinBPQ's CREQX); \
+             this station addresses a service by callsign"
+        );
+    }
+
+    #[test]
+    fn service_by_number_reads_both_sequence_bytes() {
+        let bytes = [0x01, 0x02, 0x34, 0x12, 0x08];
+        assert_eq!(
+            TransportHeader::parse(&bytes),
+            Err(Error::ServiceByNumber { service: 0x1234 })
+        );
+    }
+
+    #[test]
+    fn service_by_number_ignores_the_flag_bits() {
+        let bytes = [0x01, 0x02, 5, 0x00, 0x08 | 0x80];
+        assert_eq!(
+            TransportHeader::parse(&bytes),
+            Err(Error::ServiceByNumber { service: 5 })
+        );
     }
 
     // --- DecodeError is std::error::Error ---
