@@ -10,8 +10,8 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    ChildGuard, client_at, free_ports, listening, log_dir, serve_circuit, spawn, station, tail,
-    wait_for_port, wait_for_socket, write_file,
+    ChildGuard, client_at, free_ports, listening, log_dir, serve_circuit, socket_at, spawn,
+    station, tail, wait_for_port, wait_for_socket, write_file,
 };
 
 /// A ukza station on the ether at `socket`, doing AX.25 alone.
@@ -46,7 +46,7 @@ port "vhf" {{
 fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
     let [a_port, b_port] = free_ports::<2>();
     let dir = log_dir();
-    let socket = dir.join("ether.sock");
+    let socket = socket_at(&dir, "ether.sock");
 
     let _ether: ChildGuard = spawn(
         Path::new(env!("CARGO_BIN_EXE_ether")),
@@ -130,7 +130,7 @@ fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
 fn the_session_interface_is_served_on_a_socket_path() {
     let [ether_port] = free_ports::<1>();
     let dir = log_dir();
-    let sessions = dir.join("a.sessions.sock");
+    let sessions = socket_at(&dir, "a.sessions.sock");
 
     let _ether: ChildGuard = spawn(
         Path::new(env!("CARGO_BIN_EXE_ether")),

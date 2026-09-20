@@ -1,5 +1,5 @@
-# How many tests that stand a real LinBPQ up, or three or four ukza on
-# one ether, run at once.
+# How many tests that stand stations up -- a real LinBPQ, or three or
+# four ukza on one ether -- run at once.
 #
 # Not for the CPU: the suite passes unthrottled at a load average of
 # thirty-one on thirty-two cores, so a starved machine is not what makes
@@ -14,10 +14,17 @@
 # flakes came from here (ukza-7fy.29), one of them while a hand-run
 # LinBPQ was squatting on a port inside the range `free_ports` picks
 # from, which is the same hazard from the other side.
+#
+# The group was named for the LinBPQ suite and listed six binaries by
+# name.  Thirteen take ports, so seven ran outside it -- including
+# `lossy`, which flaked once in a full run and not in a dozen since.
+# The hazard belongs to `free_ports`, not to LinBPQ, so the filter is
+# every integration test: they are what stand stations up, and one
+# added later is covered without anyone remembering to add it.
 
 [test-groups]
-linbpq = { max-threads = 4 }
+stations = { max-threads = 4 }
 
 [[profile.default.overrides]]
-filter = 'binary(linbpq) or binary(digipeat) or binary(rose) or binary(inp3) or binary(reorder) or binary(modem)'
-test-group = 'linbpq'
+filter = 'kind(test) and not binary_id(~bin/)'
+test-group = 'stations'

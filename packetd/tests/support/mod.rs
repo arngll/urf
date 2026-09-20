@@ -47,6 +47,28 @@ impl std::ops::Deref for LogDir {
     }
 }
 
+/// A unix socket path under `dir`, checked against what a socket
+/// address can hold.
+///
+/// `sun_path` is 108 bytes.  A test that binds a socket in its log
+/// directory works from a temporary directory and stops working the
+/// moment `UKZA_TEST_LOGS` names a deep one: the bind fails, the
+/// daemon never answers, and the test times out saying nothing about
+/// why.  Said here instead.
+pub fn socket_at(dir: &Path, name: &str) -> PathBuf {
+    const SUN_PATH: usize = 108;
+    let path = dir.join(name);
+    assert!(
+        path.as_os_str().len() < SUN_PATH,
+        "{} is {} bytes and a socket address holds {}; \
+         UKZA_TEST_LOGS names somewhere too deep",
+        path.display(),
+        path.as_os_str().len(),
+        SUN_PATH - 1
+    );
+    path
+}
+
 pub fn log_dir() -> LogDir {
     match std::env::var_os("UKZA_TEST_LOGS") {
         Some(under) => {
