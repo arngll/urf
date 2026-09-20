@@ -684,6 +684,9 @@ pub struct Connected {
     pub(crate) reject_exception: bool,
     /// Retransmission attempt count.
     pub(crate) retry_count: u8,
+    /// REJ-driven retransmits in a row with nothing acknowledged
+    /// since, bounded by N2 as T1 expiries are.
+    pub(crate) rejects: u8,
 }
 
 // In-state operations use `&mut self` rather than consume-and-produce because
@@ -704,6 +707,7 @@ impl Connected {
             ack_pending: false,
             reject_exception: false,
             retry_count: 0,
+            rejects: 0,
         }
     }
 
@@ -828,6 +832,10 @@ impl Connected {
     /// The pending queue is contiguous by construction — entry `i`
     /// has N(S) = `va.advance(i)`.  The drain count is exact.
     fn acknowledge_up_to(&mut self, nr: Seq) {
+        if nr != self.va() {
+            // A frame got through in sequence: not a REJ storm.
+            self.rejects = 0;
+        }
         self.windows.tx.acknowledge_up_to(nr);
         self.retry_count = 0;
     }
@@ -1011,6 +1019,20 @@ impl Connected {
             SupervisoryKind::Rej => {
                 self.exit_tx_busy();
                 self.reject_exception = false;
+                // A REJ has the rest sent again at once, which is its
+                // point: recovery from one frame lost or out of order
+                // without waiting for T1.  A peer that answers every
+                // burst with another REJ would have the link retransmit
+                // as fast as the channel takes it and never reach N2,
+                // which every other recovery path counts toward (Linux
+                // net/ax25 had this: linux-netdev/mod-orphan PR 8).  So
+                // a REJ counts as a T1 expiry does; past N2 with
+                // nothing acknowledged since, the burst waits for T1,
+                // and recovery gives up as it always did (ukza-1nl.25).
+                if self.rejects >= ctx.params.max_retries {
+                    return Effects::EMPTY;
+                }
+                self.rejects += 1;
                 self.windows.tx.retransmit_from(
                     ctx.local_id,
                     ctx.remote_id,
@@ -4425,6 +4447,40 @@ mod tests {
         // V(S) stays at 3 (retransmits don't change V(S) — they reuse the
         // original N(S) values).
         assert_eq!(conn.vs().value(), 3);
+    }
+
+    #[test]
+    fn a_peer_that_rejects_every_burst_is_answered_at_once_only_n2_times() {
+        // A REJ has the rest sent again at once, which is its point.
+        // A peer that answers every burst with another REJ would
+        // otherwise have the link retransmit as fast as the channel
+        // takes it and never reach N2, which every other recovery
+        // path counts toward (the class of linux-netdev/mod-orphan
+        // PR 8; ukza-1nl.25).
+        let ctx = test_ctx();
+        let mut conn = default_connected();
+        for text in [&b"zero"[..], b"one", b"two"] {
+            let _ = conn.on_data_request(
+                &ctx,
+                super::super::Pid::NoLayer3,
+                Bytes::copy_from_slice(text),
+            );
+        }
+        let _ = conn.take_frames();
+        for _ in 0..ctx.params.max_retries {
+            let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 0, false));
+            assert_eq!(conn.take_frames().len(), 3, "sent again at once");
+        }
+        let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 0, false));
+        assert_eq!(
+            conn.take_frames().len(),
+            0,
+            "past N2 the burst waits for T1, whose recovery gives up"
+        );
+        // A frame that got through resets the count: the rest go at
+        // once again.
+        let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 1, false));
+        assert_eq!(conn.take_frames().len(), 2);
     }
 
     #[test]
