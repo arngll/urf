@@ -23,11 +23,10 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), rose.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use protocol::ax25::Pid;
 use protocol::netrom::routing::Via;
 use protocol::rose::address::RoseAddress;
 use protocol::rose::facility::{Facilities, Failed, Party};
@@ -39,10 +38,11 @@ use protocol::station;
 use tracing::{debug, info, warn};
 
 use crate::listener::Incoming;
+use crate::neighbor::Links;
 use crate::port;
 use crate::served::{self, Handed, Picked};
-use crate::session::{self, Attachment, NotTaken, Received, Request};
-use crate::switch::{self, Tapped};
+use crate::session::{self, Attachment, Received, Request};
+use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
 
 /// A link with this much waiting for it is pressed: the sessions of
@@ -135,28 +135,6 @@ pub(crate) fn start(setup: Setup) -> std::io::Result<(Handle, std::thread::JoinH
 // The thread
 // ---------------------------------------------------------------------------
 
-/// A link to a neighbour, as ROSE has it.
-struct Link {
-    session: Option<(session::Reader, session::Writer)>,
-    /// The link is up: what is queued may go.
-    up: bool,
-    /// Packets waiting for the link.
-    queued: VecDeque<Bytes>,
-    /// The restart on channel 0, and the channels.
-    neighbour: Neighbour,
-}
-
-impl Link {
-    fn new(max_calls: MaxCalls) -> Self {
-        Self {
-            session: None,
-            up: false,
-            queued: VecDeque::new(),
-            neighbour: Neighbour::new(max_calls),
-        }
-    }
-}
-
 /// A call and the session it serves.
 struct Served {
     call: Call,
@@ -196,7 +174,7 @@ struct Rose {
     max_calls: MaxCalls,
     tap: crossbeam_channel::Receiver<Tapped>,
     commands: crossbeam_channel::Receiver<Command>,
-    links: BTreeMap<Via<port::Id>, Link>,
+    links: Links<Neighbour>,
     calls: BTreeMap<CallKey, Served>,
     transits: BTreeMap<CallKey, Transit>,
     timers: Timers<Timer>,
@@ -213,7 +191,7 @@ impl Rose {
             max_calls: setup.max_calls,
             tap: setup.tap,
             commands,
-            links: BTreeMap::new(),
+            links: Links::new(Owner::Rose),
             calls: BTreeMap::new(),
             transits: BTreeMap::new(),
             timers: Timers::default(),
@@ -298,12 +276,7 @@ impl Rose {
         };
         if let Some(session) = tapped.session {
             let max_calls = self.max_calls;
-            let link = self
-                .links
-                .entry(via)
-                .or_insert_with(|| Link::new(max_calls));
-            link.session = Some(session.split());
-            link.up = true;
+            self.links.adopt(via, session, || Neighbour::new(max_calls));
             debug!(neighbour = %via.id, port = %via.port, "ROSE: a neighbour's link");
         }
         let packet = match Packet::parse(&tapped.data) {
@@ -315,16 +288,11 @@ impl Rose {
         };
         debug!(from = %via.id, lci = %packet.lci, body = ?packet.body, "ROSE packet");
         if packet.lci == Lci::ZERO {
-            let max_calls = self.max_calls;
-            self.links
-                .entry(via)
-                .or_insert_with(|| Link::new(max_calls));
-            let effects = self
-                .links
-                .get_mut(&via)
-                .expect("just made")
-                .neighbour
-                .on_channel_zero(&packet);
+            let Some(neighbour) = self.links.own_mut(via) else {
+                debug!(neighbour = %via.id, "ROSE: channel zero from a neighbour with no link");
+                return;
+            };
+            let effects = neighbour.on_channel_zero(&packet);
             self.apply_link(via, effects);
             return;
         }
@@ -508,7 +476,7 @@ impl Rose {
         let in_use = |lci: Lci| {
             self.calls.contains_key(&(next, lci)) || self.transits.contains_key(&(next, lci))
         };
-        let Some(next_lci) = self.links[&next].neighbour.new_lci(in_use) else {
+        let Some(next_lci) = self.links.own(next).and_then(|n| n.new_lci(in_use)) else {
             warn!(neighbour = %next.id, "ROSE: no free channel to switch a call onto");
             self.send_on(via, self.refusal(lci, Cause::NetworkCongestion));
             return;
@@ -590,7 +558,7 @@ impl Rose {
         let in_use = |lci: Lci| {
             self.calls.contains_key(&(via, lci)) || self.transits.contains_key(&(via, lci))
         };
-        let Some(lci) = self.links[&via].neighbour.new_lci(in_use) else {
+        let Some(lci) = self.links.own(via).and_then(|n| n.new_lci(in_use)) else {
             warn!(neighbour = %via.id, "ROSE: no free channel");
             attachment.send_closed(session::Closed::Busy);
             return;
@@ -734,169 +702,84 @@ impl Rose {
 
     // --- links ---
 
-    /// A packet to a neighbour, through its restart machine: sent when
+    /// A packet to a neighbor, through its restart machine: sent when
     /// the link is restarted, else kept until it is.
     fn send_on(&mut self, via: Via<port::Id>, packet: Packet) {
         if !self.open_link(via) {
             return;
         }
-        let effects = self
-            .links
-            .get_mut(&via)
-            .expect("opened")
-            .neighbour
-            .send(packet);
+        let Some(neighbour) = self.links.own_mut(via) else {
+            return;
+        };
+        let effects = neighbour.send(packet);
         self.apply_link(via, effects);
     }
 
-    /// What a neighbour's restart machine produced.
+    /// The link to a neighbor, placed if there is none; whether there
+    /// is one to send on.
+    fn open_link(&mut self, via: Via<port::Id>) -> bool {
+        let max_calls = self.max_calls;
+        self.links
+            .open(via, &self.switch, || Neighbour::new(max_calls))
+    }
+
+    /// What a neighbor's restart machine produced.
     fn apply_link(&mut self, via: Via<port::Id>, effects: protocol::rose::neighbour::Effects) {
         let now = Instant::now();
         self.timers.change(Timer::T0(via), effects.t0, now);
         for packet in effects.transmit {
-            self.queue_bytes(via, Bytes::from(packet.encode()));
+            self.links.queue(via, Bytes::from(packet.encode()));
         }
-    }
-
-    fn queue_bytes(&mut self, via: Via<port::Id>, bytes: Bytes) {
-        let Some(link) = self.links.get_mut(&via) else {
-            return;
-        };
-        link.queued.push_back(bytes);
         self.flush(via);
     }
 
     /// Whether the link to `via` has more waiting for it than the
     /// high-water mark, counting what waits for its restart.
     fn pressed(&self, via: Via<port::Id>) -> bool {
-        self.links
-            .get(&via)
-            .is_some_and(|link| link.queued.len() + link.neighbour.waiting() >= LINK_HIGH_WATER)
-    }
-
-    /// Place the link to `via` if there is none.
-    fn open_link(&mut self, via: Via<port::Id>) -> bool {
-        let max_calls = self.max_calls;
-        let link = self
-            .links
-            .entry(via)
-            .or_insert_with(|| Link::new(max_calls));
-        if link.session.is_some() {
-            return true;
-        }
-        let Some(local) = self.switch.identity_on(via.port) else {
-            warn!(port = %via.port, "ROSE: no port to reach a neighbour on");
-            return false;
-        };
-        match self
-            .switch
-            .place(via.id, local, Vec::new(), switch::Served::Rose)
-        {
-            Ok(session) => {
-                info!(neighbour = %via.id, port = %via.port, "ROSE: placing a link to a neighbour");
-                link.session = Some(session.split());
-                link.up = false;
-                true
-            }
-            Err(why) => {
-                warn!(neighbour = %via.id, port = %via.port, ?why, "ROSE: cannot place a link");
-                false
-            }
-        }
+        self.links.queued(via)
+            + self
+                .links
+                .own(via)
+                .map_or(0, protocol::rose::neighbour::Neighbour::waiting)
+            >= LINK_HIGH_WATER
     }
 
     /// What waits for any link that is up goes down it while it takes
-    /// it: a link that had no room gets another try each turn.
+    /// it.
     fn flush_all(&mut self) {
-        let waiting: Vec<Via<port::Id>> = self
-            .links
-            .iter()
-            .filter(|(_, link)| link.up && !link.queued.is_empty())
-            .map(|(via, _)| *via)
-            .collect();
-        for via in waiting {
-            self.flush(via);
-        }
-    }
-
-    /// What is queued for a neighbour goes down its link while the
-    /// link takes it.
-    fn flush(&mut self, via: Via<port::Id>) {
-        let Some(link) = self.links.get_mut(&via) else {
-            return;
-        };
-        if !link.up {
-            return;
-        }
-        let Some((_, writer)) = &link.session else {
-            return;
-        };
-        let mut gone = false;
-        while let Some(bytes) = link.queued.pop_front() {
-            match writer.try_send(Pid::X25Plp, bytes) {
-                Ok(()) => {}
-                Err(NotTaken::Full(bytes)) => {
-                    link.queued.push_front(bytes);
-                    break;
-                }
-                Err(NotTaken::Gone) => {
-                    gone = true;
-                    break;
-                }
-            }
-        }
-        if gone {
+        for via in self.links.flush_all() {
             self.link_lost(via);
         }
     }
 
-    /// What the neighbour links have said: up, or gone.  A link that
+    /// What is queued for a neighbor goes down its link while the
+    /// link takes it.
+    fn flush(&mut self, via: Via<port::Id>) {
+        if self.links.flush(via) {
+            self.link_lost(via);
+        }
+    }
+
+    /// What the neighbor links have said: up, or gone.  A link that
     /// comes up is restarted.
     fn poll_links(&mut self) {
-        let mut came_up = Vec::new();
-        let mut lost = Vec::new();
-        for (via, link) in &mut self.links {
-            let Some((reader, _)) = &mut link.session else {
-                continue;
-            };
-            loop {
-                match reader.try_recv() {
-                    Ok(Some(Received::Connected)) => {
-                        link.up = true;
-                        came_up.push(*via);
-                    }
-                    // Neither reaches an owner: data goes by the tap, and
-                    // a reset is the session's.
-                    Ok(Some(Received::Data { .. } | Received::Reset(_))) => {}
-                    Ok(Some(Received::Closed(_))) | Err(session::Gone) => {
-                        lost.push(*via);
-                        break;
-                    }
-                    Ok(None) => break,
-                }
-            }
-        }
-        for via in came_up {
+        let polled = self.links.poll();
+        for via in polled.up {
             info!(neighbour = %via.id, port = %via.port, "ROSE: link to neighbour up");
-            let effects = self
-                .links
-                .get_mut(&via)
-                .expect("polled")
-                .neighbour
-                .restart();
-            self.apply_link(via, effects);
+            if let Some(neighbour) = self.links.own_mut(via) {
+                let effects = neighbour.restart();
+                self.apply_link(via, effects);
+            }
             self.flush(via);
         }
-        for via in lost {
+        for via in polled.lost {
             self.link_lost(via);
         }
     }
 
     /// The link to a neighbour is gone: every call on it is over.
     fn link_lost(&mut self, via: Via<port::Id>) {
-        if let Some(link) = self.links.remove(&via) {
-            info!(neighbour = %via.id, port = %via.port, queued = link.queued.len(), "ROSE: link to neighbour gone");
-        }
+        self.links.forget(via);
         self.timers.cancel(Timer::T0(via));
         let switched: Vec<CallKey> = self
             .transits
@@ -938,8 +821,8 @@ impl Rose {
                 Timer::Call(key) => self.drive(key, Call::timer_expired),
                 Timer::Idle(key) => self.drive(key, Call::idle_expired),
                 Timer::T0(via) => {
-                    if let Some(link) = self.links.get_mut(&via) {
-                        let effects = link.neighbour.t0_expired();
+                    if let Some(neighbour) = self.links.own_mut(via) {
+                        let effects = neighbour.t0_expired();
                         self.apply_link(via, effects);
                     }
                 }

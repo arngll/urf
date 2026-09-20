@@ -22,6 +22,7 @@ mod loopback;
 mod metrics;
 mod modem_adapter;
 mod monitor;
+mod neighbor;
 mod port;
 mod rose;
 mod router;

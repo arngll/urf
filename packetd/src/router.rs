@@ -39,7 +39,7 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -62,10 +62,11 @@ use tracing::{debug, info, warn};
 use crate::config::{Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};
 use crate::listener::Incoming;
+use crate::neighbor::Links;
 use crate::port;
 use crate::served::{self, Handed, Picked, Served};
-use crate::session::{self, Attachment, NotTaken, Received, Request};
-use crate::switch::{self, Tapped};
+use crate::session::{self, Attachment, Received, Request};
+use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
 
 /// The most frames held for a neighbour whose link is not ready.
@@ -269,29 +270,6 @@ pub(crate) fn start(setup: Setup) -> std::io::Result<(Handle, std::thread::JoinH
 // The router
 // ---------------------------------------------------------------------------
 
-/// A link to a neighbour, as the router has it.
-struct Link {
-    /// The router's end, once the link exists.
-    session: Option<(session::Reader, session::Writer)>,
-    /// The link is up: what is queued may go.
-    up: bool,
-    /// Frames waiting for the link.
-    queued: VecDeque<Bytes>,
-    /// The INP3 measurement of the neighbour, where it is one.
-    probe: Option<Probe>,
-}
-
-impl Link {
-    fn new() -> Self {
-        Self {
-            session: None,
-            up: false,
-            queued: VecDeque::new(),
-            probe: None,
-        }
-    }
-}
-
 /// A circuit's session, as the router serves it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Timer {
@@ -320,7 +298,7 @@ struct Router {
     ports: BTreeMap<port::Id, PortNetrom>,
     table: Table<port::Id>,
     circuits: Circuits,
-    links: BTreeMap<Via<port::Id>, Link>,
+    links: Links<Option<Probe>>,
     served: BTreeMap<CircuitId, Served>,
     timers: Timers<Timer>,
     tap: crossbeam_channel::Receiver<Tapped>,
@@ -389,7 +367,7 @@ impl Router {
             ports: setup.ports,
             table,
             circuits: Circuits::default(),
-            links: BTreeMap::new(),
+            links: Links::new(Owner::Netrom),
             served: BTreeMap::new(),
             timers,
             tap: setup.tap,
@@ -453,8 +431,8 @@ impl Router {
             let now = Instant::now();
             let probes = self
                 .links
-                .values()
-                .filter_map(|l| l.probe.as_ref().map(Probe::next_deadline))
+                .owns()
+                .filter_map(|(_, probe)| probe.as_ref().map(Probe::next_deadline))
                 .min();
             let timeout = [self.timers.next(), probes]
                 .into_iter()
@@ -517,9 +495,7 @@ impl Router {
         debug!(from = %via.id, port = %via.port, len = tapped.data.len(),
             session = tapped.session.is_some(), "NET/ROM frame off a link");
         if let Some(session) = tapped.session {
-            let link = self.links.entry(via).or_insert_with(Link::new);
-            link.session = Some(session.split());
-            link.up = true;
+            self.links.adopt(via, session, || None);
             self.flush(via);
             if self.inp3_neighbours.contains(&via) {
                 self.start_probe(via);
@@ -609,12 +585,11 @@ impl Router {
             return;
         }
         let params = self.probe_params(inp3);
-        let link = self.links.entry(via).or_insert_with(Link::new);
-        if link.probe.is_some() {
+        let Some(probe @ None) = self.links.own_mut(via) else {
             return;
-        }
+        };
         info!(neighbour = %via.id, port = %via.port, "INP3: measuring the interlink");
-        link.probe = Some(Probe::new(params, Instant::now()));
+        *probe = Some(Probe::new(params, Instant::now()));
         self.poll_probes();
     }
 
@@ -633,7 +608,7 @@ impl Router {
         };
         if frame.network.origin().id() == self.node {
             let now = Instant::now();
-            let Some(probe) = self.links.get_mut(&via).and_then(|l| l.probe.as_mut()) else {
+            let Some(probe) = self.links.own_mut(via).and_then(Option::as_mut) else {
                 return;
             };
             match probe.reflected(now, &message) {
@@ -654,14 +629,14 @@ impl Router {
             return;
         }
         // The neighbour's: it does INP3.
-        if self.links.get(&via).is_none_or(|l| l.probe.is_none()) {
+        if self.links.own(via).is_none_or(Option::is_none) {
             self.start_probe(via);
         }
         let not_yet_inp3 = self
             .table
             .neighbors()
             .all(|n| n.via != via || n.inp3.is_none());
-        if let Some(probe) = self.links.get_mut(&via).and_then(|l| l.probe.as_mut()) {
+        if let Some(probe) = self.links.own_mut(via).and_then(Option::as_mut) {
             probe.request(&message);
             if not_yet_inp3 {
                 // Half of what it measured of us, until we have measured it.
@@ -694,14 +669,14 @@ impl Router {
         let now = Instant::now();
         let mut to_send = Vec::new();
         let mut lost = Vec::new();
-        for (via, link) in &mut self.links {
-            let Some(probe) = &mut link.probe else {
+        for (via, probe) in self.links.owns_mut() {
+            let Some(probe) = probe else {
                 continue;
             };
             for action in probe.tick(now) {
                 match action {
-                    inp3::Action::Send(message) => to_send.push((*via, message)),
-                    inp3::Action::Lost => lost.push(*via),
+                    inp3::Action::Send(message) => to_send.push((via, message)),
+                    inp3::Action::Lost => lost.push(via),
                 }
             }
         }
@@ -1106,123 +1081,53 @@ impl Router {
         }
     }
 
-    /// A link to a neighbour, placed if there is none.  Whether there
+    /// The link to a neighbor, placed if there is none; whether there
     /// is one to send on.
     fn open_link(&mut self, via: Via<port::Id>) -> bool {
-        let link = self.links.entry(via).or_insert_with(Link::new);
-        if link.session.is_some() {
-            return true;
-        }
-        let Some(local) = self.switch.identity_on(via.port) else {
-            warn!(port = %via.port, "no port to reach a neighbour on");
-            return false;
-        };
-        match self
-            .switch
-            .place(via.id, local, Vec::new(), switch::Served::Router)
-        {
-            Ok(session) => {
-                info!(neighbour = %via.id, port = %via.port, "placing a link to a neighbour");
-                link.session = Some(session.split());
-                link.up = false;
-                true
-            }
-            Err(why) => {
-                warn!(neighbour = %via.id, port = %via.port, ?why, "cannot place a link");
-                false
-            }
-        }
+        self.links.open(via, &self.switch, || None)
     }
 
-    /// A frame down the link to a neighbour, placing the link if there
+    /// A frame down the link to a neighbor, placing the link if there
     /// is none and queueing while it is not ready.
     fn send_via(&mut self, via: Via<port::Id>, bytes: Bytes) {
         if !self.open_link(via) {
             crate::metrics::record_frame_dropped("netrom_no_link");
             return;
         }
-        let link = self.links.get_mut(&via).expect("opened");
-        if link.queued.len() >= LINK_QUEUE {
+        if self.links.queued(via) >= LINK_QUEUE {
             warn!(neighbour = %via.id, "link queue full; frame dropped");
             crate::metrics::record_frame_dropped("netrom_link_full");
             return;
         }
-        link.queued.push_back(bytes);
+        self.links.queue(via, bytes);
         self.flush(via);
     }
 
-    /// What is queued for a neighbour goes down its link while the link
+    /// What is queued for a neighbor goes down its link while the link
     /// takes it.
     fn flush(&mut self, via: Via<port::Id>) {
-        let Some(link) = self.links.get_mut(&via) else {
-            return;
-        };
-        if !link.up {
-            return;
-        }
-        let Some((_, writer)) = &link.session else {
-            return;
-        };
-        let mut gone = false;
-        while let Some(bytes) = link.queued.pop_front() {
-            match writer.try_send(Pid::NetRom, bytes) {
-                Ok(()) => {}
-                Err(NotTaken::Full(bytes)) => {
-                    link.queued.push_front(bytes);
-                    break;
-                }
-                Err(NotTaken::Gone) => {
-                    gone = true;
-                    break;
-                }
-            }
-        }
-        if gone {
+        if self.links.flush(via) {
             self.link_lost(via);
         }
     }
 
-    /// What the neighbour links have said: up, or gone.
+    /// What the neighbor links have said: up, or gone.
     fn poll_links(&mut self) {
-        let mut came_up = Vec::new();
-        let mut lost = Vec::new();
-        for (via, link) in &mut self.links {
-            let Some((reader, _)) = &mut link.session else {
-                continue;
-            };
-            loop {
-                match reader.try_recv() {
-                    Ok(Some(Received::Connected)) => {
-                        link.up = true;
-                        came_up.push(*via);
-                    }
-                    // Neither reaches an owner: data goes by the tap, and
-                    // a reset is the session's.
-                    Ok(Some(Received::Data { .. } | Received::Reset(_))) => {}
-                    Ok(Some(Received::Closed(_))) | Err(session::Gone) => {
-                        lost.push(*via);
-                        break;
-                    }
-                    Ok(None) => break,
-                }
-            }
-        }
-        for via in came_up {
+        let polled = self.links.poll();
+        for via in polled.up {
             info!(neighbour = %via.id, port = %via.port, "link to neighbour up");
             self.flush(via);
             if self.inp3_neighbours.contains(&via) {
                 self.start_probe(via);
             }
         }
-        for via in lost {
+        for via in polled.lost {
             self.link_lost(via);
         }
     }
 
     fn link_lost(&mut self, via: Via<port::Id>) {
-        if let Some(link) = self.links.remove(&via) {
-            info!(neighbour = %via.id, port = %via.port, queued = link.queued.len(), "link to neighbour gone");
-        }
+        self.links.forget(via);
         self.table.link_lost(via);
         if self.table.interlink_lost(via) {
             self.tell_all_rifs(Telling::Negative { always: true });

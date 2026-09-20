@@ -132,6 +132,22 @@ impl Owner {
             Self::Rose => "rose",
         }
     }
+
+    /// The PID its frames go out under.
+    pub(crate) fn pid(self) -> protocol::ax25::Pid {
+        match self {
+            Self::Netrom => protocol::ax25::Pid::NetRom,
+            Self::Rose => protocol::ax25::Pid::X25Plp,
+        }
+    }
+
+    /// How a link it places is served.
+    pub(crate) fn served(self) -> fn(session::Attachment) -> Served {
+        match self {
+            Self::Netrom => Served::Router,
+            Self::Rose => Served::Rose,
+        }
+    }
 }
 
 /// Where each PID that is not text goes, if anywhere yet.
