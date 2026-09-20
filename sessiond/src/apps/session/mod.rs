@@ -368,6 +368,12 @@ impl State {
         format!("{} > ", self.node_id)
     }
 
+    /// The station this session reached, which is what a call it
+    /// places on the caller's behalf is placed from.
+    pub fn node_id(&self) -> &station::Id {
+        &self.node_id
+    }
+
     /// Record activity (resets idle timeout).
     pub fn touch(&mut self) {
         self.last_activity = Instant::now();
@@ -956,6 +962,7 @@ mod tests {
 
     fn make_bbs_config() -> BbsConfig {
         BbsConfig {
+            operator: None,
             data_dir: std::path::PathBuf::from(":memory:"),
             otp_keyphrase: None,
             filter_config: Default::default(),

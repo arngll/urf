@@ -320,6 +320,7 @@ and its listeners.  Present, the BBS runs.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.bbs.data_dir` | path | `"./mail"` | Where messages are kept. |
+| `services.bbs.operator` | station ID | none | Where `O` reaches a person: the address the talk service answers at. |
 | `services.bbs.otp_keyphrase` | string | none | The one-time-password keyphrase for sysop login over radio. |
 | `services.bbs.wp_enabled` | bool | `#false` | Take part in the white pages. |
 | `services.bbs.srp` | bool | `#false` | Offer SRP authentication to callers. |

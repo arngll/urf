@@ -21,6 +21,10 @@ pub struct BbsConfig {
     /// Idle timeout for BBS sessions.
     pub session_timeout: Duration,
     pub sysop: crate::mail::sysop::Address,
+    /// Where O reaches a person: the address the talk service
+    /// answers at.  `None` when the station runs none, and O then
+    /// says so rather than placing a call nothing takes.
+    pub operator: Option<crate::types::station::Id>,
 }
 
 impl BbsConfig {
@@ -36,6 +40,7 @@ impl BbsConfig {
             filter_config,
             session_timeout: Duration::from_secs(30 * 60),
             sysop: crate::mail::sysop::Address::from_station_config(config),
+            operator: mail.operator.clone(),
         })
     }
 }

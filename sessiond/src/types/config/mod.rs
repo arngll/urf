@@ -753,6 +753,10 @@ pub struct MailConfig {
     pub data_dir: String,
     #[builder(default)]
     pub srp: bool,
+    /// Where `O` reaches a person: the address the station's talk
+    /// service answers at.  Absent, `O` says the station has none.
+    #[builder(default)]
+    pub operator: Option<station::Id>,
     /// OTP keyphrase for BBS AUTH command (`None` = OTP disabled).
     #[builder(default)]
     pub otp_keyphrase: Option<String>,

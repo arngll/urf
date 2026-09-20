@@ -185,6 +185,12 @@ impl Bbs {
         &self.operator
     }
 
+    /// Where `O` reaches a person, when the station runs a talk
+    /// service to reach one at.
+    pub fn talks_at(&self) -> Option<&station::Id> {
+        self.config.operator.as_ref()
+    }
+
     pub fn call(&self) -> &str {
         self.operator.as_str()
     }
@@ -717,6 +723,7 @@ mod tests {
 
     fn test_config() -> BbsConfig {
         BbsConfig {
+            operator: None,
             data_dir: std::path::PathBuf::new(),
             otp_keyphrase: None,
             filter_config: FilterConfig::default(),

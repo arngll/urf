@@ -25,6 +25,8 @@ use crate::types::station;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BbsCommands {
     Bye,
+    /// O: ask for a person, which is a call to the talk service.
+    Operator,
     Send {
         kind: message::Type,
         to: String,
@@ -77,6 +79,7 @@ const A_AND_B: &[Reads] =
 
 const SIGNATURES: &[Signature] = &[
     Signature { operation: "bye", params: &[], quals: &[] },
+    Signature { operation: "operator", params: &[], quals: &[] },
     Signature {
         operation: "send",
         params: &[
@@ -373,6 +376,26 @@ impl BbsCommands {
                 text("Password updated.\n".to_owned())
             }
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
+            Self::Operator => {
+                let Some(dst) = bbs.talks_at().cloned() else {
+                    return text("*** Nobody to talk to here.  Leave mail instead.\n".to_owned());
+                };
+                // The BBS reaches the talk service as a client, over
+                // the loopback, rather than keeping a second copy of
+                // it: naming no port is what says the engine serves
+                // the call here.  Whether anyone answers is the talk
+                // service's to say, not the BBS's to guess.
+                let endpoint = crate::core::transport::Endpoint::Ax25 {
+                    port: None,
+                    dst,
+                    via: Vec::new(),
+                    src: state.node_id().clone(),
+                };
+                Ok(Evaluated {
+                    value: Some(Value::Text(format!("Asking for a person at {endpoint}...\n"))),
+                    control: Control::Transition(Next::Call(endpoint)),
+                })
+            }
             Self::Send { kind, to, at } => {
                 bbs.compose(kind, to, at);
                 Ok(Evaluated::nothing())
@@ -541,6 +564,7 @@ impl Bound for BbsCommands {
         let call = |bound: &Invocation<'_>| bound.station("call").map(|id| id.to_string());
         Ok(match operation {
             "bye" => Self::Bye,
+            "operator" => Self::Operator,
             "send" => Self::Send {
                 kind: if bound.flag("bulletin")? {
                     message::Type::Bulletin
@@ -710,6 +734,7 @@ mod tests {
         assert_eq!(bound("r 42"), BbsCommands::Read { which: ids(&[42]) });
         assert_eq!(bound("k 1-3,7"), BbsCommands::Kill { which: ids(&[1, 2, 3, 7]) });
         assert_eq!(bound("quit"), BbsCommands::Bye);
+        assert_eq!(bound("o"), BbsCommands::Operator, "O asks for a person, as JNOS has it");
         assert_eq!(bound("node"), BbsCommands::Node);
         assert_eq!(bound("chat"), BbsCommands::Chat);
         assert_eq!(bound("v"), BbsCommands::Version);

@@ -443,6 +443,7 @@ static SERVICES_MAIL: Section = Section {
     keys: &[
         key("data_dir", Type::Value),
         key("otp_keyphrase", Type::Value),
+        key("operator", Type::Value),
         key("wp_enabled", Type::Value),
         key("srp", Type::Value),
         key("personal_lifetime_days", Type::Value),

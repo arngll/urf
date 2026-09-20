@@ -611,6 +611,9 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     let mut b = config::MailConfigBuilder::default();
     bset_str!(doc, b, data_dir);
     bset_opt_str!(doc, b, otp_keyphrase);
+    if let Some(id) = kdl_station_id(doc, "operator")? {
+        b.operator(Some(id));
+    }
     bset_bool!(doc, b, wp_enabled);
     bset_bool!(doc, b, srp);
     bset_u32!(doc, b, personal_lifetime_days);

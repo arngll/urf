@@ -273,6 +273,7 @@ mod tests {
 
     fn make_bbs_config() -> BbsConfig {
         BbsConfig {
+            operator: None,
             data_dir: std::path::PathBuf::from(":memory:"),
             otp_keyphrase: None,
             filter_config: Default::default(),
@@ -368,6 +369,7 @@ mod tests {
                 "EXIT",
                 "NODE",
                 "CHAT",
+                "OPERATOR",
                 "VERSION",
                 "USERS",
                 "SEND",

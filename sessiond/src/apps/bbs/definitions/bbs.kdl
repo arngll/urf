@@ -4,6 +4,7 @@ command "qui*t" category="BBS" help="Disconnect" bind="bye" exits=#true
 command "ex*it" category="BBS" help="Disconnect" bind="bye" exits=#true
 command "node" category="BBS" help="Return to the node"
 command "ch*at" category="BBS" help="Go to chat"
+command "o*perator" category="BBS" help="Ask for a person" returns="text"
 command "v*ersion" category="BBS" help="Software version" returns="text"
 command "u*sers" category="BBS" help="Active sessions" returns="text"
 command "s*end" category="Mail" bind="send" {
