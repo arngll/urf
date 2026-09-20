@@ -459,7 +459,7 @@ pub enum TimerId { T1, T2, T3 }
 ```
 
 `Effects::EMPTY` is a const with all fields at their zero/none values,
-used with struct update syntax: `Effects { transmit: Transmit::Send(frame), ..Effects::EMPTY }`.
+used with struct update syntax: `Effects { transmit: vec![frame], ..Effects::EMPTY }`.
 
 ##### Version Negotiation
 

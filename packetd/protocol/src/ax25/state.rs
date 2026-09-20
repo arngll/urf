@@ -253,29 +253,6 @@ impl Indication {
 // Effects
 // ---------------------------------------------------------------------------
 
-/// Transmit actions from a state machine transition.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Transmit {
-    /// No frames to send.
-    None,
-    /// The transmit window has frames — caller should drain it.
-    Ready,
-    /// The transmit window has frames, and they are not to be sent yet.
-    ///
-    /// A DAMA slave holds what it would send until the master gives it
-    /// a turn.  Distinct from [`None`](Transmit::None), which says
-    /// nothing was produced: a caller drains on neither, but one of
-    /// them is still holding frames, and only this says so.
-    Held,
-    /// Send this one frame, which is in no window.
-    ///
-    /// Most come from states that have no windows.  The rest come
-    /// from [`Connected`], where the frame must not wait behind what
-    /// the window holds: a DISC, or the UA answering one, whose
-    /// windows go when the state does, and the answer to an XID.
-    Send(Frame),
-}
-
 /// Timer actions from a state machine transition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Timers {
@@ -294,9 +271,12 @@ pub enum Timers {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "ignoring effects loses transmissions and timer updates"]
 pub struct Effects {
-    /// What to transmit: a frame in hand, a window to drain, a window
-    /// held for a turn, or nothing.
-    pub transmit: Transmit,
+    /// The frames to put on the air, in order.
+    ///
+    /// Empty is not the same as nothing to send: a link under a DAMA
+    /// master has frames in its window it may not send until polled,
+    /// and [`Link::holding`] is what says so.
+    pub transmit: Vec<Frame>,
     /// Timer start/stop/restart operations.
     pub timers: Timers,
     /// Optional indication to the upper layer.
@@ -306,7 +286,7 @@ pub struct Effects {
 impl Effects {
     /// Empty effects — no transmit, no timer changes, no indication.
     pub const EMPTY: Self = Self {
-        transmit: Transmit::None,
+        transmit: Vec::new(),
         timers: Timers::None,
         indication: None,
     };
@@ -754,7 +734,7 @@ impl Connected {
             .push(response_s(ctx, SupervisoryKind::Rnr, self.windows.rx.vr()));
         self.ack_pending = false;
         Effects {
-            transmit: Transmit::Ready,
+            transmit: Vec::new(),
             ..Effects::EMPTY
         }
     }
@@ -794,9 +774,9 @@ impl Connected {
                 .tx
                 .push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
             self.ack_pending = false;
-            Transmit::Ready
+            self.windows.tx.take_frames()
         } else {
-            Transmit::None
+            Vec::new()
         };
 
         Some((
@@ -853,7 +833,7 @@ impl Connected {
                 Final::NotFinal,
             ));
             return Effects {
-                transmit: Transmit::Ready,
+                transmit: Vec::new(),
                 ..Effects::EMPTY
             };
         }
@@ -872,7 +852,7 @@ impl Connected {
         );
         self.windows.tx.push(rr);
         let effects = Effects {
-            transmit: Transmit::Ready,
+            transmit: Vec::new(),
             timers: Timers::Two(
                 TimerControl::Stop(TimerId::T3),
                 TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
@@ -927,7 +907,7 @@ impl Connected {
             (false, None) => Timers::None,
         };
         Ok(Effects {
-            transmit: Transmit::Ready,
+            transmit: Vec::new(),
             timers,
             ..Effects::EMPTY
         })
@@ -955,7 +935,7 @@ impl Connected {
             // the frame did.
             self.answer_poll(ctx);
             return Effects {
-                transmit: Transmit::Ready,
+                transmit: Vec::new(),
                 ..out
             };
         }
@@ -1010,7 +990,7 @@ impl Connected {
                     nr,
                 );
                 Effects {
-                    transmit: Transmit::Ready,
+                    transmit: Vec::new(),
                     ..Effects::EMPTY
                 }
             }
@@ -1022,7 +1002,7 @@ impl Connected {
                     nr,
                 );
                 Effects {
-                    transmit: Transmit::Ready,
+                    transmit: Vec::new(),
                     ..Effects::EMPTY
                 }
             }
@@ -1039,7 +1019,7 @@ impl Connected {
         if is_poll(frame) {
             self.answer_poll(ctx);
             return Effects {
-                transmit: Transmit::Ready,
+                transmit: Vec::new(),
                 ..out
             };
         }
@@ -1105,7 +1085,7 @@ impl Connected {
                     .tx
                     .push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
                 return Effects {
-                    transmit: Transmit::Ready,
+                    transmit: Vec::new(),
                     ..Effects::EMPTY
                 };
             }
@@ -1122,7 +1102,7 @@ impl Connected {
                     .tx
                     .push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
                 return Effects {
-                    transmit: Transmit::Ready,
+                    transmit: Vec::new(),
                     ..Effects::EMPTY
                 };
             }
@@ -1135,7 +1115,7 @@ impl Connected {
                     .tx
                     .push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
                 return Effects {
-                    transmit: Transmit::Ready,
+                    transmit: Vec::new(),
                     indication: Some(Indication::Error { code: ErrorCode::P }),
                     ..Effects::EMPTY
                 };
@@ -1202,7 +1182,7 @@ impl Connected {
                         self.windows.rx.vr(),
                     ));
                     Effects {
-                        transmit: Transmit::Ready,
+                        transmit: Vec::new(),
                         ..Effects::EMPTY
                     }
                 } else {
@@ -1234,7 +1214,7 @@ impl Connected {
                         self.windows.rx.vr(),
                     ));
                     return Effects {
-                        transmit: Transmit::Ready,
+                        transmit: Vec::new(),
                         ..Effects::EMPTY
                     };
                 }
@@ -1254,7 +1234,7 @@ impl Connected {
                     }
                 }
                 Effects {
-                    transmit: Transmit::Ready,
+                    transmit: Vec::new(),
                     ..Effects::EMPTY
                 }
             }
@@ -1263,13 +1243,13 @@ impl Connected {
 
     /// Upper layer requests disconnect.  Send DISC, start T1.
     ///
-    /// The DISC goes via `Transmit::Send` rather than the tx_window because
-    /// this method consumes `self` — the Connected state (and its tx_window)
-    /// is dropped when we transition to AwaitingRelease.
+    /// The DISC goes in hand rather than through the tx_window
+    /// because this method consumes `self` — the Connected state, and
+    /// the windows it holds, are dropped for AwaitingRelease.
     pub fn on_disconnect_request(self, ctx: &LinkContext) -> (AwaitingRelease, Effects) {
         let disc = command_u(ctx, UnnumberedKind::Disc);
         let effects = Effects {
-            transmit: Transmit::Send(disc),
+            transmit: vec![disc],
             timers: Timers::Two(
                 TimerControl::Stop(TimerId::T3),
                 TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
@@ -1299,13 +1279,13 @@ impl Connected {
 
     /// Peer sends DISC — disconnect.
     ///
-    /// The UA goes via `Transmit::Send` rather than the tx_window because
-    /// this method consumes `self` — the Connected state (and its tx_window)
-    /// is dropped when we transition to Disconnected.
+    /// The UA goes in hand rather than through the tx_window because
+    /// this method consumes `self` — the Connected state, and the
+    /// windows it holds, are dropped for Disconnected.
     pub fn on_disc(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
         let effects = Effects {
-            transmit: Transmit::Send(ua),
+            transmit: vec![ua],
             timers: Timers::Two(
                 TimerControl::Stop(TimerId::T1),
                 TimerControl::Stop(TimerId::T3),
@@ -1327,7 +1307,7 @@ impl Connected {
     pub fn refuse_connection(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
         let effects = Effects {
-            transmit: Transmit::Send(dm),
+            transmit: vec![dm],
             timers: Timers::Two(
                 TimerControl::Stop(TimerId::T1),
                 TimerControl::Stop(TimerId::T3),
@@ -1357,7 +1337,7 @@ impl Connected {
         connected.windows.guard_lifetime(ctx);
         connected.windows.tx.push(ua);
         let effects = Effects {
-            transmit: Transmit::Ready,
+            transmit: Vec::new(),
             timers: Timers::Two(
                 TimerControl::Stop(TimerId::T1),
                 TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
@@ -1407,7 +1387,7 @@ impl Connected {
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
         answer.info = Bytes::from(super::xid::XidParams::from_params(&ctx.params).encode());
         Effects {
-            transmit: Transmit::Send(answer),
+            transmit: vec![answer],
             ..Effects::EMPTY
         }
     }
@@ -1464,7 +1444,7 @@ impl TimerRecovery {
             Poll::Poll,
         );
         let effects = Effects {
-            transmit: Transmit::Send(rr),
+            transmit: vec![rr],
             timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
             ..Effects::EMPTY
         };
@@ -1511,7 +1491,7 @@ impl TimerRecovery {
         (
             self.inner,
             Effects {
-                transmit: Transmit::Ready,
+                transmit: Vec::new(),
                 timers: Timers::Two(
                     TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
                     TimerControl::Stop(TimerId::T3),
@@ -1781,7 +1761,7 @@ impl Disconnected {
         (
             Disconnected,
             Effects {
-                transmit: Transmit::Send(dm),
+                transmit: vec![dm],
                 indication: Some(Indication::ConnectRefused),
                 ..Effects::EMPTY
             },
@@ -1796,7 +1776,7 @@ impl Disconnected {
         (
             Disconnected,
             Effects {
-                transmit: Transmit::Send(dm),
+                transmit: vec![dm],
                 ..Effects::EMPTY
             },
         )
@@ -1817,7 +1797,7 @@ impl Disconnected {
         (
             Disconnected,
             Effects {
-                transmit: Transmit::Send(answer),
+                transmit: vec![answer],
                 ..Effects::EMPTY
             },
         )
@@ -1826,14 +1806,14 @@ impl Disconnected {
     /// Peer sends UI while disconnected — deliver payload.
     pub fn on_ui(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let transmit = if frame.poll_final() {
-            Transmit::Send(Frame::response_u(
+            vec![Frame::response_u(
                 ctx.remote_id,
                 ctx.local_id,
                 UnnumberedKind::Dm,
                 Final::Final,
-            ))
+            )]
         } else {
-            Transmit::None
+            Vec::new()
         };
         let effects = Effects {
             transmit,
@@ -1875,7 +1855,7 @@ fn accept_connection(
     connected.windows.guard_lifetime(ctx);
     connected.windows.tx.push(ua);
     let effects = Effects {
-        transmit: Transmit::Ready,
+        transmit: Vec::new(),
         timers: Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)),
         indication: Some(Indication::Connect {
             remote: ctx.remote_id,
@@ -1900,17 +1880,13 @@ fn came_up(ctx: &mut LinkContext, modulus: Modulus, answer: Option<Frame>) -> (C
     ctx.params.modulus = modulus;
     let mut connected = Connected::initial(modulus, reject_mode, ctx.params.window_size);
     connected.windows.guard_lifetime(ctx);
-    let transmit = match answer {
-        Some(answer) => {
-            connected.windows.tx.push(answer);
-            Transmit::Ready
-        }
-        None => Transmit::None,
-    };
+    if let Some(answer) = answer {
+        connected.windows.tx.push(answer);
+    }
     let effects = Effects {
-        transmit,
         timers: Timers::One(TimerControl::Stop(TimerId::T1)),
         indication: Some(Indication::ConnectConfirm),
+        ..Effects::EMPTY
     };
     (connected, effects)
 }
@@ -1926,7 +1902,7 @@ fn came_up(ctx: &mut LinkContext, modulus: Modulus, answer: Option<Frame>) -> (C
 /// [ax25_collision.tla](/docs/formal/ax25_collision.tla).
 fn collided_differently(ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
     let effects = Effects {
-        transmit: Transmit::Send(response_u_echoing(ctx, UnnumberedKind::Dm, frame)),
+        transmit: vec![response_u_echoing(ctx, UnnumberedKind::Dm, frame)],
         timers: Timers::One(TimerControl::Stop(TimerId::T1)),
         indication: Some(Indication::Disconnect {
             remote: ctx.remote_id,
@@ -1954,7 +1930,7 @@ const U_FRAME_OCTETS: u32 = 7 + 7 + 1 + 2;
 /// Send `kind` as a command with P=1, and start T1 on it.
 fn ask(ctx: &LinkContext, kind: UnnumberedKind) -> Effects {
     Effects {
-        transmit: Transmit::Send(command_u(ctx, kind)),
+        transmit: vec![command_u(ctx, kind)],
         timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
         ..Effects::EMPTY
     }
@@ -1972,7 +1948,7 @@ fn ask_xid(ctx: &LinkContext) -> Effects {
     let octets = U_FRAME_OCTETS + frame.info.len() as u32;
     let wait = ctx.rtt.t1_for(octets, ctx.params.resp_delay);
     Effects {
-        transmit: Transmit::Send(frame),
+        transmit: vec![frame],
         timers: Timers::One(TimerControl::Start(TimerId::T1, wait)),
         ..Effects::EMPTY
     }
@@ -2034,7 +2010,7 @@ impl XidSent {
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
         answer.info = Bytes::from(ours.encode());
         Effects {
-            transmit: Transmit::Send(answer),
+            transmit: vec![answer],
             ..Effects::EMPTY
         }
     }
@@ -2251,7 +2227,7 @@ impl AwaitingRelease {
         }
         let disc = command_u(ctx, UnnumberedKind::Disc);
         let effects = Effects {
-            transmit: Transmit::Send(disc),
+            transmit: vec![disc],
             timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
             ..Effects::EMPTY
         };
@@ -2335,8 +2311,7 @@ mod tests {
         let _ = conn.take_rx_data(&ctx).expect("a");
         assert!(conn.ack_pending);
 
-        let effects = conn.on_s_frame(&ctx, &poll(&ctx, 0));
-        assert_eq!(effects.transmit, Transmit::Ready);
+        let _effects = conn.on_s_frame(&ctx, &poll(&ctx, 0));
         assert_eq!(
             conn.take_frames(),
             vec![final_response(&ctx, SupervisoryKind::Rr, 1)]
@@ -2354,8 +2329,7 @@ mod tests {
         let mut conn = default_connected();
         conn.flow = conn.flow.set_rx_busy();
 
-        let effects = conn.on_s_frame(&ctx, &poll(&ctx, 0));
-        assert_eq!(effects.transmit, Transmit::Ready);
+        let _effects = conn.on_s_frame(&ctx, &poll(&ctx, 0));
         assert_eq!(
             conn.take_frames(),
             vec![final_response(&ctx, SupervisoryKind::Rnr, 0)]
@@ -2375,8 +2349,7 @@ mod tests {
 
         let effects = conn.on_s_frame(&ctx, &frame);
         assert_eq!(effects, Effects::EMPTY, "an I-frame is not an S-frame");
-        let effects = conn.on_i_frame(&ctx, &frame);
-        assert_eq!(effects.transmit, Transmit::Ready);
+        let _effects = conn.on_i_frame(&ctx, &frame);
         // The frame is ours, whether or not the session has taken it,
         // so V(R) is 1 and the answer says so.
         assert_eq!(
@@ -2408,8 +2381,7 @@ mod tests {
         let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
         let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
 
-        let effects = conn.on_t2_expired(&ctx);
-        assert_eq!(effects.transmit, Transmit::Ready);
+        let _effects = conn.on_t2_expired(&ctx);
         assert_eq!(conn.take_frames(), vec![rr_response(&ctx, 2)]);
         assert!(!conn.ack_pending);
 
@@ -2465,8 +2437,7 @@ mod tests {
         // The first take makes room and withdraws the RNR at once,
         // with the same N(R): the peer may send again.
         let (_pid, _data, effects) = conn.take_rx_data(&ctx).expect("first");
-        assert_eq!(effects.transmit, Transmit::Ready);
-        assert_eq!(conn.take_frames(), vec![rr_response(&ctx, 4)]);
+        assert_eq!(effects.transmit, vec![rr_response(&ctx, 4)]);
         assert!(!conn.ack_pending);
 
         // The rest are read in silence: the peer knows we have them.
@@ -2763,7 +2734,7 @@ mod tests {
         assert_eq!(state, XidSent { retry_count: 0 });
 
         // XID P=1, command (dst C=1, src C=0), holding what we can do.
-        let Transmit::Send(ref frame) = effects.transmit else {
+        let [ref frame] = effects.transmit[..] else {
             panic!("expected Send");
         };
         assert_eq!(frame.dst.id, ctx.remote_id);
@@ -2807,7 +2778,7 @@ mod tests {
         };
 
         assert_eq!(state, SabmSent { retry_count: 0 });
-        let Transmit::Send(ref frame) = effects.transmit else {
+        let [ref frame] = effects.transmit[..] else {
             panic!("expected Send");
         };
         assert_eq!(
@@ -2829,7 +2800,7 @@ mod tests {
         };
 
         assert_eq!(state, SabmeSent { retry_count: 0 });
-        let Transmit::Send(ref frame) = effects.transmit else {
+        let [ref frame] = effects.transmit[..] else {
             panic!("expected Send");
         };
         assert_eq!(
@@ -2851,7 +2822,7 @@ mod tests {
         else {
             panic!("v20+ opens with SABME");
         };
-        let Transmit::Send(ref frame) = effects.transmit else {
+        let [ref frame] = effects.transmit[..] else {
             panic!("expected Send");
         };
         assert_eq!(
@@ -2870,7 +2841,7 @@ mod tests {
         );
         let (connected, effects) = state.on_ua(&mut ctx, &ua);
         assert_eq!(connected.modulus(), Modulus::Mod128);
-        assert_eq!(effects.transmit, Transmit::None, "no XID follows the UA");
+        assert!(effects.transmit.is_empty(), "no XID follows the UA");
         assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
     }
 
@@ -2896,9 +2867,6 @@ mod tests {
         let frames = state.windows.tx.take_frames();
         assert_eq!(frames.len(), 1);
         let ua = &frames[0];
-        let Transmit::Ready = effects.transmit else {
-            panic!("expected Ready");
-        };
         assert!(!ua.dst.c_or_h);
         assert!(ua.src.c_or_h);
         assert_eq!(
@@ -2952,7 +2920,7 @@ mod tests {
         assert_eq!(state, Disconnected);
 
         // DM F=1 (copies P=1), response
-        let Transmit::Send(ref dm) = effects.transmit else {
+        let [ref dm] = effects.transmit[..] else {
             panic!("expected Send");
         };
         assert!(!dm.dst.c_or_h);
@@ -2972,7 +2940,7 @@ mod tests {
         let (_, effects) =
             Disconnected.answer_command(&ctx, &inbound_u_frame(UnnumberedKind::Disc, false));
 
-        let Transmit::Send(ref dm) = effects.transmit else {
+        let [ref dm] = effects.transmit[..] else {
             panic!("expected Send");
         };
         assert_eq!(
@@ -2990,7 +2958,7 @@ mod tests {
         let (state, effects) = Disconnected.on_ui(&ctx, &ui_frame(false, b"hello"));
 
         assert_eq!(state, Disconnected);
-        assert_eq!(effects.transmit, Transmit::None);
+        assert!(effects.transmit.is_empty());
         assert_eq!(
             effects.indication,
             Some(Indication::UnitData {
@@ -3011,7 +2979,7 @@ mod tests {
             })
         );
 
-        let Transmit::Send(ref dm) = effects.transmit else {
+        let [ref dm] = effects.transmit[..] else {
             panic!("expected Send");
         };
         assert_eq!(
@@ -3047,7 +3015,7 @@ mod tests {
         // The UA is the whole of it.  Whatever was to be negotiated
         // was negotiated before the SABME went out, so nothing is
         // asked here and the link is up at once.
-        assert_eq!(effects.transmit, Transmit::None);
+        assert!(effects.transmit.is_empty());
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
         assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
     }
@@ -3076,7 +3044,7 @@ mod tests {
         assert_eq!(
             effects,
             Effects {
-                transmit: Transmit::None,
+                transmit: Vec::new(),
                 timers: Timers::One(TimerControl::Stop(TimerId::T1)),
                 indication: Some(Indication::Disconnect {
                     remote: ctx.remote_id
@@ -3114,7 +3082,7 @@ mod tests {
         assert_eq!(
             effects,
             Effects {
-                transmit: Transmit::None,
+                transmit: Vec::new(),
                 timers: Timers::One(TimerControl::Stop(TimerId::T1)),
                 indication: Some(Indication::Disconnect {
                     remote: ctx.remote_id
@@ -3135,7 +3103,7 @@ mod tests {
         };
         assert_eq!(next.retry_count, 1);
 
-        let Transmit::Send(ref frame) = effects.transmit else {
+        let [ref frame] = effects.transmit[..] else {
             panic!("expected Send");
         };
         assert_eq!(
@@ -3162,7 +3130,7 @@ mod tests {
             let XidSentT1Result::Retry(next, effects) = state.on_t1_expired(&mut ctx) else {
                 panic!("expected another XID");
             };
-            let Transmit::Send(ref frame) = effects.transmit else {
+            let [ref frame] = effects.transmit[..] else {
                 panic!("expected Send");
             };
             assert_eq!(
@@ -3186,7 +3154,7 @@ mod tests {
             Modulus::Mod8,
             "6.3.2's default set, modulo 8 among it"
         );
-        let Transmit::Send(ref frame) = effects.transmit else {
+        let [ref frame] = effects.transmit[..] else {
             panic!("expected Send");
         };
         assert_eq!(
@@ -3240,7 +3208,7 @@ mod tests {
             };
             assert_eq!(next, SabmSent { retry_count: 0 });
             assert_eq!(ctx.params.modulus, Modulus::Mod8);
-            let Transmit::Send(ref frame) = effects.transmit else {
+            let [ref frame] = effects.transmit[..] else {
                 panic!("expected Send");
             };
             assert_eq!(
@@ -3272,7 +3240,7 @@ mod tests {
         };
         assert_eq!(next, SabmeSent { retry_count: 0 });
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
-        let Transmit::Send(ref frame) = effects.transmit else {
+        let [ref frame] = effects.transmit[..] else {
             panic!("expected Send");
         };
         assert_eq!(
@@ -3361,7 +3329,7 @@ mod tests {
         };
         assert_eq!(next.retry_count, 1);
 
-        let Transmit::Send(ref disc) = effects.transmit else {
+        let [ref disc] = effects.transmit[..] else {
             panic!("expected Send");
         };
         assert_eq!(
@@ -3911,10 +3879,9 @@ mod tests {
 
         // The session takes one: there is room again, and the peer is
         // told with an RR at the same N(R).
-        assert!(conn.take_rx_data(&ctx).is_some());
-        let frames = conn.take_frames();
+        let (_, _, effects) = conn.take_rx_data(&ctx).expect("a frame to take");
         assert_eq!(
-            frames.last().map(|f| f.control),
+            effects.transmit.last().map(|f| f.control),
             Some(ControlField::S {
                 kind: SupervisoryKind::Rr,
                 nr: Seq::new(4, Modulus::Mod8).unwrap(),
@@ -4067,13 +4034,12 @@ mod tests {
         // Consume one frame — clears RxBusy, produces RR.
         let (_pid, data, effects) = conn.take_rx_data(&ctx).expect("data available");
         assert_eq!(&data[..], b"a");
-        assert_eq!(effects.transmit, Transmit::Ready);
         assert!(!conn.flow.rx_busy());
         assert_eq!(conn.flow, FlowState::Ready);
 
         // The RR names the three we have, which is what it named
         // before: what changed is that there is room again.
-        let frames = conn.take_frames();
+        let frames = effects.transmit;
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(
@@ -4146,7 +4112,7 @@ mod tests {
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
 
         // No transmit — no new gaps to report.
-        assert_eq!(effects.transmit, Transmit::None);
+        assert!(effects.transmit.is_empty());
     }
 
     #[test]
@@ -4167,11 +4133,11 @@ mod tests {
 
         // Frame 1 fills part of the gap — should be silent.
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
-        assert_eq!(effects.transmit, Transmit::None);
+        assert!(effects.transmit.is_empty());
 
         // Frame 0 fills the rest — should also be silent.
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
-        assert_eq!(effects.transmit, Transmit::None);
+        assert!(effects.transmit.is_empty());
     }
 
     #[test]
@@ -4227,7 +4193,7 @@ mod tests {
 
         // Fill the gap with frame 1 — silent.
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
-        assert_eq!(effects.transmit, Transmit::None);
+        assert!(effects.transmit.is_empty());
     }
 
     #[test]
@@ -4467,7 +4433,7 @@ mod tests {
         assert_eq!(state, AwaitingRelease { retry_count: 0 });
 
         // DISC command.
-        let Transmit::Send(ref disc) = effects.transmit else {
+        let [ref disc] = effects.transmit[..] else {
             panic!("expected Send");
         };
         assert!(disc.dst.c_or_h); // command
@@ -4498,7 +4464,7 @@ mod tests {
         assert_eq!(state, Disconnected);
 
         // UA response with F=1.
-        let Transmit::Send(ref ua) = effects.transmit else {
+        let [ref ua] = effects.transmit[..] else {
             panic!("expected Send");
         };
         assert!(!ua.dst.c_or_h); // response
@@ -4548,7 +4514,6 @@ mod tests {
         // The peer's RR(F) acknowledges one: two and three go again,
         // and T1 runs on them.
         let (mut back, effects) = tr.on_final_response(&ctx, &rr_response_final(&ctx, 1));
-        assert_eq!(effects.transmit, Transmit::Ready);
         assert_eq!(
             effects.timers,
             Timers::Two(
@@ -4574,7 +4539,7 @@ mod tests {
         conn.windows.tx.take_frames();
         let tr = TimerRecovery { inner: conn };
         let (mut back, effects) = tr.on_final_response(&ctx, &rr_response_final(&ctx, 1));
-        assert_eq!(effects.transmit, Transmit::None);
+        assert!(effects.transmit.is_empty());
         assert_eq!(
             effects.timers,
             Timers::Two(
@@ -4608,7 +4573,7 @@ mod tests {
         assert_eq!(next.inner.retry_count, 1);
 
         // RR P=1 enquiry (command).
-        let Transmit::Send(ref rr) = effects.transmit else {
+        let [ref rr] = effects.transmit[..] else {
             panic!("expected Send");
         };
         assert!(rr.dst.c_or_h); // command
@@ -4881,7 +4846,6 @@ mod tests {
         // answer is the link, so our own is abandoned rather than
         // retransmitted into a station that is already up.
         let (mut connected, effects) = awaiting.on_peer_sabme(&mut ctx, &sabme);
-        assert_eq!(effects.transmit, Transmit::Ready);
         assert_eq!(
             effects.indication,
             Some(Indication::ConnectConfirm),
@@ -4911,7 +4875,7 @@ mod tests {
             Poll::Poll,
         );
         let (Disconnected, effects) = awaiting.on_peer_sabm(&ctx, &sabm);
-        let Transmit::Send(answer) = effects.transmit else {
+        let [answer] = &effects.transmit[..] else {
             panic!("an answer");
         };
         assert_eq!(
@@ -5006,7 +4970,7 @@ mod tests {
         assert_eq!(ctx.params.window_size.get(), 2, "the smaller window");
         assert_eq!(ctx.params.max_info_len, 128, "the smaller I-field");
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
-        let Transmit::Send(answer) = effects.transmit else {
+        let [answer] = &effects.transmit[..] else {
             panic!("an XID response");
         };
         assert_eq!(

@@ -101,7 +101,7 @@ impl TransmitWindow {
 
     // Output queue (S/U frames + drained I-frames)
     fn push(&mut self, frame: Frame);  // sole public entry, internal dispatch
-    fn take_frames(&mut self) -> Vec<Frame>;
+    fn take_frames(&mut self) -> Vec<Frame>;  // Link::handle drains into Effects
 
     // A DAMA master's turn (ukza-aqi.23)
     fn resend_unacknowledged(&mut self, local, remote, vr) -> usize;
@@ -196,16 +196,22 @@ satisfy a signature for a stateless answer; and `Disconnected::handle`
 could be called with a previous link's unacknowledged frames, which
 the types now forbid.
 
-One consequence outlived it and is tracked separately:
-`Transmit::Ready` exists because the caller had to be told to drain
-something it owned (ukza-6tc).  It has since earned its place for a
-different reason — a DAMA slave holds frames across events, which is
-what `Transmit::Held` names beside it — so undoing the extraction did
-not undo it.
+One consequence outlived the extraction and has now gone with it.
+`Transmit::Ready` existed because the caller had to be told to drain
+something it owned; once `Connected` held the windows, it was the
+state telling the caller to drain the state.  `Effects.transmit` is
+`Vec<Frame>`: the frames to put on the air, in order, and
+`Link::handle` is where the window is drained into it.  A DAMA slave
+still holds across events — the outbox is the holding area and it is
+inside the state — so it returns an empty `transmit` while holding
+and the whole batch when a poll grants a turn.  `Link::holding` is
+what tells that apart from having nothing to send, which is the
+distinction `Transmit::Held` was added for (ukza-6tc.3, ukza-6tc).
 
-`Transmit::Send` from `Connected` is the reverse case.  While the
-windows were caller-owned, the comments on `on_disc` and
-`on_disconnect_request` justifying it — that the state and its
-tx_window are dropped by the transition — were false.  Now that
-`Connected` holds the box, and `Disconnected` and `AwaitingRelease`
-have nowhere to take it, they are true again (ukza-5d1).
+A frame composed in hand rather than through the window is the
+reverse case.  While the windows were caller-owned, the comments on
+`on_disc` and `on_disconnect_request` justifying it — that the state
+and its tx_window are dropped by the transition — were false.  Now
+that `Connected` holds the box, and `Disconnected` and
+`AwaitingRelease` have nowhere to take it, they are true again
+(ukza-5d1).

@@ -367,6 +367,11 @@ impl TransmitWindow {
     fn outbox_len(&self) -> usize {
         self.outbox.len()
     }
+
+    /// Frames waiting to go out.
+    pub(crate) fn holding(&self) -> bool {
+        !self.outbox.is_empty()
+    }
 }
 
 // ---------------------------------------------------------------

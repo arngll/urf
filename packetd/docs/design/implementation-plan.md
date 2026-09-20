@@ -666,16 +666,17 @@ Reference: AX.25 v2.2 spec section 6.3.5, Appendix C4 state 0.
 
 Test: `Disconnected.on_connect_request(ctx)` returns
 `(AwaitingConnection { modulus: Mod128, retry_count: 0 }, effects)`
-where `effects.transmit` is `Transmit::Send(SABME frame)` and
+where `effects.transmit` is the SABME frame alone and
 `effects.timers` is `Timers::One(Start(T1, _))`.
 
 Test: `Disconnected.on_sabm(ctx, sabm_frame)` returns
 `(Connected, effects)`, the new state's windows at V(S), V(R) and
 V(A) of zero, where `effects.indication` is
 `Some(Indication::Connect { .. })`.  The UA goes through the window
-the new state brings with it, so `effects.transmit` is
-`Transmit::Ready` rather than `Send`: a state that has a window puts
-its frames in it, and only a state without one sends in hand.
+the new state brings with it, and `Link::handle` drains that window
+into `effects.transmit`, so the UA is there either way: a state that
+has a window puts its frames in it, and only a state without one
+composes in hand.
 
 Mark `#[ignore]`.
 

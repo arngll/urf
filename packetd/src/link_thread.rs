@@ -14,8 +14,7 @@ use protocol::ax25::compress::{CompressSession, DecompressResult};
 use protocol::ax25::link::{Event, Link};
 use protocol::ax25::segment::{ReassembleResult, SegmentSession};
 use protocol::ax25::state::{
-    Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, TimerControl, TimerId,
-    Timers, Transmit,
+    Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, TimerControl, TimerId, Timers,
 };
 use protocol::ax25::{Addressed, Modulus, Pid};
 
@@ -1169,39 +1168,23 @@ impl LinkThread {
 
 impl LinkThread {
     fn process_effects(&mut self, effects: Effects) {
-        match effects.transmit {
-            Transmit::Ready => {
-                for mut frame in self.link.take_frames() {
-                    trace!(
-                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                        control = ?frame.control(), "frame out"
-                    );
-                    self.address_through_path(&mut frame);
-                    crate::metrics::record_frame_transmitted(&self.port_name);
-                    self.switch
-                        .transmit_on_port(self.port_id, frame.encode().into());
-                }
-            }
-            Transmit::Send(mut frame) => {
-                trace!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                    control = ?frame.control(), "frame out"
-                );
-                self.address_through_path(&mut frame);
-                // Bypass: lifecycle U-frames (no tx_window available).
-                crate::metrics::record_frame_transmitted(&self.port_name);
-                self.switch
-                    .transmit_on_port(self.port_id, frame.encode().into());
-            }
-            // The window holds frames the master has not given this
-            // link a turn for.  The poll that grants one says Ready.
-            Transmit::Held => {
-                trace!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                    "holding for a turn"
-                );
-            }
-            Transmit::None => {}
+        for mut frame in effects.transmit {
+            trace!(
+                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                control = ?frame.control(), "frame out"
+            );
+            self.address_through_path(&mut frame);
+            crate::metrics::record_frame_transmitted(&self.port_name);
+            self.switch
+                .transmit_on_port(self.port_id, frame.encode().into());
+        }
+        // Nothing to transmit is not nothing to send: a link under a
+        // DAMA master keeps what it would send until it is polled.
+        if self.link.holding() {
+            trace!(
+                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                "holding for a turn"
+            );
         }
 
         match effects.timers {
@@ -2090,7 +2073,7 @@ mod tests {
         let expected_bytes = frame.encode();
 
         let effects = Effects {
-            transmit: Transmit::Send(frame),
+            transmit: vec![frame],
             timers: Timers::None,
             indication: None,
         };
