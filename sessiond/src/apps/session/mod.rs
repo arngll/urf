@@ -453,7 +453,7 @@ pub(crate) mod mock_io {
     use bytes::Bytes;
     use tokio::sync::mpsc;
 
-    use crate::apps::tty::{self, Config, EchoPolicy, LineEnding, Mode, NetworkHandle, Tty};
+    use crate::apps::tty::{self, Config, LineEnding, Mode, NetworkHandle, Tty};
 
     /// What the TTY wrote, as a transport would have seen it.
     type Written = Arc<Mutex<Vec<Vec<u8>>>>;
@@ -479,13 +479,17 @@ pub(crate) mod mock_io {
     impl MockIo {
         /// A TTY with nothing fed to it yet.
         pub fn new() -> Self {
+            Self::shaped(Config { echo: None, line_ending: LineEnding::Lf, mode: Mode::Cooked })
+        }
+
+        /// A TTY set up as a given transport's is: a terminal echoes
+        /// and ends lines CRLF, a radio circuit does neither.
+        pub fn shaped(config: Config) -> Self {
+            let echo = config.echo;
             let written: Written = Arc::new(Mutex::new(Vec::new()));
-            let (reader, writer, feed) = tty::spawn(
-                Config { echo: None, line_ending: LineEnding::Lf, mode: Mode::Cooked },
-                Loopback(Arc::clone(&written)),
-            );
+            let (reader, writer, feed) = tty::spawn(config, Loopback(Arc::clone(&written)));
             Self {
-                tty: Some(Tty::new(reader, writer.clone(), None::<EchoPolicy>)),
+                tty: Some(Tty::new(reader, writer.clone(), echo)),
                 feed: Some(feed),
                 written,
                 writer,
@@ -764,6 +768,102 @@ mod tests {
 
         let said = written.lock().unwrap().concat();
         assert_eq!(String::from_utf8_lossy(&said), "*** W1AW wants to talk\n");
+    }
+
+    /// The same, reached by session key rather than by holding the
+    /// writer: what a caller has is a number from `USERS`.
+    ///
+    /// Proven on both transports, because their line endings and echo
+    /// differ and the notice goes through the same conversion as any
+    /// other write (usrv-vpx.4).
+    #[tokio::test]
+    async fn a_session_is_told_something_by_key_while_it_waits_in_a_read() {
+        use crate::apps::tty::{Config, EchoPolicy, LineEnding, Mode};
+        use crate::core::sessions::{Origin, SessionRecord, Sessions};
+        use crate::core::transport::Protocol;
+
+        for (what, config, expected) in [
+            (
+                "a terminal",
+                Config {
+                    echo: Some(EchoPolicy::Character),
+                    line_ending: LineEnding::CrLf,
+                    mode: Mode::Cooked,
+                },
+                "\r\n*** KZ2X: call from VK2DOT?\r\n",
+            ),
+            (
+                "a radio circuit",
+                Config { echo: None, line_ending: LineEnding::Cr, mode: Mode::Cooked },
+                "\r*** KZ2X: call from VK2DOT?\r",
+            ),
+        ] {
+            let mut io = MockIo::shaped(config);
+            let feed = io.feed();
+            let written = io.output_handle();
+
+            // The session registers the write half, as a live one does.
+            let sessions = Sessions::new();
+            let id = station::Id::parse("W1AW").unwrap();
+            let key = sessions.inner().write().unwrap().insert(SessionRecord::new(
+                id.clone(),
+                id,
+                Origin::Engine(Protocol::Ax25),
+            ));
+            sessions.inner().write().unwrap().get_mut(key).unwrap().tell =
+                Some(std::sync::Arc::new(io.tty().writer()));
+
+            let mut tty = io.take_tty();
+            let read = tty.read_line();
+            tokio::pin!(read);
+            tokio::select! {
+                _ = &mut read => panic!("{what}: nothing was typed, so the read cannot be done"),
+                () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+            }
+
+            // A caller with only the key says something anyway.
+            assert_eq!(
+                sessions.view().tell(key, "\n*** KZ2X: call from VK2DOT?\n").await,
+                Some(true),
+                "{what}: the session is there to be told"
+            );
+
+            feed.send(bytes::Bytes::from_static(b"yes\r")).await.unwrap();
+            let line = read.await.expect("the line the operator then typed");
+            assert_eq!(&line[..], b"yes", "{what}: the read was undisturbed");
+
+            let said = String::from_utf8_lossy(&written.lock().unwrap().concat()).into_owned();
+            assert!(said.contains(expected), "{what}: expected {expected:?} in {said:?}");
+        }
+    }
+
+    /// There is nothing to tell a session that has no terminal of its
+    /// own, or that has ended.
+    #[tokio::test]
+    async fn a_session_with_no_terminal_is_not_told_anything() {
+        use crate::core::sessions::{Origin, SessionRecord, Sessions};
+        use crate::core::transport::Protocol;
+
+        let sessions = Sessions::new();
+        let id = station::Id::parse("W1AW").unwrap();
+        let key = sessions.inner().write().unwrap().insert(SessionRecord::new(
+            id.clone(),
+            id,
+            Origin::Engine(Protocol::Ax25),
+        ));
+
+        // Registered, but nothing registered a way to reach it.
+        assert_eq!(sessions.view().tell(key, "hello\n").await, None);
+        assert!(sessions.view().tellable().is_empty(), "so it is not one to number");
+
+        let mut io = MockIo::new();
+        sessions.inner().write().unwrap().get_mut(key).unwrap().tell =
+            Some(std::sync::Arc::new(io.tty().writer()));
+        assert_eq!(sessions.view().tellable().len(), 1, "now it is");
+
+        // And a session that has ended is no longer there to tell.
+        sessions.inner().write().unwrap().remove(key);
+        assert_eq!(sessions.view().tell(key, "hello\n").await, None);
     }
 
     #[tokio::test]

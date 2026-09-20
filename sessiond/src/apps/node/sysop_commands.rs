@@ -18,8 +18,8 @@ use std::sync::Arc;
 
 use tokio::sync::broadcast;
 
-use crate::apps::command::definitions::{Diagnostic, Invocation, Value};
-use crate::apps::command::eval::{Bound, BoxFuture, Commands, Evaluated, Signature};
+use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
+use crate::apps::command::eval::{Bound, BoxFuture, Commands, Evaluated, Reads, Signature};
 use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
 use crate::core::monitor::MonitorFrame;
@@ -32,6 +32,7 @@ pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
 /// What the sysop's commands run against.
 pub struct SysopHandles {
     pub config: &'static station::Config,
+    pub sessions: crate::core::sessions::SessionsView,
     pub hadr: crate::store::hadr::Handle,
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
     pub forward: Option<ForwardHandle>,
@@ -41,6 +42,11 @@ pub struct SysopHandles {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SysopCommands {
     ConnectText,
+    /// Say something to a session, as USERS numbers them.
+    Say {
+        which: usize,
+        text: String,
+    },
     MonitorToFile,
     Maintenance,
     ForwardStats,
@@ -51,6 +57,14 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "monitor-to-file", params: &[], quals: &[] },
     Signature { operation: "maint", params: &[], quals: &[] },
     Signature { operation: "fwdstat", params: &[], quals: &[] },
+    Signature {
+        operation: "send",
+        params: &[
+            Reads::required("session", ValueType::Int),
+            Reads::required("text", ValueType::Text),
+        ],
+        quals: &[],
+    },
 ];
 
 fn text(text: String) -> Result<Evaluated, Diagnostic> {
@@ -89,6 +103,10 @@ impl Bound for SysopCommands {
             "monitor-to-file" => Ok(Self::MonitorToFile),
             "maint" => Ok(Self::Maintenance),
             "fwdstat" => Ok(Self::ForwardStats),
+            "send" => Ok(Self::Say {
+                which: usize::try_from(_bound.int("session")?).unwrap_or(0),
+                text: _bound.text("text")?,
+            }),
             other => Err(Diagnostic::Unknown(other.to_owned())),
         }
     }
@@ -123,6 +141,32 @@ impl Commands for SysopCommands {
                 } else {
                     format!("{}\n", crate::apps::command::error::MailDisabled)
                 }),
+                Self::Say { which, text: said } => {
+                    let tellable = context.sessions.tellable();
+                    let Some((key, user)) = which
+                        .checked_sub(1)
+                        .and_then(|at| tellable.get(at))
+                        .map(|(key, user)| (*key, user.clone()))
+                    else {
+                        return text(format!("*** SEND: there is no session {which}\n"));
+                    };
+                    // A line of its own, so it does not land in the
+                    // middle of what they are typing, and named, so
+                    // they know who is talking to them.
+                    let notice = format!(
+                        "\n*** {}: {said}\n",
+                        context
+                            .config
+                            .station
+                            .id
+                            .as_ref()
+                            .map_or_else(|| "the node".to_owned(), ToString::to_string)
+                    );
+                    text(match context.sessions.tell(key, &notice).await {
+                        Some(true) => format!("Told {user}.\n"),
+                        Some(false) | None => format!("*** SEND: {user} has gone\n"),
+                    })
+                }
             }
         })
     }
@@ -143,6 +187,14 @@ mod tests {
     }
 
     fn sysop_stack() -> (CommandStack, &'static station::Config) {
+        sysop_stack_over(crate::core::sessions::Sessions::new()).0
+    }
+
+    /// The sysop's stack over a session registry the test keeps, so it
+    /// can put a session in it and see what reaches one.
+    fn sysop_stack_over(
+        sessions: crate::core::sessions::Sessions,
+    ) -> ((CommandStack, &'static station::Config), crate::core::sessions::Sessions) {
         let config = crate::test_util::test_config();
         let config = Box::leak(Box::new(config));
         let (_profiles, _wp, hadr, _mheard, _messages) =
@@ -150,6 +202,7 @@ mod tests {
         let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
         let handles = SysopHandles {
             config,
+            sessions: sessions.view(),
             hadr,
             monitor_tx,
             forward: None,
@@ -160,7 +213,49 @@ mod tests {
             handles,
         )
         .unwrap();
-        (CommandStack::new(vec![Box::new(parser)]), config)
+        ((CommandStack::new(vec![Box::new(parser)]), config), sessions)
+    }
+
+    /// SEND says something to a session, as USERS numbers them.
+    ///
+    /// The adopter of the notice path (usrv-vpx.4): what reaches a
+    /// session here is what an offered call will reach one with.
+    #[tokio::test]
+    async fn send_says_something_to_a_session_and_names_who_said_it() {
+        use crate::apps::session::mock_io::MockIo;
+        use crate::core::sessions::{Origin, SessionRecord, Sessions};
+        use crate::core::transport::Protocol;
+
+        let sessions = Sessions::new();
+        let ((mut stack, _config), sessions) = sysop_stack_over(sessions);
+        let mut state = test_state();
+
+        // Nobody is on yet.
+        assert_eq!(
+            stack.dispatch("SEND 1 hello", &mut state).await,
+            vec![Response::Output("*** SEND: there is no session 1\n".into())]
+        );
+
+        let who = station::Id::parse("W1AW").unwrap();
+        let key = sessions.inner().write().unwrap().insert(SessionRecord::new(
+            who.clone(),
+            who,
+            Origin::Engine(Protocol::Ax25),
+        ));
+        let mut io = MockIo::new();
+        let written = io.output_handle();
+        sessions.inner().write().unwrap().get_mut(key).unwrap().tell =
+            Some(std::sync::Arc::new(io.tty().writer()));
+
+        assert_eq!(
+            stack.dispatch("SEND 1 call from VK2DOT?", &mut state).await,
+            vec![Response::Output("Told W1AW.\n".into())]
+        );
+        let said = String::from_utf8_lossy(&written.lock().unwrap().concat()).into_owned();
+        assert_eq!(
+            said, "\n*** N7LEM: call from VK2DOT?\n",
+            "a line of its own, naming the station that said it"
+        );
     }
 
     #[test]
@@ -169,7 +264,7 @@ mod tests {
         assert_eq!(defs.binds(), Some("SysopCommands"));
         assert_eq!(defs.aligned_with(SysopCommands::signatures()), Ok(()));
         let names: Vec<&str> = defs.commands().iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["GETPORTCTEXT", "MONTOFILE", "MAINT", "FWDSTAT"]);
+        assert_eq!(names, ["GETPORTCTEXT", "MONTOFILE", "MAINT", "FWDSTAT", "SEND"]);
         assert_eq!(defs.command("getportc").unwrap().bind, "ctext");
         assert_eq!(defs.command("monto").unwrap().bind, "monitor-to-file");
         assert_eq!(defs.command("fwds").unwrap().name, "FWDSTAT");

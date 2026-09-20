@@ -131,6 +131,7 @@ pub(crate) fn factory(
         let ui = TextUi::new(
             station.config,
             auth.clone(),
+            engine.sessions.view(),
             hadr.clone(),
             engine.monitor_tx.clone(),
             forward.clone(),

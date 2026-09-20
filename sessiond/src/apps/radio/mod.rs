@@ -54,6 +54,12 @@ pub async fn handle_radio_session(
     // Bridging task: SessionEvent → TTY feed channel.
     tokio::spawn(io::radio_bridge(adapter.clone(), feed_tx));
 
+    // A clone of the write half in the registry is how anything else
+    // says something to this session while it waits in a read.
+    if let Some(record) = sessions.inner().write().unwrap().get_mut(session_key) {
+        record.tell = Some(std::sync::Arc::new(tty_writer.clone()));
+    }
+
     let io = tty::Tty::new(tty_reader, tty_writer, echo);
 
     let mut session = session::Session::new(io, state, maker, app_modes, initial);

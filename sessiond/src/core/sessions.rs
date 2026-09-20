@@ -167,8 +167,34 @@ impl std::fmt::Display for Doing {
 /// Transport internals (windows, circuits, timers) live in the
 /// protocol engine; this record holds only what the session
 /// server itself knows.
+/// A way to say something to a session that is not listening for it.
+///
+/// The write goes to the terminal, not through the session's own
+/// loop, so it lands while the session sits in a read waiting for the
+/// operator's next line.  That is what the TTY's split is for: the
+/// write half is cloneable while the read half is uniquely owned
+/// ([tty](/docs/design/tty.md)).
+///
+/// Declared here, where the session registry is, and implemented by
+/// the TTY, so the registry can hold one without knowing what a
+/// terminal is.
+#[async_trait::async_trait]
+pub trait Tell: Send + Sync {
+    /// Say `text` to the session.  False when it has gone.
+    async fn tell(&self, text: &str) -> bool;
+}
+
+impl std::fmt::Debug for dyn Tell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Tell")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionRecord {
+    /// How to say something to this session while it waits in a read.
+    /// Absent for one with no terminal of its own.
+    pub tell: Option<std::sync::Arc<dyn Tell>>,
     /// Calling user's callsign.
     pub user: Id,
     /// Our callsign on this session.
@@ -193,6 +219,7 @@ impl SessionRecord {
     /// Create a record for a session of the given origin.
     pub fn new(user: Id, my_id: Id, origin: Origin) -> Self {
         Self {
+            tell: None,
             user,
             my_id,
             origin,
@@ -393,6 +420,30 @@ impl SessionsView {
 
     pub fn origin(&self, key: SessionKey) -> Option<Origin> {
         self.0.read().unwrap().get(key).map(|record| record.origin)
+    }
+
+    /// Say `text` to the session at `key`, whatever it is doing.
+    ///
+    /// `None` when there is no such session or it has no terminal of
+    /// its own; `Some(false)` when it had one and has gone.  The lock
+    /// is released before the write, which is what lets the write
+    /// wait on a terminal without holding the registry.
+    pub async fn tell(&self, key: SessionKey, text: &str) -> Option<bool> {
+        let telling = self.0.read().unwrap().get(key).and_then(|r| r.tell.clone())?;
+        Some(telling.tell(text).await)
+    }
+
+    /// The sessions that can be told something, in the order `USERS`
+    /// numbers them.
+    pub fn tellable(&self) -> Vec<(SessionKey, Id)> {
+        self.0
+            .read()
+            .unwrap()
+            .snapshot()
+            .into_iter()
+            .filter(|entry| entry.record.tell.is_some())
+            .map(|entry| (entry.key, entry.record.user))
+            .collect()
     }
 
     /// Aggregate session counts.

@@ -106,6 +106,7 @@ pub struct TextUi {
     /// Decomposed handles for sysop challenge/password and parser construction.
     config: &'static station::Config,
     auth: crate::apps::auth::AuthService,
+    sessions: crate::core::sessions::SessionsView,
     hadr: crate::store::hadr::Handle,
     monitor_tx: broadcast::Sender<MonitorFrame>,
     forward: Option<ForwardHandle>,
@@ -122,6 +123,7 @@ impl TextUi {
     pub(crate) fn new(
         config: &'static station::Config,
         auth: crate::apps::auth::AuthService,
+        sessions: crate::core::sessions::SessionsView,
         hadr: crate::store::hadr::Handle,
         monitor_tx: broadcast::Sender<MonitorFrame>,
         forward: Option<ForwardHandle>,
@@ -135,6 +137,7 @@ impl TextUi {
         Self {
             config,
             auth,
+            sessions,
             hadr,
             monitor_tx,
             forward,
@@ -309,6 +312,7 @@ impl TextUi {
                 .expect("the sysop definitions are checked by their test"),
                 super::sysop_commands::SysopHandles {
                     config: self.config,
+                    sessions: self.sessions.clone(),
                     hadr: self.hadr.clone(),
                     monitor_tx: self.monitor_tx.clone(),
                     forward: self.forward.clone(),
@@ -390,6 +394,7 @@ mod tests {
         let ui = TextUi::new(
             shared.config,
             shared.auth.clone(),
+            shared.sessions.view(),
             shared.hadr.clone(),
             monitor_tx,
             None,

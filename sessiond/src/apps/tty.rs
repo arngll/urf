@@ -219,6 +219,16 @@ impl TtyWriter {
     }
 }
 
+/// The write half is what a session is told something through: it is
+/// cloneable while the read half is uniquely owned, so the notice
+/// reaches the terminal while the session waits for a line.
+#[async_trait::async_trait]
+impl crate::core::sessions::Tell for TtyWriter {
+    async fn tell(&self, text: &str) -> bool {
+        self.write_str(text).await.is_ok() && self.flush().await.is_ok()
+    }
+}
+
 // ── Network handle trait ─────────────────────────────────────────
 
 /// Transport-specific output handle.
