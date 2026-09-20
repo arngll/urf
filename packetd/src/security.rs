@@ -24,7 +24,6 @@ use std::io::{self, Write};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use protocol::arngll::beacon::{Beacon, MacCommand, Nonce};
 use protocol::arngll::counter::{Exhausted, Own, Peers};
@@ -104,9 +103,6 @@ pub(crate) struct Port {
     /// The nonce this station last asked each peer for a beacon with,
     /// spent when a beacon echoes it.
     asked: Mutex<HashMap<HamAddr, Nonce>>,
-    /// Where the next nonce comes from: seeded past the counter
-    /// reservation, so no nonce repeats across a restart either.
-    nonces: AtomicU64,
 }
 
 impl Port {
@@ -133,7 +129,6 @@ impl Port {
             own: Mutex::new(own),
             peers: Mutex::new(Peers::default()),
             asked: Mutex::new(HashMap::new()),
-            nonces: AtomicU64::new(u64::from(reservation) << 16),
         })
     }
 
@@ -148,8 +143,14 @@ impl Port {
         if let Some(outstanding) = asked.get(&peer) {
             return Some(outstanding.clone());
         }
-        let n = self.nonces.fetch_add(1, Ordering::Relaxed);
-        let nonce = Nonce::new(&n.to_be_bytes()).expect("eight bytes is a nonce");
+        // Random, not counted: a beacon answering this nonce is what
+        // rolls the peer's replay window back, so a nonce anyone
+        // could predict is one anyone could bank an answer to.  The
+        // operating system's generator failing is not a state this
+        // station can go on from.
+        let mut octets = [0u8; 8];
+        getrandom::fill(&mut octets).expect("the operating system provides random bytes");
+        let nonce = Nonce::new(&octets).expect("eight bytes is a nonce");
         asked.insert(peer, nonce.clone());
         Some(nonce)
     }
@@ -703,6 +704,32 @@ mod tests {
             .unwrap();
         assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
         assert_eq!(counter_file(&file), "not a counter\n", "left as it was");
+    }
+
+    #[test]
+    fn a_nonce_cannot_be_guessed_from_a_stations_state() {
+        // Two stations starting from the same counter file are in
+        // the same state.  If the nonce came from that state, an
+        // attacker who can read it -- or run a second copy -- would
+        // know every challenge in advance, and a beacon answering a
+        // challenge is what rolls a peer's replay window back.
+        let dir = tempfile::tempdir().unwrap();
+        let same =
+            |name: &str| ArngllSecurity::keyless(dir.path().join(name)).sharing("N7LEM", shared());
+        let one = started(same("one.counter"));
+        let two = started(same("two.counter"));
+        let peer = HamAddr::try_from_callsign("N7LEM").unwrap();
+        let first = one.ask(peer).unwrap();
+        assert_ne!(
+            first,
+            two.ask(peer).unwrap(),
+            "the same state, a different nonce"
+        );
+        assert_ne!(first, started(same("three.counter")).ask(peer).unwrap());
+
+        // Asked again before it is answered, a station asks with the
+        // nonce already outstanding, not a new one.
+        assert_eq!(one.ask(peer).unwrap(), first);
     }
 
     /// A beacon a station asked for, echoing the nonce it asked with.
