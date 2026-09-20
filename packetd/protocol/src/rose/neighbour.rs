@@ -106,7 +106,8 @@ impl Neighbour {
     }
 
     /// Whether the link has been restarted and takes packets.
-    pub fn is_restarted(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_restarted(&self) -> bool {
         self.restarted
     }
 

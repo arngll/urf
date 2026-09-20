@@ -235,57 +235,6 @@ impl HamAddr {
     pub fn octets(&self) -> [u8; 8] {
         self.0
     }
-
-    /// The number of significant callsign characters encoded in this address.
-    pub(crate) fn callsign_len(&self) -> Option<usize> {
-        if self.chunk(3) != 0 {
-            Some(9 + Chunk::try_from(self.chunk(3)).ok()?.len())
-        } else if self.chunk(2) != 0 {
-            Some(6 + Chunk::try_from(self.chunk(2)).ok()?.len())
-        } else if self.chunk(1) != 0 {
-            Some(3 + Chunk::try_from(self.chunk(1)).ok()?.len())
-        } else {
-            Some(Chunk::try_from(self.chunk(0)).ok()?.len())
-        }
-    }
-
-    /// Apply or reverse the EUI hack on the chunk at `chunk_idx`.
-    /// If callsign length < `threshold`, pass through unchanged.
-    /// If callsign length == `threshold`, apply `hack_fn` to the chunk's third char.
-    fn eui_hack(
-        mut self,
-        chunk_idx: usize,
-        threshold: usize,
-        hack_fn: fn(Chunk) -> Option<Chunk>,
-    ) -> Option<Self> {
-        match self.callsign_len() {
-            Some(len) if len < threshold => Some(self),
-            Some(n) if n == threshold => {
-                let hacked = hack_fn(Chunk::try_from(self.chunk(chunk_idx)).ok()?)?;
-                let bytes = u16::from(hacked).to_be_bytes();
-                let offset = chunk_idx * 2;
-                self.0[offset..offset + 2].copy_from_slice(&bytes);
-                Some(self)
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn apply_eui48_hack(self) -> Option<Self> {
-        self.eui_hack(2, 9, Chunk::try_apply_eui_hack)
-    }
-
-    pub(crate) fn apply_eui64_hack(self) -> Option<Self> {
-        self.eui_hack(3, 12, Chunk::try_apply_eui_hack)
-    }
-
-    pub(crate) fn reverse_eui48_hack(self) -> Option<Self> {
-        self.eui_hack(2, 9, Chunk::try_reverse_eui_hack)
-    }
-
-    pub(crate) fn reverse_eui64_hack(self) -> Option<Self> {
-        self.eui_hack(3, 12, Chunk::try_reverse_eui_hack)
-    }
 }
 
 /// Infallible conversion: every `Callsign` character (A–Z, 0–9) is valid ARNCE.

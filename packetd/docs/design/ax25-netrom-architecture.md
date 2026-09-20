@@ -1091,7 +1091,8 @@ which port the hop belongs to (for cross-port digipeat tracking).
 The digipeat function only modifies the frame — it does not decide
 where to transmit.  The switch determines the output:
 - **Same-port**: transmit back on the receiving port.
-- **Cross-port**: transmit on the bridged port (per bridge config).
+- **Cross-port**: transmit on the port the next address belongs to
+  (`id_to_port`).
 
 #### `arngll::frame`
 
@@ -1162,7 +1163,7 @@ flip it to `Outbound` and retransmit.  The payload is unchanged.
 
 As with AX.25 digipeating, the relay function only produces the
 modified frame.  The port thread decides output: same-port (simplex)
-or cross-port (cross-band) via bridge channels.
+or cross-port (cross-band), by the port the next address belongs to.
 
 MAC-layer ack generation is a separate concern: when `ack_requested`
 is set on a received frame, produce an ack frame with the CRC of the
@@ -1659,9 +1660,6 @@ netrom {
     window-size 4
 }
 
-bridge {
-    link "vhf" "uhf"
-}
 ```
 
 Both AX.25 callsign and ARNGLL hamaddr default from the `node`
@@ -2061,36 +2059,6 @@ rose {
     max-calls 50            // calls per neighbour, 1 to 4095; Linux held 50
 }
 ```
-
-#### `bridge`
-
-Not built yet: the `bridge` block is parsed and checked (ports must
-exist and differ), and nothing forwards.  The design:
-
-Inter-port frame forwarding logic, not a separate thread.  Port threads
-call bridge functions to determine whether a received frame should be
-forwarded, and if so, to which port.  Each port thread holds
-`crossbeam::channel::Sender` handles to every other port it is bridged
-with (created at startup based on config).
-
-Forwarding decision is made by the originating port thread:
-1. Check bridge rules for this port pair.
-2. If rules match, clone the frame bytes and send on the destination
-   port's bridge channel.
-3. The destination port receives on its `from_bridge` channel and
-   transmits.
-
-Bridging operates on raw frame bytes — the bridge layer does not
-parse frames.  Since ports are protocol-agnostic and any port can
-receive any protocol, raw-byte forwarding is always valid: if a frame
-parsed correctly on the source port, it will parse correctly on the
-destination port.  Cross-protocol translation (rewriting an AX.25
-frame as ARNGLL or vice versa) is not performed and is out of scope.
-
-Bridging applies to:
-- UI frames / data frames (connectionless traffic)
-- Digipeated/relayed frames where the next hop is on a different port
-- Configurable filtering (by destination, etc.)
 
 ### Data Flow
 

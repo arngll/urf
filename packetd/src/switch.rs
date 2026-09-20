@@ -194,7 +194,6 @@ pub(crate) struct LinkEntry {
 }
 
 /// What the switch tells a link thread besides frames and attachments.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Control {
     /// Bring the link down: the modem beneath it came back and shares

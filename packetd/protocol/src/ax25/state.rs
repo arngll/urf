@@ -467,21 +467,6 @@ impl NegotiatedParams {
 }
 
 // ---------------------------------------------------------------------------
-// PendingIframe
-// ---------------------------------------------------------------------------
-
-/// An I-frame transmitted but not yet acknowledged.
-///
-/// The N(S) for entry `i` is `va.advance(i)` — derived from
-/// position, not stored.  The queue is contiguous by construction
-/// (push_back only, pop_front only).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PendingIframe {
-    /// The I-field payload.
-    pub(crate) data: Bytes,
-}
-
-// ---------------------------------------------------------------------------
 // State types
 // ---------------------------------------------------------------------------
 

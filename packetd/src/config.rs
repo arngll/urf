@@ -628,12 +628,6 @@ impl RoseConfig {
     }
 }
 
-/// Bridge configuration — pairs of port names to link.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BridgeConfig {
-    pub(crate) links: Vec<(String, String)>,
-}
-
 /// Top-level daemon configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
@@ -644,7 +638,6 @@ pub(crate) struct Config {
     pub(crate) ports: BTreeMap<String, PortConfig>,
     pub(crate) netrom: Option<NetromConfig>,
     pub(crate) rose: Option<RoseConfig>,
-    pub(crate) bridge: Option<BridgeConfig>,
     /// Per-peer AX.25 version overrides.
     pub(crate) peers: BTreeMap<station::Id, protocol::ax25::Version>,
 }
@@ -826,38 +819,6 @@ impl Config {
         check_ports_on_modems(&modems, &ports)?;
         let netrom = parse_netrom(doc, &ports)?;
         let rose = parse_rose(doc, &ports)?;
-        let bridge = parse_bridge(doc)?;
-
-        // Validate bridge links reference existing ports and aren't self-links.
-        if let Some(ref br) = bridge {
-            for (a, b) in &br.links {
-                if a == b {
-                    return Err(ConfigError::InvalidValue {
-                        node: "bridge link".into(),
-                        field: "ports",
-                        value: a.clone(),
-                        reason: "cannot link a port to itself".into(),
-                    });
-                }
-                if !ports.contains_key(a) {
-                    return Err(ConfigError::InvalidValue {
-                        node: "bridge link".into(),
-                        field: "first port",
-                        value: a.clone(),
-                        reason: "port does not exist".into(),
-                    });
-                }
-                if !ports.contains_key(b) {
-                    return Err(ConfigError::InvalidValue {
-                        node: "bridge link".into(),
-                        field: "second port",
-                        value: b.clone(),
-                        reason: "port does not exist".into(),
-                    });
-                }
-            }
-        }
-
         let peers = parse_peers(doc)?;
 
         // The NET/ROM node's callsign must be one a port answers on:
@@ -897,7 +858,6 @@ impl Config {
             ports,
             netrom,
             rose,
-            bridge,
             peers,
         })
     }
@@ -2106,47 +2066,6 @@ fn parse_netrom(
     }))
 }
 
-fn parse_bridge(doc: &kdl::KdlDocument) -> Result<Option<BridgeConfig>, ConfigError> {
-    let node = match doc.get("bridge") {
-        Some(n) => n,
-        None => return Ok(None),
-    };
-
-    let children = node.children().ok_or_else(|| ConfigError::MissingField {
-        node: "bridge".into(),
-        field: "children block",
-    })?;
-
-    let mut links = Vec::new();
-    for child in children
-        .nodes()
-        .iter()
-        .filter(|n| n.name().value() == "link")
-    {
-        let a = child
-            .get(0)
-            .and_then(|v| v.as_string())
-            .ok_or_else(|| ConfigError::MissingField {
-                node: "bridge link".into(),
-                field: "first port name",
-            })?
-            .to_owned();
-
-        let b = child
-            .get(1)
-            .and_then(|v| v.as_string())
-            .ok_or_else(|| ConfigError::MissingField {
-                node: "bridge link".into(),
-                field: "second port name",
-            })?
-            .to_owned();
-
-        links.push((a, b));
-    }
-
-    Ok(Some(BridgeConfig { links }))
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -2290,9 +2209,6 @@ rose {
     window 4
 }
 
-bridge {
-    link "vhf" "uhf"
-}
 "#;
 
     // --- Modems ---
@@ -2620,7 +2536,6 @@ port \"vhf-il2p\" {{
         assert!(vhf.digipeat_aliases.is_empty());
 
         assert!(cfg.netrom.is_none());
-        assert!(cfg.bridge.is_none());
     }
 
     // --- Full config ---
@@ -2914,10 +2829,6 @@ port \"vhf-il2p\" {{
                 ..protocol::rose::state::Params::default()
             }
         );
-
-        // Bridge.
-        let bridge = cfg.bridge.as_ref().unwrap();
-        assert_eq!(bridge.links, vec![("vhf".into(), "uhf".into())]);
     }
 
     // --- Error: missing node callsign ---
@@ -3191,78 +3102,6 @@ port "vhf" {
         assert!(
             msg.contains("duplicate") && msg.contains("vhf"),
             "error should mention duplicate port name: {msg}"
-        );
-    }
-
-    // --- Error: bridge self-link ---
-
-    #[test]
-    fn error_bridge_self_link() {
-        let input = r#"
-node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
-}
-sessions {
-    address tcp "127.0.0.1" 50052
-}
-
-modem "tw" {
-    address url "http://127.0.0.1:50051"
-}
-
-port "vhf" {
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}
-
-bridge {
-    link "vhf" "vhf"
-}
-"#;
-        let err = Config::parse(input).unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("itself"),
-            "error should mention self-link: {msg}"
-        );
-    }
-
-    // --- Error: bridge references nonexistent port ---
-
-    #[test]
-    fn error_bridge_unknown_port() {
-        let input = r#"
-node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
-}
-sessions {
-    address tcp "127.0.0.1" 50052
-}
-
-modem "tw" {
-    address url "http://127.0.0.1:50051"
-}
-
-port "vhf" {
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}
-
-bridge {
-    link "vhf" "uhf"
-}
-"#;
-        let err = Config::parse(input).unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("does not exist") && msg.contains("uhf"),
-            "error should mention unknown port: {msg}"
         );
     }
 

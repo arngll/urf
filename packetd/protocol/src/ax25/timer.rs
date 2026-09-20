@@ -67,8 +67,8 @@ impl Timing {
 /// Jacobson/Karels RTT estimator (RFC 6298) for NET/ROM L4 sessions.
 ///
 /// Tracks SRTT and RTTVAR for more robust timeout calculation than
-/// simple EWMA.  Uses binary exponential backoff: `2^min(retries, 4)`,
-/// capped at `max_rto`.
+/// simple EWMA; the RTO is capped at `max_rto`.  The circuit backs it
+/// off on retry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JacobsonKarels {
     /// Smoothed RTT in microseconds.
@@ -132,15 +132,6 @@ impl JacobsonKarels {
         let g = 1000u64; // 1ms granularity in microseconds.
         let rto_us = self.srtt_us + g.max(self.rttvar_us * 4);
         Duration::from_micros(rto_us.min(self.max_rto_us))
-    }
-
-    /// RTO with binary exponential backoff: `RTO * 2^min(retries, 4)`.
-    pub fn rto_backoff(&self, retries: u8) -> Duration {
-        let base = self.rto();
-        let shift = retries.min(4) as u32;
-        let backed_off = base * (1u32 << shift);
-        let cap = Duration::from_micros(self.max_rto_us);
-        backed_off.min(cap)
     }
 
     /// Current smoothed RTT.
@@ -212,27 +203,11 @@ mod tests {
     }
 
     #[test]
-    fn jk_binary_exponential_backoff() {
-        let mut jk = JacobsonKarels::new(None, Duration::from_secs(600));
-        jk.update(Duration::from_millis(100));
-        let rto = jk.rto(); // 300ms
-        assert_eq!(jk.rto_backoff(0), rto);
-        assert_eq!(jk.rto_backoff(1), rto * 2);
-        assert_eq!(jk.rto_backoff(2), rto * 4);
-        assert_eq!(jk.rto_backoff(3), rto * 8);
-        assert_eq!(jk.rto_backoff(4), rto * 16);
-        // Capped at 4: retry 5 same as retry 4.
-        assert_eq!(jk.rto_backoff(5), rto * 16);
-    }
-
-    #[test]
-    fn jk_backoff_capped_at_max_rto() {
+    fn jk_rto_capped_at_max_rto() {
         let mut jk = JacobsonKarels::new(None, Duration::from_secs(10));
         jk.update(Duration::from_secs(5));
         // RTO = 5 + max(0.001, 4*2.5) = 5 + 10 = 15s, capped at 10s.
         assert_eq!(jk.rto(), Duration::from_secs(10));
-        // Backoff also capped.
-        assert_eq!(jk.rto_backoff(4), Duration::from_secs(10));
     }
 
     #[test]

@@ -142,7 +142,6 @@ pub(crate) struct Mac {
     arngll: PortArngll,
     /// When the port's ARNGLL beacons go, and what they say.
     beacons: crate::beacon::Beacons,
-    #[allow(dead_code)]
     /// Whether the port is a DAMA slave.
     dama_slave: bool,
     /// The keys and frame counters ARNGLL frames on this port are
@@ -258,7 +257,6 @@ impl Mac {
         self
     }
 
-    #[allow(dead_code)]
     /// Whether the port is a DAMA slave: a master coordinates the
     /// channel and a link sends only when polled (ukza-aqi.23).
     pub(crate) fn dama_slave(&self) -> bool {
