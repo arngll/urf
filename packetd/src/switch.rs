@@ -434,13 +434,24 @@ pub(crate) enum InsertOutcome {
     AtCapacity,
 }
 
-/// Shared routing table for frame dispatch.
+/// A handle to the switch, held by every port thread, link thread and
+/// service that dispatches frames or places links.
 ///
-/// Held (via `Clone`) by every port thread and link thread.
+/// What is shared is behind one `Arc`; a clone is that and the
+/// management sender.  The management loop holds the [`Shared`]
+/// alone, so it does not keep its own channel alive.
+#[derive(Clone)]
+pub(crate) struct Handle {
+    shared: Arc<Shared>,
+    mgmt: Sender<Command>,
+}
+
+/// What every handle to the switch shares.
+///
 /// The link table is read-heavy (every received frame) and
 /// write-rare (only on connect/disconnect).
 #[derive(Clone)]
-pub(crate) struct Handle {
+struct Shared {
     links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>,
     /// Port Mac objects.  Frozen at startup -- no `RwLock` needed.
     ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
@@ -452,7 +463,6 @@ pub(crate) struct Handle {
     /// The station this engine is, which is what the loopback answers
     /// as and what `PORTS` shows against it.
     node: station::Id,
-    mgmt: Sender<Command>,
     /// Maximum number of concurrent link entries.
     max_links: usize,
     /// Who answers an incoming call.  A call to a callsign nobody
@@ -500,46 +510,49 @@ impl Handle {
         }
         let all_ids: Vec<station::Id> = id_map.keys().copied().collect();
         Self {
-            links: Arc::new(RwLock::new(BTreeMap::new())),
-            ports,
-            id_to_port: Arc::new(id_map),
-            all_ids: Arc::new(all_ids),
-            node,
+            shared: Arc::new(Shared {
+                links: Arc::new(RwLock::new(BTreeMap::new())),
+                ports,
+                id_to_port: Arc::new(id_map),
+                all_ids: Arc::new(all_ids),
+                node,
+                max_links,
+                listeners: Listeners::new(),
+                taps: Taps::default(),
+                datagrams: crate::datagram::Subscribers::default(),
+                monitor: crate::monitor::Subscribers::default(),
+                acks: Arc::new(crate::acks::Awaited::default()),
+                neighbours: Arc::new(RwLock::new(Neighbours::default())),
+            }),
             mgmt,
-            max_links,
-            listeners: Listeners::new(),
-            taps: Taps::default(),
-            datagrams: crate::datagram::Subscribers::default(),
-            monitor: crate::monitor::Subscribers::default(),
-            acks: Arc::new(crate::acks::Awaited::default()),
-            neighbours: Arc::new(RwLock::new(Neighbours::default())),
         }
     }
 
     /// Who is watching frames pass and stations heard.
     pub(crate) fn monitor(&self) -> &crate::monitor::Subscribers {
-        &self.monitor
+        &self.shared.monitor
     }
 
     /// Who is waiting for an ARNGLL acknowledgment.
     pub(crate) fn acks(&self) -> &crate::acks::Awaited {
-        &self.acks
+        &self.shared.acks
     }
 
     /// Who wants the datagrams heard on the air.
     pub(crate) fn datagrams(&self) -> &crate::datagram::Subscribers {
-        &self.datagrams
+        &self.shared.datagrams
     }
 
     /// Where a link sends what is not text.
     pub(crate) fn taps(&self) -> Taps {
-        self.taps.clone()
+        self.shared.taps.clone()
     }
 
     /// Where links will send what is not text.  Set before any link is
     /// built: every link is given a copy when it is.
     pub(crate) fn with_taps(mut self, taps: Taps) -> Self {
-        self.taps = taps;
+        // At startup, before any clone, so nothing is copied.
+        Arc::make_mut(&mut self.shared).taps = taps;
         self
     }
 
@@ -548,7 +561,8 @@ impl Handle {
         self,
         neighbours: impl IntoIterator<Item = Via<port::Id>>,
     ) -> Self {
-        self.neighbours
+        self.shared
+            .neighbours
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .rose
@@ -559,7 +573,8 @@ impl Handle {
     /// The NET/ROM neighbours the router knows now, as it learns and
     /// forgets them.
     pub(crate) fn netrom_neighbours_are(&self, neighbours: BTreeSet<Via<port::Id>>) {
-        self.neighbours
+        self.shared
+            .neighbours
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .netrom = neighbours;
@@ -567,13 +582,17 @@ impl Handle {
 
     /// Whether `via` is a station this node knows as a neighbour.
     fn is_neighbour(&self, via: &Via<port::Id>) -> bool {
-        let known = self.neighbours.read().unwrap_or_else(|e| e.into_inner());
+        let known = self
+            .shared
+            .neighbours
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
         known.netrom.contains(via) || known.rose.contains(via)
     }
 
     /// The listener table this switch consults before answering a call.
     pub(crate) fn listeners(&self) -> &Listeners {
-        &self.listeners
+        &self.shared.listeners
     }
 
     /// Look up a link's frame sender by key.
@@ -581,20 +600,20 @@ impl Handle {
     /// Acquires a read lock, clones the sender, and releases the lock
     /// before returning -- callers never hold the lock while sending.
     pub(crate) fn lookup_link(&self, key: &LinkKey) -> Option<Sender<protocol::ax25::Addressed>> {
-        let table = self.links.read().unwrap_or_else(|e| e.into_inner());
+        let table = self.shared.links.read().unwrap_or_else(|e| e.into_inner());
         table.get(key).map(|entry| entry.tx.clone())
     }
 
     /// Whether this station holds the link `key` names.
     fn holds_link(&self, key: &LinkKey) -> bool {
-        let table = self.links.read().unwrap_or_else(|e| e.into_inner());
+        let table = self.shared.links.read().unwrap_or_else(|e| e.into_inner());
         table.contains_key(key)
     }
 
     /// Insert a link entry into the routing table.
     #[cfg(test)]
     pub(crate) fn insert_link(&self, key: LinkKey, entry: LinkEntry) {
-        let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
+        let mut table = self.shared.links.write().unwrap_or_else(|e| e.into_inner());
         table.insert(key, entry);
     }
 
@@ -603,11 +622,11 @@ impl Handle {
     /// Holds a single write lock across lookup, capacity check, and insert
     /// — no TOCTOU between count and insertion.
     pub(crate) fn get_or_insert_link(&self, key: LinkKey, entry: LinkEntry) -> InsertOutcome {
-        let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
+        let mut table = self.shared.links.write().unwrap_or_else(|e| e.into_inner());
         if table.contains_key(&key) {
             return InsertOutcome::Existing(table[&key].clone());
         }
-        if table.len() >= self.max_links {
+        if table.len() >= self.shared.max_links {
             return InsertOutcome::AtCapacity;
         }
         table.insert(key, entry);
@@ -617,7 +636,7 @@ impl Handle {
     #[cfg(test)]
     /// Remove a link entry from the routing table.
     pub(crate) fn remove_link(&self, key: &LinkKey) {
-        let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
+        let mut table = self.shared.links.write().unwrap_or_else(|e| e.into_inner());
         table.remove(key);
     }
 
@@ -625,7 +644,7 @@ impl Handle {
     /// have their turn too, the master polling the station and not the
     /// link (ukza-aqi.23).
     pub(crate) fn polled(&self, port: port::Id, key: &LinkKey) {
-        let table = self.links.read().unwrap_or_else(|e| e.into_inner());
+        let table = self.shared.links.read().unwrap_or_else(|e| e.into_inner());
         for (other, entry) in table.iter() {
             if other != key && entry.port == port {
                 entry.polled();
@@ -638,14 +657,15 @@ impl Handle {
     /// Looks up the port's [`Mac`](port::Mac) and calls
     /// [`Mac::transmit`](port::Mac::transmit).
     pub(crate) fn transmit_on_port(&self, id: port::Id, bytes: Bytes) {
-        match self.ports.get(&id) {
+        match self.shared.ports.get(&id) {
             Some(mac) => {
-                if self.monitor.any() {
+                if self.shared.monitor.any() {
                     let event = match protocol::ax25::Addressed::parse(&bytes) {
                         Ok(frame) => crate::monitor::Frame::ax25(id, &frame, bytes.clone(), true),
                         Err(_) => crate::monitor::Frame::arngll(id, bytes.clone(), true),
                     };
-                    self.monitor
+                    self.shared
+                        .monitor
                         .publish(&crate::monitor::Event::Frame(event), "monitor_behind");
                 }
                 mac.transmit(bytes);
@@ -658,7 +678,7 @@ impl Handle {
 
     /// Look up a port's Mac by ID.
     pub(crate) fn mac(&self, id: port::Id) -> Option<&Arc<port::Mac>> {
-        self.ports.get(&id)
+        self.shared.ports.get(&id)
     }
 
     /// The name the operator gave a port, which is what the session
@@ -670,7 +690,8 @@ impl Handle {
         if id == port::LOCAL {
             return port::LOCAL_NAME.to_owned();
         }
-        self.ports
+        self.shared
+            .ports
             .get(&id)
             .map_or_else(String::new, |mac| mac.name().to_owned())
     }
@@ -680,7 +701,8 @@ impl Handle {
         if name == port::LOCAL_NAME {
             return Some(port::LOCAL);
         }
-        self.ports
+        self.shared
+            .ports
             .iter()
             .find(|(_, mac)| mac.name() == name)
             .map(|(&id, _)| id)
@@ -691,13 +713,14 @@ impl Handle {
     /// The loopback is one of them: a caller reaches the station over
     /// it, so an operator asking what the station has should see it.
     pub(crate) fn port_list(&self) -> Vec<port::Description> {
-        self.ports
+        self.shared
+            .ports
             .iter()
             .map(|(&id, mac)| mac.description(id))
             .chain(std::iter::once(port::Description {
                 id: port::LOCAL,
                 name: port::LOCAL_NAME.to_owned(),
-                station: self.node,
+                station: self.shared.node,
                 modem: String::new(),
                 channel: String::new(),
             }))
@@ -714,10 +737,11 @@ impl Handle {
     /// is asked rather than copied into each port.
     pub(crate) fn answers_to(&self, port: port::Id, id: &station::Id) -> bool {
         let named = self
+            .shared
             .ports
             .get(&port)
             .is_some_and(|mac| mac.local_id() == *id || mac.digipeat_ids().contains(id));
-        named || self.listeners.answers(id, port)
+        named || self.shared.listeners.answers(id, port)
     }
 
     /// Whether this station answers at `dialled`, whatever protocol
@@ -735,9 +759,9 @@ impl Handle {
             // as; anything else the station is called, whatever the
             // protocol, is a listener.
             Address::Station(id) => {
-                self.id_to_port.contains_key(id) || self.listeners.answers_at(dialled)
+                self.shared.id_to_port.contains_key(id) || self.shared.listeners.answers_at(dialled)
             }
-            Address::X121(_) => self.listeners.answers_at(dialled),
+            Address::X121(_) => self.shared.listeners.answers_at(dialled),
             // Answering whatever is dialled is not being called it.
             Address::Any => false,
         }
@@ -763,7 +787,7 @@ impl Handle {
                 }
                 n
             }
-            None => self.id_to_port.get(&id).copied()?,
+            None => self.shared.id_to_port.get(&id).copied()?,
         };
         Some(Identity { id, port })
     }
@@ -773,7 +797,8 @@ impl Handle {
     /// station answers nothing else to `id`; the link the call builds
     /// is what the answers reach.  `None` when there is no such port.
     pub(crate) fn operator(&self, id: station::Id, port: port::Id) -> Option<Identity> {
-        self.ports
+        self.shared
+            .ports
             .contains_key(&port)
             .then_some(Identity { id, port })
     }
@@ -781,7 +806,7 @@ impl Handle {
     /// Number of active links in the routing table.
     #[cfg(test)]
     pub(crate) fn link_count(&self) -> usize {
-        let table = self.links.read().unwrap_or_else(|e| e.into_inner());
+        let table = self.shared.links.read().unwrap_or_else(|e| e.into_inner());
         table.len()
     }
 
@@ -798,7 +823,7 @@ impl Handle {
     /// Called by the port thread for every frame received from the modem.
     /// Handles AX.25 (digipeat + link dispatch) and ARNGLL (relay + ack).
     pub(crate) fn route_frame(&self, port_id: port::Id, raw: &[u8]) {
-        let Some(mac) = self.ports.get(&port_id) else {
+        let Some(mac) = self.shared.ports.get(&port_id) else {
             warn!(port = %port_id, "route_frame on unknown port");
             return;
         };
@@ -806,14 +831,14 @@ impl Handle {
 
         match protocol::classify(raw) {
             Ok(protocol::LinkFrame::Ax25(frame)) => {
-                if self.monitor.any() {
+                if self.shared.monitor.any() {
                     let heard = crate::monitor::Heard {
                         station: *frame.src_id(),
                         port: port_id,
                         at_unix_ms: crate::now_unix_ms(),
                         digipeated: frame.digipeated(),
                     };
-                    self.monitor.publish(
+                    self.shared.monitor.publish(
                         &crate::monitor::Event::Frame(crate::monitor::Frame::ax25(
                             port_id,
                             &frame,
@@ -822,14 +847,15 @@ impl Handle {
                         )),
                         "monitor_behind",
                     );
-                    self.monitor
+                    self.shared
+                        .monitor
                         .publish(&crate::monitor::Event::Heard(heard), "monitor_behind");
                 }
                 self.route_ax25(port_id, frame);
             }
             Ok(protocol::LinkFrame::Arngll(info, payload)) => {
-                if self.monitor.any() {
-                    self.monitor.publish(
+                if self.shared.monitor.any() {
+                    self.shared.monitor.publish(
                         &crate::monitor::Event::Frame(crate::monitor::Frame::arngll(
                             port_id,
                             Bytes::copy_from_slice(raw),
@@ -860,14 +886,17 @@ impl Handle {
     fn route_ax25(&self, port_id: port::Id, mut frame: protocol::ax25::Addressed) {
         // Consume all consecutive hops that belong to any of our ports.
         let mut output_port = self
+            .shared
             .ports
             .get(&port_id)
             .and_then(|hearing| hearing.digipeat_to())
             .unwrap_or(port_id);
         let mut digipeated = false;
-        while let Some(matched_id) = protocol::ax25::digipeat::digipeat(&mut frame, &self.all_ids) {
+        while let Some(matched_id) =
+            protocol::ax25::digipeat::digipeat(&mut frame, &self.shared.all_ids)
+        {
             if output_port == port_id
-                && let Some(&pid) = self.id_to_port.get(&matched_id)
+                && let Some(&pid) = self.shared.id_to_port.get(&matched_id)
             {
                 output_port = pid;
             }
@@ -882,7 +911,7 @@ impl Handle {
         // is how the answers to a call placed for an operator arrive.
         let dst_port = if self.answers_to(port_id, frame.dst_id()) {
             Some(port_id)
-        } else if let Some(&owner) = self.id_to_port.get(frame.dst_id()) {
+        } else if let Some(&owner) = self.shared.id_to_port.get(frame.dst_id()) {
             Some(owner)
         } else if self.holds_link(&(*frame.src_id(), *frame.dst_id())) {
             Some(port_id)
@@ -906,7 +935,7 @@ impl Handle {
         if let Some(dp) = dst_port
             && path_done
         {
-            let mac = &self.ports[&dp];
+            let mac = &self.shared.ports[&dp];
             let key = (*frame.src_id(), *frame.dst_id());
             self.dispatch_to_link(dp, mac, key, frame);
         }
@@ -921,7 +950,7 @@ impl Handle {
         let Some(pid) = parsed.pid() else {
             return;
         };
-        self.datagrams.publish(
+        self.shared.datagrams.publish(
             &crate::datagram::Datagram {
                 port: port_id,
                 addressing: crate::datagram::Addressing::Ax25 {
@@ -993,7 +1022,7 @@ impl Handle {
             }
         };
         if info.frame_type() == FrameType::Ack {
-            if self.acks.heard(port_id, info.ack_crc(), info.src()) {
+            if self.shared.acks.heard(port_id, info.ack_crc(), info.src()) {
                 tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(), "ARNGLL: ack matched");
             }
             return;
@@ -1034,7 +1063,7 @@ impl Handle {
         // A data frame for one of this port's addresses, or for all
         // nodes, is a datagram heard.
         if info.frame_type() == FrameType::Data && (ours || to_all) {
-            self.datagrams.publish(
+            self.shared.datagrams.publish(
                 &crate::datagram::Datagram {
                     port: port_id,
                     addressing: crate::datagram::Addressing::Arngll {
@@ -1132,8 +1161,8 @@ impl Handle {
         // on a link admitted for the network layer, with nobody to
         // take a session, disconnects it then.
         let dialled = key.1;
-        let network = self.taps.any() && dialled == mac.local_id();
-        let text = self.listeners.answers(&dialled, port_id);
+        let network = self.shared.taps.any() && dialled == mac.local_id();
+        let text = self.shared.listeners.answers(&dialled, port_id);
         if !network && !text {
             tracing::debug!(
                 port = %mac.name(), remote = %key.0, local = %dialled,
@@ -1159,7 +1188,7 @@ impl Handle {
             InsertOutcome::AtCapacity => {
                 warn!(
                     port = %mac.name(), remote = %key.0, local = %key.1,
-                    max = self.max_links,
+                    max = self.shared.max_links,
                     "link count at limit — rejecting new connection"
                 );
                 self.answer_disconnected(port_id, mac, key, frame);
@@ -1282,7 +1311,7 @@ impl Handle {
         serve: fn(session::Attachment) -> Served,
     ) -> Result<session::Session, CallRefused> {
         let port_id = local.port();
-        let mac = &self.ports[&port_id];
+        let mac = &self.shared.ports[&port_id];
         let key = (remote, local.id());
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
         let (entry, attach_rx, control_rx) = LinkEntry::new(port_id, link_tx);
@@ -1346,7 +1375,7 @@ impl Handle {
     /// link costs nothing, since each knows whether it has a session
     /// already and the listeners decide whose an offer is.
     pub(crate) fn offer_links_again(&self) {
-        let links = self.links.read().unwrap_or_else(|e| e.into_inner());
+        let links = self.shared.links.read().unwrap_or_else(|e| e.into_inner());
         for entry in links.values() {
             entry.attach(Served::Offer);
         }
@@ -1377,50 +1406,15 @@ impl Handle {
 
     /// Decompose into components for the management thread.
     ///
-    /// Returns `(MgmtHandle, Sender)`.  The `MgmtHandle` has the link
-    /// table and port map but no management sender, so the management
-    /// thread does not keep its own channel alive.  The sender is used
-    /// to build `Handle`s for spawned link threads, then dropped
-    /// when the loop exits.
-    fn into_management(self) -> (MgmtHandle, Sender<Command>) {
-        let mgmt_handle = MgmtHandle {
-            links: self.links,
-            ports: self.ports,
-            id_to_port: self.id_to_port,
-            all_ids: self.all_ids,
-            node: self.node,
-            max_links: self.max_links,
-            listeners: self.listeners,
-            taps: self.taps,
-            datagrams: self.datagrams,
-            monitor: self.monitor,
-            acks: self.acks,
-            neighbours: self.neighbours,
-        };
-        (mgmt_handle, self.mgmt)
+    /// What the management loop holds: the shared state, and the
+    /// sender apart from it, to build the handles of the link threads
+    /// it spawns and then drop, so the channel closes once they exit.
+    fn into_management(self) -> (Arc<Shared>, Sender<Command>) {
+        (self.shared, self.mgmt)
     }
 }
 
-/// Restricted handle used only by `run_management`.
-///
-/// Contains the link table and port map but not the management sender,
-/// preventing a self-referential keepalive on the management channel.
-struct MgmtHandle {
-    links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>,
-    ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
-    id_to_port: Arc<BTreeMap<station::Id, port::Id>>,
-    all_ids: Arc<Vec<station::Id>>,
-    node: station::Id,
-    max_links: usize,
-    listeners: Listeners,
-    taps: Taps,
-    datagrams: crate::datagram::Subscribers,
-    monitor: crate::monitor::Subscribers,
-    acks: Arc<crate::acks::Awaited>,
-    neighbours: Arc<RwLock<Neighbours>>,
-}
-
-impl MgmtHandle {
+impl Shared {
     /// Tell the link at `key` to come down; nothing if it is gone.
     fn disconnect_link(&self, key: &LinkKey) {
         let table = self.links.read().unwrap_or_else(|e| e.into_inner());
@@ -1447,22 +1441,11 @@ impl MgmtHandle {
         count
     }
 
-    /// Build a full [`Handle`] for a link thread.
-    fn link_handle(&self, mgmt: &Sender<Command>) -> Handle {
+    /// A full [`Handle`] for a link thread.
+    fn link_handle(self: &Arc<Self>, mgmt: &Sender<Command>) -> Handle {
         Handle {
-            links: Arc::clone(&self.links),
-            ports: Arc::clone(&self.ports),
-            id_to_port: Arc::clone(&self.id_to_port),
-            all_ids: Arc::clone(&self.all_ids),
-            node: self.node,
+            shared: Arc::clone(self),
             mgmt: mgmt.clone(),
-            listeners: self.listeners.clone(),
-            max_links: self.max_links,
-            taps: self.taps.clone(),
-            datagrams: self.datagrams.clone(),
-            monitor: self.monitor.clone(),
-            acks: Arc::clone(&self.acks),
-            neighbours: Arc::clone(&self.neighbours),
         }
     }
 }
@@ -1496,7 +1479,7 @@ const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// threads' `frame_rx` channels), drops the internal sender, then
 /// drains `LinkDown` messages with a timeout before joining threads.
 pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: Handle) {
-    // Decompose: management holds MgmtHandle (no sender); link threads
+    // Management holds the shared state without a sender; link threads
     // get full Handles built from the sender.  After Shutdown the
     // sender is dropped so the channel closes once link threads exit.
     let (mgmt, tx) = handle.into_management();
@@ -1960,7 +1943,7 @@ mod tests {
 
         // Grab the link table Arc for post-join verification, without
         // keeping a Handle (and its mgmt sender) alive.
-        let links = Arc::clone(&handle.links);
+        let links = Arc::clone(&handle.shared.links);
 
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
@@ -2127,7 +2110,7 @@ mod tests {
             .unwrap();
 
         // Run management in a background thread.
-        let links = Arc::clone(&handle.links);
+        let links = Arc::clone(&handle.shared.links);
         let mgmt_handle = handle.clone();
         let mgmt_thread = std::thread::spawn(move || {
             run_management(mgmt_rx, mgmt_handle);
@@ -2186,7 +2169,7 @@ mod tests {
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
         // Poison the RwLock by panicking while holding a write guard.
-        let links = Arc::clone(&handle.links);
+        let links = Arc::clone(&handle.shared.links);
         let _ = std::thread::spawn(move || {
             let _guard = links.write().unwrap();
             panic!("poisoning the lock");
