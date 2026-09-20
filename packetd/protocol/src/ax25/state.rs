@@ -872,7 +872,7 @@ impl Connected {
             transmit: Vec::new(),
             timers: Timers::Two(
                 TimerControl::Stop(TimerId::T3),
-                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
+                TimerControl::Start(TimerId::T1, ctx.timing.t1()),
             ),
             ..Effects::EMPTY
         };
@@ -912,7 +912,7 @@ impl Connected {
 
         // Start T1 if this is the first outstanding frame, and the
         // lifetime timer if it is not running.
-        let t1 = TimerControl::Start(TimerId::T1, ctx.rtt.t1());
+        let t1 = TimerControl::Start(TimerId::T1, ctx.timing.t1());
         let lifetime = ctx
             .frame_lifetime
             .filter(|_| self.windows.tx.start_lifetime())
@@ -1269,7 +1269,7 @@ impl Connected {
             transmit: vec![disc],
             timers: Timers::Two(
                 TimerControl::Stop(TimerId::T3),
-                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
+                TimerControl::Start(TimerId::T1, ctx.timing.t1()),
             ),
             ..Effects::EMPTY
         };
@@ -1466,7 +1466,7 @@ impl TimerRecovery {
         );
         let effects = Effects {
             transmit: vec![rr],
-            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
+            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1())),
             ..Effects::EMPTY
         };
         TimerRecoveryT1Result::Retry(self, effects)
@@ -1514,7 +1514,7 @@ impl TimerRecovery {
             Effects {
                 transmit: Vec::new(),
                 timers: Timers::Two(
-                    TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
+                    TimerControl::Start(TimerId::T1, ctx.timing.t1()),
                     TimerControl::Stop(TimerId::T3),
                 ),
                 ..Effects::EMPTY
@@ -1554,8 +1554,9 @@ pub struct LinkContext {
     pub(crate) remote_id: station::Id,
     /// Current negotiated parameters.
     pub(crate) params: NegotiatedParams,
-    /// Adaptive T1 timer estimator (baud-rate floor + EWMA RTT).
-    pub(crate) rtt: super::timer::RttEstimator,
+    /// How long the link waits: T1, floored by the channel, and a
+    /// question's own time.
+    pub(crate) timing: super::timer::Timing,
     /// How long the port's medium may hold a copy of a frame, when it
     /// may duplicate or reorder them; `None` on a medium that does
     /// neither.
@@ -1569,9 +1570,9 @@ pub struct LinkContext {
 impl LinkContext {
     /// Construct a new link context for a peer connection.
     ///
-    /// `baud_rate` is the physical link speed (e.g. 1200 for AFSK1200).
-    /// Used to compute the T1 floor so it never expires faster than a
-    /// frame can physically round-trip.
+    /// `baud_rate` is the physical link speed (e.g. 1200 for AFSK1200),
+    /// which floors T1 so it never expires before a frame could go and
+    /// come back.
     pub fn new(
         local_id: station::Id,
         remote_id: station::Id,
@@ -1581,12 +1582,12 @@ impl LinkContext {
         // Dest(7) + Src(7) + Control(2) + PID(1) + FCS(2) + Flag(1).
         const AX25_OVERHEAD: u32 = 20;
         let max_frame_octets = params.max_info_len as u32 + AX25_OVERHEAD;
-        let rtt = super::timer::RttEstimator::new(params.ack_timeout, baud_rate, max_frame_octets);
+        let timing = super::timer::Timing::new(params.ack_timeout, baud_rate, max_frame_octets);
         Self {
             local_id,
             remote_id,
             params,
-            rtt,
+            timing,
             frame_lifetime: None,
             dama: Dama::None,
             version: Version::Auto,
@@ -1952,7 +1953,7 @@ const U_FRAME_OCTETS: u32 = 7 + 7 + 1 + 2;
 fn ask(ctx: &LinkContext, kind: UnnumberedKind) -> Effects {
     Effects {
         transmit: vec![command_u(ctx, kind)],
-        timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
+        timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1())),
         ..Effects::EMPTY
     }
 }
@@ -1967,7 +1968,7 @@ fn ask_xid(ctx: &LinkContext) -> Effects {
     // answer is an XID too, and what the link allows a peer for
     // answering is its response delay.
     let octets = U_FRAME_OCTETS + frame.info.len() as u32;
-    let wait = ctx.rtt.t1_for(octets, ctx.params.resp_delay);
+    let wait = ctx.timing.t1_for(octets, ctx.params.resp_delay);
     Effects {
         transmit: vec![frame],
         timers: Timers::One(TimerControl::Start(TimerId::T1, wait)),
@@ -2249,7 +2250,7 @@ impl AwaitingRelease {
         let disc = command_u(ctx, UnnumberedKind::Disc);
         let effects = Effects {
             transmit: vec![disc],
-            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
+            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1())),
             ..Effects::EMPTY
         };
         let next = AwaitingRelease {
@@ -2747,7 +2748,7 @@ mod tests {
         // with the XID, not with a SABM(E), and nothing is committed to
         // until the answer comes back.
         let mut ctx = test_ctx();
-        let t1 = ctx.rtt.t1();
+        let t1 = ctx.timing.t1();
         let ConnectRequestResult::Xid(state, effects) = Disconnected.on_connect_request(&mut ctx)
         else {
             panic!("auto negotiates first");
@@ -2781,12 +2782,12 @@ mod tests {
         };
         assert_eq!(
             waited,
-            ctx.rtt.t1_for(
+            ctx.timing.t1_for(
                 U_FRAME_OCTETS + frame.info.len() as u32,
                 ctx.params.resp_delay
             )
         );
-        assert!(waited < t1 / 4, "and it is a fraction of T1: {waited:?}");
+        assert!(waited < t1 / 2, "and it is a fraction of T1: {waited:?}");
     }
 
     #[test]
@@ -3115,7 +3116,7 @@ mod tests {
     #[test]
     fn awaiting_t1_retries_when_under_n2() {
         let ctx = test_ctx();
-        let t1 = ctx.rtt.t1();
+        let t1 = ctx.timing.t1();
         let state = SabmeSent { retry_count: 0 };
         let result = state.on_t1_expired(&ctx);
 
@@ -3341,7 +3342,7 @@ mod tests {
     #[test]
     fn awaiting_release_t1_retries() {
         let ctx = test_ctx();
-        let t1 = ctx.rtt.t1();
+        let t1 = ctx.timing.t1();
         let state = AwaitingRelease { retry_count: 0 };
         let result = state.on_t1_expired(&ctx);
 
@@ -4471,7 +4472,7 @@ mod tests {
             effects.timers,
             Timers::Two(
                 TimerControl::Stop(TimerId::T3),
-                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
+                TimerControl::Start(TimerId::T1, ctx.timing.t1()),
             )
         );
     }
@@ -4538,7 +4539,7 @@ mod tests {
         assert_eq!(
             effects.timers,
             Timers::Two(
-                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
+                TimerControl::Start(TimerId::T1, ctx.timing.t1()),
                 TimerControl::Stop(TimerId::T3)
             )
         );
@@ -4610,7 +4611,7 @@ mod tests {
         // T1 restarted.
         assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
         );
     }
 
@@ -4749,7 +4750,7 @@ mod tests {
         assert_eq!(
             effects.timers,
             Timers::Two(
-                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
+                TimerControl::Start(TimerId::T1, ctx.timing.t1()),
                 TimerControl::Stop(TimerId::T3)
             )
         );

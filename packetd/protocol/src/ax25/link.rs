@@ -830,7 +830,7 @@ mod tests {
         );
         assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
         );
 
         // 3. UA received → Connected, and the link is up: there is
@@ -1053,7 +1053,7 @@ mod tests {
         assert_eq!(
             effects.timers,
             Timers::Two(
-                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
+                TimerControl::Start(TimerId::T1, ctx.timing.t1()),
                 TimerControl::Start(TimerId::Lifetime, lifetime),
             )
         );
@@ -1152,7 +1152,7 @@ mod tests {
         assert!(!refused(&effects));
         assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
         );
     }
 
@@ -1182,7 +1182,7 @@ mod tests {
         ));
         assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
         );
     }
 
@@ -1212,7 +1212,7 @@ mod tests {
         );
         assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
         );
     }
 
@@ -1240,7 +1240,7 @@ mod tests {
         ));
         assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
         );
     }
 
@@ -1309,7 +1309,7 @@ mod tests {
             effects.timers,
             Timers::Two(
                 TimerControl::Stop(TimerId::T3),
-                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
+                TimerControl::Start(TimerId::T1, ctx.timing.t1()),
             )
         );
     }
@@ -2336,7 +2336,7 @@ mod tests {
         ));
         assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
         );
     }
 

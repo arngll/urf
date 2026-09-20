@@ -313,7 +313,7 @@ pub struct NegotiatedParams {
     modulus: Modulus,            // 8 or 128
     window_size: u8,            // k: max outstanding I-frames
     max_info_len: u16,          // N1: max I-field octets
-    ack_timeout: Duration,      // T1 (initial; adaptive T1 overrides)
+    ack_timeout: Duration,      // T1, floored by the channel
     resp_delay: Duration,       // T2
     idle_timeout: Duration,     // T3
     max_retries: u8,            // N2
@@ -1002,21 +1002,23 @@ Layering order (RX): `take_rx_data` → `SegmentSession` →
 - No TLA+ model changes — segments are regular I-frames from the
   sequencing perspective
 
-##### Adaptive Timer Architecture
+##### Timer Architecture
 
 **Layer 2 (AX.25 data link):**
 
-T1 is computed adaptively from measured round-trip time:
-`T1 = max(t1_min, 2 * RTT)` with linear backoff on retry.
+T1 is the port's configured `t1`, floored by the time a longest
+frame takes to go and come back: `frame_bits * 2 / baud_rate`, so
+T1 never expires before an answer could have arrived.  The baud rate
+is implicit in the port's configured modulation
+(`Modulation::baud_rate`: AFSK1200 → 1200, G3RUH9600 → 9600).  A
+question smaller than a data frame -- an XID -- is timed by its own
+size and the peer's response delay, never longer than T1
+(ukza-7fy.28).
 
-The T1 floor (`t1_min`) is derived from the physical link speed:
-`t1_min = frame_bits * 2 / baud_rate`, ensuring T1 never expires
-faster than a frame can physically round-trip.  The baud rate is
-implicit in the port's configured modulation
-(`Modulation::baud_rate`: AFSK1200 → 1200, G3RUH9600 → 9600).
-
-RTT is measured from sending a frame with P=1 to receiving the
-response with F=1.  EWMA smoothing tracks the running estimate.
+T1 is not adapted to the round trips the link measures.  An
+estimator for `T1 = max(t1_min, 2 * SRTT)` was written and never fed
+a sample, and ran the configured T1 doubled (ukza-1nl.9); adapting
+T1 is ukza-1nl.10.
 
 **DCD-aware timer pausing (Direwolf model):** When the channel is
 busy (DCD reported by Timberwolf's `WatchDcd` stream), T1 countdown
@@ -1063,9 +1065,6 @@ first (an I-frame, the RNR that enters busy, the RR that clears it)
 satisfies it; on expiry the link sends RR with V(R).  Taking a frame
 tells the peer nothing it does not know, except where it made room:
 that withdraws the RNR with an RR at the same N(R).
-
-**T2 over-sampling:** T2 fires at 6–8x its nominal resolution for
-tighter RTT measurement and faster delayed-ack response.
 
 **Layer 4 (NET/ROM transport):**
 
