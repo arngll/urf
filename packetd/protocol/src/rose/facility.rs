@@ -115,35 +115,22 @@ impl Facilities {
     /// The facilities at the front of `bytes`, and what follows them:
     /// the call user data.
     pub fn parse(bytes: &[u8]) -> Result<(Self, &[u8]), Error> {
-        let Some((&length, rest)) = bytes.split_first() else {
-            return Err(Error::BadLength(0));
-        };
-        let length = usize::from(length);
-        if length == 0 || length > rest.len() {
-            return Err(Error::BadLength(length));
-        }
-        let (block, after) = rest.split_at(length);
-        let mut input = block;
+        let (block, after) = block(bytes)?;
         let mut national = National::default();
         let mut called: Option<(RoseAddress, station::Id)> = None;
         let mut calling: Option<(RoseAddress, station::Id)> = None;
-        while input.len() >= 2 && input[0] == 0 {
-            let family = input[1];
-            input = &input[2..];
-            while !input.is_empty() && input[0] != 0 {
-                let (code, value, rest) = item(input, family)?;
-                input = rest;
-                match family {
-                    NATIONAL => national.item(code, value)?,
-                    CCITT => match code {
-                        CCITT_DEST_NSAP => called = Some(nsap(value)?),
-                        CCITT_SRC_NSAP => calling = Some(nsap(value)?),
-                        _ => {}
-                    },
+        items(block, |family, code, value| {
+            match family {
+                NATIONAL => national.item(code, value)?,
+                CCITT => match code {
+                    CCITT_DEST_NSAP => called = Some(nsap(value)?),
+                    CCITT_SRC_NSAP => calling = Some(nsap(value)?),
                     _ => {}
-                }
+                },
+                _ => {}
             }
-        }
+            Ok(())
+        })?;
         let (Some(called), Some(calling)) = (called, calling) else {
             return Err(Error::NoParty);
         };
@@ -205,13 +192,7 @@ impl Facilities {
                 out.extend(WireId::new(*first, false).encode(false));
             }
             if let Some(failed) = &self.failed {
-                out.push(NATIONAL_FAIL_CALL);
-                out.push(7);
-                out.extend(WireId::new(failed.call, false).encode(false));
-                out.push(NATIONAL_FAIL_ADD);
-                out.push(1 + 5);
-                out.push(0x0A);
-                out.extend(failed.address.as_bytes());
+                failed.put(&mut out);
             }
         }
         out.extend([0x00, CCITT]);
@@ -230,26 +211,14 @@ impl Failed {
     /// having got no further than the node that says this, so
     /// [`Facilities::parse`] would refuse it and does not read it.
     pub fn parse(bytes: &[u8]) -> Result<Option<Self>, Error> {
-        let Some((&length, rest)) = bytes.split_first() else {
-            return Err(Error::BadLength(0));
-        };
-        let length = usize::from(length);
-        if length == 0 || length > rest.len() {
-            return Err(Error::BadLength(length));
-        }
-        let mut input = &rest[..length];
+        let (block, _) = block(bytes)?;
         let mut national = National::default();
-        while input.len() >= 2 && input[0] == 0 {
-            let family = input[1];
-            input = &input[2..];
-            while !input.is_empty() && input[0] != 0 {
-                let (code, value, rest) = item(input, family)?;
-                input = rest;
-                if family == NATIONAL {
-                    national.item(code, value)?;
-                }
+        items(block, |family, code, value| {
+            if family == NATIONAL {
+                national.item(code, value)?;
             }
-        }
+            Ok(())
+        })?;
         Ok(match (national.fail_call, national.fail_address) {
             (Some(call), Some(address)) => Some(Self { call, address }),
             _ => None,
@@ -262,6 +231,13 @@ impl Failed {
     /// the call having got no further than here.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = vec![0, 0x00, NATIONAL];
+        self.put(&mut out);
+        out[0] = (out.len() - 1) as u8;
+        out
+    }
+
+    /// The two national items that say where the call failed.
+    fn put(&self, out: &mut Vec<u8>) {
         out.push(NATIONAL_FAIL_CALL);
         out.push(7);
         out.extend(WireId::new(self.call, false).encode(false));
@@ -269,9 +245,39 @@ impl Failed {
         out.push(1 + 5);
         out.push(0x0A);
         out.extend(self.address.as_bytes());
-        out[0] = (out.len() - 1) as u8;
-        out
     }
+}
+
+/// The facility block at the front of `bytes`, by its length byte,
+/// and what follows it.
+fn block(bytes: &[u8]) -> Result<(&[u8], &[u8]), Error> {
+    let Some((&length, rest)) = bytes.split_first() else {
+        return Err(Error::BadLength(0));
+    };
+    let length = usize::from(length);
+    if length == 0 || length > rest.len() {
+        return Err(Error::BadLength(length));
+    }
+    Ok(rest.split_at(length))
+}
+
+/// Every item of every family in `block`, to `each` as (family,
+/// code, value).
+fn items(
+    block: &[u8],
+    mut each: impl FnMut(u8, u8, &[u8]) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut input = block;
+    while input.len() >= 2 && input[0] == 0 {
+        let family = input[1];
+        input = &input[2..];
+        while !input.is_empty() && input[0] != 0 {
+            let (code, value, rest) = item(input, family)?;
+            input = rest;
+            each(family, code, value)?;
+        }
+    }
+    Ok(())
 }
 
 impl National {
