@@ -14,6 +14,19 @@
 \*   PushRR/REJ/SREJ/RNR — supervisory frames to outbox
 \*   DrainOutbox — link thread takes output frames
 \*
+\* Not modelled here, and why (ukza-48x):
+\*   resend_unacknowledged's skip -- Retransmit re-queues every
+\*     unacknowledged frame, where the code skips one already in the
+\*     outbox.  Telling those apart needs the outbox as a sequence,
+\*     which is ax25_outbox.  Counts over-approximate it, which is
+\*     safe for the invariants stated here.
+\*   answer_first -- a reordering of the outbox, which counts cannot
+\*     express at all.  Modelled in ax25_outbox.
+\*   the frame lifetime guard -- is_full has a second bound under it
+\*     (guard_lifetime, tx_window.rs).  It only ever makes the window
+\*     smaller, so SendWindowBounded holds either way; the guard is
+\*     modelled on its own in ax25_frame_lifetime.
+\*
 \* To check: tlc -deadlock -config ax25_tx_window.cfg ax25_tx_window
 
 EXTENDS Integers, FiniteSets

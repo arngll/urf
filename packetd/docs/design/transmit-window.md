@@ -29,7 +29,7 @@ Unify `pending_iframes` and `TransmitWindow` into a single
 | `high: Seq` (highest received + 1) | `high: Seq` (V(S) — next to assign) |
 | `capacity: u8` (window size) | `capacity: u8` (window size) |
 | `insert(ns, data)` — store at slot | `send(ctx, data)` — store at high, advance, queue I-frame |
-| `take_rx_data()` — drain from low | `take_tx_frames()` — drain output queue |
+| `take_rx_data()` — drain from low | `take_frames()` — drain output queue |
 | — | `acknowledge_up_to(nr)` — clear low..nr |
 | — | `retransmit_from(ctx, nr)` — re-queue pending[nr..high] (REJ) |
 | — | `retransmit_one(ctx, nr)` — re-queue pending[nr] (SREJ) |
@@ -101,14 +101,21 @@ impl TransmitWindow {
 
     // Output queue (S/U frames + drained I-frames)
     fn push(&mut self, frame: Frame);  // sole public entry, internal dispatch
-    fn take_tx_frames(&mut self) -> Vec<Frame>;
+    fn take_frames(&mut self) -> Vec<Frame>;
+
+    // A DAMA master's turn (ukza-aqi.23)
+    fn resend_unacknowledged(&mut self, local, remote, vr) -> usize;
+    fn answer_first(&mut self);  // poll answers before what uses the turn
 
     // Accessors
     fn vs(&self) -> Seq;       // high watermark
     fn va(&self) -> Seq;       // low watermark
     fn is_full(&self) -> bool;  // k outstanding, or the lifetime guard's bound
     fn outstanding(&self) -> u8;  // distance(high, low)
+    fn untouched(&self) -> bool;  // nothing sent, nothing queued
+    fn capacity(&self) -> usize;
     fn pending_ns(&self, index: usize) -> Seq;
+    fn pending_data(&self, index: usize) -> Option<&Bytes>;
 
     // Frame lifetime guard (ukza-ekp): on a port whose medium may hold
     // copies, acknowledgments counted in two epochs of a lifetime
@@ -132,9 +139,16 @@ within a lifetime stay below the modulus
 ([architecture](ax25-netrom-architecture.md), "Stale copies and the
 frame lifetime").
 
-Plus the outbox invariants:
-- `AtMostOneRR`: at most one RR in outbox
-- `NoSupersededRR`: no RR preceded by a later I-frame that subsumes it
+Plus the outbox invariants, in `ax25_outbox.tla`, which models the
+outbox as a sequence and so states what order and membership make
+possible: `ResendUnacknowledged` skipping a frame already queued,
+`AnswerFirst` putting a DAMA poll's answer before what uses the turn,
+and the F bit that exempts that answer from suppression.
+- `AtMostOneRR`: at most one RR in the outbox
+- `NoStaleRR`: no RR in the outbox acknowledges less than a queued
+  I-frame does.  It replaced `NoSupersededRR`, which said the same
+  thing by position — and position stops meaning push order the
+  moment `answer_first` reorders the outbox (ukza-48x).
 
 ## Implementation Status: COMPLETE
 

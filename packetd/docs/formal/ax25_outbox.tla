@@ -16,6 +16,14 @@
 \* with the connected-mode state but models only the frame output path,
 \* not the full link state machine.
 \*
+\* What is modelled here rather than in ax25_tx_window (ukza-48x):
+\* anything that needs the outbox to be a sequence -- the order of
+\* what is in it, and which frames are already queued.  That is
+\* ResendUnacknowledged's skip, AnswerFirst's reordering for a DAMA
+\* master, and the F bit that exempts a poll answer from
+\* suppression.  ax25_tx_window abstracts the outbox to counts and
+\* cannot state any of them.
+\*
 \* To check: tlc -deadlock -config ax25_outbox.cfg ax25_outbox
 
 EXTENDS Integers, Sequences, FiniteSets
@@ -66,8 +74,13 @@ vars == <<vs, va, vr, pending_count, window_size,
 \* Outbox helpers
 \* ================================================================
 
-\* An outbox entry.
-Entry(t, nr) == [type |-> t, nr |-> nr]
+\* An outbox entry.  Only an I-frame has an N(S); the others carry
+\* NoNs so that the record shape is uniform without adding states.
+NoNs == -1
+Entry(t, nr) == [type |-> t, nr |-> nr, ns |-> NoNs, fin |-> FALSE]
+IEntry(ns_val, nr) == [type |-> "I", nr |-> nr, ns |-> ns_val, fin |-> FALSE]
+\* An RR response with F set answers a poll.
+FinalRR(nr) == [type |-> "RR", nr |-> nr, ns |-> NoNs, fin |-> TRUE]
 
 \* Filter: keep entries NOT matching a predicate.
 FilterOut(seq, pred(_)) ==
@@ -80,21 +93,44 @@ FilterOut(seq, pred(_)) ==
 \* Predicate: entry is an RR.
 IsRR(e) == e.type = "RR"
 
-\* Predicate: entry is an RR with nr ≤ given value (modular).
+\* One N(R) is behind another when the modular distance from it is
+\* at least half the modulus, or they are equal.  Ordered against
+\* each other rather than against a base: N(R) is receive-side, and
+\* the earlier form of this compared them through V(A), which is
+\* transmit-side and says nothing about them (ukza-48x).
+Behind(a, b) == LET d == ModSub(a, b) IN d = 0 \/ d >= Modulus \div 2
+
+\* How far an N(R) lags the receive state.  Every N(R) in the outbox
+\* was V(R) when it was pushed, so this orders them without the
+\* half-modulus rule's ambiguity at exactly half a modulus.
+LagsVr(x) == ModSub(vr, x)
+
+\* Predicate: entry is an RR an I-frame with this N(R) supersedes.
+\* An RR with F set answers a poll, which an I-frame does not, so it
+\* is never superseded (is_rr_subsumed_by, tx_window.rs).
 IsRRSubsumedBy(e, nr) ==
-    e.type = "RR" /\ (e.nr = nr \/ NrInWindow(e.nr, va, nr))
+    /\ e.type = "RR"
+    /\ ~e.fin
+    /\ Behind(e.nr, nr)
 
 \* Push a frame, applying suppression rules.
 \* Returns the new outbox.
-PushI(ob, nr) ==
+PushI(ob, ns_val, nr) ==
     \* I-frame supersedes any RR with N(R) ≤ this N(R).
     LET filtered == FilterOut(ob, LAMBDA e : IsRRSubsumedBy(e, nr))
-    IN Append(filtered, Entry("I", nr))
+    IN Append(filtered, IEntry(ns_val, nr))
 
+\* Later RR supersedes any earlier RR.  is_rr does not look at the
+\* F bit, so this drops a queued poll answer too; no path reaches
+\* that today, because a poll answer is drained in the event that
+\* makes it (ukza-48x).
 PushRR(ob, nr) ==
-    \* Later RR supersedes any earlier RR.
     LET filtered == FilterOut(ob, LAMBDA e : IsRR(e))
     IN Append(filtered, Entry("RR", nr))
+
+PushFinalRR(ob, nr) ==
+    LET filtered == FilterOut(ob, LAMBDA e : IsRR(e))
+    IN Append(filtered, FinalRR(nr))
 
 PushREJ(ob, nr) ==
     \* REJ supersedes any queued RR.
@@ -128,7 +164,7 @@ SendData ==
     /\ ModSub(vs, va) < window_size
     /\ pending_count' = pending_count + 1
     /\ vs' = ModNext(vs)
-    /\ outbox' = PushI(outbox, vr)
+    /\ outbox' = PushI(outbox, vs, vr)
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<va, vr, window_size, transmitted>>
 
@@ -183,6 +219,47 @@ ProduceRR ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted>>
 
+\* A DAMA master polls: the answer is an RR with F set.
+AnswerPoll ==
+    /\ total_events < MaxFrames
+    /\ Len(outbox) < MaxOutbox
+    /\ outbox' = PushFinalRR(outbox, vr)
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted>>
+
+\* T1 expiry under a DAMA master, and REJ recovery: every
+\* unacknowledged I-frame not already queued goes in again
+\* (resend_unacknowledged, tx_window.rs).  One push per frame, each
+\* applying the same suppression a first send would.
+RECURSIVE ResendFrom(_, _, _)
+ResendFrom(ob, k, n) ==
+    IF k >= n
+    THEN ob
+    ELSE LET ns_val == ModAdd(va, k)
+             queued == \E i \in 1..Len(ob) :
+                 ob[i].type = "I" /\ ob[i].ns = ns_val
+         IN ResendFrom(IF queued THEN ob ELSE PushI(ob, ns_val, vr),
+                       k + 1, n)
+
+ResendUnacknowledged ==
+    /\ total_events < MaxFrames
+    /\ pending_count > 0
+    /\ LET ob == ResendFrom(outbox, 0, pending_count)
+       IN /\ Len(ob) <= MaxOutbox
+          /\ outbox' = ob
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted>>
+
+\* A DAMA master's poll: what answers it goes before what uses the
+\* turn (answer_first, tx_window.rs).  A reordering, not a push.
+AnswerFirst ==
+    /\ total_events < MaxFrames
+    /\ outbox # <<>>
+    /\ outbox' = SelectSeq(outbox, LAMBDA e : e.type # "I")
+                  \o SelectSeq(outbox, LAMBDA e : e.type = "I")
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted>>
+
 \* Link thread drains the outbox: all queued frames transmitted.
 DrainOutbox ==
     /\ outbox # <<>>
@@ -202,6 +279,9 @@ Next ==
     \/ ProduceREJ
     \/ ProduceRNR
     \/ ProduceRR
+    \/ AnswerPoll
+    \/ ResendUnacknowledged
+    \/ AnswerFirst
     \/ DrainOutbox
 
 \* ================================================================
@@ -218,6 +298,9 @@ TypeOK ==
     /\ \A i \in 1..Len(outbox) :
         /\ outbox[i].type \in FrameTypes
         /\ outbox[i].nr \in 0..(Modulus - 1)
+        /\ outbox[i].ns \in {NoNs} \cup 0..(Modulus - 1)
+        /\ (outbox[i].type = "I") <=> (outbox[i].ns # NoNs)
+        /\ outbox[i].fin => outbox[i].type = "RR"
 
 \* Send window bounded.
 SendWindowBounded ==
@@ -233,16 +316,25 @@ AtMostOneRR ==
     LET rr_count == Cardinality({i \in 1..Len(outbox) : outbox[i].type = "RR"})
     IN rr_count <= 1
 
-\* No RR superseded by a later I-frame: if outbox has an RR at
-\* position i and an I-frame at position j > i, the I-frame's N(R)
-\* must NOT subsume the RR's N(R).  (If it did, PushI should have
-\* removed the RR.)
-NoSupersededRR ==
+\* No stale RR: an RR in the outbox never acknowledges less than a
+\* queued I-frame does.  PushI removes every RR its N(R) subsumes,
+\* and V(R) only advances, so an RR that outlives an I-frame was
+\* pushed after it and acknowledges at least as much.
+\*
+\* Stated over the whole outbox rather than over position, because
+\* AnswerFirst reorders it and position then says nothing about
+\* which was pushed first.  The earlier positional form broke the
+\* moment AnswerFirst was modelled: an I-frame and a later RR with
+\* the same N(R) were reordered to put the RR first, which that
+\* form read as a superseded RR (ukza-48x).  An F-set RR is exempt
+\* here as it is in the suppression: it answers a poll, which no
+\* I-frame does.
+NoStaleRR ==
     \A i, j \in 1..Len(outbox) :
-        /\ i < j
         /\ outbox[i].type = "RR"
+        /\ ~outbox[i].fin
         /\ outbox[j].type = "I"
-        => ~IsRRSubsumedBy(outbox[i], outbox[j].nr)
+        => LagsVr(outbox[i].nr) <= LagsVr(outbox[j].nr)
 
 \* RNR is never removed by suppression.
 \* (Structural: PushI/PushRR/PushREJ only filter IsRR entries.)
@@ -257,7 +349,7 @@ SafetyInvariant ==
     /\ SendWindowBounded
     /\ PendingCountMatchesWindow
     /\ AtMostOneRR
-    /\ NoSupersededRR
+    /\ NoStaleRR
 
 \* ================================================================
 \* Spec
