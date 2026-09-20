@@ -427,10 +427,10 @@ pub(crate) struct Port {
     mac: Arc<Mac>,
     /// Modem communication channels.
     handle: PortHandle,
-    /// Default modulation for transmit (proto i32 value).
-    modulation: i32,
-    /// Default framing for transmit (proto i32 value).
-    framing: i32,
+    /// How the port transmits to a station it has not heard, or for
+    /// whatever a heard station's modem left unsaid: the radio's
+    /// modulation and framing, or none on a wire.
+    transmission: Option<(Modulation, Framing)>,
     /// Shared routing table for frame dispatch.
     switch: switch::Handle,
     /// Frames from link threads to transmit on the modem.
@@ -478,13 +478,13 @@ const UNSPECIFIED: i32 = 0;
 
 /// What a transmission on `medium` asks its modem for: the radio's
 /// modulation and framing, or neither on a wire, which has none.
-fn transmission(medium: &Medium) -> (i32, i32) {
+fn transmission(medium: &Medium) -> Option<(Modulation, Framing)> {
     match medium {
         Medium::Radio {
             modulation,
             framing,
-        } => (modulation_to_proto(*modulation), framing_to_proto(*framing)),
-        Medium::Wire { .. } => (UNSPECIFIED, UNSPECIFIED),
+        } => Some((*modulation, *framing)),
+        Medium::Wire { .. } => None,
     }
 }
 
@@ -512,13 +512,11 @@ impl Port {
         shutdown: Arc<AtomicBool>,
         switch_port: SwitchPort,
     ) -> Self {
-        let (modulation, framing) = transmission(&config.medium);
         Self {
             port_id,
             mac,
             handle,
-            modulation,
-            framing,
+            transmission: transmission(&config.medium),
             switch: switch_port.switch,
             port_rx: switch_port.port_rx,
             shutdown,
@@ -567,20 +565,25 @@ impl Port {
         let heard = protocol::ax25::Addressed::parse(bytes)
             .ok()
             .and_then(|addressed| self.heard.get(addressed.dst_id()));
+        let (modulation, framing) = self
+            .transmission
+            .map_or((UNSPECIFIED, UNSPECIFIED), |(modulation, framing)| {
+                (modulation_to_proto(modulation), framing_to_proto(framing))
+            });
         match heard {
             Some(h) => (
-                if h.modulation == 0 {
-                    self.modulation
+                if h.modulation == UNSPECIFIED {
+                    modulation
                 } else {
                     h.modulation
                 },
-                if h.framing == 0 {
-                    self.framing
+                if h.framing == UNSPECIFIED {
+                    framing
                 } else {
                     h.framing
                 },
             ),
-            None => (self.modulation, self.framing),
+            None => (modulation, framing),
         }
     }
 }
@@ -965,7 +968,11 @@ mod tests {
         let mac =
             Mac::from_config(&config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
         assert_eq!(mac.baud_rate().get(), 64000);
-        assert_eq!(transmission(&config.medium), (UNSPECIFIED, UNSPECIFIED));
+        assert_eq!(
+            transmission(&config.medium),
+            None,
+            "a wire asks for no modulation"
+        );
     }
 
     #[test]
