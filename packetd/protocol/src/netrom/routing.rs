@@ -307,12 +307,51 @@ pub struct Neighbor<P> {
     pub locked: bool,
     /// What the other end thinks its link to us is worth, for
     /// normalizing what it advertises.
-    pub other_end: Option<Quality>,
-    /// Whether `other_end` came from the other end's entry for our
-    /// own callsign, which is taken once.
-    other_end_learned: bool,
+    pub other_end: OtherEnd,
     /// The INP3 interlink to it, once measured.
     pub inp3: Option<Peer>,
+}
+
+/// What the other end of a neighbor's link thinks it is worth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OtherEnd {
+    /// Nothing heard of it yet.
+    #[default]
+    Unknown,
+    /// The best it has advertised through us so far.
+    Seen(Quality),
+    /// Its own entry for our callsign, taken once so that a reload
+    /// learns the current value; raised after by what it advertises.
+    Learned(Option<Quality>),
+}
+
+impl OtherEnd {
+    /// The quality, where one is known.
+    pub fn quality(self) -> Option<Quality> {
+        match self {
+            Self::Unknown => None,
+            Self::Seen(quality) => Some(quality),
+            Self::Learned(quality) => quality,
+        }
+    }
+
+    /// The other end's own word, taken once.
+    fn learn(&mut self, quality: Option<Quality>) {
+        if !matches!(self, Self::Learned(_)) {
+            *self = Self::Learned(quality);
+        }
+    }
+
+    /// Something it advertised through us: the value rises to meet
+    /// it, whatever state it is in.
+    fn raise(&mut self, advertised: Quality) {
+        if self.quality() < Some(advertised) {
+            *self = match self {
+                Self::Learned(_) => Self::Learned(Some(advertised)),
+                Self::Unknown | Self::Seen(_) => Self::Seen(advertised),
+            };
+        }
+    }
 }
 
 /// What is known of a neighbour over a measured INP3 interlink.
@@ -823,9 +862,8 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 // The other end's entry for us says what it thinks of
                 // its link to us, when its next hop to us is us: taken
                 // once, so a reload learns the current value.
-                if entry.best_neighbor == node && !neighbor.other_end_learned {
-                    neighbor.other_end = entry.quality;
-                    neighbor.other_end_learned = true;
+                if entry.best_neighbor == node {
+                    neighbor.other_end.learn(entry.quality);
                 }
                 continue;
             }
@@ -840,16 +878,14 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                         // is whatever it chose, taken as is.
                         return neighbor_quality.through(advertised);
                     }
-                    if neighbor.other_end < Some(advertised) {
-                        neighbor.other_end = Some(advertised);
-                    }
+                    neighbor.other_end.raise(advertised);
                     let advertised = if advertised == Quality::MAX {
                         Quality::new(254).unwrap()
                     } else {
                         advertised
                     };
                     let quality = neighbor_quality.through(advertised)?;
-                    match neighbor.other_end {
+                    match neighbor.other_end.quality() {
                         Some(other_end) if port.normalize => {
                             let scaled = u16::from(quality.get())
                                 * u16::from(neighbor_quality.get())
@@ -1249,8 +1285,7 @@ impl<P: Copy> Neighbor<P> {
             via,
             quality,
             locked: false,
-            other_end: None,
-            other_end_learned: false,
+            other_end: OtherEnd::Unknown,
             inp3: None,
         }
     }
@@ -1703,17 +1738,29 @@ mod tests {
         let mut t = table();
         let from = via("VK2RZA", 1);
         t.heard_nodes(from, PORT, &nodes(vec![entry("NJ7P", "NJ7P", 150)]));
-        assert_eq!(t.neighbors().next().unwrap().other_end, Some(q(150)));
+        assert_eq!(
+            t.neighbors().next().unwrap().other_end,
+            OtherEnd::Learned(Some(q(150)))
+        );
         // Taken once: a later entry for us does not lower it.
         t.heard_nodes(from, PORT, &nodes(vec![entry("NJ7P", "NJ7P", 100)]));
-        assert_eq!(t.neighbors().next().unwrap().other_end, Some(q(150)));
+        assert_eq!(
+            t.neighbors().next().unwrap().other_end,
+            OtherEnd::Learned(Some(q(150)))
+        );
         // The best indirect route heard raises it.
         t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 180)]));
-        assert_eq!(t.neighbors().next().unwrap().other_end, Some(q(180)));
+        assert_eq!(
+            t.neighbors().next().unwrap().other_end,
+            OtherEnd::Learned(Some(q(180)))
+        );
         // An entry for us whose next hop is not us says nothing.
         let mut fresh = table();
         fresh.heard_nodes(from, PORT, &nodes(vec![entry("NJ7P", "K1A", 150)]));
-        assert_eq!(fresh.neighbors().next().unwrap().other_end, None);
+        assert_eq!(
+            fresh.neighbors().next().unwrap().other_end,
+            OtherEnd::Unknown
+        );
     }
 
     #[test]
