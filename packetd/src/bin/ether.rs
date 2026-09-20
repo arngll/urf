@@ -54,14 +54,11 @@ pub mod modem {
 #[path = "../listen.rs"]
 mod listen;
 use listen::{Connection, Listen, connection_of};
+#[path = "../modems.rs"]
+mod modems;
+use modems::{CHANNEL_DEPTH, accepted, carrier_event, every_channel, named, refused};
 
 use modem::modem_server::{Modem, ModemServer};
-
-/// How many frames a channel holds for a listener that is behind.
-///
-/// A real receiver misses what it is not listening for, so dropping is
-/// the honest behaviour here; it is reported rather than hidden.
-const CHANNEL_DEPTH: usize = 256;
 
 #[derive(Parser)]
 #[command(name = "ether", about = "A modem with no radio in it")]
@@ -130,9 +127,7 @@ struct Relay {
 }
 
 fn parse_udp(text: &str) -> Result<Relay, String> {
-    let (channel, rest) = text
-        .split_once('=')
-        .ok_or_else(|| format!("'{text}' is not channel=listen,a,b"))?;
+    let (channel, rest): (String, String) = named(text, "channel=listen,a,b", "listen,a,b")?;
     let addrs: Vec<&str> = rest.split(',').collect();
     let [listen, a, b] = addrs.as_slice() else {
         return Err(format!("'{rest}' is not listen,a,b"));
@@ -142,7 +137,7 @@ fn parse_udp(text: &str) -> Result<Relay, String> {
             .map_err(|e| format!("'{at}' is not the {what} address: {e}"))
     };
     Ok(Relay {
-        channel: channel.to_owned(),
+        channel,
         listen: parse("listen", listen)?,
         peers: [parse("first peer", a)?, parse("second peer", b)?],
     })
@@ -235,26 +230,15 @@ async fn relay(relay: Relay, index: u64, air: Impairments, seed: u64) {
 }
 
 fn parse_share(text: &str) -> Result<(String, f64), String> {
-    let (channel, share) = text
-        .split_once('=')
-        .ok_or_else(|| format!("'{text}' is not channel=p"))?;
-    let share: f64 = share
-        .parse()
-        .map_err(|e| format!("'{share}' is not a share: {e}"))?;
+    let (channel, share) = named(text, "channel=p", "a share")?;
     if !(0.0..=1.0).contains(&share) {
         return Err(format!("{share} is not between 0 and 1"));
     }
-    Ok((channel.to_owned(), share))
+    Ok((channel, share))
 }
 
 fn parse_jitter(text: &str) -> Result<(String, u64), String> {
-    let (channel, ms) = text
-        .split_once('=')
-        .ok_or_else(|| format!("'{text}' is not channel=ms"))?;
-    let ms: u64 = ms
-        .parse()
-        .map_err(|e| format!("'{ms}' is not a number of milliseconds: {e}"))?;
-    Ok((channel.to_owned(), ms))
+    named(text, "channel=ms", "a number of milliseconds")
 }
 
 fn parse_link(text: &str) -> Result<(String, String), String> {
@@ -458,18 +442,6 @@ impl Ether {
     }
 }
 
-/// A carrier-detect event for `channel` saying `up`.
-fn carrier_event(channel: &str, up: bool) -> modem::DcdEvent {
-    modem::DcdEvent {
-        channel: channel.to_owned(),
-        carrier_detected: up,
-        signal_rms: 0.0,
-        noise_rms: 0.0,
-        snr_db: 0.0,
-        timestamp_ns: 0,
-    }
-}
-
 #[tonic::async_trait]
 impl Modem for Ether {
     type ReceiveFramesStream = Pin<Box<dyn Stream<Item = Result<modem::Frame, Status>> + Send>>;
@@ -488,19 +460,8 @@ impl Modem for Ether {
             .values()
             .map(|c| c.listeners.subscribe());
         let first = subscriptions.next().expect("at least one channel");
-        let merged = subscriptions.fold(
-            Box::pin(tokio_stream::wrappers::BroadcastStream::new(first))
-                as Pin<Box<dyn Stream<Item = _> + Send>>,
-            |acc, next| Box::pin(acc.merge(tokio_stream::wrappers::BroadcastStream::new(next))),
-        );
-        let stream = merged.filter_map(move |item| match item {
-            Ok(OnAir { from, frame }) if from != own => Some(Ok(frame)),
-            Ok(_) => None,
-            Err(e) => {
-                tracing::warn!(error = ?e, "a listener fell behind and missed frames");
-                None
-            }
-        });
+        let stream = every_channel(first, subscriptions)
+            .filter_map(move |OnAir { from, frame }| (from != own).then_some(Ok(frame)));
         Ok(Response::new(Box::pin(stream)))
     }
 
@@ -511,16 +472,10 @@ impl Modem for Ether {
         let from = connection_of(&request)?;
         let request = request.into_inner();
         let Ok(channel) = self.channel(&request.channel) else {
-            return Ok(Response::new(modem::TransmitResponse {
-                accepted: false,
-                error: format!("unknown channel: '{}'", request.channel),
-            }));
+            return Ok(refused(format!("unknown channel: '{}'", request.channel)));
         };
         // The air took it either way; what it does with it is below.
-        let accepted = Ok(Response::new(modem::TransmitResponse {
-            accepted: true,
-            error: String::new(),
-        }));
+        let accepted = Ok(accepted());
         let nth = channel.transmitted.fetch_add(1, Ordering::Relaxed);
         if lost(self.seed, channel.index, nth, channel.air.loss) {
             tracing::debug!(

@@ -52,6 +52,9 @@ pub mod modem {
 #[path = "../listen.rs"]
 mod listen;
 use listen::Listen;
+#[path = "../modems.rs"]
+mod modems;
+use modems::{CHANNEL_DEPTH, accepted, carrier_event, every_channel, named, refused};
 
 use modem::modem_server::{Modem, ModemServer};
 
@@ -71,9 +74,6 @@ const TFESC: u8 = 0xDD;
 
 /// How long a TCP channel waits before connecting again.
 const RECONNECT: Duration = Duration::from_secs(5);
-
-/// How many frames a channel holds for a listener that is behind.
-const CHANNEL_DEPTH: usize = 256;
 
 /// `bytes` with FEND and FESC escaped as KISS escapes them.
 fn escaped(bytes: &[u8]) -> Vec<u8> {
@@ -193,16 +193,7 @@ struct Args {
 }
 
 fn parse_peer(text: &str) -> Result<(String, SocketAddr), String> {
-    let (name, addr) = text
-        .split_once('=')
-        .ok_or_else(|| format!("'{text}' is not name=host:port"))?;
-    let addr: SocketAddr = addr
-        .parse()
-        .map_err(|e| format!("'{addr}' is not host:port: {e}"))?;
-    if name.is_empty() {
-        return Err("a channel needs a name".into());
-    }
-    Ok((name.to_owned(), addr))
+    named(text, "name=host:port", "host:port")
 }
 
 /// Where a channel's peer is reached.
@@ -416,20 +407,6 @@ async fn stream(
     }
 }
 
-fn accepted() -> Response<modem::TransmitResponse> {
-    Response::new(modem::TransmitResponse {
-        accepted: true,
-        error: String::new(),
-    })
-}
-
-fn refused(error: String) -> Response<modem::TransmitResponse> {
-    Response::new(modem::TransmitResponse {
-        accepted: false,
-        error,
-    })
-}
-
 #[tonic::async_trait]
 impl Modem for Arc<Axudp> {
     type ReceiveFramesStream = Pin<Box<dyn Stream<Item = Result<modem::Frame, Status>> + Send>>;
@@ -438,27 +415,10 @@ impl Modem for Arc<Axudp> {
         &self,
         _: Request<modem::ReceiveRequest>,
     ) -> Result<Response<Self::ReceiveFramesStream>, Status> {
-        let mut streams: Vec<Pin<Box<dyn Stream<Item = _> + Send>>> = self
-            .channels
-            .values()
-            .map(|c| {
-                Box::pin(tokio_stream::wrappers::BroadcastStream::new(
-                    c.received.subscribe(),
-                )) as Pin<Box<dyn Stream<Item = _> + Send>>
-            })
-            .collect();
+        let mut subscriptions = self.channels.values().map(|c| c.received.subscribe());
         // At least one channel, by construction: a peer is required.
-        let first = streams.pop().expect("a peer is required");
-        let merged = streams
-            .into_iter()
-            .fold(first, |acc, next| Box::pin(acc.merge(next)));
-        let stream = merged.filter_map(|item| match item {
-            Ok(frame) => Some(Ok(frame)),
-            Err(e) => {
-                tracing::warn!(error = ?e, "a listener fell behind and missed frames");
-                None
-            }
-        });
+        let first = subscriptions.next().expect("a peer is required");
+        let stream = every_channel(first, subscriptions).map(Ok);
         Ok(Response::new(Box::pin(stream)))
     }
 
@@ -511,14 +471,7 @@ impl Modem for Arc<Axudp> {
             return Err(Status::not_found(format!("unknown channel: '{channel}'")));
         }
         // No carrier on the Internet: say so once and stay silent.
-        let quiet = modem::DcdEvent {
-            channel,
-            carrier_detected: false,
-            signal_rms: 0.0,
-            noise_rms: 0.0,
-            snr_db: 0.0,
-            timestamp_ns: 0,
-        };
+        let quiet = carrier_event(&channel, false);
         let stream = tokio_stream::once(Ok(quiet)).chain(tokio_stream::pending());
         Ok(Response::new(Box::pin(stream)))
     }
@@ -531,14 +484,7 @@ impl Modem for Arc<Axudp> {
         if !self.channels.contains_key(&channel) {
             return Err(Status::not_found(format!("unknown channel: '{channel}'")));
         }
-        Ok(Response::new(modem::DcdEvent {
-            channel,
-            carrier_detected: false,
-            signal_rms: 0.0,
-            noise_rms: 0.0,
-            snr_db: 0.0,
-            timestamp_ns: 0,
-        }))
+        Ok(Response::new(carrier_event(&channel, false)))
     }
 
     async fn list_channels(
