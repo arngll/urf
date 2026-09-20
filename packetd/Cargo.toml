@@ -32,9 +32,9 @@ kdl = "6"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
+backoff = { version = "0.4", default-features = false }
 clap = { version = "4", features = ["derive"] }
 bytes = "1"
-crc = "3"
 getrandom = "0.3"
 signal-hook = "0.3"
 opentelemetry = { version = "0.31", features = ["metrics"] }

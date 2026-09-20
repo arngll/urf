@@ -8,6 +8,9 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use backoff::backoff::Backoff as _;
+use backoff::{ExponentialBackoff, ExponentialBackoffBuilder};
+
 use crossbeam_channel::Sender;
 use tracing::{error, info, warn};
 
@@ -25,33 +28,20 @@ const MAX_RAW_FRAME_SIZE: usize = 65535;
 // Backoff
 // ---------------------------------------------------------------------------
 
-/// Exponential backoff timer for reconnection.
-struct Backoff {
-    current: Duration,
-    initial: Duration,
-    max: Duration,
+/// The wait before trying a modem again: from a tenth of a second,
+/// doubling with jitter so that ports that lost a modem together do
+/// not come back together, and never more than `max` and half again.
+fn retrying(max: Duration) -> ExponentialBackoff {
+    ExponentialBackoffBuilder::new()
+        .with_initial_interval(Duration::from_millis(100))
+        .with_max_interval(max)
+        .with_max_elapsed_time(None)
+        .build()
 }
 
-impl Backoff {
-    fn new(initial: Duration, max: Duration) -> Self {
-        Self {
-            current: initial,
-            initial,
-            max,
-        }
-    }
-
-    /// Return the current delay and advance to the next step.
-    fn next(&mut self) -> Duration {
-        let delay = self.current;
-        self.current = self.current.saturating_mul(2).min(self.max);
-        delay
-    }
-
-    /// Reset to the initial delay after a successful operation.
-    fn reset(&mut self) {
-        self.current = self.initial;
-    }
+/// The next wait; there is no elapsed limit, so there is always one.
+fn wait_of(backoff: &mut ExponentialBackoff) -> Duration {
+    backoff.next_backoff().unwrap_or(backoff.max_interval)
 }
 
 // ---------------------------------------------------------------------------
@@ -313,7 +303,7 @@ async fn receive_loop(
     senders: HashMap<String, Sender<modem::Frame>>,
     up: tokio::sync::watch::Sender<bool>,
 ) {
-    let mut backoff = Backoff::new(Duration::from_millis(100), Duration::from_secs(30));
+    let mut backoff = retrying(Duration::from_secs(30));
 
     loop {
         match client.receive_frames(modem::ReceiveRequest {}).await {
@@ -347,7 +337,7 @@ async fn receive_loop(
 
         let _ = up.send(false);
         crate::metrics::record_modem_connected(modem, false);
-        let delay = backoff.next();
+        let delay = wait_of(&mut backoff);
         warn!(
             modem,
             delay_ms = delay.as_millis() as u64,
@@ -367,7 +357,7 @@ async fn dcd_watch_loop(
     channel_name: String,
     tx: Sender<bool>,
 ) {
-    let mut backoff = Backoff::new(Duration::from_millis(100), Duration::from_secs(30));
+    let mut backoff = retrying(Duration::from_secs(30));
 
     loop {
         let req = modem::DcdRequest {
@@ -416,7 +406,7 @@ async fn dcd_watch_loop(
             }
         }
 
-        let delay = backoff.next();
+        let delay = wait_of(&mut backoff);
         warn!(
             channel = %channel_name,
             delay_ms = delay.as_millis() as u64,
@@ -440,7 +430,7 @@ async fn transmit_loop(
     channel_name: String,
     mut rx: tokio::sync::mpsc::Receiver<TransmitRequest>,
 ) {
-    let mut backoff = Backoff::new(Duration::from_millis(100), Duration::from_secs(5));
+    let mut backoff = retrying(Duration::from_secs(5));
 
     while let Some(req) = rx.recv().await {
         // Build the gRPC request once; clone on retry to avoid
@@ -490,7 +480,7 @@ async fn transmit_loop(
                         max = MAX_TRANSMIT_ATTEMPTS,
                         "transmit RPC failed — retrying"
                     );
-                    let delay = backoff.next();
+                    let delay = wait_of(&mut backoff);
                     tokio::time::sleep(delay).await;
                 }
             }
@@ -636,30 +626,26 @@ mod tests {
     // --- Backoff ---
 
     #[test]
-    fn backoff_doubles_each_step() {
-        let mut b = Backoff::new(Duration::from_millis(100), Duration::from_secs(30));
-        assert_eq!(b.next(), Duration::from_millis(100));
-        assert_eq!(b.next(), Duration::from_millis(200));
-        assert_eq!(b.next(), Duration::from_millis(400));
-        assert_eq!(b.next(), Duration::from_millis(800));
-    }
-
-    #[test]
-    fn backoff_caps_at_max() {
-        let mut b = Backoff::new(Duration::from_secs(16), Duration::from_secs(30));
-        assert_eq!(b.next(), Duration::from_secs(16));
-        assert_eq!(b.next(), Duration::from_secs(30)); // capped, not 32
-        assert_eq!(b.next(), Duration::from_secs(30)); // stays at max
-    }
-
-    #[test]
-    fn backoff_reset_returns_to_initial() {
-        let mut b = Backoff::new(Duration::from_millis(100), Duration::from_secs(30));
-        b.next();
-        b.next();
-        b.next();
+    fn a_retry_waits_between_a_tenth_of_a_second_and_the_cap_and_starts_over_on_reset() {
+        let max = Duration::from_secs(5);
+        let mut b = retrying(max);
+        let first = wait_of(&mut b);
+        assert!(
+            (Duration::from_millis(50)..=Duration::from_millis(150)).contains(&first),
+            "a tenth of a second, give or take the jitter: {first:?}"
+        );
+        for _ in 0..20 {
+            assert!(
+                wait_of(&mut b) <= max + max / 2,
+                "never more than the cap and its jitter"
+            );
+        }
+        assert!(
+            wait_of(&mut b) >= max / 2,
+            "at the cap, give or take the jitter"
+        );
         b.reset();
-        assert_eq!(b.next(), Duration::from_millis(100));
+        assert!(wait_of(&mut b) <= Duration::from_millis(150), "starts over");
     }
 
     // --- TransmitRequest ---
@@ -674,19 +660,6 @@ mod tests {
         assert_eq!(req.modulation, 1);
         assert_eq!(req.framing, 2);
         assert_eq!(&req.payload[..], &[0xDE, 0xAD]);
-    }
-
-    #[test]
-    fn backoff_resets_after_exhausting_retries() {
-        // After MAX_TRANSMIT_ATTEMPTS failures, the code resets backoff
-        // before processing the next frame.  Verify reset works after
-        // the number of backoff steps matching max attempts.
-        let mut b = Backoff::new(Duration::from_millis(100), Duration::from_secs(5));
-        for _ in 0..super::MAX_TRANSMIT_ATTEMPTS {
-            let _ = b.next();
-        }
-        b.reset();
-        assert_eq!(b.next(), Duration::from_millis(100));
     }
 
     #[test]
