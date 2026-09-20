@@ -834,7 +834,7 @@ impl Connected {
     /// The lifetime timer expired: the acknowledgments the guard
     /// counts move an epoch on, and the timer runs on while anything is
     /// outstanding or still counted.
-    pub fn on_lifetime_expired(&mut self, ctx: &LinkContext) -> Effects {
+    pub(crate) fn on_lifetime_expired(&mut self, ctx: &LinkContext) -> Effects {
         let timers = match ctx
             .frame_lifetime
             .filter(|_| self.windows.tx.turn_lifetime_epoch())
@@ -849,7 +849,7 @@ impl Connected {
     }
 
     /// T2 expired — send pending acknowledgment if one is due.
-    pub fn on_t2_expired(&mut self, ctx: &LinkContext) -> Effects {
+    pub(crate) fn on_t2_expired(&mut self, ctx: &LinkContext) -> Effects {
         if self.ack_pending {
             self.ack_pending = false;
             self.windows.tx.push(Frame::response_s(
@@ -869,7 +869,10 @@ impl Connected {
 
     /// T3 expired — idle supervision.  Send enquiry (RR P=1) to check
     /// if the peer is still alive.  Enters timer recovery.
-    pub fn on_t3_expired(mut self, ctx: &LinkContext) -> (super::state::TimerRecovery, Effects) {
+    pub(crate) fn on_t3_expired(
+        mut self,
+        ctx: &LinkContext,
+    ) -> (super::state::TimerRecovery, Effects) {
         let rr = Frame::command_s(
             ctx.remote_id,
             ctx.local_id,
@@ -899,7 +902,7 @@ impl Connected {
     ///
     /// Returns `Err(data)` if the send window is full or the peer is busy,
     /// giving the data back for retry.
-    pub fn on_data_request(
+    pub(crate) fn on_data_request(
         &mut self,
         ctx: &LinkContext,
         pid: super::Pid,
@@ -941,7 +944,7 @@ impl Connected {
     }
 
     /// Received a supervisory frame (RR, RNR, REJ, SREJ) from the peer.
-    pub fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
+    pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
         let (kind, nr) = match frame.control {
             ControlField::S { kind, nr, .. } => (kind, nr),
             _ => return Effects::EMPTY,
@@ -1055,7 +1058,7 @@ impl Connected {
     /// Inserts the frame into the receive window and sends the
     /// appropriate protocol response.  Data delivery is NOT through
     /// `Effects` — the session pulls via `recv_window.take_next()`.
-    pub fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
+    pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
         let out = self.on_i_content(ctx, frame);
         if is_poll(frame) {
             self.answer_poll(ctx);
@@ -1287,7 +1290,7 @@ impl Connected {
     /// The DISC goes in hand rather than through the tx_window
     /// because this method consumes `self` — the Connected state, and
     /// the windows it holds, are dropped for AwaitingRelease.
-    pub fn on_disconnect_request(self, ctx: &LinkContext) -> (AwaitingRelease, Effects) {
+    pub(crate) fn on_disconnect_request(self, ctx: &LinkContext) -> (AwaitingRelease, Effects) {
         let disc = command_u(ctx, UnnumberedKind::Disc);
         let effects = Effects {
             transmit: vec![disc],
@@ -1304,7 +1307,7 @@ impl Connected {
     /// whatever we thought, so ours is down (error E): T1 and T3 stop
     /// and the session is told.  Nothing is sent; there is nobody to
     /// send it to.
-    pub fn on_peer_dm(self, ctx: &LinkContext) -> (Disconnected, Effects) {
+    pub(crate) fn on_peer_dm(self, ctx: &LinkContext) -> (Disconnected, Effects) {
         let effects = Effects {
             timers: Timers::Two(
                 TimerControl::Stop(TimerId::T1),
@@ -1323,7 +1326,7 @@ impl Connected {
     /// The UA goes in hand rather than through the tx_window because
     /// this method consumes `self` — the Connected state, and the
     /// windows it holds, are dropped for Disconnected.
-    pub fn on_disc(mut self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+    pub(crate) fn on_disc(mut self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
         // What the peer sent before it hung up goes first: the window
         // it is in goes with this state.
@@ -1349,7 +1352,11 @@ impl Connected {
     /// read, and what it had is gone with the reset it asked for:
     /// DM says so, and the link is disconnected rather than left
     /// pretending.
-    pub fn refuse_connection(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+    pub(crate) fn refuse_connection(
+        self,
+        ctx: &LinkContext,
+        frame: &Frame,
+    ) -> (Disconnected, Effects) {
         let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
         let effects = Effects {
             transmit: vec![dm],
@@ -1364,7 +1371,7 @@ impl Connected {
 
     /// SABM(E) received while connected: the peer starts the link over
     /// at the modulus it asks for, and the reset is reported (error F).
-    pub fn on_sabm_while_connected(
+    pub(crate) fn on_sabm_while_connected(
         self,
         ctx: &mut LinkContext,
         frame: &Frame,
@@ -1399,7 +1406,7 @@ impl Connected {
     /// same.  The modulus is not reopened: SABM(E) settled it, and a
     /// proposal that disagrees with it, or cannot be read, gets the
     /// defaults at it.
-    pub fn on_xid_command(&mut self, ctx: &mut LinkContext, frame: &Frame) -> Effects {
+    pub(crate) fn on_xid_command(&mut self, ctx: &mut LinkContext, frame: &Frame) -> Effects {
         let modulus = ctx.params.modulus;
         let our_xid = super::xid::XidParams::from_params(&ctx.params);
         let agreed = match super::xid::XidParams::parse(&frame.info) {
@@ -1455,7 +1462,7 @@ impl TimerRecovery {
     /// On give-up, distinguishes:
     /// - Error T: no response to enquiry (peer silent)
     /// - Error U: extended peer busy (peer sent RNR, never cleared)
-    pub fn on_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self> {
+    pub(crate) fn on_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self> {
         if self.inner.retry_count >= ctx.params.max_retries {
             // Distinguish T (no response) from U (extended peer busy).
             let code = if self.inner.flow.tx_busy() {
@@ -1486,7 +1493,11 @@ impl TimerRecovery {
     }
 
     /// RR/RNR response with F=1 — recovery complete, return to Connected.
-    pub fn on_final_response(mut self, ctx: &LinkContext, frame: &Frame) -> (Connected, Effects) {
+    pub(crate) fn on_final_response(
+        mut self,
+        ctx: &LinkContext,
+        frame: &Frame,
+    ) -> (Connected, Effects) {
         // Process N(R) from the response.
         if let ControlField::S { nr, kind, .. } = frame.control {
             if nr.in_window(self.inner.va(), self.inner.vs()) {
@@ -1536,7 +1547,7 @@ impl TimerRecovery {
     }
 
     /// Received an I-frame during timer recovery — delegate to Connected.
-    pub fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
+    pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
         self.inner.on_i_frame(ctx, frame)
     }
 }
@@ -1754,7 +1765,7 @@ impl Disconnected {
     /// - `Auto`: send SABME P=1 (try v2.2 first).
     /// - `V20`: send SABM P=1 directly (skip SABME).
     /// - `V20Plus`: send SABME P=1 (XID skipped later in on_ua).
-    pub fn on_connect_request(self, ctx: &mut LinkContext) -> ConnectRequestResult {
+    pub(crate) fn on_connect_request(self, ctx: &mut LinkContext) -> ConnectRequestResult {
         match ctx.version {
             // Negotiate before the connection is made, which is what
             // the 2017 revision of 6.3.2 has a station do.  What comes
@@ -1782,12 +1793,12 @@ impl Disconnected {
     }
 
     /// Peer sends SABM — accept v2.0 connection.
-    pub fn on_sabm(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
+    pub(crate) fn on_sabm(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
         accept_connection(ctx, frame, Modulus::Mod8, RejectMode::Rej)
     }
 
     /// Peer sends SABME — accept v2.2 connection.
-    pub fn on_sabme(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
+    pub(crate) fn on_sabme(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
         accept_connection(ctx, frame, Modulus::Mod128, RejectMode::Rej)
     }
 
@@ -1798,7 +1809,11 @@ impl Disconnected {
     /// back to SABM for it.  Accepting a SABME and then failing to
     /// speak mod-128 would be worse than refusing it: the peer would
     /// believe it had a v2.2 link.
-    pub fn refuse_connection(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+    pub(crate) fn refuse_connection(
+        self,
+        ctx: &LinkContext,
+        frame: &Frame,
+    ) -> (Disconnected, Effects) {
         let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
         (
             Disconnected,
@@ -1832,7 +1847,11 @@ impl Disconnected {
     /// SABM(E) that follows is what makes one, and what that asks for
     /// is what the link runs.  Ignoring it, as this did, leaves such
     /// a station sending XID to its retry limit and never connecting.
-    pub fn on_xid_command(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+    pub(crate) fn on_xid_command(
+        self,
+        ctx: &LinkContext,
+        frame: &Frame,
+    ) -> (Disconnected, Effects) {
         let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
         answer.info = Bytes::from(ours.encode());
@@ -1846,7 +1865,7 @@ impl Disconnected {
     }
 
     /// Peer sends UI while disconnected — deliver payload.
-    pub fn on_ui(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+    pub(crate) fn on_ui(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let transmit = if frame.poll_final() {
             vec![Frame::response_u(
                 ctx.remote_id,
@@ -2016,7 +2035,11 @@ impl XidSent {
     /// The XID response: both stations are v2.2 (6.3.2), and what they
     /// agree to is what the link is made with.  A response that asks
     /// for modulo 8 gets a SABM; one that agrees to 128 gets a SABME.
-    pub fn on_xid_response(self, ctx: &mut LinkContext, frame: &Frame) -> ConnectRequestResult {
+    pub(crate) fn on_xid_response(
+        self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+    ) -> ConnectRequestResult {
         let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
         let Ok(peer) = super::xid::XidParams::parse(&frame.info) else {
             // An answer we cannot read settles nothing, and 6.3.2's
@@ -2045,21 +2068,21 @@ impl XidSent {
     /// FRMR to our XID: the station is older than v2.2 (4.3.3.2), so
     /// 6.3.2's default set stands and the connection is made with
     /// SABM.  LinBPQ answers this way.
-    pub fn on_frmr(self, ctx: &mut LinkContext, _frame: &Frame) -> ConnectRequestResult {
+    pub(crate) fn on_frmr(self, ctx: &mut LinkContext, _frame: &Frame) -> ConnectRequestResult {
         no_negotiation(ctx)
     }
 
     /// DM to our XID: a station with no XID in it, answering a command
     /// it has no state for.  Linux `net/ax25` answers this way, having
     /// no XID code at all.  The same conclusion as a FRMR.
-    pub fn on_dm(self, ctx: &mut LinkContext, _frame: &Frame) -> ConnectRequestResult {
+    pub(crate) fn on_dm(self, ctx: &mut LinkContext, _frame: &Frame) -> ConnectRequestResult {
         no_negotiation(ctx)
     }
 
     /// The peer's own XID command, both having asked at once.  The
     /// answer says what we would bring to a link; ours is still out,
     /// and its response is what settles this.
-    pub fn on_xid_command(&self, ctx: &LinkContext, frame: &Frame) -> Effects {
+    pub(crate) fn on_xid_command(&self, ctx: &LinkContext, frame: &Frame) -> Effects {
         let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
         answer.info = Bytes::from(ours.encode());
@@ -2072,12 +2095,16 @@ impl XidSent {
     /// The peer opened a link while we were still asking.  Nothing of
     /// ours is out to collide with it, so it is taken as it stands and
     /// at the modulus it asks for.
-    pub fn on_peer_sabm(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
+    pub(crate) fn on_peer_sabm(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
         collided_alike(ctx, frame, Modulus::Mod8)
     }
 
     /// The peer opened a v2.2 link while we were still asking.
-    pub fn on_peer_sabme(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
+    pub(crate) fn on_peer_sabme(
+        self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+    ) -> (Connected, Effects) {
         collided_alike(ctx, frame, Modulus::Mod128)
     }
 
@@ -2087,7 +2114,7 @@ impl XidSent {
     /// under `auto` the connection is made with SABM, which is the
     /// least it could be asked for, and under `v22` the operator said
     /// it negotiates, so failing to is a failure to connect.
-    pub fn on_t1_expired(self, ctx: &mut LinkContext) -> XidSentT1Result {
+    pub(crate) fn on_t1_expired(self, ctx: &mut LinkContext) -> XidSentT1Result {
         if self.retry_count < ctx.params.xid_max_retries {
             let next = XidSent {
                 retry_count: self.retry_count + 1,
@@ -2129,18 +2156,18 @@ fn gave_up() -> (Disconnected, Effects) {
 impl<M: Asked> Asking<M> {
     /// The peer's same command while ours is out: both come up at the
     /// modulus it asks for, the UA answering its frame.
-    pub fn on_peer_same(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
+    pub(crate) fn on_peer_same(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
         collided_alike(ctx, frame, M::MODULUS)
     }
 
     /// The peer's other command while ours is out: different commands.
-    pub fn on_peer_other(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+    pub(crate) fn on_peer_other(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         collided_differently(ctx, frame)
     }
 
     /// UA received -- the link is up at the modulus asked for, 4.3.3.2
     /// making the UA to a SABME acceptance of it.
-    pub fn on_ua(self, ctx: &mut LinkContext, _frame: &Frame) -> (Connected, Effects) {
+    pub(crate) fn on_ua(self, ctx: &mut LinkContext, _frame: &Frame) -> (Connected, Effects) {
         came_up(ctx, M::MODULUS, None)
     }
 
@@ -2154,7 +2181,7 @@ impl<M: Asked> Asking<M> {
     /// with SABM would put a second modulus into a session that has
     /// already settled one, which is what the fallback used to do
     /// ([ax25_collision.tla](/docs/formal/ax25_collision.tla)).
-    pub fn on_dm(self, ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
+    pub(crate) fn on_dm(self, ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
         let effects = Effects {
             timers: Timers::One(TimerControl::Stop(TimerId::T1)),
             indications: vec![Indication::Disconnect {
@@ -2167,12 +2194,12 @@ impl<M: Asked> Asking<M> {
 
     /// FRMR received -- an older implementation's way of refusing what
     /// it cannot read, and the same answer as a DM.
-    pub fn on_frmr(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+    pub(crate) fn on_frmr(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         self.on_dm(ctx, frame)
     }
 
     /// T1 expired -- ask again, or give up at N2.
-    pub fn on_t1_expired(self, ctx: &LinkContext) -> Retry<Self> {
+    pub(crate) fn on_t1_expired(self, ctx: &LinkContext) -> Retry<Self> {
         if self.retry_count >= ctx.params.max_retries {
             let (next, effects) = gave_up();
             return Retry::GiveUp(next, effects);
@@ -2191,12 +2218,12 @@ impl<M: Asked> Asking<M> {
 
 impl AwaitingRelease {
     /// UA received — disconnect confirmed.
-    pub fn on_ua(self, _ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
+    pub(crate) fn on_ua(self, _ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
         self.release_confirmed()
     }
 
     /// DM received — peer already disconnected, same effect as UA.
-    pub fn on_dm(self, _ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
+    pub(crate) fn on_dm(self, _ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
         self.release_confirmed()
     }
 
@@ -2210,7 +2237,7 @@ impl AwaitingRelease {
     }
 
     /// T1 expired — retry DISC or give up.
-    pub fn on_t1_expired(self, ctx: &LinkContext) -> Retry<Self> {
+    pub(crate) fn on_t1_expired(self, ctx: &LinkContext) -> Retry<Self> {
         if self.retry_count >= ctx.params.max_retries {
             let effects = Effects {
                 indications: vec![Indication::Error { code: ErrorCode::H }],

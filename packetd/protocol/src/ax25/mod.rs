@@ -13,7 +13,7 @@ pub mod segment;
 pub mod state;
 pub mod timer;
 pub(crate) mod tx_window;
-pub mod xid;
+pub(crate) mod xid;
 
 #[cfg(test)]
 mod proptest_connected;
