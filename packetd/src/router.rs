@@ -63,6 +63,7 @@ use crate::config::{Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};
 use crate::listener::Incoming;
 use crate::port;
+use crate::served::{Handed, Served};
 use crate::session::{self, Attachment, NotTaken, Received, Request};
 use crate::switch::{self, Tapped};
 
@@ -287,12 +288,6 @@ impl Link {
 }
 
 /// A circuit's session, as the router serves it.
-struct Served {
-    attachment: Attachment,
-    /// What the circuit delivered while the session had no room.
-    pending: VecDeque<Bytes>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Timer {
     T1(CircuitId),
@@ -516,7 +511,7 @@ impl Router {
                         .get(**id)
                         .is_some_and(|c| c.queued() < CIRCUIT_QUEUE)
                 })
-                .map(|(id, s)| (*id, s.attachment.requests().clone()))
+                .map(|(id, s)| (*id, s.attachment().requests().clone()))
                 .collect();
             let now = Instant::now();
             let probes = self
@@ -943,13 +938,7 @@ impl Router {
                 let (id, effects) =
                     self.circuits
                         .connect(node, user, self.node, self.params.clone());
-                self.served.insert(
-                    id,
-                    Served {
-                        attachment: session,
-                        pending: VecDeque::new(),
-                    },
-                );
+                self.served.insert(id, Served::new(session));
                 info!(circuit = %id, %node, %user, "circuit requested");
                 self.apply(id, node, None, effects, None);
             }
@@ -1080,7 +1069,7 @@ impl Router {
                     self.timers.cancel(Timer::T1(id));
                     self.timers.cancel(Timer::T2(id));
                     if let Some(served) = self.served.remove(&id) {
-                        served.attachment.send_closed(match why {
+                        served.send_closed(match why {
                             transport::Closed::Timeout => session::Closed::Timeout,
                             transport::Closed::Refused
                             | transport::Closed::Peer
@@ -1116,13 +1105,7 @@ impl Router {
         };
         match self.switch.listeners().offer(call) {
             Ok(()) => {
-                self.served.insert(
-                    id,
-                    Served {
-                        attachment,
-                        pending: VecDeque::new(),
-                    },
-                );
+                self.served.insert(id, Served::new(attachment));
                 self.drive(id, Circuit::accept);
                 self.tell(id, Received::Connected);
             }
@@ -1135,41 +1118,31 @@ impl Router {
 
     /// Say something to a circuit's session, if it has room to hear.
     fn tell(&mut self, id: CircuitId, what: Received) {
-        let slot = match self.served.get(&id) {
-            Some(served) => served.attachment.room(),
+        let handed = match self.served.get_mut(&id) {
+            Some(served) => served.tell(what),
             None => return,
         };
-        match slot {
-            Ok(Some(slot)) => {
-                slot.send(what);
-            }
-            Ok(None) => warn!(circuit = %id, "session not reading; not told"),
-            Err(session::Gone) => self.session_gone(id),
+        match handed {
+            Handed::Sent => {}
+            Handed::Kept => warn!(circuit = %id, "session not reading; not told"),
+            Handed::Gone => self.session_gone(id),
         }
     }
 
     /// Data the circuit delivered: to the session while it has room,
     /// and kept, with the circuit choked, while it has none.
     fn deliver(&mut self, id: CircuitId, data: Bytes) {
-        let Some(served) = self.served.get_mut(&id) else {
-            return;
+        let handed = match self.served.get_mut(&id) {
+            Some(served) => served.deliver(data),
+            None => return,
         };
-        if !served.pending.is_empty() {
-            served.pending.push_back(data);
-            return;
-        }
-        match served.attachment.room() {
-            Ok(Some(slot)) => {
-                slot.send(Received::Data {
-                    pid: Pid::NoLayer3,
-                    data,
-                });
-            }
-            Ok(None) => {
-                served.pending.push_back(data);
-                self.drive(id, |c| c.room(false));
-            }
-            Err(session::Gone) => self.session_gone(id),
+        match handed {
+            Handed::Sent => {}
+            // Held back while the session catches up.  Saying so again
+            // for what queues behind the first costs nothing: a
+            // circuit already choked produces no effects.
+            Handed::Kept => self.drive(id, |c| c.room(false)),
+            Handed::Gone => self.session_gone(id),
         }
     }
 
@@ -1179,37 +1152,18 @@ impl Router {
         let waiting: Vec<CircuitId> = self
             .served
             .iter()
-            .filter(|(_, s)| !s.pending.is_empty())
+            .filter(|(_, s)| s.waiting())
             .map(|(id, _)| *id)
             .collect();
         for id in waiting {
-            let mut gone = false;
-            let mut emptied = false;
-            if let Some(served) = self.served.get_mut(&id) {
-                while let Some(data) = served.pending.pop_front() {
-                    match served.attachment.room() {
-                        Ok(Some(slot)) => {
-                            slot.send(Received::Data {
-                                pid: Pid::NoLayer3,
-                                data,
-                            });
-                        }
-                        Ok(None) => {
-                            served.pending.push_front(data);
-                            break;
-                        }
-                        Err(session::Gone) => {
-                            gone = true;
-                            break;
-                        }
-                    }
-                }
-                emptied = served.pending.is_empty();
-            }
-            if gone {
-                self.session_gone(id);
-            } else if emptied {
-                self.drive(id, |c| c.room(true));
+            let handed = match self.served.get_mut(&id) {
+                Some(served) => served.drain(),
+                None => continue,
+            };
+            match handed {
+                Handed::Sent => self.drive(id, |c| c.room(true)),
+                Handed::Kept => {}
+                Handed::Gone => self.session_gone(id),
             }
         }
     }
@@ -1431,9 +1385,7 @@ impl Router {
     /// Every circuit told the engine is going, every link let go.
     fn shutdown(&mut self) {
         for (_, served) in std::mem::take(&mut self.served) {
-            served
-                .attachment
-                .send_closed(session::Closed::EngineShutdown);
+            served.send_closed(session::Closed::EngineShutdown);
         }
         let ids: Vec<CircuitId> = self.circuits.iter().map(Circuit::local).collect();
         for id in ids {

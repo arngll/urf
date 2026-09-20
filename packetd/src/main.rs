@@ -25,6 +25,7 @@ mod port;
 mod rose;
 mod router;
 mod security;
+mod served;
 mod session;
 mod sessions;
 mod subscribers;

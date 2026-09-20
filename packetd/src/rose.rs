@@ -40,6 +40,7 @@ use tracing::{debug, info, warn};
 
 use crate::listener::Incoming;
 use crate::port;
+use crate::served::{self, Handed};
 use crate::session::{self, Attachment, NotTaken, Received, Request};
 use crate::switch::{self, Tapped};
 
@@ -158,9 +159,8 @@ impl Link {
 /// A call and the session it serves.
 struct Served {
     call: Call,
-    attachment: Attachment,
-    /// What the call delivered while the session had no room.
-    pending: VecDeque<Bytes>,
+    /// The session the call is for, and what it has not taken yet.
+    session: served::Served,
 }
 
 type CallKey = (Via<port::Id>, Lci);
@@ -282,7 +282,7 @@ impl Rose {
                 .calls
                 .iter()
                 .filter(|(key, s)| s.call.queued() < CALL_QUEUE && !self.pressed(key.0))
-                .map(|(key, s)| (*key, s.attachment.requests().clone()))
+                .map(|(key, s)| (*key, s.session.attachment().requests().clone()))
                 .collect();
             let now = Instant::now();
             let timeout = self
@@ -445,7 +445,7 @@ impl Rose {
                 if let Some(served) = self.calls.remove(&key) {
                     self.timers.cancel(Timer::Call(key));
                     self.timers.cancel(Timer::Idle(key));
-                    served.attachment.send_closed(session::Closed::Normal);
+                    served.session.send_closed(session::Closed::Normal);
                 }
             } else {
                 self.drive(key, |c| c.on_packet(&packet));
@@ -521,8 +521,7 @@ impl Rose {
                     key,
                     Served {
                         call,
-                        attachment,
-                        pending: VecDeque::new(),
+                        session: served::Served::new(attachment),
                     },
                 );
                 self.apply(key, effects);
@@ -686,8 +685,7 @@ impl Rose {
             key,
             Served {
                 call,
-                attachment,
-                pending: VecDeque::new(),
+                session: served::Served::new(attachment),
             },
         );
         self.apply(key, effects);
@@ -727,7 +725,7 @@ impl Rose {
                     self.timers.cancel(Timer::Call(key));
                     self.timers.cancel(Timer::Idle(key));
                     if let Some(served) = self.calls.remove(&key) {
-                        served.attachment.send_closed(match why {
+                        served.session.send_closed(match why {
                             Closed::Timeout => session::Closed::Timeout,
                             Closed::Refused { cause, .. } | Closed::Peer { cause, .. } => {
                                 closed_for(cause)
@@ -741,38 +739,31 @@ impl Rose {
     }
 
     fn tell(&mut self, key: CallKey, what: Received) {
-        let slot = match self.calls.get(&key) {
-            Some(served) => served.attachment.room(),
+        let handed = match self.calls.get_mut(&key) {
+            Some(served) => served.session.tell(what),
             None => return,
         };
-        match slot {
-            Ok(Some(slot)) => {
-                slot.send(what);
-            }
-            Ok(None) => warn!(lci = %key.1, "ROSE: session not reading; not told"),
-            Err(session::Gone) => self.session_gone(key),
+        match handed {
+            Handed::Sent => {}
+            Handed::Kept => warn!(lci = %key.1, "ROSE: session not reading; not told"),
+            Handed::Gone => self.session_gone(key),
         }
     }
 
     /// Data the call delivered: to the session while it has room, and
     /// kept, with the far end told RNR, while it has none.
     fn deliver(&mut self, key: CallKey, data: Bytes) {
-        let Some(served) = self.calls.get_mut(&key) else {
-            return;
+        let handed = match self.calls.get_mut(&key) {
+            Some(served) => served.session.deliver(data),
+            None => return,
         };
-        debug!(lci = %key.1, "ROSE: session let go; clearing once what it wrote is acknowledged");
-        match served.attachment.room() {
-            Ok(Some(slot)) => {
-                slot.send(Received::Data {
-                    pid: Pid::NoLayer3,
-                    data,
-                });
-            }
-            Ok(None) => {
-                served.pending.push_back(data);
-                self.drive(key, |c| c.room(false));
-            }
-            Err(session::Gone) => self.session_gone(key),
+        match handed {
+            Handed::Sent => {}
+            // Held back while the session catches up.  Saying so again
+            // for what queues behind the first costs nothing: a call
+            // already busy produces no effects.
+            Handed::Kept => self.drive(key, |c| c.room(false)),
+            Handed::Gone => self.session_gone(key),
         }
     }
 
@@ -780,36 +771,17 @@ impl Rose {
         let waiting: Vec<CallKey> = self
             .calls
             .iter()
-            .filter(|(_, s)| !s.pending.is_empty())
+            .filter(|(_, s)| s.session.waiting())
             .map(|(key, _)| *key)
             .collect();
         for key in waiting {
-            let mut gone = false;
-            let mut emptied = false;
-            if let Some(served) = self.calls.get_mut(&key) {
-                while let Some(data) = served.pending.pop_front() {
-                    match served.attachment.room() {
-                        Ok(Some(slot)) => {
-                            slot.send(Received::Data {
-                                pid: Pid::NoLayer3,
-                                data,
-                            });
-                        }
-                        Ok(None) => {
-                            served.pending.push_front(data);
-                            break;
-                        }
-                        Err(session::Gone) => {
-                            gone = true;
-                            break;
-                        }
-                    }
-                }
-                emptied = served.pending.is_empty();
-            }
-            if gone {
+            let handed = match self.calls.get_mut(&key) {
+                Some(served) => served.session.drain(),
+                None => continue,
+            };
+            if handed == Handed::Gone {
                 self.session_gone(key);
-            } else if emptied {
+            } else if handed == Handed::Sent {
                 self.drive(key, |c| c.room(true));
             }
         }
@@ -822,10 +794,10 @@ impl Rose {
         let Some(served) = self.calls.get_mut(&key) else {
             return;
         };
-        if !served.pending.is_empty() {
+        if served.session.waiting() {
             debug!(lci = %key.1, "ROSE: session let go; clearing once what it wrote is acknowledged");
         }
-        served.pending.clear();
+        served.session.discard();
         self.drive(key, Call::goodbye);
     }
 
@@ -1022,7 +994,7 @@ impl Rose {
             self.timers.cancel(Timer::Call(key));
             self.timers.cancel(Timer::Idle(key));
             if let Some(served) = self.calls.remove(&key) {
-                served.attachment.send_closed(session::Closed::LinkFailure);
+                served.session.send_closed(session::Closed::LinkFailure);
             }
         }
     }
@@ -1048,9 +1020,7 @@ impl Rose {
 
     fn shutdown(&mut self) {
         for (key, served) in std::mem::take(&mut self.calls) {
-            served
-                .attachment
-                .send_closed(session::Closed::EngineShutdown);
+            served.session.send_closed(session::Closed::EngineShutdown);
             self.send_on(key.0, clear(key.1, Cause::DteOriginated));
         }
         for (key, transit) in std::mem::take(&mut self.transits) {
