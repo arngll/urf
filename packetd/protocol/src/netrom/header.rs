@@ -54,17 +54,10 @@ impl NodeAddress {
         })
     }
 
-    /// Encode to 7 bytes.  Extension bit is set to 0.
+    /// Encode to 7 bytes: the station as AX.25 writes it, with the
+    /// command bit and the extension bit clear.
     pub fn encode(&self) -> [u8; 7] {
-        let mut out = [0u8; 7];
-        let call = self.id.call;
-        for (i, slot) in out[..6].iter_mut().enumerate() {
-            let ch = call.0[i];
-            *slot = if ch == 0 { b' ' << 1 } else { ch << 1 };
-        }
-        // SSID byte: reserved bits 5-6 = 11 (per convention), extension bit 0 = 0.
-        out[6] = 0x60 | (self.id.ssid.0 << 1);
-        out
+        station::WireId::new(self.id, false).encode(false)
     }
 
     /// The station identity.
