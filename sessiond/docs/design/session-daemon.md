@@ -321,9 +321,12 @@ refused command: over AX.25, over NET/ROM to the node and to the
 chat by its advertised alias, over INP3 from two hops away, and
 over ROSE by X.121 number; an ARNGLL datagram sent to the node's
 station is acknowledged by its engine, which is the whole of ARNGLL
-at this interface.  It runs when `UKZA_BIN` names the directory
-holding `ukza`, `ether`, `axudp` and `call`, and says it is skipping
-otherwise.
+at this interface.  These tests are `#[ignore]`d, and
+`tools/interop.sh` is what runs them: it builds ukza, points
+`UKZA_BIN` at the directory holding `ukza`, `ether` and `call`, and
+runs every ignored test in the workspace.  `verify-build.sh` reports
+the rest under `not_run`, so a clean report names what it does not
+cover (usrv-861).
 
 ## Destination routing (done, 2026-09-04)
 

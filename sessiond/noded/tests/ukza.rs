@@ -13,8 +13,7 @@
 //! acknowledged by its engine.  With a noded on each of two ukza, a
 //! message posted on one BBS must reach the other over ABTP, the
 //! caller having proved the password it set there.  The
-//! ukza binaries are found where `UKZA_BIN` points; without it each
-//! test says so and does nothing.
+//! ukza binaries are found where `UKZA_BIN` points.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -271,15 +270,20 @@ struct Stations {
     nodeds: Vec<(ChildGuard, Arc<Mutex<Vec<String>>>)>,
 }
 
-/// Where the ukza binaries are, or why the test does nothing.
-fn ukza_bin() -> Option<PathBuf> {
-    match std::env::var_os("UKZA_BIN") {
-        Some(bin) => Some(PathBuf::from(bin)),
-        None => {
-            eprintln!("UKZA_BIN is not set: skipping the test through a live ukza");
-            None
-        }
+/// Where the ukza binaries are.
+fn ukza_bin() -> PathBuf {
+    let dir = PathBuf::from(
+        std::env::var_os("UKZA_BIN")
+            .unwrap_or_else(|| panic!("UKZA_BIN is not set; run these through tools/interop.sh")),
+    );
+    for binary in ["ukza", "ether", "call"] {
+        assert!(
+            dir.join(binary).is_file(),
+            "UKZA_BIN={} holds no built {binary}; run tools/interop.sh",
+            dir.display()
+        );
     }
+    dir
 }
 
 impl Stations {
@@ -499,8 +503,9 @@ fn pair(bin: PathBuf, a_blocks: &str, b_blocks: &str) -> Stations {
 }
 
 #[test]
+#[ignore = "stands a live ukza up: tools/interop.sh"]
 fn a_call_through_a_live_ukza_reaches_the_node_prompt() {
-    let Some(bin) = ukza_bin() else { return };
+    let bin = ukza_bin();
     let stations = pair(bin, "", "");
     let (stdout, _) = stations.call_until(
         &[
@@ -524,8 +529,9 @@ fn a_call_through_a_live_ukza_reaches_the_node_prompt() {
 /// noded reaches its engine over a Unix domain socket as well as
 /// over TCP: attached that way, its PORTS lists the engine's port.
 #[test]
+#[ignore = "stands a live ukza up: tools/interop.sh"]
 fn noded_attaches_to_its_engine_over_a_socket() {
-    let Some(bin) = ukza_bin() else { return };
+    let bin = ukza_bin();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
     let socket = stations.ukza_at_socket("N7LEM", "2m", &modem);
@@ -549,8 +555,9 @@ fn noded_attaches_to_its_engine_over_a_socket() {
 }
 
 #[test]
+#[ignore = "stands a live ukza up: tools/interop.sh"]
 fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
-    let Some(bin) = ukza_bin() else { return };
+    let bin = ukza_bin();
     let stations = pair(bin, &netrom_block(""), &netrom_block(""));
     let (stdout, _) = stations.call_until(
         &[
@@ -592,8 +599,9 @@ fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
 }
 
 #[test]
+#[ignore = "stands a live ukza up: tools/interop.sh"]
 fn an_inp3_call_from_two_hops_away_reaches_the_node_prompt() {
-    let Some(bin) = ukza_bin() else { return };
+    let bin = ukza_bin();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m", "70cm"]);
     let a = stations.ukza(
@@ -675,8 +683,9 @@ port "uhf" {{
 }
 
 #[test]
+#[ignore = "stands a live ukza up: tools/interop.sh"]
 fn a_rose_call_reaches_the_node_prompt() {
-    let Some(bin) = ukza_bin() else { return };
+    let bin = ukza_bin();
     let stations = pair(
         bin,
         &rose_block("2080000001", "VK2DOT", "2080000002"),
@@ -704,8 +713,9 @@ fn a_rose_call_reaches_the_node_prompt() {
 }
 
 #[test]
+#[ignore = "stands a live ukza up: tools/interop.sh"]
 fn an_arngll_datagram_to_the_node_is_acknowledged_by_its_engine() {
-    let Some(bin) = ukza_bin() else { return };
+    let bin = ukza_bin();
     let stations = pair(bin, "", "");
     let (ok, stdout, stderr) = stations.call(&[
         "N7LEM",
@@ -728,8 +738,9 @@ fn an_arngll_datagram_to_the_node_is_acknowledged_by_its_engine() {
 }
 
 #[test]
+#[ignore = "stands a live ukza up: tools/interop.sh"]
 fn a_call_over_axudp_reaches_the_node_prompt() {
-    let Some(bin) = ukza_bin() else { return };
+    let bin = ukza_bin();
     let mut stations = Stations::new(bin);
     let [a_modem, b_modem, a_udp, b_udp] = free_ports::<4>();
     for (modem, udp, peer, name) in
@@ -850,8 +861,9 @@ fn bbs(port: u16, node: &str, callsign: &str) -> Telnet {
 }
 
 #[test]
+#[ignore = "stands a live ukza up: tools/interop.sh"]
 fn a_message_posted_on_one_noded_reaches_another_over_abtp() {
-    let Some(bin) = ukza_bin() else { return };
+    let bin = ukza_bin();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
     let a = stations.ukza("N7LEM", "2m", &modem, "");

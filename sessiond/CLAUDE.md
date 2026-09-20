@@ -214,4 +214,8 @@ detailed usage references.
   - `check.sh`: quick compile check
   - `lint.sh`: fmt + clippy --fix + clippy
   - `test.sh`: build + test (`-p crate` to scope)
-  - `verify-build.sh`: full validation
+  - `verify-build.sh`: full validation.  Its `not_run` names the
+    binaries whose tests it did not run, and how many — a clean
+    report is not a complete one.
+  - `interop.sh`: builds ukza and runs the `#[ignore]`d tests that
+    stand a live one up.  Nothing else runs them.
