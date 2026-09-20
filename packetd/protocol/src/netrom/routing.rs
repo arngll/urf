@@ -405,6 +405,12 @@ pub struct Destination<P> {
 }
 
 impl<P: Copy + Ord + fmt::Debug> Destination<P> {
+    /// Whether the table keeps this destination: while any route
+    /// reaches it, a circuit is up to it, or the operator locked it.
+    fn is_kept(&self) -> bool {
+        !self.routes.is_empty() || !self.inp3.is_empty() || self.active || self.locked
+    }
+
     fn new(id: station::Id, alias: Alias) -> Self {
         Self {
             id,
@@ -1191,8 +1197,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 d.told = None;
             }
         }
-        self.destinations
-            .retain(|_, d| !d.routes.is_empty() || !d.inp3.is_empty() || d.active || d.locked);
+        self.destinations.retain(|_, d| d.is_kept());
     }
 
     /// A broadcast interval has passed: every unlocked route is a step
@@ -1208,8 +1213,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 r.obsolescence > 0
             });
         }
-        self.destinations
-            .retain(|_, d| !d.routes.is_empty() || !d.inp3.is_empty() || d.active);
+        self.destinations.retain(|_, d| d.is_kept());
     }
 
     /// A link to a neighbour was lost: it and every unlocked route
