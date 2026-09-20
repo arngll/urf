@@ -14,8 +14,6 @@
 use std::fmt;
 
 use bitfield_struct::bitfield;
-use winnow::Parser;
-use winnow::token::take;
 
 use bytes::Bytes;
 
@@ -714,21 +712,6 @@ impl From<station::DecodeError> for Error {
     }
 }
 
-impl winnow::error::ParserError<&[u8]> for Error {
-    fn from_error_kind(input: &&[u8], _kind: winnow::error::ErrorKind) -> Self {
-        Error::TooShort(input.len())
-    }
-
-    fn append(
-        self,
-        _input: &&[u8],
-        _token_start: &<&[u8] as winnow::stream::Stream>::Checkpoint,
-        _kind: winnow::error::ErrorKind,
-    ) -> Self {
-        self
-    }
-}
-
 impl From<ControlDecodeError> for Error {
     fn from(e: ControlDecodeError) -> Self {
         Self::Control(e)
@@ -1041,14 +1024,24 @@ impl Frame {
 }
 
 // ---------------------------------------------------------------------------
-// Winnow parser
+// Parsing
 // ---------------------------------------------------------------------------
 
+/// The next byte of `input`, taken from it; `whole` is the length of
+/// the frame that turned out too short.
+fn next_byte(input: &mut &[u8], whole: usize) -> Result<u8, Error> {
+    let (&byte, rest) = input.split_first().ok_or(Error::TooShort(whole))?;
+    *input = rest;
+    Ok(byte)
+}
+
 /// Parse a 7-byte AX.25 address subfield, returning (WireId, extension_bit).
-fn parse_address(input: &mut &[u8]) -> winnow::PResult<(WireId, bool), Error> {
-    let raw: &[u8] = take(7usize).parse_next(input)?;
-    let bytes: [u8; 7] = raw.try_into().unwrap();
-    WireId::decode(&bytes).map_err(|e| winnow::error::ErrMode::Backtrack(Error::Address(e)))
+fn parse_address(input: &mut &[u8], whole: usize) -> Result<(WireId, bool), Error> {
+    let (bytes, rest) = input
+        .split_first_chunk::<7>()
+        .ok_or(Error::TooShort(whole))?;
+    *input = rest;
+    WireId::decode(bytes).map_err(Error::Address)
 }
 
 /// Whether a DAMA master sent the frame, which its source address
@@ -1067,38 +1060,28 @@ fn command_response(dst: &WireId, src: &WireId) -> CommandResponse {
     }
 }
 
-/// Turn a parser's error into the frame's, naming `len` as the length
-/// that was too short.
-fn plain(len: usize) -> impl Fn(winnow::error::ErrMode<Error>) -> Error {
-    move |e| match e {
-        winnow::error::ErrMode::Backtrack(err) | winnow::error::ErrMode::Cut(err) => match err {
-            Error::TooShort(_) => Error::TooShort(len),
-            other => other,
-        },
-        winnow::error::ErrMode::Incomplete(_) => Error::TooShort(len),
-    }
-}
-
-/// Parse the address field: destination, source, digipeaters.
-fn parse_addresses(input: &mut &[u8]) -> winnow::PResult<(WireId, WireId, Vec<WireId>), Error> {
+/// Parse the address field: destination, source, digipeaters.  A
+/// frame that ends inside them is too short at `whole`, its length.
+fn parse_addresses(
+    input: &mut &[u8],
+    whole: usize,
+) -> Result<(WireId, WireId, Vec<WireId>), Error> {
     // Destination address (extension bit must be clear — more addresses follow).
-    let (dst, dst_ext) = parse_address(input)?;
+    let (dst, dst_ext) = parse_address(input, whole)?;
     if dst_ext {
-        return Err(winnow::error::ErrMode::Backtrack(Error::TooShort(0)));
+        return Err(Error::TooShort(whole));
     }
 
     // Source address.
-    let (src, src_ext) = parse_address(input)?;
+    let (src, src_ext) = parse_address(input, whole)?;
 
     // Digipeater chain: read until extension bit is set.
     let mut digipeaters = Vec::new();
     if !src_ext {
         loop {
-            let (digi, ext) = parse_address(input).map_err(|e| match e {
+            let (digi, ext) = parse_address(input, whole).map_err(|e| match e {
                 // Running out of input during digipeater chain = unterminated.
-                winnow::error::ErrMode::Backtrack(Error::TooShort(_)) => {
-                    winnow::error::ErrMode::Backtrack(Error::UnterminatedAddressChain)
-                }
+                Error::TooShort(_) => Error::UnterminatedAddressChain,
                 other => other,
             })?;
             digipeaters.push(digi);
@@ -1115,21 +1098,19 @@ fn parse_body(
     input: &mut &[u8],
     cr: CommandResponse,
     modulus: Modulus,
-) -> winnow::PResult<(ControlField, Option<Pid>, Bytes), Error> {
+    whole: usize,
+) -> Result<(ControlField, Option<Pid>, Bytes), Error> {
     // Control field: U-frames are always 1 byte; I/S depend on modulus.
-    let ctrl_byte: &[u8] = take(1usize).parse_next(input)?;
-    let control = if ctrl_byte[0] & 0x03 == 0x03 {
+    let first = next_byte(input, whole)?;
+    let control = if first & 0x03 == 0x03 {
         // U-frame: always 1 byte.
-        ControlField::decode_mod8(ctrl_byte[0], cr)
-            .map_err(|e| winnow::error::ErrMode::Backtrack(Error::Control(e)))?
+        ControlField::decode_mod8(first, cr)?
     } else {
         match modulus {
-            Modulus::Mod8 => ControlField::decode_mod8(ctrl_byte[0], cr)
-                .map_err(|e| winnow::error::ErrMode::Backtrack(Error::Control(e)))?,
+            Modulus::Mod8 => ControlField::decode_mod8(first, cr)?,
             Modulus::Mod128 => {
-                let second: &[u8] = take(1usize).parse_next(input)?;
-                ControlField::decode_mod128([ctrl_byte[0], second[0]], cr)
-                    .map_err(|e| winnow::error::ErrMode::Backtrack(Error::Control(e)))?
+                let second = next_byte(input, whole)?;
+                ControlField::decode_mod128([first, second], cr)?
             }
         }
     };
@@ -1144,19 +1125,14 @@ fn parse_body(
             }
     );
     let pid = if has_pid && !input.is_empty() {
-        let p_byte: &[u8] = take(1usize).parse_next(input)?;
-        Some(Pid::from_byte(p_byte[0]))
+        Some(Pid::from_byte(next_byte(input, whole)?))
     } else {
         None
     };
 
     // Remaining bytes are the info field.
-    let info = if input.is_empty() {
-        Bytes::new()
-    } else {
-        let rest: &[u8] = take(input.len()).parse_next(input)?;
-        Bytes::copy_from_slice(rest)
-    };
+    let info = Bytes::copy_from_slice(input);
+    *input = &[];
 
     Ok((control, pid, info))
 }
@@ -1194,7 +1170,7 @@ impl Addressed {
             return Err(Error::TooShort(bytes.len()));
         }
         let mut input = bytes;
-        let (dst, src, digipeaters) = parse_addresses(&mut input).map_err(plain(bytes.len()))?;
+        let (dst, src, digipeaters) = parse_addresses(&mut input, bytes.len())?;
         if input.is_empty() {
             return Err(Error::TooShort(bytes.len()));
         }
@@ -1281,8 +1257,7 @@ impl Addressed {
     pub fn into_frame(self, modulus: Modulus) -> Result<Frame, Error> {
         let cr = self.command_response();
         let mut input: &[u8] = &self.rest;
-        let (control, pid, info) =
-            parse_body(&mut input, cr, modulus).map_err(plain(self.rest.len()))?;
+        let (control, pid, info) = parse_body(&mut input, cr, modulus, self.rest.len())?;
         Ok(Frame {
             dst: self.dst,
             src: self.src,
@@ -2559,10 +2534,10 @@ mod tests {
         assert!(matches!(e, Error::Control(_)));
     }
 
-    // --- winnow parser ---
+    // --- parsing ---
 
     #[test]
-    fn winnow_parse_sabm_frame() {
+    fn parse_sabm_frame() {
         // Known SABM frame from earlier tests.
         let frame = Frame::command_u(
             station::Id::try_from("NJ7P").unwrap(),
@@ -2586,7 +2561,7 @@ mod tests {
     }
 
     #[test]
-    fn winnow_parse_i_frame_with_info() {
+    fn parse_i_frame_with_info() {
         let frame = Frame::command_i(
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
@@ -2603,7 +2578,7 @@ mod tests {
     }
 
     #[test]
-    fn winnow_parse_too_short() {
+    fn parse_too_short_at_the_control_field() {
         assert_eq!(Frame::parse(&[0x00; 10]), Err(Error::TooShort(10)));
     }
 

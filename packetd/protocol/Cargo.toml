@@ -14,7 +14,6 @@ crc = "3"
 bitfield-struct = "0.12"
 flate2 = "1"
 ocb3 = "0.2"
-winnow = "0.6"
 
 [dev-dependencies]
 proptest = "1.11.0"
