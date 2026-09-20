@@ -100,10 +100,28 @@ use usession::{
 /// The stream every circuit RPC returns.
 type CircuitStream = Pin<Box<dyn Stream<Item = Result<FromEngine, Status>> + Send>>;
 
+/// The ends of a circuit, however it came to be: what Established
+/// says of it, and what Status reports.
+#[derive(Clone)]
+struct Ends {
+    protocol: Kind,
+    /// The distant end.
+    remote: Address,
+    /// This end: what the caller dialled, or the address a call was
+    /// placed from.
+    local: Address,
+    /// The operator behind the circuit, where the protocol names one
+    /// apart from its addresses.
+    user: Option<station::Id>,
+    /// The port a link is on, or a circuit's frames arrived on; a
+    /// circuit this node placed has none.
+    port: Option<port::Id>,
+}
+
 /// A circuit that is up, as `Status` reports it.
 #[derive(Clone)]
 struct Live {
-    protocol: usession::Protocol,
+    protocol: Kind,
     remote: Address,
     local: Address,
     /// The operator behind the circuit, where the protocol names one
@@ -927,7 +945,6 @@ impl Sessions for Service {
             }
         };
 
-        let circuit_id = self.next_circuit.fetch_add(1, Ordering::Relaxed);
         // Every call came over a link, so every one of them names the
         // port it arrived on; the client is told which.
         let port = Some(call.arrived_on());
@@ -938,7 +955,13 @@ impl Sessions for Service {
             user,
             session,
         } = call.taken();
-        let protocol = wire_protocol(protocol);
+        let ends = Ends {
+            protocol,
+            remote,
+            local,
+            user,
+            port,
+        };
         let (mut reader, writer) = session.split();
 
         // The link is already up -- a call is offered only once it is
@@ -952,42 +975,7 @@ impl Sessions for Service {
             }
             None => return Err(Status::unavailable("the caller is already gone")),
         }
-
-        let established = FromEngine {
-            message: Some(usession::from_engine::Message::Established(Established {
-                circuit_id,
-                protocol: protocol as i32,
-                port: port.map(|p| self.switch.port_name(p)),
-                remote: Some(wire_address(&remote)),
-                // What they called, which is what the daemon resolves
-                // the service from.
-                local: Some(wire_address(&local)),
-                user: user.as_ref().map(wire_station),
-                authenticated: false,
-            })),
-        };
-
-        let live = Live {
-            protocol,
-            remote,
-            local,
-            user,
-            port,
-            opened_unix_ms: crate::now_unix_ms(),
-            inbound: true,
-        };
-        info!(
-            circuit = circuit_id,
-            ?protocol,
-            ?remote,
-            ?local,
-            ?user,
-            "call accepted"
-        );
-
-        let pump = pump_into_link(inbound_data(requests), writer);
-        let circuit = Circuit::open(Arc::clone(&self.inner), circuit_id, live, pump);
-        Ok(Response::new(circuit_stream(established, reader, circuit)))
+        Ok(self.establish(ends, true, reader, writer, inbound_data(requests)))
     }
 
     type ConnectStream = CircuitStream;
@@ -1098,11 +1086,13 @@ impl Sessions for Service {
 
         self.placed(
             Placed {
-                protocol: usession::Protocol::Ax25,
-                remote: Address::Station(dst),
-                local: Address::Station(src),
-                user: None,
-                port: Some(port_id),
+                ends: Ends {
+                    protocol: Kind::Ax25,
+                    remote: Address::Station(dst),
+                    local: Address::Station(src),
+                    user: None,
+                    port: Some(port_id),
+                },
                 session,
             },
             requests,
@@ -1152,7 +1142,7 @@ impl Sessions for Service {
             .iter()
             .map(|(id, live)| CircuitStatus {
                 circuit_id: *id,
-                protocol: live.protocol as i32,
+                protocol: wire_protocol(live.protocol) as i32,
                 remote: Some(wire_address(&live.remote)),
                 local: Some(wire_address(&live.local)),
                 port: live.port.map(|p| self.switch.port_name(p)),
@@ -1407,8 +1397,8 @@ impl Service {
         };
         // Whose word the route is: the router says before it sends.
         let protocol = match routed.await {
-            Ok(Ok(router::Routing::Inp3)) => usession::Protocol::Inp3,
-            Ok(Ok(router::Routing::Netrom)) => usession::Protocol::Netrom,
+            Ok(Ok(router::Routing::Inp3)) => Kind::Inp3,
+            Ok(Ok(router::Routing::Netrom)) => Kind::Netrom,
             Ok(Err(router::NoRoute)) => {
                 return refused(FailureReason::NoRoute, format!("no route to {dst}"));
             }
@@ -1416,11 +1406,13 @@ impl Service {
         };
         self.placed(
             Placed {
-                protocol,
-                remote: Address::Station(dst),
-                local: Address::Station(user),
-                user: Some(user),
-                port: None,
+                ends: Ends {
+                    protocol,
+                    remote: Address::Station(dst),
+                    local: Address::Station(user),
+                    user: Some(user),
+                    port: None,
+                },
                 session,
             },
             requests,
@@ -1438,14 +1430,7 @@ impl Service {
         placed: Placed,
         requests: Streaming<Outbound>,
     ) -> Result<Response<CircuitStream>, Status> {
-        let Placed {
-            protocol,
-            remote,
-            local,
-            user,
-            port,
-            session,
-        } = placed;
+        let Placed { ends, session } = placed;
         let (mut reader, writer) = session.split();
         // Whoever placed it has already sent what opens it; wait for
         // the answer.
@@ -1464,18 +1449,40 @@ impl Service {
             Some(Received::Data { .. } | Received::Reset(_)) | None => {
                 return refused(
                     FailureReason::Unspecified,
-                    format!("the {} ended before it came up", what_ended(protocol)),
+                    format!("the {} ended before it came up", what_ended(ends.protocol)),
                 );
             }
         }
+        Ok(self.establish(ends, false, reader, writer, outbound_data(requests)))
+    }
 
+    /// A circuit that has come up, whichever end started it: the
+    /// client is told what it is, and from here it is a stream each
+    /// way until one end hangs up.
+    fn establish(
+        &self,
+        ends: Ends,
+        inbound: bool,
+        reader: session::Reader,
+        writer: session::Writer,
+        data: impl Stream<Item = Result<FromClient, Status>> + Send + Unpin + 'static,
+    ) -> Response<CircuitStream> {
+        let Ends {
+            protocol,
+            remote,
+            local,
+            user,
+            port,
+        } = ends;
         let circuit_id = self.next_circuit.fetch_add(1, Ordering::Relaxed);
         let established = FromEngine {
             message: Some(usession::from_engine::Message::Established(Established {
                 circuit_id,
-                protocol: protocol as i32,
+                protocol: wire_protocol(protocol) as i32,
                 port: port.map(|id| self.switch.port_name(id)),
                 remote: Some(wire_address(&remote)),
+                // What they called, which is what the daemon resolves
+                // the service from.
                 local: Some(wire_address(&local)),
                 user: user.as_ref().map(wire_station),
                 authenticated: false,
@@ -1488,7 +1495,12 @@ impl Service {
             user,
             port,
             opened_unix_ms: crate::now_unix_ms(),
-            inbound: false,
+            inbound,
+        };
+        let what = if inbound {
+            "call accepted"
+        } else {
+            "call placed"
         };
         info!(
             circuit = circuit_id,
@@ -1496,12 +1508,11 @@ impl Service {
             ?remote,
             ?local,
             ?user,
-            "call placed"
+            "{what}"
         );
-
-        let pump = pump_into_link(outbound_data(requests), writer);
+        let pump = pump_into_link(data, writer);
         let circuit = Circuit::open(Arc::clone(&self.inner), circuit_id, live, pump);
-        Ok(Response::new(circuit_stream(established, reader, circuit)))
+        Response::new(circuit_stream(established, reader, circuit))
     }
 
     /// A ROSE virtual call to an X.121 address for an operator, through
@@ -1539,11 +1550,13 @@ impl Service {
         };
         self.placed(
             Placed {
-                protocol: usession::Protocol::Rose,
-                remote: Address::X121(dst),
-                local: Address::Station(user),
-                user: Some(user),
-                port: None,
+                ends: Ends {
+                    protocol: Kind::Rose,
+                    remote: Address::X121(dst),
+                    local: Address::Station(user),
+                    user: Some(user),
+                    port: None,
+                },
                 session,
             },
             requests,
@@ -1559,27 +1572,18 @@ impl Service {
 /// it is between in one shape, so what the client is told is written
 /// once rather than three times.
 struct Placed {
-    protocol: usession::Protocol,
-    /// The distant end.
-    remote: Address,
-    /// This end: the address the call was placed from.
-    local: Address,
-    /// The operator the call is for, where the protocol names one
-    /// apart from its addresses.
-    user: Option<station::Id>,
-    /// The port it goes out on, where it is bound to one.
-    port: Option<port::Id>,
+    ends: Ends,
     /// This end of it, before it has come up.
     session: session::Session,
 }
 
 /// What a call of this protocol is called, for the one message that
 /// has to name it.
-fn what_ended(protocol: usession::Protocol) -> &'static str {
+fn what_ended(protocol: Kind) -> &'static str {
     match protocol {
-        usession::Protocol::Ax25 => "link",
-        usession::Protocol::Rose => "call",
-        _ => "circuit",
+        Kind::Ax25 => "link",
+        Kind::Rose => "call",
+        Kind::Netrom | Kind::Inp3 => "circuit",
     }
 }
 
