@@ -9,6 +9,7 @@ usrv = { path = ".." }
 anyhow = "1"
 jiff = { version = "0.2", features = ["serde"] }
 log = "0.4"
+nix = { version = "0.31", features = ["term"] }
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 

@@ -222,6 +222,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_sysop_a_station_is_set_up_with_can_prove_it_at_the_node() {
+        let store = store::Handle::in_memory();
+        crate::identity::add_sysop(&store, &who("kz2x"), "hunter2").unwrap();
+
+        let node = Local::new(store.clone()).unwrap();
+        assert!(node.is_sysop(&who("KZ2X")).await.unwrap());
+        assert_eq!(
+            node.verify(&who("KZ2X"), "hunter2").await.unwrap(),
+            Verified::Authenticated { sysop: true }
+        );
+        assert_eq!(node.flags(&who("KZ2X")).await.unwrap(), Flags::HAS_PASSWORD | Flags::HAS_SRP);
+        assert!(
+            node.srp_challenge(&who("KZ2X")).await.unwrap().is_some(),
+            "PASSWORD at the node proves by SRP, so the row needs a verifier (usrv-pvl)"
+        );
+        assert!(crate::identity::add_sysop(&store, &who("KZ2X"), "").is_err());
+    }
+
+    #[tokio::test]
     async fn a_row_one_program_writes_is_the_row_another_reads() {
         let store = store::Handle::in_memory();
         let noded = Local::new(store.clone()).unwrap();

@@ -40,8 +40,13 @@ use usrv::types::station;
 async fn main() -> anyhow::Result<()> {
     // Parse config before telemetry so config-file settings take effect.
     // Errors go to stderr via anyhow — no logger needed yet.
-    let invocation = Invocation::parse(std::env::args().skip(1), "noded.kdl");
+    let (sysop, args) = take_add_sysop(std::env::args().skip(1).collect())?;
+    let invocation = Invocation::parse(args, "noded.kdl");
     let sc: &'static station::Config = Box::leak(invocation.load()?);
+
+    if let Some(call) = sysop {
+        return add_sysop(sc, &call);
+    }
 
     // The TNC emulators belong to the usrv daemon.
     if !sc.tnc_emu.is_empty() {
@@ -601,4 +606,56 @@ async fn main() -> anyhow::Result<()> {
 
     log::info!("Shutdown complete.");
     Ok(())
+}
+
+fn take_add_sysop(mut args: Vec<String>) -> anyhow::Result<(Option<String>, Vec<String>)> {
+    let Some(at) = args.iter().position(|a| a == "--add-sysop") else {
+        return Ok((None, args));
+    };
+    let Some(call) = args.get(at + 1).cloned() else {
+        anyhow::bail!("--add-sysop needs a callsign: noded --add-sysop N7LEM [noded.kdl]");
+    };
+    args.drain(at..=at + 1);
+    Ok((Some(call), args))
+}
+
+fn add_sysop(sc: &station::Config, call: &str) -> anyhow::Result<()> {
+    let operator = usrv::types::station::Callsign::of(call)
+        .map_err(|e| anyhow::anyhow!("{call} is no callsign: {e}"))?;
+    let path = usrv::store::db_path(sc, "identity.db")?;
+    let password = ask_password(&format!("password for {operator}: "))?;
+    let store = usrv::identity::store::Handle::open(&path)?;
+    usrv::identity::add_sysop(&store, &operator, &password)?;
+    eprintln!("{operator} holds the sysop role in {}", path.display());
+    eprintln!("PASSWORD at the node prompt proves it.");
+    Ok(())
+}
+
+fn ask_password(prompt: &str) -> anyhow::Result<String> {
+    use nix::sys::termios::{LocalFlags, SetArg, tcgetattr, tcsetattr};
+    use std::io::{BufRead, Write};
+
+    let stdin = std::io::stdin();
+    // Not a terminal: the password is piped in, and there is no echo
+    // to turn off and no prompt worth writing.
+    let restore = match tcgetattr(&stdin) {
+        Ok(original) => {
+            let mut hushed = original.clone();
+            hushed.local_flags.remove(LocalFlags::ECHO);
+            tcsetattr(&stdin, SetArg::TCSANOW, &hushed)?;
+            let mut err = std::io::stderr();
+            write!(err, "{prompt}")?;
+            err.flush()?;
+            Some(original)
+        }
+        Err(_) => None,
+    };
+    let mut line = String::new();
+    let read = stdin.lock().read_line(&mut line);
+    if let Some(original) = restore {
+        let _ = tcsetattr(&stdin, SetArg::TCSANOW, &original);
+        let _ = writeln!(std::io::stderr());
+    }
+    read?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }

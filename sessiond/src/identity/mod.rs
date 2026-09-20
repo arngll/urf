@@ -56,6 +56,28 @@ impl fmt::Display for Role {
     }
 }
 
+pub fn add_sysop(
+    store: &store::Handle,
+    operator: &station::Callsign,
+    password: &str,
+) -> Result<(), Error> {
+    if password.is_empty() {
+        return Err(Error::Hashing("an empty password logs nobody in".into()));
+    }
+    let hash = local::hash_password(password)
+        .ok_or_else(|| Error::Hashing("password hashing failed".into()))?;
+    let registration =
+        crate::types::crypto::srp::register(operator.as_bytes(), password.as_bytes());
+    store.update(operator, move |record| {
+        record.password_hash = hash;
+        record.srp_salt = registration.salt;
+        record.srp_verifier = registration.verifier;
+        record.flags.insert(Flags::HAS_PASSWORD | Flags::HAS_SRP);
+    })?;
+    store.grant(operator, Role::Sysop)?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Token(pub u64);
 

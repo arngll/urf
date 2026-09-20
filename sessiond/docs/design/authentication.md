@@ -65,7 +65,13 @@ There is no station sysop password.  A sysop is a user who proves
 themselves and holds the role; nothing about being one is a secret the
 station keeps, and no password appears in the configuration.  The
 first sysop is a row an operator adds before the first start, which
-`tools/add-sysop.sh` does.
+`noded --add-sysop <callsign>` does.  It writes the whole row — the
+password hash, the SRP salt and verifier, and the role — through the
+same code a sysop's own `PASSWORD` uses.  A row with a password and
+no verifier logs in over telnet, SSH and the web but cannot prove
+itself at the node, because `PASSWORD` there proves by SRP; the
+shell script this replaced wrote exactly that row, and a station set
+up with it could not reach the sysop commands at all (usrv-pvl).
 
 The application's profile store keeps the BPQ user record and nothing
 a login needs.
