@@ -258,13 +258,12 @@ pub struct XidSent {
     retry_count: u8,
 }
 
-pub struct SabmSent {          // modulo 8; no field says so
-    retry_count: u8,
+pub struct Asking<M: Asked> {  // a SABM or a SABME out; which is the
+    retry_count: u8,           // type, not a field
+    asked: PhantomData<M>,
 }
-
-pub struct SabmeSent {         // modulo 128
-    retry_count: u8,
-}
+pub type SabmSent = Asking<Sabm>;    // modulo 8 when it comes up
+pub type SabmeSent = Asking<Sabme>;  // modulo 128
 
 pub struct AwaitingRelease {
     retry_count: u8,
@@ -372,6 +371,13 @@ pub enum ConnectRequestResult {
 pub enum XidSentT1Result {
     Retry(XidSent, Effects),
     Asked(ConnectRequestResult),
+    GiveUp(Disconnected, Effects),
+}
+
+/// T1 with something unanswered, from any state that asks again:
+/// SabmSent, SabmeSent, AwaitingRelease and TimerRecovery answer it.
+pub enum Retry<S> {
+    Again(S, Effects),
     GiveUp(Disconnected, Effects),
 }
 ```
@@ -602,24 +608,27 @@ recovery too, `Connected::on_peer_dm`, the SDL's error E).
 Both ends calling at once: the peer's SABM(E) while ours is out is
 answered with UA at the modulus we asked for, and that request is
 the link.  Ours is abandoned rather than retransmitted
-(`SabmeSent::on_peer_sabme`, `SabmSent::on_peer_sabm`), and a
+(`Asking::on_peer_same`, reached from `SabmeSent` by the peer's SABME
+and from `SabmSent` by its SABM), and a
 v2.2 link negotiates from there exactly as it would have on the
 peer's UA, XID and all.  At another modulus the two asked each other
 for different things, and 6.3.6.2 leaves no choice: both ends enter
 the disconnected state and send DM, so ours goes with it
-(`SabmeSent::on_peer_sabm` and `SabmSent::on_peer_sabme`, whose next
-state is `Disconnected`).  The session hears the disconnect and may
-call again.
+(`Asking::on_peer_other`, reached from `SabmeSent` by the peer's SABM
+and from `SabmSent` by its SABME, whose next state is
+`Disconnected`).  The session hears the disconnect and may call again.
 
 Which request is out is the state's type rather than a field in it.
-`SabmSent` and `SabmeSent` are separate, so a UA answering a SABM
-cannot be read as agreement to modulo 128, the two sentences of
-6.3.6.2 are two arms of a match rather than a comparison of moduli,
-and the fallback is a transition someone has to write on purpose --
-`SabmeSent::on_dm` and `SabmeSentT1Result::FellBack` are the only two
-places it can happen.  Before this the two were one struct with a
-mutable `modulus` field, and rewriting that field in place is what
-put two candidate moduli in one session.
+`SabmSent` and `SabmeSent` are `Asking<Sabm>` and `Asking<Sabme>`,
+separate types whose modulus is a constant of the marker, so a UA
+answering a SABM cannot be read as agreement to modulo 128, the two
+sentences of 6.3.6.2 are two arms of the link's match on the peer's
+command rather than a comparison of moduli, and the fallback is a
+transition someone has to write on purpose -- `Asking::on_dm` and
+`Asking::on_t1_expired` are the only two places it could happen, and
+neither does.  Before this the two were one struct with a mutable
+`modulus` field, and rewriting that field in place is what put two
+candidate moduli in one session.
 
 Taking the peer's request departs from the SDL's state 2, which
 keeps our own request outstanding, so the three candidate
@@ -740,7 +749,7 @@ it TRUE are kept as the evidence for why the code no longer does.
 
 A peer that will not take a SABME says so with DM, and older
 implementations say it with FRMR reporting the control field they
-rejected.  Both refuse the *call* now (`SabmeSent::on_dm`, `on_frmr`),
+rejected.  Both refuse the *call* now (`Asking::on_dm`, `on_frmr`),
 because the negotiation has already established what the station takes;
 a station that will not take a SABME never gets one.  A SABM(E) to a
 link that was up reports the reset (error F) and stops T1, nothing

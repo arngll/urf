@@ -23,14 +23,16 @@
 \* Matches protocol/src/ax25/state.rs: on_connect_request; XidSent's
 \* on_xid_response, on_frmr, on_dm, on_xid_command, on_peer_sabm,
 \* on_peer_sabme and on_t1_expired; SabmSent's and SabmeSent's on_ua,
-\* on_dm, on_frmr, on_peer_sabm, on_peer_sabme and on_t1_expired;
+\* on_dm, on_frmr, on_peer_same, on_peer_other and on_t1_expired
+\* (one Asking<M>, the command and its modulus being the type M);
 \* Disconnected's on_sabm, on_sabme, refuse_connection, on_xid_command
 \* and answer_command; Connected's on_sabm_while_connected and
 \* on_xid_command.
 \*
 \* Which request is out is the state here, as it is the type there:
-\* XidSent, SabmSent and SabmeSent, rather than one state with the
-\* modulus in a field.  There is no fallback: a station asks for one
+\* XidSent, SabmSent and SabmeSent -- the last two Asking<Sabm> and
+\* Asking<Sabme>, the modulus a constant of the marker -- rather than
+\* one state with the modulus in a field.  There is no fallback: a station asks for one
 \* thing, and a DM to it refuses the call rather than the version.
 \* That is what ax25_collision.tla's negotiated configuration says
 \* closes the modulus hazard.
@@ -144,7 +146,7 @@ XidT1Expired ==
             /\ retries' = 0
     /\ UNCHANGED <<version, modulus, agreed>>
 
-\* SabmSent::on_ua and SabmeSent::on_ua.  4.3.3.2: the UA to a SABME is
+\* Asking::on_ua, for SabmSent and SabmeSent.  4.3.3.2: the UA to a SABME is
 \* acceptance of modulo 128.
 PeerUa ==
     /\ state \in {"SabmSent", "SabmeSent"}
@@ -156,7 +158,7 @@ PeerUa ==
     /\ retries' = 0
     /\ UNCHANGED <<version, settled>>
 
-\* SabmSent::on_dm, on_frmr and SabmeSent's: the peer refuses the call.
+\* Asking::on_dm and on_frmr, for SabmSent and SabmeSent: the peer refuses the call.
 \* Nothing falls back.  Either the negotiation said this station takes
 \* what was asked for, so a DM to it refuses the call rather than the
 \* version, or the operator said so and was wrong.
@@ -200,8 +202,9 @@ PeerSabmWhileAsking ==
     /\ retries' = 0
     /\ UNCHANGED <<version, settled>>
 
-\* SabmSent::on_peer_sabm and SabmeSent::on_peer_sabme, and the two
-\* crossed pairs.  Section 6.3.6.2: sent and received the same, both
+\* Asking::on_peer_same (the peer's SABM to our SabmSent, its SABME to
+\* our SabmeSent) and Asking::on_peer_other, the two crossed pairs.
+\* Section 6.3.6.2: sent and received the same, both
 \* send UA and enter the indicated state; different, both enter the
 \* disconnected state and send DM.
 PeerSabmWhileAwaiting ==

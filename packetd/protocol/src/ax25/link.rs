@@ -9,10 +9,9 @@
 use std::fmt;
 
 use super::state::{
-    AwaitingRelease, AwaitingReleaseT1Result, ConnectRequestResult, Connected, Dama, Disconnected,
-    Effects, ErrorCode, Indication, LinkContext, SabmSent, SabmSentT1Result, SabmeSent,
-    SabmeSentT1Result, TimerControl, TimerId, TimerRecovery, TimerRecoveryT1Result, Timers,
-    Windows, XidSent, XidSentT1Result,
+    AwaitingRelease, ConnectRequestResult, Connected, Dama, Disconnected, Effects, ErrorCode,
+    Indication, LinkContext, Retry, SabmSent, SabmeSent, TimerControl, TimerId, TimerRecovery,
+    Timers, Windows, XidSent, XidSentT1Result,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 use bytes::Bytes;
@@ -372,7 +371,7 @@ impl Link {
                     kind: UnnumberedKind::Sabm,
                     ..
                 } => {
-                    let (next, out) = s.on_peer_sabm(ctx, &frame);
+                    let (next, out) = s.on_peer_same(ctx, &frame);
                     (Link::Connected(next), out)
                 }
                 // Different things: both ends start over (6.3.6.2).
@@ -380,7 +379,7 @@ impl Link {
                     kind: UnnumberedKind::Sabme,
                     ..
                 } => {
-                    let (next, out) = s.on_peer_sabme(ctx, &frame);
+                    let (next, out) = s.on_peer_other(ctx, &frame);
                     (Link::Disconnected(next), out)
                 }
                 ControlField::U {
@@ -401,10 +400,7 @@ impl Link {
                 }
                 _ => (Link::SabmSent(s), Effects::EMPTY),
             },
-            (Link::SabmSent(s), Event::T1Expired) => match s.on_t1_expired(ctx) {
-                SabmSentT1Result::Retry(next, out) => (Link::SabmSent(next), out),
-                SabmSentT1Result::GiveUp(next, out) => (Link::Disconnected(next), out),
-            },
+            (Link::SabmSent(s), Event::T1Expired) => retried(s.on_t1_expired(ctx), Link::SabmSent),
 
             // --- SabmeSent (state 5) ---
             (Link::SabmeSent(s), Event::FrameReceived(frame)) => match frame.control {
@@ -419,14 +415,14 @@ impl Link {
                     kind: UnnumberedKind::Sabme,
                     ..
                 } => {
-                    let (next, out) = s.on_peer_sabme(ctx, &frame);
+                    let (next, out) = s.on_peer_same(ctx, &frame);
                     (Link::Connected(next), out)
                 }
                 ControlField::U {
                     kind: UnnumberedKind::Sabm,
                     ..
                 } => {
-                    let (next, out) = s.on_peer_sabm(ctx, &frame);
+                    let (next, out) = s.on_peer_other(ctx, &frame);
                     (Link::Disconnected(next), out)
                 }
                 ControlField::U {
@@ -445,10 +441,9 @@ impl Link {
                 }
                 _ => (Link::SabmeSent(s), Effects::EMPTY),
             },
-            (Link::SabmeSent(s), Event::T1Expired) => match s.on_t1_expired(ctx) {
-                SabmeSentT1Result::Retry(next, out) => (Link::SabmeSent(next), out),
-                SabmeSentT1Result::GiveUp(next, out) => (Link::Disconnected(next), out),
-            },
+            (Link::SabmeSent(s), Event::T1Expired) => {
+                retried(s.on_t1_expired(ctx), Link::SabmeSent)
+            }
 
             // --- XidSent: negotiating, with nothing yet committed to ---
             (Link::XidSent(s), Event::FrameReceived(frame)) => match frame.control {
@@ -516,10 +511,9 @@ impl Link {
                 }
                 _ => (Link::AwaitingRelease(s), Effects::EMPTY),
             },
-            (Link::AwaitingRelease(s), Event::T1Expired) => match s.on_t1_expired(ctx) {
-                AwaitingReleaseT1Result::Retry(next, out) => (Link::AwaitingRelease(next), out),
-                AwaitingReleaseT1Result::GiveUp(next, out) => (Link::Disconnected(next), out),
-            },
+            (Link::AwaitingRelease(s), Event::T1Expired) => {
+                retried(s.on_t1_expired(ctx), Link::AwaitingRelease)
+            }
 
             // --- Connected ---
             (Link::Connected(mut s), Event::FrameReceived(frame)) => {
@@ -724,9 +718,15 @@ impl Link {
 }
 
 fn handle_timer_recovery_t1(tr: TimerRecovery, ctx: &LinkContext) -> (Link, Effects) {
-    match tr.on_t1_expired(ctx) {
-        TimerRecoveryT1Result::Retry(next, out) => (Link::TimerRecovery(next), out),
-        TimerRecoveryT1Result::GiveUp(next, out) => (Link::Disconnected(next), out),
+    retried(tr.on_t1_expired(ctx), Link::TimerRecovery)
+}
+
+/// A state's answer to T1 as the link: the state `again` wraps, or
+/// disconnected.
+fn retried<S>(retry: Retry<S>, again: fn(S) -> Link) -> (Link, Effects) {
+    match retry {
+        Retry::Again(next, out) => (again(next), out),
+        Retry::GiveUp(next, out) => (Link::Disconnected(next), out),
     }
 }
 

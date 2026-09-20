@@ -13,8 +13,8 @@ use proptest::prelude::*;
 
 use super::frame::{ControlField, Frame, Modulus, PollFinal, Seq, SupervisoryKind};
 use super::state::{
-    Connected, Disconnected, LinkContext, NegotiatedParams, RejectMode, TimerRecovery,
-    TimerRecoveryT1Result, WindowSize,
+    Connected, Disconnected, LinkContext, NegotiatedParams, RejectMode, Retry, TimerRecovery,
+    WindowSize,
 };
 use super::{Final, Pid, Poll};
 use crate::station::{self, WireId};
@@ -714,8 +714,8 @@ fn apply_lifecycle_event(
 
         LinkTestState::TimerRecovery(tr) => match event {
             LifecycleEvent::T1Expired => match tr.on_t1_expired(ctx) {
-                TimerRecoveryT1Result::Retry(tr2, _effects) => LinkTestState::TimerRecovery(tr2),
-                TimerRecoveryT1Result::GiveUp(disc, _effects) => LinkTestState::Disconnected(disc),
+                Retry::Again(tr2, _effects) => LinkTestState::TimerRecovery(tr2),
+                Retry::GiveUp(disc, _effects) => LinkTestState::Disconnected(disc),
             },
             LifecycleEvent::FinalResponseRr(nr) => {
                 let modulus = tr.inner.modulus();
@@ -827,8 +827,8 @@ proptest! {
         // T1 retries.
         for _ in 0..retry_count {
             match tr.on_t1_expired(&ctx) {
-                TimerRecoveryT1Result::Retry(tr2, _) => tr = tr2,
-                TimerRecoveryT1Result::GiveUp(_, _) => return Ok(()),
+                Retry::Again(tr2, _) => tr = tr2,
+                Retry::GiveUp(_, _) => return Ok(()),
             }
             check_all_invariants(&tr.inner, &ctx);
             assert!(

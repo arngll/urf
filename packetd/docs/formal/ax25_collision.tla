@@ -8,8 +8,9 @@
 \* the model instead of argued.
 \*
 \* Matches protocol/src/ax25/state.rs and link.rs: on_connect_request,
-\* and on_peer_sabm, on_peer_sabme, on_ua, on_dm, on_t1_expired on
-\* SabmSent and SabmeSent; on_sabm / on_sabme (Disconnected),
+\* and on_peer_same, on_peer_other, on_ua, on_dm, on_t1_expired on
+\* SabmSent and SabmeSent (Asking<Sabm> and Asking<Sabme>); on_sabm /
+\* on_sabme (Disconnected),
 \* on_sabm_while_connected, Connected::on_peer_dm.  The code says with
 \* two types what this says with the state AwaitingConnection and the
 \* variable attempt: which request is out.  Both stations are Auto, which is what two
@@ -342,7 +343,7 @@ Deliver(x) ==
           /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
                          answered, doubt, resets, t1s, losses>>
           /\ UNCHANGED <<shown, misread>>
-       \/ \* on_peer_sabm at the modulus we asked for: UA, and what
+       \/ \* on_peer_same, the peer asking at the modulus we asked for: UA, and what
           \* becomes of our own request is the Policy's answer.
           /\ state[y] = "AwaitingConnection" /\ f.kind = "Sabm" /\ f.m = attempt[y]
           /\ Len(air[y]) < MaxAir
@@ -357,7 +358,7 @@ Deliver(x) ==
           /\ shown' =
               IF Policy = "Adopt" THEN [shown EXCEPT ![y] = FALSE] ELSE shown
           /\ UNCHANGED <<attempt, retries, fell_back, resets, t1s, losses, misread>>
-       \/ \* on_peer_sabm at another modulus: section 6.3.6.2 has both
+       \/ \* on_peer_other, the peer asking at another modulus: section 6.3.6.2 has both
           \* ends enter the disconnected state and send DM, so our own
           \* request goes with it.  An answer to it may still arrive,
           \* which is what doubt records.

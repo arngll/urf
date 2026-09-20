@@ -7,6 +7,7 @@
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
 use std::fmt;
+use std::marker::PhantomData;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
@@ -490,26 +491,51 @@ pub struct XidSent {
     pub(crate) retry_count: u8,
 }
 
-/// State 1: SABM sent, awaiting UA or DM.
-///
-/// A link that comes up from here runs modulo 8.  There is no field
-/// saying so: the type is what says it, and a UA answering a SABM
-/// cannot be read as agreement to anything else.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SabmSent {
-    /// Connection attempts so far.
-    pub(crate) retry_count: u8,
+/// What a SABM or a SABME asks for: the modulus a UA to it brings
+/// the link up at.
+pub trait Asked: Copy + std::fmt::Debug + PartialEq + Eq {
+    /// The command sent, and sent again on T1.
+    const KIND: UnnumberedKind;
+    /// The modulus a UA to it is acceptance of.
+    const MODULUS: Modulus;
 }
 
-/// State 5: SABME sent, awaiting UA or DM.
+/// A SABM: modulo 8.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sabm;
+
+impl Asked for Sabm {
+    const KIND: UnnumberedKind = UnnumberedKind::Sabm;
+    const MODULUS: Modulus = Modulus::Mod8;
+}
+
+/// A SABME: modulo 128, by 4.3.3.2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sabme;
+
+impl Asked for Sabme {
+    const KIND: UnnumberedKind = UnnumberedKind::Sabme;
+    const MODULUS: Modulus = Modulus::Mod128;
+}
+
+/// State 5: a SABM or a SABME sent, awaiting UA or DM.
 ///
-/// A link that comes up from here runs modulo 128, by 4.3.3.2: the UA
-/// to a SABME is acceptance of it.
+/// A link that comes up from here runs at the modulus the command
+/// asked for.  There is no field saying which: the type is what says
+/// it, and a UA answering a SABM cannot be read as agreement to
+/// anything else.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SabmeSent {
+pub struct Asking<M: Asked> {
     /// Connection attempts so far.
     pub(crate) retry_count: u8,
+    pub(crate) asked: PhantomData<M>,
 }
+
+/// SABM sent, awaiting UA or DM: modulo 8 when it comes up.
+pub type SabmSent = Asking<Sabm>;
+
+/// SABME sent, awaiting UA or DM: modulo 128 when it comes up.
+pub type SabmeSent = Asking<Sabme>;
 
 /// State 2: DISC sent, awaiting UA or DM.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1427,7 +1453,7 @@ impl TimerRecovery {
     /// On give-up, distinguishes:
     /// - Error T: no response to enquiry (peer silent)
     /// - Error U: extended peer busy (peer sent RNR, never cleared)
-    pub fn on_t1_expired(mut self, ctx: &LinkContext) -> TimerRecoveryT1Result {
+    pub fn on_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self> {
         if self.inner.retry_count >= ctx.params.max_retries {
             // Distinguish T (no response) from U (extended peer busy).
             let code = if self.inner.flow.tx_busy() {
@@ -1439,7 +1465,7 @@ impl TimerRecovery {
                 indications: vec![Indication::Error { code }],
                 ..Effects::EMPTY
             };
-            return TimerRecoveryT1Result::GiveUp(Disconnected, effects);
+            return Retry::GiveUp(Disconnected, effects);
         }
         self.inner.retry_count += 1;
         let rr = Frame::command_s(
@@ -1454,7 +1480,7 @@ impl TimerRecovery {
             timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1())),
             ..Effects::EMPTY
         };
-        TimerRecoveryT1Result::Retry(self, effects)
+        Retry::Again(self, effects)
     }
 
     /// RR/RNR response with F=1 — recovery complete, return to Connected.
@@ -1513,11 +1539,12 @@ impl TimerRecovery {
     }
 }
 
-/// Result of T1 expiry in TimerRecovery.
-pub enum TimerRecoveryT1Result {
-    /// Retry: send enquiry, stay in TimerRecovery.
-    Retry(TimerRecovery, Effects),
-    /// Give up: N2 retries exceeded.
+/// What T1 running out with something unanswered comes to: the same
+/// again from state `S`, or, at N2, giving up.
+pub enum Retry<S> {
+    /// Asked again, and T1 restarted.
+    Again(S, Effects),
+    /// N2 attempts and no answer.
     GiveUp(Disconnected, Effects),
 }
 
@@ -1736,11 +1763,17 @@ impl Disconnected {
             // The operator has already said what this station speaks,
             // so there is nothing to ask it.
             Version::V20 => ConnectRequestResult::Sabm(
-                SabmSent { retry_count: 0 },
+                SabmSent {
+                    retry_count: 0,
+                    asked: PhantomData,
+                },
                 ask(ctx, UnnumberedKind::Sabm),
             ),
             Version::V20Plus => ConnectRequestResult::Sabme(
-                SabmeSent { retry_count: 0 },
+                SabmeSent {
+                    retry_count: 0,
+                    asked: PhantomData,
+                },
                 ask(ctx, UnnumberedKind::Sabme),
             ),
         }
@@ -1968,7 +2001,13 @@ fn no_negotiation(ctx: &mut LinkContext) -> ConnectRequestResult {
         modulus: Modulus::Mod8,
         ..NegotiatedParams::v2_0_defaults()
     });
-    ConnectRequestResult::Sabm(SabmSent { retry_count: 0 }, ask(ctx, UnnumberedKind::Sabm))
+    ConnectRequestResult::Sabm(
+        SabmSent {
+            retry_count: 0,
+            asked: PhantomData,
+        },
+        ask(ctx, UnnumberedKind::Sabm),
+    )
 }
 
 impl XidSent {
@@ -1985,11 +2024,17 @@ impl XidSent {
         ctx.params = ctx.params.settled(ours.negotiate(&peer));
         match ctx.params.modulus {
             Modulus::Mod128 => ConnectRequestResult::Sabme(
-                SabmeSent { retry_count: 0 },
+                SabmeSent {
+                    retry_count: 0,
+                    asked: PhantomData,
+                },
                 ask(ctx, UnnumberedKind::Sabme),
             ),
             Modulus::Mod8 => ConnectRequestResult::Sabm(
-                SabmSent { retry_count: 0 },
+                SabmSent {
+                    retry_count: 0,
+                    asked: PhantomData,
+                },
                 ask(ctx, UnnumberedKind::Sabm),
             ),
         }
@@ -2079,79 +2124,33 @@ fn gave_up() -> (Disconnected, Effects) {
     )
 }
 
-impl SabmSent {
-    /// The peer's SABM while ours is out, at the same modulus.
-    pub fn on_peer_sabm(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
-        collided_alike(ctx, frame, Modulus::Mod8)
+impl<M: Asked> Asking<M> {
+    /// The peer's same command while ours is out: both come up at the
+    /// modulus it asks for, the UA answering its frame.
+    pub fn on_peer_same(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
+        collided_alike(ctx, frame, M::MODULUS)
     }
 
-    /// The peer's SABME while our SABM is out: different commands.
-    pub fn on_peer_sabme(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+    /// The peer's other command while ours is out: different commands.
+    pub fn on_peer_other(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         collided_differently(ctx, frame)
     }
 
-    /// UA received — the link is up at modulo 8.
+    /// UA received -- the link is up at the modulus asked for, 4.3.3.2
+    /// making the UA to a SABME acceptance of it.
     pub fn on_ua(self, ctx: &mut LinkContext, _frame: &Frame) -> (Connected, Effects) {
-        came_up(ctx, Modulus::Mod8, None)
+        came_up(ctx, M::MODULUS, None)
     }
 
-    /// DM received — the peer refuses the connection.  A SABM is the
-    /// least a station can be asked for, so there is nothing to fall
-    /// back to.
-    pub fn on_dm(self, ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
-        let effects = Effects {
-            timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-            indications: vec![Indication::Disconnect {
-                remote: ctx.remote_id,
-            }],
-            ..Effects::EMPTY
-        };
-        (Disconnected, effects)
-    }
-
-    /// FRMR received — an older implementation's way of saying DM.
-    pub fn on_frmr(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
-        self.on_dm(ctx, frame)
-    }
-
-    /// T1 expired — ask again, or give up at N2.
-    pub fn on_t1_expired(self, ctx: &LinkContext) -> SabmSentT1Result {
-        if self.retry_count >= ctx.params.max_retries {
-            let (next, effects) = gave_up();
-            return SabmSentT1Result::GiveUp(next, effects);
-        }
-        let next = SabmSent {
-            retry_count: self.retry_count + 1,
-        };
-        SabmSentT1Result::Retry(next, ask(ctx, UnnumberedKind::Sabm))
-    }
-}
-
-impl SabmeSent {
-    /// The peer's SABME while ours is out, at the same modulus.
-    pub fn on_peer_sabme(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
-        collided_alike(ctx, frame, Modulus::Mod128)
-    }
-
-    /// The peer's SABM while our SABME is out: different commands.
-    pub fn on_peer_sabm(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
-        collided_differently(ctx, frame)
-    }
-
-    /// UA received — the link is up at modulo 128, 4.3.3.2 making the
-    /// UA acceptance of it.
-    pub fn on_ua(self, ctx: &mut LinkContext, _frame: &Frame) -> (Connected, Effects) {
-        came_up(ctx, Modulus::Mod128, None)
-    }
-
-    /// DM received — the peer refuses the connection.
+    /// DM received -- the peer refuses the connection.
     ///
-    /// There is nothing to fall back to.  Either the XID response said
-    /// this station takes a SABME, in which case a DM to one is the
-    /// station refusing the call rather than the version, or the
-    /// operator said so with `v20+` and was wrong.  Asking again with
-    /// SABM would put a second modulus into a session that has already
-    /// settled one, which is what the fallback used to do
+    /// There is nothing to fall back to.  A SABM is the least a station
+    /// can be asked for.  A SABME went out because the XID response
+    /// said this station takes one, in which case a DM to it is the
+    /// station refusing the call rather than the version, or because
+    /// the operator said so with `v20+` and was wrong; asking again
+    /// with SABM would put a second modulus into a session that has
+    /// already settled one, which is what the fallback used to do
     /// ([ax25_collision.tla](/docs/formal/ax25_collision.tla)).
     pub fn on_dm(self, ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
         let effects = Effects {
@@ -2164,39 +2163,24 @@ impl SabmeSent {
         (Disconnected, effects)
     }
 
-    /// FRMR received while our SABME is out: an older implementation's
-    /// way of refusing what it cannot read, and the same answer.
+    /// FRMR received -- an older implementation's way of refusing what
+    /// it cannot read, and the same answer as a DM.
     pub fn on_frmr(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         self.on_dm(ctx, frame)
     }
 
-    /// T1 expired — ask again, or give up at N2.
-    pub fn on_t1_expired(self, ctx: &LinkContext) -> SabmeSentT1Result {
+    /// T1 expired -- ask again, or give up at N2.
+    pub fn on_t1_expired(self, ctx: &LinkContext) -> Retry<Self> {
         if self.retry_count >= ctx.params.max_retries {
             let (next, effects) = gave_up();
-            return SabmeSentT1Result::GiveUp(next, effects);
+            return Retry::GiveUp(next, effects);
         }
-        let next = SabmeSent {
+        let next = Self {
             retry_count: self.retry_count + 1,
+            asked: PhantomData,
         };
-        SabmeSentT1Result::Retry(next, ask(ctx, UnnumberedKind::Sabme))
+        Retry::Again(next, ask(ctx, M::KIND))
     }
-}
-
-/// Result of T1 expiry with a SABM out: ask again or give up.
-pub enum SabmSentT1Result {
-    /// Retry: the same SABM again.
-    Retry(SabmSent, Effects),
-    /// Give up: N2 attempts and no answer.
-    GiveUp(Disconnected, Effects),
-}
-
-/// Result of T1 expiry with a SABME out: ask again or give up.
-pub enum SabmeSentT1Result {
-    /// Retry: the same SABME again.
-    Retry(SabmeSent, Effects),
-    /// Give up: N2 attempts and no answer.
-    GiveUp(Disconnected, Effects),
 }
 
 // ---------------------------------------------------------------------------
@@ -2224,13 +2208,13 @@ impl AwaitingRelease {
     }
 
     /// T1 expired — retry DISC or give up.
-    pub fn on_t1_expired(self, ctx: &LinkContext) -> AwaitingReleaseT1Result {
+    pub fn on_t1_expired(self, ctx: &LinkContext) -> Retry<Self> {
         if self.retry_count >= ctx.params.max_retries {
             let effects = Effects {
                 indications: vec![Indication::Error { code: ErrorCode::H }],
                 ..Effects::EMPTY
             };
-            return AwaitingReleaseT1Result::GiveUp(Disconnected, effects);
+            return Retry::GiveUp(Disconnected, effects);
         }
         let disc = command_u(ctx, UnnumberedKind::Disc);
         let effects = Effects {
@@ -2241,16 +2225,8 @@ impl AwaitingRelease {
         let next = AwaitingRelease {
             retry_count: self.retry_count + 1,
         };
-        AwaitingReleaseT1Result::Retry(next, effects)
+        Retry::Again(next, effects)
     }
-}
-
-/// Result of T1 expiry in AwaitingRelease: retry or give up.
-pub enum AwaitingReleaseT1Result {
-    /// Retry: resend DISC, stay in AwaitingRelease.
-    Retry(AwaitingRelease, Effects),
-    /// Give up: N2 retries exceeded.
-    GiveUp(Disconnected, Effects),
 }
 
 // ---------------------------------------------------------------------------
@@ -2784,7 +2760,13 @@ mod tests {
             panic!("v20 opens with SABM");
         };
 
-        assert_eq!(state, SabmSent { retry_count: 0 });
+        assert_eq!(
+            state,
+            SabmSent {
+                retry_count: 0,
+                asked: PhantomData,
+            }
+        );
         let [ref frame] = effects.transmit[..] else {
             panic!("expected Send");
         };
@@ -2806,7 +2788,13 @@ mod tests {
             panic!("v20+ opens with SABME");
         };
 
-        assert_eq!(state, SabmeSent { retry_count: 0 });
+        assert_eq!(
+            state,
+            SabmeSent {
+                retry_count: 0,
+                asked: PhantomData,
+            }
+        );
         let [ref frame] = effects.transmit[..] else {
             panic!("expected Send");
         };
@@ -3011,7 +2999,10 @@ mod tests {
     #[test]
     fn awaiting_mod128_on_ua_connects() {
         let mut ctx = test_ctx();
-        let state = SabmeSent { retry_count: 0 };
+        let state = SabmeSent {
+            retry_count: 0,
+            asked: PhantomData,
+        };
         let (connected, effects) = state.on_ua(&mut ctx, &ua_frame());
 
         assert_eq!(connected.modulus(), Modulus::Mod128);
@@ -3030,7 +3021,10 @@ mod tests {
     #[test]
     fn awaiting_mod8_on_ua_connects() {
         let mut ctx = test_ctx();
-        let state = SabmSent { retry_count: 2 };
+        let state = SabmSent {
+            retry_count: 2,
+            asked: PhantomData,
+        };
         let (connected, effects) = state.on_ua(&mut ctx, &ua_frame());
 
         assert_eq!(connected.modulus(), Modulus::Mod8);
@@ -3046,7 +3040,11 @@ mod tests {
         // Nothing falls back here.  Either the XID response said this
         // station takes a SABME, so a DM to one refuses the call rather
         // than the version, or the operator said v20+ and was wrong.
-        let (next, effects) = SabmeSent { retry_count: 0 }.on_dm(&ctx, &dm_frame());
+        let (next, effects) = SabmeSent {
+            retry_count: 0,
+            asked: PhantomData,
+        }
+        .on_dm(&ctx, &dm_frame());
         assert_eq!(next, Disconnected);
         assert_eq!(
             effects,
@@ -3067,19 +3065,30 @@ mod tests {
             UnnumberedKind::Frmr,
             Final::Final,
         );
-        let (next, from_frmr) = SabmeSent { retry_count: 0 }.on_frmr(&ctx, &frmr);
+        let (next, from_frmr) = SabmeSent {
+            retry_count: 0,
+            asked: PhantomData,
+        }
+        .on_frmr(&ctx, &frmr);
         assert_eq!(next, Disconnected);
         assert_eq!(from_frmr, effects, "the same answer, said another way");
 
         // And a peer that will not take a SABM has refused it too.
-        let (next, _) = SabmSent { retry_count: 0 }.on_frmr(&ctx, &frmr);
+        let (next, _) = SabmSent {
+            retry_count: 0,
+            asked: PhantomData,
+        }
+        .on_frmr(&ctx, &frmr);
         assert_eq!(next, Disconnected);
     }
 
     #[test]
     fn a_dm_to_our_sabm_is_the_peer_refusing() {
         let ctx = test_ctx();
-        let state = SabmSent { retry_count: 0 };
+        let state = SabmSent {
+            retry_count: 0,
+            asked: PhantomData,
+        };
         let result = state.on_dm(&ctx, &dm_frame());
 
         // The peer said no.  That is a disconnect the peer began, not
@@ -3102,10 +3111,13 @@ mod tests {
     fn awaiting_t1_retries_when_under_n2() {
         let ctx = test_ctx();
         let t1 = ctx.timing.t1();
-        let state = SabmeSent { retry_count: 0 };
+        let state = SabmeSent {
+            retry_count: 0,
+            asked: PhantomData,
+        };
         let result = state.on_t1_expired(&ctx);
 
-        let SabmeSentT1Result::Retry(next, effects) = result else {
+        let Retry::Again(next, effects) = result else {
             panic!("expected Retry");
         };
         assert_eq!(next.retry_count, 1);
@@ -3155,7 +3167,13 @@ mod tests {
         else {
             panic!("expected the SABM");
         };
-        assert_eq!(next, SabmSent { retry_count: 0 });
+        assert_eq!(
+            next,
+            SabmSent {
+                retry_count: 0,
+                asked: PhantomData,
+            }
+        );
         assert_eq!(
             ctx.params.modulus,
             Modulus::Mod8,
@@ -3213,7 +3231,13 @@ mod tests {
             let ConnectRequestResult::Sabm(next, effects) = result else {
                 panic!("expected the SABM for {kind:?}");
             };
-            assert_eq!(next, SabmSent { retry_count: 0 });
+            assert_eq!(
+                next,
+                SabmSent {
+                    retry_count: 0,
+                    asked: PhantomData,
+                }
+            );
             assert_eq!(ctx.params.modulus, Modulus::Mod8);
             let [ref frame] = effects.transmit[..] else {
                 panic!("expected Send");
@@ -3245,7 +3269,13 @@ mod tests {
         else {
             panic!("both said modulo 128, so the connection is made with SABME");
         };
-        assert_eq!(next, SabmeSent { retry_count: 0 });
+        assert_eq!(
+            next,
+            SabmeSent {
+                retry_count: 0,
+                asked: PhantomData,
+            }
+        );
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
         let [ref frame] = effects.transmit[..] else {
             panic!("expected Send");
@@ -3278,7 +3308,13 @@ mod tests {
         else {
             panic!("modulo 8 is what they agreed to");
         };
-        assert_eq!(next, SabmSent { retry_count: 0 });
+        assert_eq!(
+            next,
+            SabmSent {
+                retry_count: 0,
+                asked: PhantomData,
+            }
+        );
         assert_eq!(ctx.params.modulus, Modulus::Mod8);
     }
 
@@ -3287,10 +3323,11 @@ mod tests {
         let ctx = test_ctx();
         let state = SabmeSent {
             retry_count: ctx.params.max_retries,
+            asked: PhantomData,
         };
         let result = state.on_t1_expired(&ctx);
 
-        let SabmeSentT1Result::GiveUp(next, effects) = result else {
+        let Retry::GiveUp(next, effects) = result else {
             panic!("expected GiveUp");
         };
         assert_eq!(next, Disconnected);
@@ -3331,7 +3368,7 @@ mod tests {
         let state = AwaitingRelease { retry_count: 0 };
         let result = state.on_t1_expired(&ctx);
 
-        let AwaitingReleaseT1Result::Retry(next, effects) = result else {
+        let Retry::Again(next, effects) = result else {
             panic!("expected Retry");
         };
         assert_eq!(next.retry_count, 1);
@@ -3360,7 +3397,7 @@ mod tests {
         };
         let result = state.on_t1_expired(&ctx);
 
-        let AwaitingReleaseT1Result::GiveUp(next, effects) = result else {
+        let Retry::GiveUp(next, effects) = result else {
             panic!("expected GiveUp");
         };
         assert_eq!(next, Disconnected);
@@ -4574,7 +4611,7 @@ mod tests {
         let tr = TimerRecovery { inner: conn };
         let result = tr.on_t1_expired(&ctx);
 
-        let TimerRecoveryT1Result::Retry(next, effects) = result else {
+        let Retry::Again(next, effects) = result else {
             panic!("expected Retry");
         };
         assert_eq!(next.inner.retry_count, 1);
@@ -4608,7 +4645,7 @@ mod tests {
         let tr = TimerRecovery { inner: conn };
         let result = tr.on_t1_expired(&ctx);
 
-        let TimerRecoveryT1Result::GiveUp(next, effects) = result else {
+        let Retry::GiveUp(next, effects) = result else {
             panic!("expected GiveUp");
         };
         assert_eq!(next, Disconnected);
@@ -4628,7 +4665,7 @@ mod tests {
         let tr = TimerRecovery { inner: conn };
         let result = tr.on_t1_expired(&ctx);
 
-        let TimerRecoveryT1Result::GiveUp(next, effects) = result else {
+        let Retry::GiveUp(next, effects) = result else {
             panic!("expected GiveUp");
         };
         assert_eq!(next, Disconnected);
@@ -4841,7 +4878,10 @@ mod tests {
             NegotiatedParams::defaults_at(Modulus::Mod128),
             std::num::NonZeroU32::new(1200).unwrap(),
         );
-        let awaiting = SabmeSent { retry_count: 0 };
+        let awaiting = SabmeSent {
+            retry_count: 0,
+            asked: PhantomData,
+        };
         let sabme = Frame::command_u(
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
@@ -4852,7 +4892,7 @@ mod tests {
         // Both called at once, at the same modulus: the request we
         // answer is the link, so our own is abandoned rather than
         // retransmitted into a station that is already up.
-        let (mut connected, effects) = awaiting.on_peer_sabme(&mut ctx, &sabme);
+        let (mut connected, effects) = awaiting.on_peer_same(&mut ctx, &sabme);
         assert_eq!(
             effects.indications,
             vec![Indication::ConnectConfirm],
@@ -4874,14 +4914,17 @@ mod tests {
         // At another modulus the two asked each other for different
         // things: section 6.3.6.2 has both ends enter the disconnected
         // state and send DM, so our own request goes with it.
-        let awaiting = SabmeSent { retry_count: 0 };
+        let awaiting = SabmeSent {
+            retry_count: 0,
+            asked: PhantomData,
+        };
         let sabm = Frame::command_u(
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
             UnnumberedKind::Sabm,
             Poll::Poll,
         );
-        let (Disconnected, effects) = awaiting.on_peer_sabm(&ctx, &sabm);
+        let (Disconnected, effects) = awaiting.on_peer_other(&ctx, &sabm);
         let [answer] = &effects.transmit[..] else {
             panic!("an answer");
         };
@@ -4914,7 +4957,10 @@ mod tests {
             NegotiatedParams::defaults_at(Modulus::Mod8),
             std::num::NonZeroU32::new(1200).unwrap(),
         );
-        let awaiting = SabmSent { retry_count: 1 };
+        let awaiting = SabmSent {
+            retry_count: 1,
+            asked: PhantomData,
+        };
         let sabm = Frame::command_u(
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
@@ -4922,7 +4968,7 @@ mod tests {
             Poll::Poll,
         );
 
-        let (mut connected, effects) = awaiting.on_peer_sabm(&mut ctx, &sabm);
+        let (mut connected, effects) = awaiting.on_peer_same(&mut ctx, &sabm);
         assert_eq!(
             effects.indications,
             vec![Indication::ConnectConfirm],
