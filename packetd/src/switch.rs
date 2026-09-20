@@ -61,6 +61,16 @@ pub(crate) struct Identity {
 }
 
 impl Identity {
+    /// A caller on the loopback, which belongs to no port: the call
+    /// is served here, so there is no port it is placed from, and the
+    /// caller keeps their own callsign for the far end to see.
+    pub(crate) fn on_loopback(id: station::Id) -> Self {
+        Self {
+            id,
+            port: port::LOCAL,
+        }
+    }
+
     pub(crate) fn id(&self) -> station::Id {
         self.id
     }

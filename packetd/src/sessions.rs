@@ -1116,13 +1116,23 @@ impl Sessions for Service {
         };
         // The source is an address of this station, or, on a port the
         // call names, an operator's callsign the call is placed for.
-        // With no port named, only this station's addresses say which.
         let local = match (self.switch.identity(src, named), named) {
             (Some(ours), _) => ours,
             (None, Some(port)) => match self.switch.operator(src, port) {
                 Some(operator) => operator,
                 None => return refused(FailureReason::NoSuchPort, format!("no port {port}")),
             },
+            // A call to an address we answer at is served over the
+            // loopback, where there is no port for a source to belong
+            // to.  It is placed for whoever asked, under their own
+            // callsign, which is what the far end wants to know.
+            (None, None)
+                if self
+                    .switch
+                    .answers_at(&crate::listener::Address::Station(dst)) =>
+            {
+                crate::switch::Identity::on_loopback(src)
+            }
             (None, None) => {
                 return refused(
                     FailureReason::NoSuchPort,
