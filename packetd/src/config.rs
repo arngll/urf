@@ -16,7 +16,7 @@ use protocol::hamaddr::HamAddr;
 use protocol::netrom::routing::{Alias, Quality};
 use protocol::netrom::transport::Window;
 use protocol::rose::address::RoseAddress;
-use protocol::rose::neighbour::MaxCalls;
+use protocol::rose::neighbor::MaxCalls;
 use protocol::rose::route::Mask;
 use protocol::station;
 
@@ -437,10 +437,10 @@ impl ArngllSecurity {
 /// A port's NET/ROM policy: the `netrom` block in a port block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PortNetrom {
-    /// Whether NODES broadcasts go out on this port and neighbours are
+    /// Whether NODES broadcasts go out on this port and neighbors are
     /// learned on it.  Default true where the node does NET/ROM.
     pub(crate) enabled: bool,
-    /// What a neighbour first heard on this port is worth; the node's
+    /// What a neighbor first heard on this port is worth; the node's
     /// `quality` when unset.
     pub(crate) quality: Option<Quality>,
     /// Whether routes heard on this port are rescaled by what the far
@@ -458,9 +458,9 @@ impl Default for PortNetrom {
     }
 }
 
-/// A configured neighbour: `route "CALL" port=N quality=Q` in the
+/// A configured neighbor: `route "CALL" port=N quality=Q` in the
 /// `netrom` block.  Locked: never aged out, derated, or replaced.
-/// With `inp3=#true`, an INP3 neighbour: its link is placed at start
+/// With `inp3=#true`, an INP3 neighbor: its link is placed at start
 /// and measured.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StaticRoute {
@@ -477,11 +477,11 @@ pub(crate) struct Inp3Config {
     pub(crate) max_hops: u8,
     /// Routes slower than this are not taken.  Default 90 s.
     pub(crate) max_rtt: Duration,
-    /// Between RTT measurements of a neighbour.  Default 240 s.
+    /// Between RTT measurements of a neighbor.  Default 240 s.
     pub(crate) rtt_interval: Duration,
     /// How long a reflection is waited for.  Default 60 s.
     pub(crate) rtt_timeout: Duration,
-    /// Unanswered measurements before a neighbour is lost.  Default 2.
+    /// Unanswered measurements before a neighbor is lost.  Default 2.
     pub(crate) rtt_retries: u8,
     /// Between tellings of routes that got worse.  Default 10 s.
     pub(crate) negative_delay: Duration,
@@ -521,7 +521,7 @@ pub(crate) struct NetromConfig {
     /// link and expects NET/ROM on it -- so a node that is also to be
     /// reachable as a plain station wants the two kept apart.
     pub(crate) callsign: Option<station::Id>,
-    /// What a neighbour first heard is worth, on a port that does not
+    /// What a neighbor first heard is worth, on a port that does not
     /// say otherwise.
     pub(crate) quality: Quality,
     /// NODES broadcast interval (config value is in seconds, not ms like AX.25 timers).
@@ -539,7 +539,7 @@ pub(crate) struct NetromConfig {
     /// How long a circuit's acknowledgment waits for a frame to ride
     /// on.  Default 1000 ms.
     pub(crate) ack_delay: Duration,
-    /// Configured neighbours.
+    /// Configured neighbors.
     pub(crate) routes: Vec<StaticRoute>,
     /// INP3, where the node does it.
     pub(crate) inp3: Option<Inp3Config>,
@@ -554,17 +554,17 @@ pub(crate) struct RoseConfig {
     pub(crate) routes: Vec<RoseRoute>,
     /// The call's timers and window.
     pub(crate) params: protocol::rose::state::Params,
-    /// How many calls a neighbour link holds at once.
+    /// How many calls a neighbor link holds at once.
     pub(crate) max_calls: MaxCalls,
 }
 
 /// A static ROSE route: addresses whose first `mask` digits are the
-/// prefix's are reached through `neighbour` on `port`.
+/// prefix's are reached through `neighbor` on `port`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RoseRoute {
     pub(crate) prefix: RoseAddress,
     pub(crate) mask: Mask,
-    pub(crate) neighbour: station::Id,
+    pub(crate) neighbor: station::Id,
     pub(crate) port: port::Id,
 }
 
@@ -579,7 +579,7 @@ impl RoseConfig {
                 route.prefix,
                 route.mask,
                 protocol::netrom::routing::Via {
-                    id: route.neighbour,
+                    id: route.neighbor,
                     port: route.port,
                 },
             );
@@ -835,7 +835,7 @@ impl Config {
         let peers = parse_peers(doc)?;
 
         // The NET/ROM node's callsign must be one a port answers on:
-        // it goes out in the NODES broadcasts, and a neighbour reaches
+        // it goes out in the NODES broadcasts, and a neighbor reaches
         // the node by placing an AX.25 link to the callsign it was
         // advertised at, so one no port answers on would be advertised
         // to the whole network and take no link.
@@ -1722,7 +1722,7 @@ fn parse_rose(
                     node: "rose route".into(),
                     field: "via",
                 })?;
-        let neighbour = station::Id::try_from(via).map_err(|e| ConfigError::InvalidValue {
+        let neighbor = station::Id::try_from(via).map_err(|e| ConfigError::InvalidValue {
             node: "rose route".into(),
             field: "via",
             value: via.to_owned(),
@@ -1732,7 +1732,7 @@ fn parse_rose(
         routes.push(RoseRoute {
             prefix,
             mask,
-            neighbour,
+            neighbor,
             port,
         });
     }
@@ -2698,13 +2698,13 @@ port \"vhf-il2p\" {{
                 RoseRoute {
                     prefix: RoseAddress::parse_str("2080000000").unwrap(),
                     mask: Mask::new(4).unwrap(),
-                    neighbour: station::Id::try_from("VK2RZA").unwrap(),
+                    neighbor: station::Id::try_from("VK2RZA").unwrap(),
                     port: port::num(1),
                 },
                 RoseRoute {
                     prefix: RoseAddress::parse_str("3020123456").unwrap(),
                     mask: Mask::new(6).unwrap(),
-                    neighbour: station::Id::try_from("VK3ABC").unwrap(),
+                    neighbor: station::Id::try_from("VK3ABC").unwrap(),
                     port: port::num(2),
                 },
             ]

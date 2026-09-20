@@ -3,7 +3,7 @@
 //! Where a ROSE address is reached: the static routes.
 //!
 //! A route is an X.121 address prefix, so many digits of it (the
-//! mask), and the neighbours it is reached through, in the order to
+//! mask), and the neighbors it is reached through, in the order to
 //! try them (Linux `net/rose/rose_route.c`, `rose_get_neigh`).  The
 //! longest prefix that matches wins.  Transit switching, a call
 //! through this node to another, is a follow-up.
@@ -30,12 +30,12 @@ impl Mask {
 }
 
 /// A route: the addresses whose first `mask` digits are `prefix`'s
-/// are reached through `neighbours`.
+/// are reached through `neighbors`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route<N> {
     pub prefix: RoseAddress,
     pub mask: Mask,
-    pub neighbours: Vec<N>,
+    pub neighbors: Vec<N>,
 }
 
 /// The static routes, longest mask first.
@@ -51,15 +51,15 @@ impl<N> Default for Routes<N> {
 }
 
 impl<N: PartialEq> Routes<N> {
-    /// Reach `prefix` under `mask` digits through `neighbour`; a
+    /// Reach `prefix` under `mask` digits through `neighbor`; a
     /// route already there for that prefix and mask gains the
-    /// neighbour, after those it has.
-    pub fn add(&mut self, prefix: RoseAddress, mask: Mask, neighbour: N) {
+    /// neighbor, after those it has.
+    pub fn add(&mut self, prefix: RoseAddress, mask: Mask, neighbor: N) {
         if let Some(route) = self.routes.iter_mut().find(|r| {
             r.mask == mask && r.prefix.digits()[..mask.digits()] == prefix.digits()[..mask.digits()]
         }) {
-            if !route.neighbours.contains(&neighbour) {
-                route.neighbours.push(neighbour);
+            if !route.neighbors.contains(&neighbor) {
+                route.neighbors.push(neighbor);
             }
             return;
         }
@@ -69,19 +69,19 @@ impl<N: PartialEq> Routes<N> {
             Route {
                 prefix,
                 mask,
-                neighbours: vec![neighbour],
+                neighbors: vec![neighbor],
             },
         );
     }
 
-    /// The neighbours `address` is reached through, best route first,
+    /// The neighbors `address` is reached through, best route first,
     /// each in the order given.
-    pub fn neighbours_for(&self, address: &RoseAddress) -> impl Iterator<Item = &N> {
+    pub fn neighbors_for(&self, address: &RoseAddress) -> impl Iterator<Item = &N> {
         let digits = address.digits();
         self.routes
             .iter()
             .filter(move |r| r.prefix.digits()[..r.mask.digits()] == digits[..r.mask.digits()])
-            .flat_map(|r| r.neighbours.iter())
+            .flat_map(|r| r.neighbors.iter())
     }
 
     /// Every route, longest mask first.
@@ -110,7 +110,7 @@ mod tests {
     }
 
     #[test]
-    fn the_longest_prefix_wins_and_neighbours_come_in_the_order_given() {
+    fn the_longest_prefix_wins_and_neighbors_come_in_the_order_given() {
         let mut routes: Routes<&str> = Routes::default();
         routes.add(x121("2080000000"), mask(4), "VK2DOT");
         routes.add(x121("2080930000"), mask(6), "VK3XX");
@@ -118,19 +118,19 @@ mod tests {
         routes.add(x121("0000000000"), mask(0), "GATE");
         assert_eq!(
             routes
-                .neighbours_for(&x121("2080931214"))
+                .neighbors_for(&x121("2080931214"))
                 .collect::<Vec<_>>(),
             vec![&"VK3XX", &"VK4YY", &"VK2DOT", &"GATE"]
         );
         assert_eq!(
             routes
-                .neighbours_for(&x121("2080123456"))
+                .neighbors_for(&x121("2080123456"))
                 .collect::<Vec<_>>(),
             vec![&"VK2DOT", &"GATE"]
         );
         assert_eq!(
             routes
-                .neighbours_for(&x121("3020123456"))
+                .neighbors_for(&x121("3020123456"))
                 .collect::<Vec<_>>(),
             vec![&"GATE"]
         );
@@ -141,14 +141,14 @@ mod tests {
     }
 
     #[test]
-    fn a_neighbour_given_twice_for_one_route_is_there_once() {
+    fn a_neighbor_given_twice_for_one_route_is_there_once() {
         let mut routes: Routes<&str> = Routes::default();
         routes.add(x121("2080000000"), mask(4), "VK2DOT");
         routes.add(x121("2080999999"), mask(4), "VK2DOT");
         assert_eq!(routes.iter().count(), 1);
         assert_eq!(
             routes
-                .neighbours_for(&x121("2080000001"))
+                .neighbors_for(&x121("2080000001"))
                 .collect::<Vec<_>>(),
             vec![&"VK2DOT"]
         );

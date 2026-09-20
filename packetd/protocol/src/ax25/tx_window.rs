@@ -666,7 +666,7 @@ mod tests {
         // NET/ROM rides on PID 0xCF and text on 0xF0, and one link
         // has both on it at once.  A frame sent again is the same
         // frame: were the retransmission to write 0xF0 over 0xCF, a
-        // neighbour's circuit traffic would arrive at the far end's
+        // neighbor's circuit traffic would arrive at the far end's
         // text service instead of its router.
         let mut tw = TransmitWindow::new(4, Modulus::Mod8);
         tw.send(

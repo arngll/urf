@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-//! The link to a ROSE neighbour: restarted before it is used, and the
+//! The link to a ROSE neighbor: restarted before it is used, and the
 //! logical channels on it.
 //!
-//! Nothing goes to a neighbour until the link is restarted: RESTART
+//! Nothing goes to a neighbor until the link is restarted: RESTART
 //! REQUEST on channel 0, answered by RESTART CONFIRMATION, or the
-//! neighbour's own request, which is confirmed (Linux
+//! neighbor's own request, which is confirmed (Linux
 //! `net/rose/rose_link.c`).  Packets for calls wait meanwhile and go
 //! when it is.  T0 sends the request again.  The side that asked is
 //! the DTE and numbers its channels from the top; the side that
@@ -23,10 +23,10 @@ use crate::timers::TimerChange;
 /// Linux's T0: RESTART REQUEST again after this long unanswered.
 pub const T0: Duration = Duration::from_secs(180);
 
-/// How many virtual calls a neighbour link may hold at once: its
+/// How many virtual calls a neighbor link may hold at once: its
 /// channels are numbered 1 to this.  The LCI field allows 4095, the
 /// default; Linux allowed 50 (`ROSE_DEFAULT_MAXVC`), which `LINUX`
-/// names for a node that wants its behaviour.
+/// names for a node that wants its behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MaxCalls(u16);
 
@@ -72,19 +72,19 @@ pub struct Effects {
     pub t0: Option<TimerChange>,
 }
 
-/// The link to one neighbour.
+/// The link to one neighbor.
 #[derive(Debug, Default)]
-pub struct Neighbour {
+pub struct Neighbor {
     max_calls: MaxCalls,
     restarted: bool,
-    /// We answered the neighbour's DTE-originated request: number
+    /// We answered the neighbor's DTE-originated request: number
     /// channels from the bottom.
     dce: bool,
     t0_running: bool,
     waiting: VecDeque<Packet>,
 }
 
-impl Neighbour {
+impl Neighbor {
     /// A link that holds up to `max_calls` calls.
     pub fn new(max_calls: MaxCalls) -> Self {
         Self {
@@ -136,7 +136,7 @@ impl Neighbour {
         out
     }
 
-    /// A packet on channel 0: the neighbour's restart, or its answer
+    /// A packet on channel 0: the neighbor's restart, or its answer
     /// to ours.  What waited goes once the link is restarted.
     pub fn on_channel_zero(&mut self, packet: &Packet) -> Effects {
         let mut out = Effects::default();
@@ -216,8 +216,8 @@ mod tests {
 
     #[test]
     fn nothing_goes_until_the_link_is_restarted_and_then_what_waited_goes() {
-        let mut a = Neighbour::default();
-        let mut b = Neighbour::default();
+        let mut a = Neighbor::default();
+        let mut b = Neighbor::default();
         let asked = a.send(call_accepted(1));
         assert!(matches!(
             asked.transmit[0].body,
@@ -242,14 +242,14 @@ mod tests {
     #[test]
     fn the_dte_numbers_channels_from_the_top_and_the_dce_from_the_bottom() {
         assert_eq!(
-            Neighbour::default().new_lci(|_| false),
+            Neighbor::default().new_lci(|_| false),
             Lci::try_from(4095).ok(),
             "the whole LCI field unless told less"
         );
         assert_eq!(MaxCalls::try_from(0), Err(BadMaxCalls(0)));
         assert_eq!(MaxCalls::try_from(4096), Err(BadMaxCalls(4096)));
-        let mut a = Neighbour::new(MaxCalls::LINUX);
-        let mut b = Neighbour::new(MaxCalls::LINUX);
+        let mut a = Neighbor::new(MaxCalls::LINUX);
+        let mut b = Neighbor::new(MaxCalls::LINUX);
         let asked = a.restart();
         let _ = b.on_channel_zero(&asked.transmit[0]);
         assert_eq!(a.new_lci(|_| false), Lci::try_from(50).ok());
@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn t0_asks_again_and_a_lost_link_forgets_what_waited() {
-        let mut a = Neighbour::default();
+        let mut a = Neighbor::default();
         let _ = a.send(call_accepted(1));
         let again = a.t0_expired();
         assert!(matches!(

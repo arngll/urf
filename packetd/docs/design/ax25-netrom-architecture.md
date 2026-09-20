@@ -534,7 +534,7 @@ keep those (`NegotiatedParams::settled`, ukza-buu).
 Per-link state: each data-link instance tracks its negotiated parameters
 independently.  Some peers may be v2.2, others v2.0 simultaneously.
 
-This handshake is modelled in `docs/formal/ax25_negotiation.tla`,
+This handshake is modeled in `docs/formal/ax25_negotiation.tla`,
 which the state machine must keep agreeing with; the data transfer it
 leads to is `ax25_connected.tla`, checked at both moduli
 (`ax25_connected.cfg`, `ax25_connected_mod128.cfg`).
@@ -632,7 +632,7 @@ candidate moduli in one session.
 
 Taking the peer's request departs from the SDL's state 2, which
 keeps our own request outstanding, so the three candidate
-behaviours were compared in
+behaviors were compared in
 [ax25_collision.tla](/docs/formal/ax25_collision.tla) before the
 code changed: keep ours out and let T1 send it again, take the
 request we answered, or take it at T1 instead.  Only taking it
@@ -640,7 +640,7 @@ brings the pair up after a lost SABM(E) with no T1 expiry, and none of the three
 reset follows a loss or a T1.  Two ukza whose first SABME is lost
 took a full T1 to come up, one's link waiting on the other's retry,
 and come up at once now
-(`two_inp3_neighbours_come_up_when_the_first_sabme_is_lost`, six
+(`two_inp3_neighbors_come_up_when_the_first_sabme_is_lost`, six
 seconds to a fifth of one).
 
 Disconnecting on the mismatched collision has a price the model can
@@ -815,7 +815,7 @@ FI (0x82) + GI (0x80) + 2-byte group length + PI/PL/PV tuples.
 - Retries (PI 0x0A): N2
 
 `XidParams::negotiate(&self, peer)` produces `NegotiatedParams` using:
-- Sizes: min(ours, theirs) — honour receiver limits
+- Sizes: min(ours, theirs) — honor receiver limits
 - Capabilities: intersection — both must support
 - Timer/retries: max — use the more conservative value
 
@@ -1233,18 +1233,18 @@ nothing more.
   decode; `fragments(paclen)` splits into UI frame bodies of at most
   `(paclen - 7) / 21` entries, and at least one frame, so an empty
   broadcast says the node is alive.
-- A neighbour is named by `Via { id, port }`; the same station on two
-  ports is two neighbours.  A `Neighbor` holds our quality to it (the
+- A neighbor is named by `Via { id, port }`; the same station on two
+  ports is two neighbors.  A `Neighbor` holds our quality to it (the
   port's when first heard), a lock, and `other_end`: what it thinks its
   link to us is worth.
 - A `Destination` holds an alias, a lock, an `active` flag the router
   sets while a circuit to it is open, and at most three routes best
   first.  A route heard through
-  the same neighbour refreshes; a new one fills a free slot or replaces
+  the same neighbor refreshes; a new one fills a free slot or replaces
   the worst unlocked route when better.
 
 Arithmetic (LinBPQ L3Code.c): a route advertised at `q` through a
-neighbour of quality `n` is worth `(n * q + 128) / 256`.  For an
+neighbor of quality `n` is worth `(n * q + 128) / 256`.  For an
 indirect route (next hop not the sender itself) 255 is taken as 254,
 so a minimum quality of 255 admits only a node's own applications;
 the best indirect quality heard raises `other_end`, and on a port that
@@ -1254,14 +1254,14 @@ callsign, once.  An entry whose next hop is us is a loop and is a
 withdrawal; an entry for us is skipped; our own broadcast heard again
 is ignored.
 
-Logic (ubpq): the sender becomes a neighbour and a destination through
+Logic (ubpq): the sender becomes a neighbor and a destination through
 itself; the minimum quality gate lets withdrawals through; a
 withdrawal of what we never had is nothing; a locked destination
 learns its alias and nothing else; a full table evicts the worst
 unlocked, inactive destination (one with no routes first) or takes
 nothing.  `age()` steps every unlocked route's obsolescence down and
 forgets a destination with no routes unless it is active.
-`link_lost(via)` derates the neighbour and every unlocked route
+`link_lost(via)` derates the neighbor and every unlocked route
 through it to two thirds, never below 1, so another way is preferred
 until NODES restores this one.  `nodes_for(port, paclen)` advertises
 each destination's best route at or above the minimum quality, a route
@@ -1269,7 +1269,7 @@ on the same port at 230/256 of itself.  `route(frame)` is `Local`,
 `Forward { via, frame }` one hop older, `Expired`, or `NoRoute`; the
 frame's origin becomes a destination with no routes so what it says
 later has a home.  `lock(via, quality)` is a configured route:
-neighbour and destination locked, never aged, derated, or replaced.
+neighbor and destination locked, never aged, derated, or replaced.
 `advertise(callsign, alias, quality)` is an application of the node's
 own: advertised as reached through the node at that quality, local to
 `route`, and never learned about from NODES; `withdraw` takes it back.
@@ -1279,23 +1279,23 @@ INP3 routes (ukza-1a2.2) live beside the NET/ROM ones.  A
 `Neighbor` whose interlink is measured has a `Peer` with our
 transport time to it and the limits it stated.  `hop(destination)`
 is the way there, INP3's word before NET/ROM's, and `route` uses it.
-`interlink(via, peer, port)` makes a neighbour an INP3 one;
+`interlink(via, peer, port)` makes a neighbor an INP3 one;
 `heard_rif(from, rif)` takes each RIP as a route through `from` with
 our transport time added, within `Inp3Params` (max hops, max time),
 a negative RIP taking every unlocked route through `from` away, the
-NET/ROM one included, since it is the neighbour's own word that it
+NET/ROM one included, since it is the neighbor's own word that it
 cannot reach the node; `rifs_for(to, telling,
-paclen)` is what to tell a neighbour, `Everything` (our node and
+paclen)` is what to tell a neighbor, `Everything` (our node and
 applications at hops 1 and time 1, then every best route) for a new
 interlink and the periodic refresh, `New`, `Negative` and `Positive`
 by LinBPQ's thresholds (a change of 3 ticks and 120 or 80 percent
 of what was last told), never a route back the way it came (split
 horizon, which the spec allows in place of poison reverse), never
-the neighbour itself, and never a route past the neighbour's own
+the neighbor itself, and never a route past the neighbor's own
 limits, a negative route going at the horizon with 31 hops.
 `forget_negative` drops what was told as negative; `interlink_lost`
 keeps each lost best route at the horizon until then;
-`transport_changed` moves every route through a neighbour with its
+`transport_changed` moves every route through a neighbor with its
 transport time.  A NODES broadcast says an INP3-only destination at
 `inp3_quality` (LinBPQ's inp3_tt2qual: 254 less a twentieth of the
 time, and never more than 254 less the hops).
@@ -1320,18 +1320,18 @@ LinBPQ's (BPQINP3.c), which is what the network runs.
   in 10 ms), the alias, `LEVEL3_V2.1 `, nine bytes of software, and
   twenty of flags (`$N` INP capable, `$M` max RTT, `$H` max hops,
   `$I` IP).  It goes as a NET/ROM Information frame (opcode 0x05,
-  circuit 0/0, TTL 2) to `L3RTT`, and the neighbour reflects it
+  circuit 0/0, TTL 2) to `L3RTT`, and the neighbor reflects it
   unchanged with the TTL down by one.  The opcode 0x00 family is
   TheNet's, not this.
-- **`Probe`**: one neighbour's measurement, sans-IO with an injected
+- **`Probe`**: one neighbor's measurement, sans-IO with an injected
   clock.  A message goes at once and then every interval; one
   unanswered within the timeout goes again up to the retries, then
-  the neighbour is `Lost` and measuring starts over after the
+  the neighbor is `Lost` and measuring starts over after the
   interval.  The first reflection establishes the interlink; each
   gives RTT (never 0), SRTT by LinBPQ's 80/20, and the transport
   time, half the SRTT and never 0; a change of more than 100 ms since
   routes were last told is `Measured::Changed`.  A round trip over
-  `max_rtt` is not believed.  The neighbour's own message says its
+  `max_rtt` is not believed.  The neighbor's own message says its
   SRTT (kept when under the horizon), alias, software and flags.
 
 How the router uses it, hops, triggered updates and poison reverse are
@@ -1427,7 +1427,7 @@ Byte 2: Packet type identifier
   - `ResetRequest { cause, diagnostic }` — reset virtual circuit
   - `ResetConfirmation`
   - `RestartRequest { cause, diagnostic }` — on LCI 0, every call to
-    the neighbour is cleared
+    the neighbor is cleared
   - `RestartConfirmation`
   - `Data { ns, nr, q, more, data }` — user data with sequence numbers
   - `Rr { nr }` — receiver ready
@@ -1467,7 +1467,7 @@ the block, the call user data.
 
 One virtual call, `Call`, sans-IO in the shape of the NET/ROM
 circuit: every input returns `Effects`, the packets for the
-neighbour's link, the timers to set, and what to tell the session.
+neighbor's link, the timers to set, and what to tell the session.
 The machine is Linux's (`net/rose/rose_in.c`, `rose_out.c`,
 `rose_timer.c`), the ARRL SDL, with its six states: Ready (0, the
 call is over), Awaiting Call Accepted (1, our CALL REQUEST out on
@@ -1506,14 +1506,14 @@ wins.  Every other reason to clear -- a refused call, an invalid
 N(R), a timer, the idle timeout -- is `clear` and is abrupt, as X.25
 has it.  What bounds the wait is what bounds the rest of an X.25
 call, PLP not retransmitting data itself: the idle timer where the
-operator set one, and the neighbour's restart when the link comes
+operator set one, and the neighbor's restart when the link comes
 back.
 
-##### `rose::neighbour`
+##### `rose::neighbor`
 
-The link to one neighbour, `Neighbour`: nothing goes on it until it
+The link to one neighbor, `Neighbor`: nothing goes on it until it
 is restarted, RESTART REQUEST on channel 0 answered by RESTART
-CONFIRMATION or by the neighbour's own request, which is confirmed
+CONFIRMATION or by the neighbor's own request, which is confirmed
 (`rose_link.c`); packets for calls wait meanwhile and go when it
 is; T0 (180 s) asks again; a lost link forgets what waited.  The
 side that asked is the DTE and takes new channels from the top
@@ -1525,8 +1525,8 @@ not pick the same channel at once.
 ##### `rose::route`
 
 The static routes, `Routes<N>`: an X.121 prefix, its mask in
-digits, and the neighbours it is reached through in the order to
-try them; `neighbours_for` gives them longest mask first
+digits, and the neighbors it is reached through in the order to
+try them; `neighbors_for` gives them longest mask first
 (`rose_route.c`, `rose_get_neigh`).
 
 A call for another node is switched, as `rose_route.c` switches it
@@ -1534,16 +1534,16 @@ A call for another node is switched, as `rose_route.c` switches it
 its calls: a CALL REQUEST whose called address is not ours is
 checked against the table for a call looping back (the same calling
 address, callsigns and random number, cleared not obtainable), given
-a fresh channel on the first neighbour the routes name for the
+a fresh channel on the first neighbor the routes name for the
 address other than the one it came from (none: not obtainable; a
 link that cannot be placed: out of order; no free channel: network
-congestion), sent on with that channel, and the two (neighbour,
+congestion), sent on with that channel, and the two (neighbor,
 channel) keys are paired both ways.  A packet on a paired key is not
 a call of ours: it is re-encoded with the other side's channel and
-handed to that neighbour's restart machine, so it waits as any
+handed to that neighbor's restart machine, so it waits as any
 packet does until the link is restarted.  A CLEAR CONFIRMATION
 crossing ends the pairing; a CALL REQUEST on a paired channel drops
-the old pairing first, as F6FBB's kernel patch does; a neighbour's
+the old pairing first, as F6FBB's kernel patch does; a neighbor's
 link going down clears the other side of every pairing on it as out
 of order, saying the call failed here.  A transit has no timer of
 its own, as Linux has none: the ends' timers and the links bound it.
@@ -1552,16 +1552,16 @@ of order is a link failure, not obtainable is no route, a busy
 number or a congested network is busy, and the rest is the far end
 hanging up.
 
-The pairing is modelled in `docs/formal/rose_transit.tla`, checked
-with TLC: two neighbours that may send anything on any channel, and
+The pairing is modeled in `docs/formal/rose_transit.tla`, checked
+with TLC: two neighbors that may send anything on any channel, and
 links that go down and come back.  A pairing is symmetric and never
 doubles a channel; a link going down leaves no pairing on it and the
 partner of each is sent a clear in the same step; a pairing ends only
 when a CLEAR CONFIRMATION crosses it, a CALL REQUEST lands on it, or
 a link goes; and once a CLEAR REQUEST has been forwarded across a
-pairing, the pairing ends, given that the neighbour answers it.
+pairing, the pairing ends, given that the neighbor answers it.
 
-The virtual call is modelled in `docs/formal/rose_call.tla`, checked
+The virtual call is modeled in `docs/formal/rose_call.tla`, checked
 with TLC: the window holds; a piece waits only when the window is
 full or the far end is busy; the state's timer runs exactly in the
 states that have one, and the hold-back exactly while an
@@ -1831,7 +1831,7 @@ is stored; effects are processed (transmit, timers, indications).
 One OS thread (`src/router.rs`) that owns everything NET/ROM in the
 daemon: the routing table (`netrom::routing::Table<port::Id>`), the
 circuits (`netrom::transport::Circuits`), the node's links to its
-neighbours, and the timers.  The node does NET/ROM when the config
+neighbors, and the timers.  The node does NET/ROM when the config
 has a `netrom` block; without one there is no router, `Listen::Netrom`
 still registers (a listener is a statement of what is served), and
 `Connect` over NET/ROM and `Routes` say so.
@@ -1843,18 +1843,18 @@ sends commands through `router::Handle`: a circuit to place, an
 application to advertise or withdraw, the table to read, shutdown.
 Circuit sessions' requests come on their attachments.  The router
 selects on the tap, the commands, and every served circuit's
-requests while that circuit has room; the neighbour links' readers
+requests while that circuit has room; the neighbor links' readers
 and the NODES heard are polled every 200 ms.
 
 **A frame off a link** first teaches the table the way it came
 (`Table::learn`, LinBPQ's CHECKL3TABLES), then `Table::route` says
 where it goes: `Local` to its circuit by `Circuits::on_frame`,
-`Forward` one hop older down the link to the next neighbour,
+`Forward` one hop older down the link to the next neighbor,
 `Expired` or `NoRoute` dropped and counted.
 
-**Neighbour links.**  A link is named by `Via { id, port }`.  The
-first NET/ROM frame tapped off a link a neighbour opened brings the
-router its end of that link; a frame for a neighbour the router has
+**Neighbor links.**  A link is named by `Via { id, port }`.  The
+first NET/ROM frame tapped off a link a neighbor opened brings the
+router its end of that link; a frame for a neighbor the router has
 no link to has one placed (`Handle::call_for_netrom`, no text
 session) and waits, queued up to 64 frames, until the link says it
 is up.  Writes never wait: a link that has all it can hold has the
@@ -1889,26 +1889,26 @@ heard on such a port teach the table at the port's quality, its own
 or the node's, normalized where the port says so.
 
 **INP3.**  With an `inp3` block the node does INP3 with the
-configured neighbours marked `inp3=#true`.  Each has its interlink
+configured neighbors marked `inp3=#true`.  Each has its interlink
 measured once its link is up: an RTT request (`inp3::RttMessage`, an
 Information frame on circuit 0/0 to L3RTT with TTL 2, the 236-byte
 text LinBPQ sends) every `rtt-interval`, and `rtt-retries` more,
-`rtt-timeout` apart, before the neighbour is lost.  A neighbour's
-request makes it an INP3 neighbour at once (`Table::interlink`, as
+`rtt-timeout` apart, before the neighbor is lost.  A neighbor's
+request makes it an INP3 neighbor at once (`Table::interlink`, as
 LinBPQ's INP3Node), at a provisional transport time of half what it
 reports measuring of us, or one tick, so that what it tells us before
 ours has measured it is taken, and is reflected with our transport
 time added; a reflection measures ours, smoothed 80/20
 (`inp3::Probe`), and the measurement, like any later change past
-LinBPQ's thresholds, moves every route through the neighbour
+LinBPQ's thresholds, moves every route through the neighbor
 (`transport_changed`).  A new interlink is told everything; the
 `negative-delay`, `positive-delay` and `rif-interval` timers tell
-each INP3 neighbour what changed, by the thresholds in `rifs_for`;
-a neighbour lost has its routes told negative at once and forgotten.
-What is new is told to every other neighbour before it is forgotten
+each INP3 neighbor what changed, by the thresholds in `rifs_for`;
+a neighbor lost has its routes told negative at once and forgotten.
+What is new is told to every other neighbor before it is forgotten
 (`forget_new`), and a name is news: a destination whose alias arrives
 after its route, or this node's own alias or application set after a
-neighbour was told everything, goes in the next new-node RIF, so a
+neighbor was told everything, goes in the next new-node RIF, so a
 name reaches the next hop without waiting for the periodic refresh.
 A RIF off a link, an I-frame starting 0xFF, teaches the table
 (`heard_rif`).  `Routes` reports an INP3 route at `inp3_quality`
@@ -1937,13 +1937,13 @@ a station it knows as a node to be an inter-node link and expects
 NET/ROM on it, so a node that is also to be reachable as a plain
 station keeps the two apart.  A `callsign` no port answers on is
 refused at start: it goes out in the NODES broadcasts, and a
-neighbour reaches the node by placing a link to the callsign it was
+neighbor reaches the node by placing a link to the callsign it was
 advertised at, so the alternative is telling the whole network to
 reach us where nothing would take a link.  Then `quality`, `broadcast-interval`, `ttl`, `min-quality`,
 `max-destinations`, `obsolescence-init`, `window-size` (1 to 127),
 optional `paclen` (236), `n2` (5), `ack-delay` (1000 ms), and `route
 "CALL" port=N quality=Q inp3=#true` children for configured
-neighbours, which are locked.  Its `inp3` block: `max-hops` (4),
+neighbors, which are locked.  Its `inp3` block: `max-hops` (4),
 `max-rtt` (90 s), `rtt-interval` (240 s), `rtt-timeout` (60 s),
 `rtt-retries` (2), `negative-delay` (10 s), `positive-delay` (300 s)
 and `rif-interval` (3600 s), the seconds as LinBPQ counts them.  A
@@ -1961,10 +1961,10 @@ node called as remote and the user as local and as `user`; a name no node has is
 as an alias, of an application some node advertised, when the table
 has it, and the circuit goes to that node; `no route` is `NoRoute`, a
 choked acknowledgment is `Refused`, N2 is `Timeout`.  `Routes` is
-the table: one row per route, and the neighbours.  `call --protocol
+the table: one row per route, and the neighbors.  `call --protocol
 netrom` places such a call.
 
-**Links a neighbour opens.**  A NET/ROM neighbour's link arrives as
+**Links a neighbor opens.**  A NET/ROM neighbor's link arrives as
 a SABM to the port's callsign, before anything says what it is for,
 so a node that does NET/ROM answers a SABM to its own callsign
 whether or not an AX.25 listener would take a text session on it;
@@ -1973,20 +1973,20 @@ text arriving with nobody to take it disconnects the link, as before.
 #### `rose`
 
 One OS thread (`src/rose.rs`) that owns everything ROSE in the
-daemon, as the router owns NET/ROM: the links to the neighbours, the
+daemon, as the router owns NET/ROM: the links to the neighbors, the
 virtual calls on them, the static routes, and the timers.  The node
 does ROSE when the config has a `rose` block; without one there is
 no thread, `Listen::Rose` still registers, and `Connect` over ROSE
 says so.
 
-**Neighbour links.**  A link is named by `Via { id, port }`.  A call
-to a neighbour the thread has no link to has one placed
+**Neighbor links.**  A link is named by `Via { id, port }`.  A call
+to a neighbor the thread has no link to has one placed
 (`Handle::call_for_rose`: no text session, ROSE's end of the link as
-`Served::Rose`), and a neighbour's ROSE frame off a link it opened
+`Served::Rose`), and a neighbor's ROSE frame off a link it opened
 brings the thread its end of that link by the ROSE tap.  A link
 thread thus has up to two owners besides its text session, the
 router and ROSE, and stays while any of them uses it.  Once a link
-is up it is restarted on channel 0 (`rose::neighbour`), and packets
+is up it is restarted on channel 0 (`rose::neighbor`), and packets
 for calls wait until it is.  ROSE frames go down the link under PID
 0x01; what the link has no room for waits for it and is never
 dropped.  What may join the wait is bounded upstream: data by each
@@ -1996,7 +1996,7 @@ sessions of the calls on it are not read, so a slow link slows its
 callers rather than growing a queue.  The tap is bounded the same
 way from the other side: a frame the tap has no room for is held by
 the link thread, what is behind it fills that link's receive window,
-and the neighbour hears RNR (`link_thread`, `pending_tap`), so no
+and the neighbor hears RNR (`link_thread`, `pending_tap`), so no
 ROSE frame is lost between the air and this thread.  A link that closes
 ends every call on it as a link failure.
 
@@ -2008,14 +2008,14 @@ facilities) before it is accepted: taken, CALL ACCEPTED goes and the
 session is told `Connected`; not, or for another address, CLEAR
 REQUEST goes (not obtainable), and one for another address is
 switched (`rose::route`, above).  A
-call placed through `Handle::connect` takes the first neighbour the
-routes give for the address, a free channel from the neighbour's
+call placed through `Handle::connect` takes the first neighbor the
+routes give for the address, a free channel from the neighbor's
 allocator, and sends CALL REQUEST with facilities naming the called
 address under the callsign the endpoint calls there (the operator's
 own when it names none) and this node's under the operator's.  Data goes to the
 session while it has room and is kept, with the far end told RNR,
 while it has none; a session that lets go clears the call.  The
-call's timer and idle timer, and each neighbour's T0, are kept
+call's timer and idle timer, and each neighbor's T0, are kept
 here.
 
 **The session interface.**  `Listen::Rose` registers on an X.121
@@ -2052,7 +2052,7 @@ does not.
 There is no ROSE callsign of its own.  A node's ROSE identity is its
 X.121 address; the callsign it is known by at the link layer is the
 port's, set with `port { callsign }`, and that is what a link to a
-ROSE neighbour goes out as.  The block took an optional `callsign`
+ROSE neighbor goes out as.  The block took an optional `callsign`
 that was parsed, resolved and logged and did nothing else, and there
 was nothing for it to do: a link the node places for itself goes out
 from a callsign its port answers on, so a callsign meant for ROSE has to be a port's
@@ -2067,7 +2067,7 @@ rose {
     address "2080931214"
     route "2080" via="VK2RZA" port=1
     route "3020123456" mask=6 via="VK3ABC" port=2
-    max-calls 50            // calls per neighbour, 1 to 4095; Linux held 50
+    max-calls 50            // calls per neighbor, 1 to 4095; Linux held 50
 }
 ```
 
@@ -2281,7 +2281,7 @@ ukza; ukza through LinBPQ is in `linbpq.rs` with the rest of its
 configuration.  The two repeat differently, which is the point:
 LinBPQ resolves each destination callsign to its own AXIP peer and
 so reaches both stations from one port, while ukza has a port per
-neighbour and each repeats to the other.
+neighbor and each repeats to the other.
 
 ### Out of Scope
 
@@ -2452,7 +2452,7 @@ request from the session only when it holds nothing; a full window
 therefore fills the session's request channel, the task pumping the
 request stream waits on that channel, the stream window the daemon
 offers (`sessions::WINDOW`, 16 KiB per circuit) fills, and gRPC's
-flow control stops the client.  The peer's acknowledgement opens the
+flow control stops the client.  The peer's acknowledgment opens the
 window, the held frame goes out, and the chain moves again.  A
 client can have at most the stream window, one message in the pump,
 the request channel, the held frame, and the transmit window ahead
@@ -2635,7 +2635,7 @@ forwards them to the modem.
       question the link layer asks: either a text service, which a
       client registers with `Listen`, or the network layer -- NET/ROM,
       INP3, ROSE -- which this node runs on its own callsign, and
-      which a neighbour reaches by opening a link to it.  The link
+      which a neighbor reaches by opening a link to it.  The link
       thread is built with `Origin::Inbound`, the SABM waiting in its
       queue and no session yet; the way the request came is the way
       the link's frames go back, digipeaters and all, in reverse.
@@ -2643,11 +2643,11 @@ forwards them to the modem.
       When both are in service on the ID dialled, the node's own
       callsign with a text service listening there too, the caller
       decides, as it does for LinBPQ, which sends its connect text to
-      any caller but a node it knows: a neighbour's link is the
+      any caller but a node it knows: a neighbor's link is the
       network layer's, and anyone else's the text service's.  The
-      switch knows the neighbours ROSE's routes name, from startup,
+      switch knows the neighbors ROSE's routes name, from startup,
       and those the router's table holds, which the router tells it
-      whenever they change (`netrom_neighbours_are`).
+      whenever they change (`netrom_neighbors_are`).
 
       A link a text service admitted is offered to it as soon as it
       is up: a connection is what `Accept` takes, and what is made of
@@ -2655,7 +2655,7 @@ forwards them to the modem.
       until spoken to -- belongs to the layer above, so a caller that
       waits to be greeted is greeted.  A link the network layer
       admitted is nobody's until its first frame says whose: a
-      neighbour's NET/ROM goes to the tap, and text on it asks the
+      neighbor's NET/ROM goes to the tap, and text on it asks the
       listeners then, as it always did.  The offer at connect can
       still find nobody, where the service has gone or filled its
       backlog since the SABM was answered; the link stays, and the
@@ -2740,7 +2740,7 @@ the pieces still held for the transmit window and those in it the
 peer has not acknowledged, so `Request::Disconnect` with anything
 owed (`owed_to_the_peer`) sets `disconnect_when_sent` instead of
 firing `Event::DisconnectRequest`, and the DISC goes when the last
-acknowledgement arrives (`disconnect_if_sent`, called wherever an
+acknowledgment arrives (`disconnect_if_sent`, called wherever an
 ack or a read may have made progress).  Nothing further is taken
 from the session meanwhile -- the goodbye was the last thing it had
 to say -- and the wait is bounded by the retry machinery: a peer
@@ -2917,7 +2917,7 @@ daemon rather than leaving it running with nobody able to reach it;
 the server ends with the runtime on shutdown.
 
 An `Accept` waits on its listener's queue of answered calls.  Its
-handler is not cancelled when the client gives the RPC up: hyper
+handler is not canceled when the client gives the RPC up: hyper
 lets it run on, and the give-up reaches it as the end of the request
 stream (a reset, once the client has dropped its side).  The handler
 waits on both the queue and the request stream, and a give-up that
@@ -2961,7 +2961,7 @@ The router's end of a link (`Tapped.session`, and the link thread's
 router did not place brings the router a `session::Session` for that
 link, made once, on which it writes NET/ROM back down the link and
 hears the link come up or go; a link the router places for a
-neighbour (`Handle::call_for_netrom`) is given the router's end at
+neighbor (`Handle::call_for_netrom`) is given the router's end at
 birth and no text session, so text arriving on it is offered to
 listeners as on any link.  The router's writes go through the link
 thread like a session's, and never block the router: `Writer::try_send`

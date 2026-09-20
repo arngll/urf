@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-//! The NET/ROM routing table: who our neighbours are, which nodes are
+//! The NET/ROM routing table: who our neighbors are, which nodes are
 //! reachable through them, and at what quality.
 //!
-//! The table learns from NODES broadcasts.  A neighbour's own quality
+//! The table learns from NODES broadcasts.  A neighbor's own quality
 //! is the port's; a route heard from it is worth
-//! `(neighbour * advertised + 128) / 256`, so quality falls with every
+//! `(neighbor * advertised + 128) / 256`, so quality falls with every
 //! hop.  Each destination keeps its three best routes, best first, and
 //! every route ages: a route not refreshed within `obsolescence_init`
 //! broadcast intervals is dropped, and a destination with no routes
@@ -26,14 +26,14 @@
 //! and a frame for one is for this node.
 //!
 //! INP3 routes live beside the NET/ROM ones: a destination keeps up
-//! to three by target time and hops, learned from RIFs off neighbours
+//! to three by target time and hops, learned from RIFs off neighbors
 //! whose interlink is measured, the receiver adding its own transport
 //! time to what it hears (as LinBPQ from BPQ32003 on and XRouter do).
 //! An INP3 route beats a NET/ROM route to the same node.  A route at
-//! the horizon is negative: kept until the other neighbours have been
-//! told, then dropped.  A route is never told to the neighbour it came
+//! the horizon is negative: kept until the other neighbors have been
+//! told, then dropped.  A route is never told to the neighbor it came
 //! from (LinBPQ's split horizon; the spec allows it in place of poison
-//! reverse), nor to a neighbour whose own limits it exceeds.
+//! reverse), nor to a neighbor whose own limits it exceeds.
 //!
 //! The table is sans-IO and generic over the daemon's port key, `P`:
 //! it needs to tell one port from another, and nothing more.
@@ -88,7 +88,7 @@ impl Quality {
     }
 
     /// What a route advertised at `advertised` is worth through a
-    /// neighbour of quality `self`: `(self * advertised + 128) / 256`.
+    /// neighbor of quality `self`: `(self * advertised + 128) / 256`.
     fn through(self, advertised: Quality) -> Option<Quality> {
         let q = (u16::from(self.get()) * u16::from(advertised.get()) + 128) / 256;
         Self::new(q as u8)
@@ -285,11 +285,11 @@ impl NodesEntry {
 }
 
 // ---------------------------------------------------------------------------
-// Neighbours, routes, destinations
+// Neighbors, routes, destinations
 // ---------------------------------------------------------------------------
 
-/// A neighbour's name: a station, on a port.  The same station on two
-/// ports is two neighbours.
+/// A neighbor's name: a station, on a port.  The same station on two
+/// ports is two neighbors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Via<P> {
     pub id: station::Id,
@@ -354,7 +354,7 @@ impl OtherEnd {
     }
 }
 
-/// What is known of a neighbour over a measured INP3 interlink.
+/// What is known of a neighbor over a measured INP3 interlink.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Peer {
     /// Our transport time to it, in 10 ms: half the smoothed round
@@ -370,9 +370,9 @@ pub struct Peer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Inp3Route<P> {
     pub via: Via<P>,
-    /// Routers between us and the node, this neighbour included.
+    /// Routers between us and the node, this neighbor included.
     pub hops: u8,
-    /// Our target time: what the neighbour said plus our transport
+    /// Our target time: what the neighbor said plus our transport
     /// time to it.
     pub time: TargetTime,
 }
@@ -395,7 +395,7 @@ pub fn inp3_quality(time: TargetTime, hops: u8) -> Option<Quality> {
     Quality::new(by_time.min(by_hops) as u8)
 }
 
-/// The way to a node: which neighbour, and by which protocol's word.
+/// The way to a node: which neighbor, and by which protocol's word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hop<P> {
     /// An INP3 route, which beats a NET/ROM one.
@@ -437,11 +437,11 @@ pub struct Destination<P> {
     routes: Vec<Route<P>>,
     /// INP3 routes, fastest first, at most [`ROUTES_PER_DESTINATION`].
     inp3: Vec<Inp3Route<P>>,
-    /// The target time the neighbours were last told, for the change
+    /// The target time the neighbors were last told, for the change
     /// thresholds; none until told.
     told: Option<TargetTime>,
     /// Learned from a RIF, or newly named, and not yet told to the
-    /// other neighbours.
+    /// other neighbors.
     new: bool,
     /// The primary route's optional fields, kept as received for
     /// propagation.
@@ -491,7 +491,7 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
             .or_else(|| self.best().map(|r| Hop::Netrom(*r)))
     }
 
-    /// Take an INP3 route: refresh the one through the same neighbour,
+    /// Take an INP3 route: refresh the one through the same neighbor,
     /// fill a free slot, or replace the slowest when faster.
     fn offer_inp3(&mut self, route: Inp3Route<P>) {
         if let Some(existing) = self.inp3.iter_mut().find(|r| r.via == route.via) {
@@ -516,7 +516,7 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
     }
 
     /// The route through `via` is gone: the best is kept at the
-    /// horizon so the other neighbours can be told, any other simply
+    /// horizon so the other neighbors can be told, any other simply
     /// goes.  Returns whether it was the best.
     fn lose_inp3(&mut self, via: Via<P>) -> bool {
         match self.inp3.iter().position(|r| r.via == via) {
@@ -537,7 +537,7 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
         self.routes.first()
     }
 
-    /// Take a route: refresh the one through the same neighbour, fill
+    /// Take a route: refresh the one through the same neighbor, fill
     /// a free slot, or replace the worst unlocked route when better.
     fn offer(&mut self, route: Route<P>) {
         if let Some(existing) = self.routes.iter_mut().find(|r| r.via == route.via) {
@@ -560,7 +560,7 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
         self.sort();
     }
 
-    /// Forget the unlocked route through a neighbour.
+    /// Forget the unlocked route through a neighbor.
     fn withdraw(&mut self, via: Via<P>) {
         self.routes.retain(|r| r.via != via || r.locked);
     }
@@ -617,11 +617,11 @@ impl Default for Inp3Params {
     }
 }
 
-/// What to tell a neighbour in a RIF.
+/// What to tell a neighbor in a RIF.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Telling {
     /// Our own node and applications, and every best route: for a
-    /// neighbour whose interlink just came up, and the periodic
+    /// neighbor whose interlink just came up, and the periodic
     /// refresh.
     Everything,
     /// Nodes just learned of.
@@ -636,7 +636,7 @@ pub enum Telling {
 /// A port's NET/ROM policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Port {
-    /// What a neighbour first heard on this port is worth.
+    /// What a neighbor first heard on this port is worth.
     pub quality: Quality,
     /// Whether to rescale routes heard here by what the other end
     /// thinks of its link to us.
@@ -648,7 +648,7 @@ pub struct Port {
 pub enum Routed<P> {
     /// For this node.
     Local(Frame),
-    /// For another node, one hop older, through a neighbour.
+    /// For another node, one hop older, through a neighbor.
     Forward { via: Via<P>, frame: Frame },
     /// No hops left.
     Expired,
@@ -666,7 +666,7 @@ pub struct Table<P> {
     /// the quality each is advertised at.
     applications: BTreeMap<station::Id, (Alias, Quality)>,
     /// This node's own entry, or an application's, has changed since
-    /// the neighbours were last told what is new.
+    /// the neighbors were last told what is new.
     own_new: bool,
     /// The alias the node was configured with, which an application
     /// advertising one replaces and withdrawing it restores.
@@ -697,7 +697,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         self.own_new = true;
     }
 
-    /// What was new has been told to every neighbour.
+    /// What was new has been told to every neighbor.
     pub fn forget_new(&mut self) {
         self.own_new = false;
         for d in self.destinations.values_mut() {
@@ -755,7 +755,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         }
     }
 
-    /// A configured route: the neighbour and a destination for it,
+    /// A configured route: the neighbor and a destination for it,
     /// both locked, at this quality.
     pub fn lock(&mut self, via: Via<P>, quality: Quality) {
         let neighbor = self
@@ -778,7 +778,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     }
 
     /// A frame from `node` came in through `via`, so that is a way
-    /// to it: a neighbour at the port's quality if not one already,
+    /// to it: a neighbor at the port's quality if not one already,
     /// and a route to the node through it, as LinBPQ's CHECKL3TABLES
     /// makes sure a node that spoke to us can be answered.  A locked
     /// destination is left as configured.
@@ -809,7 +809,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     }
 
     /// A NODES broadcast heard from `from` on a port with this policy.
-    /// A sender not yet a neighbour becomes one at the port's quality;
+    /// A sender not yet a neighbor becomes one at the port's quality;
     /// a sender is always a destination reachable through itself.  Our
     /// own broadcast, heard again through a digipeater, is nothing.
     pub fn heard_nodes(&mut self, from: Via<P>, port: Port, nodes: &Nodes) {
@@ -847,7 +847,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 sender.alias = nodes.alias;
                 // An alias learned here is learned nowhere else: a
                 // RIF that repeats it would find it set and tell no
-                // neighbour of it (ukza-33l).
+                // neighbor of it (ukza-33l).
                 sender.new = true;
             }
         }
@@ -1015,7 +1015,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
 
     // --- INP3 ---
 
-    /// The interlink to `via` is measured: it is an INP3 neighbour
+    /// The interlink to `via` is measured: it is an INP3 neighbor
     /// with this transport time and these limits, made one if new.
     pub fn interlink(&mut self, via: Via<P>, peer: Peer, port: Port) {
         let neighbor = self
@@ -1063,7 +1063,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     }
 
     /// The interlink to `via` is gone: its INP3 routes go, the best of
-    /// each kept at the horizon so the other neighbours can be told.
+    /// each kept at the horizon so the other neighbors can be told.
     /// Returns whether any best route was lost.
     pub fn interlink_lost(&mut self, via: Via<P>) -> bool {
         if let Some(n) = self.neighbors.get_mut(&via) {
@@ -1076,9 +1076,9 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         lost_best
     }
 
-    /// A RIF heard from `from`, an INP3 neighbour: each RIP a route
+    /// A RIF heard from `from`, an INP3 neighbor: each RIP a route
     /// through it, our transport time added, within our limits.  A
-    /// negative one is the neighbour's own word that it cannot reach
+    /// negative one is the neighbor's own word that it cannot reach
     /// the node, so every unlocked route through it goes, the NET/ROM
     /// one included.
     pub fn heard_rif(&mut self, from: Via<P>, rif: &Rif) {
@@ -1111,7 +1111,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             };
             // A lock is the NET/ROM route's (LinBPQ locks by
             // obsolescence count); the INP3 way to a configured
-            // neighbour is learned like any other.
+            // neighbor is learned like any other.
             if !known {
                 d.new = true;
             }
@@ -1130,9 +1130,9 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         }
     }
 
-    /// What to tell the neighbour `to`, as RIFs of at most `paclen`
+    /// What to tell the neighbor `to`, as RIFs of at most `paclen`
     /// bytes.  Nothing goes back the way it came, nothing about the
-    /// neighbour itself, and nothing past the neighbour's limits; a
+    /// neighbor itself, and nothing past the neighbor's limits; a
     /// negative route is sent at the horizon with 31 hops.  What is
     /// told is remembered, for the thresholds.
     pub fn rifs_for(&mut self, to: Via<P>, telling: Telling, paclen: usize) -> Vec<Rif> {
@@ -1257,7 +1257,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         self.destinations.retain(|_, d| d.is_kept());
     }
 
-    /// A link to a neighbour was lost: it and every unlocked route
+    /// A link to a neighbor was lost: it and every unlocked route
     /// through it are worth two thirds of what they were, so another
     /// way is preferred until NODES broadcasts restore this one.
     pub fn link_lost(&mut self, via: Via<P>) {
@@ -1524,7 +1524,7 @@ mod tests {
     // --- hearing NODES ---
 
     #[test]
-    fn the_sender_becomes_a_neighbour_and_a_destination_through_itself() {
+    fn the_sender_becomes_a_neighbor_and_a_destination_through_itself() {
         let mut t = table();
         t.heard_nodes(
             via("VK2RZA", 1),
@@ -1570,7 +1570,7 @@ mod tests {
         assert_eq!(
             qualities(&t, "W1AW").len(),
             1,
-            "the same neighbour refreshes, not adds"
+            "the same neighbor refreshes, not adds"
         );
     }
 
@@ -1764,7 +1764,7 @@ mod tests {
     }
 
     #[test]
-    fn a_normalizing_port_rescales_by_the_other_end_and_caps_at_the_neighbour() {
+    fn a_normalizing_port_rescales_by_the_other_end_and_caps_at_the_neighbor() {
         let from = via("VK2RZA", 1);
         let port = Port {
             quality: q(200),
@@ -1778,7 +1778,7 @@ mod tests {
         // Hearing 150 raised other_end to 150 first: 117 * 200 / 150.
         assert_eq!(qualities(&t, "W1AW"), vec![(from, 156)]);
 
-        // Capped at the neighbour's own quality.
+        // Capped at the neighbor's own quality.
         let mut t = table();
         t.heard_nodes(from, port, &nodes(vec![entry("NJ7P", "NJ7P", 20)]));
         t.heard_nodes(from, port, &nodes(vec![entry("W1AW", "W1AW", 30)]));
@@ -1937,7 +1937,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_link_derates_the_neighbour_and_its_routes_so_another_way_wins() {
+    fn a_lost_link_derates_the_neighbor_and_its_routes_so_another_way_wins() {
         let mut t = table();
         let n1 = via("VK2RZA", 1);
         let n2 = via("VK3ABC", 2);
@@ -2116,7 +2116,7 @@ mod tests {
         ));
         t.route(frame("NJ7P-2", "W1AW", 7));
         assert!(t.find("NJ7P-2").is_none());
-        // What a neighbour says of the way to our application is not
+        // What a neighbor says of the way to our application is not
         // taken.
         t.heard_nodes(
             via("VK2RZA", 1),
@@ -2154,7 +2154,7 @@ mod tests {
         );
         assert_eq!(t.neighbors().next().unwrap().quality, q(150));
         assert_eq!(qualities(&t, "W1AW"), vec![(from, 150)]);
-        // Heard again: refreshed, not doubled; a known neighbour keeps
+        // Heard again: refreshed, not doubled; a known neighbor keeps
         // its quality.
         t.age();
         t.learn(
@@ -2293,7 +2293,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rif_from_a_measured_neighbour_makes_routes_with_our_time_added() {
+    fn a_rif_from_a_measured_neighbor_makes_routes_with_our_time_added() {
         let mut t = table();
         let from = via("VK2RZA", 1);
         // Not measured yet: nothing is taken.
@@ -2318,14 +2318,14 @@ mod tests {
         assert!(t.find("FAR").is_none(), "over max hops");
         assert!(t.find("SLOW").is_none(), "over max time once ours is added");
         assert!(matches!(t.hop(id("W1AW")), Some(Hop::Inp3(_))));
-        // The neighbour is an INP3 neighbour now, at the port's quality.
+        // The neighbor is an INP3 neighbor now, at the port's quality.
         let n = t.neighbors().next().unwrap();
         assert_eq!(n.inp3, Some(peer(20)));
         assert_eq!(n.quality, Quality::MAX);
     }
 
     #[test]
-    fn an_alias_a_nodes_broadcast_teaches_is_told_to_the_inp3_neighbours() {
+    fn an_alias_a_nodes_broadcast_teaches_is_told_to_the_inp3_neighbors() {
         let mut t = table();
         let from = via("VK2RZA", 1);
         let to = via("N7LEM", 2);
@@ -2336,7 +2336,7 @@ mod tests {
         t.forget_new();
 
         // The alias comes of a NODES broadcast, which no RIF then
-        // repeats: the neighbours are told all the same.
+        // repeats: the neighbors are told all the same.
         t.heard_nodes(
             from,
             PORT,
@@ -2421,7 +2421,7 @@ mod tests {
     }
 
     #[test]
-    fn a_negative_rip_takes_the_netrom_route_through_that_neighbour_away_too() {
+    fn a_negative_rip_takes_the_netrom_route_through_that_neighbor_away_too() {
         let mut t = table();
         let a = via("N0X", 1);
         t.interlink(a, peer(10), PORT);
@@ -2490,7 +2490,7 @@ mod tests {
     }
 
     #[test]
-    fn everything_told_to_a_new_neighbour_is_ours_and_every_best_route_not_its_own() {
+    fn everything_told_to_a_new_neighbor_is_ours_and_every_best_route_not_its_own() {
         let mut t = table();
         t.advertise(id("NJ7P-2"), alias("BBS"), Quality::MAX);
         let a = via("N0X", 1);
@@ -2524,7 +2524,7 @@ mod tests {
             Some(alias("BBS")),
             "applications go with their alias"
         );
-        // Not to a neighbour that is not measured.
+        // Not to a neighbor that is not measured.
         assert!(
             t.rifs_for(via("N9X", 1), Telling::Everything, 236)
                 .is_empty()
@@ -2560,7 +2560,7 @@ mod tests {
         assert_eq!(again[0].rips[0].alias(), Some(alias("HIRAM")));
     }
 
-    /// The node's own alias, set after a neighbour was told
+    /// The node's own alias, set after a neighbor was told
     /// everything, is news too: the next new-node RIF names this node
     /// with it.
     #[test]
@@ -2576,10 +2576,10 @@ mod tests {
         assert_eq!(news[0].rips[0].alias(), Some(alias("NEWNAM")));
     }
 
-    /// A new node is news to every other neighbour, not only the
+    /// A new node is news to every other neighbor, not only the
     /// first one told.
     #[test]
-    fn a_new_node_is_told_to_every_other_neighbour() {
+    fn a_new_node_is_told_to_every_other_neighbor() {
         let mut t = table();
         let a = via("N0X", 1);
         let b = via("N1X", 1);
@@ -2652,7 +2652,7 @@ mod tests {
     }
 
     #[test]
-    fn a_neighbours_limits_keep_routes_it_would_not_take_from_it() {
+    fn a_neighbors_limits_keep_routes_it_would_not_take_from_it() {
         let mut t = table();
         let a = via("N0X", 1);
         let b = via("N1X", 1);
@@ -2701,7 +2701,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_in_transport_time_moves_every_route_through_the_neighbour() {
+    fn a_change_in_transport_time_moves_every_route_through_the_neighbor() {
         let mut t = table();
         let a = via("N0X", 1);
         let b = via("N1X", 1);
@@ -2721,7 +2721,7 @@ mod tests {
     fn an_interlink_made_again_moves_what_it_taught_to_the_new_transport_time() {
         let mut t = table();
         let a = via("N0X", 1);
-        // Provisional, from the neighbour's request, before we measured.
+        // Provisional, from the neighbor's request, before we measured.
         t.interlink(a, peer(1), PORT);
         t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
         assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 101)]);
@@ -2734,7 +2734,7 @@ mod tests {
     }
 
     #[test]
-    fn a_configured_neighbour_takes_inp3_routes_and_its_alias_though_locked() {
+    fn a_configured_neighbor_takes_inp3_routes_and_its_alias_though_locked() {
         let mut t = table();
         let a = via("N0X", 1);
         t.lock(a, q(200));
@@ -2750,7 +2750,7 @@ mod tests {
         assert_eq!(t.find("N0X").unwrap().alias, alias("NODEA"));
         assert!(t.find("N0X").unwrap().locked, "the NET/ROM lock stands");
         assert!(matches!(t.hop(id("N0X")), Some(Hop::Inp3(_))));
-        // And is told on to another neighbour with two hops.
+        // And is told on to another neighbor with two hops.
         let b = via("N1X", 1);
         t.interlink(b, peer(10), PORT);
         assert_eq!(
@@ -2886,7 +2886,7 @@ mod tests {
                         prop_assert_ne!(r.via.id, id("NJ7P"));
                     }
                     let vias: std::collections::BTreeSet<_> = d.routes().iter().map(|r| r.via).collect();
-                    prop_assert_eq!(vias.len(), d.routes().len(), "one route per neighbour");
+                    prop_assert_eq!(vias.len(), d.routes().len(), "one route per neighbor");
                 }
                 // A derated route may fall below the minimum quality; it
                 // is kept, and not advertised.
@@ -2942,10 +2942,10 @@ mod tests {
         }
     }
 
-    /// The shape a neighbour's broadcast has: a node it reaches
+    /// The shape a neighbor's broadcast has: a node it reaches
     /// somewhere we cannot, beside its entry for us.
     #[test]
-    fn a_node_behind_a_neighbour_is_learned_from_its_broadcast() {
+    fn a_node_behind_a_neighbor_is_learned_from_its_broadcast() {
         let mut t = table();
         let from = via("W1MV", 1);
         let port = Port {
@@ -2960,7 +2960,7 @@ mod tests {
         assert_eq!(
             qualities(&t, "KA5D"),
             vec![(from, 113)],
-            "the far node is reachable through the neighbour that named it"
+            "the far node is reachable through the neighbor that named it"
         );
         assert_eq!(
             t.hop(id("KA5D")).map(|h| h.via()),

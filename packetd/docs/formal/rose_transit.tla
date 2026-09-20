@@ -1,26 +1,26 @@
 ---- MODULE rose_transit ----
-\* Transit switching at one ROSE node: a call from one neighbour for
-\* another node's address is switched onto a channel to the neighbour
+\* Transit switching at one ROSE node: a call from one neighbor for
+\* another node's address is switched onto a channel to the neighbor
 \* the routes name, and the two channels are paired until the call is
 \* cleared or a link goes.  Matches src/rose.rs: on_tapped's paired
-\* branch, switch_call, end_transit and link_lost.  Two neighbours, L
+\* branch, switch_call, end_transit and link_lost.  Two neighbors, L
 \* and R, each with a few channels; either may send anything on any
 \* channel, and either link may go down and come back.  This node's
-\* own calls are not modelled: they only make a channel busy, which a
+\* own calls are not modeled: they only make a channel busy, which a
 \* pairing does too.
 \*
 \* What is checked is safety: a pairing is symmetric, joins a channel
-\* on one neighbour to a channel on the other, and never doubles a
+\* on one neighbor to a channel on the other, and never doubles a
 \* channel; a link going down leaves no pairing on it and the partner
 \* of each is sent a CLEAR REQUEST in the same step; and a pairing
 \* ends only when a CLEAR CONFIRMATION crosses it, a CALL REQUEST
 \* lands on it, or a link goes.  And one liveness property: once a
 \* CLEAR REQUEST has been forwarded across a pairing, the pairing
-\* ends, given that a neighbour answers a clear it is sent and reads
+\* ends, given that a neighbor answers a clear it is sent and reads
 \* what it is sent.
 \*
-\* The neighbours' answers do not count as events, so the count that
-\* bounds the state space bounds what the neighbours start, not what
+\* The neighbors' answers do not count as events, so the count that
+\* bounds the state space bounds what the neighbors start, not what
 \* they must finish.
 \*
 \* To check: tlc -deadlock -config rose_transit.cfg rose_transit
@@ -28,9 +28,9 @@
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS
-    N,          \* channels per neighbour
-    MaxOut,     \* the most packets waiting for one neighbour's link
-    MaxEvents   \* bound on what the neighbours and the links start
+    N,          \* channels per neighbor
+    MaxOut,     \* the most packets waiting for one neighbor's link
+    MaxEvents   \* bound on what the neighbors and the links start
 
 ASSUME N >= 1 /\ MaxOut >= 1 /\ MaxEvents >= 1
 
@@ -46,8 +46,8 @@ NoKey == [side |-> "L", ch |-> 0]
 
 VARIABLES
     pair,       \* each channel's partner, or NoKey
-    up,         \* whether each neighbour's link is up
-    out,        \* what has been sent to each neighbour, oldest first
+    up,         \* whether each neighbor's link is up
+    out,        \* what has been sent to each neighbor, oldest first
     cleared,    \* the channels a CLEAR REQUEST has been forwarded across
     events
 
@@ -74,10 +74,10 @@ Init ==
     /\ cleared = {}
     /\ events = 0
 
-\* --- what a neighbour sends -------------------------------------
+\* --- what a neighbor sends -------------------------------------
 
 \* A CALL REQUEST on a free channel, switched: a free channel on the
-\* other neighbour, the two paired, the request sent on.
+\* other neighbor, the two paired, the request sent on.
 Switch(s, ch, ch2) ==
     /\ ~Paired(KeyOf(s, ch))
     /\ ch2 \in Free(Other(s))
@@ -139,7 +139,7 @@ Clears(S) ==
     ELSE LET p == CHOOSE p \in S : TRUE
          IN Append(Clears(S \ {p}), [ch |-> p.ch, kind |-> "ClearRequest"])
 
-\* A neighbour's link goes: what waited for it is lost, every pairing
+\* A neighbor's link goes: what waited for it is lost, every pairing
 \* on it ends, and the partner of each is told the call is out of
 \* order.
 LinkDown(s) ==
@@ -158,9 +158,9 @@ LinkUp(s) ==
     /\ up' = [up EXCEPT ![s] = TRUE]
     /\ UNCHANGED <<pair, out, cleared>>
 
-\* --- what a neighbour does with what it is sent -------------------
+\* --- what a neighbor does with what it is sent -------------------
 
-\* A neighbour answers a CLEAR REQUEST at the head of what it was sent
+\* A neighbor answers a CLEAR REQUEST at the head of what it was sent
 \* with a CLEAR CONFIRMATION on that channel, which this node handles
 \* as it handles any: forwarded across the pairing, ending it, or
 \* dropped for a channel that is not paired.
@@ -180,7 +180,7 @@ Answers(s) ==
                  /\ UNCHANGED <<pair, cleared>>
     /\ UNCHANGED <<up, events>>
 
-\* A neighbour reads anything else it was sent.
+\* A neighbor reads anything else it was sent.
 Reads(s) ==
     /\ Len(out[s]) > 0
     /\ Head(out[s]).kind # "ClearRequest"
@@ -215,7 +215,7 @@ OutBounded == \A s \in Sides: Len(out[s]) <= MaxOut
 
 \* --- what is checked --------------------------------------------------
 
-\* A pairing joins a channel on one neighbour to a channel on the
+\* A pairing joins a channel on one neighbor to a channel on the
 \* other, both ways; a channel is paired with at most one.
 Symmetric ==
     \A k \in Key:

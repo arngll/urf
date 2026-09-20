@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! ROSE between two ukza over the ether: each is the other's neighbour
+//! ROSE between two ukza over the ether: each is the other's neighbor
 //! and route, A serves its X.121 address, and `call --protocol rose`
 //! from B, calling N7LEM-9 there, restarts the link, places the call,
 //! and gets A's greeting.
@@ -749,7 +749,7 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
     ));
 
     // B fills its channels to C: the test's nodes hold 50 calls per
-    // neighbour, Linux's limit, and B takes them from the top as the
+    // neighbor, Linux's limit, and B takes them from the top as the
     // DTE.
     let held: Vec<_> = runtime.block_on(async {
         let mut held = Vec::new();
@@ -795,7 +795,7 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
 /// None may be dropped, or C keeps a call up until its idle timer;
 /// what waits for the link waits, and C sees every call end.
 #[test]
-fn every_clear_reaches_the_neighbour_when_many_calls_let_go_at_once() {
+fn every_clear_reaches_the_neighbor_when_many_calls_let_go_at_once() {
     let three = Three::start(
         "    route \"2080000003\" via=\"VK2DOT\" port=\"vhf\"",
         "    route \"2080000001\" via=\"N7LEM\" port=\"vhf\"\n    route \"2080000003\" via=\"VK3XX\" port=\"vhf\"",

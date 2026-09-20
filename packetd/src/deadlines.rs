@@ -181,7 +181,7 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_and_clearing() {
+    fn canceling_and_clearing() {
         let now = Instant::now();
         let mut deadlines = Deadlines::default();
         deadlines.set(TimerId::T1, now);

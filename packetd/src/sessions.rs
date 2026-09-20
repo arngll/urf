@@ -922,7 +922,7 @@ impl Sessions for Service {
 
         debug!(listener = take.listener, "waiting for a caller");
         // Wait for a caller, or for the client to stop waiting.  A
-        // handler is not cancelled when its client gives the RPC up:
+        // handler is not canceled when its client gives the RPC up:
         // it runs on, and the give-up reaches it as the end of the
         // request stream, so that is watched here.  Nothing may come
         // on it before Established, so anything on it, its end
@@ -1342,7 +1342,7 @@ impl Sessions for Service {
                         alias: Some(usession::Alias {
                             alias: d.alias.to_string(),
                         }),
-                        neighbour: Some(wire_station(&d.neighbour)),
+                        neighbor: Some(wire_station(&d.neighbor)),
                         quality: u32::from(d.quality.get()),
                         obsolescence: u32::from(obsolescence),
                         port: self.switch.port_name(d.port),
@@ -1351,10 +1351,10 @@ impl Sessions for Service {
                     }
                 })
                 .collect(),
-            neighbours: table
-                .neighbours
+            neighbors: table
+                .neighbors
                 .into_iter()
-                .map(|n| usession::Neighbour {
+                .map(|n| usession::Neighbor {
                     station: Some(wire_station(&n.station)),
                     port: self.switch.port_name(n.port),
                     quality: u32::from(n.quality.get()),
@@ -1876,7 +1876,7 @@ mod tests {
     }
 
     /// An engine that does ROSE as `call` at `address`, reaching the
-    /// given prefixes through the given neighbours on VHF.
+    /// given prefixes through the given neighbors on VHF.
     async fn rose_engine(call: &str, address: &str, routes: Vec<(&str, &str)>) -> Engine {
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
         let (wire_tx, wire) = crossbeam_channel::unbounded();
@@ -1908,7 +1908,7 @@ mod tests {
             node: id(call),
             routes: table,
             params: protocol::rose::state::Params::default(),
-            max_calls: protocol::rose::neighbour::MaxCalls::default(),
+            max_calls: protocol::rose::neighbor::MaxCalls::default(),
             tap: tap_rx,
         })
         .unwrap();
@@ -1926,7 +1926,7 @@ mod tests {
         netrom_engine_with(call, vec![], None).await
     }
 
-    /// The same, with configured neighbours and INP3 as given.
+    /// The same, with configured neighbors and INP3 as given.
     async fn netrom_engine_with(
         call: &str,
         routes: Vec<crate::config::StaticRoute>,
@@ -3303,11 +3303,11 @@ mod tests {
             );
             tokio::time::sleep(Duration::from_millis(200)).await;
         };
-        assert_eq!(learned.neighbour, Some(wire_station(&id("N7LEM"))));
+        assert_eq!(learned.neighbor, Some(wire_station(&id("N7LEM"))));
         assert_eq!(learned.port, "vhf");
         assert_eq!(learned.alias.map(|a| a.alias), Some("NODEA".into()));
         // (200 * 255 + 128) / 256 = 199: A's own entry for N7LEM is
-        // not in its broadcast; B's route is the neighbour's own.
+        // not in its broadcast; B's route is the neighbor's own.
         assert_eq!(learned.quality, 200);
 
         // B calls N7LEM over NET/ROM for VK2DOT-5.
@@ -3455,7 +3455,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn two_nodes_configured_as_each_others_inp3_neighbour_measure_their_interlink() {
+    async fn two_nodes_configured_as_each_others_inp3_neighbor_measure_their_interlink() {
         let _ = tracing_subscriber::fmt()
             .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
             .with_test_writer()
@@ -3506,7 +3506,7 @@ mod tests {
     /// SABME is answered, A retries into B's connected link, and the
     /// reset must still bring both up, as on the ether at start.
     #[tokio::test(flavor = "multi_thread")]
-    async fn two_inp3_neighbours_come_up_when_the_first_sabme_is_lost() {
+    async fn two_inp3_neighbors_come_up_when_the_first_sabme_is_lost() {
         let _ = tracing_subscriber::fmt()
             .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
             .with_test_writer()

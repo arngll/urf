@@ -18,7 +18,7 @@
 //! idle timer clears a silent call when the operator asks for one.
 //!
 //! Sans-IO: every input returns `Effects`, the packets to send on
-//! the neighbour's link, the timers to set, and what to tell the
+//! the neighbor's link, the timers to set, and what to tell the
 //! session.
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)

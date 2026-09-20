@@ -36,7 +36,7 @@ use support::{
 /// at its node prompt, so the AX.25 tests here are quiet.
 fn ukza_config(modem: &str, sessions: u16, callsign: &str, netrom: Option<&str>) -> String {
     let netrom = match netrom {
-        Some(neighbour) => format!(
+        Some(neighbor) => format!(
             r#"
 netrom {{
     quality 200
@@ -46,7 +46,7 @@ netrom {{
     max-destinations 200
     obsolescence-init 6
     window-size 4
-    route "{neighbour}" port="udp" quality=200
+    route "{neighbor}" port="udp" quality=200
 }}
 "#
         ),
@@ -877,7 +877,7 @@ fn trio(bin: &Path, digi: &str) -> Trio {
     trio_with(bin, digi, None)
 }
 
-/// The same three, with `netrom_answerer` naming the neighbour the
+/// The same three, with `netrom_answerer` naming the neighbor the
 /// station behind the digipeater does NET/ROM with, which is what
 /// makes LinBPQ know it as a node rather than a user.
 fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
@@ -966,7 +966,7 @@ fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
     // one has switched off.  It is a different path through ukza: a
     // link dialled to the callsign a node answers on is admitted for
     // the layer above the link rather than offered a session at once,
-    // since that is how a neighbour's link arrives, and it is the
+    // since that is how a neighbor's link arrives, and it is the
     // caller's first text frame that finds the listener.  Digipeated,
     // that path was never put to a real repeater.
     let bin = linbpq_bin();
@@ -1224,7 +1224,7 @@ fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
     // service.  NTTY is 87 (Cmd.c:244, after NOS's IPPORT_TTYLINK).
     let log = plain(&std::fs::read_to_string(pair.dir.join("ukza.log")).unwrap());
     assert!(
-        log.contains("a neighbour asked for a NET/ROM service by number"),
+        log.contains("a neighbor asked for a NET/ROM service by number"),
         "ukza dropped the request without saying why:\nukza:\n{}",
         tail(&pair.dir.join("ukza.log"))
     );

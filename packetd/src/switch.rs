@@ -273,22 +273,22 @@ pub(crate) enum Origin {
 
 /// What admits a link a peer opened to a station ID something here
 /// serves: the network layer, when it runs on the ID dialled and the
-/// caller is a neighbour this node knows or no text service listens
+/// caller is a neighbor this node knows or no text service listens
 /// there; else the text service, which is offered the link as soon as
 /// it is up.  LinBPQ likewise sends its connect text to any caller
 /// but a node it knows.
-fn admission(network: bool, text: bool, neighbour: bool) -> Admitted {
-    if network && (neighbour || !text) {
+fn admission(network: bool, text: bool, neighbor: bool) -> Admitted {
+    if network && (neighbor || !text) {
         Admitted::NetworkLayer
     } else {
         Admitted::TextService
     }
 }
 
-/// The stations a node knows as neighbours, each on its port: ROSE's,
+/// The stations a node knows as neighbors, each on its port: ROSE's,
 /// which its routes name, and NET/ROM's, which the router learns.
 #[derive(Debug, Default)]
-struct Neighbours {
+struct Neighbors {
     rose: BTreeSet<Via<port::Id>>,
     netrom: BTreeSet<Via<port::Id>>,
 }
@@ -301,7 +301,7 @@ pub(crate) enum Admitted {
     /// link is offered to it as soon as it is up.
     TextService,
     /// The network layer -- NET/ROM, INP3, ROSE -- which this node
-    /// runs on its own callsign.  A neighbour's link arrives this
+    /// runs on its own callsign.  A neighbor's link arrives this
     /// way, and is nobody's until its first frame says whose.
     NetworkLayer,
 }
@@ -346,9 +346,9 @@ pub(crate) enum Served {
     Offer,
     /// The session that placed the call.
     Session(crate::session::Attachment),
-    /// The router, which placed the link to a neighbour node.
+    /// The router, which placed the link to a neighbor node.
     Router(crate::session::Attachment),
-    /// ROSE, which placed the link to a ROSE neighbour.
+    /// ROSE, which placed the link to a ROSE neighbor.
     Rose(crate::session::Attachment),
 }
 
@@ -490,9 +490,9 @@ struct Shared {
     monitor: crate::monitor::Subscribers,
     /// Who is waiting for an ARNGLL acknowledgment.
     acks: Arc<crate::acks::Awaited>,
-    /// The stations this node knows as neighbours, which a link from
+    /// The stations this node knows as neighbors, which a link from
     /// is admitted for the network layer rather than greeted.
-    neighbours: Arc<RwLock<Neighbours>>,
+    neighbors: Arc<RwLock<Neighbors>>,
 }
 
 impl Handle {
@@ -537,7 +537,7 @@ impl Handle {
                 datagrams: crate::datagram::Subscribers::default(),
                 monitor: crate::monitor::Subscribers::default(),
                 acks: Arc::new(crate::acks::Awaited::default()),
-                neighbours: Arc::new(RwLock::new(Neighbours::default())),
+                neighbors: Arc::new(RwLock::new(Neighbors::default())),
             }),
             mgmt,
         }
@@ -571,35 +571,35 @@ impl Handle {
         self
     }
 
-    /// The ROSE neighbours the routes name, fixed at startup.
-    pub(crate) fn with_rose_neighbours(
+    /// The ROSE neighbors the routes name, fixed at startup.
+    pub(crate) fn with_rose_neighbors(
         self,
-        neighbours: impl IntoIterator<Item = Via<port::Id>>,
+        neighbors: impl IntoIterator<Item = Via<port::Id>>,
     ) -> Self {
         self.shared
-            .neighbours
+            .neighbors
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .rose
-            .extend(neighbours);
+            .extend(neighbors);
         self
     }
 
-    /// The NET/ROM neighbours the router knows now, as it learns and
+    /// The NET/ROM neighbors the router knows now, as it learns and
     /// forgets them.
-    pub(crate) fn netrom_neighbours_are(&self, neighbours: BTreeSet<Via<port::Id>>) {
+    pub(crate) fn netrom_neighbors_are(&self, neighbors: BTreeSet<Via<port::Id>>) {
         self.shared
-            .neighbours
+            .neighbors
             .write()
             .unwrap_or_else(|e| e.into_inner())
-            .netrom = neighbours;
+            .netrom = neighbors;
     }
 
-    /// Whether `via` is a station this node knows as a neighbour.
-    fn is_neighbour(&self, via: &Via<port::Id>) -> bool {
+    /// Whether `via` is a station this node knows as a neighbor.
+    fn is_neighbor(&self, via: &Via<port::Id>) -> bool {
         let known = self
             .shared
-            .neighbours
+            .neighbors
             .read()
             .unwrap_or_else(|e| e.into_inner());
         known.netrom.contains(via) || known.rose.contains(via)
@@ -1168,7 +1168,7 @@ impl Handle {
         // is in service on the station ID dialled: a text service,
         // which a client registers with Listen, or the network layer
         // -- NET/ROM, INP3, ROSE -- which this node runs on its own
-        // callsign, and which a neighbour reaches by opening a link
+        // callsign, and which a neighbor reaches by opening a link
         // to it.  A caller nothing serves is better refused now than
         // connected to a node with nothing to offer.  Text arriving
         // on a link admitted for the network layer, with nobody to
@@ -1229,7 +1229,7 @@ impl Handle {
                 admitted: admission(
                     network,
                     text,
-                    self.is_neighbour(&Via {
+                    self.is_neighbor(&Via {
                         id: key.0,
                         port: port_id,
                     }),
@@ -2506,7 +2506,7 @@ mod tests {
             )
         };
         // The port's own callsign: a link is built for whatever the
-        // neighbour will say on it.
+        // neighbor will say on it.
         handle.route_frame(VHF, &sabm("NJ7P").encode());
         assert!(port_rx.try_recv().is_err(), "no DM");
         assert!(
@@ -2930,7 +2930,7 @@ mod tests {
     }
 
     #[test]
-    fn a_link_to_the_node_is_the_network_layers_from_a_neighbour_and_greeted_from_anyone_else() {
+    fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_anyone_else() {
         let (handle, mgmt_rx, _port_rxs) = test_handle(&["NJ7P"]);
         let (netrom_tx, _netrom_rx) = crossbeam_channel::unbounded();
         let handle = handle.with_taps(Taps {
@@ -2943,7 +2943,7 @@ mod tests {
             crate::listener::Ports::Every,
             std::num::NonZeroUsize::new(4).unwrap(),
         );
-        handle.netrom_neighbours_are(BTreeSet::from([Via {
+        handle.netrom_neighbors_are(BTreeSet::from([Via {
             id: test_id("N7LEM"),
             port: VHF,
         }]));

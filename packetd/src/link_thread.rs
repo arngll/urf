@@ -109,7 +109,7 @@ pub(crate) struct LinkThread {
     path: Vec<protocol::station::Id>,
     /// Whether a text service is what admitted this link, and so
     /// whether it is offered one when the link comes up.  A
-    /// neighbour's link was admitted by the network layer and is
+    /// neighbor's link was admitted by the network layer and is
     /// nobody's until its first frame says whose.
     admitted_by_a_text_service: bool,
     /// The piece the state machine handed back, because the transmit
@@ -848,9 +848,9 @@ impl LinkThread {
     /// A link exists at all because something above it was in service
     /// on the station ID dialled: a text service, which is what this
     /// offer goes to, or the network layer on this node's own
-    /// callsign, which is how a neighbour's link arrives and has no
+    /// callsign, which is how a neighbor's link arrives and has no
     /// text service behind it.  So the offer at connect finds nobody
-    /// for a neighbour's link, or where the text service has gone or
+    /// for a neighbor's link, or where the text service has gone or
     /// filled its backlog since the SABM was answered; in both the
     /// link stays and the first text frame asks again, and it is that
     /// ask which ends a link nothing serves.
@@ -1212,7 +1212,7 @@ impl LinkThread {
                 // The peer opened this, and a text service is what let
                 // it: offer the connection now, so that whoever serves
                 // the address it dialled can greet the caller without
-                // waiting to be spoken to first.  A neighbour's link
+                // waiting to be spoken to first.  A neighbor's link
                 // was admitted by the network layer and waits for its
                 // first frame to say whose it is.
                 if self.session.is_none() && self.admitted_by_a_text_service {
@@ -3032,7 +3032,7 @@ mod tests {
         lt.taps.netrom = Some(netrom_tx);
 
         // Nobody is listening for the address the peer dialled, and
-        // the link stays: a NET/ROM neighbour's link is claimed by its
+        // the link stays: a NET/ROM neighbor's link is claimed by its
         // first frame, not by a listener.
         frame_tx.send(sabm_frame()).unwrap();
         assert!(lt.process_one());

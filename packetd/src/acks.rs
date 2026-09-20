@@ -4,7 +4,7 @@
 //!
 //! A unicast Data frame sent with its ack bit set is answered by an
 //! Ack frame naming the checksum of the frame as it went on the air
-//! (ARNGLL, acknowledgement frames).  The sender registers the
+//! (ARNGLL, acknowledgment frames).  The sender registers the
 //! checksum here before transmitting and waits on the receiver it
 //! gets; the switch, hearing an Ack on that port, hands it over.  A
 //! sender that stops waiting takes its entry with it.

@@ -198,11 +198,11 @@ fn main() -> anyhow::Result<()> {
         netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
         rose: config.rose.as_ref().map(|_| rose_tap_tx),
     });
-    let switch = switch.with_rose_neighbours(config.rose.iter().flat_map(|rose| {
+    let switch = switch.with_rose_neighbors(config.rose.iter().flat_map(|rose| {
         rose.routes
             .iter()
             .map(|route| protocol::netrom::routing::Via {
-                id: route.neighbour,
+                id: route.neighbor,
                 port: route.port,
             })
     }));
@@ -300,7 +300,7 @@ fn main() -> anyhow::Result<()> {
     }
     info!("all port threads exited");
 
-    // The router lets its circuits and neighbour links go before the
+    // The router lets its circuits and neighbor links go before the
     // switch takes the links down.
     if let Some((handle, thread)) = router {
         handle.shutdown();
@@ -312,7 +312,7 @@ fn main() -> anyhow::Result<()> {
 
     // Tell the management thread to shut down, then drop our switch
     // handle so the management channel closes after all link threads exit.
-    // ROSE lets its calls and neighbour links go the same way.
+    // ROSE lets its calls and neighbor links go the same way.
     if let Some((handle, thread)) = rose {
         handle.shutdown();
         if let Err(e) = thread.join() {

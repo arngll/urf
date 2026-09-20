@@ -474,7 +474,7 @@ mod tests {
         assert_eq!(sb.reserved(), 3);
         assert!(sb.extension());
 
-        // The neighbouring bits are not the SSID.
+        // The neighboring bits are not the SSID.
         assert_eq!(SsidByte::from_bits(0xE1).ssid(), 0);
     }
 

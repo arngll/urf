@@ -8,7 +8,7 @@
 \* states are Linux's six.  Sequence numbers are naturals here and
 \* go on the wire mod 8; the far end sends in order and its
 \* acknowledgments name something we sent or the next number, since
-\* what does not is answered with a reset, which is modelled as an
+\* what does not is answered with a reset, which is modeled as an
 \* event of its own.
 \*
 \* What is checked is safety: the window holds; a piece waits only

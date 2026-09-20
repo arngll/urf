@@ -9,7 +9,7 @@
 
 pub mod address;
 pub mod facility;
-pub mod neighbour;
+pub mod neighbor;
 pub mod packet;
 pub mod route;
 pub mod state;

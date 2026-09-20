@@ -346,7 +346,7 @@ impl TransportHeader {
         let &[circuit_index, circuit_id, tx_seq, rx_seq, opcode_byte, ..] = bytes else {
             return Err(Error::TooShort(bytes.len()));
         };
-        // A neighbour asking for a service by number, under an opcode
+        // A neighbor asking for a service by number, under an opcode
         // of LinBPQ's own (L4CREQX, asmstrucs.h:45), with the number
         // in the sequence bytes a connect request has no use for:
         // RX seq the high byte, TX seq the low one (L4Code.c:2188).
@@ -466,7 +466,7 @@ pub enum Error {
     /// Unknown transport opcode.
     #[error("unknown NET/ROM opcode: 0x{0:02X}")]
     UnknownOpcode(u8),
-    /// A neighbour asked for a service by number rather than by
+    /// A neighbor asked for a service by number rather than by
     /// the callsign it answers at.  LinBPQ does this; NET/ROM does
     /// not, and this station has no number to look up.
     #[error(

@@ -18,7 +18,7 @@
 \* ax25_negotiation's subject and is left to it: what matters here is
 \* that a reset happens, not what it destroys.
 \*
-\* Policy names the behaviour under test when a station in
+\* Policy names the behavior under test when a station in
 \* AwaitingConnection hears the peer's SABM(E) at the modulus it asked
 \* for.  All three answer it with UA, per the SDL:
 \*
@@ -54,7 +54,7 @@
 \*
 \* So adopting is the only one that recovers a lost SABM(E) without a
 \* T1, and it invents no reset: under all three, every reset follows
-\* a loss or a T1.  That is what decided ukza-7fy.9.31 in favour of
+\* a loss or a T1.  That is what decided ukza-7fy.9.31 in favor of
 \* Adopt.
 \*
 \* Raising MaxAir to 3 breaks AgreeOnModulus under all three, by a

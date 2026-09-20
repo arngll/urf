@@ -21,7 +21,7 @@ use super::modem;
 /// How many frames a channel holds for a listener that is behind.
 ///
 /// A real receiver misses what it is not listening for, so dropping is
-/// the honest behaviour here; it is reported rather than hidden.
+/// the honest behavior here; it is reported rather than hidden.
 pub const CHANNEL_DEPTH: usize = 256;
 
 /// Everything on every channel, as one stream: what `first` hears and

@@ -2,22 +2,22 @@
 
 //! ROSE in the daemon: the owner of PID 0x01.
 //!
-//! One thread owns everything ROSE: the links to the neighbours (an
-//! AX.25 link each, placed to a configured neighbour when a call needs
-//! it, or given by the switch when a neighbour's ROSE frame arrives
+//! One thread owns everything ROSE: the links to the neighbors (an
+//! AX.25 link each, placed to a configured neighbor when a call needs
+//! it, or given by the switch when a neighbor's ROSE frame arrives
 //! on a link it opened), each restarted on channel 0 before it is
-//! used (`rose::neighbour`), the virtual calls on them by neighbour
+//! used (`rose::neighbor`), the virtual calls on them by neighbor
 //! and channel (`rose::state`), the static routes, and the timers.
 //! A CALL REQUEST for this node's X.121 address is offered to the
 //! ROSE listeners and accepted or cleared; one for another address
 //! is switched, as Linux's `rose_route.c` switches it: a channel on
-//! the neighbour the routes name for it, the two channels paired in
+//! the neighbor the routes name for it, the two channels paired in
 //! the transit table, and every packet on either rewritten to the
 //! other's channel until a CLEAR CONFIRMATION crosses or a link goes.
 //! The session server places calls through `Handle::connect`.  Calls
 //! are session pairs as circuits are: data goes to the session while
 //! it has room, and the far end is told RNR while it has none.
-//! A neighbour's link takes what it can; what it cannot yet take waits
+//! A neighbor's link takes what it can; what it cannot yet take waits
 //! for it and is never dropped, and while more than a high-water mark
 //! waits, the sessions of the calls on that link are not read.
 //!
@@ -30,7 +30,7 @@ use bytes::Bytes;
 use protocol::netrom::routing::Via;
 use protocol::rose::address::RoseAddress;
 use protocol::rose::facility::{Facilities, Failed, Party};
-use protocol::rose::neighbour::{MaxCalls, Neighbour};
+use protocol::rose::neighbor::{MaxCalls, Neighbor};
 use protocol::rose::packet::{Cause, Lci, Packet, PacketBody};
 use protocol::rose::route::Routes;
 use protocol::rose::state::{self, Call, Closed, Indication};
@@ -116,7 +116,7 @@ pub(crate) struct Setup {
     pub(crate) node: station::Id,
     pub(crate) routes: Routes<Via<port::Id>>,
     pub(crate) params: state::Params,
-    /// How many calls a neighbour link holds at once.
+    /// How many calls a neighbor link holds at once.
     pub(crate) max_calls: MaxCalls,
     /// Where links send ROSE.
     pub(crate) tap: crossbeam_channel::Receiver<Tapped>,
@@ -161,7 +161,7 @@ enum Timer {
     /// The call's own timer: T1, T2, T3 or the hold-back.
     Call(CallKey),
     Idle(CallKey),
-    /// A neighbour's restart.
+    /// A neighbor's restart.
     T0(Via<port::Id>),
 }
 
@@ -210,7 +210,7 @@ struct Rose {
     max_calls: MaxCalls,
     tap: crossbeam_channel::Receiver<Tapped>,
     commands: crossbeam_channel::Receiver<Command>,
-    links: Links<Neighbour>,
+    links: Links<Neighbor>,
     calls: BTreeMap<CallKey, Served>,
     transits: BTreeMap<CallKey, Transit>,
     timers: Timers<Timer>,
@@ -294,8 +294,8 @@ impl Rose {
         };
         if let Some(session) = tapped.session {
             let max_calls = self.max_calls;
-            self.links.adopt(via, session, || Neighbour::new(max_calls));
-            debug!(neighbour = %via.id, port = %via.port, "ROSE: a neighbour's link");
+            self.links.adopt(via, session, || Neighbor::new(max_calls));
+            debug!(neighbor = %via.id, port = %via.port, "ROSE: a neighbor's link");
         }
         let packet = match Packet::parse(&tapped.data) {
             Ok(packet) => packet,
@@ -306,11 +306,11 @@ impl Rose {
         };
         debug!(from = %via.id, lci = %packet.lci, body = ?packet.body, "ROSE packet");
         if packet.lci == Lci::ZERO {
-            let Some(neighbour) = self.links.own_mut(via) else {
-                debug!(neighbour = %via.id, "ROSE: channel zero from a neighbour with no link");
+            let Some(neighbor) = self.links.own_mut(via) else {
+                debug!(neighbor = %via.id, "ROSE: channel zero from a neighbor with no link");
                 return;
             };
-            let effects = neighbour.on_channel_zero(&packet);
+            let effects = neighbor.on_channel_zero(&packet);
             self.apply_link(via, effects);
             return;
         }
@@ -320,13 +320,13 @@ impl Rose {
         {
             match Failed::parse(facilities) {
                 Ok(Some(failed)) => {
-                    info!(neighbour = %via.id, lci = %packet.lci,
+                    info!(neighbor = %via.id, lci = %packet.lci,
                         at = %failed.call, address = %failed.address,
                         "ROSE: the call failed there");
                 }
                 Ok(None) => {}
                 Err(e) => {
-                    debug!(neighbour = %via.id, lci = %packet.lci, error = %e,
+                    debug!(neighbor = %via.id, lci = %packet.lci, error = %e,
                         "ROSE: a clear with facilities that do not parse")
                 }
             }
@@ -335,7 +335,7 @@ impl Rose {
             if let PacketBody::CallRequest { .. } = packet.body {
                 // A new call on a switched channel: the old pairing is
                 // over, as Linux takes it.
-                info!(neighbour = %via.id, lci = %packet.lci, "ROSE: a call on a switched channel");
+                info!(neighbor = %via.id, lci = %packet.lci, "ROSE: a call on a switched channel");
                 self.end_transit(key);
             } else {
                 let over = matches!(packet.body, PacketBody::ClearConfirmation);
@@ -348,7 +348,7 @@ impl Rose {
                     },
                 );
                 if over {
-                    info!(neighbour = %via.id, lci = %packet.lci, "ROSE: switched call over");
+                    info!(neighbor = %via.id, lci = %packet.lci, "ROSE: switched call over");
                     self.end_transit(key);
                 }
                 return;
@@ -358,7 +358,7 @@ impl Rose {
             if let PacketBody::CallRequest { .. } = packet.body {
                 // A new call on a channel we had one on: the old one
                 // is over, as Linux takes it.
-                info!(neighbour = %via.id, lci = %packet.lci, "ROSE: a call on a busy channel");
+                info!(neighbor = %via.id, lci = %packet.lci, "ROSE: a call on a busy channel");
                 if let Some(served) = self.calls.remove(&key) {
                     self.timers.cancel(Timer::Call(key));
                     self.timers.cancel(Timer::Idle(key));
@@ -386,7 +386,7 @@ impl Rose {
                 );
             }
             other => {
-                debug!(neighbour = %via.id, lci = %packet.lci, ?other, "ROSE: packet for no call")
+                debug!(neighbor = %via.id, lci = %packet.lci, ?other, "ROSE: packet for no call")
             }
         }
     }
@@ -411,7 +411,7 @@ impl Rose {
         let facilities = match Facilities::parse(&raw) {
             Ok((facilities, _)) => facilities,
             Err(e) => {
-                warn!(neighbour = %via.id, %lci, error = %e, "ROSE: CALL REQUEST with facilities that do not parse");
+                warn!(neighbor = %via.id, %lci, error = %e, "ROSE: CALL REQUEST with facilities that do not parse");
                 self.send_on(via, self.refusal(lci, Cause::InvalidFacility));
                 return;
             }
@@ -430,7 +430,7 @@ impl Rose {
         });
         match offered {
             Ok(()) => {
-                info!(neighbour = %via.id, %lci, calling = %facilities.calling.address,
+                info!(neighbor = %via.id, %lci, calling = %facilities.calling.address,
                     user = %facilities.calling.call, called_call = %facilities.called.call,
                     "ROSE: call taken");
                 let (call, effects) = Call::incoming(lci, facilities, self.params, false);
@@ -445,17 +445,17 @@ impl Rose {
                 self.tell(key, Received::Connected);
             }
             Err(_) => {
-                info!(neighbour = %via.id, %lci, "ROSE: nobody listens; cleared");
+                info!(neighbor = %via.id, %lci, "ROSE: nobody listens; cleared");
                 self.send_on(via, self.refusal(lci, Cause::NotObtainable));
             }
         }
     }
 
-    /// A CALL REQUEST for another node, switched to the neighbour the
+    /// A CALL REQUEST for another node, switched to the neighbor the
     /// routes name for it: a channel there, the two paired, the
     /// request sent on.  A call that loops back to this node, a
-    /// destination no route reaches, a neighbour that cannot be
-    /// linked, or a neighbour with no free channel, is cleared with
+    /// destination no route reaches, a neighbor that cannot be
+    /// linked, or a neighbor with no free channel, is cleared with
     /// the cause Linux gives.
     fn switch_call(
         &mut self,
@@ -473,17 +473,17 @@ impl Rose {
                 && t.called_call == facilities.called.call
         });
         if looping {
-            info!(neighbour = %via.id, %lci, called = %dest, "ROSE: a call looping back; not obtainable");
+            info!(neighbor = %via.id, %lci, called = %dest, "ROSE: a call looping back; not obtainable");
             self.send_on(via, self.refusal(lci, Cause::NotObtainable));
             return;
         }
         let next = self
             .routes
-            .neighbours_for(&dest)
+            .neighbors_for(&dest)
             .copied()
             .find(|next| *next != via);
         let Some(next) = next else {
-            info!(neighbour = %via.id, %lci, called = %dest, "ROSE: a call for another node; no route; not obtainable");
+            info!(neighbor = %via.id, %lci, called = %dest, "ROSE: a call for another node; no route; not obtainable");
             self.send_on(via, self.refusal(lci, Cause::NotObtainable));
             return;
         };
@@ -495,11 +495,11 @@ impl Rose {
             self.calls.contains_key(&(next, lci)) || self.transits.contains_key(&(next, lci))
         };
         let Some(next_lci) = self.links.own(next).and_then(|n| n.new_lci(in_use)) else {
-            warn!(neighbour = %next.id, "ROSE: no free channel to switch a call onto");
+            warn!(neighbor = %next.id, "ROSE: no free channel to switch a call onto");
             self.send_on(via, self.refusal(lci, Cause::NetworkCongestion));
             return;
         };
-        info!(neighbour = %via.id, %lci, called = %dest, calling = %src,
+        info!(neighbor = %via.id, %lci, called = %dest, calling = %src,
             next = %next.id, next_lci = %next_lci, "ROSE: call switched");
         let there = (next, next_lci);
         let transit = Transit {
@@ -564,7 +564,7 @@ impl Rose {
             });
             return;
         }
-        let Some(via) = self.routes.neighbours_for(&dst).next().copied() else {
+        let Some(via) = self.routes.neighbors_for(&dst).next().copied() else {
             warn!(%dst, "ROSE: no route");
             attachment.send_closed(session::Closed::NoRoute);
             return;
@@ -577,7 +577,7 @@ impl Rose {
             self.calls.contains_key(&(via, lci)) || self.transits.contains_key(&(via, lci))
         };
         let Some(lci) = self.links.own(via).and_then(|n| n.new_lci(in_use)) else {
-            warn!(neighbour = %via.id, "ROSE: no free channel");
+            warn!(neighbor = %via.id, "ROSE: no free channel");
             attachment.send_closed(session::Closed::Busy);
             return;
         };
@@ -595,7 +595,7 @@ impl Rose {
             rand: None,
             failed: None,
         };
-        info!(%dst, %called, %user, neighbour = %via.id, %lci, "ROSE: placing a call");
+        info!(%dst, %called, %user, neighbor = %via.id, %lci, "ROSE: placing a call");
         let (call, effects) = Call::request(lci, facilities, self.params);
         let key = (via, lci);
         self.calls.insert(
@@ -618,7 +618,7 @@ impl Rose {
         self.apply(key, effects);
     }
 
-    /// What a call produced: packets to its neighbour, timers, and
+    /// What a call produced: packets to its neighbor, timers, and
     /// word to its session.
     fn apply(&mut self, key: CallKey, effects: state::Effects) {
         let (via, lci) = key;
@@ -633,12 +633,12 @@ impl Rose {
         for indication in effects.indications {
             match indication {
                 Indication::Connected => {
-                    info!(neighbour = %via.id, %lci, "ROSE: call up");
+                    info!(neighbor = %via.id, %lci, "ROSE: call up");
                     self.tell(key, Received::Connected);
                 }
                 Indication::Data { data, .. } => self.deliver(key, data),
                 Indication::Closed(why) => {
-                    info!(neighbour = %via.id, %lci, %why, "ROSE: call closed");
+                    info!(neighbor = %via.id, %lci, %why, "ROSE: call closed");
                     self.timers.cancel(Timer::Call(key));
                     self.timers.cancel(Timer::Idle(key));
                     if let Some(served) = self.calls.remove(&key) {
@@ -663,10 +663,10 @@ impl Rose {
         if !self.open_link(via) {
             return;
         }
-        let Some(neighbour) = self.links.own_mut(via) else {
+        let Some(neighbor) = self.links.own_mut(via) else {
             return;
         };
-        let effects = neighbour.send(packet);
+        let effects = neighbor.send(packet);
         self.apply_link(via, effects);
     }
 
@@ -675,11 +675,11 @@ impl Rose {
     fn open_link(&mut self, via: Via<port::Id>) -> bool {
         let max_calls = self.max_calls;
         self.links
-            .open(via, &self.switch, || Neighbour::new(max_calls))
+            .open(via, &self.switch, || Neighbor::new(max_calls))
     }
 
     /// What a neighbor's restart machine produced.
-    fn apply_link(&mut self, via: Via<port::Id>, effects: protocol::rose::neighbour::Effects) {
+    fn apply_link(&mut self, via: Via<port::Id>, effects: protocol::rose::neighbor::Effects) {
         let now = Instant::now();
         self.timers.change(Timer::T0(via), effects.t0, now);
         for packet in effects.transmit {
@@ -695,7 +695,7 @@ impl Rose {
             + self
                 .links
                 .own(via)
-                .map_or(0, protocol::rose::neighbour::Neighbour::waiting)
+                .map_or(0, protocol::rose::neighbor::Neighbor::waiting)
             >= LINK_HIGH_WATER
     }
 
@@ -720,9 +720,9 @@ impl Rose {
     fn poll_links(&mut self) {
         let polled = self.links.poll();
         for via in polled.up {
-            info!(neighbour = %via.id, port = %via.port, "ROSE: link to neighbour up");
-            if let Some(neighbour) = self.links.own_mut(via) {
-                let effects = neighbour.restart();
+            info!(neighbor = %via.id, port = %via.port, "ROSE: link to neighbor up");
+            if let Some(neighbor) = self.links.own_mut(via) {
+                let effects = neighbor.restart();
                 self.apply_link(via, effects);
             }
             self.flush(via);
@@ -732,7 +732,7 @@ impl Rose {
         }
     }
 
-    /// The link to a neighbour is gone: every call on it is over.
+    /// The link to a neighbor is gone: every call on it is over.
     fn link_lost(&mut self, via: Via<port::Id>) {
         self.links.forget(via);
         self.timers.cancel(Timer::T0(via));
@@ -748,7 +748,7 @@ impl Rose {
             };
             self.transits.remove(&transit.other);
             if transit.other.0 != via {
-                info!(neighbour = %transit.other.0.id, lci = %transit.other.1,
+                info!(neighbor = %transit.other.0.id, lci = %transit.other.1,
                     "ROSE: switched call cleared; its other link is gone");
                 self.send_on(
                     transit.other.0,
@@ -776,8 +776,8 @@ impl Rose {
                 Timer::Call(key) => self.drive(key, Call::timer_expired),
                 Timer::Idle(key) => self.drive(key, Call::idle_expired),
                 Timer::T0(via) => {
-                    if let Some(neighbour) = self.links.own_mut(via) {
-                        let effects = neighbour.t0_expired();
+                    if let Some(neighbor) = self.links.own_mut(via) {
+                        let effects = neighbor.t0_expired();
                         self.apply_link(via, effects);
                     }
                 }
@@ -854,7 +854,7 @@ mod tests {
 
     use super::{Cause, Lci, Packet, PacketBody, RoseAddress, refused_here, station};
 
-    /// A ROSE thread for this node at `address`, with no neighbours.
+    /// A ROSE thread for this node at `address`, with no neighbors.
     fn rose_at(address: &str) -> (super::Rose, crate::switch::Handle) {
         let node = station::Id::try_from("NJ7P-3").expect("a station");
         let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
@@ -871,7 +871,7 @@ mod tests {
             node,
             routes: protocol::rose::route::Routes::default(),
             params: protocol::rose::state::Params::default(),
-            max_calls: protocol::rose::neighbour::MaxCalls::LINUX,
+            max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
             tap,
         };
         (super::Rose::new(setup, commands), switch)
@@ -879,7 +879,7 @@ mod tests {
 
     /// A call to this node's own address is served here.
     ///
-    /// It used to go to `routes.neighbours_for`, which either found no
+    /// It used to go to `routes.neighbors_for`, which either found no
     /// route or sent the call out to come straight back.
     #[test]
     fn a_call_to_our_own_address_is_served_over_the_loopback() {

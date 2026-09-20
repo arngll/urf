@@ -103,7 +103,7 @@ pub fn log_dir() -> LogDir {
 /// its own.  Each test is its own process under nextest, so the walk
 /// starts at the slice this process's id names, a slice wider than
 /// any test asks for, since two tests running at once have
-/// neighbouring ids and neighbouring walks would collide as readily
+/// neighboring ids and neighboring walks would collide as readily
 /// as the ephemeral range does.  A port something else holds is
 /// stepped over, on UDP as well as TCP, a caller wanting either.
 ///
@@ -244,7 +244,7 @@ pub fn spawn(program: &Path, args: &[&str], log: &Path) -> ChildGuard {
     )
 }
 
-/// A log's text without the colour codes the daemon writes.
+/// A log's text without the color codes the daemon writes.
 pub fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

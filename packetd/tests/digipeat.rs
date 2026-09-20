@@ -3,7 +3,7 @@
 //! Three stations, the middle one repeating for the other two.
 //!
 //! Each link is its own UDP pair, so the station in the middle hears
-//! one neighbour on one port and the other on the other, and repeats
+//! one neighbor on one port and the other on the other, and repeats
 //! across (`digipeat-to`, BPQ's cross-port digipeating).  LinBPQ does
 //! it the other way round, resolving each destination callsign to its
 //! own peer on one port, so both shapes appear here.
@@ -25,9 +25,9 @@ use support::{
     tail, wait_for_port, write_file,
 };
 
-/// A ukza with one port per neighbour, each repeating to the other.
+/// A ukza with one port per neighbor, each repeating to the other.
 ///
-/// One modem serves both: a channel per neighbour, since each link is
+/// One modem serves both: a channel per neighbor, since each link is
 /// its own UDP pair.
 fn relay_config(modem: u16, callsign: &str, alias: &str, channels: [&str; 2]) -> String {
     let ports: String = channels
@@ -88,7 +88,7 @@ port "p1" {{
 }
 
 /// One `axudp` for a station: `bind` is its UDP address, and each
-/// channel names a neighbour to reach on it.
+/// channel names a neighbor to reach on it.
 fn axudp(
     dir: &Path,
     name: &str,
@@ -136,7 +136,7 @@ fn a_call_ukza_digipeats_between_two_ukza_reaches_the_far_end() {
     let dir = log_dir();
     let [a_udp, d_udp, b_udp, a_modem, d_modem, b_modem] = free_ports::<6>();
     let [a_sessions, d_sessions, b_sessions] = free_ports::<3>();
-    // The station in the middle has a channel per neighbour, and each
+    // The station in the middle has a channel per neighbor, and each
     // of its ports repeats to the other.
     let _running = std::vec![
         axudp(&dir, "a", a_modem, a_udp, &[("2m", d_udp)]),
@@ -248,7 +248,7 @@ fn bpq_end(
 }
 
 /// The station in the middle: the processes that are it, and the UDP
-/// address both its neighbours send to.
+/// address both its neighbors send to.
 struct Relay {
     children: std::vec::Vec<support::ChildGuard>,
     udp: u16,

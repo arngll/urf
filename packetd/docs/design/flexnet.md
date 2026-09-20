@@ -3,7 +3,7 @@
 ukza-6mm.  FlexNet is the packet switch software of the RMNC node
 computers, written in Darmstadt from 1988 (Jost, DK7WJ and Sonnabend,
 DG3FBL), and the standard in Central European packet networks: Germany,
-Austria, Switzerland, and their neighbours.  This note says what is
+Austria, Switzerland, and their neighbors.  This note says what is
 known of it, what ukza can do with such a network today, and why ukza
 does not speak its routing protocol.
 
@@ -37,29 +37,29 @@ keeps the links free of collisions.
 
 ## How it chooses a route
 
-The sysop enters the neighbours by hand; there is no discovery.
-Between two neighbours that both list each other there is a permanent
+The sysop enters the neighbors by hand; there is no discovery.
+Between two neighbors that both list each other there is a permanent
 AX.25 connection, and the destinations each knows are exchanged over
 it.  Because the connection stands, nothing is broadcast periodically:
 an update goes when a runtime changes enough to matter, and when the
-connection drops, every route through that neighbour goes at once.
+connection drops, every route through that neighbor goes at once.
 
 The metric is time.  Every five minutes a node measures the round trip
-of a 200-octet test frame to each neighbour, and the average of the
+of a 200-octet test frame to each neighbor, and the average of the
 last sixteen measurements is that link's runtime, so line load and
 retries are in the figure.  A route's worth is the sum of its links'
 runtimes, and the smallest sum wins.  XNet's notes add that each hop
 puts a surcharge of a quarter on what it passes on, which makes a long
 path's figure grow exponentially and keeps routing information from
-travelling far: with the ceiling of 5000 times 100 ms a destination
+traveling far: with the ceiling of 5000 times 100 ms a destination
 reaches about 30 hops, and a node that would hold more than its 600
 destinations lowers the ceiling.  The surcharge also means the figures
 are not real times, and a fast path of many hops can lose to a slow
 path of few.
 
 Loops are kept out by a sink-tree algorithm with an adaptive hold-down
-timer, bad news travelling faster than good, which is why no time to
-live is needed.  A neighbour that speaks no internode protocol, a
+timer, bad news traveling faster than good, which is why no time to
+live is needed.  A neighbor that speaks no internode protocol, a
 mailbox say, is probed with periodic connect attempts, where a UA or a
 DM is answer enough to time the link and to notice it die.
 
@@ -75,7 +75,7 @@ FlexNet itself.
 
 Speaking the protocol would mean reverse engineering XNet or reading
 internode traffic off the air, and then holding a permanent connection
-to every neighbour, keeping a table of up to 600 destinations, timing
+to every neighbor, keeping a table of up to 600 destinations, timing
 each link every five minutes, and reproducing the hold-down timing
 exactly enough not to make loops for the nodes that trust it.
 

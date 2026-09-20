@@ -9,12 +9,12 @@
 //! N7LEM from the first's NODES, the call must reach the listener on
 //! the first, and what the listener says must come back to the
 //! caller.  A plain AX.25 call on the circuit's link is refused, and
-//! a station that is not a neighbour, calling the node over AX.25, is
+//! a station that is not a neighbor, calling the node over AX.25, is
 //! greeted before it speaks.
 //!
 //! A third station on a second channel makes a chain, where the far
 //! node is reachable only through the middle one: what NODES says of
-//! a destination a neighbour learned elsewhere must be taken, and a
+//! a destination a neighbor learned elsewhere must be taken, and a
 //! circuit must cross both hops.
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), router.
@@ -260,12 +260,12 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
     );
 }
 
-/// KZ2X is nobody's neighbour.  Calling N7LEM over AX.25, where NET/ROM
+/// KZ2X is nobody's neighbor.  Calling N7LEM over AX.25, where NET/ROM
 /// runs and a text service listens, it is greeted before it says
 /// anything, as LinBPQ sends its connect text to any caller but a
 /// node it knows.
 #[test]
-fn a_link_to_the_node_from_a_station_that_is_not_a_neighbour_is_greeted_before_it_speaks() {
+fn a_link_to_the_node_from_a_station_that_is_not_a_neighbor_is_greeted_before_it_speaks() {
     let nodes = nodes();
     let (dir, runtime) = (&nodes.dir, &nodes.runtime);
 
@@ -410,8 +410,8 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
             );
             tokio::time::sleep(Duration::from_millis(200)).await;
         };
-        assert_eq!(to_a.neighbour, Some(station("VK2DOT")));
-        assert_eq!(to_a.port, "uhf", "C reaches its neighbour on its own port");
+        assert_eq!(to_a.neighbor, Some(station("VK2DOT")));
+        assert_eq!(to_a.port, "uhf", "C reaches its neighbor on its own port");
         assert_eq!(
             to_a.hops, None,
             "NODES says how good a route is, not how long it is"

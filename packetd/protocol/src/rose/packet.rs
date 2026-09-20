@@ -177,7 +177,7 @@ pub enum PacketBody {
     ResetRequest { cause: Cause, diagnostic: u8 },
     /// Reset Confirmation.
     ResetConfirmation,
-    /// Restart Request, on LCI 0: every virtual call to the neighbour
+    /// Restart Request, on LCI 0: every virtual call to the neighbor
     /// is cleared.
     RestartRequest { cause: Cause, diagnostic: u8 },
     /// Restart Confirmation.

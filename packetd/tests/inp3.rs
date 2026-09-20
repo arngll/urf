@@ -3,7 +3,7 @@
 //! INP3 between three ukza, over two ether channels.
 //!
 //! A is on 2 m, C on 70 cm, and B on both, each configured with its
-//! neighbours as INP3 routes, so the interlinks are placed and
+//! neighbors as INP3 routes, so the interlinks are placed and
 //! measured at start.  C must learn A from B's RIFs with two hops; a
 //! call from C to A must complete over INP3; and when A dies, B's
 //! probe must find it gone and tell C, which forgets A within 10 s.
@@ -23,7 +23,7 @@ use support::{
 };
 
 /// A station on the ether that does INP3, with timers a test can wait
-/// for, and its neighbours as INP3 routes.  `ports` is the KDL for its
+/// for, and its neighbors as INP3 routes.  `ports` is the KDL for its
 /// port blocks; `routes` for its route lines.
 /// The INP3 timers every station in the test runs on, in seconds.
 const RTT_INTERVAL: u64 = 2;
@@ -222,8 +222,8 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
                 && a.hops.is_some()
                 && b.hops.is_some()
             {
-                assert_eq!(a.neighbour, Some(station("VK2DOT")));
-                assert_eq!(a.port, "uhf", "C reaches its neighbour on its own port");
+                assert_eq!(a.neighbor, Some(station("VK2DOT")));
+                assert_eq!(a.port, "uhf", "C reaches its neighbor on its own port");
                 assert!(
                     a.quality < b.quality,
                     "two hops are worth less than one: {a:?} vs {b:?}"

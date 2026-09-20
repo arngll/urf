@@ -785,7 +785,7 @@ returns `(Connected { vs: SeqNum(1), .. }, outputs)` with
 Test receive: `Connected { vr: SeqNum(3), .. }.on_i_frame(ctx, iframe)`
 where `iframe.ns == 3` returns `(Connected { vr: SeqNum(4), .. }, outputs)`
 with `Indication(DataIndication(payload))`.  Output also includes
-acknowledgement (either piggybacked or RR).
+acknowledgment (either piggybacked or RR).
 
 Test receive out-of-sequence: `Connected { vr: SeqNum(3), .. }`
 receives I-frame with `ns == 5` → frame discarded, REJ sent with

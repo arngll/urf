@@ -3,7 +3,7 @@
 //! INP3, the Internode Protocol (DB7KG): NET/ROM routing by measured
 //! time instead of guessed quality.
 //!
-//! Two neighbours with a link between them measure it: each sends an
+//! Two neighbors with a link between them measure it: each sends an
 //! RTT message, a NET/ROM Information frame to `L3RTT` with a text
 //! block in it, and the other reflects it unchanged, so half the round
 //! trip is the link's transport time.  Until the first reflection comes
@@ -22,7 +22,7 @@
 //! TheNet uses.
 //!
 //! The probe machine is sans-IO with an injected clock: told the time,
-//! it says what to send and when the neighbour is lost.
+//! it says what to send and when the neighbor is lost.
 
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -374,13 +374,13 @@ impl Flags {
     }
 }
 
-/// An RTT message: what a node sends its neighbour to have reflected,
-/// and what a neighbour's says of it.
+/// An RTT message: what a node sends its neighbor to have reflected,
+/// and what a neighbor's says of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RttMessage {
     /// The sender's clock when it was sent, in 10 ms.
     pub sent: u32,
-    /// The sender's smoothed round trip to the neighbour, in 10 ms.
+    /// The sender's smoothed round trip to the neighbor, in 10 ms.
     pub srtt: u32,
     /// The sender's last measured round trip, in 10 ms.
     pub last: u32,
@@ -447,14 +447,14 @@ impl RttMessage {
 // The probe
 // ---------------------------------------------------------------------------
 
-/// How a neighbour is measured.
+/// How a neighbor is measured.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeParams {
     /// Between measurements.
     pub interval: Duration,
     /// How long a reflection is waited for.
     pub timeout: Duration,
-    /// Unanswered messages in a row before the neighbour is lost.
+    /// Unanswered messages in a row before the neighbor is lost.
     pub retries: u8,
     /// A round trip longer than this is not believed.
     pub max_rtt: Duration,
@@ -471,7 +471,7 @@ pub enum Phase {
     Establishing,
     /// Measured: routes may be exchanged.
     Established,
-    /// Unanswered too long: the neighbour's routes are to be dropped,
+    /// Unanswered too long: the neighbor's routes are to be dropped,
     /// and measuring starts again.
     Lost,
 }
@@ -479,9 +479,9 @@ pub enum Phase {
 /// What the probe wants done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    /// Send this to the neighbour, in an Information frame to L3RTT.
+    /// Send this to the neighbor, in an Information frame to L3RTT.
     Send(RttMessage),
-    /// The neighbour is lost.
+    /// The neighbor is lost.
     Lost,
 }
 
@@ -497,7 +497,7 @@ pub enum Measured {
     Same,
 }
 
-/// The RTT measurement of one neighbour.
+/// The RTT measurement of one neighbor.
 #[derive(Debug, Clone)]
 pub struct Probe {
     params: ProbeParams,
@@ -510,9 +510,9 @@ pub struct Probe {
     increment: u32,
     /// The transport time routes were last told.
     told: u32,
-    /// What the neighbour said its smoothed round trip to us is.
-    neighbour_srtt: Option<u32>,
-    neighbour: Option<About>,
+    /// What the neighbor said its smoothed round trip to us is.
+    neighbor_srtt: Option<u32>,
+    neighbor: Option<About>,
     next_id: u32,
     /// The message out, unanswered.
     waiting: Option<(u32, Instant)>,
@@ -520,7 +520,7 @@ pub struct Probe {
     next_send: Instant,
 }
 
-/// What a neighbour's messages said of it.
+/// What a neighbor's messages said of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct About {
     pub alias: Alias,
@@ -539,8 +539,8 @@ impl Probe {
             last: 0,
             increment: 0,
             told: 0,
-            neighbour_srtt: None,
-            neighbour: None,
+            neighbor_srtt: None,
+            neighbor: None,
             next_id: 1,
             waiting: None,
             retries_left: 0,
@@ -552,7 +552,7 @@ impl Probe {
         self.phase
     }
 
-    /// The transport time to the neighbour, in 10 ms; 0 until measured.
+    /// The transport time to the neighbor, in 10 ms; 0 until measured.
     pub fn transport_time(&self) -> u32 {
         self.increment
     }
@@ -562,12 +562,12 @@ impl Probe {
         self.srtt
     }
 
-    pub fn neighbour_srtt(&self) -> Option<u32> {
-        self.neighbour_srtt
+    pub fn neighbor_srtt(&self) -> Option<u32> {
+        self.neighbor_srtt
     }
 
-    pub fn neighbour(&self) -> Option<&About> {
-        self.neighbour.as_ref()
+    pub fn neighbor(&self) -> Option<&About> {
+        self.neighbor.as_ref()
     }
 
     /// When `tick` next has something to do.
@@ -597,7 +597,7 @@ impl Probe {
         }
     }
 
-    /// Time has passed: a message to send, or the neighbour lost.
+    /// Time has passed: a message to send, or the neighbor lost.
     pub fn tick(&mut self, now: Instant) -> Vec<Action> {
         let mut actions = Vec::new();
         if let Some((_, sent)) = self.waiting {
@@ -662,13 +662,13 @@ impl Probe {
         }
     }
 
-    /// The neighbour's message: what it says of itself is kept, and
+    /// The neighbor's message: what it says of itself is kept, and
     /// the message is reflected as it came.
     pub fn request(&mut self, message: &RttMessage) {
         if message.srtt < 60_000 {
-            self.neighbour_srtt = Some(message.srtt);
+            self.neighbor_srtt = Some(message.srtt);
         }
-        self.neighbour = Some(About {
+        self.neighbor = Some(About {
             alias: message.alias,
             software: message.software,
             flags: message.flags.clone(),
@@ -993,7 +993,7 @@ mod tests {
     }
 
     #[test]
-    fn unanswered_messages_are_sent_again_and_then_the_neighbour_is_lost() {
+    fn unanswered_messages_are_sent_again_and_then_the_neighbor_is_lost() {
         let t0 = Instant::now();
         let mut probe = Probe::new(params(), t0);
         let m1 = sent(&probe.tick(t0));
@@ -1028,7 +1028,7 @@ mod tests {
     }
 
     #[test]
-    fn a_neighbours_message_says_what_it_is_and_is_reflected() {
+    fn a_neighbors_message_says_what_it_is_and_is_reflected() {
         let t0 = Instant::now();
         let mut probe = Probe::new(params(), t0);
         let theirs = RttMessage {
@@ -1046,15 +1046,15 @@ mod tests {
             },
         };
         probe.request(&theirs);
-        assert_eq!(probe.neighbour_srtt(), Some(45));
-        assert_eq!(probe.neighbour().unwrap().alias, alias("RAZOR"));
-        assert!(probe.neighbour().unwrap().flags.inp);
+        assert_eq!(probe.neighbor_srtt(), Some(45));
+        assert_eq!(probe.neighbor().unwrap().alias, alias("RAZOR"));
+        assert!(probe.neighbor().unwrap().flags.inp);
         // A smoothed round trip at the horizon is not believed.
         probe.request(&RttMessage {
             srtt: 60_000,
             ..theirs
         });
-        assert_eq!(probe.neighbour_srtt(), Some(45));
+        assert_eq!(probe.neighbor_srtt(), Some(45));
         // Nothing of ours is affected.
         assert_eq!(probe.phase(), Phase::Establishing);
         assert_eq!(RTT_TTL, 2);

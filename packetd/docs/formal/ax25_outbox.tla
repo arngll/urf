@@ -16,7 +16,7 @@
 \* with the connected-mode state but models only the frame output path,
 \* not the full link state machine.
 \*
-\* What is modelled here rather than in ax25_tx_window (ukza-48x):
+\* What is modeled here rather than in ax25_tx_window (ukza-48x):
 \* anything that needs the outbox to be a sequence -- the order of
 \* what is in it, and which frames are already queued.  That is
 \* ResendUnacknowledged's skip, AnswerFirst's reordering for a DAMA
@@ -324,7 +324,7 @@ AtMostOneRR ==
 \* Stated over the whole outbox rather than over position, because
 \* AnswerFirst reorders it and position then says nothing about
 \* which was pushed first.  The earlier positional form broke the
-\* moment AnswerFirst was modelled: an I-frame and a later RR with
+\* moment AnswerFirst was modeled: an I-frame and a later RR with
 \* the same N(R) were reordered to put the RR first, which that
 \* form read as a superseded RR (ukza-48x).  An F-set RR is exempt
 \* here as it is in the suppression: it answers a poll, which no

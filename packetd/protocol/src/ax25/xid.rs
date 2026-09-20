@@ -293,7 +293,7 @@ impl XidParams {
 
     /// Negotiate parameters with the peer's XID.
     ///
-    /// Sizes use the minimum (honour receiver limits).
+    /// Sizes use the minimum (honor receiver limits).
     /// Capabilities use intersection (both must support).
     pub(crate) fn negotiate(&self, peer: &XidParams) -> NegotiatedParams {
         let both_mod128 = self.supports_mod128() && peer.supports_mod128();
