@@ -15,6 +15,7 @@ use protocol::netrom::routing::{Alias, Quality};
 use protocol::netrom::transport::Window;
 use protocol::rose::address::RoseAddress;
 use protocol::rose::neighbour::MaxCalls;
+use protocol::rose::route::Mask;
 use protocol::station;
 
 use crate::port;
@@ -602,7 +603,7 @@ pub(crate) struct RoseConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RoseRoute {
     pub(crate) prefix: RoseAddress,
-    pub(crate) mask: u8,
+    pub(crate) mask: Mask,
     pub(crate) neighbour: station::Id,
     pub(crate) port: port::Id,
 }
@@ -1824,15 +1825,18 @@ fn parse_rose(
                     node: "rose route".into(),
                     field: "prefix (first argument)",
                 })?;
-        let digits = prefix_str.len();
-        if digits == 0 || digits > 10 || !prefix_str.bytes().all(|b| b.is_ascii_digit()) {
+        let digits = u8::try_from(prefix_str.len())
+            .ok()
+            .and_then(Mask::new)
+            .filter(|mask| mask.digits() > 0 && prefix_str.bytes().all(|b| b.is_ascii_digit()));
+        let Some(digits) = digits else {
             return Err(ConfigError::InvalidValue {
                 node: "rose route".into(),
                 field: "prefix",
                 value: prefix_str.to_owned(),
                 reason: "1 to 10 digits".into(),
             });
-        }
+        };
         let padded = format!("{prefix_str:0<10}");
         let prefix = RoseAddress::parse_str(&padded).map_err(|e| ConfigError::InvalidValue {
             node: "rose route".into(),
@@ -1841,8 +1845,15 @@ fn parse_rose(
             reason: e.to_string(),
         })?;
         let mask = match route.get("mask").and_then(|v| v.as_integer()) {
-            Some(m) => to_u8(m, "rose route", "mask")?.min(10),
-            None => digits as u8,
+            Some(m) => Mask::new(to_u8(m, "rose route", "mask")?).ok_or_else(|| {
+                ConfigError::InvalidValue {
+                    node: "rose route".into(),
+                    field: "mask",
+                    value: m.to_string(),
+                    reason: "0 to 10 digits".into(),
+                }
+            })?,
+            None => digits,
         };
         let via =
             route
@@ -2616,6 +2627,37 @@ port \"vhf-il2p\" {{
     // --- Full config ---
 
     #[test]
+    fn a_rose_route_mask_past_the_ten_digits_of_an_address_is_refused() {
+        let with = |mask: &str| {
+            format!(
+                "{MINIMAL_CONFIG}rose {{\n    address \"2080931214\"\n    route \"2080000000\" mask={mask} via=\"VK2RZA\" port=\"vhf\"\n}}\n"
+            )
+        };
+        let routes = |cfg: Config| {
+            cfg.rose
+                .unwrap()
+                .routes
+                .into_iter()
+                .map(|r| r.mask)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            routes(Config::parse(&with("10")).unwrap()),
+            vec![Mask::new(10).unwrap()]
+        );
+        assert_eq!(
+            routes(Config::parse(&with("0")).unwrap()),
+            vec![Mask::new(0).unwrap()],
+            "a route on no digits takes everything"
+        );
+        assert_eq!(
+            Config::parse(&with("11")).unwrap_err().to_string(),
+            "invalid value \"11\" for 'mask' in node 'rose route': 0 to 10 digits",
+            "not clamped to ten"
+        );
+    }
+
+    #[test]
     fn the_rose_channel_limit_is_one_to_the_lci_fields_top() {
         let with = |limit: &str| {
             format!(
@@ -2852,13 +2894,13 @@ port \"vhf-il2p\" {{
             vec![
                 RoseRoute {
                     prefix: RoseAddress::parse_str("2080000000").unwrap(),
-                    mask: 4,
+                    mask: Mask::new(4).unwrap(),
                     neighbour: station::Id::try_from("VK2RZA").unwrap(),
                     port: port::num(1),
                 },
                 RoseRoute {
                     prefix: RoseAddress::parse_str("3020123456").unwrap(),
-                    mask: 6,
+                    mask: Mask::new(6).unwrap(),
                     neighbour: station::Id::try_from("VK3ABC").unwrap(),
                     port: port::num(2),
                 },

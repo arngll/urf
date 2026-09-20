@@ -12,12 +12,29 @@
 
 use super::address::RoseAddress;
 
+/// How many digits of a prefix a route matches on: none, for a
+/// route that takes everything, to all ten of an X.121 address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Mask(u8);
+
+impl Mask {
+    /// `digits` as a mask, while it is no more than an address has.
+    pub fn new(digits: u8) -> Option<Self> {
+        (digits <= 10).then_some(Self(digits))
+    }
+
+    /// How many digits it matches on.
+    pub fn digits(self) -> usize {
+        usize::from(self.0)
+    }
+}
+
 /// A route: the addresses whose first `mask` digits are `prefix`'s
 /// are reached through `neighbours`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route<N> {
     pub prefix: RoseAddress,
-    pub mask: u8,
+    pub mask: Mask,
     pub neighbours: Vec<N>,
 }
 
@@ -34,14 +51,12 @@ impl<N> Default for Routes<N> {
 }
 
 impl<N: PartialEq> Routes<N> {
-    /// Reach `prefix` under `mask` digits (0 to 10) through
-    /// `neighbour`; a route already there for that prefix and mask
-    /// gains the neighbour, after those it has.
-    pub fn add(&mut self, prefix: RoseAddress, mask: u8, neighbour: N) {
-        let mask = mask.min(10);
+    /// Reach `prefix` under `mask` digits through `neighbour`; a
+    /// route already there for that prefix and mask gains the
+    /// neighbour, after those it has.
+    pub fn add(&mut self, prefix: RoseAddress, mask: Mask, neighbour: N) {
         if let Some(route) = self.routes.iter_mut().find(|r| {
-            r.mask == mask
-                && r.prefix.digits()[..usize::from(mask)] == prefix.digits()[..usize::from(mask)]
+            r.mask == mask && r.prefix.digits()[..mask.digits()] == prefix.digits()[..mask.digits()]
         }) {
             if !route.neighbours.contains(&neighbour) {
                 route.neighbours.push(neighbour);
@@ -65,9 +80,7 @@ impl<N: PartialEq> Routes<N> {
         let digits = address.digits();
         self.routes
             .iter()
-            .filter(move |r| {
-                r.prefix.digits()[..usize::from(r.mask)] == digits[..usize::from(r.mask)]
-            })
+            .filter(move |r| r.prefix.digits()[..r.mask.digits()] == digits[..r.mask.digits()])
             .flat_map(|r| r.neighbours.iter())
     }
 
@@ -85,13 +98,24 @@ mod tests {
         RoseAddress::parse_str(s).unwrap()
     }
 
+    fn mask(digits: u8) -> Mask {
+        Mask::new(digits).unwrap()
+    }
+
+    #[test]
+    fn a_mask_is_at_most_the_ten_digits_an_address_has() {
+        assert_eq!(Mask::new(10).map(Mask::digits), Some(10));
+        assert_eq!(Mask::new(0).map(Mask::digits), Some(0));
+        assert_eq!(Mask::new(11), None);
+    }
+
     #[test]
     fn the_longest_prefix_wins_and_neighbours_come_in_the_order_given() {
         let mut routes: Routes<&str> = Routes::default();
-        routes.add(x121("2080000000"), 4, "VK2DOT");
-        routes.add(x121("2080930000"), 6, "VK3XX");
-        routes.add(x121("2080930000"), 6, "VK4YY");
-        routes.add(x121("0000000000"), 0, "GATE");
+        routes.add(x121("2080000000"), mask(4), "VK2DOT");
+        routes.add(x121("2080930000"), mask(6), "VK3XX");
+        routes.add(x121("2080930000"), mask(6), "VK4YY");
+        routes.add(x121("0000000000"), mask(0), "GATE");
         assert_eq!(
             routes
                 .neighbours_for(&x121("2080931214"))
@@ -112,15 +136,15 @@ mod tests {
         );
         assert_eq!(
             routes.iter().map(|r| r.mask).collect::<Vec<_>>(),
-            vec![6, 4, 0]
+            vec![mask(6), mask(4), mask(0)]
         );
     }
 
     #[test]
     fn a_neighbour_given_twice_for_one_route_is_there_once() {
         let mut routes: Routes<&str> = Routes::default();
-        routes.add(x121("2080000000"), 4, "VK2DOT");
-        routes.add(x121("2080999999"), 4, "VK2DOT");
+        routes.add(x121("2080000000"), mask(4), "VK2DOT");
+        routes.add(x121("2080999999"), mask(4), "VK2DOT");
         assert_eq!(routes.iter().count(), 1);
         assert_eq!(
             routes

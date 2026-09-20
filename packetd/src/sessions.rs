@@ -1887,7 +1887,7 @@ mod tests {
             let padded = format!("{prefix:0<10}");
             table.add(
                 protocol::rose::address::RoseAddress::parse_str(&padded).unwrap(),
-                prefix.len() as u8,
+                protocol::rose::route::Mask::new(prefix.len() as u8).unwrap(),
                 protocol::netrom::routing::Via {
                     id: id(via),
                     port: VHF,
