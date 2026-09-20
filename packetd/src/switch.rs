@@ -698,6 +698,14 @@ impl Handle {
         }
     }
 
+    /// The identity the port `port` answers as, to place a link to a
+    /// neighbor from: the port's own station, which is what a
+    /// neighbor knows this node by on that port.
+    pub(crate) fn identity_on(&self, port: port::Id) -> Option<Identity> {
+        let id = self.mac(port)?.local_id();
+        self.identity(id, Some(port))
+    }
+
     /// `id` as one of this station's addresses: on `named`, when that
     /// port answers to it, or else on the port that does.  `None` when
     /// no port answers to `id`, or `named` does not.  Ports may share a
@@ -1212,48 +1220,23 @@ impl Handle {
         if self.answers_at(&crate::listener::Address::Station(remote)) {
             return Ok(crate::loopback::serve(self, (local.id(), remote)));
         }
-        let port_id = local.port();
-        let mac = &self.ports[&port_id];
-        let key = (remote, local.id());
-        let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let (entry, attach_rx, control_rx) = LinkEntry::new(port_id, link_tx);
-        let (attachment, session) = session::attach();
-        match self.get_or_insert_link(key, entry) {
-            InsertOutcome::Inserted => {}
-            InsertOutcome::Existing(existing) => {
-                // One link per pair of stations: the session rides the
-                // link there is, which tells it whether it may.
-                existing.attach(Served::Session(attachment));
-                return Ok(session);
-            }
-            InsertOutcome::AtCapacity => return Err(CallRefused::AtCapacity),
-        }
-        self.request_new_link(
-            key,
-            port_id,
-            Inbox {
-                frames: link_rx,
-                attach: attach_rx,
-                control: control_rx,
-            },
-            self.link_params_for(mac, &key),
-            Origin::Outbound { via: via.clone() },
-            Served::Session(attachment),
-        );
-        Ok(session)
+        self.place(remote, local, via, Served::Session)
     }
 
-    /// Place a link to a neighbour node for the router: no text session
-    /// (text arriving on it is offered to listeners as on any link),
-    /// and the router's end for NET/ROM.  What comes back tells the
-    /// router the link is up, and later that it is gone; NET/ROM frames
-    /// arrive by the tap.
-    pub(crate) fn call_for_netrom(
+    /// Place a link to `remote` as `local`, through `via`, and hand
+    /// `serve` its end of it: the session that called, or the router
+    /// or ROSE, whose frames arrive by their taps and which are told
+    /// only that the link is up and later that it is gone.
+    ///
+    /// One link per pair of stations: when there is one, the caller
+    /// rides it, and the link tells it whether it may.
+    pub(crate) fn place(
         &self,
         remote: station::Id,
         local: Identity,
+        via: Vec<station::Id>,
+        serve: fn(session::Attachment) -> Served,
     ) -> Result<session::Session, CallRefused> {
-        let via = std::vec::Vec::new();
         let port_id = local.port();
         let mac = &self.ports[&port_id];
         let key = (remote, local.id());
@@ -1263,7 +1246,7 @@ impl Handle {
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Inserted => {}
             InsertOutcome::Existing(existing) => {
-                existing.attach(Served::Router(attachment));
+                existing.attach(serve(attachment));
                 return Ok(session);
             }
             InsertOutcome::AtCapacity => return Err(CallRefused::AtCapacity),
@@ -1277,46 +1260,8 @@ impl Handle {
                 control: control_rx,
             },
             self.link_params_for(mac, &key),
-            Origin::Outbound { via: via.clone() },
-            Served::Router(attachment),
-        );
-        Ok(session)
-    }
-
-    /// Place a link to a ROSE neighbour for the ROSE thread, as
-    /// `call_for_netrom` does for the router: ROSE frames arrive by
-    /// the ROSE tap.
-    pub(crate) fn call_for_rose(
-        &self,
-        remote: station::Id,
-        local: Identity,
-    ) -> Result<session::Session, CallRefused> {
-        let via = std::vec::Vec::new();
-        let port_id = local.port();
-        let mac = &self.ports[&port_id];
-        let key = (remote, local.id());
-        let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let (entry, attach_rx, control_rx) = LinkEntry::new(port_id, link_tx);
-        let (attachment, session) = session::attach();
-        match self.get_or_insert_link(key, entry) {
-            InsertOutcome::Inserted => {}
-            InsertOutcome::Existing(existing) => {
-                existing.attach(Served::Rose(attachment));
-                return Ok(session);
-            }
-            InsertOutcome::AtCapacity => return Err(CallRefused::AtCapacity),
-        }
-        self.request_new_link(
-            key,
-            port_id,
-            Inbox {
-                frames: link_rx,
-                attach: attach_rx,
-                control: control_rx,
-            },
-            self.link_params_for(mac, &key),
-            Origin::Outbound { via: via.clone() },
-            Served::Rose(attachment),
+            Origin::Outbound { via },
+            serve(attachment),
         );
         Ok(session)
     }
@@ -2885,7 +2830,7 @@ mod tests {
             .call(test_id("W1AW"), local, vec![])
             .expect("attached");
         let _router = handle
-            .call_for_netrom(test_id("W1AW"), local)
+            .place(test_id("W1AW"), local, vec![], Served::Router)
             .expect("attached");
         assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
         assert_eq!(handle.link_count(), 1);

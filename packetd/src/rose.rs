@@ -829,16 +829,14 @@ impl Rose {
         if link.session.is_some() {
             return true;
         }
-        let local = self
-            .switch
-            .mac(via.port)
-            .map(|mac| mac.local_id())
-            .and_then(|id| self.switch.identity(id, Some(via.port)));
-        let Some(local) = local else {
+        let Some(local) = self.switch.identity_on(via.port) else {
             warn!(port = %via.port, "ROSE: no port to reach a neighbour on");
             return false;
         };
-        match self.switch.call_for_rose(via.id, local) {
+        match self
+            .switch
+            .place(via.id, local, Vec::new(), switch::Served::Rose)
+        {
             Ok(session) => {
                 info!(neighbour = %via.id, port = %via.port, "ROSE: placing a link to a neighbour");
                 link.session = Some(session.split());
