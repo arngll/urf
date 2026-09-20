@@ -688,12 +688,11 @@ impl LinkThread {
                     None => {}
                 }
             }
-            let head = match self.link {
-                Link::Connected(ref connected) => connected.next_rx_pid(),
-                Link::TimerRecovery(ref recovering) => recovering.next_rx_pid(),
-                _ => return,
-            };
-            let Some(head) = head else {
+            let Some(head) = self
+                .link
+                .connected()
+                .and_then(protocol::ax25::state::Connected::next_rx_pid)
+            else {
                 return;
             };
             // Text is taken only when the session has room for it.
@@ -708,15 +707,14 @@ impl LinkThread {
                 },
                 _ => None,
             };
-            let taken = match self.link {
-                Link::Connected(ref mut connected) => connected.take_rx_data(&self.ctx),
-                // Recovery is about the peer answering our poll; what
-                // it sent before is delivered as the model has it
-                // (SessionConsumes in TimerRecovery).
-                Link::TimerRecovery(ref mut recovering) => recovering.take_rx_data(&self.ctx),
-                _ => return,
-            };
-            let Some((pid, data, effects)) = taken else {
+            // In recovery too: that is about the peer answering our
+            // poll, and what it sent before is delivered as the model
+            // has it (SessionConsumes in TimerRecovery).
+            let Some((pid, data, effects)) = self
+                .link
+                .connected_mut()
+                .and_then(|connected| connected.take_rx_data(&self.ctx))
+            else {
                 return;
             };
             // The drain may have cleared the busy condition, in which

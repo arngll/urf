@@ -102,6 +102,32 @@ impl fmt::Display for Event {
 }
 
 impl Link {
+    /// The connected state: in Connected, or in recovery, which is
+    /// Connected with the peer being asked; none in any other state.
+    pub fn connected(&self) -> Option<&Connected> {
+        match self {
+            Self::Connected(connected) => Some(connected),
+            Self::TimerRecovery(recovering) => Some(&recovering.inner),
+            Self::Disconnected(_)
+            | Self::XidSent(_)
+            | Self::SabmSent(_)
+            | Self::SabmeSent(_)
+            | Self::AwaitingRelease(_) => None,
+        }
+    }
+
+    pub fn connected_mut(&mut self) -> Option<&mut Connected> {
+        match self {
+            Self::Connected(connected) => Some(connected),
+            Self::TimerRecovery(recovering) => Some(&mut recovering.inner),
+            Self::Disconnected(_)
+            | Self::XidSent(_)
+            | Self::SabmSent(_)
+            | Self::SabmeSent(_)
+            | Self::AwaitingRelease(_) => None,
+        }
+    }
+
     /// Drain the transmit window, returning all queued frames.
     ///
     /// A link that is not up has no window and nothing queued.

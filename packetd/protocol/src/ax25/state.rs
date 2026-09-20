@@ -1440,8 +1440,9 @@ impl Connected {
 
 /// State 4: timer recovery — retransmission after T1 expiry.
 ///
-/// Wraps `Connected` because they share nearly identical data.
-/// Shared logic delegates to `Connected` via `Deref`.
+/// Wraps `Connected`, which it is with the peer being asked: what
+/// the peer sent before is still the session's, so the link reaches
+/// the `Connected` inside through [`Link::connected`](super::link::Link::connected).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimerRecovery {
     /// The underlying connected state.
@@ -1449,18 +1450,6 @@ pub struct TimerRecovery {
 }
 
 impl TimerRecovery {
-    /// The PID of the next deliverable frame, as `Connected` has it.
-    pub fn next_rx_pid(&self) -> Option<super::Pid> {
-        self.inner.next_rx_pid()
-    }
-
-    /// Consume the next deliverable frame for the session, as
-    /// `Connected::take_rx_data` does: recovery is about the peer
-    /// answering, and what it has already sent is the session's.
-    pub fn take_rx_data(&mut self, ctx: &LinkContext) -> Option<(super::Pid, Bytes, Effects)> {
-        self.inner.take_rx_data(ctx)
-    }
-
     /// T1 expired — send enquiry (RR P=1) or give up.
     ///
     /// On give-up, distinguishes:
