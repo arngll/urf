@@ -58,8 +58,9 @@ pub(crate) struct LinkThread {
     /// kill timer reaps a link idle in both directions for
     /// `kill_timeout`.
     last_data: Option<Instant>,
-    /// Kill timer duration (0 = disabled).
-    kill_timeout: Duration,
+    /// How long the link may be idle before it is reaped; none, for
+    /// as long as it likes.
+    kill_timeout: Option<Duration>,
     /// Since when carrier has been detected on the channel, while it
     /// is: T1 is paused for as long as it is.
     dcd: Option<Instant>,
@@ -1126,14 +1127,14 @@ impl LinkThread {
 
     /// The kill timer with explicit `now` for testability.
     fn reap_if_idle_at(&mut self, now: Instant) {
-        if self.kill_timeout.is_zero() {
+        let Some(kill_timeout) = self.kill_timeout else {
             return;
-        }
+        };
         if matches!(self.link, Link::Disconnected(_)) {
             return;
         }
         let stale = match self.last_data {
-            Some(ts) => now.duration_since(ts) >= self.kill_timeout,
+            Some(ts) => now.duration_since(ts) >= kill_timeout,
             None => false,
         };
         if stale {
@@ -1445,7 +1446,7 @@ mod tests {
                 NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             ),
             NonZeroU32::new(1200).unwrap(),
-            Duration::from_secs(600),
+            Some(Duration::from_secs(600)),
             BTreeMap::new(),
             tx,
         ))
@@ -1464,7 +1465,7 @@ mod tests {
                 NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             ),
             baud_rate: NonZeroU32::new(1200).unwrap(),
-            kill_timeout: Duration::from_secs(600),
+            kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
             dama_slave: false,
             version: Version::Auto,
@@ -2460,7 +2461,9 @@ mod tests {
     fn a_link_whose_session_only_writes_is_not_reaped() {
         let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
         assert_eq!(session.try_recv(), Some(Received::Connected));
-        let kill = test_link_params().kill_timeout;
+        let kill = test_link_params()
+            .kill_timeout
+            .expect("the test links reap");
 
         // The connection is long past: nothing has arrived since.
         lt.last_data = Some(Instant::now() - kill);

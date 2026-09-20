@@ -356,7 +356,7 @@ pub(crate) enum Served {
 pub(crate) struct LinkParams {
     pub(crate) params: protocol::ax25::state::NegotiatedParams,
     pub(crate) baud_rate: NonZeroU32,
-    pub(crate) kill_timeout: std::time::Duration,
+    pub(crate) kill_timeout: Option<std::time::Duration>,
     pub(crate) frame_lifetime: Option<std::time::Duration>,
     pub(crate) dama_slave: bool,
     pub(crate) version: protocol::ax25::Version,
@@ -1680,7 +1680,7 @@ mod tests {
                 NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             ),
             NonZeroU32::new(1200).unwrap(),
-            Duration::from_secs(600),
+            Some(Duration::from_secs(600)),
             BTreeMap::new(),
             tx,
         ))
@@ -1797,7 +1797,7 @@ mod tests {
                 NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             ),
             baud_rate: NonZeroU32::new(1200).unwrap(),
-            kill_timeout: Duration::from_secs(600),
+            kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
             dama_slave: false,
             version: Version::Auto,
@@ -2276,7 +2276,7 @@ mod tests {
                 NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             ),
             NonZeroU32::new(1200).unwrap(),
-            Duration::from_secs(600),
+            Some(Duration::from_secs(600)),
             BTreeMap::new(),
             tx,
         ))
@@ -2330,7 +2330,7 @@ mod tests {
                 NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             ),
             NonZeroU32::new(1200).unwrap(),
-            Duration::from_secs(600),
+            Some(Duration::from_secs(600)),
             overrides,
             port_tx,
         ));

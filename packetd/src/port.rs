@@ -129,7 +129,7 @@ pub(crate) struct Mac {
     /// How long the medium may hold a copy of a frame, when it may.
     frame_lifetime: Option<Duration>,
     /// Kill timer duration for new links.
-    kill_timeout: Duration,
+    kill_timeout: Option<Duration>,
     /// Per-peer version overrides.
     peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
     /// Transmit channel (hidden — use [`Mac::transmit`]).
@@ -182,7 +182,7 @@ impl Mac {
                 config.ax25.xid_retries,
             ),
             baud_rate: config.medium.rate(),
-            kill_timeout: Duration::from_secs(config.ax25.kill_timeout_secs.into()),
+            kill_timeout: config.ax25.kill_timeout,
             frame_lifetime: config.ax25.frame_lifetime,
             peer_versions,
             tx,
@@ -212,7 +212,7 @@ impl Mac {
         digipeat_to: Option<Id>,
         default_params: NegotiatedParams,
         baud_rate: NonZeroU32,
-        kill_timeout: Duration,
+        kill_timeout: Option<Duration>,
         peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
         tx: crossbeam_channel::Sender<Bytes>,
     ) -> Self {
@@ -396,7 +396,9 @@ impl Mac {
         self.frame_lifetime
     }
 
-    pub(crate) fn kill_timeout(&self) -> Duration {
+    /// How long a link may go without user data before it is
+    /// disconnected; none, for as long as it likes.
+    pub(crate) fn kill_timeout(&self) -> Option<Duration> {
         self.kill_timeout
     }
 
@@ -950,7 +952,7 @@ mod tests {
                 NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             ),
             NonZeroU32::new(1200).unwrap(),
-            Duration::from_secs(600),
+            Some(Duration::from_secs(600)),
             BTreeMap::new(),
             tx,
         );
@@ -983,7 +985,7 @@ mod tests {
         );
         assert_eq!(mac.digipeat_ids(), &[test_id("RELAY")]);
         assert_eq!(mac.baud_rate().get(), 1200);
-        assert_eq!(mac.kill_timeout(), Duration::from_secs(600));
+        assert_eq!(mac.kill_timeout(), Some(Duration::from_secs(600)));
         assert!(mac.peer_versions().is_empty());
     }
 
@@ -1016,7 +1018,7 @@ mod tests {
                 NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             ),
             NonZeroU32::new(1200).unwrap(),
-            Duration::ZERO,
+            None,
             BTreeMap::new(),
             tx,
         );

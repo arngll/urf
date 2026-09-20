@@ -1212,7 +1212,7 @@ mod tests {
                 protocol::ax25::state::NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             ),
             std::num::NonZeroU32::new(1200).unwrap(),
-            Duration::from_secs(600),
+            Some(Duration::from_secs(600)),
             BTreeMap::new(),
             tx,
         ));

@@ -237,9 +237,9 @@ pub(crate) struct Ax25Params {
     /// Maximum outstanding I-frames (k), within modulo 8: what a link
     /// starts at before negotiation.
     pub(crate) window_size: WindowSize,
-    /// Kill timer: disconnect links idle this long with no user data (seconds).
-    /// 0 = disabled.
-    pub(crate) kill_timeout_secs: u16,
+    /// Kill timer: a link idle this long with no user data is
+    /// disconnected; none, never.
+    pub(crate) kill_timeout: Option<Duration>,
     /// How long the port's medium may hold a copy of a frame, when it
     /// may duplicate or reorder them, as an IP path or a ring of
     /// digipeaters can; none on a medium that does neither.  Links on
@@ -269,7 +269,7 @@ impl Default for Ax25Params {
             xid_retries: 1,
             max_frame_size: NonZeroU16::new(256).expect("two hundred and fifty-six"),
             window_size: DEFAULT_WINDOW_SIZE,
-            kill_timeout_secs: 600,
+            kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
             dama_slave: false,
         }
@@ -1576,7 +1576,8 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
             })?;
     }
     if let Some(v) = opt_int(doc, "kill-timeout") {
-        params.kill_timeout_secs = to_u16(v, parent, "kill-timeout")?;
+        let secs = to_u16(v, parent, "kill-timeout")?;
+        params.kill_timeout = (secs > 0).then(|| Duration::from_secs(secs.into()));
     }
     if let Some(v) = opt_int(doc, "frame-lifetime") {
         params.frame_lifetime = Some(to_duration_ms(v, parent, "frame-lifetime")?);
