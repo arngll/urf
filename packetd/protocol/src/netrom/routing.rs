@@ -1154,12 +1154,12 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             if !wanted {
                 continue;
             }
-            d.told = Some(time);
             let within = peer.max_hops.is_none_or(|max| negative || hops <= max)
                 && peer.max_time.is_none_or(|max| negative || time <= max);
             if !within {
                 continue;
             }
+            d.told = Some(time);
             let mut options = alias_option(d.alias);
             if telling == Telling::Everything || telling == Telling::New {
                 options.extend(
@@ -2620,6 +2620,14 @@ mod tests {
         assert_eq!(
             told(&t.rifs_for(b, Telling::Everything, 236)),
             vec![(id("NJ7P"), 1, 1), (id("NEAR"), 2, 110)]
+        );
+        // FAR was kept from b, so b has not been told of it: when it
+        // comes within b's limits it is told, not measured against a
+        // telling that never happened (ukza-1nl.11).
+        t.heard_rif(a, &rif(vec![rip("FAR", 1, 100)]));
+        assert_eq!(
+            told(&t.rifs_for(b, Telling::Positive, 236)),
+            vec![(id("FAR"), 2, 110)]
         );
         // A negative route passes any limit.
         t.interlink_lost(a);
