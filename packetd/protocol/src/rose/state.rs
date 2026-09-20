@@ -195,6 +195,8 @@ pub struct Call {
     ack_pending: bool,
     peer_busy: bool,
     own_busy: bool,
+    /// REJ-driven resends in a row with nothing acknowledged since.
+    rejects: u8,
     /// Data the window has not yet taken.
     outbox: VecDeque<(Bytes, bool)>,
     /// Data sent and not yet acknowledged, oldest first.
@@ -249,6 +251,7 @@ impl Call {
             va: 0,
             vl: 0,
             ack_pending: false,
+            rejects: 0,
             peer_busy: false,
             own_busy: false,
             outbox: VecDeque::new(),
@@ -484,10 +487,28 @@ impl Call {
                     self.reset(out);
                     return;
                 }
+                if *nr != self.va {
+                    self.rejects = 0;
+                }
                 self.acked(*nr);
                 match &packet.body {
                     PacketBody::Rnr { .. } => self.peer_busy = true,
                     PacketBody::Rej { .. } => {
+                        // Everything unacknowledged again, at once.  A
+                        // far end that rejects every resend would have
+                        // that go on for ever (the class of
+                        // linux-netdev/mod-orphan PR 8); ROSE has no
+                        // timer that resends data, so what bounds it
+                        // is a reset, as an N(R) that acknowledges
+                        // nothing is: after a reject for every number
+                        // the modulus has with nothing acknowledged
+                        // since, the far end is not following the
+                        // sequence at all (ukza-1nl.27).
+                        if self.rejects >= MODULUS {
+                            self.reset(out);
+                            return;
+                        }
+                        self.rejects += 1;
                         self.peer_busy = false;
                         self.requeue();
                     }
@@ -674,6 +695,7 @@ impl Call {
     }
 
     fn zero(&mut self) {
+        self.rejects = 0;
         self.vs = 0;
         self.vr = 0;
         self.va = 0;
@@ -911,6 +933,35 @@ mod tests {
         assert_eq!(Window::new(0), None);
         assert_eq!(Window::new(8), None, "modulo 8 leaves no room for eight");
         assert_eq!(Params::default().window, Window::MAX);
+    }
+
+    #[test]
+    fn a_reject_for_every_resend_is_a_reset_after_a_windowful_of_them() {
+        // The class of linux-netdev/mod-orphan PR 8, on the ROSE REJ:
+        // a far end that rejects every resend would otherwise have
+        // the call resend for ever.  ROSE has no timer that resends
+        // data, so what bounds it is a reset, as an N(R) that
+        // acknowledges nothing is: after as many rejects as the
+        // modulus has numbers with no progress, the far end is not
+        // following the sequence at all (ukza-1nl.27).
+        let (mut a, _b) = connected_with(Params::default());
+        let _ = a.send(Bytes::from_static(b"one"), false);
+        let _ = a.send(Bytes::from_static(b"two"), false);
+        let reject = Packet {
+            lci: lci(1),
+            body: PacketBody::Rej { nr: 0 },
+        };
+        for _ in 0..MODULUS {
+            let out = a.on_packet(&reject);
+            assert_eq!(out.transmit.len(), 2, "sent again at once");
+            assert_eq!(a.state(), State::DataTransfer);
+        }
+        let out = a.on_packet(&reject);
+        assert!(matches!(
+            out.transmit[0].body,
+            PacketBody::ResetRequest { .. }
+        ));
+        assert_eq!(a.state(), State::AwaitingResetConfirmation);
     }
 
     #[test]
