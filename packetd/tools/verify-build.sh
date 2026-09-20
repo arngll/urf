@@ -1,5 +1,6 @@
 #!/bin/sh
-# verify-build.sh — format, lint, test; emit a single JSON report.
+# verify-build.sh — format, lint, document, test; emit a single JSON
+# report.  A broken doc link is a diagnostic like a clippy warning.
 # Exit 0 = clean, exit 2 = blocking issues found.
 #
 # A report with no tests in it is a blocked report: nextest emits no
@@ -28,6 +29,7 @@ trap 'rm -f "$build_log"' EXIT
 
 {
   cargo clippy -q --workspace --all-targets --message-format=json 2>/dev/null
+  RUSTDOCFLAGS='-D warnings' cargo doc -q --no-deps --workspace --message-format=json 2>/dev/null
   cargo nextest run --workspace --message-format libtest-json-plus 2>"$build_log"
   printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
     "$(tail -n 30 "$build_log" | jq -Rs .)"

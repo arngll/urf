@@ -6,7 +6,15 @@ resolver = "2"
 name = "ukza"
 version = "0.1.0"
 edition = "2024"
+# Let chains, which the sources use, came in 1.88.
+rust-version = "1.88"
 license = "MIT"
+description = "A packet radio protocol engine: AX.25, NET/ROM, ROSE and ARNGLL over gRPC modems, serving sessions to applications over gRPC"
+
+# prost is used by the modem service tonic_build generates into
+# OUT_DIR, which cargo-machete does not read.
+[package.metadata.cargo-machete]
+ignored = ["prost"]
 
 [dependencies]
 protocol = { path = "protocol" }

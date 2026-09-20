@@ -2,7 +2,9 @@
 name = "protocol"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 license = "MIT"
+description = "Sans-IO protocol logic for AX.25, NET/ROM, ROSE and ARNGLL"
 
 [dependencies]
 aes = "0.9"
