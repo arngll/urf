@@ -703,6 +703,25 @@ fn require_int(
         })
 }
 
+/// A port's kill timer: seconds, or `#null`, or no argument at all
+/// for a link that is never reaped for being idle.  `0` is the
+/// wire spelling of none, kept for the operators who wrote it.
+fn kill_timeout(node: &kdl::KdlNode, parent: &str) -> Result<Option<Duration>, ConfigError> {
+    let Some(value) = node.get(0) else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let secs = value.as_integer().ok_or_else(|| ConfigError::WrongType {
+        node: parent.to_owned(),
+        field: "kill-timeout",
+        expected: "seconds, or #null, or nothing for no timer",
+    })?;
+    let secs = to_u16(secs, parent, "kill-timeout")?;
+    Ok((secs > 0).then(|| Duration::from_secs(secs.into())))
+}
+
 /// Get an optional integer from a child node of `doc`.
 fn opt_int(doc: &kdl::KdlDocument, field: &str) -> Option<i128> {
     doc.get(field)
@@ -1485,9 +1504,8 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
                 reason: "must be 1..=7 (Mod8 maximum)".into(),
             })?;
     }
-    if let Some(v) = opt_int(doc, "kill-timeout") {
-        let secs = to_u16(v, parent, "kill-timeout")?;
-        params.kill_timeout = (secs > 0).then(|| Duration::from_secs(secs.into()));
+    if let Some(node) = doc.get("kill-timeout") {
+        params.kill_timeout = kill_timeout(node, parent)?;
     }
     if let Some(v) = opt_int(doc, "frame-lifetime") {
         params.frame_lifetime = Some(to_duration_ms(v, parent, "frame-lifetime")?);
@@ -3259,6 +3277,45 @@ netrom {
         // window-size=7 is the Mod8 maximum.
         let cfg = Config::parse(&config_with_ax25("window-size 7")).unwrap();
         assert_eq!(cfg.ports["vhf"].ax25.window_size.get(), 7);
+    }
+
+    #[test]
+    fn a_kill_timer_is_seconds_and_off_is_none() {
+        let cfg = Config::parse(&config_with_ax25("")).unwrap();
+        assert_eq!(
+            cfg.ports["vhf"].ax25.kill_timeout,
+            Some(Duration::from_secs(600))
+        );
+        let cfg = Config::parse(&config_with_ax25("kill-timeout 90")).unwrap();
+        assert_eq!(
+            cfg.ports["vhf"].ax25.kill_timeout,
+            Some(Duration::from_secs(90))
+        );
+        for off in ["kill-timeout 0", "kill-timeout", "kill-timeout #null"] {
+            let cfg = Config::parse(&config_with_ax25(off)).unwrap();
+            assert_eq!(cfg.ports["vhf"].ax25.kill_timeout, None, "{off}");
+        }
+    }
+
+    #[test]
+    fn a_kill_timer_that_is_not_seconds_is_refused() {
+        for bad in [
+            "kill-timeout \"soon\"",
+            "kill-timeout #true",
+            "kill-timeout 1.5",
+        ] {
+            let err = Config::parse(&config_with_ax25(bad)).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "field 'kill-timeout' in node 'port \"vhf\"' must be seconds, or #null, or nothing for no timer",
+                "{bad}"
+            );
+        }
+        let err = Config::parse(&config_with_ax25("kill-timeout 65536")).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "value 65536 for 'kill-timeout' in node 'port \"vhf\"' out of range (0..=65535)"
+        );
     }
     #[test]
     fn a_port_says_whether_it_is_a_dama_slave() {

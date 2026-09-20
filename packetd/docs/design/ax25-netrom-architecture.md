@@ -2523,7 +2523,7 @@ struct Mac {
     digipeat_ids: Vec<station::Id>,
     default_params: NegotiatedParams,
     baud_rate: NonZeroU32,
-    kill_timeout: Duration,    // idle in both directions this long: DISC
+    kill_timeout: Option<Duration>, // idle in both directions this long: DISC; none, never
     peer_overrides: BTreeMap<station::Id, VersionOverride>,
     tx: Sender<Bytes>,         // hidden behind transmit()
 }
