@@ -224,6 +224,11 @@ pub enum Indication {
     DisconnectConfirm,
     /// DL-UNIT-DATA Indication: received UI frame payload.
     UnitData { data: Bytes },
+    /// What the peer sent that the session had not taken when the link
+    /// went.  The receive window is dropped with the state, so a
+    /// teardown hands out what is left in it rather than losing it
+    /// (ukza-6tc.6).
+    Data { pid: super::Pid, data: Bytes },
     /// DL-ERROR Indication: protocol error occurred.
     Error { code: ErrorCode },
     /// DL-DATA Request rejected: window full or peer busy.
@@ -790,6 +795,17 @@ impl Connected {
         ))
     }
 
+    /// What the session has not taken, in order, as the indications a
+    /// teardown hands out.
+    ///
+    /// Empty on a link the session has kept up with, which is the
+    /// usual case: the link thread takes each frame as it arrives.
+    pub(crate) fn undelivered(&mut self) -> Vec<Indication> {
+        std::iter::from_fn(|| self.windows.rx.take_next())
+            .map(|(pid, data)| Indication::Data { pid, data })
+            .collect()
+    }
+
     /// Whether SREJ mode is enabled for this link.
     #[cfg(test)]
     pub(crate) fn srej_enabled(&self) -> bool {
@@ -1283,17 +1299,21 @@ impl Connected {
     /// The UA goes in hand rather than through the tx_window because
     /// this method consumes `self` — the Connected state, and the
     /// windows it holds, are dropped for Disconnected.
-    pub fn on_disc(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+    pub fn on_disc(mut self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
+        // What the peer sent before it hung up goes first: the window
+        // it is in goes with this state.
+        let mut indications = self.undelivered();
+        indications.push(Indication::Disconnect {
+            remote: ctx.remote_id,
+        });
         let effects = Effects {
             transmit: vec![ua],
             timers: Timers::Two(
                 TimerControl::Stop(TimerId::T1),
                 TimerControl::Stop(TimerId::T3),
             ),
-            indications: vec![Indication::Disconnect {
-                remote: ctx.remote_id,
-            }],
+            indications,
         };
         (Disconnected, effects)
     }

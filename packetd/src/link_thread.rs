@@ -760,34 +760,8 @@ impl LinkThread {
             // The drain may have cleared the busy condition, in which
             // case these effects hold the RR that says so.
             self.process_effects(effects);
-            // Segments are put back together, then what was agreed
-            // compressed is decompressed; a piece of either is not
-            // delivered, the next frame is taken instead.
-            let (pid, data) = match self.segments.reassemble_inbound(pid, data) {
-                ReassembleResult::Data(pid, data) | ReassembleResult::Reassembled(pid, data) => {
-                    (pid, data)
-                }
-                ReassembleResult::Accumulating => continue,
-                ReassembleResult::Error(e) => {
-                    warn!(
-                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                        error = %e, "a segment that does not fit its run is dropped"
-                    );
-                    continue;
-                }
-            };
-            let (pid, data) = match self.compression.decompress_inbound(pid, data) {
-                DecompressResult::Data(data) => (pid, data),
-                DecompressResult::Decompressed(data) => (Pid::NoLayer3, data),
-                DecompressResult::Accumulating => continue,
-                DecompressResult::Error(e) => {
-                    warn!(
-                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                        error = %e, "compressed data that cannot be read is dropped"
-                    );
-                    self.compression.reset();
-                    continue;
-                }
+            let Some((pid, data)) = self.readable(pid, data) else {
+                continue;
             };
             match pid {
                 Pid::NoLayer3 => match slot {
@@ -819,6 +793,77 @@ impl LinkThread {
                         pid = ?other, len = data.len(), "no consumer for this PID"
                     );
                 }
+            }
+        }
+    }
+
+    /// A frame off the wire as the session reads it, or `None` when
+    /// there is nothing yet to read.
+    ///
+    /// Segments are put back together, then what was agreed compressed
+    /// is decompressed; a piece of either is not delivered, and
+    /// neither is one that does not fit what came before.
+    fn readable(&mut self, pid: Pid, data: Bytes) -> Option<(Pid, Bytes)> {
+        let (pid, data) = match self.segments.reassemble_inbound(pid, data) {
+            ReassembleResult::Data(pid, data) | ReassembleResult::Reassembled(pid, data) => {
+                (pid, data)
+            }
+            ReassembleResult::Accumulating => return None,
+            ReassembleResult::Error(e) => {
+                warn!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    error = %e, "a segment that does not fit its run is dropped"
+                );
+                return None;
+            }
+        };
+        match self.compression.decompress_inbound(pid, data) {
+            DecompressResult::Data(data) => Some((pid, data)),
+            DecompressResult::Decompressed(data) => Some((Pid::NoLayer3, data)),
+            DecompressResult::Accumulating => None,
+            DecompressResult::Error(e) => {
+                warn!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    error = %e, "compressed data that cannot be read is dropped"
+                );
+                self.compression.reset();
+                None
+            }
+        }
+    }
+
+    /// Hand over what the peer sent before the link went.
+    ///
+    /// The window it was in is dropped with the state that held it, so
+    /// the teardown hands it out and this is the last chance to pass
+    /// it on (ukza-6tc.6).  There is no waiting: the teardown is in
+    /// the same batch of effects as the indication that closes the
+    /// session, and a session with no room for this is one that is
+    /// about to be told the link is gone.
+    fn deliver_last(&mut self, pid: Pid, data: Bytes) {
+        let Some((pid, data)) = self.readable(pid, data) else {
+            return;
+        };
+        match pid {
+            Pid::NoLayer3 => match self.text_room() {
+                Room::Slot(slot) => self.deliver(slot, pid, data),
+                Room::None | Room::Gone => {
+                    crate::metrics::record_frame_dropped("link_gone");
+                    debug!(
+                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                        len = data.len(),
+                        "what the peer sent last is dropped: nobody is reading"
+                    );
+                }
+            },
+            Pid::NetRom => self.tap_netrom(data),
+            Pid::X25Plp => self.tap_rose(data),
+            other => {
+                crate::metrics::record_frame_dropped("no_consumer");
+                debug!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    pid = ?other, len = data.len(), "no consumer for this PID"
+                );
             }
         }
     }
@@ -1257,6 +1302,9 @@ impl LinkThread {
             Indication::DisconnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "disconnect confirmed");
                 self.close_session(session::Closed::Normal);
+            }
+            Indication::Data { pid, data } => {
+                self.deliver_last(pid, data);
             }
             Indication::UnitData { ref data } => {
                 info!(

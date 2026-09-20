@@ -219,16 +219,24 @@ impl Link {
             w.tx.resend_unacknowledged(ctx.local_id, ctx.remote_id, w.rx.vr());
         let acknowledged = w.tx.va() == w.tx.vs();
         w.tx.answer_first();
+        let turn = w.tx.take_frames();
         if again > 0 {
             let unanswered = unanswered.saturating_add(1);
             ctx.dama = Dama::UnderMaster { unanswered };
             if unanswered >= ctx.params.max_retries {
-                return gone();
+                // The master is not hearing us and the link goes.  The
+                // turn's frames go with it, but what the master sent
+                // that the session has not taken is handed out rather
+                // than dropped with the state (ukza-6tc.6).
+                let undelivered = link.undelivered();
+                let (next, mut end) = gone();
+                end.indications.splice(..0, undelivered);
+                return (next, end);
             }
         } else if acknowledged {
             ctx.dama = Dama::UnderMaster { unanswered: 0 };
         }
-        effects.transmit = w.tx.take_frames();
+        effects.transmit = turn;
         (link, effects)
     }
 
@@ -280,6 +288,16 @@ impl Link {
     /// are told apart here rather than in the effects (ukza-6tc.3).
     pub fn holding(&self) -> bool {
         self.windows().is_some_and(|w| w.tx.holding())
+    }
+
+    /// What the session has not taken, as the indications a teardown
+    /// hands out.  Empty on a link that is not up.
+    fn undelivered(&mut self) -> Vec<Indication> {
+        match self {
+            Self::Connected(s) => s.undelivered(),
+            Self::TimerRecovery(s) => s.inner.undelivered(),
+            _ => Vec::new(),
+        }
     }
 
     /// Dispatch an event to the current state, returning the new state
@@ -2591,6 +2609,83 @@ mod tests {
             stale.transmit.len() == 1,
             "the answer to a stale frame is in hand too: {:?}",
             stale.transmit
+        );
+    }
+
+    #[test]
+    fn a_peers_disc_does_not_drop_what_it_sent_first() {
+        // The receive window goes with the state the teardown
+        // consumes, so a peer that sends and then hangs up before the
+        // session has read loses what it sent (ukza-6tc.6).
+        let mut ctx = test_ctx();
+        let link = connected_link(&mut ctx);
+        let i_frame = Frame::command_i(
+            local_id(),
+            remote_id(),
+            Seq::zero(Modulus::Mod8),
+            Seq::zero(Modulus::Mod8),
+            Poll::NoPoll,
+            super::super::Pid::NoLayer3,
+            b"the last thing said",
+        );
+        // Received, and not taken by the session.
+        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
+
+        let (link, effects) = link.handle(
+            &mut ctx,
+            Event::FrameReceived(inbound_command(UnnumberedKind::Disc)),
+        );
+        assert!(matches!(link, Link::Disconnected(_)), "{link}");
+        assert_eq!(
+            effects.indications,
+            vec![
+                Indication::Data {
+                    pid: super::super::Pid::NoLayer3,
+                    data: Bytes::from_static(b"the last thing said"),
+                },
+                Indication::Disconnect {
+                    remote: ctx.remote_id,
+                },
+            ],
+            "what the peer sent comes out before the link is reported gone"
+        );
+    }
+
+    #[test]
+    fn a_link_that_gives_up_hands_out_what_the_master_sent() {
+        let (link, mut ctx) = under_master();
+        let (mut link, _) = link.handle(&mut ctx, data(b"one"));
+        let (next, _) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+        link = next;
+        for _ in 1..ctx.params.max_retries {
+            let (next, _) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+            link = next;
+        }
+        // The last poll is an I-frame: it polls and delivers at once,
+        // and the link gives up in the same event.
+        let last = as_master(Frame::command_i(
+            local_id(),
+            remote_id(),
+            Seq::zero(Modulus::Mod8),
+            Seq::zero(Modulus::Mod8),
+            Poll::Poll,
+            super::super::Pid::NoLayer3,
+            b"last word",
+        ));
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(last));
+        assert!(matches!(link, Link::Disconnected(_)), "{link}");
+        assert_eq!(
+            effects.indications,
+            vec![
+                Indication::Data {
+                    pid: super::super::Pid::NoLayer3,
+                    data: Bytes::from_static(b"last word"),
+                },
+                Indication::Error {
+                    code: super::super::state::ErrorCode::T,
+                },
+            ],
+            "the master's last frame is handed over, then the link is reported gone"
         );
     }
 
