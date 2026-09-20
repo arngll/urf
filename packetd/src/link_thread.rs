@@ -4,7 +4,7 @@
 //! The thread receives frames from the switch dispatcher and
 //! drives the link state machine, timer store, and transmit path.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use tracing::{debug, info, trace, warn};
@@ -18,6 +18,7 @@ use protocol::ax25::state::{
 };
 use protocol::ax25::{Addressed, Modulus, Pid};
 
+use crate::deadlines::Deadlines;
 use crate::session;
 use crate::switch::{self, LinkKey, LinkParams};
 
@@ -58,11 +59,8 @@ pub(crate) struct LinkThread {
     frame_rx: crossbeam_channel::Receiver<Addressed>,
     /// Shared switch handle for transmitting and management.
     switch: switch::Handle,
-    /// Timer store: (deadline, seq) -> TimerId.
-    /// Single-link, so no LinkKey needed in the value.
-    timers: BTreeMap<(Instant, u64), TimerId>,
-    /// Monotonic counter for timer insertion order.
-    timer_seq: u64,
+    /// When each timer is due, while it runs.
+    timers: Deadlines,
     /// When the link was last in use: data delivered to the session,
     /// or data the session wrote taken into the transmit window.  The
     /// kill timer reaps a link idle in both directions for
@@ -70,10 +68,9 @@ pub(crate) struct LinkThread {
     last_data: Option<Instant>,
     /// Kill timer duration (0 = disabled).
     kill_timeout: Duration,
-    /// DCD state: true when carrier is detected on the channel.
-    dcd_active: bool,
-    /// When DCD became active (for computing pause duration).
-    dcd_since: Option<Instant>,
+    /// Since when carrier has been detected on the channel, while it
+    /// is: T1 is paused for as long as it is.
+    dcd: Option<Instant>,
     /// The session using this link, once one is attached.
     session: Option<session::Attachment>,
     /// The router's end of this link, for NET/ROM: made with the
@@ -164,12 +161,10 @@ impl LinkThread {
             attach_rx: inbox.attach,
             taps: switch.taps(),
             switch,
-            timers: BTreeMap::new(),
-            timer_seq: 0,
+            timers: Deadlines::default(),
             last_data: None,
             kill_timeout: link_params.kill_timeout,
-            dcd_active: false,
-            dcd_since: None,
+            dcd: None,
             session: None,
             netrom: None,
             rose: None,
@@ -333,7 +328,7 @@ impl LinkThread {
                 .mac(self.port_id)
                 .map(|m| m.dcd())
                 .unwrap_or(false);
-            if dcd_now != self.dcd_active {
+            if dcd_now != self.dcd.is_some() {
                 self.on_dcd_change(dcd_now);
             }
 
@@ -1370,42 +1365,23 @@ impl LinkThread {
     /// Timer application with explicit `now` for testability.
     fn apply_timer_at(&mut self, tc: TimerControl, now: Instant) {
         match tc {
-            TimerControl::Start(id, dur) => {
+            // A timer has one deadline: starting one that runs sets
+            // it, which is what a restart is too.
+            TimerControl::Start(id, dur) | TimerControl::Restart(id, dur) => {
                 debug!(
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                     timer = %id, duration_ms = dur.as_millis() as u64, "timer start"
                 );
-                let seq = self.next_timer_seq();
-                self.timers.insert((now + dur, seq), id);
+                self.timers.set(id, now + dur);
             }
             TimerControl::Stop(id) => {
                 debug!(
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                     timer = %id, "timer stop"
                 );
-                self.cancel_timer(id);
-            }
-            TimerControl::Restart(id, dur) => {
-                debug!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                    timer = %id, duration_ms = dur.as_millis() as u64, "timer restart"
-                );
-                self.cancel_timer(id);
-                let seq = self.next_timer_seq();
-                self.timers.insert((now + dur, seq), id);
+                self.timers.cancel(id);
             }
         }
-    }
-
-    /// Remove all timer entries with the given ID.
-    fn cancel_timer(&mut self, id: TimerId) {
-        self.timers.retain(|_, t| *t != id);
-    }
-
-    fn next_timer_seq(&mut self) -> u64 {
-        let seq = self.timer_seq;
-        self.timer_seq += 1;
-        seq
     }
 
     /// Handle a DCD state change.
@@ -1420,36 +1396,24 @@ impl LinkThread {
 
     /// DCD change with explicit `now` for testability.
     fn on_dcd_change_at(&mut self, active: bool, now: Instant) {
-        if active == self.dcd_active {
+        if active == self.dcd.is_some() {
             return; // no edge
         }
-        self.dcd_active = active;
-
         if active {
-            self.dcd_since = Some(now);
+            self.dcd = Some(now);
             debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                 "DCD active — T1 paused"
             );
-        } else {
-            // Resume: shift T1 deadlines forward by DCD duration.
-            if let Some(since) = self.dcd_since.take() {
-                let paused_for = now.saturating_duration_since(since);
-                let old = std::mem::take(&mut self.timers);
-                for ((deadline, seq), id) in old {
-                    let new_deadline = if id == TimerId::T1 {
-                        deadline + paused_for
-                    } else {
-                        deadline
-                    };
-                    self.timers.insert((new_deadline, seq), id);
-                }
-                debug!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                    paused_ms = paused_for.as_millis() as u64,
-                    "DCD clear — T1 resumed"
-                );
-            }
+        } else if let Some(since) = self.dcd.take() {
+            // Resume: T1 gets the time it had left.
+            let paused_for = now.saturating_duration_since(since);
+            self.timers.shift(TimerId::T1, paused_for);
+            debug!(
+                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                paused_ms = paused_for.as_millis() as u64,
+                "DCD clear — T1 resumed"
+            );
         }
     }
 
@@ -1459,41 +1423,14 @@ impl LinkThread {
 
     /// Fire timers with explicit `now` for testability.
     fn fire_expired_timers_at(&mut self, now: Instant) {
-        // Suppress T1 firing while DCD is active.
-        if self.dcd_active {
-            // Still fire T2 and T3 (not paused).
-            let expired: Vec<_> = self
-                .timers
-                .range(..=(now, u64::MAX))
-                .filter(|&(_, id)| *id != TimerId::T1)
-                .map(|(&k, &v)| (k, v))
-                .collect();
-            for (comp_key, timer_id) in expired {
-                self.timers.remove(&comp_key);
-                crate::metrics::record_timer_fire(&self.port_name, &timer_id.to_string());
-                debug!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                    timer = %timer_id, "timer fired (DCD active, non-T1)"
-                );
-                let event = match timer_id {
-                    TimerId::T1 => unreachable!(),
-                    TimerId::T2 => Event::T2Expired,
-                    TimerId::T3 => Event::T3Expired,
-                    TimerId::Lifetime => Event::LifetimeExpired,
-                };
-                self.handle_event(event);
-            }
-            return;
-        }
-        // Collect expired entries to avoid borrow conflict.
-        let expired: Vec<_> = self
-            .timers
-            .range(..=(now, u64::MAX))
-            .map(|(&comp_key, &timer_id)| (comp_key, timer_id))
-            .collect();
-
-        for (comp_key, timer_id) in expired {
-            self.timers.remove(&comp_key);
+        // T1 is paused while carrier is detected: it stays due, and
+        // is pushed back by the pause when the channel clears.
+        let held: &[TimerId] = if self.dcd.is_some() {
+            &[TimerId::T1]
+        } else {
+            &[]
+        };
+        for timer_id in self.timers.expired(now, held) {
             crate::metrics::record_timer_fire(&self.port_name, &timer_id.to_string());
             debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
@@ -1516,10 +1453,8 @@ impl LinkThread {
     /// Nearest timeout with explicit `now` for testability.
     fn nearest_timeout_at(&self, now: Instant) -> Duration {
         self.timers
-            .keys()
             .next()
-            .map(|&(deadline, _)| deadline.saturating_duration_since(now))
-            .unwrap_or(Duration::MAX)
+            .map_or(Duration::MAX, |at| at.saturating_duration_since(now))
     }
 }
 
@@ -1747,7 +1682,7 @@ mod tests {
 
         // T3 timer should be set after connection.  Find its deadline.
         assert!(!lt.timers.is_empty(), "T3 timer should exist after connect");
-        let has_t3 = lt.timers.values().any(|t| *t == TimerId::T3);
+        let has_t3 = lt.timers.at(TimerId::T3).is_some();
         assert!(has_t3, "T3 timer should be started after SABM accept");
 
         // Fire T3 by advancing past its deadline.
@@ -1842,13 +1777,33 @@ mod tests {
             now,
         );
         assert_eq!(lt.timers.len(), 1);
-        let (&(deadline, _seq), &timer_id) = lt.timers.iter().next().unwrap();
-        assert_eq!(deadline, now + Duration::from_millis(100));
-        assert_eq!(timer_id, TimerId::T1);
+        assert_eq!(
+            lt.timers.at(TimerId::T1),
+            Some(now + Duration::from_millis(100))
+        );
 
         lt.apply_timer_at(TimerControl::Stop(TimerId::T1), now);
         assert!(lt.timers.is_empty());
         assert_eq!(lt.nearest_timeout_at(now), Duration::MAX);
+    }
+
+    #[test]
+    fn a_timer_started_while_it_runs_has_one_deadline() {
+        // Sending a DISC with frames outstanding starts T1 while T1
+        // runs.  That sets its deadline; it must not leave the old one
+        // to fire a spurious T1 first (ukza-1nl.2).
+        let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
+        let now = Instant::now();
+        lt.apply_timer_at(
+            TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+            now,
+        );
+        lt.apply_timer_at(
+            TimerControl::Start(TimerId::T1, Duration::from_millis(300)),
+            now,
+        );
+        assert_eq!(lt.timers.len(), 1, "one T1, not two");
+        assert_eq!(lt.nearest_timeout_at(now), Duration::from_millis(300));
     }
 
     #[test]
@@ -1871,9 +1826,10 @@ mod tests {
         assert_eq!(lt.timers.len(), 1);
 
         // Deadline should reflect the restart: later + 200ms, not now + 100ms.
-        let (&(deadline, _seq), &timer_id) = lt.timers.iter().next().unwrap();
-        assert_eq!(deadline, later + Duration::from_millis(200));
-        assert_eq!(timer_id, TimerId::T1);
+        assert_eq!(
+            lt.timers.at(TimerId::T1),
+            Some(later + Duration::from_millis(200))
+        );
 
         // nearest_timeout from `later` should be 200ms.
         assert_eq!(lt.nearest_timeout_at(later), Duration::from_millis(200));
@@ -1911,9 +1867,7 @@ mod tests {
         // T1 fired — the state machine processed T1Expired and may have
         // produced a frame (and possibly restarted T1 with a new deadline).
         // The key invariant: T3 at now+500ms was NOT fired.
-        let t3_present = lt.timers.iter().any(|(&(deadline, _), &id)| {
-            id == TimerId::T3 && deadline == now + Duration::from_millis(500)
-        });
+        let t3_present = lt.timers.at(TimerId::T3) == Some(now + Duration::from_millis(500));
         assert!(
             t3_present,
             "T3 at original deadline should still be pending"
@@ -1921,10 +1875,7 @@ mod tests {
 
         // The original T1 at now+100ms must have been consumed (any new T1
         // added by the state machine will have a deadline after fire_time).
-        let stale_t1 = lt
-            .timers
-            .iter()
-            .any(|(&(deadline, _), &id)| id == TimerId::T1 && deadline <= fire_time);
+        let stale_t1 = lt.timers.at(TimerId::T1).is_some_and(|at| at <= fire_time);
         assert!(!stale_t1, "original T1 should have been consumed");
 
         // T1 firing should have dispatched T1Expired, producing a
@@ -1974,7 +1925,7 @@ mod tests {
 
         // T1 should still be in the timer store (not consumed).
         assert!(
-            lt.timers.values().any(|&id| id == TimerId::T1),
+            lt.timers.at(TimerId::T1).is_some(),
             "T1 should still be pending"
         );
     }
@@ -1998,9 +1949,10 @@ mod tests {
 
         // T1 deadline should have shifted by 2000ms (DCD duration).
         // Original: now+100ms → now+100ms+2000ms = now+2100ms.
-        let (&(deadline, _), &id) = lt.timers.iter().next().unwrap();
-        assert_eq!(id, TimerId::T1);
-        assert_eq!(deadline, now + Duration::from_millis(2100));
+        assert_eq!(
+            lt.timers.at(TimerId::T1),
+            Some(now + Duration::from_millis(2100))
+        );
     }
 
     #[test]
@@ -2024,18 +1976,8 @@ mod tests {
 
         // T1 shifted by 1000ms: now+100ms → now+1100ms.
         // T3 NOT shifted: still at now+500ms.
-        let t1_deadline = lt
-            .timers
-            .iter()
-            .find(|&(_, id)| *id == TimerId::T1)
-            .map(|(&(d, _), _)| d)
-            .unwrap();
-        let t3_deadline = lt
-            .timers
-            .iter()
-            .find(|&(_, id)| *id == TimerId::T3)
-            .map(|(&(d, _), _)| d)
-            .unwrap();
+        let t1_deadline = lt.timers.at(TimerId::T1).unwrap();
+        let t3_deadline = lt.timers.at(TimerId::T3).unwrap();
 
         assert_eq!(t1_deadline, now + Duration::from_millis(1100));
         assert_eq!(t3_deadline, now + Duration::from_millis(500));
@@ -2059,8 +2001,7 @@ mod tests {
         lt.on_dcd_change_at(false, now + Duration::from_millis(1010));
 
         // DCD duration should be 1000ms (from first edge), not 990ms.
-        let (&(deadline, _), _) = lt.timers.iter().next().unwrap();
-        assert_eq!(deadline, now + Duration::from_millis(1100));
+        assert_eq!(lt.timers.next(), Some(now + Duration::from_millis(1100)));
     }
 
     #[test]
