@@ -1124,7 +1124,7 @@ impl Router {
         };
         match handed {
             Handed::Sent => {}
-            Handed::Kept => warn!(circuit = %id, "session not reading; not told"),
+            Handed::NoRoom => warn!(circuit = %id, "session not reading; not told"),
             Handed::Gone => self.session_gone(id),
         }
     }
@@ -1141,7 +1141,7 @@ impl Router {
             // Held back while the session catches up.  Saying so again
             // for what queues behind the first costs nothing: a
             // circuit already choked produces no effects.
-            Handed::Kept => self.drive(id, |c| c.room(false)),
+            Handed::NoRoom => self.drive(id, |c| c.room(false)),
             Handed::Gone => self.session_gone(id),
         }
     }
@@ -1162,7 +1162,7 @@ impl Router {
             };
             match handed {
                 Handed::Sent => self.drive(id, |c| c.room(true)),
-                Handed::Kept => {}
+                Handed::NoRoom => {}
                 Handed::Gone => self.session_gone(id),
             }
         }

@@ -21,10 +21,11 @@ use crate::session::{self, Attachment, Received};
 pub(crate) enum Handed {
     /// It went to the session.
     Sent,
-    /// The session had no room.  Data is kept, in order, and the far
-    /// end is owed a choke; anything else is dropped, having nowhere
-    /// to wait.
-    Kept,
+    /// The session had no room for it.  What each caller does then is
+    /// its own: [`deliver`](Served::deliver) keeps the data, in
+    /// order, and the far end is owed a choke; [`tell`](Served::tell)
+    /// drops what it was telling, there being nowhere for it to wait.
+    NoRoom,
     /// The session let go: the circuit has nobody to serve.
     Gone,
 }
@@ -70,15 +71,15 @@ impl Served {
 
     /// Tell the session something that is not data.
     ///
-    /// Not kept when there is no room: an indication is about now, and
-    /// the data it concerns is ordered by [`deliver`](Self::deliver).
+    /// Nothing is kept: an indication is about now, and the data it
+    /// concerns is ordered by [`deliver`](Self::deliver).
     pub(crate) fn tell(&mut self, what: Received) -> Handed {
         match self.attachment.room() {
             Ok(Some(slot)) => {
                 slot.send(what);
                 Handed::Sent
             }
-            Ok(None) => Handed::Kept,
+            Ok(None) => Handed::NoRoom,
             Err(session::Gone) => Handed::Gone,
         }
     }
@@ -92,7 +93,7 @@ impl Served {
     pub(crate) fn deliver(&mut self, data: Bytes) -> Handed {
         if self.waiting() {
             self.pending.push_back(data);
-            return Handed::Kept;
+            return Handed::NoRoom;
         }
         match self.attachment.room() {
             Ok(Some(slot)) => {
@@ -104,7 +105,7 @@ impl Served {
             }
             Ok(None) => {
                 self.pending.push_back(data);
-                Handed::Kept
+                Handed::NoRoom
             }
             Err(session::Gone) => Handed::Gone,
         }
@@ -112,7 +113,8 @@ impl Served {
 
     /// What was kept, as far as the session will take it.
     ///
-    /// `Sent` says it is empty, and the far end may be let go again.
+    /// `Sent` says it is empty, and the far end may be let go again;
+    /// `NoRoom` that some is still waiting.
     pub(crate) fn drain(&mut self) -> Handed {
         while let Some(data) = self.pending.pop_front() {
             match self.attachment.room() {
@@ -124,7 +126,7 @@ impl Served {
                 }
                 Ok(None) => {
                     self.pending.push_front(data);
-                    return Handed::Kept;
+                    return Handed::NoRoom;
                 }
                 Err(session::Gone) => {
                     self.pending.push_front(data);
@@ -148,7 +150,7 @@ mod tests {
             let data = Bytes::from(format!("{}", sent.len()));
             match served.deliver(data.clone()) {
                 Handed::Sent => sent.push(data),
-                Handed::Kept => return sent,
+                Handed::NoRoom => return sent,
                 Handed::Gone => panic!("the session is here"),
             }
             assert!(sent.len() < 1000, "the channel should fill");
@@ -168,7 +170,7 @@ mod tests {
 
         assert_eq!(
             served.deliver(Bytes::from_static(b"after")),
-            Handed::Kept,
+            Handed::NoRoom,
             "what arrives while something is kept goes behind it"
         );
 

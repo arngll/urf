@@ -745,7 +745,7 @@ impl Rose {
         };
         match handed {
             Handed::Sent => {}
-            Handed::Kept => warn!(lci = %key.1, "ROSE: session not reading; not told"),
+            Handed::NoRoom => warn!(lci = %key.1, "ROSE: session not reading; not told"),
             Handed::Gone => self.session_gone(key),
         }
     }
@@ -762,7 +762,7 @@ impl Rose {
             // Held back while the session catches up.  Saying so again
             // for what queues behind the first costs nothing: a call
             // already busy produces no effects.
-            Handed::Kept => self.drive(key, |c| c.room(false)),
+            Handed::NoRoom => self.drive(key, |c| c.room(false)),
             Handed::Gone => self.session_gone(key),
         }
     }
