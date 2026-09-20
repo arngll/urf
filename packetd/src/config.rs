@@ -334,13 +334,11 @@ pub(crate) struct ModemConfig {
 /// What a port's frames go over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Medium {
-    /// A radio: the modulations and framings its modem does, and the
-    /// ones new connections use.
+    /// A radio: how the port transmits.  It hears every way its modem
+    /// does, and answers a station the way that station was heard.
     Radio {
-        modulations: Vec<Modulation>,
-        framings: Vec<Framing>,
-        default_modulation: Modulation,
-        default_framing: Framing,
+        modulation: Modulation,
+        framing: Framing,
     },
     /// A wire, such as an IP path, at a rate in bits per second:
     /// nothing on it is modulated or framed (ukza-mho.4).
@@ -352,9 +350,7 @@ impl Medium {
     /// is what the T1 floor is reckoned from.
     pub(crate) fn rate(&self) -> NonZeroU32 {
         match self {
-            Self::Radio {
-                default_modulation, ..
-            } => default_modulation.baud_rate(),
+            Self::Radio { modulation, .. } => modulation.baud_rate(),
             Self::Wire { rate } => *rate,
         }
     }
@@ -814,49 +810,41 @@ fn to_duration_ms(value: i128, parent: &str, field: &'static str) -> Result<Dura
     Ok(Duration::from_millis(ms))
 }
 
-/// Parse all positional string arguments from a KDL node as enum values.
-///
-/// At least one value is required. Handles both single (`modulation "AFSK1200"`)
-/// and multi-value (`framing "HDLC" "FX25" "IL2P"`) forms.
-fn parse_multi_enum<T: std::str::FromStr<Err = ()> + Copy>(
+/// The one enum value a `field` node of `parent` names as its
+/// argument.
+fn one_enum<T: std::str::FromStr<Err = ()>>(
     doc: &kdl::KdlDocument,
     parent: &str,
     field: &'static str,
-) -> Result<Vec<T>, ConfigError> {
+) -> Result<T, ConfigError> {
     let node = doc.get(field).ok_or_else(|| ConfigError::MissingField {
         node: parent.to_owned(),
         field,
     })?;
-
-    let mut values = Vec::new();
-    for entry in node.entries() {
-        if entry.name().is_some() {
-            continue; // Skip named properties.
-        }
-        let s = entry
-            .value()
-            .as_string()
-            .ok_or_else(|| ConfigError::WrongType {
-                node: parent.to_owned(),
-                field,
-                expected: "string arguments",
-            })?;
-        let val: T = s.parse().map_err(|()| ConfigError::InvalidValue {
+    let mut values = node.entries().iter().filter(|e| e.name().is_none());
+    let (Some(entry), None) = (values.next(), values.next()) else {
+        return Err(ConfigError::InvalidValue {
             node: parent.to_owned(),
             field,
-            value: s.to_owned(),
-            reason: format!("unknown {field} type"),
-        })?;
-        values.push(val);
-    }
-
-    if values.is_empty() {
-        return Err(ConfigError::MissingField {
-            node: parent.to_owned(),
-            field,
+            value: node.to_string().trim().to_owned(),
+            reason: "one value: a port transmits one way, and hears every way its modem does"
+                .into(),
         });
-    }
-    Ok(values)
+    };
+    let text = entry
+        .value()
+        .as_string()
+        .ok_or_else(|| ConfigError::WrongType {
+            node: parent.to_owned(),
+            field,
+            expected: "a string",
+        })?;
+    text.parse().map_err(|()| ConfigError::InvalidValue {
+        node: parent.to_owned(),
+        field,
+        value: text.to_owned(),
+        reason: "unknown value".into(),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1288,58 +1276,11 @@ fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Confi
     })
 }
 
-/// A radio port's modulations and framings, and the defaults among
-/// them: explicit, or the first listed.
+/// A radio port's modulation and framing.
 fn radio(children: &kdl::KdlDocument, port_label: &str) -> Result<Medium, ConfigError> {
-    let modulations = parse_multi_enum::<Modulation>(children, port_label, "modulation")?;
-    let framings = parse_multi_enum::<Framing>(children, port_label, "framing")?;
-
-    // Defaults: explicit override or first listed.  Must be in the supported list.
-    let default_modulation = match opt_str_arg(children, "default-modulation") {
-        Some(s) => {
-            let m: Modulation = s.parse().map_err(|()| ConfigError::InvalidValue {
-                node: port_label.to_owned(),
-                field: "default-modulation",
-                value: s.to_owned(),
-                reason: "unknown modulation type".into(),
-            })?;
-            if !modulations.contains(&m) {
-                return Err(ConfigError::InvalidValue {
-                    node: port_label.to_owned(),
-                    field: "default-modulation",
-                    value: s.to_owned(),
-                    reason: "not in supported modulations list".into(),
-                });
-            }
-            m
-        }
-        None => modulations[0],
-    };
-    let default_framing = match opt_str_arg(children, "default-framing") {
-        Some(s) => {
-            let f: Framing = s.parse().map_err(|()| ConfigError::InvalidValue {
-                node: port_label.to_owned(),
-                field: "default-framing",
-                value: s.to_owned(),
-                reason: "unknown framing type".into(),
-            })?;
-            if !framings.contains(&f) {
-                return Err(ConfigError::InvalidValue {
-                    node: port_label.to_owned(),
-                    field: "default-framing",
-                    value: s.to_owned(),
-                    reason: "not in supported framings list".into(),
-                });
-            }
-            f
-        }
-        None => framings[0],
-    };
     Ok(Medium::Radio {
-        modulations,
-        framings,
-        default_modulation,
-        default_framing,
+        modulation: one_enum(children, port_label, "modulation")?,
+        framing: one_enum(children, port_label, "framing")?,
     })
 }
 
@@ -3085,7 +3026,7 @@ port "vhf" {
     // --- Multi-modulation/framing ---
 
     #[test]
-    fn parse_multi_framing() {
+    fn a_port_transmits_with_one_framing_and_a_second_is_refused() {
         let input = r#"
 node {
     callsign "VK3XX"
@@ -3106,22 +3047,14 @@ port "vhf" {
     framing "HDLC" "FX25" "IL2P"
 }
 "#;
-        let cfg = Config::parse(input).unwrap();
-        let vhf = &cfg.ports["vhf"];
         assert_eq!(
-            vhf.medium,
-            Medium::Radio {
-                modulations: vec![Modulation::Afsk1200],
-                framings: vec![Framing::Hdlc, Framing::Fx25, Framing::Il2p],
-                // Default is first listed.
-                default_modulation: Modulation::Afsk1200,
-                default_framing: Framing::Hdlc,
-            }
+            Config::parse(input).unwrap_err().to_string(),
+            "invalid value \"framing \"HDLC\" \"FX25\" \"IL2P\"\" for 'framing' in node 'port \"vhf\"': one value: a port transmits one way, and hears every way its modem does"
         );
     }
 
     #[test]
-    fn parse_multi_modulation() {
+    fn a_port_transmits_with_one_modulation_and_a_second_is_refused() {
         let input = r#"
 node {
     callsign "VK3XX"
@@ -3142,76 +3075,11 @@ port "vhf" {
     framing "HDLC"
 }
 "#;
-        let cfg = Config::parse(input).unwrap();
-        let vhf = &cfg.ports["vhf"];
-        assert_eq!(
-            vhf.medium,
-            Medium::Radio {
-                modulations: vec![Modulation::Afsk1200, Modulation::G3ruh9600],
-                framings: vec![Framing::Hdlc],
-                default_modulation: Modulation::Afsk1200,
-                default_framing: Framing::Hdlc,
-            }
-        );
-    }
-
-    #[test]
-    fn parse_explicit_defaults() {
-        let input = r#"
-node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
-}
-sessions {
-    address tcp "127.0.0.1" 50052
-}
-
-modem "tw" {
-    address url "http://127.0.0.1:50051"
-}
-
-port "vhf" {
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200" "G3RUH9600"
-    framing "HDLC" "FX25"
-    default-modulation "G3RUH9600"
-    default-framing "FX25"
-}
-"#;
-        let cfg = Config::parse(input).unwrap();
-        let vhf = &cfg.ports["vhf"];
-        assert_eq!(defaults(vhf), (Modulation::G3ruh9600, Framing::Fx25));
-    }
-
-    #[test]
-    fn error_default_not_in_supported_list() {
-        let input = r#"
-node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
-}
-sessions {
-    address tcp "127.0.0.1" 50052
-}
-
-modem "tw" {
-    address url "http://127.0.0.1:50051"
-}
-
-port "vhf" {
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-    default-modulation "G3RUH9600"
-}
-"#;
-        let err = Config::parse(input).unwrap_err();
-        let msg = err.to_string();
         assert!(
-            msg.contains("not in supported"),
-            "error should reject default not in list: {msg}"
+            Config::parse(input)
+                .unwrap_err()
+                .to_string()
+                .contains("'modulation' in node 'port \"vhf\"': one value"),
         );
     }
 
@@ -3221,14 +3089,13 @@ port "vhf" {
     /// A radio port's default modulation and framing.
     fn defaults(port: &PortConfig) -> (Modulation, Framing) {
         let Medium::Radio {
-            default_modulation,
-            default_framing,
-            ..
+            modulation,
+            framing,
         } = port.medium
         else {
             panic!("{} is not a radio port", port.name);
         };
-        (default_modulation, default_framing)
+        (modulation, framing)
     }
 
     fn config_with_ax25(overrides: &str) -> String {

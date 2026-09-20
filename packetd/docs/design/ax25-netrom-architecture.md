@@ -1681,7 +1681,9 @@ Callsigns, hamaddrs, port numbers and modulation/framing are
 validated as the config is parsed.
 
 A port's frames go over a medium (`config::Medium`): a radio, which
-names its modulations and framings, or a wire such as an AXIP path,
+names the modulation and framing it transmits with (it hears every
+way its modem does, and answers a station the way that station was
+heard), or a wire such as an AXIP path,
 which gives `rate` in bits per second instead.  T1's floor is reckoned
 from the radio's modulation or the wire's rate, and a wire asks its
 modem for no modulation or framing, since it has neither.  A port that

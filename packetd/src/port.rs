@@ -481,13 +481,9 @@ const UNSPECIFIED: i32 = 0;
 fn transmission(medium: &Medium) -> (i32, i32) {
     match medium {
         Medium::Radio {
-            default_modulation,
-            default_framing,
-            ..
-        } => (
-            modulation_to_proto(*default_modulation),
-            framing_to_proto(*default_framing),
-        ),
+            modulation,
+            framing,
+        } => (modulation_to_proto(*modulation), framing_to_proto(*framing)),
         Medium::Wire { .. } => (UNSPECIFIED, UNSPECIFIED),
     }
 }
@@ -896,10 +892,8 @@ mod tests {
             callsign: callsign.map(test_id),
             hamaddr: None,
             medium: Medium::Radio {
-                modulations: vec![Modulation::Afsk1200],
-                framings: vec![Framing::Hdlc],
-                default_modulation: Modulation::Afsk1200,
-                default_framing: Framing::Hdlc,
+                modulation: Modulation::Afsk1200,
+                framing: Framing::Hdlc,
             },
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![test_id("RELAY")],
@@ -1052,10 +1046,8 @@ mod tests {
             callsign: Some(test_id("VK3XX-1")),
             hamaddr: None,
             medium: Medium::Radio {
-                modulations: vec![Modulation::Afsk1200],
-                framings: vec![Framing::Hdlc],
-                default_modulation: Modulation::Afsk1200,
-                default_framing: Framing::Hdlc,
+                modulation: Modulation::Afsk1200,
+                framing: Framing::Hdlc,
             },
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![test_id("RELAY")],
@@ -1278,10 +1270,8 @@ mod tests {
             callsign: None,
             hamaddr: None,
             medium: Medium::Radio {
-                modulations: vec![Modulation::Afsk1200],
-                framings: vec![Framing::Hdlc],
-                default_modulation: Modulation::Afsk1200,
-                default_framing: Framing::Hdlc,
+                modulation: Modulation::Afsk1200,
+                framing: Framing::Hdlc,
             },
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![],
@@ -1334,10 +1324,8 @@ mod tests {
             callsign: Some(test_id("VK3XX-1")),
             hamaddr: None,
             medium: Medium::Radio {
-                modulations: vec![Modulation::Afsk1200],
-                framings: vec![Framing::Hdlc],
-                default_modulation: Modulation::Afsk1200,
-                default_framing: Framing::Hdlc,
+                modulation: Modulation::Afsk1200,
+                framing: Framing::Hdlc,
             },
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![],
