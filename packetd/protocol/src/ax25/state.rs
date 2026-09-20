@@ -651,6 +651,15 @@ impl Windows {
     pub fn outstanding(&self) -> u8 {
         self.tx.outstanding()
     }
+
+    /// True while nothing sequenced has passed either way and nothing
+    /// waits to go out.
+    ///
+    /// New windows start V(S) and V(R) over and drop what is queued,
+    /// so this is the one state in which replacing them loses nothing.
+    pub(crate) fn untouched(&self) -> bool {
+        self.tx.untouched() && self.rx.vr() == Seq::zero(self.rx.vr().modulus())
+    }
 }
 
 /// State 3: active data transfer.
@@ -1372,14 +1381,23 @@ impl Connected {
             Err(_) => NegotiatedParams::defaults_at(modulus),
         };
         ctx.params = ctx.params.settled(agreed);
-        // Applying them resizes the windows, which starts the sequence
-        // numbers over and drops what is outstanding.  That is right
-        // for a link coming up and wrong for one that is up: a peer
-        // asking while our own frames are unacknowledged would take
-        // them with it, and the acknowledgment would then arrive
-        // naming a frame we no longer own.  What a new frame is built
-        // from lives in ctx and takes effect either way.
-        if self.windows.tx.outstanding() == 0 {
+        // Applying them replaces the windows, which starts V(S) and
+        // V(R) over and drops what is queued.  That is right for a
+        // link coming up and wrong for one that is up, in three ways:
+        // our unacknowledged frames go, and the acknowledgment then
+        // arrives naming a frame we no longer own; V(R) starts over
+        // while the peer goes on numbering from where it was, so every
+        // frame it sends after is out of sequence; and anything held
+        // for a turn under a DAMA master is dropped.  So the windows
+        // are replaced only while they hold nothing to lose
+        // (ukza-6tc.4).  What a new frame is built from lives in ctx
+        // and takes effect either way.
+        //
+        // The reject mode is the exception: it holds no sequence state
+        // and says how the next S-frame is built, so a peer that has
+        // just said it does not read SREJ must be believed at once.
+        self.reject_mode = ctx.params.reject_mode;
+        if self.windows.untouched() {
             self.apply_negotiated_params(ctx);
         }
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);

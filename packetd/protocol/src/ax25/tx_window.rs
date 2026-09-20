@@ -222,6 +222,13 @@ impl TransmitWindow {
         self.high.distance_from(self.low)
     }
 
+    /// True while nothing has been sent and nothing waits to go out:
+    /// the window is as [`TransmitWindow::new`] made it, so a new one
+    /// loses nothing.
+    pub(crate) fn untouched(&self) -> bool {
+        self.low == Seq::zero(self.low.modulus()) && self.high == self.low && self.outbox.is_empty()
+    }
+
     /// True if the send window will take no new frame: k frames are
     /// outstanding, or, guarding a frame lifetime, the frames
     /// outstanding, a new one and those acknowledged within a lifetime

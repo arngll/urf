@@ -925,6 +925,57 @@ mod tests {
         assert_eq!(own_timers(&ctx), (OWN_T2, OWN_T3));
     }
 
+    #[test]
+    fn a_peers_xid_on_a_link_that_is_up_leaves_the_sequence_numbers_alone() {
+        // Applying negotiated parameters builds new windows, which
+        // starts V(S) and V(R) over.  That is right for a link coming
+        // up and wrong for one that is up: the peer goes on numbering
+        // from where it was, and a receiver that has started over
+        // rejects everything it is then sent (ukza-6tc.4).  The guard
+        // that was here asked only whether our own frames were
+        // acknowledged, which says nothing about what we have
+        // received.
+        let mut ctx = test_ctx();
+        let link = connected_link(&mut ctx);
+        let i_frame = Frame::command_i(
+            local_id(),
+            remote_id(),
+            Seq::zero(Modulus::Mod8),
+            Seq::zero(Modulus::Mod8),
+            Poll::NoPoll,
+            super::super::Pid::NoLayer3,
+            b"one",
+        );
+        let (mut link, _) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
+        let Link::Connected(ref mut connected) = link else {
+            panic!("expected Connected, got {link}");
+        };
+        let _ = connected.take_rx_data(&ctx).expect("the peer's frame");
+
+        let peer = super::super::xid::XidParams::capabilities(&ctx.params, false);
+        let mut xid = inbound_command(UnnumberedKind::Xid);
+        xid.info = Bytes::from(peer.encode());
+        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(xid));
+
+        // What we owe still names the frame we have: N(R) is 1.
+        let (mut link, _) = link.handle(&mut ctx, Event::T2Expired);
+        let frames = link.take_frames();
+        assert_eq!(frames.len(), 1, "one acknowledgment: {frames:?}");
+        let ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr,
+            ..
+        } = frames[0].control
+        else {
+            panic!("expected an RR, got {:?}", frames[0].control);
+        };
+        assert_eq!(
+            nr,
+            Seq::new(1, Modulus::Mod8).unwrap(),
+            "the acknowledgment names what was received, which the XID did not undo"
+        );
+    }
+
     // --- The frame lifetime guard (ukza-ekp) ---
 
     /// A peer's RR acknowledging up to `nr`.
