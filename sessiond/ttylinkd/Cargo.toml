@@ -17,3 +17,6 @@ tonic = "0.12"
 tokio-stream = { version = "0.1", features = ["net"] }
 tower = { version = "0.5", features = ["util"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+
+[dev-dependencies]
+tempfile = "3"

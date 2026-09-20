@@ -5017,6 +5017,7 @@ dependencies = [
  "hyper-util",
  "kdl",
  "log",
+ "tempfile",
  "tokio",
  "tokio-stream",
  "tonic 0.12.3",

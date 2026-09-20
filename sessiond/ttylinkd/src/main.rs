@@ -199,16 +199,34 @@ async fn take(
         Some(usession::FromEngine { message: Some(from_engine::Message::Established(e)) }) => e,
         other => anyhow::bail!("the daemon answered a take with {other:?}"),
     };
-    let who =
-        established
-            .user
-            .as_ref()
-            .map(|s| {
-                if s.ssid == 0 { s.callsign.clone() } else { format!("{}-{}", s.callsign, s.ssid) }
-            })
-            .unwrap_or_else(|| "a caller".to_owned());
+    let who = caller(&established);
 
     Ok((listener, Call { who, to_caller, from_caller: stream }))
+}
+
+/// How a station is written: the callsign, with its SSID when it has
+/// one.
+fn named(s: &Station) -> String {
+    if s.ssid == 0 { s.callsign.clone() } else { format!("{}-{}", s.callsign, s.ssid) }
+}
+
+/// Who is calling, for the offer an operator answers.
+///
+/// The user is the operator behind a circuit where the protocol names
+/// one apart from its addresses, and it is unset on an AX.25 link,
+/// "whose remote is the operator" (session.proto).  Keyboard to
+/// keyboard is mostly AX.25, so reading the user alone made every
+/// caller "a caller" (usrv-vpx).
+fn caller(established: &usession::Established) -> String {
+    if let Some(user) = established.user.as_ref() {
+        return named(user);
+    }
+    match established.remote.as_ref().and_then(|a| a.address.as_ref()) {
+        Some(usession::address::Address::Station(s)) => named(s),
+        Some(usession::address::Address::X121(x)) => x.address.clone(),
+        Some(usession::address::Address::Socket(s)) => s.address.clone(),
+        None => "a caller".to_owned(),
+    }
 }
 
 /// Answer one call: put an operator on it, or say why not.
