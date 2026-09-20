@@ -670,9 +670,12 @@ where `effects.transmit` is `Transmit::Send(SABME frame)` and
 `effects.timers` is `Timers::One(Start(T1, _))`.
 
 Test: `Disconnected.on_sabm(ctx, sabm_frame)` returns
-`(Connected { vs: 0, vr: 0, va: 0, .. }, effects)` where
-`effects.transmit` is `Transmit::Send(UA frame)` and
-`effects.indication` is `Some(Indication::Connect { .. })`.
+`(Connected, effects)`, the new state's windows at V(S), V(R) and
+V(A) of zero, where `effects.indication` is
+`Some(Indication::Connect { .. })`.  The UA goes through the window
+the new state brings with it, so `effects.transmit` is
+`Transmit::Ready` rather than `Send`: a state that has a window puts
+its frames in it, and only a state without one sends in hand.
 
 Mark `#[ignore]`.
 

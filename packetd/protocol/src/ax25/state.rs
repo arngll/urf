@@ -267,8 +267,12 @@ pub enum Transmit {
     /// nothing was produced: a caller drains on neither, but one of
     /// them is still holding frames, and only this says so.
     Held,
-    /// Bypass: send a single frame immediately (U-frames from lifecycle
-    /// states that don't have a transmit window).
+    /// Send this one frame, which is in no window.
+    ///
+    /// Most come from states that have no windows.  The rest come
+    /// from [`Connected`], where the frame must not wait behind what
+    /// the window holds: a DISC, or the UA answering one, whose
+    /// windows go when the state does, and the answer to an XID.
     Send(Frame),
 }
 
@@ -285,13 +289,13 @@ pub enum Timers {
 
 /// Structured effects from a state machine transition.
 ///
-/// Each transition produces up to two timer operations, an optional
-/// indication, and a `tx_ready` flag.  When `tx_ready` is true, the
-/// link thread should drain the transmit window (`take_frames`).
+/// Each transition says what to transmit, up to two timer operations,
+/// and at most one indication.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "ignoring effects loses transmissions and timer updates"]
 pub struct Effects {
-    /// Transmit readiness — `Ready` means the transmit window has frames.
+    /// What to transmit: a frame in hand, a window to drain, a window
+    /// held for a turn, or nothing.
     pub transmit: Transmit,
     /// Timer start/stop/restart operations.
     pub timers: Timers,

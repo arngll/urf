@@ -144,8 +144,9 @@ All steps implemented and verified:
 2. Property tests derived from models (17 unit + 2 proptest suites)
 3. TransmitWindow implemented with ring buffer + outbox
 4. Connected migrated: vs, va, pending_iframes removed
-5. Windows extracted from Connected into caller-owned struct
-6. Connected is now pure protocol flags (~6 fields)
+5. Windows gathered into one `Windows`, which `Connected` holds
+   boxed (see below; they were briefly caller-owned instead)
+6. Connected is now pure protocol flags (~6 fields) and that box
 7. All 653 tests pass, 0 clippy
 
 ### Where the Windows Live
@@ -181,8 +182,16 @@ satisfy a signature for a stateless answer; and `Disconnected::handle`
 could be called with a previous link's unacknowledged frames, which
 the types now forbid.
 
-Two consequences outlived it and are tracked separately:
+One consequence outlived it and is tracked separately:
 `Transmit::Ready` exists because the caller had to be told to drain
-something it owned (ukza-6tc), and two comments still justify
-`Transmit::Send` by saying the tx_window dies with the state
-(ukza-5d1).
+something it owned (ukza-6tc).  It has since earned its place for a
+different reason — a DAMA slave holds frames across events, which is
+what `Transmit::Held` names beside it — so undoing the extraction did
+not undo it.
+
+`Transmit::Send` from `Connected` is the reverse case.  While the
+windows were caller-owned, the comments on `on_disc` and
+`on_disconnect_request` justifying it — that the state and its
+tx_window are dropped by the transition — were false.  Now that
+`Connected` holds the box, and `Disconnected` and `AwaitingRelease`
+have nowhere to take it, they are true again (ukza-5d1).
