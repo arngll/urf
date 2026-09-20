@@ -126,7 +126,9 @@ the same beacon twice is a replay like any other.  Nonces come from
 past the station's own counter reservation, which no restart repeats,
 and a peer already asked is not asked again until it answers, so a
 station whose counter went back is asked once rather than once a
-frame.
+frame.  An ask nobody answers within a minute is forgotten, so that
+what is kept is bounded by what was asked lately and not by every
+address a holder of the index key ever sent from.
 
 An Ack that cannot be sealed cannot be proved either: a station that
 heard the frame it answers can send one, since its checksum is of the

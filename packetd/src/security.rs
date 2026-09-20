@@ -24,6 +24,7 @@ use std::io::{self, Write};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use protocol::arngll::beacon::{Beacon, MacCommand, Nonce};
 use protocol::arngll::counter::{Exhausted, Own, Peers};
@@ -101,8 +102,21 @@ pub(crate) struct Port {
     own: Mutex<Own>,
     peers: Mutex<Peers>,
     /// The nonce this station last asked each peer for a beacon with,
-    /// spent when a beacon echoes it.
-    asked: Mutex<HashMap<HamAddr, Nonce>>,
+    /// spent when a beacon echoes it, and forgotten when none does.
+    asked: Mutex<HashMap<HamAddr, Asked>>,
+}
+
+/// How long an ask stands before it is forgotten.
+///
+/// A peer that has not answered in a minute is not about to, and one
+/// ask per address it was heard from would otherwise be kept for
+/// every address a holder of the index key cares to send from.
+const ASK_LIFETIME: Duration = Duration::from_secs(60);
+
+/// A nonce a peer was asked with, and when.
+struct Asked {
+    nonce: Nonce,
+    at: Instant,
 }
 
 impl Port {
@@ -137,11 +151,14 @@ impl Port {
     ///
     /// Asking again before the first is answered asks with the nonce
     /// already outstanding, so a peer whose frames are all refused is
-    /// asked once, not once a frame.
-    pub(crate) fn ask(&self, peer: HamAddr) -> Option<Nonce> {
+    /// asked once, not once a frame.  An ask nobody answered within
+    /// [`ASK_LIFETIME`] of `now` is forgotten, this peer's or any
+    /// other's.
+    pub(crate) fn ask(&self, peer: HamAddr, now: Instant) -> Option<Nonce> {
         let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
+        asked.retain(|_, ask| now.duration_since(ask.at) < ASK_LIFETIME);
         if let Some(outstanding) = asked.get(&peer) {
-            return Some(outstanding.clone());
+            return Some(outstanding.nonce.clone());
         }
         // Random, not counted: a beacon answering this nonce is what
         // rolls the peer's replay window back, so a nonce anyone
@@ -151,8 +168,20 @@ impl Port {
         let mut octets = [0u8; 8];
         getrandom::fill(&mut octets).expect("the operating system provides random bytes");
         let nonce = Nonce::new(&octets).expect("eight bytes is a nonce");
-        asked.insert(peer, nonce.clone());
+        asked.insert(
+            peer,
+            Asked {
+                nonce: nonce.clone(),
+                at: now,
+            },
+        );
         Some(nonce)
+    }
+
+    /// How many asks stand.
+    #[cfg(test)]
+    fn outstanding(&self) -> usize {
+        self.asked.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     /// Whether `payload` is a beacon echoing the nonce this station
@@ -169,7 +198,7 @@ impl Port {
             return false;
         };
         let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
-        if asked.get(&peer) != Some(&echoed) {
+        if asked.get(&peer).map(|ask| &ask.nonce) != Some(&echoed) {
             return false;
         }
         asked.remove(&peer);
@@ -719,17 +748,22 @@ mod tests {
         let one = started(same("one.counter"));
         let two = started(same("two.counter"));
         let peer = HamAddr::try_from_callsign("N7LEM").unwrap();
-        let first = one.ask(peer).unwrap();
+        let first = one.ask(peer, Instant::now()).unwrap();
         assert_ne!(
             first,
-            two.ask(peer).unwrap(),
+            two.ask(peer, Instant::now()).unwrap(),
             "the same state, a different nonce"
         );
-        assert_ne!(first, started(same("three.counter")).ask(peer).unwrap());
+        assert_ne!(
+            first,
+            started(same("three.counter"))
+                .ask(peer, Instant::now())
+                .unwrap()
+        );
 
         // Asked again before it is answered, a station asks with the
         // nonce already outstanding, not a new one.
-        assert_eq!(one.ask(peer).unwrap(), first);
+        assert_eq!(one.ask(peer, Instant::now()).unwrap(), first);
     }
 
     /// A beacon a station asked for, echoing the nonce it asked with.
@@ -763,7 +797,9 @@ mod tests {
         assert_eq!(heard(&nj7p, &stale), Err(NotHeard::Replay));
 
         // NJ7P asks N7LEM for a beacon, with a nonce of its own.
-        let nonce = nj7p.ask(addr("N7LEM")).expect("a peer refused is asked");
+        let nonce = nj7p
+            .ask(addr("N7LEM"), Instant::now())
+            .expect("a peer refused is asked");
         let beacon = beacon_echoing(nonce);
         let answer = n7lem
             .seal(&to_nj7p.clone().as_type(FrameType::Beacon), &beacon)
@@ -779,6 +815,33 @@ mod tests {
             heard(&nj7p, &after).is_ok(),
             "and the frames after it are heard: the peer is found again"
         );
+    }
+
+    #[test]
+    fn an_ask_nobody_answers_is_forgotten_after_a_minute() {
+        let dir = tempfile::tempdir().unwrap();
+        let nj7p = started(
+            ArngllSecurity::keyless(dir.path().join("nj7p.counter")).sharing("N7LEM", shared()),
+        );
+        let t0 = Instant::now();
+        let first = nj7p.ask(addr("N7LEM"), t0).unwrap();
+        assert_eq!(
+            nj7p.ask(addr("N7LEM"), t0 + ASK_LIFETIME - Duration::from_secs(1)),
+            Some(first.clone()),
+            "asked again while the ask stands, with the nonce outstanding"
+        );
+        let second = nj7p.ask(addr("N7LEM"), t0 + ASK_LIFETIME).unwrap();
+        assert_ne!(
+            second, first,
+            "the old ask is forgotten, so a new one is made"
+        );
+        assert_eq!(nj7p.outstanding(), 1, "and the old one is not kept");
+
+        // Asking about one peer sweeps the asks about the others.
+        nj7p.ask(addr("W1AW"), t0 + ASK_LIFETIME);
+        assert_eq!(nj7p.outstanding(), 2);
+        nj7p.ask(addr("K1ABC"), t0 + 2 * ASK_LIFETIME);
+        assert_eq!(nj7p.outstanding(), 1, "only the ask just made stands");
     }
 
     #[test]
@@ -811,7 +874,7 @@ mod tests {
 
         // A nonce is spent when it is answered: the same beacon again
         // is a replay like any other.
-        let nonce = nj7p.ask(addr("N7LEM")).unwrap();
+        let nonce = nj7p.ask(addr("N7LEM"), Instant::now()).unwrap();
         let beacon = beacon_echoing(nonce);
         let asked_for = n7lem
             .seal(&to_nj7p.clone().as_type(FrameType::Beacon), &beacon)

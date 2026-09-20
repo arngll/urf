@@ -888,16 +888,16 @@ impl Handle {
     /// with a nonce of ours, so that the beacon answering says where
     /// its counter is now.
     ///
-    /// A peer already asked is not asked again until it answers, so a
-    /// station whose counter went back is asked once rather than once
-    /// a frame.
+    /// A peer already asked is not asked again until it answers or the
+    /// ask is forgotten, so a station whose counter went back is asked
+    /// once rather than once a frame.
     fn ask_where_a_peer_is(
         &self,
         port_id: port::Id,
         mac: &port::Mac,
         peer: protocol::hamaddr::HamAddr,
     ) {
-        let Some(nonce) = mac.ask_for_beacon(peer) else {
+        let Some(nonce) = mac.ask_for_beacon(peer, Instant::now()) else {
             return;
         };
         let asking =
