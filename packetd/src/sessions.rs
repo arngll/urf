@@ -951,56 +951,14 @@ impl Sessions for Service {
         // Every call came over a link, so every one of them names the
         // port it arrived on; the client is told which.
         let port = Some(call.arrived_on());
-        let (protocol, remote, local, user, session) = match call {
-            listener::Incoming::Link { key, session, .. } => (
-                usession::Protocol::Ax25,
-                Address::Station(key.0),
-                Address::Station(key.1),
-                None,
-                session,
-            ),
-            // The remote is the node that asked, and what it dialled
-            // is ours.
-            listener::Incoming::Circuit {
-                node,
-                user,
-                dialled,
-                by_inp3,
-                session,
-                ..
-            } => {
-                info!(%node, %user, %dialled, by_inp3, "circuit taken");
-                (
-                    if by_inp3 {
-                        usession::Protocol::Inp3
-                    } else {
-                        usession::Protocol::Netrom
-                    },
-                    Address::Station(node),
-                    Address::Station(dialled),
-                    Some(user),
-                    session,
-                )
-            }
-            // A ROSE call: the calling node is the remote, what it
-            // dialled is ours, and the operator is from the facilities.
-            listener::Incoming::Rose {
-                called,
-                calling,
-                user,
-                session,
-                ..
-            } => {
-                info!(%called, %calling, %user, "ROSE call taken");
-                (
-                    usession::Protocol::Rose,
-                    Address::X121(calling),
-                    Address::X121(called),
-                    Some(user),
-                    session,
-                )
-            }
-        };
+        let listener::Taken {
+            protocol,
+            remote,
+            local,
+            user,
+            session,
+        } = call.taken();
+        let protocol = wire_protocol(protocol);
         let (mut reader, writer) = session.split();
 
         // The link is already up -- a call is offered only once it is
@@ -1040,6 +998,7 @@ impl Sessions for Service {
         };
         info!(
             circuit = circuit_id,
+            ?protocol,
             ?remote,
             ?local,
             ?user,

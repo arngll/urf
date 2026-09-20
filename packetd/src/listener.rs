@@ -101,6 +101,29 @@ pub(crate) enum Incoming {
     },
 }
 
+/// Who a call is between, however it arrived.
+///
+/// Every transport parses its own wire identity into this at the
+/// boundary, so nothing above has to match on which one it was.  The
+/// question this answers used to be answered by a match per variant
+/// in the session server, which is where a field goes missing from
+/// one arm and not the others (ukza-6tc, ukza-rap).
+pub(crate) struct Taken {
+    /// What it arrived over.
+    pub(crate) protocol: Kind,
+    /// The distant end.
+    pub(crate) remote: Address,
+    /// This end: what the caller dialled, which is not always the
+    /// listener's own address.
+    pub(crate) local: Address,
+    /// The operator behind the circuit, where the protocol names one
+    /// apart from its addresses.  `None` on an AX.25 link, whose
+    /// remote is the operator.
+    pub(crate) user: Option<station::Id>,
+    /// The session's end of it.
+    pub(crate) session: Session,
+}
+
 impl Incoming {
     /// The kind of listener that answers this call, and the other
     /// kind that serves it when none of the first does.  INP3 is
@@ -112,6 +135,51 @@ impl Incoming {
             Self::Circuit { by_inp3: true, .. } => (Kind::Inp3, Some(Kind::Netrom)),
             Self::Circuit { by_inp3: false, .. } => (Kind::Netrom, Some(Kind::Inp3)),
             Self::Rose { .. } => (Kind::Rose, None),
+        }
+    }
+
+    /// Who this call is between, and the session that serves it.
+    pub(crate) fn taken(self) -> Taken {
+        let protocol = self.kinds().0;
+        match self {
+            Self::Link { key, session, .. } => Taken {
+                protocol,
+                remote: Address::Station(key.0),
+                local: Address::Station(key.1),
+                user: None,
+                session,
+            },
+            // The remote is the node that asked, and what it dialled
+            // is ours.
+            Self::Circuit {
+                node,
+                user,
+                dialled,
+                session,
+                ..
+            } => Taken {
+                protocol,
+                remote: Address::Station(node),
+                local: Address::Station(dialled),
+                user: Some(user),
+                session,
+            },
+            // A ROSE call: the calling node is the remote, what it
+            // dialled is ours, and the operator is from the
+            // facilities.
+            Self::Rose {
+                called,
+                calling,
+                user,
+                session,
+                ..
+            } => Taken {
+                protocol,
+                remote: Address::X121(calling),
+                local: Address::X121(called),
+                user: Some(user),
+                session,
+            },
         }
     }
 
