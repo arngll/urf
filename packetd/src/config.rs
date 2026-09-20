@@ -683,6 +683,50 @@ fn require_str_arg<'a>(
         })
 }
 
+/// The children block a `label` node must have.
+fn children<'a>(node: &'a kdl::KdlNode, label: &str) -> Result<&'a kdl::KdlDocument, ConfigError> {
+    node.children().ok_or_else(|| ConfigError::MissingField {
+        node: label.to_owned(),
+        field: "children block",
+    })
+}
+
+/// A node's first positional argument as a string, which `label`
+/// requires as `field`.
+fn first_str<'a>(
+    node: &'a kdl::KdlNode,
+    label: &str,
+    field: &'static str,
+) -> Result<&'a str, ConfigError> {
+    node.get(0)
+        .and_then(|v| v.as_string())
+        .ok_or_else(|| ConfigError::MissingField {
+            node: label.to_owned(),
+            field,
+        })
+}
+
+/// A child node's first argument as a bool, when the child is there;
+/// one there with anything else is refused.
+fn opt_bool(
+    doc: &kdl::KdlDocument,
+    label: &str,
+    field: &'static str,
+) -> Result<Option<bool>, ConfigError> {
+    let Some(node) = doc.get(field) else {
+        return Ok(None);
+    };
+    node.get(0)
+        .and_then(|v| v.as_bool())
+        .map(Some)
+        .ok_or_else(|| ConfigError::InvalidValue {
+            node: label.to_owned(),
+            field,
+            value: node.to_string(),
+            reason: "expected #true or #false".into(),
+        })
+}
+
 /// Get an optional string argument from a child node of `doc`.
 fn opt_str_arg<'a>(doc: &'a kdl::KdlDocument, field: &str) -> Option<&'a str> {
     doc.get(field)
@@ -881,10 +925,7 @@ impl Config {
 
 fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
     let node = require_node(doc, "node")?;
-    let children = node.children().ok_or_else(|| ConfigError::MissingField {
-        node: "node".into(),
-        field: "children block",
-    })?;
+    let children = children(node, "node")?;
 
     let callsign_str = require_str_arg(children, "node", "callsign")?;
     let callsign = Callsign::try_from(callsign_str).map_err(|e| ConfigError::InvalidValue {
@@ -903,11 +944,7 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
             reason: e.to_string(),
         })?;
 
-    let alias = match children
-        .get("alias")
-        .and_then(|n| n.get(0))
-        .and_then(|v| v.as_string())
-    {
+    let alias = match opt_str_arg(children, "alias") {
         Some(text) => Alias::new(text).ok_or_else(|| ConfigError::InvalidValue {
             node: "node".into(),
             field: "alias",
@@ -917,11 +954,7 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
         None => Alias::BLANK,
     };
 
-    let telemetry = children
-        .get("telemetry")
-        .and_then(|n| n.get(0))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let telemetry = opt_bool(children, "node", "telemetry")?.unwrap_or(false);
 
     let max_links = match opt_int(children, "max-links") {
         Some(v) => to_usize(v, "node", "max-links")?,
@@ -988,10 +1021,7 @@ fn address_value<'a>(
 /// "path" }`: where the session daemon reaches this node.
 fn parse_sessions(doc: &kdl::KdlDocument) -> Result<crate::listen::Listen, ConfigError> {
     let node = require_node(doc, "sessions")?;
-    let children = node.children().ok_or_else(|| ConfigError::MissingField {
-        node: "sessions".into(),
-        field: "children block",
-    })?;
+    let children = children(node, "sessions")?;
     let address = address_node(
         children,
         "sessions",
@@ -1039,19 +1069,9 @@ fn parse_sessions(doc: &kdl::KdlDocument) -> Result<crate::listen::Listen, Confi
 fn parse_modems(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, ModemConfig>, ConfigError> {
     let mut modems = BTreeMap::new();
     for node in doc.nodes().iter().filter(|n| n.name().value() == "modem") {
-        let name = node
-            .get(0)
-            .and_then(|v| v.as_string())
-            .ok_or_else(|| ConfigError::MissingField {
-                node: "modem".into(),
-                field: "name (first argument)",
-            })?
-            .to_owned();
+        let name = first_str(node, "modem", "name (first argument)")?.to_owned();
         let label = format!("modem \"{name}\"");
-        let children = node.children().ok_or_else(|| ConfigError::MissingField {
-            node: label.clone(),
-            field: "children block",
-        })?;
+        let children = children(node, &label)?;
         let address = address_node(children, &label, "a modem is at one address")?;
         let address = match address_kind(address) {
             "unix" => {
@@ -1179,19 +1199,9 @@ fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, PortConfig>, C
 }
 
 fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, ConfigError> {
-    let name = node
-        .get(0)
-        .and_then(|v| v.as_string())
-        .ok_or_else(|| ConfigError::MissingField {
-            node: "port".into(),
-            field: "name (first argument)",
-        })?
-        .to_owned();
+    let name = first_str(node, "port", "name (first argument)")?.to_owned();
 
-    let children = node.children().ok_or_else(|| ConfigError::MissingField {
-        node: format!("port \"{name}\""),
-        field: "children block",
-    })?;
+    let children = children(node, &format!("port \"{name}\""))?;
 
     let port_label = format!("port \"{name}\"");
 
@@ -1506,26 +1516,14 @@ fn parse_port_netrom(doc: &kdl::KdlDocument, parent: &str) -> Result<PortNetrom,
     let label = format!("{parent} netrom");
     let mut policy = PortNetrom::default();
     if let Some(children) = node.children() {
-        if let Some(enabled) = children.get("enabled").and_then(|n| n.get(0)) {
-            policy.enabled = enabled.as_bool().ok_or_else(|| ConfigError::InvalidValue {
-                node: label.clone(),
-                field: "enabled",
-                value: enabled.to_string(),
-                reason: "expected #true or #false".into(),
-            })?;
+        if let Some(enabled) = opt_bool(children, &label, "enabled")? {
+            policy.enabled = enabled;
         }
         if let Some(v) = opt_int(children, "quality") {
             policy.quality = Some(to_quality(v, &label, "quality")?);
         }
-        if let Some(normalize) = children.get("normalize").and_then(|n| n.get(0)) {
-            policy.normalize = normalize
-                .as_bool()
-                .ok_or_else(|| ConfigError::InvalidValue {
-                    node: label.clone(),
-                    field: "normalize",
-                    value: normalize.to_string(),
-                    reason: "expected #true or #false".into(),
-                })?;
+        if let Some(normalize) = opt_bool(children, &label, "normalize")? {
+            policy.normalize = normalize;
         }
     }
     Ok(policy)
@@ -1582,16 +1580,8 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
     if let Some(v) = opt_int(doc, "frame-lifetime") {
         params.frame_lifetime = Some(to_duration_ms(v, parent, "frame-lifetime")?);
     }
-    if let Some(node) = doc.get("dama-slave") {
-        params.dama_slave =
-            node.get(0)
-                .and_then(|v| v.as_bool())
-                .ok_or_else(|| ConfigError::InvalidValue {
-                    node: parent.to_owned(),
-                    field: "dama-slave",
-                    value: node.to_string(),
-                    reason: "expected #true or #false".into(),
-                })?;
+    if let Some(dama_slave) = opt_bool(doc, parent, "dama-slave")? {
+        params.dama_slave = dama_slave;
     }
 
     validate_ax25_params(&params, parent)?;
@@ -1707,14 +1697,7 @@ fn parse_peers(
                 reason: e.to_string(),
             })?;
 
-        let mode_str =
-            entry
-                .get(0)
-                .and_then(|v| v.as_string())
-                .ok_or_else(|| ConfigError::MissingField {
-                    node: format!("peers {callsign}"),
-                    field: "mode",
-                })?;
+        let mode_str = first_str(entry, &format!("peers {callsign}"), "mode")?;
 
         let mode = match mode_str {
             "v20" => Version::V20,
@@ -1774,10 +1757,7 @@ fn parse_rose(
     let Some(node) = doc.get("rose") else {
         return Ok(None);
     };
-    let children = node.children().ok_or_else(|| ConfigError::MissingField {
-        node: "rose".into(),
-        field: "children block",
-    })?;
+    let children = children(node, "rose")?;
     let address_str = require_str_arg(children, "rose", "address")?;
     let address = RoseAddress::parse_str(address_str).map_err(|e| ConfigError::InvalidValue {
         node: "rose".into(),
@@ -1791,14 +1771,7 @@ fn parse_rose(
         .iter()
         .filter(|n| n.name().value() == "route")
     {
-        let prefix_str =
-            route
-                .get(0)
-                .and_then(|v| v.as_string())
-                .ok_or(ConfigError::MissingField {
-                    node: "rose route".into(),
-                    field: "prefix (first argument)",
-                })?;
+        let prefix_str = first_str(route, "rose route", "prefix (first argument)")?;
         let digits = u8::try_from(prefix_str.len())
             .ok()
             .and_then(Mask::new)
@@ -1915,10 +1888,7 @@ fn parse_netrom(
         None => return Ok(None),
     };
 
-    let children = node.children().ok_or_else(|| ConfigError::MissingField {
-        node: "netrom".into(),
-        field: "children block",
-    })?;
+    let children = children(node, "netrom")?;
 
     let callsign = match opt_str_arg(children, "callsign") {
         Some(s) => Some(
@@ -1988,14 +1958,7 @@ fn parse_netrom(
         .iter()
         .filter(|n| n.name().value() == "route")
     {
-        let call =
-            route
-                .get(0)
-                .and_then(|v| v.as_string())
-                .ok_or_else(|| ConfigError::MissingField {
-                    node: "netrom route".into(),
-                    field: "callsign (first argument)",
-                })?;
+        let call = first_str(route, "netrom route", "callsign (first argument)")?;
         let neighbor = station::Id::try_from(call).map_err(|e| ConfigError::InvalidValue {
             node: "netrom route".into(),
             field: "callsign",
