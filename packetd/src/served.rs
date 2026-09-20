@@ -212,6 +212,78 @@ mod tests {
     }
 }
 
+/// Serving sessions over what a thread drives -- circuits, calls --
+/// keyed by `K`: what is said to a session, what is delivered to it
+/// and kept while it has no room, and what becomes of the circuit
+/// when the session cannot take more or has gone.
+///
+/// The router and ROSE both did this, the same way, around
+/// [`Served`]; what differs between them is below the line, and the
+/// rest is written once above it (ukza-1nl.21).
+pub(crate) trait Serving<K: Copy> {
+    /// What is served on `key`, while anything is.
+    fn served_mut(&mut self, key: K) -> Option<&mut Served>;
+
+    /// The keys with something kept for their session.
+    fn waiting(&self) -> Vec<K>;
+
+    /// Tell the circuit at `key` whether its session has room.
+    fn room(&mut self, key: K, has_room: bool);
+
+    /// The session let go of `key`: the circuit comes down after it.
+    fn session_gone(&mut self, key: K);
+
+    /// The session at `key` was not reading, so what it was told is
+    /// lost.
+    fn not_told(&self, key: K);
+
+    /// Say something to a circuit's session, if it has room to hear.
+    fn tell(&mut self, key: K, what: Received) {
+        let handed = match self.served_mut(key) {
+            Some(served) => served.tell(what),
+            None => return,
+        };
+        match handed {
+            Handed::Sent => {}
+            Handed::NoRoom => self.not_told(key),
+            Handed::Gone => self.session_gone(key),
+        }
+    }
+
+    /// Data the circuit delivered: to the session while it has room,
+    /// and kept, with the circuit told so, while it has none.
+    fn deliver(&mut self, key: K, data: Bytes) {
+        let handed = match self.served_mut(key) {
+            Some(served) => served.deliver(data),
+            None => return,
+        };
+        match handed {
+            Handed::Sent => {}
+            // Held back while the session catches up.  Saying so again
+            // for what queues behind the first costs nothing: a
+            // circuit already choked produces no effects.
+            Handed::NoRoom => self.room(key, false),
+            Handed::Gone => self.session_gone(key),
+        }
+    }
+
+    /// What was kept goes on as the sessions make room, and a circuit
+    /// whose session caught up is told it has room again.
+    fn deliver_pending(&mut self) {
+        for key in self.waiting() {
+            let handed = match self.served_mut(key) {
+                Some(served) => served.drain(),
+                None => continue,
+            };
+            match handed {
+                Handed::Sent => self.room(key, true),
+                Handed::NoRoom => {}
+                Handed::Gone => self.session_gone(key),
+            }
+        }
+    }
+}
+
 /// What a driver's loop woke for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Picked<K> {

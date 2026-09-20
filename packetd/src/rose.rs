@@ -40,7 +40,7 @@ use tracing::{debug, info, warn};
 use crate::listener::Incoming;
 use crate::neighbor::Links;
 use crate::port;
-use crate::served::{self, Handed, Picked};
+use crate::served::{self, Picked, Serving};
 use crate::session::{self, Attachment, Received, Request};
 use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
@@ -163,6 +163,42 @@ enum Timer {
     Idle(CallKey),
     /// A neighbour's restart.
     T0(Via<port::Id>),
+}
+
+impl Serving<CallKey> for Rose {
+    fn served_mut(&mut self, key: CallKey) -> Option<&mut served::Served> {
+        self.calls.get_mut(&key).map(|s| &mut s.session)
+    }
+
+    fn waiting(&self) -> Vec<CallKey> {
+        self.calls
+            .iter()
+            .filter(|(_, s)| s.session.waiting())
+            .map(|(key, _)| *key)
+            .collect()
+    }
+
+    fn room(&mut self, key: CallKey, has_room: bool) {
+        self.drive(key, |c| c.room(has_room));
+    }
+
+    /// The session behind a call has gone: what it wrote is still
+    /// delivered and acknowledged before the far end is told, as for
+    /// a goodbye, and what was waiting for it is dropped.
+    fn session_gone(&mut self, key: CallKey) {
+        let Some(served) = self.calls.get_mut(&key) else {
+            return;
+        };
+        if served.session.waiting() {
+            debug!(lci = %key.1, "ROSE: session let go; clearing once what it wrote is acknowledged");
+        }
+        served.session.discard();
+        self.drive(key, Call::goodbye);
+    }
+
+    fn not_told(&self, key: CallKey) {
+        warn!(lci = %key.1, "ROSE: session not reading; not told");
+    }
 }
 
 struct Rose {
@@ -635,69 +671,6 @@ impl Rose {
                 }
             }
         }
-    }
-
-    fn tell(&mut self, key: CallKey, what: Received) {
-        let handed = match self.calls.get_mut(&key) {
-            Some(served) => served.session.tell(what),
-            None => return,
-        };
-        match handed {
-            Handed::Sent => {}
-            Handed::NoRoom => warn!(lci = %key.1, "ROSE: session not reading; not told"),
-            Handed::Gone => self.session_gone(key),
-        }
-    }
-
-    /// Data the call delivered: to the session while it has room, and
-    /// kept, with the far end told RNR, while it has none.
-    fn deliver(&mut self, key: CallKey, data: Bytes) {
-        let handed = match self.calls.get_mut(&key) {
-            Some(served) => served.session.deliver(data),
-            None => return,
-        };
-        match handed {
-            Handed::Sent => {}
-            // Held back while the session catches up.  Saying so again
-            // for what queues behind the first costs nothing: a call
-            // already busy produces no effects.
-            Handed::NoRoom => self.drive(key, |c| c.room(false)),
-            Handed::Gone => self.session_gone(key),
-        }
-    }
-
-    fn deliver_pending(&mut self) {
-        let waiting: Vec<CallKey> = self
-            .calls
-            .iter()
-            .filter(|(_, s)| s.session.waiting())
-            .map(|(key, _)| *key)
-            .collect();
-        for key in waiting {
-            let handed = match self.calls.get_mut(&key) {
-                Some(served) => served.session.drain(),
-                None => continue,
-            };
-            if handed == Handed::Gone {
-                self.session_gone(key);
-            } else if handed == Handed::Sent {
-                self.drive(key, |c| c.room(true));
-            }
-        }
-    }
-
-    /// The session behind a call has gone: what it wrote is still
-    /// delivered and acknowledged before the far end is told, as for
-    /// a goodbye, and what was waiting for it is dropped.
-    fn session_gone(&mut self, key: CallKey) {
-        let Some(served) = self.calls.get_mut(&key) else {
-            return;
-        };
-        if served.session.waiting() {
-            debug!(lci = %key.1, "ROSE: session let go; clearing once what it wrote is acknowledged");
-        }
-        served.session.discard();
-        self.drive(key, Call::goodbye);
     }
 
     // --- links ---

@@ -64,7 +64,7 @@ use crate::datagram::{Addressing, Datagram};
 use crate::listener::Incoming;
 use crate::neighbor::Links;
 use crate::port;
-use crate::served::{self, Handed, Picked, Served};
+use crate::served::{self, Picked, Served, Serving};
 use crate::session::{self, Attachment, Received, Request};
 use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
@@ -269,6 +269,34 @@ pub(crate) fn start(setup: Setup) -> std::io::Result<(Handle, std::thread::JoinH
 // ---------------------------------------------------------------------------
 // The router
 // ---------------------------------------------------------------------------
+
+impl Serving<CircuitId> for Router {
+    fn served_mut(&mut self, id: CircuitId) -> Option<&mut Served> {
+        self.served.get_mut(&id)
+    }
+
+    fn waiting(&self) -> Vec<CircuitId> {
+        self.served
+            .iter()
+            .filter(|(_, s)| s.waiting())
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    fn room(&mut self, id: CircuitId, has_room: bool) {
+        self.drive(id, |c| c.room(has_room));
+    }
+
+    /// The session let go of its circuit: the circuit comes down.
+    fn session_gone(&mut self, id: CircuitId) {
+        self.served.remove(&id);
+        self.drive(id, Circuit::disconnect);
+    }
+
+    fn not_told(&self, id: CircuitId) {
+        warn!(circuit = %id, "session not reading; not told");
+    }
+}
 
 /// A circuit's session, as the router serves it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1008,64 +1036,6 @@ impl Router {
                 self.drive(id, Circuit::refuse);
             }
         }
-    }
-
-    /// Say something to a circuit's session, if it has room to hear.
-    fn tell(&mut self, id: CircuitId, what: Received) {
-        let handed = match self.served.get_mut(&id) {
-            Some(served) => served.tell(what),
-            None => return,
-        };
-        match handed {
-            Handed::Sent => {}
-            Handed::NoRoom => warn!(circuit = %id, "session not reading; not told"),
-            Handed::Gone => self.session_gone(id),
-        }
-    }
-
-    /// Data the circuit delivered: to the session while it has room,
-    /// and kept, with the circuit choked, while it has none.
-    fn deliver(&mut self, id: CircuitId, data: Bytes) {
-        let handed = match self.served.get_mut(&id) {
-            Some(served) => served.deliver(data),
-            None => return,
-        };
-        match handed {
-            Handed::Sent => {}
-            // Held back while the session catches up.  Saying so again
-            // for what queues behind the first costs nothing: a
-            // circuit already choked produces no effects.
-            Handed::NoRoom => self.drive(id, |c| c.room(false)),
-            Handed::Gone => self.session_gone(id),
-        }
-    }
-
-    /// What was kept goes on as the sessions make room, and a circuit
-    /// whose session caught up is unchoked.
-    fn deliver_pending(&mut self) {
-        let waiting: Vec<CircuitId> = self
-            .served
-            .iter()
-            .filter(|(_, s)| s.waiting())
-            .map(|(id, _)| *id)
-            .collect();
-        for id in waiting {
-            let handed = match self.served.get_mut(&id) {
-                Some(served) => served.drain(),
-                None => continue,
-            };
-            match handed {
-                Handed::Sent => self.drive(id, |c| c.room(true)),
-                Handed::NoRoom => {}
-                Handed::Gone => self.session_gone(id),
-            }
-        }
-    }
-
-    /// The session let go of its circuit: the circuit comes down.
-    fn session_gone(&mut self, id: CircuitId) {
-        self.served.remove(&id);
-        self.drive(id, Circuit::disconnect);
     }
 
     // --- links ---
