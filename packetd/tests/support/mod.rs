@@ -480,9 +480,25 @@ pub async fn serve_circuit(
 // LinBPQ
 // ---------------------------------------------------------------------------
 
-/// Where a built LinBPQ lives, if the operator said.
-pub fn linbpq_bin() -> Option<PathBuf> {
-    std::env::var_os("LINBPQ_BIN").map(PathBuf::from)
+/// Where a built LinBPQ lives.
+///
+/// The tests that need one are `#[ignore]`d, so reaching here means
+/// somebody asked for them to run: a missing or unbuilt LINBPQ_BIN is
+/// then a failure to report rather than a reason to do nothing
+/// quietly.  A test that decides for itself not to run still reports
+/// that it passed, which is how the whole suite went unrun and a
+/// broken test in it unnoticed (usrv-861).
+pub fn linbpq_bin() -> PathBuf {
+    let dir =
+        PathBuf::from(std::env::var_os("LINBPQ_BIN").unwrap_or_else(|| {
+            panic!("LINBPQ_BIN is not set; run these through tools/interop.sh")
+        }));
+    assert!(
+        dir.join("linbpq").is_file(),
+        "LINBPQ_BIN={} holds no built linbpq; run tools/interop.sh",
+        dir.display()
+    );
+    dir
 }
 
 /// LinBPQ with one AXIP port to ukza and a telnet port to drive it.

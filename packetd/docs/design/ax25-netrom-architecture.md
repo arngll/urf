@@ -2277,9 +2277,15 @@ That shared wire form is what lets `tests/linbpq.rs` put ukza
 against LinBPQ itself, the switch these protocols came from: ukza's
 `axudp` talks to LinBPQ's BPQAXIP port over loopback, so what is
 under test is the protocol rather than the medium.  LinBPQ is not
-built here, and `LINBPQ_BIN` names the directory holding one;
-without it the tests do nothing, as usrv's live tests treat
-`UKZA_BIN`.  The test generates LinBPQ's `bpq32.cfg` and drives its
+built here, so these tests are `#[ignore]`d and `tools/interop.sh`
+is what runs them: it builds LinBPQ, points `LINBPQ_BIN` at it, and
+runs every ignored test in the workspace.  `verify-build.sh` reports
+the rest under `not_run`, so a clean report names what it does not
+cover.  It did not always: the tests skipped themselves and reported
+that they had passed, and one sat broken in the suite for some time
+because nothing ran it (usrv-861).  usrv's live tests, which treat
+`UKZA_BIN` the same way, have a `tools/interop.sh` of their own.
+The test generates LinBPQ's `bpq32.cfg` and drives its
 node over its telnet port, which is how an operator would.  It has found, so far: that a caller which waits
 for a banner waits for ever (ukza-7fy.14); that a peer's FRMR to our
 SABME was ignored, at four T1 expiries a call, which is fixed above;

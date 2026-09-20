@@ -269,8 +269,9 @@ fn relay(dir: &Path, call: &str, alias: &str, sessions: u16, ends: (u16, u16)) -
 }
 
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_ukza_digipeats_between_two_linbpq_reaches_the_far_end() {
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let dir = log_dir();
     let [a_udp, b_udp, a_telnet, b_telnet, d_sessions] = free_ports::<5>();
     // ukza in the middle, a radio to each LinBPQ.
@@ -322,8 +323,9 @@ fn a_call_ukza_digipeats_between_two_linbpq_reaches_the_far_end() {
 }
 
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_from_ukza_through_ukza_reaches_linbpq() {
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let dir = log_dir();
     let [a_udp, b_udp, telnet, a_sessions, d_sessions, a_modem] = free_ports::<6>();
     let middle = relay(&dir, "VK3XX", "RELAY", d_sessions, (a_udp, b_udp));
@@ -392,8 +394,9 @@ fn a_call_from_ukza_through_ukza_reaches_linbpq() {
 }
 
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_from_linbpq_through_ukza_reaches_ukza() {
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let dir = log_dir();
     let [a_udp, b_udp, telnet, b_sessions, d_sessions, b_modem] = free_ports::<6>();
     let middle = relay(&dir, "VK3XX", "RELAY", d_sessions, (a_udp, b_udp));

@@ -235,6 +235,12 @@ decision, rationale, target architecture, examples.
 | Lint | `tools/lint.sh` |
 | Test | `tools/test.sh [-p crate]` |
 | Full validation | `tools/verify-build.sh` |
+| LinBPQ interop | `tools/interop.sh` |
+
+`verify-build.sh` does not run the `#[ignore]`d tests that stand a
+real LinBPQ up; it names them under `not_run`, so a clean report is
+not a complete one.  `interop.sh` builds LinBPQ and runs them, and
+is the only thing that does.
 
 All emit compact JSON; exit 0 = clean, exit 2 = blocked.
 Each diagnostic: `{level, code, message, file, line, col, src, fix}`.

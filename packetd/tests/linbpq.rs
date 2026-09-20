@@ -205,8 +205,9 @@ fn pair_over(
 }
 
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_from_ukza_reaches_linbpqs_node_and_its_answer_comes_back() {
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
 
     // ukza calls LinBPQ's node and asks it something only LinBPQ can
@@ -258,8 +259,9 @@ fn a_call_from_ukza_reaches_linbpqs_node_and_its_answer_comes_back() {
 /// the cost either way is xid-retries, which is why its default is one
 /// and not three (ukza-7fy.23).
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_second_call_to_linbpq_lands_and_asks_at_most_twice() {
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
 
     // B is the node's bye: LinBPQ acts on the frame and disconnects,
@@ -337,6 +339,7 @@ ukza:
 }
 
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn linbpq_frmrs_our_xid_and_the_call_is_made_with_sabm() {
     // LinBPQ 6.0.25.39 answers an XID command with FRMR, reporting the
     // control field it rejected.  Section 4.3.3.2 says a station older
@@ -345,7 +348,7 @@ fn linbpq_frmrs_our_xid_and_the_call_is_made_with_sabm() {
     // connection.  So the call is made with SABM and no SABME ever goes
     // out to be refused.  One exchange, as before, and no second
     // modulus in the session for a stale answer to complete.
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&pair.sessions));
@@ -414,8 +417,9 @@ fn linbpq_frmrs_our_xid_and_the_call_is_made_with_sabm() {
 /// and the two must not spend the channel arguing.  The link must still
 /// come up and the node's answer still come back.
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let pair = lossy_pair(&bin, "N7LEM", "G8BPQ-1", 0.2);
 
     // B is the node's bye, so LinBPQ disconnects once it has the
@@ -470,8 +474,9 @@ fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
 /// a dozen window-fulls, and every one of them must arrive in order and
 /// intact.
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn bulk_to_linbpq_fills_the_window_over_and_over() {
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
 
     // Numbered, so a frame dropped, doubled or put out of order shows
@@ -579,8 +584,9 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
 /// neither end may confuse them.  Both are up at the same time here,
 /// and each must answer for itself.
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
 
     // ukza's side of the inbound link: a listener that greets and
@@ -667,8 +673,9 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
 /// what makes it send one.  The listener must see the session end
 /// normally rather than time out.
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn linbpq_hangs_up_first_and_the_session_ends() {
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -709,8 +716,9 @@ fn linbpq_hangs_up_first_and_the_session_ends() {
 }
 
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_from_linbpq_reaches_a_listener_on_ukza() {
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-2", None);
 
     // ukza listens for its own callsign and greets whoever calls,
@@ -752,8 +760,9 @@ fn a_call_from_linbpq_reaches_a_listener_on_ukza() {
 }
 
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-3", Some("G8BPQ-3"));
 
     // The node is NODEA because a listener says so.
@@ -950,6 +959,7 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
 /// stations.  ukza between two of them is the other way round: two
 /// ports, each with the other named as where a repeat goes.
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
     // The same geometry as the digipeat above, with the station behind
     // the digipeater a NET/ROM node, which every LinBPQ test but this
@@ -959,7 +969,7 @@ fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
     // since that is how a neighbour's link arrives, and it is the
     // caller's first text frame that finds the listener.  Digipeated,
     // that path was never put to a real repeater.
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let trio = trio_with(&bin, "G8BPQ-4", Some("G8BPQ-4"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1021,12 +1031,13 @@ fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
 }
 
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_ukza() {
     // The other way about from the circuit ukza places: LinBPQ's
     // operator types the connect, its node is the one that asks, and
     // what answers is a listener on ukza that never heard of LinBPQ
     // until the circuit arrived.
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-3", Some("G8BPQ-3"));
 
     // ukza listens over NET/ROM for its own node and greets whoever
@@ -1088,8 +1099,9 @@ fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_ukza() {
 }
 
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let trio = trio(&bin, "G8BPQ-4");
 
     // The station behind the digipeater answers whoever calls it.
@@ -1155,6 +1167,7 @@ fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
 }
 
 #[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
     // LinBPQ's operator can name a service rather than a callsign:
     // C NTTY@NODEA goes out under its own opcode 8, L4CREQX, with the
@@ -1163,7 +1176,7 @@ fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
     // addressed by the callsign it answers at -- but it does name it,
     // so the sysop sees who asked and for what rather than nothing
     // (usrv-vpx.5).
-    let Some(bin) = linbpq_bin() else { return };
+    let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-3", Some("G8BPQ-3"));
 
     // A listener is up at ukza's node, so a request that did reach the

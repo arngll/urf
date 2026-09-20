@@ -6,6 +6,15 @@
 # test events when the test targets fail to build, and that failure
 # must not pass as clean.  The build's last lines are quoted so the
 # reader sees why.
+#
+# `not_run` names the binaries holding tests this did not run, and how
+# many, so a clean report says what it does not cover.  They are the
+# `#[ignore]`d ones that stand a real LinBPQ up; `tools/interop.sh`
+# runs them.  The count comes from the suite events because nextest
+# emits no per-test event for an ignored test, and its `filtered_out`
+# underflows past zero.  A binary can report more than one suite event,
+# each repeating that binary's whole ignored count, so they are taken
+# one per binary rather than added up.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
@@ -36,12 +45,16 @@ trap 'rm -f "$build_log"' EXIT
     tests: {
       passed:   [.[] | select(.type == "test" and .event == "ok")]      | length,
       failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,
-      ignored:  [.[] | select(.type == "test" and .event == "ignored")] | length,
+      not_run:  ([.[] | select(.type == "suite" and (.ignored // 0) > 0)
+                      | {binary: .nextest.test_binary, ignored}]
+                 | group_by(.binary)
+                 | map({binary: .[0].binary, ignored: (map(.ignored) | max)})),
       failures: [.[] | select(.type == "test" and .event == "failed")
                       | {name, exec_time, stdout}]},
     nextest: ([.[] | select(.reason == "nextest")] | first
               | if .status == 0 then {status} else . end)
-  } | .tests.ran = (.tests.passed + .tests.failed + .tests.ignored)
+  } | .tests.ignored = ([.tests.not_run[].ignored] | add // 0)
+    | .tests.ran = (.tests.passed + .tests.failed + .tests.ignored)
     | .blocked = ((.clippy | length) > 0 or .tests.failed > 0
                   or .nextest.status != 0 or .tests.ran == 0)
     | ., if .blocked then "" | halt_error(2) else empty end'
