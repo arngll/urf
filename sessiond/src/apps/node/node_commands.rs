@@ -9,6 +9,7 @@
 
 use crate::apps::command::definitions::Definitions;
 use jiff::Timestamp;
+use std::num::NonZeroU16;
 use std::sync::LazyLock;
 
 use super::connect::Target;
@@ -16,8 +17,8 @@ use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType
 use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
 use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
-use crate::apps::session::State;
 use crate::apps::session::mode::Next;
+use crate::apps::session::{PortSet, State};
 use crate::core::sessions::SessionsView;
 use crate::core::transport::Endpoint;
 use crate::types::station;
@@ -49,12 +50,12 @@ pub struct NodeHandles {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeCommands {
     Bye,
-    /// LISTEN: show the mask, or set it; OFF is a mask of nothing.
+    /// LISTEN: show the ports, or set them; OFF is no ports.
     Listen {
-        mask: Option<u16>,
+        ports: Option<PortSet>,
     },
     Paclen {
-        length: Option<u16>,
+        length: Option<NonZeroU16>,
     },
     IdleTime {
         seconds: Option<u16>,
@@ -109,28 +110,39 @@ fn shown<T: ResponseFormat>(data: T) -> Result<Evaluated, Diagnostic> {
 }
 
 /// LISTEN's words: OFF, or the ports to listen on, as a mask.
-fn listen_mask(bound: &Invocation<'_>) -> Result<Option<u16>, Diagnostic> {
+fn listen_ports(bound: &Invocation<'_>) -> Result<Option<PortSet>, Diagnostic> {
     let words = bound.params_from("port")?;
     if words.is_empty() {
         return Ok(None);
     }
-    let mut mask = 0u16;
+    let mut ports = PortSet::default();
     for word in words.iter().map(ToString::to_string) {
         for word in word.split(',').filter(|w| !w.is_empty()) {
             if word.eq_ignore_ascii_case("off") || word == "0" {
-                return Ok(Some(0));
+                return Ok(Some(PortSet::default()));
             }
-            let port =
-                word.parse::<u16>().ok().filter(|p| (1..=16).contains(p)).ok_or_else(|| {
-                    Diagnostic::Malformed {
-                        verb: "LISTEN".to_owned(),
-                        what: format!("{word} is not a port (1-16) or OFF"),
-                    }
-                })?;
-            mask |= 1 << (port - 1);
+            ports = word.parse::<u8>().ok().and_then(|port| ports.with(port)).ok_or_else(|| {
+                Diagnostic::Malformed {
+                    verb: "LISTEN".to_owned(),
+                    what: format!("{word} is not a port (1-16) or OFF"),
+                }
+            })?;
         }
     }
-    Ok(Some(mask))
+    Ok(Some(ports))
+}
+
+fn paclen_of(bound: &Invocation<'_>) -> Result<Option<NonZeroU16>, Diagnostic> {
+    u16_of(bound, "length")?
+        .map(|n| {
+            NonZeroU16::new(n).filter(|n| n.get() <= 256).ok_or_else(|| Diagnostic::BadValue {
+                verb: bound.verb.name.clone(),
+                place: "length".to_owned(),
+                expected: "1..256".to_owned(),
+                got: n.to_string(),
+            })
+        })
+        .transpose()
 }
 
 /// Whether this station answers at `dst`, by one of its services'
@@ -175,16 +187,20 @@ impl NodeCommands {
     fn perform(self, handles: &NodeHandles, state: &mut State) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
-            Self::Listen { mask: None } => text(state.listen_status()),
-            Self::Listen { mask: Some(mask) } => text(state.apply_listen_mask(mask)),
-            Self::Paclen { length: None } => text(format!("Paclen: {}\n", state.paclen)),
+            Self::Listen { ports: None } => text(state.listen_status()),
+            Self::Listen { ports: Some(ports) } => text(state.apply_listen(ports)),
+            Self::Paclen { length: None } => text(match state.paclen {
+                Some(length) => format!("Paclen: {length}\n"),
+                None => "Paclen: default\n".to_owned(),
+            }),
             Self::Paclen { length: Some(n) } => text(state.apply_paclen(n)),
-            Self::IdleTime { seconds: None } => {
-                text(format!("Idle timeout: {} seconds\n", state.idle_timeout_secs))
-            }
+            Self::IdleTime { seconds: None } => text(match state.idle_timeout {
+                Some(timeout) => format!("Idle timeout: {} seconds\n", timeout.as_secs()),
+                None => "Idle timeout: default (300s)\n".to_owned(),
+            }),
             Self::IdleTime { seconds: Some(n) } => text(state.apply_idletime(n)),
             Self::Connect(target) => {
-                if !state.may_transmit {
+                if !state.proven.may_transmit() {
                     return text(
                         "*** CONNECT: prove your callsign here before transmitting\n".to_owned(),
                     );
@@ -264,8 +280,8 @@ impl Bound for NodeCommands {
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         Ok(match operation {
             "bye" => Self::Bye,
-            "listen" => Self::Listen { mask: listen_mask(bound)? },
-            "paclen" => Self::Paclen { length: u16_of(bound, "length")? },
+            "listen" => Self::Listen { ports: listen_ports(bound)? },
+            "paclen" => Self::Paclen { length: paclen_of(bound)? },
             "idletime" => Self::IdleTime { seconds: u16_of(bound, "seconds")? },
             "connect" => {
                 Self::Connect(Target::parse(&bound.text_opt("target")?.unwrap_or_default())?)
@@ -298,6 +314,10 @@ impl Commands for NodeCommands {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ports(list: &[u8]) -> PortSet {
+        list.iter().try_fold(PortSet::default(), |set, port| set.with(*port)).unwrap()
+    }
     use crate::apps::command::definitions::Definitions;
     use crate::apps::node::command::CommandStack;
     use crate::apps::node::definitions_parser::DefinitionsParser;
@@ -309,7 +329,7 @@ mod tests {
 
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
-        State::new(id.clone(), Proven::nothing(), id)
+        State::new(id.clone(), Proven::Nothing, id)
     }
 
     fn handles_with(config: station::Config) -> NodeHandles {
@@ -378,14 +398,23 @@ mod tests {
             NodeCommands::bind(&bound.verb.bind, &bound)
         };
         assert_eq!(bound("q").unwrap(), NodeCommands::Bye);
-        assert_eq!(bound("listen").unwrap(), NodeCommands::Listen { mask: None });
-        assert_eq!(bound("listen 1,3 5").unwrap(), NodeCommands::Listen { mask: Some(0b10101) });
-        assert_eq!(bound("listen off").unwrap(), NodeCommands::Listen { mask: Some(0) });
+        assert_eq!(bound("listen").unwrap(), NodeCommands::Listen { ports: None });
+        assert_eq!(
+            bound("listen 1,3 5").unwrap(),
+            NodeCommands::Listen { ports: Some(ports(&[1, 3, 5])) }
+        );
+        assert_eq!(
+            bound("listen off").unwrap(),
+            NodeCommands::Listen { ports: Some(PortSet::default()) }
+        );
         assert_eq!(
             bound("listen 17").unwrap_err().to_string(),
             "*** LISTEN: 17 is not a port (1-16) or OFF"
         );
-        assert_eq!(bound("pac 128").unwrap(), NodeCommands::Paclen { length: Some(128) });
+        assert_eq!(
+            bound("pac 128").unwrap(),
+            NodeCommands::Paclen { length: NonZeroU16::new(128) }
+        );
         assert_eq!(bound("idle").unwrap(), NodeCommands::IdleTime { seconds: None });
         assert_eq!(
             bound("nc 1 vk2dot").unwrap(),
@@ -450,13 +479,13 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             say(&mut stack, &mut state, "paclen").await,
-            vec![Response::Output("Paclen: 0\n".into())]
+            vec![Response::Output("Paclen: default\n".into())]
         );
         assert_eq!(
             say(&mut stack, &mut state, "pac 128").await,
             vec![Response::Output("Paclen: 128\n".into())]
         );
-        assert_eq!(state.paclen, 128);
+        assert_eq!(state.paclen, NonZeroU16::new(128));
         assert_eq!(
             say(&mut stack, &mut state, "paclen x").await,
             vec![Response::Output("*** PACLEN: length takes an integer, not \"x\"\n".into())]
@@ -465,12 +494,12 @@ mod tests {
             say(&mut stack, &mut state, "idle 60").await,
             vec![Response::Output("Idle timeout: 60 seconds\n".into())]
         );
-        assert_eq!(state.idle_timeout_secs, 60);
+        assert_eq!(state.idle_timeout, Some(std::time::Duration::from_secs(60)));
         assert_eq!(
             say(&mut stack, &mut state, "listen 1,3 5").await,
             vec![Response::Output("Listen mode ON for port(s): 1, 3, 5\n".into())]
         );
-        assert_eq!(state.listen_mask, 0b10101);
+        assert_eq!(state.listen, ports(&[1, 3, 5]));
         assert_eq!(
             say(&mut stack, &mut state, "listen").await,
             vec![Response::Output("Listen mode ON for port(s): 1, 3, 5\n".into())]
@@ -563,7 +592,7 @@ mod tests {
         let key = ts.sessions.inner().write().unwrap().insert(record);
         let mut state = State::from_key(
             id("N7LEM"),
-            crate::apps::session::Proven::sysop(),
+            crate::apps::session::Proven::Sysop,
             id("N7LEM"),
             key,
             &ts.sessions,
@@ -635,7 +664,7 @@ mod tests {
             let record = SessionRecord::new(id(user), id("N7LEM"), origin);
             let key = ts.sessions.inner().write().unwrap().insert(record);
             let mut state =
-                State::from_key(id(user), Proven::nothing(), id("N7LEM"), key, &ts.sessions);
+                State::from_key(id(user), Proven::Nothing, id("N7LEM"), key, &ts.sessions);
             let [_, Response::Transition(Next::Call(Endpoint::Ax25 { src: placed, .. }))] =
                 &say(&mut stack, &mut state, "c 1 VK2DOT").await[..]
             else {
@@ -677,7 +706,7 @@ mod tests {
         let mut stack = session_stack();
         let mut state = State::new(
             station::Id::parse("K1ABC").unwrap(),
-            Proven::listening_only(),
+            Proven::ListeningOnly,
             station::Id::parse("N7LEM").unwrap(),
         );
         assert_eq!(
@@ -693,7 +722,7 @@ mod tests {
         let mut stack = session_stack();
         let mut state = State::new(
             station::Id::parse("K1ABC").unwrap(),
-            Proven::callsign(),
+            Proven::Callsign,
             station::Id::parse("N7LEM").unwrap(),
         );
         assert_eq!(

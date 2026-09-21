@@ -618,7 +618,7 @@ mod tests {
     }
 
     fn test_state() -> State {
-        State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"))
+        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"))
     }
 
     fn make_station() -> (Maker, Arc<AppModes>) {
@@ -641,7 +641,7 @@ mod tests {
             )
         };
         let key = ts.sessions.inner().write().unwrap().insert(record);
-        let state = State::from_key(id("KZ2X"), Proven::nothing(), id("N7LEM"), key, &ts.sessions);
+        let state = State::from_key(id("KZ2X"), Proven::Nothing, id("N7LEM"), key, &ts.sessions);
         let endpoint = Endpoint::Ax25 {
             port: Some("vhf0".to_owned()),
             dst: id("VK2DOT"),
@@ -1049,12 +1049,12 @@ mod tests {
                 identity: ts.identity.clone(),
             },
         );
-        let state = State::new(id("VK2DOT"), Proven::nothing(), id("N7LEM"));
+        let state = State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"));
         let mut mode: Box<dyn Mode> = maker.abtp(&state).await;
         drop(maker);
 
         let mut io = MockIo::new();
-        let mut state = State::new(id("VK2DOT"), Proven::nothing(), id("N7LEM"));
+        let mut state = State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"));
         assert_eq!(mode.run(io.tty(), &mut state).await, None);
         assert_eq!(asked.await.unwrap(), vec!["VK2DOT".to_owned()]);
     }

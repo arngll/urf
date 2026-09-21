@@ -164,7 +164,7 @@ mod tests {
                 id("VK2DOT"),
                 Protocol::Ax25,
                 Next::Abtp,
-                session::Proven::nothing(),
+                session::Proven::Nothing,
             )
             .await;
         });

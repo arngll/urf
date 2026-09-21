@@ -21,8 +21,8 @@ use tokio::sync::broadcast;
 use crate::core::monitor::MonitorFrame;
 use crate::core::services::forward::ForwardHandle;
 
-use crate::apps::session::State;
 use crate::apps::session::mode::Next;
+use crate::apps::session::{Proven, State};
 
 // ── Response ─────────────────────────────────────────────────────────
 
@@ -305,9 +305,9 @@ impl TextUi {
         };
         let mut said =
             vec![Response::Output(format!("SRP OK {}\n", srp::to_hex(&proven.server_proof)))];
-        session.authenticated = true;
-        if self.auth.is_sysop(session.id.operator()).await {
-            session.set_sysop(true);
+        let sysop = self.auth.is_sysop(session.id.operator()).await;
+        session.proven = if sysop { Proven::Sysop } else { Proven::Callsign };
+        if sysop {
             let sysop = super::definitions_parser::DefinitionsParser::<
                 super::sysop_commands::SysopCommands,
             >::new(
@@ -407,7 +407,7 @@ mod tests {
     fn test_state() -> State {
         State::new(
             station::Id::parse("N7LEM").unwrap(),
-            Proven::nothing(),
+            Proven::Nothing,
             station::Id::parse("N7LEM").unwrap(),
         )
     }
@@ -600,7 +600,7 @@ mod tests {
         let responses = ui.process_line("PASSWORD", &mut state).await;
 
         assert_eq!(said(&responses), "N7LEM has nothing to prove with\n");
-        assert!(!state.sysop);
+        assert!(!state.proven.sysop());
     }
 
     #[tokio::test]
@@ -615,7 +615,7 @@ mod tests {
         let said = said(&answered(&mut ui, &answer, &mut state).await);
 
         assert!(said.starts_with("SRP OK "), "{said:?}");
-        assert!(state.sysop, "the role is held, so proving it makes a sysop");
+        assert!(state.proven.sysop(), "the role is held, so proving it makes a sysop");
     }
 
     #[tokio::test]
@@ -629,7 +629,7 @@ mod tests {
         let said = said(&answered(&mut ui, &answer, &mut state).await);
 
         assert!(said.starts_with("SRP OK "), "{said:?}");
-        assert!(!state.sysop, "proving who you are grants nothing on its own");
+        assert!(!state.proven.sysop(), "proving who you are grants nothing on its own");
     }
 
     #[tokio::test]
@@ -644,7 +644,7 @@ mod tests {
         let responses = answered(&mut ui, &answer, &mut state).await;
 
         assert_eq!(said(&responses), "SRP FAIL\n");
-        assert!(!state.sysop);
+        assert!(!state.proven.sysop());
     }
 
     #[tokio::test]
@@ -657,7 +657,7 @@ mod tests {
         let responses = answered(&mut ui, "hunter2", &mut state).await;
 
         assert_eq!(said(&responses), "SRP FAIL\n");
-        assert!(!state.sysop);
+        assert!(!state.proven.sysop());
     }
 
     #[tokio::test]
@@ -685,7 +685,7 @@ mod tests {
         let responses = ui.process_line("PACLEN 128", &mut state).await;
         assert_eq!(responses.len(), 1);
         assert!(matches!(&responses[0], Response::Output(_)));
-        assert_eq!(state.paclen, 128);
+        assert_eq!(state.paclen, std::num::NonZeroU16::new(128));
     }
 
     #[tokio::test]
@@ -1035,15 +1035,18 @@ command "f*lag" returns="bool" help="Flag" {
         let (mut ui, auth) = make_ui_with_auth();
         auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
         let mut state = test_state();
-        assert!(!state.authenticated, "a caller who has proved nothing is nobody in particular");
+        assert!(
+            !state.proven.authenticated(),
+            "a caller who has proved nothing is nobody in particular"
+        );
 
         let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
         let answer = prove(&challenge, "N7LEM", "hunter2");
         let said = said(&answered(&mut ui, &answer, &mut state).await);
 
         assert!(said.starts_with("SRP OK "), "{said:?}");
-        assert!(state.authenticated, "an SRP proof proves the callsign");
-        assert!(!state.sysop, "proving who you are grants nothing on its own");
+        assert!(state.proven.authenticated(), "an SRP proof proves the callsign");
+        assert!(!state.proven.sysop(), "proving who you are grants nothing on its own");
     }
 
     #[tokio::test]
@@ -1055,6 +1058,6 @@ command "f*lag" returns="bool" help="Flag" {
         let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
         let answer = prove(&challenge, "N7LEM", "hunter3");
         assert_eq!(said(&answered(&mut ui, &answer, &mut state).await), "SRP FAIL\n");
-        assert!(!state.authenticated);
+        assert!(!state.proven.authenticated());
     }
 }

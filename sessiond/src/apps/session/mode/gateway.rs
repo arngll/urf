@@ -280,7 +280,7 @@ mod tests {
     }
 
     fn test_state() -> State {
-        State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"))
+        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"))
     }
 
     /// Create a GatewayMode with connected channels.
@@ -736,7 +736,7 @@ mod tests {
     /// by 2 seconds so `remaining_idle_time()` returns `Duration::ZERO`.
     fn expired_state() -> State {
         let mut state = test_state();
-        state.idle_timeout_secs = 1;
+        state.idle_timeout = Some(std::time::Duration::from_secs(1));
         state.last_activity = std::time::Instant::now() - std::time::Duration::from_secs(2);
         state
     }
@@ -791,7 +791,7 @@ mod tests {
         event_tx.send(SessionEvent::Connected).await.unwrap();
 
         // Now expire the idle timeout so the relay times out.
-        state.idle_timeout_secs = 1;
+        state.idle_timeout = Some(std::time::Duration::from_secs(1));
         state.last_activity = std::time::Instant::now() - std::time::Duration::from_secs(2);
 
         // Keep channels alive so the timeout branch wins.

@@ -21,6 +21,7 @@
 
 pub mod mode;
 
+use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -136,34 +137,43 @@ impl Session {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Proven {
-    pub authenticated: bool,
-    pub sysop: bool,
-    pub may_transmit: bool,
-}
-
-impl Default for Proven {
-    fn default() -> Self {
-        Self::nothing()
-    }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Proven {
+    #[default]
+    Nothing,
+    ListeningOnly,
+    Callsign,
+    Sysop,
 }
 
 impl Proven {
-    pub fn nothing() -> Self {
-        Self { authenticated: false, sysop: false, may_transmit: true }
+    pub fn authenticated(self) -> bool {
+        matches!(self, Self::Callsign | Self::Sysop)
     }
 
-    pub fn callsign() -> Self {
-        Self { authenticated: true, sysop: false, may_transmit: true }
+    pub fn sysop(self) -> bool {
+        self == Self::Sysop
     }
 
-    pub fn sysop() -> Self {
-        Self { authenticated: true, sysop: true, may_transmit: true }
+    pub fn may_transmit(self) -> bool {
+        self != Self::ListeningOnly
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PortSet(u16);
+
+impl PortSet {
+    pub fn with(self, port: u8) -> Option<Self> {
+        (1..=16).contains(&port).then(|| Self(self.0 | 1 << (port - 1)))
     }
 
-    pub fn listening_only() -> Self {
-        Self { authenticated: false, sysop: false, may_transmit: false }
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn ports(self) -> impl Iterator<Item = u8> {
+        (1..=16).filter(move |port| self.0 & (1 << (port - 1)) != 0)
     }
 }
 
@@ -171,21 +181,17 @@ impl Proven {
 pub struct State {
     /// Authenticated station identity.
     pub id: station::Id,
-    /// Whether this user has sysop privileges.
-    pub sysop: bool,
-    pub may_transmit: bool,
-    pub authenticated: bool,
+    pub proven: Proven,
     /// Time of last command activity.
     pub last_activity: Instant,
     /// Cached node identity (for prompt formatting).
     node_id: station::Id,
     registered: Option<Registered>,
     /// Per-session listen mask (bitmask of ports to monitor).
-    pub listen_mask: u16,
+    pub listen: PortSet,
     /// Per-session packet length override.
-    pub paclen: u16,
-    /// Per-session idle timeout in seconds (0 = use default).
-    pub idle_timeout_secs: u16,
+    pub paclen: Option<NonZeroU16>,
+    pub idle_timeout: Option<Duration>,
 }
 
 #[derive(Debug)]
@@ -210,15 +216,13 @@ impl State {
     pub fn new(id: station::Id, proven: Proven, node_id: station::Id) -> Self {
         Self {
             id,
-            sysop: proven.sysop,
-            authenticated: proven.authenticated,
-            may_transmit: proven.may_transmit,
+            proven,
             last_activity: Instant::now(),
             node_id,
             registered: None,
-            listen_mask: 0,
-            paclen: 0,
-            idle_timeout_secs: 0,
+            listen: PortSet::default(),
+            paclen: None,
+            idle_timeout: None,
         }
     }
 
@@ -240,14 +244,12 @@ impl State {
                 id: id.clone(),
             }),
             id,
-            sysop: proven.sysop,
-            authenticated: proven.authenticated,
-            may_transmit: proven.may_transmit,
+            proven,
             last_activity: Instant::now(),
             node_id,
-            listen_mask: 0,
-            paclen: 0,
-            idle_timeout_secs: 0,
+            listen: PortSet::default(),
+            paclen: None,
+            idle_timeout: None,
         }
     }
 
@@ -283,23 +285,17 @@ impl State {
         }
     }
 
-    pub fn roles(&self) -> Vec<crate::identity::Role> {
-        let mut held = Vec::new();
-        if self.sysop {
-            held.push(crate::identity::Role::Sysop);
-        }
-        held
-    }
-
     pub fn environment(&self) -> Vec<(&'static str, String)> {
-        let roles: Vec<&str> = self.roles().iter().map(|role| role.name()).collect();
+        let roles = if self.proven.sysop() { crate::identity::Role::Sysop.name() } else { "" };
         let mut env = vec![
             ("CALLSIGN", self.id.to_string()),
             ("NODE", self.node_id.to_string()),
-            ("AUTHENTICATED", self.authenticated.to_string()),
-            ("ROLES", roles.join(",")),
-            ("PACLEN", self.paclen.to_string()),
+            ("AUTHENTICATED", self.proven.authenticated().to_string()),
+            ("ROLES", roles.to_owned()),
         ];
+        if let Some(paclen) = self.paclen {
+            env.push(("PACLEN", paclen.to_string()));
+        }
         if let Some(registered) = &self.registered {
             let table = registered.sessions.inner().read().unwrap_or_else(|e| e.into_inner());
             if let Some(record) = table.get(registered.key) {
@@ -338,16 +334,11 @@ impl State {
     }
 
     /// Default idle timeout when no session-local override is set.
-    const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 300;
+    const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
     /// Return the configured idle timeout as a [`Duration`].
     pub fn idle_limit(&self) -> Duration {
-        let secs = if self.idle_timeout_secs > 0 {
-            u64::from(self.idle_timeout_secs)
-        } else {
-            Self::DEFAULT_IDLE_TIMEOUT_SECS
-        };
-        Duration::from_secs(secs)
+        self.idle_timeout.unwrap_or(Self::DEFAULT_IDLE_TIMEOUT)
     }
 
     /// Return the remaining time before the idle timeout expires.
@@ -362,38 +353,31 @@ impl State {
         self.remaining_idle_time().is_zero()
     }
 
-    /// Set or clear sysop privilege on this session.
-    pub fn set_sysop(&mut self, is_sysop: bool) {
-        self.sysop = is_sysop;
-    }
-
     /// Apply a listen mask update and return a formatted confirmation.
-    pub fn apply_listen_mask(&mut self, mask: u16) -> String {
-        self.listen_mask = mask;
+    pub fn apply_listen(&mut self, ports: PortSet) -> String {
+        self.listen = ports;
         self.listen_status()
     }
 
     /// The listen mask as the LISTEN command shows it.
     pub fn listen_status(&self) -> String {
-        let mask = self.listen_mask;
-        if mask == 0 {
+        if self.listen.is_empty() {
             "Listen mode OFF\n".to_string()
         } else {
-            let ports: Vec<String> =
-                (0..16).filter(|i| mask & (1 << i) != 0).map(|i| (i + 1).to_string()).collect();
+            let ports: Vec<String> = self.listen.ports().map(|port| port.to_string()).collect();
             format!("Listen mode ON for port(s): {}\n", ports.join(", "))
         }
     }
 
     /// Apply a paclen update and return a formatted confirmation.
-    pub fn apply_paclen(&mut self, val: u16) -> String {
-        self.paclen = val;
+    pub fn apply_paclen(&mut self, val: NonZeroU16) -> String {
+        self.paclen = Some(val);
         format!("Paclen: {val}\n")
     }
 
     /// Apply an idle timeout update and return a formatted confirmation.
     pub fn apply_idletime(&mut self, val: u16) -> String {
-        self.idle_timeout_secs = val;
+        self.idle_timeout = NonZeroU16::new(val).map(|secs| Duration::from_secs(secs.get().into()));
         if val == 0 {
             "Idle timeout: default (300s)\n".to_string()
         } else {
@@ -595,26 +579,26 @@ mod tests {
 
     #[test]
     fn prompt_format() {
-        let session = State::new(id("N7LEM"), Proven::sysop(), id("N7LEM"));
+        let session = State::new(id("N7LEM"), Proven::Sysop, id("N7LEM"));
         assert_eq!(session.prompt(), "N7LEM > ");
     }
 
     #[test]
     fn idle_timeout_fresh() {
-        let session = State::new(id("N7LEM"), Proven::sysop(), id("N7LEM"));
+        let session = State::new(id("N7LEM"), Proven::Sysop, id("N7LEM"));
         assert!(!session.idle_timeout());
     }
 
     #[test]
     fn touch_resets_activity() {
-        let mut session = State::new(id("N7LEM"), Proven::sysop(), id("N7LEM"));
+        let mut session = State::new(id("N7LEM"), Proven::Sysop, id("N7LEM"));
         session.touch();
         assert!(!session.idle_timeout());
     }
 
     #[test]
     fn new_has_no_session_key() {
-        let session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
+        let session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
         assert!(session.session_key().is_none());
     }
 
@@ -622,7 +606,7 @@ mod tests {
     fn a_session_row_goes_when_the_session_is_dropped() {
         let sessions = Sessions::new();
         let view = sessions.view();
-        let session = State::open(id("N7LEM"), Proven::nothing(), id("N7LEM"), &sessions);
+        let session = State::open(id("N7LEM"), Proven::Nothing, id("N7LEM"), &sessions);
         assert_eq!(view.len(), 1, "the session is registered while it lives");
         drop(session);
         assert_eq!(view.len(), 0, "and gone once it is dropped");
@@ -633,7 +617,7 @@ mod tests {
         let sessions = Sessions::new();
         let view = sessions.view();
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _session = State::open(id("N7LEM"), Proven::nothing(), id("N7LEM"), &sessions);
+            let _session = State::open(id("N7LEM"), Proven::Nothing, id("N7LEM"), &sessions);
             assert_eq!(view.len(), 1);
             panic!("the session task fell over");
         }));
@@ -650,7 +634,7 @@ mod tests {
             id("N7LEM"),
             Origin::Terminal,
         ));
-        let session = State::from_key(id("N7LEM"), Proven::nothing(), id("N7LEM"), key, &sessions);
+        let session = State::from_key(id("N7LEM"), Proven::Nothing, id("N7LEM"), key, &sessions);
         assert_eq!(view.len(), 1);
         drop(session);
         assert_eq!(view.len(), 0, "the session it was given to removed it");
@@ -658,53 +642,53 @@ mod tests {
 
     #[test]
     fn apply_listen_mask_sets_field() {
-        let mut session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
-        assert_eq!(session.listen_mask, 0);
-        let text = session.apply_listen_mask(0b0000_0000_0000_0101);
-        assert_eq!(session.listen_mask, 5);
+        let mut session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
+        assert!(session.listen.is_empty());
+        let text = session.apply_listen(PortSet::default().with(1).unwrap().with(3).unwrap());
+        assert_eq!(session.listen.ports().collect::<Vec<_>>(), [1, 3]);
         assert_eq!(text, "Listen mode ON for port(s): 1, 3\n");
     }
 
     #[test]
     fn apply_listen_mask_off() {
-        let mut session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
-        session.listen_mask = 0xFF;
-        let text = session.apply_listen_mask(0);
-        assert_eq!(session.listen_mask, 0);
+        let mut session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
+        session.listen = PortSet::default().with(8).unwrap();
+        let text = session.apply_listen(PortSet::default());
+        assert!(session.listen.is_empty());
         assert_eq!(text, "Listen mode OFF\n");
     }
 
     #[test]
     fn apply_paclen_sets_field() {
-        let mut session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
-        let text = session.apply_paclen(236);
-        assert_eq!(session.paclen, 236);
+        let mut session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
+        let text = session.apply_paclen(NonZeroU16::new(236).unwrap());
+        assert_eq!(session.paclen, NonZeroU16::new(236));
         assert_eq!(text, "Paclen: 236\n");
     }
 
     #[test]
     fn apply_idletime_sets_field() {
-        let mut session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
+        let mut session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
         let text = session.apply_idletime(600);
-        assert_eq!(session.idle_timeout_secs, 600);
+        assert_eq!(session.idle_timeout, Some(Duration::from_secs(600)));
         assert_eq!(text, "Idle timeout: 600 seconds\n");
     }
 
     #[test]
     fn apply_idletime_zero_shows_default() {
-        let mut session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
-        session.idle_timeout_secs = 500;
+        let mut session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
+        session.idle_timeout = Some(Duration::from_secs(500));
         let text = session.apply_idletime(0);
-        assert_eq!(session.idle_timeout_secs, 0);
+        assert_eq!(session.idle_timeout, None);
         assert_eq!(text, "Idle timeout: default (300s)\n");
     }
 
     #[test]
     fn defaults_are_zero() {
-        let session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
-        assert_eq!(session.listen_mask, 0);
-        assert_eq!(session.paclen, 0);
-        assert_eq!(session.idle_timeout_secs, 0);
+        let session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
+        assert!(session.listen.is_empty());
+        assert_eq!(session.paclen, None);
+        assert_eq!(session.idle_timeout, None);
     }
 
     // ── Session tests ──────────────────────────────────────
@@ -716,7 +700,7 @@ mod tests {
     fn make_session_parts(io: &mut MockIo) -> Session {
         let (mut ts, _cancel) = spawn_station();
         ts.connector = std::sync::Arc::new(crate::core::transport::Unattached);
-        let state = State::new(id("VK2DOT"), Proven::nothing(), id("N7LEM"));
+        let state = State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"));
         Session::new(io.take_tty(), state, ts.maker(), ts.app_modes(), mode::Next::Node)
     }
 
@@ -901,7 +885,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["LISTEN 1 2"]);
         let mut session = make_session_parts(&mut io);
         let _ = session.run().await;
-        assert_ne!(session.state.listen_mask, 0);
+        assert!(!session.state.listen.is_empty());
     }
 
     #[tokio::test]
@@ -909,7 +893,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["PACLEN 236"]);
         let mut session = make_session_parts(&mut io);
         let _ = session.run().await;
-        assert_eq!(session.state.paclen, 236);
+        assert_eq!(session.state.paclen, NonZeroU16::new(236));
     }
 
     #[tokio::test]
@@ -917,7 +901,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["IDLETIME 600"]);
         let mut session = make_session_parts(&mut io);
         let _ = session.run().await;
-        assert_eq!(session.state.idle_timeout_secs, 600);
+        assert_eq!(session.state.idle_timeout, Some(Duration::from_secs(600)));
     }
 
     #[tokio::test]
@@ -950,7 +934,7 @@ mod tests {
     fn make_bbs_session(io: &mut MockIo) -> Session {
         let config = crate::test_util::test_config_with_bbs();
         let (ts, _cancel) = spawn_station_with_config(config);
-        let state = State::new(id("W1AW"), Proven::nothing(), id("N7LEM"));
+        let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
         let stores = ts.store_handles();
         let services = crate::apps::ServiceHandles {
             forward: Some(crate::apps::bbs::controller::tests_support::forward_for(

@@ -148,14 +148,14 @@ impl Router for ServiceRouter {
         let session_key = self.sessions.inner().write().unwrap().insert(record);
         let proven = if info.authenticated {
             if self.auth.is_sysop(user.operator()).await {
-                crate::apps::session::Proven::sysop()
+                crate::apps::session::Proven::Sysop
             } else {
-                crate::apps::session::Proven::callsign()
+                crate::apps::session::Proven::Callsign
             }
         } else if self.may_transmit_unproved(&info) {
-            crate::apps::session::Proven::nothing()
+            crate::apps::session::Proven::Nothing
         } else {
-            crate::apps::session::Proven::listening_only()
+            crate::apps::session::Proven::ListeningOnly
         };
         let maker = self.maker.clone();
         let app_modes = self.app_modes.clone();

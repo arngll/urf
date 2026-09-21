@@ -190,7 +190,7 @@ mod tests {
 
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
-        State::new(id.clone(), Proven::nothing(), id)
+        State::new(id.clone(), Proven::Nothing, id)
     }
 
     fn sysop_stack() -> (CommandStack, &'static station::Config) {

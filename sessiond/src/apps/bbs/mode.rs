@@ -43,7 +43,7 @@ pub(crate) fn factory(
     let wp = stores.wp.clone();
     Box::new(move |state| -> AppModeFuture {
         let id = state.id.clone();
-        let authenticated_sysop = state.sysop;
+        let authenticated_sysop = state.proven.sysop();
         let auth = auth.clone();
         let messages = messages.clone();
         let profiles = profiles.clone();
@@ -299,7 +299,7 @@ mod tests {
     }
 
     fn test_state() -> State {
-        State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"))
+        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"))
     }
 
     fn make_bbs_config() -> BbsConfig {
@@ -360,7 +360,7 @@ mod tests {
         let make = factory(&stores, forward, make_bbs_config(), ts.auth.clone());
 
         for (caller, prompt) in [("W1AW", "W1AW BBS>\n"), ("KZ2X", "KZ2X BBS> ")] {
-            let mut state = State::new(id(caller), Proven::nothing(), id("N7LEM"));
+            let mut state = State::new(id(caller), Proven::Nothing, id("N7LEM"));
             let mut mode = make(&state).await.expect("a BBS");
             let mut io = MockIo::with_input(vec!["/B"]);
             mode.run(io.tty(), &mut state).await;

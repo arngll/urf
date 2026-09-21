@@ -134,7 +134,7 @@ mod tests {
     fn test_state() -> State {
         State::new(
             station::Id::parse("KZ2X").unwrap(),
-            Proven::nothing(),
+            Proven::Nothing,
             station::Id::parse("N7LEM").unwrap(),
         )
     }
@@ -192,7 +192,7 @@ mod tests {
         let key = sessions.inner().write().unwrap().insert(record);
         let mut state = State::from_key(
             station::Id::parse("KZ2X").unwrap(),
-            Proven::sysop(),
+            Proven::Sysop,
             station::Id::parse("N7LEM").unwrap(),
             key,
             &sessions,

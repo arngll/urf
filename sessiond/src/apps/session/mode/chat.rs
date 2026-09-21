@@ -144,7 +144,7 @@ mod tests {
     }
 
     fn test_state() -> State {
-        State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"))
+        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"))
     }
 
     /// Create a ChatMode with connected channels.
