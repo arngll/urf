@@ -14,21 +14,33 @@ aren't cleanly separable.
 
 The abstraction boundary is at the **transport** level.  Both
 AX.25 connected-mode links and NET/ROM circuits are transports.
-They present the same `transport::Adapter` trait to the session
-layer.  Sessions don't know which transport they sit on.
+They present the same `transport::Circuit` to the session layer.
+Sessions don't know which transport they sit on.
 
-### transport::Adapter trait
+### transport::Circuit
 
 ```rust
+pub struct Circuit { sender: Sender, reader: Box<dyn Reader> }
+
+#[derive(Clone)]
+pub struct Sender { tx: mpsc::Sender<Bytes>, closed: CancellationToken }
+
 #[async_trait]
-pub trait Adapter: Send + Sync {
-    async fn send(&self, data: Bytes) -> Result<(), Error>;
-    async fn recv(&self) -> Result<Received, Error>;
-    fn disconnect(&self);
+pub trait Reader: Send + Sync {
+    async fn recv(&mut self) -> Result<Received, Error>;
 }
 ```
 
-The session holds `Arc<dyn transport::Adapter>` and calls:
+A circuit is two halves.  Every transport sends the same way, through
+a bounded channel and a cancellation token, so the sending half is
+one concrete type that clones wherever something writes.  Only the
+reading half differs (an in-memory pair's `mpsc::Receiver`, the
+engine's gRPC stream), so it is a trait, and `recv` takes `&mut self`:
+the one task that reads owns it, and no receiver sits behind a lock.
+Where one task writes and another reads, `Circuit::split` gives each
+its half.
+
+The session owns its `transport::Circuit` and calls:
 - `send().await` — pushes data toward the wire.  Blocks if the
   transport's input buffer is full (backpressure).
 - `recv().await` — pulls from the wire.  Blocks until something
@@ -189,7 +201,7 @@ interface has no CTEXT.
 
 - **Remote DISC:** link task exits → channels close → session's
   `recv()` returns `Received::Closed`.
-- **User BYE:** session calls `adapter.disconnect()` → cancel
+- **User BYE:** session calls `circuit.disconnect()` → cancel
   token fires → link task sends DISC → exits.
 - **Timeout:** link task exhausts retries → exits → channels
   close.

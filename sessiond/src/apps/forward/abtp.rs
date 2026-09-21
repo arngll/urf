@@ -15,7 +15,7 @@ use crate::mail::session::TxEntry;
 use crate::protocol::abtp::framing;
 use crate::protocol::abtp::handshake::{self, Caller};
 use crate::protocol::transport::Delimited;
-use crate::protocol::transport::{Adapter, Received};
+use crate::protocol::transport::{Circuit, Received};
 use crate::types::abtp::{Key, Password};
 use crate::types::station;
 
@@ -34,8 +34,8 @@ pub async fn run_abtp_session(
     let dst = endpoint.to_string();
     let mut ledger = Ledger::open(&tx_queue);
     log::info!("ABTP[{remote}]: connecting to {dst} ({} messages queued)", tx_queue.len());
-    let adapter = match connector.connect(endpoint).await {
-        Ok(established) => established.adapter,
+    let mut circuit = match connector.connect(endpoint).await {
+        Ok(established) => established.circuit,
         Err(e) => {
             log::warn!("ABTP[{remote}]: connect to {dst} failed: {e}");
             ledger.close(&fwd, &remote, false).await;
@@ -43,18 +43,17 @@ pub async fn run_abtp_session(
         }
     };
     let caller = Caller::new(&mut rand::thread_rng(), &my_id, password.as_str());
-    let complete =
-        match session(&fwd, &remote, caller, tx_queue, adapter.as_ref(), &mut ledger).await {
-            Ok(()) => {
-                log::info!("ABTP[{remote}]: session with {dst} complete");
-                true
-            }
-            Err(e) => {
-                log::warn!("ABTP[{remote}]: {e}");
-                false
-            }
-        };
-    adapter.disconnect();
+    let complete = match session(&fwd, &remote, caller, tx_queue, &mut circuit, &mut ledger).await {
+        Ok(()) => {
+            log::info!("ABTP[{remote}]: session with {dst} complete");
+            true
+        }
+        Err(e) => {
+            log::warn!("ABTP[{remote}]: {e}");
+            false
+        }
+    };
+    circuit.disconnect();
     ledger.close(&fwd, &remote, complete).await;
 }
 
@@ -63,7 +62,7 @@ async fn session(
     remote: &station::Id,
     caller: Caller,
     tx_queue: Vec<TxEntry>,
-    l4: &dyn Adapter,
+    l4: &mut Circuit,
     ledger: &mut Ledger,
 ) -> Result<(), Error> {
     let mut frames = Frames::default();
@@ -71,7 +70,7 @@ async fn session(
     exchange(fwd, remote, Outbound::new(&key, tx_queue), &mut frames, l4, ledger).await
 }
 
-async fn identify(caller: Caller, frames: &mut Frames, l4: &dyn Adapter) -> Result<Key, Error> {
+async fn identify(caller: Caller, frames: &mut Frames, l4: &mut Circuit) -> Result<Key, Error> {
     send(l4, caller.hello()).await?;
     let challenge = frames.next(l4).await.map_err(Error::NoHandshake)?;
     let (proof, caller) = caller.on_challenge(&challenge).map_err(Error::Handshake)?;
@@ -85,7 +84,7 @@ async fn exchange(
     remote: &station::Id,
     mut outbound: Outbound,
     frames: &mut Frames,
-    l4: &dyn Adapter,
+    l4: &mut Circuit,
     ledger: &mut Ledger,
 ) -> Result<(), Error> {
     let steps = outbound.start()?;
@@ -107,14 +106,14 @@ async fn exchange(
     }
 }
 
-async fn send(l4: &dyn Adapter, frame: Vec<u8>) -> Result<(), Error> {
+async fn send(l4: &Circuit, frame: Vec<u8>) -> Result<(), Error> {
     Ok(l4.send(Bytes::from(framing::encode(&frame))).await?)
 }
 
 async fn perform(
     fwd: &ForwardHandle,
     remote: &station::Id,
-    l4: &dyn Adapter,
+    l4: &Circuit,
     steps: Vec<Step>,
     ledger: &mut Ledger,
 ) -> Result<bool, Error> {
@@ -177,7 +176,7 @@ impl Default for Frames {
 }
 
 impl Frames {
-    async fn next(&mut self, l4: &dyn Adapter) -> Result<Vec<u8>, Gone> {
+    async fn next(&mut self, l4: &mut Circuit) -> Result<Vec<u8>, Gone> {
         loop {
             if let Some(frame) =
                 self.decoder.decode(&mut self.buf).map_err(|e| Gone::Malformed(e.to_string()))?
@@ -205,7 +204,7 @@ mod tests {
     use crate::mail::abtp::inbound;
     use crate::mail::fbb::proposal::{self, Kind};
     use crate::protocol::abtp::handshake;
-    use crate::protocol::transport::{ChannelAdapter, pair};
+    use crate::protocol::transport::pair;
     use crate::types::crypto::srp;
     use crate::types::message;
 
@@ -252,23 +251,23 @@ mod tests {
         (ForwardHandle::new(tx), confirmed)
     }
 
-    async fn answer(far: &ChannelAdapter, frame: Vec<u8>) {
+    async fn answer(far: &Circuit, frame: Vec<u8>) {
         far.send(Bytes::from(framing::encode(&frame))).await.unwrap();
     }
 
     fn partner(
-        far: ChannelAdapter,
+        mut far: Circuit,
         password: &str,
         outcome: Result<(), String>,
     ) -> tokio::task::JoinHandle<Vec<Vec<u8>>> {
         let reg = srp::register(&mut rand::thread_rng(), b"N7LEM", password.as_bytes());
         tokio::spawn(async move {
             let mut frames = Frames::default();
-            let hello = handshake::hello(&frames.next(&far).await.unwrap()).unwrap();
+            let hello = handshake::hello(&frames.next(&mut far).await.unwrap()).unwrap();
             let session = srp::ServerSession::new(&mut rand::thread_rng(), &reg.verifier);
             let challenge = hello.challenge(&reg.salt, session.public_ephemeral());
             answer(&far, challenge).await;
-            let proof = frames.next(&far).await.unwrap();
+            let proof = frames.next(&mut far).await.unwrap();
             let verified = handshake::proof(&proof).and_then(|(a_pub, m1)| {
                 session.verify(&a_pub, &m1).map_err(|_| handshake::Error::BadProof)
             });
@@ -287,7 +286,7 @@ mod tests {
             let mut inbound = Inbound::new(&key);
             let mut bodies = Vec::new();
             loop {
-                let frame = match frames.next(&far).await {
+                let frame = match frames.next(&mut far).await {
                     Ok(frame) => frame,
                     Err(Gone::HungUp) => return bodies,
                     Err(other) => panic!("unexpected {other:?}"),
@@ -310,14 +309,21 @@ mod tests {
 
     #[tokio::test]
     async fn every_acknowledged_message_is_confirmed_and_the_session_ends() {
-        let (near, far) = pair(8);
+        let (mut near, far) = pair(8);
         let partner = partner(far, "s3cret", Ok(()));
         let (fwd, confirmed) = recording_forward();
         let queue = vec![entry(1, b"first"), entry(2, b"second")];
 
-        session(&fwd, &id("VK2DOT"), n7lem_with("s3cret"), queue, &near, &mut Ledger::open(&[]))
-            .await
-            .unwrap();
+        session(
+            &fwd,
+            &id("VK2DOT"),
+            n7lem_with("s3cret"),
+            queue,
+            &mut near,
+            &mut Ledger::open(&[]),
+        )
+        .await
+        .unwrap();
         near.disconnect();
         drop(fwd);
 
@@ -330,7 +336,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_wrong_password_is_refused_before_any_mail_is_sent() {
-        let (near, far) = pair(8);
+        let (mut near, far) = pair(8);
         let partner = partner(far, "s3cret", Ok(()));
         let (fwd, confirmed) = recording_forward();
 
@@ -339,7 +345,7 @@ mod tests {
             &id("VK2DOT"),
             n7lem_with("wrong"),
             vec![entry(1, b"first")],
-            &near,
+            &mut near,
             &mut Ledger::open(&[]),
         )
         .await
@@ -354,7 +360,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_message_is_not_confirmed() {
-        let (near, far) = pair(8);
+        let (mut near, far) = pair(8);
         let partner = partner(far, "s3cret", Err("no room".into()));
         let (fwd, confirmed) = recording_forward();
 
@@ -363,7 +369,7 @@ mod tests {
             &id("VK2DOT"),
             n7lem_with("s3cret"),
             vec![entry(1, b"first")],
-            &near,
+            &mut near,
             &mut Ledger::open(&[]),
         )
         .await
@@ -377,7 +383,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_partner_that_hangs_up_during_the_handshake_ends_the_session() {
-        let (near, far) = pair(8);
+        let (mut near, mut far) = pair(8);
         let (fwd, confirmed) = recording_forward();
         let hangup = tokio::spawn(async move {
             let Ok(Received::Data(_)) = far.recv().await else { panic!() };
@@ -389,7 +395,7 @@ mod tests {
             &id("VK2DOT"),
             n7lem_with("s3cret"),
             vec![entry(1, b"first")],
-            &near,
+            &mut near,
             &mut Ledger::open(&[]),
         )
         .await
@@ -403,16 +409,16 @@ mod tests {
 
     #[tokio::test]
     async fn a_partner_that_hangs_up_mid_exchange_leaves_the_rest_unanswered() {
-        let (near, far) = pair(8);
+        let (mut near, mut far) = pair(8);
         let (fwd, confirmed) = recording_forward();
         let reg = srp::register(&mut rand::thread_rng(), b"N7LEM", b"s3cret");
         let hangup = tokio::spawn(async move {
             let mut frames = Frames::default();
-            let hello = handshake::hello(&frames.next(&far).await.unwrap()).unwrap();
+            let hello = handshake::hello(&frames.next(&mut far).await.unwrap()).unwrap();
             let session = srp::ServerSession::new(&mut rand::thread_rng(), &reg.verifier);
             let challenge = hello.challenge(&reg.salt, session.public_ephemeral());
             answer(&far, challenge).await;
-            let (a_pub, m1) = handshake::proof(&frames.next(&far).await.unwrap()).unwrap();
+            let (a_pub, m1) = handshake::proof(&frames.next(&mut far).await.unwrap()).unwrap();
             let verified = session.verify(&a_pub, &m1).unwrap();
             let confirmation = handshake::confirmation(&verified.server_proof);
             answer(&far, confirmation).await;
@@ -425,7 +431,7 @@ mod tests {
             &id("VK2DOT"),
             n7lem_with("s3cret"),
             vec![entry(1, b"first")],
-            &near,
+            &mut near,
             &mut Ledger::open(&[]),
         )
         .await
@@ -439,7 +445,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_silent_partner_is_given_up_on() {
-        let (near, far) = pair(8);
+        let (mut near, far) = pair(8);
         let (fwd, _confirmed) = recording_forward();
         let t0 = tokio::time::Instant::now();
 
@@ -448,7 +454,7 @@ mod tests {
             &id("VK2DOT"),
             n7lem_with("s3cret"),
             vec![entry(1, b"first")],
-            &near,
+            &mut near,
             &mut Ledger::open(&[]),
         )
         .await
@@ -461,13 +467,20 @@ mod tests {
 
     #[tokio::test]
     async fn an_empty_queue_identifies_itself_and_ends() {
-        let (near, far) = pair(8);
+        let (mut near, far) = pair(8);
         let partner = partner(far, "s3cret", Ok(()));
         let (fwd, _confirmed) = recording_forward();
 
-        session(&fwd, &id("VK2DOT"), n7lem_with("s3cret"), vec![], &near, &mut Ledger::open(&[]))
-            .await
-            .unwrap();
+        session(
+            &fwd,
+            &id("VK2DOT"),
+            n7lem_with("s3cret"),
+            vec![],
+            &mut near,
+            &mut Ledger::open(&[]),
+        )
+        .await
+        .unwrap();
         near.disconnect();
 
         assert_eq!(partner.await.unwrap(), Vec::<Vec<u8>>::new());

@@ -257,16 +257,16 @@ async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
     let parts = framed.into_parts();
     let mut stream = parts.io;
     stream.write_all(format!("Connected to {dst}\r\n").as_bytes()).await?;
-    let circuit = established.adapter;
+    let mut circuit = established.circuit;
     if !parts.read_buf.is_empty() && circuit.send(parts.read_buf.freeze()).await.is_err() {
         return Ok(());
     }
-    join(stream, circuit.as_ref()).await
+    join(stream, &mut circuit).await
 }
 
 async fn join<S: AsyncRead + AsyncWrite + Unpin + Send>(
     stream: S,
-    circuit: &dyn crate::protocol::transport::Adapter,
+    circuit: &mut crate::protocol::transport::Circuit,
 ) -> io::Result<()> {
     use crate::protocol::transport::Received;
     let (mut from_client, mut to_client) = tokio::io::split(stream);
@@ -447,7 +447,7 @@ mod tests {
     #[tokio::test]
     async fn a_pat_gateway_login_places_the_call_and_joins_the_caller_to_it() {
         use crate::core::transport::Endpoint;
-        use crate::protocol::transport::{Adapter, Received};
+        use crate::protocol::transport::Received;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let id = |s: &str| station::Id::parse(s).unwrap();
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
@@ -474,10 +474,11 @@ mod tests {
 
         let mut client = TcpStream::connect(free).await.unwrap();
         client.write_all(b"K1ABC\r\nsecret$vhf0$W1AW\r\n").await.unwrap();
-        let (endpoint, far) = tokio::time::timeout(std::time::Duration::from_secs(5), calls.recv())
-            .await
-            .expect("the call is placed")
-            .expect("the connector");
+        let (endpoint, mut far) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), calls.recv())
+                .await
+                .expect("the call is placed")
+                .expect("the connector");
         assert_eq!(
             endpoint,
             Endpoint::Ax25 {

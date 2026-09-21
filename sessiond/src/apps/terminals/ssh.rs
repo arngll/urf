@@ -11,7 +11,6 @@ use bytes::Bytes;
 use russh::server::{Auth, Msg, Session};
 use russh::{Channel, ChannelId, CryptoVec};
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::{CIRCUIT_QUEUE, Offer};
@@ -19,7 +18,7 @@ use crate::apps::auth::AuthService;
 use crate::apps::serve;
 use crate::core::transport::Protocol;
 use crate::identity::Verified;
-use crate::protocol::transport::{Adapter, ChannelAdapter, Received, pair, pump};
+use crate::protocol::transport::{Circuit, Received, Sender, pair, pump};
 use crate::types::station;
 
 #[derive(Debug, thiserror::Error)]
@@ -54,7 +53,7 @@ pub(super) fn run(
     local: SocketAddr,
     key: russh::keys::PrivateKey,
     auth: AuthService,
-    offers: mpsc::Sender<Offer>,
+    offers: async_channel::Sender<Offer>,
     stop: CancellationToken,
 ) {
     let config = Arc::new(russh::server::Config {
@@ -80,12 +79,12 @@ pub(super) fn run(
 
 struct Caller {
     auth: AuthService,
-    offers: mpsc::Sender<Offer>,
+    offers: async_channel::Sender<Offer>,
     remote: SocketAddr,
     local: SocketAddr,
     user: Option<station::Id>,
     channels: HashMap<ChannelId, Channel<Msg>>,
-    circuits: HashMap<ChannelId, Arc<ChannelAdapter>>,
+    circuits: HashMap<ChannelId, Sender>,
 }
 
 impl Drop for Caller {
@@ -108,7 +107,7 @@ impl Caller {
         }
     }
 
-    fn offer(&self, protocol: Protocol) -> Option<ChannelAdapter> {
+    fn offer(&self, protocol: Protocol) -> Option<Circuit> {
         let user = self.user.clone()?;
         let (ours, theirs) = pair(CIRCUIT_QUEUE);
         let offer = Offer {
@@ -194,15 +193,15 @@ impl russh::server::Handler for Caller {
             return Ok(());
         };
         session.channel_success(channel_id)?;
-        let circuit = Arc::new(circuit);
-        self.circuits.insert(channel_id, circuit.clone());
+        let (sender, mut reader) = circuit.split();
+        self.circuits.insert(channel_id, sender.clone());
         let handle = session.handle();
         tokio::spawn(async move {
             loop {
-                match circuit.recv().await {
+                match reader.recv().await {
                     Ok(Received::Data(data)) => {
                         if handle.data(channel_id, CryptoVec::from_slice(&data)).await.is_err() {
-                            circuit.disconnect();
+                            sender.disconnect();
                             break;
                         }
                     }
@@ -231,7 +230,7 @@ impl russh::server::Handler for Caller {
             return Ok(());
         };
         session.channel_success(channel_id)?;
-        pump(Arc::new(circuit), channel.into_stream());
+        pump(circuit, channel.into_stream());
         Ok(())
     }
 

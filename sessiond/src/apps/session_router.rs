@@ -7,7 +7,7 @@
 //! [`ServiceRouter`] answers an incoming session as the service the
 //! caller asked for: it resolves the called callsign against
 //! [`Destinations`], registers the session, and spawns
-//! [`radio::handle_radio_session`] over the connection's [`Adapter`]
+//! [`radio::handle_radio_session`] over the connection's [`Circuit`]
 //! in that service's mode.  A callsign no service claims reaches the
 //! node, as it always did.
 
@@ -19,7 +19,7 @@ use crate::apps::session::mode::{Next, SpawnCommand};
 use crate::core::session::{Answered, Destinations, Info, Router, Service};
 use crate::core::sessions::{Origin, SessionRecord, Sessions};
 use crate::core::transport::{Address, Protocol};
-use crate::protocol::transport::Adapter;
+use crate::protocol::transport::Circuit;
 use crate::types::station;
 
 /// Answers incoming sessions as the service the caller asked for.
@@ -82,10 +82,10 @@ fn caller(info: &Info) -> Option<station::Id> {
 
 #[async_trait::async_trait]
 impl Router for ServiceRouter {
-    async fn route(&self, info: Info, adapter: Arc<dyn Adapter>) -> Answered {
+    async fn route(&self, info: Info, circuit: Circuit) -> Answered {
         let Some(user) = caller(&info) else {
             log::warn!("{} called {}: no callsign to run a session for", info.remote, info.local);
-            adapter.disconnect();
+            circuit.disconnect();
             return Answered::Refused;
         };
         if matches!(info.protocol, Protocol::Netrom | Protocol::Inp3 | Protocol::Rose) {
@@ -113,9 +113,9 @@ impl Router for ServiceRouter {
                 let ending: &[u8] = if inet { b".\r\n" } else { b".\r" };
                 let mut line = format!("{user} is not allowed here").into_bytes();
                 line.extend_from_slice(ending);
-                let _ = adapter.send(bytes::Bytes::from(line)).await;
+                let _ = circuit.send(bytes::Bytes::from(line)).await;
             }
-            adapter.disconnect();
+            circuit.disconnect();
             return Answered::Refused;
         }
         if info.protocol == Protocol::Sftp {
@@ -124,7 +124,7 @@ impl Router for ServiceRouter {
                 self.node_id.clone(),
                 Some(user.operator().clone()),
             );
-            tokio::spawn(crate::apps::ssh::sftp::serve(sftp, adapter));
+            tokio::spawn(crate::apps::ssh::sftp::serve(sftp, circuit));
             return Answered::Transfer;
         }
 
@@ -135,7 +135,7 @@ impl Router for ServiceRouter {
             self.maker.station(),
         ) else {
             log::warn!("{user} called {}: the service has no port to call on", info.local);
-            adapter.disconnect();
+            circuit.disconnect();
             return Answered::Refused;
         };
 
@@ -168,7 +168,7 @@ impl Router for ServiceRouter {
                 sessions,
                 session_key,
                 user,
-                adapter,
+                circuit,
                 node_id,
                 info.protocol,
                 initial,
@@ -272,7 +272,7 @@ mod tests {
             [(Protocol::Netrom, "VK2DOT-7"), (Protocol::Rose, "G8BPQ-1"), (Protocol::Ax25, "N7LEM")]
         {
             let (near, _far) = crate::protocol::transport::pair(4);
-            router(&ts, Destinations::default()).route(over(protocol, user), Arc::new(near)).await;
+            router(&ts, Destinations::default()).route(over(protocol, user), near).await;
         }
 
         let mut heard: Vec<String> =
@@ -286,7 +286,7 @@ mod tests {
     }
 
     pub(super) async fn heard_until(
-        far: &crate::protocol::transport::ChannelAdapter,
+        far: &mut crate::protocol::transport::Circuit,
         needle: &[u8],
     ) -> Vec<u8> {
         use crate::protocol::transport::Received;
@@ -320,7 +320,7 @@ mod tests {
             ..incoming(Protocol::Rose)
         };
         let (near, _far) = crate::protocol::transport::pair(4);
-        router(&ts, Destinations::default()).route(info, Arc::new(near)).await;
+        router(&ts, Destinations::default()).route(info, near).await;
 
         let snapshot = ts.sessions.view().snapshot();
         assert_eq!(snapshot.len(), 1);
@@ -338,8 +338,8 @@ mod tests {
             local: Address::X121(crate::types::rose::Address::parse("2043651001").unwrap()),
             ..incoming(Protocol::Rose)
         };
-        let (near, far) = crate::protocol::transport::pair(4);
-        router(&ts, Destinations::default()).route(info, Arc::new(near)).await;
+        let (near, mut far) = crate::protocol::transport::pair(4);
+        router(&ts, Destinations::default()).route(info, near).await;
 
         assert_eq!(ts.sessions.view().len(), 0);
         assert_eq!(
@@ -356,7 +356,7 @@ mod tests {
         let router = router(&ts, Destinations::default());
 
         let (near, _far) = crate::protocol::transport::pair(4);
-        router.route(incoming(Protocol::Ax25), Arc::new(near)).await;
+        router.route(incoming(Protocol::Ax25), near).await;
 
         assert_eq!(ts.sessions.view().len(), 1);
         let snapshot = ts.sessions.view().snapshot();
@@ -372,7 +372,7 @@ mod tests {
         let router = router(&ts, Destinations::default());
 
         let (near, _far) = crate::protocol::transport::pair(4);
-        router.route(incoming(Protocol::Netrom), Arc::new(near)).await;
+        router.route(incoming(Protocol::Netrom), near).await;
 
         let snapshot = ts.sessions.view().snapshot();
         assert_eq!(snapshot[0].record.origin, Origin::Engine(Protocol::Netrom));
@@ -389,11 +389,11 @@ mod tests {
             config.station.ctext = "Welcome to N7LEM\n".into();
             let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
             let router = router(&ts, Destinations::default());
-            let (near, far) = crate::protocol::transport::pair(16);
-            router.route(incoming(protocol), Arc::new(near)).await;
+            let (near, mut far) = crate::protocol::transport::pair(16);
+            router.route(incoming(protocol), near).await;
 
             assert_eq!(
-                String::from_utf8_lossy(&heard_until(&far, b"N7LEM > ").await),
+                String::from_utf8_lossy(&heard_until(&mut far, b"N7LEM > ").await),
                 "Welcome to N7LEM\rN7LEM > ",
                 "{protocol:?}"
             );
@@ -423,11 +423,11 @@ mod tests {
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
         ts.connector = Arc::new(crate::apps::test_helpers::Answering(calls_tx));
         let router = router(&ts, Destinations::from_config(ts.config).unwrap());
-        let (near, far) = crate::protocol::transport::pair(16);
+        let (near, mut far) = crate::protocol::transport::pair(16);
         router
             .route(
                 Info { local: Address::Station(id("N7LEM-10")), ..incoming(Protocol::Ax25) },
-                Arc::new(near),
+                near,
             )
             .await;
 
@@ -445,20 +445,19 @@ mod tests {
                 src: id("VK2DOT-15"),
             }
         );
-        assert_eq!(heard_until(&far, b"Connected\r").await, b"Connected\r");
+        assert_eq!(heard_until(&mut far, b"Connected\r").await, b"Connected\r");
     }
 
     #[tokio::test]
     async fn a_disabled_station_is_refused_over_the_air() {
         let (ts, _cancel) = spawn_station();
         ts.auth.set_flags(&who("VK2DOT"), crate::identity::Flags::DISABLED).await.unwrap();
-        let (near, far) = crate::protocol::transport::pair(16);
-        let answered = router(&ts, Destinations::default())
-            .route(incoming(Protocol::Ax25), Arc::new(near))
-            .await;
+        let (near, mut far) = crate::protocol::transport::pair(16);
+        let answered =
+            router(&ts, Destinations::default()).route(incoming(Protocol::Ax25), near).await;
 
         assert_eq!(answered, Answered::Refused);
-        assert_eq!(heard_until(&far, b"\r").await, b"VK2DOT is not allowed here.\r");
+        assert_eq!(heard_until(&mut far, b"\r").await, b"VK2DOT is not allowed here.\r");
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             while let Ok(crate::protocol::transport::Received::Data(_)) = far.recv().await {}
         })
@@ -477,41 +476,39 @@ mod tests {
             )
             .await
             .unwrap();
-        let (near, far) = crate::protocol::transport::pair(16);
-        let answered = router(&ts, Destinations::default())
-            .route(incoming(Protocol::Ax25), Arc::new(near))
-            .await;
+        let (near, mut far) = crate::protocol::transport::pair(16);
+        let answered =
+            router(&ts, Destinations::default()).route(incoming(Protocol::Ax25), near).await;
 
         assert_eq!(answered, Answered::Refused);
-        assert_eq!(heard_until(&far, b"\r").await, b"VK2DOT is not allowed here.\r");
+        assert_eq!(heard_until(&mut far, b"\r").await, b"VK2DOT is not allowed here.\r");
     }
 
     #[tokio::test]
     async fn a_station_that_is_not_disabled_is_let_in() {
         let (ts, _cancel) = spawn_station();
         ts.auth.set_flags(&who("VK2DOT"), crate::identity::Flags::KEY_ONLY).await.unwrap();
-        let (near, far) = crate::protocol::transport::pair(16);
-        let answered = router(&ts, Destinations::default())
-            .route(incoming(Protocol::Ax25), Arc::new(near))
-            .await;
+        let (near, mut far) = crate::protocol::transport::pair(16);
+        let answered =
+            router(&ts, Destinations::default()).route(incoming(Protocol::Ax25), near).await;
 
         let Answered::Session(key) = answered else { panic!("a session, not {answered:?}") };
         assert_eq!(ts.sessions.view().snapshot()[0].key, key, "answered before route returned");
-        heard_until(&far, b"N7LEM > ").await;
+        heard_until(&mut far, b"N7LEM > ").await;
     }
 
     #[tokio::test]
     async fn a_radio_caller_is_not_echoed() {
         for protocol in [Protocol::Ax25, Protocol::Netrom] {
             let (ts, _cancel) = spawn_station();
-            let (near, far) = crate::protocol::transport::pair(16);
-            router(&ts, Destinations::default()).route(incoming(protocol), Arc::new(near)).await;
-            heard_until(&far, b"N7LEM > ").await;
+            let (near, mut far) = crate::protocol::transport::pair(16);
+            router(&ts, Destinations::default()).route(incoming(protocol), near).await;
+            heard_until(&mut far, b"N7LEM > ").await;
 
             far.send(bytes::Bytes::from_static(b"V\r")).await.unwrap();
 
             assert_eq!(
-                String::from_utf8_lossy(&heard_until(&far, b"N7LEM > ").await),
+                String::from_utf8_lossy(&heard_until(&mut far, b"N7LEM > ").await),
                 format!("noded {}\rN7LEM > ", env!("CARGO_PKG_VERSION")),
                 "{protocol:?}"
             );
@@ -569,11 +566,11 @@ mod terminal_tests {
         let mut config = crate::test_util::test_config();
         config.station.ctext = "Welcome to N7LEM\n".into();
         let (ts, _cancel) = spawn_station_with_config(config);
-        let (near, far) = pair(16);
+        let (near, mut far) = pair(16);
         router(&ts, Destinations::default(), ts.app_modes())
-            .route(terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8010"), Arc::new(near))
+            .route(terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8010"), near)
             .await;
-        assert_eq!(heard_until(&far, b"N7LEM > ").await, b"Welcome to N7LEM\r\nN7LEM > ");
+        assert_eq!(heard_until(&mut far, b"N7LEM > ").await, b"Welcome to N7LEM\r\nN7LEM > ");
 
         let snapshot = ts.sessions.view().snapshot();
         assert_eq!(snapshot[0].record.user, station::Id::parse("K1ABC").unwrap());
@@ -584,7 +581,7 @@ mod terminal_tests {
         );
 
         far.send(bytes::Bytes::from_static(b"HELP\r")).await.unwrap();
-        let text = heard_until(&far, b"N7LEM > ").await;
+        let text = heard_until(&mut far, b"N7LEM > ").await;
         let text = String::from_utf8_lossy(&text);
         assert!(text.starts_with("HELP\r\n"), "the caller's typing is echoed in CRLF: {text:?}");
         assert!(text.contains("B[YE]"), "{text:?}");
@@ -603,13 +600,13 @@ mod terminal_tests {
     async fn a_disabled_station_is_refused_on_a_terminal() {
         let (ts, _cancel) = spawn_station();
         ts.auth.set_flags(&who("K1ABC"), crate::identity::Flags::DISABLED).await.unwrap();
-        let (near, far) = pair(16);
+        let (near, mut far) = pair(16);
         let answered = router(&ts, Destinations::default(), ts.app_modes())
-            .route(terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8010"), Arc::new(near))
+            .route(terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8010"), near)
             .await;
 
         assert_eq!(answered, Answered::Refused);
-        assert_eq!(heard_until(&far, b"\n").await, b"K1ABC is not allowed here.\r\n");
+        assert_eq!(heard_until(&mut far, b"\n").await, b"K1ABC is not allowed here.\r\n");
         assert_eq!(ts.sessions.view().len(), 0, "a refused station is no session");
     }
 
@@ -639,12 +636,12 @@ mod terminal_tests {
         let router = router(&ts, Destinations::default(), app_modes);
 
         for (user, marked) in [("K1ABC", " [Sysop]"), ("W1AW", "")] {
-            let (near, far) = pair(16);
-            router.route(terminal(Protocol::Ssh, user, "127.0.0.1:8022"), Arc::new(near)).await;
-            heard_until(&far, b"N7LEM > ").await;
+            let (near, mut far) = pair(16);
+            router.route(terminal(Protocol::Ssh, user, "127.0.0.1:8022"), near).await;
+            heard_until(&mut far, b"N7LEM > ").await;
             far.send(bytes::Bytes::from_static(b"BBS\r")).await.unwrap();
             let welcome = format!("Welcome to the BBS, {user}{marked}.");
-            heard_until(&far, welcome.as_bytes()).await;
+            heard_until(&mut far, welcome.as_bytes()).await;
             far.disconnect();
         }
     }
@@ -666,24 +663,24 @@ mod terminal_tests {
             }];
         let (ts, _cancel) = spawn_station_with_config(config);
         let destinations = Destinations::from_config(ts.config).unwrap();
-        let (near, far) = pair(16);
+        let (near, mut far) = pair(16);
         router(&ts, destinations, ts.app_modes())
-            .route(answering(Protocol::Telnet, "K1ABC", "127.0.0.1:8023", "ECHO"), Arc::new(near))
+            .route(answering(Protocol::Telnet, "K1ABC", "127.0.0.1:8023", "ECHO"), near)
             .await;
         far.send(bytes::Bytes::from_static(b"hello\r")).await.unwrap();
-        let heard = heard_until(&far, b"hello\r\nhello\r\n").await;
+        let heard = heard_until(&mut far, b"hello\r\nhello\r\n").await;
         assert!(heard.ends_with(b"hello\r\nhello\r\n"), "{:?}", String::from_utf8_lossy(&heard));
     }
 
     #[tokio::test]
     async fn an_sftp_circuit_is_answered_by_the_mailbox_sftp_server() {
         let (ts, _cancel) = spawn_station();
-        let (near, far) = pair(16);
+        let (near, mut far) = pair(16);
         router(&ts, Destinations::default(), ts.app_modes())
-            .route(terminal(Protocol::Sftp, "K1ABC", "127.0.0.1:8022"), Arc::new(near))
+            .route(terminal(Protocol::Sftp, "K1ABC", "127.0.0.1:8022"), near)
             .await;
         far.send(bytes::Bytes::from_static(&[0, 0, 0, 5, 1, 0, 0, 0, 3])).await.unwrap();
-        let reply = heard_until(&far, &[2, 0, 0, 0, 3]).await;
+        let reply = heard_until(&mut far, &[2, 0, 0, 0, 3]).await;
         assert_eq!(&reply[4..9], &[2, 0, 0, 0, 3], "SSH_FXP_VERSION 3: {reply:?}");
         assert_eq!(ts.sessions.view().len(), 0, "an SFTP circuit is not a node session");
     }

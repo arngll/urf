@@ -41,7 +41,7 @@ use crate::chat::{Config, Engine, HistoryRecord, Life, LinkId, LinkMessage, Node
 use crate::types::station;
 
 use crate::core::transport::{Connector, EngineError};
-use crate::protocol::transport::{Adapter, Received, lines};
+use crate::protocol::transport::{Circuit, Received, lines};
 
 /// Capacity for the chat command channel.
 const CMD_CHANNEL_CAPACITY: usize = 64;
@@ -334,8 +334,8 @@ async fn run_link_task(
 
     loop {
         // -- Connect phase --
-        let adapter = match connect_link(ctx.connector.as_ref(), link_id, &dst, &local).await {
-            Some(adapter) => adapter,
+        let mut circuit = match connect_link(ctx.connector.as_ref(), link_id, &dst, &local).await {
+            Some(circuit) => circuit,
             None => {
                 let _ = ctx.cmd_tx.send(Command::LinkConnectFailed { link_id }).await;
                 retry_count = retry_count.saturating_add(1);
@@ -359,7 +359,7 @@ async fn run_link_task(
         while let Some((ts, msg)) = outbox.pop_front() {
             if now.duration_since(ts) < LINK_MESSAGE_TTL {
                 let encoded = Bytes::from(msg.encode());
-                if adapter.send(encoded).await.is_err() {
+                if circuit.send(encoded).await.is_err() {
                     drained = false;
                     break;
                 }
@@ -368,8 +368,8 @@ async fn run_link_task(
 
         // -- Bridge loop --
         let disconnected = drained
-            && bridge_loop(link_id, adapter.as_ref(), &mut msg_rx, &ctx.cmd_tx, &ctx.cancel).await;
-        adapter.disconnect();
+            && bridge_loop(link_id, &mut circuit, &mut msg_rx, &ctx.cmd_tx, &ctx.cancel).await;
+        circuit.disconnect();
 
         let _ = ctx.cmd_tx.send(Command::LinkDisconnected { link_id }).await;
 
@@ -387,20 +387,20 @@ async fn run_link_task(
 
 /// Attempt to connect to the remote chat node.
 ///
-/// Returns the connected adapter on success, `None` on failure.
+/// Returns the connected circuit on success, `None` on failure.
 async fn connect_link(
     connector: &dyn Connector,
     link_id: LinkId,
     dst: &station::Id,
     local: &station::Id,
-) -> Option<Arc<dyn Adapter>> {
+) -> Option<Circuit> {
     match connector
         .connect(crate::core::transport::Endpoint::Netrom { dst: dst.clone(), user: local.clone() })
         .await
     {
         Ok(established) => {
             log::info!("Chat link {link_id:?}: connected to {dst}");
-            Some(established.adapter)
+            Some(established.circuit)
         }
         Err(EngineError::NoBackend) => {
             log::debug!("Chat link {link_id:?}: no protocol backend attached");
@@ -419,7 +419,7 @@ async fn connect_link(
 /// canceled (should shut down).
 async fn bridge_loop(
     link_id: LinkId,
-    adapter: &dyn Adapter,
+    circuit: &mut Circuit,
     msg_rx: &mut mpsc::Receiver<LinkMessage>,
     cmd_tx: &mpsc::Sender<Command>,
     cancel: &tokio_util::sync::CancellationToken,
@@ -436,7 +436,7 @@ async fn bridge_loop(
                 match outgoing {
                     Some(msg) => {
                         let encoded = Bytes::from(msg.encode());
-                        if adapter.send(encoded).await.is_err() {
+                        if circuit.send(encoded).await.is_err() {
                             return true; // wire closed
                         }
                     }
@@ -444,7 +444,7 @@ async fn bridge_loop(
                 }
             }
 
-            incoming = adapter.recv() => {
+            incoming = circuit.recv() => {
                 match incoming {
                     Ok(Received::Data(data)) => {
                         // Reassemble \r-delimited frames.
@@ -601,12 +601,12 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
 mod tests {
     use super::*;
     use crate::chat::LinkCfg;
-    use crate::protocol::transport::ChannelAdapter;
+    use crate::protocol::transport::Circuit;
 
     /// Test connector: every connect() hands the far end of an
     /// in-memory adapter pair to the test.
     struct TestConnector {
-        accept_tx: mpsc::Sender<(station::Id, ChannelAdapter)>,
+        accept_tx: mpsc::Sender<(station::Id, Circuit)>,
     }
 
     #[async_trait::async_trait]
@@ -625,10 +625,10 @@ mod tests {
                 .await
                 .map_err(|_| EngineError::Failed("test accept channel closed".into()))?;
             Ok(crate::core::transport::Established {
-                circuit: crate::core::transport::CircuitId(1),
+                id: crate::core::transport::CircuitId(1),
                 protocol: crate::core::transport::Protocol::Netrom,
                 port: None,
-                adapter: Arc::new(near),
+                circuit: near,
             })
         }
 
@@ -743,7 +743,7 @@ mod tests {
         fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}
     }
 
-    fn test_connector() -> (Arc<dyn Connector>, mpsc::Receiver<(station::Id, ChannelAdapter)>) {
+    fn test_connector() -> (Arc<dyn Connector>, mpsc::Receiver<(station::Id, Circuit)>) {
         let (accept_tx, accept_rx) = mpsc::channel(16);
         (Arc::new(TestConnector { accept_tx }), accept_rx)
     }
@@ -774,7 +774,7 @@ mod tests {
     fn spawn_test_chat(
         config: Config,
         cancel: tokio_util::sync::CancellationToken,
-    ) -> (Handle, mpsc::Receiver<(station::Id, ChannelAdapter)>) {
+    ) -> (Handle, mpsc::Receiver<(station::Id, Circuit)>) {
         let (connector, accept_rx) = test_connector();
         let handle = spawn_chat_task(config, connector, cancel);
         (handle, accept_rx)
@@ -1019,14 +1019,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn bridge_forwards_outgoing() {
         let (msg_tx, mut msg_rx) = mpsc::channel::<LinkMessage>(16);
-        let (near, far) = crate::protocol::transport::pair(16);
+        let (mut near, mut far) = crate::protocol::transport::pair(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel::<Command>(16);
         let cancel = tokio_util::sync::CancellationToken::new();
 
         let bridge = tokio::spawn({
             let cancel = cancel.clone();
             let cmd_tx = cmd_tx.clone();
-            async move { super::bridge_loop(LinkId(0), &near, &mut msg_rx, &cmd_tx, &cancel).await }
+            async move { super::bridge_loop(LinkId(0), &mut near, &mut msg_rx, &cmd_tx, &cancel).await }
         });
 
         // Send a message from engine → bridge → wire.
@@ -1051,14 +1051,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn bridge_forwards_incoming() {
         let (_msg_tx, mut msg_rx) = mpsc::channel::<LinkMessage>(16);
-        let (near, far) = crate::protocol::transport::pair(16);
+        let (mut near, far) = crate::protocol::transport::pair(16);
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(16);
         let cancel = tokio_util::sync::CancellationToken::new();
 
         tokio::spawn({
             let cancel = cancel.clone();
             let cmd_tx = cmd_tx.clone();
-            async move { super::bridge_loop(LinkId(0), &near, &mut msg_rx, &cmd_tx, &cancel).await }
+            async move { super::bridge_loop(LinkId(0), &mut near, &mut msg_rx, &cmd_tx, &cancel).await }
         });
 
         // Send a \r-delimited frame from wire → bridge → cmd_tx.
@@ -1082,14 +1082,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn bridge_detects_wire_close() {
         let (_msg_tx, mut msg_rx) = mpsc::channel::<LinkMessage>(16);
-        let (near, far) = crate::protocol::transport::pair(16);
+        let (mut near, far) = crate::protocol::transport::pair(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel::<Command>(16);
         let cancel = tokio_util::sync::CancellationToken::new();
 
         let bridge = tokio::spawn({
             let cmd_tx = cmd_tx.clone();
             let cancel = cancel.clone();
-            async move { super::bridge_loop(LinkId(0), &near, &mut msg_rx, &cmd_tx, &cancel).await }
+            async move { super::bridge_loop(LinkId(0), &mut near, &mut msg_rx, &cmd_tx, &cancel).await }
         });
 
         // Disconnect the far end to simulate the wire closing.

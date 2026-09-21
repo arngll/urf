@@ -183,10 +183,7 @@ impl SftpSession {
     }
 }
 
-pub async fn serve(
-    sftp: SftpSession,
-    circuit: std::sync::Arc<dyn crate::protocol::transport::Adapter>,
-) {
+pub async fn serve(sftp: SftpSession, circuit: crate::protocol::transport::Circuit) {
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
     crate::protocol::transport::pump(circuit, ours);
     russh_sftp::server::run(theirs, sftp).await;

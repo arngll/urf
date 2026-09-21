@@ -408,13 +408,12 @@ impl Maker {
         };
 
         // Record the call on the caller's session so USERS and display pages see it.
-        let circuit = established.circuit;
+        let id = established.id;
         let placed =
-            Placed { protocol: established.protocol, called, port: established.port, circuit };
+            Placed { protocol: established.protocol, called, port: established.port, circuit: id };
         let recorded = caller.filter(|key| self.engine.sessions.placed(*key, placed));
-        let placed =
-            recorded.map(|key| PlacedCall::new(self.engine.sessions.clone(), key, circuit));
-        Box::new(GatewayMode::new(established.adapter, placed))
+        let placed = recorded.map(|key| PlacedCall::new(self.engine.sessions.clone(), key, id));
+        Box::new(GatewayMode::new(established.circuit, placed))
     }
 
     /// Construct an FBB mail relay mode.
@@ -608,7 +607,7 @@ mod tests {
             )]
         );
 
-        crate::protocol::transport::Adapter::disconnect(&far);
+        far.disconnect();
         let mode =
             cache.get_or_create(&Next::Node, &maker, &app_modes, &state, None, io.tty()).await;
         let _ = mode;

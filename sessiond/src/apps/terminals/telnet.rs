@@ -10,7 +10,6 @@ use futures_util::{FutureExt, StreamExt};
 use nectar::event::TelnetEvent;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::{CIRCUIT_QUEUE, Offer};
@@ -19,7 +18,7 @@ use crate::apps::serve;
 use crate::apps::telnet::codec::{self, TelnetStream};
 use crate::apps::tls::TlsState;
 use crate::core::transport::Protocol;
-use crate::protocol::transport::{Adapter, ChannelAdapter, Received, pair};
+use crate::protocol::transport::{Circuit, Received, pair};
 use crate::types::station;
 
 const LOGIN_PROMPT: &[u8] = b"user: ";
@@ -33,7 +32,7 @@ pub(super) fn run(
     tls: Option<TlsState>,
     srp: bool,
     auth: AuthService,
-    offers: mpsc::Sender<Offer>,
+    offers: async_channel::Sender<Offer>,
     stop: CancellationToken,
 ) {
     serve::connections(listener, format!("telnet on {local}"), stop, tls, move |stream, remote| {
@@ -49,7 +48,7 @@ async fn caller<S>(
     local: SocketAddr,
     srp: bool,
     auth: &AuthService,
-    offers: &mpsc::Sender<Offer>,
+    offers: &async_channel::Sender<Offer>,
 ) -> Result<(), codec::Error>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -71,11 +70,11 @@ where
         Offer { protocol: Protocol::Telnet, remote, local, user, authenticated, circuit: theirs };
     match offers.try_send(offer) {
         Ok(()) => {}
-        Err(mpsc::error::TrySendError::Full(_)) => {
+        Err(async_channel::TrySendError::Full(_)) => {
             telnet.write_raw(b"The station is busy; try again later.\r\n").await?;
             return Ok(());
         }
-        Err(mpsc::error::TrySendError::Closed(_)) => {
+        Err(async_channel::TrySendError::Closed(_)) => {
             telnet.write_raw(b"Nothing answers here now.\r\n").await?;
             return Ok(());
         }
@@ -165,7 +164,7 @@ where
     }
 }
 
-async fn bridge<S>(mut telnet: TelnetStream<S>, circuit: ChannelAdapter)
+async fn bridge<S>(mut telnet: TelnetStream<S>, mut circuit: Circuit)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {

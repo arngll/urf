@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-//! One circuit, as an [`Adapter`] over its own gRPC stream.
+//! One circuit's reading half, a [`Reader`] over its own gRPC stream.
 //!
 //! Design: [session-interface](/docs/design/session-interface.md)
 //!
 //! A circuit is a stream of its own, for that circuit's data and
 //! nothing else, and each stream has its own flow-control window.
-//! [`Circuit`] holds that stream directly: `recv` reads the
+//! [`Stream`] holds that stream directly: `recv` reads the
 //! `tonic::Streaming` where the session reads, and `send` puts bytes
 //! on a bounded channel that *is* the request stream.  No task drains
 //! either direction into a queue, because the window is the
@@ -19,7 +19,7 @@
 //! after that and [`requests`] builds either.
 
 use bytes::Bytes;
-use futures_util::Stream;
+use sync_wrapper::SyncWrapper;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::Streaming;
@@ -29,7 +29,7 @@ use usession::{
 };
 
 use crate::core::transport::EngineError;
-use crate::protocol::transport::{self, Adapter, Error, Received};
+use crate::protocol::transport::{self, Error, Reader, Received};
 
 /// Bytes a circuit holds ahead of the engine's window.
 ///
@@ -90,7 +90,7 @@ pub(crate) fn requests<M: FromClient>(
     first: M,
     rx: mpsc::Receiver<Bytes>,
     closed: CancellationToken,
-) -> impl Stream<Item = M> + Send + 'static {
+) -> impl futures_util::Stream<Item = M> + Send + 'static {
     futures_util::stream::unfold(
         (Phase::Opening(first), rx, closed),
         |(phase, mut rx, closed)| async move {
@@ -137,44 +137,27 @@ pub(crate) async fn opened(stream: &mut Streaming<FromEngine>) -> Result<Establi
     }
 }
 
-/// One circuit in the engine, as the session sees it.
-pub(crate) struct Circuit {
-    /// Bytes on their way to the engine, ahead of its window.
-    tx: mpsc::Sender<Bytes>,
+/// One circuit in the engine, as the session reads it.
+pub(crate) struct Stream {
     /// The engine's half of the stream, read where the session reads.
-    from_engine: tokio::sync::Mutex<Streaming<FromEngine>>,
+    from_engine: SyncWrapper<Streaming<FromEngine>>,
     /// Set when usrv is done with the circuit.
     closed: CancellationToken,
 }
 
-impl Circuit {
+impl Stream {
     /// Take over a stream the engine has established.
-    pub(crate) fn new(
-        tx: mpsc::Sender<Bytes>,
-        from_engine: Streaming<FromEngine>,
-        closed: CancellationToken,
-    ) -> Self {
-        Self { tx, from_engine: tokio::sync::Mutex::new(from_engine), closed }
+    pub(crate) fn new(from_engine: Streaming<FromEngine>, closed: CancellationToken) -> Self {
+        Self { from_engine: SyncWrapper::new(from_engine), closed }
     }
 }
 
 #[async_trait::async_trait]
-impl Adapter for Circuit {
-    async fn send(&self, data: Bytes) -> Result<(), Error> {
-        if self.closed.is_cancelled() {
-            return Err(Error::Disconnected);
-        }
-        tokio::select! {
-            () = self.closed.cancelled() => Err(Error::Disconnected),
-            sent = self.tx.send(data) => sent.map_err(|_| Error::Disconnected),
-        }
-    }
-
-    async fn recv(&self) -> Result<Received, Error> {
-        let mut stream = self.from_engine.lock().await;
+impl Reader for Stream {
+    async fn recv(&mut self) -> Result<Received, Error> {
         let next = tokio::select! {
             () = self.closed.cancelled() => return Err(Error::Disconnected),
-            next = stream.message() => next,
+            next = self.from_engine.get_mut().message() => next,
         };
         Ok(match next {
             Ok(Some(FromEngine { message: Some(from_engine::Message::Data(data)) })) => {
@@ -197,10 +180,6 @@ impl Adapter for Circuit {
             Ok(None) => engine_failed("the stream ended without a close".to_owned()),
             Err(status) => engine_failed(status.message().to_owned()),
         })
-    }
-
-    fn disconnect(&self) {
-        self.closed.cancel();
     }
 }
 

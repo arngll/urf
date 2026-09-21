@@ -9,7 +9,7 @@
 //! timers — lives in the protocol engine (ukza) on the far side of
 //! this seam.  [`Connector`] is the control plane: opening outbound
 //! connections and sending unnumbered data.  Per-connection byte
-//! flow uses [`crate::protocol::transport::Adapter`].
+//! flow uses [`crate::protocol::transport::Circuit`].
 //!
 //! [`Unattached`] is the stand-in until the gRPC client to ukza
 //! exists: every operation fails with [`EngineError::NoBackend`]
@@ -21,7 +21,7 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use crate::core::session;
-use crate::protocol::transport::{self, Adapter, Received};
+use crate::protocol::transport::{self, Circuit, Reader, Received};
 use crate::types::{arngll, netrom, port, rose, station};
 use bytes::Bytes;
 
@@ -90,10 +90,10 @@ impl std::fmt::Display for CircuitId {
 }
 
 pub struct Established {
-    pub circuit: CircuitId,
+    pub id: CircuitId,
     pub protocol: Protocol,
     pub port: Option<String>,
-    pub adapter: Arc<dyn Adapter>,
+    pub circuit: Circuit,
 }
 
 pub const DATAGRAM_BROADCAST_CAPACITY: usize = 64;
@@ -358,7 +358,7 @@ impl Connector for Unattached {
     }
 }
 
-/// Bridge an adapter's inbound data into a
+/// Bridge a circuit's inbound data into a
 /// [`SessionEvent`](crate::core::sessions::SessionEvent) channel.
 ///
 /// Emits `Connected` once, then `Data` per chunk and `Reset` when the
@@ -367,14 +367,14 @@ impl Connector for Unattached {
 /// still structured around event polling, RHP (usrv-6so.28) and
 /// the TNC emulator (usrv-6so.4); it goes with them.
 pub fn spawn_event_shim(
-    adapter: Arc<dyn Adapter>,
+    mut reader: Box<dyn Reader>,
 ) -> tokio::sync::mpsc::Receiver<crate::core::sessions::SessionEvent> {
     use crate::core::sessions::SessionEvent;
     let (event_tx, event_rx) = tokio::sync::mpsc::channel(64);
     tokio::spawn(async move {
         let _ = event_tx.send(SessionEvent::Connected).await;
         loop {
-            match adapter.recv().await {
+            match reader.recv().await {
                 Ok(Received::Data(data)) => {
                     if event_tx.send(SessionEvent::Data(data)).await.is_err() {
                         break;

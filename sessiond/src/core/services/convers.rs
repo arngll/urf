@@ -277,12 +277,12 @@ async fn open(
 ) -> Result<(), EngineError> {
     let established =
         connector.connect(Endpoint::Netrom { dst: dst.clone(), user: local.clone() }).await?;
-    let adapter = established.adapter;
+    let mut circuit = established.circuit;
     log::info!("the conference is linked to {dst}");
 
     let (to_host, mut outbound) = mpsc::channel::<Bytes>(QUEUE);
     if cmd_tx.send(Command::Linked { link, to_host }).await.is_err() {
-        adapter.disconnect();
+        circuit.disconnect();
         return Ok(());
     }
 
@@ -295,14 +295,14 @@ async fn open(
 
             outgoing = outbound.recv() => match outgoing {
                 Some(line) => {
-                    if adapter.send(line).await.is_err() {
+                    if circuit.send(line).await.is_err() {
                         break;
                     }
                 }
                 None => break,
             },
 
-            incoming = adapter.recv() => match incoming {
+            incoming = circuit.recv() => match incoming {
                 Ok(Received::Data(data)) => {
                     held.extend_from_slice(&data);
                     for line in lines(&mut held, b"\r\n") {
@@ -315,6 +315,6 @@ async fn open(
             },
         }
     }
-    adapter.disconnect();
+    circuit.disconnect();
     Ok(())
 }

@@ -26,7 +26,7 @@ use usession::{
 
 use crate::apps::auth::AuthService;
 use crate::core::transport::Protocol;
-use crate::protocol::transport::{Adapter, ChannelAdapter, Received};
+use crate::protocol::transport::{Circuit, Received, Sender};
 use crate::types::config::sessions;
 use crate::types::station;
 
@@ -52,7 +52,7 @@ struct Offer {
     local: SocketAddr,
     user: station::Id,
     authenticated: bool,
-    circuit: ChannelAdapter,
+    circuit: Circuit,
 }
 
 #[derive(Clone)]
@@ -74,8 +74,8 @@ struct Listener {
     protocol: Protocol,
     address: SocketAddr,
     backlog: usize,
-    sender: mpsc::Sender<Offer>,
-    offers: Arc<tokio::sync::Mutex<mpsc::Receiver<Offer>>>,
+    sender: async_channel::Sender<Offer>,
+    offers: async_channel::Receiver<Offer>,
     stop: CancellationToken,
 }
 
@@ -176,7 +176,7 @@ impl Service {
             .map_err(|e| Status::failed_precondition(format!("cannot listen on {address}: {e}")))?;
         let address = bound.local_addr().unwrap_or(address);
 
-        let (sender, receiver) = mpsc::channel(backlog);
+        let (sender, receiver) = async_channel::bounded(backlog);
         let stop = CancellationToken::new();
         let auth = self.inner.auth.clone();
         match terminal {
@@ -210,15 +210,7 @@ impl Service {
         log::info!("{service} is listening for {protocol} on {address} (listener {id})");
         self.listeners().insert(
             id,
-            Listener {
-                owner,
-                protocol,
-                address,
-                backlog,
-                sender,
-                offers: Arc::new(tokio::sync::Mutex::new(receiver)),
-                stop,
-            },
+            Listener { owner, protocol, address, backlog, sender, offers: receiver, stop },
         );
         Ok(id)
     }
@@ -254,20 +246,20 @@ fn now_unix_ms() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
 
-type Circuit = Pin<Box<dyn Stream<Item = Result<FromEngine, Status>> + Send>>;
+type Answered = Pin<Box<dyn Stream<Item = Result<FromEngine, Status>> + Send>>;
 
-fn refused(reason: FailureReason, detail: String) -> Response<Circuit> {
+fn refused(reason: FailureReason, detail: String) -> Response<Answered> {
     let failed = FromEngine {
         message: Some(from_engine::Message::Failed(Failed { reason: reason as i32, detail })),
     };
     Response::new(Box::pin(tokio_stream::once(Ok(failed))))
 }
 
-async fn pump_in(mut requests: Streaming<Inbound>, circuit: Arc<ChannelAdapter>) {
+async fn pump_in(mut requests: Streaming<Inbound>, sender: Sender) {
     while let Some(Ok(request)) = requests.next().await {
         match request.message {
             Some(inbound::Message::Data(data)) => {
-                if circuit.send(Bytes::from(data)).await.is_err() {
+                if sender.send(Bytes::from(data)).await.is_err() {
                     return;
                 }
             }
@@ -275,7 +267,7 @@ async fn pump_in(mut requests: Streaming<Inbound>, circuit: Arc<ChannelAdapter>)
             Some(inbound::Message::Take(_)) | None => {}
         }
     }
-    circuit.disconnect();
+    sender.disconnect();
 }
 
 #[tonic::async_trait]
@@ -314,12 +306,12 @@ impl Sessions for Service {
         }
     }
 
-    type AcceptStream = Circuit;
+    type AcceptStream = Answered;
 
     async fn accept(
         &self,
         request: Request<Streaming<Inbound>>,
-    ) -> Result<Response<Circuit>, Status> {
+    ) -> Result<Response<Answered>, Status> {
         let owner = connection_of(&request).map_err(|status| *status)?;
         let mut requests = request.into_inner();
         let first = requests
@@ -341,8 +333,8 @@ impl Sessions for Service {
             }
         };
         let offer = tokio::select! {
-            offer = async { offers.lock().await.recv().await } => {
-                offer.ok_or_else(|| Status::unavailable("listener closed"))?
+            offer = offers.recv() => {
+                offer.map_err(|_| Status::unavailable("listener closed"))?
             }
             over = requests.next() => {
                 return Err(match over {
@@ -381,8 +373,8 @@ impl Sessions for Service {
             },
         );
 
-        let circuit = Arc::new(offer.circuit);
-        tokio::spawn(pump_in(requests, circuit.clone()));
+        let (sender, mut reader) = offer.circuit.split();
+        tokio::spawn(pump_in(requests, sender.clone()));
         let (to_client, from_circuit) = mpsc::channel(1);
         let service = self.clone();
         tokio::spawn(async move {
@@ -390,7 +382,7 @@ impl Sessions for Service {
                 FromEngine { message: Some(from_engine::Message::Established(established)) };
             if to_client.send(Ok(first)).await.is_ok() {
                 loop {
-                    let message = match circuit.recv().await {
+                    let message = match reader.recv().await {
                         Ok(Received::Data(data)) => from_engine::Message::Data(data.to_vec()),
                         Ok(Received::Reset(_)) => continue,
                         Ok(Received::Closed(_)) | Err(_) => {
@@ -407,24 +399,24 @@ impl Sessions for Service {
                         }
                     };
                     if to_client.send(Ok(FromEngine { message: Some(message) })).await.is_err() {
-                        circuit.disconnect();
+                        sender.disconnect();
                         break;
                     }
                 }
             } else {
-                circuit.disconnect();
+                sender.disconnect();
             }
             service.circuits().remove(&circuit_id);
         });
         Ok(Response::new(Box::pin(tokio_stream::wrappers::ReceiverStream::new(from_circuit))))
     }
 
-    type ConnectStream = Circuit;
+    type ConnectStream = Answered;
 
     async fn connect(
         &self,
         _request: Request<Streaming<Outbound>>,
-    ) -> Result<Response<Circuit>, Status> {
+    ) -> Result<Response<Answered>, Status> {
         Err(Status::unimplemented(OUTBOUND))
     }
 
@@ -477,8 +469,7 @@ impl Sessions for Service {
                 address: Some(wire_socket(listener.address)),
                 ports: Vec::new(),
                 backlog: u32::try_from(listener.backlog).unwrap_or(u32::MAX),
-                pending: u32::try_from(listener.backlog - listener.sender.capacity())
-                    .unwrap_or(u32::MAX),
+                pending: u32::try_from(listener.sender.len()).unwrap_or(u32::MAX),
             })
             .collect();
         let circuits = self

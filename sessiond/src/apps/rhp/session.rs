@@ -7,14 +7,13 @@ use std::collections::HashMap;
 use tokio::sync::mpsc;
 
 use crate::core::sessions::SessionEvent;
-use crate::protocol::transport::Adapter;
+use crate::protocol::transport::Sender;
 use crate::types::station;
-use std::sync::Arc;
 
 /// State of an individual RHP session.
 pub struct RhpSession {
     pub handle: u32,
-    pub adapter: Arc<dyn Adapter>,
+    pub sender: Sender,
     pub event_rx: mpsc::Receiver<SessionEvent>,
     pub local: station::Id,
     pub remote: station::Id,
@@ -36,7 +35,7 @@ impl RhpConnection {
     /// Allocate a new session handle and register the session.
     pub fn open_session(
         &mut self,
-        adapter: Arc<dyn Adapter>,
+        sender: Sender,
         event_rx: mpsc::Receiver<SessionEvent>,
         local: station::Id,
         remote: station::Id,
@@ -46,7 +45,7 @@ impl RhpConnection {
 
         self.sessions.insert(
             handle,
-            RhpSession { handle, adapter, event_rx, local, remote, connected: false, seqno: 0 },
+            RhpSession { handle, sender, event_rx, local, remote, connected: false, seqno: 0 },
         );
         handle
     }
@@ -72,10 +71,10 @@ impl RhpConnection {
     }
 
     /// Get all session keys (for disconnect-all on WS close).
-    /// Disconnect every active session's adapter.
+    /// Disconnect every active session's circuit.
     pub fn disconnect_all(&self) {
         for s in self.sessions.values() {
-            s.adapter.disconnect();
+            s.sender.disconnect();
         }
     }
 }
@@ -94,9 +93,9 @@ mod tests {
         mpsc::channel(8)
     }
 
-    fn dummy_adapter() -> Arc<dyn Adapter> {
+    fn dummy_sender() -> Sender {
         let (near, _far) = crate::protocol::transport::pair(1);
-        Arc::new(near)
+        near.sender()
     }
 
     fn id(s: &str) -> station::Id {
@@ -109,8 +108,8 @@ mod tests {
         let (_, rx1) = make_event_rx();
         let (_, rx2) = make_event_rx();
 
-        let h1 = conn.open_session(dummy_adapter(), rx1, id("N7LEM"), id("W1AW"));
-        let h2 = conn.open_session(dummy_adapter(), rx2, id("N7LEM"), id("VK2DOT"));
+        let h1 = conn.open_session(dummy_sender(), rx1, id("N7LEM"), id("W1AW"));
+        let h2 = conn.open_session(dummy_sender(), rx2, id("N7LEM"), id("VK2DOT"));
 
         assert_eq!(h1, 1);
         assert_eq!(h2, 2);
@@ -123,7 +122,7 @@ mod tests {
     fn get_session() {
         let mut conn = RhpConnection::new();
         let (_, rx) = make_event_rx();
-        let h = conn.open_session(dummy_adapter(), rx, id("N7LEM"), id("W1AW"));
+        let h = conn.open_session(dummy_sender(), rx, id("N7LEM"), id("W1AW"));
 
         let session = conn.get_session(h).unwrap();
         assert!(session.remote.to_string() == "W1AW");
@@ -134,7 +133,7 @@ mod tests {
     fn remove_session() {
         let mut conn = RhpConnection::new();
         let (_, rx) = make_event_rx();
-        let h = conn.open_session(dummy_adapter(), rx, id("N7LEM"), id("W1AW"));
+        let h = conn.open_session(dummy_sender(), rx, id("N7LEM"), id("W1AW"));
 
         assert!(conn.remove_session(h).is_some());
         assert!(conn.get_session(h).is_none());
@@ -153,8 +152,8 @@ mod tests {
         let (_, rx1) = make_event_rx();
         let (_, rx2) = make_event_rx();
 
-        conn.open_session(dummy_adapter(), rx1, id("A"), id("B"));
-        conn.open_session(dummy_adapter(), rx2, id("C"), id("D"));
+        conn.open_session(dummy_sender(), rx1, id("A"), id("B"));
+        conn.open_session(dummy_sender(), rx2, id("C"), id("D"));
 
         assert_eq!(conn.handles().len(), 2);
     }
@@ -163,7 +162,7 @@ mod tests {
     fn handles_list() {
         let mut conn = RhpConnection::new();
         let (_, rx) = make_event_rx();
-        conn.open_session(dummy_adapter(), rx, id("A"), id("B"));
+        conn.open_session(dummy_sender(), rx, id("A"), id("B"));
 
         let handles = conn.handles();
         assert_eq!(handles, vec![1]);
@@ -173,7 +172,7 @@ mod tests {
     fn seqno_starts_zero() {
         let mut conn = RhpConnection::new();
         let (_, rx) = make_event_rx();
-        let h = conn.open_session(dummy_adapter(), rx, id("A"), id("B"));
+        let h = conn.open_session(dummy_sender(), rx, id("A"), id("B"));
         assert_eq!(conn.get_session(h).unwrap().seqno, 0);
     }
 
@@ -181,7 +180,7 @@ mod tests {
     fn mark_connected() {
         let mut conn = RhpConnection::new();
         let (_, rx) = make_event_rx();
-        let h = conn.open_session(dummy_adapter(), rx, id("A"), id("B"));
+        let h = conn.open_session(dummy_sender(), rx, id("A"), id("B"));
         conn.get_session_mut(h).unwrap().connected = true;
         assert!(conn.get_session(h).unwrap().connected);
     }

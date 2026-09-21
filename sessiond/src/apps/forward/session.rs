@@ -19,7 +19,7 @@ use crate::mail::script::{Script, ScriptFlags, parse_script};
 use crate::mail::session::{
     AwaitingSid, BinaryPhase, End, FwdAction, LinePhase, Transition, TxEntry,
 };
-use crate::protocol::transport::{Adapter, Received, Reset};
+use crate::protocol::transport::{Circuit, Received, Reset};
 use crate::types::config::{ForwardRemoteConfig, Forwarding};
 use crate::types::fwd_history::Outcome;
 use crate::types::{message, station};
@@ -117,10 +117,10 @@ pub async fn run_forward_session(
     );
 
     // Open the connection through the protocol engine.
-    let adapter = match connector.connect(endpoint).await {
+    let mut circuit = match connector.connect(endpoint).await {
         Ok(established) => {
             log::info!("Forward[{remote}]: connected to {dst}");
-            established.adapter
+            established.circuit
         }
         Err(e) => {
             log::warn!("Forward[{remote}]: connect to {dst} failed: {e}");
@@ -128,7 +128,7 @@ pub async fn run_forward_session(
             return;
         }
     };
-    let l4 = adapter.as_ref();
+    let l4 = &mut circuit;
 
     // Run connect script if present
     let mut tx_queue = tx_queue;
@@ -197,7 +197,7 @@ pub async fn run_forward_session(
     log::info!("Forward[{remote}]: session with {dst} complete");
 }
 
-async fn hang_up(l4: &dyn Adapter, end: End) {
+async fn hang_up(l4: &mut Circuit, end: End) {
     if end == End::PartnerDisconnects {
         let gone = async { while let Ok(Received::Data(_)) = l4.recv().await {} };
         let _ = tokio::time::timeout(HANGUP_WAIT, gone).await;
@@ -214,7 +214,7 @@ async fn run_phases(
     fwd: &ForwardHandle,
     phase: LinePhase,
     remote: &station::Id,
-    l4: &dyn Adapter,
+    l4: &mut Circuit,
     ledger: &mut Ledger,
     idle: Option<Duration>,
 ) -> Result<End, Error> {
@@ -281,7 +281,7 @@ async fn run_phases(
 async fn run_script_phase(
     remote: &station::Id,
     script_lines: &[String],
-    l4: &dyn Adapter,
+    l4: &mut Circuit,
     connector: &dyn Connector,
     started_at: Timestamp,
 ) -> Result<ScriptFlags, Error> {
@@ -343,14 +343,14 @@ async fn run_script_phase(
     }
 }
 
-async fn send_all(l4: &dyn Adapter, sends: Vec<Vec<u8>>) -> Result<(), Error> {
+async fn send_all(l4: &Circuit, sends: Vec<Vec<u8>>) -> Result<(), Error> {
     for data in sends {
         l4.send(bytes::Bytes::from(data)).await?;
     }
     Ok(())
 }
 
-async fn wait(l4: &dyn Adapter, seconds: u32, line_buf: &mut Vec<u8>) -> Result<(), Error> {
+async fn wait(l4: &mut Circuit, seconds: u32, line_buf: &mut Vec<u8>) -> Result<(), Error> {
     let over = sleep(Duration::from_secs(seconds.into()));
     tokio::pin!(over);
     loop {
@@ -386,7 +386,7 @@ async fn dispatch_fwd_actions(
     fwd: &ForwardHandle,
     actions: Vec<FwdAction>,
     remote: &station::Id,
-    l4: &dyn Adapter,
+    l4: &Circuit,
     ledger: &mut Ledger,
 ) -> Result<(), Error> {
     for action in actions {
@@ -455,7 +455,7 @@ mod tests {
     }
 
     /// Everything the partner reads until the session is closed.
-    async fn read_to_close(partner: &dyn Adapter) -> Vec<u8> {
+    async fn read_to_close(partner: &mut Circuit) -> Vec<u8> {
         let mut got = Vec::new();
         loop {
             match partner.recv().await {
@@ -468,14 +468,14 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_hang_up_during_a_pause_ends_the_script_at_once() {
-        let (ours, partner) = pair(4);
+        let (mut ours, partner) = pair(4);
         let script = ["C RELAY".to_owned(), "PAUSE 30".to_owned(), "C W1AW".to_owned()];
         let began = Instant::now();
         let remote = station::Id::parse("W1AW").unwrap();
         let phase = run_script_phase(
             &remote,
             &script,
-            &ours,
+            &mut ours,
             &Unattached,
             Timestamp::constant(12 * 3600, 0),
         );
@@ -486,13 +486,13 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_pause_keeps_what_the_link_says_for_the_next_wait() {
-        let (ours, partner) = pair(4);
+        let (mut ours, mut partner) = pair(4);
         let script = ["C RELAY".to_owned(), "PAUSE 30".to_owned(), "C W1AW".to_owned()];
         partner.send(Bytes::from_static(b"*** CONNECTED to W1AW\r")).await.unwrap();
         let flags = run_script_phase(
             &station::Id::parse("W1AW").unwrap(),
             &script,
-            &ours,
+            &mut ours,
             &Unattached,
             Timestamp::constant(12 * 3600, 0),
         )
@@ -505,7 +505,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_partners_ff_in_the_same_chunk_as_the_last_body_is_heard() {
-        let (ours, partner) = pair(8);
+        let (mut ours, mut partner) = pair(8);
         let (fwd, stored) = recording_forward();
         let remote = station::Id::parse("VK2DOT").unwrap();
         let partner = tokio::spawn(async move {
@@ -530,7 +530,7 @@ mod tests {
             .unwrap();
             chunk.extend_from_slice(b"FF\r");
             partner.send(Bytes::from(chunk)).await.unwrap();
-            read_to_close(&partner).await
+            read_to_close(&mut partner).await
         });
         let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(
             &ForwardRemoteConfig::default(),
@@ -539,12 +539,12 @@ mod tests {
 
         let end = tokio::time::timeout(
             Duration::from_secs(60),
-            run_phases(&fwd, phase, &remote, &ours, &mut Ledger::open(&[]), None),
+            run_phases(&fwd, phase, &remote, &mut ours, &mut Ledger::open(&[]), None),
         )
         .await
         .expect("the session must not wait for a line it already has")
         .unwrap();
-        hang_up(&ours, end).await;
+        hang_up(&mut ours, end).await;
         drop(fwd);
 
         assert_eq!(end, End::PartnerDisconnects);
@@ -554,7 +554,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn after_saying_fq_the_session_waits_for_the_partner_to_hang_up() {
-        let (ours, partner) = pair(4);
+        let (mut ours, partner) = pair(4);
         let t0 = tokio::time::Instant::now();
         let partner = tokio::spawn(async move {
             partner.send(bytes::Bytes::from_static(b"FQ\r")).await.unwrap();
@@ -562,7 +562,7 @@ mod tests {
             partner.disconnect();
         });
 
-        hang_up(&ours, End::PartnerDisconnects).await;
+        hang_up(&mut ours, End::PartnerDisconnects).await;
 
         assert_eq!(t0.elapsed(), Duration::from_secs(3));
         partner.await.unwrap();
@@ -570,10 +570,10 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_partner_that_never_hangs_up_is_given_up_on_after_thirty_seconds() {
-        let (ours, partner) = pair(4);
+        let (mut ours, mut partner) = pair(4);
         let t0 = tokio::time::Instant::now();
 
-        hang_up(&ours, End::PartnerDisconnects).await;
+        hang_up(&mut ours, End::PartnerDisconnects).await;
 
         assert_eq!(t0.elapsed(), Duration::from_secs(30));
         assert_eq!(partner.recv().await, Ok(Received::Closed(Close::normal())));
@@ -581,10 +581,10 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn on_the_partners_fq_the_session_hangs_up_at_once() {
-        let (ours, partner) = pair(4);
+        let (mut ours, mut partner) = pair(4);
         let t0 = tokio::time::Instant::now();
 
-        hang_up(&ours, End::Disconnect).await;
+        hang_up(&mut ours, End::Disconnect).await;
 
         assert_eq!(t0.elapsed(), Duration::ZERO);
         assert_eq!(partner.recv().await, Ok(Received::Closed(Close::normal())));

@@ -26,7 +26,7 @@ use usession::{
 use super::*;
 use crate::core::session::{Answered, Info, Router};
 use crate::core::transport as engine_seam;
-use crate::protocol::transport::{self, Received};
+use crate::protocol::transport::{self, Circuit, Received};
 use crate::types::config::services::{Address as ServiceAddress, ServicesConfig};
 
 /// What the engine greets a caller with, so a test can tell the
@@ -597,12 +597,12 @@ fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
 }
 
 /// A router that records the circuits that reached it.
-struct Recorder(mpsc::UnboundedSender<(Info, Arc<dyn Adapter>)>);
+struct Recorder(mpsc::UnboundedSender<(Info, Circuit)>);
 
 #[async_trait::async_trait]
 impl Router for Recorder {
-    async fn route(&self, info: Info, adapter: Arc<dyn Adapter>) -> Answered {
-        let _ = self.0.send((info, adapter));
+    async fn route(&self, info: Info, circuit: Circuit) -> Answered {
+        let _ = self.0.send((info, circuit));
         Answered::Transfer
     }
 }
@@ -709,7 +709,8 @@ async fn a_call_that_is_answered_moves_bytes_both_ways() {
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some("port1"))), &[1]);
     let engine = attach(double).await;
 
-    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
+    let mut circuit =
+        engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").circuit;
 
     // The endpoint is the first thing on the wire, and it says
     // everything the operator dialled.
@@ -745,7 +746,7 @@ async fn an_answered_call_reports_the_engines_circuit_and_the_port_it_settled_on
     let engine = attach(double).await;
 
     let opened = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered");
-    assert_eq!(opened.circuit, CircuitId(7));
+    assert_eq!(opened.id, CircuitId(7));
     assert_eq!(opened.port.as_deref(), Some("port2"));
 }
 
@@ -774,7 +775,8 @@ async fn a_circuit_the_engine_closes_says_why() {
         Double::new(Answer::Hangup(established("N7LEM", "VK2DOT", Some("port1")), close), &[1]);
     let engine = attach(double).await;
 
-    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
+    let mut circuit =
+        engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").circuit;
     assert_eq!(
         circuit.recv().await,
         Ok(Received::Closed(transport::Close {
@@ -791,7 +793,8 @@ async fn a_reset_on_a_circuit_is_read_as_one_and_the_circuit_goes_on() {
         Double::new(Answer::Interrupt(established("N7LEM", "VK2DOT", Some("port1")), reset), &[1]);
     let engine = attach(double).await;
 
-    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
+    let mut circuit =
+        engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").circuit;
     assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(GREETING))));
     assert_eq!(
         circuit.recv().await,
@@ -810,7 +813,8 @@ async fn a_reset_the_engine_does_not_explain_is_the_engine_failing() {
         Double::new(Answer::Interrupt(established("N7LEM", "VK2DOT", Some("port1")), reset), &[1]);
     let engine = attach(double).await;
 
-    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
+    let mut circuit =
+        engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").circuit;
     assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(GREETING))));
     assert_eq!(
         circuit.recv().await,
@@ -828,7 +832,7 @@ async fn a_reader_that_stops_reading_stops_the_writer() {
     let listening = double.listening.clone();
     let engine = attach(double).await;
 
-    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
+    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").circuit;
 
     // The engine is not reading, so the circuit's window closes and
     // the writer stops.  Nothing takes bytes on the engine's behalf
@@ -870,7 +874,8 @@ async fn a_session_that_stops_reading_stops_the_engine() {
     let talked = double.talked.clone();
     let engine = attach(double).await;
 
-    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
+    let mut circuit =
+        engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").circuit;
 
     tokio::time::sleep(Duration::from_millis(500)).await;
     let absorbed = talked.load(Ordering::Relaxed) as usize;
@@ -1170,7 +1175,8 @@ async fn an_attachment_that_listens_for_nothing_still_dials_out() {
     let (datagrams, _) = broadcast::channel(16);
     let engine = Attached::attach(&serve(double).await, Listeners::default(), monitor, datagrams);
 
-    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
+    let mut circuit =
+        engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").circuit;
     assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(GREETING))));
 
     // The engine was asked for its ports and dialled, and for no
@@ -1206,7 +1212,7 @@ async fn a_caller_reaches_the_router_at_the_address_it_dialled() {
     let (arrived, mut arrivals) = mpsc::unbounded_channel();
     engine.listen(Arc::new(Recorder(arrived)));
 
-    let (info, circuit) = tokio::time::timeout(Duration::from_secs(10), arrivals.recv())
+    let (info, mut circuit) = tokio::time::timeout(Duration::from_secs(10), arrivals.recv())
         .await
         .expect("a circuit reached the router")
         .expect("the recorder is still there");

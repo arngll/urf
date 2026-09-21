@@ -17,7 +17,7 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use crate::core::transport::{Address, CircuitId, Protocol};
-use crate::protocol::transport::Adapter;
+use crate::protocol::transport::Circuit;
 use crate::types::{config, netrom, station};
 
 /// An incoming session's addressing, passed to the [`Router`].
@@ -48,7 +48,7 @@ pub enum Answered {
 /// Selects the service for an incoming session.
 ///
 /// The protocol engine calls [`route`](Router::route) when a new
-/// session is accepted, handing over the connected [`Adapter`].  The
+/// session is accepted, handing over the connected [`Circuit`].  The
 /// implementation decides which handler runs the session, spawns it,
 /// and owns the session for its lifetime.
 #[async_trait::async_trait]
@@ -57,7 +57,7 @@ pub trait Router: Send + Sync + 'static {
     ///
     /// Awaited on the engine's task.  Implementations must not block;
     /// spawn any long-running work as a separate task.
-    async fn route(&self, info: Info, adapter: Arc<dyn Adapter>) -> Answered;
+    async fn route(&self, info: Info, circuit: Circuit) -> Answered;
 }
 
 // ── Destinations ─────────────────────────────────────────────────

@@ -235,7 +235,7 @@ impl Connector for Offering {
 pub struct Answering(
     pub  tokio::sync::mpsc::Sender<(
         crate::core::transport::Endpoint,
-        crate::protocol::transport::ChannelAdapter,
+        crate::protocol::transport::Circuit,
     )>,
 );
 
@@ -248,10 +248,10 @@ impl Connector for Answering {
         let (near, far) = crate::protocol::transport::pair(16);
         self.0.send((endpoint, far)).await.expect("the test holds the far end");
         Ok(crate::core::transport::Established {
-            circuit: crate::core::transport::CircuitId(9),
+            id: crate::core::transport::CircuitId(9),
             protocol: crate::core::transport::Protocol::Ax25,
             port: Some("vhf0".to_owned()),
-            adapter: Arc::new(near),
+            circuit: near,
         })
     }
 

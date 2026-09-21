@@ -8,13 +8,11 @@
 //! The mode handles exit commands (`/B`, `/BYE`) locally; all other
 //! input is forwarded as data with a trailing CR.
 
-use std::sync::Arc;
-
 use bytes::Bytes;
 
 use crate::core::sessions::Sessions;
 use crate::core::transport::CircuitId;
-use crate::protocol::transport::{self, Adapter, Close, Reason, Received, Reset};
+use crate::protocol::transport::{self, Circuit, Close, Reason, Received, Reset};
 use crate::types::keys::SessionKey;
 
 use crate::apps::session::State;
@@ -50,13 +48,13 @@ impl Drop for PlacedCall {
 /// `read_line`, and `/B` exits cleanly.  Data sent to the remote
 /// has a trailing CR appended (matching AX.25/NET/ROM convention).
 pub struct GatewayMode {
-    adapter: Arc<dyn Adapter>,
+    circuit: Circuit,
     placed: Option<PlacedCall>,
 }
 
 impl GatewayMode {
-    pub fn new(adapter: Arc<dyn Adapter>, placed: Option<PlacedCall>) -> Self {
-        Self { adapter, placed }
+    pub fn new(circuit: Circuit, placed: Option<PlacedCall>) -> Self {
+        Self { circuit, placed }
     }
 
     /// Relay phase: bidirectional data relay.
@@ -76,27 +74,27 @@ impl GatewayMode {
                             if trimmed.eq_ignore_ascii_case("/B")
                                 || trimmed.eq_ignore_ascii_case("/BYE")
                             {
-                                self.adapter.disconnect();
+                                self.circuit.disconnect();
                                 log::debug!("gateway relay: user /B → Node");
                                 return Some(Next::Node);
                             }
                             let mut data = line.to_vec();
                             data.push(b'\r');
-                            if self.adapter.send(Bytes::from(data)).await.is_err() {
+                            if self.circuit.send(Bytes::from(data)).await.is_err() {
                                 let _ = tty.send("Station gone\n").await;
                                 log::debug!("gateway relay: the circuit is gone → Node");
                                 return Some(Next::Node);
                             }
                         }
                         Err(e) => {
-                            self.adapter.disconnect();
+                            self.circuit.disconnect();
                             log::debug!("gateway relay: tty.read_line error: {e} → None");
                             return None;
                         }
                     }
                 }
 
-                received = self.adapter.recv() => {
+                received = self.circuit.recv() => {
                     match received {
                         Ok(Received::Data(data)) => {
                             if tty.send_bytes(&data).await.is_err() {
@@ -124,7 +122,7 @@ impl GatewayMode {
                 }
 
                 () = tokio::time::sleep_until(idle_deadline) => {
-                    self.adapter.disconnect();
+                    self.circuit.disconnect();
                     let _ = tty.send("Timeout\n").await;
                     log::debug!("gateway relay: idle timeout → Node");
                     return Some(Next::Node);
@@ -149,7 +147,7 @@ fn was_reset(reset: &Reset) -> String {
 impl Mode for GatewayMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
         if tty.send("Connected\n").await.is_err() {
-            self.adapter.disconnect();
+            self.circuit.disconnect();
             self.placed = None;
             return None;
         }
@@ -168,17 +166,17 @@ impl Mode for GatewayMode {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     use bytes::Bytes;
     use tokio::sync::mpsc;
+    use tokio_util::sync::CancellationToken;
 
     use super::*;
 
     use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
-    use crate::protocol::transport::{ResetReason, pair};
+    use crate::protocol::transport::{Reader, ResetReason, Sender, pair};
     use crate::types::station;
 
     fn id(s: &str) -> station::Id {
@@ -189,39 +187,23 @@ mod tests {
         State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"))
     }
 
-    struct Scripted {
-        received: tokio::sync::Mutex<mpsc::Receiver<Result<Received, transport::Error>>>,
-        sent: mpsc::Sender<Bytes>,
-        hung_up: AtomicBool,
-    }
+    struct Scripted(mpsc::Receiver<Result<Received, transport::Error>>);
 
     #[async_trait]
-    impl Adapter for Scripted {
-        async fn send(&self, data: Bytes) -> Result<(), transport::Error> {
-            self.sent.send(data).await.map_err(|_| transport::Error::Disconnected)
-        }
-
-        async fn recv(&self) -> Result<Received, transport::Error> {
-            let next = self.received.lock().await.recv().await;
-            next.unwrap_or(Err(transport::Error::Disconnected))
-        }
-
-        fn disconnect(&self) {
-            self.hung_up.store(true, Ordering::SeqCst);
+    impl Reader for Scripted {
+        async fn recv(&mut self) -> Result<Received, transport::Error> {
+            self.0.recv().await.unwrap_or(Err(transport::Error::Disconnected))
         }
     }
 
     type Script = mpsc::Sender<Result<Received, transport::Error>>;
 
-    fn scripted() -> (GatewayMode, Arc<Scripted>, Script, mpsc::Receiver<Bytes>) {
+    fn scripted() -> (GatewayMode, CancellationToken, Script, mpsc::Receiver<Bytes>) {
         let (script, received) = mpsc::channel(16);
         let (sent, collected) = mpsc::channel(16);
-        let far = Arc::new(Scripted {
-            received: tokio::sync::Mutex::new(received),
-            sent,
-            hung_up: AtomicBool::new(false),
-        });
-        (GatewayMode::new(far.clone(), None), far, script, collected)
+        let hung_up = CancellationToken::new();
+        let far = Circuit::new(Sender::new(sent, hung_up.clone()), Box::new(Scripted(received)));
+        (GatewayMode::new(far, None), hung_up, script, collected)
     }
 
     async fn after(millis: u64) {
@@ -231,7 +213,7 @@ mod tests {
     #[tokio::test]
     async fn slash_b_hangs_up_the_call_and_returns_to_the_node() {
         for bye in ["/B\r", "/bye\r"] {
-            let (mut mode, far, _script, _collected) = scripted();
+            let (mut mode, hung_up, _script, _collected) = scripted();
             let mut io = MockIo::new();
             let user = io.feed();
             tokio::spawn(async move {
@@ -242,7 +224,7 @@ mod tests {
 
             assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
             assert_eq!(io.take_output().await, ["Connected\n"]);
-            assert!(far.hung_up.load(Ordering::SeqCst));
+            assert!(hung_up.is_cancelled());
         }
     }
 
@@ -267,8 +249,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_pair_of_adapters_carries_the_relay_end_to_end() {
-        let (near, far) = pair(16);
-        let mut mode = GatewayMode::new(Arc::new(near), None);
+        let (near, mut far) = pair(16);
+        let mut mode = GatewayMode::new(near, None);
         let mut io = MockIo::new();
         let user = io.feed();
         tokio::spawn(async move {
@@ -343,12 +325,12 @@ mod tests {
 
     #[tokio::test]
     async fn the_caller_hanging_up_ends_the_call_and_the_session() {
-        let (mut mode, far, _script, _collected) = scripted();
+        let (mut mode, hung_up, _script, _collected) = scripted();
         let mut io = MockIo::with_input(vec![]);
         let mut state = test_state();
 
         assert_eq!(mode.run(io.tty(), &mut state).await, None);
-        assert!(far.hung_up.load(Ordering::SeqCst));
+        assert!(hung_up.is_cancelled());
     }
 
     /// A State whose idle timeout has already expired: a 1-second
@@ -365,14 +347,14 @@ mod tests {
     /// have their TCP connection closed.
     #[tokio::test]
     async fn an_idle_timeout_hangs_up_the_call_and_returns_to_the_node() {
-        let (mut mode, far, _script, _collected) = scripted();
+        let (mut mode, hung_up, _script, _collected) = scripted();
         let mut io = MockIo::new();
         let _user = io.feed();
         let mut state = expired_state();
 
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
         assert_eq!(io.take_output().await, ["Connected\n", "Timeout\n"]);
-        assert!(far.hung_up.load(Ordering::SeqCst));
+        assert!(hung_up.is_cancelled());
     }
 
     #[tokio::test]

@@ -169,9 +169,9 @@ async fn process_ws_message(
                 .await
             {
                 Ok(established) => {
-                    let adapter = established.adapter;
-                    let event_rx = crate::core::transport::spawn_event_shim(adapter.clone());
-                    let h = conn.open_session(adapter, event_rx, local, remote_id);
+                    let (sender, reader) = established.circuit.split();
+                    let event_rx = crate::core::transport::spawn_event_shim(reader);
+                    let h = conn.open_session(sender, event_rx, local, remote_id);
                     vec![RhpResponse::open_ok(id, h)]
                 }
                 Err(e) => {
@@ -186,7 +186,7 @@ async fn process_ws_message(
                 let bytes = data.as_bytes();
                 let mut ok = true;
                 for chunk in bytes.chunks(RHP_PACLEN) {
-                    if session.adapter.send(bytes::Bytes::from(chunk.to_vec())).await.is_err() {
+                    if session.sender.send(bytes::Bytes::from(chunk.to_vec())).await.is_err() {
                         ok = false;
                         break;
                     }
@@ -202,7 +202,7 @@ async fn process_ws_message(
 
         RhpRequest::Close { id, handle: h } => {
             if let Some(session) = conn.remove_session(h) {
-                session.adapter.disconnect();
+                session.sender.disconnect();
                 vec![RhpResponse::close_ok(id, h)]
             } else {
                 vec![RhpResponse::close_err(id, h, ERR_INVALID_HANDLE, "invalid handle")]

@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use crate::core::sessions::Sessions;
 use crate::core::transport::Protocol;
-use crate::protocol::transport::Adapter;
+use crate::protocol::transport::Circuit;
 use crate::types::keys::SessionKey;
 use crate::types::station;
 
@@ -33,7 +33,7 @@ pub async fn handle_radio_session(
     sessions: Sessions,
     session_key: SessionKey,
     remote: station::Id,
-    adapter: Arc<dyn Adapter>,
+    circuit: Circuit,
     node_id: station::Id,
     protocol: Protocol,
     initial: session::mode::Next,
@@ -42,7 +42,8 @@ pub async fn handle_radio_session(
     let state = session::State::from_key(remote, proven, node_id, session_key, &sessions);
 
     // Spawn TTY with radio network handle.
-    let network = io::RadioNetworkHandle::new(adapter.clone());
+    let (sender, reader) = circuit.split();
+    let network = io::RadioNetworkHandle::new(sender.clone());
     let terminal = matches!(protocol, Protocol::Telnet | Protocol::Ssh);
     let echo = terminal.then_some(tty::EchoPolicy::Character);
     let mode =
@@ -52,7 +53,7 @@ pub async fn handle_radio_session(
     let (tty_reader, tty_writer, feed_tx) = tty::spawn(tty_config, network);
 
     // Bridging task: SessionEvent → TTY feed channel.
-    tokio::spawn(io::radio_bridge(adapter.clone(), feed_tx));
+    tokio::spawn(io::radio_bridge(reader, feed_tx));
 
     // A clone of the write half in the registry is how anything else
     // says something to this session while it waits in a read.
@@ -67,7 +68,7 @@ pub async fn handle_radio_session(
 
     // Tear down the link.
     let _ = session.tty.flush().await;
-    adapter.disconnect();
+    sender.disconnect();
 }
 
 #[cfg(test)]
@@ -88,7 +89,7 @@ mod tests {
     use crate::protocol::abtp::framing;
     use crate::protocol::abtp::handshake::{self, Caller};
     use crate::protocol::transport::Delimited;
-    use crate::protocol::transport::{ChannelAdapter, Received, pair};
+    use crate::protocol::transport::{Circuit, Received, pair};
     use crate::types::abtp::Key;
     use crate::types::message;
     use bytes::{Bytes, BytesMut};
@@ -107,7 +108,7 @@ mod tests {
     async fn vk2dot(
         registered: Option<&str>,
         outcome: impl Fn() -> Result<message::Id, Rejection> + Send + 'static,
-    ) -> (ChannelAdapter, tokio::task::JoinHandle<()>, tokio::task::JoinHandle<Vec<Stored>>) {
+    ) -> (Circuit, tokio::task::JoinHandle<()>, tokio::task::JoinHandle<Vec<Stored>>) {
         let mut config = crate::test_util::test_config();
         config.station.id = id("VK2DOT");
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
@@ -158,7 +159,7 @@ mod tests {
                 _ts.sessions.clone(),
                 key,
                 id("N7LEM"),
-                Arc::new(near),
+                near,
                 id("VK2DOT"),
                 Protocol::Ax25,
                 Next::Abtp,
@@ -169,12 +170,12 @@ mod tests {
         (far, session, stored)
     }
 
-    async fn send(far: &ChannelAdapter, frame: Vec<u8>) {
+    async fn send(far: &Circuit, frame: Vec<u8>) {
         far.send(Bytes::from(framing::encode(&frame))).await.unwrap();
     }
 
     async fn next(
-        far: &ChannelAdapter,
+        far: &mut Circuit,
         decoder: &mut Delimited<framing::DecodeError>,
         buf: &mut BytesMut,
     ) -> Vec<u8> {
@@ -192,7 +193,7 @@ mod tests {
     /// N7LEM identifies itself with `password`: the session key, or
     /// what the answerer said instead.
     async fn identify(
-        far: &ChannelAdapter,
+        far: &mut Circuit,
         decoder: &mut Delimited<framing::DecodeError>,
         buf: &mut BytesMut,
         password: &str,
@@ -225,7 +226,7 @@ mod tests {
     /// Identify, send one message, and answer with what came back:
     /// the kind of the answer and the outbound steps it produced.
     async fn deliver_one(
-        far: &ChannelAdapter,
+        far: &mut Circuit,
         password: &str,
     ) -> Result<(frame::Kind, Vec<Step>), handshake::Error> {
         let mut decoder = framing::frames();
@@ -244,9 +245,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_abtp_caller_proves_its_password_and_its_message_is_stored() {
-        let (far, session, stored) = vk2dot(Some("s3cret"), || Ok(message::Id(3))).await;
+        let (mut far, session, stored) = vk2dot(Some("s3cret"), || Ok(message::Id(3))).await;
 
-        let (kind, steps) = deliver_one(&far, "s3cret").await.unwrap();
+        let (kind, steps) = deliver_one(&mut far, "s3cret").await.unwrap();
 
         assert_eq!(kind, frame::Kind::Ack);
         assert_eq!(steps, vec![Step::MarkForwarded(message::Id(1)), Step::Done]);
@@ -265,9 +266,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_wrong_password_is_refused_and_nothing_is_stored() {
-        let (far, session, stored) = vk2dot(Some("s3cret"), || Ok(message::Id(3))).await;
+        let (mut far, session, stored) = vk2dot(Some("s3cret"), || Ok(message::Id(3))).await;
 
-        let err = deliver_one(&far, "wrong").await.unwrap_err();
+        let err = deliver_one(&mut far, "wrong").await.unwrap_err();
 
         assert_eq!(err, handshake::Error::Refused("the caller's proof is wrong".into()));
         session.await.unwrap();
@@ -276,9 +277,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_caller_with_no_password_here_is_refused() {
-        let (far, session, stored) = vk2dot(None, || Ok(message::Id(3))).await;
+        let (mut far, session, stored) = vk2dot(None, || Ok(message::Id(3))).await;
 
-        let err = deliver_one(&far, "s3cret").await.unwrap_err();
+        let err = deliver_one(&mut far, "s3cret").await.unwrap_err();
 
         assert_eq!(err, handshake::Error::Refused("N7LEM has no password here".into()));
         session.await.unwrap();
@@ -287,10 +288,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_message_the_store_already_knows_is_acknowledged_too() {
-        let (far, session, _stored) =
+        let (mut far, session, _stored) =
             vk2dot(Some("s3cret"), || Err(Rejection::DuplicateBid("1_N7LEM".into()))).await;
 
-        let (kind, steps) = deliver_one(&far, "s3cret").await.unwrap();
+        let (kind, steps) = deliver_one(&mut far, "s3cret").await.unwrap();
 
         assert_eq!(kind, frame::Kind::Ack);
         assert_eq!(steps[0], Step::MarkForwarded(message::Id(1)));
@@ -300,12 +301,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_message_the_store_cannot_keep_is_refused_with_the_reason() {
-        let (far, session, _stored) = vk2dot(Some("s3cret"), || {
+        let (mut far, session, _stored) = vk2dot(Some("s3cret"), || {
             Err(Rejection::Store(crate::store::StoreError::Io(std::io::Error::other("disk full"))))
         })
         .await;
 
-        let (kind, steps) = deliver_one(&far, "s3cret").await.unwrap();
+        let (kind, steps) = deliver_one(&mut far, "s3cret").await.unwrap();
 
         assert_eq!(kind, frame::Kind::Nak);
         assert_eq!(

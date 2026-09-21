@@ -43,7 +43,7 @@ use usession::{
 use crate::core::monitor::MonitorFrame;
 use crate::core::session::{self, Destinations};
 use crate::core::transport::{self, CircuitId, Connector, Datagram, Endpoint, EngineError};
-use crate::protocol::transport::Adapter;
+use crate::protocol::transport::{Circuit, Sender};
 use crate::types::{arngll, config, netrom, port, station};
 
 /// How long to wait before the first attempt to attach again.
@@ -413,7 +413,10 @@ impl Attached {
             .map_err(|status| EngineError::Failed(status.message().to_owned()))?
             .into_inner();
         let established = circuit::opened(&mut stream).await?;
-        let circuit = circuit::Circuit::new(tx, stream, closed);
+        let circuit = Circuit::new(
+            Sender::new(tx, closed.clone()),
+            Box::new(circuit::Stream::new(stream, closed)),
+        );
         let port = address::settled_on(&established);
         let protocol = match address::spoken(&established) {
             Ok(protocol) => protocol,
@@ -423,10 +426,10 @@ impl Attached {
             }
         };
         Ok(transport::Established {
-            circuit: CircuitId(established.circuit_id),
+            id: CircuitId(established.circuit_id),
             protocol,
             port,
-            adapter: Arc::new(circuit),
+            circuit,
         })
     }
 }
@@ -836,7 +839,7 @@ fn called(station: &usession::Station) -> String {
 async fn take(
     mut sessions: Interface,
     listener: u64,
-) -> Result<(u64, Established, circuit::Circuit), EngineError> {
+) -> Result<(u64, Established, Circuit), EngineError> {
     let (tx, rx) = mpsc::channel(circuit::QUEUE);
     let closed = CancellationToken::new();
     let first = Inbound { message: Some(inbound::Message::Take(Take { listener })) };
@@ -846,7 +849,11 @@ async fn take(
         .map_err(|status| EngineError::Failed(status.message().to_owned()))?
         .into_inner();
     let established = circuit::opened(&mut stream).await?;
-    Ok((listener, established, circuit::Circuit::new(tx, stream, closed)))
+    let circuit = Circuit::new(
+        Sender::new(tx, closed.clone()),
+        Box::new(circuit::Stream::new(stream, closed)),
+    );
+    Ok((listener, established, circuit))
 }
 
 /// Hand an accepted circuit to the router.
@@ -857,14 +864,14 @@ async fn take(
 async fn arrived(
     router: &Arc<dyn session::Router>,
     established: &Established,
-    circuit: circuit::Circuit,
+    circuit: Circuit,
     service: Option<String>,
 ) {
     match session::Info::try_from(established) {
         Ok(mut info) => {
             info.service = service;
             log::info!("{} called {}", info.remote, info.local);
-            router.route(info, Arc::new(circuit)).await;
+            router.route(info, circuit).await;
         }
         Err(e) => {
             log::warn!("a circuit the engine accepted cannot be answered: {e}");

@@ -4,9 +4,9 @@
 //!
 //! Design: [session-wiring](/docs/design/session-wiring.md)
 //!
-//! The [`Adapter`] trait is implemented by transport tasks (AX.25
-//! connected-mode link, NET/ROM circuit, ARNGLL, etc.).  The session
-//! holds an `Arc<dyn Adapter>` and calls `send`/`recv` on it.
+//! A [`Circuit`] is given by the transport (an in-memory pair, the
+//! engine's gRPC stream).  The session owns it and calls `send`/`recv`
+//! on it.
 //!
 //! - `recv().await` — blocks until data, a reset or a close arrives
 //!   from the wire.
@@ -20,6 +20,8 @@
 //! flow control (RNR/RR) is driven by channel capacity.
 
 use bytes::Bytes;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 /// Transport error — why a transport operation failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,41 +121,89 @@ impl std::fmt::Display for Reason {
     }
 }
 
-/// Bridge between transport and session.
-///
-/// Implemented by the transport task (the link task struct for
-/// AX.25, the circuit task for NET/ROM, etc.).  The session holds
-/// `Arc<dyn Adapter>` and calls these methods.
-///
-/// `send` and `recv` are async — they block when the transport
-/// can't keep up (`send`) or when no data is available (`recv`).
-/// This gives natural flow control in both directions.
-#[async_trait::async_trait]
-pub trait Adapter: Send + Sync {
+#[derive(Clone)]
+pub struct Sender {
+    tx: mpsc::Sender<Bytes>,
+    closed: CancellationToken,
+}
+
+impl Sender {
+    pub fn new(tx: mpsc::Sender<Bytes>, closed: CancellationToken) -> Self {
+        Self { tx, closed }
+    }
+
     /// Send data toward the wire (session → transport).
     ///
     /// Blocks if the transport's input buffer is full (backpressure).
-    async fn send(&self, data: Bytes) -> Result<(), Error>;
+    pub async fn send(&self, data: Bytes) -> Result<(), Error> {
+        if self.closed.is_cancelled() {
+            return Err(Error::Disconnected);
+        }
+        tokio::select! {
+            () = self.closed.cancelled() => Err(Error::Disconnected),
+            sent = self.tx.send(data) => sent.map_err(|_| Error::Disconnected),
+        }
+    }
 
+    /// Tear down the connection.
+    pub fn disconnect(&self) {
+        self.closed.cancel();
+    }
+}
+
+#[async_trait::async_trait]
+pub trait Reader: Send + Sync {
     /// Receive data from the wire (transport → session).
     ///
     /// Returns `Ok(Received::Data)` when data arrives,
     /// `Ok(Received::Reset)` when the link beneath the conversation
     /// started over, `Ok(Received::Closed)` when the far end or the
     /// transport ended it, and `Err` when this side disconnected.
-    async fn recv(&self) -> Result<Received, Error>;
-
-    /// Tear down the connection.
-    fn disconnect(&self);
+    async fn recv(&mut self) -> Result<Received, Error>;
 }
 
-pub fn pump<IO>(circuit: std::sync::Arc<dyn Adapter>, io: IO)
+/// `send` and `recv` are async — they block when the transport
+/// can't keep up (`send`) or when no data is available (`recv`).
+/// This gives natural flow control in both directions.
+pub struct Circuit {
+    sender: Sender,
+    reader: Box<dyn Reader>,
+}
+
+impl Circuit {
+    pub fn new(sender: Sender, reader: Box<dyn Reader>) -> Self {
+        Self { sender, reader }
+    }
+
+    pub async fn send(&self, data: Bytes) -> Result<(), Error> {
+        self.sender.send(data).await
+    }
+
+    pub async fn recv(&mut self) -> Result<Received, Error> {
+        self.reader.recv().await
+    }
+
+    pub fn disconnect(&self) {
+        self.sender.disconnect();
+    }
+
+    pub fn sender(&self) -> Sender {
+        self.sender.clone()
+    }
+
+    pub fn split(self) -> (Sender, Box<dyn Reader>) {
+        (self.sender, self.reader)
+    }
+}
+
+pub fn pump<IO>(circuit: Circuit, io: IO)
 where
     IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
 {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let (mut from_io, mut to_io) = tokio::io::split(io);
-    let inbound = circuit.clone();
+    let (sender, mut reader) = circuit.split();
+    let inbound = sender.clone();
     tokio::spawn(async move {
         let mut chunk = vec![0u8; 16 * 1024];
         loop {
@@ -170,10 +220,10 @@ where
     });
     tokio::spawn(async move {
         loop {
-            match circuit.recv().await {
+            match reader.recv().await {
                 Ok(Received::Data(data)) => {
                     if to_io.write_all(&data).await.is_err() {
-                        circuit.disconnect();
+                        sender.disconnect();
                         break;
                     }
                 }
@@ -185,57 +235,44 @@ where
     });
 }
 
-/// Create a connected pair of in-memory adapters.
+/// Create a connected pair of in-memory circuits.
 ///
 /// Bytes sent on one endpoint arrive at the other.  `disconnect()`
 /// on either endpoint (or dropping it) ends the conversation: the
 /// peer's `recv` returns `Received::Closed` with [`Reason::Normal`]
 /// and further `send`s fail with [`Error::Disconnected`].  Used by
 /// tests and in-process loopback.
-pub fn pair(capacity: usize) -> (ChannelAdapter, ChannelAdapter) {
-    let (a_tx, b_rx) = tokio::sync::mpsc::channel(capacity);
-    let (b_tx, a_rx) = tokio::sync::mpsc::channel(capacity);
-    let closed = std::sync::Arc::new(tokio_util::sync::CancellationToken::new());
-    (
-        ChannelAdapter { tx: a_tx, rx: tokio::sync::Mutex::new(a_rx), closed: closed.clone() },
-        ChannelAdapter { tx: b_tx, rx: tokio::sync::Mutex::new(b_rx), closed },
-    )
+pub fn pair(capacity: usize) -> (Circuit, Circuit) {
+    let (a_tx, b_rx) = mpsc::channel(capacity);
+    let (b_tx, a_rx) = mpsc::channel(capacity);
+    let closed = CancellationToken::new();
+    let end = |tx, rx| {
+        Circuit::new(
+            Sender::new(tx, closed.clone()),
+            Box::new(ChannelReader { rx, closed: closed.clone() }),
+        )
+    };
+    (end(a_tx, a_rx), end(b_tx, b_rx))
 }
 
-/// An in-memory [`Adapter`] endpoint; see [`pair`].
-pub struct ChannelAdapter {
-    tx: tokio::sync::mpsc::Sender<Bytes>,
-    rx: tokio::sync::Mutex<tokio::sync::mpsc::Receiver<Bytes>>,
-    closed: std::sync::Arc<tokio_util::sync::CancellationToken>,
+/// The reading half of an in-memory circuit; see [`pair`].
+pub struct ChannelReader {
+    rx: mpsc::Receiver<Bytes>,
+    closed: CancellationToken,
 }
 
 #[async_trait::async_trait]
-impl Adapter for ChannelAdapter {
-    async fn send(&self, data: Bytes) -> Result<(), Error> {
-        if self.closed.is_cancelled() {
-            return Err(Error::Disconnected);
-        }
-        tokio::select! {
-            _ = self.closed.cancelled() => Err(Error::Disconnected),
-            sent = self.tx.send(data) => sent.map_err(|_| Error::Disconnected),
-        }
-    }
-
-    async fn recv(&self) -> Result<Received, Error> {
-        let mut rx = self.rx.lock().await;
+impl Reader for ChannelReader {
+    async fn recv(&mut self) -> Result<Received, Error> {
         let data = tokio::select! {
             biased;
-            data = rx.recv() => data,
-            _ = self.closed.cancelled() => rx.try_recv().ok(),
+            data = self.rx.recv() => data,
+            () = self.closed.cancelled() => self.rx.try_recv().ok(),
         };
         Ok(match data {
             Some(data) => Received::Data(data),
             None => Received::Closed(Close::normal()),
         })
-    }
-
-    fn disconnect(&self) {
-        self.closed.cancel();
     }
 }
 
@@ -302,7 +339,7 @@ mod channel_adapter_tests {
 
     #[tokio::test]
     async fn what_was_sent_before_hanging_up_is_still_read() {
-        let (a, b) = pair(4);
+        let (a, mut b) = pair(4);
         a.send(Bytes::from_static(b"goodbye")).await.unwrap();
         a.disconnect();
         assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"goodbye"))));
@@ -311,7 +348,7 @@ mod channel_adapter_tests {
 
     #[tokio::test]
     async fn pair_delivers_both_directions() {
-        let (a, b) = pair(4);
+        let (mut a, mut b) = pair(4);
         a.send(Bytes::from_static(b"ping")).await.unwrap();
         assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"ping"))));
         b.send(Bytes::from_static(b"pong")).await.unwrap();
@@ -320,7 +357,7 @@ mod channel_adapter_tests {
 
     #[tokio::test]
     async fn disconnect_ends_conversation() {
-        let (a, b) = pair(4);
+        let (a, mut b) = pair(4);
         a.disconnect();
         assert_eq!(b.recv().await, Ok(Received::Closed(Close::normal())));
         assert_eq!(a.send(Bytes::from_static(b"x")).await, Err(Error::Disconnected));
@@ -328,7 +365,7 @@ mod channel_adapter_tests {
 
     #[tokio::test]
     async fn dropped_peer_reads_as_clean_disconnect() {
-        let (a, b) = pair(4);
+        let (a, mut b) = pair(4);
         drop(a);
         assert_eq!(b.recv().await, Ok(Received::Closed(Close::normal())));
     }

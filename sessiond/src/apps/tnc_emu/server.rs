@@ -21,7 +21,7 @@ use crate::core::sessions::SessionEvent;
 use std::sync::Arc;
 
 use crate::core::transport::{Connector, spawn_event_shim};
-use crate::protocol::transport::Adapter;
+use crate::protocol::transport::Sender;
 use crate::types::config::tnc_emu::PortConfig;
 
 #[cfg(unix)]
@@ -93,8 +93,7 @@ async fn tnc_emu_loop(
     let mut session = Session::new(config.id, config.streams);
 
     // Stream index → (SessionKey, event_rx)
-    let mut active_sessions: HashMap<u8, (Arc<dyn Adapter>, mpsc::Receiver<SessionEvent>)> =
-        HashMap::new();
+    let mut active_sessions: HashMap<u8, (Sender, mpsc::Receiver<SessionEvent>)> = HashMap::new();
 
     // Send initial prompt
     // Safety: fd is valid for the lifetime of the async task (owned by async_fd).
@@ -145,7 +144,7 @@ async fn tnc_emu_loop(
 async fn dispatch_tnc_actions(
     fd: std::os::unix::io::RawFd,
     connector: &Arc<dyn Connector>,
-    sessions: &mut HashMap<u8, (Arc<dyn Adapter>, mpsc::Receiver<SessionEvent>)>,
+    sessions: &mut HashMap<u8, (Sender, mpsc::Receiver<SessionEvent>)>,
     actions: Vec<Action>,
 ) {
     for action in actions {
@@ -162,9 +161,9 @@ async fn dispatch_tnc_actions(
                 let endpoint = crate::core::transport::Endpoint::Netrom { dst, user };
                 match connector.connect(endpoint).await {
                     Ok(established) => {
-                        let adapter = established.adapter;
-                        let event_rx = spawn_event_shim(adapter.clone());
-                        sessions.insert(stream, (adapter, event_rx));
+                        let (sender, reader) = established.circuit.split();
+                        let event_rx = spawn_event_shim(reader);
+                        sessions.insert(stream, (sender, event_rx));
                     }
                     Err(e) => {
                         let msg = format!("*** CONNECT FAILED: {e}\r\ncmd: ");
@@ -173,13 +172,13 @@ async fn dispatch_tnc_actions(
                 }
             }
             Action::Disconnect { stream } => {
-                if let Some((adapter, _rx)) = sessions.remove(&stream) {
-                    adapter.disconnect();
+                if let Some((sender, _rx)) = sessions.remove(&stream) {
+                    sender.disconnect();
                 }
             }
             Action::SendData { stream, data } => {
-                if let Some((adapter, _)) = sessions.get(&stream) {
-                    let _ = adapter.send(bytes::Bytes::from(data)).await;
+                if let Some((sender, _)) = sessions.get(&stream) {
+                    let _ = sender.send(bytes::Bytes::from(data)).await;
                 }
             }
             Action::SendUnproto { data } => {
@@ -196,7 +195,7 @@ async fn dispatch_tnc_actions(
 async fn poll_tnc_sessions(
     fd: std::os::unix::io::RawFd,
     session: &mut Session,
-    active: &mut HashMap<u8, (Arc<dyn Adapter>, mpsc::Receiver<SessionEvent>)>,
+    active: &mut HashMap<u8, (Sender, mpsc::Receiver<SessionEvent>)>,
 ) {
     if active.is_empty() {
         // No sessions — park forever so tokio::select! picks PTY branch

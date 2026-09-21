@@ -4,32 +4,30 @@
 //!
 //! [`RadioNetworkHandle`] implements
 //! [`tty::NetworkHandle`], writing
-//! TTY output back to the radio link through the session's
-//! [`Adapter`].  `radio_bridge` reads inbound data from the
-//! adapter and feeds it into the TTY's feed channel.
-
-use std::sync::Arc;
+//! TTY output back to the radio link through the circuit's
+//! [`Sender`].  `radio_bridge` reads inbound data from its
+//! [`Reader`] and feeds it into the TTY's feed channel.
 
 use bytes::Bytes;
 use tokio::sync::mpsc;
 
 use crate::apps::tty;
-use crate::protocol::transport::{Adapter, Received};
+use crate::protocol::transport::{Reader, Received, Sender};
 
 /// TTY network handle for radio (AX.25 / NET/ROM) connections.
 pub struct RadioNetworkHandle {
-    adapter: Arc<dyn Adapter>,
+    sender: Sender,
 }
 
 impl RadioNetworkHandle {
-    pub fn new(adapter: Arc<dyn Adapter>) -> Self {
-        Self { adapter }
+    pub fn new(sender: Sender) -> Self {
+        Self { sender }
     }
 }
 
 impl tty::NetworkHandle for RadioNetworkHandle {
     async fn write(&mut self, data: &[u8]) {
-        let _ = self.adapter.send(Bytes::copy_from_slice(data)).await;
+        let _ = self.sender.send(Bytes::copy_from_slice(data)).await;
     }
 
     async fn flush(&mut self) {
@@ -41,14 +39,14 @@ impl tty::NetworkHandle for RadioNetworkHandle {
     }
 }
 
-/// Bridge inbound adapter data into the TTY task.
+/// Bridge inbound circuit data into the TTY task.
 ///
 /// Exits on disconnect or channel closure, which triggers TTY and
 /// session shutdown.
-pub(super) async fn radio_bridge(adapter: Arc<dyn Adapter>, feed_tx: mpsc::Sender<Bytes>) {
+pub(super) async fn radio_bridge(mut reader: Box<dyn Reader>, feed_tx: mpsc::Sender<Bytes>) {
     // Anything but data — a close or our own disconnect — ends the bridge.
     loop {
-        match adapter.recv().await {
+        match reader.recv().await {
             Ok(Received::Data(data)) => {
                 if feed_tx.send(data).await.is_err() {
                     break;
