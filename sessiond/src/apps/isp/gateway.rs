@@ -112,15 +112,35 @@ fn lines(io: Box<dyn Wire>) -> Lines {
     Framed::new(io, LinesCodec::new_with_max_length(MAX_ISP_LINE_LEN))
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{what} connect {addr}: {source}")]
+    Connect { what: &'static str, addr: String, source: std::io::Error },
+    #[error("{what} {host}: bytes arrived before the TLS handshake")]
+    EarlyBytes { what: &'static str, host: String },
+    #[error("{what} {host}: {source}")]
+    ServerName { what: &'static str, host: String, source: rustls_pki_types::InvalidDnsNameError },
+    #[error("{what} TLS to {host}: {source}")]
+    Tls { what: &'static str, host: String, source: std::io::Error },
+    #[error("{what} read: {source}")]
+    Read { what: &'static str, source: tokio_util::codec::LinesCodecError },
+    #[error("{what} write: {source}")]
+    Write { what: &'static str, source: std::io::Error },
+}
+
 async fn connect(
-    what: &str,
+    what: &'static str,
     host: &str,
     port: u16,
     security: Security,
     tls: &TlsConnector,
-) -> Result<Lines, String> {
+) -> Result<Lines, Error> {
     let addr = format!("{host}:{port}");
-    let tcp = TcpStream::connect(&addr).await.map_err(|e| format!("{what} connect {addr}: {e}"))?;
+    let tcp = TcpStream::connect(&addr).await.map_err(|source| Error::Connect {
+        what,
+        addr: addr.clone(),
+        source,
+    })?;
     let framed = lines(Box::new(tcp));
     match security {
         Security::Tls => start_tls(what, framed, host, tls).await,
@@ -129,23 +149,30 @@ async fn connect(
 }
 
 async fn start_tls(
-    what: &str,
+    what: &'static str,
     framed: Lines,
     host: &str,
     tls: &TlsConnector,
-) -> Result<Lines, String> {
+) -> Result<Lines, Error> {
     let parts = framed.into_parts();
     if !parts.read_buf.is_empty() {
-        return Err(format!("{what} {host}: bytes arrived before the TLS handshake"));
+        return Err(Error::EarlyBytes { what, host: host.to_owned() });
     }
-    let name = ServerName::try_from(host.to_string()).map_err(|e| format!("{what} {host}: {e}"))?;
-    let secured =
-        tls.connect(name, parts.io).await.map_err(|e| format!("{what} TLS to {host}: {e}"))?;
+    let name = ServerName::try_from(host.to_string()).map_err(|source| Error::ServerName {
+        what,
+        host: host.to_owned(),
+        source,
+    })?;
+    let secured = tls.connect(name, parts.io).await.map_err(|source| Error::Tls {
+        what,
+        host: host.to_owned(),
+        source,
+    })?;
     Ok(lines(Box::new(secured)))
 }
 
 /// Poll POP3 server and return received emails.
-async fn poll_pop3(config: &IspConfig, tls: &TlsConnector) -> Result<Vec<ReceivedEmail>, String> {
+async fn poll_pop3(config: &IspConfig, tls: &TlsConnector) -> Result<Vec<ReceivedEmail>, Error> {
     let mut framed =
         connect("POP3", &config.pop3_host, config.pop3_port, config.pop3_security, tls).await?;
     let mut client = Pop3Client::new(
@@ -158,7 +185,7 @@ async fn poll_pop3(config: &IspConfig, tls: &TlsConnector) -> Result<Vec<Receive
     loop {
         let line = match framed.next().await {
             Some(Ok(l)) => l,
-            Some(Err(e)) => return Err(format!("POP3 read: {e}")),
+            Some(Err(source)) => return Err(Error::Read { what: "POP3", source }),
             None => break,
         };
 
@@ -170,7 +197,7 @@ async fn poll_pop3(config: &IspConfig, tls: &TlsConnector) -> Result<Vec<Receive
                         .get_mut()
                         .write_all(cmd.as_bytes())
                         .await
-                        .map_err(|e| format!("POP3 write: {e}"))?;
+                        .map_err(|source| Error::Write { what: "POP3", source })?;
                 }
                 Pop3Action::StartTls => {
                     framed = start_tls("POP3", framed, &config.pop3_host, tls).await?;
@@ -423,7 +450,7 @@ async fn send_smtp(
     config: &IspConfig,
     outbound: &IspOutbound,
     tls: &TlsConnector,
-) -> Result<(), String> {
+) -> Result<(), Error> {
     let mut framed =
         connect("SMTP", &config.smtp_host, config.smtp_port, config.smtp_security, tls).await?;
     let mut client = SmtpClient::new(config.clone(), outbound.email.clone());
@@ -431,7 +458,7 @@ async fn send_smtp(
     loop {
         let line = match framed.next().await {
             Some(Ok(l)) => l,
-            Some(Err(e)) => return Err(format!("SMTP read: {e}")),
+            Some(Err(source)) => return Err(Error::Read { what: "SMTP", source }),
             None => break,
         };
 
@@ -443,7 +470,7 @@ async fn send_smtp(
                         .get_mut()
                         .write_all(cmd.as_bytes())
                         .await
-                        .map_err(|e| format!("SMTP write: {e}"))?;
+                        .map_err(|source| Error::Write { what: "SMTP", source })?;
                 }
                 SmtpAction::StartTls => {
                     framed = start_tls("SMTP", framed, &config.smtp_host, tls).await?;

@@ -109,13 +109,19 @@ pub async fn start_mqtt_bridge(
     })
 }
 
+#[derive(Debug, thiserror::Error)]
+enum Error {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
 /// Run the bridge loop until an error occurs.
 async fn run_bridge(
     config: &MqttConfig,
     monitor_tx: &broadcast::Sender<MonitorFrame>,
     node_id: &str,
     uptime: &mut u64,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<(), Error> {
     let client_id = format!("noded-{node_id}");
     let mut mqtt =
         MqttClient::connect(&config.host, config.port, &client_id, &config.user, &config.password)

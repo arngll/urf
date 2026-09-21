@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{CIRCUIT_QUEUE, Offer};
 use crate::apps::auth::AuthService;
-use crate::apps::telnet::codec::TelnetStream;
+use crate::apps::telnet::codec::{self, TelnetStream};
 use crate::apps::tls::TlsState;
 use crate::core::transport::Protocol;
 use crate::identity::Flags;
@@ -28,8 +28,6 @@ const LOGIN_PROMPT: &[u8] = b"user: ";
 const PASSWORD_PROMPT: &[u8] = b"password: ";
 
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(60);
-
-type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 pub(super) fn run(
     listener: TcpListener,
@@ -60,7 +58,10 @@ pub(super) fn run(
                 let outcome = match tls {
                     Some(tls) => match tls.acceptor().accept(stream).await {
                         Ok(stream) => caller(stream, remote, local, srp, &auth, &offers).await,
-                        Err(e) => Err(e.into()),
+                        Err(e) => {
+                            log::info!("telnet from {remote} on {local}: TLS handshake: {e}");
+                            return;
+                        }
                     },
                     None => caller(stream, remote, local, srp, &auth, &offers).await,
                 };
@@ -80,7 +81,7 @@ async fn caller<S>(
     srp: bool,
     auth: &AuthService,
     offers: &mpsc::Sender<Offer>,
-) -> Result<(), Failure>
+) -> Result<(), codec::Error>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -118,7 +119,7 @@ async fn login<S>(
     telnet: &mut TelnetStream<S>,
     auth: &AuthService,
     srp: bool,
-) -> Result<(station::Id, bool), Failure>
+) -> Result<(station::Id, bool), codec::Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -161,7 +162,7 @@ async fn srp_login<S>(
     telnet: &mut TelnetStream<S>,
     auth: &AuthService,
     operator: &crate::types::station::Callsign,
-) -> Result<bool, Failure>
+) -> Result<bool, codec::Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {

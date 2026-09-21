@@ -389,12 +389,20 @@ pub async fn start_smtp_server(
     Ok(join)
 }
 
+#[derive(Debug, thiserror::Error)]
+enum Error {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Line(#[from] tokio_util::codec::LinesCodecError),
+}
+
 async fn handle_smtp_connection<S>(
     stream: S,
     auth: &auth::AuthService,
     node_id: &station::Id,
     forward: Option<&ForwardHandle>,
-) -> Result<(), Box<dyn std::error::Error>>
+) -> Result<(), Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -436,7 +444,7 @@ async fn execute_smtp_actions<S>(
     auth: &auth::AuthService,
     node_id: &station::Id,
     forward: Option<&ForwardHandle>,
-) -> Result<(), Box<dyn std::error::Error>>
+) -> Result<(), Error>
 where
     S: AsyncWrite + Unpin,
 {

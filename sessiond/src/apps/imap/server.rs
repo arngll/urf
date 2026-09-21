@@ -81,17 +81,27 @@ pub async fn start_imap_server(
     Ok(join)
 }
 
+#[derive(Debug, thiserror::Error)]
+enum Error {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Imap(#[from] imap_next::stream::Error<imap_next::server::Error>),
+    #[error("greeting: {0}")]
+    Greeting(#[from] imap_next::imap_types::error::ValidationError),
+}
+
 async fn run_imap_session(
     mut stream: Stream,
     auth: &auth::AuthService,
     node_id: &station::Id,
     messages: &crate::store::message::Handle,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Error> {
     let node_id_str = node_id.to_string();
 
     let greeting = {
         let text = format!("{node_id_str} IMAP4rev1 ready");
-        let g = Greeting::ok(None, &text).map_err(|e| format!("greeting: {e:?}"))?;
+        let g = Greeting::ok(None, &text)?;
         g.into_static()
     };
 

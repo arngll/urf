@@ -22,9 +22,17 @@ use crate::identity::Verified;
 use crate::protocol::transport::{Adapter, ChannelAdapter, Received, pair};
 use crate::types::station;
 
-type Failure = Box<dyn std::error::Error + Send + Sync>;
+#[derive(Debug, thiserror::Error)]
+pub(super) enum HostKeyError {
+    #[error(transparent)]
+    Key(#[from] russh::keys::Error),
+    #[error(transparent)]
+    SshKey(#[from] russh::keys::ssh_key::Error),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
 
-pub(super) fn host_key(path: &str) -> Result<russh::keys::PrivateKey, Failure> {
+pub(super) fn host_key(path: &str) -> Result<russh::keys::PrivateKey, HostKeyError> {
     let path = std::path::Path::new(path);
     if !path.as_os_str().is_empty() && path.exists() {
         return Ok(russh::keys::load_secret_key(path, None)?);

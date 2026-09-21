@@ -91,12 +91,6 @@ impl From<std::io::Error> for Error {
     }
 }
 
-impl From<Box<dyn std::error::Error + Send + Sync>> for Error {
-    fn from(e: Box<dyn std::error::Error + Send + Sync>) -> Self {
-        Self::Io(e.to_string())
-    }
-}
-
 // ── Unified Session ────────────────────────────────────────────────
 
 /// Transport-agnostic session lifecycle wrapper.

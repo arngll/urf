@@ -18,6 +18,14 @@ use tokio_util::codec::{FramedRead, FramedWrite};
 
 use crate::apps::tty;
 
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("connection closed")]
+    Closed,
+    #[error(transparent)]
+    Telnet(#[from] nectar::error::TelnetError),
+}
+
 /// Maximum line length accepted from a telnet client.
 const MAX_LINE_LENGTH: usize = 4096;
 
@@ -60,7 +68,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
     }
 
     /// Send initial telnet negotiation: WILL ECHO + WILL SGA.
-    pub async fn negotiate(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn negotiate(&mut self) -> Result<(), Error> {
         self.writer.send(TelnetEvent::Will(TelnetOption::Echo)).await?;
         self.writer.send(TelnetEvent::Will(TelnetOption::SuppressGoAhead)).await?;
         Ok(())
@@ -71,10 +79,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
     /// Accepts `DO ECHO` and `DO SGA` (options the server offered via
     /// `WILL` during [`negotiate`](Self::negotiate)), updates echo state
     /// on `DONT ECHO`, and rejects any unsolicited option requests.
-    pub async fn handle_negotiation(
-        &mut self,
-        event: &TelnetEvent,
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn handle_negotiation(&mut self, event: &TelnetEvent) -> Result<(), Error> {
         match event {
             TelnetEvent::Do(TelnetOption::Echo) => self.echo = true,
             TelnetEvent::Dont(TelnetOption::Echo) => self.echo = false,
@@ -94,10 +99,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
     ///
     /// Characters are echoed back to the client when echo is active.
     /// Backspace (0x08, 0x7F) erases the last character.
-    pub async fn read_line(&mut self) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn read_line(&mut self) -> Result<String, Error> {
         self.line_buf.clear();
         loop {
-            let event = self.reader.next().await.ok_or("connection closed")??;
+            let event = self.reader.next().await.ok_or(Error::Closed)??;
 
             match event {
                 TelnetEvent::Character(ch) => {
@@ -114,12 +119,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
     }
 
     /// Read a password (no echo). Only sends CR+LF when the line completes.
-    pub async fn read_password(
-        &mut self,
-    ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn read_password(&mut self) -> Result<String, Error> {
         self.line_buf.clear();
         loop {
-            let event = self.reader.next().await.ok_or("connection closed")??;
+            let event = self.reader.next().await.ok_or(Error::Closed)??;
 
             match event {
                 TelnetEvent::Character(ch) => {
@@ -137,10 +140,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
     }
 
     /// Write raw bytes to the client without CR/LF conversion.
-    pub async fn write_raw(
-        &mut self,
-        data: &[u8],
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn write_raw(&mut self, data: &[u8]) -> Result<(), Error> {
         let msg = String::from_utf8_lossy(data).into_owned();
         self.writer.send(TelnetEvent::RawMessage(msg)).await?;
         Ok(())
@@ -157,7 +157,7 @@ pub async fn process_telnet_char<W>(
     line_buf: &mut Vec<u8>,
     echo: bool,
     writer: &mut W,
-) -> Result<Option<String>, Box<dyn std::error::Error + Send + Sync>>
+) -> Result<Option<String>, Error>
 where
     W: futures_util::Sink<TelnetEvent, Error = nectar::error::TelnetError> + Unpin,
 {

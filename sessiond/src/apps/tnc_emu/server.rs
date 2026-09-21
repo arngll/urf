@@ -118,6 +118,12 @@ pub fn start_tnc_emulator(
     Ok(())
 }
 
+#[derive(Debug, thiserror::Error)]
+enum Error {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
 /// Main async event loop for a TNC emulator instance.
 #[cfg(unix)]
 async fn tnc_emu_loop(
@@ -125,7 +131,7 @@ async fn tnc_emu_loop(
     config: Config,
     connector: Arc<dyn Connector>,
     node_id: station::Id,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Error> {
     let fd = master.as_raw_fd();
     let async_fd = AsyncFd::with_interest(master, Interest::READABLE)?;
 

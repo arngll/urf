@@ -78,13 +78,21 @@ pub async fn start_nntp_server(
     Ok(join)
 }
 
+#[derive(Debug, thiserror::Error)]
+enum Error {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Line(#[from] tokio_util::codec::LinesCodecError),
+}
+
 async fn handle_nntp_connection<S>(
     stream: S,
     auth: &auth::AuthService,
     node_id: &station::Id,
     messages: &crate::store::message::Handle,
     forward: Option<&ForwardHandle>,
-) -> Result<(), Box<dyn std::error::Error>>
+) -> Result<(), Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
