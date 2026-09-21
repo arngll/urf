@@ -12,6 +12,7 @@
 pub mod services;
 pub mod sessions;
 pub mod tnc;
+pub mod tnc_emu;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -137,27 +138,6 @@ impl Default for IspConfig {
             ampr_direct: false,
             remote_email: String::new(),
         }
-    }
-}
-
-/// TNC emulator port configuration.
-#[derive(Debug, Clone)]
-pub struct TncEmuPortConfig {
-    /// Whether this TNC emulator is enabled.
-    pub enabled: bool,
-    /// Emulation mode: "TNC2" or "DED" (WA8DED).
-    pub mode: String,
-    /// PTY device path (e.g. "/dev/ptmx" or a specific PTY).
-    pub pty_path: String,
-    /// Number of streams/channels.
-    pub streams: u8,
-    /// Station ID for TNC identification.
-    pub id: Option<station::Id>,
-}
-
-impl Default for TncEmuPortConfig {
-    fn default() -> Self {
-        Self { enabled: true, mode: "TNC2".into(), pty_path: String::new(), streams: 1, id: None }
     }
 }
 

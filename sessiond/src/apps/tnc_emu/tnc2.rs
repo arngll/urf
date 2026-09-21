@@ -5,6 +5,9 @@
 //! Implements the TNC2 command set for external software compatibility.
 //! Pure state machine with no I/O.
 
+use crate::types::config::tnc_emu::Streams;
+use crate::types::station;
+
 /// TNC operating mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
@@ -17,12 +20,12 @@ pub enum Mode {
 }
 
 /// Actions produced by the TNC2 session.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// Send text to the PTY (back to the user/application).
     Output(Vec<u8>),
     /// Initiate a connection to a remote station.
-    Connect { stream: u8, call: String },
+    Connect { stream: u8, dst: station::Id, user: station::Id },
     /// Disconnect the current stream.
     Disconnect { stream: u8 },
     /// Send data on the current stream.
@@ -35,7 +38,7 @@ pub enum Action {
 pub struct Session {
     mode: Mode,
     /// MYCALL setting.
-    my_id: String,
+    my_id: station::Id,
     /// Number of streams (1..=26, mapped to A..Z).
     num_streams: u8,
     /// Current stream (0-based).
@@ -51,7 +54,7 @@ pub struct Session {
     /// UNPROTO destination.
     unproto_dest: String,
     /// Per-stream callsign.
-    stream_calls: Vec<String>,
+    stream_calls: Vec<Option<station::Id>>,
     /// Per-stream connected state.
     stream_connected: Vec<bool>,
     /// Line buffer for command/converse mode.
@@ -59,19 +62,19 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(my_id: &str, num_streams: u8) -> Self {
-        let num = num_streams.clamp(1, 26) as usize;
+    pub fn new(my_id: station::Id, streams: Streams) -> Self {
+        let num = usize::from(streams.get());
         Self {
             mode: Mode::Command,
-            my_id: my_id.to_uppercase(),
-            num_streams: num as u8,
+            my_id,
+            num_streams: streams.get(),
             current_stream: 0,
             paclen: 236,
             stream_switch_char: b'|',
             echo: true,
             monitor: false,
             unproto_dest: "CQ".into(),
-            stream_calls: vec![String::new(); num],
+            stream_calls: vec![None; num],
             stream_connected: vec![false; num],
             line_buf: Vec::new(),
         }
@@ -195,14 +198,21 @@ impl Session {
     }
 
     fn cmd_connect(&mut self, args: &str) -> Vec<Action> {
-        if args.is_empty() {
+        let Some(call) = args.split_whitespace().next() else {
             return vec![Action::Output(b"?Need callsign\r\ncmd: ".to_vec())];
-        }
-        let call = args.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
-        self.stream_calls[self.current_stream as usize] = call.clone();
+        };
+        let dst = match station::Id::parse(&call.to_ascii_uppercase()) {
+            Ok(dst) => dst,
+            Err(e) => {
+                return vec![Action::Output(
+                    format!("*** BAD DEST CALL: {e}\r\ncmd: ").into_bytes(),
+                )];
+            }
+        };
+        self.stream_calls[self.current_stream as usize] = Some(dst.clone());
         vec![
-            Action::Output(format!("*** CONNECTING to {call}\r\n").into_bytes()),
-            Action::Connect { stream: self.current_stream, call },
+            Action::Output(format!("*** CONNECTING to {dst}\r\n").into_bytes()),
+            Action::Connect { stream: self.current_stream, dst, user: self.my_id.clone() },
         ]
     }
 
@@ -221,10 +231,14 @@ impl Session {
 
     fn cmd_mycall(&mut self, args: &str) -> String {
         if args.is_empty() {
-            format!("MYCALL {}\r\n", self.my_id)
-        } else {
-            self.my_id = args.to_ascii_uppercase();
-            String::new()
+            return format!("MYCALL {}\r\n", self.my_id);
+        }
+        match station::Id::parse(&args.to_ascii_uppercase()) {
+            Ok(id) => {
+                self.my_id = id;
+                String::new()
+            }
+            Err(e) => format!("?Bad callsign: {e}\r\n"),
         }
     }
 
@@ -272,10 +286,14 @@ impl Session {
             return "?Stream error\r\n".into();
         }
         if args.is_empty() {
-            format!("STREAMCALL {}\r\n", self.stream_calls[s])
-        } else {
-            self.stream_calls[s] = args.to_ascii_uppercase();
-            String::new()
+            return format!("STREAMCALL {}\r\n", shown(&self.stream_calls[s]));
+        }
+        match station::Id::parse(&args.to_ascii_uppercase()) {
+            Ok(id) => {
+                self.stream_calls[s] = Some(id);
+                String::new()
+            }
+            Err(e) => format!("?Bad callsign: {e}\r\n"),
         }
     }
 
@@ -298,7 +316,7 @@ impl Session {
         for i in 0..self.num_streams as usize {
             let ch = (b'A' + i as u8) as char;
             let state = if self.stream_connected[i] { "CONNECTED" } else { "DISCONNECTED" };
-            out.push_str(&format!("{}: {} {}\r\n", ch, state, self.stream_calls[i]));
+            out.push_str(&format!("{}: {} {}\r\n", ch, state, shown(&self.stream_calls[i])));
         }
         out
     }
@@ -306,7 +324,7 @@ impl Session {
     fn cmd_reset(&mut self) -> String {
         for i in 0..self.num_streams as usize {
             self.stream_connected[i] = false;
-            self.stream_calls[i].clear();
+            self.stream_calls[i] = None;
         }
         "TNC reset\r\n".into()
     }
@@ -316,7 +334,7 @@ impl Session {
         if (stream as usize) < self.stream_connected.len() {
             self.stream_connected[stream as usize] = true;
         }
-        let call = self.stream_calls.get(stream as usize).cloned().unwrap_or_default();
+        let call = self.stream_calls.get(stream as usize).map_or_else(String::new, shown);
         vec![Action::Output(format!("*** CONNECTED to {call}\r\n").into_bytes())]
     }
 
@@ -339,12 +357,20 @@ impl Session {
     }
 }
 
+fn shown(call: &Option<station::Id>) -> String {
+    call.as_ref().map(ToString::to_string).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn id(s: &str) -> station::Id {
+        station::Id::parse(s).unwrap()
+    }
+
     fn make_session() -> Session {
-        Session::new("N7LEM", 4)
+        Session::new(id("N7LEM"), Streams::new(4).unwrap())
     }
 
     /// Collect all Output actions into a single byte vector.
@@ -383,10 +409,41 @@ mod tests {
     #[test]
     fn connect_command() {
         let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
         let actions = s.process_input(b"C VK2DOT\r");
-        assert!(
-            actions.iter().any(|a| matches!(a, Action::Connect { call, .. } if call == "VK2DOT"))
+        assert_eq!(
+            actions,
+            [
+                Action::Output(b"*** CONNECTING to VK2DOT\r\n".to_vec()),
+                Action::Connect { stream: 0, dst: id("VK2DOT"), user: id("N7LEM") },
+            ]
         );
+    }
+
+    #[test]
+    fn connect_to_a_bad_callsign_is_refused_at_the_prompt() {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        let actions = s.process_input(b"C 1234567890\r");
+        let reason = station::Id::parse("1234567890").unwrap_err();
+        assert_eq!(
+            actions,
+            [Action::Output(format!("*** BAD DEST CALL: {reason}\r\ncmd: ").into_bytes())]
+        );
+    }
+
+    #[test]
+    fn mycall_must_be_a_callsign() {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        let actions = s.process_input(b"MYCALL 1234567890\r");
+        let reason = station::Id::parse("1234567890").unwrap_err();
+        assert_eq!(
+            collect_output(&actions),
+            format!("?Bad callsign: {reason}\r\ncmd: ").into_bytes()
+        );
+        let actions = s.process_input(b"MYCALL\r");
+        assert_eq!(collect_output(&actions), b"MYCALL N7LEM\r\ncmd: ");
     }
 
     #[test]
@@ -499,7 +556,7 @@ mod tests {
     #[test]
     fn on_connected() {
         let mut s = make_session();
-        s.stream_calls[0] = "VK2DOT".into();
+        s.stream_calls[0] = Some(id("VK2DOT"));
         let actions = s.on_connected(0);
         let output = collect_output(&actions);
         assert!(String::from_utf8_lossy(&output).contains("CONNECTED"));

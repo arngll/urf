@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::types::config::{
-    self, IspConfig, MailConfig, StationConfig, StorageConfig, TelemetryConfig, TncEmuPortConfig,
+    self, IspConfig, MailConfig, StationConfig, StorageConfig, TelemetryConfig,
 };
 
 // ── Error ───────────────────────────────────────────────────────────
@@ -549,7 +549,7 @@ pub struct Config {
     pub isp: IspConfig,
 
     /// TNC emulator port configurations.
-    pub tnc_emu: Vec<TncEmuPortConfig>,
+    pub tnc_emu: Vec<config::tnc_emu::PortConfig>,
 }
 
 impl Config {

@@ -158,19 +158,9 @@ async fn main() -> anyhow::Result<()> {
         None => Arc::new(Unattached),
     };
 
-    for tnc_config in &sc.tnc_emu {
-        let cfg = usrv::apps::tnc_emu::server::Config::from(tnc_config);
-        match usrv::apps::tnc_emu::server::start_tnc_emulator(cfg, connector.clone(), my_id.clone())
-        {
-            Ok(()) if tnc_config.enabled => {
-                log::info!(
-                    "TNC emulator started: mode={}, pty={}",
-                    tnc_config.mode,
-                    tnc_config.pty_path
-                );
-            }
-            Ok(()) => {}
-            Err(e) => log::error!("TNC emulator failed to start: {e}"),
+    for tnc in &sc.tnc_emu {
+        if let Err(e) = usrv::apps::tnc_emu::server::start_tnc_emulator(tnc, connector.clone()) {
+            log::error!("TNC emulator failed to start: {e}");
         }
     }
 

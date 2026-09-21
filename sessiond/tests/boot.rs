@@ -258,7 +258,7 @@ station {
     id "N7LEM"
 }
 tnc_emu_port {
-    mode "TNC2"
+    id "N7LEM-7"
     pty_path "/tmp/unused-tnc"
 }
 "#,
@@ -268,7 +268,7 @@ tnc_emu_port {
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "station: N7LEM\ntnc: not attached\ntnc_emu: TNC2 on /tmp/unused-tnc (streams 1)\n"
+        "station: N7LEM\ntnc: not attached\ntnc_emu: N7LEM-7 on /tmp/unused-tnc (streams 1)\n"
     );
 }
 
@@ -304,7 +304,7 @@ fn the_reference_config_passes_check() {
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "station: N7LEM\ntnc: http://127.0.0.1:9100\nsessions: unix /run/usrv/sessions.sock\ntnc_emu: TNC2 on /dev/tnc0 (streams 4)\n"
+        "station: N7LEM\ntnc: http://127.0.0.1:9100\nsessions: unix /run/usrv/sessions.sock\ntnc_emu: N7LEM-7 on /dev/tnc0 (streams 4)\n"
     );
 }
 

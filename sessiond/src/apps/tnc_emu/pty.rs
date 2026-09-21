@@ -10,7 +10,7 @@
 #[derive(Debug, Clone)]
 pub struct PtyConfig {
     /// Path where the slave PTY symlink should be created.
-    pub symlink_path: String,
+    pub symlink_path: std::path::PathBuf,
 }
 
 /// Open a PTY master and create a symlink to the slave device.
@@ -34,11 +34,9 @@ pub fn open_pty(config: &PtyConfig) -> std::io::Result<nix::pty::PtyMaster> {
     // Get slave path and create symlink.
     let slave_path = slave_name(&master)?;
 
-    if !config.symlink_path.is_empty() {
-        let _ = std::fs::remove_file(&config.symlink_path);
-        std::os::unix::fs::symlink(&slave_path, &config.symlink_path)?;
-        log::info!("TNC PTY: {} -> {}", config.symlink_path, slave_path);
-    }
+    let _ = std::fs::remove_file(&config.symlink_path);
+    std::os::unix::fs::symlink(&slave_path, &config.symlink_path)?;
+    log::info!("TNC PTY: {} -> {}", config.symlink_path.display(), slave_path);
 
     Ok(master)
 }

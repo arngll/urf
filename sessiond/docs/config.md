@@ -26,7 +26,6 @@ telemetry {
     log_filter "info"
 }
 tnc_emu_port {
-    mode "TNC2"
     pty_path "/dev/tnc0"
     streams 4
     id "N7LEM-7"
@@ -215,10 +214,9 @@ One block per emulated TNC.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `tnc_emu_port.enabled` | bool | `#true` | `#false` keeps the block but does not start it. |
-| `tnc_emu_port.mode` | string | `"TNC2"` | `"TNC2"` or `"DED"` (WA8DED hostmode). |
-| `tnc_emu_port.pty_path` | path | `""` | The PTY to present the TNC on. |
-| `tnc_emu_port.streams` | integer 0–255 | `1` | How many channels the TNC offers. |
-| `tnc_emu_port.id` | station ID | none | The station ID the emulated TNC identifies as. |
+| `tnc_emu_port.pty_path` | path | required | The PTY to present the TNC on. |
+| `tnc_emu_port.streams` | integer 1–26 | `1` | How many channels the TNC offers. |
+| `tnc_emu_port.id` | station ID | required | The station ID the emulated TNC identifies as. |
 
 ## `services` (noded)
 

@@ -158,7 +158,12 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
         out.push(format!("mqtt: {}:{}", mqtt.host, mqtt.port));
     }
     for tnc in sc.tnc_emu.iter().filter(|t| t.enabled) {
-        out.push(format!("tnc_emu: {} on {} (streams {})", tnc.mode, tnc.pty_path, tnc.streams));
+        out.push(format!(
+            "tnc_emu: {} on {} (streams {})",
+            tnc.id,
+            tnc.pty_path.display(),
+            tnc.streams
+        ));
     }
     if sc.services.as_ref().is_some_and(|s| s.upnp.is_some()) {
         out.push("upnp: on".to_string());
@@ -383,7 +388,7 @@ services {
             r#"
 station { id "N7LEM" }
 tnc_emu_port {
-    mode "DED"
+    id "N7LEM-7"
     pty_path "/dev/ptmx"
     streams 4
 }
@@ -391,7 +396,7 @@ tnc_emu_port {
         );
         assert_eq!(
             got,
-            ["station: N7LEM", "tnc: not attached", "tnc_emu: DED on /dev/ptmx (streams 4)"]
+            ["station: N7LEM", "tnc: not attached", "tnc_emu: N7LEM-7 on /dev/ptmx (streams 4)"]
         );
     }
 }

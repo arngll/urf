@@ -282,7 +282,6 @@ static TNC_EMU: Section = Section {
     name: "tnc_emu_port",
     keys: &[
         key("enabled", Type::Value),
-        key("mode", Type::Value),
         key("pty_path", Type::Value),
         key("streams", Type::Value),
         key("id", Type::Value),
