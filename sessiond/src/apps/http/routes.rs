@@ -10,7 +10,7 @@ use axum::extract::{Extension, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
-use maud::{PreEscaped, html};
+use maud::{Markup, html};
 use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
 
@@ -76,36 +76,34 @@ pub fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>) -> Ro
         .with_state(state)
 }
 
-async fn handle_index(State(state): State<HttpState>) -> Result<impl IntoResponse, StatusCode> {
+async fn handle_index(State(state): State<HttpState>) -> Markup {
     let session_count = state.engine.sessions.view().len();
     let alias = state.station.my_alias.clone();
     let call = state.station.my_id.to_string();
     let engine = state.engine.connector.status().await;
-    let page = pages::page_index(&alias, &call, session_count, engine.as_ref());
-    Ok(PreEscaped(page.into_string()).into_response())
+    pages::page_index(&alias, &call, session_count, engine.as_ref())
 }
 
-async fn handle_users(State(state): State<HttpState>) -> Result<impl IntoResponse, StatusCode> {
+async fn handle_users(State(state): State<HttpState>) -> Markup {
     let sessions = state.engine.sessions.view().snapshot();
     let call = state.station.my_id.to_string();
-    Ok(PreEscaped(pages::page_users(&call, &sessions).into_string()).into_response())
+    pages::page_users(&call, &sessions)
 }
 
-async fn handle_mheard(State(state): State<HttpState>) -> Result<impl IntoResponse, StatusCode> {
+async fn handle_mheard(State(state): State<HttpState>) -> Markup {
     let call = state.station.my_id.to_string();
-    Ok(PreEscaped(pages::page_mheard(&state.stores.mheard, &call).into_string()).into_response())
+    pages::page_mheard(&state.stores.mheard, &call)
 }
 
-async fn handle_stats(State(state): State<HttpState>) -> Result<impl IntoResponse, StatusCode> {
+async fn handle_stats(State(state): State<HttpState>) -> Markup {
     let session_count = state.engine.sessions.view().len();
     let alias = state.station.my_alias.clone();
     let uptime_secs = state.uptime().as_secs();
     let call = state.station.my_id.to_string();
-    Ok(PreEscaped(pages::page_stats(&alias, uptime_secs, &call, session_count).into_string())
-        .into_response())
+    pages::page_stats(&alias, uptime_secs, &call, session_count)
 }
 
-async fn handle_mail(State(state): State<HttpState>) -> Result<impl IntoResponse, StatusCode> {
+async fn handle_mail(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
     let call = state.station.my_id.to_string();
     let headers = state.stores.messages.all_headers().map_err(|e| {
         log::error!("store error: {e}");
@@ -125,15 +123,15 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<impl IntoResponse
             status: h.status().to_string(),
         })
         .collect();
-    Ok(PreEscaped(pages::page_mail(&call, &messages).into_string()).into_response())
+    Ok(pages::page_mail(&call, &messages))
 }
 
-async fn handle_wp(State(state): State<HttpState>) -> Result<impl IntoResponse, StatusCode> {
+async fn handle_wp(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
     let call = state.station.my_id.to_string();
-    let store_result: Result<String, StoreError> = (|| {
+    let store_result: Result<Markup, StoreError> = (|| {
         let enabled = state.stores.wp.enabled()?;
         if !enabled {
-            return Ok(pages::page_wp(&call, false, &[]).into_string());
+            return Ok(pages::page_wp(&call, false, &[]));
         }
         let mut records = state.stores.wp.all_records()?;
         records.sort_by(|a, b| a.callsign.cmp(&b.callsign));
@@ -148,10 +146,10 @@ async fn handle_wp(State(state): State<HttpState>) -> Result<impl IntoResponse, 
                 seen_count: rec.seen_count as u32,
             })
             .collect();
-        Ok(pages::page_wp(&call, true, &entries).into_string())
+        Ok(pages::page_wp(&call, true, &entries))
     })();
     match store_result {
-        Ok(html) => Ok(PreEscaped(html).into_response()),
+        Ok(page) => Ok(page),
         Err(e) => {
             log::error!("store error: {e}");
             Err(StatusCode::INTERNAL_SERVER_ERROR)
@@ -159,7 +157,7 @@ async fn handle_wp(State(state): State<HttpState>) -> Result<impl IntoResponse, 
     }
 }
 
-async fn handle_profiles(State(state): State<HttpState>) -> Result<impl IntoResponse, StatusCode> {
+async fn handle_profiles(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
     let call = state.station.my_id.to_string();
     let mut all_profiles = state.stores.profiles.all_profiles().map_err(|e| {
         log::error!("store error: {e}");
@@ -176,15 +174,13 @@ async fn handle_profiles(State(state): State<HttpState>) -> Result<impl IntoResp
             zip: p.zip.clone(),
         })
         .collect();
-    Ok(PreEscaped(pages::page_profiles(&call, &entries).into_string()).into_response())
+    Ok(pages::page_profiles(&call, &entries))
 }
 
-async fn handle_aprs(State(state): State<HttpState>) -> Result<impl IntoResponse, StatusCode> {
+async fn handle_aprs(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
     let call = state.station.my_id.to_string();
     let Some(ref aprs) = state.services.aprs else {
-        let body = html! { p { "APRS is not enabled" } };
-        let html = pages::page_aprs(&call, body).into_string();
-        return Ok(PreEscaped(html).into_response());
+        return Ok(aprs_not_enabled(&call));
     };
 
     let overview = aprs.query_overview().await.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
@@ -198,11 +194,15 @@ async fn handle_aprs(State(state): State<HttpState>) -> Result<impl IntoResponse
             comment: e.comment,
         })
         .collect();
-    let html = pages::page_aprs_overview(&call, &entries).into_string();
-    Ok(PreEscaped(html).into_response())
+    Ok(pages::page_aprs_overview(&call, &entries))
 }
 
-async fn handle_monitor(State(state): State<HttpState>) -> Result<impl IntoResponse, StatusCode> {
+/// The APRS page when there is no APRS service.
+fn aprs_not_enabled(call: &str) -> Markup {
+    pages::page_aprs(call, html! { p { "APRS is not enabled" } })
+}
+
+async fn handle_monitor(State(state): State<HttpState>) -> Markup {
     let call = state.station.my_id.to_string();
     let recent = state.station.monitor_log.lock().unwrap();
     let entries: Vec<pages::MonitorEntry> = recent
@@ -220,7 +220,7 @@ async fn handle_monitor(State(state): State<HttpState>) -> Result<impl IntoRespo
             detail: frame.full_text.clone(),
         })
         .collect();
-    Ok(PreEscaped(pages::page_monitor(&call, &entries).into_string()).into_response())
+    pages::page_monitor(&call, &entries)
 }
 
 // ---------------------------------------------------------------------------
@@ -228,13 +228,10 @@ async fn handle_monitor(State(state): State<HttpState>) -> Result<impl IntoRespo
 // ---------------------------------------------------------------------------
 
 /// GET /chat/ -- room list page.
-async fn handle_chat_rooms(
-    State(state): State<HttpState>,
-) -> Result<impl IntoResponse, StatusCode> {
+async fn handle_chat_rooms(State(state): State<HttpState>) -> Markup {
     let call = state.station.my_id.to_string();
     let Some(ref chat) = state.services.chat else {
-        let html = pages::page_chat_rooms(&call, false, &[], 0).into_string();
-        return Ok(PreEscaped(html).into_response());
+        return pages::page_chat_rooms(&call, false, &[], 0);
     };
 
     let rooms = chat.query_rooms().await;
@@ -243,8 +240,7 @@ async fn handle_chat_rooms(
         .iter()
         .map(|(name, count)| pages::ChatRoomEntry { name: name.clone(), user_count: *count })
         .collect();
-    let html = pages::page_chat_rooms(&call, true, &entries, total_users).into_string();
-    Ok(PreEscaped(html).into_response())
+    pages::page_chat_rooms(&call, true, &entries, total_users)
 }
 
 /// Query parameters for chat messages.
@@ -258,14 +254,13 @@ struct ChatMessagesQuery {
 async fn handle_chat_messages(
     State(state): State<HttpState>,
     Query(params): Query<ChatMessagesQuery>,
-) -> Result<impl IntoResponse, StatusCode> {
+) -> Markup {
     let call = state.station.my_id.to_string();
     let room = params.room;
     let display_room = if room.is_empty() { "Main" } else { &room };
 
     let Some(ref chat) = state.services.chat else {
-        let html = pages::page_chat_messages(&call, display_room, false, &[]).into_string();
-        return Ok(PreEscaped(html).into_response());
+        return pages::page_chat_messages(&call, display_room, false, &[]);
     };
 
     let topic_filter = if room.is_empty() || room.eq_ignore_ascii_case("Main") {
@@ -282,8 +277,7 @@ async fn handle_chat_messages(
         .map(|msg| pages::ChatMessageEntry { formatted: msg.formatted.clone() })
         .collect();
 
-    let html = pages::page_chat_messages(&call, display_room, true, &entries).into_string();
-    Ok(PreEscaped(html).into_response())
+    pages::page_chat_messages(&call, display_room, true, &entries)
 }
 
 /// Form data for sending a chat message.
@@ -332,10 +326,10 @@ async fn handle_chat_send(
     Ok(axum::response::Redirect::to(&redirect_url))
 }
 
-async fn handle_streams(State(state): State<HttpState>) -> Result<impl IntoResponse, StatusCode> {
+async fn handle_streams(State(state): State<HttpState>) -> Markup {
     let sessions = state.engine.sessions.view().snapshot();
     let call = state.station.my_id.to_string();
-    Ok(PreEscaped(pages::page_streams(&call, &sessions).into_string()).into_response())
+    pages::page_streams(&call, &sessions)
 }
 
 /// APRS data text export.
@@ -402,12 +396,10 @@ async fn handle_rhp_ws(ws: WebSocketUpgrade, State(state): State<HttpState>) -> 
 async fn handle_aprs_station(
     State(state): State<HttpState>,
     Path(station_call): Path<String>,
-) -> Result<impl IntoResponse, StatusCode> {
+) -> Result<Markup, StatusCode> {
     let call = state.station.my_id.to_string();
     let Some(ref aprs) = state.services.aprs else {
-        let body = html! { p { "APRS is not enabled" } };
-        let html = pages::page_aprs(&call, body).into_string();
-        return Ok(PreEscaped(html).into_response());
+        return Ok(aprs_not_enabled(&call));
     };
 
     let detail = aprs
@@ -415,7 +407,7 @@ async fn handle_aprs_station(
         .await
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
 
-    let html = match detail {
+    Ok(match detail {
         Some(st) => {
             let info = StationInfo {
                 call: st.id,
@@ -428,28 +420,30 @@ async fn handle_aprs_station(
                 weather: st.weather,
                 path: st.path,
             };
-            aprs_pages::page_aprs_station(&info, &call).into_string()
+            aprs_pages::page_aprs_station(&info, &call)
         }
-        None => {
-            let body = html! {
-                p { "Station " (station_call) " not found" }
-                p { a href="/aprs" { "Back" } }
-            };
-            pages::page_aprs(&call, body).into_string()
-        }
-    };
-    Ok(PreEscaped(html).into_response())
+        None => aprs_station_not_found(&call, &station_call),
+    })
+}
+
+/// The APRS page for a station it has not heard.
+fn aprs_station_not_found(call: &str, station_call: &str) -> Markup {
+    pages::page_aprs(
+        call,
+        html! {
+            p { "Station " (station_call) " not found" }
+            p { a href="/aprs" { "Back" } }
+        },
+    )
 }
 
 async fn handle_aprs_stations(
     State(state): State<HttpState>,
     Query(params): Query<std::collections::HashMap<String, String>>,
-) -> Result<impl IntoResponse, StatusCode> {
+) -> Result<Markup, StatusCode> {
     let call = state.station.my_id.to_string();
     let Some(ref aprs) = state.services.aprs else {
-        let body = html! { p { "APRS is not enabled" } };
-        let html = pages::page_aprs(&call, body).into_string();
-        return Ok(PreEscaped(html).into_response());
+        return Ok(aprs_not_enabled(&call));
     };
 
     let filter = params.get("filter").cloned();
@@ -470,38 +464,30 @@ async fn handle_aprs_stations(
         })
         .collect();
 
-    let html = aprs_pages::page_aprs_stations(&entries, &call).into_string();
-    Ok(PreEscaped(html).into_response())
+    Ok(aprs_pages::page_aprs_stations(&entries, &call))
 }
 
 async fn handle_aprs_track(
     State(state): State<HttpState>,
     Path(station_call): Path<String>,
-) -> Result<impl IntoResponse, StatusCode> {
+) -> Result<Markup, StatusCode> {
     let call = state.station.my_id.to_string();
     let Some(ref aprs) = state.services.aprs else {
-        let body = html! { p { "APRS is not enabled" } };
-        let html = pages::page_aprs(&call, body).into_string();
-        return Ok(PreEscaped(html).into_response());
+        return Ok(aprs_not_enabled(&call));
     };
 
     let track_data =
         aprs.query_track(station_call.clone()).await.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
 
-    let html = if track_data.is_empty() {
-        let body = html! {
-            p { "Station " (station_call) " not found" }
-            p { a href="/aprs" { "Back" } }
-        };
-        pages::page_aprs(&call, body).into_string()
+    Ok(if track_data.is_empty() {
+        aprs_station_not_found(&call, &station_call)
     } else {
         let track: Vec<aprs_pages::TrackEntry> = track_data
             .into_iter()
             .map(|e| aprs_pages::TrackEntry { time: e.time, lat: e.lat, lon: e.lon })
             .collect();
-        aprs_pages::page_aprs_track(&station_call, &track, &call).into_string()
-    };
-    Ok(PreEscaped(html).into_response())
+        aprs_pages::page_aprs_track(&station_call, &track, &call)
+    })
 }
 
 /// Serve the APRS symbol icon sheet from a configured filesystem path.

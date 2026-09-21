@@ -15,7 +15,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::get;
 
-use maud::PreEscaped;
+use maud::Markup;
 
 use crate::apps::http::HttpState;
 
@@ -36,23 +36,16 @@ pub fn router(state: HttpState) -> Router {
 
 // -- Handlers --
 
-async fn handle_config_index(
-    _auth: SysopAuth,
-    State(state): State<HttpState>,
-) -> Result<impl IntoResponse, StatusCode> {
+async fn handle_config_index(_auth: SysopAuth, State(state): State<HttpState>) -> Markup {
     let call = state.station.my_id.to_string();
-    Ok(PreEscaped(pages::page_config_index(&call).into_string()).into_response())
+    pages::page_config_index(&call)
 }
 
 /// Chat status page.
-async fn handle_chat_status(
-    _auth: SysopAuth,
-    State(state): State<HttpState>,
-) -> Result<impl IntoResponse, StatusCode> {
+async fn handle_chat_status(_auth: SysopAuth, State(state): State<HttpState>) -> Markup {
     let call = state.station.my_id.to_string();
     let Some(ref chat) = state.services.chat else {
-        let html = pages::page_chat_status(&call, &[], &[], 0).into_string();
-        return Ok(PreEscaped(html).into_response());
+        return pages::page_chat_status(&call, &[], &[], 0);
     };
 
     let users = chat.query_users().await;
@@ -82,8 +75,7 @@ async fn handle_chat_status(
         .collect();
 
     let local_count = chat.query_local_user_count().await;
-    let html = pages::page_chat_status(&call, &user_rows, &link_rows, local_count).into_string();
-    Ok(PreEscaped(html).into_response())
+    pages::page_chat_status(&call, &user_rows, &link_rows, local_count)
 }
 
 /// Disconnect a chat user stream.
