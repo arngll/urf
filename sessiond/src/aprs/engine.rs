@@ -75,10 +75,11 @@ pub struct Engine {
     beacon_timer: u32,
     age_timer: u32,
     enabled: bool,
-    /// Tracks when we last gated a message for a source callsign.
-    /// Used for position follow-up gating: if we gated a message from
-    /// this source recently, subsequent position reports are also gated.
-    last_msg_gated: HashMap<String, u64>,
+    /// Tracks when we last gated a message for a source callsign,
+    /// and on which port.  Used for position follow-up gating: if we
+    /// gated a message from this source recently, subsequent position
+    /// reports are also gated, to the same port.
+    last_msg_gated: HashMap<String, (u64, String)>,
     /// Active APRS objects managed by this station.
     objects: Vec<Object>,
     /// Counter for messages gated from IS to RF (for status beacon).
@@ -297,7 +298,6 @@ impl Engine {
 
         let my_id = &self.config.id;
 
-        let mut should_gate = false;
         let mut gate_port: Option<String> = None;
 
         // 1. Message gating
@@ -330,44 +330,29 @@ impl Engine {
             });
 
             if let Some(stn) = addr_station {
-                should_gate = true;
                 gate_port = Some(stn.last_port.clone());
                 self.msg_gate_count = self.msg_gate_count.saturating_add(1);
                 // Record that we gated a message for this source
-                self.last_msg_gated.insert(source.to_uppercase(), now);
+                self.last_msg_gated.insert(source.to_uppercase(), (now, stn.last_port.clone()));
             }
         }
 
         // 2. Position follow-up gating: if this station recently had a message
         // gated, also gate its position reports so the addressee can see them.
-        if !should_gate && is_position_report(&info) {
+        if gate_port.is_none() && is_position_report(&info) {
             let source_upper = source.to_uppercase();
-            if let Some(&last_msg_time) = self.last_msg_gated.get(&source_upper)
-                && now.saturating_sub(last_msg_time) < POSITION_FOLLOWUP_SECS
+            if let Some((last_msg_time, port)) = self.last_msg_gated.get(&source_upper)
+                && now.saturating_sub(*last_msg_time) < POSITION_FOLLOWUP_SECS
             {
-                // Find the source station's RF port for directed gating
-                let stn = self
-                    .stations
-                    .iter()
-                    .find(|s| s.id.eq_ignore_ascii_case(&source) && !s.last_port.is_empty());
-                if let Some(s) = stn {
-                    gate_port = Some(s.last_port.clone());
-                }
-                should_gate = true;
+                gate_port = Some(port.clone());
             }
         }
 
         // Transmit if we decided to gate
-        if should_gate {
+        if let Some(port) = gate_port {
             let wrapped = format!("}}{source}>{dst},TCPIP,{my_id}*:{info}",);
-
-            if let Some(port) = gate_port {
-                // Gate to the specific port where the addressee/station was heard
-                actions.push(Action::TransmitRf { port, info: wrapped.into_bytes() });
-            } else {
-                // Fallback: transmit on all APRS ports
-                self.transmit_on_all_ports(&mut actions, wrapped.into_bytes());
-            }
+            // Gate to the specific port where the addressee/station was heard
+            actions.push(Action::TransmitRf { port, info: wrapped.into_bytes() });
         }
 
         actions
@@ -583,7 +568,7 @@ impl Engine {
             self.dupe.expire(now);
             // Clean up old message gating records
             self.last_msg_gated
-                .retain(|_, &mut ts| now.saturating_sub(ts) < POSITION_FOLLOWUP_SECS * 2);
+                .retain(|_, (ts, _)| now.saturating_sub(*ts) < POSITION_FOLLOWUP_SECS * 2);
         }
 
         actions
@@ -786,12 +771,15 @@ mod tests {
         let actions = engine.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
         assert!(actions.iter().any(|a| matches!(a, Action::TransmitRf { .. })));
 
-        // Now a position report from W2XX should also be gated (within 15 min)
+        // Now a position report from W2XX should also be gated (within 15 min),
+        // to the port the message went out on, and nowhere else: W2XX has
+        // never been heard on RF, so there is no other port to pick.
         let actions = engine.process_is_packet("W2XX>APRS,TCPIP*:!4200.00N/07200.00W#", 1100);
+        assert_eq!(actions.len(), 1, "{actions:?}");
         assert!(
-            actions.iter().any(|a| matches!(a, Action::TransmitRf { .. })),
-            "Expected position follow-up to be gated, but got: {:?}",
-            actions,
+            matches!(&actions[0], Action::TransmitRf { port, info }
+                if port == "vhf0" && info == b"}W2XX>APRS,TCPIP,N0CALL-5*:!4200.00N/07200.00W#"),
+            "{actions:?}"
         );
     }
 
