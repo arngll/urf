@@ -288,27 +288,26 @@ impl Commands for AprsCommands {
 
 /// What the APRS service knows, as the command shows it.
 async fn status(aprs: &AprsHandle) -> command::AprsData {
-    let Some(data) = aprs.query_command_data().await else {
+    let (Ok(stations), Ok(messages_pending)) =
+        (aprs.stations().await, aprs.messages_pending().await)
+    else {
         return command::AprsData { station_count: 0, messages_pending: 0, stations: vec![] };
     };
-    let stations = data
-        .stations
+    let station_count = stations.len();
+    let stations = stations
         .into_iter()
+        .take(20)
         .filter_map(|st| {
             let id = station::Id::parse(&st.id).ok()?;
             Some(command::AprsStation {
                 id,
-                pos: st.pos,
+                pos: st.pos.map(|p| (p.lat, p.lon)),
                 packet_count: st.packet_count,
                 last_port: st.last_port,
             })
         })
         .collect();
-    command::AprsData {
-        station_count: data.station_count,
-        messages_pending: data.messages_pending,
-        stations,
-    }
+    command::AprsData { station_count, messages_pending, stations }
 }
 
 #[cfg(test)]

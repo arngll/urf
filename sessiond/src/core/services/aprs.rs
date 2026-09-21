@@ -15,7 +15,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::aprs::engine::{Action, Engine};
-use crate::aprs::types::{Position, Symbol};
+use crate::aprs::station::Station;
 use crate::types::station;
 
 use crate::core::transport::{Connector, Datagram};
@@ -23,123 +23,24 @@ use crate::core::transport::{Connector, Datagram};
 /// Channel capacity for the APRS command mailbox.
 const APRS_CHANNEL_CAPACITY: usize = 64;
 
-/// A station overview entry returned by [`AprsHandle::query_overview`].
-#[derive(Debug, Clone)]
-pub struct OverviewEntry {
-    /// Station ID.
-    pub id: String,
-    /// Position as a formatted string (e.g., "41.7147, -72.7272"), or "n/a".
-    pub position: String,
-    /// Number of packets received.
-    pub packet_count: u32,
-    /// Port the station was last heard on.
-    pub last_port: String,
-    /// Last comment text.
-    pub comment: String,
-}
-
-/// A station list entry with symbol and timing data.
-#[derive(Debug, Clone)]
-pub struct StationListEntry {
-    /// Station ID.
-    pub id: String,
-    /// Human-readable symbol name.
-    pub symbol_name: String,
-    pub symbol: Symbol,
-    pub pos: Option<Position>,
-    /// Formatted "last heard" string (e.g., "5m ago").
-    pub last_heard: String,
-    /// Number of packets received.
-    pub packet_count: u32,
-    /// Last comment text.
-    pub comment: String,
-}
-
-/// Detailed information for a single station.
-#[derive(Debug, Clone)]
-pub struct StationDetail {
-    /// Station ID.
-    pub id: String,
-    /// Latitude, if known.
-    pub lat: Option<f64>,
-    /// Longitude, if known.
-    pub lon: Option<f64>,
-    /// Last comment text.
-    pub comment: String,
-    /// Number of packets received.
-    pub packet_count: u32,
-    /// Port the station was last heard on.
-    pub last_port: String,
-    /// Formatted "last heard" string (e.g., "5m ago").
-    pub last_heard: String,
-    /// Weather summary, if available.
-    pub weather: Option<String>,
-    /// Digipeater path.
-    pub path: Vec<String>,
-}
-
-/// A position track entry.
-#[derive(Debug, Clone)]
-pub struct TrackEntry {
-    /// Formatted time string.
-    pub time: String,
-    /// Latitude.
-    pub lat: f64,
-    /// Longitude.
-    pub lon: f64,
-}
-
-/// An APRS data export entry (for the text export endpoint).
-#[derive(Debug, Clone)]
-pub struct DataExportEntry {
-    /// Station ID.
-    pub id: String,
-    /// Latitude.
-    pub lat: f64,
-    /// Longitude.
-    pub lon: f64,
-    /// Last comment text.
-    pub comment: String,
-}
-
-/// An APRS data entry for the APRS command (station count + top 20).
-#[derive(Debug, Clone)]
-pub struct AprsCommandData {
-    /// Total tracked station count.
-    pub station_count: usize,
-    /// Pending message count.
-    pub messages_pending: usize,
-    /// Top 20 stations sorted by last heard.
-    pub stations: Vec<AprsCommandStation>,
-}
-
-/// An individual station entry for the APRS command output.
-#[derive(Debug, Clone)]
-pub struct AprsCommandStation {
-    /// Station ID.
-    pub id: String,
-    /// Position (lat, lon), if known.
-    pub pos: Option<(f64, f64)>,
-    /// Packet count.
-    pub packet_count: u32,
-    /// Last port heard on.
-    pub last_port: String,
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AprsError {
+    #[error("the APRS task is gone")]
+    Gone,
 }
 
 /// Commands sent to the APRS task via [`AprsHandle`].
 enum AprsCommand {
-    /// Station overview (top N sorted by last heard).
-    Overview { reply: oneshot::Sender<Vec<OverviewEntry>> },
-    /// Full station list with symbol/timing data.
-    StationList { filter: Option<String>, reply: oneshot::Sender<Vec<StationListEntry>> },
-    /// Details for a single station.
-    StationDetail { call: String, reply: oneshot::Sender<Option<StationDetail>> },
-    /// Position track for a single station.
-    Track { call: String, reply: oneshot::Sender<Vec<TrackEntry>> },
-    /// All station data for text export.
-    DataExport { reply: oneshot::Sender<Vec<DataExportEntry>> },
-    /// Data for the APRS node command.
-    CommandData { reply: oneshot::Sender<AprsCommandData> },
+    Stations {
+        reply: oneshot::Sender<Vec<Station>>,
+    },
+    Station {
+        call: String,
+        reply: oneshot::Sender<Option<Station>>,
+    },
+    MessagesPending {
+        reply: oneshot::Sender<usize>,
+    },
     /// Inbound TNC2 line received from APRS-IS.
     IsLine(String),
 }
@@ -151,49 +52,26 @@ pub struct AprsHandle {
 }
 
 impl AprsHandle {
-    /// Query the station overview (up to 200 stations, sorted by last heard).
-    pub async fn query_overview(&self) -> Option<Vec<OverviewEntry>> {
+    /// Every station heard, the most recently heard first.
+    pub async fn stations(&self) -> Result<Vec<Station>, AprsError> {
         let (reply, rx) = oneshot::channel();
-        self.tx.send(AprsCommand::Overview { reply }).await.ok()?;
-        rx.await.ok()
+        self.tx.send(AprsCommand::Stations { reply }).await.map_err(|_| AprsError::Gone)?;
+        rx.await.map_err(|_| AprsError::Gone)
     }
 
-    /// Query the full station list with optional grid-square filter.
-    pub async fn query_station_list(
-        &self,
-        filter: Option<String>,
-    ) -> Option<Vec<StationListEntry>> {
+    pub async fn station(&self, call: &str) -> Result<Option<Station>, AprsError> {
         let (reply, rx) = oneshot::channel();
-        self.tx.send(AprsCommand::StationList { filter, reply }).await.ok()?;
-        rx.await.ok()
+        self.tx
+            .send(AprsCommand::Station { call: call.to_owned(), reply })
+            .await
+            .map_err(|_| AprsError::Gone)?;
+        rx.await.map_err(|_| AprsError::Gone)
     }
 
-    /// Query details for a single station by callsign.
-    pub async fn query_station_detail(&self, call: String) -> Option<Option<StationDetail>> {
+    pub async fn messages_pending(&self) -> Result<usize, AprsError> {
         let (reply, rx) = oneshot::channel();
-        self.tx.send(AprsCommand::StationDetail { call, reply }).await.ok()?;
-        rx.await.ok()
-    }
-
-    /// Query position track for a station.
-    pub async fn query_track(&self, call: String) -> Option<Vec<TrackEntry>> {
-        let (reply, rx) = oneshot::channel();
-        self.tx.send(AprsCommand::Track { call, reply }).await.ok()?;
-        rx.await.ok()
-    }
-
-    /// Query all station data for the text export endpoint.
-    pub async fn query_data_export(&self) -> Option<Vec<DataExportEntry>> {
-        let (reply, rx) = oneshot::channel();
-        self.tx.send(AprsCommand::DataExport { reply }).await.ok()?;
-        rx.await.ok()
-    }
-
-    /// Query data for the APRS node command.
-    pub async fn query_command_data(&self) -> Option<AprsCommandData> {
-        let (reply, rx) = oneshot::channel();
-        self.tx.send(AprsCommand::CommandData { reply }).await.ok()?;
-        rx.await.ok()
+        self.tx.send(AprsCommand::MessagesPending { reply }).await.map_err(|_| AprsError::Gone)?;
+        rx.await.map_err(|_| AprsError::Gone)
     }
 
     /// Feed an inbound TNC2 line from the APRS-IS server into the engine.
@@ -228,153 +106,9 @@ async fn overheard(
     }
 }
 
-/// Format the elapsed time since `last_heard` as a human-readable string.
-fn format_elapsed(now: u64, last_heard: u64) -> String {
-    let diff = now.saturating_sub(last_heard);
-    if diff < 60 {
-        format!("{diff}s ago")
-    } else if diff < 3600 {
-        format!("{}m ago", diff / 60)
-    } else {
-        format!("{}h {}m ago", diff / 3600, (diff % 3600) / 60)
-    }
-}
-
 /// Get the current Unix timestamp.
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
-}
-
-/// Build overview entries from the engine's station database.
-fn build_overview(engine: &Engine) -> Vec<OverviewEntry> {
-    let mut stations: Vec<_> = engine.stations.iter().collect();
-    stations.sort_by_key(|s| std::cmp::Reverse(s.last_heard));
-    stations
-        .iter()
-        .take(200)
-        .map(|st| {
-            let position = match &st.pos {
-                Some(p) => format!("{:.4}, {:.4}", p.lat, p.lon),
-                None => "n/a".to_string(),
-            };
-            OverviewEntry {
-                id: st.id.clone(),
-                position,
-                packet_count: st.packet_count,
-                last_port: st.last_port.clone(),
-                comment: st.last_comment.clone(),
-            }
-        })
-        .collect()
-}
-
-/// Build station list entries from the engine's station database.
-fn build_station_list(engine: &Engine, filter: Option<&str>) -> Vec<StationListEntry> {
-    let now = unix_now();
-    let stations = engine.stations.all_stations();
-    stations
-        .iter()
-        .filter(|st| {
-            if let Some(grid) = filter {
-                if let Some(ref pos) = st.pos {
-                    let g = lat_lon_to_grid(pos.lat, pos.lon);
-                    g.starts_with(grid)
-                } else {
-                    false
-                }
-            } else {
-                true
-            }
-        })
-        .map(|st| {
-            let last_heard = format_elapsed(now, st.last_heard);
-            let sym_name = st
-                .symbol
-                .map(|s| crate::aprs::symbol::symbol_name(s.table, s.code))
-                .unwrap_or("Unknown");
-            StationListEntry {
-                id: st.id.clone(),
-                symbol_name: sym_name.to_string(),
-                symbol: st.symbol.unwrap_or(Symbol::new(b'/', b' ')),
-                pos: st.pos,
-                last_heard,
-                packet_count: st.packet_count,
-                comment: st.last_comment.clone(),
-            }
-        })
-        .collect()
-}
-
-/// Look up a single station and build its detail.
-fn build_station_detail(engine: &Engine, call: &str) -> Option<StationDetail> {
-    let st = engine.stations.get(call)?;
-    let now = unix_now();
-    Some(StationDetail {
-        id: st.id.clone(),
-        lat: st.pos.as_ref().map(|p| p.lat),
-        lon: st.pos.as_ref().map(|p| p.lon),
-        comment: st.last_comment.clone(),
-        packet_count: st.packet_count,
-        last_port: st.last_port.clone(),
-        last_heard: format_elapsed(now, st.last_heard),
-        weather: None,
-        path: Vec::new(),
-    })
-}
-
-/// Build position track entries for a station.
-fn build_track(engine: &Engine, call: &str) -> Vec<TrackEntry> {
-    let Some(st) = engine.stations.get(call) else {
-        return Vec::new();
-    };
-    st.position_history
-        .iter()
-        .rev()
-        .map(|(ts, pos)| {
-            let time_of_day = ts % 86400;
-            let hours = time_of_day / 3600;
-            let minutes = (time_of_day % 3600) / 60;
-            TrackEntry { time: format!("{hours:02}:{minutes:02} UTC"), lat: pos.lat, lon: pos.lon }
-        })
-        .collect()
-}
-
-/// Build data export entries (all stations, for text export).
-fn build_data_export(engine: &Engine) -> Vec<DataExportEntry> {
-    engine
-        .stations
-        .iter()
-        .filter_map(|st| {
-            let pos = st.pos.as_ref()?;
-            Some(DataExportEntry {
-                id: st.id.clone(),
-                lat: pos.lat,
-                lon: pos.lon,
-                comment: st.last_comment.clone(),
-            })
-        })
-        .collect()
-}
-
-/// Build command data (for the `APRS` node command).
-fn build_command_data(engine: &Engine) -> AprsCommandData {
-    let mut stations: Vec<_> = engine.stations.iter().collect();
-    stations.sort_by_key(|s| std::cmp::Reverse(s.last_heard));
-    let top = stations
-        .iter()
-        .take(20)
-        .map(|st| AprsCommandStation {
-            id: st.id.clone(),
-            pos: st.pos.as_ref().map(|p| (p.lat, p.lon)),
-            packet_count: st.packet_count,
-            last_port: st.last_port.clone(),
-        })
-        .collect();
-    AprsCommandData {
-        station_count: engine.station_count(),
-        messages_pending: engine.messages.pending_count(),
-        stations: top,
-    }
 }
 
 /// Dispatch actions produced by the engine to the IO layer.
@@ -413,7 +147,12 @@ async fn dispatch_actions(
                     log::debug!("APRS RF transmit failed: {e}");
                 }
             }
-            _ => {}
+            Action::MessageDelivered { msg_no } => {
+                log::debug!("APRS message {msg_no} delivered");
+            }
+            Action::MessageTimedOut { msg_no } => {
+                log::info!("APRS message {msg_no} timed out");
+            }
         }
     }
 }
@@ -441,23 +180,15 @@ async fn run_aprs_task(
 
             Some(cmd) = cmd_rx.recv() => {
                 match cmd {
-                    AprsCommand::Overview { reply } => {
-                        let _ = reply.send(build_overview(&engine));
+                    AprsCommand::Stations { reply } => {
+                        let stations = engine.stations.all_stations().into_iter().cloned().collect();
+                        let _ = reply.send(stations);
                     }
-                    AprsCommand::StationList { filter, reply } => {
-                        let _ = reply.send(build_station_list(&engine, filter.as_deref()));
+                    AprsCommand::Station { call, reply } => {
+                        let _ = reply.send(engine.stations.get(&call).cloned());
                     }
-                    AprsCommand::StationDetail { call, reply } => {
-                        let _ = reply.send(build_station_detail(&engine, &call));
-                    }
-                    AprsCommand::Track { call, reply } => {
-                        let _ = reply.send(build_track(&engine, &call));
-                    }
-                    AprsCommand::DataExport { reply } => {
-                        let _ = reply.send(build_data_export(&engine));
-                    }
-                    AprsCommand::CommandData { reply } => {
-                        let _ = reply.send(build_command_data(&engine));
+                    AprsCommand::MessagesPending { reply } => {
+                        let _ = reply.send(engine.messages.pending_count());
                     }
                     AprsCommand::IsLine(line) => {
                         let now = unix_now();
@@ -498,22 +229,6 @@ async fn run_aprs_task(
             }
         }
     }
-}
-
-/// Convert lat/lon to Maidenhead grid square (6-char).
-fn lat_lon_to_grid(lat: f64, lon: f64) -> String {
-    let lon = lon.clamp(-180.0, 180.0) + 180.0;
-    let lat = lat.clamp(-90.0, 90.0) + 90.0;
-    let mut grid = String::with_capacity(6);
-    grid.push((b'A' + (lon / 20.0) as u8) as char);
-    grid.push((b'A' + (lat / 10.0) as u8) as char);
-    grid.push((b'0' + ((lon % 20.0) / 2.0) as u8) as char);
-    grid.push((b'0' + (lat % 10.0) as u8) as char);
-    let sub_lon = ((lon % 2.0) * 12.0).min(23.0) as u8;
-    let sub_lat = ((lat % 1.0) * 24.0).min(23.0) as u8;
-    grid.push((b'a' + sub_lon) as char);
-    grid.push((b'a' + sub_lat) as char);
-    grid
 }
 
 #[cfg(test)]
@@ -559,90 +274,38 @@ mod tests {
             .unwrap();
 
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        let overview = loop {
-            let overview = handle.query_overview().await.unwrap();
-            if !overview.is_empty() || tokio::time::Instant::now() > deadline {
-                break overview;
+        let stations = loop {
+            let stations = handle.stations().await.unwrap();
+            if !stations.is_empty() || tokio::time::Instant::now() > deadline {
+                break stations;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         };
-        assert_eq!(overview.len(), 1);
-        assert_eq!(overview[0].id, "W1AW");
-        assert_eq!(overview[0].last_port, "vhf0");
-        assert_eq!(overview[0].packet_count, 1);
-        assert_eq!(overview[0].position, "42.0000, -72.0000");
+        assert_eq!(stations.len(), 1);
+        assert_eq!(stations[0].id, "W1AW");
+        assert_eq!(stations[0].last_port, "vhf0");
+        assert_eq!(stations[0].packet_count, 1);
+        assert_eq!(stations[0].pos, Some(crate::aprs::types::Position::new(42.0, -72.0)));
+        assert_eq!(stations[0].symbol, Some(crate::aprs::types::Symbol::new(b'/', b'#')));
+        assert_eq!(handle.station("W1AW").await.unwrap().map(|st| st.id), Some("W1AW".to_owned()));
 
         cancel.cancel();
     }
 
     #[tokio::test]
-    async fn handle_query_overview_empty() {
+    async fn a_fresh_task_has_heard_no_one_and_holds_no_messages() {
         let engine = Engine::new(test_config());
         let cancel = CancellationToken::new();
         let handle = spawn(engine, unattached(), None, broadcast::channel(1).1, cancel.clone());
 
-        let overview = handle.query_overview().await.unwrap();
-        assert!(overview.is_empty());
+        assert_eq!(handle.stations().await.unwrap(), Vec::new());
+        assert_eq!(handle.station("W1AW").await.unwrap(), None);
+        assert_eq!(handle.messages_pending().await.unwrap(), 0);
 
         cancel.cancel();
-    }
-
-    #[tokio::test]
-    async fn handle_query_command_data() {
-        let engine = Engine::new(test_config());
-        let cancel = CancellationToken::new();
-        let handle = spawn(engine, unattached(), None, broadcast::channel(1).1, cancel.clone());
-
-        let data = handle.query_command_data().await.unwrap();
-        assert_eq!(data.station_count, 0);
-        assert_eq!(data.messages_pending, 0);
-        assert!(data.stations.is_empty());
-
-        cancel.cancel();
-    }
-
-    #[tokio::test]
-    async fn handle_query_station_detail_not_found() {
-        let engine = Engine::new(test_config());
-        let cancel = CancellationToken::new();
-        let handle = spawn(engine, unattached(), None, broadcast::channel(1).1, cancel.clone());
-
-        let detail = handle.query_station_detail("W1AW".to_string()).await.unwrap();
-        assert!(detail.is_none());
-
-        cancel.cancel();
-    }
-
-    #[tokio::test]
-    async fn handle_query_data_export_empty() {
-        let engine = Engine::new(test_config());
-        let cancel = CancellationToken::new();
-        let handle = spawn(engine, unattached(), None, broadcast::channel(1).1, cancel.clone());
-
-        let data = handle.query_data_export().await.unwrap();
-        assert!(data.is_empty());
-
-        cancel.cancel();
-    }
-
-    #[test]
-    fn grid_square_conversion() {
-        assert_eq!(lat_lon_to_grid(42.0, -72.0), "FN42aa");
-        assert_eq!(lat_lon_to_grid(41.7642, -72.6869), "FN31ps", "Hartford");
-    }
-
-    #[test]
-    fn format_elapsed_seconds() {
-        assert_eq!(format_elapsed(100, 95), "5s ago");
-    }
-
-    #[test]
-    fn format_elapsed_minutes() {
-        assert_eq!(format_elapsed(1000, 700), "5m ago");
-    }
-
-    #[test]
-    fn format_elapsed_hours() {
-        assert_eq!(format_elapsed(10000, 1000), "2h 30m ago");
+        while handle.stations().await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(handle.stations().await, Err(AprsError::Gone));
     }
 }

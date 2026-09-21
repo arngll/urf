@@ -16,7 +16,7 @@ const STATION_AGE_SECS: u64 = 12 * 3600;
 const MAX_POSITION_HISTORY: usize = 50;
 
 /// A tracked APRS station.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Station {
     pub id: String,
     pub pos: Option<Position>,

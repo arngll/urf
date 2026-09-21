@@ -181,18 +181,23 @@ async fn handle_aprs(State(state): State<HttpState>) -> Result<Markup, StatusCod
         return Ok(aprs_not_enabled(&call));
     };
 
-    let overview = aprs.query_overview().await.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let entries: Vec<pages::AprsEntry> = overview
-        .into_iter()
-        .map(|e| pages::AprsEntry {
-            id: e.id,
-            position: e.position,
-            packet_count: e.packet_count,
-            last_port: e.last_port,
-            comment: e.comment,
+    let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let entries: Vec<pages::AprsEntry> = stations
+        .iter()
+        .take(200)
+        .map(|st| pages::AprsEntry {
+            id: st.id.clone(),
+            position: st.pos.map_or("n/a".to_owned(), |p| format!("{:.4}, {:.4}", p.lat, p.lon)),
+            packet_count: st.packet_count,
+            last_port: st.last_port.clone(),
+            comment: st.last_comment.clone(),
         })
         .collect();
     Ok(pages::page_aprs_overview(&call, &entries))
+}
+
+fn unix_now() -> u64 {
+    u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or(0)
 }
 
 /// The APRS page when there is no APRS service.
@@ -340,12 +345,13 @@ async fn handle_aprsdata_txt(State(state): State<HttpState>) -> Result<Response,
             .body(axum::body::Body::from(""))
             .unwrap());
     };
-    let Some(entries) = aprs.query_data_export().await else {
-        return Err(StatusCode::SERVICE_UNAVAILABLE);
-    };
+    let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let mut out = String::new();
-    for e in entries {
-        out.push_str(&format!("{}|{:.6}|{:.6}|0|0|0|{}\n", e.id, e.lat, e.lon, e.comment));
+    for (st, pos) in stations.iter().filter_map(|st| st.pos.map(|pos| (st, pos))) {
+        out.push_str(&format!(
+            "{}|{:.6}|{:.6}|0|0|0|{}\n",
+            st.id, pos.lat, pos.lon, st.last_comment
+        ));
     }
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
@@ -361,15 +367,13 @@ async fn handle_aisdata_txt(State(state): State<HttpState>) -> Result<Response, 
             .body(axum::body::Body::from(""))
             .unwrap());
     };
-    let Some(entries) = aprs.query_data_export().await else {
-        return Err(StatusCode::SERVICE_UNAVAILABLE);
-    };
+    let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let mut out = String::new();
-    for e in entries {
+    for (st, pos) in stations.iter().filter_map(|st| st.pos.map(|pos| (st, pos))) {
         // AIS format: MMSI|name|lat|lon|course|speed|type|comment
         out.push_str(&format!(
             "{}|{}|{:.6}|{:.6}|0|0|AIS|{}\n",
-            e.id, e.id, e.lat, e.lon, e.comment,
+            st.id, st.id, pos.lat, pos.lon, st.last_comment,
         ));
     }
     Ok(Response::builder()
@@ -400,23 +404,18 @@ async fn handle_aprs_station(
         return Ok(aprs_not_enabled(&call));
     };
 
-    let detail = aprs
-        .query_station_detail(station_call.clone())
-        .await
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let station = aprs.station(&station_call).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
 
-    Ok(match detail {
+    Ok(match station {
         Some(st) => {
             let info = StationInfo {
                 call: st.id,
-                lat: st.lat,
-                lon: st.lon,
-                comment: st.comment,
+                lat: st.pos.map(|p| p.lat),
+                lon: st.pos.map(|p| p.lon),
+                comment: st.last_comment,
                 packet_count: st.packet_count,
-                last_port: st.last_port.clone(),
-                last_heard: st.last_heard,
-                weather: st.weather,
-                path: st.path,
+                last_port: st.last_port,
+                last_heard: aprs_pages::elapsed(unix_now(), st.last_heard),
             };
             aprs_pages::page_aprs_station(&info, &call)
         }
@@ -445,20 +444,31 @@ async fn handle_aprs_stations(
     };
 
     let filter = params.get("filter").cloned();
-    let stations = aprs.query_station_list(filter).await.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-
+    let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let now = unix_now();
+    let in_grid = |st: &&crate::aprs::station::Station| match (&filter, st.pos) {
+        (Some(grid), Some(pos)) => {
+            crate::aprs::geo::to_maidenhead(pos.lat, pos.lon).is_some_and(|g| g.starts_with(grid))
+        }
+        (Some(_), None) => false,
+        (None, _) => true,
+    };
     let entries: Vec<aprs_pages::StationListEntry> = stations
-        .into_iter()
-        .map(|st| aprs_pages::StationListEntry {
-            call: st.id,
-            symbol_name: st.symbol_name,
-            symbol_table: st.symbol.table as char,
-            symbol_code: st.symbol.code as char,
-            lat: st.pos.map(|p| p.lat),
-            lon: st.pos.map(|p| p.lon),
-            last_heard: st.last_heard,
-            packet_count: st.packet_count,
-            comment: st.comment,
+        .iter()
+        .filter(in_grid)
+        .map(|st| {
+            let symbol = st.symbol.unwrap_or(crate::aprs::types::Symbol::new(b'/', b' '));
+            aprs_pages::StationListEntry {
+                call: st.id.clone(),
+                symbol_name: crate::aprs::symbol::symbol_name(symbol.table, symbol.code).to_owned(),
+                symbol_table: symbol.table as char,
+                symbol_code: symbol.code as char,
+                lat: st.pos.map(|p| p.lat),
+                lon: st.pos.map(|p| p.lon),
+                last_heard: aprs_pages::elapsed(now, st.last_heard),
+                packet_count: st.packet_count,
+                comment: st.last_comment.clone(),
+            }
         })
         .collect();
 
@@ -474,17 +484,23 @@ async fn handle_aprs_track(
         return Ok(aprs_not_enabled(&call));
     };
 
-    let track_data =
-        aprs.query_track(station_call.clone()).await.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let station = aprs.station(&station_call).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
 
-    Ok(if track_data.is_empty() {
-        aprs_station_not_found(&call, &station_call)
-    } else {
-        let track: Vec<aprs_pages::TrackEntry> = track_data
-            .into_iter()
-            .map(|e| aprs_pages::TrackEntry { time: e.time, lat: e.lat, lon: e.lon })
-            .collect();
-        aprs_pages::page_aprs_track(&station_call, &track, &call)
+    Ok(match station.filter(|st| !st.position_history.is_empty()) {
+        None => aprs_station_not_found(&call, &station_call),
+        Some(st) => {
+            let track: Vec<aprs_pages::TrackEntry> = st
+                .position_history
+                .iter()
+                .rev()
+                .map(|(at, pos)| aprs_pages::TrackEntry {
+                    time: aprs_pages::time_of_day(*at),
+                    lat: pos.lat,
+                    lon: pos.lon,
+                })
+                .collect();
+            aprs_pages::page_aprs_track(&station_call, &track, &call)
+        }
     })
 }
 

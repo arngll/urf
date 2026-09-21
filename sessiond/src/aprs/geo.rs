@@ -90,6 +90,7 @@ mod tests {
     #[test]
     fn test_maidenhead_encode() {
         // Washington DC: 38.9072 N, 77.0369 W -> FM18lw
+        assert_eq!(to_maidenhead(42.0, -72.0).as_deref(), Some("FN42aa"));
         let grid = to_maidenhead(38.9072, -77.0369).unwrap();
         assert_eq!(&grid[..4], "FM18");
     }

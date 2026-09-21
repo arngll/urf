@@ -22,8 +22,24 @@ pub struct StationInfo {
     pub packet_count: u32,
     pub last_port: String,
     pub last_heard: String,
-    pub weather: Option<String>,
-    pub path: Vec<String>,
+}
+
+/// How long ago `then` was, as the pages say it.
+pub(crate) fn elapsed(now: u64, then: u64) -> String {
+    let diff = now.saturating_sub(then);
+    if diff < 60 {
+        format!("{diff}s ago")
+    } else if diff < 3600 {
+        format!("{}m ago", diff / 60)
+    } else {
+        format!("{}h {}m ago", diff / 3600, (diff % 3600) / 60)
+    }
+}
+
+/// The time of day of a Unix timestamp, as the track page says it.
+pub(crate) fn time_of_day(unix: u64) -> String {
+    let seconds = unix % 86400;
+    format!("{:02}:{:02} UTC", seconds / 3600, (seconds % 3600) / 60)
 }
 
 /// Generate the APRS station detail page.
@@ -56,13 +72,6 @@ pub fn page_aprs_station(station: &StationInfo, node_id: &str) -> Markup {
             tr { td { strong { "Last Heard" } } td { (station.last_heard) } }
             @if !station.comment.is_empty() {
                 tr { td { strong { "Comment" } } td { (station.comment) } }
-            }
-            @if !station.path.is_empty() {
-                @let path_str = station.path.join(", ");
-                tr { td { strong { "Path" } } td { (path_str) } }
-            }
-            @if let Some(ref wx) = station.weather {
-                tr { td { strong { "Weather" } } td { (wx) } }
             }
         }
         @if station.lat.is_some() {
@@ -200,8 +209,6 @@ mod tests {
             packet_count: 42,
             last_port: "vhf0".to_owned(),
             last_heard: "5m ago".into(),
-            weather: None,
-            path: vec!["WIDE1-1".into(), "WIDE2-1".into()],
         };
         let html = page_aprs_station(&info, "N7LEM").into_string();
         assert!(html.contains("W1AW"));
@@ -210,7 +217,6 @@ mod tests {
         assert!(html.contains("openstreetmap.org"));
         assert!(html.contains("ARRL HQ"));
         assert!(html.contains("42")); // packet count
-        assert!(html.contains("WIDE1-1, WIDE2-1"));
     }
 
     #[test]
@@ -223,31 +229,11 @@ mod tests {
             packet_count: 1,
             last_port: String::new(),
             last_heard: "1h ago".into(),
-            weather: None,
-            path: Vec::new(),
         };
         let html = page_aprs_station(&info, "N7LEM").into_string();
         assert!(html.contains("N0POS"));
         assert!(html.contains("Unknown"));
         assert!(!html.contains("openstreetmap"));
-    }
-
-    #[test]
-    fn station_page_with_weather() {
-        let info = StationInfo {
-            call: "WX1".into(),
-            lat: Some(42.0),
-            lon: Some(-72.0),
-            comment: "WX station".into(),
-            packet_count: 10,
-            last_port: "vhf1".to_owned(),
-            last_heard: "2m ago".into(),
-            weather: Some("Temp: 72F, Wind: 10mph NW".into()),
-            path: Vec::new(),
-        };
-        let html = page_aprs_station(&info, "N7LEM").into_string();
-        assert!(html.contains("Weather"));
-        assert!(html.contains("Temp: 72F"));
     }
 
     #[test]
@@ -260,8 +246,6 @@ mod tests {
             packet_count: 0,
             last_port: String::new(),
             last_heard: "".into(),
-            weather: None,
-            path: Vec::new(),
         };
         let html = page_aprs_station(&info, "N7LEM").into_string();
         assert!(html.contains("CALL&lt;&gt;"));
@@ -279,8 +263,6 @@ mod tests {
             packet_count: 0,
             last_port: String::new(),
             last_heard: "".into(),
-            weather: None,
-            path: Vec::new(),
         };
         let html = page_aprs_station(&info, "N7LEM").into_string();
         assert!(html.contains("/aprs"));
@@ -369,11 +351,22 @@ mod tests {
             packet_count: 1,
             last_port: "vhf0".to_owned(),
             last_heard: "1m ago".into(),
-            weather: None,
-            path: Vec::new(),
         };
         let html = page_aprs_station(&info, "N7LEM").into_string();
         assert!(html.contains("/aprs/station/W1AW/track"));
         assert!(html.contains("Position History"));
+    }
+
+    #[test]
+    fn elapsed_says_seconds_minutes_or_hours_and_minutes() {
+        assert_eq!(elapsed(100, 95), "5s ago");
+        assert_eq!(elapsed(1000, 700), "5m ago");
+        assert_eq!(elapsed(10000, 1000), "2h 30m ago");
+    }
+
+    #[test]
+    fn time_of_day_is_the_clock_in_utc() {
+        assert_eq!(time_of_day(1_800_000_000), "08:00 UTC");
+        assert_eq!(time_of_day(86_399), "23:59 UTC");
     }
 }
