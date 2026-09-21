@@ -21,7 +21,6 @@
 
 pub mod mode;
 
-use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -55,34 +54,6 @@ pub(crate) fn calling_as(
         user.clone()
     }
 }
-
-// ── Error ─────────────────────────────────────────────────────────
-
-/// Errors that terminate a session.
-#[derive(Debug)]
-pub enum Error {
-    /// The underlying IO connection was lost.
-    Disconnected,
-    /// The node's main loop has shut down.
-    StationGone,
-    /// The session exceeded its idle timeout.
-    IdleTimeout,
-    /// A transport-specific IO error.
-    Io(String),
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Disconnected => write!(f, "Disconnected"),
-            Self::StationGone => write!(f, "Station unavailable"),
-            Self::IdleTimeout => write!(f, "Idle timeout"),
-            Self::Io(msg) => write!(f, "IO error: {msg}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 // ── Unified Session ────────────────────────────────────────────────
 
