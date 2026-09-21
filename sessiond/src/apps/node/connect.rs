@@ -56,16 +56,19 @@ impl Target {
             let dst = station_id(words.next().ok_or_else(usage)?)?;
             let via = match words.next() {
                 None => Vec::new(),
-                Some(word) if word.eq_ignore_ascii_case("via") => words
-                    .flat_map(|w| w.split(','))
-                    .filter(|w| !w.is_empty())
-                    .map(station_id)
-                    .collect::<Result<_, _>>()?,
+                Some(word) if word.eq_ignore_ascii_case("via") => {
+                    let via: Vec<station::Id> = words
+                        .flat_map(|w| w.split(','))
+                        .filter(|w| !w.is_empty())
+                        .map(station_id)
+                        .collect::<Result<_, _>>()?;
+                    if via.is_empty() {
+                        return Err(usage());
+                    }
+                    via
+                }
                 Some(_) => return Err(usage()),
             };
-            if via.is_empty() && text.to_ascii_uppercase().contains("VIA") {
-                return Err(usage());
-            }
             return Ok(Self::Ax25 { port, dst, via });
         }
         let dst = station_id(first)?;
@@ -126,6 +129,11 @@ mod tests {
                 dst: id("VK2DOT"),
                 via: vec![id("N1ABC"), id("N2ABC"), id("N3ABC")]
             }
+        );
+        assert_eq!(
+            Target::parse("1 W1VIA").unwrap(),
+            Target::Ax25 { port: port::Num::new(1).unwrap(), dst: id("W1VIA"), via: vec![] },
+            "a callsign with VIA in it is a callsign"
         );
         assert_eq!(Target::parse("1").unwrap_err().to_string(), format!("*** Usage: {USAGE}"));
         assert_eq!(
