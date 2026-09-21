@@ -110,7 +110,7 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let _telemetry = usrv::telemetry::init(&sc.telemetry)?;
+    let _telemetry = usrv::telemetry::init("usrv", &sc.telemetry)?;
 
     let my_id = sc
         .station

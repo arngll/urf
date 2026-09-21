@@ -92,7 +92,7 @@ fn choose_filter(rust_log: Option<&str>, config_filter: &str) -> (String, Vec<St
 ///   invalid value is reported on stderr and skipped)
 /// - `OTEL_EXPORTER_OTLP_ENDPOINT` overrides `config.otlp_endpoint`
 /// - `OTEL_SERVICE_NAME` overrides `config.service_name`
-pub fn init(config: &TelemetryConfig) -> Result<TelemetryGuard, TelemetryError> {
+pub fn init(binary: &str, config: &TelemetryConfig) -> Result<TelemetryGuard, TelemetryError> {
     // Best-effort: if a global logger is already set, the bridge is
     // unavailable but tracing itself still works fine.
     let _ = tracing_log::LogTracer::init();
@@ -113,8 +113,10 @@ pub fn init(config: &TelemetryConfig) -> Result<TelemetryGuard, TelemetryError> 
 
     if let Some(endpoint) = otlp_endpoint {
         // Env var overrides config file for service name.
-        let service_name =
-            std::env::var("OTEL_SERVICE_NAME").unwrap_or_else(|_| config.service_name.clone());
+        let service_name = std::env::var("OTEL_SERVICE_NAME")
+            .ok()
+            .or_else(|| config.service_name.clone())
+            .unwrap_or_else(|| binary.to_owned());
         let service_version = env!("CARGO_PKG_VERSION");
 
         let resource = opentelemetry_sdk::Resource::builder()

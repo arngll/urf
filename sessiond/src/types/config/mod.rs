@@ -571,11 +571,11 @@ pub struct TelemetryConfig {
     /// Override: `OTEL_EXPORTER_OTLP_ENDPOINT`.
     #[builder(default)]
     pub otlp_endpoint: Option<String>,
-    /// OpenTelemetry service name.
+    /// OpenTelemetry service name; the binary's own name when unset.
     ///
     /// Override: `OTEL_SERVICE_NAME`.
-    #[builder(default = "\"noded\".into()")]
-    pub service_name: String,
+    #[builder(default)]
+    pub service_name: Option<String>,
     /// Tracing filter directive (e.g. `"info"`, `"usrv=debug,tower=warn"`).
     ///
     /// Override: `RUST_LOG`.

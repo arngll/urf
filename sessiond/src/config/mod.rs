@@ -180,7 +180,7 @@ services {
 
         // Telemetry
         assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));
-        assert_eq!(sc.telemetry.service_name, "n7lem-node");
+        assert_eq!(sc.telemetry.service_name.as_deref(), Some("n7lem-node"));
 
         // Security
 

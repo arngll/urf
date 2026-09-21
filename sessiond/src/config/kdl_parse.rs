@@ -469,7 +469,7 @@ fn parse_convers_config(doc: &KdlDocument) -> Result<config::ConversConfig, Conf
 fn parse_telemetry_config(doc: &KdlDocument) -> Result<config::TelemetryConfig, ConfigError> {
     let mut b = config::TelemetryConfigBuilder::default();
     bset_opt_str!(doc, b, otlp_endpoint);
-    bset_str!(doc, b, service_name);
+    bset_opt_str!(doc, b, service_name);
     bset_str!(doc, b, log_filter);
     Ok(b.build()?)
 }
@@ -2383,7 +2383,7 @@ services {
         let chat = sc.services.as_ref().unwrap().chat.as_ref().unwrap();
         assert_eq!(chat.welcome, "Welcome to chat!");
         assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));
-        assert_eq!(sc.telemetry.service_name, "n7lem-node");
+        assert_eq!(sc.telemetry.service_name.as_deref(), Some("n7lem-node"));
         assert_eq!(sc.telemetry.log_filter, "usrv=debug,tower=warn");
         assert_eq!(sc.storage.sqlite_data_dir, "./data/db");
         let mail = sc.mail().expect("mail should be Some");

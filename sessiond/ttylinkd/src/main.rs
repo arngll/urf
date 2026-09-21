@@ -47,7 +47,8 @@ fn main() -> anyhow::Result<()> {
 
     // The station's one way of setting up logging, so a workspace
     // that unifies features does not end up with two loggers.
-    let _telemetry = usrv::telemetry::init(&usrv::types::config::TelemetryConfig::default())?;
+    let _telemetry =
+        usrv::telemetry::init("ttylinkd", &usrv::types::config::TelemetryConfig::default())?;
 
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(run(config))
