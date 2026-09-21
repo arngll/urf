@@ -62,18 +62,12 @@ impl GpsClient {
     /// Feed raw bytes from the GPS source. Returns updated fix if a
     /// complete NMEA sentence was parsed successfully.
     pub fn feed(&mut self, data: &[u8]) -> Option<GpsFix> {
+        self.line_buf.extend_from_slice(data);
         let mut result = None;
-        for &b in data {
-            if b == b'\n' || b == b'\r' {
-                if !self.line_buf.is_empty() {
-                    let line = String::from_utf8_lossy(&self.line_buf).to_string();
-                    if let Some(fix) = parse_nmea_sentence(&line, &mut self.last_fix) {
-                        result = Some(fix);
-                    }
-                }
-                self.line_buf.clear();
-            } else {
-                self.line_buf.push(b);
+        for line in crate::protocol::transport::lines(&mut self.line_buf, b"\r\n") {
+            let line = String::from_utf8_lossy(&line);
+            if let Some(fix) = parse_nmea_sentence(&line, &mut self.last_fix) {
+                result = Some(fix);
             }
         }
         result

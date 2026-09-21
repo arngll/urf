@@ -2,9 +2,10 @@
 
 //! APRS duplicate packet filter.
 //!
-//! Uses a circular buffer of (hash, timestamp) entries to detect
-//! duplicate packets within a configurable time window.
+//! Remembers (hash, timestamp) pairs for the packets heard in a
+//! window, oldest first, to detect a packet heard again within it.
 
+use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
@@ -14,11 +15,9 @@ const DEFAULT_DUPE_WINDOW: u64 = 30;
 /// Default buffer capacity.
 const DEFAULT_CAPACITY: usize = 256;
 
-/// Circular-buffer duplicate filter.
 pub struct DupeFilter {
-    entries: Vec<(u64, u64)>, // (hash, timestamp)
-    head: usize,
-    len: usize,
+    heard: VecDeque<(u64, u64)>,
+    capacity: usize,
     window_secs: u64,
 }
 
@@ -28,52 +27,33 @@ impl DupeFilter {
     }
 
     pub fn with_config(capacity: usize, window_secs: u64) -> Self {
-        Self { entries: vec![(0, 0); capacity], head: 0, len: 0, window_secs }
+        Self { heard: VecDeque::with_capacity(capacity), capacity, window_secs }
     }
 
     /// Check if a packet is a duplicate. If not, record it and return `false`.
     /// Returns `true` if duplicate.
     pub fn is_duplicate(&mut self, call: &str, payload: &[u8], now: u64) -> bool {
+        self.expire(now);
         let hash = compute_hash(call, payload);
-
-        // Check existing entries
-        let capacity = self.entries.len();
-        for i in 0..self.len {
-            let idx = (self.head + capacity - 1 - i) % capacity;
-            let (h, ts) = self.entries[idx];
-            if now.saturating_sub(ts) > self.window_secs {
-                break; // Older entries are all expired
-            }
-            if h == hash {
-                return true;
-            }
+        if self.heard.iter().any(|&(h, _)| h == hash) {
+            return true;
         }
-
-        // Not a duplicate — insert
-        self.entries[self.head] = (hash, now);
-        self.head = (self.head + 1) % capacity;
-        if self.len < capacity {
-            self.len += 1;
+        if self.heard.len() == self.capacity {
+            self.heard.pop_front();
         }
-
+        self.heard.push_back((hash, now));
         false
     }
 
     /// Remove entries older than the window. Called periodically.
     pub fn expire(&mut self, now: u64) {
-        let capacity = self.entries.len();
-        while self.len > 0 {
-            let oldest_idx = (self.head + capacity - self.len) % capacity;
-            if now.saturating_sub(self.entries[oldest_idx].1) > self.window_secs {
-                self.len -= 1;
+        while let Some(&(_, ts)) = self.heard.front() {
+            if now.saturating_sub(ts) > self.window_secs {
+                self.heard.pop_front();
             } else {
                 break;
             }
         }
-    }
-
-    pub fn count(&self) -> usize {
-        self.len
     }
 }
 
@@ -95,63 +75,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_not_duplicate() {
-        let mut f = DupeFilter::new();
-        assert!(!f.is_duplicate("W1AW", b"payload1", 100));
-        assert!(!f.is_duplicate("W1AW", b"payload2", 101));
-        assert!(!f.is_duplicate("W2XX", b"payload1", 102));
-    }
-
-    #[test]
-    fn test_duplicate_detected() {
+    fn a_packet_is_a_duplicate_only_of_the_same_call_and_payload() {
         let mut f = DupeFilter::new();
         assert!(!f.is_duplicate("W1AW", b"same", 100));
         assert!(f.is_duplicate("W1AW", b"same", 110));
+        assert!(!f.is_duplicate("W1AW", b"other", 111));
+        assert!(!f.is_duplicate("W2XX", b"same", 112));
     }
 
     #[test]
-    fn test_expired_not_duplicate() {
+    fn a_packet_heard_outside_the_window_is_new_again() {
         let mut f = DupeFilter::with_config(256, 30);
         assert!(!f.is_duplicate("W1AW", b"data", 100));
-        // After window expires
-        assert!(!f.is_duplicate("W1AW", b"data", 200));
+        assert!(f.is_duplicate("W1AW", b"data", 130));
+        assert!(!f.is_duplicate("W1AW", b"data", 161));
     }
 
     #[test]
-    fn test_expire_cleanup() {
+    fn expiring_forgets_the_old_and_keeps_the_rest() {
         let mut f = DupeFilter::with_config(256, 10);
         f.is_duplicate("A", b"1", 100);
         f.is_duplicate("B", b"2", 105);
         f.is_duplicate("C", b"3", 115);
         f.expire(116);
-        // A (t=100) should be expired (116-100=16 > 10)
-        // B (t=105) should be expired (116-105=11 > 10)
-        // C (t=115) should remain
-        assert_eq!(f.count(), 1);
+        assert!(!f.is_duplicate("A", b"1", 116));
+        assert!(!f.is_duplicate("B", b"2", 116));
+        assert!(f.is_duplicate("C", b"3", 116));
     }
 
     #[test]
-    fn test_circular_wrap() {
+    fn a_full_filter_forgets_the_oldest_packet() {
         let mut f = DupeFilter::with_config(4, 30);
-        for i in 0..10 {
-            let call = format!("C{}", i);
-            f.is_duplicate(&call, b"x", 100 + i);
+        for i in 0..5 {
+            assert!(!f.is_duplicate(&format!("C{i}"), b"x", 100 + i));
         }
-        // Buffer wraps; should have 4 entries max
-        assert_eq!(f.count(), 4);
-    }
-
-    #[test]
-    fn test_different_call_same_payload() {
-        let mut f = DupeFilter::new();
-        assert!(!f.is_duplicate("W1AW", b"hello", 100));
-        assert!(!f.is_duplicate("W2XX", b"hello", 101));
-    }
-
-    #[test]
-    fn test_same_call_different_payload() {
-        let mut f = DupeFilter::new();
-        assert!(!f.is_duplicate("W1AW", b"aaa", 100));
-        assert!(!f.is_duplicate("W1AW", b"bbb", 101));
+        assert!(f.is_duplicate("C1", b"x", 106));
+        assert!(!f.is_duplicate("C0", b"x", 106), "C0 was pushed out by C4");
     }
 }

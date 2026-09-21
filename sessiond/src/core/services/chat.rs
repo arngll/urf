@@ -40,7 +40,7 @@ use crate::chat::{Config, Engine, HistoryRecord, Life, LinkId, LinkMessage, Node
 use crate::types::station;
 
 use crate::core::transport::{Connector, EngineError};
-use crate::protocol::transport::{Adapter, Received};
+use crate::protocol::transport::{Adapter, Received, lines};
 
 /// Capacity for the chat command channel.
 const CMD_CHANNEL_CAPACITY: usize = 64;
@@ -462,10 +462,8 @@ async fn bridge_loop(
                     Ok(Received::Data(data)) => {
                         // Reassemble \r-delimited frames.
                         reassembly_buf.extend_from_slice(&data);
-                        while let Some(pos) = reassembly_buf.iter().position(|&b| b == b'\r') {
-                            let line: Vec<u8> = reassembly_buf.drain(..=pos).collect();
-                            let frame_bytes = &line[..line.len() - 1];
-                            if let Some(parsed) = LinkMessage::parse(frame_bytes)
+                        for frame in lines(&mut reassembly_buf, b"\r") {
+                            if let Some(parsed) = LinkMessage::parse(&frame)
                                 && cmd_tx.send(Command::LinkData { link_id, msg: parsed }).await.is_err()
                             {
                                 return false;

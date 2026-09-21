@@ -201,6 +201,22 @@ impl Adapter for ChannelAdapter {
     }
 }
 
+/// Whole lines taken off the front of `held`, each without its
+/// terminator, which is any byte in `ends`; what follows the last
+/// terminator stays for the next read.  An empty line says nothing
+/// and is not given up, so CR LF ends one line, not two.
+pub fn lines(held: &mut Vec<u8>, ends: &[u8]) -> Vec<Vec<u8>> {
+    let mut whole = Vec::new();
+    while let Some(end) = held.iter().position(|b| ends.contains(b)) {
+        let line: Vec<u8> = held.drain(..=end).collect();
+        let line = line[..end].to_vec();
+        if !line.is_empty() {
+            whole.push(line);
+        }
+    }
+    whole
+}
+
 #[cfg(test)]
 mod channel_adapter_tests {
     use super::*;
@@ -256,5 +272,20 @@ mod channel_adapter_tests {
         assert_eq!(bare.to_string(), "by remote");
         let told = Reset { reason: ResetReason::Remote, detail: "SABM while up".to_owned() };
         assert_eq!(told.to_string(), "by remote: SABM while up");
+    }
+
+    #[test]
+    fn a_read_gives_up_only_whole_lines() {
+        let mut held = b"/who\rhal".to_vec();
+        assert_eq!(lines(&mut held, b"\r\n"), vec![b"/who".to_vec()]);
+        assert_eq!(held, b"hal", "the rest waits for the end of its line");
+
+        held.extend_from_slice(b"f\nboth\r\n");
+        assert_eq!(lines(&mut held, b"\r\n"), vec![b"half".to_vec(), b"both".to_vec()]);
+        assert!(held.is_empty(), "an empty line between terminators says nothing");
+
+        let mut frames = b"one\rtwo\nstill".to_vec();
+        assert_eq!(lines(&mut frames, b"\r"), vec![b"one".to_vec()]);
+        assert_eq!(frames, b"two\nstill", "only the ends named end a line");
     }
 }

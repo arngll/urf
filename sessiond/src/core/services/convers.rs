@@ -25,7 +25,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::convers::{Conference, Id, Say};
 use crate::core::transport::{Connector, Endpoint, EngineError};
-use crate::protocol::transport::Received;
+use crate::protocol::transport::{Received, lines};
 use crate::types::config::ConversConfig;
 use crate::types::station;
 
@@ -158,26 +158,26 @@ async fn run(
                     continue;
                 }
                 let said = conference.arrived(id);
-                deliver(&mut conference, &mut reach, said, None).await;
+                deliver(&conference, &mut reach, said, None).await;
             }
             Command::Arrival { id, line } => {
                 let said = conference.arrived_on(id, &line);
-                deliver(&mut conference, &mut reach, said, Some(id)).await;
+                deliver(&conference, &mut reach, said, Some(id)).await;
             }
             Command::Left { id } => {
                 let said = conference.left(id);
-                deliver(&mut conference, &mut reach, said, Some(id)).await;
+                deliver(&conference, &mut reach, said, Some(id)).await;
                 reach.remove(&id);
             }
             Command::Linked { link, to_host } => {
                 reach.insert(link, to_host);
                 let said = conference.linked(link);
-                deliver(&mut conference, &mut reach, said, None).await;
+                deliver(&conference, &mut reach, said, None).await;
             }
             Command::Unlinked { link } => {
                 reach.remove(&link);
                 let said = conference.unlinked(link);
-                deliver(&mut conference, &mut reach, said, Some(link)).await;
+                deliver(&conference, &mut reach, said, Some(link)).await;
             }
             Command::Callers { reply } => {
                 let _ = reply.send(reach.len());
@@ -192,7 +192,7 @@ async fn run(
 /// A caller the conference has closed is dropped, which is what ends
 /// their session: the mode sees its channel close.
 async fn deliver(
-    conference: &mut Conference,
+    conference: &Conference,
     reach: &mut BTreeMap<Id, mpsc::Sender<Bytes>>,
     said: Vec<Say>,
     from: Option<Id>,
@@ -239,7 +239,6 @@ fn crlf(text: &str) -> String {
 }
 
 /// Keep a link to another host up, opening it again when it is lost.
-#[allow(clippy::too_many_arguments)]
 async fn run_link(
     link: Id,
     dst: station::Id,
@@ -306,7 +305,7 @@ async fn open(
             incoming = adapter.recv() => match incoming {
                 Ok(Received::Data(data)) => {
                     held.extend_from_slice(&data);
-                    for line in lines(&mut held) {
+                    for line in lines(&mut held, b"\r\n") {
                         if cmd_tx.send(Command::Arrival { id: link, line }).await.is_err() {
                             break;
                         }
@@ -318,33 +317,4 @@ async fn open(
     }
     adapter.disconnect();
     Ok(())
-}
-
-/// Take whole lines off the front of what has been read.
-fn lines(held: &mut Vec<u8>) -> Vec<Vec<u8>> {
-    let mut whole = Vec::new();
-    while let Some(end) = held.iter().position(|&b| b == b'\r' || b == b'\n') {
-        let line: Vec<u8> = held.drain(..=end).collect();
-        let line = line[..end].to_vec();
-        if !line.is_empty() {
-            whole.push(line);
-        }
-    }
-    whole
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_read_gives_up_only_whole_lines() {
-        let mut held = b"/who\rhal".to_vec();
-        assert_eq!(lines(&mut held), vec![b"/who".to_vec()]);
-        assert_eq!(held, b"hal", "the rest waits for the end of its line");
-
-        held.extend_from_slice(b"f\nboth\r\n");
-        assert_eq!(lines(&mut held), vec![b"half".to_vec(), b"both".to_vec()]);
-        assert!(held.is_empty(), "an empty line between terminators says nothing");
-    }
 }
