@@ -3,14 +3,6 @@
 //! Entry point for the usrv session daemon.
 //!
 //! Design: [session-daemon](/docs/design/session-daemon.md)
-//!
-//! Phase 2 of the session-daemon split: usrv is the daemon skeleton —
-//! configuration, telemetry, the protocol-engine interface, the TNC
-//! emulators, and signal handling.  It opens no stores and serves no
-//! listeners; the application binary, noded, serves the station and
-//! holds the listening attachment to the protocol engine.  The daemon
-//! grows the identity store (phase 3) and the listeners and
-//! per-service attachment (phase 4).
 
 use std::sync::Arc;
 
@@ -71,10 +63,9 @@ async fn main() -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", sessions.address))?;
     }
 
-    // The protocol-engine interface.  Until phase 4 moves the
-    // listeners here, noded answers callers and the daemon's
-    // attachment only dials out: two attachments listening would
-    // answer the same callers twice (usrv-h6i.6.9).
+    // The protocol-engine interface.  noded answers callers and the
+    // daemon's attachment only dials out: two attachments listening
+    // would answer the same callers twice (usrv-h6i.6.9).
     let (monitor_tx, _) =
         tokio::sync::broadcast::channel(usrv::core::monitor::MONITOR_BROADCAST_CAPACITY);
     let (datagram_tx, _) =

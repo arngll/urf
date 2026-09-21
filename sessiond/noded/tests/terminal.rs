@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Design: [session-daemon](/docs/design/session-daemon.md), phase 4.
+//! Design: [session-daemon](/docs/design/session-daemon.md).
 
 use std::sync::Arc;
 use std::time::Duration;

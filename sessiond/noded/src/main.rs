@@ -4,13 +4,7 @@
 //!
 //! Design: [session-daemon](/docs/design/session-daemon.md)
 //!
-//! Phase 2 of the session-daemon split: noded serves the whole
-//! station application — the stores, the mail/web/info servers
-//! (including the web terminal), the chat/forward/APRS service
-//! tasks, and the telnet and SSH listeners with their login flows
-//! (until phase 4 moves those to the usrv daemon; the web terminal
-//! stays here and creates its sessions through the daemon from then
-//! on).  Sets up tracing, parses the KDL configuration,
+//! Sets up tracing, parses the KDL configuration,
 //! opens the stores, wires the session subsystems, and starts every
 //! configured server.  All subsystem logic lives in its owning task —
 //! main.rs is pure construction and wiring.

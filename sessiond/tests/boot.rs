@@ -2,7 +2,7 @@
 
 //! Two-process boot test, daemon half.
 //!
-//! Design: [session-daemon](/docs/design/session-daemon.md), phase 2.
+//! Design: [session-daemon](/docs/design/session-daemon.md).
 //!
 //! The usrv binary is the session daemon: it boots from a config
 //! containing only daemon sections, and it rejects application
@@ -219,8 +219,6 @@ services {
     );
 }
 
-/// The daemon rejects spawn services: nothing consumes them until
-/// phase 4.
 #[test]
 fn daemon_rejects_spawn_config() {
     let dir = tempfile::tempdir().unwrap();
