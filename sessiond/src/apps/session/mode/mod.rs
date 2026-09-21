@@ -88,7 +88,7 @@ pub struct SpawnCommand {
     /// Path to the program to execute.
     pub program: std::path::PathBuf,
     /// Command-line arguments.
-    pub args: Vec<String>,
+    pub args: Vec<std::ffi::OsString>,
 }
 
 impl From<&Next> for crate::core::sessions::Doing {
@@ -296,14 +296,14 @@ pub struct EngineHandles {
 /// Modes never hold or see the `Maker`.
 #[derive(Clone)]
 pub struct Maker {
-    pub station: StationView,
-    pub engine: EngineHandles,
+    station: StationView,
+    engine: EngineHandles,
     /// The store and the forward task, where mail is configured.
     ///
     /// What an FBB relay needs: somewhere to put what arrives, and the
     /// task that routes it onward.  Absent where mail is not
     /// configured, and then there is no relay to make.
-    pub mail: Option<MailHandles>,
+    mail: Option<MailHandles>,
 }
 
 /// What a mail session needs of the station.
@@ -337,6 +337,16 @@ async fn wait_for_interrupt(tty: &mut Tty, typed: &mut Vec<u8>) {
 }
 
 impl Maker {
+    /// The station this makes modes for.
+    pub fn station(&self) -> &StationView {
+        &self.station
+    }
+
+    /// The engine handles the modes are made over.
+    pub fn engine(&self) -> &EngineHandles {
+        &self.engine
+    }
+
     /// Create a `Maker` from daemon-side sub-structs.
     pub fn new(station: StationView, engine: EngineHandles) -> Self {
         Self { station, engine, mail: None }

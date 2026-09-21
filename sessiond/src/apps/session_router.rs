@@ -53,7 +53,7 @@ impl ServiceRouter {
     fn may_transmit_unproved(&self, info: &Info) -> bool {
         let Address::Socket(listener) = &info.local else { return true };
         self.maker
-            .station
+            .station()
             .config
             .services
             .as_ref()
@@ -132,8 +132,8 @@ impl Router for ServiceRouter {
             self.destinations.service_for(&info.local, info.service.as_deref()),
             &user,
             info.protocol,
-            &self.maker.station,
-            self.maker.engine.connector.as_ref(),
+            self.maker.station(),
+            self.maker.engine().connector.as_ref(),
         ) else {
             log::warn!("{user} called {}: the service has no port to call on", info.local);
             adapter.disconnect();
@@ -236,13 +236,13 @@ fn mode_for(
         Service::Spawn(cfg) => Some(Next::Spawn(SpawnCommand {
             name: cfg.name.clone(),
             program: cfg.program.clone(),
-            args: cfg.args.iter().map(|a| a.to_string_lossy().into_owned()).collect(),
+            args: cfg.args.clone(),
         })),
-        Service::Gateway(cfg) => Some(Next::Call(match cfg.call {
+        Service::Gateway(cfg) => Some(Next::Call(match &cfg.call {
             GatewayCall::Ax25 { port, dst, via } => Endpoint::Ax25 {
-                port: Some(port),
-                dst,
-                via,
+                port: Some(port.clone()),
+                dst: dst.clone(),
+                via: via.clone(),
                 src: crate::apps::session::calling_as(
                     Some(Origin::Engine(protocol)),
                     user,
@@ -255,7 +255,9 @@ fn mode_for(
                         .and_then(|node| node.ax25_callsign()),
                 ),
             },
-            GatewayCall::Netrom { dst } => Endpoint::Netrom { dst, user: user.clone() },
+            GatewayCall::Netrom { dst } => {
+                Endpoint::Netrom { dst: dst.clone(), user: user.clone() }
+            }
         })),
     }
 }

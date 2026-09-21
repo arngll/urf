@@ -147,7 +147,7 @@ impl Service {
         owner: Connection,
         listen: listen_request::Listen,
         backlog: usize,
-    ) -> Result<u64, Refused> {
+    ) -> Result<u64, Box<Status>> {
         let terminal = match listen {
             listen_request::Listen::Telnet(telnet) => Terminal::Telnet(telnet),
             listen_request::Listen::Ssh(ssh) => Terminal::Ssh(ssh),
@@ -243,20 +243,12 @@ fn wire_socket(address: SocketAddr) -> usession::Address {
     }
 }
 
-struct Refused(Box<Status>);
-
-impl From<Status> for Refused {
-    fn from(status: Status) -> Self {
-        Self(Box::new(status))
-    }
-}
-
-fn connection_of<T>(request: &Request<T>) -> Result<Connection, Refused> {
+fn connection_of<T>(request: &Request<T>) -> Result<Connection, Box<Status>> {
     request
         .extensions()
         .get::<Connection>()
         .copied()
-        .ok_or_else(|| Status::internal("a request from no connection").into())
+        .ok_or_else(|| Box::new(Status::internal("a request from no connection")))
 }
 
 fn now_unix_ms() -> i64 {
@@ -293,7 +285,7 @@ impl Sessions for Service {
         &self,
         request: Request<ListenRequest>,
     ) -> Result<Response<ListenReply>, Status> {
-        let owner = connection_of(&request).map_err(|refused| *refused.0)?;
+        let owner = connection_of(&request).map_err(|status| *status)?;
         let request = request.into_inner();
         let backlog = request
             .backlog
@@ -303,7 +295,7 @@ impl Sessions for Service {
         let listen = request
             .listen
             .ok_or_else(|| Status::invalid_argument("the listen names no protocol"))?;
-        let listener = self.start(owner, listen, backlog).map_err(|refused| *refused.0)?;
+        let listener = self.start(owner, listen, backlog).map_err(|status| *status)?;
         Ok(Response::new(ListenReply { listener }))
     }
 
@@ -311,7 +303,7 @@ impl Sessions for Service {
         &self,
         request: Request<CloseListenerRequest>,
     ) -> Result<Response<CloseListenerReply>, Status> {
-        let owner = connection_of(&request).map_err(|refused| *refused.0)?;
+        let owner = connection_of(&request).map_err(|status| *status)?;
         let id = request.into_inner().listener;
         let mut listeners = self.listeners();
         match listeners.get(&id) {
@@ -329,7 +321,7 @@ impl Sessions for Service {
         &self,
         request: Request<Streaming<Inbound>>,
     ) -> Result<Response<Circuit>, Status> {
-        let owner = connection_of(&request).map_err(|refused| *refused.0)?;
+        let owner = connection_of(&request).map_err(|status| *status)?;
         let mut requests = request.into_inner();
         let first = requests
             .next()
