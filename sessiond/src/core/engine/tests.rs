@@ -1339,7 +1339,7 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
         ]
     );
 
-    config.tls.auto_cert = true;
+    config.tls = Some(crate::types::config::Tls::SelfSigned);
     config.services.as_mut().unwrap().bbs.as_mut().unwrap().srp = false;
     let requests = Listeners::terminals(&config).requests(&offering(&[]));
     assert_eq!(

@@ -565,7 +565,7 @@ pub struct Config {
     #[builder(default)]
     pub netrom: Option<config::NetromStation>,
     #[builder(default)]
-    pub tls: config::TlsConfig,
+    pub tls: Option<config::Tls>,
     /// Where the protocol engine is (`None` = unattached).
     #[builder(default)]
     pub tnc: Option<config::TncConfig>,

@@ -597,25 +597,13 @@ impl Default for TelemetryConfig {
 // TLS
 // ---------------------------------------------------------------------------
 
-/// TLS certificate configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-pub struct TlsConfig {
-    /// Path to PEM-encoded certificate chain.
-    #[builder(default)]
-    pub cert_path: Option<String>,
-    /// Path to PEM-encoded private key.
-    #[builder(default)]
-    pub key_path: Option<String>,
-    /// Generate a self-signed certificate when no cert/key paths are set.
-    #[builder(default)]
-    pub auto_cert: bool,
-}
-
-impl Default for TlsConfig {
-    fn default() -> Self {
-        TlsConfigBuilder::default().build().expect("default TlsConfig is valid")
-    }
+/// How the station's internet-facing servers present TLS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tls {
+    /// A certificate chain and its private key, from PEM files.
+    Pem { cert: std::path::PathBuf, key: std::path::PathBuf },
+    /// A self-signed certificate generated at start.
+    SelfSigned,
 }
 
 // ---------------------------------------------------------------------------

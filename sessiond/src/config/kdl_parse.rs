@@ -474,12 +474,24 @@ fn parse_telemetry_config(doc: &KdlDocument) -> Result<config::TelemetryConfig, 
     Ok(b.build()?)
 }
 
-fn parse_tls_config(doc: &KdlDocument) -> Result<config::TlsConfig, ConfigError> {
-    let mut b = config::TlsConfigBuilder::default();
-    bset_opt_str!(doc, b, cert_path);
-    bset_opt_str!(doc, b, key_path);
-    bset_bool!(doc, b, auto_cert);
-    Ok(b.build()?)
+fn parse_tls_config(doc: &KdlDocument) -> Result<Option<config::Tls>, ConfigError> {
+    let cert = kdl_str(doc, "cert_path")?;
+    let key = kdl_str(doc, "key_path")?;
+    let auto = kdl_bool(doc, "auto_cert")?.unwrap_or(false);
+    match (cert, key, auto) {
+        (Some(cert), Some(key), false) => {
+            Ok(Some(config::Tls::Pem { cert: cert.into(), key: key.into() }))
+        }
+        (None, None, true) => Ok(Some(config::Tls::SelfSigned)),
+        (None, None, false) => Ok(None),
+        (Some(_), None, _) => Err(ConfigError::Missing("tls.key_path".to_string())),
+        (None, Some(_), _) => Err(ConfigError::Missing("tls.cert_path".to_string())),
+        (Some(_), Some(_), true) => Err(ConfigError::InvalidValue {
+            key: "tls.auto_cert".to_string(),
+            value: "#true".to_string(),
+            reason: "cert_path and key_path already name a certificate".to_string(),
+        }),
+    }
 }
 
 fn parse_aprs_config(
@@ -1622,11 +1634,22 @@ tls {
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(
             cfg.tls,
-            config::TlsConfig {
-                cert_path: Some("/etc/noded/cert.pem".into()),
-                key_path: Some("/etc/noded/key.pem".into()),
-                auto_cert: false,
-            }
+            Some(config::Tls::Pem {
+                cert: "/etc/noded/cert.pem".into(),
+                key: "/etc/noded/key.pem".into()
+            })
+        );
+        assert_eq!(accept("tls { auto_cert #true }").tls, Some(config::Tls::SelfSigned));
+        assert_eq!(accept("station { id \"N7LEM\" }").tls, None);
+        assert_eq!(
+            parse("tls { cert_path \"/etc/noded/cert.pem\" }").unwrap_err().to_string(),
+            "missing required parameter: tls.key_path"
+        );
+        assert_eq!(
+            parse("tls { cert_path \"c.pem\"; key_path \"k.pem\"; auto_cert #true }")
+                .unwrap_err()
+                .to_string(),
+            "invalid value for tls.auto_cert: '#true' (cert_path and key_path already name a certificate)"
         );
     }
 

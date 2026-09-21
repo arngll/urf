@@ -166,13 +166,8 @@ async fn main() -> anyhow::Result<()> {
     let auth = auth::AuthService::new(auth::Config::from(sc), identity);
 
     // Resolve TLS configuration.
-    let tls_state = tls::resolve_tls_config(
-        &sc.tls.cert_path,
-        &sc.tls.key_path,
-        sc.tls.auto_cert,
-        &node_id_str,
-    )
-    .map_err(|e| anyhow::anyhow!("TLS configuration error: {e}"))?;
+    let tls_state = tls::resolve(sc.tls.as_ref(), &node_id_str)
+        .map_err(|e| anyhow::anyhow!("TLS configuration error: {e}"))?;
     if tls_state.is_some() {
         log::info!("TLS enabled for all internet-facing servers");
     }
@@ -356,7 +351,7 @@ async fn main() -> anyhow::Result<()> {
     // serves the station's.
     let tls_for = |binding: &usrv::types::config::services::TcpBinding| -> anyhow::Result<Option<tls::TlsState>> {
         match &binding.tls {
-            Some(own) => Ok(Some(tls::load_from_pem(&own.cert.to_string_lossy(), &own.key.to_string_lossy()).map_err(|e| {
+            Some(own) => Ok(Some(tls::load_from_pem(&own.cert, &own.key).map_err(|e| {
                 anyhow::anyhow!("TLS configuration error on {}: {e}", binding.addr)
             })?)),
             None => Ok(tls_state.clone()),

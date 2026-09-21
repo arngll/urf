@@ -190,11 +190,13 @@ impl Service {
                             Status::failed_precondition(format!("TLS for {address}: {e}"))
                         })?)
                     }
-                    Some(tls) => {
-                        Some(crate::apps::tls::load_from_pem(&tls.cert, &tls.key).map_err(|e| {
-                            Status::invalid_argument(format!("TLS for {address}: {e}"))
-                        })?)
-                    }
+                    Some(tls) => Some(
+                        crate::apps::tls::load_from_pem(
+                            std::path::Path::new(&tls.cert),
+                            std::path::Path::new(&tls.key),
+                        )
+                        .map_err(|e| Status::invalid_argument(format!("TLS for {address}: {e}")))?,
+                    ),
                 };
                 telnet::run(bound, address, tls, telnet.srp, auth, sender.clone(), stop.clone());
             }

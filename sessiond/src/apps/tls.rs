@@ -14,6 +14,8 @@ use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use tokio_rustls::TlsAcceptor;
 
+use crate::types::config;
+
 /// Errors arising from TLS configuration.
 #[derive(Debug, thiserror::Error)]
 pub enum TlsError {
@@ -45,9 +47,9 @@ pub enum TlsError {
     #[error("certificate generation error: {0}")]
     CertGen(#[from] rcgen::Error),
 
-    /// Mismatched configuration: one of cert/key set but not the other.
-    #[error("TLSCERT and TLSKEY must both be set (got cert={has_cert}, key={has_key})")]
-    Mismatched { has_cert: bool, has_key: bool },
+    /// The generated key pair did not serialize as a private key.
+    #[error("the generated key is not a private key: {0}")]
+    KeyDer(&'static str),
 }
 
 /// Shared TLS state wrapping a [`TlsAcceptor`].
@@ -72,12 +74,12 @@ impl TlsState {
 }
 
 /// Load a certificate chain and private key from PEM files.
-pub fn load_from_pem(cert_path: &str, key_path: &str) -> Result<TlsState, TlsError> {
-    if !Path::new(cert_path).exists() {
-        return Err(TlsError::CertNotFound(cert_path.to_string()));
+pub fn load_from_pem(cert_path: &Path, key_path: &Path) -> Result<TlsState, TlsError> {
+    if !cert_path.exists() {
+        return Err(TlsError::CertNotFound(cert_path.display().to_string()));
     }
-    if !Path::new(key_path).exists() {
-        return Err(TlsError::KeyNotFound(key_path.to_string()));
+    if !key_path.exists() {
+        return Err(TlsError::KeyNotFound(key_path.display().to_string()));
     }
 
     let certs: Vec<CertificateDer<'static>> =
@@ -101,7 +103,7 @@ pub fn generate_self_signed(hostname: &str) -> Result<TlsState, TlsError> {
     let cert = params.self_signed(&key_pair)?;
 
     let cert_der = CertificateDer::from(cert.der().to_vec());
-    let key_der = PrivateKeyDer::try_from(key_pair.serialize_der()).map_err(|_| TlsError::NoKey)?;
+    let key_der = PrivateKeyDer::try_from(key_pair.serialize_der()).map_err(TlsError::KeyDer)?;
 
     build_tls_state(vec![cert_der], key_der)
 }
@@ -116,23 +118,13 @@ fn build_tls_state(
     Ok(TlsState { acceptor: TlsAcceptor::from(Arc::new(config)) })
 }
 
-/// Resolve TLS configuration from config fields.
-///
-/// Returns `Ok(Some(state))` when TLS is configured, `Ok(None)` when
-/// unconfigured, or an error on invalid combinations.
-pub fn resolve_tls_config(
-    cert_path: &Option<String>,
-    key_path: &Option<String>,
-    auto_cert: bool,
-    hostname: &str,
-) -> Result<Option<TlsState>, TlsError> {
-    match (cert_path, key_path) {
-        (Some(cert), Some(key)) => Ok(Some(load_from_pem(cert, key)?)),
-        (None, None) if auto_cert => Ok(Some(generate_self_signed(hostname)?)),
-        (None, None) => Ok(None),
-        _ => {
-            Err(TlsError::Mismatched { has_cert: cert_path.is_some(), has_key: key_path.is_some() })
-        }
+/// The TLS state the configuration asks for: `None` when it asks for
+/// none.
+pub fn resolve(tls: Option<&config::Tls>, hostname: &str) -> Result<Option<TlsState>, TlsError> {
+    match tls {
+        Some(config::Tls::Pem { cert, key }) => Ok(Some(load_from_pem(cert, key)?)),
+        Some(config::Tls::SelfSigned) => Ok(Some(generate_self_signed(hostname)?)),
+        None => Ok(None),
     }
 }
 
@@ -148,34 +140,29 @@ mod tests {
 
     #[test]
     fn load_from_pem_errors_on_missing_cert() {
-        let err = load_from_pem("/nonexistent/cert.pem", "/nonexistent/key.pem");
+        let err =
+            load_from_pem(Path::new("/nonexistent/cert.pem"), Path::new("/nonexistent/key.pem"));
         assert!(matches!(err, Err(TlsError::CertNotFound(_))));
     }
 
     #[test]
     fn load_from_pem_errors_on_missing_key() {
-        let dir = std::env::temp_dir().join("tls_test_cert");
-        let _ = std::fs::write(&dir, "dummy");
-        let err = load_from_pem(dir.to_str().unwrap(), "/nonexistent/key.pem");
-        let _ = std::fs::remove_file(&dir);
+        let dir = tempfile::tempdir().unwrap();
+        let cert = dir.path().join("cert.pem");
+        std::fs::write(&cert, "dummy").unwrap();
+        let err = load_from_pem(&cert, Path::new("/nonexistent/key.pem"));
         assert!(matches!(err, Err(TlsError::KeyNotFound(_))));
     }
 
     #[test]
     fn resolve_returns_none_when_unconfigured() {
-        let result = resolve_tls_config(&None, &None, false, "test").unwrap();
+        let result = resolve(None, "test").unwrap();
         assert!(result.is_none());
     }
 
     #[test]
-    fn resolve_errors_on_mismatched_cert_key() {
-        let err = resolve_tls_config(&Some("/tmp/cert.pem".into()), &None, false, "test");
-        assert!(matches!(err, Err(TlsError::Mismatched { .. })));
-    }
-
-    #[test]
-    fn resolve_auto_cert_generates_self_signed() {
-        let result = resolve_tls_config(&None, &None, true, "testnode").unwrap();
+    fn resolve_self_signed_generates_a_certificate() {
+        let result = resolve(Some(&config::Tls::SelfSigned), "testnode").unwrap();
         assert!(result.is_some());
     }
 

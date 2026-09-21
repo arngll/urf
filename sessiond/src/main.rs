@@ -74,7 +74,7 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
     if sc.isp.enabled {
         foreign.push("isp");
     }
-    if sc.tls.cert_path.is_some() || sc.tls.key_path.is_some() || sc.tls.auto_cert {
+    if sc.tls.is_some() {
         foreign.push("tls");
     }
     if !sc.station.ctext.is_empty() || !sc.station.info.is_empty() || !sc.station.locator.is_empty()

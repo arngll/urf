@@ -18,10 +18,14 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
     if let Some(daemon) = &sc.daemon {
         out.push(format!("daemon: {}", daemon.address));
     }
-    if sc.tls.auto_cert {
-        out.push("tls: self-signed certificate".to_string());
-    } else if let (Some(cert), Some(key)) = (&sc.tls.cert_path, &sc.tls.key_path) {
-        out.push(format!("tls: {cert} with key {key}"));
+    match &sc.tls {
+        Some(crate::types::config::Tls::SelfSigned) => {
+            out.push("tls: self-signed certificate".to_string())
+        }
+        Some(crate::types::config::Tls::Pem { cert, key }) => {
+            out.push(format!("tls: {} with key {}", cert.display(), key.display()));
+        }
+        None => {}
     }
     if let Some(svc) = &sc.services {
         if let Some(node) = &svc.node {
