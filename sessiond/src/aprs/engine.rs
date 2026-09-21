@@ -3,7 +3,6 @@
 //! APRS engine — ties together station DB, dupe filter, digi, messaging, and gating.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
 use crate::aprs::beacon;
 use crate::aprs::config::Config;
@@ -25,7 +24,26 @@ const GATE_TIME_LIMIT: u64 = 40 * 60;
 const POSITION_FOLLOWUP_SECS: u64 = 900;
 
 /// Default interval for IGate status beacons (1 hour).
-const STATUS_BEACON_INTERVAL: u32 = 3600;
+const STATUS_BEACON_INTERVAL: u64 = 3600;
+
+/// How often the station table is aged and the dupe filter expired.
+const STATION_AGING_INTERVAL: u64 = 60;
+
+/// Whether `every` seconds have passed since the deadline in `next`
+/// was set; a deadline not yet set is set from `now`.
+fn due(next: &mut Option<u64>, now: u64, every: u64) -> bool {
+    match *next {
+        Some(at) if now >= at => {
+            *next = Some(now + every);
+            true
+        }
+        Some(_) => false,
+        None => {
+            *next = Some(now + every);
+            false
+        }
+    }
+}
 
 /// Actions produced by the APRS engine for the I/O layer.
 #[derive(Debug)]
@@ -73,8 +91,8 @@ pub struct Engine {
     pub stations: StationDb,
     dupe: DupeFilter,
     pub messages: MessageQueue,
-    beacon_timer: Duration,
-    age_timer: u32,
+    next_beacon: Option<u64>,
+    next_aging: Option<u64>,
     enabled: bool,
     /// Tracks when we last gated a message for a source callsign,
     /// and on which port.  Used for position follow-up gating: if we
@@ -87,8 +105,8 @@ pub struct Engine {
     pub msg_gate_count: u32,
     /// Counter for local stations heard on RF (for status beacon).
     pub loc_heard_count: u32,
-    /// Timer for IGate status beacon (counts seconds).
-    status_beacon_timer: u32,
+    /// When the IGate status beacon is next due.
+    next_status: Option<u64>,
     /// Last weather report (set externally for weather beaconing).
     pub last_wx_report: Option<crate::aprs::types::WeatherReport>,
 }
@@ -135,14 +153,14 @@ impl Engine {
             stations: StationDb::with_limits(max_stations, 12 * 3600),
             dupe: DupeFilter::new(),
             messages: MessageQueue::new(),
-            beacon_timer: Duration::ZERO,
-            age_timer: 0,
+            next_beacon: None,
+            next_aging: None,
             enabled,
             last_msg_gated: HashMap::new(),
             objects: Vec::new(),
             msg_gate_count: 0,
             loc_heard_count: 0,
-            status_beacon_timer: 0,
+            next_status: None,
             last_wx_report: None,
         }
     }
@@ -485,7 +503,7 @@ impl Engine {
 
     /// Per-second timer tick. Handles beacon, message retries, object TX,
     /// status beacons, and station aging.
-    pub fn tick_second(&mut self, now: u64) -> Vec<Action> {
+    pub fn tick(&mut self, now: u64) -> Vec<Action> {
         let mut actions = Vec::new();
 
         // Message queue retries
@@ -506,23 +524,15 @@ impl Engine {
             }
         }
 
-        // Beacon timer
         if let Some(beacon) = &self.config.beacon
             && !self.config.rx_only
+            && due(&mut self.next_beacon, now, beacon.interval.as_secs())
         {
-            self.beacon_timer += Duration::from_secs(1);
-            if self.beacon_timer >= beacon.interval {
-                self.beacon_timer = Duration::ZERO;
-                let info = beacon::format_position_beacon(beacon);
-                let is_line = beacon::format_tnc2_line(
-                    &self.config.id,
-                    &self.config.dst,
-                    &beacon.path,
-                    &info,
-                );
-                actions.push(Action::SendToIs { line: is_line });
-                self.transmit_on_all_ports(&mut actions, info.into_bytes());
-            }
+            let info = beacon::format_position_beacon(beacon);
+            let is_line =
+                beacon::format_tnc2_line(&self.config.id, &self.config.dst, &beacon.path, &info);
+            actions.push(Action::SendToIs { line: is_line });
+            self.transmit_on_all_ports(&mut actions, info.into_bytes());
         }
 
         // Object beaconing (A1)
@@ -545,25 +555,15 @@ impl Engine {
         self.objects.retain(|o| o.alive || o.last_tx == 0);
 
         // IGate status beacon (A7) — emitted hourly.
-        if !self.config.rx_only {
-            self.status_beacon_timer += 1;
-            if self.status_beacon_timer >= STATUS_BEACON_INTERVAL {
-                self.status_beacon_timer = 0;
-                let info = format!(
-                    "<IGATE,MSG_CNT={},LOC_CNT={}",
-                    self.msg_gate_count, self.loc_heard_count,
-                );
-                let path = self.config.beacon.as_ref().map(|b| b.path.as_slice()).unwrap_or(&[]);
-                let is_line =
-                    beacon::format_tnc2_line(&self.config.id, &self.config.dst, path, &info);
-                actions.push(Action::SendToIs { line: is_line });
-            }
+        if !self.config.rx_only && due(&mut self.next_status, now, STATUS_BEACON_INTERVAL) {
+            let info =
+                format!("<IGATE,MSG_CNT={},LOC_CNT={}", self.msg_gate_count, self.loc_heard_count,);
+            let path = self.config.beacon.as_ref().map(|b| b.path.as_slice()).unwrap_or(&[]);
+            let is_line = beacon::format_tnc2_line(&self.config.id, &self.config.dst, path, &info);
+            actions.push(Action::SendToIs { line: is_line });
         }
 
-        // Station aging (every 60 seconds)
-        self.age_timer += 1;
-        if self.age_timer >= 60 {
-            self.age_timer = 0;
+        if due(&mut self.next_aging, now, STATION_AGING_INTERVAL) {
             self.stations.age_stations(now);
             self.dupe.expire(now);
             // Clean up old message gating records
@@ -619,6 +619,7 @@ fn parse_tnc2_line(line: &str) -> Option<(String, String, Vec<String>, String)> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     fn test_config() -> Config {
         Config {
@@ -694,12 +695,13 @@ mod tests {
             ..Default::default()
         };
         let mut engine = Engine::new(config);
-        // First second: no beacon
-        let actions = engine.tick_second(100);
-        assert!(!actions.iter().any(|a| matches!(a, Action::SendToIs { .. })));
-        // Second second: beacon fires
-        let actions = engine.tick_second(101);
-        assert!(actions.iter().any(|a| matches!(a, Action::SendToIs { .. })));
+        let sends_beacon =
+            |actions: Vec<Action>| actions.iter().any(|a| matches!(a, Action::SendToIs { .. }));
+        assert!(!sends_beacon(engine.tick(100)), "the first tick sets the deadline");
+        assert!(!sends_beacon(engine.tick(101)));
+        assert!(sends_beacon(engine.tick(102)), "two seconds after the first tick");
+        assert!(!sends_beacon(engine.tick(103)));
+        assert!(sends_beacon(engine.tick(104)));
     }
 
     #[test]
@@ -912,7 +914,7 @@ mod tests {
         engine.add_object(make_object("Beacon", 10));
 
         // First tick at t=100: object has last_tx=0, interval=10, so 100-0 >= 10
-        let actions = engine.tick_second(100);
+        let actions = engine.tick(100);
         assert!(
             actions.iter().any(|a| matches!(a, Action::TransmitRf { .. })),
             "Expected object to be transmitted, got: {:?}",
@@ -982,19 +984,12 @@ mod tests {
     fn test_status_beacon_hourly() {
         let config = Config { id: "N0CALL".to_string(), ..Default::default() };
         let mut engine = Engine::new(config);
-        // Tick for STATUS_BEACON_INTERVAL seconds
-        let mut found_status = false;
-        for i in 0..STATUS_BEACON_INTERVAL + 1 {
-            let actions = engine.tick_second(1000 + i as u64);
-            for action in &actions {
-                if let Action::SendToIs { line } = action
-                    && line.contains("IGATE")
-                {
-                    found_status = true;
-                }
-            }
-        }
-        assert!(found_status, "Expected status beacon after 1 hour");
+        let status_at = (0..=STATUS_BEACON_INTERVAL).find(|&i| {
+            engine.tick(1000 + i).iter().any(
+                |a| matches!(a, Action::SendToIs { line } if line.starts_with("N0CALL>") && line.contains(":<IGATE,")),
+            )
+        });
+        assert_eq!(status_at, Some(STATUS_BEACON_INTERVAL));
     }
 
     #[test]

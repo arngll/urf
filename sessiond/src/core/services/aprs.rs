@@ -484,7 +484,7 @@ async fn run_aprs_task(
                 let cfg = engine.config();
                 let src = cfg.id.clone();
                 let dst = cfg.dst.clone();
-                let actions = engine.tick_second(now);
+                let actions = engine.tick(now);
                 dispatch_actions(actions, &src, &dst, connector.as_ref(), &aprs_is_tx).await;
             }
 
