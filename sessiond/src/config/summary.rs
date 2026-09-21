@@ -87,7 +87,7 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
             out.push(format!("relay: {}", bindings(&relay.tcp)));
         }
         for spawn in &svc.spawn {
-            let mut command = spawn.program.display().to_string();
+            let mut command = spawn.program.to_string();
             for arg in &spawn.args {
                 command.push(' ');
                 command.push_str(&arg.to_string_lossy());

@@ -147,27 +147,24 @@ reads for TLS certs, SRP registration).  The difference from the
 current state is that main.rs no longer _assembles_ config —
 it only _resolves_ it (IO that can't happen at parse time).
 
-## Builder pattern
+## A finished config from the parser
 
-The parser emits a **builder**, not a finished config.  The builder
-does the gluing: resolves `data_dir` from the config path,
-propagates it to port configs, validates cross-field constraints,
-and produces the finalized `station::Config`.
+The parser returns a finished `station::Config`.  Each section
+parser starts from that section's `Default` and overwrites the
+fields the file names; a section that is absent is the default.
+There is no builder type.  Validity that a field's own type does
+not prove (a service name is a `services::Name`, a spawn program a
+`services::Program`) is proven at the parser, so no half-initialized
+`station::Config` is ever visible: parsing either yields a valid
+config or fails with a `ConfigError`.
 
 ```
-KDL text → parse → station::ConfigBuilder → build(config_path) → Box<station::Config>
+KDL text → parse → station::Config
 ```
 
-`main()` holds the `Box<station::Config>` and hands out
-`&station::Config` references.  The box lives until main returns —
-no `Box::leak`, no `Arc`, no `'static`.  Just owned data with
-borrows.  Tests construct their own `Box<station::Config>` with test
-values and the borrow is scoped to the test.
-
-This eliminates the mutation window: there is no point at which a
-half-initialized `station::Config` exists.  The builder either
-succeeds (producing a fully valid config) or fails (returning an
-error).
+`noded` still leaks the parsed config (`Box::leak`) to hand out
+`&'static station::Config`.  Owning it in `main()` and lending
+`&station::Config` borrows for the run is still to do.
 
 ## Subsystem configs
 
@@ -193,6 +190,6 @@ See `bd list --parent ubpq-g9t.1` for the full task tree.
 | g9t.1.1 | Replace ServicesConfig with per-service `Option<Config>` | — |
 | g9t.1.2 | Update KDL parser for per-service sections | g9t.1.1 |
 | g9t.1.3 | Auth config: produce from config layer | g9t.1.1 |
-| g9t.1.4 | Config finalization: builder, Box, no leak | — |
+| g9t.1.4 | Config ownership: owned in main, no leak | — |
 | g9t.1.5 | Subsystem config From impls | — |
 | z07.10.2 | Wire pre-built configs in main.rs | g9t.1.2 |

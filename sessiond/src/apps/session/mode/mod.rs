@@ -41,6 +41,7 @@ use crate::core::sessions::{Placed, SessionEvent, Sessions};
 use crate::core::transport::{Address, Connector, Endpoint, EngineError};
 use crate::mail::fbb::sid::SidFlags;
 use crate::protocol::transport::{self, Received};
+use crate::types::config;
 use crate::types::keys::SessionKey;
 use crate::types::station;
 use bytes::Bytes;
@@ -84,9 +85,8 @@ pub enum Next {
 /// and the child.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpawnCommand {
-    pub name: String,
-    /// Path to the program to execute.
-    pub program: std::path::PathBuf,
+    pub name: config::services::Name,
+    pub program: config::services::Program,
     /// Command-line arguments.
     pub args: Vec<std::ffi::OsString>,
 }
@@ -102,7 +102,7 @@ impl From<&Next> for crate::core::sessions::Doing {
             Next::Abtp => Doing::Abtp,
             Next::FbbRelay { .. } => Doing::Relay,
             Next::Call(_) => Doing::Calling,
-            Next::Spawn(command) => Doing::Spawn(command.name.clone()),
+            Next::Spawn(command) => Doing::Spawn(command.name.to_string()),
         }
     }
 }
@@ -608,6 +608,7 @@ mod tests {
     use crate::apps::session::mock_io::MockIo;
     use crate::apps::test_helpers::spawn_station;
     use crate::core::sessions::{Origin, SessionRecord};
+    use crate::types::config::services::{Name, Program};
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -728,8 +729,8 @@ mod tests {
         );
         assert_eq!(
             said(Next::Spawn(SpawnCommand {
-                name: "TIP".to_owned(),
-                program: "/opt/local/sbin/axpad".into(),
+                name: Name::parse("TIP").unwrap(),
+                program: Program::parse("/opt/local/sbin/axpad").unwrap(),
                 args: Vec::new()
             })),
             "TIP",
@@ -749,8 +750,8 @@ mod tests {
         );
         assert_eq!(
             Next::Spawn(SpawnCommand {
-                name: "TEST".to_owned(),
-                program: "/bin/echo".into(),
+                name: Name::parse("TEST").unwrap(),
+                program: Program::parse("/bin/echo").unwrap(),
                 args: vec!["hello".into()]
             })
             .kind(),
@@ -938,8 +939,8 @@ mod tests {
         let mut state = test_state();
 
         let cmd = SpawnCommand {
-            name: "TEST".to_owned(),
-            program: "/bin/sh".into(),
+            name: Name::parse("TEST").unwrap(),
+            program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "echo hello".into()],
         };
         let mode = cache

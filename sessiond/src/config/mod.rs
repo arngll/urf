@@ -11,7 +11,6 @@ pub mod reference;
 pub mod schema;
 pub mod summary;
 
-use crate::types::config::ConfigBuildError;
 use crate::types::station;
 use kdl::KdlDocument;
 use thiserror::Error;
@@ -26,8 +25,6 @@ pub enum ConfigError {
     Missing(String),
     #[error("invalid value for {key}: '{value}' ({reason})")]
     InvalidValue { key: String, value: String, reason: String },
-    #[error("config build error: {0}")]
-    Build(#[from] ConfigBuildError),
     #[error("configuration does not match the schema:\n  {}", .0.join("\n  "))]
     Schema(Vec<String>),
 }

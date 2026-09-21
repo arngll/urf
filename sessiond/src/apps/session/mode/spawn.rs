@@ -39,7 +39,7 @@ impl SpawnMode {
 #[async_trait]
 impl Mode for SpawnMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
-        let mut command = Command::new(&self.cmd.program);
+        let mut command = Command::new(self.cmd.program.as_path());
         command.args(&self.cmd.args);
         for (name, value) in state.environment() {
             command.env(name, value);
@@ -53,9 +53,7 @@ impl Mode for SpawnMode {
         {
             Ok(child) => child,
             Err(e) => {
-                let _ = tty
-                    .send(&format!("Failed to spawn {}: {e}\n", self.cmd.program.display()))
-                    .await;
+                let _ = tty.send(&format!("Failed to spawn {}: {e}\n", self.cmd.program)).await;
                 return Some(Next::Node);
             }
         };
@@ -130,6 +128,7 @@ mod tests {
     use super::*;
     use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
+    use crate::types::config::services::{Name, Program};
     use crate::types::station;
 
     fn test_state() -> State {
@@ -143,8 +142,8 @@ mod tests {
     #[tokio::test]
     async fn spawn_echo_returns_output() {
         let cmd = SpawnCommand {
-            name: "TEST".to_owned(),
-            program: "/bin/sh".into(),
+            name: Name::parse("TEST").unwrap(),
+            program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "echo hello".into()],
         };
         let mut mode = SpawnMode::new(cmd);
@@ -161,8 +160,8 @@ mod tests {
     #[tokio::test]
     async fn spawn_echoes_the_callsign_env() {
         let cmd = SpawnCommand {
-            name: "TEST".to_owned(),
-            program: "/bin/sh".into(),
+            name: Name::parse("TEST").unwrap(),
+            program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "echo $CALLSIGN".into()],
         };
         let mut mode = SpawnMode::new(cmd);
@@ -201,8 +200,8 @@ mod tests {
 
         let script = "echo \"$CALLSIGN|$NODE|$PROTOCOL|$REMOTE|$PORT|$ROLES|$AUTHENTICATED\"";
         let mut mode = SpawnMode::new(SpawnCommand {
-            name: "TEST".to_owned(),
-            program: "/bin/sh".into(),
+            name: Name::parse("TEST").unwrap(),
+            program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), script.into()],
         });
         let mut io = MockIo::new();
@@ -215,8 +214,8 @@ mod tests {
     async fn a_session_with_no_row_says_only_what_it_knows() {
         let script = "echo \"$CALLSIGN|$NODE|[$PROTOCOL][$REMOTE][$PORT]|[$ROLES]|$AUTHENTICATED\"";
         let mut mode = SpawnMode::new(SpawnCommand {
-            name: "TEST".to_owned(),
-            program: "/bin/sh".into(),
+            name: Name::parse("TEST").unwrap(),
+            program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), script.into()],
         });
         let mut io = MockIo::new();
@@ -229,8 +228,8 @@ mod tests {
     #[tokio::test]
     async fn spawn_bad_command_returns_error() {
         let cmd = SpawnCommand {
-            name: "TEST".to_owned(),
-            program: "/nonexistent/program".into(),
+            name: Name::parse("TEST").unwrap(),
+            program: Program::parse("/nonexistent/program").unwrap(),
             args: vec![],
         };
         let mut mode = SpawnMode::new(cmd);
@@ -247,8 +246,8 @@ mod tests {
     #[tokio::test]
     async fn spawn_nonzero_exit_reports_status() {
         let cmd = SpawnCommand {
-            name: "TEST".to_owned(),
-            program: "/bin/sh".into(),
+            name: Name::parse("TEST").unwrap(),
+            program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "exit 42".into()],
         };
         let mut mode = SpawnMode::new(cmd);
@@ -266,8 +265,8 @@ mod tests {
     async fn spawn_reads_input_line() {
         // Shell script that reads a line and echoes it back.
         let cmd = SpawnCommand {
-            name: "TEST".to_owned(),
-            program: "/bin/sh".into(),
+            name: Name::parse("TEST").unwrap(),
+            program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "read LINE && echo \"GOT: $LINE\"".into()],
         };
         let mut mode = SpawnMode::new(cmd);
@@ -284,8 +283,8 @@ mod tests {
     #[tokio::test]
     async fn the_caller_going_away_ends_a_child_that_would_not() {
         let cmd = SpawnCommand {
-            name: "TEST".to_owned(),
-            program: "/bin/sh".into(),
+            name: Name::parse("TEST").unwrap(),
+            program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "sleep 300".into()],
         };
         let mut mode = SpawnMode::new(cmd);

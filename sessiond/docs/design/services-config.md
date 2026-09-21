@@ -212,8 +212,9 @@ services {
   the program, the rest are argv.  This mirrors `execvp` semantics
   and avoids an artificial split between program and arguments.
 
-- **Address and name uniqueness is enforced at build time.**  The
-  config builder rejects duplicate addresses: two services binding
+- **Address and name uniqueness is enforced when the destination
+  table is built.**  `Destinations::from_config` rejects duplicate
+  addresses: two services binding
   the same TCP port, or two services claiming the same AX.25
   callsign.  Duplicate spawn service names are also rejected — the
   name is the command typed at the node prompt, so two services

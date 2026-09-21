@@ -9,13 +9,11 @@
 use std::fmt;
 use std::ops::Deref;
 
-use derive_builder::Builder;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::types::config::{
-    self, ConfigBuildError, IspConfig, MailConfig, StationConfig, StorageConfig, TelemetryConfig,
-    TncEmuPortConfig,
+    self, IspConfig, MailConfig, StationConfig, StorageConfig, TelemetryConfig, TncEmuPortConfig,
 };
 
 // ── Error ───────────────────────────────────────────────────────────
@@ -526,22 +524,15 @@ mod tests {
 ///
 /// The canonical configuration type for the noded node, parsed from KDL
 /// by `crate::config`.
-#[derive(Debug, Clone, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
+#[derive(Debug, Clone, Default)]
 pub struct Config {
     /// The station: its callsigns, texts and locator.
-    #[builder(default)]
     pub station: StationConfig,
-    #[builder(default)]
     pub netrom: Option<config::NetromStation>,
-    #[builder(default)]
     pub tls: Option<config::Tls>,
     /// Where the protocol engine is (`None` = unattached).
-    #[builder(default)]
     pub tnc: Option<config::TncConfig>,
-    #[builder(default)]
     pub sessions: Option<config::SessionsConfig>,
-    #[builder(default)]
     pub daemon: Option<config::DaemonConfig>,
     /// All services offered by this station.
     ///
@@ -549,20 +540,15 @@ pub struct Config {
     /// decides what that means (noded applies
     /// [`ServicesConfig::station_defaults`](crate::types::config::services::ServicesConfig::station_defaults); the usrv
     /// daemon rejects configured services).
-    #[builder(default)]
     pub services: Option<config::services::ServicesConfig>,
     /// OpenTelemetry and logging.
-    #[builder(default)]
     pub telemetry: TelemetryConfig,
     /// Storage paths.
-    #[builder(default)]
     pub storage: StorageConfig,
     /// ISP gateway configuration.
-    #[builder(default)]
     pub isp: IspConfig,
 
     /// TNC emulator port configurations.
-    #[builder(default)]
     pub tnc_emu: Vec<TncEmuPortConfig>,
 }
 
@@ -592,12 +578,6 @@ impl Config {
     }
 }
 
-impl Default for Config {
-    fn default() -> Self {
-        ConfigBuilder::default().build().expect("default Config is valid")
-    }
-}
-
 #[cfg(test)]
 mod config_tests {
     use super::*;
@@ -614,24 +594,5 @@ mod config_tests {
         assert_eq!(sc.storage.sqlite_data_dir, std::path::Path::new("./data"));
         assert!(sc.aprs().is_none());
         assert!(sc.mail().is_none());
-    }
-
-    #[test]
-    fn builder_with_defaults_matches_default_impl() {
-        let from_default = Config::default();
-        let from_builder = ConfigBuilder::default().build().unwrap();
-        // Spot-check key fields.
-        assert_eq!(
-            from_default
-                .services
-                .as_ref()
-                .and_then(|s| s.telnet.as_ref())
-                .map(|t| t.tcp[0].addr.port()),
-            from_builder
-                .services
-                .as_ref()
-                .and_then(|s| s.telnet.as_ref())
-                .map(|t| t.tcp[0].addr.port())
-        );
     }
 }

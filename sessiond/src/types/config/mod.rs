@@ -2,10 +2,8 @@
 
 //! Configuration data types for the noded node.
 //!
-//! The sub-configs a station's configuration is composed of, each
-//! with a generated builder (via `derive_builder`) whose annotations
-//! are the single source of truth for default values.  The root type
-//! that holds them is [`station::Config`].
+//! The sub-configs a station's configuration is composed of.  The
+//! root type that holds them is [`station::Config`].
 //!
 //! The [`services`] submodule contains address and service types for the
 //! unified service hierarchy.
@@ -17,8 +15,6 @@ pub mod tnc;
 
 use std::path::PathBuf;
 use std::time::Duration;
-
-use derive_builder::Builder;
 
 pub use crate::aprs::types::{Position, Symbol};
 use crate::types::message;
@@ -358,33 +354,6 @@ pub struct MqttConfig {
 }
 
 // ---------------------------------------------------------------------------
-// Builder error type
-// ---------------------------------------------------------------------------
-
-/// Error returned by config builder `.build()` methods.
-#[derive(Debug, thiserror::Error)]
-pub enum ConfigBuildError {
-    /// A required field was not initialized.
-    #[error("uninitialized field: {0}")]
-    UninitializedField(String),
-    /// A field value failed validation.
-    #[error("validation error: {0}")]
-    Validation(String),
-}
-
-impl From<derive_builder::UninitializedFieldError> for ConfigBuildError {
-    fn from(e: derive_builder::UninitializedFieldError) -> Self {
-        Self::UninitializedField(e.to_string())
-    }
-}
-
-impl From<String> for ConfigBuildError {
-    fn from(s: String) -> Self {
-        Self::Validation(s)
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Identity
 // ---------------------------------------------------------------------------
 
@@ -394,29 +363,17 @@ pub struct NetromStation {
 }
 
 /// Station identity: callsigns, aliases, and unique identifiers.
-#[derive(Debug, Clone, PartialEq, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct StationConfig {
     /// The station's ID.
-    #[builder(default)]
     pub id: Option<station::Id>,
     /// The connect text sent to a caller.
-    #[builder(default)]
     pub ctext: String,
     /// What the INFO command shows.
-    #[builder(default)]
     pub info: String,
     /// The Maidenhead locator.
-    #[builder(default)]
     pub locator: String,
-    #[builder(default)]
     pub position: Option<Position>,
-}
-
-impl Default for StationConfig {
-    fn default() -> Self {
-        StationConfigBuilder::default().build().expect("default StationConfig is valid")
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -465,26 +422,16 @@ pub struct DaemonConfig {
 ///
 /// Presence in [`ServicesConfig`](services::ServicesConfig) means the chat
 /// service is offered.  `None` = chat disabled.
-#[derive(Debug, Clone, PartialEq, Eq, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChatConfig {
     /// Where chat answers callers: its own AX.25 callsign, its
     /// NET/ROM alias, or both.  Empty means chat is reachable only
     /// by command from the node.
-    #[builder(default)]
     pub address: Vec<services::Address>,
     /// Welcome message shown when a user joins chat.
-    #[builder(default)]
     pub welcome: String,
     /// Inter-node chat links.
-    #[builder(default)]
     pub links: Vec<ChatLinkConfig>,
-}
-
-impl Default for ChatConfig {
-    fn default() -> Self {
-        ChatConfigBuilder::default().build().expect("default ChatConfig is valid")
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -495,30 +442,19 @@ impl Default for ChatConfig {
 ///
 /// Presence in [`ServicesConfig`](services::ServicesConfig) means the
 /// conference is offered.  `None` = no conference.
-#[derive(Debug, Clone, PartialEq, Eq, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConversConfig {
     /// Where callers reach the conference: its own AX.25 station ID,
     /// its NET/ROM alias, or both.  Empty means the conference is
     /// reachable only by command from the node.
-    #[builder(default)]
     pub address: Vec<services::Address>,
     /// This host's name, as it goes on the wire.  `None` takes the
     /// station's callsign.
-    #[builder(default)]
     pub host: Option<String>,
     /// Channel numbers a name is accepted for.
-    #[builder(default)]
     pub channels: std::collections::BTreeMap<String, u32>,
     /// The other conference hosts this one links to.
-    #[builder(default)]
     pub links: Vec<station::Id>,
-}
-
-impl Default for ConversConfig {
-    fn default() -> Self {
-        ConversConfigBuilder::default().build().expect("default ConversConfig is valid")
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -531,30 +467,26 @@ impl Default for ConversConfig {
 /// - `OTEL_EXPORTER_OTLP_ENDPOINT` overrides [`otlp_endpoint`](Self::otlp_endpoint)
 /// - `OTEL_SERVICE_NAME` overrides [`service_name`](Self::service_name)
 /// - `RUST_LOG` overrides [`log_filter`](Self::log_filter)
-#[derive(Debug, Clone, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
+#[derive(Debug, Clone)]
 pub struct TelemetryConfig {
     /// OTLP exporter endpoint (e.g. `"http://localhost:4317"`).
     ///
     /// When set, traces and logs are exported via OTLP/gRPC.
     /// Override: `OTEL_EXPORTER_OTLP_ENDPOINT`.
-    #[builder(default)]
     pub otlp_endpoint: Option<String>,
     /// OpenTelemetry service name; the binary's own name when unset.
     ///
     /// Override: `OTEL_SERVICE_NAME`.
-    #[builder(default)]
     pub service_name: Option<String>,
     /// Tracing filter directive (e.g. `"info"`, `"usrv=debug,tower=warn"`).
     ///
     /// Override: `RUST_LOG`.
-    #[builder(default = "\"info\".into()")]
     pub log_filter: String,
 }
 
 impl Default for TelemetryConfig {
     fn default() -> Self {
-        TelemetryConfigBuilder::default().build().expect("default TelemetryConfig is valid")
+        Self { otlp_endpoint: None, service_name: None, log_filter: "info".into() }
     }
 }
 
@@ -580,23 +512,19 @@ pub enum Tls {
 // ---------------------------------------------------------------------------
 
 /// Storage path configuration.
-#[derive(Debug, Clone, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
+#[derive(Debug, Clone)]
 pub struct StorageConfig {
     /// Path to the main config file (set at startup, not from config file).
-    #[builder(default)]
     pub config_file_path: Option<PathBuf>,
     /// Base data directory for logs and runtime data.
-    #[builder(default = "PathBuf::from(\".\")")]
     pub data_dir: PathBuf,
     /// Directory for SQLite database files.
-    #[builder(default = "PathBuf::from(\"./data\")")]
     pub sqlite_data_dir: PathBuf,
 }
 
 impl Default for StorageConfig {
     fn default() -> Self {
-        StorageConfigBuilder::default().build().expect("default StorageConfig is valid")
+        Self { config_file_path: None, data_dir: ".".into(), sqlite_data_dir: "./data".into() }
     }
 }
 
@@ -677,170 +605,150 @@ impl Default for MaintConfig {
 }
 
 /// BBS and mail subsystem configuration.
-#[derive(Debug, Clone, PartialEq, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MailConfig {
     /// Base directory for mail data files.
-    #[builder(default = "PathBuf::from(\"./mail\")")]
     pub data_dir: PathBuf,
-    #[builder(default)]
     pub srp: bool,
     /// Where `O` reaches a person: the address the station's talk
     /// service answers at.  Absent, `O` says the station has none.
-    #[builder(default)]
     pub operator: Option<station::Id>,
     /// OTP keyphrase for BBS AUTH command (`None` = OTP disabled).
-    #[builder(default)]
     pub otp_keyphrase: Option<String>,
     /// Enable White Pages directory.
-    #[builder(default)]
     pub wp_enabled: bool,
     /// Lifetime for personal messages (days).
-    #[builder(default = "30")]
     pub personal_lifetime_days: u32,
     /// Lifetime for bulletin messages (days).
-    #[builder(default = "30")]
     pub bulletin_lifetime_days: u32,
     /// Lifetime for traffic messages (days).
-    #[builder(default = "30")]
     pub traffic_lifetime_days: u32,
     /// Lifetime for BID entries (days).
-    #[builder(default = "60")]
     pub bid_lifetime_days: u32,
-    #[builder(default)]
     pub maint: Option<MaintConfig>,
     /// Per-sender lifetime overrides.
-    #[builder(default)]
     pub lifetime_from: Vec<LifetimeOverride>,
     /// Per-recipient lifetime overrides.
-    #[builder(default)]
     pub lifetime_to: Vec<LifetimeOverride>,
     /// Per-BBS (via/@) lifetime overrides.
-    #[builder(default)]
     pub lifetime_at: Vec<LifetimeOverride>,
     /// This station's own hierarchical address, which says what area a
     /// bulletin has reached.
-    #[builder(default)]
     pub hierarchical_address: String,
     /// Use 4-character continent codes in hierarchical address routing.
-    #[builder(default)]
     pub four_char_continents: bool,
     /// Allow personal messages to be forwarded to multiple BBSes.
-    #[builder(default)]
     pub forward_personal_to_many: bool,
     /// Send SYS-type messages to SYSOP callsign.
-    #[builder(default)]
     pub sys_messages_to_sysop: bool,
     /// Forward partner configurations.
-    #[builder(default)]
     pub forward_remotes: Vec<ForwardRemoteConfig>,
     /// Message rejection filters.
-    #[builder(default)]
     pub filters: MailFilterConfig,
     /// AutoFWD (dynamic forwarding path selection).
-    #[builder(default)]
     pub autofwd: AutofwdConfig,
     /// Where the BBS answers callers.
-    #[builder(default)]
     pub address: Vec<services::Address>,
     /// The SMTP listener.
-    #[builder(default)]
     pub smtp: Option<SmtpConfig>,
     /// The POP3 listener.
-    #[builder(default)]
     pub pop3: Option<Pop3Config>,
     /// The NNTP listener.
-    #[builder(default)]
     pub nntp: Option<NntpConfig>,
     /// The IMAP listener.
-    #[builder(default)]
     pub imap: Option<ImapConfig>,
     /// The FTP listener.
-    #[builder(default)]
     pub ftp: Option<FtpConfig>,
     /// Where ABTP forwarding partners are answered.
-    #[builder(default)]
     pub abtp: Option<services::AbtpService>,
 }
 
 impl Default for MailConfig {
     fn default() -> Self {
-        MailConfigBuilder::default().build().expect("default MailConfig is valid")
+        Self {
+            data_dir: "./mail".into(),
+            srp: false,
+            operator: None,
+            otp_keyphrase: None,
+            wp_enabled: false,
+            personal_lifetime_days: 30,
+            bulletin_lifetime_days: 30,
+            traffic_lifetime_days: 30,
+            bid_lifetime_days: 60,
+            maint: None,
+            lifetime_from: Vec::new(),
+            lifetime_to: Vec::new(),
+            lifetime_at: Vec::new(),
+            hierarchical_address: String::new(),
+            four_char_continents: false,
+            forward_personal_to_many: false,
+            sys_messages_to_sysop: false,
+            forward_remotes: Vec::new(),
+            filters: MailFilterConfig::default(),
+            autofwd: AutofwdConfig::default(),
+            address: Vec::new(),
+            smtp: None,
+            pop3: None,
+            nntp: None,
+            imap: None,
+            ftp: None,
+            abtp: None,
+        }
     }
 }
 
 /// Message rejection and hold filters.
-#[derive(Debug, Clone, PartialEq, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct MailFilterConfig {
     /// Reject messages from these senders.
-    #[builder(default)]
     pub rej_from: Vec<String>,
     /// Reject messages to these recipients.
-    #[builder(default)]
     pub rej_to: Vec<String>,
     /// Reject messages at (via) these BBSes.
-    #[builder(default)]
     pub rej_at: Vec<String>,
     /// Reject messages with these BIDs.
-    #[builder(default)]
     pub rej_bid: Vec<String>,
     /// Hold messages from these senders.
-    #[builder(default)]
     pub hold_from: Vec<String>,
     /// Hold messages to these recipients.
-    #[builder(default)]
     pub hold_to: Vec<String>,
     /// Hold messages at (via) these BBSes.
-    #[builder(default)]
     pub hold_at: Vec<String>,
     /// Hold messages with these BIDs.
-    #[builder(default)]
     pub hold_bid: Vec<String>,
     /// Bad word list for content filtering.
-    #[builder(default)]
     pub bad_words: Vec<String>,
     /// Filter WP bulletins.
-    #[builder(default)]
     pub filter_wp_bulls: bool,
     /// Don't validate the FROM callsign.
-    #[builder(default)]
     pub dont_check_from_call: bool,
     /// Refuse all bulletin messages.
-    #[builder(default)]
     pub refuse_bulls: bool,
     /// FBB-style filter rules.
-    #[builder(default)]
     pub fbb_filters: Vec<FbbFilterConfig>,
 }
 
-impl Default for MailFilterConfig {
-    fn default() -> Self {
-        MailFilterConfigBuilder::default().build().expect("default MailFilterConfig is valid")
-    }
-}
-
 /// Automatic forwarding configuration (HADR algorithm).
-#[derive(Debug, Clone, PartialEq, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AutofwdConfig {
     /// Enable automatic forward partner selection.
-    #[builder(default)]
     pub enabled: bool,
     /// Reselection interval.
-    #[builder(default = "Duration::from_secs(3600)")]
     pub reselect_interval: Duration,
     /// Enable JSON persistence of HADR data across restarts.
-    #[builder(default)]
     pub persist: bool,
     /// Path to the HADR persistence file.
-    #[builder(default)]
     pub file: String,
 }
 
 impl Default for AutofwdConfig {
     fn default() -> Self {
-        AutofwdConfigBuilder::default().build().expect("default AutofwdConfig is valid")
+        Self {
+            enabled: false,
+            reselect_interval: Duration::from_secs(3600),
+            persist: false,
+            file: String::new(),
+        }
     }
 }
 
@@ -980,8 +888,8 @@ mod tests {
     }
 
     #[test]
-    fn mail_config_builder_defaults() {
-        let mail = MailConfigBuilder::default().build().unwrap();
+    fn mail_config_defaults() {
+        let mail = MailConfig::default();
         assert_eq!(mail.personal_lifetime_days, 30);
         assert_eq!(mail.bulletin_lifetime_days, 30);
         assert_eq!(mail.traffic_lifetime_days, 30);

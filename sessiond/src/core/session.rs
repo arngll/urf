@@ -144,11 +144,11 @@ impl Destinations {
         }
         for spawn in &services.spawn {
             let service = Service::Spawn(Arc::new(spawn.clone()));
-            table.add(&spawn.name, &spawn.address, service, None)?;
+            table.add(spawn.name.as_str(), &spawn.address, service, None)?;
         }
         for gateway in &services.gateway {
             let service = Service::Gateway(Arc::new(gateway.clone()));
-            table.add(&gateway.name, &gateway.address, service, None)?;
+            table.add(gateway.name.as_str(), &gateway.address, service, None)?;
         }
         // The node's aliases reach the station ID NET/ROM circuits are
         // addressed to, which no address block need name.
@@ -290,8 +290,8 @@ fn describe(service: &Service) -> String {
         Service::Bbs => "the BBS".to_string(),
         Service::Chat => "chat".to_string(),
         Service::Convers => "the conference".to_string(),
-        Service::Spawn(cfg) => cfg.name.clone(),
-        Service::Gateway(cfg) => cfg.name.clone(),
+        Service::Spawn(cfg) => cfg.name.to_string(),
+        Service::Gateway(cfg) => cfg.name.to_string(),
         Service::Abtp => "ABTP".to_string(),
     }
 }
@@ -300,7 +300,10 @@ fn describe(service: &Service) -> String {
 mod tests {
     use super::*;
     use crate::types::config::services::{AbtpService, Address, NodeService, ServicesConfig};
-    use crate::types::config::{ChatConfig, services::SpawnServiceConfigBuilder};
+    use crate::types::config::{
+        ChatConfig,
+        services::{Name, Program, SpawnServiceConfig},
+    };
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -358,17 +361,15 @@ mod tests {
                 }],
                 ..ChatConfig::default()
             }),
-            spawn: vec![
-                SpawnServiceConfigBuilder::default()
-                    .name("WX")
-                    .program("/usr/local/bin/wx")
-                    .address(vec![Address::Ax25 {
-                        id: id("N7LEM-3"),
-                        ports: crate::types::config::services::Ports::Every,
-                    }])
-                    .build()
-                    .unwrap(),
-            ],
+            spawn: vec![SpawnServiceConfig {
+                name: Name::parse("WX").unwrap(),
+                program: Program::parse("/usr/local/bin/wx").unwrap(),
+                args: Vec::new(),
+                address: vec![Address::Ax25 {
+                    id: id("N7LEM-3"),
+                    ports: crate::types::config::services::Ports::Every,
+                }],
+            }],
             ..ServicesConfig::default()
         });
         config
@@ -419,7 +420,7 @@ mod tests {
         assert_eq!(table.service_for(&at("N7LEM-1"), None), Service::Bbs);
         assert_eq!(table.service_for(&at("N7LEM-4"), None), Service::Chat);
         assert!(
-            matches!(table.service_for(&at("N7LEM-3"), None), Service::Spawn(cfg) if cfg.name == "WX")
+            matches!(table.service_for(&at("N7LEM-3"), None), Service::Spawn(cfg) if cfg.name.as_str() == "WX")
         );
     }
 
@@ -435,7 +436,7 @@ mod tests {
         let table = Destinations::from_config(&config).unwrap();
         let socket = |s: &str| crate::core::transport::Address::Socket(s.parse().unwrap());
         assert!(
-            matches!(table.service_for(&socket("[::]:8023"), Some("WX")), Service::Spawn(cfg) if cfg.name == "WX")
+            matches!(table.service_for(&socket("[::]:8023"), Some("WX")), Service::Spawn(cfg) if cfg.name.as_str() == "WX")
         );
         assert_eq!(
             table.service_for(&socket("[::]:8023"), None),

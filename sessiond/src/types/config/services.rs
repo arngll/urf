@@ -10,12 +10,10 @@
 //! which can be TCP, AX.25, or NET/ROM.
 
 use std::ffi::OsString;
+use std::fmt;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use derive_builder::Builder;
-
-use crate::types::config::ConfigBuildError;
 use crate::types::netrom;
 use crate::types::station;
 
@@ -215,40 +213,67 @@ pub struct BeaconConfig {
     pub text: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Name(String);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a service name must not be empty")]
+pub struct EmptyName;
+
+impl Name {
+    pub fn parse(text: &str) -> Result<Self, EmptyName> {
+        if text.is_empty() { Err(EmptyName) } else { Ok(Self(text.to_owned())) }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Program(PathBuf);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a program path must not be empty")]
+pub struct EmptyProgram;
+
+impl Program {
+    pub fn parse(path: impl Into<PathBuf>) -> Result<Self, EmptyProgram> {
+        let path = path.into();
+        if path.as_os_str().is_empty() { Err(EmptyProgram) } else { Ok(Self(path)) }
+    }
+
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl fmt::Display for Program {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.display().fmt(f)
+    }
+}
+
 /// External command service configuration.
-///
-/// Constructed via [`SpawnServiceConfigBuilder`]; the builder validates
-/// that `name` and `program` are non-empty.
-///
-/// ```
-/// use usrv::types::config::services::SpawnServiceConfigBuilder;
-///
-/// let cfg = SpawnServiceConfigBuilder::default()
-///     .name("TIP")
-///     .program("/usr/local/bin/tip")
-///     .args(vec!["--raw".into()])
-///     .build()
-///     .unwrap();
-/// assert_eq!(cfg.name, "TIP");
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Builder)]
-#[builder(build_fn(error = "ConfigBuildError", validate = "Self::validate"), setter(into))]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpawnServiceConfig {
-    /// Command name (typed at node prompt, shown in APPLICATIONS).
-    pub name: String,
-    /// Program path.
-    pub program: PathBuf,
+    pub name: Name,
+    pub program: Program,
     /// Arguments (not including argv\[0\]).
-    #[builder(default)]
     pub args: Vec<OsString>,
     /// Where this service is reachable.
-    #[builder(default)]
     pub address: Vec<Address>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatewayServiceConfig {
-    pub name: String,
+    pub name: Name,
     pub call: GatewayCall,
     pub address: Vec<Address>,
 }
@@ -257,18 +282,6 @@ pub struct GatewayServiceConfig {
 pub enum GatewayCall {
     Ax25 { port: String, dst: station::Id, via: Vec<station::Id> },
     Netrom { dst: station::Id },
-}
-
-impl SpawnServiceConfigBuilder {
-    fn validate(&self) -> Result<(), String> {
-        if self.name.as_deref().is_none_or(|n| n.is_empty()) {
-            return Err("spawn service name must not be empty".into());
-        }
-        if self.program.as_ref().is_none_or(|p| p.as_os_str().is_empty()) {
-            return Err("spawn service program path must not be empty".into());
-        }
-        Ok(())
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -423,13 +436,12 @@ mod tests {
             convers: Some(crate::types::config::ConversConfig::default()),
             relay: None,
             gateway: Vec::new(),
-            spawn: vec![
-                SpawnServiceConfigBuilder::default()
-                    .name("TIP")
-                    .program("/usr/local/bin/tip")
-                    .build()
-                    .unwrap(),
-            ],
+            spawn: vec![SpawnServiceConfig {
+                name: Name::parse("TIP").unwrap(),
+                program: Program::parse("/usr/local/bin/tip").unwrap(),
+                args: Vec::new(),
+                address: Vec::new(),
+            }],
         };
         assert!(cfg.telnet.is_some());
         assert!(cfg.ssh.is_some());
@@ -461,39 +473,20 @@ mod tests {
     }
 
     #[test]
-    fn spawn_service_config_roundtrip() {
-        let cfg = SpawnServiceConfigBuilder::default()
-            .name("WLNK")
-            .program("/usr/local/bin/pat")
-            .args(vec!["http".into()])
-            .address(vec![
-                Address::Ax25 {
-                    id: station::Id::parse("N7LEM-10").unwrap(),
-                    ports: crate::types::config::services::Ports::Every,
-                },
-                Address::Netrom {
-                    alias: netrom::Alias::parse("WLNK").unwrap(),
-                    quality: netrom::routing::Quality::new(200).unwrap(),
-                },
-            ])
-            .build()
-            .unwrap();
-        assert_eq!(cfg.name, "WLNK");
-        assert_eq!(cfg.args.len(), 1);
-        assert_eq!(cfg.address.len(), 2);
+    fn a_service_name_is_a_word() {
+        assert_eq!(Name::parse("WLNK").map(|n| n.to_string()), Ok("WLNK".to_owned()));
+        assert_eq!(Name::parse(""), Err(EmptyName));
+        assert_eq!(EmptyName.to_string(), "a service name must not be empty");
     }
 
     #[test]
-    fn spawn_service_rejects_empty_program() {
-        let result = SpawnServiceConfigBuilder::default().name("BAD").program("").build();
-        assert!(result.is_err(), "empty program path must be rejected");
-    }
-
-    #[test]
-    fn spawn_service_rejects_empty_name() {
-        let result =
-            SpawnServiceConfigBuilder::default().program("/usr/local/bin/tip").name("").build();
-        assert!(result.is_err(), "empty name must be rejected");
+    fn a_program_is_a_path() {
+        assert_eq!(
+            Program::parse("/usr/local/bin/pat").map(|p| p.as_path().to_owned()),
+            Ok(PathBuf::from("/usr/local/bin/pat"))
+        );
+        assert_eq!(Program::parse(""), Err(EmptyProgram));
+        assert_eq!(EmptyProgram.to_string(), "a program path must not be empty");
     }
 
     #[test]

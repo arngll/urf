@@ -531,17 +531,16 @@ mod tests {
         let mut config = crate::test_util::test_config();
         // A service of ours on its own SSID, as a spawn or an
         // attached daemon has.
-        config.services.get_or_insert_with(Default::default).spawn = vec![
-            crate::types::config::services::SpawnServiceConfigBuilder::default()
-                .name("TTYLINK")
-                .program("/nonexistent")
-                .address(vec![crate::types::config::services::Address::Ax25 {
+        config.services.get_or_insert_with(Default::default).spawn =
+            vec![crate::types::config::services::SpawnServiceConfig {
+                name: crate::types::config::services::Name::parse("TTYLINK").unwrap(),
+                program: crate::types::config::services::Program::parse("/nonexistent").unwrap(),
+                args: Vec::new(),
+                address: vec![crate::types::config::services::Address::Ax25 {
                     id: id("N7LEM-4"),
                     ports: crate::types::config::services::Ports::Every,
-                }])
-                .build()
-                .unwrap(),
-        ];
+                }],
+            }];
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         std::mem::forget(cancel);
         let handles = NodeHandles {

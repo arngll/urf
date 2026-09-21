@@ -31,8 +31,6 @@ use crate::types::netrom;
 use crate::types::station;
 use strum::VariantNames;
 
-use crate::types::config::ConfigBuildError;
-
 use crate::config::ConfigError;
 
 // ---------------------------------------------------------------------------
@@ -108,63 +106,6 @@ macro_rules! set_string_list {
         let v = kdl_string_list($doc, stringify!($field))?;
         if !v.is_empty() {
             $cfg.$field = v;
-        }
-    };
-}
-
-// ---------------------------------------------------------------------------
-// Builder field-setting macros
-// ---------------------------------------------------------------------------
-//
-// Parallel to the `set_*` macros above, these populate a `derive_builder`
-// builder via its setter methods instead of assigning struct fields directly.
-
-/// Set a `String` builder field from KDL if present.
-macro_rules! bset_str {
-    ($doc:expr, $b:expr, $field:ident) => {
-        if let Some(v) = kdl_str($doc, stringify!($field))? {
-            $b.$field(v);
-        }
-    };
-}
-
-/// Set a `bool` builder field from KDL if present.
-macro_rules! bset_bool {
-    ($doc:expr, $b:expr, $field:ident) => {
-        if let Some(v) = kdl_bool($doc, stringify!($field))? {
-            $b.$field(v);
-        }
-    };
-}
-
-/// Set a `u16` builder field from KDL if present.
-/// Set a `u32` builder field from KDL if present.
-macro_rules! bset_u32 {
-    ($doc:expr, $b:expr, $field:ident) => {
-        if let Some(v) = kdl_u32($doc, stringify!($field))? {
-            $b.$field(v);
-        }
-    };
-}
-
-/// Set a `usize` builder field from KDL if present.
-/// Set an `f64` builder field from KDL if present.
-/// Set an `Option<station::Id>` builder field from KDL if present.
-/// Set an `Option<String>` builder field from KDL if present.
-macro_rules! bset_opt_str {
-    ($doc:expr, $b:expr, $field:ident) => {
-        if let Some(v) = kdl_str($doc, stringify!($field))? {
-            $b.$field(Some(v));
-        }
-    };
-}
-
-/// Set a `Vec<String>` builder field from KDL dash-children if present.
-macro_rules! bset_string_list {
-    ($doc:expr, $b:expr, $field:ident) => {
-        let v = kdl_string_list($doc, stringify!($field))?;
-        if !v.is_empty() {
-            $b.$field(v);
         }
     };
 }
@@ -384,32 +325,28 @@ fn parse_tcp_bindings(
 // ---------------------------------------------------------------------------
 
 fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, ConfigError> {
-    let mut b = config::StationConfigBuilder::default();
-    if let Some(id) = kdl_station_id(doc, "id")? {
-        b.id(Some(id));
-    }
-    bset_str!(doc, b, ctext);
-    bset_str!(doc, b, info);
-    bset_str!(doc, b, locator);
-    b.position(parse_position(doc)?);
-    Ok(b.build()?)
+    let mut cfg = config::StationConfig {
+        id: kdl_station_id(doc, "id")?,
+        position: parse_position(doc)?,
+        ..Default::default()
+    };
+    set_str!(doc, cfg, ctext);
+    set_str!(doc, cfg, info);
+    set_str!(doc, cfg, locator);
+    Ok(cfg)
 }
 
 fn parse_chat_config(doc: &KdlDocument) -> Result<config::ChatConfig, ConfigError> {
-    let mut b = config::ChatConfigBuilder::default();
-    bset_str!(doc, b, welcome);
-    b.address(parse_address_block(doc)?);
-    let links = kdl_collect_singular(doc, "link", parse_chat_link_config)?;
-    if !links.is_empty() {
-        b.links(links);
-    }
-    Ok(b.build()?)
+    let mut cfg = config::ChatConfig {
+        address: parse_address_block(doc)?,
+        links: kdl_collect_singular(doc, "link", parse_chat_link_config)?,
+        ..Default::default()
+    };
+    set_str!(doc, cfg, welcome);
+    Ok(cfg)
 }
 
 fn parse_convers_config(doc: &KdlDocument) -> Result<config::ConversConfig, ConfigError> {
-    let mut b = config::ConversConfigBuilder::default();
-    b.host(kdl_str(doc, "host")?);
-    b.address(parse_address_block(doc)?);
     let mut channels = std::collections::BTreeMap::new();
     for node in nodes_named(doc, "channel") {
         let mut values = node.entries().iter().filter(|e| e.name().is_none());
@@ -425,7 +362,6 @@ fn parse_convers_config(doc: &KdlDocument) -> Result<config::ConversConfig, Conf
             .map_err(|e| invalid("convers channel", number.to_string(), e.to_string()))?;
         channels.insert(name, number);
     }
-    b.channels(channels);
     let mut links = Vec::new();
     for node in nodes_named(doc, "link") {
         for entry in node.entries().iter().filter(|e| e.name().is_none()) {
@@ -436,16 +372,22 @@ fn parse_convers_config(doc: &KdlDocument) -> Result<config::ConversConfig, Conf
             );
         }
     }
-    b.links(links);
-    Ok(b.build()?)
+    Ok(config::ConversConfig {
+        address: parse_address_block(doc)?,
+        host: kdl_str(doc, "host")?,
+        channels,
+        links,
+    })
 }
 
 fn parse_telemetry_config(doc: &KdlDocument) -> Result<config::TelemetryConfig, ConfigError> {
-    let mut b = config::TelemetryConfigBuilder::default();
-    bset_opt_str!(doc, b, otlp_endpoint);
-    bset_opt_str!(doc, b, service_name);
-    bset_str!(doc, b, log_filter);
-    Ok(b.build()?)
+    let mut cfg = config::TelemetryConfig {
+        otlp_endpoint: kdl_str(doc, "otlp_endpoint")?,
+        service_name: kdl_str(doc, "service_name")?,
+        ..Default::default()
+    };
+    set_str!(doc, cfg, log_filter);
+    Ok(cfg)
 }
 
 fn parse_tls_config(doc: &KdlDocument) -> Result<Option<config::Tls>, ConfigError> {
@@ -596,18 +538,43 @@ fn parse_position(doc: &KdlDocument) -> Result<Option<config::Position>, ConfigE
 }
 
 fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
-    let mut b = config::MailConfigBuilder::default();
-    bset_str!(doc, b, data_dir);
-    bset_opt_str!(doc, b, otp_keyphrase);
-    if let Some(id) = kdl_station_id(doc, "operator")? {
-        b.operator(Some(id));
+    let listener = |name: &str| -> Result<Option<config::services::Bindings>, ConfigError> {
+        match kdl_children(doc, name) {
+            Some(d) => parse_tcp_bindings(d),
+            None => Ok(None),
+        }
+    };
+    let mut cfg = MailConfig {
+        otp_keyphrase: kdl_str(doc, "otp_keyphrase")?,
+        operator: kdl_station_id(doc, "operator")?,
+        lifetime_from: parse_lifetime_override_list(doc, "lifetime_from")?,
+        lifetime_to: parse_lifetime_override_list(doc, "lifetime_to")?,
+        lifetime_at: parse_lifetime_override_list(doc, "lifetime_at")?,
+        forward_remotes: kdl_collect_singular(doc, "forward_remote", parse_forward_remote_config)?,
+        filters: kdl_children(doc, "filters")
+            .map(parse_mail_filter_config)
+            .transpose()?
+            .unwrap_or_default(),
+        autofwd: kdl_children(doc, "autofwd")
+            .map(parse_autofwd_config)
+            .transpose()?
+            .unwrap_or_default(),
+        address: parse_address_block(doc)?,
+        smtp: listener("smtp")?.map(|tcp| config::SmtpConfig { tcp }),
+        pop3: listener("pop3")?.map(|tcp| config::Pop3Config { tcp }),
+        nntp: listener("nntp")?.map(|tcp| config::NntpConfig { tcp }),
+        imap: listener("imap")?.map(|tcp| config::ImapConfig { tcp }),
+        ..Default::default()
+    };
+    if let Some(dir) = kdl_str(doc, "data_dir")? {
+        cfg.data_dir = dir.into();
     }
-    bset_bool!(doc, b, wp_enabled);
-    bset_bool!(doc, b, srp);
-    bset_u32!(doc, b, personal_lifetime_days);
-    bset_u32!(doc, b, bulletin_lifetime_days);
-    bset_u32!(doc, b, traffic_lifetime_days);
-    bset_u32!(doc, b, bid_lifetime_days);
+    set_bool!(doc, cfg, wp_enabled);
+    set_bool!(doc, cfg, srp);
+    set_u32!(doc, cfg, personal_lifetime_days);
+    set_u32!(doc, cfg, bulletin_lifetime_days);
+    set_u32!(doc, cfg, traffic_lifetime_days);
+    set_u32!(doc, cfg, bid_lifetime_days);
     if let Some(node) = kdl_node(doc, "maint") {
         let mut maint = config::MaintConfig::default();
         if let Some(children) = node.children()
@@ -623,45 +590,12 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
             }
             maint.interval = interval;
         }
-        b.maint(Some(maint));
+        cfg.maint = Some(maint);
     }
-    let lifetime_from = parse_lifetime_override_list(doc, "lifetime_from")?;
-    if !lifetime_from.is_empty() {
-        b.lifetime_from(lifetime_from);
-    }
-    let lifetime_to = parse_lifetime_override_list(doc, "lifetime_to")?;
-    if !lifetime_to.is_empty() {
-        b.lifetime_to(lifetime_to);
-    }
-    let lifetime_at = parse_lifetime_override_list(doc, "lifetime_at")?;
-    if !lifetime_at.is_empty() {
-        b.lifetime_at(lifetime_at);
-    }
-    bset_str!(doc, b, hierarchical_address);
-    bset_bool!(doc, b, four_char_continents);
-    bset_bool!(doc, b, forward_personal_to_many);
-    bset_bool!(doc, b, sys_messages_to_sysop);
-    let fwds = kdl_collect_singular(doc, "forward_remote", parse_forward_remote_config)?;
-    if !fwds.is_empty() {
-        b.forward_remotes(fwds);
-    }
-    if let Some(filters_doc) = kdl_children(doc, "filters") {
-        b.filters(parse_mail_filter_config(filters_doc)?);
-    }
-    if let Some(autofwd_doc) = kdl_children(doc, "autofwd") {
-        b.autofwd(parse_autofwd_config(autofwd_doc)?);
-    }
-    b.address(parse_address_block(doc)?);
-    let listener = |name: &str| -> Result<Option<config::services::Bindings>, ConfigError> {
-        match kdl_children(doc, name) {
-            Some(d) => parse_tcp_bindings(d),
-            None => Ok(None),
-        }
-    };
-    b.smtp(listener("smtp")?.map(|tcp| config::SmtpConfig { tcp }));
-    b.pop3(listener("pop3")?.map(|tcp| config::Pop3Config { tcp }));
-    b.nntp(listener("nntp")?.map(|tcp| config::NntpConfig { tcp }));
-    b.imap(listener("imap")?.map(|tcp| config::ImapConfig { tcp }));
+    set_str!(doc, cfg, hierarchical_address);
+    set_bool!(doc, cfg, four_char_continents);
+    set_bool!(doc, cfg, forward_personal_to_many);
+    set_bool!(doc, cfg, sys_messages_to_sysop);
     if let Some(ftp_doc) = kdl_children(doc, "ftp")
         && let Some(tcp) = parse_tcp_bindings(ftp_doc)?
     {
@@ -672,44 +606,43 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
             },
             None => config::FtpConfig::default_passive_ports(),
         };
-        b.ftp(Some(config::FtpConfig { tcp, passive_ports }));
+        cfg.ftp = Some(config::FtpConfig { tcp, passive_ports });
     }
     if let Some(d) = kdl_children(doc, "abtp") {
-        b.abtp(Some(config::services::AbtpService { address: parse_address_block(d)? }));
+        cfg.abtp = Some(config::services::AbtpService { address: parse_address_block(d)? });
     }
-    Ok(b.build()?)
+    Ok(cfg)
 }
 
 fn parse_mail_filter_config(doc: &KdlDocument) -> Result<config::MailFilterConfig, ConfigError> {
-    let mut b = config::MailFilterConfigBuilder::default();
-    bset_string_list!(doc, b, rej_from);
-    bset_string_list!(doc, b, rej_to);
-    bset_string_list!(doc, b, rej_at);
-    bset_string_list!(doc, b, rej_bid);
-    bset_string_list!(doc, b, hold_from);
-    bset_string_list!(doc, b, hold_to);
-    bset_string_list!(doc, b, hold_at);
-    bset_string_list!(doc, b, hold_bid);
-    bset_string_list!(doc, b, bad_words);
-    bset_bool!(doc, b, filter_wp_bulls);
-    bset_bool!(doc, b, dont_check_from_call);
-    bset_bool!(doc, b, refuse_bulls);
-    let fbb = kdl_collect_singular(doc, "fbb_filter", parse_fbb_filter_config)?;
-    if !fbb.is_empty() {
-        b.fbb_filters(fbb);
-    }
-    Ok(b.build()?)
+    let mut cfg = config::MailFilterConfig {
+        fbb_filters: kdl_collect_singular(doc, "fbb_filter", parse_fbb_filter_config)?,
+        ..Default::default()
+    };
+    set_string_list!(doc, cfg, rej_from);
+    set_string_list!(doc, cfg, rej_to);
+    set_string_list!(doc, cfg, rej_at);
+    set_string_list!(doc, cfg, rej_bid);
+    set_string_list!(doc, cfg, hold_from);
+    set_string_list!(doc, cfg, hold_to);
+    set_string_list!(doc, cfg, hold_at);
+    set_string_list!(doc, cfg, hold_bid);
+    set_string_list!(doc, cfg, bad_words);
+    set_bool!(doc, cfg, filter_wp_bulls);
+    set_bool!(doc, cfg, dont_check_from_call);
+    set_bool!(doc, cfg, refuse_bulls);
+    Ok(cfg)
 }
 
 fn parse_autofwd_config(doc: &KdlDocument) -> Result<config::AutofwdConfig, ConfigError> {
-    let mut b = config::AutofwdConfigBuilder::default();
-    bset_bool!(doc, b, enabled);
+    let mut cfg = config::AutofwdConfig::default();
+    set_bool!(doc, cfg, enabled);
     if let Some(interval) = kdl_duration(doc, "reselect_interval")? {
-        b.reselect_interval(interval);
+        cfg.reselect_interval = interval;
     }
-    bset_bool!(doc, b, persist);
-    bset_str!(doc, b, file);
-    Ok(b.build()?)
+    set_bool!(doc, cfg, persist);
+    set_str!(doc, cfg, file);
+    Ok(cfg)
 }
 
 // ---------------------------------------------------------------------------
@@ -717,27 +650,28 @@ fn parse_autofwd_config(doc: &KdlDocument) -> Result<config::AutofwdConfig, Conf
 // ---------------------------------------------------------------------------
 
 /// Parse a `spawn "NAME" { command "prog" "arg"; address ... }` node.
+fn service_name(node: &KdlNode, kind: &str) -> Result<config::services::Name, ConfigError> {
+    let text = node.get(0).and_then(KdlValue::as_string).unwrap_or_default();
+    config::services::Name::parse(text).map_err(|e| invalid(kind, text, e.to_string()))
+}
+
 fn parse_spawn_service(
-    name: &str,
+    name: config::services::Name,
     doc: &KdlDocument,
 ) -> Result<config::services::SpawnServiceConfig, ConfigError> {
-    let (program, args) = parse_command_node(name, doc)?;
-    let address = parse_address_block(doc)?;
-    config::services::SpawnServiceConfigBuilder::default()
-        .name(name)
-        .program(program)
-        .args(args)
-        .address(address)
-        .build()
-        .map_err(|e: ConfigBuildError| ConfigError::InvalidValue {
-            key: format!("spawn \"{}\"", name),
-            value: String::new(),
-            reason: e.to_string(),
-        })
+    let (program, args) = parse_command_node(name.as_str(), doc)?;
+    let program = config::services::Program::parse(program)
+        .map_err(|e| invalid(&format!("command in spawn \"{name}\""), "", e.to_string()))?;
+    Ok(config::services::SpawnServiceConfig {
+        name,
+        program,
+        args,
+        address: parse_address_block(doc)?,
+    })
 }
 
 fn parse_gateway_service(
-    name: &str,
+    name: config::services::Name,
     doc: &KdlDocument,
 ) -> Result<config::services::GatewayServiceConfig, ConfigError> {
     use config::services::GatewayCall;
@@ -773,11 +707,7 @@ fn parse_gateway_service(
             return Err(ConfigError::Missing(format!("services > gateway \"{name}\" > call")));
         }
     };
-    Ok(config::services::GatewayServiceConfig {
-        name: name.to_owned(),
-        call,
-        address: parse_address_block(doc)?,
-    })
+    Ok(config::services::GatewayServiceConfig { name, call, address: parse_address_block(doc)? })
 }
 
 /// Parse `command "program" "arg1" "arg2"` — first positional arg is the
@@ -1253,14 +1183,12 @@ fn parse_services(
     }
     for node in nodes_named(doc, "spawn") {
         if let Some(children) = node.children() {
-            let name = node.get(0).and_then(KdlValue::as_string).unwrap_or_default();
-            svc.spawn.push(parse_spawn_service(name, children)?);
+            svc.spawn.push(parse_spawn_service(service_name(node, "spawn")?, children)?);
         }
     }
     for node in nodes_named(doc, "gateway") {
         if let Some(children) = node.children() {
-            let name = node.get(0).and_then(KdlValue::as_string).unwrap_or_default();
-            svc.gateway.push(parse_gateway_service(name, children)?);
+            svc.gateway.push(parse_gateway_service(service_name(node, "gateway")?, children)?);
         }
     }
     if let Some(d) = kdl_children(doc, "chat") {
@@ -1299,29 +1227,34 @@ fn parse_services(
 /// This is the main entry point for the direct KDL parser, eliminating the
 /// `serde_json::Value` intermediary used by the legacy parser.
 pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, ConfigError> {
-    let mut b = station::ConfigBuilder::default();
-
     let station_doc = kdl_children(doc, "station");
     let station = match station_doc {
         Some(d) => parse_station_stanza(d)?,
         None => config::StationConfig::default(),
     };
     let position = station.position;
-    if let Some(d) = kdl_children(doc, "netrom") {
-        let id =
-            kdl_station_id(d, "id")?.ok_or_else(|| ConfigError::Missing("netrom id".into()))?;
-        b.netrom(Some(config::NetromStation { id }));
-    }
-    if let Some(d) = kdl_children(doc, "tls") {
-        b.tls(parse_tls_config(d)?);
-    }
+    let mut cfg = station::Config {
+        station,
+        netrom: kdl_children(doc, "netrom")
+            .map(|d| {
+                kdl_station_id(d, "id")?
+                    .map(|id| config::NetromStation { id })
+                    .ok_or_else(|| ConfigError::Missing("netrom id".into()))
+            })
+            .transpose()?,
+        tls: kdl_children(doc, "tls").map(parse_tls_config).transpose()?.flatten(),
+        services: kdl_children(doc, "services").map(|d| parse_services(d, position)).transpose()?,
+        telemetry: kdl_children(doc, "telemetry")
+            .map(parse_telemetry_config)
+            .transpose()?
+            .unwrap_or_default(),
+        isp: kdl_children(doc, "isp").map(parse_isp_config).transpose()?.unwrap_or_default(),
+        tnc_emu: kdl_collect_singular(doc, "tnc_emu_port", parse_tnc_emu_port_config)?,
+        ..Default::default()
+    };
     if let Some(dir) = station_doc.map(|d| kdl_str(d, "storage")).transpose()?.flatten() {
-        let mut storage = config::StorageConfigBuilder::default();
-        storage.sqlite_data_dir(dir);
-        b.storage(storage.build()?);
+        cfg.storage.sqlite_data_dir = dir.into();
     }
-    b.station(station);
-    b.services(kdl_children(doc, "services").map(|d| parse_services(d, position)).transpose()?);
     if let Some(d) = kdl_children(doc, "sessions") {
         let (kind, node) = addresses(d)
             .next()
@@ -1333,35 +1266,18 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
             }
             _ => config::sessions::Address::Tcp(parse_tcp_binding_node(node)?.addr),
         };
-        b.sessions(Some(config::SessionsConfig { address }));
+        cfg.sessions = Some(config::SessionsConfig { address });
     }
     // A section that names no address is a configuration error rather
     // than an unattached station: the operator asked for an engine
     // and did not say where it is.
     if let Some(d) = kdl_children(doc, "tnc") {
-        b.tnc(Some(config::TncConfig { address: session_interface(d, "tnc")? }));
+        cfg.tnc = Some(config::TncConfig { address: session_interface(d, "tnc")? });
     }
     if let Some(d) = kdl_children(doc, "daemon") {
-        b.daemon(Some(config::DaemonConfig { address: session_interface(d, "daemon")? }));
+        cfg.daemon = Some(config::DaemonConfig { address: session_interface(d, "daemon")? });
     }
-    if let Some(d) = kdl_children(doc, "telemetry") {
-        b.telemetry(parse_telemetry_config(d)?);
-    }
-
-    // MQTT.
-
-    // ISP.
-    if let Some(d) = kdl_children(doc, "isp") {
-        b.isp(parse_isp_config(d)?);
-    }
-
-    // TNC emulator ports (singularized).
-    let tnc = kdl_collect_singular(doc, "tnc_emu_port", parse_tnc_emu_port_config)?;
-    if !tnc.is_empty() {
-        b.tnc_emu(tnc);
-    }
-
-    Ok(b.build()?)
+    Ok(cfg)
 }
 
 #[cfg(test)]
@@ -2779,14 +2695,14 @@ services {
         );
         let spawn = &sc.services.as_ref().unwrap().spawn;
         assert_eq!(spawn.len(), 1);
-        assert_eq!(spawn[0].name, "WX");
-        assert_eq!(spawn[0].program, std::path::PathBuf::from("/usr/local/bin/wx"));
+        assert_eq!(spawn[0].name.as_str(), "WX");
+        assert_eq!(spawn[0].program.as_path(), std::path::Path::new("/usr/local/bin/wx"));
         assert_eq!(spawn[0].address.len(), 2);
     }
 
     #[test]
     fn a_gateway_service_names_the_call_it_places_and_where_it_answers() {
-        use config::services::{Address, GatewayCall, GatewayServiceConfig};
+        use config::services::{Address, GatewayCall, GatewayServiceConfig, Name};
         let id = |s: &str| station::Id::parse(s).unwrap();
         let sc = accept(
             r#"
@@ -2806,7 +2722,7 @@ services {
             sc.services.as_ref().unwrap().gateway,
             vec![
                 GatewayServiceConfig {
-                    name: "RMS".into(),
+                    name: Name::parse("RMS").unwrap(),
                     call: GatewayCall::Ax25 {
                         port: "hf0".to_owned(),
                         dst: id("GB7XYZ-10"),
@@ -2818,7 +2734,7 @@ services {
                     }],
                 },
                 GatewayServiceConfig {
-                    name: "DX".into(),
+                    name: Name::parse("DX").unwrap(),
                     call: GatewayCall::Netrom { dst: id("DOTNOD") },
                     address: vec![Address::Ax25 {
                         id: id("N7LEM-11"),

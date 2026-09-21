@@ -444,7 +444,7 @@ mod tests {
         let id = |s: &str| station::Id::parse(s).unwrap();
         let mut config = crate::test_util::test_config();
         config.services.get_or_insert_with(Default::default).gateway = vec![GatewayServiceConfig {
-            name: "RMS".into(),
+            name: crate::types::config::services::Name::parse("RMS").unwrap(),
             call: GatewayCall::Ax25 {
                 port: "hf0".to_owned(),
                 dst: id("GB7XYZ-10"),
@@ -687,19 +687,18 @@ mod terminal_tests {
     #[tokio::test]
     async fn a_spawn_port_runs_its_program_over_a_terminal_circuit() {
         let mut config = crate::test_util::test_config();
-        config.services.get_or_insert_with(Default::default).spawn = vec![
-            crate::types::config::services::SpawnServiceConfigBuilder::default()
-                .name("ECHO")
-                .program("/bin/cat")
-                .address(vec![crate::types::config::services::Address::Tcp(
+        config.services.get_or_insert_with(Default::default).spawn =
+            vec![crate::types::config::services::SpawnServiceConfig {
+                name: crate::types::config::services::Name::parse("ECHO").unwrap(),
+                program: crate::types::config::services::Program::parse("/bin/cat").unwrap(),
+                args: Vec::new(),
+                address: vec![crate::types::config::services::Address::Tcp(
                     crate::types::config::services::TcpBinding {
                         addr: "127.0.0.1:8023".parse().unwrap(),
                         tls: None,
                     },
-                )])
-                .build()
-                .unwrap(),
-        ];
+                )],
+            }];
         let (ts, _cancel) = spawn_station_with_config(config);
         let destinations = Destinations::from_config(ts.config).unwrap();
         let (near, far) = pair(16);

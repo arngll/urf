@@ -1273,7 +1273,7 @@ async fn dropping_the_handle_ends_the_attachment() {
 #[test]
 fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
     use crate::types::config::services::{
-        Bindings, SpawnServiceConfigBuilder, TcpBinding, TlsConfig,
+        Bindings, Name, Program, SpawnServiceConfig, TcpBinding, TlsConfig,
     };
     use crate::types::config::{SshConfig, TelnetConfig};
     let binding = |addr: &str, tls: Option<(&str, &str)>| TcpBinding {
@@ -1283,7 +1283,7 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
     let mut config = station::Config::default();
     config.station.id = Some(id("N7LEM"));
     config.services = Some(ServicesConfig {
-        bbs: Some(crate::types::config::MailConfigBuilder::default().srp(true).build().unwrap()),
+        bbs: Some(crate::types::config::MailConfig { srp: true, ..Default::default() }),
         telnet: Some(TelnetConfig {
             tcp: Bindings::new(vec![
                 binding("127.0.0.1:8010", None),
@@ -1297,20 +1297,18 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
             host_key: Some("/etc/usrv/ssh_host_key".into()),
             transmit: crate::types::config::Transmit::default(),
         }),
-        spawn: vec![
-            SpawnServiceConfigBuilder::default()
-                .name("WX")
-                .program("/usr/local/bin/wx")
-                .address(vec![
-                    ServiceAddress::Ax25 {
-                        id: id("N7LEM-4"),
-                        ports: crate::types::config::services::Ports::Every,
-                    },
-                    ServiceAddress::Tcp(binding("[::]:8023", None)),
-                ])
-                .build()
-                .unwrap(),
-        ],
+        spawn: vec![SpawnServiceConfig {
+            name: Name::parse("WX").unwrap(),
+            program: Program::parse("/usr/local/bin/wx").unwrap(),
+            args: Vec::new(),
+            address: vec![
+                ServiceAddress::Ax25 {
+                    id: id("N7LEM-4"),
+                    ports: crate::types::config::services::Ports::Every,
+                },
+                ServiceAddress::Tcp(binding("[::]:8023", None)),
+            ],
+        }],
         ..ServicesConfig::default()
     });
     let telnet = |service: &str, address: &str, tls: Option<(&str, &str)>| ListenRequest {
