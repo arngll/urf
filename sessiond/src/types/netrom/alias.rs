@@ -33,7 +33,7 @@ pub enum Error {
 /// A NET/ROM node alias: one to six uppercase alphanumerics.
 ///
 /// Parsing uppercases, so `"lemhub"` and `"LEMHUB"` are the same
-/// alias.  Comparison is over the parsed value, so a配 configured
+/// alias.  Comparison is over the parsed value, so a configured
 /// alias matches one received on the air regardless of padding.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
