@@ -21,7 +21,6 @@
 //!    user exits (`/B`), the remote disconnects, or the session
 //!    times out.
 
-
 use crate::core::sessions::SessionEvent;
 use crate::protocol::transport::{Close, Reason, Reset};
 use tokio::sync::mpsc;

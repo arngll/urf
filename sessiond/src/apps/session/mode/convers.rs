@@ -11,7 +11,6 @@
 //! conference, `/bye` included — the conference closes a caller by
 //! dropping them, which the mode sees as its channel closing.
 
-
 use bytes::Bytes;
 use tokio::sync::mpsc;
 

@@ -13,9 +13,7 @@ use std::sync::{Arc, Mutex};
 use super::controller::{Bbs, Taken};
 use super::format;
 use crate::apps::command::definitions::{DateSpec, Diagnostic, Invocation, Value, ValueType};
-use crate::apps::command::eval::{
-    Bound, Commands, Control, Evaluated, Reads, Signature,
-};
+use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
 use crate::types::message::{self, Selection};

@@ -18,6 +18,7 @@
 //! This is the same pattern as [`bbs::TextUi`](crate::apps::bbs::TextUi).
 
 use crate::types::station;
+use std::sync::LazyLock;
 
 use tokio::sync::broadcast;
 
@@ -68,6 +69,15 @@ pub enum Collected {
 /// The text UI's own commands: HELP and ?, which need the whole stack,
 /// and PASSWORD, which changes the UI's state.
 const OWN: &str = include_str!("definitions/ui.kdl");
+
+/// The text UI's own definitions, parsed once for the binary.
+fn own_definitions() -> &'static crate::apps::command::definitions::Definitions {
+    static PARSED: LazyLock<crate::apps::command::definitions::Definitions> = LazyLock::new(|| {
+        crate::apps::command::definitions::Definitions::parse(OWN)
+            .expect("the text UI's definitions are checked by their test")
+    });
+    &PARSED
+}
 
 /// What the text UI does itself, bound from `definitions/ui.kdl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,8 +152,7 @@ impl TextUi {
             monitor_tx,
             forward,
             monitor_file_cancel: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            own: crate::apps::command::definitions::Definitions::parse(OWN)
-                .expect("the text UI's definitions are checked by their test"),
+            own: own_definitions().clone(),
             stack,
             macros,
             collect: None,
@@ -306,10 +315,7 @@ impl TextUi {
             let sysop = super::definitions_parser::DefinitionsParser::<
                 super::sysop_commands::SysopCommands,
             >::new(
-                crate::apps::command::definitions::Definitions::parse(
-                    super::sysop_commands::DEFINITIONS,
-                )
-                .expect("the sysop definitions are checked by their test"),
+                super::sysop_commands::definitions().clone(),
                 super::sysop_commands::SysopHandles {
                     config: self.config,
                     sessions: self.sessions.clone(),
@@ -333,9 +339,7 @@ impl TextUi {
 mod tests {
     use super::*;
     use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
-    use crate::apps::command::eval::{
-        Bound, Commands, Control, Evaluated, Reads, Signature,
-    };
+    use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
     use crate::apps::session::Proven;
     use crate::test_util::who;
     use async_trait::async_trait;

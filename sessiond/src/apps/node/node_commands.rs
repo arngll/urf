@@ -7,13 +7,13 @@
 //!
 //! Design: [command-definitions](/docs/design/command-definitions.md)
 
+use crate::apps::command::definitions::Definitions;
 use jiff::Timestamp;
+use std::sync::LazyLock;
 
 use super::connect::Target;
 use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
-use crate::apps::command::eval::{
-    Bound, Commands, Control, Evaluated, Reads, Signature,
-};
+use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
 use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
@@ -25,6 +25,13 @@ use async_trait::async_trait;
 
 /// The session's own commands, as definitions.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/node.kdl");
+
+/// The definitions, parsed once for the binary.
+pub(crate) fn definitions() -> &'static Definitions {
+    static PARSED: LazyLock<Definitions> =
+        LazyLock::new(|| Definitions::parse(DEFINITIONS).expect("checked by their test"));
+    &PARSED
+}
 
 /// What the session's commands run against.
 pub struct NodeHandles {

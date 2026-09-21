@@ -11,7 +11,6 @@
 //! exit commands (`/B`, `/QUIT`) locally; all other input (including
 //! slash commands like `/T`, `/U`, `/S`) is forwarded to the engine.
 
-
 use tokio::sync::mpsc;
 
 use crate::apps::session::State;

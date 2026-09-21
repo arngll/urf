@@ -12,7 +12,6 @@
 //! the session machinery reaches them only through the
 //! [`AppModes`](crate::apps::session::mode::AppModes) registry.
 
-
 use crate::apps::StoreHandles;
 use crate::apps::session::State;
 use crate::apps::session::mode::{AppModeFactory, AppModeFuture, Mode, Next};

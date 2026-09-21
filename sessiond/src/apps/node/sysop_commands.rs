@@ -14,7 +14,9 @@
 //! the old tree's success-printing stubs for those commands were left
 //! behind deliberately.
 
+use crate::apps::command::definitions::Definitions;
 use std::sync::Arc;
+use std::sync::LazyLock;
 
 use tokio::sync::broadcast;
 
@@ -29,6 +31,13 @@ use async_trait::async_trait;
 
 /// The sysop's commands, as definitions.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
+
+/// The definitions, parsed once for the binary.
+pub(crate) fn definitions() -> &'static Definitions {
+    static PARSED: LazyLock<Definitions> =
+        LazyLock::new(|| Definitions::parse(DEFINITIONS).expect("checked by their test"));
+    &PARSED
+}
 
 /// What the sysop's commands run against.
 pub struct SysopHandles {

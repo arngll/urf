@@ -9,10 +9,9 @@
 //! Design: [command-definitions](/docs/design/command-definitions.md)
 
 use crate::apps::command;
+use crate::apps::command::definitions::Definitions;
 use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
-use crate::apps::command::eval::{
-    Bound, Commands, Control, Evaluated, Reads, Signature,
-};
+use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
 use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
@@ -20,6 +19,7 @@ use crate::apps::session::mode::Next;
 use crate::core::services::aprs::AprsHandle;
 use crate::types::station;
 use async_trait::async_trait;
+use std::sync::LazyLock;
 
 pub(crate) const WP: &str = include_str!("definitions/wp.kdl");
 pub(crate) const CMS: &str = include_str!("definitions/cms.kdl");
@@ -27,6 +27,23 @@ pub(crate) const MAIL: &str = include_str!("definitions/mail.kdl");
 pub(crate) const CHAT: &str = include_str!("definitions/chat.kdl");
 pub(crate) const CONVERS: &str = include_str!("definitions/convers.kdl");
 pub(crate) const APRS: &str = include_str!("definitions/aprs.kdl");
+
+macro_rules! parsed_once {
+    ($name:ident, $kdl:expr) => {
+        /// The definitions, parsed once for the binary.
+        pub(crate) fn $name() -> &'static Definitions {
+            static PARSED: LazyLock<Definitions> =
+                LazyLock::new(|| Definitions::parse($kdl).expect("checked by their test"));
+            &PARSED
+        }
+    };
+}
+parsed_once!(wp_definitions, WP);
+parsed_once!(cms_definitions, CMS);
+parsed_once!(mail_definitions, MAIL);
+parsed_once!(chat_definitions, CHAT);
+parsed_once!(convers_definitions, CONVERS);
+parsed_once!(aprs_definitions, APRS);
 
 fn text(text: String) -> Result<Evaluated, Diagnostic> {
     Ok(Evaluated::value(Value::Text(text)))

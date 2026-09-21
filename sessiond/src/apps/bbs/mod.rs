@@ -21,6 +21,7 @@ pub(crate) mod mode;
 
 pub use controller::{Bbs, Composition, KillResult, MessageContent, Read, SendResult};
 
+use std::sync::LazyLock;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::apps::command::definitions::{Definitions, Diagnostic, Invocation};
@@ -39,6 +40,22 @@ const BBS: &str = include_str!("definitions/bbs.kdl");
 
 /// The BBS's own list: HELP, which needs the whole stack.
 const OWN: &str = include_str!("definitions/ui.kdl");
+
+/// The BBS definitions, parsed once for the binary.
+fn bbs_definitions() -> &'static Definitions {
+    static PARSED: LazyLock<Definitions> = LazyLock::new(|| {
+        Definitions::parse(BBS).expect("the BBS definitions are checked by their test")
+    });
+    &PARSED
+}
+
+/// The BBS UI's own definitions, parsed once for the binary.
+fn own_definitions() -> &'static Definitions {
+    static PARSED: LazyLock<Definitions> = LazyLock::new(|| {
+        Definitions::parse(OWN).expect("the BBS's own definitions are checked by their test")
+    });
+    &PARSED
+}
 
 /// What the BBS text UI does itself, bound from `definitions/ui.kdl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,18 +115,14 @@ impl Caller {
 impl TextUi {
     pub fn new(bbs: Bbs, caller: Caller) -> Self {
         let bbs = Arc::new(Mutex::new(bbs));
-        let definitions =
-            Definitions::parse(BBS).expect("the BBS definitions are checked by their test");
-        let parser = DefinitionsParser::<BbsCommands>::new(definitions, bbs.clone())
+        let parser = DefinitionsParser::<BbsCommands>::new(bbs_definitions().clone(), bbs.clone())
             .expect("the BBS definitions are held to BbsCommands by their test");
         let macros = Arc::new(Mutex::new(crate::apps::command::macros::Macros::default()));
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
         stack.push_front(Box::new(crate::apps::node::macro_parser::MacroParser::new(
             macros.clone(),
         )));
-        let own =
-            Definitions::parse(OWN).expect("the BBS's own definitions are checked by their test");
-        Self { bbs, own, stack, macros, collect: None, caller }
+        Self { bbs, own: own_definitions().clone(), stack, macros, collect: None, caller }
     }
 
     pub fn to_collect(&mut self) -> Option<Collect> {

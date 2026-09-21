@@ -14,7 +14,6 @@
 //! the session machinery reaches them only through the
 //! [`AppModes`](crate::apps::session::mode::AppModes) registry.
 
-
 use crate::apps::session::mode::{
     AppModeFactory, AppModeFuture, EngineHandles, Mode, Next, StationView,
 };
@@ -33,7 +32,6 @@ use super::{
     station_commands,
     text_ui::{Collect, Collected},
 };
-use crate::apps::command::definitions::Definitions;
 use async_trait::async_trait;
 
 // ── Factory ─────────────────────────────────────────────────────────
@@ -67,11 +65,8 @@ pub(crate) fn factory(
     let auth = auth.clone();
 
     Box::new(move |_state| -> AppModeFuture {
-        let parse = |kdl: &str| {
-            Definitions::parse(kdl).expect("the node's definitions are checked by their tests")
-        };
         let node = DefinitionsParser::<NodeCommands>::new(
-            parse(node_commands::DEFINITIONS),
+            node_commands::definitions().clone(),
             NodeHandles {
                 connector: engine.connector.clone(),
                 my_id: station.my_id.clone(),
@@ -85,43 +80,56 @@ pub(crate) fn factory(
         )
         .expect("node.kdl binds NodeCommands");
         let station_tables = DefinitionsParser::<StationCommands>::new(
-            parse(station_commands::DEFINITIONS),
+            station_commands::definitions().clone(),
             StationHandles { connector: engine.connector.clone(), mheard: mheard.clone() },
         )
         .expect("station.kdl binds StationCommands");
         let wp = DefinitionsParser::<WpCommands>::new(
-            parse(service_commands::WP),
+            service_commands::wp_definitions().clone(),
             WpHandles { wp: wp.clone() },
         )
         .expect("wp.kdl binds WpCommands");
-        let cms = DefinitionsParser::<CmsCommands>::new(parse(service_commands::CMS), ())
-            .expect("cms.kdl binds CmsCommands");
+        let cms =
+            DefinitionsParser::<CmsCommands>::new(service_commands::cms_definitions().clone(), ())
+                .expect("cms.kdl binds CmsCommands");
 
         let mut parsers: Vec<Box<dyn CommandParser>> =
             vec![Box::new(station_tables), Box::new(wp), Box::new(cms)];
 
         if mail_configured {
             parsers.push(Box::new(
-                DefinitionsParser::<MailCommands>::new(parse(service_commands::MAIL), ())
-                    .expect("mail.kdl binds MailCommands"),
+                DefinitionsParser::<MailCommands>::new(
+                    service_commands::mail_definitions().clone(),
+                    (),
+                )
+                .expect("mail.kdl binds MailCommands"),
             ));
         }
         if chat_configured {
             parsers.push(Box::new(
-                DefinitionsParser::<ChatCommands>::new(parse(service_commands::CHAT), ())
-                    .expect("chat.kdl binds ChatCommands"),
+                DefinitionsParser::<ChatCommands>::new(
+                    service_commands::chat_definitions().clone(),
+                    (),
+                )
+                .expect("chat.kdl binds ChatCommands"),
             ));
         }
         if convers_configured {
             parsers.push(Box::new(
-                DefinitionsParser::<ConversCommands>::new(parse(service_commands::CONVERS), ())
-                    .expect("convers.kdl binds ConversCommands"),
+                DefinitionsParser::<ConversCommands>::new(
+                    service_commands::convers_definitions().clone(),
+                    (),
+                )
+                .expect("convers.kdl binds ConversCommands"),
             ));
         }
         if let Some(ref aprs) = aprs {
             parsers.push(Box::new(
-                DefinitionsParser::<AprsCommands>::new(parse(service_commands::APRS), aprs.clone())
-                    .expect("aprs.kdl binds AprsCommands"),
+                DefinitionsParser::<AprsCommands>::new(
+                    service_commands::aprs_definitions().clone(),
+                    aprs.clone(),
+                )
+                .expect("aprs.kdl binds AprsCommands"),
             ));
         }
 
