@@ -241,13 +241,8 @@ pub fn list_content(
     }
 }
 
-/// Message reading page with optional prev/next navigation.
-pub fn page_read(node_id: &str, header: &MailHeader, body: &str, attachments: &[String]) -> Markup {
-    page_read_with_nav(node_id, header, body, attachments, None, None)
-}
-
 /// Message reading page with prev/next navigation links.
-pub fn page_read_with_nav(
+pub fn page_read(
     node_id: &str,
     header: &MailHeader,
     body: &str,
@@ -305,22 +300,7 @@ pub fn page_read_with_nav(
 }
 
 /// Compose / reply page.
-///
-/// If `reply_id` is set, the form includes a hidden field to track the original message.
-/// `msg_type` is one of "P", "B", "T" (Personal, Bulletin, Traffic).
-/// `bid` is the Bulletin ID for B-type messages.
 pub fn page_compose(
-    node_id: &str,
-    to: &str,
-    subject: &str,
-    body: &str,
-    reply_id: Option<u32>,
-) -> Markup {
-    page_compose_with_type(node_id, to, subject, body, reply_id, "P", "")
-}
-
-/// Extended compose page with message type and BID fields.
-pub fn page_compose_with_type(
     node_id: &str,
     to: &str,
     subject: &str,
@@ -461,7 +441,7 @@ mod tests {
             status: "N".into(),
             date: "2024-01-15".into(),
         };
-        let html = page_read("N7LEM", &header, "Hello, world!", &[]).into_string();
+        let html = page_read("N7LEM", &header, "Hello, world!", &[], None, None).into_string();
         assert!(html.contains("Message #42"));
         assert!(html.contains("Test Subject"));
         assert!(html.contains("Hello, world!"));
@@ -480,7 +460,7 @@ mod tests {
             date: "2024-01-15".into(),
         };
         let attachments = vec!["document.pdf".to_string(), "photo.jpg".to_string()];
-        let html = page_read("N7LEM", &header, "body text", &attachments).into_string();
+        let html = page_read("N7LEM", &header, "body text", &attachments, None, None).into_string();
         assert!(html.contains("Attachments"));
         assert!(html.contains("document.pdf"));
         assert!(html.contains("photo.jpg"));
@@ -490,7 +470,7 @@ mod tests {
 
     #[test]
     fn compose_page_empty() {
-        let html = page_compose("N7LEM", "", "", "", None).into_string();
+        let html = page_compose("N7LEM", "", "", "", None, "P", "").into_string();
         assert!(html.contains("Compose Message"));
         assert!(html.contains("name=\"to\""));
         assert!(html.contains("name=\"subject\""));
@@ -502,8 +482,8 @@ mod tests {
 
     #[test]
     fn compose_page_reply_prefilled() {
-        let html =
-            page_compose("N7LEM", "VK2DOT", "Re: Hello", "quoted text", Some(5)).into_string();
+        let html = page_compose("N7LEM", "VK2DOT", "Re: Hello", "quoted text", Some(5), "P", "")
+            .into_string();
         assert!(html.contains("value=\"VK2DOT\""));
         assert!(html.contains("value=\"Re: Hello\""));
         assert!(html.contains("quoted text"));
@@ -520,8 +500,8 @@ mod tests {
 
     #[test]
     fn compose_page_with_type_and_bid() {
-        let html = page_compose_with_type("N7LEM", "WX", "Bulletin", "", None, "B", "N7LEM_WX001")
-            .into_string();
+        let html =
+            page_compose("N7LEM", "WX", "Bulletin", "", None, "B", "N7LEM_WX001").into_string();
         assert!(html.contains("selected>Bulletin"));
         assert!(html.contains("name=\"msg_type\""));
         assert!(html.contains("N7LEM_WX001"));
@@ -539,8 +519,7 @@ mod tests {
             status: "N".into(),
             date: "2024-01-15".into(),
         };
-        let html =
-            page_read_with_nav("N7LEM", &header, "body", &[], Some(41), Some(43)).into_string();
+        let html = page_read("N7LEM", &header, "body", &[], Some(41), Some(43)).into_string();
         assert!(html.contains("/webmail/read/41"));
         assert!(html.contains("/webmail/read/43"));
         assert!(html.contains("Previous"));
@@ -558,7 +537,7 @@ mod tests {
             status: "N".into(),
             date: "2024-01-15".into(),
         };
-        let html = page_read_with_nav("N7LEM", &header, "body", &[], None, Some(2)).into_string();
+        let html = page_read("N7LEM", &header, "body", &[], None, Some(2)).into_string();
         assert!(!html.contains("Previous"));
         assert!(html.contains("Next"));
     }
@@ -574,7 +553,7 @@ mod tests {
             status: "N".into(),
             date: "2024-01-15".into(),
         };
-        let html = page_read("N7LEM", &header, "body", &[]).into_string();
+        let html = page_read("N7LEM", &header, "body", &[], None, None).into_string();
         assert!(html.contains("confirm("));
         assert!(html.contains("Delete message #99"));
     }
@@ -590,7 +569,7 @@ mod tests {
             status: "N".into(),
             date: "2024-01-15".into(),
         };
-        let html = page_read("N7LEM", &header, "<b>bold</b>", &[]).into_string();
+        let html = page_read("N7LEM", &header, "<b>bold</b>", &[], None, None).into_string();
         assert!(html.contains("&lt;script&gt;"));
         assert!(html.contains("A&amp;B"));
         assert!(html.contains("Test&quot;subject"));
@@ -633,7 +612,7 @@ mod tests {
 
     #[test]
     fn compose_page_has_file_input() {
-        let html = page_compose("N7LEM", "", "", "", None).into_string();
+        let html = page_compose("N7LEM", "", "", "", None, "P", "").into_string();
         assert!(html.contains("type=\"file\""));
         assert!(html.contains("multipart/form-data"));
         assert!(html.contains("multiple"));
@@ -650,7 +629,7 @@ mod tests {
             status: "N".into(),
             date: "2024-01-15".into(),
         };
-        let html = page_read("N7LEM", &header, "body", &[]).into_string();
+        let html = page_read("N7LEM", &header, "body", &[], None, None).into_string();
         assert!(html.contains("/webmail/forward/42"));
         assert!(html.contains("Forward"));
     }
@@ -666,7 +645,7 @@ mod tests {
             status: "N".into(),
             date: "2024-01-15".into(),
         };
-        let html = page_read("N7LEM", &header, "body", &[]).into_string();
+        let html = page_read("N7LEM", &header, "body", &[], None, None).into_string();
         assert!(html.contains("/webmail/display-text/42"));
         assert!(html.contains("Display as Text"));
     }

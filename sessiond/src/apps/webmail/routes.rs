@@ -349,7 +349,7 @@ async fn handle_read(
         let next_id = pos.and_then(|p| visible_ids.get(p + 1).map(|&id| id.into()));
 
         let mh = to_mail_header(&header);
-        Ok(pages::page_read_with_nav(&call, &mh, &body, &att_names, prev_id, next_id).into_string())
+        Ok(pages::page_read(&call, &mh, &body, &att_names, prev_id, next_id).into_string())
     })();
 
     // Mark message as read (fire-and-forget)
@@ -413,7 +413,7 @@ async fn handle_compose_page(
     };
 
     let call = state.node_id.clone();
-    Ok(pages::page_compose_with_type(&call, "", "", "", None, "P", ""))
+    Ok(pages::page_compose(&call, "", "", "", None, "P", ""))
 }
 
 /// Maximum size of a single attachment in bytes (2 MiB).
@@ -659,16 +659,8 @@ async fn handle_reply(
         };
 
         // Reply is always personal
-        Ok(pages::page_compose_with_type(
-            &call,
-            &reply_to,
-            &subject,
-            &quoted,
-            Some(id.into()),
-            "P",
-            "",
-        )
-        .into_string())
+        Ok(pages::page_compose(&call, &reply_to, &subject, &quoted, Some(id.into()), "P", "")
+            .into_string())
     })();
 
     Ok(PreEscaped(unwrap_store_result(result)?))
@@ -713,8 +705,7 @@ async fn handle_forward(
         };
 
         let msg_type = header.msg_type.to_string();
-        Ok(pages::page_compose_with_type(&call, "", &subject, &fwd_body, None, &msg_type, "")
-            .into_string())
+        Ok(pages::page_compose(&call, "", &subject, &fwd_body, None, &msg_type, "").into_string())
     })();
 
     Ok(PreEscaped(unwrap_store_result(result)?))

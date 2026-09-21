@@ -5,27 +5,8 @@
 use crate::types::message;
 use jiff::Timestamp;
 
-/// Format a complete article (headers + body) for NNTP.
-///
-/// Returns (header_text, body_text) pair.
-pub fn format_article(
-    header: &message::Header,
-    body: &str,
-    group_name: &str,
-    article_num: usize,
-    node_id: &str,
-) -> (String, String) {
-    let hdrs = format_headers(header, group_name, article_num, node_id);
-    (hdrs, body.to_string())
-}
-
 /// Format article headers only.
-pub fn format_headers(
-    header: &message::Header,
-    group_name: &str,
-    _article_num: usize,
-    node_id: &str,
-) -> String {
+pub fn format_headers(header: &message::Header, group_name: &str, node_id: &str) -> String {
     let date = format_date(header.created);
     let msg_id = format_message_id(header.id, node_id);
 
@@ -117,18 +98,17 @@ mod tests {
     #[test]
     fn format_article_full() {
         let hdr = make_header(message::Id(42), "WX");
-        let (headers, body) = format_article(&hdr, "Body text here", "bbs.wx", 1, "N7LEM");
+        let headers = format_headers(&hdr, "bbs.wx", "N7LEM");
         assert!(headers.contains("From: n7lem@n7lem"));
         assert!(headers.contains("Newsgroups: bbs.wx"));
         assert!(headers.contains("Subject: Weather Report"));
         assert!(headers.contains("Message-ID: <42@n7lem>"));
-        assert_eq!(body, "Body text here");
     }
 
     #[test]
     fn format_headers_only() {
         let hdr = make_header(message::Id(10), "DX");
-        let headers = format_headers(&hdr, "bbs.dx", 1, "TEST");
+        let headers = format_headers(&hdr, "bbs.dx", "TEST");
         assert!(headers.contains("From: n7lem@test"));
         assert!(headers.contains("Newsgroups: bbs.dx"));
         assert!(headers.contains("Message-ID: <10@test>"));

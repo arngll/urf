@@ -12,10 +12,6 @@ use crate::types::message;
 pub struct GroupInfo {
     /// NNTP group name (e.g. "bbs.wx").
     pub name: String,
-    /// BBS category (e.g. "WX").
-    pub category: String,
-    /// Number of articles in this group.
-    pub article_count: usize,
     /// Lowest article message ID.
     pub low: message::Id,
     /// Highest article message ID.
@@ -48,7 +44,7 @@ pub fn group_to_category(group: &str) -> Option<String> {
 pub fn list_active_groups(headers: &[message::Header]) -> Vec<GroupInfo> {
     use std::collections::HashMap;
 
-    let mut groups: HashMap<String, (usize, message::Id, message::Id)> = HashMap::new();
+    let mut groups: HashMap<String, (message::Id, message::Id)> = HashMap::new();
 
     for hdr in headers {
         if hdr.killed {
@@ -59,25 +55,18 @@ pub fn list_active_groups(headers: &[message::Header]) -> Vec<GroupInfo> {
         }
 
         let category = hdr.to.to_ascii_uppercase();
-        let entry = groups.entry(category).or_insert((0, hdr.id, hdr.id));
-        entry.0 += 1;
-        if hdr.id < entry.1 {
-            entry.1 = hdr.id;
+        let entry = groups.entry(category).or_insert((hdr.id, hdr.id));
+        if hdr.id < entry.0 {
+            entry.0 = hdr.id;
         }
-        if hdr.id > entry.2 {
-            entry.2 = hdr.id;
+        if hdr.id > entry.1 {
+            entry.1 = hdr.id;
         }
     }
 
     let mut result: Vec<GroupInfo> = groups
         .into_iter()
-        .map(|(category, (count, low, high))| GroupInfo {
-            name: category_to_group(&category),
-            category,
-            article_count: count,
-            low,
-            high,
-        })
+        .map(|(category, (low, high))| GroupInfo { name: category_to_group(&category), low, high })
         .collect();
 
     result.sort_by(|a, b| a.name.cmp(&b.name));
@@ -192,8 +181,6 @@ mod tests {
         let groups = list_active_groups(&headers);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].name, "bbs.wx");
-        assert_eq!(groups[0].category, "WX");
-        assert_eq!(groups[0].article_count, 3);
         assert_eq!(groups[0].low, message::Id(1));
         assert_eq!(groups[0].high, message::Id(5));
     }
@@ -221,7 +208,6 @@ mod tests {
         let headers = vec![hdr, make_bulletin(message::Id(2), "WX")];
         let groups = list_active_groups(&headers);
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].article_count, 1);
         assert_eq!(groups[0].low, message::Id(2));
     }
 
@@ -230,6 +216,5 @@ mod tests {
         let headers = vec![make_personal(message::Id(1)), make_bulletin(message::Id(2), "WX")];
         let groups = list_active_groups(&headers);
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].category, "WX");
     }
 }

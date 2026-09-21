@@ -147,8 +147,7 @@ where
                             continue;
                         }
                     };
-                    let (hdrs, body_text) =
-                        article::format_article(&hdr, &body, &group, anum, &node_id_str);
+                    let hdrs = article::format_headers(&hdr, &group, &node_id_str);
                     let status_code = match parts {
                         ArticleParts::Full => 220,
                         ArticleParts::Head => 221,
@@ -165,14 +164,14 @@ where
                         ArticleParts::Full => {
                             framed.get_mut().write_all(hdrs.as_bytes()).await?;
                             framed.get_mut().write_all(b"\r\n").await?;
-                            wire::write_dot_stuffed(framed.get_mut(), &body_text).await?;
+                            wire::write_dot_stuffed(framed.get_mut(), &body).await?;
                         }
                         ArticleParts::Head => {
                             framed.get_mut().write_all(hdrs.as_bytes()).await?;
                             framed.get_mut().write_all(b".\r\n").await?;
                         }
                         ArticleParts::Body => {
-                            wire::write_dot_stuffed(framed.get_mut(), &body_text).await?;
+                            wire::write_dot_stuffed(framed.get_mut(), &body).await?;
                         }
                     }
                 }

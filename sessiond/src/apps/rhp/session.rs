@@ -66,24 +66,9 @@ impl RhpConnection {
         self.sessions.remove(&handle)
     }
 
-    /// Iterate all sessions mutably (for polling events).
-    pub fn all_sessions_mut(&mut self) -> impl Iterator<Item = &mut RhpSession> {
-        self.sessions.values_mut()
-    }
-
     /// All active handles.
     pub fn handles(&self) -> Vec<u32> {
         self.sessions.keys().copied().collect()
-    }
-
-    /// Number of active sessions.
-    pub fn len(&self) -> usize {
-        self.sessions.len()
-    }
-
-    /// Whether there are no active sessions.
-    pub fn is_empty(&self) -> bool {
-        self.sessions.is_empty()
     }
 
     /// Get all session keys (for disconnect-all on WS close).
@@ -129,7 +114,9 @@ mod tests {
 
         assert_eq!(h1, 1);
         assert_eq!(h2, 2);
-        assert_eq!(conn.len(), 2);
+        let mut handles = conn.handles();
+        handles.sort_unstable();
+        assert_eq!(handles, [1, 2]);
     }
 
     #[test]
@@ -151,7 +138,7 @@ mod tests {
 
         assert!(conn.remove_session(h).is_some());
         assert!(conn.get_session(h).is_none());
-        assert!(conn.is_empty());
+        assert_eq!(conn.handles(), Vec::<u32>::new());
     }
 
     #[test]

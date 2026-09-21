@@ -262,16 +262,6 @@ pub fn build_mappings(
     mappings
 }
 
-/// Build a mapping for a single additional service port.
-pub fn mapping_for(port: u16, protocol: &str, description: &str) -> PortMapping {
-    PortMapping {
-        internal_port: port,
-        external_port: port,
-        protocol: protocol.into(),
-        description: description.into(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,14 +330,5 @@ mod tests {
     fn build_mappings_empty() {
         let mappings = build_mappings(0, 0, 0, "N7LEM");
         assert!(mappings.is_empty());
-    }
-
-    #[test]
-    fn mapping_for_helper() {
-        let m = mapping_for(8080, "TCP", "N7LEM HTTP");
-        assert_eq!(m.internal_port, 8080);
-        assert_eq!(m.external_port, 8080);
-        assert_eq!(m.protocol, "TCP");
-        assert_eq!(m.description, "N7LEM HTTP");
     }
 }

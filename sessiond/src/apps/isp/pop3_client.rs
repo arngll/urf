@@ -87,7 +87,6 @@ impl Client {
         }
 
         let is_ok = line.starts_with("+OK");
-        let _is_err = line.starts_with("-ERR");
 
         match &self.state {
             State::WaitGreeting => {

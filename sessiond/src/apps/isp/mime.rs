@@ -7,7 +7,6 @@
 pub struct MimePart {
     pub content_type: String,
     pub filename: Option<String>,
-    pub encoding: String,
     pub data: Vec<u8>,
 }
 
@@ -122,7 +121,7 @@ pub fn decode_multipart(data: &str, boundary: &str) -> Vec<MimePart> {
             _ => body_str.as_bytes().to_vec(),
         };
 
-        parts.push(MimePart { content_type, filename, encoding, data });
+        parts.push(MimePart { content_type, filename, data });
     }
 
     parts
