@@ -147,6 +147,44 @@ pub trait Adapter: Send + Sync {
     fn disconnect(&self);
 }
 
+pub fn pump<IO>(circuit: std::sync::Arc<dyn Adapter>, io: IO)
+where
+    IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (mut from_io, mut to_io) = tokio::io::split(io);
+    let inbound = circuit.clone();
+    tokio::spawn(async move {
+        let mut chunk = vec![0u8; 16 * 1024];
+        loop {
+            match from_io.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if inbound.send(Bytes::copy_from_slice(&chunk[..n])).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+        inbound.disconnect();
+    });
+    tokio::spawn(async move {
+        loop {
+            match circuit.recv().await {
+                Ok(Received::Data(data)) => {
+                    if to_io.write_all(&data).await.is_err() {
+                        circuit.disconnect();
+                        break;
+                    }
+                }
+                Ok(Received::Reset(_)) => {}
+                Ok(Received::Closed(_)) | Err(_) => break,
+            }
+        }
+        let _ = to_io.shutdown().await;
+    });
+}
+
 /// Create a connected pair of in-memory adapters.
 ///
 /// Bytes sent on one endpoint arrive at the other.  `disconnect()`

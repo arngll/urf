@@ -28,8 +28,8 @@ use imap_next::server::{Event, Options, Server};
 use imap_next::stream::Stream;
 
 use crate::apps::auth;
+use crate::apps::serve;
 use crate::apps::tls::TlsState;
-use crate::apps::util;
 
 use super::session::{self, MailboxMessage, Session};
 
@@ -46,7 +46,7 @@ pub async fn start_imap_server(
     let scheme = if tls.is_some() { "IMAPS" } else { "IMAP" };
     log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
 
-    Ok(util::serve(listener, scheme, cancel, tls, move |stream, _addr| {
+    Ok(serve::connections(listener, scheme, cancel, tls, move |stream, _addr| {
         let auth = auth.clone();
         let node_id = node_id.clone();
         let messages = messages.clone();

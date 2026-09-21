@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use crate::core::sessions::SessionsView;
 use crate::types::{station, user};
 
-use crate::apps::util;
+use crate::apps::serve;
 
 /// Maximum query line length to accept (bytes).
 const MAX_QUERY_LEN: usize = 256;
@@ -128,7 +128,7 @@ pub async fn start_finger_server(
     let listener = TcpListener::bind(addr).await?;
     log::info!("Finger server listening on {}", listener.local_addr().unwrap_or(addr));
 
-    Ok(util::serve(listener, "FINGER", cancel, None, move |stream, addr| {
+    Ok(serve::connections(listener, "FINGER", cancel, None, move |stream, addr| {
         let state = state.clone();
         async move { handle_connection(stream, addr, &state).await }
     }))

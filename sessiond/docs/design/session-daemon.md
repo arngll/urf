@@ -78,7 +78,7 @@ what order the split happens, and which interfaces connect the two.
   takes `message::Handle` only to feed it.
 * HTTP is separable: `http/terminal.rs` + `ws_io.rs` use 3 of
   `HttpState`'s 7 fields; the other ~20 routes are pure application.
-* `util.rs` accept loops: telnet is the only listener among its
+* `serve.rs` accept loops: telnet is the only listener among its
   users that goes to the daemon; six mail/info servers keep it in
   the application.
 * Neither the telnet nor the SSH server touches the monitor;
@@ -100,7 +100,7 @@ what order the split happens, and which interfaces connect the two.
 | `core/session.rs` (`Router` — destination routing; naming rulings below) | mail engine, stores, forward, housekeeping |
 | `core/transport.rs` (`Connector` → gRPC client to ukza) | SMTP/POP3/IMAP/NNTP/FTP/finger/relay servers |
 | `protocol/transport.rs` (`Adapter`) | webmail, mail_admin, webconfig, HTTP pages |
-| `apps/tty.rs` wholesale (incl. `TtyIo`) | `util.rs` accept loops, `TlsState` for mail servers |
+| `apps/tty.rs` wholesale (incl. `TtyIo`) | `serve.rs` accept loops, `TlsState` for mail servers |
 | `apps/telnet/` (server, login flow, codec, IAC) | monitor distribution (node commands, HTTP, MQTT) |
 | `apps/ssh/` server (SFTP forwards to the app) | APRS, ISP gateway |
 | local session-creation interface (new) | chat engine (service task) |

@@ -6,9 +6,8 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use bytes::Bytes;
-use futures_util::{FutureExt, SinkExt, StreamExt};
+use futures_util::{FutureExt, StreamExt};
 use nectar::event::TelnetEvent;
-use nectar::option::TelnetOption;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -16,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{CIRCUIT_QUEUE, Offer};
 use crate::apps::auth::AuthService;
+use crate::apps::serve;
 use crate::apps::telnet::codec::{self, TelnetStream};
 use crate::apps::tls::TlsState;
 use crate::core::transport::Protocol;
@@ -38,39 +38,10 @@ pub(super) fn run(
     offers: mpsc::Sender<Offer>,
     stop: CancellationToken,
 ) {
-    tokio::spawn(async move {
-        loop {
-            let (stream, remote) = tokio::select! {
-                () = stop.cancelled() => break,
-                accepted = listener.accept() => match accepted {
-                    Ok(accepted) => accepted,
-                    Err(e) => {
-                        log::warn!("telnet on {local}: {e}");
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                        continue;
-                    }
-                },
-            };
-            let auth = auth.clone();
-            let offers = offers.clone();
-            let tls = tls.clone();
-            tokio::spawn(async move {
-                let outcome = match tls {
-                    Some(tls) => match tls.acceptor().accept(stream).await {
-                        Ok(stream) => caller(stream, remote, local, srp, &auth, &offers).await,
-                        Err(e) => {
-                            log::info!("telnet from {remote} on {local}: TLS handshake: {e}");
-                            return;
-                        }
-                    },
-                    None => caller(stream, remote, local, srp, &auth, &offers).await,
-                };
-                if let Err(e) = outcome {
-                    log::info!("telnet from {remote} on {local} ended: {e}");
-                }
-            });
-        }
-        log::info!("no longer listening for telnet on {local}");
+    serve::connections(listener, format!("telnet on {local}"), stop, tls, move |stream, remote| {
+        let auth = auth.clone();
+        let offers = offers.clone();
+        async move { caller(stream, remote, local, srp, &auth, &offers).await }
     });
 }
 
@@ -197,35 +168,39 @@ where
     }
 }
 
-async fn bridge<S>(telnet: TelnetStream<S>, circuit: ChannelAdapter)
+async fn bridge<S>(mut telnet: TelnetStream<S>, circuit: ChannelAdapter)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let TelnetStream { mut reader, mut writer, .. } = telnet;
+    enum Got {
+        Received(Result<Received, crate::protocol::transport::Error>),
+        Event(Option<Result<TelnetEvent, nectar::error::TelnetError>>),
+    }
     loop {
-        tokio::select! {
-            received = circuit.recv() => match received {
-                Ok(Received::Data(data)) => {
-                    let text = String::from_utf8_lossy(&data).into_owned();
-                    if writer.send(TelnetEvent::RawMessage(text)).await.is_err() {
-                        circuit.disconnect();
-                        return;
-                    }
+        let got = tokio::select! {
+            received = circuit.recv() => Got::Received(received),
+            event = telnet.reader.next() => Got::Event(event),
+        };
+        match got {
+            Got::Received(Ok(Received::Data(data))) => {
+                if telnet.write_raw(&data).await.is_err() {
+                    circuit.disconnect();
+                    return;
                 }
-                Ok(Received::Reset(_)) => {}
-                Ok(Received::Closed(_)) | Err(_) => return,
-            },
-            event = reader.next() => {
+            }
+            Got::Received(Ok(Received::Reset(_))) => {}
+            Got::Received(Ok(Received::Closed(_)) | Err(_)) => return,
+            Got::Event(event) => {
                 let Some(Ok(event)) = event else {
                     circuit.disconnect();
                     return;
                 };
-                match event {
+                let after = match event {
                     TelnetEvent::Character(ch) => {
                         let mut batch = vec![ch];
                         let mut after = None;
                         loop {
-                            match reader.next().now_or_never() {
+                            match telnet.reader.next().now_or_never() {
                                 Some(Some(Ok(TelnetEvent::Character(ch)))) => batch.push(ch),
                                 Some(Some(Ok(other))) => {
                                     after = Some(other);
@@ -237,29 +212,17 @@ where
                         if circuit.send(Bytes::from(batch)).await.is_err() {
                             return;
                         }
-                        if let Some(other) = after {
-                            negotiate(&mut writer, other).await;
-                        }
+                        after
                     }
-                    other => negotiate(&mut writer, other).await,
+                    other => Some(other),
+                };
+                if let Some(other) = after
+                    && telnet.answer(&other).await.is_err()
+                {
+                    circuit.disconnect();
+                    return;
                 }
             }
         }
-    }
-}
-
-async fn negotiate<W>(writer: &mut W, event: TelnetEvent)
-where
-    W: futures_util::Sink<TelnetEvent, Error = nectar::error::TelnetError> + Unpin,
-{
-    match event {
-        TelnetEvent::Do(TelnetOption::Echo | TelnetOption::SuppressGoAhead) => {}
-        TelnetEvent::Do(option) => {
-            let _ = writer.send(TelnetEvent::Wont(option)).await;
-        }
-        TelnetEvent::Will(option) => {
-            let _ = writer.send(TelnetEvent::Dont(option)).await;
-        }
-        _ => {}
     }
 }

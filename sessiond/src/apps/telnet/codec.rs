@@ -24,6 +24,8 @@ pub enum Error {
     Closed,
     #[error(transparent)]
     Telnet(#[from] nectar::error::TelnetError),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
 }
 
 /// Maximum line length accepted from a telnet client.
@@ -79,7 +81,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
     /// Accepts `DO ECHO` and `DO SGA` (options the server offered via
     /// `WILL` during [`negotiate`](Self::negotiate)), updates echo state
     /// on `DONT ECHO`, and rejects any unsolicited option requests.
-    pub async fn handle_negotiation(&mut self, event: &TelnetEvent) -> Result<(), Error> {
+    pub async fn answer(&mut self, event: &TelnetEvent) -> Result<(), Error> {
         match event {
             TelnetEvent::Do(TelnetOption::Echo) => self.echo = true,
             TelnetEvent::Dont(TelnetOption::Echo) => self.echo = false,
@@ -106,14 +108,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
 
             match event {
                 TelnetEvent::Character(ch) => {
-                    if let Some(line) =
-                        process_telnet_char(ch, &mut self.line_buf, self.echo, &mut self.writer)
-                            .await?
-                    {
+                    if let Some(line) = self.typed(ch, self.echo).await? {
                         return Ok(line);
                     }
                 }
-                other => self.handle_negotiation(&other).await?,
+                other => self.answer(&other).await?,
             }
         }
     }
@@ -126,66 +125,62 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
 
             match event {
                 TelnetEvent::Character(ch) => {
-                    if let Some(line) =
-                        process_telnet_char(ch, &mut self.line_buf, false, &mut self.writer).await?
-                    {
+                    if let Some(line) = self.typed(ch, false).await? {
                         // Send CR+LF so the cursor advances after Enter.
-                        self.writer.send(TelnetEvent::RawMessage("\r\n".into())).await?;
+                        self.write_raw(b"\r\n").await?;
                         return Ok(line);
                     }
                 }
-                other => self.handle_negotiation(&other).await?,
+                other => self.answer(&other).await?,
             }
         }
     }
 
     /// Write raw bytes to the client without CR/LF conversion.
     pub async fn write_raw(&mut self, data: &[u8]) -> Result<(), Error> {
-        let msg = String::from_utf8_lossy(data).into_owned();
-        self.writer.send(TelnetEvent::RawMessage(msg)).await?;
+        use tokio::io::AsyncWriteExt;
+        let mut escaped = Vec::with_capacity(data.len());
+        for &byte in data {
+            escaped.push(byte);
+            if byte == 0xFF {
+                escaped.push(0xFF);
+            }
+        }
+        self.writer.flush().await?;
+        self.writer.get_mut().write_all(&escaped).await?;
         Ok(())
     }
-}
 
-/// Process a single telnet character: accumulate, echo, handle editing.
-///
-/// Delegates line editing to `tty::process_byte` and sends echo bytes
-/// via the telnet writer.  Returns `Some(line)` when CR is received,
-/// completing the line.
-pub async fn process_telnet_char<W>(
-    ch: u8,
-    line_buf: &mut Vec<u8>,
-    echo: bool,
-    writer: &mut W,
-) -> Result<Option<String>, Error>
-where
-    W: futures_util::Sink<TelnetEvent, Error = nectar::error::TelnetError> + Unpin,
-{
-    // Enforce max line length — silently ignore appends beyond the
-    // limit, but still allow editing commands (backspace, ^U, ^W).
-    if line_buf.len() >= MAX_LINE_LENGTH
-        && !matches!(ch, 0x08 | 0x7F | 0x15 | 0x17 | 0x0D | 0x0A | 0x00)
-    {
-        return Ok(None);
-    }
+    /// Process a single telnet character: accumulate, echo, handle editing.
+    ///
+    /// Delegates line editing to `tty::process_byte` and sends echo bytes
+    /// via the telnet writer.  Returns `Some(line)` when CR is received,
+    /// completing the line.
+    async fn typed(&mut self, ch: u8, echo: bool) -> Result<Option<String>, Error> {
+        // Enforce max line length — silently ignore appends beyond the
+        // limit, but still allow editing commands (backspace, ^U, ^W).
+        if self.line_buf.len() >= MAX_LINE_LENGTH
+            && !matches!(ch, 0x08 | 0x7F | 0x15 | 0x17 | 0x0D | 0x0A | 0x00)
+        {
+            return Ok(None);
+        }
 
-    let mut echo_buf = Vec::new();
-    tty::process_byte(line_buf, ch, &mut echo_buf, tty::LineEnding::CrLf);
+        let mut echo_buf = Vec::new();
+        tty::process_byte(&mut self.line_buf, ch, &mut echo_buf, tty::LineEnding::CrLf);
 
-    if echo && !echo_buf.is_empty() {
-        writer
-            .send(TelnetEvent::RawMessage(String::from_utf8_lossy(&echo_buf).into_owned()))
-            .await?;
-    }
+        if echo && !echo_buf.is_empty() {
+            self.write_raw(&echo_buf).await?;
+        }
 
-    // process_byte appends \n as a line-complete sentinel on CR.
-    if line_buf.last() == Some(&b'\n') {
-        let line_len = line_buf.len() - 1;
-        let line = String::from_utf8_lossy(&line_buf[..line_len]).to_string();
-        line_buf.clear();
-        Ok(Some(line))
-    } else {
-        Ok(None)
+        // process_byte appends \n as a line-complete sentinel on CR.
+        if self.line_buf.last() == Some(&b'\n') {
+            let line_len = self.line_buf.len() - 1;
+            let line = String::from_utf8_lossy(&self.line_buf[..line_len]).to_string();
+            self.line_buf.clear();
+            Ok(Some(line))
+        } else {
+            Ok(None)
+        }
     }
 }
 
@@ -265,6 +260,46 @@ mod tests {
 
         let line = ts.read_line().await.unwrap();
         assert_eq!(line, "hello");
+    }
+
+    #[tokio::test]
+    async fn a_typed_multibyte_character_is_echoed_whole() {
+        let (client, server) = tokio::io::duplex(1024);
+        let mut ts = TelnetStream::new(server);
+        let (mut client_read, mut client_write) = tokio::io::split(client);
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            client_write.write_all("caf\u{e9}\r".as_bytes()).await.unwrap();
+        });
+
+        assert_eq!(ts.read_line().await.unwrap(), "caf\u{e9}");
+
+        use tokio::io::AsyncReadExt;
+        let mut echo = vec![0u8; 256];
+        let n = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            client_read.read(&mut echo),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(&echo[..n], "caf\u{e9}\r\n".as_bytes());
+    }
+
+    #[tokio::test]
+    async fn dont_echo_turns_the_echo_off_in_any_phase() {
+        let (client, server) = tokio::io::duplex(1024);
+        let mut ts = TelnetStream::new(server);
+        let (_client_read, mut client_write) = tokio::io::split(client);
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            client_write.write_all(&[255, 254, 1, b'h', b'i', b'\r']).await.unwrap();
+        });
+
+        assert_eq!(ts.read_line().await.unwrap(), "hi");
+        assert!(!ts.echo, "IAC DONT ECHO was answered");
+        ts.answer(&TelnetEvent::Do(TelnetOption::Echo)).await.unwrap();
+        assert!(ts.echo);
     }
 
     #[tokio::test]

@@ -336,8 +336,8 @@ use crate::core::services::forward::ForwardHandle;
 use crate::types::{message, station};
 
 use crate::apps::auth;
+use crate::apps::serve;
 use crate::apps::tls::TlsState;
-use crate::apps::util;
 
 /// Start the SMTP server as a background tokio task.
 pub async fn start_smtp_server(
@@ -352,7 +352,7 @@ pub async fn start_smtp_server(
     let scheme = if tls.is_some() { "SMTPS" } else { "SMTP" };
     log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
 
-    Ok(util::serve(listener, scheme, cancel, tls, move |stream, _addr| {
+    Ok(serve::connections(listener, scheme, cancel, tls, move |stream, _addr| {
         let auth = auth.clone();
         let node_id = node_id.clone();
         let forward = forward.clone();

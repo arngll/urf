@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Shared utilities for the usrv-apps crate.
+//! The accept loop every TCP server runs.
 
 use std::fmt::Display;
 use std::future::Future;
@@ -32,13 +32,13 @@ pub(crate) type Connection = Either<TcpStream, TlsStream<TcpStream>>;
 /// the accepted stream, secured first when `tls` is given, and the remote
 /// address.  A slot is held for the lifetime of the handler future.
 ///
-/// `name` is used for log messages (e.g. "SMTP", "POP3").
+/// `name` is used for log messages (e.g. "SMTP", "telnet on 127.0.0.1:8010").
 ///
 /// The returned [`JoinHandle`] completes when the `cancel` token is
 /// triggered, allowing the caller to await graceful shutdown.
-pub(crate) fn serve<F, Fut, E>(
+pub(crate) fn connections<F, Fut, E>(
     listener: TcpListener,
-    name: &'static str,
+    name: impl Display + Send + Sync + 'static,
     cancel: CancellationToken,
     tls: Option<tls::TlsState>,
     handler: F,
@@ -50,6 +50,7 @@ where
 {
     let semaphore = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let handler = Arc::new(handler);
+    let name: Arc<dyn Display + Send + Sync> = Arc::new(name);
 
     tokio::spawn(async move {
         loop {
@@ -70,6 +71,7 @@ where
 
                     let tls = tls.clone();
                     let handler = Arc::clone(&handler);
+                    let name = Arc::clone(&name);
                     tokio::spawn(async move {
                         let _permit = permit;
                         let connection = match tls {

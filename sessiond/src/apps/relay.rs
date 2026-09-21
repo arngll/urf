@@ -39,7 +39,7 @@ use crate::mail::fbb::sid::{self, Offer};
 use crate::types::station;
 
 use crate::apps::fbb_receive::{self, FbbIo};
-use crate::apps::util;
+use crate::apps::serve;
 
 /// Maximum input line length.
 const MAX_LINE_LEN: usize = 512;
@@ -100,7 +100,7 @@ pub async fn start_relay_server(
         None
     };
 
-    Ok(util::serve(listener, "RELAY", cancel, None, move |stream, addr| {
+    Ok(serve::connections(listener, "RELAY", cancel, None, move |stream, addr| {
         let forward = forward.clone();
         let login = login.clone();
         let connector = connector.clone();

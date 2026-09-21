@@ -10,16 +10,16 @@ use std::time::Duration;
 use bytes::Bytes;
 use russh::server::{Auth, Msg, Session};
 use russh::{Channel, ChannelId, CryptoVec};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::{CIRCUIT_QUEUE, Offer};
 use crate::apps::auth::AuthService;
+use crate::apps::serve;
 use crate::core::transport::Protocol;
 use crate::identity::Verified;
-use crate::protocol::transport::{Adapter, ChannelAdapter, Received, pair};
+use crate::protocol::transport::{Adapter, ChannelAdapter, Received, pair, pump};
 use crate::types::station;
 
 #[derive(Debug, thiserror::Error)]
@@ -63,41 +63,18 @@ pub(super) fn run(
         keys: vec![key],
         ..Default::default()
     });
-    tokio::spawn(async move {
-        loop {
-            let (stream, remote) = tokio::select! {
-                () = stop.cancelled() => break,
-                accepted = listener.accept() => match accepted {
-                    Ok(accepted) => accepted,
-                    Err(e) => {
-                        log::warn!("SSH on {local}: {e}");
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                        continue;
-                    }
-                },
-            };
-            let caller = Caller {
-                auth: auth.clone(),
-                offers: offers.clone(),
-                remote,
-                local,
-                user: None,
-                channels: HashMap::new(),
-                circuits: HashMap::new(),
-            };
-            let config = config.clone();
-            tokio::spawn(async move {
-                match russh::server::run_stream(config, stream, caller).await {
-                    Ok(running) => {
-                        if let Err(e) = running.await {
-                            log::info!("SSH from {remote} on {local} ended: {e}");
-                        }
-                    }
-                    Err(e) => log::info!("SSH from {remote} on {local} failed: {e}"),
-                }
-            });
-        }
-        log::info!("no longer listening for SSH on {local}");
+    serve::connections(listener, format!("SSH on {local}"), stop, None, move |stream, remote| {
+        let caller = Caller {
+            auth: auth.clone(),
+            offers: offers.clone(),
+            remote,
+            local,
+            user: None,
+            channels: HashMap::new(),
+            circuits: HashMap::new(),
+        };
+        let config = config.clone();
+        async move { russh::server::run_stream(config, stream, caller).await?.await }
     });
 }
 
@@ -254,38 +231,7 @@ impl russh::server::Handler for Caller {
             return Ok(());
         };
         session.channel_success(channel_id)?;
-        let circuit = Arc::new(circuit);
-        let (mut from_caller, mut to_caller) = tokio::io::split(channel.into_stream());
-        let inbound = circuit.clone();
-        tokio::spawn(async move {
-            let mut chunk = vec![0u8; 16 * 1024];
-            loop {
-                match from_caller.read(&mut chunk).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        if inbound.send(Bytes::copy_from_slice(&chunk[..n])).await.is_err() {
-                            return;
-                        }
-                    }
-                }
-            }
-            inbound.disconnect();
-        });
-        tokio::spawn(async move {
-            loop {
-                match circuit.recv().await {
-                    Ok(Received::Data(data)) => {
-                        if to_caller.write_all(&data).await.is_err() {
-                            circuit.disconnect();
-                            break;
-                        }
-                    }
-                    Ok(Received::Reset(_)) => {}
-                    Ok(Received::Closed(_)) | Err(_) => break,
-                }
-            }
-            let _ = to_caller.shutdown().await;
-        });
+        pump(Arc::new(circuit), channel.into_stream());
         Ok(())
     }
 

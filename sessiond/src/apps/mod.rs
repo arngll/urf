@@ -35,6 +35,7 @@ pub mod pop3;
 pub mod radio;
 pub mod relay;
 pub mod rhp;
+pub mod serve;
 pub mod session;
 pub mod session_router;
 pub mod smtp;
@@ -45,7 +46,6 @@ pub mod tls;
 pub mod tnc_emu;
 pub mod tty;
 pub mod upnp;
-pub mod util;
 pub mod webconfig;
 pub mod webmail;
 

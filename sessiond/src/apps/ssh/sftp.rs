@@ -183,6 +183,15 @@ impl SftpSession {
     }
 }
 
+pub async fn serve(
+    sftp: SftpSession,
+    circuit: std::sync::Arc<dyn crate::protocol::transport::Adapter>,
+) {
+    let (ours, theirs) = tokio::io::duplex(64 * 1024);
+    crate::protocol::transport::pump(circuit, ours);
+    russh_sftp::server::run(theirs, sftp).await;
+}
+
 impl russh_sftp::server::Handler for SftpSession {
     type Error = StatusCode;
 

@@ -124,7 +124,7 @@ impl Router for ServiceRouter {
                 self.node_id.clone(),
                 Some(user.operator().clone()),
             );
-            tokio::spawn(serve_sftp(sftp, adapter));
+            tokio::spawn(crate::apps::ssh::sftp::serve(sftp, adapter));
             return Answered::Transfer;
         }
 
@@ -178,42 +178,6 @@ impl Router for ServiceRouter {
         });
         Answered::Session(session_key)
     }
-}
-
-async fn serve_sftp(sftp: crate::apps::ssh::sftp::SftpSession, circuit: Arc<dyn Adapter>) {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let (ours, theirs) = tokio::io::duplex(64 * 1024);
-    let (mut from_server, mut to_server) = tokio::io::split(ours);
-    let inbound = circuit.clone();
-    tokio::spawn(async move {
-        while let Ok(received) = inbound.recv().await {
-            match received {
-                crate::protocol::transport::Received::Data(data) => {
-                    if to_server.write_all(&data).await.is_err() {
-                        break;
-                    }
-                }
-                crate::protocol::transport::Received::Reset(_) => {}
-                crate::protocol::transport::Received::Closed(_) => break,
-            }
-        }
-        let _ = to_server.shutdown().await;
-    });
-    tokio::spawn(async move {
-        let mut chunk = vec![0u8; 16 * 1024];
-        loop {
-            match from_server.read(&mut chunk).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    if circuit.send(bytes::Bytes::copy_from_slice(&chunk[..n])).await.is_err() {
-                        return;
-                    }
-                }
-            }
-        }
-        circuit.disconnect();
-    });
-    russh_sftp::server::run(theirs, sftp).await;
 }
 
 /// The mode a session answered by `service` starts in.

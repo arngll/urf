@@ -301,8 +301,8 @@ use tokio_util::sync::CancellationToken;
 use crate::types::station;
 
 use crate::apps::auth;
+use crate::apps::serve;
 use crate::apps::tls::TlsState;
-use crate::apps::util;
 
 /// Start the POP3 server as a background tokio task.
 pub async fn start_pop3_server(
@@ -317,7 +317,7 @@ pub async fn start_pop3_server(
     let scheme = if tls.is_some() { "POP3S" } else { "POP3" };
     log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
 
-    Ok(util::serve(listener, scheme, cancel, tls, move |stream, _addr| {
+    Ok(serve::connections(listener, scheme, cancel, tls, move |stream, _addr| {
         let auth = auth.clone();
         let node_id = node_id.clone();
         let messages = messages.clone();
