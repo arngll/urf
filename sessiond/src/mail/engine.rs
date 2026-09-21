@@ -20,7 +20,6 @@ use crate::mail::session::TxEntry;
 use crate::mail::{Attachment, Delivery};
 use crate::store::{StoreError, message as message_store, profile, wp};
 use crate::types::config::{FilterResult, ForwardRemoteConfig, MailFilterConfig};
-use crate::types::duration::friendly;
 use crate::types::{message, station};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -434,113 +433,6 @@ impl ForwardEngine {
         counts
     }
 
-    /// Display the forward queue summary (all partners with pending messages).
-    ///
-    /// If `bbs` is `None`, shows all partners with queued message counts.
-    /// If `bbs` is `Some(call)`, shows the individual message IDs queued for that partner.
-    pub fn fwd_queue(&self, bbs: Option<&str>, store: &message_store::Handle) -> String {
-        if let Some(bbs_id) = bbs {
-            return self.fwd_queue_detail(bbs_id, store);
-        }
-
-        let mut out = String::new();
-        let mut any = false;
-
-        for partner in &self.partners {
-            if let Some(id) = partner.id.as_ref() {
-                match store.pending_for_remote(id) {
-                    Ok(pending) if !pending.is_empty() => {
-                        out.push_str(&format!("{}: {} waiting\n", id, pending.len()));
-                        any = true;
-                    }
-                    Err(e) => {
-                        log::error!("fwd_queue store error for {id}: {e}");
-                        out.push_str(&format!("{} *** store error ***\n", id));
-                        any = true;
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        if !any {
-            out.push_str("No messages queued for forwarding.\n");
-        }
-
-        out
-    }
-
-    /// Display detailed queue for a specific BBS remote.
-    fn fwd_queue_detail(&self, bbs_id: &str, store: &message_store::Handle) -> String {
-        let id = match station::Id::parse(bbs_id) {
-            Ok(id) => id,
-            Err(_) => return format!("Invalid callsign: {bbs_id}\n"),
-        };
-        if self.find_remote(&id).is_none() {
-            return format!("BBS {bbs_id} not found.\n");
-        }
-
-        let pending = match store.pending_for_remote(&id) {
-            Ok(p) => p,
-            Err(e) => {
-                log::error!("fwd_queue_detail store error: {e}");
-                return format!("*** Store error: {e}\n");
-            }
-        };
-        if pending.is_empty() {
-            return format!("No messages queued for {bbs_id}.\n");
-        }
-
-        let mut out = format!("Messages queued for {bbs_id}:\n");
-        out.push_str("  ID  Typ From       To         Subject\n");
-
-        let mut sorted = pending;
-        sorted.sort();
-
-        for msg_id in sorted {
-            if let Ok(Some(h)) = store.get_header(msg_id) {
-                out.push_str(&format!(
-                    "{:5} {:>3} {:<10} {:<10} {}\n",
-                    h.id,
-                    h.msg_type,
-                    truncate(&h.from, 10),
-                    truncate(&h.to, 10),
-                    truncate(&h.subject, 40),
-                ));
-            }
-        }
-
-        out
-    }
-
-    /// Display forwarding settings for a BBS remote (FWD bbscall).
-    pub fn fwd_show(&self, bbs_id: &str) -> String {
-        let id = match station::Id::parse(bbs_id) {
-            Ok(id) => id,
-            Err(_) => return format!("Invalid callsign: {bbs_id}\n"),
-        };
-        let idx = match self.find_remote(&id) {
-            Some(i) => i,
-            None => return format!("BBS {bbs_id} not found.\n"),
-        };
-
-        let p = &self.partners[idx];
-
-        let id_str = p.id.as_ref().map(|id| id.to_string()).unwrap_or_default();
-        let yes = |b: bool| if b { "yes" } else { "no" };
-        let every = |interval: Option<Duration>| match interval {
-            Some(interval) => format!("every {}", friendly(interval)),
-            None => "on no timer".to_owned(),
-        };
-        format!(
-            "{id_str}\n  calls out {}, reverse {}\n  answers a poll: {}   sends new at once: {}\n",
-            every(p.fwd_interval),
-            every(p.rev_fwd_interval.or(p.fwd_interval)),
-            yes(p.reverse_flag),
-            yes(p.send_new),
-        )
-    }
-
     /// Find a remote's index by station identifier (internal helper).
     pub fn find_remote(&self, id: &station::Id) -> Option<usize> {
         self.partners.iter().position(|p| p.id.as_ref().is_some_and(|pid| pid == id))
@@ -550,10 +442,6 @@ impl ForwardEngine {
     pub fn remote_config(&self, remote: &station::Id) -> Option<&ForwardRemoteConfig> {
         self.find_remote(remote).map(|idx| &self.partners[idx])
     }
-}
-
-fn truncate(s: &str, max: usize) -> &str {
-    if s.len() <= max { s } else { &s[..max] }
 }
 
 #[cfg(test)]
@@ -1245,84 +1133,6 @@ mod tests {
     }
 
     // --- Forward display command tests ---
-
-    #[test]
-    fn fwd_queue_empty() {
-        let dir = TempDir::new().unwrap();
-        let partners = vec![make_partner("W1AW", 60)];
-        let engine = ForwardEngine::new(partners, "TEST".into());
-        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
-
-        let result = engine.fwd_queue(None, &store);
-        assert!(result.contains("No messages queued"));
-    }
-
-    #[test]
-    fn fwd_queue_summary() {
-        let dir = TempDir::new().unwrap();
-        let partners = vec![make_partner("W1AW", 60), make_partner("VK2DOT", 60)];
-        let engine = ForwardEngine::new(partners, "TEST".into());
-        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
-
-        let hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
-        let msg_id = store.create_message(hdr, "wx data").unwrap();
-
-        // Enqueue for W1AW only
-        store.enqueue_for_remotes(msg_id, vec![id("W1AW")]).unwrap();
-
-        let result = engine.fwd_queue(None, &store);
-        assert!(result.contains("W1AW"));
-        assert!(result.contains(": 1 waiting"));
-        assert!(!result.contains("VK2DOT"));
-    }
-
-    #[test]
-    fn fwd_queue_detail_by_bbs() {
-        let dir = TempDir::new().unwrap();
-        let partners = vec![make_partner("W1AW", 60)];
-        let engine = ForwardEngine::new(partners, "TEST".into());
-        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
-
-        let hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
-        let msg_id = store.create_message(hdr, "wx data").unwrap();
-        store.enqueue_for_remotes(msg_id, vec![id("W1AW")]).unwrap();
-
-        let result = engine.fwd_queue(Some("W1AW"), &store);
-        assert!(result.contains("Messages queued for W1AW"));
-        assert!(result.contains("WX"));
-    }
-
-    #[test]
-    fn fwd_queue_detail_unknown_bbs() {
-        let dir = TempDir::new().unwrap();
-        let engine = ForwardEngine::new(vec![], "TEST".into());
-        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
-
-        let result = engine.fwd_queue(Some("NOBODY"), &store);
-        assert!(result.contains("not found"));
-    }
-
-    #[test]
-    fn fwd_show_partner() {
-        let mut p = make_partner("W1AW", 300);
-        p.reverse_flag = true;
-        p.send_new = true;
-        let engine = ForwardEngine::new(vec![p], "TEST".into());
-
-        assert_eq!(
-            engine.fwd_show("W1AW"),
-            "W1AW\n  calls out every 5m, reverse every 5m\n  \
-             answers a poll: yes   sends new at once: yes\n"
-        );
-    }
-
-    #[test]
-    fn fwd_show_unknown_partner() {
-        let engine = ForwardEngine::new(vec![], "TEST".into());
-
-        let result = engine.fwd_show("NOBODY");
-        assert!(result.contains("not found"));
-    }
 
     #[test]
     fn find_remote_by_id() {

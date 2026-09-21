@@ -165,7 +165,7 @@ impl ForwardTask {
             ForwardCommand::RunHousekeeping { reply } => {
                 let now = Timestamp::now();
                 let result = self.engine.run_housekeeping(&self.messages, &self.hk_config, now);
-                let _ = reply.send(result.to_string());
+                let _ = reply.send(result);
             }
             ForwardCommand::QueryRemoteCount { reply } => {
                 let _ = reply.send(self.engine.remote_count());
@@ -179,18 +179,6 @@ impl ForwardTask {
                     })
                     .collect();
                 let _ = reply.send(remotes);
-            }
-            ForwardCommand::QueryFwdQueue { reply } => {
-                let result = self.engine.fwd_queue(None, &self.messages);
-                let _ = reply.send(result);
-            }
-            ForwardCommand::QueryFwdQueueDetail { bbs, reply } => {
-                let result = self.engine.fwd_queue(Some(&bbs), &self.messages);
-                let _ = reply.send(result);
-            }
-            ForwardCommand::FwdShow { bbs, reply } => {
-                let result = self.engine.fwd_show(&bbs);
-                let _ = reply.send(result);
             }
             ForwardCommand::QueryFwdQueueCounts { reply } => {
                 let counts = self.engine.fwd_queue_counts(&self.messages);
@@ -646,7 +634,11 @@ mod tests {
         let handle = spawn_test_fwd(engine, hk_config, messages, profiles, wp, cancel.clone());
 
         let result = handle.run_housekeeping().await.unwrap();
-        assert!(result.contains("expired="), "expected stats, got: {result}");
+        assert_eq!(
+            result,
+            crate::mail::HousekeepingResult::default(),
+            "nothing to expire in an empty store"
+        );
 
         cancel.cancel();
     }

@@ -85,10 +85,15 @@ async fn handle_index(_auth: SysopAuth, State(state): State<HttpState>) -> Respo
 }
 
 async fn handle_status(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
-    // Get forward data from the forward task.
-    let fwd_queue_text = match state.services.forward.as_ref() {
-        Some(fwd) => fwd.fwd_queue().await.unwrap_or_default(),
-        None => String::new(),
+    let fwd_queues: Vec<(crate::types::station::Id, usize)> = match state.services.forward.as_ref()
+    {
+        Some(fwd) => {
+            let mut waiting: Vec<_> =
+                fwd.fwd_queue_counts().await.unwrap_or_default().into_iter().collect();
+            waiting.sort_by_key(|(id, _)| id.to_string());
+            waiting
+        }
+        None => Vec::new(),
     };
     let fwd_count = match state.services.forward.as_ref() {
         Some(fwd) => fwd.remote_count().await.unwrap_or(0),
@@ -98,11 +103,7 @@ async fn handle_status(_auth: SysopAuth, State(state): State<HttpState>) -> Resp
     let bbs_id = bbs_id(&state);
     store_query_response((|| -> Result<String, StoreError> {
         let msg_count = state.stores.messages.message_count()?;
-        let fwd_table = maud::html! {
-            pre { (fwd_queue_text) }
-        };
-        Ok(pages::page_status(&bbs_id, msg_count, fwd_count, &fwd_table.into_string())
-            .into_string())
+        Ok(pages::page_status(&bbs_id, msg_count, fwd_count, &fwd_queues).into_string())
     })())
 }
 
@@ -487,10 +488,6 @@ async fn handle_fwd_detail(
 ) -> Response {
     let bbs_id = bbs_id(&state);
 
-    let fwd_show = match state.services.forward.as_ref() {
-        Some(fwd) => fwd.fwd_show(&call).await.unwrap_or_default(),
-        None => String::new(),
-    };
     let remotes = match state.services.forward.as_ref() {
         Some(fwd) => fwd.remotes().await.unwrap_or_default(),
         None => Vec::new(),
@@ -520,7 +517,6 @@ async fn handle_fwd_detail(
                 connect_script: cfg.connect_script.join("\n"),
                 queue_len,
             };
-            let _ = fwd_show; // available for future richer display
             let html = pages::page_fwd_detail(&bbs_id, &detail).into_string();
             PreEscaped(html).into_response()
         }

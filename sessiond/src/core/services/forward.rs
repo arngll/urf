@@ -10,11 +10,11 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::mail::fbb::proposal::{Disposition, Proposal};
 use crate::mail::fbb::sid::Offer;
-use crate::mail::{Delivery, Rejection};
+use crate::mail::{Delivery, HousekeepingResult, Rejection};
 use crate::types::{config::ForwardRemoteConfig, message, station};
 
 /// Channel capacity for forward commands.
-pub const FORWARD_CMD_CAPACITY: usize = 64;
+pub(crate) const FORWARD_CMD_CAPACITY: usize = 64;
 
 /// Commands sent to the forward task.
 #[derive(Debug)]
@@ -41,7 +41,7 @@ pub enum ForwardCommand {
     },
     /// Run housekeeping immediately and return result stats.
     RunHousekeeping {
-        reply: oneshot::Sender<String>,
+        reply: oneshot::Sender<HousekeepingResult>,
     },
     /// Query the number of configured remotes.
     QueryRemoteCount {
@@ -50,20 +50,6 @@ pub enum ForwardCommand {
     /// Query remote IDs and their configs.
     QueryRemotes {
         reply: oneshot::Sender<Vec<(station::Id, ForwardRemoteConfig)>>,
-    },
-    /// Query forward queue summary (per-remote message counts).
-    QueryFwdQueue {
-        reply: oneshot::Sender<String>,
-    },
-    /// Query forward queue detail for a specific BBS.
-    QueryFwdQueueDetail {
-        bbs: String,
-        reply: oneshot::Sender<String>,
-    },
-    /// Show forwarding config for a specific partner.
-    FwdShow {
-        bbs: String,
-        reply: oneshot::Sender<String>,
     },
     /// Query per-remote queue counts.
     QueryFwdQueueCounts {
@@ -150,7 +136,7 @@ impl ForwardHandle {
     }
 
     /// Run housekeeping and return result string.
-    pub async fn run_housekeeping(&self) -> Result<String, ForwardError> {
+    pub async fn run_housekeeping(&self) -> Result<HousekeepingResult, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::RunHousekeeping { reply: reply_tx })
@@ -174,36 +160,6 @@ impl ForwardHandle {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::QueryRemotes { reply: reply_tx })
-            .await
-            .map_err(|_| ForwardError::Gone)?;
-        reply_rx.await.map_err(|_| ForwardError::Gone)
-    }
-
-    /// Query forward queue summary.
-    pub async fn fwd_queue(&self) -> Result<String, ForwardError> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(ForwardCommand::QueryFwdQueue { reply: reply_tx })
-            .await
-            .map_err(|_| ForwardError::Gone)?;
-        reply_rx.await.map_err(|_| ForwardError::Gone)
-    }
-
-    /// Query forward queue detail for a specific BBS.
-    pub async fn fwd_queue_detail(&self, bbs: &str) -> Result<String, ForwardError> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(ForwardCommand::QueryFwdQueueDetail { bbs: bbs.to_string(), reply: reply_tx })
-            .await
-            .map_err(|_| ForwardError::Gone)?;
-        reply_rx.await.map_err(|_| ForwardError::Gone)
-    }
-
-    /// Show forwarding config for a specific partner.
-    pub async fn fwd_show(&self, bbs: &str) -> Result<String, ForwardError> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(ForwardCommand::FwdShow { bbs: bbs.to_string(), reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
         reply_rx.await.map_err(|_| ForwardError::Gone)

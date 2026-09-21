@@ -115,7 +115,7 @@ impl HousekeepingConfig {
 }
 
 /// Results of a housekeeping run.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct HousekeepingResult {
     pub expired: usize,
     pub purged: usize,

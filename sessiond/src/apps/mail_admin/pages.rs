@@ -83,7 +83,7 @@ pub fn page_status(
     bbs_id: &str,
     msg_count: usize,
     fwd_partner_count: usize,
-    fwd_queue_html: &str,
+    fwd_queues: &[(crate::types::station::Id, usize)],
 ) -> Markup {
     let body = html! {
         h2 { "Mail Status" }
@@ -93,7 +93,16 @@ pub fn page_status(
         }
         div.section {
             h3 { "Forwarding Queues" }
-            (maud::PreEscaped(fwd_queue_html))
+            @if fwd_queues.is_empty() {
+                p { "No messages queued for forwarding." }
+            } @else {
+                table {
+                    tr { th { "Partner" } th { "Waiting" } }
+                    @for (id, waiting) in fwd_queues {
+                        tr { td { (id) } td { (waiting) } }
+                    }
+                }
+            }
         }
     };
     mail_page("Status", bbs_id, body)
