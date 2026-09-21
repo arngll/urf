@@ -13,7 +13,7 @@ pub enum Framing {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum Error {
+pub enum Error {
     #[error("the compressed body ends before its length")]
     Truncated,
     #[error("the compressed body's CRC is {got:#06x}, not {expected:#06x}")]
@@ -22,6 +22,8 @@ pub(crate) enum Error {
     TooLarge(u32),
     #[error("the compressed body does not decompress: {0}")]
     Corrupt(String),
+    #[error("the body does not compress: {0}")]
+    Compress(String),
 }
 
 fn options(limit: usize) -> lzss_huff::Options {
@@ -35,14 +37,14 @@ fn options(limit: usize) -> lzss_huff::Options {
     }
 }
 
-pub fn compress(data: &[u8], framing: Framing) -> Vec<u8> {
+pub fn compress(data: &[u8], framing: Framing) -> Result<Vec<u8>, Error> {
     let out = if data.is_empty() {
         u32::to_le_bytes(0).to_vec()
     } else {
         lzss_huff::compress_slice(data, &options(u32::MAX as usize))
-            .unwrap_or_else(|_| u32::to_le_bytes(0).to_vec())
+            .map_err(|e| Error::Compress(e.to_string()))?
     };
-    frame(out, framing)
+    Ok(frame(out, framing))
 }
 
 pub(crate) fn decompress(data: &[u8], framing: Framing, limit: usize) -> Result<Vec<u8>, Error> {
@@ -104,10 +106,10 @@ mod tests {
             0x0f, 0x00, 0x00, 0x00, 0xea, 0x7c, 0x7f, 0x18, 0x7f, 0xbd, 0xc6, 0xb0, 0x0f, 0x0b,
             0xfd, 0x7b, 0xe1, 0xad, 0xcc, 0xe5, 0x80,
         ];
-        assert_eq!(compress(hello, Framing::B0), b0);
+        assert_eq!(compress(hello, Framing::B0).unwrap(), b0);
         let mut b1 = vec![0x15, 0x76];
         b1.extend_from_slice(&b0);
-        assert_eq!(compress(hello, Framing::B1), b1);
+        assert_eq!(compress(hello, Framing::B1).unwrap(), b1);
         assert_eq!(decompress(&b1, Framing::B1, 1024).unwrap(), hello);
         assert_eq!(decompress(&b0, Framing::B0, 1024).unwrap(), hello);
     }
@@ -127,7 +129,7 @@ mod tests {
         };
         for (lines, length, crc) in [(40, 309, 0x5ca0), (5000, 25869, 0x7a7f)] {
             let input = text(lines);
-            let compressed = compress(&input, Framing::B1);
+            let compressed = compress(&input, Framing::B1).unwrap();
             assert_eq!(
                 (compressed.len(), u16::from_le_bytes([compressed[0], compressed[1]])),
                 (length, crc),
@@ -143,7 +145,7 @@ mod tests {
 
     #[test]
     fn a_body_that_is_not_what_its_crc_says_or_longer_than_allowed_is_refused() {
-        let mut body = compress(b"Hello, world!\r\n", Framing::B1);
+        let mut body = compress(b"Hello, world!\r\n", Framing::B1).unwrap();
         assert_eq!(decompress(&body, Framing::B1, 14), Err(Error::TooLarge(15)));
         body[7] ^= 1;
         assert_eq!(
@@ -156,7 +158,7 @@ mod tests {
     #[test]
     fn an_empty_body_compresses_and_comes_back_empty() {
         for framing in [Framing::B0, Framing::B1] {
-            let compressed = compress(b"", framing);
+            let compressed = compress(b"", framing).unwrap();
             assert_eq!(decompress(&compressed, framing, 1024).unwrap(), b"");
         }
     }
@@ -176,7 +178,7 @@ mod tests {
         #[test]
         fn what_is_compressed_comes_back_as_it_was(body in proptest::collection::vec(0u8..=255, 0..4096)) {
             for framing in [Framing::B0, Framing::B1] {
-                let compressed = compress(&body, framing);
+                let compressed = compress(&body, framing).unwrap();
                 proptest::prop_assert_eq!(
                     decompress(&compressed, framing, 1 << 20).unwrap(),
                     body.clone()

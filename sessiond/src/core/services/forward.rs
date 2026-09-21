@@ -227,7 +227,7 @@ impl ForwardHandle {
 /// either because the task panicked or was shut down. For
 /// [`ForwardHandle::receive_message`], the [`Rejected`](ForwardError::Rejected)
 /// variant holds the application-level reason from the task.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum ForwardError {
     /// The forward task has shut down and is unreachable.
     Gone,

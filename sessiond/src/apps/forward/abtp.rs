@@ -13,7 +13,7 @@ use crate::mail::abtp::Outbound;
 use crate::mail::abtp::outbound::Step;
 use crate::mail::session::TxEntry;
 use crate::protocol::abtp::framing;
-use crate::protocol::abtp::handshake::Caller;
+use crate::protocol::abtp::handshake::{self, Caller};
 use crate::protocol::transport::Delimited;
 use crate::protocol::transport::{Adapter, Received};
 use crate::types::abtp::{Key, Password};
@@ -65,21 +65,19 @@ async fn session(
     tx_queue: Vec<TxEntry>,
     l4: &dyn Adapter,
     ledger: &mut Ledger,
-) -> Result<(), String> {
+) -> Result<(), Error> {
     let mut frames = Frames::default();
-    let key = identify(caller, &mut frames, l4)
-        .await
-        .map_err(|e| format!("the handshake failed: {e}"))?;
+    let key = identify(caller, &mut frames, l4).await?;
     exchange(fwd, remote, Outbound::new(&key, tx_queue), &mut frames, l4, ledger).await
 }
 
-async fn identify(caller: Caller, frames: &mut Frames, l4: &dyn Adapter) -> Result<Key, String> {
+async fn identify(caller: Caller, frames: &mut Frames, l4: &dyn Adapter) -> Result<Key, Error> {
     send(l4, caller.hello()).await?;
-    let challenge = frames.next(l4).await.map_err(|gone| gone.to_string())?;
-    let (proof, caller) = caller.on_challenge(&challenge).map_err(|e| e.to_string())?;
+    let challenge = frames.next(l4).await.map_err(Error::NoHandshake)?;
+    let (proof, caller) = caller.on_challenge(&challenge).map_err(Error::Handshake)?;
     send(l4, proof).await?;
-    let confirmation = frames.next(l4).await.map_err(|gone| gone.to_string())?;
-    caller.on_confirmation(&confirmation).map_err(|e| e.to_string())
+    let confirmation = frames.next(l4).await.map_err(Error::NoHandshake)?;
+    caller.on_confirmation(&confirmation).map_err(Error::Handshake)
 }
 
 async fn exchange(
@@ -89,28 +87,28 @@ async fn exchange(
     frames: &mut Frames,
     l4: &dyn Adapter,
     ledger: &mut Ledger,
-) -> Result<(), String> {
-    let steps = outbound.start().map_err(|e| e.to_string())?;
+) -> Result<(), Error> {
+    let steps = outbound.start()?;
     if perform(fwd, remote, l4, steps, ledger).await? {
         return Ok(());
     }
     loop {
         let frame = match frames.next(l4).await {
             Ok(frame) => frame,
-            Err(Gone::Silent) => return Err(Gone::Silent.to_string()),
+            Err(Gone::Silent) => return Err(Error::Gone(Gone::Silent)),
             Err(gone) => {
-                return Err(format!("{gone} with {} message(s) unanswered", outbound.unanswered()));
+                return Err(Error::Unanswered { gone, unanswered: outbound.unanswered() });
             }
         };
-        let steps = outbound.on_frame(&frame).map_err(|e| e.to_string())?;
+        let steps = outbound.on_frame(&frame)?;
         if perform(fwd, remote, l4, steps, ledger).await? {
             return Ok(());
         }
     }
 }
 
-async fn send(l4: &dyn Adapter, frame: Vec<u8>) -> Result<(), String> {
-    l4.send(Bytes::from(framing::encode(&frame))).await.map_err(|e| e.to_string())
+async fn send(l4: &dyn Adapter, frame: Vec<u8>) -> Result<(), Error> {
+    Ok(l4.send(Bytes::from(framing::encode(&frame))).await?)
 }
 
 async fn perform(
@@ -119,14 +117,14 @@ async fn perform(
     l4: &dyn Adapter,
     steps: Vec<Step>,
     ledger: &mut Ledger,
-) -> Result<bool, String> {
+) -> Result<bool, Error> {
     for step in steps {
         match step {
             Step::Send(frame) => send(l4, frame).await?,
             Step::MarkForwarded(msg_id) => {
                 log::info!("ABTP[{remote}]: message #{msg_id} acknowledged");
                 ledger.taken(msg_id);
-                fwd.confirm_sent(msg_id, remote.clone()).await.map_err(|e| e.to_string())?;
+                fwd.confirm_sent(msg_id, remote.clone()).await?;
             }
             Step::Refused { msg_id, reason } => {
                 log::warn!("ABTP[{remote}]: message #{msg_id} refused: {reason}");
@@ -135,6 +133,24 @@ async fn perform(
         }
     }
     Ok(false)
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Error {
+    #[error("the handshake failed: {0}")]
+    Handshake(handshake::Error),
+    #[error("the handshake failed: {0}")]
+    NoHandshake(Gone),
+    #[error("{gone} with {unanswered} message(s) unanswered")]
+    Unanswered { gone: Gone, unanswered: usize },
+    #[error(transparent)]
+    Gone(Gone),
+    #[error(transparent)]
+    Outbound(#[from] crate::mail::abtp::Error),
+    #[error(transparent)]
+    Transport(#[from] crate::protocol::transport::Error),
+    #[error(transparent)]
+    Forward(#[from] crate::core::services::forward::ForwardError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -331,7 +347,7 @@ mod tests {
         near.disconnect();
         drop(fwd);
 
-        assert_eq!(err, "the handshake failed: refused: the caller's proof is wrong");
+        assert_eq!(err.to_string(), "the handshake failed: refused: the caller's proof is wrong");
         assert_eq!(partner.await.unwrap(), Vec::<Vec<u8>>::new());
         assert_eq!(confirmed.await.unwrap(), vec![]);
     }
@@ -380,7 +396,7 @@ mod tests {
         .unwrap_err();
         drop(fwd);
 
-        assert_eq!(err, "the handshake failed: the partner hung up");
+        assert_eq!(err.to_string(), "the handshake failed: the partner hung up");
         hangup.await.unwrap();
         assert_eq!(confirmed.await.unwrap(), vec![]);
     }
@@ -416,7 +432,7 @@ mod tests {
         .unwrap_err();
         drop(fwd);
 
-        assert_eq!(err, "the partner hung up with 1 message(s) unanswered");
+        assert_eq!(err.to_string(), "the partner hung up with 1 message(s) unanswered");
         hangup.await.unwrap();
         assert_eq!(confirmed.await.unwrap(), vec![]);
     }
@@ -438,7 +454,7 @@ mod tests {
         .await
         .unwrap_err();
 
-        assert_eq!(err, "the handshake failed: no answer from the partner in 300s");
+        assert_eq!(err.to_string(), "the handshake failed: no answer from the partner in 300s");
         assert_eq!(t0.elapsed(), ANSWER_WAIT);
         drop(far);
     }

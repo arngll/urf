@@ -10,7 +10,7 @@ use tokio::time::{Duration, sleep};
 
 use std::sync::Arc;
 
-use crate::core::services::forward::ForwardHandle;
+use crate::core::services::forward::{ForwardError, ForwardHandle};
 use crate::core::transport::{Connector, Endpoint};
 use crate::mail::fbb::{HANGUP_WAIT, take_line};
 use crate::mail::script::executor::Running;
@@ -18,10 +18,28 @@ use crate::mail::script::{Script, ScriptFlags, parse_script};
 use crate::mail::session::{
     AwaitingSid, BinaryPhase, End, FwdAction, LinePhase, Transition, TxEntry,
 };
-use crate::protocol::transport::{Adapter, Received};
+use crate::protocol::transport::{Adapter, Received, Reset};
 use crate::types::config::{ForwardRemoteConfig, Forwarding};
 use crate::types::fwd_history::Outcome;
 use crate::types::{message, station};
+
+#[derive(Debug, thiserror::Error)]
+enum Error {
+    #[error(transparent)]
+    Transport(#[from] crate::protocol::transport::Error),
+    #[error(transparent)]
+    Forward(#[from] ForwardError),
+    #[error("protocol error: {0}")]
+    Session(#[from] crate::mail::session::Error),
+    #[error("script: {0}")]
+    Script(String),
+    #[error("link reset {0} during script")]
+    ScriptReset(Reset),
+    #[error("disconnected during script")]
+    ScriptDisconnected,
+    #[error("the script did not finish within {0:?}")]
+    ScriptTimeout(Duration),
+}
 
 pub(crate) struct Ledger {
     started: tokio::time::Instant,
@@ -119,7 +137,7 @@ pub async fn run_forward_session(
         let script = run_script_phase(&remote, &connect_script, l4, connector.as_ref());
         let outcome = match tokio::time::timeout(partner.con_timeout, script).await {
             Ok(outcome) => outcome,
-            Err(_) => Err(format!("the script did not finish within {:?}", partner.con_timeout)),
+            Err(_) => Err(Error::ScriptTimeout(partner.con_timeout)),
         };
         match outcome {
             Ok(flags) => {
@@ -197,7 +215,7 @@ async fn run_phases(
     l4: &dyn Adapter,
     ledger: &mut Ledger,
     idle: Option<Duration>,
-) -> Result<End, String> {
+) -> Result<End, Error> {
     let mut phase = Phase::Line(phase);
     let mut buf: Vec<u8> = Vec::new();
 
@@ -244,10 +262,7 @@ async fn run_phases(
                     Transition::Line(lp) => break Phase::Line(lp),
                     Transition::Binary(bp) => break Phase::Binary(bp),
                     Transition::Decide(deciding) => {
-                        let dispositions = fwd
-                            .dispositions(deciding.proposals().to_vec())
-                            .await
-                            .map_err(|e| e.to_string())?;
+                        let dispositions = fwd.dispositions(deciding.proposals().to_vec()).await?;
                         (actions, next) = deciding.decide(dispositions);
                     }
                     Transition::Done(end) => return Ok(end),
@@ -266,14 +281,14 @@ async fn run_script_phase(
     script_lines: &[String],
     l4: &dyn Adapter,
     connector: &dyn Connector,
-) -> Result<ScriptFlags, String> {
+) -> Result<ScriptFlags, Error> {
     let mut line_buf = Vec::new();
     let (sends, mut running) = Script::new(parse_script(script_lines)).start(secs_since_midnight());
     send_all(l4, sends).await?;
     loop {
         running = match running {
             Running::Done(flags) => return Ok(flags),
-            Running::Failed(reason) => return Err(reason),
+            Running::Failed(reason) => return Err(Error::Script(reason)),
             Running::Retry { seconds, script } => {
                 log::info!("Forward[{remote}]: script starts over in {seconds}s");
                 sleep(Duration::from_secs(seconds.into())).await;
@@ -312,10 +327,10 @@ async fn run_script_phase(
                         Running::AwaitingLine(waiting)
                     }
                     Ok(Received::Reset(reset)) => {
-                        return Err(format!("Link reset {reset} during script"));
+                        return Err(Error::ScriptReset(reset));
                     }
                     Ok(Received::Closed(_)) | Err(_) => {
-                        return Err("Disconnected during script".into());
+                        return Err(Error::ScriptDisconnected);
                     }
                 },
             },
@@ -323,9 +338,9 @@ async fn run_script_phase(
     }
 }
 
-async fn send_all(l4: &dyn Adapter, sends: Vec<Vec<u8>>) -> Result<(), String> {
+async fn send_all(l4: &dyn Adapter, sends: Vec<Vec<u8>>) -> Result<(), Error> {
     for data in sends {
-        l4.send(bytes::Bytes::from(data)).await.map_err(|e| e.to_string())?;
+        l4.send(bytes::Bytes::from(data)).await?;
     }
     Ok(())
 }
@@ -360,11 +375,11 @@ async fn dispatch_fwd_actions(
     remote: &station::Id,
     l4: &dyn Adapter,
     ledger: &mut Ledger,
-) -> Result<(), String> {
+) -> Result<(), Error> {
     for action in actions {
         match action {
             FwdAction::Send(data) => {
-                l4.send(bytes::Bytes::from(data)).await.map_err(|e| e.to_string())?;
+                l4.send(bytes::Bytes::from(data)).await?;
             }
             FwdAction::StoreMessage(delivery) => {
                 let (from, to) = (delivery.from.clone(), delivery.to.clone());
@@ -383,10 +398,7 @@ async fn dispatch_fwd_actions(
                 ledger.taken(msg_id);
                 let _ = fwd.confirm_sent(msg_id, remote.clone()).await;
             }
-            FwdAction::Error(e) => {
-                log::warn!("Forward[{remote}]: protocol error: {e}");
-                return Err(e.clone());
-            }
+            FwdAction::Error(e) => return Err(e.into()),
         }
     }
     Ok(())
@@ -459,9 +471,12 @@ mod tests {
                     other => panic!("unexpected {other:?}"),
                 }
             }
-            let mut chunk =
-                transfer::encode("Fifth try", &lzhuf::compress(b"body", lzhuf::Framing::B0), 0)
-                    .unwrap();
+            let mut chunk = transfer::encode(
+                "Fifth try",
+                &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(),
+                0,
+            )
+            .unwrap();
             chunk.extend_from_slice(b"FF\r");
             partner.send(Bytes::from(chunk)).await.unwrap();
             read_to_close(&partner).await

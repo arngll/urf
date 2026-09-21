@@ -22,21 +22,21 @@ use crate::store::{StoreError, message as message_store, profile, wp};
 use crate::types::config::{FilterResult, ForwardRemoteConfig, MailFilterConfig};
 use crate::types::{message, station};
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum Rejection {
     #[error("rejected by filter")]
     Filtered,
     #[error("duplicate BID: {0}")]
     DuplicateBid(String),
     #[error("{0}")]
-    Store(String),
+    Store(StoreError),
 }
 
 impl From<StoreError> for Rejection {
     fn from(e: StoreError) -> Self {
         match e {
             StoreError::DuplicateBid(bid) => Self::DuplicateBid(bid),
-            other => Self::Store(other.to_string()),
+            other => Self::Store(other),
         }
     }
 }
@@ -835,7 +835,10 @@ mod tests {
             delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "BID123", "Weather2", b"data2"),
             &store,
         );
-        assert_eq!(result, Err(Rejection::DuplicateBid("BID123".to_owned())));
+        match result {
+            Err(Rejection::DuplicateBid(bid)) => assert_eq!(bid, "BID123"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

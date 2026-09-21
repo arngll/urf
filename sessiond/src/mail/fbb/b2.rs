@@ -85,9 +85,17 @@ pub(crate) fn parse_b2_type(s: &str) -> Option<message::Type> {
 /// File data is returned as a Vec of byte vectors, one per `File:` header.
 ///
 /// Handles both `\r\n` (C wire format) and `\n` (legacy) line endings.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Error {
+    #[error("invalid UTF-8: {0}")]
+    Utf8(#[from] std::str::Utf8Error),
+    #[error("missing Type header")]
+    MissingType,
+}
+
 #[allow(clippy::type_complexity)]
-pub(crate) fn parse_b2_message(data: &[u8]) -> Result<(B2Header, Vec<u8>, Vec<Vec<u8>>), String> {
-    let text = std::str::from_utf8(data).map_err(|e| format!("invalid UTF-8: {e}"))?;
+pub(crate) fn parse_b2_message(data: &[u8]) -> Result<(B2Header, Vec<u8>, Vec<Vec<u8>>), Error> {
+    let text = std::str::from_utf8(data)?;
 
     let mut mid = String::new();
     let mut date = String::new();
@@ -143,7 +151,7 @@ pub(crate) fn parse_b2_message(data: &[u8]) -> Result<(B2Header, Vec<u8>, Vec<Ve
         // unrecognized headers for forward compatibility.
     }
 
-    let msg_type = msg_type.ok_or_else(|| "missing Type header".to_string())?;
+    let msg_type = msg_type.ok_or(Error::MissingType)?;
 
     // Extract body
     let body = if body_start > 0 && body_start <= data.len() {
@@ -292,9 +300,7 @@ mod tests {
     #[test]
     fn parse_missing_type_error() {
         let data = b"MID: BID123\r\nFrom: N7LEM\r\n\r\nbody";
-        let result = parse_b2_message(data);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("missing Type"));
+        assert_eq!(parse_b2_message(data).unwrap_err(), Error::MissingType);
     }
 
     #[test]

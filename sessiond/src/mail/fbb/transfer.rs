@@ -40,7 +40,7 @@ pub(crate) const MAX_TITLE_LEN: usize = 247;
 const BLOCK: usize = 256;
 
 /// Errors that can occur during binary transfer decoding.
-#[derive(Debug, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TransferError {
     /// An unrecognized marker byte was encountered.
     #[error("invalid transfer marker: 0x{0:02X}")]

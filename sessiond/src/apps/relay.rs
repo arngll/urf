@@ -577,7 +577,7 @@ mod tests {
             assert_ne!(n, 0, "closed after {:?}", String::from_utf8_lossy(&heard));
             heard.extend_from_slice(&buf[..n]);
         }
-        let compressed = lzhuf::compress(b"body", lzhuf::Framing::B1);
+        let compressed = lzhuf::compress(b"body", lzhuf::Framing::B1).unwrap();
         client.write_all(&transfer::encode("Fifth try", &compressed, 0).unwrap()).await.unwrap();
         client.write_all(b"FQ\r").await.unwrap();
         let mut rest = Vec::new();

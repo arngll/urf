@@ -10,6 +10,14 @@ use crate::mail::{Attachment, Delivery};
 
 const LIMIT: usize = 10 * 1024 * 1024;
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    #[error("{0}")]
+    Lzhuf(#[from] lzhuf::Error),
+    #[error("B2 message: {0}")]
+    B2(#[from] b2::Error),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Bodies {
     B0,
@@ -31,10 +39,10 @@ impl Bodies {
         created: Timestamp,
         title: &str,
         body: &[u8],
-    ) -> (Proposal, Vec<u8>) {
-        match self {
+    ) -> Result<(Proposal, Vec<u8>), lzhuf::Error> {
+        Ok(match self {
             Self::B0 | Self::B1 => {
-                (Proposal::Message(proposal), lzhuf::compress(body, self.framing()))
+                (Proposal::Message(proposal), lzhuf::compress(body, self.framing())?)
             }
             Self::B2 => {
                 let header = b2::B2Header {
@@ -49,7 +57,7 @@ impl Bodies {
                     files: Vec::new(),
                 };
                 let em = b2::encode_b2_message(&header, body, &[]);
-                let wire = lzhuf::compress(&em, Framing::B1);
+                let wire = lzhuf::compress(&em, Framing::B1)?;
                 let proposal = Proposal::Encapsulated {
                     bid: proposal.bid,
                     size: em.len(),
@@ -57,7 +65,7 @@ impl Bodies {
                 };
                 (proposal, wire)
             }
-        }
+        })
     }
 
     pub(crate) fn unpack(
@@ -65,13 +73,11 @@ impl Bodies {
         proposal: &Proposal,
         title: String,
         raw: &[u8],
-    ) -> Result<Delivery, String> {
+    ) -> Result<Delivery, Error> {
         match proposal {
             Proposal::Encapsulated { .. } => {
-                let em = lzhuf::decompress(raw, Framing::B1, LIMIT)
-                    .map_err(|e| format!("B2 decompress failed: {e}"))?;
-                let (header, body, files) =
-                    b2::parse_b2_message(&em).map_err(|e| format!("B2 EM parse failed: {e}"))?;
+                let em = lzhuf::decompress(raw, Framing::B1, LIMIT)?;
+                let (header, body, files) = b2::parse_b2_message(&em)?;
                 Ok(Delivery {
                     msg_type: header.msg_type,
                     from: header.from,
@@ -89,8 +95,7 @@ impl Bodies {
                 })
             }
             Proposal::Message(proposal) => {
-                let body = lzhuf::decompress(raw, self.framing(), LIMIT)
-                    .map_err(|e| format!("decompress failed: {e}"))?;
+                let body = lzhuf::decompress(raw, self.framing(), LIMIT)?;
                 Ok(Delivery {
                     msg_type: proposal.msg_type,
                     from: proposal.from.clone(),

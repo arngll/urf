@@ -106,7 +106,7 @@ mod tests {
     /// the circuit, the session, and what the task was given.
     async fn vk2dot(
         registered: Option<&str>,
-        outcome: Result<message::Id, Rejection>,
+        outcome: impl Fn() -> Result<message::Id, Rejection> + Send + 'static,
     ) -> (ChannelAdapter, tokio::task::JoinHandle<()>, tokio::task::JoinHandle<Vec<Stored>>) {
         let mut config = crate::test_util::test_config();
         config.station.id = id("VK2DOT");
@@ -123,7 +123,7 @@ mod tests {
                         let _ = reply.send(true);
                     }
                     ForwardCommand::ReceiveMessage { delivery, reply } => {
-                        let _ = reply.send(outcome.clone());
+                        let _ = reply.send(outcome());
                         got.push((
                             delivery.from,
                             delivery.to,
@@ -244,7 +244,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_abtp_caller_proves_its_password_and_its_message_is_stored() {
-        let (far, session, stored) = vk2dot(Some("s3cret"), Ok(message::Id(3))).await;
+        let (far, session, stored) = vk2dot(Some("s3cret"), || Ok(message::Id(3))).await;
 
         let (kind, steps) = deliver_one(&far, "s3cret").await.unwrap();
 
@@ -265,7 +265,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_wrong_password_is_refused_and_nothing_is_stored() {
-        let (far, session, stored) = vk2dot(Some("s3cret"), Ok(message::Id(3))).await;
+        let (far, session, stored) = vk2dot(Some("s3cret"), || Ok(message::Id(3))).await;
 
         let err = deliver_one(&far, "wrong").await.unwrap_err();
 
@@ -276,7 +276,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_caller_with_no_password_here_is_refused() {
-        let (far, session, stored) = vk2dot(None, Ok(message::Id(3))).await;
+        let (far, session, stored) = vk2dot(None, || Ok(message::Id(3))).await;
 
         let err = deliver_one(&far, "s3cret").await.unwrap_err();
 
@@ -288,7 +288,7 @@ mod tests {
     #[tokio::test]
     async fn a_message_the_store_already_knows_is_acknowledged_too() {
         let (far, session, _stored) =
-            vk2dot(Some("s3cret"), Err(Rejection::DuplicateBid("1_N7LEM".into()))).await;
+            vk2dot(Some("s3cret"), || Err(Rejection::DuplicateBid("1_N7LEM".into()))).await;
 
         let (kind, steps) = deliver_one(&far, "s3cret").await.unwrap();
 
@@ -300,15 +300,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_message_the_store_cannot_keep_is_refused_with_the_reason() {
-        let (far, session, _stored) =
-            vk2dot(Some("s3cret"), Err(Rejection::Store("disk full".into()))).await;
+        let (far, session, _stored) = vk2dot(Some("s3cret"), || {
+            Err(Rejection::Store(crate::store::StoreError::Io(std::io::Error::other("disk full"))))
+        })
+        .await;
 
         let (kind, steps) = deliver_one(&far, "s3cret").await.unwrap();
 
         assert_eq!(kind, frame::Kind::Nak);
         assert_eq!(
             steps[0],
-            Step::Refused { msg_id: message::Id(1), reason: "forward: disk full".into() }
+            Step::Refused { msg_id: message::Id(1), reason: "forward: IO error: disk full".into() }
         );
         far.disconnect();
         session.await.unwrap();
