@@ -657,7 +657,7 @@ fn walk(
         let (declared, ty) = (key.name, key.ty);
         let block_instead = matches!(ty, Type::ValueOrBlock(_)) && node.children().is_some();
         if !matches!(ty, Type::Addresses(_)) {
-            audit_entries(line, node, name, &place, &key.args, block_instead, errors);
+            audit_entries(line, node, What::Key(name), &place, &key.args, block_instead, errors);
         }
 
         let once = !matches!(
@@ -692,11 +692,7 @@ fn walk(
                     descend(source, children, sub, declared, path, errors);
                 }
             }
-            Type::Block(sub) => match node.children() {
-                Some(children) => descend(source, children, sub, declared, path, errors),
-                None => errors.push(format!("line {line}: \"{name}\" {place} takes a block")),
-            },
-            Type::Blocks(sub) => match node.children() {
+            Type::Block(sub) | Type::Blocks(sub) => match node.children() {
                 Some(children) => descend(source, children, sub, declared, path, errors),
                 None => errors.push(format!("line {line}: \"{name}\" {place} takes a block")),
             },
@@ -718,7 +714,7 @@ fn walk(
                         audit_entries(
                             item_line,
                             item,
-                            "item",
+                            What::Item,
                             &format!("{place} > {name}"),
                             &values(1),
                             false,
@@ -741,7 +737,7 @@ fn walk(
                         audit_entries(
                             item_line,
                             item,
-                            "item",
+                            What::Item,
                             &format!("{place} > {name}"),
                             &values(0),
                             false,
@@ -770,16 +766,30 @@ fn descend(
     path.pop();
 }
 
+/// What an audit names: a key by its name, or a dash item.
+enum What<'a> {
+    Key(&'a str),
+    Item,
+}
+
+impl std::fmt::Display for What<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            What::Key(name) => write!(f, "\"{name}\""),
+            What::Item => f.write_str("item"),
+        }
+    }
+}
+
 fn audit_entries(
     line: usize,
     node: &KdlNode,
-    name: &str,
+    what: What<'_>,
     place: &str,
     args: &Args,
     block_instead: bool,
     errors: &mut Vec<String>,
 ) {
-    let what = if name == "item" { "item".to_string() } else { format!("\"{name}\"") };
     let positional = node.entries().iter().filter(|e| e.name().is_none()).count();
     let block_instead = block_instead && positional == 0;
     let fits = match args.positional {
@@ -897,7 +907,6 @@ fn unknown_key(line: usize, name: &str, place: &str, section: &'static Section) 
     }
     let hint = match nearest_key(name, section) {
         Some(near) => format!(" (did you mean \"{near}\"?)"),
-        None if is_service_key(name) => " (services belong under `services`)".to_string(),
         None => String::new(),
     };
     format!("line {line}: unknown key \"{name}\" {place}{hint}")
@@ -928,35 +937,10 @@ fn nearest(name: &str, candidates: &[&'static str]) -> Option<&'static str> {
     }
     candidates
         .iter()
-        .map(|key| (distance(&lower, &key.to_ascii_lowercase()), *key))
+        .map(|key| (strsim::osa_distance(&lower, &key.to_ascii_lowercase()), *key))
         .filter(|(d, _)| *d <= 2 && *d < name.len())
         .min()
         .map(|(_, key)| key)
-}
-
-/// Optimal string alignment distance: Levenshtein, plus adjacent
-/// transposition at cost one, since transposing is the commonest
-/// typing slip.
-fn distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
-    for (i, row) in d.iter_mut().enumerate() {
-        row[0] = i;
-    }
-    for (j, cell) in d[0].iter_mut().enumerate() {
-        *cell = j;
-    }
-    for i in 1..=a.len() {
-        for j in 1..=b.len() {
-            let cost = usize::from(a[i - 1] != b[j - 1]);
-            d[i][j] = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
-            }
-        }
-    }
-    d[a.len()][b.len()]
 }
 
 #[cfg(test)]
@@ -1326,10 +1310,10 @@ tnc {
 
     #[test]
     fn distance_counts_a_transposition_as_one_slip() {
-        assert_eq!(distance("tsl", "tls"), 1);
-        assert_eq!(distance("node_idd", "node_id"), 1);
-        assert_eq!(distance("", ""), 0);
-        assert_eq!(distance("abc", ""), 3);
+        assert_eq!(strsim::osa_distance("tsl", "tls"), 1);
+        assert_eq!(strsim::osa_distance("node_idd", "node_id"), 1);
+        assert_eq!(strsim::osa_distance("", ""), 0);
+        assert_eq!(strsim::osa_distance("abc", ""), 3);
     }
 
     #[test]

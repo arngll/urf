@@ -5087,6 +5087,7 @@ dependencies = [
  "slotmap",
  "smtp-proto",
  "srp",
+ "strsim",
  "strum",
  "tempfile",
  "thiserror 2.0.18",
