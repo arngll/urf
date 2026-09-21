@@ -3,7 +3,26 @@
 //! Standard and compressed APRS position decoding.
 
 use crate::aprs::error::Error;
-use crate::aprs::types::{CourseSpeed, Phg, Position, Symbol};
+use crate::aprs::types::{CourseSpeed, Extension, Located, Phg, Position, Symbol};
+
+pub fn encode_uncompressed(pos: &Position, symbol: Symbol) -> String {
+    let (lat, lon) = (pos.lat.abs(), pos.lon.abs());
+    let ns = if pos.lat >= 0.0 { 'N' } else { 'S' };
+    let ew = if pos.lon >= 0.0 { 'E' } else { 'W' };
+    let lat_deg = lat as u16;
+    let lon_deg = lon as u16;
+    format!(
+        "{:02}{:05.2}{}{}{:03}{:05.2}{}{}",
+        lat_deg,
+        (lat - f64::from(lat_deg)) * 60.0,
+        ns,
+        symbol.table as char,
+        lon_deg,
+        (lon - f64::from(lon_deg)) * 60.0,
+        ew,
+        symbol.code as char,
+    )
+}
 
 /// Parse standard uncompressed position: `ddmm.mmN/dddmm.mmEk`
 /// Returns (position, symbol, rest_of_payload).
@@ -31,50 +50,7 @@ fn parse_lat(s: &[u8]) -> Result<(f64, u8), Error> {
     if s.len() != 8 {
         return Err(Error::InvalidPosition("lat length"));
     }
-
-    let hemisphere = s[7];
-    if hemisphere != b'N' && hemisphere != b'S' {
-        return Err(Error::InvalidPosition("lat hemisphere"));
-    }
-
-    // Count ambiguity (spaces from right in mm.mm portion)
-    let mut ambiguity = 0u8;
-    let digits = &s[..7]; // ddmm.mm
-    // Ambiguity: spaces replace digits from least significant
-    // Position 6(mm.mX), 5(mm.Xm), 3(mX.mm), 2(Xm.mm) — skip decimal point at 4
-    let amb_positions = [6, 5, 3, 2];
-    for &pos in &amb_positions {
-        if pos < digits.len() && digits[pos] == b' ' {
-            ambiguity += 1;
-        } else {
-            break;
-        }
-    }
-
-    // Replace spaces with zeros for parsing
-    let mut buf = [0u8; 7];
-    buf.copy_from_slice(digits);
-    for b in &mut buf {
-        if *b == b' ' {
-            *b = b'0';
-        }
-    }
-
-    // Parse ddmm.mm
-    let dd: f64 = parse_digits(&buf[..2])? as f64;
-    let mm_whole: f64 = parse_digits(&buf[2..4])? as f64;
-    // buf[4] == '.'
-    if buf[4] != b'.' {
-        return Err(Error::InvalidPosition("lat decimal point"));
-    }
-    let mm_frac: f64 = parse_digits(&buf[5..7])? as f64 / 100.0;
-
-    let mut lat = dd + (mm_whole + mm_frac) / 60.0;
-    if hemisphere == b'S' {
-        lat = -lat;
-    }
-
-    Ok((lat, ambiguity))
+    parse_coordinate(s, 2, *b"NS")
 }
 
 /// Parse longitude string: `dddmm.mmE` (9 bytes).
@@ -82,44 +58,41 @@ fn parse_lon(s: &[u8]) -> Result<(f64, u8), Error> {
     if s.len() != 9 {
         return Err(Error::InvalidPosition("lon length"));
     }
+    parse_coordinate(s, 3, *b"EW")
+}
 
-    let hemisphere = s[8];
-    if hemisphere != b'E' && hemisphere != b'W' {
-        return Err(Error::InvalidPosition("lon hemisphere"));
+fn parse_coordinate(
+    s: &[u8],
+    degree_digits: usize,
+    hemispheres: [u8; 2],
+) -> Result<(f64, u8), Error> {
+    let hemisphere = s[s.len() - 1];
+    if !hemispheres.contains(&hemisphere) {
+        return Err(Error::InvalidPosition("hemisphere"));
     }
-
+    let mut digits = s[..s.len() - 1].to_vec();
+    let dot = degree_digits + 2;
     let mut ambiguity = 0u8;
-    let digits = &s[..8];
-    let amb_positions = [7, 6, 4, 3];
-    for &pos in &amb_positions {
-        if pos < digits.len() && digits[pos] == b' ' {
+    for pos in [dot + 2, dot + 1, dot - 1, dot - 2] {
+        if digits[pos] == b' ' {
             ambiguity += 1;
         } else {
             break;
         }
     }
-
-    let mut buf = [0u8; 8];
-    buf.copy_from_slice(digits);
-    for b in &mut buf {
+    for b in &mut digits {
         if *b == b' ' {
             *b = b'0';
         }
     }
-
-    let ddd: f64 = parse_digits(&buf[..3])? as f64;
-    let mm_whole: f64 = parse_digits(&buf[3..5])? as f64;
-    if buf[5] != b'.' {
-        return Err(Error::InvalidPosition("lon decimal point"));
+    if digits[dot] != b'.' {
+        return Err(Error::InvalidPosition("decimal point"));
     }
-    let mm_frac: f64 = parse_digits(&buf[6..8])? as f64 / 100.0;
-
-    let mut lon = ddd + (mm_whole + mm_frac) / 60.0;
-    if hemisphere == b'W' {
-        lon = -lon;
-    }
-
-    Ok((lon, ambiguity))
+    let degrees = f64::from(parse_digits(&digits[..degree_digits])?);
+    let minutes = f64::from(parse_digits(&digits[degree_digits..dot])?)
+        + f64::from(parse_digits(&digits[dot + 1..dot + 3])?) / 100.0;
+    let value = degrees + minutes / 60.0;
+    Ok((if hemisphere == hemispheres[1] { -value } else { value }, ambiguity))
 }
 
 fn parse_digits(s: &[u8]) -> Result<u32, Error> {
@@ -135,10 +108,8 @@ fn parse_digits(s: &[u8]) -> Result<u32, Error> {
 
 /// Parse compressed position: 13 bytes after data type char.
 /// Format: sym_table(1) + YYYY(4) + XXXX(4) + sym_code(1) + cs(1) + se(1) + type(1)
-#[allow(clippy::type_complexity)]
-pub fn parse_compressed_position(
-    data: &[u8],
-) -> Result<(Position, Symbol, Option<CourseSpeed>, Option<f64>, &[u8]), Error> {
+/// What follows the 13 bytes is the comment, which the caller reads.
+pub fn parse_compressed_position(data: &[u8]) -> Result<(Located, &[u8]), Error> {
     if data.len() < 13 {
         return Err(Error::TooShort("compressed position"));
     }
@@ -167,7 +138,6 @@ pub fn parse_compressed_position(
     let lon = -180.0 + lon_val / 190463.0;
 
     let t_bits = t_byte.wrapping_sub(33);
-    let nmesg = t_bits & 0x18; // bits 3-4: NMEA source
     let origin = t_bits & 0x07; // bits 0-2: compression origin
 
     let mut course_speed = None;
@@ -188,9 +158,17 @@ pub fn parse_compressed_position(
         }
     }
 
-    let _ = nmesg; // reserved for NMEA source identification
-
-    Ok((Position::new(lat, lon), Symbol::new(sym_table, sym_code), course_speed, altitude, rest))
+    Ok((
+        Located {
+            pos: Position::new(lat, lon),
+            symbol: Symbol::new(sym_table, sym_code),
+            course_speed,
+            extension: altitude.map(Extension::Altitude),
+            comment: String::new(),
+            messaging: false,
+        },
+        rest,
+    ))
 }
 
 fn base91_val(b: u8) -> Result<u32, Error> {
@@ -307,10 +285,10 @@ mod tests {
     fn test_parse_compressed_position() {
         // Example from APRS spec
         let data = b"/5L!!<*e7>7P[";
-        let (pos, sym, _cs, _alt, rest) = parse_compressed_position(data).unwrap();
-        assert!((pos.lat - 49.5).abs() < 0.1);
-        assert!((pos.lon - (-72.75)).abs() < 0.1);
-        assert_eq!(sym.table, b'/');
+        let (located, rest) = parse_compressed_position(data).unwrap();
+        assert!((located.pos.lat - 49.5).abs() < 0.1);
+        assert!((located.pos.lon - (-72.75)).abs() < 0.1);
+        assert_eq!(located.symbol.table, b'/');
         assert!(rest.is_empty());
     }
 
@@ -346,5 +324,21 @@ mod tests {
         assert!(base91_val(125).is_err());
         assert_eq!(base91_val(33).unwrap(), 0);
         assert_eq!(base91_val(124).unwrap(), 91);
+    }
+
+    #[test]
+    fn encoding_a_position_is_the_inverse_of_parsing_it() {
+        let pos = Position::new(49.08333, -72.075);
+        let encoded = encode_uncompressed(&pos, Symbol::new(b'/', b'k'));
+        assert_eq!(encoded, "4905.00N/07204.50Wk");
+        let (parsed, symbol, rest) = parse_uncompressed_position(encoded.as_bytes()).unwrap();
+        assert!((parsed.lat - pos.lat).abs() < 0.0001);
+        assert!((parsed.lon - pos.lon).abs() < 0.0001);
+        assert_eq!(symbol, Symbol::new(b'/', b'k'));
+        assert_eq!(rest, b"");
+        assert_eq!(
+            encode_uncompressed(&Position::new(-33.86, 151.21), Symbol::new(b'\\', b'-')),
+            "3351.60S\\15112.60E-"
+        );
     }
 }

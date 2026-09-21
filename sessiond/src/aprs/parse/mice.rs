@@ -40,34 +40,14 @@ pub fn decode_mic_e(
     let mut lat_digits = [0u8; 6];
     let mut north = true;
     let mut lon_offset = 0i16;
-    let mut _msg_bits = [false; 3];
 
-    for i in 0..6 {
-        let ch = dst[i];
-        let (digit, msg, ns_or_lonofs) = decode_dest_char(ch, i)?;
+    for (i, &ch) in dst.iter().take(6).enumerate() {
+        let (digit, _, flag) = decode_dest_char(ch)?;
         lat_digits[i] = digit;
-
         match i {
-            0..=2 => _msg_bits[i] = msg,
-            3 => {
-                // N/S: true = north (char in A-K or 0-9 custom)
-                if !ns_or_lonofs {
-                    north = false;
-                }
-            }
-            4 => {
-                // Lon offset: true = +100
-                if ns_or_lonofs {
-                    lon_offset = 100;
-                }
-            }
-            5 => {
-                // W/E: true = west (negate)
-                if ns_or_lonofs {
-                    // lon_offset already set, negate will happen below
-                }
-            }
-            _ => unreachable!("loop runs for i in 0..6 only"),
+            3 => north = flag,
+            4 => lon_offset = if flag { 100 } else { 0 },
+            _ => {}
         }
     }
 
@@ -102,7 +82,7 @@ pub fn decode_mic_e(
     let mut lon = lon_deg as f64 + (lon_min as f64 + lon_min_frac) / 60.0;
 
     // bit 5 (index 5) of dst determines W/E
-    let west = decode_dest_char(dst[5], 5)?.2;
+    let west = decode_dest_char(dst[5])?.2;
     if west {
         lon = -lon;
     }
@@ -166,7 +146,7 @@ fn extract_altitude(text: &str) -> Option<f64> {
 
 /// Decode one destination character for MIC-E.
 /// Returns (digit, is_custom/message_bit, is_north_or_offset_or_west).
-fn decode_dest_char(ch: u8, pos: usize) -> Result<(u8, bool, bool), Error> {
+fn decode_dest_char(ch: u8) -> Result<(u8, bool, bool), Error> {
     // Standard digits 0-9: straight through, no message bit, no N/+100/W
     // A-J (custom): digit = 0-9, message bit set, flag set
     // K,L: digit = space (0), special
@@ -182,9 +162,6 @@ fn decode_dest_char(ch: u8, pos: usize) -> Result<(u8, bool, bool), Error> {
         _ => return Err(Error::InvalidMicE("invalid dst char")),
     };
 
-    // For positions 3,4,5 the flag determines N/S, +100, W/E respectively
-    // For positions 0,1,2 the flag is part of message type (not used for lat calc)
-    let _ = pos; // position affects flag interpretation but that's handled by caller
     Ok((digit, msg, flag))
 }
 
@@ -222,7 +199,7 @@ mod tests {
 
     #[test]
     fn test_dest_char_digits() {
-        let (d, msg, flag) = decode_dest_char(b'5', 0).unwrap();
+        let (d, msg, flag) = decode_dest_char(b'5').unwrap();
         assert_eq!(d, 5);
         assert!(!msg);
         assert!(!flag);
@@ -231,18 +208,18 @@ mod tests {
     #[test]
     fn test_dest_char_standard() {
         // P-Y map to 0-9 with msg=true, flag=true
-        let (d, msg, flag) = decode_dest_char(b'P', 0).unwrap();
+        let (d, msg, flag) = decode_dest_char(b'P').unwrap();
         assert_eq!(d, 0);
         assert!(msg);
         assert!(flag);
 
-        let (d, _, _) = decode_dest_char(b'Y', 0).unwrap();
+        let (d, _, _) = decode_dest_char(b'Y').unwrap();
         assert_eq!(d, 9);
     }
 
     #[test]
     fn test_dest_char_invalid() {
-        assert!(decode_dest_char(b'#', 0).is_err());
+        assert!(decode_dest_char(b'#').is_err());
     }
 
     #[test]

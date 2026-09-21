@@ -6,36 +6,13 @@
 //! in standard APRS format.
 
 use crate::aprs::config::AprsBeacon;
+use crate::aprs::parse::position::encode_uncompressed;
 
 /// Format a position beacon information field.
 ///
 /// Format: `!ddmm.mmN/dddmm.mmESymbol comment PHG/status`
 pub fn format_position_beacon(beacon: &AprsBeacon) -> String {
-    let lat = beacon.position.lat;
-    let lon = beacon.position.lon;
-
-    let ns = if lat >= 0.0 { 'N' } else { 'S' };
-    let ew = if lon >= 0.0 { 'E' } else { 'W' };
-
-    let lat_abs = lat.abs();
-    let lon_abs = lon.abs();
-
-    let lat_deg = lat_abs as u16;
-    let lat_min = (lat_abs - lat_deg as f64) * 60.0;
-    let lon_deg = lon_abs as u16;
-    let lon_min = (lon_abs - lon_deg as f64) * 60.0;
-
-    let mut info = format!(
-        "!{:02}{:05.2}{}{}{:03}{:05.2}{}{}",
-        lat_deg,
-        lat_min,
-        ns,
-        beacon.symbol.table as char,
-        lon_deg,
-        lon_min,
-        ew,
-        beacon.symbol.code as char,
-    );
+    let mut info = format!("!{}", encode_uncompressed(&beacon.position, beacon.symbol));
 
     if !beacon.phg.is_empty() {
         info.push_str(&format!("PHG{}", beacon.phg));
@@ -155,14 +132,14 @@ pub fn calculate_smart_beacon_interval(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aprs::config::{AprsSymbol, Position};
+    use crate::aprs::config::{Position, Symbol};
 
     #[test]
     fn test_position_beacon() {
         let config = AprsBeacon {
             phg: "5132".to_string(),
             status: "Test digi".to_string(),
-            ..AprsBeacon::new(Position { lat: 49.08333, lon: -72.075 })
+            ..AprsBeacon::new(Position::new(49.08333, -72.075))
         };
         let info = format_position_beacon(&config);
         assert_eq!(info, "!4905.00N/07204.50W#PHG5132 Test digi");
@@ -171,8 +148,8 @@ mod tests {
     #[test]
     fn test_position_south_east() {
         let config = AprsBeacon {
-            symbol: AprsSymbol { table: b'/', code: b'-' },
-            ..AprsBeacon::new(Position { lat: -33.86, lon: 151.21 })
+            symbol: Symbol::new(b'/', b'-'),
+            ..AprsBeacon::new(Position::new(-33.86, 151.21))
         };
         let info = format_position_beacon(&config);
         assert_eq!(info, "!3351.60S/15112.60E-");
@@ -182,7 +159,7 @@ mod tests {
     fn test_status_beacon() {
         let config = AprsBeacon {
             status: "Operational".to_string(),
-            ..AprsBeacon::new(Position { lat: 0.0, lon: 0.0 })
+            ..AprsBeacon::new(Position::new(0.0, 0.0))
         };
         let info = format_status_beacon(&config);
         assert_eq!(info, ">Operational");

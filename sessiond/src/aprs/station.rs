@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crate::aprs::types::{CourseSpeed, Payload, Position, Symbol};
+use crate::aprs::types::{CourseSpeed, Extension, Located, Payload, Position, Symbol};
 
 /// Maximum number of stations tracked.
 const MAX_STATIONS: usize = 5000;
@@ -87,46 +87,29 @@ impl StationDb {
 
         // Helper to record position in history
         let record_pos = |st: &mut Station, p: &Position, ts: u64| {
-            st.position_history.push_back((ts, p.clone()));
+            st.position_history.push_back((ts, *p));
             if st.position_history.len() > MAX_POSITION_HISTORY {
                 st.position_history.pop_front();
             }
         };
 
         match payload {
-            Payload::Position { pos, symbol, course_speed, comment, .. } => {
+            Payload::Position(Located {
+                pos, symbol, course_speed, extension, comment, ..
+            }) => {
                 record_pos(station, pos, now);
-                station.pos = Some(pos.clone());
+                station.pos = Some(*pos);
                 station.symbol = Some(*symbol);
                 station.course_speed = course_speed.clone();
+                if let Some(Extension::Altitude(altitude)) = extension {
+                    station.altitude = Some(*altitude);
+                }
                 station.last_comment = comment.clone();
             }
-            Payload::CompressedPosition {
-                pos, symbol, course_speed, altitude, comment, ..
-            } => {
+            Payload::Object { pos, symbol, comment, .. }
+            | Payload::Item { pos, symbol, comment, .. } => {
                 record_pos(station, pos, now);
-                station.pos = Some(pos.clone());
-                station.symbol = Some(*symbol);
-                station.course_speed = course_speed.clone();
-                station.altitude = *altitude;
-                station.last_comment = comment.clone();
-            }
-            Payload::MicE { pos, symbol, course_speed, status } => {
-                record_pos(station, pos, now);
-                station.pos = Some(pos.clone());
-                station.symbol = Some(*symbol);
-                station.course_speed = Some(course_speed.clone());
-                station.status = status.clone();
-            }
-            Payload::Object { pos, symbol, comment, .. } => {
-                record_pos(station, pos, now);
-                station.pos = Some(pos.clone());
-                station.symbol = Some(*symbol);
-                station.last_comment = comment.clone();
-            }
-            Payload::Item { pos, symbol, comment, .. } => {
-                record_pos(station, pos, now);
-                station.pos = Some(pos.clone());
+                station.pos = Some(*pos);
                 station.symbol = Some(*symbol);
                 station.last_comment = comment.clone();
             }
@@ -198,14 +181,14 @@ mod tests {
     use crate::aprs::types::{Position, Symbol};
 
     fn pos_payload(lat: f64, lon: f64) -> Payload {
-        Payload::Position {
+        Payload::Position(Located {
             pos: Position::new(lat, lon),
             symbol: Symbol::new(b'/', b'k'),
             course_speed: None,
-            phg: None,
+            extension: None,
             comment: "test".to_string(),
             messaging: false,
-        }
+        })
     }
 
     #[test]
@@ -266,16 +249,18 @@ mod tests {
     #[test]
     fn test_mic_e_update() {
         let mut db = StationDb::new();
-        let mic_e = Payload::MicE {
+        let mic_e = Payload::Position(Located {
             pos: Position::new(42.0, -72.0),
             symbol: Symbol::new(b'/', b'>'),
-            course_speed: CourseSpeed { course: 180, speed: 45.0 },
-            status: "En Route".to_string(),
-        };
+            course_speed: Some(CourseSpeed { course: 180, speed: 45.0 }),
+            extension: None,
+            comment: "En Route".to_string(),
+            messaging: false,
+        });
         db.process_packet("W1AW", &mic_e, "vhf0", 1000);
         let st = db.get("W1AW").unwrap();
         assert!(st.course_speed.is_some());
-        assert_eq!(st.status, "En Route");
+        assert_eq!(st.last_comment, "En Route");
     }
 
     #[test]

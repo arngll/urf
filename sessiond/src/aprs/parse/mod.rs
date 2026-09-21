@@ -12,7 +12,7 @@ pub mod position;
 pub mod weather;
 
 use crate::aprs::error::Error;
-use crate::aprs::types::Payload;
+use crate::aprs::types::{Extension, Located, Payload};
 use position::{
     parse_compressed_position, parse_course_speed, parse_phg, parse_uncompressed_position,
 };
@@ -50,14 +50,16 @@ pub fn parse_aprs_payload(dst: &[u8], info: &[u8]) -> Result<Payload, Error> {
             parse_position_report(&payload[7..], true)
         }
         // MIC-E (current data)
-        b'`' | b'\x1c' => {
-            let (pos, sym, cs, status) = mice::decode_mic_e(dst, payload)?;
-            Ok(Payload::MicE { pos, symbol: sym, course_speed: cs, status })
-        }
-        // MIC-E (old data)
-        b'\'' | b'\x1d' => {
-            let (pos, sym, cs, status) = mice::decode_mic_e(dst, payload)?;
-            Ok(Payload::MicE { pos, symbol: sym, course_speed: cs, status })
+        b'`' | b'\x1c' | b'\'' | b'\x1d' => {
+            let (pos, symbol, course_speed, status) = mice::decode_mic_e(dst, payload)?;
+            Ok(Payload::Position(Located {
+                pos,
+                symbol,
+                course_speed: Some(course_speed),
+                extension: None,
+                comment: status,
+                messaging: false,
+            }))
         }
         // Object
         b';' => object::parse_object(payload),
@@ -127,20 +129,20 @@ fn parse_position_report(data: &[u8], messaging: bool) -> Result<Payload, Error>
 
         let comment = String::from_utf8_lossy(comment_start).to_string();
 
-        Ok(Payload::Position { pos, symbol, course_speed, phg, comment, messaging })
-    } else {
-        // Compressed
-        let (pos, symbol, cs, alt, rest) = parse_compressed_position(data)?;
-        let comment = String::from_utf8_lossy(rest).to_string();
-
-        Ok(Payload::CompressedPosition {
+        Ok(Payload::Position(Located {
             pos,
             symbol,
-            course_speed: cs,
-            altitude: alt,
+            course_speed,
+            extension: phg.map(Extension::Phg),
             comment,
             messaging,
-        })
+        }))
+    } else {
+        // Compressed
+        let (mut located, rest) = parse_compressed_position(data)?;
+        located.comment = String::from_utf8_lossy(rest).to_string();
+        located.messaging = messaging;
+        Ok(Payload::Position(located))
     }
 }
 
@@ -190,7 +192,7 @@ mod tests {
         let info = b"!4903.50N/07201.75W-Test";
         let result = parse_aprs_payload(b"APRS  ", info).unwrap();
         match result {
-            Payload::Position { messaging, comment, .. } => {
+            Payload::Position(Located { messaging, comment, .. }) => {
                 assert!(!messaging);
                 assert_eq!(comment, "Test");
             }
@@ -203,7 +205,7 @@ mod tests {
         let info = b"=4903.50N/07201.75W-Test";
         let result = parse_aprs_payload(b"APRS  ", info).unwrap();
         match result {
-            Payload::Position { messaging, .. } => {
+            Payload::Position(Located { messaging, .. }) => {
                 assert!(messaging);
             }
             _ => panic!("Expected Position"),
@@ -216,7 +218,7 @@ mod tests {
         let info = b"/092345z4903.50N/07201.75W-Test";
         let result = parse_aprs_payload(b"APRS  ", info).unwrap();
         match result {
-            Payload::Position { messaging, .. } => {
+            Payload::Position(Located { messaging, .. }) => {
                 assert!(!messaging);
             }
             _ => panic!("Expected Position"),

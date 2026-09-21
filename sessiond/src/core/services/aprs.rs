@@ -15,6 +15,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::aprs::engine::{Action, Engine};
+use crate::aprs::types::{Position, Symbol};
 use crate::types::station;
 
 use crate::core::transport::{Connector, Datagram};
@@ -44,14 +45,8 @@ pub struct StationListEntry {
     pub id: String,
     /// Human-readable symbol name.
     pub symbol_name: String,
-    /// APRS symbol table character (`/` or `\`).
-    pub symbol_table: char,
-    /// APRS symbol code character.
-    pub symbol_code: char,
-    /// Latitude, if known.
-    pub lat: Option<f64>,
-    /// Longitude, if known.
-    pub lon: Option<f64>,
+    pub symbol: Symbol,
+    pub pos: Option<Position>,
     /// Formatted "last heard" string (e.g., "5m ago").
     pub last_heard: String,
     /// Number of packets received.
@@ -297,15 +292,11 @@ fn build_station_list(engine: &Engine, filter: Option<&str>) -> Vec<StationListE
                 .symbol
                 .map(|s| crate::aprs::symbol::symbol_name(s.table, s.code))
                 .unwrap_or("Unknown");
-            let (sym_table, sym_code) =
-                st.symbol.map(|s| (s.table as char, s.code as char)).unwrap_or(('/', ' '));
             StationListEntry {
                 id: st.id.clone(),
                 symbol_name: sym_name.to_string(),
-                symbol_table: sym_table,
-                symbol_code: sym_code,
-                lat: st.pos.as_ref().map(|p| p.lat),
-                lon: st.pos.as_ref().map(|p| p.lon),
+                symbol: st.symbol.unwrap_or(Symbol::new(b'/', b' ')),
+                pos: st.pos,
                 last_heard,
                 packet_count: st.packet_count,
                 comment: st.last_comment.clone(),
@@ -536,10 +527,9 @@ mod tests {
             id: "N0CALL-5".to_string(),
             beacon: Some(crate::aprs::config::AprsBeacon {
                 interval: Duration::from_secs(60),
-                ..crate::aprs::config::AprsBeacon::new(crate::aprs::config::Position {
-                    lat: 42.0,
-                    lon: -72.0,
-                })
+                ..crate::aprs::config::AprsBeacon::new(crate::aprs::config::Position::new(
+                    42.0, -72.0,
+                ))
             }),
             ..Default::default()
         }

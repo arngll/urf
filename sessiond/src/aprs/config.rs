@@ -38,7 +38,8 @@ impl Default for Config {
     }
 }
 
-pub use crate::types::config::{AprsBeacon, AprsSymbol, Position};
+pub use crate::aprs::types::{Position, Symbol};
+pub use crate::types::config::AprsBeacon;
 
 pub use crate::types::config::Passcode;
 

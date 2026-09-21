@@ -5,16 +5,16 @@
 use std::collections::HashMap;
 
 use crate::aprs::beacon;
-use crate::aprs::config::Config;
 #[cfg(test)]
-use crate::aprs::config::{AprsBeacon, Position};
+use crate::aprs::config::AprsBeacon;
+use crate::aprs::config::Config;
 use crate::aprs::digi::{self, DigiHop, DigiResult};
 use crate::aprs::dupe::DupeFilter;
 use crate::aprs::gate;
 use crate::aprs::message_handler::{MessageAction, MessageQueue};
 use crate::aprs::parse;
 use crate::aprs::station::StationDb;
-use crate::aprs::types::Payload;
+use crate::aprs::types::{Payload, Position, Symbol};
 use crate::aprs::weather;
 
 /// Time limit for position follow-up gating (40 minutes).
@@ -67,14 +67,8 @@ pub enum Action {
 pub struct Object {
     /// Object name (up to 9 chars, space-padded).
     pub name: String,
-    /// Latitude in decimal degrees.
-    pub lat: f64,
-    /// Longitude in decimal degrees.
-    pub lon: f64,
-    /// Symbol table character.
-    pub symbol_table: u8,
-    /// Symbol code character.
-    pub symbol_code: u8,
+    pub pos: Position,
+    pub symbol: Symbol,
     /// Whether the object is alive (true) or killed (false).
     pub alive: bool,
     /// Comment text appended after the position.
@@ -386,10 +380,8 @@ impl Engine {
     /// transmission.
     pub fn add_object(&mut self, mut obj: Object) {
         if let Some(existing) = self.objects.iter_mut().find(|o| o.name == obj.name) {
-            existing.lat = obj.lat;
-            existing.lon = obj.lon;
-            existing.symbol_table = obj.symbol_table;
-            existing.symbol_code = obj.symbol_code;
+            existing.pos = obj.pos;
+            existing.symbol = obj.symbol;
             existing.comment = obj.comment.clone();
             existing.interval = obj.interval;
             existing.alive = true;
@@ -416,32 +408,11 @@ impl Engine {
     ///         `;NAME     _DDmm.hhN/DDDmm.hhWCcomment` (killed)
     pub fn format_object_packet(obj: &Object) -> String {
         let state_char = if obj.alive { '*' } else { '_' };
-        let lat = obj.lat;
-        let lon = obj.lon;
-
-        let ns = if lat >= 0.0 { 'N' } else { 'S' };
-        let ew = if lon >= 0.0 { 'E' } else { 'W' };
-
-        let lat_abs = lat.abs();
-        let lon_abs = lon.abs();
-
-        let lat_deg = lat_abs as u16;
-        let lat_min = (lat_abs - lat_deg as f64) * 60.0;
-        let lon_deg = lon_abs as u16;
-        let lon_min = (lon_abs - lon_deg as f64) * 60.0;
-
         format!(
-            ";{:<9}{}{:02}{:05.2}{}{}{:03}{:05.2}{}{}{}",
+            ";{:<9}{}{}{}",
             obj.name,
             state_char,
-            lat_deg,
-            lat_min,
-            ns,
-            obj.symbol_table as char,
-            lon_deg,
-            lon_min,
-            ew,
-            obj.symbol_code as char,
+            crate::aprs::parse::position::encode_uncompressed(&obj.pos, obj.symbol),
             obj.comment,
         )
     }
@@ -473,12 +444,7 @@ impl Engine {
             }
         } else if query_type.starts_with("WX?") {
             if let (Some(beacon), Some(report)) = (&self.config.beacon, &self.last_wx_report) {
-                let info = weather::format_wx_position(
-                    beacon.position.lat,
-                    beacon.position.lon,
-                    b'/',
-                    report,
-                );
+                let info = weather::format_wx_position(&beacon.position, b'/', report);
                 self.transmit_on_all_ports(&mut actions, info.into_bytes());
             }
         } else if query_type.starts_with("IGATE?") {
@@ -627,7 +593,7 @@ mod tests {
             ports: vec!["vhf0".to_owned()],
             beacon: Some(AprsBeacon {
                 interval: Duration::from_secs(60),
-                ..AprsBeacon::new(Position { lat: 42.0, lon: -72.0 })
+                ..AprsBeacon::new(Position::new(42.0, -72.0))
             }),
             ..Default::default()
         }
@@ -690,7 +656,7 @@ mod tests {
             id: "N0CALL".to_string(),
             beacon: Some(AprsBeacon {
                 interval: Duration::from_secs(2),
-                ..AprsBeacon::new(Position { lat: 42.0, lon: -72.0 })
+                ..AprsBeacon::new(Position::new(42.0, -72.0))
             }),
             ..Default::default()
         };
@@ -847,47 +813,37 @@ mod tests {
     fn test_format_object_packet_alive() {
         let obj = Object {
             name: "TestObj".to_string(),
-            lat: 49.05833,
-            lon: -72.02917,
-            symbol_table: b'/',
-            symbol_code: b'-',
+            pos: Position::new(49.05833, -72.02917),
+            symbol: Symbol::new(b'/', b'-'),
             alive: true,
             comment: "Test comment".to_string(),
             interval: 600,
             last_tx: 0,
         };
         let pkt = Engine::format_object_packet(&obj);
-        assert!(pkt.starts_with(";TestObj  *"));
-        assert!(pkt.contains("N/"));
-        assert!(pkt.contains("W-"));
-        assert!(pkt.ends_with("Test comment"));
+        assert_eq!(pkt, ";TestObj  *4903.50N/07201.75W-Test comment");
     }
 
     #[test]
     fn test_format_object_packet_killed() {
         let obj = Object {
             name: "TestObj".to_string(),
-            lat: 42.0,
-            lon: -72.0,
-            symbol_table: b'/',
-            symbol_code: b'-',
+            pos: Position::new(42.0, -72.0),
+            symbol: Symbol::new(b'/', b'-'),
             alive: false,
             comment: "Gone".to_string(),
             interval: 600,
             last_tx: 0,
         };
         let pkt = Engine::format_object_packet(&obj);
-        assert!(pkt.contains("_"));
-        assert!(pkt.starts_with(";TestObj  _"));
+        assert_eq!(pkt, ";TestObj  _4200.00N/07200.00W-Gone");
     }
 
     fn make_object(name: &str, interval: u32) -> Object {
         Object {
             name: name.to_string(),
-            lat: 42.0,
-            lon: -72.0,
-            symbol_table: b'/',
-            symbol_code: b'-',
+            pos: Position::new(42.0, -72.0),
+            symbol: Symbol::new(b'/', b'-'),
             alive: true,
             comment: "Test".to_string(),
             interval,

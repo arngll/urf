@@ -5,7 +5,8 @@
 //! Converts [`WeatherReport`] data into APRS weather packet strings
 //! for beaconing and IS upload.
 
-use crate::aprs::types::WeatherReport;
+use crate::aprs::parse::position::encode_uncompressed;
+use crate::aprs::types::{Position, Symbol, WeatherReport};
 
 /// Format a weather report as APRS weather data fields.
 ///
@@ -110,28 +111,11 @@ pub fn format_positionless_wx(
 ///
 /// Format: `!ddmm.mmN/dddmm.mmE_ccc/sss...` (weather symbol `_`)
 /// Uses the weather symbol (`_`) as the symbol code.
-pub fn format_wx_position(lat: f64, lon: f64, symbol_table: u8, report: &WeatherReport) -> String {
-    let ns = if lat >= 0.0 { 'N' } else { 'S' };
-    let ew = if lon >= 0.0 { 'E' } else { 'W' };
-
-    let lat_abs = lat.abs();
-    let lon_abs = lon.abs();
-
-    let lat_deg = lat_abs as u16;
-    let lat_min = (lat_abs - lat_deg as f64) * 60.0;
-    let lon_deg = lon_abs as u16;
-    let lon_min = (lon_abs - lon_deg as f64) * 60.0;
-
+pub fn format_wx_position(pos: &Position, symbol_table: u8, report: &WeatherReport) -> String {
     format!(
-        "!{:02}{:05.2}{}{}{:03}{:05.2}{}_{}",
-        lat_deg,
-        lat_min,
-        ns,
-        symbol_table as char,
-        lon_deg,
-        lon_min,
-        ew,
-        format_wx_fields(report),
+        "!{}{}",
+        encode_uncompressed(pos, Symbol::new(symbol_table, b'_')),
+        format_wx_fields(report)
     )
 }
 
@@ -146,33 +130,15 @@ pub fn format_wx_position(lat: f64, lon: f64, symbol_table: u8, report: &Weather
 /// If a timestamp is desired, use format `@DDHHMMz` prefix:
 /// `@DDHHMMzddmm.mmN/dddmm.mmE_ccc/sss...`
 pub fn format_weather_beacon(
-    lat: f64,
-    lon: f64,
+    pos: &Position,
     symbol_table: u8,
     report: &WeatherReport,
     timestamp: Option<(u8, u8, u8)>,
 ) -> String {
-    let ns = if lat >= 0.0 { 'N' } else { 'S' };
-    let ew = if lon >= 0.0 { 'E' } else { 'W' };
-
-    let lat_abs = lat.abs();
-    let lon_abs = lon.abs();
-
-    let lat_deg = lat_abs as u16;
-    let lat_min = (lat_abs - lat_deg as f64) * 60.0;
-    let lon_deg = lon_abs as u16;
-    let lon_min = (lon_abs - lon_deg as f64) * 60.0;
-
     let pos_str = format!(
-        "{:02}{:05.2}{}{}{:03}{:05.2}{}_{}",
-        lat_deg,
-        lat_min,
-        ns,
-        symbol_table as char,
-        lon_deg,
-        lon_min,
-        ew,
-        format_wx_fields(report),
+        "{}{}",
+        encode_uncompressed(pos, Symbol::new(symbol_table, b'_')),
+        format_wx_fields(report)
     );
 
     match timestamp {
@@ -281,11 +247,8 @@ mod tests {
             temperature: Some(72),
             ..Default::default()
         };
-        let s = format_wx_position(42.0, -72.0, b'/', &report);
-        assert!(s.starts_with("!42"));
-        assert!(s.contains("N/"));
-        assert!(s.contains("W_"));
-        assert!(s.contains("180/005t072"));
+        let s = format_wx_position(&Position::new(42.0, -72.0), b'/', &report);
+        assert_eq!(s, "!4200.00N/07200.00W_180/005t072");
     }
 
     #[test]
@@ -296,11 +259,8 @@ mod tests {
             temperature: Some(55),
             ..Default::default()
         };
-        let s = format_weather_beacon(42.0, -72.0, b'/', &report, None);
-        assert!(s.starts_with("!42"));
-        assert!(s.contains("N/"));
-        assert!(s.contains("W_"));
-        assert!(s.contains("270/010t055"));
+        let s = format_weather_beacon(&Position::new(42.0, -72.0), b'/', &report, None);
+        assert_eq!(s, "!4200.00N/07200.00W_270/010t055");
     }
 
     #[test]
@@ -311,9 +271,8 @@ mod tests {
             temperature: Some(72),
             ..Default::default()
         };
-        let s = format_weather_beacon(42.0, -72.0, b'/', &report, Some((15, 12, 30)));
-        assert!(s.starts_with("@151230z42"));
-        assert!(s.contains("W_"));
-        assert!(s.contains("180/005t072"));
+        let s =
+            format_weather_beacon(&Position::new(42.0, -72.0), b'/', &report, Some((15, 12, 30)));
+        assert_eq!(s, "@151230z4200.00N/07200.00W_180/005t072");
     }
 }

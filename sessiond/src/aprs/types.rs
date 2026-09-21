@@ -5,7 +5,7 @@
 use std::fmt;
 
 /// A geographic position in decimal degrees.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Position {
     pub lat: f64,
     pub lon: f64,
@@ -105,29 +105,28 @@ pub struct Message {
     pub reply_ack: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Located {
+    pub pos: Position,
+    pub symbol: Symbol,
+    pub course_speed: Option<CourseSpeed>,
+    pub extension: Option<Extension>,
+    pub comment: String,
+    pub messaging: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Extension {
+    Phg(Phg),
+    Altitude(f64),
+}
+
 /// Parsed APRS payload.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Payload {
-    /// Standard uncompressed position (data types `!`, `/`, `@`, `=`).
-    Position {
-        pos: Position,
-        symbol: Symbol,
-        course_speed: Option<CourseSpeed>,
-        phg: Option<Phg>,
-        comment: String,
-        messaging: bool,
-    },
-    /// Compressed position.
-    CompressedPosition {
-        pos: Position,
-        symbol: Symbol,
-        course_speed: Option<CourseSpeed>,
-        altitude: Option<f64>,
-        comment: String,
-        messaging: bool,
-    },
-    /// MIC-E encoded position (data types `` ` `` or `'`).
-    MicE { pos: Position, symbol: Symbol, course_speed: CourseSpeed, status: String },
+    /// A position report: uncompressed, compressed (data types `!`,
+    /// `/`, `@`, `=`) or MIC-E (`` ` `` or `'`).
+    Position(Located),
     /// Object report (`;`).
     Object { name: String, state: ObjState, pos: Position, symbol: Symbol, comment: String },
     /// Item report (`)`).

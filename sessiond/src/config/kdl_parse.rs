@@ -521,7 +521,7 @@ fn parse_aprs_config(
                 let table = chars.next().transpose()?;
                 let code = chars.next().transpose()?;
                 if let (Some(table), Some(code)) = (table, code) {
-                    beacon.symbol = config::AprsSymbol { table, code };
+                    beacon.symbol = config::Symbol::new(table, code);
                 }
             }
             if let Some(phg) = kdl_str(d, "phg")? {
@@ -611,7 +611,7 @@ fn parse_position(doc: &KdlDocument) -> Result<Option<config::Position>, ConfigE
             other => Err(invalid("position", shown(other), "expected a number")),
         });
     match (numbers.next().transpose()?, numbers.next().transpose()?) {
-        (Some(lat), Some(lon)) => Ok(Some(config::Position { lat, lon })),
+        (Some(lat), Some(lon)) => Ok(Some(config::Position::new(lat, lon))),
         _ => Err(invalid("position", "", "expected a latitude and a longitude")),
     }
 }
@@ -1794,7 +1794,7 @@ services {
 }
 "#,
         );
-        let position = config::Position { lat: 47.6, lon: -122.3 };
+        let position = config::Position::new(47.6, -122.3);
         assert_eq!(cfg.station.position, Some(position));
         assert_eq!(
             cfg.aprs(),
@@ -1808,7 +1808,7 @@ services {
                 beacon: Some(config::AprsBeacon {
                     interval: Duration::from_secs(600),
                     path: vec!["WIDE1-1".into()],
-                    symbol: config::AprsSymbol { table: b'/', code: b'-' },
+                    symbol: config::Symbol::new(b'/', b'-'),
                     position,
                     phg: "5130".into(),
                     status: "N7LEM packet node".into(),

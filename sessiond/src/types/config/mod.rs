@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use derive_builder::Builder;
 
+pub use crate::aprs::types::{Position, Symbol};
 use crate::types::message;
 use crate::types::station;
 
@@ -40,12 +41,6 @@ pub struct AprsPathAlias {
     pub call: String,
     /// Maximum hop count.
     pub hops: u8,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Position {
-    pub lat: f64,
-    pub lon: f64,
 }
 
 /// APRS-IS authentication passcode (a 15-bit hash, 0-32767).
@@ -635,7 +630,7 @@ pub struct AprsStationConfig {
 pub struct AprsBeacon {
     pub interval: Duration,
     pub path: Vec<String>,
-    pub symbol: AprsSymbol,
+    pub symbol: Symbol,
     pub position: Position,
     pub phg: String,
     pub status: String,
@@ -646,18 +641,12 @@ impl AprsBeacon {
         Self {
             interval: Duration::from_secs(1800),
             path: vec!["WIDE1-1".to_string(), "WIDE2-1".to_string()],
-            symbol: AprsSymbol { table: b'/', code: b'#' },
+            symbol: Symbol::new(b'/', b'#'),
             position,
             phg: String::new(),
             status: String::new(),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AprsSymbol {
-    pub table: u8,
-    pub code: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
