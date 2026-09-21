@@ -7,6 +7,7 @@ license = "MIT"
 [dependencies]
 argon2 = { version = "0.5", features = ["std"] }
 async-trait = "0.1"
+backoff = { version = "0.4", default-features = false }
 axum = { version = "0.8", features = ["ws", "multipart"] }
 base64 = "0.22"
 bitflags = { version = "2", features = ["serde"] }

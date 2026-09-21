@@ -10,8 +10,11 @@
 
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use backoff::backoff::Backoff;
+use backoff::{ExponentialBackoff, ExponentialBackoffBuilder};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::TcpStream;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -52,13 +55,24 @@ const INITIAL_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The wait between connection attempts: doubling from
+/// [`INITIAL_BACKOFF`] to [`MAX_BACKOFF`], reset by a connection that
+/// logs in.
+fn reconnecting() -> ExponentialBackoff {
+    ExponentialBackoffBuilder::new()
+        .with_initial_interval(INITIAL_BACKOFF)
+        .with_max_interval(MAX_BACKOFF)
+        .with_max_elapsed_time(None)
+        .build()
+}
+
 async fn run_is_client(
     config: IsClientConfig,
     aprs_handle: AprsHandle,
     mut outbound_rx: mpsc::Receiver<String>,
     cancel: CancellationToken,
 ) {
-    let mut backoff = INITIAL_BACKOFF;
+    let mut backoff = reconnecting();
 
     loop {
         if cancel.is_cancelled() {
@@ -68,21 +82,33 @@ async fn run_is_client(
         let addr = format!("{}:{}", config.host, config.port);
         log::info!("APRS-IS: connecting to {addr}");
 
-        match connect_and_run(&config, &aprs_handle, &mut outbound_rx, &cancel).await {
+        let session = match connect(&config).await {
+            Ok(session) => {
+                backoff.reset();
+                session
+            }
+            Err(e) => {
+                log::warn!("APRS-IS: connection to {addr} failed: {e}");
+                let wait = backoff.next_backoff().unwrap_or(MAX_BACKOFF);
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = cancel.cancelled() => break,
+                }
+                continue;
+            }
+        };
+
+        match relay(session, &aprs_handle, &mut outbound_rx, &cancel).await {
             Ok(()) => {
                 // Clean shutdown (cancellation).
                 break;
             }
             Err(e) => {
-                log::warn!("APRS-IS: connection to {addr} failed: {e}");
-
-                // Wait with backoff before reconnecting.
+                log::warn!("APRS-IS: connection to {addr} ended: {e}");
                 tokio::select! {
-                    _ = tokio::time::sleep(backoff) => {}
+                    _ = tokio::time::sleep(INITIAL_BACKOFF) => {}
                     _ = cancel.cancelled() => break,
                 }
-
-                backoff = (backoff * 2).min(MAX_BACKOFF);
             }
         }
     }
@@ -90,14 +116,14 @@ async fn run_is_client(
     log::info!("APRS-IS: client shut down");
 }
 
-/// Connect to the APRS-IS server, authenticate, and run the
-/// bidirectional line relay until disconnect or cancellation.
-async fn connect_and_run(
-    config: &IsClientConfig,
-    aprs_handle: &AprsHandle,
-    outbound_rx: &mut mpsc::Receiver<String>,
-    cancel: &CancellationToken,
-) -> Result<(), std::io::Error> {
+/// A connection to the server, logged in.
+struct Session {
+    lines: Lines<BufReader<OwnedReadHalf>>,
+    writer: OwnedWriteHalf,
+}
+
+/// Connect to the APRS-IS server and authenticate.
+async fn connect(config: &IsClientConfig) -> Result<Session, std::io::Error> {
     let addr = format!("{}:{}", config.host, config.port);
     let stream = TcpStream::connect(&addr).await?;
     stream.set_nodelay(true)?;
@@ -126,10 +152,16 @@ async fn connect_and_run(
         }
     }
 
-    // Reset backoff on successful connection.
-    // (Caller handles backoff state externally, but we succeed here.)
+    Ok(Session { lines, writer })
+}
 
-    // Main relay loop.
+/// Run the bidirectional line relay until disconnect or cancellation.
+async fn relay(
+    Session { mut lines, mut writer }: Session,
+    aprs_handle: &AprsHandle,
+    outbound_rx: &mut mpsc::Receiver<String>,
+    cancel: &CancellationToken,
+) -> Result<(), std::io::Error> {
     loop {
         tokio::select! {
             biased;
