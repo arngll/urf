@@ -172,6 +172,10 @@ impl PortSet {
         self.0 == 0
     }
 
+    pub fn contains(self, port: u8) -> bool {
+        (1..=16).contains(&port) && self.0 & (1 << (port - 1)) != 0
+    }
+
     pub fn ports(self) -> impl Iterator<Item = u8> {
         (1..=16).filter(move |port| self.0 & (1 << (port - 1)) != 0)
     }

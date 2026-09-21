@@ -14,12 +14,16 @@
 //! the session machinery reaches them only through the
 //! [`AppModes`](crate::apps::session::mode::AppModes) registry.
 
+use std::sync::Arc;
+
 use crate::apps::session::State;
 use crate::apps::session::mode::{
     AppModeFactory, AppModeFuture, EngineHandles, Mode, Next, StationView,
 };
 use crate::apps::tty::Tty;
 use crate::apps::{ServiceHandles, StoreHandles};
+use crate::core::monitor::MonitorFrame;
+use crate::core::transport::Connector;
 
 use super::definitions_parser::DefinitionsParser;
 use super::node_commands::{NodeCommands, NodeHandles};
@@ -33,6 +37,7 @@ use super::{
     text_ui::{Collect, Collected},
 };
 use async_trait::async_trait;
+use tokio::sync::broadcast;
 
 // ── Factory ─────────────────────────────────────────────────────────
 
@@ -148,8 +153,21 @@ pub(crate) fn factory(
             CommandStack::new(parsers),
         );
         let greeting = Some(station.config.station.ctext.clone()).filter(|text| !text.is_empty());
-        Box::pin(async move { Some(Box::new(NodeMode::new(ui, greeting)) as Box<dyn Mode>) })
+        let monitor = engine.monitor_tx.clone();
+        let connector = engine.connector.clone();
+        Box::pin(async move {
+            Some(Box::new(NodeMode::new(ui, greeting, monitor, connector)) as Box<dyn Mode>)
+        })
     })
+}
+
+async fn overheard(
+    heard: &mut Option<broadcast::Receiver<MonitorFrame>>,
+) -> Result<MonitorFrame, broadcast::error::RecvError> {
+    match heard {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 // ── NodeMode ─────────────────────────────────────────────────────────
@@ -164,12 +182,22 @@ struct NodeMode {
     /// The text UI wrapping the composable command stack.
     ui: TextUi,
     greeting: Option<String>,
+    monitor: broadcast::Sender<MonitorFrame>,
+    connector: Arc<dyn Connector>,
+    /// The monitor subscription, held while the session's LISTEN
+    /// names any port.
+    heard: Option<broadcast::Receiver<MonitorFrame>>,
 }
 
 impl NodeMode {
     /// Create a new node mode wrapping the given text UI.
-    fn new(ui: TextUi, greeting: Option<String>) -> Self {
-        Self { ui, greeting }
+    fn new(
+        ui: TextUi,
+        greeting: Option<String>,
+        monitor: broadcast::Sender<MonitorFrame>,
+        connector: Arc<dyn Connector>,
+    ) -> Self {
+        Self { ui, greeting, monitor, connector, heard: None }
     }
 
     /// The interactive node command loop.
@@ -195,23 +223,62 @@ impl NodeMode {
         Ok(())
     }
 
-    async fn next_line(tty: &mut Tty, state: &mut State) -> Option<String> {
-        let deadline = state.remaining_idle_time();
-        match tokio::time::timeout(deadline, tty.read_line()).await {
-            Ok(Ok(line)) => {
-                state.touch();
-                Some(String::from_utf8_lossy(&line).into_owned())
-            }
-            Ok(Err(e)) => {
-                log::debug!("node command loop: {e}");
-                None
-            }
-            Err(_elapsed) => {
-                let _ = tty.send("Timeout\n").await;
-                log::debug!("node command loop: idle timeout");
-                None
+    async fn next_line(&mut self, tty: &mut Tty, state: &mut State) -> Option<String> {
+        let deadline = tokio::time::Instant::now() + state.remaining_idle_time();
+        if state.listen.is_empty() {
+            self.heard = None;
+        } else if self.heard.is_none() {
+            self.heard = Some(self.monitor.subscribe());
+        }
+        loop {
+            tokio::select! {
+                line = tty.read_line() => {
+                    return match line {
+                        Ok(line) => {
+                            state.touch();
+                            Some(String::from_utf8_lossy(&line).into_owned())
+                        }
+                        Err(e) => {
+                            log::debug!("node command loop: {e}");
+                            None
+                        }
+                    };
+                }
+                heard = overheard(&mut self.heard) => match heard {
+                    Ok(frame) => {
+                        if let Some(text) = self.listened(&frame, state)
+                            && tty.send(&text).await.is_err()
+                        {
+                            return None;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => self.heard = None,
+                },
+                _ = tokio::time::sleep_until(deadline) => {
+                    let _ = tty.send("Timeout\n").await;
+                    log::debug!("node command loop: idle timeout");
+                    return None;
+                }
             }
         }
+    }
+
+    /// A heard frame as LISTEN shows it, when it was heard on a port
+    /// the session listens to.
+    fn listened(&self, frame: &MonitorFrame, state: &State) -> Option<String> {
+        let num = crate::core::transport::numbered(&self.connector.ports(), &frame.port)?;
+        let port = u8::try_from(num.get()).ok()?;
+        if !state.listen.contains(port) {
+            return None;
+        }
+        let decoded = crate::core::monitor::decode_frame(
+            &frame.raw,
+            &frame.port,
+            frame.direction,
+            frame.timestamp,
+        )?;
+        Some(format!("{}\n", decoded.full_text))
     }
 
     async fn command_loop(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
@@ -219,7 +286,7 @@ impl NodeMode {
             if tty.send(&state.prompt()).await.is_err() {
                 return None;
             }
-            let line = Self::next_line(tty, state).await?;
+            let line = self.next_line(tty, state).await?;
 
             let responses = self.ui.process_line(&line, state).await;
             if let Err(transition) = Self::say(tty, responses).await {
@@ -243,7 +310,7 @@ impl NodeMode {
         state: &mut State,
         token: crate::identity::Token,
     ) -> Result<(), Option<Next>> {
-        let Some(line) = Self::next_line(tty, state).await else { return Err(None) };
+        let Some(line) = self.next_line(tty, state).await else { return Err(None) };
         let said = self.ui.proving(&line, state, token).await;
         Self::say(tty, said).await
     }
@@ -255,7 +322,7 @@ impl NodeMode {
         mut definition: crate::apps::command::macros::Definition,
     ) -> Result<(), Option<Next>> {
         loop {
-            let Some(line) = Self::next_line(tty, state).await else { return Err(None) };
+            let Some(line) = self.next_line(tty, state).await else { return Err(None) };
             match self.ui.defining(&mut definition, line.trim()) {
                 Collected::More => {}
                 Collected::Said(said) => Self::say(tty, said).await?,
@@ -296,6 +363,70 @@ mod tests {
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
         State::new(id.clone(), Proven::Nothing, id)
+    }
+
+    fn ui_frame(src: &str, dst: &str, text: &[u8]) -> Vec<u8> {
+        fn address(call: &str, last: bool) -> [u8; 7] {
+            let mut out = [b' ' << 1; 7];
+            for (slot, ch) in out[..6].iter_mut().zip(call.bytes()) {
+                *slot = ch << 1;
+            }
+            out[6] = 0x60 | u8::from(last);
+            out
+        }
+        let mut raw = address(dst, false).to_vec();
+        raw.extend_from_slice(&address(src, true));
+        raw.push(0x03);
+        raw.push(0xF0);
+        raw.extend_from_slice(text);
+        raw
+    }
+
+    #[tokio::test]
+    async fn listen_prints_frames_heard_on_the_listed_ports_between_prompts() {
+        use crate::core::events::Direction;
+        use crate::core::monitor::MonitorFrame;
+
+        let (ts, _cancel) = spawn_station();
+        let monitor = ts.engine_handles().monitor_tx.clone();
+        let services = ServiceHandles::default();
+        let make = factory(
+            &ts.station_view(),
+            &ts.engine_handles(),
+            &ts.store_handles(),
+            &services,
+            &ts.auth,
+        );
+        let mut state = test_state();
+        let mut mode = make(&state).await.expect("node factory always succeeds");
+        let mut io = MockIo::new();
+        let user = io.feed();
+        let heard = |port: &str| MonitorFrame {
+            port: port.into(),
+            direction: Direction::Rx,
+            raw: bytes::Bytes::from(ui_frame("W1AW", "CQ", b"hello")),
+            timestamp: jiff::Timestamp::from_second(45296).unwrap(),
+        };
+        tokio::spawn(async move {
+            user.send(bytes::Bytes::from("listen 1\r")).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            monitor.send(heard("vhf1")).unwrap();
+            monitor.send(heard("vhf0")).unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            user.send(bytes::Bytes::from("b\r")).await.unwrap();
+        });
+
+        assert_eq!(mode.run(io.tty(), &mut state).await, None);
+        assert_eq!(
+            io.take_output().await,
+            [
+                "N7LEM > ",
+                "Listen mode ON for port(s): 1\n",
+                "N7LEM > ",
+                "12:34:56 rx vhf0  W1AW>CQ  UI pid=F0 len=5\n    hello\n",
+                "73 de noded\n",
+            ]
+        );
     }
 
     #[tokio::test]
