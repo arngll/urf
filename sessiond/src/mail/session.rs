@@ -233,7 +233,6 @@ pub struct SendingBodies {
     rest: Queue,
     didadit: DidaditSession,
     didadit_tx_idx: usize,
-    didadit_handshook: bool,
 }
 
 /// Receive mode: FBB binary framing or DIDADIT block transfer.
@@ -412,12 +411,15 @@ impl AwaitingSid {
 
 impl AwaitingFs {
     fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
-        if let Some(disps) = proposal::parse_fs_line(line) {
+        if let Some(mut disps) = proposal::parse_fs_line(line) {
             // DIDADIT: start the block transfer session.
             if self.transfer == Transfer::Didadit {
-                if find_next_accepted_tx(&disps, 0).is_some() {
+                // A malformed FS response may hold more dispositions than
+                // proposals we sent; only the ones for proposals count.
+                disps.truncate(self.batch.len());
+                if let Some((first, _)) = find_next_accepted_tx(&disps, 0) {
                     let (sending, actions) =
-                        SendingBodies::new(self.transfer, self.batch, disps, self.rest);
+                        SendingBodies::new(self.transfer, self.batch, disps, first, self.rest);
                     return (
                         actions,
                         Transition::Binary(Box::new(BinaryPhase::SendingBodies(Box::new(sending)))),
@@ -539,71 +541,48 @@ impl From<ReceivingProposals> for Transition {
 // SendingBodies — DIDADIT send path
 // ---------------------------------------------------------------------------
 
+/// A DIDADIT sender for `entry`, handshake begun: the session and
+/// what it has to send.
+fn sender_for(entry: &Proposed) -> (DidaditSession, Vec<FwdAction>) {
+    let body = &entry.wire;
+    let digest = <md5::Md5 as md5::Digest>::digest(body);
+    let md5_hex = format!("{digest:x}");
+
+    let info = InfoFields {
+        filename: entry.proposal.bid.clone(),
+        file_size: body.len() as u64,
+        file_md5: md5_hex,
+        file_date: u64::try_from(entry.created.as_second()).ok(),
+        protocol_version: 1,
+    };
+
+    let mut session = DidaditSession::new_sender(info);
+    session.on_connected();
+    let actions = drain_didadit_actions(&mut session);
+    (session, actions)
+}
+
 impl SendingBodies {
-    /// Create a new `SendingBodies` phase for the first accepted proposal.
+    /// Create a new `SendingBodies` phase for the accepted proposal at
+    /// `first`, which the caller found in `dispositions`.
     ///
     /// Returns the constructed phase and the initial DIDADIT actions
     /// (handshake + first data blocks).
     fn new(
         transfer: Transfer,
         tx_queue: Vec<Proposed>,
-        mut dispositions: Vec<Disposition>,
+        dispositions: Vec<Disposition>,
+        first: usize,
         rest: Queue,
     ) -> (Self, Vec<FwdAction>) {
-        // Clamp dispositions to TX queue length — a malformed FS response
-        // may contain more disposition characters than proposals we sent.
-        dispositions.truncate(tx_queue.len());
-        let (idx, _) =
-            find_next_accepted_tx(&dispositions, 0).expect("caller verified at least one accepted");
-
-        // Placeholder session — `begin_didadit_tx_for_current` replaces it
-        // with a properly initialized sender for the first message.
-        let placeholder_info = InfoFields {
-            filename: String::new(),
-            file_size: 0,
-            file_md5: String::new(),
-            file_date: None,
-            protocol_version: 1,
-        };
-        let mut sending = Self {
-            transfer,
-            tx_queue,
-            dispositions,
-            rest,
-            didadit: DidaditSession::new_sender(placeholder_info),
-            didadit_tx_idx: idx,
-            didadit_handshook: false,
-        };
-
-        let actions = sending.begin_didadit_tx_for_current();
+        let (didadit, actions) = sender_for(&tx_queue[first]);
+        let sending =
+            Self { transfer, tx_queue, dispositions, rest, didadit, didadit_tx_idx: first };
         (sending, actions)
     }
+}
 
-    /// Set up a `DidaditSession::new_sender` for the message at the
-    /// current TX index, run the initial handshake, and return actions.
-    fn begin_didadit_tx_for_current(&mut self) -> Vec<FwdAction> {
-        let entry = &self.tx_queue[self.didadit_tx_idx];
-        let body = &entry.wire;
-        let digest = <md5::Md5 as md5::Digest>::digest(body);
-        let md5_hex = format!("{digest:x}");
-
-        let info = InfoFields {
-            filename: entry.proposal.bid.clone(),
-            file_size: body.len() as u64,
-            file_md5: md5_hex,
-            file_date: u64::try_from(entry.created.as_second()).ok(),
-            protocol_version: 1,
-        };
-
-        let mut session = DidaditSession::new_sender(info);
-        session.on_connected();
-        self.didadit_handshook = true;
-
-        let actions = drain_didadit_actions(&mut session);
-        self.didadit = session;
-        actions
-    }
-
+impl SendingBodies {
     fn process_data(mut self, data: &[u8]) -> (Vec<FwdAction>, Transition) {
         self.didadit.receive_bytes(data);
         let mut fwd_actions = Vec::new();
@@ -641,7 +620,8 @@ impl SendingBodies {
                             find_next_accepted_tx(&self.dispositions, self.didadit_tx_idx + 1)
                         {
                             self.didadit_tx_idx = next_idx;
-                            let more = self.begin_didadit_tx_for_current();
+                            let (session, more) = sender_for(&self.tx_queue[next_idx]);
+                            self.didadit = session;
                             fwd_actions.extend(more);
                             return (
                                 fwd_actions,
@@ -922,7 +902,6 @@ impl std::fmt::Debug for SendingBodies {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SendingBodies")
             .field("didadit_tx_idx", &self.didadit_tx_idx)
-            .field("didadit_handshook", &self.didadit_handshook)
             .finish_non_exhaustive()
     }
 }
@@ -1981,6 +1960,20 @@ mod tests {
             }
             _ => panic!("expected AwaitingFs"),
         }
+    }
+
+    #[test]
+    fn a_partner_accepting_fewer_than_we_proposed_takes_its_turn_without_a_panic() {
+        // FS --+ for a two-message batch passed the accepted check on
+        // three dispositions and then expected one among two.
+        let e1 = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"msg1");
+        let e2 = make_tx_entry(message::Id(2), "W1AW", "BID2", b"msg2");
+        let session = AwaitingSid::new_outgoing(&partner(), vec![e1, e2]);
+        session.on_connected();
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), DIDADIT_SID);
+        let (actions, next) = step_line(expect_line(next), "FS --+");
+        assert_eq!(actions, vec![]);
+        assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))), "{next:?}");
     }
 
     #[test]
