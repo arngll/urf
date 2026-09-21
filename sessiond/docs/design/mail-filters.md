@@ -21,14 +21,18 @@ subject, its body and its length.
   or `*` for any, patterns for from, at, to and bid, where an empty
   pattern means any, and a length.
 - **Refusals** outright: all bulletins, or anything addressed to `WP`.
+- **The sender's callsign** is checked: a message whose sender is not
+  a callsign (up to six letters and digits) is refused, unless the
+  operator has said not to check (`dont_check_from_call`).
 
 ## The decision
 
 In this order, and the first that answers decides:
 
 1. What the operator refuses outright is refused: a bulletin when
-   bulletins are refused, and a message to `WP` when White Pages
-   bulletins are refused.
+   bulletins are refused, a message to `WP` when White Pages
+   bulletins are refused, and a message whose sender is not a
+   callsign unless the operator has turned that check off.
 2. The first rule that matches the message decides, unless it says
    accept, which means the rest of the rules have nothing to say.
 3. A refusing pattern on from, to, at or bid refuses it.

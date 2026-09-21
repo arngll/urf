@@ -8,6 +8,7 @@ use wildmatch::WildMatch;
 
 use crate::types::config::{FbbFilterConfig, FilterResult, MailFilterConfig};
 use crate::types::message;
+use crate::types::station;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Message<'a> {
@@ -65,6 +66,7 @@ impl MailFilterConfig {
     fn refuses(&self, message: &Message<'_>) -> bool {
         (self.refuse_bulls && message.kind == message::Type::Bulletin)
             || (self.filter_wp_bulls && message.to.eq_ignore_ascii_case("WP"))
+            || (!self.dont_check_from_call && station::Callsign::new(message.from).is_err())
     }
 
     fn by_rule(&self, message: &Message<'_>) -> Option<FilterResult> {
@@ -142,6 +144,23 @@ mod tests {
             assert_eq!(config.what_to_do(&message()), FilterResult::Reject, "{field}");
         }
         assert_eq!(MailFilterConfig::default().what_to_do(&message()), FilterResult::Accept);
+    }
+
+    #[test]
+    fn a_sender_that_is_not_a_callsign_is_refused_unless_the_operator_says_not_to_check() {
+        let checking = MailFilterConfig::default();
+        for from in ["N7LEM@W1AW", "", "JOHN.DOE", "TOOLONGCALL"] {
+            let message = Message { from, ..message() };
+            assert_eq!(checking.what_to_do(&message), FilterResult::Reject, "{from:?}");
+        }
+        assert_eq!(
+            checking.what_to_do(&Message { from: "SYSOP", ..message() }),
+            FilterResult::Accept
+        );
+        let not_checking =
+            MailFilterConfig { dont_check_from_call: true, ..MailFilterConfig::default() };
+        let message = Message { from: "JOHN.DOE", ..message() };
+        assert_eq!(not_checking.what_to_do(&message), FilterResult::Accept);
     }
 
     #[test]
