@@ -258,7 +258,7 @@ where
                         let headers = messages.list_bulletins(category, message::Id(0), 10000)?;
                         let mut out = String::new();
                         for (article_num, h) in (1usize..).zip(headers.iter()) {
-                            if h.id >= lo && h.id <= hi {
+                            if (lo..=hi).contains(&article_num) {
                                 let line = article::format_xover_line(h, article_num, &node_id_str);
                                 out.push_str(&line);
                                 out.push('\n');

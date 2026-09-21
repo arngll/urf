@@ -46,7 +46,10 @@ pub enum Response {
     /// Fetch an article (caller retrieves and formats).
     FetchArticle { msg_id: message::Id, parts: ArticleParts, article_num: usize },
     /// Fetch XOVER data for a range.
-    FetchXover { category: String, low: message::Id, high: message::Id },
+    /// Fetch the overview of the articles numbered `low..=high` in
+    /// the selected group; the numbers are the group's, as GROUP
+    /// reported them, not message ids.
+    FetchXover { category: String, low: usize, high: usize },
     /// Post a bulletin message.
     PostMessage { category: String, subject: String, body: String, from: String },
     /// List active groups.
@@ -262,20 +265,16 @@ impl Session {
         };
 
         // Parse range: "1-10" or "1-" or just "1"
-        let (low, high) = if range.contains('-') {
-            let parts: Vec<&str> = range.split('-').collect();
-            let lo: message::Id = parts[0].parse().unwrap_or(message::Id(0));
-            let hi: message::Id = if parts.len() > 1 && !parts[1].is_empty() {
-                parts[1].parse().unwrap_or(message::Id(u32::MAX))
-            } else {
-                message::Id(u32::MAX)
-            };
-            (lo, hi)
-        } else if range.is_empty() {
-            (message::Id(0), message::Id(u32::MAX))
-        } else {
-            let n: message::Id = range.parse().unwrap_or(message::Id(0));
-            (n, n)
+        let (low, high) = match range.split_once('-') {
+            Some((lo, hi)) => (
+                lo.parse().unwrap_or(0),
+                if hi.is_empty() { usize::MAX } else { hi.parse().unwrap_or(usize::MAX) },
+            ),
+            None if range.is_empty() => (0, usize::MAX),
+            None => {
+                let n = range.parse().unwrap_or(0);
+                (n, n)
+            }
         };
 
         vec![Response::FetchXover { category, low, high }]
@@ -584,8 +583,7 @@ mod tests {
         match &actions[0] {
             Response::FetchXover { category, low, high } => {
                 assert_eq!(category, "WX");
-                assert_eq!(*low, message::Id(1));
-                assert_eq!(*high, message::Id(10));
+                assert_eq!((*low, *high), (1, 10));
             }
             _ => panic!("expected FetchXover"),
         }
@@ -597,8 +595,7 @@ mod tests {
         let actions = session.process_line("XOVER 5-");
         match &actions[0] {
             Response::FetchXover { low, high, .. } => {
-                assert_eq!(*low, message::Id(5));
-                assert_eq!(*high, message::Id(u32::MAX));
+                assert_eq!((*low, *high), (5, usize::MAX));
             }
             _ => panic!("expected FetchXover"),
         }
