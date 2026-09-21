@@ -5,7 +5,8 @@
 //! [`Bbs`] orchestrates BBS operations on the model (message and profile
 //! stores).  Methods take parsed, validated arguments and return structured
 //! data.  The controller is unaware of the UI medium; formatting and
-//! command parsing are the responsibility of [`super::Ui`] implementations.
+//! command parsing are the responsibility of the UIs, [`super::TextUi`]
+//! and the webmail.
 
 use crate::core::services::forward::{ForwardError, ForwardHandle};
 use crate::mail::BbsConfig;

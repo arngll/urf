@@ -86,8 +86,6 @@ const STEP_LIMIT: usize = 64;
 
 impl CommandStack {
     /// Create a new command stack from an ordered list of parsers.
-    ///
-    /// The last parser should be a fallback that handles unknown commands.
     pub fn new(parsers: Vec<Box<dyn CommandParser>>) -> Self {
         Self { parsers, steps: 0, stopped: false, depth: 0 }
     }

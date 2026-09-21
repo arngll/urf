@@ -7,8 +7,7 @@
 //! Provides two layers of abstraction:
 //!
 //! - [`State`] — per-connection state (callsign, sysop, idle timeout,
-//!   session-local parameters). Used directly by SSH and HTTP transports
-//!   that manage their own IO.
+//!   session-local parameters).
 //!
 //! - [`Session`] — a unified command/mode state machine driving a
 //!   [`Tty`]. Owns a [`State`], a [`Maker`](mode::Maker) for machinery
@@ -751,7 +750,7 @@ mod tests {
         Session::new(io.take_tty(), state, ts.maker(), ts.app_modes(), mode::Next::Node)
     }
 
-    /// The property the split exists for, which `TtyIo` could not
+    /// The property the split exists for, which `Tty` could not
     /// have: a clone of the writer reaches the session while the
     /// session is blocked reading.  An offered call needs it
     /// (usrv-vpx.4).

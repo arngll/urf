@@ -362,8 +362,6 @@ anywhere else.
 - **Print** renders the value, or the innermost diagnostic, then the
   prompt.  A command with no value prints nothing.
 
-A word no definitions list has still goes to the hand-written
-parsers, so the stack is migrated one parser at a time (usrv-6dh.5).
 Each definition is a help entry, `L[IST]` under its category with its
 `help` text, in the format the stack already assembles.
 
@@ -410,16 +408,16 @@ stopped after 64 lines`.  `end` outside a definition is refused.
   up, one definitions list or the stack, and answers `Named`: a
   command or an abbreviation.
 - `apps::command::eval`: `Evaluated { value, control }`, `Control`
-  (`Stay`, `Exit`, `Transition`, `Run(Expansion)`), and `Operation`,
-  what a parser registers per command.
+  (`Stay`, `Exit`, `Transition`, `Run(Expansion)`), and `Signature`,
+  what a command set declares per command.
 - `apps::command::macros`: `Definition` (a `def` in progress),
   `Macro`, `Macros`, and `Expansion`'s scope.
 - `apps::node::command::CommandStack`: `run` reads and evaluates a
   line; `dispatch` prints; a body runs with its scope pushed above
   every parser and popped after.
 - `apps::node::definitions_parser::DefinitionsParser`: a
-  `CommandParser` over a definitions list and an operation per
-  command.  `apps::node::macro_parser::MacroParser`: the session's
+  `CommandParser` over a definitions list and the command set bound
+  to it.  `apps::node::macro_parser::MacroParser`: the session's
   macros as a parser.
 - The node's commands, each a definitions file under
   `src/apps/node/definitions/` bound to a command set beside it:

@@ -11,7 +11,7 @@
 //! and theirs is the line that brought us here.  What remains is the
 //! proposal and receive loop, which
 //! [`fbb_receive`](crate::apps::fbb_receive) already speaks over its own
-//! [`FbbIo`]; this module is the bridge from a session's [`Io`] to it.
+//! [`FbbIo`]; this module is the bridge from a session's [`Tty`] to it.
 //!
 //! The same protocol over TCP is [`relay`](crate::apps::relay), which
 //! authenticates a caller first.  A session already knows who called.
@@ -27,7 +27,7 @@ use crate::mail::fbb::sid::SidFlags;
 use super::{MailHandles, Mode, Next};
 use async_trait::async_trait;
 
-/// A session's [`Io`] seen as an [`FbbIo`].
+/// A session's [`Tty`] seen as an [`FbbIo`].
 ///
 /// Reads raw; the FBB loop frames lines itself.  A forwarding partner
 /// is not a terminal: its bytes must not be echoed, and a 0x15 or 0x17

@@ -11,10 +11,6 @@
 //! IO loop sends each response to the user without the TextUi knowing
 //! how IO works.
 //!
-//! The winnow parser does **direct dispatch**: when it recognizes a
-//! command token it immediately calls the controller method, formats
-//! the result, and pushes responses.  No intermediate `Command` enum.
-//!
 //! This is the same pattern as [`bbs::TextUi`](crate::apps::bbs::TextUi).
 
 use crate::types::station;
@@ -55,17 +51,6 @@ pub enum Collected {
     Done(Vec<Response>),
 }
 
-/// Node command text UI.
-///
-/// Design: [composable-commands](/docs/design/composable-commands.md)
-///
-/// Wraps a [`CommandStack`](super::command::CommandStack) of composable
-/// parsers with decomposed handles for sysop authentication.  Each
-/// call to [`process_line`](Self::process_line) parses one line through
-/// the stack and returns `Vec<Response>` for the mode to send to IO.
-///
-/// PASSWORD is handled directly (it modifies `UiState`).  All other
-/// commands dispatch through the stack.
 /// The text UI's own commands: HELP and ?, which need the whole stack,
 /// and PASSWORD, which changes the UI's state.
 const OWN: &str = include_str!("definitions/ui.kdl");
@@ -112,6 +97,17 @@ impl crate::apps::command::eval::Bound for UiCommands {
     }
 }
 
+/// Node command text UI.
+///
+/// Design: [composable-commands](/docs/design/composable-commands.md)
+///
+/// Wraps a [`CommandStack`](super::command::CommandStack) of composable
+/// parsers with decomposed handles for sysop authentication.  Each
+/// call to [`process_line`](Self::process_line) parses one line through
+/// the stack and returns `Vec<Response>` for the mode to send to IO.
+///
+/// PASSWORD is handled directly (it modifies `UiState`).  All other
+/// commands dispatch through the stack.
 pub struct TextUi {
     /// Decomposed handles for sysop challenge/password and parser construction.
     config: &'static station::Config,

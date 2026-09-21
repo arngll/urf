@@ -20,12 +20,12 @@
   - Methods take parsed, validated arguments; return structured data.
   - Unaware of UI medium (text vs HTML).
   - No `handle_line()`, no `EngineCommand` enum.
-- **View**: `bbs::Ui` trait — medium-specific parse + render.
+- **View**: medium-specific parse + render.
   - `bbs::TextUi`: interactive REPL: the FBB set as definitions on a
     command stack (`docs/design/command-definitions.md`), each an
     operation over the controller; SEND and HELP are the UI's own
     list, read first; text rendering.
-  - `bbs::WebUi`: HTTP request parsing, Bbs method calls, HTML rendering.
+  - `apps::webmail`: HTTP request parsing, HTML rendering.
   - All BBS operations go through Bbs controller — no direct store bypass.
 
 ## Parse, Don't Validate — Applied to Arguments
@@ -39,6 +39,6 @@
 
 ## Code Locations
 
-- Controller: `apps/src/bbs/mod.rs` for `bbs::Bbs`
-- Views: `bbs::TextUi`, `bbs::WebUi`
+- Controller: `src/apps/bbs/controller.rs` for `bbs::Bbs`
+- Views: `bbs::TextUi` (`src/apps/bbs/mod.rs`), `apps::webmail`
 - `mail` crate retains only domain logic: forwarding, routing, filters, WP parsing

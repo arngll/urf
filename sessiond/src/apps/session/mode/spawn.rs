@@ -3,7 +3,7 @@
 //! Spawn mode: run an external command as a session mode.
 //!
 //! Spawns a child process with piped stdin/stdout, bridging IO
-//! through the session's [`Io`](super::Io) interface.  The child
+//! through the session's [`Tty`](crate::apps::tty::Tty).  The child
 //! receives caller identity via environment variables.
 //!
 //! The session remains in cooked mode: the TTY handles line editing

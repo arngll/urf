@@ -38,7 +38,7 @@ returning to the node command loop.  This has several consequences:
 
 A `Session` is a thin lifecycle container.  It owns:
 
-- **IO** — the transport adapter (`impl Io`).
+- **IO** — the transport adapter (`Tty`).
 - **State** — per-session metadata (callsign, sysop flag, idle
   timeout, listen mask, paclen, session key).
 - **Mode cache** — a map of cached `Box<dyn Mode>` objects,
@@ -80,7 +80,7 @@ trait Mode: Send {
     /// Returns `Some(next)` to switch, or `None` to disconnect.
     async fn run(
         &mut self,
-        io: &mut dyn Io,
+        tty: &mut Tty,
         state: &mut State,
     ) -> Option<Next>;
 
@@ -92,7 +92,7 @@ trait Mode: Send {
     /// even if the body is empty.  This prevents a new mode
     /// from silently inheriting a no-op when it should have
     /// handled cleanup.
-    fn suspend(&mut self, io: &mut dyn Io);
+    fn suspend(&mut self, tty: &mut Tty);
 }
 ```
 
@@ -103,7 +103,7 @@ bytes back into IO via `unread`, releases resources, etc.
 
 `suspend` has no default implementation.  Every mode must implement
 it explicitly, even if the body is empty (`fn suspend(&mut self,
-_io: &mut dyn Io) {}`).  This forces each mode author to consider
+_tty: &mut Tty) {}`).  This forces each mode author to consider
 cleanup requirements rather than silently inheriting a no-op.
 
 ### Mode cache: the mode IS the state
@@ -284,7 +284,7 @@ The BBS is the *reference* for this pattern.  `Bbs` (controller) is
 IO-unaware, receives only its 4 dependencies, and returns structured
 data.  `TextUi` wraps `Bbs`, owns parsing, and produces `Response`
 values.  `BbsMode` wraps `TextUi`, implements `Mode`, and handles
-IO via the session's `Io` trait.
+IO via the session's `Tty`.
 
 Node mode should follow the same layering:
 - A controller with query/action methods on station state (no IO).
@@ -379,11 +379,11 @@ is not reimplemented per mode.
 
 ## IO and mode transitions
 
-The `Io` trait provides an `unread` method for pushing unconsumed
+`Tty` provides an `unread` method for pushing unconsumed
 bytes back into the input stream:
 
 ```rust
-trait Io: Send {
+impl Tty {
     fn read_line(&mut self) -> ...;
     fn send(&mut self, text: &str) -> ...;
     fn send_raw(&mut self, bytes: &[u8]) -> ...;
@@ -408,15 +408,6 @@ SID and transitions to a binary mode (FbbMailRelay), its `suspend`
 method pushes unconsumed bytes back via `unread`.  The next mode
 reads them naturally — no `Vec<u8>` passed between
 modes.
-
-Implementation varies by transport.  For `Framed`-based IO
-(telnet's `FramedRead`/`FramedWrite`, relay's `Framed<TcpStream,
-LinesCodec>`), `Framed::into_parts()` / `from_parts()` already
-preserves buffered data across codec switches — the `unread`
-implementation can prepend to the `FramedParts::read_buf`.  For
-other transports, a `BytesMut` prepend buffer drained before
-reading from the underlying stream.  The `Io` trait abstracts
-over both.
 
 ## Key design points
 
@@ -492,7 +483,7 @@ with `core::session::Info` (`local`/`remote` endpoints) and
 `Maker::place_call` awaited the engine's `Connect` with nothing
 reading the terminal, so an operator who mistyped a callsign waited
 out the engine's whole retry schedule with no way out but dropping the
-session.  It now takes the session's `Io` and races the connect
+session.  It now takes the session's `Tty` and races the connect
 against a watch for the interrupt byte, 0x03: the first to finish
 decides.  On the interrupt the attempt is dropped, which ends the
 `Connect` call and with it the link the engine was placing, the
@@ -508,7 +499,7 @@ the connect, so an engine that answers at once is never made to wait
 and nothing typed ahead is touched.  What the watch has read lives
 outside it, in the caller, since a future that loses a race is
 dropped where it stands: whoever wins, those bytes go back with
-`unread` and nothing the operator sent is lost.  `TtyIo` brings the
+`unread` and nothing the operator sent is lost.  `Tty` brings the
 terminal to the mode the session asked for at the next read *or*
 write, so the notice is written as any other line is and the line
 ending is converted (usrv-5zx).
