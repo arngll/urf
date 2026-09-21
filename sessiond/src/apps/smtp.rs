@@ -475,23 +475,22 @@ where
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_millis();
+                let body = bytes::Bytes::copy_from_slice(body.as_bytes());
                 let mut succeeded = 0u32;
                 let mut failed_recipients = Vec::new();
                 for (idx, recipient) in to.iter().enumerate() {
                     let bid = format!("{node_id_str}_SMTP_{timestamp}_{idx}");
-                    if let Err(e) = fwd
-                        .receive_message(
-                            message::Type::Personal,
-                            from.clone(),
-                            recipient.clone(),
-                            String::new(),
-                            bid,
-                            subject.clone(),
-                            body.as_bytes().to_vec(),
-                            Vec::new(),
-                        )
-                        .await
-                    {
+                    let delivery = crate::mail::Delivery {
+                        msg_type: message::Type::Personal,
+                        from: from.clone(),
+                        to: recipient.clone(),
+                        at_bbs: String::new(),
+                        bid,
+                        subject: subject.clone(),
+                        body: body.clone(),
+                        attachments: Vec::new(),
+                    };
+                    if let Err(e) = fwd.receive_message(delivery).await {
                         log::error!("SMTP: failed to forward message to {recipient}: {e}");
                         failed_recipients.push(recipient.as_str());
                     } else {

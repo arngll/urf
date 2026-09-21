@@ -16,6 +16,7 @@
 
 use jiff::Timestamp;
 
+use crate::mail::Delivery;
 use crate::mail::fbb::bodies::Bodies;
 use crate::mail::fbb::proposal::{self, Checksum, Disposition, Proposal};
 use crate::mail::fbb::sid::{self, SidFlags};
@@ -36,16 +37,7 @@ pub enum FwdAction {
     /// Send raw data to the remote end.
     Send(Vec<u8>),
     /// Store a received message.
-    StoreMessage {
-        msg_type: message::Type,
-        from: String,
-        to: String,
-        at_bbs: String,
-        bid: String,
-        subject: String,
-        body: Vec<u8>,
-        attachments: Vec<(String, String, Vec<u8>)>,
-    },
+    StoreMessage(Delivery),
     /// Mark a message as forwarded.
     MarkForwarded { msg_id: message::Id },
     /// Protocol error.
@@ -696,18 +688,7 @@ impl ReceivingBodies {
             buf.drain(..consumed);
 
             let stored = match self.rx_proposals.get(self.rx_index) {
-                Some(prop) => {
-                    bodies.unpack(prop, title, &raw_body).map(|received| FwdAction::StoreMessage {
-                        msg_type: received.msg_type,
-                        from: received.from,
-                        to: received.to,
-                        at_bbs: received.at_bbs,
-                        bid: received.bid,
-                        subject: received.subject,
-                        body: received.body,
-                        attachments: received.attachments,
-                    })
-                }
+                Some(prop) => bodies.unpack(prop, title, &raw_body).map(FwdAction::StoreMessage),
                 None => Err("unexpected body data".into()),
             };
             match stored {
@@ -753,16 +734,16 @@ impl ReceivingBodies {
                     DidaditAction::TransferComplete { .. } => {
                         if self.rx_index < self.rx_proposals.len() {
                             let prop = &self.rx_proposals[self.rx_index];
-                            fwd_actions.push(FwdAction::StoreMessage {
+                            fwd_actions.push(FwdAction::StoreMessage(Delivery {
                                 msg_type: prop.msg_type,
                                 from: prop.from.clone(),
                                 to: prop.to.clone(),
                                 at_bbs: prop.at_bbs.clone(),
                                 bid: prop.bid.clone(),
                                 subject: prop.bid.clone(),
-                                body: std::mem::take(didadit_rx_body),
+                                body: bytes::Bytes::from(std::mem::take(didadit_rx_body)),
                                 attachments: Vec::new(),
-                            });
+                            }));
                         }
 
                         self.rx_index += 1;
@@ -1189,16 +1170,16 @@ mod tests {
         assert_eq!(
             actions,
             vec![
-                FwdAction::StoreMessage {
+                FwdAction::StoreMessage(Delivery {
                     msg_type: message::Type::Personal,
                     from: "VK2DOT".into(),
                     to: "N7LEM".into(),
                     at_bbs: "NOAM".into(),
                     bid: "BID456".into(),
                     subject: "BID456".into(),
-                    body: b"Hello world".to_vec(),
+                    body: bytes::Bytes::from_static(b"Hello world"),
                     attachments: vec![],
-                },
+                }),
                 FwdAction::Send(b"FF\r".to_vec()),
             ]
         );
@@ -1369,13 +1350,15 @@ mod tests {
 
         assert_eq!(actions.len(), 2);
         match &actions[0] {
-            FwdAction::StoreMessage { msg_type, from, to, bid, subject, body, .. } => {
+            FwdAction::StoreMessage(Delivery {
+                msg_type, from, to, bid, subject, body, ..
+            }) => {
                 assert_eq!(*msg_type, message::Type::Personal);
                 assert_eq!(from, "W1AW");
                 assert_eq!(to, "N7LEM");
                 assert_eq!(bid, "BID_RX");
                 assert_eq!(subject, "Test B2 Message");
-                assert_eq!(body, b"Hello");
+                assert_eq!(body, "Hello");
             }
             other => panic!("expected StoreMessage, got {:?}", other),
         }
@@ -1410,16 +1393,16 @@ mod tests {
 
         assert_eq!(
             actions[0],
-            FwdAction::StoreMessage {
+            FwdAction::StoreMessage(Delivery {
                 msg_type: message::Type::Personal,
                 from: "VK2DOT".into(),
                 to: "N7LEM".into(),
                 at_bbs: "NOAM".into(),
                 bid: "BID456".into(),
                 subject: "Fifth try".into(),
-                body: b"plain body".to_vec(),
+                body: bytes::Bytes::from_static(b"plain body"),
                 attachments: Vec::new(),
-            }
+            })
         );
     }
 
@@ -1435,16 +1418,16 @@ mod tests {
     }
 
     fn stored(bid: &str, subject: &str, body: &[u8]) -> FwdAction {
-        FwdAction::StoreMessage {
+        FwdAction::StoreMessage(Delivery {
             msg_type: message::Type::Personal,
             from: "VK2DOT".into(),
             to: "N7LEM".into(),
             at_bbs: "NOAM".into(),
             bid: bid.into(),
             subject: subject.into(),
-            body: body.to_vec(),
+            body: bytes::Bytes::copy_from_slice(body),
             attachments: Vec::new(),
-        }
+        })
     }
 
     #[test]
@@ -2192,8 +2175,8 @@ mod tests {
                         let bp = phase_slot.take().expect("phase consumed twice");
                         let (fwd, outcome) = bp.process_data(&mut d.to_vec());
                         for fa in &fwd {
-                            if let FwdAction::StoreMessage { bid, body, .. } = fa {
-                                stored.push((bid.clone(), body.clone()));
+                            if let FwdAction::StoreMessage(delivery) = fa {
+                                stored.push((delivery.bid.clone(), delivery.body.to_vec()));
                             }
                         }
                         let reply = collect_sends(&fwd);
@@ -2330,8 +2313,8 @@ mod tests {
             let (fwd, outcome) = rx_bp.process_data(&mut pending_for_rx.to_vec());
             pending_for_rx.clear();
             for a in &fwd {
-                if let FwdAction::StoreMessage { bid, body, .. } = a {
-                    stored.push((bid.clone(), body.clone()));
+                if let FwdAction::StoreMessage(delivery) = a {
+                    stored.push((delivery.bid.clone(), delivery.body.to_vec()));
                 }
             }
             let reply_bytes = collect_sends(&fwd);

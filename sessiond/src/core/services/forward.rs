@@ -8,9 +8,9 @@
 
 use tokio::sync::{mpsc, oneshot};
 
-use crate::mail::Rejection;
 use crate::mail::fbb::proposal::{Disposition, Proposal};
 use crate::mail::fbb::sid::Offer;
+use crate::mail::{Delivery, Rejection};
 use crate::types::{config::ForwardRemoteConfig, message, station};
 
 /// Channel capacity for forward commands.
@@ -21,14 +21,7 @@ pub const FORWARD_CMD_CAPACITY: usize = 64;
 pub enum ForwardCommand {
     /// Receive a message from a forward partner and store it.
     ReceiveMessage {
-        msg_type: message::Type,
-        from: String,
-        to: String,
-        at_bbs: String,
-        bid: String,
-        subject: String,
-        body: Vec<u8>,
-        attachments: Vec<(String, String, Vec<u8>)>,
+        delivery: Delivery,
         reply: oneshot::Sender<Result<message::Id, Rejection>>,
     },
     /// Decide which of a partner's proposals to accept.
@@ -121,31 +114,10 @@ impl ForwardHandle {
     }
 
     /// Receive a forwarded message from a remote station.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn receive_message(
-        &self,
-        msg_type: message::Type,
-        from: String,
-        to: String,
-        at_bbs: String,
-        bid: String,
-        subject: String,
-        body: Vec<u8>,
-        attachments: Vec<(String, String, Vec<u8>)>,
-    ) -> Result<message::Id, ForwardError> {
+    pub async fn receive_message(&self, delivery: Delivery) -> Result<message::Id, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
-            .send(ForwardCommand::ReceiveMessage {
-                msg_type,
-                from,
-                to,
-                at_bbs,
-                bid,
-                subject,
-                body,
-                attachments,
-                reply: reply_tx,
-            })
+            .send(ForwardCommand::ReceiveMessage { delivery, reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
         reply_rx.await.map_err(|_| ForwardError::Gone)?.map_err(ForwardError::Rejected)

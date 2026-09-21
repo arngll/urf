@@ -17,6 +17,7 @@ use crate::mail::filters;
 use crate::mail::housekeeping::{self, HousekeepingConfig, HousekeepingResult};
 use crate::mail::routing;
 use crate::mail::session::TxEntry;
+use crate::mail::{Attachment, Delivery};
 use crate::store::{StoreError, message as message_store, profile, wp};
 use crate::types::config::{FilterResult, ForwardRemoteConfig, MailFilterConfig};
 use crate::types::duration::friendly;
@@ -293,29 +294,21 @@ impl ForwardEngine {
 
     /// Receive a message from a forward partner. Creates it in the store.
     /// Returns the new message ID, or an error string (e.g., BID duplicate, rejected by filter).
-    #[allow(clippy::too_many_arguments)]
     pub fn receive_message(
         &self,
-        msg_type: message::Type,
-        from: &str,
-        to: &str,
-        at_bbs: &str,
-        bid: &str,
-        subject: &str,
-        body: &[u8],
-        attachments: &[(String, String, Vec<u8>)],
+        delivery: Delivery,
         store: &message_store::Handle,
     ) -> Result<message::Id, Rejection> {
-        // Apply message filters to inbound forwarded messages
-        let body_str_for_filter = String::from_utf8_lossy(body);
+        let Delivery { msg_type, from, to, at_bbs, bid, subject, body, attachments } = delivery;
+        let body_text = String::from_utf8_lossy(&body);
         let filter_result = self.filters.what_to_do(&filters::Message {
             kind: msg_type,
-            from,
-            to,
-            at: at_bbs,
-            bid,
-            subject,
-            body: &body_str_for_filter,
+            from: &from,
+            to: &to,
+            at: &at_bbs,
+            bid: &bid,
+            subject: &subject,
+            body: &body_text,
             length: body.len(),
         });
 
@@ -333,44 +326,30 @@ impl ForwardEngine {
             false
         };
 
-        let att_descriptors: Vec<message::Attachment> = attachments
-            .iter()
-            .map(|(name, content_type, data)| message::Attachment {
-                name: name.clone(),
-                content_type: if content_type.is_empty() {
-                    "application/octet-stream".into()
-                } else {
-                    content_type.clone()
-                },
-                size: data.len(),
-            })
-            .collect();
-
         let header = message::Header {
             id: message::Id(0),
             msg_type,
             from: from.to_ascii_uppercase(),
             to: to.to_ascii_uppercase(),
             at: at_bbs.to_ascii_uppercase(),
-            bid: bid.to_string(),
-            subject: subject.to_string(),
+            bid,
+            subject,
             body_length: body.len(),
             created: now,
             read_at: None,
             forwarded_at: None,
-            attachments: att_descriptors,
+            attachments: attachments.iter().map(Attachment::descriptor).collect(),
             read: false,
             killed: false,
             held,
             delivered: false,
         };
 
-        let body_str = String::from_utf8_lossy(body);
         let id = if attachments.is_empty() {
-            store.create_message(header.clone(), &body_str)?
+            store.create_message(header.clone(), &body_text)?
         } else {
-            let att_data: Vec<Vec<u8>> = attachments.iter().map(|(_, _, d)| d.clone()).collect();
-            store.create_message_with_attachments(header.clone(), &body_str, &att_data)?
+            let data: Vec<Vec<u8>> = attachments.iter().map(|a| a.data.to_vec()).collect();
+            store.create_message_with_attachments(header.clone(), &body_text, &data)?
         };
         if held {
             let (notice, text) = self.sysop.held(id, &header, now);
@@ -620,6 +599,27 @@ mod tests {
         }
     }
 
+    fn delivery(
+        msg_type: message::Type,
+        from: &str,
+        to: &str,
+        at_bbs: &str,
+        bid: &str,
+        subject: &str,
+        body: &[u8],
+    ) -> Delivery {
+        Delivery {
+            msg_type,
+            from: from.into(),
+            to: to.into(),
+            at_bbs: at_bbs.into(),
+            bid: bid.into(),
+            subject: subject.into(),
+            body: bytes::Bytes::copy_from_slice(body),
+            attachments: Vec::new(),
+        }
+    }
+
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).unwrap()
     }
@@ -820,14 +820,15 @@ mod tests {
 
         let id = engine
             .receive_message(
-                message::Type::Personal,
-                "VK2DOT",
-                "N7LEM",
-                "",
-                "1_VK2DOT",
-                "Offer",
-                b"cheap spam here",
-                &[],
+                delivery(
+                    message::Type::Personal,
+                    "VK2DOT",
+                    "N7LEM",
+                    "",
+                    "1_VK2DOT",
+                    "Offer",
+                    b"cheap spam here",
+                ),
                 &store,
             )
             .unwrap();
@@ -847,14 +848,15 @@ mod tests {
 
         let id = engine
             .receive_message(
-                message::Type::Personal,
-                "VK2DOT",
-                "KZ2X",
-                "",
-                "1_VK2DOT",
-                "Offer",
-                b"cheap spam here",
-                &[],
+                delivery(
+                    message::Type::Personal,
+                    "VK2DOT",
+                    "KZ2X",
+                    "",
+                    "1_VK2DOT",
+                    "Offer",
+                    b"cheap spam here",
+                ),
                 &store,
             )
             .unwrap();
@@ -879,14 +881,15 @@ mod tests {
         let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
         let id = engine
             .receive_message(
-                message::Type::Personal,
-                "VK2DOT",
-                "N7LEM",
-                "NOAM",
-                "BID123",
-                "Hello",
-                b"Hello world",
-                &[],
+                delivery(
+                    message::Type::Personal,
+                    "VK2DOT",
+                    "N7LEM",
+                    "NOAM",
+                    "BID123",
+                    "Hello",
+                    b"Hello world",
+                ),
                 &store,
             )
             .unwrap();
@@ -905,14 +908,15 @@ mod tests {
         let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
         engine
             .receive_message(
-                message::Type::Bulletin,
-                "VK2DOT",
-                "WX",
-                "WW",
-                "KNOWN",
-                "Weather",
-                b"data",
-                &[],
+                delivery(
+                    message::Type::Bulletin,
+                    "VK2DOT",
+                    "WX",
+                    "WW",
+                    "KNOWN",
+                    "Weather",
+                    b"data",
+                ),
                 &store,
             )
             .unwrap();
@@ -942,28 +946,22 @@ mod tests {
         let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
         engine
             .receive_message(
-                message::Type::Bulletin,
-                "VK2DOT",
-                "WX",
-                "WW",
-                "BID123",
-                "Weather",
-                b"data",
-                &[],
+                delivery(
+                    message::Type::Bulletin,
+                    "VK2DOT",
+                    "WX",
+                    "WW",
+                    "BID123",
+                    "Weather",
+                    b"data",
+                ),
                 &store,
             )
             .unwrap();
 
         // Second message with same BID should fail
         let result = engine.receive_message(
-            message::Type::Bulletin,
-            "VK2DOT",
-            "WX",
-            "WW",
-            "BID123",
-            "Weather2",
-            b"data2",
-            &[],
+            delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "BID123", "Weather2", b"data2"),
             &store,
         );
         assert_eq!(result, Err(Rejection::DuplicateBid("BID123".to_owned())));

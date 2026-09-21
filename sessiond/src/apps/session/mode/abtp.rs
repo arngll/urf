@@ -161,21 +161,7 @@ impl AbtpMode {
         body: Vec<u8>,
     ) -> Result<(), String> {
         let bid = envelope.bid.clone();
-        match self
-            .mail
-            .forward
-            .receive_message(
-                envelope.msg_type,
-                envelope.from.clone(),
-                envelope.to.clone(),
-                envelope.at.clone(),
-                envelope.bid.clone(),
-                envelope.subject.clone(),
-                body,
-                Vec::new(),
-            )
-            .await
-        {
+        match self.mail.forward.receive_message(envelope.delivery(body.into())).await {
             Ok(msg_id) => {
                 info!(
                     "ABTP {remote}: stored message #{msg_id} from {} to {} (bid={bid})",

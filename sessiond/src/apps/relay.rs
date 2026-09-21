@@ -540,9 +540,9 @@ mod tests {
                     ForwardCommand::Dispositions { reply, .. } => {
                         let _ = reply.send(vec![Disposition::Accept]);
                     }
-                    ForwardCommand::ReceiveMessage { body, reply, .. } => {
+                    ForwardCommand::ReceiveMessage { delivery, reply } => {
                         let _ = reply.send(Ok(message::Id(2)));
-                        bodies.push(body);
+                        bodies.push(delivery.body.to_vec());
                     }
                     other => panic!("unexpected {other:?}"),
                 }

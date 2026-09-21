@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 
+use bytes::Bytes;
 use jiff::Timestamp;
 
 use crate::mail::fbb::b2;
 use crate::mail::fbb::lzhuf::{self, Framing};
 use crate::mail::fbb::proposal::{Proposal, ProposalFormat};
-use crate::types::message;
+use crate::mail::{Attachment, Delivery};
 
 const LIMIT: usize = 10 * 1024 * 1024;
 
@@ -14,18 +15,6 @@ pub enum Bodies {
     B0,
     B1,
     B2,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Received {
-    pub msg_type: message::Type,
-    pub from: String,
-    pub to: String,
-    pub at_bbs: String,
-    pub bid: String,
-    pub subject: String,
-    pub body: Vec<u8>,
-    pub attachments: Vec<(String, String, Vec<u8>)>,
 }
 
 impl Bodies {
@@ -75,40 +64,40 @@ impl Bodies {
         proposal: &Proposal,
         title: String,
         raw: &[u8],
-    ) -> Result<Received, String> {
+    ) -> Result<Delivery, String> {
         match proposal.format {
             ProposalFormat::Encapsulated => {
                 let em = lzhuf::decompress(raw, Framing::B1, LIMIT)
                     .map_err(|e| format!("B2 decompress failed: {e}"))?;
                 let (header, body, files) =
                     b2::parse_b2_message(&em).map_err(|e| format!("B2 EM parse failed: {e}"))?;
-                Ok(Received {
+                Ok(Delivery {
                     msg_type: header.msg_type,
                     from: header.from,
                     to: header.to,
                     at_bbs: String::new(),
                     bid: header.mid,
                     subject: header.subject,
-                    body,
+                    body: Bytes::from(body),
                     attachments: header
                         .files
                         .into_iter()
                         .zip(files)
-                        .map(|(file, data)| (file.name, String::new(), data))
+                        .map(|(file, data)| Attachment::octet_stream(file.name, data))
                         .collect(),
                 })
             }
             ProposalFormat::Ascii | ProposalFormat::Binary => {
                 let body = lzhuf::decompress(raw, self.framing(), LIMIT)
                     .map_err(|e| format!("decompress failed: {e}"))?;
-                Ok(Received {
+                Ok(Delivery {
                     msg_type: proposal.msg_type,
                     from: proposal.from.clone(),
                     to: proposal.to.clone(),
                     at_bbs: proposal.at_bbs.clone(),
                     bid: proposal.bid.clone(),
                     subject: title,
-                    body,
+                    body: Bytes::from(body),
                     attachments: Vec::new(),
                 })
             }

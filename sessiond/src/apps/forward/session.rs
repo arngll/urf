@@ -344,29 +344,9 @@ async fn dispatch_fwd_actions(
             FwdAction::Send(data) => {
                 l4.send(bytes::Bytes::from(data.clone())).await.map_err(|e| e.to_string())?;
             }
-            FwdAction::StoreMessage {
-                msg_type,
-                from,
-                to,
-                at_bbs,
-                bid,
-                subject,
-                body,
-                attachments,
-            } => {
-                match fwd
-                    .receive_message(
-                        *msg_type,
-                        from.clone(),
-                        to.clone(),
-                        at_bbs.clone(),
-                        bid.clone(),
-                        subject.clone(),
-                        body.clone(),
-                        attachments.clone(),
-                    )
-                    .await
-                {
+            FwdAction::StoreMessage(delivery) => {
+                let (from, to) = (&delivery.from, &delivery.to);
+                match fwd.receive_message(delivery.clone()).await {
                     Ok(msg_id) => {
                         log::info!(
                             "Forward[{remote}]: stored message #{msg_id} from {from} to {to}",
@@ -413,9 +393,9 @@ mod tests {
                     ForwardCommand::Dispositions { proposals, reply } => {
                         let _ = reply.send(vec![Disposition::Accept; proposals.len()]);
                     }
-                    ForwardCommand::ReceiveMessage { bid, reply, .. } => {
+                    ForwardCommand::ReceiveMessage { delivery, reply } => {
                         let _ = reply.send(Ok(message::Id(2)));
-                        bids.push(bid);
+                        bids.push(delivery.bid);
                     }
                     other => panic!("unexpected {other:?}"),
                 }

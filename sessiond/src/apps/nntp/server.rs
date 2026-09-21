@@ -234,19 +234,17 @@ where
                         .unwrap_or_default()
                         .as_millis();
                     let bid = format!("{node_id_str}_NNTP_{timestamp}");
-                    if let Err(e) = fwd
-                        .receive_message(
-                            message::Type::Bulletin,
-                            from.clone(),
-                            category.clone(),
-                            String::new(),
-                            bid,
-                            subject.clone(),
-                            body.as_bytes().to_vec(),
-                            Vec::new(),
-                        )
-                        .await
-                    {
+                    let delivery = crate::mail::Delivery {
+                        msg_type: message::Type::Bulletin,
+                        from: from.clone(),
+                        to: category.clone(),
+                        at_bbs: String::new(),
+                        bid,
+                        subject: subject.clone(),
+                        body: bytes::Bytes::copy_from_slice(body.as_bytes()),
+                        attachments: Vec::new(),
+                    };
+                    if let Err(e) = fwd.receive_message(delivery).await {
                         log::error!("NNTP: failed to forward posted article: {e}");
                         framed.get_mut().write_all(b"441 Posting failed - local error\r\n").await?;
                     } else {

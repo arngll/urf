@@ -138,30 +138,13 @@ impl ForwardTask {
     /// Process a single forward command.
     fn process(&mut self, cmd: ForwardCommand) {
         match cmd {
-            ForwardCommand::ReceiveMessage {
-                msg_type,
-                from,
-                to,
-                at_bbs,
-                bid,
-                subject,
-                body,
-                attachments,
-                reply,
-            } => {
-                let result = self.engine.receive_message(
-                    msg_type,
-                    &from,
-                    &to,
-                    &at_bbs,
-                    &bid,
-                    &subject,
-                    &body,
-                    &attachments,
-                    &self.messages,
-                );
+            ForwardCommand::ReceiveMessage { delivery, reply } => {
+                let wp_lookup = self
+                    .wp_enabled
+                    .then(|| (delivery.from.clone(), delivery.to.clone(), delivery.body.clone()));
+                let result = self.engine.receive_message(delivery, &self.messages);
                 if let Ok(msg_id) = &result {
-                    if self.wp_enabled {
+                    if let Some((from, to, body)) = wp_lookup {
                         update_wp_from_message(&self.wp, &from, &to, &body);
                     }
                     self.route(*msg_id);
@@ -516,6 +499,26 @@ mod tests {
         assert_eq!(calls_on_the_first_tick(false).await, None);
     }
 
+    fn delivery(
+        msg_type: message::Type,
+        to: &str,
+        at_bbs: &str,
+        bid: &str,
+        subject: &str,
+        body: &[u8],
+    ) -> crate::mail::Delivery {
+        crate::mail::Delivery {
+            msg_type,
+            from: "VK2DOT".into(),
+            to: to.into(),
+            at_bbs: at_bbs.into(),
+            bid: bid.into(),
+            subject: subject.into(),
+            body: bytes::Bytes::copy_from_slice(body),
+            attachments: Vec::new(),
+        }
+    }
+
     #[tokio::test]
     async fn fwd_receive_message_via_forward_handle() {
         let crate::store::Stores { profiles, wp, hadr: _hadr, mheard: _mheard, messages } =
@@ -526,16 +529,14 @@ mod tests {
             spawn_test_fwd(engine, Default::default(), messages, profiles, wp, cancel.clone());
 
         let result = fwd_handle
-            .receive_message(
+            .receive_message(delivery(
                 message::Type::Personal,
-                "VK2DOT".into(),
-                "N7LEM".into(),
-                "NOAM".into(),
-                "BID999".into(),
-                "Test".into(),
-                b"Hello from forward".to_vec(),
-                Vec::new(),
-            )
+                "N7LEM",
+                "NOAM",
+                "BID999",
+                "Test",
+                b"Hello from forward",
+            ))
             .await;
         assert!(result.is_ok());
 
@@ -609,30 +610,26 @@ mod tests {
             spawn_test_fwd(engine, Default::default(), messages, profiles, wp, cancel.clone());
 
         let result1 = fwd_handle
-            .receive_message(
+            .receive_message(delivery(
                 message::Type::Bulletin,
-                "VK2DOT".into(),
-                "WX".into(),
-                "WW".into(),
-                "DUPBID".into(),
-                "Weather".into(),
-                b"data".to_vec(),
-                Vec::new(),
-            )
+                "WX",
+                "WW",
+                "DUPBID",
+                "Weather",
+                b"data",
+            ))
             .await;
         assert!(result1.is_ok());
 
         let result2 = fwd_handle
-            .receive_message(
+            .receive_message(delivery(
                 message::Type::Bulletin,
-                "VK2DOT".into(),
-                "WX".into(),
-                "WW".into(),
-                "DUPBID".into(),
-                "Weather2".into(),
-                b"data2".to_vec(),
-                Vec::new(),
-            )
+                "WX",
+                "WW",
+                "DUPBID",
+                "Weather2",
+                b"data2",
+            ))
             .await;
         assert_eq!(result2.unwrap_err().to_string(), "forward: duplicate BID: DUPBID");
 

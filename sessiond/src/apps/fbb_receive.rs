@@ -231,29 +231,15 @@ async fn receive_bodies(
             received.body.len(),
         );
 
-        match fwd
-            .receive_message(
-                received.msg_type,
-                received.from.clone(),
-                received.to.clone(),
-                received.at_bbs,
-                received.bid.clone(),
-                received.subject,
-                received.body,
-                received.attachments,
-            )
-            .await
-        {
+        let (from, to, bid) = (received.from.clone(), received.to.clone(), received.bid.clone());
+        match fwd.receive_message(received).await {
             Ok(msg_id) => {
                 log::info!(
-                    "{label}: {remote_call} stored msg #{msg_id} from {} to {} (bid={})",
-                    received.from,
-                    received.to,
-                    received.bid,
+                    "{label}: {remote_call} stored msg #{msg_id} from {from} to {to} (bid={bid})"
                 );
             }
             Err(e) => {
-                log::warn!("{label}: {remote_call} store rejected bid={}: {e}", received.bid);
+                log::warn!("{label}: {remote_call} store rejected bid={bid}: {e}");
             }
         }
     }
@@ -420,9 +406,9 @@ mod tests {
                     ForwardCommand::Dispositions { reply, .. } => {
                         let _ = reply.send(dispositions.clone());
                     }
-                    ForwardCommand::ReceiveMessage { subject, bid, body, reply, .. } => {
+                    ForwardCommand::ReceiveMessage { delivery, reply } => {
                         let _ = reply.send(Ok(message::Id(2)));
-                        got.push((subject, bid, body));
+                        got.push((delivery.subject, delivery.bid, delivery.body.to_vec()));
                     }
                     other => panic!("unexpected {other:?}"),
                 }

@@ -125,9 +125,14 @@ mod tests {
                     ForwardCommand::IsPartner { reply, .. } => {
                         let _ = reply.send(true);
                     }
-                    ForwardCommand::ReceiveMessage { from, to, bid, body, reply, .. } => {
+                    ForwardCommand::ReceiveMessage { delivery, reply } => {
                         let _ = reply.send(outcome.clone());
-                        got.push((from, to, bid, body));
+                        got.push((
+                            delivery.from,
+                            delivery.to,
+                            delivery.bid,
+                            delivery.body.to_vec(),
+                        ));
                     }
                     other => panic!("unexpected {other:?}"),
                 }

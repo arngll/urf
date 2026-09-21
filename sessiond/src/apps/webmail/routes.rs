@@ -433,8 +433,7 @@ struct ComposeFields {
     body: String,
     msg_type: String,
     bid: String,
-    /// Multiple file attachments: (filename, content_type, data).
-    attachments: Vec<(String, String, Vec<u8>)>,
+    attachments: Vec<crate::mail::Attachment>,
 }
 
 /// Parse a multipart form submission into [`ComposeFields`].
@@ -529,7 +528,11 @@ async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFiel
                     ));
                 }
 
-                fields.attachments.push((file_name, content_type, data.to_vec()));
+                fields.attachments.push(crate::mail::Attachment::new(
+                    file_name,
+                    content_type,
+                    data,
+                ));
             }
             _ => {
                 // Drain unknown fields to advance the multipart stream.
@@ -587,26 +590,22 @@ async fn handle_compose_submit(
         }
     };
 
-    // Attachment list for fwd_receive_message: (name, content_type, data)
-    let attachments = fields.attachments;
-
     let Some(ref fwd) = state.forward else {
         let call = state.node_id.clone();
         return Ok(pages::page_error(&call, "forwarding disabled").into_response());
     };
 
-    let store_result = fwd
-        .receive_message(
-            msg_type,
-            caller.to_string(),
-            to,
-            at_bbs,
-            bid,
-            subject,
-            body.into_bytes(),
-            attachments,
-        )
-        .await;
+    let delivery = crate::mail::Delivery {
+        msg_type,
+        from: caller.to_string(),
+        to,
+        at_bbs,
+        bid,
+        subject,
+        body: bytes::Bytes::from(body),
+        attachments: fields.attachments,
+    };
+    let store_result = fwd.receive_message(delivery).await;
 
     match store_result {
         Ok(_id) => Ok(Redirect::to("/webmail/list").into_response()),
@@ -1163,8 +1162,13 @@ mod tests {
                         "OK\nto={}\nsubject={}\nbody={}\nmsg_type={}\nbid={}\n",
                         f.to, f.subject, f.body, f.msg_type, f.bid,
                     );
-                    for (name, ct, data) in &f.attachments {
-                        out.push_str(&format!("att={}|{}|{}\n", name, ct, data.len(),));
+                    for att in &f.attachments {
+                        out.push_str(&format!(
+                            "att={}|{}|{}\n",
+                            att.name,
+                            att.content_type,
+                            att.data.len()
+                        ));
                     }
                     (StatusCode::OK, out)
                 }
@@ -1215,7 +1219,7 @@ mod tests {
                     let parts: Vec<&str> = val.splitn(3, '|').collect();
                     if parts.len() == 3 {
                         let size: usize = parts[2].parse().unwrap_or(0);
-                        fields.attachments.push((
+                        fields.attachments.push(crate::mail::Attachment::new(
                             parts[0].to_string(),
                             parts[1].to_string(),
                             vec![0u8; size],
@@ -1262,9 +1266,9 @@ mod tests {
         .unwrap();
 
         assert_eq!(fields.attachments.len(), 1);
-        assert_eq!(fields.attachments[0].0, "test.txt");
-        assert_eq!(fields.attachments[0].1, "application/octet-stream");
-        assert_eq!(fields.attachments[0].2.len(), b"file contents".len());
+        assert_eq!(fields.attachments[0].name, "test.txt");
+        assert_eq!(fields.attachments[0].content_type, "application/octet-stream");
+        assert_eq!(fields.attachments[0].data.len(), b"file contents".len());
     }
 
     #[tokio::test]

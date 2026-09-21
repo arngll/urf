@@ -8,6 +8,7 @@
 
 pub mod abtp;
 pub mod bbs_config;
+pub mod delivery;
 pub mod engine;
 pub mod fbb;
 pub mod filters;
@@ -23,10 +24,7 @@ pub mod wp;
 
 pub use crate::types::config::LifetimeOverride;
 pub use bbs_config::BbsConfig;
+pub use delivery::{Attachment, Delivery};
 pub use engine::{ForwardEngine, Rejection};
 pub use housekeeping::{HousekeepingConfig, HousekeepingResult};
 pub use session::AwaitingSid;
-
-// Re-export store types for convenience.
-pub use crate::store::StoreError;
-pub use crate::types::message::{Attachment, Header as MessageHeader, Status as MessageStatus};

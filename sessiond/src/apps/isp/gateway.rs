@@ -223,12 +223,12 @@ async fn deliver_inbound(
     // Generate a BID from the email's message-id or subject hash
     let bid = generate_isp_bid(&email.from, &email.subject);
 
-    // Convert email attachments to the format expected by the forward engine:
-    // Vec<(filename, content_type, data)>
-    let attachments: Vec<(String, String, Vec<u8>)> = email
+    let attachments: Vec<crate::mail::Attachment> = email
         .attachments
         .iter()
-        .map(|(name, data)| (name.clone(), guess_content_type(name), data.clone()))
+        .map(|(name, data)| {
+            crate::mail::Attachment::new(name.clone(), guess_content_type(name), data.clone())
+        })
         .collect();
 
     log::info!(
@@ -245,19 +245,17 @@ async fn deliver_inbound(
         return;
     };
 
-    match fwd
-        .receive_message(
-            msg_type,
-            from_call,
-            to,
-            at_bbs,
-            bid,
-            email.subject.clone(),
-            email.body.as_bytes().to_vec(),
-            attachments,
-        )
-        .await
-    {
+    let delivery = crate::mail::Delivery {
+        msg_type,
+        from: from_call,
+        to,
+        at_bbs,
+        bid,
+        subject: email.subject.clone(),
+        body: bytes::Bytes::copy_from_slice(email.body.as_bytes()),
+        attachments,
+    };
+    match fwd.receive_message(delivery).await {
         Ok(msg_id) => {
             log::info!("ISP: delivered inbound message #{msg_id}");
         }

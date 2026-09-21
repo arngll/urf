@@ -4,6 +4,9 @@ use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
+use bytes::Bytes;
+
+use crate::mail::Delivery;
 use crate::mail::session::TxEntry;
 use crate::protocol::abtp::frame::{Direction, TransferType};
 use crate::protocol::abtp::session::{self, AbtpSession, Action, Transfer};
@@ -17,6 +20,21 @@ pub struct Envelope {
     pub bid: String,
     pub subject: String,
     pub msg_type: message::Type,
+}
+
+impl Envelope {
+    pub fn delivery(&self, body: Bytes) -> Delivery {
+        Delivery {
+            msg_type: self.msg_type,
+            from: self.from.clone(),
+            to: self.to.clone(),
+            at_bbs: self.at.clone(),
+            bid: self.bid.clone(),
+            subject: self.subject.clone(),
+            body,
+            attachments: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
