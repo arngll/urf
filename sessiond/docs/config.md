@@ -7,8 +7,7 @@ binary refuses the sections it does not run.  `usrv --check` and
 print what would run.
 
 **Presence means enabled.**  A service runs when its section is
-present in the file; leaving the section out turns it off.  The one
-exception is `isp`, which also needs `enabled #true`.
+present in the file; leaving the section out turns it off.
 
 ## A daemon's config
 
@@ -530,19 +529,17 @@ the call ends the caller is at the node.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `isp.enabled` | bool | `#false` | Exchange mail with an Internet mail provider. |
-| `isp.smtp_host` | string | `""` | The SMTP server. |
+| `isp.smtp_host` | string | none | The SMTP server; without it no mail goes out. |
 | `isp.smtp_port` | integer | `25` | Its port. |
 | `isp.smtp_tls` | `"none"`, `"starttls"` or `"tls"` | `"tls"` on port 465, else `"starttls"` | How the SMTP connection is secured. |
-| `isp.pop3_host` | string | `""` | The POP3 server. |
+| `isp.pop3_host` | string | none | The POP3 server; without it no mail is fetched. |
 | `isp.pop3_port` | integer | `110` | Its port. |
 | `isp.pop3_tls` | `"none"`, `"starttls"` or `"tls"` | `"tls"` on port 995, else `"starttls"` | How the POP3 connection is secured. |
 | `isp.account_name` | string | `""` | The account. |
 | `isp.account_pass` | string | `""` | Its password. |
 | `isp.auth_needed` | bool | `#false` | Authenticate to SMTP. |
 | `isp.gmail_mode` | bool | `#false` | Address mail the way Gmail expects. |
-| `isp.ehlo_name` | string | `""` | The name sent in EHLO. |
-| `isp.my_domain` | string | `""` | The station's mail domain. |
+| `isp.ehlo_name` | string | `"noded"` | The name sent in EHLO. |
+| `isp.my_domain` | string | `"noded.local"` | The station's mail domain. |
 | `isp.poll_interval` | duration | `"5m"` | How often to poll, no oftener than `"30s"`. |
-| `isp.ampr_direct` | bool | `#false` | Deliver to ampr.org addresses directly. |
-| `isp.remote_email` | string | `""` | The address mail is sent from. |
+| `isp.remote_email` | string | none | The address mail is sent from. |

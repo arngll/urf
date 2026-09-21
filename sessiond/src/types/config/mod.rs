@@ -84,61 +84,48 @@ impl Security {
 }
 
 /// ISP email gateway configuration.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IspConfig {
-    /// Whether the ISP gateway is enabled.
-    pub enabled: bool,
-    /// SMTP server hostname for outbound mail.
-    pub smtp_host: String,
-    /// SMTP server port (typically 25, 465, or 587).
-    pub smtp_port: u16,
-    pub smtp_security: Security,
-    /// POP3 server hostname for inbound mail.
-    pub pop3_host: String,
-    /// POP3 server port (typically 110 or 995).
-    pub pop3_port: u16,
-    pub pop3_security: Security,
-    /// Account username for SMTP/POP3 authentication.
-    pub account_name: String,
-    /// Account password for SMTP/POP3 authentication.
-    pub account_pass: String,
-    /// Whether SMTP AUTH LOGIN is required.
-    pub auth_needed: bool,
+    pub smtp: Option<SmtpAccount>,
+    pub pop3: Option<Pop3Account>,
+    /// Account username and password for SMTP/POP3 authentication.
+    pub account: Credentials,
     /// Enable Gmail-specific workarounds.
     pub gmail_mode: bool,
-    /// Hostname to use in EHLO command.
-    pub ehlo_name: String,
     /// Local domain for email addresses.
-    pub my_domain: String,
+    pub my_domain: Option<String>,
     /// Interval between POP3 poll cycles.
     pub poll_interval: Duration,
-    /// Route 44.x.x.x (AMPRNet) addresses directly.
-    pub ampr_direct: bool,
     /// Remote email address for gateway.
-    pub remote_email: String,
+    pub remote_email: Option<String>,
 }
 
-impl Default for IspConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            smtp_host: String::new(),
-            smtp_port: 25,
-            smtp_security: Security::for_port(25),
-            pop3_host: String::new(),
-            pop3_port: 110,
-            pop3_security: Security::for_port(110),
-            account_name: String::new(),
-            account_pass: String::new(),
-            auth_needed: false,
-            gmail_mode: false,
-            ehlo_name: String::new(),
-            my_domain: String::new(),
-            poll_interval: Duration::from_secs(300),
-            ampr_direct: false,
-            remote_email: String::new(),
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmtpAccount {
+    /// SMTP server hostname for outbound mail.
+    pub host: String,
+    /// SMTP server port (typically 25, 465, or 587).
+    pub port: u16,
+    pub security: Security,
+    /// Whether SMTP AUTH LOGIN is required.
+    pub auth_needed: bool,
+    /// Hostname to use in EHLO command.
+    pub ehlo_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pop3Account {
+    /// POP3 server hostname for inbound mail.
+    pub host: String,
+    /// POP3 server port (typically 110 or 995).
+    pub port: u16,
+    pub security: Security,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Credentials {
+    pub name: String,
+    pub password: String,
 }
 
 /// Configuration for a chat inter-node link.

@@ -250,7 +250,6 @@ static MQTT: Section = Section {
 static ISP: Section = Section {
     name: "isp",
     keys: &[
-        key("enabled", Type::Value),
         key("smtp_host", Type::Value),
         key("smtp_port", Type::Value),
         key("smtp_tls", Type::Value),
@@ -264,7 +263,6 @@ static ISP: Section = Section {
         key("ehlo_name", Type::Value),
         key("my_domain", Type::Value),
         key("poll_interval", Type::Value),
-        key("ampr_direct", Type::Value),
         key("remote_email", Type::Value),
     ],
 };

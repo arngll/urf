@@ -5,9 +5,8 @@
 //! Pure state machine: no I/O. The caller feeds response lines from the server
 //! and executes the returned [`Action`] values (send data, close socket).
 
-use super::config::IspConfig;
 use super::mime;
-use crate::types::config::Security;
+use crate::types::config::{Credentials, Security, SmtpAccount};
 
 /// SMTP client states.
 #[derive(Debug, PartialEq)]
@@ -46,14 +45,15 @@ pub struct OutboundEmail {
 /// SMTP client state machine.
 pub struct Client {
     state: State,
-    config: IspConfig,
+    smtp: SmtpAccount,
+    account: Credentials,
     email: OutboundEmail,
     secured: bool,
 }
 
 impl Client {
-    pub fn new(config: IspConfig, email: OutboundEmail) -> Self {
-        Self { state: State::WaitGreeting, config, email, secured: false }
+    pub fn new(smtp: SmtpAccount, account: Credentials, email: OutboundEmail) -> Self {
+        Self { state: State::WaitGreeting, smtp, account, email, secured: false }
     }
 
     pub fn state(&self) -> &State {
@@ -94,11 +94,11 @@ impl Client {
                     if line.len() > 3 && line.as_bytes()[3] == b'-' {
                         return Vec::new();
                     }
-                    if self.config.smtp_security == Security::StartTls && !self.secured {
+                    if self.smtp.security == Security::StartTls && !self.secured {
                         self.state = State::WaitStartTls;
                         return vec![Action::Send("STARTTLS\r\n".into())];
                     }
-                    if self.config.auth_needed {
+                    if self.smtp.auth_needed {
                         self.state = State::WaitAuthUser;
                         vec![Action::Send("AUTH LOGIN\r\n".into())]
                     } else {
@@ -114,7 +114,7 @@ impl Client {
                 if code_num == 334 {
                     use base64::Engine;
                     let user_b64 = base64::engine::general_purpose::STANDARD
-                        .encode(self.config.account_name.as_bytes());
+                        .encode(self.account.name.as_bytes());
                     self.state = State::WaitAuthPass;
                     vec![Action::Send(format!("{user_b64}\r\n"))]
                 } else {
@@ -127,7 +127,7 @@ impl Client {
                 if code_num == 334 {
                     use base64::Engine;
                     let pass_b64 = base64::engine::general_purpose::STANDARD
-                        .encode(self.config.account_pass.as_bytes());
+                        .encode(self.account.password.as_bytes());
                     self.state = State::WaitMailFrom;
                     vec![Action::Send(format!("{pass_b64}\r\n"))]
                 } else if code_num == 235 {
@@ -190,8 +190,7 @@ impl Client {
     }
 
     fn ehlo(&self) -> Action {
-        let ehlo_name =
-            if self.config.ehlo_name.is_empty() { "noded" } else { &self.config.ehlo_name };
+        let ehlo_name = self.smtp.ehlo_name.as_deref().unwrap_or("noded");
         Action::Send(format!("EHLO {ehlo_name}\r\n"))
     }
 
@@ -235,17 +234,18 @@ fn parse_reply_code(line: &str) -> u16 {
 mod tests {
     use super::*;
 
-    fn make_config() -> IspConfig {
-        IspConfig {
-            smtp_host: "mail.example.com".into(),
-            smtp_port: 587,
-            smtp_security: Security::None,
-            account_name: "user@example.com".into(),
-            account_pass: "secret".into(),
+    fn make_smtp() -> SmtpAccount {
+        SmtpAccount {
+            host: "mail.example.com".into(),
+            port: 587,
+            security: Security::None,
             auth_needed: true,
-            ehlo_name: "noded.local".into(),
-            ..Default::default()
+            ehlo_name: Some("noded.local".into()),
         }
+    }
+
+    fn make_account() -> Credentials {
+        Credentials { name: "user@example.com".into(), password: "secret".into() }
     }
 
     fn make_email() -> OutboundEmail {
@@ -259,14 +259,14 @@ mod tests {
     }
 
     fn make_client() -> Client {
-        Client::new(make_config(), make_email())
+        Client::new(make_smtp(), make_account(), make_email())
     }
 
     #[test]
     fn with_starttls_the_ehlo_is_followed_by_starttls_and_a_second_ehlo() {
-        let mut config = make_config();
-        config.smtp_security = Security::StartTls;
-        let mut c = Client::new(config, make_email());
+        let mut smtp = make_smtp();
+        smtp.security = Security::StartTls;
+        let mut c = Client::new(smtp, make_account(), make_email());
         c.process_line("220 mail.example.com ESMTP");
         assert_eq!(c.process_line("250-mail.example.com"), vec![]);
         assert_eq!(c.process_line("250 STARTTLS"), vec![Action::Send("STARTTLS\r\n".into())]);
@@ -282,9 +282,9 @@ mod tests {
 
     #[test]
     fn a_refused_starttls_ends_the_session_in_the_clear() {
-        let mut config = make_config();
-        config.smtp_security = Security::StartTls;
-        let mut c = Client::new(config, make_email());
+        let mut smtp = make_smtp();
+        smtp.security = Security::StartTls;
+        let mut c = Client::new(smtp, make_account(), make_email());
         c.process_line("220 mail.example.com ESMTP");
         c.process_line("250 mail.example.com");
         assert_eq!(c.process_line("454 TLS not available"), vec![Action::Close]);
@@ -329,9 +329,9 @@ mod tests {
 
     #[test]
     fn no_auth_flow() {
-        let mut config = make_config();
-        config.auth_needed = false;
-        let mut c = Client::new(config, make_email());
+        let mut smtp = make_smtp();
+        smtp.auth_needed = false;
+        let mut c = Client::new(smtp, make_account(), make_email());
         c.process_line("220 OK");
         let actions = c.process_line("250 OK");
         assert_eq!(actions.len(), 1);
@@ -384,7 +384,8 @@ mod tests {
     #[test]
     fn dot_stuffing() {
         let mut c = Client::new(
-            make_config(),
+            make_smtp(),
+            make_account(),
             OutboundEmail {
                 from: "a@b.com".into(),
                 to: "c@d.com".into(),
@@ -408,7 +409,8 @@ mod tests {
     #[test]
     fn with_attachment() {
         let mut c = Client::new(
-            make_config(),
+            make_smtp(),
+            make_account(),
             OutboundEmail {
                 from: "a@b.com".into(),
                 to: "c@d.com".into(),
@@ -433,10 +435,11 @@ mod tests {
 
     #[test]
     fn default_ehlo_name() {
-        let mut config = make_config();
-        config.ehlo_name = String::new();
+        let mut smtp = make_smtp();
+        smtp.ehlo_name = None;
         let mut c = Client::new(
-            config,
+            smtp,
+            make_account(),
             OutboundEmail {
                 from: "a@b.com".into(),
                 to: "c@d.com".into(),

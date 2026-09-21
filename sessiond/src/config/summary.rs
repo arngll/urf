@@ -143,16 +143,15 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
         }
         out.push(line);
     }
-    if sc.isp.enabled {
-        out.push(format!(
-            "isp: {}:{} ({}), {}:{} ({})",
-            sc.isp.smtp_host,
-            sc.isp.smtp_port,
-            security(sc.isp.smtp_security),
-            sc.isp.pop3_host,
-            sc.isp.pop3_port,
-            security(sc.isp.pop3_security),
-        ));
+    if let Some(isp) = &sc.isp {
+        let mut parts = Vec::new();
+        if let Some(smtp) = &isp.smtp {
+            parts.push(format!("smtp {}:{} ({})", smtp.host, smtp.port, security(smtp.security)));
+        }
+        if let Some(pop3) = &isp.pop3 {
+            parts.push(format!("pop3 {}:{} ({})", pop3.host, pop3.port, security(pop3.security)));
+        }
+        out.push(format!("isp: {}", parts.join(", ")));
     }
     if let Some(mqtt) = sc.mqtt() {
         out.push(format!("mqtt: {}:{}", mqtt.host, mqtt.port));
@@ -289,7 +288,6 @@ services {
     }
 }
 isp {
-    enabled #true
     smtp_host "smtp.example.net"
     smtp_port 587
     pop3_host "pop.example.net"
@@ -319,7 +317,7 @@ isp {
                 "relay: 127.0.0.1:8772",
                 "spawn WX: /usr/local/bin/wx --raw, answers at N7LEM-4",
                 "aprs: N7LEM-9, APRS-IS at noam.aprs2.net:14580",
-                "isp: smtp.example.net:587 (starttls), pop.example.net:995 (tls)",
+                "isp: smtp smtp.example.net:587 (starttls), pop3 pop.example.net:995 (tls)",
                 "mqtt: mqtt.example.net:1883",
                 "upnp: on",
             ]

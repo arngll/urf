@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::core::services::forward::ForwardHandle;
 use crate::store::StoreError;
-use crate::types::config::{IspConfig, Security};
+use crate::types::config::{Credentials, IspConfig, Pop3Account, Security, SmtpAccount};
 use crate::types::message;
 use crate::types::station;
 use futures_util::StreamExt;
@@ -38,42 +38,40 @@ pub fn start_isp_gateway(
     messages: crate::store::message::Handle,
     forward: Option<ForwardHandle>,
     cancel: CancellationToken,
-) -> Option<JoinHandle<()>> {
-    if !config.enabled {
-        return None;
+) -> JoinHandle<()> {
+    if let Some(smtp) = &config.smtp {
+        log::info!("ISP gateway: sending by SMTP through {}:{}", smtp.host, smtp.port);
     }
-    log::info!(
-        "ISP gateway: starting (SMTP={}:{}, POP3={}:{}, poll every {})",
-        config.smtp_host,
-        config.smtp_port,
-        config.pop3_host,
-        config.pop3_port,
-        crate::types::duration::friendly(config.poll_interval),
-    );
+    if let Some(pop3) = &config.pop3 {
+        log::info!(
+            "ISP gateway: fetching by POP3 from {}:{} every {}",
+            pop3.host,
+            pop3.port,
+            crate::types::duration::friendly(config.poll_interval),
+        );
+    }
 
     let tls = client_connector();
-    Some(tokio::spawn(async move {
+    tokio::spawn(async move {
         let interval = config.poll_interval;
         loop {
-            // POP3 poll
-            if !config.pop3_host.is_empty() {
-                match poll_pop3(&config, &tls).await {
+            if let Some(pop3) = &config.pop3 {
+                match poll_pop3(pop3, &config.account, &tls).await {
                     Ok(emails) => {
                         for email in emails {
-                            deliver_inbound(forward.as_ref(), &email, &config).await;
+                            deliver_inbound(forward.as_ref(), &email, config.gmail_mode).await;
                         }
                     }
                     Err(e) => log::warn!("ISP POP3 poll error: {e}"),
                 }
             }
 
-            // SMTP send
-            if !config.smtp_host.is_empty() {
+            if let Some(smtp) = &config.smtp {
                 let isp_id = isp_remote_id();
                 enqueue_isp_messages(&messages, &config, &isp_id).await;
                 let emails = collect_queued_outbound(&messages, &config, &isp_id);
                 for email in &emails {
-                    if let Err(e) = send_smtp(&config, email, &tls).await {
+                    if let Err(e) = send_smtp(smtp, &config.account, email, &tls).await {
                         log::warn!("ISP SMTP send error for msg {}: {}", email.msg_id, e);
                     } else {
                         confirm_isp_sent(forward.as_ref(), email.msg_id, &isp_id).await;
@@ -89,7 +87,7 @@ pub fn start_isp_gateway(
                 _ = tokio::time::sleep(interval) => {}
             }
         }
-    }))
+    })
 }
 
 /// Maximum line length accepted from a POP3/SMTP server.
@@ -172,14 +170,14 @@ async fn start_tls(
 }
 
 /// Poll POP3 server and return received emails.
-async fn poll_pop3(config: &IspConfig, tls: &TlsConnector) -> Result<Vec<ReceivedEmail>, Error> {
-    let mut framed =
-        connect("POP3", &config.pop3_host, config.pop3_port, config.pop3_security, tls).await?;
-    let mut client = Pop3Client::new(
-        &config.account_name,
-        &config.account_pass,
-        config.pop3_security == Security::StartTls,
-    );
+async fn poll_pop3(
+    pop3: &Pop3Account,
+    account: &Credentials,
+    tls: &TlsConnector,
+) -> Result<Vec<ReceivedEmail>, Error> {
+    let mut framed = connect("POP3", &pop3.host, pop3.port, pop3.security, tls).await?;
+    let mut client =
+        Pop3Client::new(&account.name, &account.password, pop3.security == Security::StartTls);
     let mut emails = Vec::new();
 
     loop {
@@ -200,7 +198,7 @@ async fn poll_pop3(config: &IspConfig, tls: &TlsConnector) -> Result<Vec<Receive
                         .map_err(|source| Error::Write { what: "POP3", source })?;
                 }
                 Pop3Action::StartTls => {
-                    framed = start_tls("POP3", framed, &config.pop3_host, tls).await?;
+                    framed = start_tls("POP3", framed, &pop3.host, tls).await?;
                 }
                 Pop3Action::MessageReceived(email) => {
                     emails.push(email);
@@ -224,18 +222,8 @@ async fn poll_pop3(config: &IspConfig, tls: &TlsConnector) -> Result<Vec<Receive
 /// Parses the email routing (destination callsign, message type) from the To:
 /// address, converts email attachments to the forward engine's format, and
 /// calls `receive_message` which handles BID dedup, filtering, and storage.
-async fn deliver_inbound(
-    forward: Option<&ForwardHandle>,
-    email: &ReceivedEmail,
-    config: &IspConfig,
-) {
-    let routing = parse_email_routing(&email.to, config.gmail_mode);
-
-    let msg_type = match routing.msg_type {
-        'B' => message::Type::Bulletin,
-        'T' => message::Type::Traffic,
-        _ => message::Type::Personal,
-    };
+async fn deliver_inbound(forward: Option<&ForwardHandle>, email: &ReceivedEmail, gmail_mode: bool) {
+    let routing = parse_email_routing(&email.to, gmail_mode);
 
     // Extract sender callsign from the From: header email address
     let from_call = extract_callsign_from_email(&email.from);
@@ -248,7 +236,7 @@ async fn deliver_inbound(
     };
 
     // Generate a BID from the email's message-id or subject hash
-    let bid = generate_isp_bid(&email.from, &email.subject);
+    let bid = isp_bid(email);
 
     let attachments: Vec<crate::mail::Attachment> = email
         .attachments
@@ -273,7 +261,7 @@ async fn deliver_inbound(
     };
 
     let delivery = crate::mail::Delivery {
-        msg_type,
+        msg_type: routing.msg_type,
         from: from_call,
         to,
         at_bbs,
@@ -307,10 +295,6 @@ async fn enqueue_isp_messages(
     config: &IspConfig,
     isp_id: &station::Id,
 ) {
-    let my_domain = config.my_domain.clone();
-    let remote_email = config.remote_email.clone();
-    let isp_id = isp_id.clone();
-
     let mut to_enqueue = Vec::new();
 
     let headers = match messages.all_headers() {
@@ -324,8 +308,13 @@ async fn enqueue_isp_messages(
         if header.forwarded_at.is_some() || header.killed || header.held {
             continue;
         }
-        let dst = resolve_outbound_email(&header.to, &header.at, &my_domain, &remote_email);
-        if !dst.is_empty() {
+        let dst = resolve_outbound_email(
+            &header.to,
+            &header.at,
+            config.my_domain.as_deref(),
+            config.remote_email.as_deref(),
+        );
+        if dst.is_some() {
             to_enqueue.push(header.id);
         }
     }
@@ -346,13 +335,8 @@ fn collect_queued_outbound(
     config: &IspConfig,
     isp_id: &station::Id,
 ) -> Vec<IspOutbound> {
-    let my_domain = config.my_domain.clone();
-    let remote_email = config.remote_email.clone();
-    let isp_id = isp_id.clone();
-
-    let messages = messages.clone();
     let result: Result<Vec<IspOutbound>, StoreError> = (|| {
-        let pending = messages.pending_for_remote(&isp_id)?;
+        let pending = messages.pending_for_remote(isp_id)?;
         let mut entries = Vec::new();
 
         for msg_id in pending {
@@ -365,11 +349,14 @@ fn collect_queued_outbound(
                 }
             };
 
-            let dst_email =
-                resolve_outbound_email(&header.to, &header.at, &my_domain, &remote_email);
-            if dst_email.is_empty() {
+            let Some(dst_email) = resolve_outbound_email(
+                &header.to,
+                &header.at,
+                config.my_domain.as_deref(),
+                config.remote_email.as_deref(),
+            ) else {
                 continue;
-            }
+            };
 
             let body = match messages.read_body(header.id) {
                 Ok(b) => b,
@@ -398,11 +385,11 @@ fn collect_queued_outbound(
                 })
                 .collect();
 
-            let from_email = if my_domain.is_empty() {
-                format!("{}@noded.local", header.from.to_ascii_lowercase())
-            } else {
-                format!("{}@{}", header.from.to_ascii_lowercase(), my_domain)
-            };
+            let from_email = format!(
+                "{}@{}",
+                header.from.to_ascii_lowercase(),
+                config.my_domain.as_deref().unwrap_or("noded.local")
+            );
 
             entries.push(IspOutbound {
                 msg_id: header.id,
@@ -447,13 +434,13 @@ async fn confirm_isp_sent(
 
 /// Send an email via SMTP.
 async fn send_smtp(
-    config: &IspConfig,
+    smtp: &SmtpAccount,
+    account: &Credentials,
     outbound: &IspOutbound,
     tls: &TlsConnector,
 ) -> Result<(), Error> {
-    let mut framed =
-        connect("SMTP", &config.smtp_host, config.smtp_port, config.smtp_security, tls).await?;
-    let mut client = SmtpClient::new(config.clone(), outbound.email.clone());
+    let mut framed = connect("SMTP", &smtp.host, smtp.port, smtp.security, tls).await?;
+    let mut client = SmtpClient::new(smtp.clone(), account.clone(), outbound.email.clone());
 
     loop {
         let line = match framed.next().await {
@@ -473,7 +460,7 @@ async fn send_smtp(
                         .map_err(|source| Error::Write { what: "SMTP", source })?;
                 }
                 SmtpAction::StartTls => {
-                    framed = start_tls("SMTP", framed, &config.smtp_host, tls).await?;
+                    framed = start_tls("SMTP", framed, &smtp.host, tls).await?;
                 }
                 SmtpAction::Close => return Ok(()),
             }
@@ -495,31 +482,34 @@ struct IspOutbound {
 
 /// Resolve whether a message should be sent via ISP email.
 ///
-/// Returns the destination email address, or empty string if not an email destination.
+/// Returns the destination email address, or `None` if not an email destination.
 /// Messages addressed to the `remote_email` domain or with an `@` in the AT field
 /// are candidates for ISP forwarding.
-fn resolve_outbound_email(to: &str, at: &str, my_domain: &str, remote_email: &str) -> String {
+fn resolve_outbound_email(
+    to: &str,
+    at: &str,
+    my_domain: Option<&str>,
+    remote_email: Option<&str>,
+) -> Option<String> {
     // If the AT field contains '@', it's already an email address
     if at.contains('@') {
-        return at.to_string();
+        return Some(at.to_string());
     }
 
     // If configured remote_email matches the AT destination, build email
-    if !remote_email.is_empty() && at.eq_ignore_ascii_case(remote_email) {
-        return format!("{}@{}", to.to_ascii_lowercase(), remote_email);
+    if let Some(remote) = remote_email
+        && at.eq_ignore_ascii_case(remote)
+    {
+        return Some(format!("{}@{remote}", to.to_ascii_lowercase()));
     }
 
     // If my_domain is set and AT matches, it's local — no ISP forwarding needed
-    if !my_domain.is_empty() && at.eq_ignore_ascii_case(my_domain) {
-        return String::new();
+    if my_domain.is_some_and(|domain| at.eq_ignore_ascii_case(domain)) {
+        return None;
     }
 
     // If the TO itself contains '@', it's an email address
-    if to.contains('@') {
-        return to.to_string();
-    }
-
-    String::new()
+    to.contains('@').then(|| to.to_string())
 }
 
 /// Extract a callsign or identifier from an email From: header.
@@ -539,14 +529,14 @@ fn extract_callsign_from_email(from: &str) -> String {
 
 /// Generate a BID for an ISP-received message.
 ///
-/// Uses a hash of the sender + subject to create a deterministic BID
-/// for deduplication. Format: `ISP_XXXX` where XXXX is a hex hash.
-fn generate_isp_bid(from: &str, subject: &str) -> String {
-    let mut hash: u32 = 5381;
-    for b in from.bytes().chain(subject.bytes()) {
-        hash = hash.wrapping_mul(33).wrapping_add(u32::from(b));
-    }
-    format!("ISP_{hash:08X}")
+/// Uses a hash of the sender, subject and body to create a deterministic
+/// BID for deduplication. Format: `ISP_XXXX` where XXXX is a hex hash.
+fn isp_bid(email: &ReceivedEmail) -> String {
+    let mut crc = crc32fast::Hasher::new();
+    crc.update(email.from.as_bytes());
+    crc.update(email.subject.as_bytes());
+    crc.update(email.body.as_bytes());
+    format!("ISP_{:08X}", crc.finalize())
 }
 
 /// Guess a MIME content type from a filename extension.
@@ -559,8 +549,7 @@ fn guess_content_type(name: &str) -> String {
 pub struct EmailRouting {
     /// Destination callsign or BBS address.
     pub dst: String,
-    /// Message type: 'P' personal, 'B' bulletin, 'T' traffic.
-    pub msg_type: char,
+    pub msg_type: message::Type,
 }
 
 /// Parse email routing from the To: address.
@@ -579,20 +568,23 @@ pub fn parse_email_routing(to: &str, gmail_mode: bool) -> EmailRouting {
             let after_plus = &local[plus_pos + 1..];
             // Replace | with @ for hierarchical addressing
             let dst = after_plus.replace('|', "@");
-            return EmailRouting { dst: dst.to_ascii_uppercase(), msg_type: 'P' };
+            return EmailRouting {
+                dst: dst.to_ascii_uppercase(),
+                msg_type: message::Type::Personal,
+            };
         }
     }
 
     // Check for type prefixes
     let lower = local.to_ascii_lowercase();
     if let Some(rest) = lower.strip_prefix("bull/") {
-        return EmailRouting { dst: rest.to_ascii_uppercase(), msg_type: 'B' };
+        return EmailRouting { dst: rest.to_ascii_uppercase(), msg_type: message::Type::Bulletin };
     }
     if let Some(rest) = lower.strip_prefix("nts/") {
-        return EmailRouting { dst: rest.to_ascii_uppercase(), msg_type: 'T' };
+        return EmailRouting { dst: rest.to_ascii_uppercase(), msg_type: message::Type::Traffic };
     }
 
-    EmailRouting { dst: local.to_ascii_uppercase(), msg_type: 'P' }
+    EmailRouting { dst: local.to_ascii_uppercase(), msg_type: message::Type::Personal }
 }
 
 #[cfg(test)]
@@ -661,15 +653,12 @@ mod tests {
         ]
     }
 
-    fn pop3(port: u16, security: Security) -> IspConfig {
-        IspConfig {
-            pop3_host: "127.0.0.1".into(),
-            pop3_port: port,
-            pop3_security: security,
-            account_name: "user".into(),
-            account_pass: "pw".into(),
-            ..Default::default()
-        }
+    fn pop3(port: u16, security: Security) -> Pop3Account {
+        Pop3Account { host: "127.0.0.1".into(), port, security }
+    }
+
+    fn account() -> Credentials {
+        Credentials { name: "user".into(), password: "pw".into() }
     }
 
     #[tokio::test]
@@ -678,10 +667,13 @@ mod tests {
         script.extend(one_message_after_login());
         let (port, served) = server(script).await;
 
-        let emails =
-            poll_pop3(&pop3(port, Security::Tls), &crate::apps::tls::testing::trust_anything())
-                .await
-                .unwrap();
+        let emails = poll_pop3(
+            &pop3(port, Security::Tls),
+            &account(),
+            &crate::apps::tls::testing::trust_anything(),
+        )
+        .await
+        .unwrap();
 
         assert_eq!(emails.len(), 1);
         assert_eq!(emails[0].subject, "over tls");
@@ -696,6 +688,7 @@ mod tests {
 
         let emails = poll_pop3(
             &pop3(port, Security::StartTls),
+            &account(),
             &crate::apps::tls::testing::trust_anything(),
         )
         .await
@@ -734,14 +727,12 @@ mod tests {
             Expect("QUIT"),
         ];
         let (port, served) = server(script).await;
-        let config = IspConfig {
-            smtp_host: "127.0.0.1".into(),
-            smtp_port: port,
-            smtp_security: Security::StartTls,
-            account_name: "user".into(),
-            account_pass: "pw".into(),
+        let smtp = SmtpAccount {
+            host: "127.0.0.1".into(),
+            port,
+            security: Security::StartTls,
             auth_needed: true,
-            ..Default::default()
+            ehlo_name: None,
         };
         let outbound = IspOutbound {
             msg_id: message::Id(1),
@@ -754,7 +745,9 @@ mod tests {
             },
         };
 
-        send_smtp(&config, &outbound, &crate::apps::tls::testing::trust_anything()).await.unwrap();
+        send_smtp(&smtp, &account(), &outbound, &crate::apps::tls::testing::trust_anything())
+            .await
+            .unwrap();
 
         served.await.unwrap();
     }
@@ -763,49 +756,49 @@ mod tests {
     fn parse_routing_simple() {
         let r = parse_email_routing("n7lem@ampr.org", false);
         assert_eq!(r.dst, "N7LEM");
-        assert_eq!(r.msg_type, 'P');
+        assert_eq!(r.msg_type, message::Type::Personal);
     }
 
     #[test]
     fn parse_routing_gmail_mode() {
         let r = parse_email_routing("sysop+n7lem@gmail.com", true);
         assert_eq!(r.dst, "N7LEM");
-        assert_eq!(r.msg_type, 'P');
+        assert_eq!(r.msg_type, message::Type::Personal);
     }
 
     #[test]
     fn parse_routing_gmail_with_via() {
         let r = parse_email_routing("sysop+n7lem|noam@gmail.com", true);
         assert_eq!(r.dst, "N7LEM@NOAM");
-        assert_eq!(r.msg_type, 'P');
+        assert_eq!(r.msg_type, message::Type::Personal);
     }
 
     #[test]
     fn parse_routing_bulletin_prefix() {
         let r = parse_email_routing("bull/allusa@ampr.org", false);
         assert_eq!(r.dst, "ALLUSA");
-        assert_eq!(r.msg_type, 'B');
+        assert_eq!(r.msg_type, message::Type::Bulletin);
     }
 
     #[test]
     fn parse_routing_nts_prefix() {
         let r = parse_email_routing("nts/w1aw@ampr.org", false);
         assert_eq!(r.dst, "W1AW");
-        assert_eq!(r.msg_type, 'T');
+        assert_eq!(r.msg_type, message::Type::Traffic);
     }
 
     #[test]
     fn parse_routing_no_at() {
         let r = parse_email_routing("N7LEM", false);
         assert_eq!(r.dst, "N7LEM");
-        assert_eq!(r.msg_type, 'P');
+        assert_eq!(r.msg_type, message::Type::Personal);
     }
 
     #[test]
     fn parse_routing_gmail_no_plus() {
         let r = parse_email_routing("user@gmail.com", true);
         assert_eq!(r.dst, "USER");
-        assert_eq!(r.msg_type, 'P');
+        assert_eq!(r.msg_type, message::Type::Personal);
     }
 
     #[test]
@@ -823,49 +816,55 @@ mod tests {
         assert_eq!(extract_callsign_from_email("N7LEM"), "N7LEM");
     }
 
-    #[test]
-    fn generate_bid_deterministic() {
-        let bid1 = generate_isp_bid("sender@test.com", "Hello World");
-        let bid2 = generate_isp_bid("sender@test.com", "Hello World");
-        assert_eq!(bid1, bid2);
-        assert!(bid1.starts_with("ISP_"));
+    fn received(from: &str, subject: &str, body: &str) -> ReceivedEmail {
+        ReceivedEmail {
+            from: from.into(),
+            to: "n7lem@ampr.org".into(),
+            subject: subject.into(),
+            date: String::new(),
+            body: body.into(),
+            attachments: Vec::new(),
+        }
     }
 
     #[test]
-    fn generate_bid_different_inputs() {
-        let bid1 = generate_isp_bid("a@b.com", "Subject A");
-        let bid2 = generate_isp_bid("c@d.com", "Subject B");
-        assert_ne!(bid1, bid2);
+    fn the_bid_is_the_crc_of_sender_subject_and_body() {
+        assert_eq!(isp_bid(&received("sender@test.com", "Hello World", "hello")), "ISP_EE82CB38");
+        assert_eq!(
+            isp_bid(&received("sender@test.com", "Hello World", "hello again")),
+            "ISP_712DD764"
+        );
     }
 
     #[test]
     fn resolve_outbound_at_has_email() {
-        let result = resolve_outbound_email("N7LEM", "user@example.com", "", "");
-        assert_eq!(result, "user@example.com");
+        let result = resolve_outbound_email("N7LEM", "user@example.com", None, None);
+        assert_eq!(result.as_deref(), Some("user@example.com"));
     }
 
     #[test]
     fn resolve_outbound_remote_email_match() {
-        let result = resolve_outbound_email("N7LEM", "AMPR.ORG", "noded.local", "ampr.org");
-        assert_eq!(result, "n7lem@ampr.org");
+        let result =
+            resolve_outbound_email("N7LEM", "AMPR.ORG", Some("noded.local"), Some("ampr.org"));
+        assert_eq!(result.as_deref(), Some("n7lem@ampr.org"));
     }
 
     #[test]
     fn resolve_outbound_local_domain_no_fwd() {
-        let result = resolve_outbound_email("N7LEM", "noded.local", "noded.local", "");
-        assert_eq!(result, "");
+        let result = resolve_outbound_email("N7LEM", "noded.local", Some("noded.local"), None);
+        assert_eq!(result, None);
     }
 
     #[test]
     fn resolve_outbound_to_contains_at() {
-        let result = resolve_outbound_email("user@example.com", "", "", "");
-        assert_eq!(result, "user@example.com");
+        let result = resolve_outbound_email("user@example.com", "", None, None);
+        assert_eq!(result.as_deref(), Some("user@example.com"));
     }
 
     #[test]
     fn resolve_outbound_no_match() {
-        let result = resolve_outbound_email("N7LEM", "NOAM", "noded.local", "ampr.org");
-        assert_eq!(result, "");
+        let result = resolve_outbound_email("N7LEM", "NOAM", Some("noded.local"), Some("ampr.org"));
+        assert_eq!(result, None);
     }
 
     #[test]

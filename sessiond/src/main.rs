@@ -71,7 +71,7 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
             foreign.push("relay");
         }
     }
-    if sc.isp.enabled {
+    if sc.isp.is_some() {
         foreign.push("isp");
     }
     if sc.tls.is_some() {

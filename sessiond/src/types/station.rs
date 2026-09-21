@@ -546,7 +546,7 @@ pub struct Config {
     /// Storage paths.
     pub storage: StorageConfig,
     /// ISP gateway configuration.
-    pub isp: IspConfig,
+    pub isp: Option<IspConfig>,
 
     /// TNC emulator port configurations.
     pub tnc_emu: Vec<config::tnc_emu::PortConfig>,

@@ -516,13 +516,13 @@ async fn main() -> anyhow::Result<()> {
         log::info!("MQTT bridge started ({}:{})", mqtt.host, mqtt.port);
     }
 
-    if let Some(h) = usrv::apps::isp::gateway::start_isp_gateway(
-        sc.isp.clone(),
-        messages.clone(),
-        Some(forward_handle.clone()),
-        cancel.clone(),
-    ) {
-        server_handles.push(h);
+    if let Some(isp) = &sc.isp {
+        server_handles.push(usrv::apps::isp::gateway::start_isp_gateway(
+            isp.clone(),
+            messages.clone(),
+            Some(forward_handle.clone()),
+            cancel.clone(),
+        ));
         log::info!("ISP gateway started");
     }
 

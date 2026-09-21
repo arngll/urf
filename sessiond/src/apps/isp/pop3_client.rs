@@ -52,7 +52,6 @@ pub struct Client {
     msg_count: usize,
     current_msg: usize,
     body_lines: Vec<String>,
-    delete_after: bool,
 }
 
 impl Client {
@@ -65,17 +64,11 @@ impl Client {
             msg_count: 0,
             current_msg: 0,
             body_lines: Vec::new(),
-            delete_after: true,
         }
     }
 
     pub fn state(&self) -> &State {
         &self.state
-    }
-
-    /// Set whether messages are deleted after retrieval (default: true).
-    pub fn set_delete_after(&mut self, delete: bool) {
-        self.delete_after = delete;
     }
 
     /// Process a response line from the server.
@@ -189,12 +182,8 @@ impl Client {
             let email = self.parse_collected_body();
             let mut actions = vec![Action::MessageReceived(email)];
 
-            if self.delete_after {
-                self.state = State::WaitDele;
-                actions.push(Action::Send(format!("DELE {}\r\n", self.current_msg)));
-            } else {
-                self.advance_to_next_message(&mut actions);
-            }
+            self.state = State::WaitDele;
+            actions.push(Action::Send(format!("DELE {}\r\n", self.current_msg)));
             return actions;
         }
 
@@ -476,28 +465,6 @@ mod tests {
                 assert_eq!(e.attachments[0].1, vec![1, 2, 3]);
             }
         }
-    }
-
-    #[test]
-    fn no_delete_mode() {
-        let mut c = make_client();
-        c.set_delete_after(false);
-        c.process_line("+OK ready");
-        c.process_line("+OK");
-        c.process_line("+OK");
-        c.process_line("+OK 1 100");
-        c.process_line("+OK");
-        c.process_line("From: a@b.com");
-        c.process_line("Subject: keep");
-        c.process_line("");
-        c.process_line("body");
-        let actions = c.process_line(".");
-        // Should NOT have a DELE, should go straight to QUIT
-        let has_dele = actions
-            .iter()
-            .any(|a| if let Action::Send(s) = a { s.starts_with("DELE") } else { false });
-        assert!(!has_dele);
-        assert!(matches!(c.state(), State::Done));
     }
 
     #[test]

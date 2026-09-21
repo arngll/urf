@@ -55,15 +55,6 @@ macro_rules! set_bool {
     };
 }
 
-/// Set a `u16` field from KDL if present.
-macro_rules! set_u16 {
-    ($doc:expr, $cfg:expr, $field:ident) => {
-        if let Some(v) = kdl_u16($doc, stringify!($field))? {
-            $cfg.$field = v;
-        }
-    };
-}
-
 /// Set a `u32` field from KDL if present.
 macro_rules! set_u32 {
     ($doc:expr, $cfg:expr, $field:ident) => {
@@ -1118,33 +1109,56 @@ fn parse_transmit(doc: &KdlDocument, service: &str) -> Result<config::Transmit, 
 }
 
 fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
-    let mut cfg = IspConfig::default();
-    set_bool!(doc, cfg, enabled);
-    set_str!(doc, cfg, smtp_host);
-    set_u16!(doc, cfg, smtp_port);
-    cfg.smtp_security = parse_security(doc, "smtp_tls", cfg.smtp_port)?;
-    set_str!(doc, cfg, pop3_host);
-    set_u16!(doc, cfg, pop3_port);
-    cfg.pop3_security = parse_security(doc, "pop3_tls", cfg.pop3_port)?;
-    set_str!(doc, cfg, account_name);
-    set_str!(doc, cfg, account_pass);
-    set_bool!(doc, cfg, auth_needed);
-    set_bool!(doc, cfg, gmail_mode);
-    set_str!(doc, cfg, ehlo_name);
-    set_str!(doc, cfg, my_domain);
-    if let Some(interval) = kdl_duration(doc, "poll_interval")? {
-        if interval < Duration::from_secs(30) {
+    let smtp = match kdl_str(doc, "smtp_host")? {
+        None => None,
+        Some(host) => {
+            let port = kdl_u16(doc, "smtp_port")?.unwrap_or(25);
+            Some(config::SmtpAccount {
+                host,
+                port,
+                security: parse_security(doc, "smtp_tls", port)?,
+                auth_needed: kdl_bool(doc, "auth_needed")?.unwrap_or(false),
+                ehlo_name: kdl_str(doc, "ehlo_name")?,
+            })
+        }
+    };
+    let pop3 = match kdl_str(doc, "pop3_host")? {
+        None => None,
+        Some(host) => {
+            let port = kdl_u16(doc, "pop3_port")?.unwrap_or(110);
+            Some(config::Pop3Account {
+                host,
+                port,
+                security: parse_security(doc, "pop3_tls", port)?,
+            })
+        }
+    };
+    if smtp.is_none() && pop3.is_none() {
+        return Err(ConfigError::Missing("isp smtp_host or pop3_host".into()));
+    }
+    let poll_interval = match kdl_duration(doc, "poll_interval")? {
+        None => Duration::from_secs(300),
+        Some(interval) if interval < Duration::from_secs(30) => {
             return Err(invalid(
                 "poll_interval",
                 crate::types::duration::friendly(interval),
                 "the ISP is polled no oftener than every 30s",
             ));
         }
-        cfg.poll_interval = interval;
-    }
-    set_bool!(doc, cfg, ampr_direct);
-    set_str!(doc, cfg, remote_email);
-    Ok(cfg)
+        Some(interval) => interval,
+    };
+    Ok(IspConfig {
+        smtp,
+        pop3,
+        account: config::Credentials {
+            name: kdl_str(doc, "account_name")?.unwrap_or_default(),
+            password: kdl_str(doc, "account_pass")?.unwrap_or_default(),
+        },
+        gmail_mode: kdl_bool(doc, "gmail_mode")?.unwrap_or(false),
+        my_domain: kdl_str(doc, "my_domain")?,
+        poll_interval,
+        remote_email: kdl_str(doc, "remote_email")?,
+    })
 }
 
 fn parse_services(
@@ -1253,7 +1267,7 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
             .map(parse_telemetry_config)
             .transpose()?
             .unwrap_or_default(),
-        isp: kdl_children(doc, "isp").map(parse_isp_config).transpose()?.unwrap_or_default(),
+        isp: kdl_children(doc, "isp").map(parse_isp_config).transpose()?,
         tnc_emu: kdl_collect_singular(doc, "tnc_emu_port", parse_tnc_emu_port_config)?,
         ..Default::default()
     };
@@ -2014,8 +2028,12 @@ services {
     fn the_isp_gateway_is_secured_by_port_unless_told_otherwise() {
         use config::Security;
         let parse = |isp: &str| {
-            let doc: KdlDocument = format!("isp {{\n{isp}\n}}").parse().unwrap();
-            parse_station_config(&doc).map(|cfg| (cfg.isp.smtp_security, cfg.isp.pop3_security))
+            let doc: KdlDocument =
+                format!("isp {{\nsmtp_host \"s\"\npop3_host \"p\"\n{isp}\n}}").parse().unwrap();
+            parse_station_config(&doc).map(|cfg| {
+                let isp = cfg.isp.unwrap();
+                (isp.smtp.unwrap().security, isp.pop3.unwrap().security)
+            })
         };
         assert_eq!(parse("").unwrap(), (Security::StartTls, Security::StartTls));
         assert_eq!(parse("smtp_port 465\npop3_port 995").unwrap(), (Security::Tls, Security::Tls));
@@ -2696,12 +2714,38 @@ services {
     #[test]
     fn the_isp_is_polled_no_oftener_than_every_thirty_seconds() {
         assert_eq!(
-            value_error("isp { poll_interval \"10s\" }"),
+            value_error("isp { pop3_host \"p\"; poll_interval \"10s\" }"),
             "poll_interval = \"10s\": the ISP is polled no oftener than every 30s"
         );
         assert_eq!(
-            accept("isp { poll_interval \"30s\" }").isp.poll_interval,
+            accept("isp { pop3_host \"p\"; poll_interval \"30s\" }").isp.unwrap().poll_interval,
             Duration::from_secs(30)
+        );
+    }
+
+    #[test]
+    fn an_isp_block_names_an_smtp_or_a_pop3_server() {
+        assert_eq!(
+            value_error("isp { account_name \"me\" }"),
+            "missing isp smtp_host or pop3_host"
+        );
+        assert_eq!(
+            accept("isp { smtp_host \"s\"; account_name \"me\"; account_pass \"pw\" }").isp,
+            Some(IspConfig {
+                smtp: Some(config::SmtpAccount {
+                    host: "s".into(),
+                    port: 25,
+                    security: config::Security::StartTls,
+                    auth_needed: false,
+                    ehlo_name: None,
+                }),
+                pop3: None,
+                account: config::Credentials { name: "me".into(), password: "pw".into() },
+                gmail_mode: false,
+                my_domain: None,
+                poll_interval: Duration::from_secs(300),
+                remote_email: None,
+            })
         );
     }
 
