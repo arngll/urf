@@ -611,7 +611,7 @@ mod config_tests {
         // station defaults; the daemon requires the absence).
         assert!(sc.services.is_none());
         assert!(sc.telemetry.otlp_endpoint.is_none());
-        assert_eq!(sc.storage.sqlite_data_dir, "./data");
+        assert_eq!(sc.storage.sqlite_data_dir, std::path::Path::new("./data"));
         assert!(sc.aprs().is_none());
         assert!(sc.mail().is_none());
     }

@@ -81,9 +81,7 @@ pub async fn handle_editor_get(
 ) -> Result<impl IntoResponse, StatusCode> {
     let node_id = auth.node_id;
 
-    let config_path = state.station.config.storage.config_file_path.clone();
-
-    if config_path.is_empty() {
+    let Some(config_path) = state.station.config.storage.config_file_path.clone() else {
         return Ok(page_editor(
             &node_id,
             "(not set)",
@@ -92,14 +90,14 @@ pub async fn handle_editor_get(
             true,
         )
         .into_response());
-    }
+    };
 
     let content = match tokio::fs::read_to_string(&config_path).await {
         Ok(c) => c,
         Err(e) => {
             return Ok(page_editor(
                 &node_id,
-                &config_path,
+                &config_path.display().to_string(),
                 "",
                 Some(&format!("Error reading config: {e}")),
                 true,
@@ -108,7 +106,8 @@ pub async fn handle_editor_get(
         }
     };
 
-    Ok(page_editor(&node_id, &config_path, &content, None, false).into_response())
+    Ok(page_editor(&node_id, &config_path.display().to_string(), &content, None, false)
+        .into_response())
 }
 
 /// Form data for the config editor POST.
@@ -125,9 +124,7 @@ pub async fn handle_editor_post(
 ) -> Result<impl IntoResponse, StatusCode> {
     let node_id = auth.node_id;
 
-    let config_path = state.station.config.storage.config_file_path.clone();
-
-    if config_path.is_empty() {
+    let Some(config_path) = state.station.config.storage.config_file_path.clone() else {
         return Ok(page_editor(
             &node_id,
             "(not set)",
@@ -136,12 +133,12 @@ pub async fn handle_editor_post(
             true,
         )
         .into_response());
-    }
+    };
 
     match tokio::fs::write(&config_path, &form.content).await {
         Ok(()) => Ok(page_editor(
             &node_id,
-            &config_path,
+            &config_path.display().to_string(),
             &form.content,
             Some("Configuration saved successfully. Restart the node for changes to take effect."),
             false,
@@ -149,7 +146,7 @@ pub async fn handle_editor_post(
         .into_response()),
         Err(e) => Ok(page_editor(
             &node_id,
-            &config_path,
+            &config_path.display().to_string(),
             &form.content,
             Some(&format!("Error writing config: {e}")),
             true,

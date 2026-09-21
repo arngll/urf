@@ -29,6 +29,7 @@ use crate::types::config::{
 use crate::types::message;
 use crate::types::netrom;
 use crate::types::station;
+use strum::VariantNames;
 
 use crate::types::config::ConfigBuildError;
 
@@ -1140,9 +1141,8 @@ fn parse_forward_remote_config(doc: &KdlDocument) -> Result<ForwardRemoteConfig,
     cfg.fwd_times = kdl_string_list(doc, "fwd_times")?
         .iter()
         .map(|band| {
-            config::TimeBand::parse(band).ok_or_else(|| {
-                invalid("forward_remote fwd_times", band, "a band is HHMM-HHMM, UTC")
-            })
+            config::TimeBand::parse(band)
+                .map_err(|e| invalid("forward_remote fwd_times", band, e.to_string()))
         })
         .collect::<Result<_, _>>()?;
     set_string_list!(doc, cfg, connect_script);
@@ -1236,10 +1236,10 @@ fn parse_security(
 ) -> Result<config::Security, ConfigError> {
     match kdl_str(doc, key)? {
         None => Ok(config::Security::for_port(port)),
-        Some(value) => value.parse().map_err(|reason| ConfigError::InvalidValue {
+        Some(value) => value.parse().map_err(|_| ConfigError::InvalidValue {
             key: format!("isp > {key}"),
+            reason: format!("{value:?} is not one of {}", config::Security::VARIANTS.join(", ")),
             value,
-            reason,
         }),
     }
 }
@@ -1247,10 +1247,10 @@ fn parse_security(
 fn parse_transmit(doc: &KdlDocument, service: &str) -> Result<config::Transmit, ConfigError> {
     match kdl_str(doc, "transmit")? {
         None => Ok(config::Transmit::default()),
-        Some(value) => value.parse().map_err(|reason| ConfigError::InvalidValue {
+        Some(value) => value.parse().map_err(|_| ConfigError::InvalidValue {
             key: format!("services > {service} > transmit"),
+            reason: format!("{value:?} is not one of {}", config::Transmit::VARIANTS.join(", ")),
             value,
-            reason,
         }),
     }
 }
@@ -1335,7 +1335,7 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     if let Some(d) = service("ssh")
         && let Some(tcp) = parse_tcp_bindings(d)?
     {
-        let host_key = kdl_str(d, "host_key")?;
+        let host_key = kdl_str(d, "host_key")?.map(std::path::PathBuf::from);
         let transmit = parse_transmit(d, "ssh")?;
         svc.ssh = Some(config::SshConfig { tcp, host_key, transmit });
         has_services = true;
@@ -1619,7 +1619,7 @@ services {
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         let ssh = cfg.services.unwrap().ssh.unwrap();
-        assert_eq!(ssh.host_key.as_deref(), Some("/etc/usrv/ssh_host_key"));
+        assert_eq!(ssh.host_key.as_deref(), Some(std::path::Path::new("/etc/usrv/ssh_host_key")));
     }
 
     #[test]
@@ -1711,7 +1711,7 @@ station {
                 position: None,
             }
         );
-        assert_eq!(cfg.storage.sqlite_data_dir, "/var/lib/noded");
+        assert_eq!(cfg.storage.sqlite_data_dir, std::path::Path::new("/var/lib/noded"));
     }
 
     #[test]
@@ -2430,7 +2430,7 @@ services {
         assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));
         assert_eq!(sc.telemetry.service_name.as_deref(), Some("n7lem-node"));
         assert_eq!(sc.telemetry.log_filter, "usrv=debug,tower=warn");
-        assert_eq!(sc.storage.sqlite_data_dir, "./data/db");
+        assert_eq!(sc.storage.sqlite_data_dir, std::path::Path::new("./data/db"));
         let mail = sc.mail().expect("mail should be Some");
         assert_eq!(mail.personal_lifetime_days, 60);
         assert!(mail.autofwd.enabled);

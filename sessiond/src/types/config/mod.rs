@@ -15,6 +15,7 @@ pub mod services;
 pub mod sessions;
 pub mod tnc;
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use derive_builder::Builder;
@@ -68,7 +69,8 @@ impl std::fmt::Display for Passcode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::VariantNames)]
+#[strum(serialize_all = "lowercase")]
 pub enum Security {
     None,
     StartTls,
@@ -80,19 +82,6 @@ impl Security {
         match port {
             465 | 995 => Self::Tls,
             _ => Self::StartTls,
-        }
-    }
-}
-
-impl std::str::FromStr for Security {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "none" => Ok(Self::None),
-            "starttls" => Ok(Self::StartTls),
-            "tls" => Ok(Self::Tls),
-            _ => Err(format!("{s:?} is not one of none, starttls, tls")),
         }
     }
 }
@@ -250,6 +239,10 @@ pub struct AbtpPartner {
     pub id: Option<station::Id>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a band is HHMM-HHMM, UTC")]
+pub struct NotATimeBand;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeBand {
     pub start: jiff::civil::Time,
@@ -266,15 +259,18 @@ impl TimeBand {
         }
     }
 
-    pub fn parse(band: &str) -> Option<TimeBand> {
+    pub fn parse(band: &str) -> Result<TimeBand, NotATimeBand> {
         let hhmm = |s: &str| {
             if s.len() != 4 || !s.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
             jiff::civil::Time::new(s[..2].parse().ok()?, s[2..].parse().ok()?, 0, 0).ok()
         };
-        let (start, end) = band.split_once('-')?;
-        Some(TimeBand { start: hhmm(start)?, end: hhmm(end)? })
+        let (start, end) = band.split_once('-').ok_or(NotATimeBand)?;
+        Ok(TimeBand {
+            start: hhmm(start).ok_or(NotATimeBand)?,
+            end: hhmm(end).ok_or(NotATimeBand)?,
+        })
     }
 }
 
@@ -589,13 +585,13 @@ pub enum Tls {
 pub struct StorageConfig {
     /// Path to the main config file (set at startup, not from config file).
     #[builder(default)]
-    pub config_file_path: String,
+    pub config_file_path: Option<PathBuf>,
     /// Base data directory for logs and runtime data.
-    #[builder(default = "String::from(\".\")")]
-    pub data_dir: String,
+    #[builder(default = "PathBuf::from(\".\")")]
+    pub data_dir: PathBuf,
     /// Directory for SQLite database files.
-    #[builder(default = "String::from(\"./data\")")]
-    pub sqlite_data_dir: String,
+    #[builder(default = "PathBuf::from(\"./data\")")]
+    pub sqlite_data_dir: PathBuf,
 }
 
 impl Default for StorageConfig {
@@ -685,8 +681,8 @@ impl Default for MaintConfig {
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 pub struct MailConfig {
     /// Base directory for mail data files.
-    #[builder(default = "String::from(\"./mail\")")]
-    pub data_dir: String,
+    #[builder(default = "PathBuf::from(\"./mail\")")]
+    pub data_dir: PathBuf,
     #[builder(default)]
     pub srp: bool,
     /// Where `O` reaches a person: the address the station's talk
@@ -852,7 +848,8 @@ impl Default for AutofwdConfig {
 // Per-service configs (presence = enabled)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, strum::EnumString, strum::VariantNames)]
+#[strum(serialize_all = "lowercase")]
 pub enum Transmit {
     Anyone,
     #[default]
@@ -866,19 +863,6 @@ impl Transmit {
             Self::Anyone => true,
             Self::Local => listener.ip().is_loopback(),
             Self::Proved => false,
-        }
-    }
-}
-
-impl std::str::FromStr for Transmit {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "anyone" => Ok(Self::Anyone),
-            "local" => Ok(Self::Local),
-            "proved" => Ok(Self::Proved),
-            _ => Err(format!("{s:?} is not one of anyone, local, proved")),
         }
     }
 }
@@ -901,7 +885,7 @@ pub struct SshConfig {
     pub tcp: services::Bindings,
     /// Host key file path.  `None` defers to the server's default
     /// (a key persisted under the storage directory).
-    pub host_key: Option<String>,
+    pub host_key: Option<PathBuf>,
     pub transmit: Transmit,
 }
 
@@ -1003,7 +987,7 @@ mod tests {
         assert_eq!(mail.traffic_lifetime_days, 30);
         assert_eq!(mail.bid_lifetime_days, 60);
         assert_eq!(mail.maint, None, "no maint stanza, so no maintenance");
-        assert_eq!(mail.data_dir, "./mail");
+        assert_eq!(mail.data_dir, std::path::Path::new("./mail"));
     }
 
     // ── Passcode ────────────────────────────────────────────────

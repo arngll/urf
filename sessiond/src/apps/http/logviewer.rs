@@ -198,10 +198,9 @@ pub async fn handle_logs_index(
 ) -> Result<impl IntoResponse, StatusCode> {
     let node_id = auth.node_id;
 
-    let data_dir = state.station.config.storage.data_dir.clone();
-
-    let files = discover_log_files(Path::new(&data_dir)).await;
-    Ok(page_log_index(&node_id, &data_dir, &files).into_response())
+    let data_dir = &state.station.config.storage.data_dir;
+    let files = discover_log_files(data_dir).await;
+    Ok(page_log_index(&node_id, &data_dir.display().to_string(), &files).into_response())
 }
 
 /// GET /logs/{name} — view a specific log file.
@@ -219,9 +218,8 @@ pub async fn handle_log_view(
         }
     };
 
-    let data_dir = state.station.config.storage.data_dir.clone();
-
-    let log_path = Path::new(&data_dir).join(&safe_name);
+    let data_dir = &state.station.config.storage.data_dir;
+    let log_path = data_dir.join(&safe_name);
 
     let canonical_data = match tokio::fs::canonicalize(&data_dir).await {
         Ok(p) => p,

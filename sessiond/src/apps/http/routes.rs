@@ -601,10 +601,9 @@ async fn handle_fallback(State(state): State<HttpState>, req: axum::extract::Req
     let path = req.uri().path().trim_start_matches('/');
 
     // Try to serve from {data_dir}/HTML/{path}
-    let data_dir = state.station.config.storage.data_dir.clone();
-
-    if !data_dir.is_empty() && !path.is_empty() {
-        let file_path = std::path::Path::new(&data_dir).join("HTML").join(path);
+    let data_dir = &state.station.config.storage.data_dir;
+    if !data_dir.as_os_str().is_empty() && !path.is_empty() {
+        let file_path = data_dir.join("HTML").join(path);
         // Sanitize: ensure resolved path is still under HTML/
         if let Ok(canonical) = file_path.canonicalize() {
             let html_dir = std::path::Path::new(&data_dir).join("HTML");

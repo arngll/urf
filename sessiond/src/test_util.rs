@@ -34,7 +34,7 @@ pub fn who(text: &str) -> station::Callsign {
 pub fn test_config() -> station::Config {
     let mut sc = station::Config::default();
     sc.station.id = Some(test_call());
-    sc.storage.sqlite_data_dir = ":memory:".to_string();
+    sc.storage.sqlite_data_dir = ":memory:".into();
     sc
 }
 

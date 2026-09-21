@@ -48,11 +48,11 @@ impl Query {
 /// storage, the directory made if it is not there; `:memory:` for
 /// a station that keeps nothing.
 pub fn db_path(config: &station::Config, name: &str) -> Result<std::path::PathBuf, StoreError> {
-    if config.storage.sqlite_data_dir == ":memory:" {
+    if config.storage.sqlite_data_dir == std::path::Path::new(":memory:") {
         return Ok(std::path::PathBuf::from(":memory:"));
     }
-    let dir = std::path::PathBuf::from(&config.storage.sqlite_data_dir);
-    std::fs::create_dir_all(&dir)?;
+    let dir = &config.storage.sqlite_data_dir;
+    std::fs::create_dir_all(dir)?;
     Ok(dir.join(name))
 }
 

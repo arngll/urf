@@ -208,11 +208,11 @@ impl Listeners {
             .and_then(|s| s.ssh.as_ref())
             .map(|ssh| {
                 let host_key = match &ssh.host_key {
-                    Some(path) => Some(absolute(std::path::Path::new(path))),
-                    None if config.storage.sqlite_data_dir == ":memory:" => None,
-                    None => Some(absolute(
-                        &std::path::Path::new(&config.storage.sqlite_data_dir).join("ssh_host_key"),
-                    )),
+                    Some(path) => Some(absolute(path)),
+                    None if config.storage.sqlite_data_dir == std::path::Path::new(":memory:") => {
+                        None
+                    }
+                    None => Some(absolute(&config.storage.sqlite_data_dir.join("ssh_host_key"))),
                 };
                 ssh.tcp
                     .iter()

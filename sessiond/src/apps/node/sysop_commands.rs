@@ -91,7 +91,7 @@ fn toggle_mon_to_file(handles: &SysopHandles) -> bool {
         log::info!("MONTOFILE: monitor-to-file disabled");
         false
     } else {
-        let log_dir = std::path::PathBuf::from(&handles.config.storage.data_dir);
+        let log_dir = handles.config.storage.data_dir.clone();
         let cancel = tokio_util::sync::CancellationToken::new();
         let child = spawn_monitor_to_file(&handles.monitor_tx, log_dir, cancel);
         *guard = Some(child);

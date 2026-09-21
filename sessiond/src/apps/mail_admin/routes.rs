@@ -107,6 +107,10 @@ async fn handle_status(_auth: SysopAuth, State(state): State<HttpState>) -> Resp
     })())
 }
 
+fn mail_data_dir(state: &HttpState) -> &std::path::Path {
+    state.station.config.mail().map_or(std::path::Path::new(""), |m| m.data_dir.as_path())
+}
+
 #[derive(Deserialize)]
 struct MsgListQuery {
     #[serde(default = "default_page")]
@@ -619,8 +623,7 @@ async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -
 /// Reads/writes `WelcomeMsg.txt` in the mail data directory.
 async fn handle_welcome(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
     let bbs_id = bbs_id(&state);
-    let data_dir = state.station.config.mail().map(|m| m.data_dir.as_str()).unwrap_or("");
-    let welcome_path = std::path::Path::new(data_dir).join("WelcomeMsg.txt");
+    let welcome_path = mail_data_dir(&state).join("WelcomeMsg.txt");
     let welcome = tokio::fs::read_to_string(&welcome_path).await.unwrap_or_default();
     pages::page_welcome(&bbs_id, &welcome).into_response()
 }
@@ -635,8 +638,7 @@ async fn handle_welcome_save(
     State(state): State<HttpState>,
     axum::Form(form): axum::Form<WelcomeSaveForm>,
 ) -> Response {
-    let data_dir = state.station.config.mail().map(|m| m.data_dir.clone()).unwrap_or_default();
-    let welcome_path = std::path::Path::new(&data_dir).join("WelcomeMsg.txt");
+    let welcome_path = mail_data_dir(&state).join("WelcomeMsg.txt");
     if let Err(e) = tokio::fs::write(&welcome_path, form.welcome.as_bytes()).await {
         log::error!("Failed to write welcome message to {}: {e}", welcome_path.display());
     }

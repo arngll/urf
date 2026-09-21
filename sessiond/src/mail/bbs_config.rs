@@ -34,7 +34,7 @@ impl BbsConfig {
     pub fn from_station_config(config: &crate::types::station::Config) -> Option<Self> {
         let mail = config.mail()?;
         Some(Self {
-            data_dir: PathBuf::from(&mail.data_dir),
+            data_dir: mail.data_dir.clone(),
             otp_keyphrase: mail.otp_keyphrase.clone(),
             filters: mail.filters.clone(),
             session_timeout: Duration::from_secs(30 * 60),

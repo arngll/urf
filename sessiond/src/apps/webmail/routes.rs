@@ -38,7 +38,7 @@ fn unwrap_store_result<T>(result: Result<T, StoreError>) -> Result<T, StatusCode
 #[derive(Clone)]
 struct WebMailState {
     node_id: String,
-    data_dir: String,
+    data_dir: std::path::PathBuf,
     messages: crate::store::message::Handle,
     auth: crate::apps::auth::AuthService,
     forward: Option<crate::core::services::forward::ForwardHandle>,
@@ -846,9 +846,7 @@ async fn handle_template_file(
     }
 
     // Look up the data directory from the node config.
-    let data_dir = state.data_dir.clone();
-
-    let base_dir = std::path::Path::new(&data_dir).join("HTML");
+    let base_dir = state.data_dir.join("HTML");
     let file_path = base_dir.join(&path);
 
     // Defense-in-depth: canonicalize and verify the resolved path is
@@ -928,7 +926,7 @@ mod tests {
         let auth = ts.auth.clone();
         let router = routes(WebMailState {
             node_id: "N7LEM".into(),
-            data_dir: String::new(),
+            data_dir: std::path::PathBuf::new(),
             messages: ts.messages.clone(),
             auth,
             forward: None,

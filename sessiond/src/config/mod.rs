@@ -95,9 +95,9 @@ impl ParsedConfig {
     /// from it, propagate to port configs, and return an immutable boxed config.
     pub fn finalize(mut self, config_path: &std::path::Path) -> Box<station::Config> {
         let abs = config_path.canonicalize().unwrap_or_else(|_| config_path.to_path_buf());
-        self.0.storage.config_file_path = abs.to_string_lossy().into_owned();
+        self.0.storage.config_file_path = Some(abs.clone());
         let dir = abs.parent().map(std::path::Path::to_path_buf).unwrap_or_else(|| ".".into());
-        self.0.storage.data_dir = dir.to_string_lossy().into_owned();
+        self.0.storage.data_dir = dir;
         Box::new(self.0)
     }
 
@@ -197,7 +197,7 @@ services {
         // Security
 
         // Storage
-        assert_eq!(sc.storage.sqlite_data_dir, "./data/db");
+        assert_eq!(sc.storage.sqlite_data_dir, std::path::Path::new("./data/db"));
 
         // Mail with nested autofwd
         let mail = sc.mail().expect("mail section should be Some");
