@@ -62,7 +62,6 @@ fn parse_line(line: &str) -> ScriptCommand {
             send_b: flags.contains('B'),
             send_p: flags.contains('P'),
             send_t: flags.contains('T'),
-            do_reverse: flags.contains('R'),
         };
     }
 
@@ -177,12 +176,7 @@ mod tests {
         let cmds = parse_script(&["MSGTYPE B P".into()]);
         assert_eq!(
             cmds,
-            vec![ScriptCommand::MsgType {
-                send_b: true,
-                send_p: true,
-                send_t: false,
-                do_reverse: false,
-            }]
+            vec![ScriptCommand::MsgType { send_b: true, send_p: true, send_t: false }]
         );
     }
 

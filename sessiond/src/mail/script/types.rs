@@ -14,7 +14,7 @@ pub enum ScriptCommand {
     /// Pause for N seconds before continuing.
     Pause { seconds: u32 },
     /// Message type filter for this session.
-    MsgType { send_b: bool, send_p: bool, send_t: bool, do_reverse: bool },
+    MsgType { send_b: bool, send_p: bool, send_t: bool },
     /// Skip waiting for "CONNECTED" response.
     SkipCon,
     /// Skip waiting for the command prompt.
@@ -35,8 +35,6 @@ pub enum ScriptCommand {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScriptFlags {
     pub text_forwarding: bool,
-    pub need_lf: bool,
-    pub skip_prompt: bool,
     pub msg_filter: Option<MsgTypeFilter>,
     pub idle_time: Option<u32>,
 }
@@ -47,5 +45,4 @@ pub struct MsgTypeFilter {
     pub send_b: bool,
     pub send_p: bool,
     pub send_t: bool,
-    pub do_reverse: bool,
 }

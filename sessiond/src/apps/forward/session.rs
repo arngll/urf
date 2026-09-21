@@ -13,13 +13,13 @@ use std::sync::Arc;
 use crate::core::services::forward::ForwardHandle;
 use crate::core::transport::{Connector, Endpoint};
 use crate::mail::fbb::{HANGUP_WAIT, take_line};
-use crate::mail::script::executor::{ScriptAction, ScriptState};
+use crate::mail::script::executor::ScriptAction;
 use crate::mail::script::{ScriptExecutor, ScriptFlags, parse_script};
 use crate::mail::session::{
     AwaitingSid, BinaryPhase, End, FwdAction, LinePhase, Transition, TxEntry,
 };
 use crate::protocol::transport::{Adapter, Received};
-use crate::types::config::ForwardRemoteConfig;
+use crate::types::config::{ForwardRemoteConfig, Forwarding};
 use crate::types::fwd_history::Outcome;
 use crate::types::{message, station};
 
@@ -113,10 +113,21 @@ pub async fn run_forward_session(
 
     // Run connect script if present
     let mut tx_queue = tx_queue;
+    let mut partner = partner;
+    let mut idle = None;
     if !connect_script.is_empty() {
-        match run_script_phase(&remote, &connect_script, l4).await {
+        let script = run_script_phase(&remote, &connect_script, l4, connector.as_ref());
+        let outcome = match tokio::time::timeout(partner.con_timeout, script).await {
+            Ok(outcome) => outcome,
+            Err(_) => Err(format!("the script did not finish within {:?}", partner.con_timeout)),
+        };
+        match outcome {
             Ok(flags) => {
                 log::info!("Forward[{remote}]: script completed, flags={flags:?}");
+                if flags.text_forwarding {
+                    partner.forwarding = Forwarding::Mbl { ctrl_z: false };
+                }
+                idle = flags.idle_time.map(|seconds| Duration::from_secs(seconds.into()));
                 // Apply msg_filter to TX queue
                 if let Some(ref filter) = flags.msg_filter {
                     tx_queue.retain(|entry| {
@@ -153,7 +164,7 @@ pub async fn run_forward_session(
     }
 
     let phase = LinePhase::AwaitingSid(session);
-    let (end, complete) = match run_phases(&fwd, phase, &remote, l4, &mut ledger).await {
+    let (end, complete) = match run_phases(&fwd, phase, &remote, l4, &mut ledger, idle).await {
         Ok(end) => (end, true),
         Err(e) => {
             log::warn!("Forward[{remote}]: session error: {e}");
@@ -185,12 +196,23 @@ async fn run_phases(
     remote: &station::Id,
     l4: &dyn Adapter,
     ledger: &mut Ledger,
+    idle: Option<Duration>,
 ) -> Result<End, String> {
     let mut phase = Phase::Line(phase);
     let mut buf: Vec<u8> = Vec::new();
 
     loop {
-        match l4.recv().await {
+        let received = match idle {
+            Some(idle) => match tokio::time::timeout(idle, l4.recv()).await {
+                Ok(received) => received,
+                Err(_) => {
+                    log::warn!("Forward[{remote}]: nothing heard for {idle:?}; hanging up");
+                    return Ok(End::Disconnect);
+                }
+            },
+            None => l4.recv().await,
+        };
+        match received {
             Ok(Received::Data(data)) => buf.extend_from_slice(&data),
             Ok(Received::Reset(reset)) => {
                 log::warn!("Forward[{remote}]: link reset {reset}; the transfer cannot go on");
@@ -243,150 +265,125 @@ async fn run_script_phase(
     remote: &station::Id,
     script_lines: &[String],
     l4: &dyn Adapter,
+    connector: &dyn Connector,
 ) -> Result<ScriptFlags, String> {
     let commands = parse_script(script_lines);
     let mut executor = ScriptExecutor::new(commands);
-
-    // Compute current time of day for TIMES checks
-    let now_secs = {
-        use std::time::SystemTime;
-        let since_epoch =
-            SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
-        (since_epoch % 86400) as u32
-    };
-
-    let actions = executor.start(now_secs);
-    let result = dispatch_script_actions(actions, &mut executor, remote, l4).await?;
-    if let Some(flags) = result {
-        return Ok(flags);
-    }
-
-    // Main script loop — receive data, feed lines to executor
     let mut line_buf = Vec::new();
-
+    let mut step = dispatch_script_actions(
+        executor.start(secs_since_midnight()),
+        &mut executor,
+        l4,
+        connector,
+    )
+    .await?;
     loop {
-        match executor.state() {
-            ScriptState::Done | ScriptState::Failed | ScriptState::Skipped => {
-                break;
+        match step {
+            Step::Done(flags) => return Ok(flags),
+            Step::Retry(seconds) => {
+                log::info!("Forward[{remote}]: script starts over in {seconds}s");
+                sleep(Duration::from_secs(seconds.into())).await;
+                line_buf.clear();
+                step = dispatch_script_actions(
+                    executor.start(secs_since_midnight()),
+                    &mut executor,
+                    l4,
+                    connector,
+                )
+                .await?;
             }
-            ScriptState::Paused => {
-                let actions = executor.on_timer_expired();
-                let result = dispatch_script_actions(actions, &mut executor, remote, l4).await?;
-                if let Some(flags) = result {
-                    return Ok(flags);
-                }
-            }
-            _ => {
-                // WaitingResponse or WaitingConnect — read data
-                match l4.recv().await {
-                    Ok(Received::Data(data)) => {
-                        line_buf.extend_from_slice(&data);
-
-                        while let Some(line) = take_line(&mut line_buf) {
-                            log::debug!("Forward[{remote}]: script rx: {line}");
-                            let actions = executor.on_line_received(&line);
-                            let result =
-                                dispatch_script_actions(actions, &mut executor, remote, l4).await?;
-                            if let Some(flags) = result {
-                                return Ok(flags);
-                            }
+            Step::AwaitLine => match l4.recv().await {
+                Ok(Received::Data(data)) => {
+                    line_buf.extend_from_slice(&data);
+                    while let Some(line) = take_line(&mut line_buf) {
+                        log::debug!("Forward[{remote}]: script rx: {line}");
+                        let actions = executor.on_line_received(&line);
+                        step =
+                            dispatch_script_actions(actions, &mut executor, l4, connector).await?;
+                        if !matches!(step, Step::AwaitLine) {
+                            break;
                         }
                     }
-                    Ok(Received::Reset(reset)) => {
-                        return Err(format!("Link reset {reset} during script"));
-                    }
-                    Ok(Received::Closed(_)) | Err(_) => {
-                        return Err("Disconnected during script".into());
-                    }
                 }
-            }
+                Ok(Received::Reset(reset)) => {
+                    return Err(format!("Link reset {reset} during script"));
+                }
+                Ok(Received::Closed(_)) | Err(_) => {
+                    return Err("Disconnected during script".into());
+                }
+            },
         }
     }
-
-    // If we got here via Done, return default flags
-    Ok(executor.flags().clone())
 }
 
-/// Whether a port is busy with active connections.
-///
-/// Port/link state lives in the protocol engine; until the engine's
-/// gRPC surface exposes it, no port is ever reported busy.  The old
-/// tree's any-link-anywhere approximation was deliberately left behind.
-async fn check_port_interlock(_port_num: u16) -> bool {
-    false
+fn secs_since_midnight() -> u32 {
+    use std::time::SystemTime;
+    let since_epoch =
+        SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
+    (since_epoch % 86400) as u32
 }
 
-/// Dispatch script actions. Returns Ok(Some(flags)) if script is done,
-/// Ok(None) to continue, Err on failure.
+enum Step {
+    AwaitLine,
+    Retry(u32),
+    Done(ScriptFlags),
+}
+
+async fn port_busy(connector: &dyn Connector, port: u16) -> bool {
+    let ports = connector.ports();
+    match connector.status().await {
+        Ok(status) => status.circuits.iter().any(|circuit| {
+            circuit
+                .port
+                .as_deref()
+                .and_then(|name| crate::core::transport::numbered(&ports, name))
+                .is_some_and(|num| num.get() == port)
+        }),
+        Err(e) => {
+            log::warn!("interlock on port {port}: the engine did not answer: {e}");
+            true
+        }
+    }
+}
+
+/// Dispatch script actions.
 ///
-/// When a `CheckInterlock` action is encountered, queries the node for
-/// active connections on the specified port and calls the appropriate
-/// executor callback (`on_interlock_free` / `on_interlock_busy`).
+/// When a `CheckInterlock` action is encountered, asks the engine
+/// whether a circuit is up on the specified port and calls the
+/// appropriate executor callback (`on_interlock_free` / `on_interlock_busy`).
 async fn dispatch_script_actions(
     actions: Vec<ScriptAction>,
     executor: &mut ScriptExecutor,
-    remote: &station::Id,
     l4: &dyn Adapter,
-) -> Result<Option<ScriptFlags>, String> {
-    for action in actions {
+    connector: &dyn Connector,
+) -> Result<Step, String> {
+    let mut queue = std::collections::VecDeque::from(actions);
+    while let Some(action) = queue.pop_front() {
         match action {
             ScriptAction::Send(data) => {
                 l4.send(bytes::Bytes::from(data)).await.map_err(|e| e.to_string())?;
             }
             ScriptAction::StartTimer(seconds) => {
-                sleep(Duration::from_secs(seconds as u64)).await;
-            }
-            ScriptAction::ScriptDone { flags } => {
-                return Ok(Some(flags));
-            }
-            ScriptAction::Abort { reason } => {
-                return Err(reason);
-            }
-            ScriptAction::RetryAfterDelay { seconds } => {
-                log::info!("Script: retry after {seconds} seconds");
-                return Err(format!("Script error, retry in {seconds}s"));
-            }
-            ScriptAction::L4Connect { .. } => {
-                // L4 connect is handled by the caller before script phase
+                sleep(Duration::from_secs(seconds.into())).await;
+                queue.extend(executor.on_timer_expired());
             }
             ScriptAction::CheckInterlock { port } => {
-                let port_num = port;
-                let busy = check_port_interlock(port_num).await;
-
-                log::debug!(
-                    "Forward[{}]: interlock check on port {} — {}",
-                    remote,
-                    port_num,
-                    if busy { "BUSY" } else { "free" },
-                );
-
-                // Drive the executor with the interlock result.
-                // The follow-up actions (Send / Abort) never contain another
-                // CheckInterlock, so we can dispatch them inline without recursion.
-                let next_actions =
-                    if busy { executor.on_interlock_busy() } else { executor.on_interlock_free() };
-                for next in next_actions {
-                    match next {
-                        ScriptAction::Send(data) => {
-                            l4.send(bytes::Bytes::from(data)).await.map_err(|e| e.to_string())?;
-                        }
-                        ScriptAction::ScriptDone { flags } => {
-                            return Ok(Some(flags));
-                        }
-                        ScriptAction::Abort { reason } => {
-                            return Err(reason);
-                        }
-                        _ => {}
-                    }
-                }
-                return Ok(None);
+                let busy = port_busy(connector, port).await;
+                log::debug!("interlock on port {port}: {}", if busy { "busy" } else { "free" });
+                queue.extend(if busy {
+                    executor.on_interlock_busy()
+                } else {
+                    executor.on_interlock_free()
+                });
             }
+            ScriptAction::ScriptDone { flags } => return Ok(Step::Done(flags)),
+            ScriptAction::Abort { reason } => return Err(reason),
+            ScriptAction::RetryAfterDelay { seconds } => return Ok(Step::Retry(seconds)),
         }
     }
-    Ok(None)
+    Ok(Step::AwaitLine)
 }
 
-/// Dispatch FwdActions through decomposed handles.
 async fn dispatch_fwd_actions(
     fwd: &ForwardHandle,
     actions: Vec<FwdAction>,
@@ -510,7 +507,7 @@ mod tests {
 
         let end = tokio::time::timeout(
             Duration::from_secs(60),
-            run_phases(&fwd, phase, &remote, &ours, &mut Ledger::open(&[])),
+            run_phases(&fwd, phase, &remote, &ours, &mut Ledger::open(&[]), None),
         )
         .await
         .expect("the session must not wait for a line it already has")

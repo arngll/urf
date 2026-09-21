@@ -88,7 +88,9 @@ queries pending messages and constructs `TxEntry` values containing:
 - **subject** — for B2 EM container
 
 If a connect script completes successfully, `ScriptFlags` may include a
-`msg_filter` limiting which message types to send.
+`msg_filter` limiting which message types to send, `text_forwarding`,
+which makes the session MBL text mode, and `idle_time`, which bounds
+each read of the session.
 
 ## ForwardHandle Interface
 
@@ -252,6 +254,21 @@ Optional BBS-command connect script runs before the FBB session:
 - Returns `ScriptFlags` on completion (may include `msg_filter`)
 - Failure or timeout aborts the session
 
+The keywords, as LinBPQ spells them: `TIMES hhmm hhmm` skips the
+session outside the band; the first `C call` is the station the
+session calls and each later one is sent as a line and answered by
+the far end; `ELSE DELAY n` waits `n` seconds after an error line
+(BUSY, FAILURE, and the like) and starts the script over; `PAUSE n`
+waits; `MSGTYPE B P T` limits what is sent (an `R` is accepted; the
+session gives the partner the turn regardless); `SKIPCON` sends the
+next `C` without waiting for its answer; `SKIPPROMPT` sends any other
+line without waiting; `TEXTFORWARDING` makes the session MBL text
+mode; `INTERLOCK n` aborts when the engine has a circuit up on port
+`n`; `IDLETIME n` bounds each read of the session; `NEEDLF` ends the
+lines the script sends with CR LF.  Anything else is sent as typed.
+The whole script, retries included, must finish within the partner's
+`con_timeout`.
+
 ## Design Principles
 
 ### Separation of Concerns
@@ -266,7 +283,7 @@ Optional BBS-command connect script runs before the FBB session:
 Unlike older parts of the system, the session runner uses narrow handles:
 
 - `ForwardHandle` — store mutations
-- `ax25::Handle` — port interlock (connect script only)
+- `Connector::status` — port interlock (connect script only)
 - L4 session via `SessionKey` + event channel
 
 ### Pure Async I/O

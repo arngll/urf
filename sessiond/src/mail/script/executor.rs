@@ -3,7 +3,7 @@
 //! Connect script executor — pure state machine.
 //!
 //! Driven by external events (connected, line received, timer expired).
-//! Produces actions for the caller to dispatch (L4 connect, send data, etc.).
+//! Produces actions for the caller to dispatch (send data, timers, and so on).
 
 use crate::mail::script::parser::check_time_band;
 use crate::mail::script::types::{MsgTypeFilter, ScriptCommand, ScriptFlags};
@@ -13,8 +13,6 @@ use crate::mail::script::types::{MsgTypeFilter, ScriptCommand, ScriptFlags};
 pub enum ScriptState {
     /// Not yet started.
     Init,
-    /// Waiting for L4 connection to complete.
-    WaitingConnect,
     /// Waiting for a response line (success or error detection).
     WaitingResponse,
     /// Paused — waiting for timer to expire.
@@ -30,8 +28,6 @@ pub enum ScriptState {
 /// Actions produced by the script executor.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScriptAction {
-    /// The first connect — caller should initiate L4 connection.
-    L4Connect { call: String },
     /// Send raw data through the session.
     Send(Vec<u8>),
     /// Start a timer (seconds). On expiry, call `on_timer_expired()`.
@@ -72,10 +68,10 @@ pub struct ScriptExecutor {
     index: usize,
     /// Whether the first Connect has been seen (L4 target).
     first_connect_seen: bool,
-    /// Whether we're expecting a response for a Connect command.
-    awaiting_connect_response: bool,
     /// Whether SKIPCON is active.
     skip_con: bool,
+    skip_prompt: bool,
+    need_lf: bool,
     /// Accumulated flags.
     flags: ScriptFlags,
 }
@@ -88,8 +84,9 @@ impl ScriptExecutor {
             state: ScriptState::Init,
             index: 0,
             first_connect_seen: false,
-            awaiting_connect_response: false,
             skip_con: false,
+            skip_prompt: false,
+            need_lf: false,
             flags: ScriptFlags::default(),
         }
     }
@@ -120,7 +117,10 @@ impl ScriptExecutor {
         self.state = ScriptState::Init;
         self.index = 0;
         self.first_connect_seen = false;
-        self.awaiting_connect_response = false;
+        self.skip_con = false;
+        self.skip_prompt = false;
+        self.need_lf = false;
+        self.flags = ScriptFlags::default();
 
         // Check for TIMES restriction at the start
         for cmd in &self.commands {
@@ -133,15 +133,6 @@ impl ScriptExecutor {
         }
 
         // Process commands until we need to wait
-        self.advance()
-    }
-
-    /// Called when the L4 connection has been established.
-    pub fn on_connected(&mut self) -> Vec<ScriptAction> {
-        if self.state != ScriptState::WaitingConnect {
-            return Vec::new();
-        }
-        // Connection established — advance past the Connect command
         self.advance()
     }
 
@@ -164,7 +155,6 @@ impl ScriptExecutor {
         // Check for success keywords
         for keyword in SUCCESS_KEYWORDS {
             if upper.contains(keyword) {
-                self.awaiting_connect_response = false;
                 return self.advance();
             }
         }
@@ -217,12 +207,11 @@ impl ScriptExecutor {
                         continue;
                     } else {
                         // Subsequent connect = send as raw text through session
-                        actions.push(ScriptAction::Send(format!("C {call}\r").into_bytes()));
+                        actions.push(ScriptAction::Send(self.line(&format!("C {call}"))));
                         if self.skip_con {
                             // SKIPCON — don't wait for response
                             continue;
                         }
-                        self.awaiting_connect_response = true;
                         self.state = ScriptState::WaitingResponse;
                         return actions;
                     }
@@ -239,9 +228,8 @@ impl ScriptExecutor {
                     return actions;
                 }
 
-                ScriptCommand::MsgType { send_b, send_p, send_t, do_reverse } => {
-                    self.flags.msg_filter =
-                        Some(MsgTypeFilter { send_b, send_p, send_t, do_reverse });
+                ScriptCommand::MsgType { send_b, send_p, send_t } => {
+                    self.flags.msg_filter = Some(MsgTypeFilter { send_b, send_p, send_t });
                     continue;
                 }
 
@@ -251,7 +239,7 @@ impl ScriptExecutor {
                 }
 
                 ScriptCommand::SkipPrompt => {
-                    self.flags.skip_prompt = true;
+                    self.skip_prompt = true;
                     continue;
                 }
 
@@ -276,13 +264,16 @@ impl ScriptExecutor {
                 }
 
                 ScriptCommand::NeedLf => {
-                    self.flags.need_lf = true;
+                    self.need_lf = true;
                     continue;
                 }
 
                 ScriptCommand::Raw { text } => {
                     if !text.is_empty() {
-                        actions.push(ScriptAction::Send(format!("{text}\r").into_bytes()));
+                        actions.push(ScriptAction::Send(self.line(&text)));
+                        if self.skip_prompt {
+                            continue;
+                        }
                         // Wait for response after sending raw text
                         self.state = ScriptState::WaitingResponse;
                         return actions;
@@ -296,6 +287,11 @@ impl ScriptExecutor {
         self.state = ScriptState::Done;
         actions.push(ScriptAction::ScriptDone { flags: self.flags.clone() });
         actions
+    }
+
+    fn line(&self, text: &str) -> Vec<u8> {
+        let ending = if self.need_lf { "\r\n" } else { "\r" };
+        format!("{text}{ending}").into_bytes()
     }
 
     /// Handle an error response — look for ELSE DELAY, otherwise abort.
@@ -451,29 +447,59 @@ mod tests {
 
         if let ScriptAction::ScriptDone { flags } = &actions.last().unwrap() {
             assert!(flags.text_forwarding);
-            assert!(flags.need_lf);
-            assert!(flags.skip_prompt);
             assert_eq!(flags.idle_time, Some(300));
             let filter = flags.msg_filter.as_ref().unwrap();
             assert!(filter.send_b);
             assert!(filter.send_p);
             assert!(!filter.send_t);
-            assert!(!filter.do_reverse);
         }
     }
 
     #[test]
-    fn msgtype_with_reverse() {
+    fn msgtype_r_is_accepted_and_the_turn_is_given_anyway() {
         let cmds = parse_script(&["C W1AW".into(), "MSGTYPE B P T R".into()]);
         let mut exec = ScriptExecutor::new(cmds);
         let actions = exec.start(12 * 3600);
-        if let ScriptAction::ScriptDone { flags } = &actions.last().unwrap() {
-            let filter = flags.msg_filter.as_ref().unwrap();
-            assert!(filter.send_b);
-            assert!(filter.send_p);
-            assert!(filter.send_t);
-            assert!(filter.do_reverse);
-        }
+        let Some(ScriptAction::ScriptDone { flags }) = actions.last() else {
+            panic!("{actions:?}")
+        };
+        assert_eq!(
+            flags.msg_filter,
+            Some(MsgTypeFilter { send_b: true, send_p: true, send_t: true })
+        );
+    }
+
+    #[test]
+    fn needlf_ends_the_lines_the_script_sends_with_crlf() {
+        let cmds = parse_script(&["C RELAY".into(), "NEEDLF".into(), "C W1AW".into()]);
+        let mut exec = ScriptExecutor::new(cmds);
+        assert_eq!(exec.start(12 * 3600), vec![ScriptAction::Send(b"C W1AW\r\n".to_vec())]);
+    }
+
+    #[test]
+    fn skipprompt_sends_raw_text_without_waiting() {
+        let cmds = parse_script(&["C RELAY".into(), "SKIPPROMPT".into(), "BBS".into()]);
+        let mut exec = ScriptExecutor::new(cmds);
+        assert_eq!(
+            exec.start(12 * 3600),
+            vec![
+                ScriptAction::Send(b"BBS\r".to_vec()),
+                ScriptAction::ScriptDone { flags: ScriptFlags::default() }
+            ]
+        );
+    }
+
+    #[test]
+    fn a_retry_starts_the_script_over() {
+        let cmds = parse_script(&["C RELAY".into(), "C W1AW".into(), "ELSE DELAY 30".into()]);
+        let mut exec = ScriptExecutor::new(cmds);
+        assert_eq!(exec.start(12 * 3600), vec![ScriptAction::Send(b"C W1AW\r".to_vec())]);
+        assert_eq!(
+            exec.on_line_received("BUSY from W1AW"),
+            vec![ScriptAction::RetryAfterDelay { seconds: 30 }]
+        );
+        assert_eq!(exec.start(12 * 3600), vec![ScriptAction::Send(b"C W1AW\r".to_vec())]);
+        assert_eq!(*exec.state(), ScriptState::WaitingResponse);
     }
 
     #[test]
@@ -526,15 +552,6 @@ mod tests {
         let actions = exec.on_line_received("Welcome to RELAY node");
         assert!(actions.is_empty());
         assert_eq!(*exec.state(), ScriptState::WaitingResponse);
-    }
-
-    #[test]
-    fn on_connected_wrong_state_ignored() {
-        let mut exec = ScriptExecutor::new(vec![]);
-        exec.start(12 * 3600);
-        // Already Done, on_connected should do nothing
-        let actions = exec.on_connected();
-        assert!(actions.is_empty());
     }
 
     #[test]

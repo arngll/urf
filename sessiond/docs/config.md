@@ -370,10 +370,10 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.forward_remote.allow_b2` | bool | `#false` | Offer FBB B2. |
 | `services.bbs.forward_remote.personal_only` | bool | `#false` | Forward personal messages only. |
 | `services.bbs.forward_remote.send_new` | bool | `#false` | Call as soon as a message is queued. |
-| `services.bbs.forward_remote.con_timeout` | duration | `"2m"` | How long the partner has to answer our SID when it calls us; a caller no block names has 120 seconds. |
+| `services.bbs.forward_remote.con_timeout` | duration | `"2m"` | How long the partner has to answer our SID when it calls us, and how long a connect script may run, retries included; a caller no block names has 120 seconds. |
 | `services.bbs.forward_remote.hierarchical_address` | string | `""` | The partner's hierarchical address. |
 | `services.bbs.forward_remote.fwd_times` | list of strings | none | Bands of the day, `HHMM-HHMM` in UTC, when the timer may call; a band may pass midnight. |
-| `services.bbs.forward_remote.connect_script` | list of strings | none | The connect script. |
+| `services.bbs.forward_remote.connect_script` | list of strings | none | The connect script, one line per string: `TIMES`, `C`, `ELSE DELAY`, `PAUSE`, `MSGTYPE`, `SKIPCON`, `SKIPPROMPT`, `TEXTFORWARDING`, `INTERLOCK`, `IDLETIME`, `NEEDLF` as LinBPQ spells them, and anything else sent as typed (forward-session.md). |
 | `services.bbs.forward_remote.ax25` | `port=` and `via=` | NET/ROM | Call on this AX.25 port, named as ukza names it, through `via="A,B"`; `port=` is required.  Absent, the partner is reached by NET/ROM. |
 | `services.bbs.forward_remote.abtp` | `password=` and `id=` | FBB | Forward by ABTP: the shared password, and the station ID to dial when it is not `id`. |
 
