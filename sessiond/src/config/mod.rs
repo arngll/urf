@@ -32,11 +32,6 @@ pub enum ConfigError {
     Schema(Vec<String>),
 }
 
-/// Parse a KDL config string into a [`ParsedConfig`].
-///
-/// Parses KDL directly without a `serde_json::Value` intermediary.
-/// Call [`ParsedConfig::finalize`] to inject runtime-derived paths
-/// and produce the immutable [`station::Config`].
 pub struct Invocation {
     pub check: bool,
     pub config_path: String,
@@ -60,17 +55,27 @@ impl Invocation {
         let content = std::fs::read_to_string(&self.config_path).map_err(|e| {
             anyhow::anyhow!("Failed to read config file '{}': {e}", self.config_path)
         })?;
-        parse_kdl_station_config(&content)
+        Ok(parse_kdl_station_config(&content)
             .map_err(|e| anyhow::anyhow!("Failed to parse config: {e}"))?
-            .finalize(std::path::Path::new(&self.config_path))
-            .map_err(|e| anyhow::anyhow!("Failed to load config: {e}"))
+            .finalize(std::path::Path::new(&self.config_path)))
     }
 }
 
+/// Parse a KDL config string into a [`ParsedConfig`].
+///
+/// Parses KDL directly without a `serde_json::Value` intermediary.
+/// Call [`ParsedConfig::finalize`] to inject runtime-derived paths
+/// and produce the immutable [`station::Config`].
 pub fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError> {
-    let doc: KdlDocument = input.parse().map_err(|e: kdl::KdlError| ConfigError::Parse {
-        line: 0,
-        message: format!("KDL parse error: {e}"),
+    let doc: KdlDocument = input.parse().map_err(|e: kdl::KdlError| {
+        let first = e.diagnostics.first();
+        let line = first
+            .map_or(0, |d| input[..d.span.offset().min(input.len())].matches('\n').count() + 1);
+        let message = match first {
+            Some(d) => d.to_string(),
+            None => e.to_string(),
+        };
+        ConfigError::Parse { line, message: format!("KDL parse error: {message}") }
     })?;
     // The schema is the boundary: a file that does not match it is
     // rejected before anything is built from it.
@@ -88,15 +93,12 @@ pub struct ParsedConfig(station::Config);
 impl ParsedConfig {
     /// Finalize the config: inject the config file path, derive `data_dir`
     /// from it, propagate to port configs, and return an immutable boxed config.
-    pub fn finalize(
-        mut self,
-        config_path: &std::path::Path,
-    ) -> Result<Box<station::Config>, ConfigError> {
+    pub fn finalize(mut self, config_path: &std::path::Path) -> Box<station::Config> {
         let abs = config_path.canonicalize().unwrap_or_else(|_| config_path.to_path_buf());
         self.0.storage.config_file_path = abs.to_string_lossy().into_owned();
         let dir = abs.parent().map(std::path::Path::to_path_buf).unwrap_or_else(|| ".".into());
         self.0.storage.data_dir = dir.to_string_lossy().into_owned();
-        Ok(Box::new(self.0))
+        Box::new(self.0)
     }
 
     /// Access the inner config without finalization (for tests and tools
@@ -109,6 +111,16 @@ impl ParsedConfig {
 #[cfg(test)]
 mod tests {
     use super::Invocation;
+
+    #[test]
+    fn a_kdl_syntax_error_names_its_line() {
+        let Err(err) =
+            parse_kdl_station_config("station {\n    id \"N7LEM\"\n}\nservices {\n    bbs {\n")
+        else {
+            panic!("an unclosed block was accepted");
+        };
+        assert_eq!(err.to_string(), "line 5: KDL parse error: No closing '}' for child block");
+    }
 
     #[test]
     fn an_invocation_is_a_flag_and_a_path_in_either_order() {
