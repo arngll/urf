@@ -190,16 +190,19 @@ fn shown(value: &KdlValue) -> String {
 
 /// Find a node by name in a KDL document.
 fn kdl_node<'a>(doc: &'a KdlDocument, key: &str) -> Option<&'a KdlNode> {
-    doc.nodes().iter().find(|n| n.name().value() == key)
+    nodes_named(doc, key).next()
 }
 
-fn first_positional(node: &KdlNode) -> Option<&KdlValue> {
-    node.entries().iter().find(|e| e.name().is_none()).map(|e| e.value())
+fn nodes_named<'a, 'b>(
+    doc: &'a KdlDocument,
+    name: &'b str,
+) -> impl Iterator<Item = &'a KdlNode> + use<'a, 'b> {
+    doc.nodes().iter().filter(move |n| n.name().value() == name)
 }
 
 fn kdl_value<'a>(doc: &'a KdlDocument, key: &str) -> Result<Option<&'a KdlValue>, ConfigError> {
     let Some(node) = kdl_node(doc, key) else { return Ok(None) };
-    first_positional(node).map(Some).ok_or_else(|| invalid(key, "", "expected a value"))
+    node.get(0).map(Some).ok_or_else(|| invalid(key, "", "expected a value"))
 }
 
 fn string_of(key: &str, value: &KdlValue) -> Result<String, ConfigError> {
@@ -287,10 +290,7 @@ fn kdl_station_id(doc: &KdlDocument, key: &str) -> Result<Option<station::Id>, C
 }
 
 fn dash_items<'a>(doc: &'a KdlDocument, key: &str) -> impl Iterator<Item = &'a KdlNode> {
-    kdl_children(doc, key)
-        .map(|c| c.nodes().iter().filter(|n| n.name().value() == "-"))
-        .into_iter()
-        .flatten()
+    kdl_children(doc, key).map(|c| nodes_named(c, "-")).into_iter().flatten()
 }
 
 /// Extract a list of strings from dash-children of a named node.
@@ -299,7 +299,7 @@ fn dash_items<'a>(doc: &'a KdlDocument, key: &str) -> impl Iterator<Item = &'a K
 fn kdl_string_list(doc: &KdlDocument, key: &str) -> Result<Vec<String>, ConfigError> {
     dash_items(doc, key)
         .map(|n| {
-            let value = first_positional(n).ok_or_else(|| invalid(key, "", "expected a value"))?;
+            let value = n.get(0).ok_or_else(|| invalid(key, "", "expected a value"))?;
             string_of(key, value)
         })
         .collect()
@@ -316,11 +316,7 @@ fn kdl_collect_singular<T, F>(
 where
     F: Fn(&KdlDocument) -> Result<T, ConfigError>,
 {
-    doc.nodes()
-        .iter()
-        .filter(|n| n.name().value() == singular_name)
-        .filter_map(|n| n.children().map(&parser))
-        .collect()
+    nodes_named(doc, singular_name).filter_map(|n| n.children().map(&parser)).collect()
 }
 
 /// Parse a `Duration` from a KDL node.
@@ -329,7 +325,7 @@ where
 /// - Human-readable string: `field "2h30m"` → `Duration::from_secs(9000)`
 ///   Supports days (`d`), hours (`h`), minutes (`m`), seconds (`s`), and ISO 8601 (`PT...`).
 /// - Integer seconds: `field 10` → `Duration::from_secs(10)`
-/// - Serde struct: `field { secs 10 nanos 0 }` → `Duration::new(10, 0)`
+/// - Block: `field { secs 10 nanos 0 }` → `Duration::new(10, 0)`
 fn kdl_duration(doc: &KdlDocument, key: &str) -> Result<Option<Duration>, ConfigError> {
     let Some(node) = kdl_node(doc, key) else { return Ok(None) };
     if let Some(children) = node.children() {
@@ -337,21 +333,23 @@ fn kdl_duration(doc: &KdlDocument, key: &str) -> Result<Option<Duration>, Config
         let nanos = kdl_u32(children, "nanos")?.unwrap_or(0);
         return Ok(Some(Duration::new(secs, nanos)));
     }
-    let value = first_positional(node).ok_or_else(|| invalid(key, "", "expected a duration"))?;
+    let value = node.get(0).ok_or_else(|| invalid(key, "", "expected a duration"))?;
     match value {
-        KdlValue::String(s) => {
-            let not_a_duration = || invalid(key, s, "not a duration such as \"24h\" or \"90m\"");
-            let span = s.parse::<jiff::Span>().map_err(|_| not_a_duration())?;
-            let signed = span
-                .to_duration(jiff::SpanRelativeTo::days_are_24_hours())
-                .map_err(|_| not_a_duration())?;
-            signed.try_into().map(Some).map_err(|_| not_a_duration())
-        }
+        KdlValue::String(s) => duration_of(key, s).map(Some),
         KdlValue::Integer(n) => {
             ranged::<u64>(key, *n, 0, u64::MAX.into()).map(|secs| Some(Duration::from_secs(secs)))
         }
         other => Err(invalid(key, shown(other), "expected a duration")),
     }
+}
+
+fn duration_of(key: &str, s: &str) -> Result<Duration, ConfigError> {
+    let not_a_duration = || invalid(key, s, "not a duration such as \"24h\" or \"90m\"");
+    let span = s.parse::<jiff::Span>().map_err(|_| not_a_duration())?;
+    span.to_duration(jiff::SpanRelativeTo::days_are_24_hours())
+        .map_err(|_| not_a_duration())?
+        .try_into()
+        .map_err(|_| not_a_duration())
 }
 
 fn node_u16_args(node: &KdlNode, key: &str) -> Result<Vec<u16>, ConfigError> {
@@ -362,23 +360,9 @@ fn node_u16_args(node: &KdlNode, key: &str) -> Result<Vec<u16>, ConfigError> {
         .collect()
 }
 
-/// Parse TCP bindings from a service block.
-///
-/// Supports two formats:
-/// - Old: `port <n>` → single binding on all interfaces
-/// - `tcp "host" port` nodes, each with an optional `tls` block.
-///
-/// Returns `None` if neither format is present.
 fn addresses(doc: &KdlDocument) -> impl Iterator<Item = (&str, &KdlNode)> {
-    doc.nodes().iter().filter(|n| n.name().value() == "address").map(|node| {
-        let kind = node
-            .entries()
-            .iter()
-            .find(|e| e.name().is_none())
-            .and_then(|e| e.value().as_string())
-            .unwrap_or_default();
-        (kind, node)
-    })
+    nodes_named(doc, "address")
+        .map(|node| (node.get(0).and_then(KdlValue::as_string).unwrap_or_default(), node))
 }
 
 fn parse_tcp_bindings(
@@ -427,7 +411,7 @@ fn parse_convers_config(doc: &KdlDocument) -> Result<config::ConversConfig, Conf
     b.host(kdl_str(doc, "host")?);
     b.address(parse_address_block(doc)?);
     let mut channels = std::collections::BTreeMap::new();
-    for node in doc.nodes().iter().filter(|n| n.name().value() == "channel") {
+    for node in nodes_named(doc, "channel") {
         let mut values = node.entries().iter().filter(|e| e.name().is_none());
         let name = values
             .next()
@@ -443,7 +427,7 @@ fn parse_convers_config(doc: &KdlDocument) -> Result<config::ConversConfig, Conf
     }
     b.channels(channels);
     let mut links = Vec::new();
-    for node in doc.nodes().iter().filter(|n| n.name().value() == "link") {
+    for node in nodes_named(doc, "link") {
         for entry in node.entries().iter().filter(|e| e.name().is_none()) {
             let text = string_of("convers link", entry.value())?;
             links.push(
@@ -514,13 +498,8 @@ fn parse_aprs_config(
                 beacon.path = positional_strings(d, "path")?;
             }
             if let Some(node) = kdl_node(d, "symbol") {
-                let mut chars = node
-                    .entries()
-                    .iter()
-                    .filter(|e| e.name().is_none())
-                    .map(|e| symbol_char(e.value()));
-                let table = chars.next().transpose()?;
-                let code = chars.next().transpose()?;
+                let table = node.get(0).map(symbol_char).transpose()?;
+                let code = node.get(1).map(symbol_char).transpose()?;
                 if let (Some(table), Some(code)) = (table, code) {
                     beacon.symbol = config::Symbol::new(table, code);
                 }
@@ -556,17 +535,16 @@ fn parse_aprs_config(
                 "flood" => &mut digipeat.flood,
                 _ => continue,
             };
-            let call = first_positional(node)
+            let call = node
+                .get(0)
                 .ok_or_else(|| invalid(name, "", "expected an alias"))
                 .and_then(|value| string_of(name, value))?;
             let key = format!("{name} hops");
             let hops = node
-                .entries()
-                .iter()
-                .find(|e| e.name().is_some_and(|n| n.value() == "hops"))
+                .get("hops")
                 .ok_or_else(|| ConfigError::Missing(format!("hops= on {name} \"{call}\"")))
-                .and_then(|e| {
-                    ranged::<u8>(&key, integer_of(&key, e.value())?, 0, u8::MAX.into())
+                .and_then(|value| {
+                    ranged::<u8>(&key, integer_of(&key, value)?, 0, u8::MAX.into())
                 })?;
             aliases.push(AprsPathAlias { call, hops });
         }
@@ -771,23 +749,18 @@ fn parse_gateway_service(
         .filter(|e| e.name().is_none())
         .filter_map(|e| e.value().as_string())
         .collect();
-    let property = |key: &str| {
-        node.entries()
-            .iter()
-            .find(|e| e.name().is_some_and(|n| n.value() == key))
-            .map(|e| e.value())
-    };
     let callsign = |text: &str| {
         station::Id::parse(&text.to_ascii_uppercase())
             .map_err(|e| invalid("gateway call", text, e.to_string()))
     };
     let call = match positional.as_slice() {
         ["ax25", dst] => {
-            let port = property("port")
+            let port = node
+                .get("port")
                 .and_then(KdlValue::as_string)
                 .ok_or_else(|| invalid("gateway call ax25", *dst, "needs port=\"name\""))?
                 .to_owned();
-            let via = match property("via").and_then(KdlValue::as_string) {
+            let via = match node.get("via").and_then(KdlValue::as_string) {
                 Some(list) => {
                     list.split(',').map(|digi| callsign(digi.trim())).collect::<Result<_, _>>()?
                 }
@@ -835,13 +808,7 @@ fn session_interface(
 ) -> Result<config::tnc::Address, ConfigError> {
     let (kind, node) =
         addresses(doc).next().ok_or_else(|| ConfigError::Missing(format!("{section}.address")))?;
-    let value = node
-        .entries()
-        .iter()
-        .filter(|e| e.name().is_none())
-        .nth(1)
-        .and_then(|e| e.value().as_string())
-        .unwrap_or_default();
+    let value = node.get(1).and_then(KdlValue::as_string).unwrap_or_default();
     match kind {
         "unix" => Ok(config::tnc::Address::Unix(value.into())),
         _ => config::tnc::Address::parse(value).map_err(|e| ConfigError::InvalidValue {
@@ -855,13 +822,7 @@ fn session_interface(
 fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Address>, ConfigError> {
     let mut addrs = Vec::new();
     for (kind, node) in addresses(doc) {
-        let first = node
-            .entries()
-            .iter()
-            .filter(|e| e.name().is_none())
-            .nth(1)
-            .and_then(|e| e.value().as_string())
-            .unwrap_or_default();
+        let first = node.get(1).and_then(KdlValue::as_string).unwrap_or_default();
         match kind {
             "tcp" => {
                 addrs.push(config::services::Address::Tcp(parse_tcp_binding_node(node)?));
@@ -869,12 +830,7 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Addres
             "ax25" => {
                 let id = station::Id::parse(first)
                     .map_err(|e| invalid("address ax25", first, e.to_string()))?;
-                let ports = match node
-                    .entries()
-                    .iter()
-                    .find(|e| e.name().is_some_and(|n| n.value() == "ports"))
-                    .and_then(|e| e.value().as_string())
-                {
+                let ports = match node.get("ports").and_then(KdlValue::as_string) {
                     None => config::services::Ports::Every,
                     Some(list) => {
                         let named: Vec<String> = list
@@ -898,12 +854,8 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Addres
             "netrom" => {
                 let alias = netrom::Alias::parse(first)
                     .map_err(|e| invalid("address netrom", first, e.to_string()))?;
-                let quality = node
-                    .entries()
-                    .iter()
-                    .find(|e| e.name().is_some_and(|n| n.value() == "quality"))
-                    .and_then(|e| e.value().as_integer())
-                    .ok_or_else(|| {
+                let quality =
+                    node.get("quality").and_then(KdlValue::as_integer).ok_or_else(|| {
                         invalid("address netrom", alias.to_string(), "needs quality=N (1-255)")
                     })?;
                 let quality =
@@ -927,26 +879,17 @@ fn parse_heard(doc: &KdlDocument) -> Result<config::services::HeardConfig, Confi
     };
     let every = match kdl_str(doc, "every")? {
         None => fallback.every,
-        Some(s) => {
-            let not_a_duration = || invalid("heard every", &s, "not a duration such as \"5m\"");
-            let span = s.parse::<jiff::Span>().map_err(|_| not_a_duration())?;
-            span.to_duration(jiff::SpanRelativeTo::days_are_24_hours())
-                .map_err(|_| not_a_duration())?
-                .try_into()
-                .map_err(|_| not_a_duration())?
-        }
+        Some(s) => duration_of("heard every", &s)?,
     };
     Ok(config::services::HeardConfig { keep, every })
 }
 
 fn parse_beacons(doc: &KdlDocument) -> Result<Vec<config::services::BeaconConfig>, ConfigError> {
     let mut beacons = Vec::new();
-    for node in doc.nodes().iter().filter(|n| n.name().value() == "beacon") {
+    for node in nodes_named(doc, "beacon") {
         let text = node
-            .entries()
-            .iter()
-            .find(|e| e.name().is_none())
-            .and_then(|e| e.value().as_string())
+            .get(0)
+            .and_then(KdlValue::as_string)
             .ok_or_else(|| ConfigError::Missing("beacon text".into()))?
             .to_owned();
         let named = |key: &str| node.get(key).and_then(|v| v.as_string()).map(str::to_owned);
@@ -975,15 +918,7 @@ fn parse_beacons(doc: &KdlDocument) -> Result<Vec<config::services::BeaconConfig
         };
         let every = named("every")
             .ok_or_else(|| ConfigError::Missing("beacon every".into()))
-            .and_then(|s| {
-                let not_a_duration =
-                    || invalid("beacon every", &s, "not a duration such as \"30m\"");
-                let span = s.parse::<jiff::Span>().map_err(|_| not_a_duration())?;
-                span.to_duration(jiff::SpanRelativeTo::days_are_24_hours())
-                    .map_err(|_| not_a_duration())?
-                    .try_into()
-                    .map_err(|_| not_a_duration())
-            })?;
+            .and_then(|s| duration_of("beacon every", &s))?;
         beacons.push(config::services::BeaconConfig {
             name: named("name").unwrap_or_else(|| to.to_string()),
             from: call("from")?,
@@ -999,14 +934,12 @@ fn parse_beacons(doc: &KdlDocument) -> Result<Vec<config::services::BeaconConfig
 
 /// Parse an `address tcp "host" port` node into a [`TcpBinding`].
 fn parse_tcp_binding_node(node: &KdlNode) -> Result<config::services::TcpBinding, ConfigError> {
-    let entries: Vec<&KdlValue> =
-        node.entries().iter().filter(|e| e.name().is_none()).skip(1).map(|e| e.value()).collect();
-    let host = match entries.first() {
+    let host = match node.get(1) {
         Some(KdlValue::String(s)) => s.as_str(),
         Some(other) => return Err(invalid("address tcp", shown(other), "expected a host")),
         None => return Err(invalid("address tcp", "", "expected a host and a port")),
     };
-    let port = match entries.get(1) {
+    let port = match node.get(2) {
         Some(value) => {
             ranged::<u16>("address tcp", integer_of("address tcp", value)?, 0, u16::MAX.into())?
         }
@@ -1064,12 +997,7 @@ fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<config::AbtpPartner>, 
     let Some(node) = kdl_node(doc, "abtp") else {
         return Ok(None);
     };
-    let named = |name: &str| {
-        node.entries()
-            .iter()
-            .find(|e| e.name().is_some_and(|n| n.value() == name))
-            .and_then(|e| e.value().as_string())
-    };
+    let named = |name: &str| node.get(name).and_then(KdlValue::as_string);
     let invalid = |key: &str, value: &str, reason: String| ConfigError::InvalidValue {
         key: key.to_string(),
         value: value.to_string(),
@@ -1215,12 +1143,11 @@ fn parse_peer(doc: &KdlDocument, missing: &str) -> Result<(String, u16), ConfigE
     let (_, node) = addresses(doc)
         .find(|(kind, _)| *kind == "tcp")
         .ok_or_else(|| ConfigError::Missing(missing.to_string()))?;
-    let mut values = node.entries().iter().filter(|e| e.name().is_none()).skip(1);
-    let host = match values.next().map(|e| e.value()) {
+    let host = match node.get(1) {
         Some(value) => string_of("address tcp", value)?,
         None => return Err(invalid("address tcp", "", "expected a host and a port")),
     };
-    let port = match values.next().map(|e| e.value()) {
+    let port = match node.get(2) {
         Some(value) => {
             ranged::<u16>("address tcp", integer_of("address tcp", value)?, 0, u16::MAX.into())?
         }
@@ -1285,6 +1212,84 @@ fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
     Ok(cfg)
 }
 
+fn parse_services(
+    doc: &KdlDocument,
+    position: Option<config::Position>,
+) -> Result<config::services::ServicesConfig, ConfigError> {
+    let mut svc = config::services::ServicesConfig::default();
+    if let Some(d) = kdl_children(doc, "telnet")
+        && let Some(tcp) = parse_tcp_bindings(d)?
+    {
+        let transmit = parse_transmit(d, "telnet")?;
+        svc.telnet = Some(config::TelnetConfig { tcp, transmit });
+    }
+    if let Some(d) = kdl_children(doc, "ssh")
+        && let Some(tcp) = parse_tcp_bindings(d)?
+    {
+        let host_key = kdl_str(d, "host_key")?.map(std::path::PathBuf::from);
+        let transmit = parse_transmit(d, "ssh")?;
+        svc.ssh = Some(config::SshConfig { tcp, host_key, transmit });
+    }
+    if let Some(d) = kdl_children(doc, "http")
+        && let Some(tcp) = parse_tcp_bindings(d)?
+    {
+        let rhp_enabled = kdl_bool(d, "rhp_enabled")?.unwrap_or(true);
+        svc.http = Some(config::HttpConfig { tcp, rhp_enabled });
+    }
+    if let Some(d) = kdl_children(doc, "bbs") {
+        svc.bbs = Some(parse_mail_config(d)?);
+    }
+    if let Some(d) = kdl_children(doc, "finger")
+        && let Some(tcp) = parse_tcp_bindings(d)?
+    {
+        svc.finger = Some(config::FingerConfig { tcp });
+    }
+    if let Some(d) = kdl_children(doc, "relay")
+        && let Some(tcp) = parse_tcp_bindings(d)?
+    {
+        let fallback_to_relay = kdl_bool(d, "fallback_to_relay")?.unwrap_or(false);
+        let authenticate = kdl_bool(d, "authenticate")?.unwrap_or(false);
+        svc.relay = Some(RelayConfig { tcp, fallback_to_relay, authenticate });
+    }
+    for node in nodes_named(doc, "spawn") {
+        if let Some(children) = node.children() {
+            let name = node.get(0).and_then(KdlValue::as_string).unwrap_or_default();
+            svc.spawn.push(parse_spawn_service(name, children)?);
+        }
+    }
+    for node in nodes_named(doc, "gateway") {
+        if let Some(children) = node.children() {
+            let name = node.get(0).and_then(KdlValue::as_string).unwrap_or_default();
+            svc.gateway.push(parse_gateway_service(name, children)?);
+        }
+    }
+    if let Some(d) = kdl_children(doc, "chat") {
+        svc.chat = Some(parse_chat_config(d)?);
+    }
+    if let Some(d) = kdl_children(doc, "convers") {
+        svc.convers = Some(parse_convers_config(d)?);
+    }
+    if let Some(d) = kdl_children(doc, "beacons") {
+        svc.beacons = parse_beacons(d)?;
+    }
+    if let Some(d) = kdl_children(doc, "heard") {
+        svc.heard = Some(parse_heard(d)?);
+    }
+    if let Some(d) = kdl_children(doc, "node") {
+        svc.node = Some(config::services::NodeService { address: parse_address_block(d)? });
+    }
+    if let Some(d) = kdl_children(doc, "aprs") {
+        svc.aprs = Some(parse_aprs_config(d, position)?);
+    }
+    if kdl_children(doc, "upnp").is_some() {
+        svc.upnp = Some(config::UpnpConfig {});
+    }
+    if let Some(d) = kdl_children(doc, "mqtt") {
+        svc.mqtt = Some(parse_mqtt_config(d)?);
+    }
+    Ok(svc)
+}
+
 // ---------------------------------------------------------------------------
 // Top-level station::Config parser
 // ---------------------------------------------------------------------------
@@ -1315,143 +1320,15 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         storage.sqlite_data_dir(dir);
         b.storage(storage.build()?);
     }
-    // Per-service blocks → build a ServicesConfig.
-    let services_doc = kdl_children(doc, "services");
-    let service =
-        |name: &str| -> Option<&KdlDocument> { services_doc.and_then(|d| kdl_children(d, name)) };
-    let mut svc = config::services::ServicesConfig::default();
-    let mut has_services = services_doc.is_some();
-    let mut svc_aprs = None;
-    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "aprs")) {
-        svc_aprs = Some(parse_aprs_config(d, position)?);
-    }
-    if let Some(d) = service("telnet")
-        && let Some(tcp) = parse_tcp_bindings(d)?
-    {
-        let transmit = parse_transmit(d, "telnet")?;
-        svc.telnet = Some(config::TelnetConfig { tcp, transmit });
-        has_services = true;
-    }
-    if let Some(d) = service("ssh")
-        && let Some(tcp) = parse_tcp_bindings(d)?
-    {
-        let host_key = kdl_str(d, "host_key")?.map(std::path::PathBuf::from);
-        let transmit = parse_transmit(d, "ssh")?;
-        svc.ssh = Some(config::SshConfig { tcp, host_key, transmit });
-        has_services = true;
-    }
-    if let Some(d) = service("http")
-        && let Some(tcp) = parse_tcp_bindings(d)?
-    {
-        let rhp_enabled = kdl_bool(d, "rhp_enabled")?.unwrap_or(true);
-        svc.http = Some(config::HttpConfig { tcp, rhp_enabled });
-        has_services = true;
-    }
-    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "bbs")) {
-        svc.bbs = Some(parse_mail_config(d)?);
-        has_services = true;
-    }
-    if let Some(d) = service("finger")
-        && let Some(tcp) = parse_tcp_bindings(d)?
-    {
-        svc.finger = Some(config::FingerConfig { tcp });
-        has_services = true;
-    }
-    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "relay"))
-        && let Some(tcp) = parse_tcp_bindings(d)?
-    {
-        let fallback_to_relay = kdl_bool(d, "fallback_to_relay")?.unwrap_or(false);
-        let authenticate = kdl_bool(d, "authenticate")?.unwrap_or(false);
-        svc.relay = Some(RelayConfig { tcp, fallback_to_relay, authenticate });
-        has_services = true;
-    }
-    // Decompose legacy application blocks into identity (BBS/CHAT)
-    // and spawn services (everything else).
-    let repeated = |name: &str| -> Vec<&KdlNode> {
-        services_doc
-            .map(|d| d.nodes().iter().filter(|n| n.name().value() == name).collect())
-            .unwrap_or_default()
-    };
-    // Parse `spawn "NAME" { ... }` nodes (target format from design doc).
-    for node in repeated("spawn") {
-        if let Some(children) = node.children() {
-            let name = node
-                .entries()
-                .iter()
-                .find(|e| e.name().is_none())
-                .and_then(|e| match e.value() {
-                    KdlValue::String(s) => Some(s.clone()),
-                    _ => None,
-                })
-                .unwrap_or_default();
-            svc.spawn.push(parse_spawn_service(&name, children)?);
-            has_services = true;
-        }
-    }
-    for node in repeated("gateway") {
-        if let Some(children) = node.children() {
-            let name = node
-                .entries()
-                .iter()
-                .find(|e| e.name().is_none())
-                .and_then(|e| e.value().as_string())
-                .unwrap_or_default()
-                .to_owned();
-            svc.gateway.push(parse_gateway_service(&name, children)?);
-            has_services = true;
-        }
-    }
-    // Parse `chat { ... }` inside services (or top-level for backwards compat).
-    if let Some(d) = service("chat") {
-        let chat_cfg = parse_chat_config(d)?;
-        svc.chat = Some(chat_cfg);
-        has_services = true;
-    }
-    if let Some(d) = service("convers") {
-        svc.convers = Some(parse_convers_config(d)?);
-        has_services = true;
-    }
-    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "beacons")) {
-        svc.beacons = parse_beacons(d)?;
-        has_services = true;
-    }
-    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "heard")) {
-        svc.heard = Some(parse_heard(d)?);
-        has_services = true;
-    }
-    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "node")) {
-        svc.node = Some(config::services::NodeService { address: parse_address_block(d)? });
-        has_services = true;
-    }
     b.station(station);
-    if let Some(aprs) = svc_aprs.take() {
-        svc.aprs = Some(aprs);
-        has_services = true;
-    }
-    if services_doc.and_then(|d| kdl_children(d, "upnp")).is_some() {
-        svc.upnp = Some(config::UpnpConfig {});
-        has_services = true;
-    }
-    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "mqtt")) {
-        svc.mqtt = Some(parse_mqtt_config(d)?);
-        has_services = true;
-    }
-    if has_services {
-        b.services(Some(svc));
-    }
+    b.services(kdl_children(doc, "services").map(|d| parse_services(d, position)).transpose()?);
     if let Some(d) = kdl_children(doc, "sessions") {
         let (kind, node) = addresses(d)
             .next()
             .ok_or_else(|| ConfigError::Missing("sessions.address".to_string()))?;
         let address = match kind {
             "unix" => {
-                let path = node
-                    .entries()
-                    .iter()
-                    .filter(|e| e.name().is_none())
-                    .nth(1)
-                    .and_then(|e| e.value().as_string())
-                    .unwrap_or_default();
+                let path = node.get(1).and_then(KdlValue::as_string).unwrap_or_default();
                 config::sessions::Address::Unix(path.into())
             }
             _ => config::sessions::Address::Tcp(parse_tcp_binding_node(node)?.addr),
