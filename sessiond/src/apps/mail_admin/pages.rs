@@ -513,7 +513,7 @@ pub fn page_housekeeping(bbs_id: &str, hk: &HkConfig) -> Markup {
             div.field { label { "BID Lifetime (days):" } span { (hk.bid_lifetime) } }
             div.field { label { "Maint Interval:" }
                 @if let Some(d) = hk.maint_interval {
-                    span { (crate::apps::format::format_duration(d)) }
+                    span { (crate::types::duration::friendly(d)) }
                 } @else {
                     span { "(disabled)" }
                 }

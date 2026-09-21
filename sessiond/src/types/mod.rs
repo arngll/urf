@@ -23,6 +23,7 @@ pub mod arngll;
 pub mod bid;
 pub mod config;
 pub mod crypto;
+pub mod duration;
 pub mod fwd_history;
 pub mod keys;
 pub mod message;

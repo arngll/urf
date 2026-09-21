@@ -86,23 +86,7 @@ pub fn format_via(via: &[impl std::fmt::Display]) -> String {
 
 /// Format a `SignedDuration` as a friendly human-readable duration (e.g. `2d 3h 15m`).
 fn format_uptime(td: jiff::SignedDuration) -> String {
-    std::time::Duration::try_from(td).ok().map(format_duration).unwrap_or_default()
-}
-
-/// Format a `std::time::Duration` as a friendly human-readable string (e.g. `1d`, `2h 30m`).
-pub(crate) fn format_duration(d: std::time::Duration) -> String {
-    let dur = jiff::SignedDuration::try_from(d).unwrap_or(jiff::SignedDuration::ZERO);
-    jiff::Span::try_from(dur)
-        .and_then(|s| {
-            s.round(
-                jiff::SpanRound::new()
-                    .largest(jiff::Unit::Day)
-                    .smallest(jiff::Unit::Second)
-                    .relative(jiff::SpanRelativeTo::days_are_24_hours()),
-            )
-        })
-        .map(|s| format!("{s:#}"))
-        .unwrap_or_else(|_| format!("{dur:#}"))
+    std::time::Duration::try_from(td).ok().map(crate::types::duration::friendly).unwrap_or_default()
 }
 
 // ── Trait implementations ─────────────────────────────────────────────
@@ -570,30 +554,6 @@ mod tests {
     }
 
     // ── StatsData uptime ──────────────────────────────────────────
-
-    // ── format_duration ─────────────────────────────────────────────
-
-    #[test]
-    fn duration_hours() {
-        assert_eq!(format_duration(Duration::from_secs(24 * 3600)), "1d");
-    }
-
-    #[test]
-    fn duration_hours_and_minutes() {
-        assert_eq!(format_duration(Duration::from_secs(5400)), "1h 30m");
-    }
-
-    #[test]
-    fn duration_minutes() {
-        assert_eq!(format_duration(Duration::from_secs(1800)), "30m");
-    }
-
-    #[test]
-    fn duration_subsecond_rounds_to_seconds() {
-        // 50.386s should display as "50s", not "50s 386ms 987µs ...".
-        let d = Duration::from_secs(50) + Duration::from_millis(386);
-        assert_eq!(format_duration(d), "50s");
-    }
 
     // ── format_elapsed ─────────────────────────────────────────────
 

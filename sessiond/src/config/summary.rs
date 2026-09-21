@@ -109,7 +109,7 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
                 "beacon {}: to {}{from} on {on} every {}",
                 beacon.name,
                 beacon.to,
-                crate::apps::format::format_duration(beacon.every)
+                crate::types::duration::friendly(beacon.every)
             ));
         }
     }
