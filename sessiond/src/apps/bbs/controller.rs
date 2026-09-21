@@ -63,7 +63,6 @@ pub struct Bbs {
     operator: station::Callsign,
     /// Whether the user has sysop privileges.
     is_sysop: bool,
-    identity: crate::identity::Local,
     /// Last message ID returned by a list operation.
     last_listed: message::Id,
     /// Last message ID read (for next/previous navigation).
@@ -82,7 +81,6 @@ pub struct Bbs {
     forward: ForwardHandle,
     /// The message being composed, from SEND until its body is done.
     composing: Option<Composition>,
-    password_change: Option<String>,
     /// BBS configuration (sysop calls, filters, etc.).
     config: BbsConfig,
 }
@@ -97,7 +95,6 @@ impl Bbs {
     pub fn new(
         operator: station::Callsign,
         is_sysop: bool,
-        identity: crate::identity::Local,
         messages: message_store::Handle,
         profiles: profile::Handle,
         wp: crate::store::wp::Handle,
@@ -111,11 +108,9 @@ impl Bbs {
         Self {
             operator,
             is_sysop,
-            identity,
             last_listed: message::Id(0),
             last_read: message::Id(0),
             composing: None,
-            password_change: None,
             messages,
             profiles,
             wp,
@@ -126,14 +121,6 @@ impl Bbs {
 
     /// Begin composing a message: SEND has said whom to and of what
     /// kind, and the subject and body follow line by line.
-    pub fn change_password(&mut self, password: String) {
-        self.password_change = Some(password);
-    }
-
-    pub fn take_password_change(&mut self) -> Option<String> {
-        self.password_change.take()
-    }
-
     pub fn compose(&mut self, kind: message::Type, to: String, at: String) {
         self.composing = Some(Composition { kind, to, at, subject: None });
     }
@@ -492,15 +479,6 @@ impl Bbs {
         Ok(())
     }
 
-    /// Update the user's password.
-    ///
-    /// Sets both the Argon2id hash (for IMAP/POP3/SMTP) and SRP
-    /// credentials (for Telnet SRP login) via the unified
-    /// credential store.
-    pub fn identity(&self) -> &crate::identity::Local {
-        &self.identity
-    }
-
     // ── Helpers ────────────────────────────────────────────────
 
     fn now() -> Timestamp {
@@ -638,7 +616,6 @@ pub(crate) mod tests_support {
         let bbs = Bbs::new(
             station::Callsign::of(call).unwrap(),
             sysop,
-            identity.clone(),
             messages.clone(),
             profiles.clone(),
             wp.clone(),
@@ -690,10 +667,6 @@ mod tests {
         let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
         let wp = crate::store::wp::Handle::open(Path::new(":memory:"), false).unwrap();
         (messages, profiles, wp)
-    }
-
-    fn test_identity() -> crate::identity::Local {
-        crate::identity::Local::new(crate::identity::store::Handle::in_memory())
     }
 
     fn test_config() -> BbsConfig {
@@ -1311,16 +1284,7 @@ mod tests {
         known("VK2DOT", "VK2AAA.NSW.AUS.OC", "2000");
 
         let forward = tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr());
-        let bbs = Bbs::new(
-            who("K1ABC"),
-            false,
-            test_identity(),
-            messages,
-            profiles,
-            wp,
-            forward,
-            test_config(),
-        );
+        let bbs = Bbs::new(who("K1ABC"), false, messages, profiles, wp, forward, test_config());
 
         let calls =
             |found: Vec<Known>| -> Vec<String> { found.into_iter().map(|k| k.call).collect() };
@@ -1359,16 +1323,7 @@ mod tests {
         use crate::store::Query;
         let (messages, profiles, wp) = test_stores();
         let forward = tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr());
-        let bbs = Bbs::new(
-            who("K1ABC"),
-            false,
-            test_identity(),
-            messages,
-            profiles,
-            wp,
-            forward,
-            test_config(),
-        );
+        let bbs = Bbs::new(who("K1ABC"), false, messages, profiles, wp, forward, test_config());
         bbs.set_homebbs("KZ2X").unwrap();
         bbs.set_name("Dan").unwrap();
 

@@ -366,10 +366,7 @@ fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<message::Id>, Diagnostic> 
 impl BbsCommands {
     fn perform(self, bbs: &mut Bbs, state: &State) -> Result<Evaluated, Diagnostic> {
         match self {
-            Self::SetPassword(password) => {
-                bbs.change_password(password);
-                Evaluated::text("Password updated.\n".to_owned())
-            }
+            Self::SetPassword(_) => Evaluated::text("Password updated.\n".to_owned()),
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Operator => {
                 let Some(dst) = bbs.talks_at().cloned() else {
@@ -625,30 +622,34 @@ impl Bound for BbsCommands {
     }
 }
 
+pub struct BbsContext {
+    bbs: Arc<Mutex<Bbs>>,
+    identity: crate::identity::Local,
+}
+
+impl BbsContext {
+    pub(crate) fn new(bbs: Arc<Mutex<Bbs>>, identity: crate::identity::Local) -> Self {
+        Self { bbs, identity }
+    }
+}
+
 #[async_trait]
 impl Commands for BbsCommands {
-    type Context = Arc<Mutex<Bbs>>;
+    type Context = BbsContext;
 
     async fn run(
         self,
         context: &mut Self::Context,
         state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
-        let (result, change) = {
-            let mut bbs = context.lock().unwrap_or_else(|e| e.into_inner());
-            let result = self.perform(&mut bbs, state);
-            (
-                result,
-                bbs.take_password_change()
-                    .map(|p| (bbs.identity().clone(), bbs.operator().clone(), p)),
-            )
-        };
-        if let Some((identity, operator, password)) = change {
-            identity.set_password(&operator, &password).await.map_err(|e| {
+        if let Self::SetPassword(password) = &self {
+            let operator = context.bbs.lock().unwrap_or_else(|e| e.into_inner()).operator().clone();
+            context.identity.set_password(&operator, password).await.map_err(|e| {
                 Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() }
             })?;
         }
-        result
+        let mut bbs = context.bbs.lock().unwrap_or_else(|e| e.into_inner());
+        self.perform(&mut bbs, state)
     }
 }
 

@@ -33,7 +33,7 @@ use crate::apps::session::mode::Next;
 use crate::apps::session::mode::line::{Aside, Collected, LineUi};
 use crate::mail::fbb::sid::{self, Offer};
 use async_trait::async_trait;
-use commands::BbsCommands;
+use commands::{BbsCommands, BbsContext};
 
 /// Maximum total body size for user-composed messages (1 MiB).
 pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -133,9 +133,10 @@ impl Caller {
 }
 
 impl TextUi {
-    pub fn new(bbs: Bbs, caller: Caller) -> Self {
+    pub fn new(bbs: Bbs, identity: crate::identity::Local, caller: Caller) -> Self {
         let bbs = Arc::new(Mutex::new(bbs));
-        let parser = DefinitionsParser::<BbsCommands>::new(bbs_definitions().clone(), bbs.clone())
+        let context = BbsContext::new(bbs.clone(), identity);
+        let parser = DefinitionsParser::<BbsCommands>::new(bbs_definitions().clone(), context)
             .expect("the BBS definitions are held to BbsCommands by their test");
         let stack = CommandStack::new(vec![Box::new(parser)]);
         Self {
@@ -376,17 +377,13 @@ mod tests {
     }
 
     fn make_text_ui() -> TextUi {
-        TextUi::new(
-            controller::tests_support::bbs("N7LEM", false, make_bbs_config()).bbs,
-            Caller::User,
-        )
+        let t = controller::tests_support::bbs("N7LEM", false, make_bbs_config());
+        TextUi::new(t.bbs, t.identity, Caller::User)
     }
 
     fn make_sysop_ui() -> TextUi {
-        TextUi::new(
-            controller::tests_support::bbs("N7LEM", true, make_bbs_config()).bbs,
-            Caller::User,
-        )
+        let t = controller::tests_support::bbs("N7LEM", true, make_bbs_config());
+        TextUi::new(t.bbs, t.identity, Caller::User)
     }
 
     async fn say(ui: &mut TextUi, line: &str) -> Vec<Response> {
@@ -781,7 +778,7 @@ mod tests {
     async fn a_password_is_the_rest_of_the_line_as_typed() {
         let t = controller::tests_support::bbs("N7LEM", false, make_bbs_config());
         let identity = t.identity;
-        let mut ui = TextUi::new(t.bbs, Caller::User);
+        let mut ui = TextUi::new(t.bbs, identity.clone(), Caller::User);
 
         assert_eq!(
             say(&mut ui, "PASSWORD The quick fox, 2 hops!").await,
@@ -826,7 +823,6 @@ mod tests {
         let bbs = Bbs::new(
             who("N7LEM"),
             false,
-            make_identity(),
             messages.clone(),
             profiles.clone(),
             wp.clone(),
@@ -838,7 +834,7 @@ mod tests {
             ),
             make_bbs_config(),
         );
-        let mut ui = TextUi::new(bbs, Caller::User);
+        let mut ui = TextUi::new(bbs, make_identity(), Caller::User);
 
         assert_eq!(say(&mut ui, "R 1").await, said("Not authorized to read this message.\n"));
         assert_eq!(say(&mut ui, "R 2").await, said("Message not found.\n"));
@@ -937,7 +933,6 @@ mod tests {
         let bbs = Bbs::new(
             who("N7LEM"),
             false,
-            make_identity(),
             messages.clone(),
             profiles.clone(),
             wp.clone(),
@@ -950,7 +945,7 @@ mod tests {
             make_bbs_config(),
         );
         assert_eq!(
-            TextUi::new(bbs, Caller::ForwardingPartner(Offer::to(None))).prompt(),
+            TextUi::new(bbs, make_identity(), Caller::ForwardingPartner(Offer::to(None))).prompt(),
             "N7LEM BBS>\n"
         );
     }
@@ -963,7 +958,6 @@ mod tests {
         let bbs = Bbs::new(
             who("N7LEM"),
             false,
-            make_identity(),
             messages.clone(),
             profiles.clone(),
             wp.clone(),
@@ -978,6 +972,7 @@ mod tests {
         let offer = crate::mail::fbb::sid::parse_sid("[noded-0.1.0-FHB12$]").unwrap();
         let welcome = TextUi::new(
             bbs,
+            make_identity(),
             Caller::ForwardingPartner(Offer {
                 sid: offer,
                 open_for: std::time::Duration::from_secs(120),

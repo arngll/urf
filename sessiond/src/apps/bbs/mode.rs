@@ -56,17 +56,10 @@ pub(crate) fn factory(
                     Caller::User
                 }
             };
-            let bbs = Bbs::new(
-                id.operator().clone(),
-                sysop,
-                auth.identity().clone(),
-                messages,
-                profiles,
-                wp,
-                forward,
-                config,
-            );
-            Some(Box::new(LineMode::new(TextUi::new(bbs, caller))) as Box<dyn Mode>)
+            let bbs =
+                Bbs::new(id.operator().clone(), sysop, messages, profiles, wp, forward, config);
+            let identity = auth.identity().clone();
+            Some(Box::new(LineMode::new(TextUi::new(bbs, identity, caller))) as Box<dyn Mode>)
         })
     })
 }
@@ -102,10 +95,8 @@ mod tests {
     }
 
     fn make_text_ui() -> TextUi {
-        TextUi::new(
-            crate::apps::bbs::controller::tests_support::bbs("N7LEM", false, make_bbs_config()).bbs,
-            Caller::User,
-        )
+        let t = crate::apps::bbs::controller::tests_support::bbs("N7LEM", false, make_bbs_config());
+        TextUi::new(t.bbs, t.identity, Caller::User)
     }
 
     fn make_bbs_mode() -> LineMode<TextUi> {
