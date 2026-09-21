@@ -506,6 +506,10 @@ where
 mod tests {
     use super::*;
 
+    fn reply(text: &str) -> Vec<Response> {
+        vec![Response::Reply(text.to_owned())]
+    }
+
     fn make_mailbox() -> Vec<MailboxEntry> {
         vec![
             MailboxEntry { seq: 1, msg_id: message::Id(100), size: 500 },
@@ -514,123 +518,100 @@ mod tests {
         ]
     }
 
-    fn auth_session() -> Session {
+    fn connected() -> Session {
         let mut session = Session::new("N7LEM");
         session.on_connect();
-        session.process_line("USER N7LEM");
-        let actions = session.process_line("PASS secret");
-        assert!(actions.iter().any(|a| matches!(a, Response::FetchMailbox { .. })));
-        session.confirm_auth(Some(make_mailbox()));
+        session
+    }
+
+    fn auth_session() -> Session {
+        let mut session = connected();
+        assert_eq!(session.process_line("USER N7LEM"), reply("+OK User N7LEM accepted"));
+        assert_eq!(
+            session.process_line("PASS secret"),
+            vec![Response::FetchMailbox { call: "N7LEM".into(), password: "secret".into() }]
+        );
+        assert_eq!(
+            session.confirm_auth(Some(make_mailbox())),
+            reply("+OK Maildrop has 3 messages (950 octets)")
+        );
         session
     }
 
     #[test]
-    fn greeting() {
+    fn the_greeting_names_the_node() {
         let mut session = Session::new("N7LEM");
-        let actions = session.on_connect();
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("+OK")),
-            _ => panic!("expected +OK"),
-        }
+        assert_eq!(session.on_connect(), reply("+OK N7LEM noded POP3 server ready"));
     }
 
     #[test]
-    fn user_pass_flow() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-
-        let actions = session.process_line("USER n7lem");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("+OK")),
-            _ => panic!("expected +OK"),
-        }
-
-        let actions = session.process_line("PASS mypassword");
+    fn user_then_pass_has_the_mailbox_fetched_and_the_login_is_proved_by_its_answer() {
+        let mut session = connected();
+        assert_eq!(session.process_line("USER n7lem"), reply("+OK User n7lem accepted"));
         assert_eq!(
-            actions,
+            session.process_line("PASS mypassword"),
             vec![Response::FetchMailbox { call: "N7LEM".into(), password: "mypassword".into() }]
         );
         assert_eq!(*session.state(), State::UserGiven("N7LEM".into()), "not proved yet");
 
-        assert_eq!(
-            session.confirm_auth(None),
-            vec![Response::Reply("-ERR Authentication failed".into())]
-        );
+        assert_eq!(session.confirm_auth(None), reply("-ERR Authentication failed"));
         assert_eq!(*session.state(), State::Authorization);
 
         session.process_line("USER n7lem");
         session.process_line("PASS mypassword");
         assert_eq!(
             session.confirm_auth(Some(Vec::new())),
-            vec![Response::Reply("+OK Maildrop has 0 messages (0 octets)".into())]
+            reply("+OK Maildrop has 0 messages (0 octets)")
         );
         assert_eq!(*session.state(), State::Transaction { call: "N7LEM".into() });
     }
 
     #[test]
-    fn missing_password() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
+    fn a_missing_name_or_password_is_refused_and_pass_needs_user_first() {
+        let mut session = connected();
+        assert_eq!(session.process_line("USER"), reply("-ERR Missing username"));
+        assert_eq!(session.process_line("PASS x"), reply("-ERR Unknown command"));
         session.process_line("USER test");
-        let actions = session.process_line("PASS");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("-ERR")),
-            _ => panic!("expected -ERR"),
-        }
+        assert_eq!(session.process_line("PASS"), reply("-ERR Missing password"));
     }
 
     #[test]
-    fn stat() {
+    fn stat_counts_what_is_not_deleted() {
         let mut session = auth_session();
-        let actions = session.process_line("STAT");
-        match &actions[0] {
-            Response::Reply(s) => {
-                assert!(s.starts_with("+OK"));
-                assert!(s.contains("3")); // 3 messages
-                assert!(s.contains("950")); // 500+300+150
-            }
-            _ => panic!("expected +OK"),
-        }
+        assert_eq!(session.process_line("STAT"), reply("+OK 3 950"));
+        session.process_line("DELE 2");
+        assert_eq!(session.process_line("STAT"), reply("+OK 2 650"));
     }
 
     #[test]
-    fn list_all() {
+    fn list_answers_every_message_or_the_one_asked_for() {
         let mut session = auth_session();
-        let actions = session.process_line("LIST");
-        match &actions[0] {
-            Response::MultiLine(lines) => {
-                assert!(lines[0].starts_with("+OK"));
-                assert_eq!(lines[1], "1 500");
-                assert_eq!(lines[2], "2 300");
-                assert_eq!(lines[3], "3 150");
-                assert_eq!(lines[4], ".");
-            }
-            _ => panic!("expected MultiLine"),
-        }
+        assert_eq!(
+            session.process_line("LIST"),
+            vec![Response::MultiLine(vec![
+                "+OK 3 messages (950 octets)".into(),
+                "1 500".into(),
+                "2 300".into(),
+                "3 150".into(),
+                ".".into(),
+            ])]
+        );
+        assert_eq!(session.process_line("LIST 2"), reply("+OK 2 300"));
+        assert_eq!(session.process_line("LIST 9"), reply("-ERR No such message"));
+        session.process_line("DELE 2");
+        assert_eq!(session.process_line("LIST 2"), reply("-ERR Message deleted"));
     }
 
     #[test]
-    fn list_specific() {
+    fn retr_names_the_message_to_send() {
         let mut session = auth_session();
-        let actions = session.process_line("LIST 2");
-        match &actions[0] {
-            Response::Reply(s) => {
-                assert!(s.starts_with("+OK"));
-                assert!(s.contains("300"));
-            }
-            _ => panic!("expected +OK"),
-        }
-    }
-
-    #[test]
-    fn retr() {
-        let mut session = auth_session();
-        let actions = session.process_line("RETR 1");
-        match &actions[0] {
-            Response::RetrieveMessage(id) => assert_eq!(*id, message::Id(100)),
-            _ => panic!("expected RetrieveMessage"),
-        }
+        assert_eq!(
+            session.process_line("RETR 1"),
+            vec![Response::RetrieveMessage(message::Id(100))]
+        );
+        assert_eq!(session.process_line("RETR 9"), reply("-ERR No such message"));
+        session.process_line("DELE 1");
+        assert_eq!(session.process_line("RETR 1"), reply("-ERR Message deleted"));
     }
 
     #[test]
@@ -642,56 +623,30 @@ mod tests {
         );
         assert_eq!(
             session.process_line("TOP 2"),
-            vec![Response::Reply("-ERR Syntax: TOP msg n".into())],
+            reply("-ERR Syntax: TOP msg n"),
             "the line count is not optional (RFC 1939 section 7)"
         );
+        assert_eq!(session.process_line("TOP 9 0"), reply("-ERR No such message"));
+    }
+
+    #[test]
+    fn dele_marks_once_and_quit_commits() {
+        let mut session = auth_session();
         assert_eq!(
-            session.process_line("TOP 9 0"),
-            vec![Response::Reply("-ERR No such message".into())]
+            session.process_line("DELE 2"),
+            vec![
+                Response::Reply("+OK Message 2 deleted".into()),
+                Response::DeleteMessage(message::Id(200)),
+            ]
         );
-    }
-
-    #[test]
-    fn dele() {
-        let mut session = auth_session();
-        let actions = session.process_line("DELE 2");
-        assert!(
-            actions
-                .iter()
-                .any(|a| matches!(a, Response::DeleteMessage(id) if *id == message::Id(200)))
-        );
-        assert!(session.deleted.contains(&message::Id(200)));
-
-        // STAT should reflect deletion
-        let actions = session.process_line("STAT");
-        match &actions[0] {
-            Response::Reply(s) => {
-                assert!(s.contains("2")); // 2 remaining
-                assert!(s.contains("650")); // 500+150
-            }
-            _ => panic!("expected +OK"),
-        }
-    }
-
-    #[test]
-    fn dele_already_deleted() {
-        let mut session = auth_session();
-        session.process_line("DELE 1");
-        let actions = session.process_line("DELE 1");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.contains("-ERR")),
-            _ => panic!("expected -ERR"),
-        }
-    }
-
-    #[test]
-    fn quit_commits_deletes() {
-        let mut session = auth_session();
-        session.process_line("DELE 1");
+        assert_eq!(session.process_line("DELE 2"), reply("-ERR Message already deleted"));
+        assert_eq!(session.process_line("DELE 9"), reply("-ERR No such message"));
         session.process_line("DELE 3");
-        let actions = session.process_line("QUIT");
-        assert!(actions.iter().any(|a| matches!(a, Response::Close)));
-        assert_eq!(session.deleted(), &[message::Id(100), message::Id(300)]);
+        assert_eq!(
+            session.process_line("QUIT"),
+            vec![Response::Reply("+OK Goodbye".into()), Response::Close]
+        );
+        assert_eq!(session.deleted(), &[message::Id(200), message::Id(300)]);
     }
 
     #[test]
@@ -699,115 +654,41 @@ mod tests {
         let mut session = auth_session();
         session.process_line("DELE 1");
         session.process_line("DELE 2");
-        assert_eq!(session.deleted.len(), 2);
-
-        let actions = session.process_line("RSET");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.contains("2 messages undeleted")),
-            _ => panic!("expected +OK"),
-        }
-        assert!(session.deleted.is_empty());
+        assert_eq!(session.process_line("RSET"), reply("+OK 2 messages undeleted"));
+        assert_eq!(session.deleted(), &[]);
     }
 
     #[test]
-    fn uidl_all() {
+    fn uidl_answers_every_message_or_the_one_asked_for() {
         let mut session = auth_session();
-        let actions = session.process_line("UIDL");
-        match &actions[0] {
-            Response::MultiLine(lines) => {
-                assert_eq!(lines[0], "+OK");
-                assert_eq!(lines[1], "1 100");
-                assert_eq!(lines[2], "2 200");
-                assert_eq!(lines[3], "3 300");
-                assert_eq!(lines[4], ".");
-            }
-            _ => panic!("expected MultiLine"),
-        }
+        assert_eq!(
+            session.process_line("UIDL"),
+            vec![Response::MultiLine(vec![
+                "+OK".into(),
+                "1 100".into(),
+                "2 200".into(),
+                "3 300".into(),
+                ".".into(),
+            ])]
+        );
+        assert_eq!(session.process_line("UIDL 2"), reply("+OK 2 200"));
+        assert_eq!(session.process_line("UIDL 9"), reply("-ERR No such message"));
     }
 
     #[test]
-    fn uidl_specific() {
+    fn noop_is_ok_and_quit_closes_before_a_login_too() {
         let mut session = auth_session();
-        let actions = session.process_line("UIDL 2");
-        match &actions[0] {
-            Response::Reply(s) => {
-                assert!(s.starts_with("+OK"));
-                assert!(s.contains("200"));
-            }
-            _ => panic!("expected +OK"),
-        }
+        assert_eq!(session.process_line("NOOP"), reply("+OK"));
+        let mut session = connected();
+        assert_eq!(
+            session.process_line("QUIT"),
+            vec![Response::Reply("+OK Goodbye".into()), Response::Close]
+        );
     }
 
     #[test]
-    fn noop() {
-        let mut session = auth_session();
-        let actions = session.process_line("NOOP");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("+OK")),
-            _ => panic!("expected +OK"),
-        }
-    }
-
-    #[test]
-    fn quit_before_auth() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        let actions = session.process_line("QUIT");
-        assert!(actions.iter().any(|a| matches!(a, Response::Close)));
-    }
-
-    #[test]
-    fn auth_failed_resets() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("USER N7LEM");
-        let actions = session.process_line("PASS wrongpass");
-        match &actions[0] {
-            Response::FetchMailbox { call, password } => {
-                assert_eq!(call, "N7LEM");
-                assert_eq!(password, "wrongpass");
-            }
-            _ => panic!("expected FetchMailbox"),
-        }
-        // Server rejects
-        let actions = session.confirm_auth(None);
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("-ERR")),
-            _ => panic!("expected -ERR"),
-        }
-        assert_eq!(*session.state(), State::Authorization);
-    }
-
-    #[test]
-    fn unknown_command_in_auth() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        let actions = session.process_line("STAT");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("-ERR")),
-            _ => panic!("expected -ERR"),
-        }
-    }
-
-    #[test]
-    fn retr_deleted_message() {
-        let mut session = auth_session();
-        session.process_line("DELE 1");
-        let actions = session.process_line("RETR 1");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.contains("-ERR")),
-            _ => panic!("expected -ERR"),
-        }
-    }
-
-    #[test]
-    fn list_deleted_message() {
-        let mut session = auth_session();
-        session.process_line("DELE 2");
-        let actions = session.process_line("LIST 2");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.contains("-ERR")),
-            _ => panic!("expected -ERR"),
-        }
+    fn a_transaction_command_before_a_login_is_unknown() {
+        let mut session = connected();
+        assert_eq!(session.process_line("STAT"), reply("-ERR Unknown command"));
     }
 }

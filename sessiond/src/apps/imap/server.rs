@@ -868,25 +868,18 @@ mod tests {
     // ── format_rfc822 ────────────────────────────────────────
 
     #[test]
-    fn format_rfc822_structure() {
+    fn format_rfc822_writes_the_headers_a_blank_line_and_the_body() {
         let msg = test_msg(42, 1);
-        let rfc822 = format_rfc822(&msg, "Hello world");
-
-        assert!(rfc822.contains("From: N7LEM@bbs.local\r\n"));
-        assert!(rfc822.contains("To: W1AW@bbs.local\r\n"));
-        assert!(rfc822.contains("Subject: Test subject\r\n"));
-        assert!(rfc822.contains("Message-ID: <42@bbs.local>\r\n"));
-        assert!(rfc822.contains("\r\n\r\n")); // header/body separator
-        assert!(rfc822.ends_with("Hello world"));
-    }
-
-    #[test]
-    fn format_rfc822_date_is_rfc2822() {
-        let msg = test_msg(1, 1);
-        let rfc822 = format_rfc822(&msg, "");
-
-        // Timestamp 1_700_000_000 = 2023-11-14 22:13:20 UTC
-        assert!(rfc822.contains("Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n"));
+        assert_eq!(
+            format_rfc822(&msg, "Hello world"),
+            "From: N7LEM@bbs.local\r\n\
+             To: W1AW@bbs.local\r\n\
+             Subject: Test subject\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <42@bbs.local>\r\n\
+             \r\n\
+             Hello world"
+        );
     }
 
     // ── build_fetch_response ─────────────────────────────────

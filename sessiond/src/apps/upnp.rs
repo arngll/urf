@@ -350,16 +350,4 @@ mod tests {
         assert_eq!(m.protocol, "TCP");
         assert_eq!(m.description, "N7LEM HTTP");
     }
-
-    #[test]
-    fn port_mapping_equality() {
-        let m1 = PortMapping {
-            internal_port: 8080,
-            external_port: 8080,
-            protocol: "TCP".into(),
-            description: "test".into(),
-        };
-        let m2 = m1.clone();
-        assert_eq!(m1, m2);
-    }
 }

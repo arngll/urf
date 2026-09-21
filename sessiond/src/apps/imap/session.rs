@@ -428,9 +428,7 @@ mod tests {
         store.create_message(hdr, "dx").unwrap();
 
         let mailboxes = list_mailboxes(&store).unwrap();
-        assert!(mailboxes.contains(&"INBOX".to_string()));
-        assert!(mailboxes.contains(&"Bulletins/WX".to_string()));
-        assert!(mailboxes.contains(&"Bulletins/DX".to_string()));
+        assert_eq!(mailboxes, ["INBOX", "Bulletins/DX", "Bulletins/WX"]);
     }
 
     #[test]

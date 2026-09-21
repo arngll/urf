@@ -369,7 +369,7 @@ async fn send_line<S: AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mail::fbb::proposal::{Proposal, ProposalFormat};
+
     use crate::mail::fbb::transfer::{self, encode_binary_message};
     use crate::types::message;
     use tokio::net::TcpStream;
@@ -684,21 +684,6 @@ mod tests {
     }
 
     // ── Incoming FBB protocol tests ─────────────────────────────────
-
-    #[test]
-    fn proposal_with_empty_bid_is_accepted() {
-        let prop = Proposal {
-            format: ProposalFormat::Binary,
-            msg_type: message::Type::Personal,
-            from: "VK2DOT".into(),
-            to: "N7LEM".into(),
-            at_bbs: "OCEANA".into(),
-            bid: String::new(),
-            size: 100,
-            compressed_size: 50,
-        };
-        assert!(prop.bid.is_empty());
-    }
 
     #[tokio::test]
     async fn the_relay_prompts_after_its_sid_and_the_caller_proposes_first() {

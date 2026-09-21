@@ -512,370 +512,208 @@ mod tests {
         base64::engine::general_purpose::STANDARD.encode(input)
     }
 
-    /// Helper: run AUTH LOGIN flow and confirm auth, returning an authenticated session.
-    fn do_auth(session: &mut Session) {
-        session.process_line("AUTH LOGIN");
-        session.process_line(&b64(b"sysop"));
-        let actions = session.process_line(&b64(b"secret"));
-        match &actions[0] {
-            Response::VerifyAuth { username, .. } => {
-                session.confirm_auth(Some(&station::Callsign::new(username).unwrap()));
-            }
-            _ => panic!("expected VerifyAuth"),
-        }
+    fn reply(text: &str) -> Vec<Response> {
+        vec![Response::Reply(text.to_owned())]
     }
 
-    #[test]
-    fn greeting() {
-        let mut session = Session::new("N7LEM");
-        let actions = session.on_connect();
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("220")),
-            _ => panic!("expected Reply"),
-        }
+    fn sysop() -> station::Callsign {
+        station::Callsign::new("SYSOP").unwrap()
     }
 
-    #[test]
-    fn ehlo() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        let actions = session.process_line("EHLO client.local");
-        assert!(actions.len() >= 2);
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("250")),
-            _ => panic!("expected Reply"),
-        }
-        assert_eq!(*session.state(), State::Ready);
-    }
-
-    #[test]
-    fn helo() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        let actions = session.process_line("HELO client.local");
-        assert!(!actions.is_empty());
-        assert_eq!(*session.state(), State::Ready);
-    }
-
-    #[test]
-    fn auth_login_flow() {
+    fn connected() -> Session {
         let mut session = Session::new("N7LEM");
         session.on_connect();
         session.process_line("EHLO test");
+        session
+    }
 
-        // AUTH LOGIN
-        let actions = session.process_line("AUTH LOGIN");
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("334")),
-            _ => panic!("expected 334"),
+    fn authenticated() -> Session {
+        let mut session = connected();
+        assert_eq!(session.process_line("AUTH LOGIN"), reply("334 VXNlcm5hbWU6"));
+        assert_eq!(session.process_line(&b64(b"sysop")), reply("334 UGFzc3dvcmQ6"));
+        assert_eq!(
+            session.process_line(&b64(b"secret")),
+            vec![Response::VerifyAuth { username: "SYSOP".into(), password: "secret".into() }]
+        );
+        assert_eq!(session.confirm_auth(Some(&sysop())), reply("235 Authentication successful"));
+        session
+    }
+
+    #[test]
+    fn the_greeting_names_the_node() {
+        let mut session = Session::new("N7LEM");
+        assert_eq!(session.on_connect(), reply("220 N7LEM noded SMTP Service Ready"));
+    }
+
+    #[test]
+    fn ehlo_offers_auth_login_in_any_case() {
+        for hello in ["EHLO client.local", "ehlo client.local", "HELO client.local"] {
+            let mut session = Session::new("N7LEM");
+            session.on_connect();
+            assert_eq!(
+                session.process_line(hello),
+                vec![
+                    Response::Reply("250-N7LEM Hello".into()),
+                    Response::Reply("250-AUTH LOGIN".into()),
+                    Response::Reply("250 OK".into()),
+                ],
+                "{hello}"
+            );
+            assert_eq!(*session.state(), State::Ready);
         }
+    }
+
+    #[test]
+    fn auth_login_asks_for_the_name_then_the_password_then_has_them_verified() {
+        let mut session = connected();
+        assert_eq!(session.process_line("AUTH LOGIN"), reply("334 VXNlcm5hbWU6"));
         assert_eq!(*session.state(), State::AuthUser);
-
-        // Username (base64 for "sysop")
-        let user_b64 = b64(b"sysop");
-        let actions = session.process_line(&user_b64);
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("334")),
-            _ => panic!("expected 334"),
-        }
-
-        // Password (base64 for "secret") → VerifyAuth
-        let pass_b64 = b64(b"secret");
-        let actions = session.process_line(&pass_b64);
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Response::VerifyAuth { username, password } => {
-                assert_eq!(username, "SYSOP");
-                assert_eq!(password, "secret");
-            }
-            _ => panic!("expected VerifyAuth"),
-        }
-
-        // Simulate server confirming auth
-        let actions = session.confirm_auth(Some(&station::Callsign::new("SYSOP").unwrap()));
-        assert_eq!(actions, vec![Response::Reply("235 Authentication successful".into())]);
+        assert_eq!(session.process_line(&b64(b"sysop")), reply("334 UGFzc3dvcmQ6"));
+        assert_eq!(
+            session.process_line(&b64(b"secret")),
+            vec![Response::VerifyAuth { username: "SYSOP".into(), password: "secret".into() }]
+        );
+        assert_eq!(session.confirm_auth(Some(&sysop())), reply("235 Authentication successful"));
         assert_eq!(session.authenticated_call(), Some("SYSOP"));
         assert_eq!(*session.state(), State::Ready);
     }
 
     #[test]
-    fn auth_fail_empty() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO test");
+    fn an_empty_name_or_password_fails_before_anything_is_verified() {
+        let mut session = connected();
         session.process_line("AUTH LOGIN");
-
-        // Empty username → still prompts for password
-        let actions = session.process_line(&b64(b""));
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("334")),
-            _ => panic!("expected 334 for password prompt"),
-        }
-
-        // Empty password → rejected before VerifyAuth
-        let actions = session.process_line(&b64(b""));
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("535")),
-            _ => panic!("expected 535"),
-        }
+        assert_eq!(session.process_line(&b64(b"")), reply("334 UGFzc3dvcmQ6"));
+        assert_eq!(session.process_line(&b64(b"")), reply("535 Authentication failed"));
     }
 
     #[test]
-    fn auth_rejected() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO test");
+    fn what_is_not_base64_is_a_501() {
+        let mut session = connected();
+        session.process_line("AUTH LOGIN");
+        assert_eq!(session.process_line("not base64!"), reply("501 Invalid base64"));
+        assert_eq!(*session.state(), State::Ready);
+    }
+
+    #[test]
+    fn a_login_the_station_refuses_is_535() {
+        let mut session = connected();
         session.process_line("AUTH LOGIN");
         session.process_line(&b64(b"sysop"));
-        let actions = session.process_line(&b64(b"wrongpass"));
-        match &actions[0] {
-            Response::VerifyAuth { .. } => {}
-            _ => panic!("expected VerifyAuth"),
-        }
-        let actions = session.confirm_auth(None);
-        assert_eq!(actions, vec![Response::Reply("535 Authentication failed".into())]);
-        assert!(session.authenticated_call().is_none());
+        assert_eq!(
+            session.process_line(&b64(b"wrongpass")),
+            vec![Response::VerifyAuth { username: "SYSOP".into(), password: "wrongpass".into() }]
+        );
+        assert_eq!(session.confirm_auth(None), reply("535 Authentication failed"));
+        assert_eq!(session.authenticated_call(), None);
     }
 
     #[test]
-    fn mail_from_requires_auth() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO test");
-
-        let actions = session.process_line("MAIL FROM:<sysop@bbs.local>");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("530")),
-            _ => panic!("expected 530"),
-        }
+    fn mail_from_needs_a_login() {
+        let mut session = connected();
+        assert_eq!(
+            session.process_line("MAIL FROM:<sysop@bbs.local>"),
+            reply("530 Authentication required")
+        );
     }
 
     #[test]
     fn the_sender_is_the_login_and_no_one_else() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO test");
-        do_auth(&mut session);
-
-        let actions = session.process_line("MAIL FROM:<n7lem@bbs.local>");
-        assert_eq!(actions, vec![Response::Reply("553 N7LEM is not your callsign".into())]);
-
-        session.process_line("MAIL FROM:<Sysop@bbs.local>");
+        let mut session = authenticated();
+        assert_eq!(
+            session.process_line("MAIL FROM:<n7lem@bbs.local>"),
+            reply("553 N7LEM is not your callsign")
+        );
+        assert_eq!(session.process_line("MAIL FROM:<Sysop@bbs.local>"), reply("250 OK"));
         session.process_line("RCPT TO:<vk2dot@bbs.local>");
         session.process_line("DATA");
         session.process_line("Subject: Test");
         session.process_line("");
         session.process_line("Body text");
-        let actions = session.process_line(".");
-        let Some(Response::StoreMessage { from, .. }) =
-            actions.iter().find(|a| matches!(a, Response::StoreMessage { .. }))
-        else {
-            panic!("{actions:?}")
-        };
-        assert_eq!(from, "SYSOP");
+        assert_eq!(
+            session.process_line("."),
+            vec![Response::StoreMessage {
+                from: "SYSOP".into(),
+                to: vec!["VK2DOT".into()],
+                subject: "Test".into(),
+                body: "Body text".into(),
+            }]
+        );
     }
 
     #[test]
     fn a_command_smtp_proto_does_not_know_is_500_and_bad_arguments_are_501() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO test");
-        do_auth(&mut session);
-        assert_eq!(
-            session.process_line("FROB"),
-            vec![Response::Reply("500 Unknown command".into())]
-        );
+        let mut session = authenticated();
+        assert_eq!(session.process_line("FROB"), reply("500 Unknown command"));
         assert_eq!(
             session.process_line("MAIL FROM:<sysop"),
-            vec![Response::Reply("501 Syntax error in parameters or arguments".into())]
+            reply("501 Syntax error in parameters or arguments")
         );
+        assert_eq!(session.process_line("BDAT 12"), reply("502 Command not implemented"));
+        assert_eq!(session.process_line("STARTTLS"), reply("502 STARTTLS not supported"));
+    }
+
+    #[test]
+    fn recipients_accumulate_until_data() {
+        let mut session = authenticated();
+        assert_eq!(session.process_line("MAIL FROM:<sysop@bbs.local>"), reply("250 OK"));
+        assert_eq!(session.process_line("RCPT TO:<vk2dot@bbs.local>"), reply("250 OK"));
+        assert_eq!(session.process_line("RCPT TO:<w1aw@bbs.local>"), reply("250 OK"));
         assert_eq!(
-            session.process_line("BDAT 12"),
-            vec![Response::Reply("502 Command not implemented".into())]
+            session.state,
+            State::RcptTo { from: "SYSOP".into(), to: vec!["VK2DOT".into(), "W1AW".into()] }
         );
     }
 
     #[test]
-    fn mail_from_after_auth() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO test");
-        do_auth(&mut session);
-
-        let actions = session.process_line("MAIL FROM:<sysop@bbs.local>");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("250")),
-            _ => panic!("expected 250"),
-        }
+    fn rcpt_and_data_out_of_order_are_503() {
+        let mut session = authenticated();
+        assert_eq!(
+            session.process_line("RCPT TO:<vk2dot@bbs.local>"),
+            reply("503 Bad sequence of commands")
+        );
+        assert_eq!(session.process_line("DATA"), reply("503 Bad sequence of commands"));
     }
 
     #[test]
-    fn rcpt_to_single() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO test");
-        do_auth(&mut session);
-        session.process_line("MAIL FROM:<sysop@bbs.local>");
-
-        let actions = session.process_line("RCPT TO:<vk2dot@bbs.local>");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("250")),
-            _ => panic!("expected 250"),
-        }
-    }
-
-    #[test]
-    fn rcpt_to_multiple() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO test");
-        do_auth(&mut session);
-        session.process_line("MAIL FROM:<sysop@bbs.local>");
-
-        session.process_line("RCPT TO:<vk2dot@bbs.local>");
-        session.process_line("RCPT TO:<w1aw@bbs.local>");
-
-        match &session.state {
-            State::RcptTo { to, .. } => {
-                assert_eq!(to.len(), 2);
-                assert_eq!(to[0], "VK2DOT");
-                assert_eq!(to[1], "W1AW");
-            }
-            _ => panic!("expected RcptTo state"),
-        }
-    }
-
-    #[test]
-    fn data_collection() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO test");
-        do_auth(&mut session);
+    fn the_body_is_collected_silently_and_stored_at_the_dot() {
+        let mut session = authenticated();
         session.process_line("MAIL FROM:<sysop@bbs.local>");
         session.process_line("RCPT TO:<vk2dot@bbs.local>");
-
-        let actions = session.process_line("DATA");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("354")),
-            _ => panic!("expected 354"),
+        assert_eq!(
+            session.process_line("DATA"),
+            reply("354 Start mail input; end with <CRLF>.<CRLF>")
+        );
+        for line in ["Subject: Hello World", "", "This is the body", "Second line"] {
+            assert_eq!(session.process_line(line), Vec::new(), "{line:?}");
         }
-
-        // Send headers + body
-        assert!(session.process_line("Subject: Hello World").is_empty());
-        assert!(session.process_line("").is_empty()); // blank line
-        assert!(session.process_line("This is the body").is_empty());
-        assert!(session.process_line("Second line").is_empty());
-
-        // End with "."
-        let actions = session.process_line(".");
-        // State machine produces StoreMessage only — the success/failure reply
-        // is generated by the executor based on actual forwarding outcome.
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Response::StoreMessage { from, to, subject, body } => {
-                assert_eq!(from, "SYSOP");
-                assert_eq!(to, &["VK2DOT"]);
-                assert_eq!(subject, "Hello World");
-                assert_eq!(body, "This is the body\nSecond line");
-            }
-            _ => unreachable!(),
-        }
-    }
-
-    #[test]
-    fn rset() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO test");
-        do_auth(&mut session);
-        session.process_line("MAIL FROM:<sysop@bbs.local>");
-
-        let actions = session.process_line("RSET");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("250")),
-            _ => panic!("expected 250"),
-        }
+        assert_eq!(
+            session.process_line("."),
+            vec![Response::StoreMessage {
+                from: "SYSOP".into(),
+                to: vec!["VK2DOT".into()],
+                subject: "Hello World".into(),
+                body: "This is the body\nSecond line".into(),
+            }]
+        );
         assert_eq!(*session.state(), State::Ready);
     }
 
     #[test]
-    fn noop() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO test");
-
-        let actions = session.process_line("NOOP");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("250")),
-            _ => panic!("expected 250"),
-        }
-    }
-
-    #[test]
-    fn quit() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO test");
-
-        let actions = session.process_line("QUIT");
-        assert_eq!(actions.len(), 2);
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("221")),
-            _ => panic!("expected 221"),
-        }
-        assert_eq!(actions[1], Response::Close);
-    }
-
-    #[test]
-    fn full_flow() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO client");
-        do_auth(&mut session);
+    fn rset_forgets_the_envelope() {
+        let mut session = authenticated();
         session.process_line("MAIL FROM:<sysop@bbs.local>");
-        session.process_line("RCPT TO:<vk2dot@node.local>");
-        session.process_line("DATA");
-        session.process_line("Subject: Test");
-        session.process_line("");
-        session.process_line("Body text");
-        let actions = session.process_line(".");
-
-        assert!(actions.iter().any(|a| matches!(a, Response::StoreMessage { .. })));
-
-        let actions = session.process_line("QUIT");
-        assert!(actions.iter().any(|a| matches!(a, Response::Close)));
-    }
-
-    #[test]
-    fn unauth_mail_from_rejected() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO test");
-
-        let actions = session.process_line("MAIL FROM:<bad@test>");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.contains("530")),
-            _ => panic!("expected 530"),
-        }
-    }
-
-    #[test]
-    fn case_insensitive_commands() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-
-        let actions = session.process_line("ehlo test");
-        assert!(!actions.is_empty());
+        assert_eq!(session.process_line("RSET"), reply("250 OK"));
         assert_eq!(*session.state(), State::Ready);
+    }
 
-        let actions = session.process_line("noop");
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("250")),
-            _ => panic!("expected 250"),
-        }
+    #[test]
+    fn noop_is_250_and_quit_closes() {
+        let mut session = connected();
+        assert_eq!(session.process_line("noop"), reply("250 OK"));
+        assert_eq!(
+            session.process_line("QUIT"),
+            vec![Response::Reply("221 N7LEM closing connection".into()), Response::Close]
+        );
     }
 
     #[test]
@@ -888,11 +726,8 @@ mod tests {
     }
 
     #[test]
-    fn dot_unstuffing() {
-        let mut session = Session::new("N7LEM");
-        session.on_connect();
-        session.process_line("EHLO test");
-        do_auth(&mut session);
+    fn a_leading_double_dot_is_one_dot() {
+        let mut session = authenticated();
         session.process_line("MAIL FROM:<sysop@bbs.local>");
         session.process_line("RCPT TO:<dst@test>");
         session.process_line("DATA");
@@ -900,14 +735,14 @@ mod tests {
         session.process_line("");
         session.process_line("..leading dot");
         session.process_line("normal line");
-        let actions = session.process_line(".");
-
-        match actions.iter().find(|a| matches!(a, Response::StoreMessage { .. })).unwrap() {
-            Response::StoreMessage { body, .. } => {
-                assert!(body.contains(".leading dot"));
-                assert!(!body.contains("..leading dot"));
-            }
-            _ => unreachable!(),
-        }
+        assert_eq!(
+            session.process_line("."),
+            vec![Response::StoreMessage {
+                from: "SYSOP".into(),
+                to: vec!["DST".into()],
+                subject: "Dots".into(),
+                body: ".leading dot\nnormal line".into(),
+            }]
+        );
     }
 }

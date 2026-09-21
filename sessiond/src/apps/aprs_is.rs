@@ -197,22 +197,3 @@ async fn relay(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn is_client_config_construction() {
-        let config = IsClientConfig {
-            host: "rotate.aprs2.net".to_string(),
-            port: 14580,
-            id: "N7LEM-5".to_string(),
-            passcode: None,
-            filter: "r/42/-72/100".to_string(),
-        };
-        assert_eq!(config.host, "rotate.aprs2.net");
-        assert_eq!(config.port, 14580);
-        assert!(config.passcode.is_none());
-    }
-}

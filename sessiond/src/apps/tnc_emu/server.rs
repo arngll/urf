@@ -341,22 +341,6 @@ mod tests {
     }
 
     #[test]
-    fn config_clone() {
-        let c = Config {
-            enabled: true,
-            mode: Mode::Ded,
-            pty_path: "/dev/tnc0".into(),
-            streams: 8,
-            callsign: "N7LEM".into(),
-        };
-        let c2 = c.clone();
-        assert!(c2.enabled);
-        assert_eq!(c2.mode, Mode::Ded);
-        assert_eq!(c2.streams, 8);
-        assert_eq!(c2.callsign, "N7LEM");
-    }
-
-    #[test]
     fn from_port_config_tnc2() {
         let pc = TncEmuPortConfig {
             enabled: true,
@@ -397,13 +381,5 @@ mod tests {
         };
         let c = Config::from(&pc);
         assert_eq!(c.mode, Mode::Ded);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn pty_write_empty_is_noop() {
-        use std::os::fd::AsFd;
-        // Empty data short-circuits before any syscall.
-        pty_write(std::io::stdin().as_fd(), b"");
     }
 }
