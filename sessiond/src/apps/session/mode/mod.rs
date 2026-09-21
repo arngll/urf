@@ -569,33 +569,36 @@ impl Cache {
         fallback: Option<Next>,
         tty: &mut Tty,
     ) -> &mut dyn Mode {
-        match next.kind() {
-            Some(kind) => {
-                // Resumable mode: check cache, create on miss.
-                // Can't use or_insert_with because the factory is async.
-                if let std::collections::hash_map::Entry::Vacant(e) = self.cached.entry(kind) {
-                    let mode = app_modes.create(kind, state).await.unwrap_or_else(|| {
-                        let name = format!("{kind:?}");
-                        Box::new(ErrorStub::new(format!("{name} is not available.\n"), fallback))
-                    });
-                    e.insert(mode);
-                }
-                &mut **self.cached.get_mut(&kind).expect("just inserted or present")
+        // Ephemeral modes are always created fresh, stored in the
+        // ephemeral slot (overwriting any previous ephemeral).
+        let kind = match next {
+            Next::Node => Kind::Node,
+            Next::Bbs => Kind::Bbs,
+            Next::Chat => Kind::Chat,
+            Next::Convers => Kind::Convers,
+            Next::Call(endpoint) => {
+                return self.ephemeral(maker.gateway(endpoint.clone(), state, tty).await);
             }
-            None => {
-                // Ephemeral mode: always create fresh, stored in the
-                // ephemeral slot (overwrites any previous ephemeral).
-                let mode = match next {
-                    Next::Call(endpoint) => maker.gateway(endpoint.clone(), state, tty).await,
-                    Next::FbbRelay { ours, theirs } => maker.fbb_relay(*ours, *theirs),
-                    Next::Spawn(cmd) => maker.spawn(cmd),
-                    Next::Abtp => maker.abtp(state).await,
-                    _ => unreachable!("non-ephemeral modes handled above"),
-                };
-                self.ephemeral = Some(mode);
-                &mut **self.ephemeral.as_mut().expect("just set")
+            Next::FbbRelay { ours, theirs } => {
+                return self.ephemeral(maker.fbb_relay(*ours, *theirs));
             }
+            Next::Spawn(cmd) => return self.ephemeral(maker.spawn(cmd)),
+            Next::Abtp => return self.ephemeral(maker.abtp(state).await),
+        };
+        // Resumable mode: check cache, create on miss.
+        // Can't use or_insert_with because the factory is async.
+        if let std::collections::hash_map::Entry::Vacant(e) = self.cached.entry(kind) {
+            let mode = app_modes.create(kind, state).await.unwrap_or_else(|| {
+                let name = format!("{kind:?}");
+                Box::new(ErrorStub::new(format!("{name} is not available.\n"), fallback))
+            });
+            e.insert(mode);
         }
+        &mut **self.cached.get_mut(&kind).expect("just inserted or present")
+    }
+
+    fn ephemeral(&mut self, mode: Box<dyn Mode>) -> &mut dyn Mode {
+        &mut **self.ephemeral.insert(mode)
     }
 }
 

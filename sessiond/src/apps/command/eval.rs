@@ -20,9 +20,14 @@ pub enum Control {
     Stay,
     Exit,
     Transition(Next),
-    /// The body this call stands for: the stack evaluates it in the
-    /// call's scope, and the call is worth the last.
-    Run(Expansion),
+}
+
+/// The body this call stands for: the stack evaluates it in the
+/// call's scope, and the call is worth the last.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    Value(Evaluated),
+    Expanded(Expansion),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

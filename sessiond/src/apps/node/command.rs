@@ -13,7 +13,7 @@ use async_trait::async_trait;
 
 use super::text_ui::Response;
 use crate::apps::command::definitions::{Command, Diagnostic, Invocation, Value, ValueType};
-use crate::apps::command::eval::{BoxFuture, Control, Evaluated, Expansion};
+use crate::apps::command::eval::{BoxFuture, Control, Evaluated, Expansion, Outcome};
 use crate::apps::command::read::{self, Arg, Call, Defined, Form, Named};
 use crate::apps::session;
 
@@ -39,6 +39,13 @@ pub trait CommandParser: Send {
     /// What `word` abbreviates in this parser's definitions.
     fn abbrev(&self, word: &str) -> Option<String> {
         let _ = word;
+        None
+    }
+
+    /// The body a call bound to one of this parser's commands stands
+    /// for, when the parser binds bodies rather than code.
+    fn expansion(&self, bound: &Invocation<'_>) -> Option<Expansion> {
+        let _ = bound;
         None
     }
 
@@ -107,10 +114,8 @@ impl CommandStack {
             self.stopped = false;
         }
         match self.run(line, state).await {
-            Ok(Evaluated { control: Control::Run(expansion), .. }) => {
-                self.run_body(first, expansion, state).await
-            }
-            Ok(Evaluated { value, control }) => {
+            Ok(Outcome::Expanded(expansion)) => self.run_body(first, expansion, state).await,
+            Ok(Outcome::Value(Evaluated { value, control })) => {
                 let mut out = Vec::new();
                 if let Some(value) = value {
                     out.push(Response::Output(printed(&value)));
@@ -119,7 +124,6 @@ impl CommandStack {
                     Control::Stay => {}
                     Control::Exit => out.push(Response::Disconnect),
                     Control::Transition(next) => out.push(Response::Transition(next)),
-                    Control::Run(_) => unreachable!("matched above"),
                 }
                 out
             }
@@ -135,24 +139,23 @@ impl CommandStack {
         &mut self,
         line: &str,
         state: &mut session::State,
-    ) -> Result<Evaluated, Diagnostic> {
+    ) -> Result<Outcome, Diagnostic> {
         let form = read::read(line, &*self)?;
-        self.eval_form(&form, state, false).await
+        self.eval_form(&form, state).await
     }
 
     fn eval_form<'a>(
         &'a mut self,
         form: &'a Form,
         state: &'a mut session::State,
-        nested: bool,
-    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+    ) -> BoxFuture<'a, Result<Outcome, Diagnostic>> {
         Box::pin(async move {
             match form {
-                Form::Call(call) => self.eval(call, state, nested).await,
+                Form::Call(call) => self.eval(call, state).await,
                 Form::Computed(computed) => {
-                    let got = self.eval_form(&computed.operator, state, true).await?;
+                    let got = self.evaluated(&computed.operator, state).await?;
                     if got.control != Control::Stay {
-                        return Ok(got);
+                        return Ok(Outcome::Value(got));
                     }
                     let name = match got.value {
                         Some(Value::Command(name)) => name,
@@ -168,7 +171,22 @@ impl CommandStack {
                     };
                     let line = format!("{name} {}", computed.pieces);
                     let bound = read::read(&line, &*self)?;
-                    self.eval_form(&bound, state, nested).await
+                    self.eval_form(&bound, state).await
+                }
+            }
+        })
+    }
+
+    fn evaluated<'a>(
+        &'a mut self,
+        form: &'a Form,
+        state: &'a mut session::State,
+    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+        Box::pin(async move {
+            match self.eval_form(form, state).await? {
+                Outcome::Value(evaluated) => Ok(evaluated),
+                Outcome::Expanded(expansion) => {
+                    self.run_inline(&form.name(), expansion, state).await
                 }
             }
         })
@@ -178,14 +196,13 @@ impl CommandStack {
         &mut self,
         call: &Call,
         state: &mut session::State,
-        nested: bool,
-    ) -> Result<Evaluated, Diagnostic> {
+    ) -> Result<Outcome, Diagnostic> {
         let mut params = Vec::with_capacity(call.params.len());
         for (i, arg) in call.params.iter().enumerate() {
             let param = &call.verb.params[i.min(call.verb.params.len() - 1)];
             match self.value_of(arg, param.ty, &call.verb.name, &param.name, state).await? {
                 Ok(value) => params.push(value),
-                Err(left) => return Ok(left),
+                Err(left) => return Ok(Outcome::Value(left)),
             }
         }
         let mut quals = std::collections::BTreeMap::new();
@@ -196,33 +213,36 @@ impl CommandStack {
             let place = format!("/{name}");
             match self.value_of(arg, ty, &call.verb.name, &place, state).await? {
                 Ok(value) => quals.insert(name.clone(), value),
-                Err(left) => return Ok(left),
+                Err(left) => return Ok(Outcome::Value(left)),
             };
         }
         let bound = Invocation { verb: &call.verb, params, quals, given: call.given.clone() };
-        let mut evaluated = None;
         for parser in &mut self.parsers {
+            if let Some(expansion) = parser.expansion(&bound) {
+                return Ok(Outcome::Expanded(expansion));
+            }
             if let Some(result) = parser.evaluate(&bound, state).await {
-                evaluated = Some(result?);
-                break;
+                return Ok(Outcome::Value(result?));
             }
         }
-        let evaluated = evaluated.ok_or_else(|| Diagnostic::Unknown(call.verb.name.clone()))?;
-        if !nested {
-            return Ok(evaluated);
-        }
-        let Evaluated { control: Control::Run(expansion), .. } = evaluated else {
-            return Ok(evaluated);
-        };
+        Err(Diagnostic::Unknown(call.verb.name.clone()))
+    }
+
+    async fn run_inline(
+        &mut self,
+        verb: &str,
+        expansion: Expansion,
+        state: &mut session::State,
+    ) -> Result<Evaluated, Diagnostic> {
         self.parsers.insert(0, Box::new(Scope(expansion.scope)));
         let mut last = Ok(Evaluated::nothing());
         for form in &expansion.body {
             if self.steps >= STEP_LIMIT {
-                last = Err(Diagnostic::Stopped { verb: call.verb.name.clone(), lines: STEP_LIMIT });
+                last = Err(Diagnostic::Stopped { verb: verb.to_owned(), lines: STEP_LIMIT });
                 break;
             }
             self.steps += 1;
-            match self.eval_form(form, state, true).await {
+            match self.evaluated(form, state).await {
                 Ok(value) => {
                     let stays = value.control == Control::Stay;
                     last = Ok(value);
@@ -254,7 +274,7 @@ impl CommandStack {
         match arg {
             Arg::Value(value) => Ok(Ok(value.clone())),
             Arg::Call(form) | Arg::Widened(form, _) => {
-                let got = self.eval_form(form, state, true).await?;
+                let got = self.evaluated(form, state).await?;
                 if got.control != Control::Stay {
                     return Ok(Err(got));
                 }
@@ -307,8 +327,8 @@ impl CommandStack {
                     break;
                 }
                 self.steps += 1;
-                match self.eval_form(form, state, false).await {
-                    Ok(Evaluated { control: Control::Run(inner), .. }) => {
+                match self.eval_form(form, state).await {
+                    Ok(Outcome::Expanded(inner)) => {
                         let name = form.name();
                         let responses = self.run_body(&name, inner, state).await;
                         let left = responses
@@ -319,7 +339,7 @@ impl CommandStack {
                             break;
                         }
                     }
-                    Ok(Evaluated { value, control }) => {
+                    Ok(Outcome::Value(Evaluated { value, control })) => {
                         if let Some(value) = value {
                             out.push(Response::Output(printed(&value)));
                         }
@@ -333,7 +353,6 @@ impl CommandStack {
                                 out.push(Response::Transition(next));
                                 break;
                             }
-                            Control::Run(_) => unreachable!("matched above"),
                         }
                     }
                     Err(shown) => {

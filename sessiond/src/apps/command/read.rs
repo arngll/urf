@@ -215,28 +215,28 @@ fn typed(
             }
             Ok(Arg::Value(value))
         }
-        Read::Call(form) if matches!(*form, Form::Computed(_)) => Ok(match ty {
-            ValueType::MsgList | ValueType::Text => Arg::Widened(form, ty),
-            _ => Arg::Call(form),
-        }),
-        Read::Call(form) => {
-            let Form::Call(call) = *form else { unreachable!("computed forms are matched above") };
-            let gives = call.verb.returns;
-            let widens = (gives == Some(ValueType::Int) && ty == ValueType::MsgList)
-                || (gives == Some(ValueType::Word) && ty == ValueType::Text);
-            if widens {
-                return Ok(Arg::Widened(Box::new(Form::Call(call)), ty));
+        Read::Call(form) => match &*form {
+            Form::Computed(_) => Ok(match ty {
+                ValueType::MsgList | ValueType::Text => Arg::Widened(form, ty),
+                _ => Arg::Call(form),
+            }),
+            Form::Call(call) => {
+                let gives = call.verb.returns;
+                let widens = (gives == Some(ValueType::Int) && ty == ValueType::MsgList)
+                    || (gives == Some(ValueType::Word) && ty == ValueType::Text);
+                if widens {
+                    return Ok(Arg::Widened(form, ty));
+                }
+                if gives == Some(ty) {
+                    Ok(Arg::Call(form))
+                } else {
+                    Err(bad(
+                        ty.expected().to_owned(),
+                        format!("[{}]", call.verb.name.to_ascii_lowercase()),
+                    ))
+                }
             }
-            let fits = gives == Some(ty);
-            if fits {
-                Ok(Arg::Call(Box::new(Form::Call(call))))
-            } else {
-                Err(bad(
-                    ty.expected().to_owned(),
-                    format!("[{}]", call.verb.name.to_ascii_lowercase()),
-                ))
-            }
-        }
+        },
     }
 }
 

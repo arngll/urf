@@ -12,7 +12,7 @@ use async_trait::async_trait;
 
 use super::command::{CommandParser, HelpEntry};
 use crate::apps::command::definitions::{Command, Diagnostic, Invocation};
-use crate::apps::command::eval::{Control, Evaluated};
+use crate::apps::command::eval::{Evaluated, Expansion};
 use crate::apps::command::macros::Macros;
 use crate::apps::session::State;
 
@@ -45,12 +45,15 @@ impl CommandParser for MacroParser {
         self.macros().command(word).cloned()
     }
 
+    fn expansion(&self, bound: &Invocation<'_>) -> Option<Expansion> {
+        self.macros().expansion(bound)
+    }
+
     async fn evaluate(
         &mut self,
-        bound: &Invocation<'_>,
+        _bound: &Invocation<'_>,
         _state: &mut State,
     ) -> Option<Result<Evaluated, Diagnostic>> {
-        let expansion = self.macros().expansion(bound)?;
-        Some(Ok(Evaluated::then(Control::Run(expansion))))
+        None
     }
 }
