@@ -81,30 +81,21 @@ fn frame(out: Vec<u8>, framing: Framing) -> Vec<u8> {
     }
 }
 
-pub fn crc16(data: &[u8]) -> u16 {
-    data.iter()
-        .fold(0u16, |crc, &byte| (crc << 8) ^ CRC_TABLE[usize::from(((crc >> 8) as u8) ^ byte)])
-}
+const XMODEM: crc::Crc<u16> = crc::Crc::<u16>::new(&crc::CRC_16_XMODEM);
 
-const CRC_TABLE: [u16; 256] = {
-    let mut table = [0u16; 256];
-    let mut i = 0;
-    while i < 256 {
-        let mut crc = (i as u16) << 8;
-        let mut bit = 0;
-        while bit < 8 {
-            crc = if crc & 0x8000 != 0 { (crc << 1) ^ 0x1021 } else { crc << 1 };
-            bit += 1;
-        }
-        table[i] = crc;
-        i += 1;
-    }
-    table
-};
+pub fn crc16(data: &[u8]) -> u16 {
+    XMODEM.checksum(data)
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_checksum_is_crc_16_xmodem() {
+        assert_eq!(crc16(b"123456789"), 0x31c3);
+        assert_eq!(crc16(b""), 0);
+    }
 
     #[test]
     fn a_short_message_compresses_as_linbpq_compresses_it() {

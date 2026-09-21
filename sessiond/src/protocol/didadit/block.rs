@@ -406,35 +406,24 @@ pub enum BlockError {
 // CRC-16 (THP variant)
 // ---------------------------------------------------------------------------
 
-/// CRC-16 lookup table for polynomial 0x1021 (CCITT).
-const CRC16_TABLE: [u16; 256] = {
-    let mut table = [0u16; 256];
-    let mut i: usize = 0;
-    while i < 256 {
-        let mut crc = (i as u16) << 8;
-        let mut j = 0;
-        while j < 8 {
-            if crc & 0x8000 != 0 {
-                crc = (crc << 1) ^ 0x1021;
-            } else {
-                crc <<= 1;
-            }
-            j += 1;
-        }
-        table[i] = crc;
-        i += 1;
+const fn ccitt_step(high: u8) -> u16 {
+    let mut crc = (high as u16) << 8;
+    let mut bit = 0;
+    while bit < 8 {
+        crc = if crc & 0x8000 != 0 { (crc << 1) ^ 0x1021 } else { crc << 1 };
+        bit += 1;
     }
-    table
-};
+    crc
+}
 
 /// Compute the CRC-16 using the THP update variant.
 ///
 /// Uses the CCITT polynomial (0x1021) with update equation:
-/// `crc = table[crc >> 8] ^ ((crc << 8) | byte)`.
+/// `crc = step(crc >> 8) ^ ((crc << 8) | byte)`.
 pub fn crc16_thp(data: &[u8]) -> u16 {
     let mut crc: u16 = 0;
     for &byte in data {
-        crc = CRC16_TABLE[(crc >> 8) as usize] ^ ((crc << 8) | u16::from(byte));
+        crc = ccitt_step((crc >> 8) as u8) ^ ((crc << 8) | u16::from(byte));
     }
     crc
 }
@@ -463,12 +452,7 @@ mod tests {
 
     #[test]
     fn crc16_known_vector() {
-        // "123456789" is the standard CRC test string.
-        let crc = crc16_thp(b"123456789");
-        // The THP variant produces a specific value; capture it.
-        assert_ne!(crc, 0, "CRC should be non-zero for non-empty data");
-        // Verify stability: recomputing gives the same result.
-        assert_eq!(crc, crc16_thp(b"123456789"));
+        assert_eq!(crc16_thp(b"123456789"), 0xBEEF);
     }
 
     #[test]
