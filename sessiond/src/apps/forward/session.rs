@@ -91,7 +91,7 @@ pub async fn run_forward_session(
     // Create and start the forward session state machine.
     let session = AwaitingSid::new_outgoing(&partner, tx_queue);
     let actions = session.on_connected();
-    if let Err(e) = dispatch_fwd_actions(&fwd, &actions, &remote, l4).await {
+    if let Err(e) = dispatch_fwd_actions(&fwd, actions, &remote, l4).await {
         log::warn!("Forward[{remote}]: dispatch error: {e}");
         l4.disconnect();
         return;
@@ -160,7 +160,7 @@ async fn run_phases(
                 }
             };
             phase = loop {
-                dispatch_fwd_actions(fwd, &actions, remote, l4).await?;
+                dispatch_fwd_actions(fwd, actions, remote, l4).await?;
                 match next {
                     Transition::Line(lp) => break Phase::Line(lp),
                     Transition::Binary(bp) => break Phase::Binary(*bp),
@@ -199,7 +199,7 @@ async fn run_script_phase(
     };
 
     let actions = executor.start(now_secs);
-    let result = dispatch_script_actions(&actions, &mut executor, remote, l4).await?;
+    let result = dispatch_script_actions(actions, &mut executor, remote, l4).await?;
     if let Some(flags) = result {
         return Ok(flags);
     }
@@ -214,7 +214,7 @@ async fn run_script_phase(
             }
             ScriptState::Paused => {
                 let actions = executor.on_timer_expired();
-                let result = dispatch_script_actions(&actions, &mut executor, remote, l4).await?;
+                let result = dispatch_script_actions(actions, &mut executor, remote, l4).await?;
                 if let Some(flags) = result {
                     return Ok(flags);
                 }
@@ -229,8 +229,7 @@ async fn run_script_phase(
                             log::debug!("Forward[{remote}]: script rx: {line}");
                             let actions = executor.on_line_received(&line);
                             let result =
-                                dispatch_script_actions(&actions, &mut executor, remote, l4)
-                                    .await?;
+                                dispatch_script_actions(actions, &mut executor, remote, l4).await?;
                             if let Some(flags) = result {
                                 return Ok(flags);
                             }
@@ -267,7 +266,7 @@ async fn check_port_interlock(_port_num: u16) -> bool {
 /// active connections on the specified port and calls the appropriate
 /// executor callback (`on_interlock_free` / `on_interlock_busy`).
 async fn dispatch_script_actions(
-    actions: &[ScriptAction],
+    actions: Vec<ScriptAction>,
     executor: &mut ScriptExecutor,
     remote: &station::Id,
     l4: &dyn Adapter,
@@ -275,16 +274,16 @@ async fn dispatch_script_actions(
     for action in actions {
         match action {
             ScriptAction::Send(data) => {
-                l4.send(bytes::Bytes::from(data.clone())).await.map_err(|e| e.to_string())?;
+                l4.send(bytes::Bytes::from(data)).await.map_err(|e| e.to_string())?;
             }
             ScriptAction::StartTimer(seconds) => {
-                sleep(Duration::from_secs(*seconds as u64)).await;
+                sleep(Duration::from_secs(seconds as u64)).await;
             }
             ScriptAction::ScriptDone { flags } => {
-                return Ok(Some(flags.clone()));
+                return Ok(Some(flags));
             }
             ScriptAction::Abort { reason } => {
-                return Err(reason.clone());
+                return Err(reason);
             }
             ScriptAction::RetryAfterDelay { seconds } => {
                 log::info!("Script: retry after {seconds} seconds");
@@ -294,7 +293,7 @@ async fn dispatch_script_actions(
                 // L4 connect is handled by the caller before script phase
             }
             ScriptAction::CheckInterlock { port } => {
-                let port_num = *port;
+                let port_num = port;
                 let busy = check_port_interlock(port_num).await;
 
                 log::debug!(
@@ -309,18 +308,16 @@ async fn dispatch_script_actions(
                 // CheckInterlock, so we can dispatch them inline without recursion.
                 let next_actions =
                     if busy { executor.on_interlock_busy() } else { executor.on_interlock_free() };
-                for next in &next_actions {
+                for next in next_actions {
                     match next {
                         ScriptAction::Send(data) => {
-                            l4.send(bytes::Bytes::from(data.clone()))
-                                .await
-                                .map_err(|e| e.to_string())?;
+                            l4.send(bytes::Bytes::from(data)).await.map_err(|e| e.to_string())?;
                         }
                         ScriptAction::ScriptDone { flags } => {
-                            return Ok(Some(flags.clone()));
+                            return Ok(Some(flags));
                         }
                         ScriptAction::Abort { reason } => {
-                            return Err(reason.clone());
+                            return Err(reason);
                         }
                         _ => {}
                     }
@@ -335,18 +332,18 @@ async fn dispatch_script_actions(
 /// Dispatch FwdActions through decomposed handles.
 async fn dispatch_fwd_actions(
     fwd: &ForwardHandle,
-    actions: &[FwdAction],
+    actions: Vec<FwdAction>,
     remote: &station::Id,
     l4: &dyn Adapter,
 ) -> Result<(), String> {
     for action in actions {
         match action {
             FwdAction::Send(data) => {
-                l4.send(bytes::Bytes::from(data.clone())).await.map_err(|e| e.to_string())?;
+                l4.send(bytes::Bytes::from(data)).await.map_err(|e| e.to_string())?;
             }
             FwdAction::StoreMessage(delivery) => {
-                let (from, to) = (&delivery.from, &delivery.to);
-                match fwd.receive_message(delivery.clone()).await {
+                let (from, to) = (delivery.from.clone(), delivery.to.clone());
+                match fwd.receive_message(delivery).await {
                     Ok(msg_id) => {
                         log::info!(
                             "Forward[{remote}]: stored message #{msg_id} from {from} to {to}",
@@ -358,7 +355,7 @@ async fn dispatch_fwd_actions(
                 }
             }
             FwdAction::MarkForwarded { msg_id } => {
-                let _ = fwd.confirm_sent(*msg_id, remote.clone()).await;
+                let _ = fwd.confirm_sent(msg_id, remote.clone()).await;
             }
             FwdAction::Error(e) => {
                 log::warn!("Forward[{remote}]: protocol error: {e}");
