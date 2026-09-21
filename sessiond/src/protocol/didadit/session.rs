@@ -14,7 +14,7 @@
 //! must execute (send bytes, read/write files, etc.).
 
 use super::block::{self, Block, BlockType, InfoFields, StartFields};
-use super::framing::{self, SlipFrameDecoder};
+use super::framing;
 use bytes::BytesMut;
 
 // ---------------------------------------------------------------------------
@@ -247,22 +247,11 @@ impl DidaditSession {
 
     fn receive_framed(&mut self, data: &[u8]) {
         self.slip_buf.extend_from_slice(data);
-        let mut dec = SlipFrameDecoder;
+        let mut dec = framing::frames();
         let mut frames = Vec::new();
-        loop {
-            let before = self.slip_buf.len();
-            match tokio_util::codec::Decoder::decode(&mut dec, &mut self.slip_buf) {
-                Ok(Some(f)) => frames.push(f),
-                Ok(None) if self.slip_buf.len() < before => {
-                    // Decoder consumed bytes but produced no frame — retry.
-                }
-                Ok(None) => break,
-                Err(e) => {
-                    self.actions.push(Action::Error(format!("frame decode error: {e}")));
-                    self.slip_buf.clear();
-                    break;
-                }
-            }
+        while let Ok(Some(frame)) = tokio_util::codec::Decoder::decode(&mut dec, &mut self.slip_buf)
+        {
+            frames.push(frame);
         }
         for frame_data in frames {
             match Block::decode(&frame_data) {

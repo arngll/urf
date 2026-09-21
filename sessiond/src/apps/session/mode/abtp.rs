@@ -19,8 +19,9 @@ use crate::core::services::forward::ForwardError;
 use crate::mail::Rejection;
 use crate::mail::abtp::Inbound;
 use crate::mail::abtp::inbound::Step;
-use crate::protocol::abtp::framing::{self, CobsFrameDecoder};
+use crate::protocol::abtp::framing;
 use crate::protocol::abtp::handshake;
+use crate::protocol::transport::Delimited;
 use crate::types::abtp::Key;
 use crate::types::station;
 
@@ -34,14 +35,14 @@ pub(super) struct AbtpMode {
 }
 
 struct Frames {
-    decoder: CobsFrameDecoder,
+    decoder: Delimited<framing::DecodeError>,
     buf: BytesMut,
     chunk: [u8; 4096],
 }
 
 impl Frames {
     fn new() -> Self {
-        Self { decoder: CobsFrameDecoder, buf: BytesMut::new(), chunk: [0; 4096] }
+        Self { decoder: framing::frames(), buf: BytesMut::new(), chunk: [0; 4096] }
     }
 
     async fn next(&mut self, tty: &mut Tty, idle: Duration) -> Option<Vec<u8>> {

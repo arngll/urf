@@ -9,8 +9,10 @@
 //! occurrence of `FEND` or `FESC` in the payload is escaped using
 //! two-byte sequences.
 //!
-//! The [`SlipFrameDecoder`] extracts complete SLIP-decoded frames
-//! from a streaming `BytesMut` buffer.
+//! [`frames`] extracts complete SLIP-decoded frames from a streaming
+//! `BytesMut` buffer.
+
+use crate::protocol::transport::Delimited;
 
 /// Frame end delimiter.
 const FEND: u8 = 0xC0;
@@ -119,17 +121,10 @@ pub fn decode(encoded: &[u8]) -> Result<Vec<u8>, DecodeError> {
         .map_err(|e: winnow::error::ParseError<&[u8], DecodeError>| e.into_inner())
 }
 
-/// Parse a single SLIP frame from a streaming input.
-///
-/// Skips leading FEND delimiters, collects raw bytes up to the closing
-/// FEND, then SLIP-decodes the escape sequences. Returns the decoded
-/// payload. Empty frames and malformed escape sequences are silently
-/// skipped.
-///
-/// # Examples
+/// The frames of a SLIP stream, each decoded and bookended by `FEND`.
 ///
 /// ```
-/// use usrv::protocol::didadit::framing::{self, SlipFrameDecoder};
+/// use usrv::protocol::didadit::framing;
 /// use bytes::BytesMut;
 /// use tokio_util::codec::Decoder;
 ///
@@ -138,7 +133,7 @@ pub fn decode(encoded: &[u8]) -> Result<Vec<u8>, DecodeError> {
 /// // Feed in two halves.
 /// let mid = framed.len() / 2;
 /// let mut buf = BytesMut::new();
-/// let mut dec = SlipFrameDecoder;
+/// let mut dec = framing::frames();
 ///
 /// buf.extend_from_slice(&framed[..mid]);
 /// assert!(dec.decode(&mut buf).unwrap().is_none());
@@ -147,62 +142,8 @@ pub fn decode(encoded: &[u8]) -> Result<Vec<u8>, DecodeError> {
 /// let frame = dec.decode(&mut buf).unwrap().unwrap();
 /// assert_eq!(frame, b"test data");
 /// ```
-pub fn slip_frame_parser(
-    input: &mut winnow::Partial<&[u8]>,
-) -> winnow::ModalResult<Vec<u8>, winnow::error::ContextError> {
-    use winnow::Parser;
-    use winnow::token::{any, take_till, take_while};
-
-    loop {
-        // Skip leading FENDs.
-        let _: &[u8] = take_while(0.., FEND).parse_next(input)?;
-
-        // Collect raw (still-escaped) bytes up to closing FEND.
-        let raw: &[u8] = take_till(1.., |b: u8| b == FEND).parse_next(input)?;
-
-        // Consume the closing FEND.
-        let _: u8 = any.parse_next(input)?;
-
-        // SLIP-decode the raw bytes.
-        match decode(raw) {
-            Ok(decoded) if !decoded.is_empty() => return Ok(decoded),
-            _ => continue, // Empty or malformed — skip and try next.
-        }
-    }
-}
-
-/// SLIP frame decoder implementing `tokio_util::codec::Decoder`.
-///
-/// Wraps [`slip_frame_parser`] for use with `BytesMut` buffers.
-#[derive(Debug, Default)]
-pub struct SlipFrameDecoder;
-
-impl tokio_util::codec::Decoder for SlipFrameDecoder {
-    type Item = Vec<u8>;
-    type Error = std::io::Error;
-
-    fn decode(&mut self, src: &mut bytes::BytesMut) -> Result<Option<Self::Item>, Self::Error> {
-        use bytes::Buf;
-        use winnow::error::ErrMode;
-
-        if src.is_empty() {
-            return Ok(None);
-        }
-
-        let mut input = winnow::Partial::new(src.as_ref());
-        match slip_frame_parser(&mut input) {
-            Ok(frame) => {
-                let consumed = src.len() - input.into_inner().len();
-                src.advance(consumed);
-                Ok(Some(frame))
-            }
-            Err(ErrMode::Incomplete(_)) => Ok(None),
-            Err(_) => {
-                src.advance(1);
-                Ok(None)
-            }
-        }
-    }
+pub fn frames() -> Delimited<DecodeError> {
+    Delimited::new(FEND, decode)
 }
 
 // ---------------------------------------------------------------------------
@@ -269,11 +210,11 @@ mod tests {
         assert!(matches!(decode(data), Err(DecodeError::InvalidEscape(0x42))));
     }
 
-    /// Feed data into SlipFrameDecoder and collect all decoded frames.
+    /// Feed data into the frame decoder and collect all decoded frames.
     fn feed(buf: &mut bytes::BytesMut, data: &[u8]) -> Vec<Vec<u8>> {
         use tokio_util::codec::Decoder;
         buf.extend_from_slice(data);
-        let mut dec = SlipFrameDecoder;
+        let mut dec = frames();
         let mut frames = Vec::new();
         while let Ok(Some(frame)) = dec.decode(buf) {
             frames.push(frame);

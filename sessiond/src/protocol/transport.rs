@@ -217,6 +217,47 @@ pub fn lines(held: &mut Vec<u8>, ends: &[u8]) -> Vec<Vec<u8>> {
     whole
 }
 
+/// Frames set apart by one delimiter byte, each decoded by `decode`:
+/// the frame is what lies between delimiters, and an empty or
+/// malformed one is passed over for the next.  What follows the last
+/// delimiter waits for the rest of its frame.
+pub struct Delimited<E> {
+    delimiter: u8,
+    decode: fn(&[u8]) -> Result<Vec<u8>, E>,
+}
+
+impl<E> Delimited<E> {
+    pub fn new(delimiter: u8, decode: fn(&[u8]) -> Result<Vec<u8>, E>) -> Self {
+        Self { delimiter, decode }
+    }
+}
+
+impl<E> tokio_util::codec::Decoder for Delimited<E> {
+    type Item = Vec<u8>;
+    type Error = std::io::Error;
+
+    fn decode(&mut self, src: &mut bytes::BytesMut) -> Result<Option<Vec<u8>>, std::io::Error> {
+        use bytes::Buf;
+        loop {
+            let Some(start) = src.iter().position(|&b| b != self.delimiter) else {
+                src.clear();
+                return Ok(None);
+            };
+            src.advance(start);
+            let Some(end) = src.iter().position(|&b| b == self.delimiter) else {
+                return Ok(None);
+            };
+            let raw = src.split_to(end);
+            src.advance(1);
+            if let Ok(frame) = (self.decode)(&raw)
+                && !frame.is_empty()
+            {
+                return Ok(Some(frame));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod channel_adapter_tests {
     use super::*;
@@ -287,5 +328,27 @@ mod channel_adapter_tests {
         let mut frames = b"one\rtwo\nstill".to_vec();
         assert_eq!(lines(&mut frames, b"\r"), vec![b"one".to_vec()]);
         assert_eq!(frames, b"two\nstill", "only the ends named end a line");
+    }
+
+    #[test]
+    fn a_delimited_frame_is_given_up_whole_and_a_bad_one_is_passed_over() {
+        use tokio_util::codec::Decoder;
+        let upper = |raw: &[u8]| -> Result<Vec<u8>, ()> {
+            if raw.contains(&b'!') { Err(()) } else { Ok(raw.to_ascii_uppercase()) }
+        };
+        let mut frames = Delimited::new(b'|', upper);
+        let mut held = bytes::BytesMut::from(&b"||ab|bad!|cd|e"[..]);
+        assert_eq!(frames.decode(&mut held).unwrap(), Some(b"AB".to_vec()));
+        assert_eq!(
+            frames.decode(&mut held).unwrap(),
+            Some(b"CD".to_vec()),
+            "the bad frame is passed over"
+        );
+        assert_eq!(frames.decode(&mut held).unwrap(), None, "the rest waits for its delimiter");
+        assert_eq!(&held[..], b"e");
+        held.extend_from_slice(b"f|");
+        assert_eq!(frames.decode(&mut held).unwrap(), Some(b"EF".to_vec()));
+        assert_eq!(frames.decode(&mut held).unwrap(), None);
+        assert!(held.is_empty());
     }
 }

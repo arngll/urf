@@ -8,7 +8,7 @@ Inbound and outbound mail end to end over an SRP-6a session key
 ## Overview
 
 The ABTP protocol layer (`protocol/src/abtp/`) provides a sans-IO
-state machine (`AbtpSession`), COBS framing (`CobsFrameDecoder`),
+state machine (`AbtpSession`), COBS framing (`framing::frames`),
 and HMAC-SHA256 authenticated frames.  This document covers the
 wiring needed to connect the protocol to the session mode
 architecture and the message store.

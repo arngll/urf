@@ -87,8 +87,9 @@ mod tests {
     use crate::mail::fbb::proposal::{self, Kind};
     use crate::mail::session::TxEntry;
     use crate::protocol::abtp::frame::{Frame, flags};
-    use crate::protocol::abtp::framing::{self, CobsFrameDecoder};
+    use crate::protocol::abtp::framing;
     use crate::protocol::abtp::handshake::{self, Caller};
+    use crate::protocol::transport::Delimited;
     use crate::protocol::transport::{ChannelAdapter, Received, pair};
     use crate::types::abtp::Key;
     use crate::types::message;
@@ -176,7 +177,7 @@ mod tests {
 
     async fn next(
         far: &ChannelAdapter,
-        decoder: &mut CobsFrameDecoder,
+        decoder: &mut Delimited<framing::DecodeError>,
         buf: &mut BytesMut,
     ) -> Vec<u8> {
         loop {
@@ -194,7 +195,7 @@ mod tests {
     /// what the answerer said instead.
     async fn identify(
         far: &ChannelAdapter,
-        decoder: &mut CobsFrameDecoder,
+        decoder: &mut Delimited<framing::DecodeError>,
         buf: &mut BytesMut,
         password: &str,
     ) -> Result<Key, handshake::Error> {
@@ -229,7 +230,7 @@ mod tests {
         far: &ChannelAdapter,
         password: &str,
     ) -> Result<(u8, Vec<Step>), handshake::Error> {
-        let mut decoder = CobsFrameDecoder;
+        let mut decoder = framing::frames();
         let mut buf = BytesMut::new();
         let key = identify(far, &mut decoder, &mut buf, password).await?;
         let mut outbound = Outbound::new(*key.as_bytes(), one_message());

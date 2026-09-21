@@ -11,8 +11,9 @@ use crate::core::transport::{Connector, Endpoint};
 use crate::mail::abtp::Outbound;
 use crate::mail::abtp::outbound::Step;
 use crate::mail::session::TxEntry;
-use crate::protocol::abtp::framing::{self, CobsFrameDecoder};
+use crate::protocol::abtp::framing;
 use crate::protocol::abtp::handshake::Caller;
+use crate::protocol::transport::Delimited;
 use crate::protocol::transport::{Adapter, Received};
 use crate::types::abtp::{Key, Password};
 use crate::types::station;
@@ -137,10 +138,15 @@ enum Gone {
     Malformed(String),
 }
 
-#[derive(Default)]
 struct Frames {
-    decoder: CobsFrameDecoder,
+    decoder: Delimited<framing::DecodeError>,
     buf: BytesMut,
+}
+
+impl Default for Frames {
+    fn default() -> Self {
+        Self { decoder: framing::frames(), buf: BytesMut::new() }
+    }
 }
 
 impl Frames {

@@ -838,7 +838,7 @@ mod tests {
         receiver.begin_receive(make_transfer()).unwrap();
         let mut buf = bytes::BytesMut::new();
         buf.extend_from_slice(&wire_bytes);
-        let mut dec = framing::CobsFrameDecoder;
+        let mut dec = framing::frames();
         let mut frames = Vec::new();
         while let Ok(Some(f)) = tokio_util::codec::Decoder::decode(&mut dec, &mut buf) {
             frames.push(f);
@@ -1277,7 +1277,7 @@ mod tests {
 
         // Step 3: Receiver processes wire data.
         let mut buf = bytes::BytesMut::from(&wire[..]);
-        let mut dec = framing::CobsFrameDecoder;
+        let mut dec = framing::frames();
         let mut payloads = Vec::new();
 
         while let Ok(Some(frame_data)) = tokio_util::codec::Decoder::decode(&mut dec, &mut buf) {
