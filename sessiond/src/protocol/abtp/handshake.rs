@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::types::abtp::Key;
-use crate::types::crypto::srp::ClientSession;
+use crate::types::crypto::srp::{ClientSession, Proved};
 use crate::types::station;
 
 pub const HELLO: u8 = 0x01;
@@ -29,9 +29,17 @@ pub struct Caller {
     session: ClientSession,
 }
 
+pub struct Proving {
+    proved: Proved,
+}
+
 impl Caller {
-    pub fn new(id: &station::Id, password: &str) -> Self {
-        let session = ClientSession::new(id.to_string().as_bytes(), password.as_bytes());
+    pub fn new(
+        rng: &mut (impl rand::CryptoRng + rand::RngCore),
+        id: &station::Id,
+        password: &str,
+    ) -> Self {
+        let session = ClientSession::new(rng, id.to_string().as_bytes(), password.as_bytes());
         Self { id: id.clone(), session }
     }
 
@@ -41,7 +49,7 @@ impl Caller {
         frame
     }
 
-    pub fn on_challenge(&mut self, frame: &[u8]) -> Result<Vec<u8>, Error> {
+    pub fn on_challenge(self, frame: &[u8]) -> Result<(Vec<u8>, Proving), Error> {
         let rest = expect(frame, CHALLENGE)?;
         let (&salt_len, rest) = rest
             .split_first()
@@ -54,22 +62,24 @@ impl Caller {
             )));
         }
         let (salt, b_pub) = rest.split_at(salt_len);
-        let proof = self
+        let a_pub = self.session.public_ephemeral().to_vec();
+        let (proof, proved) = self
             .session
-            .try_process_challenge(salt, b_pub)
+            .process_challenge(salt, b_pub)
             .map_err(|e| Error::Malformed(e.to_string()))?;
-        let a_pub = self.session.public_ephemeral();
         let mut out = vec![PROOF];
         out.extend_from_slice(&(a_pub.len() as u16).to_be_bytes());
-        out.extend_from_slice(a_pub);
+        out.extend_from_slice(&a_pub);
         out.extend_from_slice(&proof);
-        Ok(out)
+        Ok((out, Proving { proved }))
     }
+}
 
+impl Proving {
     pub fn on_confirmation(&self, frame: &[u8]) -> Result<Key, Error> {
         let m2 = expect(frame, CONFIRMATION)?;
-        self.session.verify_server(m2).map_err(|_| Error::BadConfirmation)?;
-        key_of(self.session.session_key().ok_or(Error::BadConfirmation)?)
+        self.proved.verify_server(m2).map_err(|_| Error::BadConfirmation)?;
+        key_of(self.proved.session_key())
     }
 }
 
@@ -166,13 +176,18 @@ mod tests {
         station::Id::parse("N7LEM").unwrap()
     }
 
+    fn rng() -> rand::rngs::StdRng {
+        use rand::SeedableRng;
+        rand::rngs::StdRng::seed_from_u64(7)
+    }
+
     fn registered(password: &str) -> srp::Registration {
-        srp::register_with_salt(b"N7LEM", password.as_bytes(), &[0xAB; 32])
+        srp::register(&mut rng(), b"N7LEM", password.as_bytes())
     }
 
     #[test]
     fn the_hello_names_the_caller() {
-        let caller = Caller::new(&n7lem(), "s3cret");
+        let caller = Caller::new(&mut rng(), &n7lem(), "s3cret");
         assert_eq!(caller.hello(), b"\x01N7LEM");
         assert_eq!(hello(b"\x01N7LEM").unwrap().id(), &n7lem());
     }
@@ -190,16 +205,16 @@ mod tests {
     #[test]
     fn both_sides_derive_the_same_key_from_the_password() {
         let reg = registered("s3cret");
-        let mut caller = Caller::new(&n7lem(), "s3cret");
-        let session = ServerSession::new(&reg.salt, &reg.verifier);
+        let caller = Caller::new(&mut rng(), &n7lem(), "s3cret");
+        let session = ServerSession::new(&mut rng(), &reg.verifier);
 
         let challenge =
             hello(&caller.hello()).unwrap().challenge(&reg.salt, session.public_ephemeral());
         assert_eq!(challenge[0], CHALLENGE);
         assert_eq!(challenge[1], 32);
-        assert_eq!(&challenge[2..34], &[0xAB; 32]);
+        assert_eq!(&challenge[2..34], &reg.salt[..]);
 
-        let proof_frame = caller.on_challenge(&challenge).unwrap();
+        let (proof_frame, caller) = caller.on_challenge(&challenge).unwrap();
         assert_eq!(proof_frame[0], PROOF);
         let (a_pub, m1) = proof(&proof_frame).unwrap();
         let verified = session.verify(&a_pub, &m1).unwrap();
@@ -215,11 +230,11 @@ mod tests {
     #[test]
     fn a_wrong_password_is_a_bad_proof_and_the_caller_hears_the_refusal() {
         let reg = registered("s3cret");
-        let mut caller = Caller::new(&n7lem(), "wrong");
-        let session = ServerSession::new(&reg.salt, &reg.verifier);
+        let caller = Caller::new(&mut rng(), &n7lem(), "wrong");
+        let session = ServerSession::new(&mut rng(), &reg.verifier);
         let challenge =
             hello(&caller.hello()).unwrap().challenge(&reg.salt, session.public_ephemeral());
-        let proof_frame = caller.on_challenge(&challenge).unwrap();
+        let (proof_frame, caller) = caller.on_challenge(&challenge).unwrap();
 
         let (a_pub, m1) = proof(&proof_frame).unwrap();
         assert!(session.verify(&a_pub, &m1).is_err());
@@ -232,11 +247,11 @@ mod tests {
     #[test]
     fn a_forged_confirmation_is_refused_by_the_caller() {
         let reg = registered("s3cret");
-        let mut caller = Caller::new(&n7lem(), "s3cret");
-        let session = ServerSession::new(&reg.salt, &reg.verifier);
+        let caller = Caller::new(&mut rng(), &n7lem(), "s3cret");
+        let session = ServerSession::new(&mut rng(), &reg.verifier);
         let challenge =
             hello(&caller.hello()).unwrap().challenge(&reg.salt, session.public_ephemeral());
-        caller.on_challenge(&challenge).unwrap();
+        let (_, caller) = caller.on_challenge(&challenge).unwrap();
 
         let mut forged = vec![CONFIRMATION];
         forged.extend_from_slice(&[0u8; 32]);
@@ -245,19 +260,21 @@ mod tests {
 
     #[test]
     fn a_refusal_in_place_of_a_challenge_reaches_the_caller() {
-        let mut caller = Caller::new(&n7lem(), "s3cret");
+        let caller = Caller::new(&mut rng(), &n7lem(), "s3cret");
         assert_eq!(
-            caller.on_challenge(&refusal("not a partner")),
-            Err(Error::Refused("not a partner".into()))
+            caller.on_challenge(&refusal("not a partner")).err(),
+            Some(Error::Refused("not a partner".into()))
         );
     }
 
     #[test]
     fn short_frames_are_malformed() {
-        let mut caller = Caller::new(&n7lem(), "s3cret");
+        let caller = Caller::new(&mut rng(), &n7lem(), "s3cret");
         assert_eq!(
-            caller.on_challenge(&[CHALLENGE, 32, 1, 2]),
-            Err(Error::Malformed("a challenge with a 32-byte salt needs more than 4 bytes".into()))
+            caller.on_challenge(&[CHALLENGE, 32, 1, 2]).err(),
+            Some(Error::Malformed(
+                "a challenge with a 32-byte salt needs more than 4 bytes".into()
+            ))
         );
         assert_eq!(
             proof(&[PROOF, 0, 4, 1]),

@@ -93,7 +93,10 @@ impl Identity for Local {
         let password = password.to_string();
         let username = operator.clone();
         let (hash, registration) = tokio::task::spawn_blocking(move || {
-            (hash_password(&password), srp::register(username.as_bytes(), password.as_bytes()))
+            (
+                hash_password(&password),
+                srp::register(&mut rand::thread_rng(), username.as_bytes(), password.as_bytes()),
+            )
         })
         .await
         .map_err(|e| Error::Hashing(format!("password hashing: {e}")))?;
@@ -114,7 +117,7 @@ impl Identity for Local {
             Some(record) if record.has_srp() => (record.srp_salt, record.srp_verifier),
             _ => return Ok(None),
         };
-        let session = srp::ServerSession::new(&salt, &verifier);
+        let session = srp::ServerSession::new(&mut rand::thread_rng(), &verifier);
         let b_pub = session.public_ephemeral().to_vec();
         let token = Token(rand::random());
         self.pending().insert(token, (session, Instant::now()));
@@ -261,34 +264,22 @@ mod tests {
         let local = local();
         local.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let challenge = local.srp_challenge(&who("K1ABC")).await.unwrap().unwrap();
-        let mut client = srp::ClientSession::new(b"K1ABC", b"hunter2");
-        let m1 = client.process_challenge(&challenge.salt, &challenge.b_pub);
-        let proven = local
-            .srp_prove(challenge.token, client.public_ephemeral(), &m1)
-            .await
-            .unwrap()
-            .unwrap();
-        client.verify_server(&proven.server_proof).unwrap();
-        assert_eq!(client.session_key().unwrap(), proven.session_key.as_slice());
+        let client = srp::ClientSession::new(&mut rand::thread_rng(), b"K1ABC", b"hunter2");
+        let a_pub = client.public_ephemeral().to_vec();
+        let (m1, proved) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
+        let proven = local.srp_prove(challenge.token, &a_pub, &m1).await.unwrap().unwrap();
+        proved.verify_server(&proven.server_proof).unwrap();
+        assert_eq!(proved.session_key(), proven.session_key.as_slice());
         assert!(
-            local
-                .srp_prove(challenge.token, client.public_ephemeral(), &m1)
-                .await
-                .unwrap()
-                .is_none(),
+            local.srp_prove(challenge.token, &a_pub, &m1).await.unwrap().is_none(),
             "a challenge is answered once"
         );
 
         let challenge = local.srp_challenge(&who("K1ABC")).await.unwrap().unwrap();
-        let mut client = srp::ClientSession::new(b"K1ABC", b"wrong");
-        let m1 = client.process_challenge(&challenge.salt, &challenge.b_pub);
-        assert!(
-            local
-                .srp_prove(challenge.token, client.public_ephemeral(), &m1)
-                .await
-                .unwrap()
-                .is_none()
-        );
+        let client = srp::ClientSession::new(&mut rand::thread_rng(), b"K1ABC", b"wrong");
+        let a_pub = client.public_ephemeral().to_vec();
+        let (m1, _) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
+        assert!(local.srp_prove(challenge.token, &a_pub, &m1).await.unwrap().is_none());
         assert!(local.srp_challenge(&who("W1AW")).await.unwrap().is_none());
     }
 

@@ -26,6 +26,7 @@
 //!   Both derive shared session key K
 //! ```
 
+use rand::{CryptoRng, RngCore};
 use sha2::Sha256;
 
 /// Length of randomly generated salt (bytes).
@@ -39,6 +40,12 @@ fn group() -> &'static srp::types::SrpGroup {
     &srp::groups::G_2048
 }
 
+fn random(rng: &mut (impl CryptoRng + RngCore), len: usize) -> Vec<u8> {
+    let mut bytes = vec![0u8; len];
+    rng.fill_bytes(&mut bytes);
+    bytes
+}
+
 // ---------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------
@@ -47,7 +54,7 @@ fn group() -> &'static srp::types::SrpGroup {
 ///
 /// Generated from a password during user registration or password change.
 /// The password itself is never stored.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registration {
     /// Random salt (32 bytes).
     pub salt: Vec<u8>,
@@ -62,29 +69,19 @@ pub struct Registration {
 /// ```
 /// use usrv::types::crypto::srp;
 ///
-/// let reg = srp::register(b"N7LEM", b"s3cret");
+/// let reg = srp::register(&mut rand::thread_rng(), b"N7LEM", b"s3cret");
 /// assert_eq!(reg.salt.len(), 32);
 /// assert!(!reg.verifier.is_empty());
 /// ```
-pub fn register(username: &[u8], password: &[u8]) -> Registration {
-    use rand::RngCore;
-
-    let mut salt = vec![0u8; SALT_LEN];
-    rand::thread_rng().fill_bytes(&mut salt);
-
+pub fn register(
+    rng: &mut (impl CryptoRng + RngCore),
+    username: &[u8],
+    password: &[u8],
+) -> Registration {
+    let salt = random(rng, SALT_LEN);
     let client = srp::client::SrpClient::<Sha256>::new(group());
     let verifier = client.compute_verifier(username, password, &salt);
-
     Registration { salt, verifier }
-}
-
-/// Generate SRP registration data with a caller-supplied salt.
-///
-/// Useful for deterministic tests and migration from existing databases.
-pub fn register_with_salt(username: &[u8], password: &[u8], salt: &[u8]) -> Registration {
-    let client = srp::client::SrpClient::<Sha256>::new(group());
-    let verifier = client.compute_verifier(username, password, salt);
-    Registration { salt: salt.to_vec(), verifier }
 }
 
 // ---------------------------------------------------------------------------
@@ -92,11 +89,13 @@ pub fn register_with_salt(username: &[u8], password: &[u8], salt: &[u8]) -> Regi
 // ---------------------------------------------------------------------------
 
 /// Server-side SRP authentication error.
-#[derive(Debug, Clone, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AuthError {
     /// Client proof (M1) did not match.
     #[error("SRP authentication failed: bad client proof")]
     BadClientProof,
+    #[error("SRP authentication failed: bad server proof")]
+    BadServerProof,
     /// Malicious or malformed ephemeral value.
     #[error("SRP authentication failed: illegal parameter")]
     IllegalParameter,
@@ -109,23 +108,24 @@ pub enum AuthError {
 /// ```rust
 /// use usrv::types::crypto::srp::{self, ServerSession, ClientSession};
 ///
+/// let mut rng = rand::thread_rng();
+///
 /// // Registration (one-time)
-/// let reg = srp::register_with_salt(b"N7LEM", b"s3cret", &[0xAA; 32]);
+/// let reg = srp::register(&mut rng, b"N7LEM", b"s3cret");
 ///
 /// // Server creates session
-/// let server = ServerSession::new(&reg.salt, &reg.verifier);
+/// let server = ServerSession::new(&mut rng, &reg.verifier);
 ///
 /// // Client creates session and processes challenge
-/// let mut client = ClientSession::new(b"N7LEM", b"s3cret");
-/// let client_proof = client.process_challenge(&reg.salt, server.public_ephemeral());
+/// let client = ClientSession::new(&mut rng, b"N7LEM", b"s3cret");
+/// let a_pub = client.public_ephemeral().to_vec();
+/// let (client_proof, proved) = client.process_challenge(&reg.salt, server.public_ephemeral()).unwrap();
 ///
 /// // Server verifies client proof
-/// let result = server.verify(client.public_ephemeral(), &client_proof);
-/// assert!(result.is_ok());
+/// let verified = server.verify(&a_pub, &client_proof).unwrap();
 ///
 /// // Both sides derive the same session key
-/// let server_result = result.unwrap();
-/// assert_eq!(client.session_key().unwrap(), server_result.session_key);
+/// assert_eq!(proved.session_key(), &verified.session_key[..]);
 /// ```
 pub struct ServerSession {
     /// Random server ephemeral secret `b`.
@@ -146,16 +146,10 @@ pub struct ServerVerified {
 
 impl ServerSession {
     /// Create a new server session from stored registration data.
-    pub fn new(salt: &[u8], verifier: &[u8]) -> Self {
-        use rand::RngCore;
-
-        let _ = salt; // Salt is sent to the client, not used here directly.
-        let mut b = vec![0u8; EPHEMERAL_LEN];
-        rand::thread_rng().fill_bytes(&mut b);
-
+    pub fn new(rng: &mut (impl CryptoRng + RngCore), verifier: &[u8]) -> Self {
+        let b = random(rng, EPHEMERAL_LEN);
         let server = srp::server::SrpServer::<Sha256>::new(group());
         let b_pub = server.compute_public_ephemeral(&b, verifier);
-
         Self { b, b_pub, verifier: verifier.to_vec() }
     }
 
@@ -196,31 +190,20 @@ pub struct ClientSession {
     a: Vec<u8>,
     /// Client public ephemeral `A = g^a mod N`.
     a_pub: Vec<u8>,
-    /// Session key (set after `process_challenge`).
-    session_key: Option<Vec<u8>>,
-    /// Expected server proof M2 (set after `process_challenge`).
-    expected_m2: Option<Vec<u8>>,
+}
+
+pub struct Proved {
+    session_key: Vec<u8>,
+    expected_m2: Vec<u8>,
 }
 
 impl ClientSession {
     /// Create a new client session with the user's credentials.
-    pub fn new(username: &[u8], password: &[u8]) -> Self {
-        use rand::RngCore;
-
-        let mut a = vec![0u8; EPHEMERAL_LEN];
-        rand::thread_rng().fill_bytes(&mut a);
-
+    pub fn new(rng: &mut (impl CryptoRng + RngCore), username: &[u8], password: &[u8]) -> Self {
+        let a = random(rng, EPHEMERAL_LEN);
         let client = srp::client::SrpClient::<Sha256>::new(group());
         let a_pub = client.compute_public_ephemeral(&a);
-
-        Self {
-            username: username.to_vec(),
-            password: password.to_vec(),
-            a,
-            a_pub,
-            session_key: None,
-            expected_m2: None,
-        }
+        Self { username: username.to_vec(), password: password.to_vec(), a, a_pub }
     }
 
     /// Client's public ephemeral value `A` to send to the server.
@@ -231,28 +214,17 @@ impl ClientSession {
     /// Process the server's challenge (salt + B) and produce a client proof.
     ///
     /// Returns `M1` (client proof) to send to the server.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `b_pub` is malformed (zero mod N).  In production,
-    /// callers should handle the error from `try_process_challenge` instead.
-    pub fn process_challenge(&mut self, salt: &[u8], b_pub: &[u8]) -> Vec<u8> {
-        self.try_process_challenge(salt, b_pub).expect("malformed server ephemeral B")
-    }
-
-    /// Process the server's challenge, returning an error on malformed input.
-    pub fn try_process_challenge(
-        &mut self,
+    pub fn process_challenge(
+        self,
         salt: &[u8],
         b_pub: &[u8],
-    ) -> Result<Vec<u8>, AuthError> {
+    ) -> Result<(Vec<u8>, Proved), AuthError> {
         let client = srp::client::SrpClient::<Sha256>::new(group());
         let verifier = client
             .process_reply(&self.a, &self.username, &self.password, salt, b_pub)
             .map_err(|_| AuthError::IllegalParameter)?;
 
         let proof = verifier.proof().to_vec();
-        self.session_key = Some(verifier.key().to_vec());
 
         // Compute expected M2 = H(A | M1 | K) to verify the server later.
         // The srp crate computes this internally but provides no getter,
@@ -262,44 +234,25 @@ impl ClientSession {
         hasher.update(&self.a_pub);
         hasher.update(&proof);
         hasher.update(verifier.key());
-        self.expected_m2 = Some(hasher.finalize().to_vec());
+        let expected_m2 = hasher.finalize().to_vec();
 
-        Ok(proof)
+        Ok((proof, Proved { session_key: verifier.key().to_vec(), expected_m2 }))
     }
+}
 
+impl Proved {
     /// Verify the server's proof (M2).
-    ///
-    /// Call this after receiving the server's reply to the client proof.
-    /// Returns an error if `process_challenge` has not been called or if
-    /// the server proof does not match.
     pub fn verify_server(&self, server_proof: &[u8]) -> Result<(), AuthError> {
-        let expected = self.expected_m2.as_deref().ok_or(AuthError::IllegalParameter)?;
-        if expected != server_proof {
-            return Err(AuthError::BadClientProof);
+        if self.expected_m2 != server_proof {
+            return Err(AuthError::BadServerProof);
         }
         Ok(())
     }
 
     /// Shared session key derived from the SRP exchange.
-    ///
-    /// Returns `None` if `process_challenge` has not been called yet.
-    pub fn session_key(&self) -> Option<&[u8]> {
-        self.session_key.as_deref()
+    pub fn session_key(&self) -> &[u8] {
+        &self.session_key
     }
-}
-
-// ---------------------------------------------------------------------------
-// Hex encoding helpers
-// ---------------------------------------------------------------------------
-
-/// Encode bytes as a hex string.
-pub fn to_hex(bytes: &[u8]) -> String {
-    hex::encode(bytes)
-}
-
-/// Decode a hex string to bytes.
-pub fn from_hex(s: &str) -> Result<Vec<u8>, hex::FromHexError> {
-    hex::decode(s)
 }
 
 // ---------------------------------------------------------------------------
@@ -309,136 +262,65 @@ pub fn from_hex(s: &str) -> Result<Vec<u8>, hex::FromHexError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
+
+    fn rng(seed: u64) -> StdRng {
+        StdRng::seed_from_u64(seed)
+    }
 
     #[test]
-    fn registration_produces_salt_and_verifier() {
-        let reg = register(b"N7LEM", b"s3cret");
+    fn registration_is_the_rng_s_salt_and_the_password_s_verifier() {
+        let reg = register(&mut rng(1), b"N7LEM", b"s3cret");
         assert_eq!(reg.salt.len(), SALT_LEN);
-        assert!(!reg.verifier.is_empty());
-    }
-
-    #[test]
-    fn deterministic_registration() {
-        let salt = [0xAA; 32];
-        let r1 = register_with_salt(b"N7LEM", b"pass", &salt);
-        let r2 = register_with_salt(b"N7LEM", b"pass", &salt);
-        assert_eq!(r1.verifier, r2.verifier);
-    }
-
-    #[test]
-    fn different_passwords_different_verifiers() {
-        let salt = [0xBB; 32];
-        let r1 = register_with_salt(b"N7LEM", b"pass1", &salt);
-        let r2 = register_with_salt(b"N7LEM", b"pass2", &salt);
-        assert_ne!(r1.verifier, r2.verifier);
-    }
-
-    #[test]
-    fn different_usernames_different_verifiers() {
-        let salt = [0xCC; 32];
-        let r1 = register_with_salt(b"N7LEM", b"pass", &salt);
-        let r2 = register_with_salt(b"VK2DOT", b"pass", &salt);
-        assert_ne!(r1.verifier, r2.verifier);
+        assert_eq!(reg.salt, random(&mut rng(1), SALT_LEN));
+        assert_eq!(reg, register(&mut rng(1), b"N7LEM", b"s3cret"));
+        assert_ne!(reg.verifier, register(&mut rng(1), b"N7LEM", b"pass2").verifier);
+        assert_ne!(reg.verifier, register(&mut rng(1), b"VK2DOT", b"s3cret").verifier);
     }
 
     #[test]
     fn full_authentication_happy_path() {
-        let username = b"N7LEM";
-        let password = b"s3cret";
+        let reg = register(&mut rng(2), b"N7LEM", b"s3cret");
+        let server = ServerSession::new(&mut rng(3), &reg.verifier);
+        let b_pub = server.public_ephemeral().to_vec();
 
-        // Registration
-        let salt = [0xDD; 32];
-        let reg = register_with_salt(username, password, &salt);
+        let client = ClientSession::new(&mut rng(4), b"N7LEM", b"s3cret");
+        let a_pub = client.public_ephemeral().to_vec();
+        let (client_proof, proved) = client.process_challenge(&reg.salt, &b_pub).unwrap();
 
-        // Server creates session
-        let server_session = ServerSession::new(&reg.salt, &reg.verifier);
-        let b_pub = server_session.public_ephemeral().to_vec();
-
-        // Client processes challenge
-        let mut client_session = ClientSession::new(username, password);
-        let a_pub = client_session.public_ephemeral().to_vec();
-        let client_proof = client_session.process_challenge(&reg.salt, &b_pub);
-
-        // Server verifies client
-        let result = server_session.verify(&a_pub, &client_proof);
-        assert!(result.is_ok(), "server should accept valid proof");
-
-        // Both derive the same session key
-        let verified = result.unwrap();
-        let client_key = client_session.session_key().unwrap();
-        assert_eq!(client_key, &verified.session_key);
+        let verified = server.verify(&a_pub, &client_proof).expect("server accepts a valid proof");
+        assert_eq!(proved.session_key(), &verified.session_key[..]);
         assert!(!verified.session_key.is_empty());
+        assert_eq!(proved.verify_server(&verified.server_proof), Ok(()));
+
+        let mut bad_proof = verified.server_proof.clone();
+        bad_proof[0] ^= 0xFF;
+        assert_eq!(proved.verify_server(&bad_proof), Err(AuthError::BadServerProof));
     }
 
     #[test]
     fn wrong_password_fails() {
-        let username = b"N7LEM";
-        let salt = [0xEE; 32];
-        let reg = register_with_salt(username, b"correct_password", &salt);
+        let reg = register(&mut rng(5), b"N7LEM", b"correct_password");
+        let server = ServerSession::new(&mut rng(6), &reg.verifier);
+        let b_pub = server.public_ephemeral().to_vec();
 
-        // Server creates session
-        let server_session = ServerSession::new(&reg.salt, &reg.verifier);
-        let b_pub = server_session.public_ephemeral().to_vec();
+        let client = ClientSession::new(&mut rng(7), b"N7LEM", b"wrong_password");
+        let a_pub = client.public_ephemeral().to_vec();
+        let (client_proof, _) = client.process_challenge(&reg.salt, &b_pub).unwrap();
 
-        // Client uses WRONG password
-        let mut client_session = ClientSession::new(username, b"wrong_password");
-        let a_pub = client_session.public_ephemeral().to_vec();
-        let client_proof = client_session.process_challenge(&reg.salt, &b_pub);
-
-        // Server should reject
-        let result = server_session.verify(&a_pub, &client_proof);
-        assert!(result.is_err(), "server should reject wrong password");
+        assert_eq!(server.verify(&a_pub, &client_proof).err(), Some(AuthError::BadClientProof));
     }
 
     #[test]
-    fn server_proof_verification() {
-        let username = b"N7LEM";
-        let password = b"s3cret";
-        let salt = [0xFF; 32];
-        let reg = register_with_salt(username, password, &salt);
-
-        let server_session = ServerSession::new(&reg.salt, &reg.verifier);
-        let b_pub = server_session.public_ephemeral().to_vec();
-
-        let mut client_session = ClientSession::new(username, password);
-        let a_pub = client_session.public_ephemeral().to_vec();
-        let client_proof = client_session.process_challenge(&reg.salt, &b_pub);
-
-        let verified = server_session.verify(&a_pub, &client_proof).unwrap();
-
-        // Client verifies the server's proof (M2)
-        assert!(client_session.verify_server(&verified.server_proof).is_ok());
-
-        // Wrong M2 should fail
-        let mut bad_proof = verified.server_proof.clone();
-        bad_proof[0] ^= 0xFF;
-        assert!(client_session.verify_server(&bad_proof).is_err());
-    }
-
-    #[test]
-    fn verify_server_before_challenge_fails() {
-        let client = ClientSession::new(b"N7LEM", b"pass");
-        assert!(client.verify_server(b"anything").is_err());
-    }
-
-    #[test]
-    fn hex_roundtrip() {
-        let data = b"hello world";
-        let encoded = to_hex(data);
-        let decoded = from_hex(&encoded).unwrap();
-        assert_eq!(&decoded, data);
-    }
-
-    #[test]
-    fn registration_hex_encoding() {
-        let reg = register(b"N7LEM", b"s3cret");
-        let salt_hex = to_hex(&reg.salt);
-        let verifier_hex = to_hex(&reg.verifier);
-
-        let salt_back = from_hex(&salt_hex).unwrap();
-        let verifier_back = from_hex(&verifier_hex).unwrap();
-
-        assert_eq!(salt_back, reg.salt);
-        assert_eq!(verifier_back, reg.verifier);
+    fn a_zero_ephemeral_is_an_illegal_parameter_on_both_sides() {
+        let reg = register(&mut rng(8), b"N7LEM", b"s3cret");
+        let client = ClientSession::new(&mut rng(9), b"N7LEM", b"s3cret");
+        assert_eq!(
+            client.process_challenge(&reg.salt, &[0u8; 256]).err(),
+            Some(AuthError::IllegalParameter)
+        );
+        let server = ServerSession::new(&mut rng(10), &reg.verifier);
+        assert_eq!(server.verify(&[0u8; 256], &[0u8; 32]).err(), Some(AuthError::IllegalParameter));
     }
 }

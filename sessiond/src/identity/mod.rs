@@ -66,8 +66,11 @@ pub fn add_sysop(
     }
     let hash = local::hash_password(password)
         .ok_or_else(|| Error::Hashing("password hashing failed".into()))?;
-    let registration =
-        crate::types::crypto::srp::register(operator.as_bytes(), password.as_bytes());
+    let registration = crate::types::crypto::srp::register(
+        &mut rand::thread_rng(),
+        operator.as_bytes(),
+        password.as_bytes(),
+    );
     store.update(operator, move |record| {
         record.password_hash = hash;
         record.srp_salt = registration.salt;

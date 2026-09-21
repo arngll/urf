@@ -208,13 +208,12 @@ impl TextUi {
 
     /// Handle the PASSWORD command (the caller proves who they are).
     async fn handle_password(&mut self, session: &State) -> Vec<Response> {
-        use crate::types::crypto::srp;
         match self.auth.srp_challenge(session.id.operator()).await {
             Some(challenge) => {
                 let line = format!(
                     "SRP {} {}\n",
-                    srp::to_hex(&challenge.salt),
-                    srp::to_hex(&challenge.b_pub)
+                    hex::encode(&challenge.salt),
+                    hex::encode(&challenge.b_pub)
                 );
                 self.collect = Some(challenge.token);
                 vec![Response::Output(line)]
@@ -239,11 +238,10 @@ impl TextUi {
         session: &mut State,
         token: crate::identity::Token,
     ) -> Vec<Response> {
-        use crate::types::crypto::srp;
         let offered = line
             .trim()
             .split_once(' ')
-            .and_then(|(a_pub, m1)| Some((srp::from_hex(a_pub).ok()?, srp::from_hex(m1).ok()?)));
+            .and_then(|(a_pub, m1)| Some((hex::decode(a_pub).ok()?, hex::decode(m1).ok()?)));
         let proven = match offered {
             Some((a_pub, m1)) => self.auth.finish_srp(token, &a_pub, &m1).await,
             None => None,
@@ -252,7 +250,7 @@ impl TextUi {
             return vec![Response::Output("SRP FAIL\n".into())];
         };
         let mut said =
-            vec![Response::Output(format!("SRP OK {}\n", srp::to_hex(&proven.server_proof)))];
+            vec![Response::Output(format!("SRP OK {}\n", hex::encode(&proven.server_proof)))];
         let sysop = self.auth.is_sysop(session.id.operator()).await;
         session.proven = if sysop { Proven::Sysop } else { Proven::Callsign };
         if sysop {
@@ -592,12 +590,13 @@ mod tests {
         use crate::types::crypto::srp;
         let mut words = challenge.split_whitespace();
         assert_eq!(words.next(), Some("SRP"), "the challenge names SRP: {challenge:?}");
-        let salt = srp::from_hex(words.next().expect("a salt")).expect("hex");
-        let b_pub = srp::from_hex(words.next().expect("a public ephemeral")).expect("hex");
-        let mut client = srp::ClientSession::new(call.as_bytes(), password.as_bytes());
-        let a_pub = srp::to_hex(client.public_ephemeral());
-        let m1 = srp::to_hex(&client.process_challenge(&salt, &b_pub));
-        format!("{a_pub} {m1}")
+        let salt = hex::decode(words.next().expect("a salt")).expect("hex");
+        let b_pub = hex::decode(words.next().expect("a public ephemeral")).expect("hex");
+        let client =
+            srp::ClientSession::new(&mut rand::thread_rng(), call.as_bytes(), password.as_bytes());
+        let a_pub = hex::encode(client.public_ephemeral());
+        let (m1, _) = client.process_challenge(&salt, &b_pub).unwrap();
+        format!("{a_pub} {}", hex::encode(m1))
     }
 
     fn said(responses: &[Response]) -> String {

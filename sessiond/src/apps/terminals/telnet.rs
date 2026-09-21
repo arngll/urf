@@ -21,7 +21,6 @@ use crate::apps::tls::TlsState;
 use crate::core::transport::Protocol;
 use crate::identity::Flags;
 use crate::protocol::transport::{Adapter, ChannelAdapter, Received, pair};
-use crate::types::crypto::srp;
 use crate::types::station;
 
 const LOGIN_PROMPT: &[u8] = b"user: ";
@@ -141,7 +140,7 @@ where
         return Ok(false);
     };
     let line =
-        format!("SRP {} {}\r\n", srp::to_hex(&challenge.salt), srp::to_hex(&challenge.b_pub));
+        format!("SRP {} {}\r\n", hex::encode(&challenge.salt), hex::encode(&challenge.b_pub));
     telnet.write_raw(line.as_bytes()).await?;
     let response = telnet.read_password().await?;
     let response = response.trim();
@@ -150,14 +149,14 @@ where
     }
     let proof = response
         .split_once(' ')
-        .and_then(|(a, m1)| Some((srp::from_hex(a).ok()?, srp::from_hex(m1).ok()?)));
+        .and_then(|(a, m1)| Some((hex::decode(a).ok()?, hex::decode(m1).ok()?)));
     let proven = match proof {
         Some((a_pub, m1)) => auth.finish_srp(challenge.token, &a_pub, &m1).await,
         None => None,
     };
     match proven {
         Some(proven) => {
-            let ok = format!("SRP OK {}\r\n", srp::to_hex(&proven.server_proof));
+            let ok = format!("SRP OK {}\r\n", hex::encode(&proven.server_proof));
             telnet.write_raw(ok.as_bytes()).await?;
             Ok(true)
         }

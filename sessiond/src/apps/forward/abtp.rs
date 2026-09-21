@@ -42,7 +42,7 @@ pub async fn run_abtp_session(
             return;
         }
     };
-    let caller = Caller::new(&my_id, password.as_str());
+    let caller = Caller::new(&mut rand::thread_rng(), &my_id, password.as_str());
     let complete =
         match session(&fwd, &remote, caller, tx_queue, adapter.as_ref(), &mut ledger).await {
             Ok(()) => {
@@ -73,14 +73,10 @@ async fn session(
     exchange(fwd, remote, Outbound::new(*key.as_bytes(), tx_queue), &mut frames, l4, ledger).await
 }
 
-async fn identify(
-    mut caller: Caller,
-    frames: &mut Frames,
-    l4: &dyn Adapter,
-) -> Result<Key, String> {
+async fn identify(caller: Caller, frames: &mut Frames, l4: &dyn Adapter) -> Result<Key, String> {
     send(l4, caller.hello()).await?;
     let challenge = frames.next(l4).await.map_err(|gone| gone.to_string())?;
-    let proof = caller.on_challenge(&challenge).map_err(|e| e.to_string())?;
+    let (proof, caller) = caller.on_challenge(&challenge).map_err(|e| e.to_string())?;
     send(l4, proof).await?;
     let confirmation = frames.next(l4).await.map_err(|gone| gone.to_string())?;
     caller.on_confirmation(&confirmation).map_err(|e| e.to_string())
@@ -202,7 +198,7 @@ mod tests {
     }
 
     fn n7lem_with(password: &str) -> Caller {
-        Caller::new(&id("N7LEM"), password)
+        Caller::new(&mut rand::thread_rng(), &id("N7LEM"), password)
     }
 
     fn entry(n: u32, body: &[u8]) -> TxEntry {
@@ -249,11 +245,11 @@ mod tests {
         password: &str,
         outcome: Result<(), String>,
     ) -> tokio::task::JoinHandle<Vec<Vec<u8>>> {
-        let reg = srp::register_with_salt(b"N7LEM", password.as_bytes(), &[0xAB; 32]);
+        let reg = srp::register(&mut rand::thread_rng(), b"N7LEM", password.as_bytes());
         tokio::spawn(async move {
             let mut frames = Frames::default();
             let hello = handshake::hello(&frames.next(&far).await.unwrap()).unwrap();
-            let session = srp::ServerSession::new(&reg.salt, &reg.verifier);
+            let session = srp::ServerSession::new(&mut rand::thread_rng(), &reg.verifier);
             let challenge = hello.challenge(&reg.salt, session.public_ephemeral());
             answer(&far, challenge).await;
             let proof = frames.next(&far).await.unwrap();
@@ -393,11 +389,11 @@ mod tests {
     async fn a_partner_that_hangs_up_mid_exchange_leaves_the_rest_unanswered() {
         let (near, far) = pair(8);
         let (fwd, confirmed) = recording_forward();
-        let reg = srp::register_with_salt(b"N7LEM", b"s3cret", &[0xAB; 32]);
+        let reg = srp::register(&mut rand::thread_rng(), b"N7LEM", b"s3cret");
         let hangup = tokio::spawn(async move {
             let mut frames = Frames::default();
             let hello = handshake::hello(&frames.next(&far).await.unwrap()).unwrap();
-            let session = srp::ServerSession::new(&reg.salt, &reg.verifier);
+            let session = srp::ServerSession::new(&mut rand::thread_rng(), &reg.verifier);
             let challenge = hello.challenge(&reg.salt, session.public_ephemeral());
             answer(&far, challenge).await;
             let (a_pub, m1) = handshake::proof(&frames.next(&far).await.unwrap()).unwrap();
