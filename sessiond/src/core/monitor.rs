@@ -540,6 +540,30 @@ fn heard(frame: &MonitorFrame) -> Option<crate::types::mheard::Heard> {
 ///
 /// Returns a child `CancellationToken` — canceling either the returned
 /// token or the parent `cancel` stops the task.
+#[derive(Clone, Default)]
+pub struct Capture(std::sync::Arc<std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>>);
+
+impl Capture {
+    pub fn toggle(
+        &self,
+        monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
+        log_dir: std::path::PathBuf,
+    ) -> bool {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.take() {
+            Some(running) => {
+                running.cancel();
+                false
+            }
+            None => {
+                let parent = tokio_util::sync::CancellationToken::new();
+                *guard = Some(spawn_monitor_to_file(monitor_tx, log_dir, parent));
+                true
+            }
+        }
+    }
+}
+
 pub fn spawn_monitor_to_file(
     monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
     log_dir: std::path::PathBuf,
@@ -614,6 +638,17 @@ impl Sink for ToFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_capture_is_one_per_station_whoever_toggles_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (monitor_tx, _) = tokio::sync::broadcast::channel(4);
+        let capture = Capture::default();
+        assert!(capture.toggle(&monitor_tx, dir.path().to_path_buf()));
+        let another_session = capture.clone();
+        assert!(!another_session.toggle(&monitor_tx, dir.path().to_path_buf()));
+        assert!(capture.toggle(&monitor_tx, dir.path().to_path_buf()));
+    }
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()

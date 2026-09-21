@@ -279,6 +279,7 @@ pub struct EngineHandles {
     pub sessions: Sessions,
     /// Monitor frame broadcast.
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
+    pub capture: crate::core::monitor::Capture,
 }
 
 // ── Maker ────────────────────────────────────────────────────

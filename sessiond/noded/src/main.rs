@@ -247,6 +247,7 @@ async fn main() -> anyhow::Result<()> {
         connector: connector.clone(),
         sessions: sessions.clone(),
         monitor_tx: monitor_tx.clone(),
+        capture: usrv::core::monitor::Capture::default(),
     };
     let stores = usrv::apps::StoreHandles {
         messages: messages.clone(),

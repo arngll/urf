@@ -31,6 +31,7 @@ use super::service_commands::{
     AprsCommands, ChatCommands, CmsCommands, ConversCommands, MailCommands, WpCommands, WpHandles,
 };
 use super::station_commands::{StationCommands, StationHandles};
+use super::sysop_commands::SysopHandles;
 use super::{
     CommandParser, CommandStack, Response, TextUi, node_commands, service_commands,
     station_commands,
@@ -144,12 +145,15 @@ pub(crate) fn factory(
         parsers.push(Box::new(node));
 
         let ui = TextUi::new(
-            station.config,
             auth.clone(),
-            engine.sessions.view(),
-            hadr.clone(),
-            engine.monitor_tx.clone(),
-            forward.clone(),
+            SysopHandles {
+                config: station.config,
+                sessions: engine.sessions.view(),
+                hadr: hadr.clone(),
+                monitor_tx: engine.monitor_tx.clone(),
+                forward: forward.clone(),
+                capture: engine.capture.clone(),
+            },
             CommandStack::new(parsers),
         );
         let greeting = Some(station.config.station.ctext.clone()).filter(|text| !text.is_empty());

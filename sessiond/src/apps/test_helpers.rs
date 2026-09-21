@@ -125,6 +125,7 @@ impl TestStation {
             connector: self.connector.clone(),
             sessions: self.sessions.clone(),
             monitor_tx: self.monitor_tx.clone(),
+            capture: Default::default(),
         }
     }
 

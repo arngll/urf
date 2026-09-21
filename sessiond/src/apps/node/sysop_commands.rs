@@ -15,7 +15,6 @@
 //! behind deliberately.
 
 use crate::apps::command::definitions::Definitions;
-use std::sync::Arc;
 use std::sync::LazyLock;
 
 use tokio::sync::broadcast;
@@ -40,13 +39,14 @@ pub(crate) fn definitions() -> &'static Definitions {
 }
 
 /// What the sysop's commands run against.
+#[derive(Clone)]
 pub struct SysopHandles {
     pub config: &'static station::Config,
     pub sessions: crate::core::sessions::SessionsView,
     pub hadr: crate::store::hadr::Handle,
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
     pub forward: Option<ForwardHandle>,
-    pub monitor_file_cancel: Arc<std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>>,
+    pub capture: crate::core::monitor::Capture,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,21 +83,10 @@ fn text(text: String) -> Result<Evaluated, Diagnostic> {
 
 /// Toggle monitor-to-file.  Returns the new enabled state.
 fn toggle_mon_to_file(handles: &SysopHandles) -> bool {
-    use crate::core::monitor::spawn_monitor_to_file;
-
-    let mut guard = handles.monitor_file_cancel.lock().unwrap();
-    if let Some(token) = guard.take() {
-        token.cancel();
-        log::info!("MONTOFILE: monitor-to-file disabled");
-        false
-    } else {
-        let log_dir = handles.config.storage.data_dir.clone();
-        let cancel = tokio_util::sync::CancellationToken::new();
-        let child = spawn_monitor_to_file(&handles.monitor_tx, log_dir, cancel);
-        *guard = Some(child);
-        log::info!("MONTOFILE: monitor-to-file enabled");
-        true
-    }
+    let enabled =
+        handles.capture.toggle(&handles.monitor_tx, handles.config.storage.data_dir.clone());
+    log::info!("MONTOFILE: monitor-to-file {}", if enabled { "enabled" } else { "disabled" });
+    enabled
 }
 
 impl Bound for SysopCommands {
@@ -212,7 +201,7 @@ mod tests {
             hadr,
             monitor_tx,
             forward: None,
-            monitor_file_cancel: Arc::new(std::sync::Mutex::new(None)),
+            capture: Default::default(),
         };
         let parser = DefinitionsParser::<SysopCommands>::new(
             Definitions::parse(DEFINITIONS).unwrap(),

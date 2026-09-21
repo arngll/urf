@@ -13,13 +13,7 @@
 //!
 //! This is the same pattern as [`bbs::TextUi`](crate::apps::bbs::TextUi).
 
-use crate::types::station;
 use std::sync::LazyLock;
-
-use tokio::sync::broadcast;
-
-use crate::core::monitor::MonitorFrame;
-use crate::core::services::forward::ForwardHandle;
 
 use crate::apps::session::mode::Next;
 use crate::apps::session::{Proven, State};
@@ -109,15 +103,8 @@ impl crate::apps::command::eval::Bound for UiCommands {
 /// PASSWORD is handled directly (it modifies `UiState`).  All other
 /// commands dispatch through the stack.
 pub struct TextUi {
-    /// Decomposed handles for sysop challenge/password and parser construction.
-    config: &'static station::Config,
     auth: crate::apps::auth::AuthService,
-    sessions: crate::core::sessions::SessionsView,
-    hadr: crate::store::hadr::Handle,
-    monitor_tx: broadcast::Sender<MonitorFrame>,
-    forward: Option<ForwardHandle>,
-    monitor_file_cancel:
-        std::sync::Arc<std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>>,
+    sysop: super::sysop_commands::SysopHandles,
     stack: super::command::CommandStack,
     own: crate::apps::command::definitions::Definitions,
     macros: std::sync::Arc<std::sync::Mutex<crate::apps::command::macros::Macros>>,
@@ -127,12 +114,8 @@ pub struct TextUi {
 impl TextUi {
     /// Create a new text UI with decomposed handles and a command stack.
     pub(crate) fn new(
-        config: &'static station::Config,
         auth: crate::apps::auth::AuthService,
-        sessions: crate::core::sessions::SessionsView,
-        hadr: crate::store::hadr::Handle,
-        monitor_tx: broadcast::Sender<MonitorFrame>,
-        forward: Option<ForwardHandle>,
+        sysop: super::sysop_commands::SysopHandles,
         stack: super::command::CommandStack,
     ) -> Self {
         let macros = std::sync::Arc::new(std::sync::Mutex::new(
@@ -140,19 +123,7 @@ impl TextUi {
         ));
         let mut stack = stack;
         stack.push_front(Box::new(super::macro_parser::MacroParser::new(macros.clone())));
-        Self {
-            config,
-            auth,
-            sessions,
-            hadr,
-            monitor_tx,
-            forward,
-            monitor_file_cancel: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            own: own_definitions().clone(),
-            stack,
-            macros,
-            collect: None,
-        }
+        Self { auth, sysop, own: own_definitions().clone(), stack, macros, collect: None }
     }
 
     /// Parse and dispatch a single command line.
@@ -311,15 +282,7 @@ impl TextUi {
             let sysop = super::definitions_parser::DefinitionsParser::<
                 super::sysop_commands::SysopCommands,
             >::new(
-                super::sysop_commands::definitions().clone(),
-                super::sysop_commands::SysopHandles {
-                    config: self.config,
-                    sessions: self.sessions.clone(),
-                    hadr: self.hadr.clone(),
-                    monitor_tx: self.monitor_tx.clone(),
-                    forward: self.forward.clone(),
-                    monitor_file_cancel: self.monitor_file_cancel.clone(),
-                },
+                super::sysop_commands::definitions().clone(), self.sysop.clone()
             )
             .expect("sysop.kdl binds SysopCommands");
             self.stack.push_front(Box::new(sysop));
@@ -393,12 +356,15 @@ mod tests {
         let stack = CommandStack::new(parsers);
 
         let ui = TextUi::new(
-            shared.config,
             shared.auth.clone(),
-            shared.sessions.view(),
-            shared.hadr.clone(),
-            monitor_tx,
-            None,
+            super::super::sysop_commands::SysopHandles {
+                config: shared.config,
+                sessions: shared.sessions.view(),
+                hadr: shared.hadr.clone(),
+                monitor_tx,
+                forward: None,
+                capture: Default::default(),
+            },
             stack,
         );
         (ui, shared.auth.clone())
