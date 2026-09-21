@@ -237,7 +237,7 @@ async fn pat_gateway(
     dst: &station::Id,
     connector: &std::sync::Arc<dyn crate::core::transport::Connector>,
 ) -> io::Result<()> {
-    use crate::core::transport::{ConnectError, Endpoint};
+    use crate::core::transport::{Endpoint, EngineError};
     let endpoint = match port {
         None => Endpoint::Netrom { dst: dst.clone(), user: id.clone() },
         Some(port) => Endpoint::Ax25 {
@@ -249,11 +249,11 @@ async fn pat_gateway(
     };
     let established = match connector.connect(endpoint).await {
         Ok(established) => established,
-        Err(ConnectError::NoBackend) => {
+        Err(EngineError::NoBackend) => {
             framed.get_mut().write_all(b"No protocol engine attached\r\n").await?;
             return Ok(());
         }
-        Err(ConnectError::Failed(reason)) => {
+        Err(EngineError::Failed(reason)) => {
             framed.get_mut().write_all(format!("Connect failed: {reason}\r\n").as_bytes()).await?;
             return Ok(());
         }

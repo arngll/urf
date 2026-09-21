@@ -12,7 +12,7 @@
 //! flow uses [`crate::protocol::transport::Adapter`].
 //!
 //! [`Unattached`] is the stand-in until the gRPC client to ukza
-//! exists: every operation fails with [`ConnectError::NoBackend`]
+//! exists: every operation fails with [`EngineError::NoBackend`]
 //! and no ports are offered.  Services that render protocol state
 //! show it as absent — never as fabricated zeros.
 
@@ -25,42 +25,17 @@ use crate::protocol::transport::{self, Adapter, Received};
 use crate::types::{arngll, netrom, port, rose, station};
 use bytes::Bytes;
 
-/// Why a connection attempt failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConnectError {
+/// Why the engine did not answer: there is none attached, or it
+/// refused or could not reach what was asked.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EngineError {
     /// No protocol backend is attached.
+    #[error("no protocol backend attached")]
     NoBackend,
     /// The backend refused the request or could not reach the remote.
+    #[error("{0}")]
     Failed(String),
 }
-
-impl std::fmt::Display for ConnectError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NoBackend => write!(f, "no protocol backend attached"),
-            Self::Failed(reason) => write!(f, "connect failed: {reason}"),
-        }
-    }
-}
-
-impl std::error::Error for ConnectError {}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ReadError {
-    NoBackend,
-    Failed(String),
-}
-
-impl std::fmt::Display for ReadError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NoBackend => write!(f, "no protocol backend attached"),
-            Self::Failed(reason) => f.write_str(reason),
-        }
-    }
-}
-
-impl std::error::Error for ReadError {}
 
 /// An outbound call: where it goes, and over which protocol.
 ///
@@ -264,7 +239,7 @@ pub trait Connector: Send + Sync {
     ///
     /// Resolves once the connection is established — backpressure
     /// and retries live inside the engine.
-    async fn connect(&self, endpoint: Endpoint) -> Result<Established, ConnectError>;
+    async fn connect(&self, endpoint: Endpoint) -> Result<Established, EngineError>;
 
     /// Send an unnumbered (UI) text frame — beacons, CQ, APRS RF.
     ///
@@ -278,7 +253,7 @@ pub trait Connector: Send + Sync {
         dst: station::Id,
         path: &[station::Id],
         payload: Bytes,
-    ) -> Result<(), ConnectError>;
+    ) -> Result<(), EngineError>;
 
     async fn send_arngll(
         &self,
@@ -288,14 +263,14 @@ pub trait Connector: Send + Sync {
         relay: Option<arngll::Address>,
         ack: Option<bool>,
         payload: Bytes,
-    ) -> Result<Sent, ConnectError>;
+    ) -> Result<Sent, EngineError>;
 
     /// The ports the engine offers, by number (none when unattached).
     fn ports(&self) -> BTreeMap<port::Num, Port>;
 
-    async fn routes(&self) -> Result<netrom::routing::Tables, ReadError>;
+    async fn routes(&self) -> Result<netrom::routing::Tables, EngineError>;
 
-    async fn status(&self) -> Result<Status, ReadError>;
+    async fn status(&self) -> Result<Status, EngineError>;
 
     /// Hand incoming sessions to `router` for as long as the engine
     /// runs.
@@ -329,16 +304,16 @@ pub fn named(ports: &BTreeMap<port::Num, Port>, num: port::Num) -> Option<&str> 
 /// The null backend: no engine attached.
 ///
 /// Every connect and transmit fails with
-/// [`ConnectError::NoBackend`]; no ports are offered.  Local
+/// [`EngineError::NoBackend`]; no ports are offered.  Local
 /// services (telnet, SSH, HTTP, BBS, mail exchange over TCP) are
 /// fully functional without any backend.
 pub struct Unattached;
 
 #[async_trait::async_trait]
 impl Connector for Unattached {
-    async fn connect(&self, endpoint: Endpoint) -> Result<Established, ConnectError> {
+    async fn connect(&self, endpoint: Endpoint) -> Result<Established, EngineError> {
         log::debug!("call to {endpoint} refused: no protocol backend attached");
-        Err(ConnectError::NoBackend)
+        Err(EngineError::NoBackend)
     }
 
     async fn send_ui(
@@ -348,9 +323,9 @@ impl Connector for Unattached {
         dst: station::Id,
         _path: &[station::Id],
         _payload: Bytes,
-    ) -> Result<(), ConnectError> {
+    ) -> Result<(), EngineError> {
         log::debug!("UI frame to {dst} dropped: no protocol backend attached");
-        Err(ConnectError::NoBackend)
+        Err(EngineError::NoBackend)
     }
 
     async fn send_arngll(
@@ -361,21 +336,21 @@ impl Connector for Unattached {
         _relay: Option<arngll::Address>,
         _ack: Option<bool>,
         _payload: Bytes,
-    ) -> Result<Sent, ConnectError> {
+    ) -> Result<Sent, EngineError> {
         log::debug!("ARNGLL datagram to {dst} dropped: no protocol backend attached");
-        Err(ConnectError::NoBackend)
+        Err(EngineError::NoBackend)
     }
 
     fn ports(&self) -> BTreeMap<port::Num, Port> {
         BTreeMap::new()
     }
 
-    async fn routes(&self) -> Result<netrom::routing::Tables, ReadError> {
-        Err(ReadError::NoBackend)
+    async fn routes(&self) -> Result<netrom::routing::Tables, EngineError> {
+        Err(EngineError::NoBackend)
     }
 
-    async fn status(&self) -> Result<Status, ReadError> {
-        Err(ReadError::NoBackend)
+    async fn status(&self) -> Result<Status, EngineError> {
+        Err(EngineError::NoBackend)
     }
 
     fn listen(&self, _router: Arc<dyn session::Router>) {
@@ -388,9 +363,9 @@ impl Connector for Unattached {
 ///
 /// Emits `Connected` once, then `Data` per chunk and `Reset` when the
 /// link beneath starts over, then `Disconnected` when the
-/// conversation ends.  A transitional shim
-/// for consumers still structured around event polling; the
-/// select-driven rework is tracked in extraction.md phase 6.
+/// conversation ends.  A transitional shim for the two consumers
+/// still structured around event polling, RHP (usrv-6so.28) and
+/// the TNC emulator (usrv-6so.4); it goes with them.
 pub fn spawn_event_shim(
     adapter: Arc<dyn Adapter>,
 ) -> tokio::sync::mpsc::Receiver<crate::core::sessions::SessionEvent> {
@@ -431,7 +406,7 @@ mod tests {
         let user = station::Id::parse("N0CALL").unwrap();
         let dst = station::Id::parse("W1AW").unwrap();
         match c.connect(Endpoint::Netrom { dst, user }).await {
-            Err(err) => assert_eq!(err, ConnectError::NoBackend),
+            Err(err) => assert_eq!(err, EngineError::NoBackend),
             Ok(_) => panic!("unattached connect should fail"),
         }
     }
@@ -442,7 +417,7 @@ mod tests {
         let dst = station::Id::parse("BEACON").unwrap();
         let src = station::Id::parse("N0CALL").unwrap();
         let err = c.send_ui("vhf0", src, dst, &[], Bytes::from_static(b"hi")).await.unwrap_err();
-        assert_eq!(err, ConnectError::NoBackend);
+        assert_eq!(err, EngineError::NoBackend);
     }
 
     #[tokio::test]
@@ -453,7 +428,7 @@ mod tests {
             .send_arngll("vhf0", src, dst, None, None, Bytes::from_static(b"hi"))
             .await
             .unwrap_err();
-        assert_eq!(err, ConnectError::NoBackend);
+        assert_eq!(err, EngineError::NoBackend);
     }
 
     #[test]

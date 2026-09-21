@@ -38,7 +38,7 @@ use std::sync::Arc;
 
 use crate::core::monitor::{MonitorFrame, MonitorLog};
 use crate::core::sessions::{Placed, SessionEvent, Sessions};
-use crate::core::transport::{Address, ConnectError, Connector, Endpoint};
+use crate::core::transport::{Address, Connector, Endpoint, EngineError};
 use crate::mail::fbb::sid::SidFlags;
 use crate::protocol::transport::{self, Received};
 use crate::types::keys::SessionKey;
@@ -396,13 +396,13 @@ impl Maker {
         };
         let established = match answered {
             Ok(established) => established,
-            Err(ConnectError::NoBackend) => {
+            Err(EngineError::NoBackend) => {
                 return Box::new(ErrorStub::new(
                     "No protocol engine attached\n".into(),
                     Some(Next::Node),
                 ));
             }
-            Err(ConnectError::Failed(reason)) => {
+            Err(EngineError::Failed(reason)) => {
                 return Box::new(ErrorStub::new(
                     format!("Connect failed: {reason}\n"),
                     Some(Next::Node),

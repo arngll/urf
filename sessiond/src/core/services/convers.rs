@@ -24,7 +24,7 @@ use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::convers::{Conference, Id, Say};
-use crate::core::transport::{ConnectError, Connector, Endpoint};
+use crate::core::transport::{Connector, Endpoint, EngineError};
 use crate::protocol::transport::Received;
 use crate::types::config::ConversConfig;
 use crate::types::station;
@@ -275,7 +275,7 @@ async fn open(
     cmd_tx: &mpsc::Sender<Command>,
     connector: &dyn Connector,
     cancel: &tokio_util::sync::CancellationToken,
-) -> Result<(), ConnectError> {
+) -> Result<(), EngineError> {
     let established =
         connector.connect(Endpoint::Netrom { dst: dst.clone(), user: local.clone() }).await?;
     let adapter = established.adapter;

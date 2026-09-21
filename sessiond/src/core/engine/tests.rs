@@ -762,7 +762,7 @@ async fn a_call_the_engine_refuses_says_why() {
 
     assert_eq!(
         engine.connect(a_call_to("VK2DOT")).await.err(),
-        Some(ConnectError::Failed("no route: nothing heard from VK2DOT".to_owned()))
+        Some(EngineError::Failed("no route: nothing heard from VK2DOT".to_owned()))
     );
 }
 

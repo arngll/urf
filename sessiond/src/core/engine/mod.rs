@@ -42,9 +42,7 @@ use usession::{
 
 use crate::core::monitor::MonitorFrame;
 use crate::core::session::{self, Destinations};
-use crate::core::transport::{
-    self, CircuitId, ConnectError, Connector, Datagram, Endpoint, ReadError,
-};
+use crate::core::transport::{self, CircuitId, Connector, Datagram, Endpoint, EngineError};
 use crate::protocol::transport::Adapter;
 use crate::types::{arngll, config, netrom, port, station};
 
@@ -402,7 +400,7 @@ impl Attached {
     }
 
     /// Open a circuit and hand back its stream.
-    async fn open(&self, first: Outbound) -> Result<transport::Established, ConnectError> {
+    async fn open(&self, first: Outbound) -> Result<transport::Established, EngineError> {
         let (tx, rx) = mpsc::channel(circuit::QUEUE);
         let closed = CancellationToken::new();
         let requests = circuit::requests(first, rx, closed.clone());
@@ -410,7 +408,7 @@ impl Attached {
         let mut stream = sessions
             .connect(requests)
             .await
-            .map_err(|status| ConnectError::Failed(status.message().to_owned()))?
+            .map_err(|status| EngineError::Failed(status.message().to_owned()))?
             .into_inner();
         let established = circuit::opened(&mut stream).await?;
         let circuit = circuit::Circuit::new(tx, stream, closed);
@@ -419,7 +417,7 @@ impl Attached {
             Ok(protocol) => protocol,
             Err(e) => {
                 circuit.disconnect();
-                return Err(ConnectError::Failed(e.to_string()));
+                return Err(EngineError::Failed(e.to_string()));
             }
         };
         Ok(transport::Established {
@@ -433,7 +431,7 @@ impl Attached {
 
 #[async_trait::async_trait]
 impl Connector for Attached {
-    async fn connect(&self, endpoint: Endpoint) -> Result<transport::Established, ConnectError> {
+    async fn connect(&self, endpoint: Endpoint) -> Result<transport::Established, EngineError> {
         let first = Outbound { message: Some(outbound::Message::Endpoint((&endpoint).into())) };
         match self.open(first).await {
             Ok(established) => Ok(established),
@@ -451,7 +449,7 @@ impl Connector for Attached {
         dst: station::Id,
         path: &[station::Id],
         payload: Bytes,
-    ) -> Result<(), ConnectError> {
+    ) -> Result<(), EngineError> {
         let request = SendMsgRequest {
             port: port.to_owned(),
             addressing: Some(send_msg_request::Addressing::Ax25(Ax25Datagram {
@@ -468,7 +466,7 @@ impl Connector for Attached {
             .send_msg(request)
             .await
             .map(|_| ())
-            .map_err(|status| ConnectError::Failed(status.message().to_owned()))
+            .map_err(|status| EngineError::Failed(status.message().to_owned()))
     }
 
     async fn send_arngll(
@@ -479,7 +477,7 @@ impl Connector for Attached {
         relay: Option<arngll::Address>,
         ack: Option<bool>,
         payload: Bytes,
-    ) -> Result<transport::Sent, ConnectError> {
+    ) -> Result<transport::Sent, EngineError> {
         let request = SendMsgRequest {
             port: port.to_owned(),
             addressing: Some(send_msg_request::Addressing::Arngll(ArngllDatagram {
@@ -496,8 +494,8 @@ impl Connector for Attached {
             .clone()
             .send_msg(request)
             .await
-            .map_err(|status| ConnectError::Failed(status.message().to_owned()))?;
-        transport::Sent::try_from(reply.get_ref()).map_err(|e| ConnectError::Failed(e.to_string()))
+            .map_err(|status| EngineError::Failed(status.message().to_owned()))?;
+        transport::Sent::try_from(reply.get_ref()).map_err(|e| EngineError::Failed(e.to_string()))
     }
 
     fn ports(&self) -> BTreeMap<port::Num, transport::Port> {
@@ -506,22 +504,22 @@ impl Connector for Attached {
         self.ports.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
-    async fn routes(&self) -> Result<netrom::routing::Tables, ReadError> {
+    async fn routes(&self) -> Result<netrom::routing::Tables, EngineError> {
         self.sessions
             .clone()
             .routes(RoutesRequest {})
             .await
             .map(|reply| address::tables(reply.get_ref()))
-            .map_err(|status| ReadError::Failed(status.message().to_owned()))
+            .map_err(|status| EngineError::Failed(status.message().to_owned()))
     }
 
-    async fn status(&self) -> Result<transport::Status, ReadError> {
+    async fn status(&self) -> Result<transport::Status, EngineError> {
         self.sessions
             .clone()
             .status(StatusRequest {})
             .await
             .map(|reply| address::status(reply.get_ref()))
-            .map_err(|status| ReadError::Failed(status.message().to_owned()))
+            .map_err(|status| EngineError::Failed(status.message().to_owned()))
     }
 
     fn listen(&self, router: Arc<dyn session::Router>) {
@@ -836,14 +834,14 @@ fn called(station: &usession::Station) -> String {
 async fn take(
     mut sessions: Interface,
     listener: u64,
-) -> Result<(u64, Established, circuit::Circuit), ConnectError> {
+) -> Result<(u64, Established, circuit::Circuit), EngineError> {
     let (tx, rx) = mpsc::channel(circuit::QUEUE);
     let closed = CancellationToken::new();
     let first = Inbound { message: Some(inbound::Message::Take(Take { listener })) };
     let mut stream = sessions
         .accept(circuit::requests(first, rx, closed.clone()))
         .await
-        .map_err(|status| ConnectError::Failed(status.message().to_owned()))?
+        .map_err(|status| EngineError::Failed(status.message().to_owned()))?
         .into_inner();
     let established = circuit::opened(&mut stream).await?;
     Ok((listener, established, circuit::Circuit::new(tx, stream, closed)))

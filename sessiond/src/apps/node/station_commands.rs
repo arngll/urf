@@ -22,7 +22,7 @@ use crate::apps::command::eval::{Bound, Commands, Evaluated, Reads, Signature};
 use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
-use crate::core::transport::{Connector, ReadError};
+use crate::core::transport::{Connector, EngineError};
 use crate::types::netrom::routing;
 use crate::types::port;
 
@@ -102,10 +102,10 @@ fn ports_listing(
     out
 }
 
-fn absent(what: &str, why: &ReadError) -> String {
+fn absent(what: &str, why: &EngineError) -> String {
     match why {
-        ReadError::NoBackend => format!("No {what} \u{2014} protocol engine not attached\n"),
-        ReadError::Failed(reason) => format!("No {what}: {reason}\n"),
+        EngineError::NoBackend => format!("No {what} \u{2014} protocol engine not attached\n"),
+        EngineError::Failed(reason) => format!("No {what}: {reason}\n"),
     }
 }
 
@@ -217,7 +217,7 @@ mod tests {
     use crate::apps::node::definitions_parser::DefinitionsParser;
     use crate::apps::node::text_ui::Response;
     use crate::apps::session::Proven;
-    use crate::core::transport::{ConnectError, Endpoint, Established, Status, Unattached};
+    use crate::core::transport::{Endpoint, EngineError, Established, Status, Unattached};
     use crate::types::netrom::Alias;
     use crate::types::station;
     use bytes::Bytes;
@@ -243,8 +243,8 @@ mod tests {
 
     #[async_trait]
     impl Connector for Knowing {
-        async fn connect(&self, _: Endpoint) -> Result<Established, ConnectError> {
-            Err(ConnectError::NoBackend)
+        async fn connect(&self, _: Endpoint) -> Result<Established, EngineError> {
+            Err(EngineError::NoBackend)
         }
 
         async fn send_ui(
@@ -254,8 +254,8 @@ mod tests {
             _: station::Id,
             _: &[station::Id],
             _: Bytes,
-        ) -> Result<(), ConnectError> {
-            Err(ConnectError::NoBackend)
+        ) -> Result<(), EngineError> {
+            Err(EngineError::NoBackend)
         }
 
         async fn send_arngll(
@@ -266,19 +266,19 @@ mod tests {
             _: Option<crate::types::arngll::Address>,
             _: Option<bool>,
             _: Bytes,
-        ) -> Result<crate::core::transport::Sent, ConnectError> {
-            Err(ConnectError::NoBackend)
+        ) -> Result<crate::core::transport::Sent, EngineError> {
+            Err(EngineError::NoBackend)
         }
 
         fn ports(&self) -> std::collections::BTreeMap<port::Num, crate::core::transport::Port> {
             std::collections::BTreeMap::new()
         }
 
-        async fn routes(&self) -> Result<routing::Tables, ReadError> {
+        async fn routes(&self) -> Result<routing::Tables, EngineError> {
             Ok(self.0.clone())
         }
 
-        async fn status(&self) -> Result<Status, ReadError> {
+        async fn status(&self) -> Result<Status, EngineError> {
             Ok(self.1.clone())
         }
 

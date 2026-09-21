@@ -87,7 +87,7 @@ pub fn page_index(
     alias: &str,
     call: &str,
     session_count: usize,
-    engine: Result<&crate::core::transport::Status, &crate::core::transport::ReadError>,
+    engine: Result<&crate::core::transport::Status, &crate::core::transport::EngineError>,
 ) -> Markup {
     let engine = match engine {
         Ok(status) => format!(
@@ -95,8 +95,10 @@ pub fn page_index(
             status.listeners.len(),
             status.circuits.len()
         ),
-        Err(crate::core::transport::ReadError::NoBackend) => "not attached".to_owned(),
-        Err(crate::core::transport::ReadError::Failed(reason)) => format!("out of reach: {reason}"),
+        Err(crate::core::transport::EngineError::NoBackend) => "not attached".to_owned(),
+        Err(crate::core::transport::EngineError::Failed(reason)) => {
+            format!("out of reach: {reason}")
+        }
     };
     let body = html! {
         h1 { (call) " (" (alias) ")" }
@@ -457,11 +459,11 @@ pub fn page_404(call: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::transport::ReadError;
+    use crate::core::transport::EngineError;
 
     #[test]
     fn index_page_contains_callsign() {
-        let body = page_index("TEST", "N7LEM", 0, Err(&ReadError::NoBackend)).into_string();
+        let body = page_index("TEST", "N7LEM", 0, Err(&EngineError::NoBackend)).into_string();
         assert!(body.contains("N7LEM"));
         assert!(body.contains("TEST"));
     }
@@ -487,7 +489,7 @@ mod tests {
 
     #[test]
     fn nav_bar_present() {
-        let body = page_index("TEST", "N7LEM", 0, Err(&ReadError::NoBackend)).into_string();
+        let body = page_index("TEST", "N7LEM", 0, Err(&EngineError::NoBackend)).into_string();
         assert!(body.contains("/streams"));
         assert!(body.contains("/mheard"));
     }
@@ -631,18 +633,18 @@ mod tests {
 
     #[test]
     fn index_page_says_what_the_engine_is_doing() {
-        use crate::core::transport::{ReadError, Status};
+        use crate::core::transport::{EngineError, Status};
         let attached = page_index("TEST", "N7LEM", 0, Ok(&Status::default())).into_string();
         assert!(attached.contains("attached: 0 listener(s), 0 circuit(s)"), "{attached}");
         let unreachable =
-            page_index("TEST", "N7LEM", 0, Err(&ReadError::Failed("connection refused".into())))
+            page_index("TEST", "N7LEM", 0, Err(&EngineError::Failed("connection refused".into())))
                 .into_string();
         assert!(unreachable.contains("out of reach: connection refused"), "{unreachable}");
     }
 
     #[test]
     fn index_page_renders_all_counters() {
-        let body = page_index("TEST", "N7LEM", 7, Err(&ReadError::NoBackend)).into_string();
+        let body = page_index("TEST", "N7LEM", 7, Err(&EngineError::NoBackend)).into_string();
         assert!(body.contains("N7LEM"), "callsign");
         assert!(body.contains("TEST"), "alias");
         assert!(body.contains(">7<"), "sessions count");

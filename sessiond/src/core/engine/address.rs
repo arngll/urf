@@ -29,7 +29,7 @@ use usession::{
 use crate::core::events::Direction;
 use crate::core::monitor::MonitorFrame;
 use crate::core::session::Info;
-use crate::core::transport::{self, CircuitId, ConnectError, Datagram};
+use crate::core::transport::{self, CircuitId, Datagram, EngineError};
 use crate::types::netrom::{self, routing};
 use crate::types::{arngll, port, rose, station};
 
@@ -371,7 +371,7 @@ impl From<&transport::Endpoint> for Endpoint {
     }
 }
 
-impl From<&Failed> for ConnectError {
+impl From<&Failed> for EngineError {
     fn from(failed: &Failed) -> Self {
         let reason = match FailureReason::try_from(failed.reason) {
             Ok(FailureReason::NoRoute) => "no route",
@@ -604,18 +604,18 @@ mod tests {
             detail: "nothing heard from VK2DOT".to_owned(),
         };
         assert_eq!(
-            ConnectError::from(&failed),
-            ConnectError::Failed("no route: nothing heard from VK2DOT".to_owned())
+            EngineError::from(&failed),
+            EngineError::Failed("no route: nothing heard from VK2DOT".to_owned())
         );
     }
 
     #[test]
     fn every_failure_reason_reads_as_something_an_operator_can_act_on() {
-        let text = |reason: FailureReason| match ConnectError::from(&Failed {
+        let text = |reason: FailureReason| match EngineError::from(&Failed {
             reason: reason as i32,
             detail: String::new(),
         }) {
-            ConnectError::Failed(text) => text,
+            EngineError::Failed(text) => text,
             other => panic!("expected a failure, got {other:?}"),
         };
         assert_eq!(text(FailureReason::NoRoute), "no route");

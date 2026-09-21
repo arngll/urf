@@ -39,7 +39,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use crate::chat::{Config, Engine, HistoryRecord, Life, LinkId, LinkMessage, Node, User, UserId};
 use crate::types::station;
 
-use crate::core::transport::{ConnectError, Connector};
+use crate::core::transport::{Connector, EngineError};
 use crate::protocol::transport::{Adapter, Received};
 
 /// Capacity for the chat command channel.
@@ -415,7 +415,7 @@ async fn connect_link(
             log::info!("Chat link {link_id:?}: connected to {dst}");
             Some(established.adapter)
         }
-        Err(ConnectError::NoBackend) => {
+        Err(EngineError::NoBackend) => {
             log::debug!("Chat link {link_id:?}: no protocol backend attached");
             None
         }
@@ -632,7 +632,7 @@ mod tests {
         async fn connect(
             &self,
             endpoint: crate::core::transport::Endpoint,
-        ) -> Result<crate::core::transport::Established, ConnectError> {
+        ) -> Result<crate::core::transport::Established, EngineError> {
             let remote = match endpoint {
                 crate::core::transport::Endpoint::Netrom { dst, .. } => dst,
                 other => panic!("chat dials NET/ROM circuits, got {other}"),
@@ -641,7 +641,7 @@ mod tests {
             self.accept_tx
                 .send((remote, far))
                 .await
-                .map_err(|_| ConnectError::Failed("test accept channel closed".into()))?;
+                .map_err(|_| EngineError::Failed("test accept channel closed".into()))?;
             Ok(crate::core::transport::Established {
                 circuit: crate::core::transport::CircuitId(1),
                 protocol: crate::core::transport::Protocol::Netrom,
@@ -657,8 +657,8 @@ mod tests {
             _dst: station::Id,
             _path: &[station::Id],
             _payload: Bytes,
-        ) -> Result<(), ConnectError> {
-            Err(ConnectError::NoBackend)
+        ) -> Result<(), EngineError> {
+            Err(EngineError::NoBackend)
         }
 
         async fn send_arngll(
@@ -669,8 +669,8 @@ mod tests {
             _relay: Option<crate::types::arngll::Address>,
             _ack: Option<bool>,
             _payload: Bytes,
-        ) -> Result<crate::core::transport::Sent, ConnectError> {
-            Err(ConnectError::NoBackend)
+        ) -> Result<crate::core::transport::Sent, EngineError> {
+            Err(EngineError::NoBackend)
         }
 
         fn ports(
@@ -682,15 +682,15 @@ mod tests {
 
         async fn routes(
             &self,
-        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::ReadError>
+        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::EngineError>
         {
-            Err(crate::core::transport::ReadError::NoBackend)
+            Err(crate::core::transport::EngineError::NoBackend)
         }
 
         async fn status(
             &self,
-        ) -> Result<crate::core::transport::Status, crate::core::transport::ReadError> {
-            Err(crate::core::transport::ReadError::NoBackend)
+        ) -> Result<crate::core::transport::Status, crate::core::transport::EngineError> {
+            Err(crate::core::transport::EngineError::NoBackend)
         }
 
         fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}
@@ -706,13 +706,13 @@ mod tests {
         async fn connect(
             &self,
             endpoint: crate::core::transport::Endpoint,
-        ) -> Result<crate::core::transport::Established, ConnectError> {
+        ) -> Result<crate::core::transport::Established, EngineError> {
             let remote = match endpoint {
                 crate::core::transport::Endpoint::Netrom { dst, .. } => dst,
                 other => panic!("chat dials NET/ROM circuits, got {other}"),
             };
             let _ = self.attempt_tx.send(remote.clone()).await;
-            Err(ConnectError::Failed(format!("destination not found: {remote}")))
+            Err(EngineError::Failed(format!("destination not found: {remote}")))
         }
 
         async fn send_ui(
@@ -722,8 +722,8 @@ mod tests {
             _dst: station::Id,
             _path: &[station::Id],
             _payload: Bytes,
-        ) -> Result<(), ConnectError> {
-            Err(ConnectError::NoBackend)
+        ) -> Result<(), EngineError> {
+            Err(EngineError::NoBackend)
         }
 
         async fn send_arngll(
@@ -734,8 +734,8 @@ mod tests {
             _relay: Option<crate::types::arngll::Address>,
             _ack: Option<bool>,
             _payload: Bytes,
-        ) -> Result<crate::core::transport::Sent, ConnectError> {
-            Err(ConnectError::NoBackend)
+        ) -> Result<crate::core::transport::Sent, EngineError> {
+            Err(EngineError::NoBackend)
         }
 
         fn ports(
@@ -747,15 +747,15 @@ mod tests {
 
         async fn routes(
             &self,
-        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::ReadError>
+        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::EngineError>
         {
-            Err(crate::core::transport::ReadError::NoBackend)
+            Err(crate::core::transport::EngineError::NoBackend)
         }
 
         async fn status(
             &self,
-        ) -> Result<crate::core::transport::Status, crate::core::transport::ReadError> {
-            Err(crate::core::transport::ReadError::NoBackend)
+        ) -> Result<crate::core::transport::Status, crate::core::transport::EngineError> {
+            Err(crate::core::transport::EngineError::NoBackend)
         }
 
         fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}

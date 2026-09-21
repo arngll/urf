@@ -28,7 +28,7 @@ use usession::{
     inbound, outbound,
 };
 
-use crate::core::transport::ConnectError;
+use crate::core::transport::EngineError;
 use crate::protocol::transport::{self, Adapter, Error, Received};
 
 /// Bytes a circuit holds ahead of the engine's window.
@@ -121,21 +121,19 @@ pub(crate) fn requests<M: FromClient>(
 /// The interface makes the first message on a circuit stream
 /// `Established` or `Failed`, so anything else, and the stream ending
 /// instead, is the engine failing to answer.
-pub(crate) async fn opened(
-    stream: &mut Streaming<FromEngine>,
-) -> Result<Established, ConnectError> {
+pub(crate) async fn opened(stream: &mut Streaming<FromEngine>) -> Result<Established, EngineError> {
     match stream.message().await {
         Ok(Some(FromEngine { message: Some(from_engine::Message::Established(e)) })) => Ok(e),
         Ok(Some(FromEngine { message: Some(from_engine::Message::Failed(f)) })) => {
-            Err(ConnectError::from(&f))
+            Err(EngineError::from(&f))
         }
-        Ok(Some(_)) => Err(ConnectError::Failed(
+        Ok(Some(_)) => Err(EngineError::Failed(
             "the engine sent a circuit's data before opening it".to_owned(),
         )),
         Ok(None) => {
-            Err(ConnectError::Failed("the engine ended the stream without answering".to_owned()))
+            Err(EngineError::Failed("the engine ended the stream without answering".to_owned()))
         }
-        Err(status) => Err(ConnectError::Failed(status.message().to_owned())),
+        Err(status) => Err(EngineError::Failed(status.message().to_owned())),
     }
 }
 
