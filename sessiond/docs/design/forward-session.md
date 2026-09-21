@@ -24,7 +24,6 @@ schedule. The architecture separates concerns into four layers:
 | Command types    | `src/core/services/forward.rs`            |
 | Engine           | `src/mail/engine.rs`                      |
 | State machine    | `src/mail/session.rs`                     |
-| Receive loop     | `src/apps/fbb_receive.rs`                 |
 | Receive over a session | `src/apps/session/mode/fbb_relay.rs` |
 | Receive over TCP | `src/apps/relay.rs`                       |
 
@@ -194,10 +193,12 @@ LinBPQ's is (BBSUtilities.c, the `BBSSID` sends): always `F`, `H` and
 when the partner's `forward_remote` block says `allow_b1`; `2` when it
 says `allow_b2`.  A caller no block names is offered `FHB`.  The
 forward session adds `D`.  `ForwardHandle::offer` answers for a
-callsign.  The receive side (the relay port, and a partner that
-answers the BBS welcome with its SID) greets with the offer and agrees
-on bodies the same way in `apps::fbb_receive`.  The BBS hands both
-SIDs on in `Next::FbbRelay`.
+callsign.  The answering side (the relay port, and a partner that
+answers the BBS welcome with its SID) greets with the offer, agrees on
+bodies the same way in `LinePhase::answering`, and then runs the same
+state machine from the partner's turn (`apps::forward::session::answer`),
+so it takes the partner's mail and proposes what is queued for it when
+its turn comes.  The BBS hands both SIDs on in `Next::FbbRelay`.
 
 The offer is open for the partner's `con_timeout` seconds, 120 for a
 caller no block names (`sid::Offer`).  A caller that says nothing

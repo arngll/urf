@@ -10,62 +10,59 @@
 //! the BBS welcome, followed by the prompt a LinBPQ caller waits for,
 //! and theirs is the line that brought us here.  What remains is the
 //! proposal and receive loop, which
-//! [`fbb_receive`](crate::apps::fbb_receive) already speaks over its own
-//! [`FbbIo`]; this module is the bridge from a session's [`Tty`] to it.
+//! [`answer`](crate::apps::forward::session::answer) drives over a
+//! [`Link`]; this module is the bridge from a session's [`Tty`] to it.
 //!
 //! The same protocol over TCP is [`relay`](crate::apps::relay), which
 //! authenticates a caller first.  A session already knows who called.
 
-use std::io;
-use std::time::Duration;
+use bytes::Bytes;
 
-use crate::apps::fbb_receive::{self, FbbIo};
+use crate::apps::forward::session::{self as forward, Link};
 use crate::apps::session::State;
 use crate::apps::tty::{self, Tty};
 use crate::mail::fbb::sid::SidFlags;
+use crate::protocol::transport::{self, Close, Received};
 
 use super::{MailHandles, Mode, Next};
 use async_trait::async_trait;
 
-/// A session's [`Tty`] seen as an [`FbbIo`].
+/// A session's [`Tty`] seen as a [`Link`].
 ///
-/// Reads raw; the FBB loop frames lines itself.  A forwarding partner
-/// is not a terminal: its bytes must not be echoed, and a 0x15 or 0x17
-/// inside a binary block is data, not a line kill, so none of the
-/// TTY's cooked discipline may touch them (usrv-uug).
+/// Reads raw; the state machine frames lines itself.  A forwarding
+/// partner is not a terminal: its bytes must not be echoed, and a
+/// 0x15 or 0x17 inside a binary block is data, not a line kill, so
+/// none of the TTY's cooked discipline may touch them (usrv-uug).
 /// `read_raw_bytes` puts the TTY in raw mode on its first call and
-/// hands over whatever the line codec still held, and every line this
-/// writes ends in an explicit CR.
-///
-/// A lost connection is the end of input to the FBB loop, where the
-/// session reports it as an error, so a disconnect becomes EOF and
-/// everything else stays an error.
+/// hands over whatever the line codec still held.
 struct Bridge<'a> {
     tty: &'a mut Tty,
-    idle: Duration,
 }
 
 impl<'a> Bridge<'a> {
-    fn new(tty: &'a mut Tty, idle: Duration) -> Self {
-        Self { tty, idle }
+    fn new(tty: &'a mut Tty) -> Self {
+        Self { tty }
     }
 }
 
-impl FbbIo for Bridge<'_> {
-    async fn read(&mut self, buf: &mut [u8]) -> Result<usize, io::Error> {
-        match tokio::time::timeout(self.idle, self.tty.read_raw_bytes(buf)).await {
-            Ok(Ok(n)) => Ok(n),
-            Ok(Err(tty::Error::Disconnected)) => Ok(0),
-            Ok(Err(e)) => Err(io::Error::other(e.to_string())),
-            Err(_elapsed) => Ok(0),
+impl Link for Bridge<'_> {
+    async fn recv(&mut self) -> Result<Received, transport::Error> {
+        let mut chunk = [0u8; 4096];
+        match self.tty.read_raw_bytes(&mut chunk).await {
+            Ok(0) | Err(tty::Error::Disconnected) => Ok(Received::Closed(Close::normal())),
+            Ok(n) => Ok(Received::Data(Bytes::copy_from_slice(&chunk[..n]))),
+            Err(e) => {
+                log::warn!("FBB relay: reading the session: {e}");
+                Err(transport::Error::Disconnected)
+            }
         }
     }
 
-    async fn send_line(&mut self, line: &str) -> Result<(), io::Error> {
-        let mut out = line.as_bytes().to_vec();
-        out.push(b'\r');
-        self.tty.send_raw(&out).await.map_err(|e| io::Error::other(e.to_string()))
+    async fn send(&mut self, data: Bytes) -> Result<(), transport::Error> {
+        self.tty.send_raw(&data).await.map_err(|_| transport::Error::Disconnected)
     }
+
+    async fn close(&mut self) {}
 }
 
 /// Inbound FBB relay mode.
@@ -87,25 +84,21 @@ impl FbbRelayMode {
 #[async_trait]
 impl Mode for FbbRelayMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
-        let remote = state.id.to_string();
-        let label = format!("BBS {remote}");
-        let mut bridge = Bridge::new(tty, state.idle_limit());
-        let outcome = fbb_receive::run_fbb_receive(
+        let label = format!("BBS {}", state.id);
+        let idle = state.idle_limit();
+        let mut bridge = Bridge::new(tty);
+        let outcome = forward::answer(
+            &self.mail.forward,
+            &state.id,
             &mut bridge,
-            &label,
-            &remote,
             &self.ours,
             &self.theirs,
-            Some(&self.mail.forward),
+            Some(idle),
         )
         .await;
         match outcome {
-            Ok(outcome) => {
-                log::info!("{label}: forwarding session ended: {outcome:?}");
-            }
-            Err(e) => {
-                log::warn!("{label}: forwarding session failed: {e}");
-            }
+            Ok(end) => log::info!("{label}: forwarding session ended: {end:?}"),
+            Err(e) => log::warn!("{label}: forwarding session failed: {e}"),
         }
         None
     }
@@ -124,19 +117,20 @@ mod tests {
     async fn a_kill_character_in_a_block_is_data() {
         let mut io = MockIo::new();
         io.push_bytes(b"FS Y\r\x01\x15\x17");
-        let mut bridge = Bridge::new(io.tty(), Duration::from_secs(30));
+        let mut bridge = Bridge::new(io.tty());
 
-        let mut buf = [0u8; 16];
-        let n = bridge.read(&mut buf).await.unwrap();
-        assert_eq!(&buf[..n], b"FS Y\r\x01\x15\x17");
+        assert_eq!(
+            bridge.recv().await,
+            Ok(Received::Data(Bytes::from_static(b"FS Y\r\x01\x15\x17")))
+        );
     }
 
     #[tokio::test]
-    async fn a_line_written_ends_in_an_explicit_cr() {
+    async fn what_is_written_reaches_the_caller_as_it_is() {
         let mut io = MockIo::new();
         {
-            let mut bridge = Bridge::new(io.tty(), Duration::from_secs(30));
-            bridge.send_line("FS Y").await.unwrap();
+            let mut bridge = Bridge::new(io.tty());
+            bridge.send(Bytes::from_static(b"FS Y\r")).await.unwrap();
         }
         assert_eq!(io.take_output().await, vec!["FS Y\r".to_owned()]);
     }

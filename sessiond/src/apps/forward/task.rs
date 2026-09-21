@@ -201,6 +201,9 @@ impl ForwardTask {
             ForwardCommand::Partner { remote, reply } => {
                 let _ = reply.send(self.engine.partner(&self.messages, &remote));
             }
+            ForwardCommand::TxQueue { remote, reply } => {
+                let _ = reply.send(self.engine.build_tx_queue(&remote, &self.messages));
+            }
             ForwardCommand::Reached { remote } => {
                 self.engine.reached(&remote, Timestamp::now());
             }

@@ -8,7 +8,7 @@
 //!   processing, session spawning, housekeeping).
 
 mod abtp;
-mod session;
+pub(crate) mod session;
 pub mod task;
 
 pub use abtp::run_abtp_session;

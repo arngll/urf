@@ -19,7 +19,6 @@ pub mod auth;
 pub mod bbs;
 pub mod command;
 pub mod commands;
-pub mod fbb_receive;
 pub mod finger;
 pub mod format;
 pub mod forward;

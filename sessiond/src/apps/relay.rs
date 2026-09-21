@@ -14,15 +14,10 @@
 //! ## Incoming FBB protocol flow
 //!
 //! After authentication the relay exchanges SIDs with the remote
-//! station and enters a proposal/receive loop:
-//!
-//! 1. We send our SID, remote sends theirs.
-//! 2. We send `FF` (no outgoing proposals).
-//! 3. Remote sends proposal lines (`FB`/`FA`/`FC`) followed by `F>`.
-//! 4. We reply with `FS` containing `+` (accept) or `-` (reject/duplicate BID).
-//! 5. Remote sends message bodies (FBB binary framing) for accepted proposals.
-//! 6. We store each received message via [`ForwardHandle::receive_message`].
-//! 7. Repeat from step 2 until remote sends `FF` or `FQ`.
+//! station and runs the answering side of the forward session
+//! (`apps::forward::session::answer`): the caller
+//! proposes first, we answer `FS`, take its bodies, and then propose
+//! what is queued for it.
 
 use std::io;
 use std::net::SocketAddr;
@@ -36,10 +31,12 @@ use tokio_util::sync::CancellationToken;
 
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::fbb::sid::{self, Offer};
+use crate::mail::session::End;
 use crate::types::station;
 
-use crate::apps::fbb_receive::{self, FbbIo};
+use crate::apps::forward::session::{self as forward, Link};
 use crate::apps::serve;
+use crate::protocol::transport::{self, Close, Reason, Received};
 
 /// Maximum input line length.
 const MAX_LINE_LEN: usize = 512;
@@ -127,27 +124,35 @@ async fn read_line<S: AsyncRead + Unpin>(framed: &mut Framed<S, LinesCodec>) -> 
     }
 }
 
-/// [`FbbIo`] adapter for a framed TCP connection.
-///
-/// Wraps `Framed<S, LinesCodec>` to satisfy the shared FBB
-/// receive protocol in [`crate::apps::fbb_receive`].
-struct FramedFbbIo<'a, S> {
-    framed: &'a mut Framed<S, LinesCodec>,
+struct Wire<S> {
+    io: S,
+    held: bytes::BytesMut,
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send> FbbIo for FramedFbbIo<'_, S> {
-    async fn read(&mut self, buf: &mut [u8]) -> Result<usize, io::Error> {
-        let pending = self.framed.read_buffer_mut();
-        if !pending.is_empty() {
-            let n = pending.len().min(buf.len());
-            buf[..n].copy_from_slice(&pending.split_to(n));
-            return Ok(n);
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> Link for Wire<S> {
+    async fn recv(&mut self) -> Result<Received, transport::Error> {
+        if !self.held.is_empty() {
+            return Ok(Received::Data(self.held.split().freeze()));
         }
-        self.framed.get_mut().read(buf).await
+        let mut chunk = vec![0u8; 4096];
+        match self.io.read(&mut chunk).await {
+            Ok(0) => Ok(Received::Closed(Close::normal())),
+            Ok(n) => {
+                chunk.truncate(n);
+                Ok(Received::Data(bytes::Bytes::from(chunk)))
+            }
+            Err(e) => {
+                Ok(Received::Closed(Close { reason: Reason::LinkFailure, detail: e.to_string() }))
+            }
+        }
     }
 
-    async fn send_line(&mut self, line: &str) -> Result<(), io::Error> {
-        self.framed.get_mut().write_all(format!("{line}\r\n").as_bytes()).await
+    async fn send(&mut self, data: bytes::Bytes) -> Result<(), transport::Error> {
+        self.io.write_all(&data).await.map_err(|_| transport::Error::Disconnected)
+    }
+
+    async fn close(&mut self) {
+        let _ = self.io.shutdown().await;
     }
 }
 
@@ -223,7 +228,7 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
         framed.get_mut().write_all(msg.as_bytes()).await?;
     }
 
-    run_incoming_fbb(&mut framed, addr, &call, forward).await
+    run_incoming_fbb(framed, addr, &call, forward).await
 }
 
 async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
@@ -299,11 +304,10 @@ async fn join<S: AsyncRead + AsyncWrite + Unpin + Send>(
 /// Run an incoming FBB forwarding session over a framed TCP connection.
 ///
 /// Sends our SID and the `>` prompt a LinBPQ caller waits for, reads
-/// the caller's SID, then delegates to [`fbb_receive::run_fbb_receive`]
-/// for the proposal/receive loop. The relay always disconnects after
-/// the FBB session ends.
+/// the caller's SID, then runs the answering side of the forward
+/// session.  The relay always disconnects after the FBB session ends.
 async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
-    framed: &mut Framed<S, LinesCodec>,
+    mut framed: Framed<S, LinesCodec>,
     addr: SocketAddr,
     remote_call: &station::Id,
     forward: Option<&ForwardHandle>,
@@ -316,13 +320,13 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
         None => None,
     };
     let offer = offer.unwrap_or_else(|| Offer::to(None));
-    send_line(framed, &offer.sid.line()).await?;
-    send_line(framed, ">").await?;
+    send_line(&mut framed, &offer.sid.line()).await?;
+    send_line(&mut framed, ">").await?;
 
     // Read remote SID.  Skip empty lines and prompts.
     let their_sid = async {
         loop {
-            let line = read_line(framed).await?;
+            let line = read_line(&mut framed).await?;
             let line = line.trim().to_string();
             if line.is_empty() || line.starts_with('>') {
                 continue;
@@ -342,19 +346,18 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
         }
     };
 
-    // Delegate to shared FBB receive logic.
-    let label = format!("Relay {addr}");
-    let mut fbb_io = FramedFbbIo { framed };
-    let _outcome = fbb_receive::run_fbb_receive(
-        &mut fbb_io,
-        &label,
-        &remote_call.to_string(),
-        &offer.sid,
-        &theirs,
-        forward,
-    )
-    .await?;
-
+    let parts = framed.into_parts();
+    let mut wire = Wire { io: parts.io, held: parts.read_buf };
+    let Some(forward) = forward else {
+        log::info!("Relay {addr}: {remote_call}: no BBS here to forward with; saying FQ");
+        wire.send(bytes::Bytes::from_static(b"FQ\r")).await.map_err(io::Error::other)?;
+        forward::hang_up(&mut wire, End::PartnerDisconnects).await;
+        return Ok(());
+    };
+    match forward::answer(forward, remote_call, &mut wire, &offer.sid, &theirs, None).await {
+        Ok(end) => log::info!("Relay {addr}: {remote_call} forwarding session ended: {end:?}"),
+        Err(e) => log::warn!("Relay {addr}: {remote_call} forwarding session failed: {e}"),
+    }
     Ok(())
 }
 
@@ -370,9 +373,42 @@ async fn send_line<S: AsyncWrite + Unpin>(
 mod tests {
     use super::*;
 
+    use crate::core::services::forward::ForwardCommand;
+    use crate::mail::fbb::proposal::Disposition;
     use crate::mail::fbb::transfer;
     use crate::types::message;
     use tokio::net::TcpStream;
+
+    fn answering_forward(offered: Option<&'static str>) -> ForwardHandle {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        tokio::spawn(async move {
+            while let Some(command) = rx.recv().await {
+                match command {
+                    ForwardCommand::Offer { reply, .. } => {
+                        let _ = reply.send(offered.and_then(sid::parse_sid).map(|sid| Offer {
+                            sid,
+                            open_for: std::time::Duration::from_secs(120),
+                        }));
+                    }
+                    ForwardCommand::TxQueue { reply, .. } => {
+                        let _ = reply.send(Ok(Vec::new()));
+                    }
+                    ForwardCommand::Partner { reply, .. } => {
+                        let _ = reply.send(Ok(None));
+                    }
+                    ForwardCommand::Dispositions { proposals, reply } => {
+                        let _ = reply.send(vec![Disposition::Accept; proposals.len()]);
+                    }
+                    ForwardCommand::ReceiveMessage { reply, .. } => {
+                        let _ = reply.send(Ok(message::Id(2)));
+                    }
+                    ForwardCommand::SessionEnded { .. } => {}
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+        });
+        ForwardHandle::new(tx)
+    }
 
     #[tokio::test]
     async fn the_relay_listens_on_the_configured_interface() {
@@ -542,6 +578,13 @@ mod tests {
                         let _ = reply.send(Ok(message::Id(2)));
                         bodies.push(delivery.body.to_vec());
                     }
+                    ForwardCommand::TxQueue { reply, .. } => {
+                        let _ = reply.send(Ok(Vec::new()));
+                    }
+                    ForwardCommand::Partner { reply, .. } => {
+                        let _ = reply.send(Ok(None));
+                    }
+                    ForwardCommand::SessionEnded { .. } => {}
                     other => panic!("unexpected {other:?}"),
                 }
             }
@@ -603,21 +646,20 @@ mod tests {
             let mut framed = Framed::new(far, LinesCodec::new());
             while read_line(&mut framed).await.is_some() {}
         });
-        let mut framed = Framed::new(near, LinesCodec::new_with_max_length(MAX_LINE_LEN));
+        let framed = Framed::new(near, LinesCodec::new_with_max_length(MAX_LINE_LEN));
         let addr: SocketAddr = "127.0.0.1:6300".parse().unwrap();
         let call = station::Id::parse("VK2DOT").unwrap();
         let t0 = tokio::time::Instant::now();
 
         tokio::time::timeout(
             std::time::Duration::from_secs(600),
-            run_incoming_fbb(&mut framed, addr, &call, None),
+            run_incoming_fbb(framed, addr, &call, Some(&answering_forward(None))),
         )
         .await
         .expect("the relay lets a silent caller go")
         .unwrap();
 
         assert_eq!(t0.elapsed(), std::time::Duration::from_secs(120));
-        drop(framed);
         caller.await.unwrap();
     }
 
@@ -646,12 +688,12 @@ mod tests {
             read_line(&mut framed).await.unwrap()
         });
         let (stream, addr) = listener.accept().await.unwrap();
-        let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
+        let framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
         let call = station::Id::parse("VK2DOT").unwrap();
 
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            run_incoming_fbb(&mut framed, addr, &call, Some(&forward)),
+            run_incoming_fbb(framed, addr, &call, Some(&forward)),
         )
         .await
         .expect("the relay stops when the caller hangs up")
@@ -695,15 +737,24 @@ mod tests {
             assert_eq!(read_line(&mut framed).await.unwrap(), ">");
             send_line(&mut framed, "[FBB-7.00-FHB$]").await.unwrap();
             send_line(&mut framed, "FF").await.unwrap();
-            assert_eq!(read_line(&mut framed).await.unwrap(), "FQ");
+            let parts = framed.into_parts();
+            let mut stream = parts.io;
+            let mut heard = parts.read_buf.to_vec();
+            let mut buf = [0u8; 64];
+            while !heard.ends_with(b"FQ\r") {
+                let n = stream.read(&mut buf).await.unwrap();
+                assert_ne!(n, 0, "closed after {:?}", String::from_utf8_lossy(&heard));
+                heard.extend_from_slice(&buf[..n]);
+            }
+            assert_eq!(heard, b"FQ\r");
         });
         let (stream, addr) = listener.accept().await.unwrap();
-        let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
+        let framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
         let call = station::Id::parse("VK2DOT").unwrap();
 
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            run_incoming_fbb(&mut framed, addr, &call, None),
+            run_incoming_fbb(framed, addr, &call, Some(&answering_forward(None))),
         )
         .await
         .expect("the relay must not wait on a caller that is waiting on it")
@@ -725,12 +776,5 @@ mod tests {
                 encoded.len()
             )
         );
-    }
-
-    #[test]
-    fn send_line_format() {
-        let line = "FS ++";
-        let formatted = format!("{line}\r\n");
-        assert_eq!(formatted, "FS ++\r\n");
     }
 }

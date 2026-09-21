@@ -6,6 +6,7 @@
 //! runs the FBB protocol state machine, dispatches actions (store messages,
 //! mark forwarded) through the decomposed handles.
 
+use bytes::Bytes;
 use jiff::Timestamp;
 use tokio::time::{Duration, Instant, sleep};
 
@@ -14,19 +15,20 @@ use std::sync::Arc;
 
 use crate::core::services::forward::{ForwardError, ForwardHandle};
 use crate::core::transport::{Connector, Endpoint};
+use crate::mail::fbb::sid::SidFlags;
 use crate::mail::fbb::{HANGUP_WAIT, take_line};
 use crate::mail::script::executor::Running;
 use crate::mail::script::{Script, ScriptFlags, parse_script};
 use crate::mail::session::{
     AwaitingSid, BinaryPhase, End, FwdAction, LinePhase, Transition, TxEntry,
 };
-use crate::protocol::transport::{Circuit, Received, Reset};
+use crate::protocol::transport::{self, Circuit, Received, Reset};
 use crate::types::config::{ForwardRemoteConfig, Forwarding};
 use crate::types::fwd_history::Outcome;
 use crate::types::{message, station};
 
 #[derive(Debug, thiserror::Error)]
-enum Error {
+pub(crate) enum Error {
     #[error(transparent)]
     Transport(#[from] crate::protocol::transport::Error),
     #[error(transparent)]
@@ -198,12 +200,59 @@ pub async fn run_forward_session(
     log::info!("Forward[{remote}]: session with {dst} complete");
 }
 
-async fn hang_up(l4: &mut Circuit, end: End) {
+pub(crate) trait Link: Send {
+    fn recv(
+        &mut self,
+    ) -> impl std::future::Future<Output = Result<Received, transport::Error>> + Send;
+    fn send(
+        &mut self,
+        data: Bytes,
+    ) -> impl std::future::Future<Output = Result<(), transport::Error>> + Send;
+    fn close(&mut self) -> impl std::future::Future<Output = ()> + Send;
+}
+
+impl Link for Circuit {
+    async fn recv(&mut self) -> Result<Received, transport::Error> {
+        Circuit::recv(self).await
+    }
+
+    async fn send(&mut self, data: Bytes) -> Result<(), transport::Error> {
+        Circuit::send(self, data).await
+    }
+
+    async fn close(&mut self) {
+        self.disconnect();
+    }
+}
+
+pub(crate) async fn answer<L: Link>(
+    fwd: &ForwardHandle,
+    remote: &station::Id,
+    l4: &mut L,
+    ours: &SidFlags,
+    theirs: &SidFlags,
+    idle: Option<Duration>,
+) -> Result<End, Error> {
+    let tx_queue = fwd.tx_queue(remote).await?;
+    let partner = fwd.partner(remote).await?;
+    let mut ledger = Ledger::open(&tx_queue);
+    let phase = LinePhase::answering(ours, theirs, tx_queue, partner.as_ref().map(|p| &*p.config))?;
+    let outcome = run_phases(fwd, phase, remote, l4, &mut ledger, idle).await;
+    let (end, complete) = match &outcome {
+        Ok(end) => (*end, true),
+        Err(_) => (End::Disconnect, false),
+    };
+    hang_up(l4, end).await;
+    ledger.close(fwd, remote, complete).await;
+    outcome
+}
+
+pub(crate) async fn hang_up<L: Link>(l4: &mut L, end: End) {
     if end == End::PartnerDisconnects {
         let gone = async { while let Ok(Received::Data(_)) = l4.recv().await {} };
         let _ = tokio::time::timeout(HANGUP_WAIT, gone).await;
     }
-    l4.disconnect();
+    l4.close().await;
 }
 
 enum Phase {
@@ -211,11 +260,11 @@ enum Phase {
     Binary(BinaryPhase),
 }
 
-async fn run_phases(
+async fn run_phases<L: Link>(
     fwd: &ForwardHandle,
     phase: LinePhase,
     remote: &station::Id,
-    l4: &mut Circuit,
+    l4: &mut L,
     ledger: &mut Ledger,
     idle: Option<Duration>,
 ) -> Result<End, Error> {
@@ -344,9 +393,9 @@ async fn run_script_phase(
     }
 }
 
-async fn send_all(l4: &Circuit, sends: Vec<Vec<u8>>) -> Result<(), Error> {
+async fn send_all<L: Link>(l4: &mut L, sends: Vec<Vec<u8>>) -> Result<(), Error> {
     for data in sends {
-        l4.send(bytes::Bytes::from(data)).await?;
+        l4.send(Bytes::from(data)).await?;
     }
     Ok(())
 }
@@ -383,17 +432,17 @@ async fn port_busy(connector: &dyn Connector, port: u16) -> bool {
     }
 }
 
-async fn dispatch_fwd_actions(
+async fn dispatch_fwd_actions<L: Link>(
     fwd: &ForwardHandle,
     actions: Vec<FwdAction>,
     remote: &station::Id,
-    l4: &Circuit,
+    l4: &mut L,
     ledger: &mut Ledger,
 ) -> Result<(), Error> {
     for action in actions {
         match action {
             FwdAction::Send(data) => {
-                l4.send(bytes::Bytes::from(data)).await?;
+                l4.send(Bytes::from(data)).await?;
             }
             FwdAction::StoreMessage(delivery) => {
                 let (from, to) = (delivery.from.clone(), delivery.to.clone());
@@ -421,13 +470,13 @@ async fn dispatch_fwd_actions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bytes::Bytes;
     use tokio::sync::mpsc;
 
     use crate::core::services::forward::ForwardCommand;
     use crate::core::transport::Unattached;
     use crate::mail::fbb::lzhuf;
     use crate::mail::fbb::proposal::Disposition;
+    use crate::mail::fbb::sid;
     use crate::mail::fbb::transfer;
     use crate::protocol::transport::{Close, pair};
     use crate::types::message;
@@ -447,12 +496,38 @@ mod tests {
                         let _ = reply.send(Ok(message::Id(2)));
                         bids.push(delivery.bid);
                     }
+                    ForwardCommand::TxQueue { reply, .. } => {
+                        let _ = reply.send(Ok(Vec::new()));
+                    }
+                    ForwardCommand::Partner { reply, .. } => {
+                        let _ = reply.send(Ok(None));
+                    }
+                    ForwardCommand::SessionEnded { .. } => {}
                     other => panic!("unexpected {other:?}"),
                 }
             }
             bids
         });
         (ForwardHandle::new(tx), stored)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answering_session_says_fq_to_a_partner_with_nothing_and_waits_for_it_to_hang_up() {
+        let (mut ours, mut partner) = pair(4);
+        let (fwd, _stored) = recording_forward();
+        let remote = station::Id::parse("VK2DOT").unwrap();
+        let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
+        partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
+        let session = tokio::spawn(async move {
+            let end =
+                answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, None).await;
+            drop(fwd);
+            end
+        });
+
+        assert_eq!(partner.recv().await, Ok(Received::Data(Bytes::from_static(b"FQ\r"))));
+        partner.disconnect();
+        assert_eq!(session.await.unwrap().unwrap(), End::PartnerDisconnects);
     }
 
     /// Everything the partner reads until the session is closed.

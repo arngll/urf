@@ -11,6 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::mail::engine::Partner;
 use crate::mail::fbb::proposal::{Disposition, Proposal};
 use crate::mail::fbb::sid::Offer;
+use crate::mail::session::TxEntry;
 use crate::mail::{Delivery, HousekeepingResult, Rejection};
 use crate::store::StoreError;
 use crate::types::fwd_history::Outcome;
@@ -52,6 +53,10 @@ pub enum ForwardCommand {
     Partner {
         remote: station::Id,
         reply: oneshot::Sender<Result<Option<Partner>, StoreError>>,
+    },
+    TxQueue {
+        remote: station::Id,
+        reply: oneshot::Sender<Result<Vec<TxEntry>, StoreError>>,
     },
     Reached {
         remote: station::Id,
@@ -161,6 +166,15 @@ impl ForwardHandle {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::Partner { remote: remote.clone(), reply: reply_tx })
+            .await
+            .map_err(|_| ForwardError::Gone)?;
+        Ok(reply_rx.await.map_err(|_| ForwardError::Gone)??)
+    }
+
+    pub async fn tx_queue(&self, remote: &station::Id) -> Result<Vec<TxEntry>, ForwardError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(ForwardCommand::TxQueue { remote: remote.clone(), reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
         Ok(reply_rx.await.map_err(|_| ForwardError::Gone)??)

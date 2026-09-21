@@ -245,6 +245,8 @@ impl TimeBand {
     }
 }
 
+pub const DEFAULT_MAX_FBB_BLOCK_SIZE: usize = 10_000;
+
 /// Configuration for a mail forwarding remote.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForwardRemoteConfig {
@@ -306,7 +308,7 @@ impl ForwardRemoteConfig {
             fwd_interval: Some(Duration::from_secs(3600)),
             rev_fwd_interval: None,
             reverse_flag: false,
-            max_fbb_block_size: 10000,
+            max_fbb_block_size: DEFAULT_MAX_FBB_BLOCK_SIZE,
             allow_b1: false,
             allow_b2: false,
             personal_only: false,

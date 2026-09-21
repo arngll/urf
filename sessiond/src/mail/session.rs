@@ -27,7 +27,7 @@ use crate::mail::fbb::sid::{self, SidFlags};
 use crate::mail::fbb::transfer;
 use crate::protocol::didadit::block::InfoFields;
 use crate::protocol::didadit::session::{Action as DidaditAction, DidaditSession};
-use crate::types::config::{ForwardRemoteConfig, Forwarding};
+use crate::types::config::{DEFAULT_MAX_FBB_BLOCK_SIZE, ForwardRemoteConfig, Forwarding};
 use crate::types::message;
 
 // ---------------------------------------------------------------------------
@@ -419,6 +419,26 @@ impl AwaitingSid {
             // Not a SID — a prompt, an empty line, or anything else; keep waiting for SID.
             (Vec::new(), Transition::Line(LinePhase::AwaitingSid(self)))
         }
+    }
+}
+
+impl LinePhase {
+    pub(crate) fn answering(
+        ours: &SidFlags,
+        theirs: &SidFlags,
+        tx_queue: Vec<TxEntry>,
+        partner: Option<&ForwardRemoteConfig>,
+    ) -> Result<Self, Error> {
+        let transfer = if theirs.didadit && ours.didadit {
+            Transfer::Didadit
+        } else if let Some(bodies) = ours.bodies(theirs) {
+            Transfer::Blocks(bodies)
+        } else {
+            return Err(Error::NoCompressedForwarding);
+        };
+        let max_block = partner.map_or(DEFAULT_MAX_FBB_BLOCK_SIZE, |p| p.max_fbb_block_size);
+        let queue = Queue { entries: tx_queue, max_block };
+        Ok(Self::ReceivingProposals(ReceivingProposals::new(transfer, Vec::new(), queue)))
     }
 }
 
@@ -913,6 +933,88 @@ mod tests {
     use crate::mail::fbb::b2;
     use crate::mail::fbb::lzhuf;
     use crate::mail::fbb::proposal::{Kind, Message};
+
+    fn fbb() -> SidFlags {
+        sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap()
+    }
+
+    fn answering(tx_queue: Vec<TxEntry>) -> LinePhase {
+        let ours = SidFlags::offered_to(Some(&partner()));
+        LinePhase::answering(&ours, &fbb(), tx_queue, Some(&partner())).unwrap()
+    }
+
+    fn their_proposal(bid: &str, size: usize) -> Vec<String> {
+        let proposal = Proposal::Message(proposal::Message {
+            format: Kind::Binary,
+            msg_type: message::Type::Personal,
+            from: "VK2DOT".into(),
+            to: "N7LEM".into(),
+            at_bbs: "NOAM".into(),
+            bid: bid.into(),
+            size,
+        });
+        let (lines, trailer) = proposal::encode_proposals(&[proposal]);
+        lines.into_iter().chain([trailer]).collect()
+    }
+
+    #[test]
+    fn the_answering_side_takes_the_partners_mail_then_proposes_its_own() {
+        let entry = || make_tx_entry(message::Id(7), "VK2DOT", "OURS", b"ours");
+        let mut phase = answering(vec![entry()]);
+        let mut next = None;
+        for line in their_proposal("THEIRS", 4) {
+            let (actions, after) = step_line(phase, &line);
+            assert_eq!(actions, vec![], "the caller proposes first; we say nothing");
+            match after {
+                Transition::Line(lp) => phase = lp,
+                other => {
+                    next = Some(other);
+                    break;
+                }
+            }
+        }
+        let (actions, next) = expect_decide(next.expect("the trailer asks for a decision"))
+            .decide(vec![Disposition::Accept]);
+        assert_eq!(actions, vec![FwdAction::Send(b"FS +\r".to_vec())]);
+        let Transition::Binary(receiving) = next else { panic!("{next:?}") };
+
+        let mut body =
+            transfer::encode("Hi", &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(), 0)
+                .unwrap();
+        let (actions, next) = receiving.process_data(&mut body);
+        assert_eq!(actions, vec![stored("THEIRS", "Hi", b"body"), proposed(&[entry()])]);
+        let af = awaiting_fs(next);
+        let ours = transfer::encode(&af.batch[0].title, &af.batch[0].wire, 0).unwrap();
+
+        let (actions, next) = step_line(LinePhase::AwaitingFs(af), "FS +");
+        assert_eq!(actions, vec![FwdAction::Send(ours)]);
+        let (actions, next) = step_line(expect_line(next), "FF");
+        assert_eq!(actions, vec![FwdAction::MarkForwarded { msg_id: message::Id(7) }, fq()]);
+        expect_done(next, End::PartnerDisconnects);
+    }
+
+    #[test]
+    fn a_partner_with_nothing_to_propose_hears_our_proposals_or_fq() {
+        let entry = || make_tx_entry(message::Id(7), "VK2DOT", "OURS", b"ours");
+        let (actions, next) = step_line(answering(vec![entry()]), "FF");
+        assert_eq!(actions, vec![proposed(&[entry()])]);
+        assert!(matches!(next, Transition::Line(LinePhase::AwaitingFs(_))), "{next:?}");
+
+        let (actions, next) = step_line(answering(vec![]), "FF");
+        assert_eq!(actions, vec![fq()]);
+        expect_done(next, End::PartnerDisconnects);
+
+        let (actions, next) = step_line(answering(vec![]), "FQ");
+        assert_eq!(actions, vec![]);
+        expect_done(next, End::Disconnect);
+    }
+
+    #[test]
+    fn a_caller_whose_sid_offers_no_compression_is_refused_before_it_proposes() {
+        let theirs = sid::parse_sid("[OLD-1.0-FH$]").unwrap();
+        let refused = LinePhase::answering(&SidFlags::offered_to(None), &theirs, vec![], None);
+        assert_eq!(refused.unwrap_err(), Error::NoCompressedForwarding);
+    }
 
     fn make_tx_entry(msg_id: message::Id, to: &str, bid: &str, body: &[u8]) -> TxEntry {
         TxEntry {
