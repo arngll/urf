@@ -41,6 +41,9 @@ pub enum Response {
     FetchMailbox { call: String, password: String },
     /// Request the caller to retrieve a message body.
     RetrieveMessage(message::Id),
+    /// Request the caller to retrieve a message's headers and the
+    /// first `lines` lines of its body (RFC 1939 section 7, TOP).
+    RetrieveTop { id: message::Id, lines: usize },
     /// Mark a message for deletion.
     DeleteMessage(message::Id),
     /// Close the connection.
@@ -217,18 +220,21 @@ impl Session {
     }
 
     fn handle_top(&self, arg: &str) -> Vec<Response> {
-        // TOP msg n — same as RETR for us (caller formats)
-        let parts: Vec<&str> = arg.splitn(2, ' ').collect();
-        if let Some(seq_str) = parts.first()
-            && let Ok(seq) = seq_str.parse::<usize>()
-            && let Some(entry) = self.find_entry(seq)
-        {
-            if self.deleted.contains(&entry.msg_id) {
-                return vec![Response::Reply("-ERR Message deleted".into())];
-            }
-            return vec![Response::RetrieveMessage(entry.msg_id)];
+        let mut parts = arg.split_whitespace();
+        let (Some(seq), Some(lines), None) = (
+            parts.next().and_then(|s| s.parse::<usize>().ok()),
+            parts.next().and_then(|n| n.parse::<usize>().ok()),
+            parts.next(),
+        ) else {
+            return vec![Response::Reply("-ERR Syntax: TOP msg n".into())];
+        };
+        let Some(entry) = self.find_entry(seq) else {
+            return vec![Response::Reply("-ERR No such message".into())];
+        };
+        if self.deleted.contains(&entry.msg_id) {
+            return vec![Response::Reply("-ERR Message deleted".into())];
         }
-        vec![Response::Reply("-ERR No such message".into())]
+        vec![Response::RetrieveTop { id: entry.msg_id, lines }]
     }
 
     fn handle_dele(&mut self, arg: &str) -> Vec<Response> {
@@ -434,66 +440,11 @@ where
                 }
                 Response::RetrieveMessage(msg_id) => {
                     log::debug!("POP3: RETR message {msg_id}");
-                    let id = *msg_id;
-                    let node_id = node_id.to_string();
-
-                    let result = match (|| -> Result<String, StoreError> {
-                        let hdr = match messages.get_header(id)? {
-                            Some(h) => h,
-                            None => return Ok("ERR\tMessage not found".into()),
-                        };
-                        let body = messages.read_body(id)?;
-                        // Format as RFC 822
-                        let date = crate::apps::nntp::article::format_date(hdr.created);
-                        let msg_id_str =
-                            crate::apps::nntp::article::format_message_id(id, &node_id);
-                        let headers = format!(
-                            "From: {}@{}\r\n\
-                             To: {}@{}\r\n\
-                             Subject: {}\r\n\
-                             Date: {}\r\n\
-                             Message-ID: {}\r\n",
-                            hdr.from.to_ascii_lowercase(),
-                            node_id.to_ascii_lowercase(),
-                            hdr.to.to_ascii_lowercase(),
-                            node_id.to_ascii_lowercase(),
-                            hdr.subject,
-                            date,
-                            msg_id_str,
-                        );
-                        let full = format!("{headers}\r\n{body}");
-                        let size = full.len();
-                        Ok(format!("OK\t{size}\t{full}"))
-                    })() {
-                        Ok(s) => s,
-                        Err(e) => {
-                            log::error!("POP3 store error: {e}");
-                            framed.get_mut().write_all(b"-ERR [SYS/TEMP] Server error\r\n").await?;
-                            continue;
-                        }
-                    };
-
-                    if let Some(rest) = result.strip_prefix("OK\t") {
-                        if let Some(tab_pos) = rest.find('\t') {
-                            let size = &rest[..tab_pos];
-                            let content = &rest[tab_pos + 1..];
-                            framed
-                                .get_mut()
-                                .write_all(format!("+OK {size} octets\r\n").as_bytes())
-                                .await?;
-                            // Dot-stuff and send body
-                            for body_line in content.lines() {
-                                if body_line.starts_with('.') {
-                                    framed.get_mut().write_all(b".").await?;
-                                }
-                                framed.get_mut().write_all(body_line.as_bytes()).await?;
-                                framed.get_mut().write_all(b"\r\n").await?;
-                            }
-                            framed.get_mut().write_all(b".\r\n").await?;
-                        }
-                    } else {
-                        framed.get_mut().write_all(b"-ERR Message not found\r\n").await?;
-                    }
+                    retrieve(framed.get_mut(), messages, node_id, *msg_id, None).await?;
+                }
+                Response::RetrieveTop { id, lines } => {
+                    log::debug!("POP3: TOP message {id} {lines}");
+                    retrieve(framed.get_mut(), messages, node_id, *id, Some(*lines)).await?;
                 }
                 Response::DeleteMessage(msg_id) => {
                     log::debug!("POP3: DELE message {msg_id}");
@@ -540,6 +491,63 @@ where
         }
     }
     Ok(())
+}
+
+/// Write a message as RFC 822 text: all of it, or its headers and the
+/// first `top` lines of its body.
+async fn retrieve<S>(
+    stream: &mut S,
+    messages: &crate::store::message::Handle,
+    node_id: &station::Id,
+    id: message::Id,
+    top: Option<usize>,
+) -> Result<(), std::io::Error>
+where
+    S: AsyncWrite + Unpin,
+{
+    let found = messages.get_header(id).and_then(|header| match header {
+        Some(header) => Ok(Some((header, messages.read_body(id)?))),
+        None => Ok(None),
+    });
+    let (header, body) = match found {
+        Ok(Some(found)) => found,
+        Ok(None) => return stream.write_all(b"-ERR Message not found\r\n").await,
+        Err(e) => {
+            log::error!("POP3 store error: {e}");
+            return stream.write_all(b"-ERR [SYS/TEMP] Server error\r\n").await;
+        }
+    };
+    let node = node_id.to_string();
+    let headers = format!(
+        "From: {}@{}\r\nTo: {}@{}\r\nSubject: {}\r\nDate: {}\r\nMessage-ID: {}\r\n",
+        header.from.to_ascii_lowercase(),
+        node.to_ascii_lowercase(),
+        header.to.to_ascii_lowercase(),
+        node.to_ascii_lowercase(),
+        header.subject,
+        crate::apps::nntp::article::format_date(header.created),
+        crate::apps::nntp::article::format_message_id(id, &node),
+    );
+    let full = format!("{headers}\r\n{body}");
+    let text: String = match top {
+        None => {
+            stream.write_all(format!("+OK {} octets\r\n", full.len()).as_bytes()).await?;
+            full
+        }
+        Some(lines) => {
+            stream.write_all(b"+OK\r\n").await?;
+            let body: Vec<&str> = body.lines().take(lines).collect();
+            format!("{headers}\r\n{}", body.join("\r\n"))
+        }
+    };
+    for line in text.lines() {
+        if line.starts_with('.') {
+            stream.write_all(b".").await?;
+        }
+        stream.write_all(line.as_bytes()).await?;
+        stream.write_all(b"\r\n").await?;
+    }
+    stream.write_all(b".\r\n").await
 }
 
 #[cfg(test)]
@@ -662,11 +670,19 @@ mod tests {
     #[test]
     fn top() {
         let mut session = auth_session();
-        let actions = session.process_line("TOP 2 5");
-        match &actions[0] {
-            Response::RetrieveMessage(id) => assert_eq!(*id, message::Id(200)),
-            _ => panic!("expected RetrieveMessage"),
-        }
+        assert_eq!(
+            session.process_line("TOP 2 5"),
+            vec![Response::RetrieveTop { id: message::Id(200), lines: 5 }]
+        );
+        assert_eq!(
+            session.process_line("TOP 2"),
+            vec![Response::Reply("-ERR Syntax: TOP msg n".into())],
+            "the line count is not optional (RFC 1939 section 7)"
+        );
+        assert_eq!(
+            session.process_line("TOP 9 0"),
+            vec![Response::Reply("-ERR No such message".into())]
+        );
     }
 
     #[test]
