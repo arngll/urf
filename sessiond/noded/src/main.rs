@@ -31,6 +31,7 @@ use usrv::apps::auth;
 use usrv::apps::http;
 use usrv::apps::tls;
 use usrv::config::Invocation;
+use usrv::config::schema::Owner;
 use usrv::config::summary::summary;
 use usrv::core::services::{chat, mail_timer};
 use usrv::core::transport::Unattached;
@@ -41,28 +42,13 @@ async fn main() -> anyhow::Result<()> {
     // Parse config before telemetry so config-file settings take effect.
     // Errors go to stderr via anyhow — no logger needed yet.
     let (sysop, args) = take_add_sysop(std::env::args().skip(1).collect())?;
-    let invocation = Invocation::parse(args, "noded.kdl");
+    let invocation = Invocation::parse(args, "noded.kdl", Owner::Node);
     let sc: &'static station::Config = Box::leak(invocation.load()?);
 
     if let Some(call) = sysop {
         return add_sysop(sc, &call);
     }
 
-    // The TNC emulators belong to the usrv daemon.
-    if !sc.tnc_emu.is_empty() {
-        anyhow::bail!(
-            "'{}' configures tnc_emu_port; the TNC emulators \
-             belong in the usrv daemon's config (usrv.kdl)",
-            invocation.config_path
-        );
-    }
-    if sc.sessions.is_some() {
-        anyhow::bail!(
-            "'{}' configures sessions; the terminal session interface \
-             is the usrv daemon's to serve (usrv.kdl)",
-            invocation.config_path
-        );
-    }
     let answers_on_tcp = sc.services.as_ref().is_some_and(|svc| {
         svc.telnet.is_some()
             || svc.ssh.is_some()

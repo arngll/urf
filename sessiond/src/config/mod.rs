@@ -27,15 +27,22 @@ pub enum ConfigError {
     InvalidValue { key: String, value: String, reason: String },
     #[error("configuration does not match the schema:\n  {}", .0.join("\n  "))]
     Schema(Vec<String>),
+    #[error("configuration has sections another binary reads:\n  {}", .0.join("\n  "))]
+    Misplaced(Vec<String>),
 }
 
 pub struct Invocation {
     pub check: bool,
     pub config_path: String,
+    pub reader: schema::Owner,
 }
 
 impl Invocation {
-    pub fn parse(args: impl IntoIterator<Item = String>, default_path: &str) -> Self {
+    pub fn parse(
+        args: impl IntoIterator<Item = String>,
+        default_path: &str,
+        reader: schema::Owner,
+    ) -> Self {
         let mut check = false;
         let mut config_path = None;
         for arg in args {
@@ -45,14 +52,14 @@ impl Invocation {
                 config_path = Some(arg);
             }
         }
-        Self { check, config_path: config_path.unwrap_or_else(|| default_path.to_string()) }
+        Self { check, config_path: config_path.unwrap_or_else(|| default_path.to_string()), reader }
     }
 
     pub fn load(&self) -> anyhow::Result<Box<station::Config>> {
         let content = std::fs::read_to_string(&self.config_path).map_err(|e| {
             anyhow::anyhow!("Failed to read config file '{}': {e}", self.config_path)
         })?;
-        Ok(parse_kdl_station_config(&content)
+        Ok(parse_kdl_station_config_for(&content, self.reader)
             .map_err(|e| anyhow::anyhow!("Failed to parse config: {e}"))?
             .finalize(std::path::Path::new(&self.config_path)))
     }
@@ -64,6 +71,17 @@ impl Invocation {
 /// Call [`ParsedConfig::finalize`] to inject runtime-derived paths
 /// and produce the immutable [`station::Config`].
 pub fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError> {
+    parse_kdl_station_config_for(input, schema::Owner::Either)
+}
+
+/// The same, refusing the sections `reader` does not read: every
+/// section a binary does not consume is a configuration error, not a
+/// warning, since ignoring it would leave the operator believing a
+/// service is running.
+pub fn parse_kdl_station_config_for(
+    input: &str,
+    reader: schema::Owner,
+) -> Result<ParsedConfig, ConfigError> {
     let doc: KdlDocument = input.parse().map_err(|e: kdl::KdlError| {
         let first = e.diagnostics.first();
         let line = first
@@ -77,6 +95,10 @@ pub fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError
     // The schema is the boundary: a file that does not match it is
     // rejected before anything is built from it.
     schema::validate(input, &doc)?;
+    let elsewhere = schema::misplaced(input, &doc, reader);
+    if !elsewhere.is_empty() {
+        return Err(ConfigError::Misplaced(elsewhere));
+    }
     kdl_parse::parse_station_config(&doc).map(ParsedConfig)
 }
 
@@ -122,15 +144,17 @@ mod tests {
     #[test]
     fn an_invocation_is_a_flag_and_a_path_in_either_order() {
         let args = |a: &[&str]| a.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let i = Invocation::parse(args(&[]), "usrv.kdl");
+        let i = Invocation::parse(args(&[]), "usrv.kdl", schema::Owner::Either);
         assert_eq!((i.check, i.config_path.as_str()), (false, "usrv.kdl"));
-        let i = Invocation::parse(args(&["site.kdl"]), "usrv.kdl");
+        let i = Invocation::parse(args(&["site.kdl"]), "usrv.kdl", schema::Owner::Either);
         assert_eq!((i.check, i.config_path.as_str()), (false, "site.kdl"));
-        let i = Invocation::parse(args(&["--check", "site.kdl"]), "usrv.kdl");
+        let i =
+            Invocation::parse(args(&["--check", "site.kdl"]), "usrv.kdl", schema::Owner::Either);
         assert_eq!((i.check, i.config_path.as_str()), (true, "site.kdl"));
-        let i = Invocation::parse(args(&["site.kdl", "--check"]), "usrv.kdl");
+        let i =
+            Invocation::parse(args(&["site.kdl", "--check"]), "usrv.kdl", schema::Owner::Either);
         assert_eq!((i.check, i.config_path.as_str()), (true, "site.kdl"));
-        let i = Invocation::parse(args(&["--check"]), "noded.kdl");
+        let i = Invocation::parse(args(&["--check"]), "noded.kdl", schema::Owner::Either);
         assert_eq!((i.check, i.config_path.as_str()), (true, "noded.kdl"));
     }
     use super::*;

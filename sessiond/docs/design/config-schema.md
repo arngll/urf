@@ -258,6 +258,15 @@ next to the locator, and a beacon requires it.  `ports 1 2` names
 the ports APRS uses in place of a bit mask.  The APRS-IS server is
 an address like every other: `address tcp "host" port`.
 
+## Which binary reads a key (2026-09-21, usrv-6so.92)
+
+Each key declares who reads it: both binaries, the usrv daemon, or
+noded.  A binary loading its config asks the schema for the keys it
+does not read and refuses the file naming each with its line and the
+config it belongs in, in place of the hand-kept lists the two mains
+used to carry.  The declaration is the schema's, so a new key says
+where it goes once.
+
 ## Open questions from review (2026-09-03)
 
 Raised against the schema once it made the whole config surface

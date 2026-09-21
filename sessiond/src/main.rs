@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use usrv::config::Invocation;
+use usrv::config::schema::Owner;
 use usrv::config::summary::summary;
 use usrv::core::transport::Unattached;
 use usrv::types::station;
@@ -26,83 +27,13 @@ fn engine_state(sc: &station::Config) -> String {
     }
 }
 
-/// Error when the daemon's config has application sections.
-///
-/// Every section a binary does not consume is a configuration error,
-/// not a warning: silently ignoring it would leave the operator
-/// believing a service is running.
-fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyhow::Result<()> {
-    let mut foreign: Vec<&str> = Vec::new();
-    if let Some(svc) = &sc.services {
-        if svc.telnet.is_some() {
-            foreign.push("telnet");
-        }
-        if svc.ssh.is_some() {
-            foreign.push("ssh");
-        }
-        if svc.http.is_some() {
-            foreign.push("http");
-        }
-        if svc.finger.is_some() {
-            foreign.push("finger");
-        }
-        if svc.node.is_some() {
-            foreign.push("node");
-        }
-        if svc.aprs.is_some() {
-            foreign.push("aprs");
-        }
-        if svc.upnp.is_some() {
-            foreign.push("upnp");
-        }
-        if svc.mqtt.is_some() {
-            foreign.push("mqtt");
-        }
-        if svc.chat.is_some() {
-            foreign.push("chat");
-        }
-        if svc.bbs.is_some() {
-            foreign.push("mail");
-        }
-        if !svc.spawn.is_empty() {
-            foreign.push("spawn services");
-        }
-        if svc.relay.is_some() {
-            foreign.push("relay");
-        }
-    }
-    if sc.isp.is_some() {
-        foreign.push("isp");
-    }
-    if sc.tls.is_some() {
-        foreign.push("tls");
-    }
-    if !sc.station.ctext.is_empty() || !sc.station.info.is_empty() || !sc.station.locator.is_empty()
-    {
-        foreign.push("station ctext, info and locator");
-    }
-    if sc.daemon.is_some() {
-        foreign.push("daemon");
-    }
-    if foreign.is_empty() {
-        Ok(())
-    } else {
-        anyhow::bail!(
-            "'{config_path}' configures application sections ({}); \
-             these belong in the application's config (noded.kdl)",
-            foreign.join(", ")
-        )
-    }
-}
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Parse config before telemetry so config-file settings take effect.
     // Errors go to stderr via anyhow — no logger needed yet.
-    let invocation = Invocation::parse(std::env::args().skip(1), "usrv.kdl");
+    let invocation = Invocation::parse(std::env::args().skip(1), "usrv.kdl", Owner::Daemon);
     let sc: &'static station::Config = Box::leak(invocation.load()?);
 
-    reject_application_sections(sc, &invocation.config_path)?;
     if invocation.check {
         for line in summary(sc) {
             println!("{line}");

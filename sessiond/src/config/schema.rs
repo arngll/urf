@@ -79,11 +79,20 @@ pub struct Args {
     pub properties: &'static [&'static str],
 }
 
+/// Which binary reads a key: both, the usrv daemon, or noded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    Either,
+    Daemon,
+    Node,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Key {
     pub name: &'static str,
     pub ty: Type,
     pub args: Args,
+    pub owner: Owner,
 }
 
 pub const fn key(name: &'static str, ty: Type) -> Key {
@@ -96,11 +105,15 @@ pub const fn key(name: &'static str, ty: Type) -> Key {
         }
         Type::Addresses(_) => Positional::AtLeast(1),
     };
-    Key { name, ty, args: Args { positional, properties: &[] } }
+    Key { name, ty, args: Args { positional, properties: &[] }, owner: Owner::Either }
 }
 
 pub const fn with(name: &'static str, ty: Type, args: Args) -> Key {
-    Key { name, ty, args }
+    Key { name, ty, args, owner: Owner::Either }
+}
+
+pub const fn owned(key: Key, owner: Owner) -> Key {
+    Key { owner, ..key }
 }
 
 const fn values(n: usize) -> Args {
@@ -201,9 +214,9 @@ static STATION_STANZA: Section = Section {
     name: "station",
     keys: &[
         key("id", Type::Value),
-        key("ctext", Type::Value),
-        key("info", Type::Value),
-        key("locator", Type::Value),
+        owned(key("ctext", Type::Value), Owner::Node),
+        owned(key("info", Type::Value), Owner::Node),
+        owned(key("locator", Type::Value), Owner::Node),
         with("position", Type::Value, values(2)),
         key("storage", Type::Value),
     ],
@@ -523,22 +536,22 @@ static SPAWN: Section = Section {
 /// The services a station may offer, so that one written at the top
 /// level can be reported as belonging under `services`.
 const SERVICE_KEYS: [Key; 16] = [
-    key("telnet", Type::Block(&TELNET)),
-    key("ssh", Type::Block(&SSH)),
-    key("http", Type::Block(&HTTP)),
-    key("finger", Type::Block(&LISTENER)),
-    key("node", Type::Block(&NODE)),
-    key("beacons", Type::Block(&BEACONS)),
-    key("heard", Type::Block(&HEARD)),
-    key("chat", Type::Block(&CHAT)),
-    key("convers", Type::Block(&CONVERS)),
-    key("aprs", Type::Block(&APRS)),
-    key("upnp", Type::Block(&UPNP)),
-    key("mqtt", Type::Block(&MQTT)),
-    key("bbs", Type::Block(&SERVICES_MAIL)),
-    key("relay", Type::Block(&RELAY)),
-    with("spawn", Type::Blocks(&SPAWN), values(1)),
-    with("gateway", Type::Blocks(&GATEWAY), values(1)),
+    owned(key("telnet", Type::Block(&TELNET)), Owner::Node),
+    owned(key("ssh", Type::Block(&SSH)), Owner::Node),
+    owned(key("http", Type::Block(&HTTP)), Owner::Node),
+    owned(key("finger", Type::Block(&LISTENER)), Owner::Node),
+    owned(key("node", Type::Block(&NODE)), Owner::Node),
+    owned(key("beacons", Type::Block(&BEACONS)), Owner::Node),
+    owned(key("heard", Type::Block(&HEARD)), Owner::Node),
+    owned(key("chat", Type::Block(&CHAT)), Owner::Node),
+    owned(key("convers", Type::Block(&CONVERS)), Owner::Node),
+    owned(key("aprs", Type::Block(&APRS)), Owner::Node),
+    owned(key("upnp", Type::Block(&UPNP)), Owner::Node),
+    owned(key("mqtt", Type::Block(&MQTT)), Owner::Node),
+    owned(key("bbs", Type::Block(&SERVICES_MAIL)), Owner::Node),
+    owned(key("relay", Type::Block(&RELAY)), Owner::Node),
+    owned(with("spawn", Type::Blocks(&SPAWN), values(1)), Owner::Node),
+    owned(with("gateway", Type::Blocks(&GATEWAY), values(1)), Owner::Node),
 ];
 
 static SERVICES: Section = Section { name: "services", keys: &SERVICE_KEYS };
@@ -549,31 +562,75 @@ pub static STATION: Section = Section {
     keys: &[
         key("station", Type::Block(&STATION_STANZA)),
         key("tnc", Type::Block(&TNC)),
-        key("sessions", Type::Block(&SESSIONS)),
-        key("daemon", Type::Block(&DAEMON)),
+        owned(key("sessions", Type::Block(&SESSIONS)), Owner::Daemon),
+        owned(key("daemon", Type::Block(&DAEMON)), Owner::Node),
         key("services", Type::Block(&SERVICES)),
         key("netrom", Type::Block(&NETROM_STATION)),
-        key("tls", Type::Block(&TLS_FILES)),
+        owned(key("tls", Type::Block(&TLS_FILES)), Owner::Node),
         key("telemetry", Type::Block(&TELEMETRY)),
-        key("isp", Type::Block(&ISP)),
-        key("tnc_emu_port", Type::Blocks(&TNC_EMU)),
+        owned(key("isp", Type::Block(&ISP)), Owner::Node),
+        owned(key("tnc_emu_port", Type::Blocks(&TNC_EMU)), Owner::Daemon),
     ],
 };
+
+fn block(ty: Type) -> Option<&'static Section> {
+    match ty {
+        Type::ValueOrBlock(s)
+        | Type::ValuesOrBlocks(s)
+        | Type::Block(s)
+        | Type::Blocks(s)
+        | Type::BlockItems(s) => Some(s),
+        Type::Addresses(kinds) => kinds.iter().find_map(|k| k.block),
+        Type::Value | Type::Values | Type::ValueItems => None,
+    }
+}
+
+/// The keys in `root` that the binary `here` does not read, each
+/// with its line and the config it belongs in.
+pub fn misplaced(source: &str, root: &KdlDocument, here: Owner) -> Vec<String> {
+    fn place(
+        source: &str,
+        doc: &KdlDocument,
+        section: &'static Section,
+        path: &mut Vec<&'static str>,
+        here: Owner,
+        found: &mut Vec<String>,
+    ) {
+        for node in doc.nodes() {
+            let name = node.name().value();
+            let Some(key) = section.key_named(name) else { continue };
+            let elsewhere = match key.owner {
+                owner if here == Owner::Either || owner == here || owner == Owner::Either => None,
+                Owner::Daemon => Some("the usrv daemon's config (usrv.kdl)"),
+                Owner::Node | Owner::Either => Some("noded's config (noded.kdl)"),
+            };
+            if let Some(elsewhere) = elsewhere {
+                let place = if path.is_empty() {
+                    "at the top level".to_string()
+                } else {
+                    format!("in {}", path.join(" > "))
+                };
+                found.push(format!(
+                    "line {}: {name} {place} belongs in {elsewhere}",
+                    line_of(source, node)
+                ));
+                continue;
+            }
+            if let (Some(inner), Some(children)) = (block(key.ty), node.children()) {
+                path.push(key.name);
+                place(source, children, inner, path, here, found);
+                path.pop();
+            }
+        }
+    }
+    let mut found = Vec::new();
+    place(source, root, &STATION, &mut Vec::new(), here, &mut found);
+    found
+}
 
 /// Every key the schema accepts, as `section.path.key`, each section
 /// named by the path it is first reached on.
 pub fn inventory() -> Vec<String> {
-    fn block(ty: Type) -> Option<&'static Section> {
-        match ty {
-            Type::ValueOrBlock(s)
-            | Type::ValuesOrBlocks(s)
-            | Type::Block(s)
-            | Type::Blocks(s)
-            | Type::BlockItems(s) => Some(s),
-            Type::Addresses(kinds) => kinds.iter().find_map(|k| k.block),
-            Type::Value | Type::Values | Type::ValueItems => None,
-        }
-    }
     fn walk(
         section: &'static Section,
         path: &str,
@@ -967,6 +1024,29 @@ mod tests {
             Ok(()) => None,
             Err(e) => Some(e.to_string()),
         }
+    }
+
+    #[test]
+    fn each_binary_refuses_the_keys_the_other_reads_and_says_where_they_go() {
+        let kdl = "station {\n    id \"N7LEM\"\n    ctext \"hi\"\n}\nsessions {\n    address unix \"/run/s\"\n}\ntnc_emu_port {\n    id \"N7LEM-7\"\n    pty_path \"/dev/tnc0\"\n}\nisp {\n    pop3_host \"p\"\n}\nservices {\n    telnet {\n        address tcp \"*\" 8010\n    }\n    spawn \"WX\" {\n        command \"/bin/wx\"\n    }\n}\n";
+        let doc: KdlDocument = kdl.parse().unwrap();
+        assert_eq!(
+            misplaced(kdl, &doc, Owner::Daemon),
+            [
+                "line 3: ctext in station belongs in noded's config (noded.kdl)",
+                "line 12: isp at the top level belongs in noded's config (noded.kdl)",
+                "line 16: telnet in services belongs in noded's config (noded.kdl)",
+                "line 19: spawn in services belongs in noded's config (noded.kdl)",
+            ]
+        );
+        assert_eq!(
+            misplaced(kdl, &doc, Owner::Node),
+            [
+                "line 5: sessions at the top level belongs in the usrv daemon's config (usrv.kdl)",
+                "line 8: tnc_emu_port at the top level belongs in the usrv daemon's config (usrv.kdl)",
+            ]
+        );
+        assert_eq!(misplaced(kdl, &doc, Owner::Either), Vec::<String>::new());
     }
 
     #[test]
