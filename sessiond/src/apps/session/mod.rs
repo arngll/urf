@@ -662,8 +662,7 @@ mod tests {
         assert_eq!(session.listen_mask, 0);
         let text = session.apply_listen_mask(0b0000_0000_0000_0101);
         assert_eq!(session.listen_mask, 5);
-        assert!(text.contains("1"));
-        assert!(text.contains("3"));
+        assert_eq!(text, "Listen mode ON for port(s): 1, 3\n");
     }
 
     #[test]
@@ -672,7 +671,7 @@ mod tests {
         session.listen_mask = 0xFF;
         let text = session.apply_listen_mask(0);
         assert_eq!(session.listen_mask, 0);
-        assert!(text.contains("OFF"));
+        assert_eq!(text, "Listen mode OFF\n");
     }
 
     #[test]
@@ -680,7 +679,7 @@ mod tests {
         let mut session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
         let text = session.apply_paclen(236);
         assert_eq!(session.paclen, 236);
-        assert!(text.contains("236"));
+        assert_eq!(text, "Paclen: 236\n");
     }
 
     #[test]
@@ -688,7 +687,7 @@ mod tests {
         let mut session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
         let text = session.apply_idletime(600);
         assert_eq!(session.idle_timeout_secs, 600);
-        assert!(text.contains("600"));
+        assert_eq!(text, "Idle timeout: 600 seconds\n");
     }
 
     #[test]
@@ -697,7 +696,7 @@ mod tests {
         session.idle_timeout_secs = 500;
         let text = session.apply_idletime(0);
         assert_eq!(session.idle_timeout_secs, 0);
-        assert!(text.contains("default"));
+        assert_eq!(text, "Idle timeout: default (300s)\n");
     }
 
     #[test]
@@ -959,10 +958,8 @@ mod tests {
                 &stores.profiles,
                 &stores.wp,
             )),
-            chat: None,
-            convers: None,
-            aprs: None,
             bbs_config: Some(make_bbs_config()),
+            ..Default::default()
         };
         let app_modes = Arc::new(crate::apps::app_modes(
             &ts.station_view(),

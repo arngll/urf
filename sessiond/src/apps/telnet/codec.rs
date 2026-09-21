@@ -220,8 +220,7 @@ mod tests {
         .unwrap()
         .unwrap();
         let echo = String::from_utf8_lossy(&echo_buf[..n]);
-        assert!(echo.contains("hello"));
-        assert!(echo.contains("\r\n"));
+        assert_eq!(echo, "hello\r\n");
     }
 
     #[tokio::test]
@@ -249,8 +248,7 @@ mod tests {
         .unwrap()
         .unwrap();
         let echo = String::from_utf8_lossy(&echo_buf[..n]);
-        assert!(!echo.contains("secret"));
-        assert!(echo.contains("\r\n"));
+        assert_eq!(echo, "\r\n");
     }
 
     #[tokio::test]

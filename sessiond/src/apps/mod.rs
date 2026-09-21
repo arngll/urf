@@ -79,7 +79,7 @@ pub struct StoreHandles {
 }
 
 /// Optional service handles — present when the service is configured.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct ServiceHandles {
     pub forward: Option<ForwardHandle>,
     pub chat: Option<chat_service::Handle>,

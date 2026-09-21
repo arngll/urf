@@ -281,9 +281,12 @@ mod tests {
         }
     }
 
-    fn router(ts: &crate::apps::test_helpers::TestStation) -> ServiceRouter {
+    fn router(
+        ts: &crate::apps::test_helpers::TestStation,
+        destinations: Destinations,
+    ) -> ServiceRouter {
         ServiceRouter::new(
-            Destinations::default(),
+            destinations,
             ts.maker(),
             ts.app_modes(),
             ts.sessions.clone(),
@@ -305,7 +308,7 @@ mod tests {
             [(Protocol::Netrom, "VK2DOT-7"), (Protocol::Rose, "G8BPQ-1"), (Protocol::Ax25, "N7LEM")]
         {
             let (near, _far) = crate::protocol::transport::pair(4);
-            router(&ts).route(over(protocol, user), Arc::new(near)).await;
+            router(&ts, Destinations::default()).route(over(protocol, user), Arc::new(near)).await;
         }
 
         let mut heard: Vec<String> =
@@ -353,7 +356,7 @@ mod tests {
             ..incoming(Protocol::Rose)
         };
         let (near, _far) = crate::protocol::transport::pair(4);
-        router(&ts).route(info, Arc::new(near)).await;
+        router(&ts, Destinations::default()).route(info, Arc::new(near)).await;
 
         let snapshot = ts.sessions.view().snapshot();
         assert_eq!(snapshot.len(), 1);
@@ -372,7 +375,7 @@ mod tests {
             ..incoming(Protocol::Rose)
         };
         let (near, far) = crate::protocol::transport::pair(4);
-        router(&ts).route(info, Arc::new(near)).await;
+        router(&ts, Destinations::default()).route(info, Arc::new(near)).await;
 
         assert_eq!(ts.sessions.view().len(), 0);
         assert_eq!(
@@ -386,16 +389,7 @@ mod tests {
     #[tokio::test]
     async fn incoming_session_is_registered() {
         let (ts, _cancel) = spawn_station();
-        let router = ServiceRouter::new(
-            Destinations::default(),
-            ts.maker(),
-            ts.app_modes(),
-            ts.sessions.clone(),
-            ts.my_id.clone(),
-            ts.auth.clone(),
-            ts.messages.clone(),
-            ts.mheard.clone(),
-        );
+        let router = router(&ts, Destinations::default());
 
         let (near, _far) = crate::protocol::transport::pair(4);
         router.route(incoming(Protocol::Ax25), Arc::new(near)).await;
@@ -411,16 +405,7 @@ mod tests {
     #[tokio::test]
     async fn circuit_kind_registers_circuit_origin() {
         let (ts, _cancel) = spawn_station();
-        let router = ServiceRouter::new(
-            Destinations::default(),
-            ts.maker(),
-            ts.app_modes(),
-            ts.sessions.clone(),
-            ts.my_id.clone(),
-            ts.auth.clone(),
-            ts.messages.clone(),
-            ts.mheard.clone(),
-        );
+        let router = router(&ts, Destinations::default());
 
         let (near, _far) = crate::protocol::transport::pair(4);
         router.route(incoming(Protocol::Netrom), Arc::new(near)).await;
@@ -439,7 +424,7 @@ mod tests {
             let mut config = crate::test_util::test_config();
             config.station.ctext = "Welcome to N7LEM\n".into();
             let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
-            let router = router(&ts);
+            let router = router(&ts, Destinations::default());
             let (near, far) = crate::protocol::transport::pair(16);
             router.route(incoming(protocol), Arc::new(near)).await;
 
@@ -473,16 +458,7 @@ mod tests {
         let (mut ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
         ts.connector = Arc::new(crate::apps::test_helpers::Answering(calls_tx));
-        let router = ServiceRouter::new(
-            Destinations::from_config(ts.config).unwrap(),
-            ts.maker(),
-            ts.app_modes(),
-            ts.sessions.clone(),
-            ts.my_id.clone(),
-            ts.auth.clone(),
-            ts.messages.clone(),
-            ts.mheard.clone(),
-        );
+        let router = router(&ts, Destinations::from_config(ts.config).unwrap());
         let (near, far) = crate::protocol::transport::pair(16);
         router
             .route(
@@ -513,7 +489,9 @@ mod tests {
         let (ts, _cancel) = spawn_station();
         ts.auth.set_flags(&who("VK2DOT"), crate::identity::Flags::DISABLED).await.unwrap();
         let (near, far) = crate::protocol::transport::pair(16);
-        let answered = router(&ts).route(incoming(Protocol::Ax25), Arc::new(near)).await;
+        let answered = router(&ts, Destinations::default())
+            .route(incoming(Protocol::Ax25), Arc::new(near))
+            .await;
 
         assert_eq!(answered, Answered::Refused);
         assert_eq!(heard_until(&far, b"\r").await, b"VK2DOT is not allowed here.\r");
@@ -536,7 +514,9 @@ mod tests {
             .await
             .unwrap();
         let (near, far) = crate::protocol::transport::pair(16);
-        let answered = router(&ts).route(incoming(Protocol::Ax25), Arc::new(near)).await;
+        let answered = router(&ts, Destinations::default())
+            .route(incoming(Protocol::Ax25), Arc::new(near))
+            .await;
 
         assert_eq!(answered, Answered::Refused);
         assert_eq!(heard_until(&far, b"\r").await, b"VK2DOT is not allowed here.\r");
@@ -547,7 +527,9 @@ mod tests {
         let (ts, _cancel) = spawn_station();
         ts.auth.set_flags(&who("VK2DOT"), crate::identity::Flags::HAS_PASSWORD).await.unwrap();
         let (near, far) = crate::protocol::transport::pair(16);
-        let answered = router(&ts).route(incoming(Protocol::Ax25), Arc::new(near)).await;
+        let answered = router(&ts, Destinations::default())
+            .route(incoming(Protocol::Ax25), Arc::new(near))
+            .await;
 
         let Answered::Session(key) = answered else { panic!("a session, not {answered:?}") };
         assert_eq!(ts.sessions.view().snapshot()[0].key, key, "answered before route returned");
@@ -559,7 +541,7 @@ mod tests {
         for protocol in [Protocol::Ax25, Protocol::Netrom] {
             let (ts, _cancel) = spawn_station();
             let (near, far) = crate::protocol::transport::pair(16);
-            router(&ts).route(incoming(protocol), Arc::new(near)).await;
+            router(&ts, Destinations::default()).route(incoming(protocol), Arc::new(near)).await;
             heard_until(&far, b"N7LEM > ").await;
 
             far.send(bytes::Bytes::from_static(b"V\r")).await.unwrap();
@@ -678,10 +660,9 @@ mod terminal_tests {
                 &stores.profiles,
                 &stores.wp,
             )),
-            chat: None,
-            convers: None,
-            aprs: None,
             bbs_config: crate::mail::BbsConfig::from_station_config(ts.config),
+
+            ..Default::default()
         };
         let app_modes = Arc::new(crate::apps::app_modes(
             &ts.station_view(),

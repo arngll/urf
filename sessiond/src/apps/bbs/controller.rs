@@ -620,6 +620,34 @@ pub enum SendResult {
 pub(crate) mod tests_support {
     use super::*;
 
+    pub(crate) struct TestBbs {
+        pub(crate) bbs: Bbs,
+        pub(crate) messages: message_store::Handle,
+        pub(crate) identity: std::sync::Arc<dyn crate::identity::Identity>,
+    }
+
+    pub(crate) fn bbs(call: &str, sysop: bool, config: BbsConfig) -> TestBbs {
+        let memory = std::path::Path::new(":memory:");
+        let messages = message_store::Handle::open(memory).unwrap();
+        let profiles = profile::Handle::open(memory).unwrap();
+        let wp = crate::store::wp::Handle::open(memory, false).unwrap();
+        let identity: std::sync::Arc<dyn crate::identity::Identity> = std::sync::Arc::new(
+            crate::identity::Local::new(crate::identity::store::Handle::in_memory()).unwrap(),
+        );
+        let forward = forward_for(&messages, &profiles, &wp);
+        let bbs = Bbs::new(
+            station::Callsign::of(call).unwrap(),
+            sysop,
+            identity.clone(),
+            messages.clone(),
+            profiles.clone(),
+            wp.clone(),
+            forward,
+            config,
+        );
+        TestBbs { bbs, messages, identity }
+    }
+
     pub(crate) fn forward_for(
         messages: &message_store::Handle,
         profiles: &profile::Handle,
@@ -688,19 +716,8 @@ mod tests {
     }
 
     fn test_bbs_as(call: &str, sysop: bool) -> (Bbs, message_store::Handle) {
-        let (messages, profiles, wp) = test_stores();
-        let forward = tests_support::forward_for(&messages, &profiles, &wp);
-        let bbs = Bbs::new(
-            who(call),
-            sysop,
-            test_identity(),
-            messages.clone(),
-            profiles,
-            wp,
-            forward,
-            test_config(),
-        );
-        (bbs, messages)
+        let t = tests_support::bbs(call, sysop, test_config());
+        (t.bbs, t.messages)
     }
 
     #[tokio::test]
@@ -710,33 +727,27 @@ mod tests {
             let mail = station.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
             mail.filters.bad_words = vec!["spam".into()];
             mail.sys_messages_to_sysop = to_the_call;
-            let (messages, profiles, wp) = test_stores();
-            let forward = tests_support::forward_for(&messages, &profiles, &wp);
-            let mut bbs = Bbs::new(
-                who("KZ2X"),
+            let t = tests_support::bbs(
+                "KZ2X",
                 false,
-                test_identity(),
-                messages.clone(),
-                profiles,
-                wp,
-                forward,
                 BbsConfig {
                     data_dir: test_config().data_dir,
                     ..BbsConfig::from_station_config(&station).unwrap()
                 },
             );
+            let mut bbs = t.bbs;
 
             let held =
                 bbs.store(message::Type::Personal, "VK2DOT", "", "Offer", "cheap spam").unwrap();
 
             assert!(matches!(held, SendResult::Held(message::Id(1))), "{held:?}");
-            let notice = messages.get_header(message::Id(2)).unwrap().expect("a notice");
+            let notice = t.messages.get_header(message::Id(2)).unwrap().expect("a notice");
             assert_eq!(
                 (notice.from.as_str(), notice.to.as_str(), notice.subject.as_str()),
                 ("SYSTEM", noticed, "Held message 1")
             );
             assert_eq!(
-                messages.read_body(message::Id(2)).unwrap(),
+                t.messages.read_body(message::Id(2)).unwrap(),
                 "Held message 1\nFrom KZ2X to VK2DOT: Offer\n"
             );
         }
@@ -973,12 +984,9 @@ mod tests {
 
     #[tokio::test]
     async fn send_rejected_by_filter() {
-        let (messages, profiles, wp) = test_stores();
         let mut config = test_config();
         config.filters.rej_to = vec!["BANNED".to_string()];
-        let forward = tests_support::forward_for(&messages, &profiles, &wp);
-        let mut bbs =
-            Bbs::new(who("N7LEM"), false, test_identity(), messages, profiles, wp, forward, config);
+        let mut bbs = tests_support::bbs("N7LEM", false, config).bbs;
 
         let result = bbs.store(message::Type::Personal, "BANNED", "", "Hello", "body").unwrap();
         assert!(matches!(result, SendResult::Rejected));
@@ -986,12 +994,9 @@ mod tests {
 
     #[tokio::test]
     async fn send_held_by_filter() {
-        let (messages, profiles, wp) = test_stores();
         let mut config = test_config();
         config.filters.hold_to = vec!["SUSPECT".to_string()];
-        let forward = tests_support::forward_for(&messages, &profiles, &wp);
-        let mut bbs =
-            Bbs::new(who("N7LEM"), false, test_identity(), messages, profiles, wp, forward, config);
+        let mut bbs = tests_support::bbs("N7LEM", false, config).bbs;
 
         let result = bbs.store(message::Type::Personal, "SUSPECT", "", "Hello", "body").unwrap();
         assert!(matches!(result, SendResult::Held(_)));

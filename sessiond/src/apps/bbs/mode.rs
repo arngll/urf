@@ -287,9 +287,7 @@ impl Mode for BbsMode {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
-    use crate::store::{message as message_store, profile, wp};
     use crate::types::station;
 
     use super::*;
@@ -316,25 +314,10 @@ mod tests {
     }
 
     fn make_text_ui() -> TextUi {
-        let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
-        let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-        let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
-        let forward =
-            crate::apps::bbs::controller::tests_support::forward_for(&messages, &profiles, &wp);
-        let identity: std::sync::Arc<dyn crate::identity::Identity> = std::sync::Arc::new(
-            crate::identity::Local::new(crate::identity::store::Handle::in_memory()).unwrap(),
-        );
-        let bbs = Bbs::new(
-            crate::test_util::who("N7LEM"),
-            false,
-            identity,
-            messages,
-            profiles,
-            wp,
-            forward,
-            make_bbs_config(),
-        );
-        TextUi::new(bbs, Caller::User)
+        TextUi::new(
+            crate::apps::bbs::controller::tests_support::bbs("N7LEM", false, make_bbs_config()).bbs,
+            Caller::User,
+        )
     }
 
     fn make_bbs_mode() -> BbsMode {

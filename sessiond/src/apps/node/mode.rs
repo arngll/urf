@@ -302,13 +302,7 @@ mod tests {
         let mut config = crate::test_util::test_config();
         config.station.ctext = "Welcome to N7LEM\n".into();
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
-        let services = ServiceHandles {
-            forward: None,
-            chat: None,
-            convers: None,
-            aprs: None,
-            bbs_config: None,
-        };
+        let services = ServiceHandles::default();
         let make = factory(
             &ts.station_view(),
             &ts.engine_handles(),
@@ -344,13 +338,7 @@ mod tests {
             ts.connector.clone(),
             tokio_util::sync::CancellationToken::new(),
         );
-        let services = ServiceHandles {
-            forward: None,
-            chat: None,
-            convers: Some(convers),
-            aprs: None,
-            bbs_config: None,
-        };
+        let services = ServiceHandles { convers: Some(convers), ..Default::default() };
         let make = factory(
             &ts.station_view(),
             &ts.engine_handles(),
@@ -373,13 +361,7 @@ mod tests {
     #[tokio::test]
     async fn factory_creates_working_mode() {
         let (ts, _cancel) = spawn_station();
-        let services = ServiceHandles {
-            forward: None,
-            chat: None,
-            convers: None,
-            aprs: None,
-            bbs_config: None,
-        };
+        let services = ServiceHandles::default();
         let make = factory(
             &ts.station_view(),
             &ts.engine_handles(),

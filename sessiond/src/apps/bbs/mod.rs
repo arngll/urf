@@ -306,37 +306,17 @@ mod tests {
     }
 
     fn make_text_ui() -> TextUi {
-        let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
-        let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-        let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
-        let bbs = Bbs::new(
-            who("N7LEM"),
-            false,
-            make_identity(),
-            messages.clone(),
-            profiles.clone(),
-            wp.clone(),
-            controller::tests_support::forward_for(&messages, &profiles, &wp),
-            make_bbs_config(),
-        );
-        TextUi::new(bbs, Caller::User)
+        TextUi::new(
+            controller::tests_support::bbs("N7LEM", false, make_bbs_config()).bbs,
+            Caller::User,
+        )
     }
 
     fn make_sysop_ui() -> TextUi {
-        let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
-        let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-        let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
-        let bbs = Bbs::new(
-            who("N7LEM"),
-            true,
-            make_identity(),
-            messages.clone(),
-            profiles.clone(),
-            wp.clone(),
-            controller::tests_support::forward_for(&messages, &profiles, &wp),
-            make_bbs_config(),
-        );
-        TextUi::new(bbs, Caller::User)
+        TextUi::new(
+            controller::tests_support::bbs("N7LEM", true, make_bbs_config()).bbs,
+            Caller::User,
+        )
     }
 
     async fn say(ui: &mut TextUi, line: &str) -> Vec<Response> {
@@ -732,21 +712,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_password_is_the_rest_of_the_line_as_typed() {
-        let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
-        let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-        let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
-        let identity = make_identity();
-        let bbs = Bbs::new(
-            who("N7LEM"),
-            false,
-            identity.clone(),
-            messages.clone(),
-            profiles.clone(),
-            wp.clone(),
-            controller::tests_support::forward_for(&messages, &profiles, &wp),
-            make_bbs_config(),
-        );
-        let mut ui = TextUi::new(bbs, Caller::User);
+        let t = controller::tests_support::bbs("N7LEM", false, make_bbs_config());
+        let identity = t.identity;
+        let mut ui = TextUi::new(t.bbs, Caller::User);
 
         assert_eq!(
             say(&mut ui, "PASSWORD The quick fox, 2 hops!").await,

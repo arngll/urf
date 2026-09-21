@@ -516,8 +516,7 @@ mod tests {
     fn fwdstat_disabled_empty() {
         let data = command::FwdStatData { enabled: false, destinations: vec![] };
         let text = data.format();
-        assert!(text.contains("AutoFWD: OFF"));
-        assert!(text.contains("Tracked destinations: 0"));
+        assert_eq!(text, "AutoFWD: OFF\nTracked destinations: 0\n");
     }
 
     #[test]
@@ -543,13 +542,15 @@ mod tests {
             }],
         };
         let text = data.format();
-        assert!(text.contains("AutoFWD: ON"));
-        assert!(text.contains("Tracked destinations: 1"));
-        assert!(text.contains("Dest: NOAM"));
-        assert!(text.contains("selected: N7LEM-5"));
-        assert!(text.contains("N7LEM-5"));
-        assert!(text.contains("120ms"));
-        assert!(text.contains("83%")); // 10 / 12 = 83%
+        assert_eq!(
+            text,
+            "AutoFWD: ON\n\
+             Tracked destinations: 1\n\
+             \n\
+             Dest: NOAM  (selected: N7LEM-5)\n\
+             \x20 Partner      Avg RTT  Success  Fail  Rate    Hops  Bytes\n\
+             \x20 N7LEM-5        120ms     10       2   83%     3  4096\n"
+        );
     }
 
     // ── StatsData uptime ──────────────────────────────────────────
