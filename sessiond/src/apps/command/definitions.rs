@@ -8,7 +8,6 @@
 //!
 //! Design: [command-definitions](/docs/design/command-definitions.md)
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -953,14 +952,14 @@ impl Definitions {
         self.commands
             .iter()
             .map(|c| HelpEntry {
-                command: Cow::Owned(c.short()),
-                description: Cow::Owned(c.help.clone()),
-                category: Cow::Owned(c.category.clone()),
+                command: c.short(),
+                description: c.help.clone(),
+                category: c.category.clone(),
             })
             .chain(self.abbrevs.iter().map(|a| HelpEntry {
-                command: Cow::Owned(a.name.clone()),
-                description: Cow::Owned(a.expansion.clone()),
-                category: Cow::Borrowed("Abbreviations"),
+                command: a.name.clone(),
+                description: a.expansion.clone(),
+                category: "Abbreviations".to_owned(),
             }))
             .collect()
     }

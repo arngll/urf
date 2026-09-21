@@ -24,8 +24,6 @@ use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 use unicode_width::UnicodeWidthChar;
 
-use crate::apps::session;
-
 /// Column width of a tab stop for visual echo accounting.
 const TAB_STOP: usize = 8;
 
@@ -71,6 +69,17 @@ impl std::error::Error for ReadError {}
 pub enum WriteError {
     /// The underlying transport disconnected.
     Disconnected,
+}
+
+/// Why a [`Tty`] read or write did not complete.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    #[error("disconnected")]
+    Disconnected,
+    #[error("line exceeds maximum length")]
+    LineTooLong,
+    #[error("the TTY answered {answered:?} when asked for {asked:?}")]
+    WrongMode { asked: Mode, answered: Mode },
 }
 
 impl std::fmt::Display for WriteError {
@@ -798,7 +807,7 @@ pub struct Tty {
 }
 
 impl Tty {
-    pub async fn flush(&self) -> Result<(), session::Error> {
+    pub async fn flush(&self) -> Result<(), Error> {
         self.writer.flush().await.map_err(map_write_err)
     }
 
@@ -824,7 +833,7 @@ impl Tty {
     }
 
     /// Sync TTY mode and echo to match `self.raw`.
-    async fn sync_mode(&mut self) -> Result<(), session::Error> {
+    async fn sync_mode(&mut self) -> Result<(), Error> {
         if self.raw != self.tty_raw {
             if self.raw {
                 self.writer.set_echo(None).await.map_err(map_write_err)?;
@@ -840,7 +849,7 @@ impl Tty {
 }
 
 impl Tty {
-    pub async fn read_line(&mut self) -> Result<Bytes, session::Error> {
+    pub async fn read_line(&mut self) -> Result<Bytes, Error> {
         self.raw = false;
         self.sync_mode().await?;
 
@@ -855,21 +864,21 @@ impl Tty {
         let result = self.reader.read(MAX_LINE).await.map_err(map_read_err)?;
         match result {
             Read::Line(bytes) => Ok(bytes),
-            Read::Raw(_) => Err(session::Error::Io("the TTY answered raw in cooked mode".into())),
+            Read::Raw(_) => Err(Error::WrongMode { asked: Mode::Cooked, answered: Mode::Raw }),
         }
     }
 
-    pub async fn send(&mut self, text: &str) -> Result<(), session::Error> {
+    pub async fn send(&mut self, text: &str) -> Result<(), Error> {
         self.sync_mode().await?;
         self.writer.write_str(text).await.map_err(map_write_err)
     }
 
-    pub async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), session::Error> {
+    pub async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.sync_mode().await?;
         self.writer.write(Bytes::copy_from_slice(bytes)).await.map_err(map_write_err)
     }
 
-    pub async fn read_raw_bytes(&mut self, buf: &mut [u8]) -> Result<usize, session::Error> {
+    pub async fn read_raw_bytes(&mut self, buf: &mut [u8]) -> Result<usize, Error> {
         self.raw = true;
         self.sync_mode().await?;
 
@@ -888,7 +897,7 @@ impl Tty {
                 buf[..bytes.len()].copy_from_slice(&bytes);
                 Ok(bytes.len())
             }
-            Read::Line(_) => Err(session::Error::Io("the TTY answered a line in raw mode".into())),
+            Read::Line(_) => Err(Error::WrongMode { asked: Mode::Raw, answered: Mode::Cooked }),
         }
     }
 
@@ -903,16 +912,16 @@ impl Tty {
     }
 }
 
-fn map_read_err(e: ReadError) -> session::Error {
+fn map_read_err(e: ReadError) -> Error {
     match e {
-        ReadError::Disconnected => session::Error::Disconnected,
-        ReadError::LineTooLong => session::Error::Io("line exceeds maximum length".into()),
+        ReadError::Disconnected => Error::Disconnected,
+        ReadError::LineTooLong => Error::LineTooLong,
     }
 }
 
-fn map_write_err(e: WriteError) -> session::Error {
+fn map_write_err(e: WriteError) -> Error {
     match e {
-        WriteError::Disconnected => session::Error::Disconnected,
+        WriteError::Disconnected => Error::Disconnected,
     }
 }
 

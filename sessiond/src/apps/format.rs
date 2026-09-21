@@ -215,11 +215,10 @@ impl ResponseFormat for command::MheardExtDisplay {
 impl ResponseFormat for command::StatsData {
     fn format(&self) -> String {
         let mut out = String::new();
-        if let Some(sys) = &self.system {
-            out.push_str(&format!("Uptime: {}\n", format_uptime(sys.uptime)));
-            out.push_str(&format!("Sessions: {}\n", sys.sessions));
-            out.push_str(&format!("Streams: {}\n", sys.streams));
-        }
+        let sys = &self.system;
+        out.push_str(&format!("Uptime: {}\n", format_uptime(sys.uptime)));
+        out.push_str(&format!("Sessions: {}\n", sys.sessions));
+        out.push_str(&format!("Streams: {}\n", sys.streams));
         out.push_str("Protocol engine: not attached\n");
         out
     }

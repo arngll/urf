@@ -61,10 +61,10 @@ pub struct WsIo {
 }
 
 impl session::Io for WsIo {
-    async fn read_line(&mut self) -> Result<String, session::Error>;
-    async fn send(&mut self, text: &str) -> Result<(), session::Error>;
-    async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), session::Error>;
-    async fn read_raw_bytes(&mut self, buf: &mut [u8]) -> Result<usize, session::Error>;
+    async fn read_line(&mut self) -> Result<String, tty::Error>;
+    async fn send(&mut self, text: &str) -> Result<(), tty::Error>;
+    async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), tty::Error>;
+    async fn read_raw_bytes(&mut self, buf: &mut [u8]) -> Result<usize, tty::Error>;
     fn set_raw(&mut self, raw: bool);
     fn unread(&mut self, bytes: &[u8]);
 }

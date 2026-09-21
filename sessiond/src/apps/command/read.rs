@@ -208,10 +208,7 @@ fn typed(
     };
     match read {
         Read::Literal(text) => {
-            let value = match ty {
-                ValueType::MsgList => ty.parse(&text),
-                ty => ty.parse(&text),
-            };
+            let value = ty.parse(&text);
             let value = value.ok_or_else(|| bad(ty.expected().to_owned(), text.clone()))?;
             if !check.holds(&value) {
                 return Err(bad(check.expected().unwrap_or_default(), text));

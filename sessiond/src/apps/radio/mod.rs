@@ -38,7 +38,7 @@ pub async fn handle_radio_session(
     protocol: Protocol,
     initial: session::mode::Next,
     proven: session::Proven,
-) -> Result<(), session::Error> {
+) {
     let state = session::State::from_key(remote, proven, node_id, session_key, &sessions);
 
     // Spawn TTY with radio network handle.
@@ -65,13 +65,11 @@ pub async fn handle_radio_session(
     let mut session = session::Session::new(io, state, maker, app_modes, initial);
 
     // Run the unified command/mode loop.
-    let _ = session.run().await;
+    session.run().await;
 
     // Tear down the link.
     let _ = session.tty.flush().await;
     adapter.disconnect();
-
-    Ok(())
 }
 
 #[cfg(test)]
@@ -167,8 +165,7 @@ mod tests {
                 Next::Abtp,
                 session::Proven::nothing(),
             )
-            .await
-            .unwrap();
+            .await;
         });
         (far, session, stored)
     }

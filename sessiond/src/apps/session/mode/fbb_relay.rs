@@ -20,8 +20,8 @@ use std::io;
 use std::time::Duration;
 
 use crate::apps::fbb_receive::{self, FbbIo};
-use crate::apps::session::{Error, State};
-use crate::apps::tty::Tty;
+use crate::apps::session::State;
+use crate::apps::tty::{self, Tty};
 use crate::mail::fbb::sid::SidFlags;
 
 use super::{MailHandles, Mode, Next};
@@ -55,7 +55,7 @@ impl FbbIo for Bridge<'_> {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, io::Error> {
         match tokio::time::timeout(self.idle, self.tty.read_raw_bytes(buf)).await {
             Ok(Ok(n)) => Ok(n),
-            Ok(Err(Error::Disconnected)) => Ok(0),
+            Ok(Err(tty::Error::Disconnected)) => Ok(0),
             Ok(Err(e)) => Err(io::Error::other(e.to_string())),
             Err(_elapsed) => Ok(0),
         }

@@ -85,12 +85,6 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-impl From<std::io::Error> for Error {
-    fn from(e: std::io::Error) -> Self {
-        Self::Io(e.to_string())
-    }
-}
-
 // ── Unified Session ────────────────────────────────────────────────
 
 /// Transport-agnostic session lifecycle wrapper.
@@ -140,7 +134,7 @@ impl Session {
     /// (`None`).  On transition, the current mode is suspended and the
     /// next mode is fetched from the cache (or created via the
     /// [`AppModes`](mode::AppModes) registry or [`Maker`](mode::Maker)).
-    pub async fn run(&mut self) -> Result<(), Error> {
+    pub async fn run(&mut self) {
         let mut cache = mode::Cache::new();
         let mut next = self.initial.clone();
         loop {
@@ -165,7 +159,7 @@ impl Session {
                 }
                 None => {
                     log::debug!("session loop: mode returned None → disconnecting");
-                    return Err(Error::Disconnected);
+                    return;
                 }
             }
         }
@@ -928,10 +922,9 @@ mod tests {
     async fn run_disconnect_command() {
         let mut io = MockIo::with_input(vec!["BYE"]);
         let mut session = make_session_parts(&mut io);
-        let result = session.run().await;
+        session.run().await;
         let output = io.take_output().await;
         assert!(output.iter().any(|s| s.contains("73 de noded")));
-        assert!(matches!(result, Err(Error::Disconnected)));
     }
 
     #[tokio::test]
@@ -962,12 +955,11 @@ mod tests {
     async fn run_multiple_commands() {
         let mut io = MockIo::with_input(vec!["PORTS", "NODES", "BYE"]);
         let mut session = make_session_parts(&mut io);
-        let result = session.run().await;
+        session.run().await;
         let output = io.take_output().await;
         assert!(output.contains(&"No ports \u{2014} protocol engine not attached\n".to_owned()));
         assert!(output.contains(&"No nodes \u{2014} protocol engine not attached\n".to_owned()));
         assert!(output.iter().any(|s| s.contains("73 de noded")));
-        assert!(matches!(result, Err(Error::Disconnected)));
     }
 
     // ── BBS mode tests ──────────────────────────────────────────────
@@ -1072,12 +1064,8 @@ mod tests {
             "FF\r",            // nothing to propose, as a raw wire line
         ]);
         let mut session = make_bbs_session(&mut io);
-        let result = session.run().await;
+        session.run().await;
 
-        assert!(
-            matches!(result, Err(Error::Disconnected)),
-            "expected disconnect once the partner had nothing to propose, got: {result:?}"
-        );
         let output = io.take_output().await;
         let sid_at = output.iter().position(|s| s.contains("[noded-")).expect("our SID goes out");
         assert_eq!(output[sid_at + 1], "W1AW BBS>\n", "the prompt follows the SID: {output:?}");
@@ -1114,7 +1102,7 @@ mod tests {
     async fn session_survives_gateway_abort() {
         let mut io = MockIo::with_input(vec!["C G8BPQ", "/B", "BYE"]);
         let mut session = make_session_parts(&mut io);
-        let result = session.run().await;
+        session.run().await;
 
         let output = io.take_output().await;
         // The session should survive the gateway abort and reach the
@@ -1123,7 +1111,6 @@ mod tests {
             output.iter().any(|s| s.contains("73 de noded")),
             "session should survive gateway abort and process BYE: {output:?}",
         );
-        assert!(matches!(result, Err(Error::Disconnected)));
     }
 
     /// Session survives a failed connect and issues multiple
@@ -1136,7 +1123,7 @@ mod tests {
     async fn session_survives_gateway_abort_then_commands() {
         let mut io = MockIo::with_input(vec!["C G8BPQ", "PORTS", "BYE"]);
         let mut session = make_session_parts(&mut io);
-        let result = session.run().await;
+        session.run().await;
 
         let output = io.take_output().await;
         assert!(
@@ -1151,6 +1138,5 @@ mod tests {
             output.iter().any(|s| s.contains("73 de noded")),
             "session should process BYE after gateway abort: {output:?}",
         );
-        assert!(matches!(result, Err(Error::Disconnected)));
     }
 }

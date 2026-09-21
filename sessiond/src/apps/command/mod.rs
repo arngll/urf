@@ -150,7 +150,7 @@ pub struct AprsStation {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatsData {
     /// System-level statistics.
-    pub system: Option<SystemStats>,
+    pub system: SystemStats,
 }
 
 /// System-wide statistics.
@@ -275,19 +275,4 @@ impl PartialEq for MheardExtDisplay {
             && self.tz.iana_name() == other.tz.iana_name()
             && self.verbose == other.verbose
     }
-}
-
-/// Wrapper for AXIP heard entries, distinguishing them from the standard
-/// MHeard list for formatting purposes.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AxMheardList(pub Vec<MheardEntry>);
-
-#[cfg(test)]
-mod tests {
-
-    // ── PortParam ────────────────────────────────────────────
-
-    // ── PortParamSet ─────────────────────────────────────────
-
-    // ── LinkDirection / LinkType Display ──────────────────────
 }

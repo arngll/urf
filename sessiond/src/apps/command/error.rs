@@ -20,18 +20,6 @@ impl fmt::Display for WpDisabled {
 
 impl std::error::Error for WpDisabled {}
 
-/// APRS subsystem is not configured.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AprsDisabled;
-
-impl fmt::Display for AprsDisabled {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "APRS is not enabled")
-    }
-}
-
-impl std::error::Error for AprsDisabled {}
-
 /// Mail/BBS application is not enabled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailDisabled;
@@ -47,7 +35,6 @@ impl std::error::Error for MailDisabled {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    // ── Display impls ────────────────────────────────────────
 
     #[test]
     fn wp_disabled_display() {
@@ -55,16 +42,7 @@ mod tests {
     }
 
     #[test]
-    fn aprs_disabled_display() {
-        assert_eq!(AprsDisabled.to_string(), "APRS is not enabled");
-    }
-
-    #[test]
     fn mail_disabled_display() {
         assert_eq!(MailDisabled.to_string(), "Mail/BBS is not enabled");
     }
-
-    // ── From impls ───────────────────────────────────────────
-
-    // ── Error trait ──────────────────────────────────────────
 }

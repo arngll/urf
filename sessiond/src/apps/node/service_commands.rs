@@ -49,11 +49,6 @@ fn text(text: String) -> Result<Evaluated, Diagnostic> {
     Ok(Evaluated::value(Value::Text(text)))
 }
 
-fn nothing_read(operation: &str) -> Result<(), Diagnostic> {
-    let _ = operation;
-    Ok(())
-}
-
 fn unknown(operation: &str) -> Diagnostic {
     Diagnostic::Unknown(operation.to_owned())
 }
@@ -127,7 +122,6 @@ impl Bound for CmsCommands {
     }
 
     fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
-        nothing_read(operation)?;
         match operation {
             "cms" => Ok(Self::Cms),
             "flmsg" => Ok(Self::Flmsg),

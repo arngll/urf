@@ -133,7 +133,6 @@ impl Router for ServiceRouter {
             &user,
             info.protocol,
             self.maker.station(),
-            self.maker.engine().connector.as_ref(),
         ) else {
             log::warn!("{user} called {}: the service has no port to call on", info.local);
             adapter.disconnect();
@@ -223,7 +222,6 @@ fn mode_for(
     user: &station::Id,
     protocol: Protocol,
     station: &crate::apps::session::mode::StationView,
-    _connector: &dyn crate::core::transport::Connector,
 ) -> Option<Next> {
     use crate::core::transport::Endpoint;
     use crate::types::config::services::GatewayCall;

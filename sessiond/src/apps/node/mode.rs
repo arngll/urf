@@ -14,10 +14,10 @@
 //! the session machinery reaches them only through the
 //! [`AppModes`](crate::apps::session::mode::AppModes) registry.
 
+use crate::apps::session::State;
 use crate::apps::session::mode::{
     AppModeFactory, AppModeFuture, EngineHandles, Mode, Next, StationView,
 };
-use crate::apps::session::{Error, State};
 use crate::apps::tty::Tty;
 use crate::apps::{ServiceHandles, StoreHandles};
 
@@ -172,18 +172,6 @@ impl NodeMode {
         Self { ui, ctext, resumed: false }
     }
 
-    /// Read a line with idle-timeout enforcement.
-    async fn read_line(tty: &mut Tty, state: &State) -> Result<String, Error> {
-        let deadline = state.remaining_idle_time();
-        match tokio::time::timeout(deadline, tty.read_line()).await {
-            Ok(result) => result.map(|line| String::from_utf8_lossy(&line).into_owned()),
-            Err(_elapsed) => {
-                let _ = tty.send("Timeout\n").await;
-                Err(Error::IdleTimeout)
-            }
-        }
-    }
-
     /// The interactive node command loop.
     ///
     /// Reads lines, dispatches through the text UI, and sends
@@ -208,13 +196,19 @@ impl NodeMode {
     }
 
     async fn next_line(tty: &mut Tty, state: &mut State) -> Option<String> {
-        match Self::read_line(tty, state).await {
-            Ok(line) => {
+        let deadline = state.remaining_idle_time();
+        match tokio::time::timeout(deadline, tty.read_line()).await {
+            Ok(Ok(line)) => {
                 state.touch();
-                Some(line)
+                Some(String::from_utf8_lossy(&line).into_owned())
             }
-            Err(e) => {
-                log::debug!("node command_loop: read_line error: {e} → None");
+            Ok(Err(e)) => {
+                log::debug!("node command loop: {e}");
+                None
+            }
+            Err(_elapsed) => {
+                let _ = tty.send("Timeout\n").await;
+                log::debug!("node command loop: idle timeout");
                 None
             }
         }

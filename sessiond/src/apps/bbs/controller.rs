@@ -283,25 +283,11 @@ impl Bbs {
         }
     }
 
-    pub fn list_all(&mut self, limit: usize) -> Result<Vec<message::Header>, StoreError> {
-        let which = if limit > 0 {
-            message::Selection::Last(limit, Box::new(message::Selection::All))
-        } else {
-            message::Selection::All
-        };
-        self.list(&which)
-    }
-
     /// The messages `which` selects, listed: NEW is what follows.
     pub fn list(&mut self, which: &message::Selection) -> Result<Vec<message::Header>, StoreError> {
         let headers = self.select(which)?;
         self.listed(&headers);
         Ok(headers)
-    }
-
-    /// List personal messages for the current user.
-    pub fn list_mine(&mut self) -> Result<Vec<message::Header>, StoreError> {
-        self.list(&message::Selection::Mine)
     }
 
     /// Read a message by ID.
@@ -353,18 +339,6 @@ impl Bbs {
         self.messages.message_count()
     }
 
-    /// List new messages since the last list operation.
-    pub fn list_new(&mut self) -> Result<Vec<message::Header>, StoreError> {
-        self.list(&message::Selection::New)
-    }
-
-    /// List bulletin messages, optionally filtered by category.
-    pub fn list_bulletins(&mut self, category: &str) -> Result<Vec<message::Header>, StoreError> {
-        let category = (!category.is_empty()).then(|| category.to_ascii_uppercase());
-        self.list(&message::Selection::Bulletins(category))
-    }
-
-    /// List messages from a specific callsign.
     pub fn known(&self, operator: &station::Callsign) -> Result<Option<Known>, StoreError> {
         if let Some(profile) = self.profiles.get(operator)?
             && !profile.is_blank()
@@ -376,10 +350,6 @@ impl Bbs {
 
     pub fn white_pages_enabled(&self) -> bool {
         self.wp.enabled().unwrap_or(false)
-    }
-
-    pub fn white_pages(&self, call: &str) -> Result<Option<wp::Record>, StoreError> {
-        self.wp.lookup(&call.to_ascii_uppercase())
     }
 
     pub fn known_by(&self, query: &crate::store::Query) -> Result<Vec<Known>, StoreError> {
@@ -402,38 +372,6 @@ impl Bbs {
             *counts.entry(header.to.to_ascii_uppercase()).or_default() += 1;
         }
         Ok(counts.into_iter().collect())
-    }
-
-    pub fn list_from(&mut self, call: &str) -> Result<Vec<message::Header>, StoreError> {
-        self.list(&message::Selection::From(call.to_ascii_uppercase()))
-    }
-
-    /// List messages to a specific callsign.
-    pub fn list_to(&mut self, call: &str) -> Result<Vec<message::Header>, StoreError> {
-        self.list(&message::Selection::To(call.to_ascii_uppercase()))
-    }
-
-    /// List messages at a specific BBS.
-    pub fn list_at_bbs(&mut self, bbs: &str) -> Result<Vec<message::Header>, StoreError> {
-        self.list(&message::Selection::At(bbs.to_ascii_uppercase()))
-    }
-
-    /// List messages by status character (K=killed, H=held, F=forwarded, N=new).
-    pub fn list_by_status(&mut self, status: char) -> Result<Vec<message::Header>, StoreError> {
-        let target = message::Status::from_char(status);
-        let mut headers: Vec<_> = self
-            .messages
-            .all_headers()?
-            .into_iter()
-            .filter(|h| target == Some(h.status()))
-            .rev()
-            .take(100)
-            .collect();
-        headers.reverse();
-        if let Some(last) = headers.last() {
-            self.last_listed = last.id;
-        }
-        Ok(headers)
     }
 
     /// Create a new message and offer it to the forward partners it is
@@ -860,7 +798,7 @@ mod tests {
     #[tokio::test]
     async fn list_all_empty() {
         let (mut bbs, _) = test_bbs("N7LEM");
-        let headers = bbs.list_all(0).unwrap();
+        let headers = bbs.list(&message::Selection::All).unwrap();
         assert!(headers.is_empty());
     }
 
@@ -870,7 +808,7 @@ mod tests {
         seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hello", "hi");
         seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", "Weather", "wx");
 
-        let headers = bbs.list_all(0).unwrap();
+        let headers = bbs.list(&message::Selection::All).unwrap();
         assert_eq!(headers.len(), 2);
     }
 
@@ -888,7 +826,8 @@ mod tests {
                 "body",
             );
         }
-        let headers = bbs.list_all(3).unwrap();
+        let headers =
+            bbs.list(&message::Selection::Last(3, Box::new(message::Selection::All))).unwrap();
         assert_eq!(headers.len(), 3);
         // Should return the LAST 3.
         assert_eq!(headers[0].subject, "msg 2");
@@ -902,7 +841,7 @@ mod tests {
         seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "For me", "hi");
         seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Not mine", "hi");
 
-        let headers = bbs.list_mine().unwrap();
+        let headers = bbs.list(&message::Selection::Mine).unwrap();
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].subject, "For me");
     }
@@ -913,7 +852,7 @@ mod tests {
         seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "For me", "hi");
         seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Not mine", "hi");
 
-        let headers = bbs.list_mine().unwrap();
+        let headers = bbs.list(&message::Selection::Mine).unwrap();
         assert_eq!(
             headers.iter().map(|h| h.subject.as_str()).collect::<Vec<_>>(),
             ["For me"],
@@ -960,10 +899,19 @@ mod tests {
         let subjects = |headers: Vec<message::Header>| {
             headers.into_iter().map(|h| h.subject).collect::<Vec<_>>()
         };
-        assert_eq!(subjects(bbs.list_all(0).unwrap()), ["Mine out", "Mine in", "Weather"]);
-        assert_eq!(subjects(bbs.list_to("K1ABC").unwrap()), ["Mine out"]);
-        assert_eq!(subjects(bbs.list_from("W1AW").unwrap()), ["Mine in", "Weather"]);
-        assert_eq!(subjects(bbs.list_at_bbs("WW").unwrap()), ["Weather"]);
+        assert_eq!(
+            subjects(bbs.list(&message::Selection::All).unwrap()),
+            ["Mine out", "Mine in", "Weather"]
+        );
+        assert_eq!(
+            subjects(bbs.list(&message::Selection::To("K1ABC".into())).unwrap()),
+            ["Mine out"]
+        );
+        assert_eq!(
+            subjects(bbs.list(&message::Selection::From("W1AW".into())).unwrap()),
+            ["Mine in", "Weather"]
+        );
+        assert_eq!(subjects(bbs.list(&message::Selection::At("WW".into())).unwrap()), ["Weather"]);
     }
 
     #[tokio::test]
@@ -974,8 +922,8 @@ mod tests {
 
         let Read::Message(content) = bbs.read(theirs).unwrap() else { panic!() };
         assert_eq!(content.body, "secret");
-        assert_eq!(bbs.list_all(0).unwrap().len(), 1);
-        assert_eq!(bbs.list_to("K1ABC").unwrap().len(), 1);
+        assert_eq!(bbs.list(&message::Selection::All).unwrap().len(), 1);
+        assert_eq!(bbs.list(&message::Selection::To("K1ABC".into())).unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -1162,7 +1110,7 @@ mod tests {
         seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", "Rain", "body");
         seed_message(&store, message::Type::Bulletin, "W1AW", "DX", "", "DX spot", "body");
 
-        let headers = bbs.list_bulletins("WX").unwrap();
+        let headers = bbs.list(&message::Selection::Bulletins(Some("WX".into()))).unwrap();
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].subject, "Rain");
     }
@@ -1175,7 +1123,7 @@ mod tests {
         seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "From W1AW", "body");
         seed_message(&store, message::Type::Personal, "K1ABC", "N7LEM", "", "From K1ABC", "body");
 
-        let headers = bbs.list_from("W1AW").unwrap();
+        let headers = bbs.list(&message::Selection::From("W1AW".into())).unwrap();
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].from, "W1AW");
     }
@@ -1188,7 +1136,7 @@ mod tests {
         seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "To me", "body");
         seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "To them", "body");
 
-        let headers = bbs.list_to("N7LEM").unwrap();
+        let headers = bbs.list(&message::Selection::To("N7LEM".into())).unwrap();
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].subject, "To me");
     }
@@ -1201,7 +1149,7 @@ mod tests {
         seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "NOAM", "At NOAM", "body");
         seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "EUR", "At EUR", "body");
 
-        let headers = bbs.list_at_bbs("NOAM").unwrap();
+        let headers = bbs.list(&message::Selection::At("NOAM".into())).unwrap();
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].subject, "At NOAM");
     }
@@ -1367,8 +1315,8 @@ mod tests {
 
         let calls =
             |found: Vec<Known>| -> Vec<String> { found.into_iter().map(|k| k.call).collect() };
-        assert_eq!(bbs.white_pages("k1abc").unwrap().unwrap().first_zip, "06111");
-        assert!(bbs.white_pages("NOBODY").unwrap().is_none());
+        assert_eq!(bbs.wp.lookup("K1ABC").unwrap().unwrap().first_zip, "06111");
+        assert!(bbs.wp.lookup("NOBODY").unwrap().is_none());
         assert_eq!(
             calls(bbs.known_by(&Query::HomeBbs("W1AW.CT.USA.NOAM".into())).unwrap()),
             ["K1ABC", "N7LEM"],

@@ -9,8 +9,6 @@
 //! into an ordered dispatch chain where the first parser to handle a
 //! command wins.
 
-use std::borrow::Cow;
-
 use async_trait::async_trait;
 
 use super::text_ui::Response;
@@ -62,26 +60,11 @@ pub trait CommandParser: Send {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelpEntry {
     /// The command keyword (e.g., `"NODES"`).
-    pub command: Cow<'static, str>,
+    pub command: String,
     /// Short description (e.g., `"NET/ROM routing table"`).
-    pub description: Cow<'static, str>,
+    pub description: String,
     /// Category for grouping (e.g., `"NET/ROM"`).
-    pub category: Cow<'static, str>,
-}
-
-impl HelpEntry {
-    /// Create a new help entry.
-    pub const fn new(
-        command: &'static str,
-        description: &'static str,
-        category: &'static str,
-    ) -> Self {
-        Self {
-            command: Cow::Borrowed(command),
-            description: Cow::Borrowed(description),
-            category: Cow::Borrowed(category),
-        }
-    }
+    pub category: String,
 }
 
 /// A composed command parser built from a stack of sub-parsers.
@@ -855,14 +838,6 @@ mod tests {
                 ("Abbreviations", "SN"),
             ]
         );
-    }
-
-    #[test]
-    fn help_entry_constructor() {
-        let entry = HelpEntry::new("NODES", "NET/ROM routing table", "NET/ROM");
-        assert_eq!(entry.command, "NODES");
-        assert_eq!(entry.description, "NET/ROM routing table");
-        assert_eq!(entry.category, "NET/ROM");
     }
 
     #[test]

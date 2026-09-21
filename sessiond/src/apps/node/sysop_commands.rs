@@ -107,15 +107,15 @@ impl Bound for SysopCommands {
         SIGNATURES
     }
 
-    fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+    fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
             "ctext" => Ok(Self::ConnectText),
             "monitor-to-file" => Ok(Self::MonitorToFile),
             "maint" => Ok(Self::Maintenance),
             "fwdstat" => Ok(Self::ForwardStats),
             "send" => Ok(Self::Say {
-                which: usize::try_from(_bound.int("session")?).unwrap_or(0),
-                text: _bound.text("text")?,
+                which: usize::try_from(bound.int("session")?).unwrap_or(0),
+                text: bound.text("text")?,
             }),
             other => Err(Diagnostic::Unknown(other.to_owned())),
         }

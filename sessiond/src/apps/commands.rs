@@ -145,14 +145,9 @@ pub fn cmd_wp(
     }))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn cmd_stats(uptime: SignedDuration, sessions: &SessionsView) -> StatsData {
     StatsData {
-        system: Some(SystemStats {
-            uptime,
-            sessions: sessions.len(),
-            streams: sessions.stream_count(),
-        }),
+        system: SystemStats { uptime, sessions: sessions.len(), streams: sessions.stream_count() },
     }
 }
 
@@ -162,7 +157,6 @@ pub fn query_users(sessions: &SessionsView) -> crate::apps::command::UsersData {
 }
 
 /// DUMP command -- returns a diagnostic dump of node state.
-#[allow(clippy::too_many_arguments)]
 pub fn cmd_dump(
     node_id: &station::Id,
     alias: &str,
