@@ -113,6 +113,18 @@ pub enum LinkMessage {
     Handshake(String),
 }
 
+impl From<&Frame> for LinkMessage {
+    fn from(frame: &Frame) -> Self {
+        Self::Frame(frame.clone())
+    }
+}
+
+impl From<&str> for LinkMessage {
+    fn from(text: &str) -> Self {
+        Self::Handshake(text.to_string())
+    }
+}
+
 impl LinkMessage {
     /// Encode this message to wire format (with trailing `\r`).
     pub fn encode(&self) -> Vec<u8> {

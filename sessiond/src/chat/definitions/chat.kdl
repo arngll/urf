@@ -12,7 +12,7 @@ command "j*oin" category="Chat" help="Join a topic, or list them" bind="topic" r
 }
 command "s*end" category="Chat" help="Send a private message" returns="text" {
     args {
-        param "call" type="word"
+        param "call" type="station"
         param "text" type="text"
     }
 }

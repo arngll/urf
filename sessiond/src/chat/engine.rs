@@ -104,7 +104,7 @@ struct DupEntry {
 pub enum ChatCommands {
     Topic(String),
     Users,
-    Send(String, String),
+    Send(station::Id, String),
     Name(String),
     Qth(String),
     Echo,
@@ -130,7 +130,7 @@ const SIGNATURES: &[Signature] = &[
     Signature {
         operation: "send",
         params: &[
-            Reads::required("call", ValueType::Word),
+            Reads::required("call", ValueType::Station),
             Reads::required("text", ValueType::Text),
         ],
         quals: &[],
@@ -180,7 +180,7 @@ impl Bound for ChatCommands {
         Ok(match operation {
             "topic" => Self::Topic(word("topic")?),
             "users" => Self::Users,
-            "send" => Self::Send(bound.word("call")?, bound.text("text")?),
+            "send" => Self::Send(bound.station("call")?, bound.text("text")?),
             "name" => Self::Name(text("name")?),
             "qth" => Self::Qth(text("qth")?),
             "echo" => Self::Echo,
@@ -202,17 +202,17 @@ impl Bound for ChatCommands {
 pub struct Engine {
     config: Config,
 
-    /// All known users, keyed by "CALL@NODE".
-    users: HashMap<String, User>,
-    /// All known remote nodes, keyed by node callsign.
-    nodes: HashMap<String, Node>,
+    /// All known users, keyed by (id, node).
+    users: HashMap<(station::Id, station::Id), User>,
+    /// All known remote nodes, keyed by node id.
+    nodes: HashMap<station::Id, Node>,
     /// Chat links (parallel to config.links).
     links: Vec<Link>,
     /// Whether /F asked for the link tasks to be woken.
     wake_links: bool,
 
-    /// Local user output channels, keyed by UserId.
-    local_users: HashMap<UserId, mpsc::Sender<String>>,
+    /// Local users' ids and output channels, keyed by UserId.
+    local_users: HashMap<UserId, (station::Id, mpsc::Sender<String>)>,
     /// Next local user ID.
     next_user_id: u32,
 
@@ -301,12 +301,11 @@ impl Engine {
         id: station::Id,
         name: &str,
         tx: mpsc::Sender<String>,
-    ) -> Result<(UserId, String), String> {
+    ) -> (UserId, String) {
         let user_id = UserId(self.next_user_id);
         self.next_user_id += 1;
 
         let node_id = self.config.node_id.clone();
-        let user_key = format!("{id}@{node_id}");
 
         let user = User {
             id: id.clone(),
@@ -319,8 +318,8 @@ impl Engine {
             local: Some(user_id),
         };
 
-        self.users.insert(user_key, user);
-        self.local_users.insert(user_id, tx);
+        self.users.insert((id.clone(), node_id.clone()), user);
+        self.local_users.insert(user_id, (id.clone(), tx));
 
         // Broadcast join
         let msg = Message {
@@ -347,31 +346,22 @@ impl Engine {
             welcome.push_str(&user_list);
         }
 
-        Ok((user_id, welcome))
+        (user_id, welcome)
     }
 
     /// Local user leaves chat. Broadcasts Leave to all links.
     pub fn user_logout(&mut self, user_id: UserId) {
-        // Find the user
-        let user_info: Option<(String, station::Id, String, Topic)> = self
-            .users
-            .iter()
-            .find(|(_, u)| u.local == Some(user_id))
-            .map(|(k, u)| (k.clone(), u.id.clone(), u.name.clone(), u.topic.clone()));
-
-        if let Some((key, id, name, topic)) = user_info {
-            let node_id = self.config.node_id.clone();
+        let Some((id, _)) = self.local_users.remove(&user_id) else { return };
+        let node_id = self.config.node_id.clone();
+        if let Some(user) = self.users.remove(&(id.clone(), node_id.clone())) {
             let msg = Message {
                 origin: id,
                 node: node_id,
-                topic,
-                body: MessageBody::Leave { name, qth: String::new() },
+                topic: user.topic,
+                body: MessageBody::Leave { name: user.name, qth: String::new() },
             };
             self.publish_message(&msg, None);
-            self.users.remove(&key);
         }
-
-        self.local_users.remove(&user_id);
     }
 
     /// Local user sends a line. Returns Some(text) for commands with direct response.
@@ -387,9 +377,9 @@ impl Engine {
         }
 
         // Regular chat message — broadcast to topic
-        let (id, node_id, topic) = match self.find_local_user(user_id) {
-            Some((_, u)) => (u.id.clone(), u.node.clone(), u.topic.clone()),
-            None => return None,
+        let (id, node_id, topic) = {
+            let u = self.find_local_user(user_id)?;
+            (u.id.clone(), u.node.clone(), u.topic.clone())
         };
 
         // Duplicate suppression
@@ -407,7 +397,7 @@ impl Engine {
         self.publish_message(&msg, None);
 
         // Echo to sender if echo enabled
-        if let Some((_, user)) = self.find_local_user(user_id)
+        if let Some(user) = self.find_local_user(user_id)
             && user.prefs.echo
         {
             let _ = self.send_to_local_user(user_id, &msg.format_display());
@@ -432,13 +422,13 @@ impl Engine {
         match command {
             ChatCommands::Topic(topic) => Some(self.cmd_topic(user_id, &topic)),
             ChatCommands::Users => Some(self.cmd_users(user_id)),
-            ChatCommands::Send(to, text) => Some(self.cmd_send(user_id, &format!("{to} {text}"))),
+            ChatCommands::Send(to, text) => Some(self.cmd_send(user_id, &to, &text)),
             ChatCommands::Name(name) => Some(self.cmd_name(user_id, &name)),
             ChatCommands::Qth(qth) => Some(self.cmd_qth(user_id, &qth)),
-            ChatCommands::Echo => Some(self.cmd_echo(user_id)),
-            ChatCommands::Alert => Some(self.cmd_alert(user_id)),
-            ChatCommands::ShowNames => Some(self.cmd_show_names(user_id)),
-            ChatCommands::Time => Some(self.cmd_show_time(user_id)),
+            ChatCommands::Echo => Some(self.toggle(user_id, |p| &mut p.echo, "Echo")),
+            ChatCommands::Alert => Some(self.toggle(user_id, |p| &mut p.bells, "Bells")),
+            ChatCommands::ShowNames => Some(self.toggle(user_id, |p| &mut p.names, "Show Names")),
+            ChatCommands::Time => Some(self.toggle(user_id, |p| &mut p.times, "Show Time")),
             ChatCommands::Known => Some(self.cmd_known_nodes()),
             ChatCommands::Ports => Some(self.cmd_ports()),
             ChatCommands::History(minutes) => Some(self.cmd_history(&minutes)),
@@ -461,7 +451,7 @@ impl Engine {
         let old_topic;
         let id;
         let new_topic = Topic::new(args);
-        if let Some((_key, user)) = self.find_local_user_mut(user_id) {
+        if let Some(user) = self.find_local_user_mut(user_id) {
             old_topic = user.topic.clone();
             id = user.id.clone();
             user.topic = new_topic.clone();
@@ -495,65 +485,49 @@ impl Engine {
     }
 
     fn cmd_users(&self, user_id: UserId) -> String {
-        let topic = self.find_local_user(user_id).map(|(_, u)| u.topic.clone()).unwrap_or_default();
+        let topic = self.find_local_user(user_id).map(|u| u.topic.clone()).unwrap_or_default();
 
         let mut out = format!("Users in topic {topic}:\n");
         out.push_str(&self.list_users_in_topic(&topic));
         out
     }
 
-    fn cmd_send(&mut self, user_id: UserId, args: &str) -> String {
-        let parts: Vec<&str> = args.splitn(2, ' ').collect();
-        if parts.len() < 2 {
-            return "Usage: /S <callsign> <message>\n".to_string();
-        }
-        let target_id = match station::Id::parse(parts[0]) {
-            Ok(id) => id,
-            Err(_) => return format!("Invalid callsign: {}\n", parts[0]),
+    fn cmd_send(&mut self, user_id: UserId, to: &station::Id, text: &str) -> String {
+        let Some(from_id) = self.find_local_user(user_id).map(|u| u.id.clone()) else {
+            return "Not connected to chat\n".to_string();
         };
-        let text = parts[1];
-
-        let from_id = match self.find_local_user(user_id) {
-            Some((_, u)) => u.id.clone(),
-            None => return "Not connected to chat\n".to_string(),
+        let Some((target_node, target_local)) =
+            self.users.values().find(|u| u.id == *to).map(|u| (u.node.clone(), u.local))
+        else {
+            return format!("User {to} not found\n");
         };
-
-        let target_key = self.users.iter().find(|(_, u)| u.id == target_id).map(|(k, _)| k.clone());
-
-        match target_key {
-            Some(key) => {
-                let node_id = self.config.node_id.clone();
-                let msg = Message {
-                    origin: from_id,
-                    node: node_id.clone(),
-                    topic: Topic::default(),
-                    body: MessageBody::Private { dst: target_id.clone(), text: text.to_string() },
-                };
-
-                let target_user = &self.users[&key];
-                if target_user.node == node_id {
-                    // Local user — deliver directly
-                    if let Some(local) = target_user.local {
-                        let _ = self.send_to_local_user(local, &msg.format_display());
-                    }
-                } else {
-                    // Remote user — send via link
-                    self.send_to_all_links(None, &Frame::from(&msg));
-                }
-                format!("Private to {target_id}: {text}\n")
+        let node_id = self.config.node_id.clone();
+        let msg = Message {
+            origin: from_id,
+            node: node_id.clone(),
+            topic: Topic::default(),
+            body: MessageBody::Private { dst: to.clone(), text: text.to_string() },
+        };
+        if target_node == node_id {
+            // Local user — deliver directly
+            if let Some(local) = target_local {
+                let _ = self.send_to_local_user(local, &msg.format_display());
             }
-            None => format!("User {target_id} not found\n"),
+        } else {
+            // Remote user — send via link
+            self.send_to_all_links(None, &Frame::from(&msg));
         }
+        format!("Private to {to}: {text}\n")
     }
 
     fn cmd_name(&mut self, user_id: UserId, args: &str) -> String {
         if args.is_empty() {
             return match self.find_local_user(user_id) {
-                Some((_, u)) => format!("Name: {}\n", u.name),
+                Some(u) => format!("Name: {}\n", u.name),
                 None => "Not connected to chat\n".to_string(),
             };
         }
-        if let Some((_, user)) = self.find_local_user_mut(user_id) {
+        if let Some(user) = self.find_local_user_mut(user_id) {
             user.name = args.to_string();
         }
         format!("Name set to: {args}\n")
@@ -562,50 +536,28 @@ impl Engine {
     fn cmd_qth(&mut self, user_id: UserId, args: &str) -> String {
         if args.is_empty() {
             return match self.find_local_user(user_id) {
-                Some((_, u)) => format!("QTH: {}\n", u.qth),
+                Some(u) => format!("QTH: {}\n", u.qth),
                 None => "Not connected to chat\n".to_string(),
             };
         }
-        if let Some((_, user)) = self.find_local_user_mut(user_id) {
+        if let Some(user) = self.find_local_user_mut(user_id) {
             user.qth = args.to_string();
         }
         format!("QTH set to: {args}\n")
     }
 
-    fn cmd_echo(&mut self, user_id: UserId) -> String {
-        if let Some((_, user)) = self.find_local_user_mut(user_id) {
-            user.prefs.echo = !user.prefs.echo;
-            let state = if user.prefs.echo { "ON" } else { "OFF" };
-            return format!("Echo: {state}\n");
-        }
-        "Not connected to chat\n".to_string()
-    }
-
-    fn cmd_alert(&mut self, user_id: UserId) -> String {
-        if let Some((_, user)) = self.find_local_user_mut(user_id) {
-            user.prefs.bells = !user.prefs.bells;
-            let state = if user.prefs.bells { "ON" } else { "OFF" };
-            return format!("Bells: {state}\n");
-        }
-        "Not connected to chat\n".to_string()
-    }
-
-    fn cmd_show_names(&mut self, user_id: UserId) -> String {
-        if let Some((_, user)) = self.find_local_user_mut(user_id) {
-            user.prefs.names = !user.prefs.names;
-            let state = if user.prefs.names { "ON" } else { "OFF" };
-            return format!("Show Names: {state}\n");
-        }
-        "Not connected to chat\n".to_string()
-    }
-
-    fn cmd_show_time(&mut self, user_id: UserId) -> String {
-        if let Some((_, user)) = self.find_local_user_mut(user_id) {
-            user.prefs.times = !user.prefs.times;
-            let state = if user.prefs.times { "ON" } else { "OFF" };
-            return format!("Show Time: {state}\n");
-        }
-        "Not connected to chat\n".to_string()
+    fn toggle(
+        &mut self,
+        user_id: UserId,
+        pick: fn(&mut Preferences) -> &mut bool,
+        label: &str,
+    ) -> String {
+        let Some(user) = self.find_local_user_mut(user_id) else {
+            return "Not connected to chat\n".to_string();
+        };
+        let flag = pick(&mut user.prefs);
+        *flag = !*flag;
+        format!("{label}: {}\n", if *flag { "ON" } else { "OFF" })
     }
 
     fn cmd_known_nodes(&self) -> String {
@@ -712,7 +664,7 @@ impl Engine {
             link.last_heard = Instant::now();
 
             // Send *RTL handshake
-            self.send_handshake_to_link(link_id, "*RTL");
+            self.send_to_link(link_id, "*RTL");
         }
     }
 
@@ -722,30 +674,12 @@ impl Engine {
             self.find_link(link_id).map(|l| self.config.links[l.config_index].id.clone());
 
         if let Some(cfg_id) = link_cfg_id {
-            let cfg_id_str = cfg_id.to_string();
-
-            // Remove remote users that came through this node
-            let to_remove: Vec<String> = self
-                .users
-                .iter()
-                .filter(|(_, u)| u.node == cfg_id)
-                .map(|(k, _)| k.clone())
-                .collect();
-
-            for key in &to_remove {
-                let id = self.users[key].id.clone();
-                let msg = format!("*** {id} has left (link lost)\n");
-                let topic = self.users[key].topic.clone();
-                self.text_tell_topic(&topic, &id, &msg);
-                self.users.remove(key);
-            }
-
-            // Remove remote node
-            self.nodes.remove(&cfg_id_str);
+            self.forget_node_users(&cfg_id, "link lost");
+            self.nodes.remove(&cfg_id);
 
             // Broadcast unlink to other links
             let node_str = self.config.node_id.to_string();
-            let frame = protocol::frame_node_unlink(&node_str, &cfg_id_str);
+            let frame = protocol::frame_node_unlink(&node_str, &cfg_id.to_string());
             self.send_to_all_links(Some(link_id), &frame);
         }
 
@@ -757,15 +691,23 @@ impl Engine {
 
     /// Process incoming *RTL handshake from a link.
     fn handle_rtl(&mut self, link_id: LinkId) {
-        self.send_handshake_to_link(link_id, "OK");
+        self.send_to_link(link_id, "OK");
         let greeted = self.find_link(link_id).is_some_and(|link| link.life.has_greeted());
+        if !greeted {
+            self.send_to_link(link_id, "*RTL");
+        }
+        self.linked(link_id);
+    }
+
+    /// Process OK response to our *RTL. Transition to Linked.
+    fn handle_ok(&mut self, link_id: LinkId) {
+        self.linked(link_id);
+    }
+
+    fn linked(&mut self, link_id: LinkId) {
         if let Some(link) = self.find_link_mut(link_id) {
             link.life = link.life.answered();
             link.last_heard = Instant::now();
-        }
-
-        if !greeted {
-            self.send_handshake_to_link(link_id, "*RTL");
         }
 
         // Exchange state
@@ -778,11 +720,10 @@ impl Engine {
                 (cfg.id.clone(), cfg.alias.clone())
             })
             .unwrap_or_else(|| (self.config.node_id.clone(), String::new()));
-        let cfg_id_str = cfg_id.to_string();
 
         // Add remote node
         self.nodes.insert(
-            cfg_id_str.clone(),
+            cfg_id.clone(),
             Node {
                 id: cfg_id.clone(),
                 alias: cfg_alias.clone(),
@@ -793,48 +734,21 @@ impl Engine {
 
         // Broadcast link notification to other links
         let node_str = self.config.node_id.to_string();
-        let frame = protocol::frame_node_link(&node_str, &cfg_id_str, &cfg_alias, VERSION);
+        let frame = protocol::frame_node_link(&node_str, &cfg_id.to_string(), &cfg_alias, VERSION);
         self.send_to_all_links(Some(link_id), &frame);
 
         log::info!("Chat: linked to {cfg_id}");
     }
 
-    /// Process OK response to our *RTL. Transition to Linked.
-    fn handle_ok(&mut self, link_id: LinkId) {
-        if let Some(link) = self.find_link_mut(link_id) {
-            link.life = link.life.answered();
-            link.last_heard = Instant::now();
+    fn forget_node_users(&mut self, node: &station::Id, why: &str) {
+        let gone: Vec<(station::Id, station::Id)> =
+            self.users.keys().filter(|(_, at)| at == node).cloned().collect();
+        for key in gone {
+            if let Some(user) = self.users.remove(&key) {
+                let msg = format!("*** {} has left ({why})\n", user.id);
+                self.text_tell_topic(&user.topic, &user.id, &msg);
+            }
         }
-
-        // Exchange state
-        self.state_tell(link_id);
-
-        let (cfg_id, cfg_alias) = self
-            .find_link(link_id)
-            .map(|l| {
-                let cfg = &self.config.links[l.config_index];
-                (cfg.id.clone(), cfg.alias.clone())
-            })
-            .unwrap_or_else(|| (self.config.node_id.clone(), String::new()));
-        let cfg_id_str = cfg_id.to_string();
-
-        // Add remote node
-        self.nodes.insert(
-            cfg_id_str.clone(),
-            Node {
-                id: cfg_id.clone(),
-                alias: cfg_alias.clone(),
-                version: None,
-                links_reporting: 1,
-            },
-        );
-
-        // Broadcast link notification
-        let node_str = self.config.node_id.to_string();
-        let frame = protocol::frame_node_link(&node_str, &cfg_id_str, &cfg_alias, VERSION);
-        self.send_to_all_links(Some(link_id), &frame);
-
-        log::info!("Chat: linked to {cfg_id} (OK received)");
     }
 
     // ========================================================================
@@ -866,7 +780,7 @@ impl Engine {
     fn handle_data_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         if let Some(mut msg) = Message::parse(frame) {
             // Resolve the user's current topic from our local state.
-            let user_key = format!("{}@{}", msg.origin, msg.node);
+            let user_key = (msg.origin.clone(), msg.node.clone());
             msg.topic = self.users.get(&user_key).map(|u| u.topic.clone()).unwrap_or_default();
 
             self.publish_message(&msg, Some(origin_link));
@@ -877,9 +791,8 @@ impl Engine {
         let Some(msg) = Message::parse(frame) else { return };
         let MessageBody::Join { ref name, ref qth } = msg.body else { return };
 
-        let user_key = format!("{}@{}", msg.origin, msg.node);
         self.users.insert(
-            user_key,
+            (msg.origin.clone(), msg.node.clone()),
             User {
                 id: msg.origin.clone(),
                 name: name.to_string(),
@@ -898,7 +811,7 @@ impl Engine {
     fn handle_leave_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         let Some(msg) = Message::parse(frame) else { return };
 
-        let user_key = format!("{}@{}", msg.origin, msg.node);
+        let user_key = (msg.origin.clone(), msg.node.clone());
         let topic = self.users.get(&user_key).map(|u| u.topic.clone()).unwrap_or_default();
 
         // Use the user's current topic for delivery.
@@ -912,8 +825,7 @@ impl Engine {
         let Some(msg) = Message::parse(frame) else { return };
         let MessageBody::TopicChange { ref new_topic } = msg.body else { return };
 
-        let user_key = format!("{}@{}", msg.origin, msg.node);
-        if let Some(user) = self.users.get_mut(&user_key) {
+        if let Some(user) = self.users.get_mut(&(msg.origin.clone(), msg.node.clone())) {
             let old_topic = std::mem::replace(&mut user.topic, new_topic.clone());
             let display = msg.format_display();
             // Notify both old and new topics.
@@ -934,13 +846,10 @@ impl Engine {
         let text = frame.fields[2..].join(" ");
 
         // Check if target is a local user
-        let target_id = station::Id::parse(to).ok();
-        let local_target = target_id.and_then(|tid| {
-            self.users
-                .iter()
-                .find(|(_, u)| u.id == tid && u.node == self.config.node_id)
-                .and_then(|(_, u)| u.local)
-        });
+        let local_target = station::Id::parse(to)
+            .ok()
+            .and_then(|tid| self.users.get(&(tid, self.config.node_id.clone())))
+            .and_then(|u| u.local);
 
         if let Some(local) = local_target {
             let msg = format!("*** Private from {from}: {text}\n");
@@ -962,7 +871,7 @@ impl Engine {
         let Ok(remote_id) = station::Id::parse(remote_node_str) else { return };
 
         self.nodes
-            .entry(remote_node_str.to_string())
+            .entry(remote_id.clone())
             .and_modify(|n| {
                 n.links_reporting += 1;
                 if let Some(ref v) = version {
@@ -984,29 +893,14 @@ impl Engine {
         if frame.fields.is_empty() {
             return;
         }
-        let remote_node = &frame.fields[0];
-
-        if let Some(node) = self.nodes.get_mut(remote_node) {
-            node.links_reporting = node.links_reporting.saturating_sub(1);
-            if node.links_reporting == 0 {
-                self.nodes.remove(remote_node);
+        if let Ok(remote) = station::Id::parse(&frame.fields[0]) {
+            if let Some(node) = self.nodes.get_mut(&remote) {
+                node.links_reporting = node.links_reporting.saturating_sub(1);
+                if node.links_reporting == 0 {
+                    self.nodes.remove(&remote);
+                }
             }
-        }
-
-        // Remove users from that node
-        let remote_id = station::Id::parse(remote_node).ok();
-        let to_remove: Vec<String> = self
-            .users
-            .iter()
-            .filter(|(_, u)| remote_id.as_ref().is_some_and(|rid| u.node == *rid))
-            .map(|(k, _)| k.clone())
-            .collect();
-        for key in &to_remove {
-            let id = self.users[key].id.clone();
-            let topic = self.users[key].topic.clone();
-            let msg = format!("*** {id} has left (node unlinked)\n");
-            self.text_tell_topic(&topic, &id, &msg);
-            self.users.remove(key);
+            self.forget_node_users(&remote, "node unlinked");
         }
 
         // Relay
@@ -1020,9 +914,10 @@ impl Engine {
 
         // Update version if provided
         if frame.fields.len() >= 2 {
-            let remote_node = &frame.fields[0];
             let version = &frame.fields[1];
-            if let Some(node) = self.nodes.get_mut(remote_node) {
+            if let Ok(remote) = station::Id::parse(&frame.fields[0])
+                && let Some(node) = self.nodes.get_mut(&remote)
+            {
                 node.version = Some(version.to_string());
             }
         }
@@ -1057,8 +952,9 @@ impl Engine {
         let name = &frame.fields[1];
         let qth = &frame.fields[2];
 
-        let user_key = format!("{}@{}", call, frame.node);
-        if let Some(user) = self.users.get_mut(&user_key) {
+        if let (Ok(call), Ok(node)) = (station::Id::parse(call), station::Id::parse(&frame.node))
+            && let Some(user) = self.users.get_mut(&(call, node))
+        {
             user.name = name.to_string();
             user.qth = qth.to_string();
         }
@@ -1181,12 +1077,15 @@ impl Engine {
         self.send_to_all_links(exclude_link, &Frame::from(msg));
     }
 
-    fn find_local_user(&self, user_id: UserId) -> Option<(&String, &User)> {
-        self.users.iter().find(|(_, u)| u.local == Some(user_id))
+    fn find_local_user(&self, user_id: UserId) -> Option<&User> {
+        let (id, _) = self.local_users.get(&user_id)?;
+        self.users.get(&(id.clone(), self.config.node_id.clone()))
     }
 
-    fn find_local_user_mut(&mut self, user_id: UserId) -> Option<(String, &mut User)> {
-        self.users.iter_mut().find(|(_, u)| u.local == Some(user_id)).map(|(k, u)| (k.clone(), u))
+    fn find_local_user_mut(&mut self, user_id: UserId) -> Option<&mut User> {
+        let (id, _) = self.local_users.get(&user_id)?;
+        let key = (id.clone(), self.config.node_id.clone());
+        self.users.get_mut(&key)
     }
 
     fn find_link(&self, link_id: LinkId) -> Option<&Link> {
@@ -1197,20 +1096,10 @@ impl Engine {
         self.links.iter_mut().find(|l| l.id == link_id)
     }
 
-    /// Send a structured frame to a specific link.
-    fn send_to_link(&mut self, link_id: LinkId, frame: &Frame) {
-        self.send_link_message(link_id, LinkMessage::Frame(frame.clone()));
-    }
-
-    /// Send a handshake string to a specific link.
-    fn send_handshake_to_link(&mut self, link_id: LinkId, text: &str) {
-        self.send_link_message(link_id, LinkMessage::Handshake(text.to_string()));
-    }
-
     /// Send a `LinkMessage` to a specific link.
-    fn send_link_message(&mut self, link_id: LinkId, msg: LinkMessage) {
+    fn send_to_link(&mut self, link_id: LinkId, msg: impl Into<LinkMessage>) {
         if let Some(tx) = self.link_txs.get(&link_id)
-            && tx.try_send(msg).is_err()
+            && tx.try_send(msg.into()).is_err()
         {
             log::warn!("Chat link {link_id:?}: send buffer full or closed");
         }
@@ -1218,7 +1107,6 @@ impl Engine {
 
     /// Broadcast a frame to all linked links, excluding the origin.
     fn send_to_all_links(&mut self, exclude: Option<LinkId>, frame: &Frame) {
-        let msg = LinkMessage::Frame(frame.clone());
         let link_ids: Vec<LinkId> = self
             .links
             .iter()
@@ -1226,7 +1114,7 @@ impl Engine {
             .map(|l| l.id)
             .collect();
         for link_id in link_ids {
-            self.send_link_message(link_id, msg.clone());
+            self.send_to_link(link_id, frame);
         }
     }
 
@@ -1245,7 +1133,7 @@ impl Engine {
 
     /// Send text to a local user by UserId.
     fn send_to_local_user(&self, user_id: UserId, text: &str) -> Result<(), ()> {
-        if let Some(tx) = self.local_users.get(&user_id) {
+        if let Some((_, tx)) = self.local_users.get(&user_id) {
             tx.try_send(text.to_string()).map_err(|_| ())
         } else {
             Err(())
@@ -1282,7 +1170,7 @@ impl Engine {
 
     /// Get a reference to a local user's output channel.
     pub fn engine_local_tx(&self, user_id: UserId) -> Option<&mpsc::Sender<String>> {
-        self.local_users.get(&user_id)
+        self.local_users.get(&user_id).map(|(_, tx)| tx)
     }
 
     /// Mark a link connection as failed.
@@ -1389,7 +1277,7 @@ impl Engine {
     /// Execute a connect script for a link after successful RTL handshake.
     pub fn execute_connect_script(&mut self, link_id: LinkId, script_lines: &[String]) {
         for line in script_lines {
-            self.send_handshake_to_link(link_id, line);
+            self.send_to_link(link_id, line.as_str());
         }
     }
 }
@@ -1397,6 +1285,10 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(call: &str, node: &str) -> (station::Id, station::Id) {
+        (station::Id::parse(call).unwrap(), station::Id::parse(node).unwrap())
+    }
 
     fn test_config() -> Config {
         Config {
@@ -1439,9 +1331,7 @@ mod tests {
     fn user_login_success() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let result = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
-        assert!(result.is_ok());
-        let (id, welcome) = result.unwrap();
+        let (id, welcome) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
         assert_eq!(id, UserId(1));
         assert_eq!(
             welcome,
@@ -1454,16 +1344,16 @@ mod tests {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
         let _ = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
-        assert!(engine.users.contains_key("W1AW@N7LEM"));
+        assert!(engine.users.contains_key(&at("W1AW", "N7LEM")));
     }
 
     #[test]
     fn user_logout_removes_entry() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
         engine.user_logout(id);
-        assert!(!engine.users.contains_key("W1AW@N7LEM"));
+        assert!(!engine.users.contains_key(&at("W1AW", "N7LEM")));
         assert!(!engine.local_users.contains_key(&id));
     }
 
@@ -1472,10 +1362,8 @@ mod tests {
         let mut engine = Engine::new(test_config());
         let (tx1, _rx1) = mpsc::channel(16);
         let (tx2, mut rx2) = mpsc::channel(16);
-        let (id1, _) =
-            engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx1).unwrap();
-        let (_id2, _) =
-            engine.user_login(station::Id::parse("N7LEM-2").unwrap(), "Test", tx2).unwrap();
+        let (id1, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx1);
+        let (_id2, _) = engine.user_login(station::Id::parse("N7LEM-2").unwrap(), "Test", tx2);
         engine.user_input(id1, "Hello!");
         // User 2 should receive the message
         let msg = rx2.try_recv().unwrap();
@@ -1486,12 +1374,12 @@ mod tests {
     fn topic_change() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/T General").unwrap();
         assert_eq!(resp, "Topic changed to: General\n  W1AW\n");
 
-        let user = engine.users.get("W1AW@N7LEM").unwrap();
+        let user = engine.users.get(&at("W1AW", "N7LEM")).unwrap();
         assert_eq!(user.topic, "General");
     }
 
@@ -1499,10 +1387,10 @@ mod tests {
     fn join_is_topic() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         assert_eq!(engine.user_input(id, "/J DX").unwrap(), "Topic changed to: DX\n  W1AW\n");
-        assert_eq!(engine.users.get("W1AW@N7LEM").unwrap().topic, "DX");
+        assert_eq!(engine.users.get(&at("W1AW", "N7LEM")).unwrap().topic, "DX");
         assert_eq!(engine.all_topics(), vec![(Topic::new("DX"), 1)]);
         assert_eq!(engine.user_input(id, "/JOIN").unwrap(), "Topics:\n  DX (1 users)\n");
     }
@@ -1512,10 +1400,8 @@ mod tests {
         let mut engine = Engine::new(test_config());
         let (tx1, _rx1) = mpsc::channel(16);
         let (tx2, _rx2) = mpsc::channel(16);
-        let (id1, _) =
-            engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx1).unwrap();
-        let (_id2, _) =
-            engine.user_login(station::Id::parse("N7LEM-2").unwrap(), "Test", tx2).unwrap();
+        let (id1, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx1);
+        let (_id2, _) = engine.user_login(station::Id::parse("N7LEM-2").unwrap(), "Test", tx2);
 
         engine.user_input(id1, "/T General");
         let resp = engine.user_input(id1, "/T").unwrap();
@@ -1527,10 +1413,8 @@ mod tests {
         let mut engine = Engine::new(test_config());
         let (tx1, _rx1) = mpsc::channel(16);
         let (tx2, mut rx2) = mpsc::channel(16);
-        let (id1, _) =
-            engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx1).unwrap();
-        let (_id2, _) =
-            engine.user_login(station::Id::parse("N7LEM-2").unwrap(), "Test", tx2).unwrap();
+        let (id1, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx1);
+        let (_id2, _) = engine.user_login(station::Id::parse("N7LEM-2").unwrap(), "Test", tx2);
 
         let resp = engine.user_input(id1, "/S N7LEM-2 Hello private").unwrap();
         assert_eq!(resp, "Private to N7LEM-2: Hello private\n");
@@ -1543,7 +1427,7 @@ mod tests {
     fn set_name_and_qth() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/N John Smith").unwrap();
         assert_eq!(resp, "Name set to: John Smith\n");
@@ -1556,7 +1440,7 @@ mod tests {
     fn toggle_echo() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/E").unwrap();
         assert_eq!(resp, "Echo: ON\n");
@@ -1569,7 +1453,7 @@ mod tests {
     fn help_command() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/H").unwrap();
         assert!(resp.contains("Chat commands:"));
@@ -1585,7 +1469,7 @@ mod tests {
     fn h_is_help_and_hi_is_history() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let helped = engine.user_input(id, "/H").unwrap();
         assert!(helped.starts_with("Chat commands:"), "{helped}");
@@ -1600,7 +1484,7 @@ mod tests {
     fn a_command_no_truncation_reaches_is_unknown() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let said = engine.user_input(id, "/NOSUCHTHING").unwrap();
         assert_eq!(said, "*** Unknown command: NOSUCHTHING\n");
@@ -1610,7 +1494,7 @@ mod tests {
     fn known_nodes() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/K").unwrap();
         assert!(resp.contains("N7LEM"));
@@ -1632,7 +1516,7 @@ mod tests {
     fn history() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         engine.user_input(id, "Test message");
         let resp = engine.user_input(id, "/History 5").unwrap();
@@ -1678,7 +1562,7 @@ mod tests {
         engine.links[0].life = Life::idle().connecting().session_up().answered();
 
         // Add a remote user from this link
-        let user_key = "W1AW@VK2DOT".to_string();
+        let user_key = at("W1AW", "VK2DOT");
         engine.users.insert(
             user_key.clone(),
             User {
@@ -1771,7 +1655,7 @@ mod tests {
     fn ports_command() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/P").unwrap();
         assert!(resp.contains("VK2DOT"));
@@ -1783,7 +1667,7 @@ mod tests {
     fn send_missing_args() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/S").unwrap();
         assert!(resp.contains("Usage:"));
@@ -1793,7 +1677,7 @@ mod tests {
     fn send_user_not_found() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/S NOBODY hello").unwrap();
         assert!(resp.contains("not found"));
@@ -1851,7 +1735,7 @@ mod tests {
         assert!(!engine.take_link_wake());
 
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
         assert_eq!(engine.user_input(id, "/F"), Some("Link reconnect forced\n".to_string()));
         assert_eq!(engine.links[0].life, Life::Connecting(Connecting));
         assert!(engine.take_link_wake());

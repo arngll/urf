@@ -60,12 +60,12 @@ pub enum Command {
         id: station::Id,
         name: String,
         tx: mpsc::Sender<String>,
-        reply: oneshot::Sender<Result<(UserId, String), String>>,
+        reply: oneshot::Sender<(UserId, String)>,
     },
     /// A local user leaves chat.
     UserLogout { user_id: UserId },
     /// A local user sends input (chat message or slash command).
-    UserInput { user_id: UserId, line: String, reply: oneshot::Sender<Option<String>> },
+    UserInput { user_id: UserId, line: String },
     /// Per-link task: connection established.
     LinkTaskUp { link_id: LinkId },
     /// Per-link task: connection dropped.
@@ -131,7 +131,7 @@ impl Handle {
             .send(Command::UserLogin { id, name, tx, reply: reply_tx })
             .await
             .map_err(|_| ChatError::Gone)?;
-        reply_rx.await.map_err(|_| ChatError::Gone)?.map_err(ChatError::Rejected)
+        reply_rx.await.map_err(|_| ChatError::Gone)
     }
 
     /// Log a user out of chat.
@@ -139,18 +139,9 @@ impl Handle {
         let _ = self.cmd_tx.send(Command::UserLogout { user_id }).await;
     }
 
-    /// Send user input to chat. Returns optional response text.
-    pub async fn user_input(
-        &self,
-        user_id: UserId,
-        line: String,
-    ) -> Result<Option<String>, ChatError> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.cmd_tx
-            .send(Command::UserInput { user_id, line, reply: reply_tx })
-            .await
-            .map_err(|_| ChatError::Gone)?;
-        reply_rx.await.map_err(|_| ChatError::Gone)
+    /// Send user input to chat.
+    pub async fn user_input(&self, user_id: UserId, line: String) -> Result<(), ChatError> {
+        self.cmd_tx.send(Command::UserInput { user_id, line }).await.map_err(|_| ChatError::Gone)
     }
 
     /// Query whether chat is enabled.
@@ -221,21 +212,16 @@ impl Handle {
 /// The chat task is no longer running.
 ///
 /// Returned when the command channel to the chat task is closed.
-/// [`Handle::user_login`] may also return [`ChatError::Rejected`]
-/// when the engine refuses the login (e.g. chat disabled, duplicate).
 #[derive(Debug, Clone)]
 pub enum ChatError {
     /// The chat task has shut down and is unreachable.
     Gone,
-    /// The engine rejected the operation.
-    Rejected(String),
 }
 
 impl std::fmt::Display for ChatError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Gone => f.write_str("chat task gone"),
-            Self::Rejected(reason) => write!(f, "chat: {reason}"),
         }
     }
 }
@@ -521,15 +507,14 @@ async fn backoff_sleep(
 fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Command) {
     match cmd {
         Command::UserLogin { id, name, tx, reply } => {
-            let result = engine.user_login(id, &name, tx).map_err(|e| e.to_string());
-            let _ = reply.send(result);
+            let _ = reply.send(engine.user_login(id, &name, tx));
         }
 
         Command::UserLogout { user_id } => {
             engine.user_logout(user_id);
         }
 
-        Command::UserInput { user_id, line, reply } => {
+        Command::UserInput { user_id, line } => {
             let result = engine.user_input(user_id, &line);
             if engine.take_link_wake() {
                 // /F: wake every link task from its backoff sleep.
@@ -537,14 +522,13 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
                     notify.notify_waiters();
                 }
             }
-            // Also deliver slash-command responses via the user's TX channel,
-            // since sessions listen on chat_rx, not the reply oneshot.
-            if let Some(ref response) = result
+            // Slash-command responses go down the user's TX channel,
+            // which is what sessions listen on.
+            if let Some(response) = result
                 && let Some(tx) = engine.engine_local_tx(user_id)
             {
-                let _ = tx.try_send(response.clone());
+                let _ = tx.try_send(response);
             }
-            let _ = reply.send(result);
         }
 
         Command::LinkTaskUp { link_id } => {
@@ -818,14 +802,14 @@ mod tests {
         let cancel = tokio_util::sync::CancellationToken::new();
         let (handle, _accept_rx) = spawn_test_chat(test_config(), cancel.clone());
 
-        let (tx, _rx) = mpsc::channel(16);
+        let (tx, mut rx) = mpsc::channel(16);
         let (user_id, _) = handle
             .user_login(station::Id::parse("N7LEM").unwrap(), "Test".to_string(), tx)
             .await
             .unwrap();
 
-        let resp = handle.user_input(user_id, "/N Test User".to_string()).await.unwrap();
-        assert!(resp.is_some());
+        handle.user_input(user_id, "/N Test User".to_string()).await.unwrap();
+        assert_eq!(rx.recv().await.as_deref(), Some("Name set to: Test User\n"));
 
         cancel.cancel();
     }
@@ -1176,6 +1160,5 @@ mod tests {
     #[tokio::test]
     async fn chat_error_display() {
         assert_eq!(ChatError::Gone.to_string(), "chat task gone");
-        assert_eq!(ChatError::Rejected("chat disabled".into()).to_string(), "chat: chat disabled");
     }
 }
