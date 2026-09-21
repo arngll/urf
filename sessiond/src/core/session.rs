@@ -74,8 +74,8 @@ pub enum Service {
     /// The CONVERS conference.
     Convers,
     /// An external program.
-    Spawn(Box<config::services::SpawnServiceConfig>),
-    Gateway(Box<config::services::GatewayServiceConfig>),
+    Spawn(Arc<config::services::SpawnServiceConfig>),
+    Gateway(Arc<config::services::GatewayServiceConfig>),
     Abtp,
 }
 
@@ -143,11 +143,11 @@ impl Destinations {
             table.add("the conference", &convers.address, Service::Convers, None)?;
         }
         for spawn in &services.spawn {
-            let service = Service::Spawn(Box::new(spawn.clone()));
-            table.add(&spawn.name.clone(), &spawn.address, service, None)?;
+            let service = Service::Spawn(Arc::new(spawn.clone()));
+            table.add(&spawn.name, &spawn.address, service, None)?;
         }
         for gateway in &services.gateway {
-            let service = Service::Gateway(Box::new(gateway.clone()));
+            let service = Service::Gateway(Arc::new(gateway.clone()));
             table.add(&gateway.name, &gateway.address, service, None)?;
         }
         // The node's aliases reach the station ID NET/ROM circuits are

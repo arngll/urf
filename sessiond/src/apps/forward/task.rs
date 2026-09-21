@@ -56,12 +56,17 @@ pub fn spawn_forward_task(
 ) -> ForwardHandle {
     let (tx, rx) = mpsc::channel(FORWARD_CMD_CAPACITY);
     let handle = ForwardHandle::new(tx);
+    let wp_enabled = wp.enabled().unwrap_or_else(|e| {
+        log::error!("WP store error: {e}");
+        false
+    });
     let task = ForwardTask {
         engine,
         hk_config,
         messages,
         profiles,
         wp,
+        wp_enabled,
         connector,
         my_id,
         handle: handle.clone(),
@@ -76,6 +81,8 @@ struct ForwardTask {
     messages: message_store::Handle,
     profiles: profile::Handle,
     wp: wp::Handle,
+    /// Whether White Pages is on, read once: it is configuration.
+    wp_enabled: bool,
     connector: Arc<dyn Connector>,
     my_id: station::Id,
     handle: ForwardHandle,
@@ -155,7 +162,9 @@ impl ForwardTask {
                     &self.messages,
                 );
                 if let Ok(msg_id) = &result {
-                    update_wp_from_message(&self.wp, &from, &to, &body);
+                    if self.wp_enabled {
+                        update_wp_from_message(&self.wp, &from, &to, &body);
+                    }
                     self.route(*msg_id);
                 }
                 let _ = reply.send(result);
@@ -331,14 +340,7 @@ impl ForwardTask {
             }
         };
         let wp_ref: Option<&dyn crate::store::wp::Store> =
-            if self.wp.enabled().unwrap_or_else(|e| {
-                log::error!("WP store error: {e}");
-                false
-            }) {
-                Some(&self.wp)
-            } else {
-                None
-            };
+            if self.wp_enabled { Some(&self.wp) } else { None };
         let queued = match self.engine.route_new_message_with_profiles(
             &hdr,
             wp_ref,
@@ -374,13 +376,6 @@ fn endpoint(via: &ForwardVia, dst: station::Id, my_id: &station::Id) -> Endpoint
 /// Update WhitePages from a received message's sender and, if addressed
 /// to "WP", parse the body as a WP update message.
 fn update_wp_from_message(wp: &wp::Handle, from: &str, to: &str, body: &[u8]) {
-    if !wp.enabled().unwrap_or_else(|e| {
-        log::error!("WP store error: {e}");
-        false
-    }) {
-        return;
-    }
-
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
