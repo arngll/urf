@@ -349,18 +349,16 @@ impl ForwardEngine {
         // 1. Find and kill expired messages
         match store.all_headers() {
             Ok(headers) => {
-                for (report, text) in
-                    housekeeping::generate_non_delivery_messages(&headers, config, now)
-                {
+                let expiry = housekeeping::expire(&headers, config, now);
+                for (report, text) in expiry.non_delivery_reports {
                     match store.create_message(report, &text) {
                         Ok(_) => result.non_delivery_reports += 1,
                         Err(e) => log::warn!("Housekeeping: non-delivery report: {e}"),
                     }
                 }
-                let expired_ids = housekeeping::find_expired_messages(&headers, config, now);
-                result.expired = expired_ids.len();
-                if !expired_ids.is_empty()
-                    && let Err(e) = store.kill_by_ids(&expired_ids)
+                result.expired = expiry.ids.len();
+                if !expiry.ids.is_empty()
+                    && let Err(e) = store.kill_by_ids(&expiry.ids)
                 {
                     log::warn!("Housekeeping: kill_by_ids failed: {e}");
                 }
@@ -1200,19 +1198,42 @@ mod tests {
             SignedDuration::from_hours(24 * 60),
         );
         let result = engine.run_housekeeping(&store, &config, ts(100_000 + 29 * 3600));
+        assert_eq!((result.expired, result.non_delivery_reports), (0, 0));
 
-        assert_eq!(result.non_delivery_reports, 1);
+        let result = engine.run_housekeeping(&store, &config, ts(100_000 + 31 * 3600));
+        assert_eq!((result.expired, result.non_delivery_reports), (1, 1));
         let all = store.all_headers().unwrap();
         let ndr =
             all.iter().find(|h| h.to == "K1ABC").expect("its sender is told it was not delivered");
         assert_eq!(ndr.from, "SYSTEM");
-        assert!(ndr.subject.contains("undelivered"), "{}", ndr.subject);
+        assert_eq!(ndr.subject, "NDR: Message 1 to VK2DOT undelivered");
+        assert_eq!(
+            store.read_body(ndr.id).unwrap(),
+            "Non-delivery report:\nYour message #1 to VK2DOT was not delivered.\n\
+             Subject: are you there\nDate: 1970-01-02T03:46:40Z\nThe message has expired.\n"
+        );
 
-        let report =
-            all.iter().find(|h| h.to == "SYSOP").expect("the sysop is told what the run did");
+        let report = all
+            .iter()
+            .filter(|h| h.to == "SYSOP")
+            .max_by_key(|h| h.id.0)
+            .expect("the sysop is told what the run did");
         assert_eq!(report.subject, "Housekeeping");
         let body = store.read_body(report.id).unwrap();
-        assert!(body.contains("expired=0"), "{body}");
+        assert!(
+            body.starts_with("expired=1, purged=1, bids_removed=0, logs_deleted=0, ndr=1\n"),
+            "{body}"
+        );
         assert!(body.contains("Traffic Report:"), "{body}");
+
+        let result = engine.run_housekeeping(&store, &config, ts(100_000 + 32 * 3600));
+        assert_eq!((result.expired, result.non_delivery_reports), (0, 0));
+
+        let result = engine.run_housekeeping(&store, &config, ts(100_000 + 200 * 3600));
+        assert_eq!(
+            (result.expired, result.non_delivery_reports),
+            (4, 0),
+            "SYSTEM's own notices expire without being reported on"
+        );
     }
 }

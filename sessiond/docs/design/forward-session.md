@@ -42,6 +42,10 @@ Remotes with timers ≤ 0 are returned as "ready" and the timer resets to
 
 Optional periodic housekeeping (configurable interval or disabled). Runs
 `engine.run_housekeeping()` to expire old messages and clean up BIDs.
+A personal message that expires unread and unforwarded is reported to
+its sender in a non-delivery report from SYSTEM, once, as it is killed.
+SYSTEM's own messages (reports and sysop notices) expire without being
+reported on.
 
 ### Command-Driven Triggers
 

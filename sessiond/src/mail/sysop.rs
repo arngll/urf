@@ -4,6 +4,8 @@ use jiff::Timestamp;
 
 use crate::types::{message, station};
 
+pub(crate) const SYSTEM: &str = "SYSTEM";
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Address {
     #[default]
@@ -30,27 +32,38 @@ impl Address {
             Self::Mailbox => "SYSOP".to_owned(),
             Self::Operator(operator) => operator.to_string(),
         };
-        let header = message::Header {
-            id: message::Id(0),
-            msg_type: message::Type::Personal,
-            from: "SYSTEM".into(),
-            to,
-            at: String::new(),
-            bid: String::new(),
-            subject,
-            body_length: body.len(),
-            created: now,
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            read: false,
-            killed: false,
-            held: false,
-            delivered: false,
-        };
-        (header, body)
+        from_system(to, subject, body, now)
     }
+}
 
+pub(crate) fn from_system(
+    to: String,
+    subject: String,
+    body: String,
+    now: Timestamp,
+) -> (message::Header, String) {
+    let header = message::Header {
+        id: message::Id(0),
+        msg_type: message::Type::Personal,
+        from: SYSTEM.into(),
+        to,
+        at: String::new(),
+        bid: String::new(),
+        subject,
+        body_length: body.len(),
+        created: now,
+        read_at: None,
+        forwarded_at: None,
+        attachments: Vec::new(),
+        read: false,
+        killed: false,
+        held: false,
+        delivered: false,
+    };
+    (header, body)
+}
+
+impl Address {
     pub(crate) fn held(
         &self,
         id: message::Id,

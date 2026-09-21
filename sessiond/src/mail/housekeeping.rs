@@ -5,6 +5,7 @@
 //! Pure logic: no I/O. The caller (ForwardEngine or tick loop) owns the
 //! message store and forward state store and passes them in.
 
+use crate::mail::sysop;
 use crate::types::config::LifetimeOverride;
 use crate::types::message;
 use jiff::{SignedDuration, Timestamp};
@@ -204,64 +205,6 @@ pub(crate) fn generate_traffic_report(headers: &[message::Header]) -> String {
     )
 }
 
-/// Generate non-delivery reports for expired personal messages that were never forwarded/read.
-///
-/// Returns a list of (original_header, NDR body text) for each undelivered message.
-pub(crate) fn generate_non_delivery_messages(
-    headers: &[message::Header],
-    config: &HousekeepingConfig,
-    now: Timestamp,
-) -> Vec<(message::Header, String)> {
-    let mut ndr_list = Vec::new();
-
-    for h in headers {
-        // Only personal messages that are still New (never read/forwarded)
-        if h.msg_type != message::Type::Personal || h.read || h.forwarded_at.is_some() {
-            continue;
-        }
-        if h.killed {
-            continue;
-        }
-
-        // Check if this message is about to expire (within 1 day of expiry)
-        let lifetime = config.personal_unread;
-        let one_day = SignedDuration::from_hours(24);
-        let expiry = h.created + lifetime;
-        if h.created + (lifetime - one_day) < now && expiry >= now {
-            let body = format!(
-                "Non-delivery report:\n\
-                 Your message #{} to {} was not delivered.\n\
-                 Subject: {}\n\
-                 Date: {}\n\
-                 The message will expire shortly.\n",
-                h.id, h.to, h.subject, h.created,
-            );
-            // Create a report header (from SYSTEM to original sender)
-            let ndr_header = message::Header {
-                id: message::Id(0),
-                msg_type: message::Type::Personal,
-                from: "SYSTEM".into(),
-                to: h.from.clone(),
-                at: String::new(),
-                bid: String::new(),
-                subject: format!("NDR: Message {} to {} undelivered", h.id, h.to),
-                body_length: body.len(),
-                created: now,
-                read_at: None,
-                forwarded_at: None,
-                attachments: Vec::new(),
-                read: false,
-                killed: false,
-                held: false,
-                delivered: false,
-            };
-            ndr_list.push((ndr_header, body));
-        }
-    }
-
-    ndr_list
-}
-
 /// Maximum future-date tolerance.  Messages with `created > now + FUTURE_TOLERANCE`
 /// are considered bogus and killed immediately.
 const FUTURE_TOLERANCE: SignedDuration = SignedDuration::new(7 * 24 * 3600, 0);
@@ -329,12 +272,45 @@ impl HousekeepingConfig {
     }
 }
 
-pub(crate) fn find_expired_messages(
+pub(crate) struct Expiry {
+    pub ids: Vec<message::Id>,
+    pub non_delivery_reports: Vec<(message::Header, String)>,
+}
+
+pub(crate) fn expire(
     headers: &[message::Header],
     config: &HousekeepingConfig,
     now: Timestamp,
-) -> Vec<message::Id> {
-    headers.iter().filter(|header| config.is_over(header, now)).map(|header| header.id).collect()
+) -> Expiry {
+    let mut expiry = Expiry { ids: Vec::new(), non_delivery_reports: Vec::new() };
+    for header in headers.iter().filter(|header| config.is_over(header, now)) {
+        expiry.ids.push(header.id);
+        if header.msg_type == message::Type::Personal
+            && stage(header) == Stage::Waiting
+            && !header.delivered
+            && header.from != sysop::SYSTEM
+        {
+            expiry.non_delivery_reports.push(non_delivery_report(header, now));
+        }
+    }
+    expiry
+}
+
+fn non_delivery_report(h: &message::Header, now: Timestamp) -> (message::Header, String) {
+    let body = format!(
+        "Non-delivery report:\n\
+         Your message #{} to {} was not delivered.\n\
+         Subject: {}\n\
+         Date: {}\n\
+         The message has expired.\n",
+        h.id, h.to, h.subject, h.created,
+    );
+    sysop::from_system(
+        h.from.clone(),
+        format!("NDR: Message {} to {} undelivered", h.id, h.to),
+        body,
+        now,
+    )
 }
 
 #[cfg(test)]
@@ -380,7 +356,7 @@ mod tests {
         // make_header creates New status, so personal_unread applies
         let config = HousekeepingConfig::simple(secs(1000), days(30), days(30), days(60));
         let headers = vec![make_header(message::Id(1), message::Type::Personal, ts(98_000))];
-        let expired = find_expired_messages(&headers, &config, now);
+        let expired = expire(&headers, &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
     }
 
@@ -389,7 +365,7 @@ mod tests {
         let now = ts(100_000);
         let config = HousekeepingConfig::simple(secs(5000), days(30), days(30), days(60));
         let headers = vec![make_header(message::Id(1), message::Type::Personal, ts(99_000))];
-        let expired = find_expired_messages(&headers, &config, now);
+        let expired = expire(&headers, &config, now).ids;
         assert!(expired.is_empty());
     }
 
@@ -398,7 +374,7 @@ mod tests {
         let now = ts(100_000);
         let config = HousekeepingConfig::simple(days(30), secs(500), days(30), days(60));
         let headers = vec![make_header(message::Id(1), message::Type::Bulletin, ts(99_000))];
-        let expired = find_expired_messages(&headers, &config, now);
+        let expired = expire(&headers, &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
     }
 
@@ -407,7 +383,7 @@ mod tests {
         let now = ts(100_000);
         let config = HousekeepingConfig::simple(days(30), days(30), secs(500), days(60));
         let headers = vec![make_header(message::Id(1), message::Type::Traffic, ts(99_000))];
-        let expired = find_expired_messages(&headers, &config, now);
+        let expired = expire(&headers, &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
     }
 
@@ -417,7 +393,7 @@ mod tests {
         let config = HousekeepingConfig::simple(secs(100), days(30), days(30), days(60));
         let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(99_800));
         hdr.killed = true;
-        let expired = find_expired_messages(&[hdr], &config, now);
+        let expired = expire(&[hdr], &config, now).ids;
         assert!(expired.is_empty());
     }
 
@@ -427,7 +403,7 @@ mod tests {
         let config = HousekeepingConfig::default();
         // Created 30 days in the future (well beyond 7-day tolerance)
         let headers = vec![make_header(message::Id(1), message::Type::Personal, now + days(30))];
-        let expired = find_expired_messages(&headers, &config, now);
+        let expired = expire(&headers, &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
     }
 
@@ -437,7 +413,7 @@ mod tests {
         let config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
         // Created 1 day in the future (within 7-day tolerance)
         let headers = vec![make_header(message::Id(1), message::Type::Personal, now + days(1))];
-        let expired = find_expired_messages(&headers, &config, now);
+        let expired = expire(&headers, &config, now).ids;
         assert!(expired.is_empty());
     }
 
@@ -452,14 +428,14 @@ mod tests {
             make_header(message::Id(3), message::Type::Traffic, ts(98_000)),  // old, expire
             make_header(message::Id(4), message::Type::Personal, ts(94_000)), // old, expire
         ];
-        let expired = find_expired_messages(&headers, &config, now);
+        let expired = expire(&headers, &config, now).ids;
         assert_eq!(expired, vec![message::Id(2), message::Id(3), message::Id(4)]);
     }
 
     #[test]
     fn empty_store() {
         let config = HousekeepingConfig::default();
-        let expired = find_expired_messages(&[], &config, ts(100_000));
+        let expired = expire(&[], &config, ts(100_000)).ids;
         assert!(expired.is_empty());
     }
 
@@ -469,7 +445,7 @@ mod tests {
         let config = HousekeepingConfig::simple(secs(1000), days(30), days(30), days(60));
         // Exactly at boundary — age == lifetime, not > lifetime
         let headers = vec![make_header(message::Id(1), message::Type::Personal, ts(99_000))];
-        let expired = find_expired_messages(&headers, &config, now);
+        let expired = expire(&headers, &config, now).ids;
         assert!(expired.is_empty());
     }
 
@@ -484,7 +460,7 @@ mod tests {
         let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(90_000));
         hdr.read = true;
         hdr.read_at = Some(ts(99_900)); // read recently
-        let expired = find_expired_messages(&[hdr], &config, now);
+        let expired = expire(&[hdr], &config, now).ids;
         assert!(expired.is_empty(), "should not expire: read_at is recent");
     }
 
@@ -496,7 +472,7 @@ mod tests {
         let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(90_000));
         hdr.read = true;
         hdr.read_at = Some(ts(99_000)); // read long ago
-        let expired = find_expired_messages(&[hdr], &config, now);
+        let expired = expire(&[hdr], &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
     }
 
@@ -507,7 +483,7 @@ mod tests {
             HousekeepingConfig { personal_forwarded: secs(500), ..HousekeepingConfig::default() };
         let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(90_000));
         hdr.forwarded_at = Some(ts(99_900)); // forwarded recently
-        let expired = find_expired_messages(&[hdr], &config, now);
+        let expired = expire(&[hdr], &config, now).ids;
         assert!(expired.is_empty(), "forwarded recently, should keep");
     }
 
@@ -518,7 +494,7 @@ mod tests {
             HousekeepingConfig { traffic_forwarded: secs(500), ..HousekeepingConfig::default() };
         let mut hdr = make_header(message::Id(1), message::Type::Traffic, ts(90_000));
         hdr.forwarded_at = Some(ts(99_000)); // forwarded long ago
-        let expired = find_expired_messages(&[hdr], &config, now);
+        let expired = expire(&[hdr], &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
     }
 
@@ -530,7 +506,7 @@ mod tests {
         let mut hdr = make_header(message::Id(1), message::Type::Traffic, ts(90_000));
         hdr.read = true;
         hdr.read_at = Some(ts(99_900)); // delivered recently
-        let expired = find_expired_messages(&[hdr], &config, now);
+        let expired = expire(&[hdr], &config, now).ids;
         assert!(expired.is_empty());
     }
 
@@ -542,7 +518,7 @@ mod tests {
         // Bulletin forwarded: C uses datecreated, not datechanged
         let mut hdr = make_header(message::Id(1), message::Type::Bulletin, ts(90_000));
         hdr.forwarded_at = Some(ts(99_900)); // forwarded recently, but created long ago
-        let expired = find_expired_messages(&[hdr], &config, now);
+        let expired = expire(&[hdr], &config, now).ids;
         // Should expire based on created (10000 > 5000), not forwarded_at
         assert_eq!(expired, vec![message::Id(1)]);
     }
@@ -567,7 +543,7 @@ mod tests {
         let mut h3 = make_header(message::Id(3), message::Type::Personal, ts(80_000));
         h3.forwarded_at = Some(ts(94_000));
 
-        let expired = find_expired_messages(&[h1, h2, h3], &config, now);
+        let expired = expire(&[h1, h2, h3], &config, now).ids;
         assert_eq!(expired, vec![message::Id(1), message::Id(3)]);
     }
 
@@ -590,7 +566,7 @@ mod tests {
         h2.from = "W1AW".into();
         h2.forwarded_at = Some(now - days(50));
 
-        let expired = find_expired_messages(&[h1, h2], &config, now);
+        let expired = expire(&[h1, h2], &config, now).ids;
         assert_eq!(expired, vec![message::Id(2)], "N7LEM message should be kept (90-day override)");
     }
 
@@ -609,7 +585,7 @@ mod tests {
         let mut h2 = make_header(message::Id(2), message::Type::Bulletin, now - days(45));
         h2.to = "ALLUSA".into();
 
-        let expired = find_expired_messages(&[h1, h2], &config, now);
+        let expired = expire(&[h1, h2], &config, now).ids;
         assert_eq!(expired, vec![message::Id(2)], "WX message should be kept (60-day override)");
     }
 
@@ -628,7 +604,7 @@ mod tests {
         let mut h2 = make_header(message::Id(2), message::Type::Bulletin, now - days(100));
         h2.at = "WW".into();
 
-        let expired = find_expired_messages(&[h1, h2], &config, now);
+        let expired = expire(&[h1, h2], &config, now).ids;
         assert_eq!(expired, vec![message::Id(2)], "ARRL message should be kept (120-day override)");
     }
 
@@ -647,7 +623,7 @@ mod tests {
         h.from = "N7LEM".into();
         h.to = "WX".into();
 
-        let expired = find_expired_messages(&[h], &config, now);
+        let expired = expire(&[h], &config, now).ids;
         assert_eq!(
             expired,
             vec![message::Id(1)],
@@ -665,7 +641,7 @@ mod tests {
         let mut h = make_header(message::Id(1), message::Type::Bulletin, now - days(5));
         h.from = "SPAM".into();
 
-        let expired = find_expired_messages(&[h], &config, now);
+        let expired = expire(&[h], &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)], "SPAM message should expire after 3 days");
     }
 
@@ -680,7 +656,7 @@ mod tests {
         let h = make_header(message::Id(1), message::Type::Personal, now - days(10));
         // h.from is already N7LEM from make_header
 
-        let expired = find_expired_messages(&[h], &config, now);
+        let expired = expire(&[h], &config, now).ids;
         assert!(
             expired.is_empty(),
             "personal messages should not be affected by lifetime_from override"
@@ -699,7 +675,7 @@ mod tests {
         h.to = "WX".into();
         // Default state is already unforwarded (no forwarded_at) = BNF
 
-        let expired = find_expired_messages(&[h], &config, now);
+        let expired = expire(&[h], &config, now).ids;
         assert!(expired.is_empty(), "BNF to WX should use 60-day override");
     }
 
@@ -711,7 +687,7 @@ mod tests {
         config.lifetime_from = vec![LifetimeOverride { call: "SOMEONE".into(), days: 90 }];
 
         let h = make_header(message::Id(1), message::Type::Bulletin, now - days(50));
-        let expired = find_expired_messages(&[h], &config, now);
+        let expired = expire(&[h], &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)], "no matching override, default 30 days applies");
     }
 }
