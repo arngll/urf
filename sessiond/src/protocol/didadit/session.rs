@@ -92,6 +92,7 @@ pub enum Action {
 /// [`receive_bytes`]: DidaditSession::receive_bytes
 /// [`provide_data`]: DidaditSession::provide_data
 /// [`drain_actions`]: DidaditSession::drain_actions
+#[derive(Debug)]
 pub struct DidaditSession {
     state: State,
     role: Role,

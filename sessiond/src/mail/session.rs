@@ -14,6 +14,8 @@
 //! where the transition indicates the next phase.  The caller dispatches
 //! actions (send data, store message, etc.) and drives the next phase.
 
+use std::collections::VecDeque;
+
 use jiff::Timestamp;
 
 use crate::mail::Delivery;
@@ -201,24 +203,28 @@ impl Deciding {
             return (actions, next);
         }
 
-        let mode = match transfer {
-            Transfer::Blocks(bodies) => ReceiveMode::Blocks(bodies),
-            Transfer::Didadit => ReceiveMode::Didadit {
-                didadit: Box::new(DidaditSession::new_receiver()),
-                didadit_rx_body: Vec::new(),
-            },
+        let receiving = Receiving { proposals: accepted, index: 0, tx_queue };
+        let next = match transfer {
+            Transfer::Blocks(bodies) => {
+                BinaryPhase::ReceivingBlocks(ReceivingBlocks { bodies, receiving })
+            }
+            Transfer::Didadit => BinaryPhase::ReceivingDidadit(Box::new(ReceivingDidadit {
+                didadit: DidaditSession::new_receiver(),
+                body: Vec::new(),
+                receiving,
+            })),
         };
-        let next = ReceivingBodies { rx_proposals: accepted, rx_index: 0, mode, tx_queue };
-        (actions, Transition::Binary(Box::new(BinaryPhase::ReceivingBodies(next))))
+        (actions, Transition::Binary(next))
     }
 }
 
 /// Phase 3a: sending message bodies via DIDADIT block transfer.
 ///
 /// FBB binary bodies are encoded inline during the FS handling and never
-/// reach this phase — `SendingBodies` exists only for DIDADIT sessions
+/// reach this phase — `SendingDidadit` exists only for DIDADIT sessions
 /// where the sender must exchange ACK/data blocks with the receiver.
-pub struct SendingBodies {
+#[derive(Debug)]
+pub struct SendingDidadit {
     transfer: Transfer,
     tx_queue: Vec<Proposed>,
     dispositions: Vec<Disposition>,
@@ -227,29 +233,25 @@ pub struct SendingBodies {
     didadit_tx_idx: usize,
 }
 
-/// Receive mode: FBB binary framing or DIDADIT block transfer.
-enum ReceiveMode {
-    /// Standard FBB binary framing (0x01/0x02/0x04 blocks).
-    Blocks(Bodies),
-    /// DIDADIT block transfer protocol.
-    Didadit { didadit: Box<DidaditSession>, didadit_rx_body: Vec<u8> },
-}
-
-impl ReceiveMode {
-    fn transfer(&self) -> Transfer {
-        match self {
-            Self::Blocks(bodies) => Transfer::Blocks(*bodies),
-            Self::Didadit { .. } => Transfer::Didadit,
-        }
-    }
+#[derive(Debug)]
+struct Receiving {
+    proposals: Vec<Proposal>,
+    index: usize,
+    tx_queue: Queue,
 }
 
 /// Phase 3b: receiving message bodies from the remote.
-pub struct ReceivingBodies {
-    rx_proposals: Vec<Proposal>,
-    rx_index: usize,
-    mode: ReceiveMode,
-    tx_queue: Queue,
+#[derive(Debug)]
+pub struct ReceivingBlocks {
+    bodies: Bodies,
+    receiving: Receiving,
+}
+
+#[derive(Debug)]
+pub struct ReceivingDidadit {
+    didadit: DidaditSession,
+    body: Vec<u8>,
+    receiving: Receiving,
 }
 
 // ---------------------------------------------------------------------------
@@ -268,7 +270,7 @@ pub enum LinePhase {
 #[derive(Debug)]
 pub struct SendingMbl {
     ctrl_z: bool,
-    tx_queue: Vec<TxEntry>,
+    tx_queue: VecDeque<TxEntry>,
 }
 
 impl SendingMbl {
@@ -276,10 +278,9 @@ impl SendingMbl {
         if !line.trim_end().ends_with('>') {
             return (Vec::new(), Transition::Line(LinePhase::SendingMbl(self)));
         }
-        if self.tx_queue.is_empty() {
+        let Some(entry) = self.tx_queue.pop_front() else {
             return (vec![FwdAction::Send(b"B\r".to_vec())], Transition::Done(End::Disconnect));
-        }
-        let entry = self.tx_queue.remove(0);
+        };
         let mut said = match entry.proposal.msg_type {
             message::Type::Personal => "SP".to_owned(),
             message::Type::Bulletin => "SB".to_owned(),
@@ -311,9 +312,11 @@ impl SendingMbl {
 }
 
 /// A forward session phase that processes binary (raw byte) input.
+#[derive(Debug)]
 pub enum BinaryPhase {
-    SendingBodies(Box<SendingBodies>),
-    ReceivingBodies(ReceivingBodies),
+    SendingDidadit(Box<SendingDidadit>),
+    ReceivingBlocks(ReceivingBlocks),
+    ReceivingDidadit(Box<ReceivingDidadit>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,7 +331,7 @@ pub enum Transition {
     /// Stay in (or transition to) a line-input phase.
     Line(LinePhase),
     /// Transition to a binary-input phase.
-    Binary(Box<BinaryPhase>),
+    Binary(BinaryPhase),
     /// The shell must decide the partner's proposals before more input.
     Decide(Deciding),
     /// Session complete — no further input expected.
@@ -374,7 +377,7 @@ impl AwaitingSid {
                     Vec::new(),
                     Transition::Line(LinePhase::SendingMbl(SendingMbl {
                         ctrl_z,
-                        tx_queue: self.tx_queue.entries,
+                        tx_queue: self.tx_queue.entries.into(),
                     })),
                 );
             } else {
@@ -387,11 +390,8 @@ impl AwaitingSid {
             };
 
             our_turn(transfer, self.tx_queue)
-        } else if line.starts_with('>') || line.is_empty() {
-            // Prompt or empty line — ignore, keep waiting for SID.
-            (Vec::new(), Transition::Line(LinePhase::AwaitingSid(self)))
         } else {
-            // Not a SID — could be a prompt, wait more.
+            // Not a SID — a prompt, an empty line, or anything else; keep waiting for SID.
             (Vec::new(), Transition::Line(LinePhase::AwaitingSid(self)))
         }
     }
@@ -410,11 +410,12 @@ impl AwaitingFs {
                 // proposals we sent; only the ones for proposals count.
                 disps.truncate(self.batch.len());
                 if let Some((first, _)) = find_next_accepted_tx(&disps, 0) {
-                    let (sending, actions) =
-                        SendingBodies::new(self.transfer, self.batch, disps, first, self.rest);
-                    return (
-                        actions,
-                        Transition::Binary(Box::new(BinaryPhase::SendingBodies(Box::new(sending)))),
+                    return SendingDidadit::start(
+                        self.transfer,
+                        self.batch,
+                        disps,
+                        first,
+                        self.rest,
                     );
                 }
                 return (Vec::new(), self.partners_turn(Vec::new()));
@@ -530,12 +531,11 @@ impl From<ReceivingProposals> for Transition {
 }
 
 // ---------------------------------------------------------------------------
-// SendingBodies — DIDADIT send path
+// SendingDidadit — DIDADIT send path
 // ---------------------------------------------------------------------------
 
-/// A DIDADIT sender for `entry`, handshake begun: the session and
-/// what it has to send.
-fn sender_for(entry: &Proposed) -> (DidaditSession, Vec<FwdAction>) {
+/// A DIDADIT sender for `entry`, handshake begun.
+fn sender_for(entry: &Proposed) -> DidaditSession {
     let body = &entry.wire;
     let digest = <md5::Md5 as md5::Digest>::digest(body);
     let md5_hex = format!("{digest:x}");
@@ -550,135 +550,143 @@ fn sender_for(entry: &Proposed) -> (DidaditSession, Vec<FwdAction>) {
 
     let mut session = DidaditSession::new_sender(info);
     session.on_connected();
-    let actions = drain_didadit_actions(&mut session);
-    (session, actions)
+    session
 }
 
-impl SendingBodies {
-    /// Create a new `SendingBodies` phase for the accepted proposal at
+#[derive(Debug)]
+enum Own {
+    NeedData { offset: u64, length: u32 },
+    Sent,
+    Data(Vec<u8>),
+    Received,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leave {
+    Finished,
+    Failed,
+}
+
+/// Drain a `DidaditSession`'s pending actions and translate to `FwdAction`.
+fn drive(
+    session: &mut DidaditSession,
+    side: &str,
+    fwd: &mut Vec<FwdAction>,
+    mut own: impl FnMut(Own, &mut DidaditSession, &mut Vec<FwdAction>) -> Option<Leave>,
+) -> Option<Leave> {
+    loop {
+        let actions = session.drain_actions();
+        if actions.is_empty() {
+            return None;
+        }
+        for action in actions {
+            let action = match action {
+                DidaditAction::Send(bytes) => {
+                    fwd.push(FwdAction::Send(bytes));
+                    continue;
+                }
+                DidaditAction::Error(e) => {
+                    fwd.push(FwdAction::Error(format!("DIDADIT {side}: {e}")));
+                    return Some(Leave::Failed);
+                }
+                DidaditAction::NeedData { offset, length } => Own::NeedData { offset, length },
+                DidaditAction::SendComplete => Own::Sent,
+                DidaditAction::DeliverData { data, .. } => Own::Data(data),
+                DidaditAction::TransferComplete { .. } => Own::Received,
+            };
+            if let Some(leave) = own(action, session, fwd) {
+                return Some(leave);
+            }
+        }
+    }
+}
+
+impl SendingDidadit {
+    /// Begin the `SendingDidadit` phase for the accepted proposal at
     /// `first`, which the caller found in `dispositions`.
-    ///
-    /// Returns the constructed phase and the initial DIDADIT actions
-    /// (handshake + first data blocks).
-    fn new(
+    fn start(
         transfer: Transfer,
         tx_queue: Vec<Proposed>,
         dispositions: Vec<Disposition>,
         first: usize,
         rest: Queue,
-    ) -> (Self, Vec<FwdAction>) {
-        let (didadit, actions) = sender_for(&tx_queue[first]);
+    ) -> (Vec<FwdAction>, Transition) {
+        let didadit = sender_for(&tx_queue[first]);
         let sending =
             Self { transfer, tx_queue, dispositions, rest, didadit, didadit_tx_idx: first };
-        (sending, actions)
+        sending.process_data(&[])
     }
-}
 
-impl SendingBodies {
     fn process_data(mut self, data: &[u8]) -> (Vec<FwdAction>, Transition) {
         self.didadit.receive_bytes(data);
-        let mut fwd_actions = Vec::new();
-
-        loop {
-            let didadit_actions = self.didadit.drain_actions();
-            if didadit_actions.is_empty() {
-                break;
+        let mut fwd = Vec::new();
+        let Self { didadit, tx_queue, dispositions, didadit_tx_idx, .. } = &mut self;
+        let left = drive(didadit, "send", &mut fwd, |own, session, fwd| match own {
+            Own::NeedData { offset, length } => {
+                let body = &tx_queue[*didadit_tx_idx].wire;
+                let start = offset as usize;
+                let end = (start + length as usize).min(body.len());
+                let chunk = &body[start..end];
+                session.provide_data(offset, chunk);
+                let info_size = session.info().map(|i| i.file_size).unwrap_or(0);
+                if (offset + chunk.len() as u64) >= info_size {
+                    session.finish_sending();
+                }
+                None
             }
-
-            for action in didadit_actions {
-                match action {
-                    DidaditAction::Send(bytes) => {
-                        fwd_actions.push(FwdAction::Send(bytes));
+            Own::Sent => {
+                fwd.push(FwdAction::MarkForwarded { msg_id: tx_queue[*didadit_tx_idx].msg_id });
+                // Advance to next accepted message.
+                match find_next_accepted_tx(dispositions, *didadit_tx_idx + 1) {
+                    Some((next_idx, _)) => {
+                        *didadit_tx_idx = next_idx;
+                        *session = sender_for(&tx_queue[next_idx]);
+                        None
                     }
-                    DidaditAction::NeedData { offset, length } => {
-                        let entry = &self.tx_queue[self.didadit_tx_idx];
-                        let body = &entry.wire;
-                        let start = offset as usize;
-                        let end = (start + length as usize).min(body.len());
-                        let chunk = &body[start..end];
-                        self.didadit.provide_data(offset, chunk);
-
-                        let info_size = self.didadit.info().map(|i| i.file_size).unwrap_or(0);
-                        if (offset + chunk.len() as u64) >= info_size {
-                            self.didadit.finish_sending();
-                        }
-                    }
-                    DidaditAction::SendComplete => {
-                        let msg_id = self.tx_queue[self.didadit_tx_idx].msg_id;
-                        fwd_actions.push(FwdAction::MarkForwarded { msg_id });
-
-                        // Advance to next accepted message.
-                        if let Some((next_idx, _)) =
-                            find_next_accepted_tx(&self.dispositions, self.didadit_tx_idx + 1)
-                        {
-                            self.didadit_tx_idx = next_idx;
-                            let (session, more) = sender_for(&self.tx_queue[next_idx]);
-                            self.didadit = session;
-                            fwd_actions.extend(more);
-                            return (
-                                fwd_actions,
-                                Transition::Binary(Box::new(BinaryPhase::SendingBodies(Box::new(
-                                    self,
-                                )))),
-                            );
-                        }
-
-                        if !self.rest.is_empty() {
-                            let (mut more, next) = propose(self.transfer, self.rest);
-                            fwd_actions.append(&mut more);
-                            return (fwd_actions, next);
-                        }
-                        fwd_actions.push(FwdAction::Send(b"FQ\r".to_vec()));
-                        return (fwd_actions, Transition::Done(End::PartnerDisconnects));
-                    }
-                    DidaditAction::Error(e) => {
-                        fwd_actions.push(FwdAction::Error(format!("DIDADIT send: {e}")));
-                        return (fwd_actions, Transition::Done(End::Disconnect));
-                    }
-                    _ => {}
+                    None => Some(Leave::Finished),
                 }
             }
+            Own::Data(_) | Own::Received => {
+                fwd.push(FwdAction::Error("DIDADIT send: the sender was given data".into()));
+                Some(Leave::Failed)
+            }
+        });
+        match left {
+            None => (fwd, Transition::Binary(BinaryPhase::SendingDidadit(Box::new(self)))),
+            Some(Leave::Failed) => (fwd, Transition::Done(End::Disconnect)),
+            Some(Leave::Finished) => {
+                if !self.rest.is_empty() {
+                    let (mut more, next) = propose(self.transfer, self.rest);
+                    fwd.append(&mut more);
+                    return (fwd, next);
+                }
+                fwd.push(FwdAction::Send(b"FQ\r".to_vec()));
+                (fwd, Transition::Done(End::PartnerDisconnects))
+            }
         }
-
-        (fwd_actions, Transition::Binary(Box::new(BinaryPhase::SendingBodies(Box::new(self)))))
     }
 }
 
 // ---------------------------------------------------------------------------
-// ReceivingBodies — FBB binary or DIDADIT receive path
+// ReceivingBlocks, ReceivingDidadit — FBB binary or DIDADIT receive path
 // ---------------------------------------------------------------------------
 
-impl ReceivingBodies {
-    fn process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition) {
-        match self.mode {
-            ReceiveMode::Blocks(bodies) => self.process_fbb_binary(bodies, buf),
-            ReceiveMode::Didadit { .. } => {
-                let data = std::mem::take(buf);
-                self.process_didadit_rx(&data)
-            }
-        }
-    }
-
+impl Receiving {
     /// The bodies are in; propose what we still have, or hand the
     /// turn back with FF.
-    fn our_turn(self) -> (Vec<FwdAction>, Transition) {
-        our_turn(self.mode.transfer(), self.tx_queue)
+    fn our_turn(self, transfer: Transfer) -> (Vec<FwdAction>, Transition) {
+        our_turn(transfer, self.tx_queue)
     }
+}
 
-    fn process_fbb_binary(
-        mut self,
-        bodies: Bodies,
-        buf: &mut Vec<u8>,
-    ) -> (Vec<FwdAction>, Transition) {
+impl ReceivingBlocks {
+    fn process_data(mut self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition) {
         let mut actions = Vec::new();
         loop {
             let (title, raw_body, consumed) = match transfer::decode_binary_message_counted(buf) {
                 Ok((title, raw_body, _offset, consumed)) => (title, raw_body, consumed),
                 Err(transfer::TransferError::TruncatedFrame) => {
-                    return (
-                        actions,
-                        Transition::Binary(Box::new(BinaryPhase::ReceivingBodies(self))),
-                    );
+                    return (actions, Transition::Binary(BinaryPhase::ReceivingBlocks(self)));
                 }
                 Err(e) => {
                     actions.push(FwdAction::Error(format!("binary transfer: {e}")));
@@ -687,8 +695,10 @@ impl ReceivingBodies {
             };
             buf.drain(..consumed);
 
-            let stored = match self.rx_proposals.get(self.rx_index) {
-                Some(prop) => bodies.unpack(prop, title, &raw_body).map(FwdAction::StoreMessage),
+            let stored = match self.receiving.proposals.get(self.receiving.index) {
+                Some(prop) => {
+                    self.bodies.unpack(prop, title, &raw_body).map(FwdAction::StoreMessage)
+                }
                 None => Err("unexpected body data".into()),
             };
             match stored {
@@ -699,79 +709,67 @@ impl ReceivingBodies {
                 }
             }
 
-            self.rx_index += 1;
-            if self.rx_index >= self.rx_proposals.len() {
-                let (mut more, next) = self.our_turn();
+            self.receiving.index += 1;
+            if self.receiving.index >= self.receiving.proposals.len() {
+                let (mut more, next) = self.receiving.our_turn(Transfer::Blocks(self.bodies));
                 actions.append(&mut more);
                 return (actions, next);
             }
         }
     }
+}
 
-    fn process_didadit_rx(mut self, data: &[u8]) -> (Vec<FwdAction>, Transition) {
-        let (didadit, didadit_rx_body) = match &mut self.mode {
-            ReceiveMode::Didadit { didadit, didadit_rx_body } => (didadit, didadit_rx_body),
-            _ => unreachable!(),
-        };
-
-        didadit.receive_bytes(data);
-        let mut fwd_actions = Vec::new();
-
-        loop {
-            let didadit_actions = didadit.drain_actions();
-            if didadit_actions.is_empty() {
-                break;
+impl ReceivingDidadit {
+    fn process_data(mut self, data: &[u8]) -> (Vec<FwdAction>, Transition) {
+        self.didadit.receive_bytes(data);
+        let mut fwd = Vec::new();
+        let Self { didadit, body, receiving } = &mut self;
+        let left = drive(didadit, "recv", &mut fwd, |own, session, fwd| match own {
+            Own::Data(data) => {
+                body.extend_from_slice(&data);
+                None
             }
-
-            for action in didadit_actions {
-                match action {
-                    DidaditAction::Send(bytes) => {
-                        fwd_actions.push(FwdAction::Send(bytes));
-                    }
-                    DidaditAction::DeliverData { data, .. } => {
-                        didadit_rx_body.extend_from_slice(&data);
-                    }
-                    DidaditAction::TransferComplete { .. } => {
-                        if self.rx_index < self.rx_proposals.len() {
-                            fwd_actions.push(match &self.rx_proposals[self.rx_index] {
-                                Proposal::Message(prop) => FwdAction::StoreMessage(Delivery {
-                                    msg_type: prop.msg_type,
-                                    from: prop.from.clone(),
-                                    to: prop.to.clone(),
-                                    at_bbs: prop.at_bbs.clone(),
-                                    bid: prop.bid.clone(),
-                                    subject: prop.bid.clone(),
-                                    body: bytes::Bytes::from(std::mem::take(didadit_rx_body)),
-                                    attachments: Vec::new(),
-                                }),
-                                Proposal::Encapsulated { bid, .. } => FwdAction::Error(format!(
-                                    "DIDADIT transfer of encapsulated {bid} is not supported"
-                                )),
-                            });
-                        }
-
-                        self.rx_index += 1;
-
-                        if self.rx_index >= self.rx_proposals.len() {
-                            let (mut more, next) = self.our_turn();
-                            fwd_actions.append(&mut more);
-                            return (fwd_actions, next);
-                        }
-
-                        // Prepare receiver for the next message.
-                        **didadit = DidaditSession::new_receiver();
-                        didadit_rx_body.clear();
-                    }
-                    DidaditAction::Error(e) => {
-                        fwd_actions.push(FwdAction::Error(format!("DIDADIT recv: {e}")));
-                        return (fwd_actions, Transition::Done(End::Disconnect));
-                    }
-                    _ => {}
+            Own::Received => {
+                if let Some(proposal) = receiving.proposals.get(receiving.index) {
+                    fwd.push(match proposal {
+                        Proposal::Message(prop) => FwdAction::StoreMessage(Delivery {
+                            msg_type: prop.msg_type,
+                            from: prop.from.clone(),
+                            to: prop.to.clone(),
+                            at_bbs: prop.at_bbs.clone(),
+                            bid: prop.bid.clone(),
+                            subject: prop.bid.clone(),
+                            body: bytes::Bytes::from(std::mem::take(body)),
+                            attachments: Vec::new(),
+                        }),
+                        Proposal::Encapsulated { bid, .. } => FwdAction::Error(format!(
+                            "DIDADIT transfer of encapsulated {bid} is not supported"
+                        )),
+                    });
                 }
+                receiving.index += 1;
+                if receiving.index >= receiving.proposals.len() {
+                    return Some(Leave::Finished);
+                }
+                // Prepare receiver for the next message.
+                *session = DidaditSession::new_receiver();
+                body.clear();
+                None
+            }
+            Own::NeedData { .. } | Own::Sent => {
+                fwd.push(FwdAction::Error("DIDADIT recv: the receiver was asked for data".into()));
+                Some(Leave::Failed)
+            }
+        });
+        match left {
+            None => (fwd, Transition::Binary(BinaryPhase::ReceivingDidadit(Box::new(self)))),
+            Some(Leave::Failed) => (fwd, Transition::Done(End::Disconnect)),
+            Some(Leave::Finished) => {
+                let (mut more, next) = self.receiving.our_turn(Transfer::Didadit);
+                fwd.append(&mut more);
+                (fwd, next)
             }
         }
-
-        (fwd_actions, Transition::Binary(Box::new(BinaryPhase::ReceivingBodies(self))))
     }
 }
 
@@ -785,7 +783,6 @@ impl LinePhase {
     /// Consumes the current phase and returns the produced actions
     /// together with the next phase (which may be line, binary, or done).
     pub fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
-        let line = line.trim();
         match self {
             Self::AwaitingSid(s) => s.process_line(line),
             Self::AwaitingFs(s) => s.process_line(line),
@@ -806,11 +803,15 @@ impl BinaryPhase {
     /// together with the outcome (continue or done).
     pub fn process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition) {
         match self {
-            Self::SendingBodies(s) => {
+            Self::SendingDidadit(s) => {
                 let data = std::mem::take(buf);
                 s.process_data(&data)
             }
-            Self::ReceivingBodies(s) => s.process_data(buf),
+            Self::ReceivingBlocks(r) => r.process_data(buf),
+            Self::ReceivingDidadit(r) => {
+                let data = std::mem::take(buf);
+                r.process_data(&data)
+            }
         }
     }
 }
@@ -864,49 +865,6 @@ fn find_next_accepted_tx(
         .enumerate()
         .skip(from)
         .find(|(_, d)| matches!(d, Disposition::Accept | Disposition::Restart(_)))
-}
-
-/// Drain a `DidaditSession`'s pending actions and translate to `FwdAction`.
-fn drain_didadit_actions(session: &mut DidaditSession) -> Vec<FwdAction> {
-    session
-        .drain_actions()
-        .into_iter()
-        .filter_map(|a| match a {
-            DidaditAction::Send(bytes) => Some(FwdAction::Send(bytes)),
-            DidaditAction::Error(e) => Some(FwdAction::Error(format!("DIDADIT: {e}"))),
-            _ => None,
-        })
-        .collect()
-}
-
-// ---------------------------------------------------------------------------
-// Debug impls for types that can't derive it
-// ---------------------------------------------------------------------------
-
-impl std::fmt::Debug for SendingBodies {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SendingBodies")
-            .field("didadit_tx_idx", &self.didadit_tx_idx)
-            .finish_non_exhaustive()
-    }
-}
-
-impl std::fmt::Debug for ReceivingBodies {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ReceivingBodies")
-            .field("rx_index", &self.rx_index)
-            .field("num_proposals", &self.rx_proposals.len())
-            .finish_non_exhaustive()
-    }
-}
-
-impl std::fmt::Debug for BinaryPhase {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::SendingBodies(s) => s.fmt(f),
-            Self::ReceivingBodies(r) => r.fmt(f),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1341,7 +1299,7 @@ mod tests {
         let rx = expect_line(next);
         let next = accept_all(step_line(rx, "F>").1);
         let binary_phase = match next {
-            Transition::Binary(bp) => *bp,
+            Transition::Binary(bp) => bp,
             _ => panic!("expected Binary phase"),
         };
 
@@ -1393,7 +1351,7 @@ mod tests {
         let rx = expect_line(next);
         let next = accept_all(step_line(rx, "F>").1);
         let binary_phase = match next {
-            Transition::Binary(bp) => *bp,
+            Transition::Binary(bp) => bp,
             _ => panic!("expected Binary phase"),
         };
 
@@ -1429,7 +1387,7 @@ mod tests {
         let (_, next) = step_line(expect_line(next), &line);
         let next = accept_all(step_line(expect_line(next), "F>").1);
         let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
-        *receiving
+        receiving
     }
 
     fn stored(bid: &str, subject: &str, body: &[u8]) -> FwdAction {
@@ -1862,7 +1820,7 @@ mod tests {
         let rx = expect_line(next);
         let next = accept_all(step_line(rx, "F>").1);
         let binary_phase = match next {
-            Transition::Binary(bp) => *bp,
+            Transition::Binary(bp) => bp,
             _ => panic!("expected Binary phase"),
         };
 
@@ -2027,9 +1985,7 @@ mod tests {
         let af = expect_line(next);
 
         let (actions, next) = step_line(af, "FS +");
-        assert!(
-            matches!(next, Transition::Binary(bp) if matches!(*bp, BinaryPhase::SendingBodies(_)))
-        );
+        assert!(matches!(next, Transition::Binary(BinaryPhase::SendingDidadit(_))));
 
         let bytes = collect_sends(&actions);
         assert!(bytes.windows(9).any(|w| w == b"#DIDADIT#"), "handshake should contain #DIDADIT#",);
@@ -2047,7 +2003,7 @@ mod tests {
 
         let (fs_actions, next) = step_line(af, "FS +");
         let binary_phase = match next {
-            Transition::Binary(bp) => *bp,
+            Transition::Binary(bp) => bp,
             _ => panic!("expected Binary phase"),
         };
 
@@ -2082,7 +2038,7 @@ mod tests {
                 }
 
                 match outcome {
-                    Transition::Binary(bp) => phase_slot = Some(*bp),
+                    Transition::Binary(bp) => phase_slot = Some(bp),
                     Transition::Line(_) | Transition::Decide(_) => {
                         panic!("a DIDADIT sender says FQ itself")
                     }
@@ -2110,9 +2066,7 @@ mod tests {
         let af = expect_line(next);
 
         let (actions, next) = step_line(af, "FS -+");
-        assert!(
-            matches!(next, Transition::Binary(bp) if matches!(*bp, BinaryPhase::SendingBodies(_)))
-        );
+        assert!(matches!(next, Transition::Binary(BinaryPhase::SendingDidadit(_))));
 
         let bytes = collect_sends(&actions);
         assert!(!bytes.is_empty(), "should emit handshake/data for second message");
@@ -2143,9 +2097,7 @@ mod tests {
         let rx = expect_line(next);
 
         let next = accept_all(step_line(rx, "F>").1);
-        assert!(
-            matches!(next, Transition::Binary(bp) if matches!(*bp, BinaryPhase::ReceivingBodies(_)))
-        );
+        assert!(matches!(next, Transition::Binary(BinaryPhase::ReceivingDidadit(_))));
     }
 
     #[test]
@@ -2162,7 +2114,7 @@ mod tests {
 
         let next = accept_all(step_line(rx, "F>").1);
         let binary_phase = match next {
-            Transition::Binary(bp) => *bp,
+            Transition::Binary(bp) => bp,
             _ => panic!("expected Binary phase"),
         };
 
@@ -2210,7 +2162,7 @@ mod tests {
                             sender.receive_bytes(&reply);
                         }
                         match outcome {
-                            Transition::Binary(bp) => phase_slot = Some(*bp),
+                            Transition::Binary(bp) => phase_slot = Some(bp),
                             Transition::Done(_) | Transition::Line(_) | Transition::Decide(_) => {
                                 done = true;
                                 break;
@@ -2249,7 +2201,7 @@ mod tests {
 
         let next = accept_all(step_line(rx, "F>").1);
         let binary_phase = match next {
-            Transition::Binary(bp) => *bp,
+            Transition::Binary(bp) => bp,
             _ => panic!("expected Binary phase"),
         };
 
@@ -2267,7 +2219,7 @@ mod tests {
         let handshake_bytes = collect_sends_didadit(&tx);
         let (fwd, outcome) = binary_phase.process_data(&mut handshake_bytes.to_vec());
         let binary_phase = match outcome {
-            Transition::Binary(bp) => *bp,
+            Transition::Binary(bp) => bp,
             Transition::Done(_) | Transition::Line(_) | Transition::Decide(_) => {
                 panic!("should continue")
             }
@@ -2302,7 +2254,7 @@ mod tests {
         let af = expect_line(next);
         let (fs_actions, next) = step_line(af, "FS +");
         let tx_binary = match next {
-            Transition::Binary(bp) => *bp,
+            Transition::Binary(bp) => bp,
             _ => panic!("expected Binary phase"),
         };
 
@@ -2316,7 +2268,7 @@ mod tests {
         let rx = expect_line(next);
         let next = accept_all(step_line(rx, "F>").1);
         let rx_binary = match next {
-            Transition::Binary(bp) => *bp,
+            Transition::Binary(bp) => bp,
             _ => panic!("expected Binary phase"),
         };
 
@@ -2345,7 +2297,7 @@ mod tests {
             }
             let reply_bytes = collect_sends(&fwd);
             match outcome {
-                Transition::Binary(bp) => rx_slot = Some(*bp),
+                Transition::Binary(bp) => rx_slot = Some(bp),
                 Transition::Done(_) | Transition::Line(_) | Transition::Decide(_) => {}
             }
 
@@ -2362,7 +2314,7 @@ mod tests {
                 }
                 pending_for_rx = collect_sends(&fwd2);
                 match outcome2 {
-                    Transition::Binary(bp) => tx_slot = Some(*bp),
+                    Transition::Binary(bp) => tx_slot = Some(bp),
                     Transition::Done(_) | Transition::Line(_) | Transition::Decide(_) => {}
                 }
             }

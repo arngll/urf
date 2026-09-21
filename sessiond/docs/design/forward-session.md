@@ -119,7 +119,7 @@ protocol as typestate phases.
   message whose body takes the batch past the partner's
   `max_fbb_block_size`, as LinBPQ's ends past `MaxFBBBlockSize`, so a
   message larger than that goes alone.  Accepted bodies are encoded
-  inline (FBB binary) or handed to `SendingBodies` (DIDADIT).  The
+  inline (FBB binary) or handed to `SendingDidadit` (DIDADIT).  The
   rest of the queue waits here for our next turn.
 - `ReceivingProposals` — the partner's turn: its `FA`/`FB`/`FC` lines,
   then `F>`, or `FF`/`FQ`.  Its first line is the receipt for the
@@ -137,9 +137,13 @@ proposals, and after its `FF`.  With more to send we propose the next
 batch; with nothing, we say `FF` after bodies and `FQ` after the
 partner's `FF`.  On the partner's `FQ` what is still queued waits for
 another session.
-- `ReceivingBodies` — bodies for the proposals we accepted, FBB
-  binary or DIDADIT.
-- `SendingBodies` — DIDADIT block transfer of our accepted bodies.
+- `ReceivingBlocks` — bodies for the proposals we accepted, FBB
+  binary.
+- `ReceivingDidadit` — the same by DIDADIT block transfer.
+- `SendingDidadit` — DIDADIT block transfer of our accepted bodies.
+  The two DIDADIT phases share one driver that turns what the
+  DIDADIT session sends and how it fails into the session's actions
+  and hands each side only its own events.
 
 ### Bodies
 
@@ -192,7 +196,7 @@ BinaryPhase::process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transitio
 Deciding::proposals(&self) -> &[Proposal]
 Deciding::decide(self, dispositions: Vec<Disposition>) -> (Vec<FwdAction>, Transition)
 
-enum Transition { Line(LinePhase), Binary(Box<BinaryPhase>), Decide(Deciding), Done(End) }
+enum Transition { Line(LinePhase), Binary(BinaryPhase), Decide(Deciding), Done(End) }
 enum End { Disconnect, PartnerDisconnects }
 ```
 

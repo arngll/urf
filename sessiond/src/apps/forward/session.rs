@@ -242,7 +242,7 @@ async fn run_phases(
                 dispatch_fwd_actions(fwd, actions, remote, l4, ledger).await?;
                 match next {
                     Transition::Line(lp) => break Phase::Line(lp),
-                    Transition::Binary(bp) => break Phase::Binary(*bp),
+                    Transition::Binary(bp) => break Phase::Binary(bp),
                     Transition::Decide(deciding) => {
                         let dispositions = fwd
                             .dispositions(deciding.proposals().to_vec())
