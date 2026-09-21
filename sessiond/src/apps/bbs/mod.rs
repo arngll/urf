@@ -371,10 +371,8 @@ mod tests {
         station::Callsign::of(text).unwrap()
     }
 
-    fn make_identity() -> std::sync::Arc<dyn crate::identity::Identity> {
-        std::sync::Arc::new(
-            crate::identity::Local::new(crate::identity::store::Handle::in_memory()).unwrap(),
-        )
+    fn make_identity() -> crate::identity::Local {
+        crate::identity::Local::new(crate::identity::store::Handle::in_memory())
     }
 
     fn make_text_ui() -> TextUi {

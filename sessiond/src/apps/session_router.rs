@@ -473,7 +473,7 @@ mod tests {
         ts.auth
             .set_flags(
                 &who("VK2DOT"),
-                crate::identity::Flags::HAS_PASSWORD | crate::identity::Flags::DISABLED,
+                crate::identity::Flags::KEY_ONLY | crate::identity::Flags::DISABLED,
             )
             .await
             .unwrap();
@@ -489,7 +489,7 @@ mod tests {
     #[tokio::test]
     async fn a_station_that_is_not_disabled_is_let_in() {
         let (ts, _cancel) = spawn_station();
-        ts.auth.set_flags(&who("VK2DOT"), crate::identity::Flags::HAS_PASSWORD).await.unwrap();
+        ts.auth.set_flags(&who("VK2DOT"), crate::identity::Flags::KEY_ONLY).await.unwrap();
         let (near, far) = crate::protocol::transport::pair(16);
         let answered = router(&ts, Destinations::default())
             .route(incoming(Protocol::Ax25), Arc::new(near))

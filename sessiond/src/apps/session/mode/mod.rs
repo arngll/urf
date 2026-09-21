@@ -312,7 +312,7 @@ pub struct MailHandles {
     pub messages: crate::store::message::Handle,
     pub profiles: crate::store::profile::Handle,
     pub forward: crate::core::services::forward::ForwardHandle,
-    pub identity: std::sync::Arc<dyn crate::identity::Identity>,
+    pub identity: crate::identity::Local,
 }
 
 const INTERRUPT: u8 = 0x03;

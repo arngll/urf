@@ -19,7 +19,6 @@ use crate::apps::serve;
 use crate::apps::telnet::codec::{self, TelnetStream};
 use crate::apps::tls::TlsState;
 use crate::core::transport::Protocol;
-use crate::identity::Flags;
 use crate::protocol::transport::{Adapter, ChannelAdapter, Received, pair};
 use crate::types::station;
 
@@ -108,8 +107,7 @@ where
         if srp && srp_login(telnet, auth, &operator).await? {
             return Ok((user, true));
         }
-        let known = auth.is_sysop(&operator).await
-            || auth.flags(&operator).await.intersects(Flags::HAS_PASSWORD | Flags::HAS_SRP);
+        let known = auth.is_sysop(&operator).await || auth.has_password(&operator).await;
         if !known {
             return Ok((user, false));
         }

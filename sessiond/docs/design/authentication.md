@@ -56,8 +56,9 @@ roles (call, role, PRIMARY KEY (call, role))
 ```
 
 `users` holds a callsign's Argon2id hash, SRP-6a salt and verifier,
-SSH authorized keys and flags (`HAS_PASSWORD`, `HAS_SRP`, `KEY_ONLY`,
-`DISABLED`).  `roles` says what a callsign may do; `sysop` is a
+SSH authorized keys and flags (`KEY_ONLY`, `DISABLED`); a row has a
+password when its hash is there, and answers SRP when its salt and
+verifier are.  `roles` says what a callsign may do; `sysop` is a
 role, and the only one so far.  A callsign is granted it by a row,
 `("KZ2X", "sysop")`, which the mail admin's checkbox writes.
 
@@ -78,13 +79,14 @@ a login needs.
 
 ## The identity interface
 
-`identity::Identity` is the one question set, and `identity::Local`
-answers it over the database:
+`identity::Local` is the one question set, answered over the
+database; there is no trait, because nothing else answers it:
 
 ```rust
-trait Identity {
+impl Local {
     async fn verify(&self, call, password) -> Verified;  // Authenticated { sysop } | Failed | Disabled
     async fn is_sysop(&self, call) -> bool;               // the sysop role
+    async fn has_password(&self, call) -> bool;           // a hash or a verifier is there
     async fn set_password(&self, call, password);          // empty clears
     async fn srp_challenge(&self, call) -> Option<Challenge { salt, b_pub, token }>;
     async fn srp_prove(&self, token, a_pub, m1) -> Option<Proven { server_proof, session_key }>;
@@ -96,7 +98,8 @@ trait Identity {
 An SRP exchange is held between challenge and proof for a minute,
 named by a token, so a transport never handles the verifier; the
 session key comes back to the caller that needs it (ABTP).  A
-`Local` is what every unit test runs on, over an in-memory database.
+`Local` is what every unit test runs on, over an in-memory database,
+with a seeded RNG and tokio's paused clock where a test needs them.
 
 ## Who is sysop
 

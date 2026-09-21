@@ -288,7 +288,8 @@ impl State {
     }
 
     pub fn environment(&self) -> Vec<(&'static str, String)> {
-        let roles = if self.proven.sysop() { crate::identity::Role::Sysop.name() } else { "" };
+        let roles: &str =
+            if self.proven.sysop() { crate::identity::Role::Sysop.into() } else { "" };
         let mut env = vec![
             ("CALLSIGN", self.id.to_string()),
             ("NODE", self.node_id.to_string()),

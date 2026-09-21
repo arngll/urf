@@ -63,7 +63,7 @@ pub struct Bbs {
     operator: station::Callsign,
     /// Whether the user has sysop privileges.
     is_sysop: bool,
-    identity: std::sync::Arc<dyn crate::identity::Identity>,
+    identity: crate::identity::Local,
     /// Last message ID returned by a list operation.
     last_listed: message::Id,
     /// Last message ID read (for next/previous navigation).
@@ -97,7 +97,7 @@ impl Bbs {
     pub fn new(
         operator: station::Callsign,
         is_sysop: bool,
-        identity: std::sync::Arc<dyn crate::identity::Identity>,
+        identity: crate::identity::Local,
         messages: message_store::Handle,
         profiles: profile::Handle,
         wp: crate::store::wp::Handle,
@@ -497,7 +497,7 @@ impl Bbs {
     /// Sets both the Argon2id hash (for IMAP/POP3/SMTP) and SRP
     /// credentials (for Telnet SRP login) via the unified
     /// credential store.
-    pub fn identity(&self) -> &std::sync::Arc<dyn crate::identity::Identity> {
+    pub fn identity(&self) -> &crate::identity::Local {
         &self.identity
     }
 
@@ -623,7 +623,7 @@ pub(crate) mod tests_support {
     pub(crate) struct TestBbs {
         pub(crate) bbs: Bbs,
         pub(crate) messages: message_store::Handle,
-        pub(crate) identity: std::sync::Arc<dyn crate::identity::Identity>,
+        pub(crate) identity: crate::identity::Local,
     }
 
     pub(crate) fn bbs(call: &str, sysop: bool, config: BbsConfig) -> TestBbs {
@@ -632,9 +632,8 @@ pub(crate) mod tests_support {
         let profiles = profile::Handle::open(memory).unwrap();
         let wp = crate::store::wp::Handle::open(memory, false).unwrap();
         let hadr = hadr();
-        let identity: std::sync::Arc<dyn crate::identity::Identity> = std::sync::Arc::new(
-            crate::identity::Local::new(crate::identity::store::Handle::in_memory()).unwrap(),
-        );
+        let identity: crate::identity::Local =
+            crate::identity::Local::new(crate::identity::store::Handle::in_memory());
         let forward = forward_for(&messages, &profiles, &wp, &hadr);
         let bbs = Bbs::new(
             station::Callsign::of(call).unwrap(),
@@ -693,10 +692,8 @@ mod tests {
         (messages, profiles, wp)
     }
 
-    fn test_identity() -> std::sync::Arc<dyn crate::identity::Identity> {
-        std::sync::Arc::new(
-            crate::identity::Local::new(crate::identity::store::Handle::in_memory()).unwrap(),
-        )
+    fn test_identity() -> crate::identity::Local {
+        crate::identity::Local::new(crate::identity::store::Handle::in_memory())
     }
 
     fn test_config() -> BbsConfig {

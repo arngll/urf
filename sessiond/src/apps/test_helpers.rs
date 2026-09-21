@@ -50,7 +50,7 @@ pub struct TestStation {
     pub hadr: crate::store::hadr::Handle,
     pub mheard: crate::store::mheard::Handle,
     pub messages: crate::store::message::Handle,
-    pub identity: Arc<dyn crate::identity::Identity>,
+    pub identity: crate::identity::Local,
     pub auth: crate::apps::auth::AuthService,
     pub monitor_tx: tokio::sync::broadcast::Sender<crate::core::monitor::MonitorFrame>,
 }
@@ -70,8 +70,8 @@ pub fn spawn_station_with_config(config: station::Config) -> (TestStation, Cance
     let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
         crate::store::open_stores(config).expect("open test stores");
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
-    let identity: Arc<dyn crate::identity::Identity> =
-        Arc::new(crate::identity::Local::new(crate::identity::store::Handle::in_memory()).unwrap());
+    let identity: crate::identity::Local =
+        crate::identity::Local::new(crate::identity::store::Handle::in_memory());
     let auth = crate::apps::auth::AuthService::new(
         crate::apps::auth::Config::from(config),
         identity.clone(),

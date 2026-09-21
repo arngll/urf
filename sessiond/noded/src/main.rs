@@ -133,8 +133,7 @@ async fn main() -> anyhow::Result<()> {
 
     let identities =
         usrv::identity::store::Handle::open(&usrv::store::db_path(sc, "identity.db")?)?;
-    let identity: Arc<dyn usrv::identity::Identity> =
-        Arc::new(usrv::identity::Local::new(identities)?);
+    let identity = usrv::identity::Local::new(identities);
     let auth = auth::AuthService::new(auth::Config::from(sc), identity);
 
     // Resolve TLS configuration.

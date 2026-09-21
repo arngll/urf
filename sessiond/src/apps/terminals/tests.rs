@@ -18,7 +18,7 @@ use usession::{
 
 use super::{Service, serve};
 use crate::apps::auth::{AuthService, Config};
-use crate::identity::{Identity, Local, store};
+use crate::identity::{Local, store};
 use crate::types::config::sessions;
 
 type Client = SessionsClient<tonic::transport::Channel>;
@@ -60,11 +60,11 @@ impl Serving {
 }
 
 async fn auth_with(users: &[(&str, &str)]) -> AuthService {
-    let local = Local::new(store::Handle::in_memory()).unwrap();
+    let local = Local::new(store::Handle::in_memory());
     for (call, password) in users {
         local.set_password(&crate::test_util::who(call), password).await.unwrap();
     }
-    AuthService::new(Config::for_tests(), Arc::new(local))
+    AuthService::new(Config::for_tests(), local)
 }
 
 fn free_address() -> String {
@@ -451,7 +451,7 @@ async fn an_ssh_caller_who_authenticates_is_offered_a_shell_circuit_and_an_sftp_
 
 #[tokio::test]
 async fn an_ssh_caller_may_authenticate_with_a_registered_public_key() {
-    let local = Local::new(store::Handle::in_memory()).unwrap();
+    let local = Local::new(store::Handle::in_memory());
     let key =
         russh::keys::PrivateKey::random(&mut rand::thread_rng(), russh::keys::Algorithm::Ed25519)
             .unwrap();
@@ -459,7 +459,7 @@ async fn an_ssh_caller_may_authenticate_with_a_registered_public_key() {
         .set_ssh_keys(&crate::test_util::who("K1ABC"), &key.public_key().to_openssh().unwrap())
         .await
         .unwrap();
-    let serving = Serving::start(AuthService::new(Config::for_tests(), Arc::new(local))).await;
+    let serving = Serving::start(AuthService::new(Config::for_tests(), local)).await;
     let mut client = serving.client();
     let address = free_address();
     let listener = client.listen(ssh(&address)).await.unwrap().into_inner().listener;

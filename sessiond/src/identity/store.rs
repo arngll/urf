@@ -6,9 +6,10 @@ use std::path::Path;
 
 use rusqlite::{OptionalExtension, params};
 
-use super::{Flags, Role};
+use super::{Argon2Hash, Credentials, Flags, Role};
 use crate::store::StoreError;
 use crate::store::actor::DbActor;
+use crate::types::crypto::srp;
 use crate::types::station;
 
 pub const SCHEMA: &str = "
@@ -29,16 +30,21 @@ CREATE TABLE IF NOT EXISTS roles (
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Record {
-    pub password_hash: String,
-    pub srp_salt: Vec<u8>,
-    pub srp_verifier: Vec<u8>,
+    pub password_hash: Option<Argon2Hash>,
+    pub srp: Option<srp::Registration>,
     pub ssh_keys: String,
     pub flags: Flags,
 }
 
 impl Record {
-    pub fn has_srp(&self) -> bool {
-        !self.srp_salt.is_empty() && !self.srp_verifier.is_empty()
+    pub fn set(&mut self, credentials: Credentials) {
+        self.password_hash = Some(credentials.hash);
+        self.srp = Some(credentials.srp);
+    }
+
+    pub fn clear(&mut self) {
+        self.password_hash = None;
+        self.srp = None;
     }
 }
 
@@ -86,7 +92,7 @@ impl Handle {
             let mut roles = Vec::new();
             for row in rows {
                 let name = row?;
-                if let Some(role) = Role::parse(&name) {
+                if let Ok(role) = name.parse::<Role>() {
                     roles.push(role);
                 }
             }
@@ -123,10 +129,13 @@ fn read(conn: &rusqlite::Connection, call: &str) -> rusqlite::Result<Option<Reco
          FROM users WHERE call = ?1",
         params![call],
         |row| {
+            let hash: String = row.get(0)?;
+            let salt: Vec<u8> = row.get(1)?;
+            let verifier: Vec<u8> = row.get(2)?;
             Ok(Record {
-                password_hash: row.get(0)?,
-                srp_salt: row.get(1)?,
-                srp_verifier: row.get(2)?,
+                password_hash: (!hash.is_empty()).then_some(Argon2Hash(hash)),
+                srp: (!salt.is_empty() && !verifier.is_empty())
+                    .then_some(srp::Registration { salt, verifier }),
                 ssh_keys: row.get(3)?,
                 flags: Flags::from_bits_truncate(row.get::<_, u32>(4)?),
             })
@@ -145,9 +154,9 @@ fn write(conn: &rusqlite::Connection, call: &str, record: &Record) -> rusqlite::
          flags = excluded.flags",
         params![
             call,
-            record.password_hash,
-            record.srp_salt,
-            record.srp_verifier,
+            record.password_hash.as_ref().map_or("", Argon2Hash::as_str),
+            record.srp.as_ref().map_or(&[][..], |r| &r.salt),
+            record.srp.as_ref().map_or(&[][..], |r| &r.verifier),
             record.ssh_keys,
             record.flags.bits()
         ],
@@ -166,27 +175,25 @@ mod tests {
         assert_eq!(store.get(&who("N7LEM")).unwrap(), None);
         store
             .update(&who("n7lem"), |r| {
-                r.password_hash = "$argon2id$hash".into();
-                r.srp_salt = vec![1, 2, 3];
-                r.srp_verifier = vec![4, 5];
+                r.password_hash = Some(Argon2Hash("$argon2id$hash".into()));
+                r.srp = Some(srp::Registration { salt: vec![1, 2, 3], verifier: vec![4, 5] });
                 r.ssh_keys = "ssh-ed25519 AAAA n7lem@home".into();
-                r.flags = Flags::HAS_PASSWORD | Flags::HAS_SRP;
+                r.flags = Flags::KEY_ONLY;
             })
             .unwrap();
         assert_eq!(
             store.get(&who("N7LEM")).unwrap(),
             Some(Record {
-                password_hash: "$argon2id$hash".into(),
-                srp_salt: vec![1, 2, 3],
-                srp_verifier: vec![4, 5],
+                password_hash: Some(Argon2Hash("$argon2id$hash".into())),
+                srp: Some(srp::Registration { salt: vec![1, 2, 3], verifier: vec![4, 5] }),
                 ssh_keys: "ssh-ed25519 AAAA n7lem@home".into(),
-                flags: Flags::HAS_PASSWORD | Flags::HAS_SRP,
+                flags: Flags::KEY_ONLY,
             })
         );
         store.update(&who("N7LEM-7"), |r| r.flags.insert(Flags::DISABLED)).unwrap();
         assert_eq!(
             store.get(&who("n7lem")).unwrap().unwrap().flags,
-            Flags::HAS_PASSWORD | Flags::HAS_SRP | Flags::DISABLED,
+            Flags::KEY_ONLY | Flags::DISABLED,
             "the account is the operator's, whichever station they call from"
         );
     }

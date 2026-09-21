@@ -3,9 +3,7 @@
 //! Design: [authentication](/docs/design/authentication.md),
 //! [session-daemon](/docs/design/session-daemon.md)
 
-use std::sync::Arc;
-
-use crate::identity::{self, Challenge, Flags, Identity, Proven, Role, Token, Verified};
+use crate::identity::{self, Challenge, Flags, Local, Proven, Role, Token, Verified};
 use crate::types::station;
 
 #[derive(Debug, Clone)]
@@ -29,7 +27,7 @@ impl From<&crate::types::station::Config> for Config {
 #[derive(Clone)]
 pub struct AuthService {
     config: Config,
-    identity: Arc<dyn Identity>,
+    identity: Local,
 }
 
 impl std::fmt::Debug for AuthService {
@@ -39,11 +37,11 @@ impl std::fmt::Debug for AuthService {
 }
 
 impl AuthService {
-    pub fn new(config: Config, identity: Arc<dyn Identity>) -> Self {
+    pub fn new(config: Config, identity: Local) -> Self {
         Self { config, identity }
     }
 
-    pub fn identity(&self) -> &Arc<dyn Identity> {
+    pub fn identity(&self) -> &Local {
         &self.identity
     }
 
@@ -56,6 +54,13 @@ impl AuthService {
 
     pub async fn is_disabled(&self, operator: &station::Callsign) -> bool {
         self.flags(operator).await.contains(Flags::DISABLED)
+    }
+
+    pub async fn has_password(&self, operator: &station::Callsign) -> bool {
+        self.identity.has_password(operator).await.unwrap_or_else(|e| {
+            log::warn!("asking whether {operator} has a password: {e}");
+            false
+        })
     }
 
     pub async fn is_sysop(&self, operator: &station::Callsign) -> bool {
@@ -148,7 +153,7 @@ mod tests {
     }
 
     async fn service() -> AuthService {
-        let local = Arc::new(Local::new(store::Handle::in_memory()).unwrap());
+        let local = Local::new(store::Handle::in_memory());
         let auth = AuthService::new(Config::from(&station_named("N7LEM")), local);
         auth.set_password(&who("N7LEM"), "s3cret").await.unwrap();
         auth.grant(&who("N7LEM"), Role::Sysop).await.unwrap();
@@ -175,8 +180,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_database_with_no_rows_holds_no_sysop() {
-        let local = Local::new(store::Handle::in_memory()).unwrap();
-        let auth = AuthService::new(Config::for_tests(), Arc::new(local));
+        let local = Local::new(store::Handle::in_memory());
+        let auth = AuthService::new(Config::for_tests(), local);
         assert_eq!(auth.verify_password(&who("N7LEM"), "s3cret").await, Verified::Failed);
         assert!(!auth.is_sysop(&who("N7LEM")).await);
         auth.grant(&who("KZ2X"), Role::Sysop).await.unwrap();

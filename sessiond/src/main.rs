@@ -48,7 +48,7 @@ async fn main() -> anyhow::Result<()> {
     if let Some(sessions) = &sc.sessions {
         let identities =
             usrv::identity::store::Handle::open(&usrv::store::db_path(sc, "identity.db")?)?;
-        let identity = Arc::new(usrv::identity::Local::new(identities)?);
+        let identity = usrv::identity::Local::new(identities);
         let auth = usrv::apps::auth::AuthService::new(usrv::apps::auth::Config::from(sc), identity);
         usrv::apps::terminals::serve(
             usrv::apps::terminals::Service::new(auth),
