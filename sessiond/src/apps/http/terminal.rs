@@ -47,28 +47,26 @@ async fn handle_terminal_page(
 
 /// GET /terminal/ws — WebSocket upgrade → session loop.
 async fn handle_terminal_ws(
-    _auth: SysopAuth,
+    auth: SysopAuth,
     ws: WebSocketUpgrade,
     State(state): State<HttpState>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| run_terminal_session(socket, state))
+    ws.on_upgrade(move |socket| run_terminal_session(socket, state, auth.operator))
 }
 
 /// Run a WebSocket terminal session.
 ///
 /// Follows the same flow as `handle_telnet_connection`:
 /// authenticate → register → wrap IO → session loop → deregister.
-async fn run_terminal_session(socket: axum::extract::ws::WebSocket, state: HttpState) {
-    log::info!("WS terminal: session opened");
+async fn run_terminal_session(
+    socket: axum::extract::ws::WebSocket,
+    state: HttpState,
+    operator: station::Callsign,
+) {
+    log::info!("WS terminal: session opened by {operator}");
 
     // The sysop is already authenticated by SysopAuth before upgrade.
-    let sysop_id = match station::Id::parse("SYSOP") {
-        Ok(id) => id,
-        Err(e) => {
-            log::error!("WS terminal: failed to parse SYSOP id: {e}");
-            return;
-        }
-    };
+    let sysop_id = station::Id::from(operator);
 
     let sessions = state.engine.sessions.clone();
     let node_id = state.station.my_id.clone();

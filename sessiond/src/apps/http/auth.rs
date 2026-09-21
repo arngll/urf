@@ -54,6 +54,8 @@ pub fn unauthorized_response(realm: &str, node_id: &str) -> Response {
 
 pub struct SysopAuth {
     pub node_id: String,
+    /// Who proved the sysop password.
+    pub operator: crate::types::station::Callsign,
 }
 
 impl<S> FromRequestParts<S> for SysopAuth
@@ -75,7 +77,7 @@ where
             return Err(unauthorized_response("noded config", &node_id));
         };
         match state.auth().verify_password(&operator, &password).await {
-            Verified::Authenticated { sysop: true } => Ok(SysopAuth { node_id }),
+            Verified::Authenticated { sysop: true } => Ok(SysopAuth { node_id, operator }),
             _ => Err(unauthorized_response("noded config", &node_id)),
         }
     }
