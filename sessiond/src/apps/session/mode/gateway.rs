@@ -254,11 +254,10 @@ mod tests {
     #[tokio::test]
     async fn data_goes_both_ways_and_a_line_goes_out_with_a_cr() {
         let (mut mode, _far, script, mut collected) = scripted();
+        script.send(Ok(Received::Data(Bytes::from("Hello from remote\n")))).await.unwrap();
         let mut io = MockIo::new();
         let user = io.feed();
         tokio::spawn(async move {
-            after(10).await;
-            script.send(Ok(Received::Data(Bytes::from("Hello from remote\n")))).await.unwrap();
             after(10).await;
             user.send(Bytes::from("Hello from user\r")).await.unwrap();
             after(10).await;
