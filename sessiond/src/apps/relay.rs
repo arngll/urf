@@ -44,29 +44,36 @@ use crate::apps::util;
 /// Maximum input line length.
 const MAX_LINE_LEN: usize = 512;
 
-/// A parsed relay login.
+/// What a relay login asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LoginResult {
+pub enum Mode {
     /// Normal relay mode — connect to the configured BBS application.
-    Normal { id: station::Id },
-    /// PAT gateway mode — `password$port$call` directing an RF connect.
-    Pat { id: station::Id, port: String, remote: String },
+    Relay,
+    /// PAT gateway mode — `password$port$call` directing a connect to
+    /// `remote`, over AX.25 on `port` or over NET/ROM when the port is
+    /// `0`.
+    Pat { port: Option<String>, remote: station::Id },
 }
 
-/// Parse a relay password for PAT gateway mode.
-///
-/// If the password contains `$` delimiters in the format `password$port$call`,
-/// returns `Some((port, remote_call))`. Otherwise returns `None`.
-pub fn parse_pat_password(password: &str) -> Option<(String, String)> {
-    let parts: Vec<&str> = password.splitn(3, '$').collect();
-    if parts.len() == 3 {
-        let port = parts[1].to_string();
-        let call = parts[2].to_string();
-        if !port.is_empty() && !call.is_empty() {
-            return Some((port, call));
-        }
+/// The text after the second `$` was not a callsign.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotACallsign(pub String);
+
+/// Read a relay password for PAT gateway mode: `password$port$call`
+/// with both fields present is a gateway login, anything else is a
+/// relay login.
+pub fn login_mode(password: &str) -> Result<Mode, NotACallsign> {
+    let mut parts = password.splitn(3, '$');
+    let (Some(_), Some(port), Some(call)) = (parts.next(), parts.next(), parts.next()) else {
+        return Ok(Mode::Relay);
+    };
+    if port.is_empty() || call.is_empty() {
+        return Ok(Mode::Relay);
     }
-    None
+    let remote = station::Id::parse(&call.to_ascii_uppercase())
+        .map_err(|_| NotACallsign(call.to_owned()))?;
+    let port = (port != "0").then(|| port.to_owned());
+    Ok(Mode::Pat { port, remote })
 }
 
 #[derive(Clone)]
@@ -201,9 +208,16 @@ async fn handle_connection(
     }
 
     // Check for PAT gateway mode.
-    if let Some((port, remote)) = parse_pat_password(password) {
-        log::info!("Relay {addr}: PAT gateway {call} → {remote} on {port}");
-        return pat_gateway(framed, &call, &port, &remote, connector).await;
+    match login_mode(password) {
+        Ok(Mode::Relay) => {}
+        Ok(Mode::Pat { port, remote }) => {
+            log::info!("Relay {addr}: PAT gateway {call} → {remote} on {port:?}");
+            return pat_gateway(framed, &call, port.as_deref(), &remote, connector).await;
+        }
+        Err(NotACallsign(text)) => {
+            framed.get_mut().write_all(format!("{text} is not a callsign\r\n").as_bytes()).await?;
+            return Ok(());
+        }
     }
 
     log::info!("Relay {addr}: {call} connecting (FBB mail relay)");
@@ -219,24 +233,19 @@ async fn handle_connection(
 async fn pat_gateway(
     mut framed: Framed<TcpStream, LinesCodec>,
     id: &station::Id,
-    port: &str,
-    remote: &str,
+    port: Option<&str>,
+    dst: &station::Id,
     connector: &std::sync::Arc<dyn crate::core::transport::Connector>,
 ) -> io::Result<()> {
     use crate::core::transport::{ConnectError, Endpoint};
-    let Ok(dst) = station::Id::parse(&remote.to_ascii_uppercase()) else {
-        framed.get_mut().write_all(format!("{remote} is not a callsign\r\n").as_bytes()).await?;
-        return Ok(());
-    };
-    let endpoint = if port == "0" {
-        Endpoint::Netrom { dst: dst.clone(), user: id.clone() }
-    } else {
-        Endpoint::Ax25 {
-            port: Some(port.to_string()),
+    let endpoint = match port {
+        None => Endpoint::Netrom { dst: dst.clone(), user: id.clone() },
+        Some(port) => Endpoint::Ax25 {
+            port: Some(port.to_owned()),
             dst: dst.clone(),
             via: Vec::new(),
             src: id.clone(),
-        }
+        },
     };
     let established = match connector.connect(endpoint).await {
         Ok(established) => established,
@@ -658,39 +667,23 @@ mod tests {
     }
 
     #[test]
-    fn parse_pat_normal_password() {
-        assert_eq!(parse_pat_password("mypassword"), None);
-        assert_eq!(parse_pat_password(""), None);
-        assert_eq!(parse_pat_password("password$"), None);
+    fn a_password_without_two_dollars_and_both_fields_is_a_relay_login() {
+        for password in ["mypassword", "", "password$", "password$$W1AW", "password$2$"] {
+            assert_eq!(login_mode(password), Ok(Mode::Relay), "{password:?}");
+        }
     }
 
     #[test]
-    fn parse_pat_gateway_mode() {
-        let result = parse_pat_password("CMSTelnet$2$W1AW");
-        assert_eq!(result, Some(("2".into(), "W1AW".into())));
-    }
-
-    #[test]
-    fn parse_pat_gateway_with_empty_fields() {
-        assert_eq!(parse_pat_password("password$$W1AW"), None);
-        assert_eq!(parse_pat_password("password$2$"), None);
-    }
-
-    #[test]
-    fn parse_pat_extra_dollars() {
-        let result = parse_pat_password("pass$3$W1AW$extra");
-        assert_eq!(result, Some(("3".into(), "W1AW$extra".into())));
-    }
-
-    #[test]
-    fn login_result_types() {
-        let normal = LoginResult::Normal { id: station::Id::parse("W1AW").unwrap() };
-        let pat = LoginResult::Pat {
-            id: station::Id::parse("W1AW").unwrap(),
-            port: "2".into(),
-            remote: "G8BPQ".into(),
-        };
-        assert_ne!(normal, pat);
+    fn a_pat_login_names_the_port_and_the_station_and_port_zero_is_netrom() {
+        assert_eq!(
+            login_mode("CMSTelnet$2$w1aw"),
+            Ok(Mode::Pat { port: Some("2".into()), remote: station::Id::parse("W1AW").unwrap() })
+        );
+        assert_eq!(
+            login_mode("CMSTelnet$0$W1AW"),
+            Ok(Mode::Pat { port: None, remote: station::Id::parse("W1AW").unwrap() })
+        );
+        assert_eq!(login_mode("pass$3$W1AW$extra"), Err(NotACallsign("W1AW$extra".into())));
     }
 
     // ── Incoming FBB protocol tests ─────────────────────────────────
