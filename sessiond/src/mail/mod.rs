@@ -18,6 +18,7 @@ pub mod script;
 pub mod session;
 pub mod sysop;
 pub mod ui_beacon;
+pub mod wire;
 pub mod wp;
 
 pub use crate::types::config::LifetimeOverride;

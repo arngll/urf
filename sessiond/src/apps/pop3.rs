@@ -540,14 +540,7 @@ where
             format!("{headers}\r\n{}", body.join("\r\n"))
         }
     };
-    for line in text.lines() {
-        if line.starts_with('.') {
-            stream.write_all(b".").await?;
-        }
-        stream.write_all(line.as_bytes()).await?;
-        stream.write_all(b"\r\n").await?;
-    }
-    stream.write_all(b".\r\n").await
+    crate::mail::wire::write_dot_stuffed(stream, &text).await
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
 use crate::core::services::forward::ForwardHandle;
+use crate::mail::wire;
 use crate::store::StoreError;
 use crate::types::{message, station};
 
@@ -221,28 +222,14 @@ where
                             ArticleParts::Full => {
                                 framed.get_mut().write_all(hdrs.as_bytes()).await?;
                                 framed.get_mut().write_all(b"\r\n").await?;
-                                for body_line in body_text.lines() {
-                                    if body_line.starts_with('.') {
-                                        framed.get_mut().write_all(b".").await?;
-                                    }
-                                    framed.get_mut().write_all(body_line.as_bytes()).await?;
-                                    framed.get_mut().write_all(b"\r\n").await?;
-                                }
-                                framed.get_mut().write_all(b".\r\n").await?;
+                                wire::write_dot_stuffed(framed.get_mut(), body_text).await?;
                             }
                             ArticleParts::Head => {
                                 framed.get_mut().write_all(hdrs.as_bytes()).await?;
                                 framed.get_mut().write_all(b".\r\n").await?;
                             }
                             ArticleParts::Body => {
-                                for body_line in body_text.lines() {
-                                    if body_line.starts_with('.') {
-                                        framed.get_mut().write_all(b".").await?;
-                                    }
-                                    framed.get_mut().write_all(body_line.as_bytes()).await?;
-                                    framed.get_mut().write_all(b"\r\n").await?;
-                                }
-                                framed.get_mut().write_all(b".\r\n").await?;
+                                wire::write_dot_stuffed(framed.get_mut(), body_text).await?;
                             }
                         }
                     } else {

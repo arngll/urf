@@ -222,17 +222,7 @@ impl Client {
             body.push_str(&mime_body);
         }
 
-        // Dot-stuff lines starting with '.'
-        let mut stuffed = String::new();
-        for line in body.lines() {
-            if line.starts_with('.') {
-                stuffed.push('.');
-            }
-            stuffed.push_str(line);
-            stuffed.push_str("\r\n");
-        }
-        stuffed.push_str(".\r\n");
-        stuffed
+        crate::mail::wire::dot_stuffed(&body)
     }
 }
 
