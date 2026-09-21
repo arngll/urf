@@ -37,33 +37,18 @@ pub enum Query {
     ListUsers,
     /// Specific callsign query.
     User(station::Callsign),
-    Nobody,
 }
 
 /// Parse a Finger query line (the part before `\r\n`).
-pub fn parse_query(line: &str) -> Query {
+pub fn parse_query(line: &str) -> Result<Query, station::Error> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
-        Query::ListUsers
+        Ok(Query::ListUsers)
     } else {
         // Strip optional `/W` verbose flag (RFC 1288 §3.2.1).
         let call = trimmed.strip_prefix("/W ").unwrap_or(trimmed);
-        match station::Callsign::of(call.trim()) {
-            Ok(operator) => Query::User(operator),
-            Err(_) => Query::Nobody,
-        }
+        station::Callsign::of(call.trim()).map(Query::User)
     }
-}
-
-/// Data gathered from the node for a user query.
-#[derive(Debug, Clone)]
-pub struct UserInfo {
-    pub call: String,
-    pub name: String,
-    pub qth: String,
-    pub homebbs: String,
-    pub last_connected: jiff::Timestamp,
-    pub online: bool,
 }
 
 /// Data gathered from the node for a list-users query.
@@ -72,33 +57,35 @@ pub struct OnlineUser {
     pub description: String,
 }
 
-/// Format a Finger response for a specific user.
-pub fn format_user_response(node_id: &str, info: Option<UserInfo>) -> String {
-    let Some(info) = info else {
+/// Format a Finger response for a specific user: their profile and
+/// whether they are on the node now, or nothing.
+pub fn format_user_response(node_id: &str, found: Option<(&user::Profile, bool)>) -> String {
+    let Some((profile, online)) = found else {
         return "User not found.\r\n".to_string();
     };
 
-    let last_on = if info.last_connected == jiff::Timestamp::UNIX_EPOCH {
+    let last_on = if profile.last_connected == jiff::Timestamp::UNIX_EPOCH {
         "Never".into()
     } else {
-        info.last_connected
+        profile
+            .last_connected
             .to_zoned(jiff::tz::TimeZone::UTC)
             .strftime("%Y-%m-%d %H:%M UTC")
             .to_string()
     };
 
-    let status = if info.online { "Online" } else { "Offline" };
+    let status = if online { "Online" } else { "Offline" };
 
     let mut out = String::new();
-    let _ = writeln!(out, "[{call}] at {node_id}", call = info.call);
-    if !info.name.is_empty() {
-        let _ = writeln!(out, "Name:     {}", info.name);
+    let _ = writeln!(out, "[{call}] at {node_id}", call = profile.call);
+    if !profile.name.is_empty() {
+        let _ = writeln!(out, "Name:     {}", profile.name);
     }
-    if !info.qth.is_empty() {
-        let _ = writeln!(out, "QTH:      {}", info.qth);
+    if !profile.qth.is_empty() {
+        let _ = writeln!(out, "QTH:      {}", profile.qth);
     }
-    if !info.homebbs.is_empty() {
-        let _ = writeln!(out, "Home BBS: {}", info.homebbs);
+    if !profile.homebbs.is_empty() {
+        let _ = writeln!(out, "Home BBS: {}", profile.homebbs);
     }
     let _ = writeln!(out, "Last on:  {last_on}");
     let _ = writeln!(out, "Status:   {status}");
@@ -174,7 +161,17 @@ async fn handle_connection(
         None => return Ok(()), // EOF before any data.
     };
 
-    let query = parse_query(&line);
+    let query = match parse_query(&line) {
+        Ok(query) => query,
+        Err(e) => {
+            log::debug!("Finger {addr}: {line:?} is not a query: {e}");
+            framed
+                .get_mut()
+                .write_all(format!("{}: not a callsign.\r\n", line.trim()).as_bytes())
+                .await?;
+            return framed.get_mut().shutdown().await;
+        }
+    };
     log::debug!("Finger {addr}: {query:?}");
 
     let response = match query {
@@ -196,23 +193,22 @@ async fn handle_connection(
 
             format_users_response(&node_id, &users)
         }
-        Query::Nobody => format_user_response(&state.node_id.to_string(), None),
         Query::User(ref operator) => {
             let node_id = state.node_id.to_string();
-
-            let sessions = state.sessions.snapshot();
-            let profile: Option<user::Profile> = state.profiles.get(operator).ok().flatten();
-            let online = sessions.iter().any(|e| e.record.user.callsign() == operator.as_str());
-            let info = profile.map(|p| UserInfo {
-                call: p.call.to_string(),
-                name: p.name.clone(),
-                qth: p.qth.clone(),
-                homebbs: p.homebbs.clone(),
-                last_connected: p.last_connected,
-                online,
-            });
-
-            format_user_response(&node_id, info)
+            let profile = match state.profiles.get(operator) {
+                Ok(profile) => profile,
+                Err(e) => {
+                    log::error!("Finger {addr}: profile store: {e}");
+                    framed.get_mut().write_all(b"Server error.\r\n").await?;
+                    return framed.get_mut().shutdown().await;
+                }
+            };
+            let online = state
+                .sessions
+                .snapshot()
+                .iter()
+                .any(|e| e.record.user.callsign() == operator.as_str());
+            format_user_response(&node_id, profile.as_ref().map(|p| (p, online)))
         }
     };
 
@@ -229,66 +225,51 @@ mod tests {
 
     #[test]
     fn parse_empty_query() {
-        assert_eq!(parse_query(""), Query::ListUsers);
-        assert_eq!(parse_query("\r\n"), Query::ListUsers);
-        assert_eq!(parse_query("  \t  "), Query::ListUsers);
+        assert_eq!(parse_query(""), Ok(Query::ListUsers));
+        assert_eq!(parse_query("\r\n"), Ok(Query::ListUsers));
+        assert_eq!(parse_query("  \t  "), Ok(Query::ListUsers));
     }
 
     #[test]
     fn parse_callsign_query() {
-        assert_eq!(parse_query("G8BPQ\r\n"), Query::User(who("G8BPQ")));
-        assert_eq!(parse_query("  g8bpq  "), Query::User(who("G8BPQ")));
+        assert_eq!(parse_query("G8BPQ\r\n"), Ok(Query::User(who("G8BPQ"))));
+        assert_eq!(parse_query("  g8bpq  "), Ok(Query::User(who("G8BPQ"))));
+        assert!(parse_query("not a call").is_err());
     }
 
     #[test]
     fn parse_verbose_flag() {
-        assert_eq!(parse_query("/W G8BPQ\r\n"), Query::User(who("G8BPQ")));
+        assert_eq!(parse_query("/W G8BPQ\r\n"), Ok(Query::User(who("G8BPQ"))));
     }
 
     #[test]
     fn format_user_found() {
-        let info = UserInfo {
-            call: "G8BPQ".into(),
-            name: "John Wiseman".into(),
-            qth: "Northampton".into(),
-            homebbs: "G8BPQ".into(),
-            last_connected: jiff::Timestamp::from_second(1709568000).unwrap(),
-            online: true,
-        };
-        let resp = format_user_response("W1AW", Some(info));
-
-        assert!(resp.contains("[G8BPQ]"));
-        assert!(resp.contains("W1AW"));
-        assert!(resp.contains("John Wiseman"));
-        assert!(resp.contains("Northampton"));
-        assert!(resp.contains("Online"));
-        // Must use CRLF
-        assert!(resp.contains("\r\n"));
-        assert!(!resp.contains("\r\n\n"));
+        let at = jiff::Timestamp::from_second(1709568000).unwrap();
+        let mut profile = user::Profile::new(&who("G8BPQ"), at);
+        profile.name = "John Wiseman".into();
+        profile.qth = "Northampton".into();
+        profile.homebbs = "G8BPQ".into();
+        profile.last_connected = at;
+        assert_eq!(
+            format_user_response("W1AW", Some((&profile, true))),
+            "[G8BPQ] at W1AW\r\nName:     John Wiseman\r\nQTH:      Northampton\r\n\
+             Home BBS: G8BPQ\r\nLast on:  2024-03-04 16:00 UTC\r\nStatus:   Online\r\n"
+        );
     }
 
     #[test]
     fn format_user_not_found() {
-        let resp = format_user_response("W1AW", None);
-        assert!(resp.contains("not found"));
+        assert_eq!(format_user_response("W1AW", None), "User not found.\r\n");
     }
 
     #[test]
     fn format_user_never_connected() {
-        let info = UserInfo {
-            call: "NEW".into(),
-            name: String::new(),
-            qth: String::new(),
-            homebbs: String::new(),
-            last_connected: jiff::Timestamp::UNIX_EPOCH,
-            online: false,
-        };
-        let resp = format_user_response("W1AW", Some(info));
-        assert!(resp.contains("Never"));
-        assert!(resp.contains("Offline"));
-        // Empty name/qth should not appear
-        assert!(!resp.contains("Name:"));
-        assert!(!resp.contains("QTH:"));
+        let mut profile = user::Profile::new(&who("NEW"), jiff::Timestamp::UNIX_EPOCH);
+        profile.last_connected = jiff::Timestamp::UNIX_EPOCH;
+        assert_eq!(
+            format_user_response("W1AW", Some((&profile, false))),
+            "[NEW] at W1AW\r\nLast on:  Never\r\nStatus:   Offline\r\n"
+        );
     }
 
     #[test]
