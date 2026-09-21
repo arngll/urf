@@ -92,7 +92,6 @@ pub struct TextUi {
     bbs: Arc<Mutex<Bbs>>,
     own: Definitions,
     stack: CommandStack,
-    macros: Arc<Mutex<crate::apps::command::macros::Macros>>,
     collect: Option<Collect>,
     caller: Caller,
 }
@@ -117,12 +116,8 @@ impl TextUi {
         let bbs = Arc::new(Mutex::new(bbs));
         let parser = DefinitionsParser::<BbsCommands>::new(bbs_definitions().clone(), bbs.clone())
             .expect("the BBS definitions are held to BbsCommands by their test");
-        let macros = Arc::new(Mutex::new(crate::apps::command::macros::Macros::default()));
-        let mut stack = CommandStack::new(vec![Box::new(parser)]);
-        stack.push_front(Box::new(crate::apps::node::macro_parser::MacroParser::new(
-            macros.clone(),
-        )));
-        Self { bbs, own: own_definitions().clone(), stack, macros, collect: None, caller }
+        let stack = CommandStack::new(vec![Box::new(parser)]);
+        Self { bbs, own: own_definitions().clone(), stack, collect: None, caller }
     }
 
     pub fn to_collect(&mut self) -> Option<Collect> {
@@ -229,11 +224,10 @@ impl TextUi {
             Ok(Step::More) => Collected::More,
             Ok(Step::Done(defined)) => {
                 let name = defined.verb.name.clone();
-                let said =
-                    match self.macros.lock().unwrap_or_else(|e| e.into_inner()).define(*defined) {
-                        Ok(()) => format!("{name} defined\n"),
-                        Err(e) => format!("*** {e}\n"),
-                    };
+                let said = match self.stack.define(*defined) {
+                    Ok(()) => format!("{name} defined\n"),
+                    Err(e) => format!("*** {e}\n"),
+                };
                 Collected::Done(vec![Response::Output(said)])
             }
             Err(e) => Collected::Said(vec![Response::Output(format!("{e}\n"))]),

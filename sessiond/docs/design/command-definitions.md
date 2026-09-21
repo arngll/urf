@@ -408,17 +408,19 @@ stopped after 64 lines`.  `end` outside a definition is refused.
   up, one definitions list or the stack, and answers `Named`: a
   command or an abbreviation.
 - `apps::command::eval`: `Evaluated { value, control }`, `Control`
-  (`Stay`, `Exit`, `Transition`, `Run(Expansion)`), and `Signature`,
-  what a command set declares per command.
+  (`Stay`, `Exit`, `Transition`), `Outcome` (a value, or the
+  `Expansion` a call stands for), and `Signature`, what a command
+  set declares per command.
 - `apps::command::macros`: `Definition` (a `def` in progress),
   `Macro`, `Macros`, and `Expansion`'s scope.
-- `apps::node::command::CommandStack`: `run` reads and evaluates a
-  line; `dispatch` prints; a body runs with its scope pushed above
-  every parser and popped after.
+- `apps::node::command::CommandStack`: `dispatch` reads, evaluates
+  and prints a line.  The stack owns the session's macros, looked up
+  after the scopes and before the parsers; a body runs with its
+  scope pushed and popped after, and a step that fails, leaves, or
+  reaches the limit ends the body and every body around it.
 - `apps::node::definitions_parser::DefinitionsParser`: a
   `CommandParser` over a definitions list and the command set bound
-  to it.  `apps::node::macro_parser::MacroParser`: the session's
-  macros as a parser.
+  to it.
 - The node's commands, each a definitions file under
   `src/apps/node/definitions/` bound to a command set beside it:
   `node.kdl` (`NodeCommands`, `node_commands.rs`), `station.kdl`
@@ -432,8 +434,7 @@ stopped after 64 lines`.  `end` outside a definition is refused.
   `BbsCommands` over the shared controller, with the LinBPQ
   spellings as abbreviations; `ui.kdl` is the BBS text UI's own list,
   SEND with SP, SB and ST, and HELP with `?`, read before the stack;
-  the BBS has its own macros, a macro parser at the front of its
-  stack.
+  the BBS has its own macros on its stack.
 
 ## Not yet
 

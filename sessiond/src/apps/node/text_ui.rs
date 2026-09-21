@@ -107,7 +107,6 @@ pub struct TextUi {
     sysop: super::sysop_commands::SysopHandles,
     stack: super::command::CommandStack,
     own: crate::apps::command::definitions::Definitions,
-    macros: std::sync::Arc<std::sync::Mutex<crate::apps::command::macros::Macros>>,
     collect: Option<Collect>,
 }
 
@@ -118,12 +117,7 @@ impl TextUi {
         sysop: super::sysop_commands::SysopHandles,
         stack: super::command::CommandStack,
     ) -> Self {
-        let macros = std::sync::Arc::new(std::sync::Mutex::new(
-            crate::apps::command::macros::Macros::default(),
-        ));
-        let mut stack = stack;
-        stack.push_front(Box::new(super::macro_parser::MacroParser::new(macros.clone())));
-        Self { auth, sysop, own: own_definitions().clone(), stack, macros, collect: None }
+        Self { auth, sysop, own: own_definitions().clone(), stack, collect: None }
     }
 
     /// Parse and dispatch a single command line.
@@ -158,11 +152,10 @@ impl TextUi {
             Ok(Step::More) => Collected::More,
             Ok(Step::Done(defined)) => {
                 let name = defined.verb.name.clone();
-                let said =
-                    match self.macros.lock().unwrap_or_else(|e| e.into_inner()).define(*defined) {
-                        Ok(()) => format!("{name} defined\n"),
-                        Err(e) => format!("*** {e}\n"),
-                    };
+                let said = match self.stack.define(*defined) {
+                    Ok(()) => format!("{name} defined\n"),
+                    Err(e) => format!("*** {e}\n"),
+                };
                 Collected::Done(vec![Response::Output(said)])
             }
             Err(e) => Collected::Said(vec![Response::Output(format!("{e}\n"))]),
@@ -993,6 +986,30 @@ command "f*lag" returns="bool" help="Flag" {
         assert_eq!(
             ui.process_line("loop", &mut state).await,
             vec![Response::Output("*** LOOP stopped after 64 lines\n".into())]
+        );
+        define(&mut ui, &mut state, "ca*ll", &["show 1", "loop", "show 2"]).await;
+        assert_eq!(
+            ui.process_line("call", &mut state).await,
+            vec![
+                Response::Output("1\n".into()),
+                Response::Output("*** LOOP stopped after 64 lines\n".into())
+            ],
+            "the limit ends the body that called the one that hit it"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_step_that_fails_ends_every_body_around_it() {
+        let mut ui = repl_ui();
+        let mut state = test_state();
+        define(&mut ui, &mut state, "in*ner", &["[pick zz]"]).await;
+        define(&mut ui, &mut state, "out*er", &["show 1", "inner", "show 2"]).await;
+        assert_eq!(
+            ui.process_line("outer", &mut state).await,
+            vec![
+                Response::Output("1\n".into()),
+                Response::Output("*** Unknown command: ZZ\n".into())
+            ]
         );
     }
 

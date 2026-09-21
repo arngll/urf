@@ -12,7 +12,6 @@
 pub mod command;
 pub mod connect;
 pub mod definitions_parser;
-pub mod macro_parser;
 pub(crate) mod mode;
 pub(crate) mod node_commands;
 pub(crate) mod service_commands;

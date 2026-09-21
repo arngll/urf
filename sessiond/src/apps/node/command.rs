@@ -14,6 +14,7 @@ use async_trait::async_trait;
 use super::text_ui::Response;
 use crate::apps::command::definitions::{Command, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{BoxFuture, Control, Evaluated, Expansion, Outcome};
+use crate::apps::command::macros::{Macro, Macros};
 use crate::apps::command::read::{self, Arg, Call, Defined, Form, Named};
 use crate::apps::session;
 
@@ -39,13 +40,6 @@ pub trait CommandParser: Send {
     /// What `word` abbreviates in this parser's definitions.
     fn abbrev(&self, word: &str) -> Option<String> {
         let _ = word;
-        None
-    }
-
-    /// The body a call bound to one of this parser's commands stands
-    /// for, when the parser binds bodies rather than code.
-    fn expansion(&self, bound: &Invocation<'_>) -> Option<Expansion> {
-        let _ = bound;
         None
     }
 
@@ -81,11 +75,10 @@ pub struct HelpEntry {
 /// should handle all remaining input as a fallback.
 pub struct CommandStack {
     parsers: Vec<Box<dyn CommandParser>>,
-    /// Lines run for macros on behalf of the line being dispatched,
-    /// and whether that hit the limit.
+    macros: Macros,
+    scopes: Vec<Vec<(Command, Option<Value>)>>,
+    /// Lines run for macros on behalf of the line being dispatched.
     steps: usize,
-    stopped: bool,
-    depth: usize,
 }
 
 /// How many lines the macros behind one typed line may run.
@@ -94,7 +87,7 @@ const STEP_LIMIT: usize = 64;
 impl CommandStack {
     /// Create a new command stack from an ordered list of parsers.
     pub fn new(parsers: Vec<Box<dyn CommandParser>>) -> Self {
-        Self { parsers, steps: 0, stopped: false, depth: 0 }
+        Self { parsers, macros: Macros::default(), scopes: Vec::new(), steps: 0 }
     }
 
     /// Push a parser to the front of the stack (highest priority).
@@ -104,44 +97,26 @@ impl CommandStack {
         self.parsers.insert(0, parser);
     }
 
+    pub fn define(&mut self, macro_: Macro) -> Result<(), crate::apps::command::macros::Error> {
+        self.macros.define(macro_)
+    }
+
     /// Read, eval, print: `line` through the stack, to what the
     /// session sends and does.
     pub async fn dispatch(&mut self, line: &str, state: &mut session::State) -> Vec<Response> {
-        let first = line.split_whitespace().next().unwrap_or("");
-        let first = first.split(['[', '"']).next().unwrap_or(first);
-        if self.depth == 0 {
-            self.steps = 0;
-            self.stopped = false;
-        }
-        match self.run(line, state).await {
-            Ok(Outcome::Expanded(expansion)) => self.run_body(first, expansion, state).await,
-            Ok(Outcome::Value(Evaluated { value, control })) => {
-                let mut out = Vec::new();
-                if let Some(value) = value {
-                    out.push(Response::Output(printed(&value)));
-                }
-                match control {
-                    Control::Stay => {}
-                    Control::Exit => out.push(Response::Disconnect),
-                    Control::Transition(next) => out.push(Response::Transition(next)),
-                }
-                out
+        self.steps = 0;
+        let form = match read::read(line, &*self) {
+            Ok(form) => form,
+            Err(shown) => return print(Err(shown)),
+        };
+        match self.eval_form(&form, state).await {
+            Ok(Outcome::Expanded(expansion)) => {
+                let steps = self.expand(&form.name(), expansion, state).await;
+                steps.into_iter().flat_map(print).collect()
             }
-            Err(shown) => vec![Response::Output(format!("{shown}\n"))],
+            Ok(Outcome::Value(evaluated)) => print(Ok(evaluated)),
+            Err(shown) => print(Err(shown)),
         }
-    }
-
-    /// Read, eval: `line` as a call against every definitions list on
-    /// the stack, its nested calls evaluated innermost first, to what
-    /// it is worth.  Unknown means no definitions list has the verb,
-    /// and the hand-written parsers are asked instead.
-    pub async fn run(
-        &mut self,
-        line: &str,
-        state: &mut session::State,
-    ) -> Result<Outcome, Diagnostic> {
-        let form = read::read(line, &*self)?;
-        self.eval_form(&form, state).await
     }
 
     fn eval_form<'a>(
@@ -186,7 +161,8 @@ impl CommandStack {
             match self.eval_form(form, state).await? {
                 Outcome::Value(evaluated) => Ok(evaluated),
                 Outcome::Expanded(expansion) => {
-                    self.run_inline(&form.name(), expansion, state).await
+                    let mut steps = self.expand(&form.name(), expansion, state).await;
+                    steps.pop().unwrap_or_else(|| Ok(Evaluated::nothing()))
                 }
             }
         })
@@ -217,10 +193,13 @@ impl CommandStack {
             };
         }
         let bound = Invocation { verb: &call.verb, params, quals, given: call.given.clone() };
+        if let Some((_, value)) = self.scoped(|(c, _)| c.name == bound.verb.name) {
+            return Ok(Outcome::Value(Evaluated { value: value.clone(), control: Control::Stay }));
+        }
+        if let Some(expansion) = self.macros.expansion(&bound) {
+            return Ok(Outcome::Expanded(expansion));
+        }
         for parser in &mut self.parsers {
-            if let Some(expansion) = parser.expansion(&bound) {
-                return Ok(Outcome::Expanded(expansion));
-            }
             if let Some(result) = parser.evaluate(&bound, state).await {
                 return Ok(Outcome::Value(result?));
             }
@@ -228,36 +207,11 @@ impl CommandStack {
         Err(Diagnostic::Unknown(call.verb.name.clone()))
     }
 
-    async fn run_inline(
-        &mut self,
-        verb: &str,
-        expansion: Expansion,
-        state: &mut session::State,
-    ) -> Result<Evaluated, Diagnostic> {
-        self.parsers.insert(0, Box::new(Scope(expansion.scope)));
-        let mut last = Ok(Evaluated::nothing());
-        for form in &expansion.body {
-            if self.steps >= STEP_LIMIT {
-                last = Err(Diagnostic::Stopped { verb: verb.to_owned(), lines: STEP_LIMIT });
-                break;
-            }
-            self.steps += 1;
-            match self.evaluated(form, state).await {
-                Ok(value) => {
-                    let stays = value.control == Control::Stay;
-                    last = Ok(value);
-                    if !stays {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    last = Err(e);
-                    break;
-                }
-            }
-        }
-        self.parsers.remove(0);
-        last
+    fn scoped(
+        &self,
+        is: impl Fn(&&(Command, Option<Value>)) -> bool,
+    ) -> Option<&(Command, Option<Value>)> {
+        self.scopes.iter().rev().find_map(|scope| scope.iter().find(&is))
     }
 
     /// An argument's value: as read, or its call evaluated and made
@@ -301,113 +255,107 @@ impl CommandStack {
         }
     }
 
-    /// A macro's body, each call evaluated and printed as if typed,
-    /// with one prompt at the end: what each says, until one asks to
-    /// leave or the limit is reached.
-    fn run_body<'a>(
+    /// A macro's body, each call evaluated: what each says, until one
+    /// asks to leave or the limit is reached.
+    fn expand<'a>(
         &'a mut self,
         verb: &'a str,
         expansion: Expansion,
         state: &'a mut session::State,
-    ) -> BoxFuture<'a, Vec<Response>> {
+    ) -> BoxFuture<'a, Vec<Result<Evaluated, Diagnostic>>> {
         Box::pin(async move {
-            let mut out = Vec::new();
-            self.depth += 1;
-            let verb = verb.to_ascii_uppercase();
-            self.parsers.insert(0, Box::new(Scope(expansion.scope)));
+            let scoped = Scoped::enter(self, expansion.scope);
+            let mut steps = Vec::new();
             for form in &expansion.body {
-                if self.stopped {
+                if scoped.stack.steps >= STEP_LIMIT {
+                    steps.push(Err(Diagnostic::Stopped {
+                        verb: verb.to_ascii_uppercase(),
+                        lines: STEP_LIMIT,
+                    }));
                     break;
                 }
-                if self.steps >= STEP_LIMIT {
-                    self.stopped = true;
-                    out.push(Response::Output(format!(
-                        "*** {verb} stopped after {STEP_LIMIT} lines\n"
-                    )));
-                    break;
-                }
-                self.steps += 1;
-                match self.eval_form(form, state).await {
+                scoped.stack.steps += 1;
+                match scoped.stack.eval_form(form, state).await {
                     Ok(Outcome::Expanded(inner)) => {
                         let name = form.name();
-                        let responses = self.run_body(&name, inner, state).await;
-                        let left = responses
-                            .iter()
-                            .any(|r| matches!(r, Response::Disconnect | Response::Transition(_)));
-                        out.extend(responses);
-                        if left {
-                            break;
-                        }
+                        steps.extend(scoped.stack.expand(&name, inner, state).await);
                     }
-                    Ok(Outcome::Value(Evaluated { value, control })) => {
-                        if let Some(value) = value {
-                            out.push(Response::Output(printed(&value)));
-                        }
-                        match control {
-                            Control::Stay => {}
-                            Control::Exit => {
-                                out.push(Response::Disconnect);
-                                break;
-                            }
-                            Control::Transition(next) => {
-                                out.push(Response::Transition(next));
-                                break;
-                            }
-                        }
-                    }
-                    Err(shown) => {
-                        out.push(Response::Output(format!("{shown}\n")));
-                        break;
-                    }
+                    Ok(Outcome::Value(value)) => steps.push(Ok(value)),
+                    Err(e) => steps.push(Err(e)),
+                }
+                if steps.last().is_some_and(leaves) {
+                    break;
                 }
             }
-            self.parsers.remove(0);
-            self.depth -= 1;
-            out
+            steps
         })
     }
 
     pub fn names(&self) -> Vec<String> {
-        self.parsers.iter().flat_map(|p| p.names()).collect()
+        let mut names = self.macros.names();
+        names.extend(self.parsers.iter().flat_map(|p| p.names()));
+        names
     }
 
     /// Collect help entries from all parsers in the stack.
     pub fn help_entries(&self) -> Vec<HelpEntry> {
-        self.parsers.iter().flat_map(|p| p.help_entries()).collect()
+        let mut entries = self.macros.help();
+        entries.extend(self.parsers.iter().flat_map(|p| p.help_entries()));
+        entries
     }
 }
 
-struct Scope(Vec<(Command, Option<Value>)>);
+struct Scoped<'a> {
+    stack: &'a mut CommandStack,
+}
 
-#[async_trait]
-impl CommandParser for Scope {
-    fn help_entries(&self) -> Vec<HelpEntry> {
-        Vec::new()
+impl<'a> Scoped<'a> {
+    fn enter(stack: &'a mut CommandStack, scope: Vec<(Command, Option<Value>)>) -> Self {
+        stack.scopes.push(scope);
+        Self { stack }
     }
+}
 
-    fn names(&self) -> Vec<String> {
-        Vec::new()
+impl Drop for Scoped<'_> {
+    fn drop(&mut self) {
+        self.stack.scopes.pop();
     }
+}
 
-    fn command(&self, word: &str) -> Option<Command> {
-        self.0.iter().find(|(c, _)| c.answers_to(word)).map(|(c, _)| c.clone())
-    }
+fn leaves(step: &Result<Evaluated, Diagnostic>) -> bool {
+    !matches!(step, Ok(Evaluated { control: Control::Stay, .. }))
+}
 
-    async fn evaluate(
-        &mut self,
-        bound: &Invocation<'_>,
-        _state: &mut session::State,
-    ) -> Option<Result<Evaluated, Diagnostic>> {
-        let (_, value) = self.0.iter().find(|(c, _)| c.name == bound.verb.name)?;
-        Some(Ok(Evaluated { value: value.clone(), control: Control::Stay }))
+fn print(step: Result<Evaluated, Diagnostic>) -> Vec<Response> {
+    match step {
+        Ok(Evaluated { value, control }) => {
+            let mut out = Vec::new();
+            if let Some(value) = value {
+                out.push(Response::Output(printed(&value)));
+            }
+            match control {
+                Control::Stay => {}
+                Control::Exit => out.push(Response::Disconnect),
+                Control::Transition(next) => out.push(Response::Transition(next)),
+            }
+            out
+        }
+        Err(shown) => vec![Response::Output(format!("{shown}\n"))],
     }
 }
 
 impl Defined for CommandStack {
     fn named(&self, word: &str) -> Option<Named> {
-        self.parsers.iter().find_map(|p| {
-            p.abbrev(word).map(Named::Abbrev).or_else(|| p.command(word).map(Named::Command))
-        })
+        self.scoped(|(c, _)| c.answers_to(word))
+            .map(|(c, _)| Named::Command(c.clone()))
+            .or_else(|| self.macros.command(word).cloned().map(Named::Command))
+            .or_else(|| {
+                self.parsers.iter().find_map(|p| {
+                    p.abbrev(word)
+                        .map(Named::Abbrev)
+                        .or_else(|| p.command(word).map(Named::Command))
+                })
+            })
     }
 }
 
