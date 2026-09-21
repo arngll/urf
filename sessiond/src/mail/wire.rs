@@ -5,7 +5,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 /// Write `text` as a dot-stuffed multi-line reply: each line
 /// CRLF-terminated, a leading `.` doubled, and a lone `.` to end it
 /// (RFC 5321 section 4.5.2, RFC 1939 section 3, RFC 3977 section 3.1.1).
-pub async fn write_dot_stuffed<W: AsyncWrite + Unpin>(
+pub(crate) async fn write_dot_stuffed<W: AsyncWrite + Unpin>(
     w: &mut W,
     text: &str,
 ) -> Result<(), std::io::Error> {
@@ -13,7 +13,7 @@ pub async fn write_dot_stuffed<W: AsyncWrite + Unpin>(
 }
 
 /// `text` as a dot-stuffed multi-line reply, terminator included.
-pub fn dot_stuffed(text: &str) -> String {
+pub(crate) fn dot_stuffed(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 8);
     for line in text.lines() {
         if line.starts_with('.') {

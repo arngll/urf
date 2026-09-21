@@ -26,7 +26,7 @@ pub struct Offer {
 }
 
 impl Offer {
-    pub fn to(partner: Option<&ForwardRemoteConfig>) -> Offer {
+    pub(crate) fn to(partner: Option<&ForwardRemoteConfig>) -> Offer {
         Offer {
             sid: SidFlags::offered_to(partner),
             open_for: partner.map_or(Duration::from_secs(120), |p| p.con_timeout),
@@ -52,7 +52,7 @@ pub struct SidFlags {
 }
 
 impl SidFlags {
-    pub fn offered_to(partner: Option<&ForwardRemoteConfig>) -> SidFlags {
+    pub(crate) fn offered_to(partner: Option<&ForwardRemoteConfig>) -> SidFlags {
         let fbb = partner.is_none_or(|p| p.forwarding == Forwarding::Fbb);
         SidFlags {
             blocked: fbb,
@@ -64,7 +64,7 @@ impl SidFlags {
         }
     }
 
-    pub fn line(&self) -> String {
+    pub(crate) fn line(&self) -> String {
         generate_sid(env!("CARGO_PKG_VERSION"), self)
     }
 
@@ -72,7 +72,7 @@ impl SidFlags {
         self.b1 || self.b2
     }
 
-    pub fn bodies(&self, theirs: &SidFlags) -> Option<Bodies> {
+    pub(crate) fn bodies(&self, theirs: &SidFlags) -> Option<Bodies> {
         if self.b2 && theirs.b2 {
             Some(Bodies::B2)
         } else if !(self.compressed && theirs.compressed) {
@@ -90,7 +90,7 @@ impl SidFlags {
 /// Returns `None` for anything that is not a SID: the brackets or the
 /// `$` that ends the flags missing.  `Some` is proof that the line a
 /// peer sent was its SID.
-pub fn parse_sid(s: &str) -> Option<SidFlags> {
+pub(crate) fn parse_sid(s: &str) -> Option<SidFlags> {
     let s = s.trim();
     let inner = s.strip_prefix('[')?.strip_suffix(']')?;
 
@@ -115,7 +115,7 @@ pub fn parse_sid(s: &str) -> Option<SidFlags> {
 /// Generate a SID string from version and capability flags.
 ///
 /// Returns a bracketed string like `[noded-2.0.0-FHB$]`.
-pub fn generate_sid(version: &str, flags: &SidFlags) -> String {
+pub(crate) fn generate_sid(version: &str, flags: &SidFlags) -> String {
     let mut flag_str = String::new();
     if flags.blocked {
         flag_str.push('F');

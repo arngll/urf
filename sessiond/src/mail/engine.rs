@@ -60,11 +60,14 @@ pub struct ForwardEngine {
 }
 
 impl ForwardEngine {
-    pub fn new(partners: Vec<ForwardRemoteConfig>, local: String) -> Self {
+    pub(crate) fn new(partners: Vec<ForwardRemoteConfig>, local: String) -> Self {
         Self::with_routing(partners, routing::Settings { local, ..Default::default() })
     }
 
-    pub fn with_routing(partners: Vec<ForwardRemoteConfig>, settings: routing::Settings) -> Self {
+    pub(crate) fn with_routing(
+        partners: Vec<ForwardRemoteConfig>,
+        settings: routing::Settings,
+    ) -> Self {
         let schedules = partners
             .iter()
             .map(|p| Schedule { timer: p.fwd_interval.unwrap_or_default(), reached: None })
@@ -99,24 +102,24 @@ impl ForwardEngine {
     }
 
     /// Number of configured remotes.
-    pub fn remote_count(&self) -> usize {
+    pub(crate) fn remote_count(&self) -> usize {
         self.partners.len()
     }
 
     /// Iterator over all configured remote station IDs.
-    pub fn remote_ids(&self) -> impl Iterator<Item = &station::Id> {
+    pub(crate) fn remote_ids(&self) -> impl Iterator<Item = &station::Id> {
         self.partners.iter().filter_map(|p| p.id.as_ref())
     }
 
     /// Get a remote's connect script.
-    pub fn remote_script(&self, remote: &station::Id) -> Vec<String> {
+    pub(crate) fn remote_script(&self, remote: &station::Id) -> Vec<String> {
         self.find_remote(remote)
             .map(|idx| self.partners[idx].connect_script.clone())
             .unwrap_or_default()
     }
 
     /// Called periodically (~60s). Decrements timers, returns station IDs ready to connect.
-    pub fn timer_tick(&mut self, elapsed: Duration, now: Timestamp) -> Vec<station::Id> {
+    pub(crate) fn timer_tick(&mut self, elapsed: Duration, now: Timestamp) -> Vec<station::Id> {
         let at = now.to_zoned(jiff::tz::TimeZone::UTC).time();
         let mut ready = Vec::new();
         for (partner, schedule) in self.partners.iter().zip(self.schedules.iter_mut()) {
@@ -137,7 +140,7 @@ impl ForwardEngine {
         ready
     }
 
-    pub fn reverse_due(&self, remote: &station::Id, now: Timestamp) -> bool {
+    pub(crate) fn reverse_due(&self, remote: &station::Id, now: Timestamp) -> bool {
         let Some(idx) = self.find_remote(remote) else {
             return false;
         };
@@ -150,14 +153,14 @@ impl ForwardEngine {
             }
     }
 
-    pub fn reached(&mut self, remote: &station::Id, now: Timestamp) {
+    pub(crate) fn reached(&mut self, remote: &station::Id, now: Timestamp) {
         if let Some(idx) = self.find_remote(remote) {
             self.schedules[idx].reached = Some(now);
         }
     }
 
     /// Route a newly created message, consulting profiles and WP.
-    pub fn route_new_message_with_profiles(
+    pub(crate) fn route_new_message_with_profiles(
         &self,
         msg: &message::Header,
         wp: Option<&wp::Handle>,
@@ -174,7 +177,7 @@ impl ForwardEngine {
     }
 
     /// Build the transmit queue for a remote. Reads bodies from the store.
-    pub fn build_tx_queue(
+    pub(crate) fn build_tx_queue(
         &self,
         remote: &station::Id,
         store: &message_store::Handle,
@@ -227,7 +230,7 @@ impl ForwardEngine {
     /// Decide a partner's proposals: a BID the store knows is
     /// declined, one the filters would throw away is declined, and
     /// everything else accepted.
-    pub fn dispositions(
+    pub(crate) fn dispositions(
         &self,
         proposals: &[Proposal],
         store: &message_store::Handle,
@@ -270,7 +273,7 @@ impl ForwardEngine {
 
     /// Receive a message from a forward partner. Creates it in the store.
     /// Returns the new message ID, or an error string (e.g., BID duplicate, rejected by filter).
-    pub fn receive_message(
+    pub(crate) fn receive_message(
         &self,
         delivery: Delivery,
         store: &message_store::Handle,
@@ -335,7 +338,7 @@ impl ForwardEngine {
     }
 
     /// Run housekeeping: expire old messages, purge killed, clean BIDs.
-    pub fn run_housekeeping(
+    pub(crate) fn run_housekeeping(
         &self,
         store: &message_store::Handle,
         config: &HousekeepingConfig,
@@ -390,7 +393,7 @@ impl ForwardEngine {
     // --- Display commands (FWD QUEUE / FWD SHOW) ---
 
     /// Return per-remote queue counts (number of pending messages per partner).
-    pub fn fwd_queue_counts(
+    pub(crate) fn fwd_queue_counts(
         &self,
         store: &message_store::Handle,
     ) -> std::collections::HashMap<station::Id, usize> {
@@ -416,7 +419,7 @@ impl ForwardEngine {
     }
 
     /// Get a reference to a remote's configuration.
-    pub fn remote_config(&self, remote: &station::Id) -> Option<&ForwardRemoteConfig> {
+    pub(crate) fn remote_config(&self, remote: &station::Id) -> Option<&ForwardRemoteConfig> {
         self.find_remote(remote).map(|idx| &self.partners[idx])
     }
 }

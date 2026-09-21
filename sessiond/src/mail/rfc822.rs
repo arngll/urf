@@ -5,19 +5,19 @@ use jiff::Timestamp;
 use crate::types::message;
 use crate::types::station;
 
-pub fn address(call: &str, node_id: &station::Id) -> String {
+pub(crate) fn address(call: &str, node_id: &station::Id) -> String {
     format!("{}@{}", call.to_ascii_lowercase(), node_id.to_string().to_ascii_lowercase())
 }
 
-pub fn message_id(id: message::Id, node_id: &station::Id) -> String {
+pub(crate) fn message_id(id: message::Id, node_id: &station::Id) -> String {
     format!("<{id}@{}>", node_id.to_string().to_ascii_lowercase())
 }
 
-pub fn date(at: Timestamp) -> String {
+pub(crate) fn date(at: Timestamp) -> String {
     at.to_zoned(jiff::tz::TimeZone::UTC).strftime("%a, %d %b %Y %H:%M:%S +0000").to_string()
 }
 
-pub fn headers(header: &message::Header, node_id: &station::Id) -> String {
+pub(crate) fn headers(header: &message::Header, node_id: &station::Id) -> String {
     format!(
         "From: {}\r\nTo: {}\r\nSubject: {}\r\nDate: {}\r\nMessage-ID: {}\r\n",
         address(&header.from, node_id),
@@ -28,7 +28,7 @@ pub fn headers(header: &message::Header, node_id: &station::Id) -> String {
     )
 }
 
-pub fn render(header: &message::Header, body: &str, node_id: &station::Id) -> String {
+pub(crate) fn render(header: &message::Header, body: &str, node_id: &station::Id) -> String {
     format!("{}\r\n{body}", headers(header, node_id))
 }
 

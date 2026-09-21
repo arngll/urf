@@ -13,7 +13,7 @@ pub enum Framing {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Error {
+pub(crate) enum Error {
     #[error("the compressed body ends before its length")]
     Truncated,
     #[error("the compressed body's CRC is {got:#06x}, not {expected:#06x}")]
@@ -45,7 +45,7 @@ pub fn compress(data: &[u8], framing: Framing) -> Vec<u8> {
     frame(out, framing)
 }
 
-pub fn decompress(data: &[u8], framing: Framing, limit: usize) -> Result<Vec<u8>, Error> {
+pub(crate) fn decompress(data: &[u8], framing: Framing, limit: usize) -> Result<Vec<u8>, Error> {
     let body = match framing {
         Framing::B0 => data,
         Framing::B1 => {
@@ -83,7 +83,7 @@ fn frame(out: Vec<u8>, framing: Framing) -> Vec<u8> {
 
 const XMODEM: crc::Crc<u16> = crc::Crc::<u16>::new(&crc::CRC_16_XMODEM);
 
-pub fn crc16(data: &[u8]) -> u16 {
+pub(crate) fn crc16(data: &[u8]) -> u16 {
     XMODEM.checksum(data)
 }
 

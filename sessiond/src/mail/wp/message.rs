@@ -12,7 +12,7 @@ use crate::types::wp;
 
 /// A single entry parsed from a WP update message.
 #[derive(Debug, Clone, PartialEq)]
-pub struct WpUpdateEntry {
+pub(crate) struct WpUpdateEntry {
     pub callsign: String,
     pub wp_type: wp::Type,
     pub homebbs: String,
@@ -23,14 +23,14 @@ pub struct WpUpdateEntry {
 }
 
 /// Check if a message is addressed to WP.
-pub fn is_wp_message(to: &str) -> bool {
+pub(crate) fn is_wp_message(to: &str) -> bool {
     to.eq_ignore_ascii_case("WP")
 }
 
 /// Parse a YYMMDD date string to a unix timestamp (approximate).
 ///
 /// Returns None if the format is invalid.
-pub fn parse_date_yymmdd(s: &str) -> Option<u64> {
+pub(crate) fn parse_date_yymmdd(s: &str) -> Option<u64> {
     if s.len() != 6 {
         return None;
     }
@@ -120,7 +120,7 @@ fn days_in_month(m: u32, leap: bool) -> u32 {
 }
 
 /// Clean a WP field value — "?" maps to empty string.
-pub fn parse_wp_message(body: &str) -> Vec<WpUpdateEntry> {
+pub(crate) fn parse_wp_message(body: &str) -> Vec<WpUpdateEntry> {
     body.lines().filter_map(|line| parse_line(line.trim())).collect()
 }
 

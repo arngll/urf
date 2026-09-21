@@ -15,18 +15,18 @@ pub const PROMOTE_THRESHOLD_SECS: u64 = 30 * 24 * 60 * 60;
 
 const BROADCAST_LIMIT: usize = 100_000;
 
-pub fn is_valid_wp_call(call: &str) -> bool {
+pub(crate) fn is_valid_wp_call(call: &str) -> bool {
     (3..=7).contains(&call.len())
         && call.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
         && call.chars().any(|ch| ch.is_ascii_alphabetic())
         && call.chars().any(|ch| ch.is_ascii_digit())
 }
 
-pub fn is_system_call(call: &str) -> bool {
+pub(crate) fn is_system_call(call: &str) -> bool {
     RESERVED.iter().any(|reserved| call.eq_ignore_ascii_case(reserved))
 }
 
-pub fn validate_wp_call(call: &str) -> bool {
+pub(crate) fn validate_wp_call(call: &str) -> bool {
     is_valid_wp_call(call) && !is_system_call(call)
 }
 

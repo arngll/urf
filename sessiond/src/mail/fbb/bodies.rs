@@ -11,7 +11,7 @@ use crate::mail::{Attachment, Delivery};
 const LIMIT: usize = 10 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Bodies {
+pub(crate) enum Bodies {
     B0,
     B1,
     B2,
@@ -25,7 +25,7 @@ impl Bodies {
         }
     }
 
-    pub fn pack(
+    pub(crate) fn pack(
         self,
         proposal: proposal::Message,
         created: Timestamp,
@@ -60,7 +60,7 @@ impl Bodies {
         }
     }
 
-    pub fn unpack(
+    pub(crate) fn unpack(
         self,
         proposal: &Proposal,
         title: String,

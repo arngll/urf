@@ -12,7 +12,7 @@ pub enum Address {
 }
 
 impl Address {
-    pub fn from_station_config(config: &station::Config) -> Self {
+    pub(crate) fn from_station_config(config: &station::Config) -> Self {
         match config.mail() {
             Some(mail) if mail.sys_messages_to_sysop => {
                 Self::Operator(config.station.id.operator().clone())
@@ -21,7 +21,7 @@ impl Address {
         }
     }
 
-    pub fn housekeeping(&self, said: &str, now: Timestamp) -> (message::Header, String) {
+    pub(crate) fn housekeeping(&self, said: &str, now: Timestamp) -> (message::Header, String) {
         self.notice("Housekeeping".to_owned(), said.to_owned(), now)
     }
 
@@ -51,7 +51,7 @@ impl Address {
         (header, body)
     }
 
-    pub fn held(
+    pub(crate) fn held(
         &self,
         id: message::Id,
         held: &message::Header,

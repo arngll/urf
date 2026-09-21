@@ -14,7 +14,7 @@ use crate::types::abtp::Key;
 use crate::types::message;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Envelope {
+pub(crate) struct Envelope {
     pub from: String,
     pub to: String,
     pub at: String,
@@ -24,7 +24,7 @@ pub struct Envelope {
 }
 
 impl Envelope {
-    pub fn delivery(&self, body: Bytes) -> Delivery {
+    pub(crate) fn delivery(&self, body: Bytes) -> Delivery {
         Delivery {
             msg_type: self.msg_type,
             from: self.from.clone(),
@@ -39,7 +39,7 @@ impl Envelope {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum EnvelopeError {
+pub(crate) enum EnvelopeError {
     #[error("no NUL between the envelope and the body")]
     NoSeparator,
     #[error("envelope: {0}")]
@@ -47,7 +47,7 @@ pub enum EnvelopeError {
 }
 
 impl Envelope {
-    pub fn of(entry: &TxEntry) -> Self {
+    pub(crate) fn of(entry: &TxEntry) -> Self {
         Self {
             from: entry.proposal.from.clone(),
             to: entry.proposal.to.clone(),
@@ -58,7 +58,7 @@ impl Envelope {
         }
     }
 
-    pub fn encode(&self, body: &[u8]) -> Vec<u8> {
+    pub(crate) fn encode(&self, body: &[u8]) -> Vec<u8> {
         let header = serde_json::to_vec(self).expect("an envelope is plain strings");
         let mut payload = Vec::with_capacity(header.len() + 1 + body.len());
         payload.extend_from_slice(&header);
@@ -67,7 +67,7 @@ impl Envelope {
         payload
     }
 
-    pub fn decode(payload: &[u8]) -> Result<(Self, &[u8]), EnvelopeError> {
+    pub(crate) fn decode(payload: &[u8]) -> Result<(Self, &[u8]), EnvelopeError> {
         let separator = payload.iter().position(|&b| b == 0).ok_or(EnvelopeError::NoSeparator)?;
         let envelope = serde_json::from_slice(&payload[..separator])
             .map_err(|e| EnvelopeError::Header(e.to_string()))?;
@@ -76,7 +76,7 @@ impl Envelope {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Error {
+pub(crate) enum Error {
     #[error(transparent)]
     Session(#[from] session::Error),
     #[error("the peer acknowledged CRC {acknowledged:#010x}, not the {sent:#010x} it was sent")]
@@ -87,11 +87,11 @@ pub enum Error {
     NothingToAnswer,
 }
 
-pub mod outbound {
+pub(crate) mod outbound {
     use super::*;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum Step {
+    pub(crate) enum Step {
         Send(Vec<u8>),
         MarkForwarded(message::Id),
         Refused { msg_id: message::Id, reason: String },
@@ -103,31 +103,31 @@ pub mod outbound {
         crc32: u32,
     }
 
-    pub struct Outbound {
+    pub(crate) struct Outbound {
         session: AbtpSession,
         queue: VecDeque<TxEntry>,
         in_flight: Option<InFlight>,
     }
 
     impl Outbound {
-        pub fn new(key: &Key, queue: Vec<TxEntry>) -> Self {
+        pub(crate) fn new(key: &Key, queue: Vec<TxEntry>) -> Self {
             Self { session: AbtpSession::new(key), queue: queue.into(), in_flight: None }
         }
 
-        pub fn start(&mut self) -> Result<Vec<Step>, Error> {
+        pub(crate) fn start(&mut self) -> Result<Vec<Step>, Error> {
             let mut steps = Vec::new();
             self.next(&mut steps)?;
             Ok(steps)
         }
 
-        pub fn on_frame(&mut self, frame: &[u8]) -> Result<Vec<Step>, Error> {
+        pub(crate) fn on_frame(&mut self, frame: &[u8]) -> Result<Vec<Step>, Error> {
             self.session.receive_frame(frame)?;
             let mut steps = Vec::new();
             self.collect(&mut steps)?;
             Ok(steps)
         }
 
-        pub fn unanswered(&self) -> usize {
+        pub(crate) fn unanswered(&self) -> usize {
             self.queue.len() + usize::from(self.in_flight.is_some())
         }
 
@@ -190,11 +190,11 @@ pub mod outbound {
     }
 }
 
-pub mod inbound {
+pub(crate) mod inbound {
     use super::*;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum Step {
+    pub(crate) enum Step {
         Send(Vec<u8>),
         Store { envelope: Envelope, body: Vec<u8> },
     }
@@ -205,17 +205,17 @@ pub mod inbound {
         Answering { crc32: u32 },
     }
 
-    pub struct Inbound {
+    pub(crate) struct Inbound {
         session: AbtpSession,
         stage: Stage,
     }
 
     impl Inbound {
-        pub fn new(key: &Key) -> Self {
+        pub(crate) fn new(key: &Key) -> Self {
             Self { session: AbtpSession::new(key), stage: Stage::Idle }
         }
 
-        pub fn on_frame(&mut self, frame: &[u8]) -> Result<Vec<Step>, Error> {
+        pub(crate) fn on_frame(&mut self, frame: &[u8]) -> Result<Vec<Step>, Error> {
             self.session.receive_frame(frame)?;
             let mut steps = Vec::new();
             loop {
@@ -284,7 +284,7 @@ pub mod inbound {
             Ok(())
         }
 
-        pub fn stored(
+        pub(crate) fn stored(
             &mut self,
             outcome: Result<(), impl std::fmt::Display>,
         ) -> Result<Vec<Vec<u8>>, Error> {
@@ -312,8 +312,8 @@ pub mod inbound {
     }
 }
 
-pub use inbound::Inbound;
-pub use outbound::Outbound;
+pub(crate) use inbound::Inbound;
+pub(crate) use outbound::Outbound;
 
 #[cfg(test)]
 mod tests {

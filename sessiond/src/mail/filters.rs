@@ -11,7 +11,7 @@ use crate::types::message;
 use crate::types::station;
 
 #[derive(Debug, Clone, Copy)]
-pub struct Message<'a> {
+pub(crate) struct Message<'a> {
     pub kind: message::Type,
     pub from: &'a str,
     pub to: &'a str,
@@ -76,7 +76,7 @@ impl MailFilterConfig {
         }
     }
 
-    pub fn what_to_do(&self, message: &Message<'_>) -> FilterResult {
+    pub(crate) fn what_to_do(&self, message: &Message<'_>) -> FilterResult {
         if self.refuses(message) {
             return FilterResult::Reject;
         }

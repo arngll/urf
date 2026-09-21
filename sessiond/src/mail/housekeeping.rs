@@ -73,7 +73,7 @@ impl Default for HousekeepingConfig {
 
 impl HousekeepingConfig {
     /// Simple 4-field constructor for backward compatibility.
-    pub fn simple(
+    pub(crate) fn simple(
         personal: SignedDuration,
         bulletin: SignedDuration,
         traffic: SignedDuration,
@@ -172,7 +172,7 @@ pub fn find_old_log_files(
 }
 
 /// Generate a traffic report showing per-type message counts.
-pub fn generate_traffic_report(headers: &[message::Header]) -> String {
+pub(crate) fn generate_traffic_report(headers: &[message::Header]) -> String {
     let mut personal = 0u32;
     let mut bulletins = 0u32;
     let mut traffic = 0u32;
@@ -207,7 +207,7 @@ pub fn generate_traffic_report(headers: &[message::Header]) -> String {
 /// Generate non-delivery reports for expired personal messages that were never forwarded/read.
 ///
 /// Returns a list of (original_header, NDR body text) for each undelivered message.
-pub fn generate_non_delivery_messages(
+pub(crate) fn generate_non_delivery_messages(
     headers: &[message::Header],
     config: &HousekeepingConfig,
     now: Timestamp,
@@ -317,7 +317,7 @@ impl HousekeepingConfig {
         }
     }
 
-    pub fn is_over(&self, header: &message::Header, now: Timestamp) -> bool {
+    pub(crate) fn is_over(&self, header: &message::Header, now: Timestamp) -> bool {
         if header.killed {
             return false;
         }
@@ -329,7 +329,7 @@ impl HousekeepingConfig {
     }
 }
 
-pub fn find_expired_messages(
+pub(crate) fn find_expired_messages(
     headers: &[message::Header],
     config: &HousekeepingConfig,
     now: Timestamp,

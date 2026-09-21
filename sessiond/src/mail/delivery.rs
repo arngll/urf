@@ -12,15 +12,15 @@ pub struct Attachment {
 }
 
 impl Attachment {
-    pub fn new(name: String, content_type: String, data: impl Into<Bytes>) -> Self {
+    pub(crate) fn new(name: String, content_type: String, data: impl Into<Bytes>) -> Self {
         Self { name, content_type, data: data.into() }
     }
 
-    pub fn octet_stream(name: String, data: impl Into<Bytes>) -> Self {
+    pub(crate) fn octet_stream(name: String, data: impl Into<Bytes>) -> Self {
         Self::new(name, "application/octet-stream".to_owned(), data)
     }
 
-    pub fn descriptor(&self) -> message::Attachment {
+    pub(crate) fn descriptor(&self) -> message::Attachment {
         message::Attachment {
             name: self.name.clone(),
             content_type: self.content_type.clone(),

@@ -4,12 +4,12 @@
 //!
 //! Design: [mail-routing](/docs/design/mail-routing.md)
 
-pub mod tables;
+pub(crate) mod tables;
 
 const WORLD: &str = "WW";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Address {
+pub(crate) struct Address {
     elements: Vec<String>,
     local: bool,
 }
@@ -48,11 +48,11 @@ fn areas(text: &str) -> Vec<String> {
 }
 
 impl Address {
-    pub fn world() -> Self {
+    pub(crate) fn world() -> Self {
         Self { elements: vec![WORLD.to_owned()], local: false }
     }
 
-    pub fn of_message(at: &str, four_char_continents: bool) -> Option<Self> {
+    pub(crate) fn of_message(at: &str, four_char_continents: bool) -> Option<Self> {
         let mut said = areas(at);
         let last = said.pop()?;
         let (widest, local) = match names(&last, four_char_continents) {
@@ -64,7 +64,7 @@ impl Address {
         Some(Self::of(said, widest, local))
     }
 
-    pub fn of_route(text: &str, four_char_continents: bool) -> Option<Self> {
+    pub(crate) fn of_route(text: &str, four_char_continents: bool) -> Option<Self> {
         let mut said = areas(text);
         let last = said.pop()?;
         let widest = match names(&last, four_char_continents) {
@@ -86,19 +86,19 @@ impl Address {
         Self { elements, local }
     }
 
-    pub fn elements(&self) -> &[String] {
+    pub(crate) fn elements(&self) -> &[String] {
         &self.elements
     }
 
-    pub fn at_bbs(&self) -> &str {
+    pub(crate) fn at_bbs(&self) -> &str {
         self.elements.last().map_or("", String::as_str)
     }
 
-    pub fn is_local(&self) -> bool {
+    pub(crate) fn is_local(&self) -> bool {
         self.local
     }
 
-    pub fn covers(&self, other: &Address) -> bool {
+    pub(crate) fn covers(&self, other: &Address) -> bool {
         self.elements.len() <= other.elements.len()
             && self.elements.iter().zip(&other.elements).all(|(ours, theirs)| ours == theirs)
     }

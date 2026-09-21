@@ -5,7 +5,7 @@
 use crate::mail::script::types::ScriptCommand;
 
 /// Parse a list of raw script lines into typed commands.
-pub fn parse_script(lines: &[String]) -> Vec<ScriptCommand> {
+pub(crate) fn parse_script(lines: &[String]) -> Vec<ScriptCommand> {
     lines.iter().map(|line| parse_line(line)).collect()
 }
 
@@ -112,7 +112,7 @@ fn parse_line(line: &str) -> ScriptCommand {
 ///
 /// If start <= end: time must be in [start, end)
 /// If start > end: wraps around midnight — time must be >= start OR < end
-pub fn check_time_band(start_hhmm: u16, end_hhmm: u16, now_secs: u32) -> bool {
+pub(crate) fn check_time_band(start_hhmm: u16, end_hhmm: u16, now_secs: u32) -> bool {
     let start_secs = hhmm_to_secs(start_hhmm);
     let end_secs = hhmm_to_secs(end_hhmm);
 

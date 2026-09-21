@@ -10,7 +10,7 @@ use crate::types::config::ForwardRemoteConfig;
 use crate::types::{message, station};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Settings {
+pub(crate) struct Settings {
     pub local: String,
     pub hierarchical_address: String,
     pub four_char_continents: bool,
@@ -106,11 +106,11 @@ fn upper(text: &[String]) -> Vec<String> {
     text.iter().map(|one| one.to_ascii_uppercase()).collect()
 }
 
-pub trait History {
+pub(crate) trait History {
     fn best_partner(&self, dst: &str, among: &[station::Id]) -> Option<station::Id>;
 }
 
-pub struct Routes {
+pub(crate) struct Routes {
     partners: Vec<Partner>,
     here: Address,
     four_char_continents: bool,
@@ -118,7 +118,7 @@ pub struct Routes {
 }
 
 impl Routes {
-    pub fn new(partners: &[ForwardRemoteConfig], settings: Settings) -> Self {
+    pub(crate) fn new(partners: &[ForwardRemoteConfig], settings: Settings) -> Self {
         Self {
             partners: partners.iter().filter_map(|p| Partner::of(p, &settings)).collect(),
             here: Address::of_route(&settings.hierarchical_address, settings.four_char_continents)
@@ -128,7 +128,7 @@ impl Routes {
         }
     }
 
-    pub fn for_message(
+    pub(crate) fn for_message(
         &self,
         msg: &message::Header,
         wp: Option<&wp::Handle>,

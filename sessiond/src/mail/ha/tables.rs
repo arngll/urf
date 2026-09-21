@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-pub struct Continent {
+pub(crate) struct Continent {
     pub four: &'static str,
     pub two: &'static str,
 }
 
-pub static CONTINENTS: &[Continent] = &[
+pub(crate) static CONTINENTS: &[Continent] = &[
     Continent { four: "EURO", two: "EU" },
     Continent { four: "MEDR", two: "EU" },
     Continent { four: "ASIA", two: "AS" },
@@ -28,7 +28,7 @@ pub static CONTINENTS: &[Continent] = &[
     Continent { four: "MARS", two: "MARS" },
 ];
 
-pub fn continent_of(alpha3: &str) -> Option<&'static str> {
+pub(crate) fn continent_of(alpha3: &str) -> Option<&'static str> {
     use keshvar::{Alpha3, Continent};
     let country = Alpha3::try_from(alpha3).ok()?.to_country();
     Some(match country.continent() {

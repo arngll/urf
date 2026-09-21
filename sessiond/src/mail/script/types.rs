@@ -4,7 +4,7 @@
 
 /// A parsed connect script command.
 #[derive(Debug, Clone, PartialEq)]
-pub enum ScriptCommand {
+pub(crate) enum ScriptCommand {
     /// Time band restriction — only connect during this window.
     Times { start_hhmm: u16, end_hhmm: u16 },
     /// Connect to a callsign. First occurrence = L4 target; subsequent = sent as text.
@@ -33,7 +33,7 @@ pub enum ScriptCommand {
 
 /// Flags accumulated from script execution.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct ScriptFlags {
+pub(crate) struct ScriptFlags {
     pub text_forwarding: bool,
     pub msg_filter: Option<MsgTypeFilter>,
     pub idle_time: Option<u32>,
@@ -41,7 +41,7 @@ pub struct ScriptFlags {
 
 /// Message type filter from MSGTYPE command.
 #[derive(Debug, Clone, PartialEq)]
-pub struct MsgTypeFilter {
+pub(crate) struct MsgTypeFilter {
     pub send_b: bool,
     pub send_p: bool,
     pub send_t: bool,

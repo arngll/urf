@@ -9,5 +9,3 @@
 
 pub mod logic;
 pub mod message;
-
-pub use logic::validate_wp_call;

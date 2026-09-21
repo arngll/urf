@@ -67,7 +67,7 @@ pub enum TransferError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Body {
+pub(crate) struct Body {
     pub title: String,
     pub body: Vec<u8>,
     pub restart: usize,
@@ -159,7 +159,7 @@ pub fn encode(title: &str, body: &[u8], offset: usize) -> Result<Vec<u8>, Transf
 ///
 /// Returns [`TransferError`] on malformed data, checksum mismatches, or
 /// truncated frames.
-pub fn decode(data: &[u8]) -> Result<(Body, usize), TransferError> {
+pub(crate) fn decode(data: &[u8]) -> Result<(Body, usize), TransferError> {
     if data.is_empty() {
         return Err(TransferError::TruncatedFrame);
     }

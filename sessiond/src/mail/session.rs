@@ -35,7 +35,7 @@ use crate::types::message;
 
 /// Actions produced by the forward session for the caller to handle.
 #[derive(Debug, PartialEq, Eq)]
-pub enum FwdAction {
+pub(crate) enum FwdAction {
     /// Send raw data to the remote end.
     Send(Vec<u8>),
     /// Store a received message.
@@ -143,7 +143,7 @@ impl Transfer {
 /// [`on_connected`](Self::on_connected) to obtain the initial SID send
 /// action, then wrap in [`LinePhase`] and feed lines.
 #[derive(Debug)]
-pub struct AwaitingSid {
+pub(crate) struct AwaitingSid {
     our_sid: SidFlags,
     forwarding: Forwarding,
     tx_queue: Queue,
@@ -152,7 +152,7 @@ pub struct AwaitingSid {
 /// Phase 2a: our proposals have been sent, waiting for the remote's FS
 /// (accept/reject) response line.
 #[derive(Debug)]
-pub struct AwaitingFs {
+pub(crate) struct AwaitingFs {
     transfer: Transfer,
     batch: Vec<Proposed>,
     rest: Queue,
@@ -163,7 +163,7 @@ pub struct AwaitingFs {
 /// Entered once we have nothing left to send (we sent FF, or the
 /// bodies) and the remote begins proposing messages to us.
 #[derive(Debug)]
-pub struct ReceivingProposals {
+pub(crate) struct ReceivingProposals {
     transfer: Transfer,
     rx_proposals: Vec<Proposal>,
     checksum: Checksum,
@@ -174,7 +174,7 @@ pub struct ReceivingProposals {
 /// Phase 2c: the partner's proposals are in and the shell decides
 /// which to take.
 #[derive(Debug)]
-pub struct Deciding {
+pub(crate) struct Deciding {
     transfer: Transfer,
     proposals: Vec<Proposal>,
     tx_queue: Queue,
@@ -182,12 +182,12 @@ pub struct Deciding {
 
 impl Deciding {
     /// What the partner proposed, in order.
-    pub fn proposals(&self) -> &[Proposal] {
+    pub(crate) fn proposals(&self) -> &[Proposal] {
         &self.proposals
     }
 
     /// Answer with the `FS` line and expect bodies for what was accepted.
-    pub fn decide(self, dispositions: Vec<Disposition>) -> (Vec<FwdAction>, Transition) {
+    pub(crate) fn decide(self, dispositions: Vec<Disposition>) -> (Vec<FwdAction>, Transition) {
         let Self { transfer, proposals, tx_queue } = self;
         let fs_line = proposal::encode_fs_line(&dispositions);
         let mut actions = vec![FwdAction::Send(format!("{fs_line}\r").into_bytes())];
@@ -224,7 +224,7 @@ impl Deciding {
 /// reach this phase — `SendingDidadit` exists only for DIDADIT sessions
 /// where the sender must exchange ACK/data blocks with the receiver.
 #[derive(Debug)]
-pub struct SendingDidadit {
+pub(crate) struct SendingDidadit {
     transfer: Transfer,
     tx_queue: Vec<Proposed>,
     dispositions: Vec<Disposition>,
@@ -242,13 +242,13 @@ struct Receiving {
 
 /// Phase 3b: receiving message bodies from the remote.
 #[derive(Debug)]
-pub struct ReceivingBlocks {
+pub(crate) struct ReceivingBlocks {
     bodies: Bodies,
     receiving: Receiving,
 }
 
 #[derive(Debug)]
-pub struct ReceivingDidadit {
+pub(crate) struct ReceivingDidadit {
     didadit: DidaditSession,
     body: Vec<u8>,
     receiving: Receiving,
@@ -260,7 +260,7 @@ pub struct ReceivingDidadit {
 
 /// A forward session phase that processes line-oriented input.
 #[derive(Debug)]
-pub enum LinePhase {
+pub(crate) enum LinePhase {
     AwaitingSid(AwaitingSid),
     AwaitingFs(AwaitingFs),
     ReceivingProposals(ReceivingProposals),
@@ -268,7 +268,7 @@ pub enum LinePhase {
 }
 
 #[derive(Debug)]
-pub struct SendingMbl {
+pub(crate) struct SendingMbl {
     ctrl_z: bool,
     tx_queue: VecDeque<TxEntry>,
 }
@@ -313,21 +313,21 @@ impl SendingMbl {
 
 /// A forward session phase that processes binary (raw byte) input.
 #[derive(Debug)]
-pub enum BinaryPhase {
+pub(crate) enum BinaryPhase {
     SendingDidadit(Box<SendingDidadit>),
     ReceivingBlocks(ReceivingBlocks),
     ReceivingDidadit(Box<ReceivingDidadit>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum End {
+pub(crate) enum End {
     Disconnect,
     PartnerDisconnects,
 }
 
 /// Outcome of a line-phase processing step.
 #[derive(Debug)]
-pub enum Transition {
+pub(crate) enum Transition {
     /// Stay in (or transition to) a line-input phase.
     Line(LinePhase),
     /// Transition to a binary-input phase.
@@ -344,7 +344,7 @@ pub enum Transition {
 
 impl AwaitingSid {
     /// Create a new outgoing forward session.
-    pub fn new_outgoing(partner: &ForwardRemoteConfig, tx_queue: Vec<TxEntry>) -> Self {
+    pub(crate) fn new_outgoing(partner: &ForwardRemoteConfig, tx_queue: Vec<TxEntry>) -> Self {
         Self {
             our_sid: SidFlags {
                 didadit: partner.forwarding == Forwarding::Fbb,
@@ -359,7 +359,7 @@ impl AwaitingSid {
     ///
     /// Called once after the L4 connection is established, before
     /// entering the line-processing loop.
-    pub fn on_connected(&self) -> Vec<FwdAction> {
+    pub(crate) fn on_connected(&self) -> Vec<FwdAction> {
         let sid_str = self.our_sid.line();
         vec![FwdAction::Send(format!("{sid_str}\r").into_bytes())]
     }
@@ -784,7 +784,7 @@ impl LinePhase {
     ///
     /// Consumes the current phase and returns the produced actions
     /// together with the next phase (which may be line, binary, or done).
-    pub fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
+    pub(crate) fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
         match self {
             Self::AwaitingSid(s) => s.process_line(line),
             Self::AwaitingFs(s) => s.process_line(line),
@@ -803,7 +803,7 @@ impl BinaryPhase {
     ///
     /// Consumes the current phase and returns the produced actions
     /// together with the outcome (continue or done).
-    pub fn process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition) {
+    pub(crate) fn process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition) {
         match self {
             Self::SendingDidadit(s) => {
                 let data = std::mem::take(buf);
@@ -1222,14 +1222,11 @@ mod tests {
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
         match next {
             Transition::Line(LinePhase::AwaitingFs(af)) => {
-                assert_eq!(
-                    af.batch[0].proposal,
-                    Proposal::Encapsulated {
-                        bid: "BID1".into(),
-                        size: af.batch[0].proposal.size(),
-                        compressed_size: af.batch[0].wire.len()
-                    }
-                );
+                assert!(matches!(
+                    &af.batch[0].proposal,
+                    Proposal::Encapsulated { bid, compressed_size, .. }
+                        if bid == "BID1" && *compressed_size == af.batch[0].wire.len()
+                ));
             }
             _ => panic!("expected AwaitingFs"),
         }

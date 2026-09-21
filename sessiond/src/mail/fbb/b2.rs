@@ -30,7 +30,7 @@ use crate::types::message;
 
 /// A file entry in the B2 EM container.
 #[derive(Debug, Clone, PartialEq)]
-pub struct B2FileEntry {
+pub(crate) struct B2FileEntry {
     /// File size in bytes.
     pub size: usize,
     /// File name.
@@ -39,7 +39,7 @@ pub struct B2FileEntry {
 
 /// Parsed B2 encapsulated message header.
 #[derive(Debug, Clone, PartialEq)]
-pub struct B2Header {
+pub(crate) struct B2Header {
     /// Message BID (Bulletin ID).
     pub mid: String,
     /// Date string in "YYYY/MM/DD HH:MM" format.
@@ -61,7 +61,7 @@ pub struct B2Header {
 }
 
 /// Convert a message::Type to the B2 type string.
-pub fn b2_type_string(mt: message::Type) -> &'static str {
+pub(crate) fn b2_type_string(mt: message::Type) -> &'static str {
     match mt {
         message::Type::Personal => "Private",
         message::Type::Bulletin => "Bulletin",
@@ -70,7 +70,7 @@ pub fn b2_type_string(mt: message::Type) -> &'static str {
 }
 
 /// Parse a B2 type string to a message::Type.
-pub fn parse_b2_type(s: &str) -> Option<message::Type> {
+pub(crate) fn parse_b2_type(s: &str) -> Option<message::Type> {
     match s.trim() {
         "Private" => Some(message::Type::Personal),
         "Bulletin" => Some(message::Type::Bulletin),
@@ -86,7 +86,7 @@ pub fn parse_b2_type(s: &str) -> Option<message::Type> {
 ///
 /// Handles both `\r\n` (C wire format) and `\n` (legacy) line endings.
 #[allow(clippy::type_complexity)]
-pub fn parse_b2_message(data: &[u8]) -> Result<(B2Header, Vec<u8>, Vec<Vec<u8>>), String> {
+pub(crate) fn parse_b2_message(data: &[u8]) -> Result<(B2Header, Vec<u8>, Vec<Vec<u8>>), String> {
     let text = std::str::from_utf8(data).map_err(|e| format!("invalid UTF-8: {e}"))?;
 
     let mut mid = String::new();
@@ -179,7 +179,7 @@ pub fn parse_b2_message(data: &[u8]) -> Result<(B2Header, Vec<u8>, Vec<Vec<u8>>)
 ///
 /// Uses `\r\n` line endings and includes `Content-Type: text/plain` and
 /// `Content-Transfer-Encoding: 8bit` headers per the wire format.
-pub fn encode_b2_message(header: &B2Header, body: &[u8], file_data: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn encode_b2_message(header: &B2Header, body: &[u8], file_data: &[Vec<u8>]) -> Vec<u8> {
     let mut out = String::new();
     out.push_str(&format!("MID: {}\r\n", header.mid));
     out.push_str(&format!("Date: {}\r\n", header.date));

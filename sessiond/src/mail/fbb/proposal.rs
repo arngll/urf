@@ -32,17 +32,10 @@ pub enum Proposal {
 }
 
 impl Proposal {
-    pub fn bid(&self) -> &str {
+    pub(crate) fn bid(&self) -> &str {
         match self {
             Self::Message(message) => &message.bid,
             Self::Encapsulated { bid, .. } => bid,
-        }
-    }
-
-    pub fn size(&self) -> usize {
-        match self {
-            Self::Message(message) => message.size,
-            Self::Encapsulated { size, .. } => *size,
         }
     }
 }
@@ -76,7 +69,7 @@ pub enum Kind {
 
 impl Kind {
     /// Return the two-character wire representation.
-    pub fn as_str(&self) -> &'static str {
+    pub(crate) fn as_str(&self) -> &'static str {
         match self {
             Kind::Ascii => "FA",
             Kind::Binary => "FB",
@@ -112,7 +105,7 @@ impl Disposition {
     ///
     /// For `Accept`, `Reject`, and `Defer` this is a single character.
     /// For `Restart` this is `!` followed by the decimal offset (e.g. `!1234`).
-    pub fn to_wire(&self) -> String {
+    pub(crate) fn to_wire(&self) -> String {
         match self {
             Disposition::Accept => "+".to_string(),
             Disposition::Reject => "-".to_string(),
@@ -124,7 +117,7 @@ impl Disposition {
 
 /// Errors that can occur while parsing a proposal line.
 #[derive(Debug, PartialEq, Eq)]
-pub enum ProposalError {
+pub(crate) enum ProposalError {
     /// The format prefix is not `FA` or `FB`.
     InvalidFormat(String),
     /// A required field is missing or cannot be parsed.
@@ -163,17 +156,17 @@ pub struct Checksum(u8);
 
 impl Checksum {
     /// Add one proposal line, as written on the wire without its CR.
-    pub fn add_line(&mut self, line: &str) {
+    pub(crate) fn add_line(&mut self, line: &str) {
         self.0 = line.bytes().chain(*b"\r").fold(self.0, u8::wrapping_add);
     }
 
     /// The `F> XX` line that ends the batch.
-    pub fn trailer(&self) -> String {
+    pub(crate) fn trailer(&self) -> String {
         format!("F> {:02X}", 0u8.wrapping_sub(self.0))
     }
 
     /// Check the partner's `F>` line.  A bare `F>` is not checked.
-    pub fn verify(&self, trailer: &str) -> Result<(), ProposalError> {
+    pub(crate) fn verify(&self, trailer: &str) -> Result<(), ProposalError> {
         let value = trailer.trim().strip_prefix("F>").unwrap_or(trailer).trim();
         if value.is_empty() {
             return Ok(());
@@ -202,7 +195,7 @@ impl std::error::Error for ProposalError {}
 ///
 /// Returns [`ProposalError`] if the line has too few fields, an unknown format
 /// prefix, an invalid message type, or unparseable size fields.
-pub fn parse_proposal_line(line: &str) -> Result<Proposal, ProposalError> {
+pub(crate) fn parse_proposal_line(line: &str) -> Result<Proposal, ProposalError> {
     let parts: Vec<&str> = line.split_whitespace().collect();
 
     if parts.is_empty() {
@@ -289,7 +282,7 @@ fn parse_fc_proposal(parts: &[&str]) -> Result<Proposal, ProposalError> {
 ///
 /// FA/FB: `FB P F6FBB N7LEM NOAM 12345_F6FBB 1234 567`
 /// FC:    `FC EM 12345_F6FBB 1234 567 0`
-pub fn encode_proposal_line(p: &Proposal) -> String {
+pub(crate) fn encode_proposal_line(p: &Proposal) -> String {
     match p {
         Proposal::Encapsulated { bid, size, compressed_size } => {
             encode_fc_proposal(bid, *size, *compressed_size)
@@ -310,7 +303,7 @@ pub fn encode_proposal_line(p: &Proposal) -> String {
 /// Encode an FC (B2/encapsulated) proposal line.
 ///
 /// Returns: `FC EM <bid> <uncompressed_size> <compressed_size> 0`
-pub fn encode_fc_proposal(bid: &str, uncompressed: usize, compressed: usize) -> String {
+pub(crate) fn encode_fc_proposal(bid: &str, uncompressed: usize, compressed: usize) -> String {
     format!("FC EM {bid} {uncompressed} {compressed} 0")
 }
 
@@ -323,7 +316,7 @@ pub fn encode_fc_proposal(bid: &str, uncompressed: usize, compressed: usize) -> 
 /// restart byte offset (e.g. `!1234` means restart from byte 1234).
 ///
 /// Returns `None` if the line does not start with `FS`.
-pub fn parse_fs_line(line: &str) -> Option<Vec<Disposition>> {
+pub(crate) fn parse_fs_line(line: &str) -> Option<Vec<Disposition>> {
     let line = line.trim();
     if !line.starts_with("FS") {
         return None;
@@ -375,7 +368,7 @@ pub fn parse_fs_line(line: &str) -> Option<Vec<Disposition>> {
 /// Encode a list of dispositions into an `FS` response line.
 ///
 /// Returns a string like `FS ++-` or `FS +!1234-`.
-pub fn encode_fs_line(dispositions: &[Disposition]) -> String {
+pub(crate) fn encode_fs_line(dispositions: &[Disposition]) -> String {
     let mut s = String::from("FS ");
     for d in dispositions {
         s.push_str(&d.to_wire());
@@ -477,7 +470,7 @@ mod tests {
             Proposal::Encapsulated { bid: "12345_N7LEM".into(), size: 5000, compressed_size: 1234 };
         assert_eq!(encode_proposal_line(&p), "FC EM 12345_N7LEM 5000 1234 0");
         assert_eq!(parse_proposal_line("FC EM 12345_N7LEM 5000 1234 0").unwrap(), p);
-        assert_eq!((p.bid(), p.size()), ("12345_N7LEM", 5000));
+        assert_eq!(p.bid(), "12345_N7LEM");
         assert_eq!(encode_fc_proposal("BID_W1AW", 2000, 800), "FC EM BID_W1AW 2000 800 0");
     }
 
