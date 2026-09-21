@@ -499,7 +499,7 @@ impl StorageBackend<User> for Storage {
 // ── Server spawn ─────────────────────────────────────────────────
 
 /// Start the FTP server, returning a handle to the spawned task.
-pub fn start_ftp_server(
+pub async fn start_ftp_server(
     addr: std::net::SocketAddr,
     passive_ports: (u16, u16),
     auth: auth::AuthService,
