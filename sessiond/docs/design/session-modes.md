@@ -283,8 +283,26 @@ initial mode based on port configuration.
 The BBS is the *reference* for this pattern.  `Bbs` (controller) is
 IO-unaware, receives only its 4 dependencies, and returns structured
 data.  `TextUi` wraps `Bbs`, owns parsing, and produces `Response`
-values.  `BbsMode` wraps `TextUi`, implements `Mode`, and handles
-IO via the session's `Tty`.
+values.  `LineMode<TextUi>` implements `Mode` and handles IO via the
+session's `Tty`.
+
+### Line modes
+
+The node and the BBS are the two line-oriented modes, and one driver
+runs both: `session::mode::line::LineMode<U: LineUi>`.  The driver
+owns what the two had each written: the prompt, the read with the
+idle timeout (`Timeout`, then the session ends), the goodbye on
+`Response::Disconnect` (`73 de noded`), sending each `Response`, and
+the loop that collects lines after a command asked for them.  The UI
+says what is its own through `LineUi`: its greeting on first entry,
+its prompt, `process_line`, what it wants collected after a line
+(`to_collect`, `begin`, `collected`: the node collects one line of
+SRP proof after PASSWORD, the BBS a subject and body after SEND), and
+an `aside`, what it does while waiting for a line: the node prints
+frames heard on the ports LISTEN named, the BBS hangs up when a
+forwarding partner never answers its SID.  Macro definitions are the
+command stack's: `def` opens one and every line until `end` goes to
+it, so neither UI collects them and no prompt is shown meanwhile.
 
 Node mode should follow the same layering:
 - A controller with query/action methods on station state (no IO).

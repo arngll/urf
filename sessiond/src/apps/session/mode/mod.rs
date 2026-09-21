@@ -28,6 +28,7 @@ pub(crate) mod chat;
 pub(crate) mod convers;
 mod fbb_relay;
 pub mod gateway;
+pub mod line;
 mod spawn;
 
 use std::collections::HashMap;

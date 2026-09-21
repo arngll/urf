@@ -189,7 +189,7 @@ the `/terminal/ws` endpoint.
 - `TerminalSession` / `TerminalSessionManager` — session lifecycle
   handled by `Session<WsIo>`.
 - `execute_for_terminal` (380 lines) — command dispatch handled by
-  `NodeMode` via `TextUi` → `Node` controller.
+  the node's `TextUi` under `LineMode`.
 - All duplicated parse infrastructure (`ParseError`, `number`,
   `port_num`, `ident`, `usage`, `require`, etc.).
 - `ansi_to_html` and `build_span_style` (200 lines + tests) — dead

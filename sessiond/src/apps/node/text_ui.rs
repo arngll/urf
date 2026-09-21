@@ -13,37 +13,18 @@
 //!
 //! This is the same pattern as [`bbs::TextUi`](crate::apps::bbs::TextUi).
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
-use crate::apps::session::mode::Next;
+use async_trait::async_trait;
+use tokio::sync::broadcast;
+
+pub use crate::apps::session::mode::line::Response;
+use crate::apps::session::mode::line::{Aside, Collected, LineUi};
 use crate::apps::session::{Proven, State};
-
-// ── Response ─────────────────────────────────────────────────────────
-
-/// Responses produced by the node text UI for the caller to handle.
-#[derive(Debug, PartialEq)]
-pub enum Response {
-    /// Text to send to the user.
-    Output(String),
-    /// End the session (BYE / QUIT).
-    Disconnect,
-    /// Switch to another session mode.
-    Transition(Next),
-}
+use crate::core::monitor::MonitorFrame;
+use crate::core::transport::Connector;
 
 // ── TextUi ───────────────────────────────────────────────────────
-
-pub enum Collect {
-    Proof(crate::identity::Token),
-    /// Between `def name` and its `end`.
-    Definition(Box<crate::apps::command::macros::Definition>),
-}
-
-pub enum Collected {
-    More,
-    Said(Vec<Response>),
-    Done(Vec<Response>),
-}
 
 /// The text UI's own commands: HELP and ?, which need the whole stack,
 /// and PASSWORD, which changes the UI's state.
@@ -107,7 +88,13 @@ pub struct TextUi {
     sysop: super::sysop_commands::SysopHandles,
     stack: super::command::CommandStack,
     own: crate::apps::command::definitions::Definitions,
-    collect: Option<Collect>,
+    collect: Option<crate::identity::Token>,
+    greeting: Option<String>,
+    monitor: broadcast::Sender<MonitorFrame>,
+    connector: Arc<dyn Connector>,
+    /// The monitor subscription, held while the session's LISTEN
+    /// names any port.
+    heard: Option<broadcast::Receiver<MonitorFrame>>,
 }
 
 impl TextUi {
@@ -116,8 +103,21 @@ impl TextUi {
         auth: crate::apps::auth::AuthService,
         sysop: super::sysop_commands::SysopHandles,
         stack: super::command::CommandStack,
+        greeting: Option<String>,
+        monitor: broadcast::Sender<MonitorFrame>,
+        connector: Arc<dyn Connector>,
     ) -> Self {
-        Self { auth, sysop, own: own_definitions().clone(), stack, collect: None }
+        Self {
+            auth,
+            sysop,
+            own: own_definitions().clone(),
+            stack,
+            collect: None,
+            greeting,
+            monitor,
+            connector,
+            heard: None,
+        }
     }
 
     /// Parse and dispatch a single command line.
@@ -126,11 +126,10 @@ impl TextUi {
     /// Session-local commands (LISTEN, PACLEN, IDLETIME) modify
     /// `session` state directly.
     pub async fn process_line(&mut self, line: &str, session: &mut State) -> Vec<Response> {
+        if self.stack.defining() {
+            return self.stack.dispatch(line, session).await;
+        }
         self.dispatch_normal(line, session).await
-    }
-
-    pub fn to_collect(&mut self) -> Option<Collect> {
-        self.collect.take()
     }
 
     pub async fn proving(
@@ -167,21 +166,6 @@ impl TextUi {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             return Vec::new();
-        }
-
-        let (word, rest) = trimmed.split_once(char::is_whitespace).unwrap_or((trimmed, ""));
-        if word.eq_ignore_ascii_case("def") {
-            return match crate::apps::command::macros::Definition::start(rest) {
-                Ok(definition) => {
-                    let name = definition.name().to_owned();
-                    self.collect = Some(Collect::Definition(Box::new(definition)));
-                    vec![Response::Output(format!("Defining {name}; end ends it\n"))]
-                }
-                Err(e) => vec![Response::Output(format!("*** {e}\n"))],
-            };
-        }
-        if word.eq_ignore_ascii_case("end") {
-            return vec![Response::Output("*** end outside a definition\n".into())];
         }
 
         // PASSWORD is handled directly — it modifies TextUi state
@@ -232,7 +216,7 @@ impl TextUi {
                     srp::to_hex(&challenge.salt),
                     srp::to_hex(&challenge.b_pub)
                 );
-                self.collect = Some(Collect::Proof(challenge.token));
+                self.collect = Some(challenge.token);
                 vec![Response::Output(line)]
             }
             None => {
@@ -283,6 +267,83 @@ impl TextUi {
         }
         said
     }
+
+    /// A heard frame as LISTEN shows it, when it was heard on a port
+    /// the session listens to.
+    fn listened(connector: &dyn Connector, frame: &MonitorFrame, state: &State) -> Option<String> {
+        let num = crate::core::transport::numbered(&connector.ports(), &frame.port)?;
+        let port = u8::try_from(num.get()).ok()?;
+        if !state.listen.contains(port) {
+            return None;
+        }
+        let decoded = crate::core::monitor::decode_frame(
+            &frame.raw,
+            &frame.port,
+            frame.direction,
+            frame.timestamp,
+        )?;
+        Some(format!("{}\n", decoded.full_text))
+    }
+}
+
+#[async_trait]
+impl LineUi for TextUi {
+    type Collect = crate::identity::Token;
+
+    fn stack(&self) -> &super::command::CommandStack {
+        &self.stack
+    }
+
+    fn greeting(&mut self) -> Option<String> {
+        self.greeting.take()
+    }
+
+    fn prompt(&self, state: &State) -> String {
+        state.prompt()
+    }
+
+    async fn process_line(&mut self, line: &str, state: &mut State) -> Vec<Response> {
+        TextUi::process_line(self, line, state).await
+    }
+
+    fn to_collect(&mut self) -> Option<Self::Collect> {
+        self.collect.take()
+    }
+
+    fn begin(&self, _token: &Self::Collect) -> Vec<Response> {
+        Vec::new()
+    }
+
+    async fn collected(
+        &mut self,
+        token: &mut Self::Collect,
+        line: &str,
+        state: &mut State,
+    ) -> Collected {
+        Collected::Done(self.proving(line, state, *token).await)
+    }
+
+    async fn aside(&mut self, state: &State) -> Aside {
+        if state.listen.is_empty() {
+            self.heard = None;
+            return std::future::pending().await;
+        }
+        let heard = self.heard.get_or_insert_with(|| self.monitor.subscribe());
+        loop {
+            match heard.recv().await {
+                Ok(frame) => {
+                    if let Some(text) = Self::listened(&*self.connector, &frame, state) {
+                        return Aside::Say(text);
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => {
+                    self.heard = None;
+                    return std::future::pending().await;
+                }
+            }
+        }
+    }
 }
 
 // ── Tests ────────────────────────────────────────────────────────────
@@ -293,6 +354,7 @@ mod tests {
     use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
     use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
     use crate::apps::session::Proven;
+    use crate::apps::session::mode::Next;
     use crate::test_util::who;
     use async_trait::async_trait;
 
@@ -308,6 +370,7 @@ mod tests {
         let mheard = crate::apps::test_helpers::make_mheard();
         let sessions_view = shared.sessions.view();
         let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
+        let connector = shared.connector.clone();
 
         use super::super::command::CommandStack;
         use super::super::definitions_parser::DefinitionsParser;
@@ -354,11 +417,14 @@ mod tests {
                 config: shared.config,
                 sessions: shared.sessions.view(),
                 hadr: shared.hadr.clone(),
-                monitor_tx,
+                monitor_tx: monitor_tx.clone(),
                 forward: None,
                 capture: Default::default(),
             },
             stack,
+            None,
+            monitor_tx,
+            connector,
         );
         (ui, shared.auth.clone())
     }
@@ -545,9 +611,7 @@ mod tests {
     }
 
     async fn answered(ui: &mut TextUi, line: &str, state: &mut State) -> Vec<Response> {
-        let Some(Collect::Proof(token)) = ui.to_collect() else {
-            panic!("PASSWORD left no challenge to answer")
-        };
+        let Some(token) = ui.to_collect() else { panic!("PASSWORD left no challenge to answer") };
         ui.proving(line, state, token).await
     }
 
@@ -843,21 +907,13 @@ command "f*lag" returns="bool" help="Flag" {
             ui.process_line(&format!("def {signature}"), state).await,
             vec![Response::Output(format!("Defining {named}; end ends it\n"))]
         );
-        let mut definition = taken(ui);
         for line in body {
-            assert!(matches!(ui.defining(&mut definition, line), Collected::More), "{line}");
+            assert_eq!(ui.process_line(line, state).await, vec![], "{line}");
         }
-        let Collected::Done(done) = ui.defining(&mut definition, "end") else {
-            panic!("end should settle {named}")
-        };
-        assert_eq!(done, vec![Response::Output(format!("{named} defined\n"))]);
-    }
-
-    fn taken(ui: &mut TextUi) -> crate::apps::command::macros::Definition {
-        match ui.to_collect() {
-            Some(Collect::Definition(definition)) => *definition,
-            _ => panic!("def left no definition to collect"),
-        }
+        assert_eq!(
+            ui.process_line("end", state).await,
+            vec![Response::Output(format!("{named} defined\n"))]
+        );
     }
 
     #[tokio::test]
@@ -885,12 +941,8 @@ command "f*lag" returns="bool" help="Flag" {
             vec![Response::Output("*** if is a special form\n".into())]
         );
         ui.process_line("def sw*ing", &mut state).await;
-        let mut swing = taken(&mut ui);
-        let Collected::Done(done) = ui.defining(&mut swing, "end") else {
-            panic!("end should settle SWING")
-        };
         assert_eq!(
-            done,
+            ui.process_line("end", &mut state).await,
             vec![Response::Output("*** commands SWEEP and SWING both answer to SW\n".into())]
         );
     }
@@ -900,25 +952,19 @@ command "f*lag" returns="bool" help="Flag" {
         let mut ui = repl_ui();
         let mut state = test_state();
         ui.process_line("def t*est", &mut state).await;
-        let mut definition = taken(&mut ui);
-        let mut said = |ui: &mut TextUi, line: &str| match ui.defining(&mut definition, line) {
-            Collected::Said(said) => said,
-            Collected::More => Vec::new(),
-            Collected::Done(_) => panic!("{line} should not have settled it"),
-        };
         assert_eq!(
-            said(&mut ui, "nosuchverb"),
+            ui.process_line("nosuchverb", &mut state).await,
             vec![Response::Output("*** Unknown command: nosuchverb\n".into())]
         );
         assert_eq!(
-            said(&mut ui, "show x"),
+            ui.process_line("show x", &mut state).await,
             vec![Response::Output("*** SHOW: n takes an integer, not \"x\"\n".into())]
         );
-        assert_eq!(said(&mut ui, "show 2"), vec![]);
-        let Collected::Done(done) = ui.defining(&mut definition, "end") else {
-            panic!("end should settle TEST")
-        };
-        assert_eq!(done, vec![Response::Output("TEST defined\n".into())]);
+        assert_eq!(ui.process_line("show 2", &mut state).await, vec![]);
+        assert_eq!(
+            ui.process_line("end", &mut state).await,
+            vec![Response::Output("TEST defined\n".into())]
+        );
         assert_eq!(ui.process_line("test", &mut state).await, vec![Response::Output("2\n".into())]);
     }
 

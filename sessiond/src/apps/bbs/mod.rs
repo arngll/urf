@@ -28,8 +28,11 @@ use crate::apps::command::definitions::{Definitions, Diagnostic, Invocation};
 use crate::apps::command::eval::{Bound, Signature};
 use crate::apps::node::definitions_parser::DefinitionsParser;
 use crate::apps::node::{CommandStack, Response};
+use crate::apps::session::State;
 use crate::apps::session::mode::Next;
-use crate::mail::fbb::sid::Offer;
+use crate::apps::session::mode::line::{Aside, Collected, LineUi};
+use crate::mail::fbb::sid::{self, Offer};
+use async_trait::async_trait;
 use commands::BbsCommands;
 
 /// Maximum total body size for user-composed messages (1 MiB).
@@ -78,10 +81,27 @@ impl Bound for BbsUiCommands {
     }
 }
 
-pub enum Collect {
-    Message(Box<Composition>),
-    /// Between `def name` and its `end`.
-    Definition(Box<crate::apps::command::macros::Definition>),
+pub struct Composer {
+    composition: Composition,
+    subject: Option<String>,
+    lines: Vec<String>,
+    total: usize,
+}
+
+impl Composer {
+    fn new(composition: Composition) -> Self {
+        let subject = composition.subject.clone();
+        Self { composition, subject, lines: Vec::new(), total: 0 }
+    }
+}
+
+const BODY_PROMPT: &str = "Enter message body. /EX to send, /ABORT to cancel.\n";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Greeting,
+    Offered,
+    Serving,
 }
 
 /// Interactive text UI for BBS sessions.
@@ -92,8 +112,9 @@ pub struct TextUi {
     bbs: Arc<Mutex<Bbs>>,
     own: Definitions,
     stack: CommandStack,
-    collect: Option<Collect>,
+    collect: Option<Composer>,
     caller: Caller,
+    stage: Stage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,11 +138,14 @@ impl TextUi {
         let parser = DefinitionsParser::<BbsCommands>::new(bbs_definitions().clone(), bbs.clone())
             .expect("the BBS definitions are held to BbsCommands by their test");
         let stack = CommandStack::new(vec![Box::new(parser)]);
-        Self { bbs, own: own_definitions().clone(), stack, collect: None, caller }
-    }
-
-    pub fn to_collect(&mut self) -> Option<Collect> {
-        self.collect.take()
+        Self {
+            bbs,
+            own: own_definitions().clone(),
+            stack,
+            collect: None,
+            caller,
+            stage: Stage::Greeting,
+        }
     }
 
     fn bbs(&self) -> MutexGuard<'_, Bbs> {
@@ -170,23 +194,22 @@ impl TextUi {
         line: &str,
         session: &mut crate::apps::session::State,
     ) -> Vec<Response> {
+        if self.stack.defining() {
+            return self.stack.dispatch(line, session).await;
+        }
         let line = line.trim();
+        if self.stage == Stage::Offered {
+            self.stage = Stage::Serving;
+            if let Some(theirs) = sid::parse_sid(line) {
+                log::info!("BBS {}: remote sent SID, entering FBB relay: {line}", session.id);
+                return vec![Response::Transition(Next::FbbRelay {
+                    ours: self.offer().sid,
+                    theirs,
+                })];
+            }
+        }
         if line.is_empty() {
             return Vec::new();
-        }
-        let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-        if word.eq_ignore_ascii_case("def") {
-            return match crate::apps::command::macros::Definition::start(rest) {
-                Ok(definition) => {
-                    let name = definition.name().to_owned();
-                    self.collect = Some(Collect::Definition(Box::new(definition)));
-                    vec![Response::Output(format!("Defining {name}; end ends it\n"))]
-                }
-                Err(e) => vec![Response::Output(format!("*** {e}\n"))],
-            };
-        }
-        if word.eq_ignore_ascii_case("end") {
-            return vec![Response::Output("*** end outside a definition\n".into())];
         }
         if line.eq_ignore_ascii_case("/b") || line.eq_ignore_ascii_case("/bye") {
             return vec![Response::Transition(Next::Node)];
@@ -200,7 +223,7 @@ impl TextUi {
                 let responses = self.stack.dispatch(line, session).await;
                 let composition = self.bbs().take_composition();
                 if let Some(composition) = composition {
-                    self.collect = Some(Collect::Message(Box::new(composition)));
+                    self.collect = Some(Composer::new(composition));
                 }
                 responses
             }
@@ -212,26 +235,6 @@ impl TextUi {
         let mut entries = self.own.help();
         entries.extend(self.stack.help_entries());
         vec![Response::Output(crate::apps::node::command::format_help(&entries))]
-    }
-
-    pub fn defining(
-        &mut self,
-        definition: &mut crate::apps::command::macros::Definition,
-        line: &str,
-    ) -> Collected {
-        use crate::apps::command::macros::Step;
-        match definition.line(line, &self.stack) {
-            Ok(Step::More) => Collected::More,
-            Ok(Step::Done(defined)) => {
-                let name = defined.verb.name.clone();
-                let said = match self.stack.define(*defined) {
-                    Ok(()) => format!("{name} defined\n"),
-                    Err(e) => format!("*** {e}\n"),
-                };
-                Collected::Done(vec![Response::Output(said)])
-            }
-            Err(e) => Collected::Said(vec![Response::Output(format!("{e}\n"))]),
-        }
     }
 
     pub async fn store_message(
@@ -262,10 +265,85 @@ impl TextUi {
     }
 }
 
-pub enum Collected {
-    More,
-    Said(Vec<Response>),
-    Done(Vec<Response>),
+#[async_trait]
+impl LineUi for TextUi {
+    type Collect = Composer;
+
+    fn stack(&self) -> &CommandStack {
+        &self.stack
+    }
+
+    fn greeting(&mut self) -> Option<String> {
+        if self.stage != Stage::Greeting {
+            return None;
+        }
+        self.stage = Stage::Offered;
+        Some(self.welcome())
+    }
+
+    fn prompt(&self, _state: &State) -> String {
+        TextUi::prompt(self)
+    }
+
+    async fn process_line(&mut self, line: &str, state: &mut State) -> Vec<Response> {
+        TextUi::process_line(self, line, state).await
+    }
+
+    fn to_collect(&mut self) -> Option<Composer> {
+        self.collect.take()
+    }
+
+    fn begin(&self, composer: &Composer) -> Vec<Response> {
+        let asked = if composer.subject.is_some() { BODY_PROMPT } else { "Subject:\n" };
+        vec![Response::Output(asked.into())]
+    }
+
+    async fn collected(
+        &mut self,
+        composer: &mut Composer,
+        line: &str,
+        _state: &mut State,
+    ) -> Collected {
+        let Some(subject) = &composer.subject else {
+            let subject = line.trim();
+            if subject.is_empty() {
+                return Collected::Said(vec![
+                    Response::Output("Subject cannot be empty\n".into()),
+                    Response::Output("Subject:\n".into()),
+                ]);
+            }
+            composer.subject = Some(subject.to_owned());
+            return Collected::Said(vec![Response::Output(BODY_PROMPT.into())]);
+        };
+        let trimmed = line.trim();
+        let upper = trimmed.to_ascii_uppercase();
+        if upper == "/EX" || trimmed == "\x1A" {
+            let body = composer.lines.join("\n");
+            return Collected::Done(
+                self.store_message(&composer.composition, subject, &body).await,
+            );
+        }
+        if upper == "/ABORT" {
+            return Collected::Done(vec![Response::Output("Message aborted.\n".into())]);
+        }
+        composer.total += line.len() + 1;
+        if composer.total > MAX_BODY_BYTES {
+            return Collected::Done(vec![Response::Output(
+                "Message too large — aborted.\n".into(),
+            )]);
+        }
+        composer.lines.push(line.to_owned());
+        Collected::More
+    }
+
+    async fn aside(&mut self, state: &State) -> Aside {
+        if self.stage != Stage::Offered {
+            return std::future::pending().await;
+        }
+        tokio::time::sleep(self.offer().open_for).await;
+        log::info!("BBS {}: did not answer our SID", state.id);
+        Aside::Hangup
+    }
 }
 
 #[cfg(test)]
@@ -326,8 +404,8 @@ mod tests {
 
     fn left_to_compose(ui: &mut TextUi) -> Composition {
         match ui.to_collect() {
-            Some(Collect::Message(composition)) => *composition,
-            _ => panic!("the command left no message to collect"),
+            Some(composer) => composer.composition,
+            None => panic!("the command left no message to collect"),
         }
     }
 
@@ -777,19 +855,10 @@ mod tests {
             say(&mut ui, "def sw*eep /d*ays:int=30").await,
             vec![Response::Output("Defining SWEEP; end ends it\n".into())]
         );
-        let Some(Collect::Definition(mut definition)) = ui.to_collect() else {
-            panic!("def left no definition to collect")
-        };
         for line in ["l [and [mine] [not [older [days]]]]", "k [mine]"] {
-            assert!(
-                matches!(ui.defining(&mut definition, line), Collected::More),
-                "{line} should want another line"
-            );
+            assert_eq!(say(&mut ui, line).await, vec![], "{line} should want another line");
         }
-        let Collected::Done(done) = ui.defining(&mut definition, "end") else {
-            panic!("end should settle the definition")
-        };
-        assert_eq!(done, vec![Response::Output("SWEEP defined\n".into())]);
+        assert_eq!(say(&mut ui, "end").await, said("SWEEP defined\n"));
         let swept = say(&mut ui, "sweep /days=7").await;
         let [Response::Output(listing), Response::Output(killed)] = &swept[..] else {
             panic!("{swept:?}")
@@ -797,6 +866,10 @@ mod tests {
         assert!(listing.contains("One") && listing.contains("Two"), "{listing}");
         assert_eq!(killed, "Message 1 killed.\nMessage 2 killed.\n");
         assert_eq!(say(&mut ui, "end").await, said("*** end outside a definition\n"));
+        say(&mut ui, "def n*oop").await;
+        assert_eq!(say(&mut ui, "/b").await, said("*** Unknown command: /b\n"), "a body line");
+        assert_eq!(say(&mut ui, "lm").await, vec![], "a body line, not a listing");
+        assert_eq!(say(&mut ui, "end").await, said("NOOP defined\n"));
         let help = say(&mut ui, "h").await;
         let [Response::Output(text)] = &help[..] else { panic!("{help:?}") };
         assert!(text.contains("Macros:\n") && text.contains("  SW[EEP]"), "{text}");

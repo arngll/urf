@@ -5,7 +5,7 @@
 //! Design: [session-modes](/docs/design/session-modes.md),
 //! [session-daemon](/docs/design/session-daemon.md)
 //!
-//! [`BbsMode`] wraps a [`TextUi`] and implements [`Mode`] for BBS
+//! The BBS's [`TextUi`] under a [`LineMode`] is the mode for BBS
 //! sessions.
 //!
 //! The adapter and its [`factory`] live with the BBS application;
@@ -13,16 +13,12 @@
 //! [`AppModes`](crate::apps::session::mode::AppModes) registry.
 
 use crate::apps::StoreHandles;
-use crate::apps::session::State;
-use crate::apps::session::mode::{AppModeFactory, AppModeFuture, Mode, Next};
-use crate::apps::tty::Tty;
+use crate::apps::session::mode::line::LineMode;
+use crate::apps::session::mode::{AppModeFactory, AppModeFuture, Mode};
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::BbsConfig;
-use crate::mail::fbb::sid;
 
-use super::{Bbs, Caller, Collect, Collected, Composition, MAX_BODY_BYTES, TextUi};
-use crate::apps::node::Response;
-use async_trait::async_trait;
+use super::{Bbs, Caller, TextUi};
 
 // ── Factory ─────────────────────────────────────────────────────────
 
@@ -70,220 +66,10 @@ pub(crate) fn factory(
                 forward,
                 config,
             );
-            let mode = BbsMode::new(TextUi::new(bbs, caller));
-            Some(Box::new(mode) as Box<dyn Mode>)
+            Some(Box::new(LineMode::new(TextUi::new(bbs, caller))) as Box<dyn Mode>)
         })
     })
 }
-
-// ── BbsMode ─────────────────────────────────────────────────────────
-
-/// BBS session mode.
-///
-/// Owns a [`TextUi`] (which owns the [`Bbs`] controller with store
-/// handles and config).  Cached by the session across mode
-/// transitions — re-entering BBS resumes with all state intact (last
-/// listed, last read, compose-in-progress, etc.).
-struct BbsMode {
-    /// The text UI wrapping the BBS controller.
-    ui: TextUi,
-    stage: Stage,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stage {
-    Greeting,
-    Offered,
-    Serving,
-}
-
-impl BbsMode {
-    /// Create a new BBS mode wrapping the given text UI.
-    fn new(ui: TextUi) -> Self {
-        Self { ui, stage: Stage::Greeting }
-    }
-
-    /// Read a line with idle timeout from session state.
-    ///
-    /// Returns `Ok(line)` on success, or a mode transition:
-    /// `None` for disconnect/timeout (end session).
-    async fn read_line(tty: &mut Tty, state: &mut State) -> Result<String, Option<Next>> {
-        let deadline = state.remaining_idle_time();
-        match tokio::time::timeout(deadline, tty.read_line()).await {
-            Ok(Ok(line)) => Ok(String::from_utf8_lossy(&line).into_owned()),
-            Ok(Err(_)) => Err(None), // IO error → disconnect
-            Err(_elapsed) => {
-                let _ = tty.send("Timeout\n").await;
-                Err(None) // idle timeout → disconnect
-            }
-        }
-    }
-
-    /// Process one line of BBS input through the text UI.
-    ///
-    /// Sends all responses to the user.  Returns `Some(next)` if
-    /// the mode should transition, or `None` to continue the loop.
-    async fn say(tty: &mut Tty, responses: Vec<Response>) -> Result<(), Option<Next>> {
-        for resp in responses {
-            match resp {
-                Response::Output(text) => {
-                    if tty.send(&text).await.is_err() {
-                        return Err(None);
-                    }
-                }
-                Response::Disconnect => return Err(None),
-                Response::Transition(next) => return Err(Some(next)),
-            }
-        }
-        Ok(())
-    }
-
-    async fn next_line(
-        &mut self,
-        tty: &mut Tty,
-        state: &mut State,
-    ) -> Result<String, Option<Next>> {
-        let line = if self.stage == Stage::Offered {
-            let open_for = self.ui.offer().open_for;
-            match tokio::time::timeout(open_for, Self::read_line(tty, state)).await {
-                Ok(line) => line?,
-                Err(_elapsed) => {
-                    log::info!("BBS {}: did not answer our SID", state.id);
-                    return Err(None);
-                }
-            }
-        } else {
-            Self::read_line(tty, state).await?
-        };
-        state.touch();
-        Ok(line)
-    }
-
-    async fn command_loop(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
-        loop {
-            if tty.send(&self.ui.prompt()).await.is_err() {
-                return None;
-            }
-            let line = match self.next_line(tty, state).await {
-                Ok(l) => l,
-                Err(transition) => return transition,
-            };
-
-            if self.stage == Stage::Offered {
-                self.stage = Stage::Serving;
-                if let Some(theirs) = sid::parse_sid(line.trim()) {
-                    log::info!(
-                        "BBS {}: remote sent SID, entering FBB relay: {}",
-                        state.id,
-                        line.trim()
-                    );
-                    return Some(Next::FbbRelay { ours: self.ui.offer().sid, theirs });
-                }
-            }
-
-            let responses = self.ui.process_line(line.trim(), state).await;
-            if let Err(transition) = Self::say(tty, responses).await {
-                return transition;
-            }
-            if let Some(collect) = self.ui.to_collect() {
-                let collected = match collect {
-                    Collect::Message(composition) => self.compose(tty, state, *composition).await,
-                    Collect::Definition(definition) => self.define(tty, state, *definition).await,
-                };
-                if let Err(transition) = collected {
-                    return transition;
-                }
-            }
-        }
-    }
-
-    async fn compose(
-        &mut self,
-        tty: &mut Tty,
-        state: &mut State,
-        composition: Composition,
-    ) -> Result<(), Option<Next>> {
-        let subject = match &composition.subject {
-            Some(subject) => subject.clone(),
-            None => loop {
-                if tty.send("Subject:\n").await.is_err() {
-                    return Err(None);
-                }
-                let line = self.next_line(tty, state).await?;
-                let subject = line.trim().to_owned();
-                if !subject.is_empty() {
-                    break subject;
-                }
-                if tty.send("Subject cannot be empty\n").await.is_err() {
-                    return Err(None);
-                }
-            },
-        };
-
-        if tty.send("Enter message body. /EX to send, /ABORT to cancel.\n").await.is_err() {
-            return Err(None);
-        }
-        let mut lines: Vec<String> = Vec::new();
-        let mut total = 0usize;
-        loop {
-            let line = self.next_line(tty, state).await?;
-            let trimmed = line.trim();
-            let upper = trimmed.to_ascii_uppercase();
-
-            if upper == "/EX" || trimmed == "\x1A" {
-                let body = lines.join("\n");
-                let said = self.ui.store_message(&composition, &subject, &body).await;
-                return Self::say(tty, said).await;
-            }
-            if upper == "/ABORT" {
-                return Self::say(tty, vec![Response::Output("Message aborted.\n".into())]).await;
-            }
-
-            total += line.len() + 1;
-            if total > MAX_BODY_BYTES {
-                let said = vec![Response::Output("Message too large — aborted.\n".into())];
-                return Self::say(tty, said).await;
-            }
-            lines.push(line);
-        }
-    }
-
-    async fn define(
-        &mut self,
-        tty: &mut Tty,
-        state: &mut State,
-        mut definition: crate::apps::command::macros::Definition,
-    ) -> Result<(), Option<Next>> {
-        loop {
-            let line = self.next_line(tty, state).await?;
-            match self.ui.defining(&mut definition, line.trim()) {
-                Collected::More => {}
-                Collected::Said(said) => Self::say(tty, said).await?,
-                Collected::Done(said) => return Self::say(tty, said).await,
-            }
-        }
-    }
-}
-
-#[async_trait]
-impl Mode for BbsMode {
-    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
-        if self.stage == Stage::Greeting {
-            self.stage = Stage::Offered;
-            if tty.send(&self.ui.welcome()).await.is_err() {
-                return None;
-            }
-        }
-
-        self.command_loop(tty, state).await
-    }
-
-    fn suspend(&mut self, _tty: &mut Tty) {
-        // BBS is line-oriented — no unconsumed bytes to push back.
-    }
-}
-
-// ── Tests ────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
@@ -291,8 +77,10 @@ mod tests {
     use crate::types::station;
 
     use super::*;
-    use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
+    use crate::apps::session::mode::Next;
+    use crate::apps::session::{Proven, State};
+    use crate::mail::fbb::sid;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -320,8 +108,8 @@ mod tests {
         )
     }
 
-    fn make_bbs_mode() -> BbsMode {
-        BbsMode::new(make_text_ui())
+    fn make_bbs_mode() -> LineMode<TextUi> {
+        LineMode::new(make_text_ui())
     }
 
     // ── Factory test ────────────────────────────────────────────

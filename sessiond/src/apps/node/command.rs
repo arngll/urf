@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use super::text_ui::Response;
 use crate::apps::command::definitions::{Command, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{BoxFuture, Control, Evaluated, Expansion, Outcome};
-use crate::apps::command::macros::{Macro, Macros};
+use crate::apps::command::macros::{Definition, Macro, Macros, Step};
 use crate::apps::command::read::{self, Arg, Call, Defined, Form, Named};
 use crate::apps::session;
 
@@ -76,6 +76,7 @@ pub struct HelpEntry {
 pub struct CommandStack {
     parsers: Vec<Box<dyn CommandParser>>,
     macros: Macros,
+    defining: Option<Definition>,
     scopes: Vec<Vec<(Command, Option<Value>)>>,
     /// Lines run for macros on behalf of the line being dispatched.
     steps: usize,
@@ -87,7 +88,7 @@ const STEP_LIMIT: usize = 64;
 impl CommandStack {
     /// Create a new command stack from an ordered list of parsers.
     pub fn new(parsers: Vec<Box<dyn CommandParser>>) -> Self {
-        Self { parsers, macros: Macros::default(), scopes: Vec::new(), steps: 0 }
+        Self { parsers, macros: Macros::default(), defining: None, scopes: Vec::new(), steps: 0 }
     }
 
     /// Push a parser to the front of the stack (highest priority).
@@ -101,9 +102,48 @@ impl CommandStack {
         self.macros.define(macro_)
     }
 
+    pub fn defining(&self) -> bool {
+        self.defining.is_some()
+    }
+
     /// Read, eval, print: `line` through the stack, to what the
     /// session sends and does.
     pub async fn dispatch(&mut self, line: &str, state: &mut session::State) -> Vec<Response> {
+        if let Some(mut definition) = self.defining.take() {
+            return match definition.line(line, &*self) {
+                Ok(Step::More) => {
+                    self.defining = Some(definition);
+                    Vec::new()
+                }
+                Ok(Step::Done(defined)) => {
+                    let name = defined.verb.name.clone();
+                    let said = match self.define(*defined) {
+                        Ok(()) => format!("{name} defined\n"),
+                        Err(e) => format!("*** {e}\n"),
+                    };
+                    vec![Response::Output(said)]
+                }
+                Err(e) => {
+                    self.defining = Some(definition);
+                    vec![Response::Output(format!("{e}\n"))]
+                }
+            };
+        }
+        let trimmed = line.trim();
+        let (word, rest) = trimmed.split_once(char::is_whitespace).unwrap_or((trimmed, ""));
+        if word.eq_ignore_ascii_case("def") {
+            return match Definition::start(rest) {
+                Ok(definition) => {
+                    let name = definition.name().to_owned();
+                    self.defining = Some(definition);
+                    vec![Response::Output(format!("Defining {name}; end ends it\n"))]
+                }
+                Err(e) => vec![Response::Output(format!("*** {e}\n"))],
+            };
+        }
+        if word.eq_ignore_ascii_case("end") {
+            return vec![Response::Output("*** end outside a definition\n".into())];
+        }
         self.steps = 0;
         let form = match read::read(line, &*self) {
             Ok(form) => form,

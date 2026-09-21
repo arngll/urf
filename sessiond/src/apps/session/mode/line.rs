@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: MIT
+
+use async_trait::async_trait;
+
+use super::{Mode, Next};
+use crate::apps::node::CommandStack;
+use crate::apps::session::State;
+use crate::apps::tty::Tty;
+
+/// Responses produced by a text UI for the caller to handle.
+#[derive(Debug, PartialEq)]
+pub enum Response {
+    /// Text to send to the user.
+    Output(String),
+    /// End the session (BYE / QUIT).
+    Disconnect,
+    /// Switch to another session mode.
+    Transition(Next),
+}
+
+pub enum Collected {
+    More,
+    Said(Vec<Response>),
+    Done(Vec<Response>),
+}
+
+pub enum Aside {
+    Say(String),
+    Hangup,
+}
+
+#[async_trait]
+pub trait LineUi: Send {
+    type Collect: Send;
+
+    fn stack(&self) -> &CommandStack;
+
+    fn greeting(&mut self) -> Option<String>;
+
+    fn prompt(&self, state: &State) -> String;
+
+    async fn process_line(&mut self, line: &str, state: &mut State) -> Vec<Response>;
+
+    fn to_collect(&mut self) -> Option<Self::Collect>;
+
+    fn begin(&self, collect: &Self::Collect) -> Vec<Response>;
+
+    async fn collected(
+        &mut self,
+        collect: &mut Self::Collect,
+        line: &str,
+        state: &mut State,
+    ) -> Collected;
+
+    async fn aside(&mut self, state: &State) -> Aside;
+}
+
+pub struct LineMode<U> {
+    ui: U,
+}
+
+enum Got {
+    Line(String),
+    Gone,
+    Aside(Aside),
+    Idle,
+}
+
+impl<U: LineUi> LineMode<U> {
+    pub fn new(ui: U) -> Self {
+        Self { ui }
+    }
+
+    async fn say(tty: &mut Tty, responses: Vec<Response>) -> Result<(), Option<Next>> {
+        for resp in responses {
+            match resp {
+                Response::Output(text) => {
+                    if tty.send(&text).await.is_err() {
+                        return Err(None);
+                    }
+                }
+                Response::Disconnect => {
+                    let _ = tty.send("73 de noded\n").await;
+                    return Err(None);
+                }
+                Response::Transition(next) => return Err(Some(next)),
+            }
+        }
+        Ok(())
+    }
+
+    async fn next_line(
+        &mut self,
+        tty: &mut Tty,
+        state: &mut State,
+    ) -> Result<String, Option<Next>> {
+        let deadline = tokio::time::Instant::now() + state.remaining_idle_time();
+        loop {
+            let got = tokio::select! {
+                line = tty.read_line() => match line {
+                    Ok(line) => Got::Line(String::from_utf8_lossy(&line).into_owned()),
+                    Err(e) => {
+                        log::debug!("line mode: {e}");
+                        Got::Gone
+                    }
+                },
+                aside = self.ui.aside(state) => Got::Aside(aside),
+                _ = tokio::time::sleep_until(deadline) => Got::Idle,
+            };
+            match got {
+                Got::Line(line) => {
+                    state.touch();
+                    return Ok(line);
+                }
+                Got::Gone | Got::Aside(Aside::Hangup) => return Err(None),
+                Got::Aside(Aside::Say(text)) => {
+                    if tty.send(&text).await.is_err() {
+                        return Err(None);
+                    }
+                }
+                Got::Idle => {
+                    let _ = tty.send("Timeout\n").await;
+                    log::debug!("line mode: idle timeout");
+                    return Err(None);
+                }
+            }
+        }
+    }
+
+    async fn serve(
+        &mut self,
+        tty: &mut Tty,
+        state: &mut State,
+    ) -> Result<std::convert::Infallible, Option<Next>> {
+        if let Some(greeting) = self.ui.greeting()
+            && tty.send(&greeting).await.is_err()
+        {
+            return Err(None);
+        }
+        loop {
+            if !self.ui.stack().defining() && tty.send(&self.ui.prompt(state)).await.is_err() {
+                return Err(None);
+            }
+            let line = self.next_line(tty, state).await?;
+            let said = self.ui.process_line(&line, state).await;
+            Self::say(tty, said).await?;
+            if let Some(mut collect) = self.ui.to_collect() {
+                Self::say(tty, self.ui.begin(&collect)).await?;
+                loop {
+                    let line = self.next_line(tty, state).await?;
+                    match self.ui.collected(&mut collect, &line, state).await {
+                        Collected::More => {}
+                        Collected::Said(said) => Self::say(tty, said).await?,
+                        Collected::Done(said) => {
+                            Self::say(tty, said).await?;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl<U: LineUi> Mode for LineMode<U> {
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+        match self.serve(tty, state).await {
+            Ok(never) => match never {},
+            Err(next) => next,
+        }
+    }
+
+    fn suspend(&mut self, _tty: &mut Tty) {}
+}

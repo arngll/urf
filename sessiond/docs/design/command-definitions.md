@@ -429,7 +429,9 @@ stopped after 64 lines`.  `end` outside a definition is refused.
   `sysop.kdl` (`SysopCommands`, `sysop_commands.rs`), and `ui.kdl`
   for HELP, `?` and PASSWORD, which the text UI reads before the
   stack.  `?` is the names of the commands the stack has, each
-  parser saying its own (`CommandParser::names`).
+  parser saying its own (`CommandParser::names`).  `def` and `end`
+  are the stack's: while a definition is open, every line the UI
+  is given goes to it.
 - The BBS's commands: `src/apps/bbs/definitions/bbs.kdl`, bound to
   `BbsCommands` over the shared controller, with the LinBPQ
   spellings as abbreviations; `ui.kdl` is the BBS text UI's own list,

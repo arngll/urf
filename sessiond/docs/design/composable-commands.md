@@ -403,8 +403,8 @@ pass-through wrapping them (`StationHandle::method()` and
   the view; composable commands decompose the controller itself
   and make dispatch structural.
 - **Session modes** (`docs/design/session-modes.md`): the
-  `Mode` trait and `Session` loop are unchanged.  `NodeMode`
-  still wraps a `TextUi` that now holds a `CommandStack`.
+  `Mode` trait and `Session` loop are unchanged.  `LineMode`
+  drives a `TextUi` that now holds a `CommandStack`.
 - **Authentication** (ubpq-u03): sysop authentication via
   PASSWORD currently uses a plaintext challenge.  The
   composable parser architecture pairs with proper SRP auth —
