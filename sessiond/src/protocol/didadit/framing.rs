@@ -5,7 +5,7 @@
 //! The DIDADIT protocol uses SLIP (RFC 1055) byte stuffing for
 //! binary block transport over serial and packet radio links.
 //!
-//! Each frame is bookended by [`FEND`] bytes. Within a frame, any
+//! Each frame is bookended by `FEND` bytes. Within a frame, any
 //! occurrence of `FEND` or `FESC` in the payload is escaped using
 //! two-byte sequences.
 //!
@@ -24,7 +24,7 @@ const TFEND: u8 = 0xDC;
 /// Transposed frame escape (FESC + TFESC encodes a literal FESC).
 const TFESC: u8 = 0xDD;
 
-/// SLIP-encode a payload, bookended by [`FEND`] delimiters.
+/// SLIP-encode a payload, bookended by `FEND` delimiters.
 ///
 /// # Examples
 ///
@@ -106,7 +106,7 @@ fn slip_byte(input: &mut &[u8]) -> winnow::ModalResult<u8, DecodeError> {
     }
 }
 
-/// SLIP-decode a frame (without the bookend [`FEND`] delimiters).
+/// SLIP-decode a frame (without the bookend `FEND` delimiters).
 ///
 /// Returns the decoded payload, or an error if an escape sequence
 /// is malformed.

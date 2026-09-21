@@ -383,7 +383,8 @@ impl Connector for Unattached {
     }
 }
 
-/// Bridge an adapter's inbound data into a [`SessionEvent`] channel.
+/// Bridge an adapter's inbound data into a
+/// [`SessionEvent`](crate::core::sessions::SessionEvent) channel.
 ///
 /// Emits `Connected` once, then `Data` per chunk and `Reset` when the
 /// link beneath starts over, then `Disconnected` when the

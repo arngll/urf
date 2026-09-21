@@ -578,7 +578,7 @@ pub struct Config {
     ///
     /// `None` means the configuration named no services; the binary
     /// decides what that means (noded applies
-    /// [`services::ServicesConfig::station_defaults`]; the usrv
+    /// [`ServicesConfig::station_defaults`](crate::types::config::services::ServicesConfig::station_defaults); the usrv
     /// daemon rejects configured services).
     #[builder(default)]
     pub services: Option<config::services::ServicesConfig>,

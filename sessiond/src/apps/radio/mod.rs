@@ -3,7 +3,7 @@
 //! Radio session handler — serves over-the-air users via AX.25 or NETROM.
 //!
 //! Each incoming radio session gets a spawned task that runs a
-//! [`session::Session`](crate::apps::session::Session) backed by a TTY.
+//! [`session::Session`] backed by a TTY.
 //! The TTY handles line editing, echo, and mode switching; the radio
 //! transport provides a [`RadioNetworkHandle`](io::RadioNetworkHandle)
 //! for output and a bridging task for input.

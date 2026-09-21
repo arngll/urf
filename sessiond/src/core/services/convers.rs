@@ -15,7 +15,7 @@
 //!
 //! One task per configured link keeps that link up: it opens a
 //! circuit, relays lines until it ends, and opens it again after
-//! [`RELINK`].
+//! `RELINK`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

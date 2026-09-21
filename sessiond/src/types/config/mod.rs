@@ -5,7 +5,7 @@
 //! The sub-configs a station's configuration is composed of, each
 //! with a generated builder (via `derive_builder`) whose annotations
 //! are the single source of truth for default values.  The root type
-//! that holds them is [`station::Config`](crate::types::station::Config).
+//! that holds them is [`station::Config`].
 //!
 //! The [`services`] submodule contains address and service types for the
 //! unified service hierarchy.

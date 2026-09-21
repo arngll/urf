@@ -79,7 +79,7 @@ pub enum Next {
 ///
 /// The child process receives caller identity via environment
 /// variables and communicates through piped stdin/stdout.  The
-/// session's [`Io`](super::Io) bridges bytes between the transport
+/// session's [`Tty`] bridges bytes between the transport
 /// and the child.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpawnCommand {
@@ -266,8 +266,8 @@ impl AppModes {
 /// Read-only view of station identity and infrastructure.
 ///
 /// Shared by [`Maker`] and [`HttpState`](crate::apps::http::HttpState).
-/// Constructed from [`Station`](crate::core::node::Station) fields at
-/// startup; all fields are cheap to clone (`Arc`-wrapped or small).
+/// Constructed at startup; all fields are cheap to clone
+/// (`Arc`-wrapped or small).
 #[derive(Clone)]
 pub struct StationView {
     pub my_id: station::Id,

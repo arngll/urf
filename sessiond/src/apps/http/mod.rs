@@ -83,7 +83,7 @@ impl HttpState {
 ///
 /// Binds the configured address and serves status pages via axum.
 /// When TLS is configured, connections are wrapped in TLS transparently
-/// via [`TlsListener`]. Returns the server [`JoinHandle`] that completes
+/// via `TlsListener`. Returns the server [`JoinHandle`] that completes
 /// on cancellation.
 pub async fn start_http_server(
     config: Config,

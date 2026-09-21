@@ -13,7 +13,7 @@
 //! All interaction goes through [`ForwardHandle`], which wraps the
 //! command channel.
 //!
-//! This module lives in the apps crate so that [`ForwardTask::spawn_session`]
+//! This module lives in the apps crate so that `ForwardTask::spawn_session`
 //! can directly spawn [`super::run_forward_session`] without callback
 //! indirection — apps can see both core (L4 mux, station handle) and
 //! mail (ForwardEngine, ForwardSession).

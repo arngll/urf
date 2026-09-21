@@ -2,7 +2,7 @@
 
 //! SQLite-backed MHeard (heard stations) store.
 //!
-//! Uses [`DbActor`](crate::store::actor::DbActor) to dispatch SQL operations on a
+//! Uses [`DbActor`] to dispatch SQL operations on a
 //! dedicated thread.  The database is the single source of truth for heard
 //! station data — there is no separate in-memory cache.
 //!

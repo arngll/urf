@@ -18,7 +18,7 @@
 //! The station attaches to the protocol engine when the operator
 //! names one — [`Attached`](usrv::core::engine::Attached) speaks the
 //! session interface to ukza — and boots with
-//! [`Unattached`](usrv::core::transport::Unattached) when they do
+//! [`Unattached`] when they do
 //! not, so telnet, SSH, HTTP, mail exchange, and chat are fully
 //! functional either way while radio connects are refused honestly.
 

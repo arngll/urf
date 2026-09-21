@@ -205,8 +205,8 @@ pub struct Link {
 
 /// Request from the engine to retry a link connection after a delay.
 ///
-/// Returned by [`Engine::link_connect_failed`] and
-/// [`Engine::link_disconnected`] so the task can schedule an async
+/// Returned by [`Engine::link_connect_failed`](crate::chat::engine::Engine::link_connect_failed) and
+/// [`Engine::link_disconnected`](crate::chat::engine::Engine::link_disconnected) so the task can schedule an async
 /// retry without polling.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetryRequest {

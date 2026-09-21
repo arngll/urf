@@ -2,7 +2,7 @@
 
 //! SQLite-backed White Pages store.
 //!
-//! Uses [`DbActor`](crate::store::actor::DbActor) to dispatch SQL operations on a
+//! Uses [`DbActor`] to dispatch SQL operations on a
 //! dedicated thread.  The `do_*` helper functions contain the actual SQL logic.
 
 use std::path::Path;

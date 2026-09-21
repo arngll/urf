@@ -2,11 +2,10 @@
 
 //! Typed command argument and query data types.
 //!
-//! Defines the structured data types used for command arguments
-//! (e.g. [`ListenArgs`], [`PortParam`]) and query results
-//! (e.g. [`NodeEntry`], [`StatsData`]).
+//! Defines the structured data types used for query results
+//! (e.g. [`MheardEntry`], [`StatsData`]).
 //!
-//! Lexing (input boundary adapter) lives in `crate::apps::command::lex`;
+//! Reading (input boundary adapter) lives in [`read`];
 //! formatting (output boundary adapter) lives in `crate::apps::format`.
 //! This module owns the core data types that both sides share.
 

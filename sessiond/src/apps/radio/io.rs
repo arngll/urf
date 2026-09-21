@@ -3,9 +3,9 @@
 //! Radio transport handle and bridging task for the TTY layer.
 //!
 //! [`RadioNetworkHandle`] implements
-//! [`tty::NetworkHandle`](crate::apps::tty::NetworkHandle), writing
+//! [`tty::NetworkHandle`], writing
 //! TTY output back to the radio link through the session's
-//! [`Adapter`].  [`radio_bridge`] reads inbound data from the
+//! [`Adapter`].  `radio_bridge` reads inbound data from the
 //! adapter and feeds it into the TTY's feed channel.
 
 use std::sync::Arc;

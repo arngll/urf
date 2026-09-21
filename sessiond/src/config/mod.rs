@@ -5,9 +5,6 @@
 //! [`parse_kdl_station_config`] is the primary entry point, parsing a KDL
 //! string directly into a [`station::Config`] without a JSON intermediary.
 //!
-//! [`write_kdl_station_config`] serializes a [`station::Config`] back to KDL
-//! directly from typed fields — no serde, no JSON intermediary.
-//!
 
 mod kdl_parse;
 pub mod reference;

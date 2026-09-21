@@ -10,12 +10,12 @@
 //!   session-local parameters). Used directly by SSH and HTTP transports
 //!   that manage their own IO.
 //!
-//! - [`Session`] — a unified command/mode state machine generic over
-//!   [`Io`]. Owns a [`State`], a [`Maker`](mode::Maker) for machinery
+//! - [`Session`] — a unified command/mode state machine driving a
+//!   [`Tty`]. Owns a [`State`], a [`Maker`](mode::Maker) for machinery
 //!   modes, and an [`AppModes`](mode::AppModes) registry for
 //!   application modes, implementing the full command → chat → BBS →
 //!   connected mode lifecycle. Telnet and radio transports provide
-//!   [`Io`] adapters and delegate all mode logic to `Session::run()`.
+//!   a [`Tty`] and delegate all mode logic to `Session::run()`.
 //!
 //! Sessions created with [`State::open`] register in the node's session
 //! table (visible in `USERS` output) and are deregistered when dropped.
@@ -101,13 +101,13 @@ impl From<Box<dyn std::error::Error + Send + Sync>> for Error {
 
 /// Transport-agnostic session lifecycle wrapper.
 ///
-/// Generic over [`Io`], this struct implements the mode-switching loop.
-/// It owns IO, per-session state, a [`Maker`](mode::Maker) for
+/// Around a [`Tty`], this struct implements the mode-switching loop.
+/// It owns the TTY, per-session state, a [`Maker`](mode::Maker) for
 /// machinery modes, an [`AppModes`](mode::AppModes) registry for
 /// application modes, and a mode cache.  Individual modes (Node, BBS,
 /// Chat, Gateway) own their own command loops, parsing, and state.
 ///
-/// Transports provide an [`Io`] adapter and call [`Session::run`] to
+/// Transports provide a [`Tty`] and call [`Session::run`] to
 /// enter the lifecycle loop.
 pub struct Session {
     /// Transport IO adapter.

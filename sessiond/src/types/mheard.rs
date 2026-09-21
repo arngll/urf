@@ -76,7 +76,7 @@ impl std::fmt::Display for Mode {
 
 /// Input for recording a heard station.
 ///
-/// Bundles the parameters for [`store::mheard::Handle::update`] into
+/// Bundles the parameters for [`Handle::update`](crate::store::mheard::Handle::update) into
 /// a single value, avoiding 8-argument function signatures.
 #[derive(Debug, Clone)]
 pub struct Heard {

@@ -149,7 +149,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
 
 /// Process a single telnet character: accumulate, echo, handle editing.
 ///
-/// Delegates line editing to [`tty::process_byte`] and sends echo bytes
+/// Delegates line editing to `tty::process_byte` and sends echo bytes
 /// via the telnet writer.  Returns `Some(line)` when CR is received,
 /// completing the line.
 pub async fn process_telnet_char<W>(

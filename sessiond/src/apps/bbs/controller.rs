@@ -55,9 +55,9 @@ impl From<ForwardError> for SendError {
 /// its own `Bbs` instance.  The session is "in BBS mode" because it holds
 /// this struct (typestate pattern).
 ///
-/// Methods return structured data, not formatted strings.  The [`super::Ui`]
-/// trait implementations are responsible for rendering results into the
-/// appropriate medium (text, HTML, etc.).
+/// Methods return structured data, not formatted strings.  The UIs
+/// are responsible for rendering results into the appropriate medium
+/// (text, HTML, etc.).
 pub struct Bbs {
     /// Callsign of the logged-in user.
     operator: station::Callsign,
