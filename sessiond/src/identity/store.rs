@@ -59,7 +59,7 @@ impl Handle {
 
     pub fn get(&self, operator: &station::Callsign) -> Result<Option<Record>, StoreError> {
         let call = operator.to_string();
-        self.db.call(move |conn| read(conn, &call))?
+        self.db.call(move |conn| read(conn, &call))
     }
 
     pub fn update(
@@ -69,35 +69,29 @@ impl Handle {
     ) -> Result<(), StoreError> {
         let call = operator.to_string();
         self.db.call(move |conn| {
-            let tx = conn
-                .unchecked_transaction()
-                .map_err(|e| StoreError::Database(format!("identity update({call}): {e}")))?;
+            let tx = conn.unchecked_transaction()?;
             let mut record = read(&tx, &call)?.unwrap_or_default();
             change(&mut record);
             write(&tx, &call, &record)?;
-            tx.commit().map_err(|e| StoreError::Database(format!("identity update({call}): {e}")))
-        })?
+            tx.commit()
+        })
     }
 
     pub fn roles(&self, operator: &station::Callsign) -> Result<Vec<Role>, StoreError> {
         let call = operator.to_string();
         self.db.call(move |conn| {
-            let mut statement = conn
-                .prepare("SELECT role FROM roles WHERE call = ?1 ORDER BY role")
-                .map_err(|e| StoreError::Database(format!("identity roles({call}): {e}")))?;
-            let rows = statement
-                .query_map(params![call], |row| row.get::<_, String>(0))
-                .map_err(|e| StoreError::Database(format!("identity roles({call}): {e}")))?;
+            let mut statement =
+                conn.prepare("SELECT role FROM roles WHERE call = ?1 ORDER BY role")?;
+            let rows = statement.query_map(params![call], |row| row.get::<_, String>(0))?;
             let mut roles = Vec::new();
             for row in rows {
-                let name =
-                    row.map_err(|e| StoreError::Database(format!("identity roles({call}): {e}")))?;
+                let name = row?;
                 if let Some(role) = Role::parse(&name) {
                     roles.push(role);
                 }
             }
-            Ok(roles)
-        })?
+            Ok::<_, rusqlite::Error>(roles)
+        })
     }
 
     pub fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), StoreError> {
@@ -108,8 +102,7 @@ impl Handle {
                 params![call, role.to_string()],
             )
             .map(|_| ())
-            .map_err(|e| StoreError::Database(format!("identity grant({call}, {role}): {e}")))
-        })?
+        })
     }
 
     pub fn revoke(&self, operator: &station::Callsign, role: Role) -> Result<(), StoreError> {
@@ -120,12 +113,11 @@ impl Handle {
                 params![call, role.to_string()],
             )
             .map(|_| ())
-            .map_err(|e| StoreError::Database(format!("identity revoke({call}, {role}): {e}")))
-        })?
+        })
     }
 }
 
-fn read(conn: &rusqlite::Connection, call: &str) -> Result<Option<Record>, StoreError> {
+fn read(conn: &rusqlite::Connection, call: &str) -> rusqlite::Result<Option<Record>> {
     conn.query_row(
         "SELECT password_hash, srp_salt, srp_verifier, ssh_keys, flags \
          FROM users WHERE call = ?1",
@@ -141,10 +133,9 @@ fn read(conn: &rusqlite::Connection, call: &str) -> Result<Option<Record>, Store
         },
     )
     .optional()
-    .map_err(|e| StoreError::Database(format!("identity get({call}): {e}")))
 }
 
-fn write(conn: &rusqlite::Connection, call: &str, record: &Record) -> Result<(), StoreError> {
+fn write(conn: &rusqlite::Connection, call: &str, record: &Record) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO users (call, password_hash, srp_salt, srp_verifier, ssh_keys, flags) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
@@ -162,7 +153,6 @@ fn write(conn: &rusqlite::Connection, call: &str, record: &Record) -> Result<(),
         ],
     )
     .map(|_| ())
-    .map_err(|e| StoreError::Database(format!("identity update({call}): {e}")))
 }
 
 #[cfg(test)]

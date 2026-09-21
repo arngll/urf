@@ -59,8 +59,7 @@ impl Handle {
         let dst = dst.to_string();
         let partner = partner.to_string();
         let now_ts = now.as_second();
-        self.db
-            .call(move |conn| do_record_fwd(conn, &dst, &partner, success, rtt, bytes, now_ts))?
+        self.db.call(move |conn| do_record_fwd(conn, &dst, &partner, success, rtt, bytes, now_ts))
     }
 
     /// Update the hop count for a destination/partner pair.
@@ -78,8 +77,7 @@ impl Handle {
                 params![hops as i64, dst, partner],
             )
             .map(|_| ())
-            .map_err(|e| StoreError::Database(format!("update_hops({dst}, {partner}): {e}")))
-        })?
+        })
     }
 
     /// Force partner reselection on the next `select_partner` call.
@@ -91,15 +89,14 @@ impl Handle {
                 params![dst],
             )
             .map(|_| ())
-            .map_err(|e| StoreError::Database(format!("invalidate({dst}): {e}")))
-        })?
+        })
     }
 
     /// Discard entries older than `now - stale`.
     pub fn discard_stale(&self, now: Timestamp, stale: SignedDuration) -> Result<(), StoreError> {
         let now_ts = now.as_second();
         let stale_secs = stale.as_secs();
-        self.db.call(move |conn| do_discard_stale(conn, now_ts, stale_secs))?
+        self.db.call(move |conn| do_discard_stale(conn, now_ts, stale_secs))
     }
 
     /// Select the best forwarding partner for a destination.
@@ -110,7 +107,7 @@ impl Handle {
     ) -> Result<Option<station::Id>, StoreError> {
         let dst = dst.to_string();
         let now_ts = now.as_second();
-        let call = self.db.call(move |conn| do_select_partner(conn, &dst, now_ts))??;
+        let call = self.db.call(move |conn| do_select_partner(conn, &dst, now_ts))?;
         match call {
             Some(c) => Ok(station::Id::parse(&c).ok()),
             None => Ok(None),
@@ -124,13 +121,12 @@ impl Handle {
                 row.get::<_, i64>(0)
             })
             .map(|n| n as usize)
-            .map_err(|e| StoreError::Database(format!("destination_count: {e}")))
-        })?
+        })
     }
 
     /// Return all tracked destination histories.
     pub fn destinations(&self) -> Result<Vec<DestinationHistory>, StoreError> {
-        self.db.call(do_destinations)?
+        self.db.call(do_destinations)
     }
 }
 
@@ -148,9 +144,6 @@ fn do_record_fwd(
     now: i64,
 ) -> Result<(), StoreError> {
     let rtt_ms = rtt.as_millis() as i64;
-    let map_err = |ctx: &str, e: rusqlite::Error| -> StoreError {
-        StoreError::Database(format!("record_fwd {ctx}({dst}, {partner}): {e}"))
-    };
 
     let existing: Option<(i64, i64, i64, i64)> = conn
         .query_row(
@@ -159,8 +152,7 @@ fn do_record_fwd(
             params![dst, partner],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
-        .optional()
-        .map_err(|e| map_err("lookup", e))?;
+        .optional()?;
 
     if let Some((old_avg, succ, fail, total)) = existing {
         let new_avg =
@@ -175,8 +167,7 @@ fn do_record_fwd(
              success_count = ?4, fail_count = ?5, total_bytes = ?6, last_updated = ?3 \
              WHERE dst = ?7 AND partner_call = ?8",
             params![rtt_ms, new_avg, now, new_succ, new_fail, new_total, dst, partner],
-        )
-        .map_err(|e| map_err("update", e))?;
+        )?;
     } else {
         conn.execute(
             "INSERT INTO partner_stats (dst, partner_call, last_rtt_ms, avg_rtt_ms, \
@@ -191,8 +182,7 @@ fn do_record_fwd(
                 if success { 0_i64 } else { 1 },
                 bytes as i64,
             ],
-        )
-        .map_err(|e| map_err("insert", e))?;
+        )?;
     }
 
     // Ensure destination_meta row exists.
@@ -200,22 +190,19 @@ fn do_record_fwd(
         "INSERT OR IGNORE INTO destination_meta (dst, selected_partner, last_auto_select) \
          VALUES (?1, '', 0)",
         params![dst],
-    )
-    .map_err(|e| map_err("meta", e))?;
+    )?;
 
     Ok(())
 }
 
 fn do_discard_stale(conn: &Connection, now: i64, stale_secs: i64) -> Result<(), StoreError> {
     let cutoff = now - stale_secs;
-    conn.execute("DELETE FROM partner_stats WHERE last_updated < ?1", params![cutoff])
-        .map_err(|e| StoreError::Database(format!("discard_stale: {e}")))?;
+    conn.execute("DELETE FROM partner_stats WHERE last_updated < ?1", params![cutoff])?;
 
     conn.execute(
         "DELETE FROM destination_meta WHERE dst NOT IN (SELECT DISTINCT dst FROM partner_stats)",
         [],
-    )
-    .map_err(|e| StoreError::Database(format!("discard_stale cleanup: {e}")))?;
+    )?;
 
     Ok(())
 }
@@ -228,8 +215,7 @@ fn do_select_partner(conn: &Connection, dst: &str, now: i64) -> Result<Option<St
             params![dst],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .optional()
-        .map_err(|e| StoreError::Database(format!("select_partner meta({dst}): {e}")))?;
+        .optional()?;
 
     if let Some((ref selected, _)) = meta
         && !selected.is_empty()
@@ -238,20 +224,16 @@ fn do_select_partner(conn: &Connection, dst: &str, now: i64) -> Result<Option<St
     }
 
     // Score all partners: score = (avg_rtt + hops * 100) / success_rate (lower is better).
-    let mut stmt = conn
-        .prepare(
-            "SELECT partner_call, avg_rtt_ms, success_count, fail_count, hops, total_bytes \
+    let mut stmt = conn.prepare(
+        "SELECT partner_call, avg_rtt_ms, success_count, fail_count, hops, total_bytes \
              FROM partner_stats WHERE dst = ?1",
-        )
-        .map_err(|e| StoreError::Database(format!("select_partner scoring({dst}): {e}")))?;
+    )?;
 
     let partners: Vec<(String, i64, i64, i64, i64, i64)> = stmt
         .query_map(params![dst], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
-        })
-        .map_err(|e| StoreError::Database(format!("select_partner query({dst}): {e}")))?
-        .filter_map(Result::ok)
-        .collect();
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
 
     let mut best: Option<(String, f64, i64)> = None;
 
@@ -288,23 +270,20 @@ fn do_select_partner(conn: &Connection, dst: &str, now: i64) -> Result<Option<St
         "INSERT OR REPLACE INTO destination_meta (dst, selected_partner, last_auto_select) \
          VALUES (?1, ?2, ?3)",
         params![dst, selected, now],
-    )
-    .map_err(|e| StoreError::Database(format!("select_partner store({dst}): {e}")))?;
+    )?;
 
     Ok(Some(selected))
 }
 
 fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreError> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT m.dst, m.selected_partner, m.last_auto_select, \
+    let mut stmt = conn.prepare(
+        "SELECT m.dst, m.selected_partner, m.last_auto_select, \
              p.partner_call, p.last_rtt_ms, p.avg_rtt_ms, p.last_attempt, \
              p.success_count, p.fail_count, p.total_bytes, p.hops, p.last_updated \
              FROM destination_meta m \
              LEFT JOIN partner_stats p ON m.dst = p.dst \
              ORDER BY m.dst, p.partner_call",
-        )
-        .map_err(|e| StoreError::Database(format!("destinations prepare: {e}")))?;
+    )?;
 
     type JoinedRow = (
         String,         // dst
@@ -337,10 +316,8 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
                 row.get(10)?,
                 row.get(11)?,
             ))
-        })
-        .map_err(|e| StoreError::Database(format!("destinations query: {e}")))?
-        .filter_map(Result::ok)
-        .collect();
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
 
     let mut result: Vec<DestinationHistory> = Vec::new();
     for (

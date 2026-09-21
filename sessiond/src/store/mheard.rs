@@ -22,7 +22,7 @@ use jiff::Timestamp;
 use rusqlite::{Connection, params};
 
 use crate::store::actor::DbActor;
-use crate::store::error::StoreError;
+use crate::store::error::{StoreError, corrupt};
 use crate::store::schema;
 
 /// How many stations to remember, and to show, when the station's
@@ -56,20 +56,20 @@ impl Handle {
     /// [`trim`](Handle::trim) deletes the rest in its own time.
     pub fn update(&self, heard: &mheard::Heard) -> Result<(), StoreError> {
         let heard = heard.clone();
-        self.db.call(move |conn| do_update(conn, &heard))?
+        self.db.call(move |conn| do_update(conn, &heard))
     }
 
     /// Load all entries for a specific port, most recently heard first.
     pub fn entries_for_port(&self, port: &str) -> Result<Vec<mheard::Entry>, StoreError> {
         let port = port.to_owned();
         let keep = self.keep;
-        self.db.call(move |conn| do_entries_for_port(conn, &port, keep))?
+        self.db.call(move |conn| do_entries_for_port(conn, &port, keep))
     }
 
     /// Load all entries across all ports, most recently heard first.
     pub fn all_entries(&self) -> Result<Vec<mheard::Entry>, StoreError> {
         let keep = self.keep;
-        self.db.call(move |conn| do_all_entries(conn, keep))?
+        self.db.call(move |conn| do_all_entries(conn, keep))
     }
 
     pub fn trim(&self) -> Result<usize, StoreError> {
@@ -81,8 +81,7 @@ impl Handle {
                  )",
                 params![keep as i64],
             )
-            .map_err(|e| StoreError::Database(format!("mheard trim: {e}")))
-        })?
+        })
     }
 
     /// Return the total number of stored entries.
@@ -90,8 +89,7 @@ impl Handle {
         self.db.call(|conn| {
             conn.query_row("SELECT COUNT(*) FROM mheard", [], |row| row.get::<_, i64>(0))
                 .map(|n| n as usize)
-                .map_err(|e| StoreError::Database(format!("mheard count: {e}")))
-        })?
+        })
     }
 }
 
@@ -107,14 +105,12 @@ fn do_update(conn: &Connection, heard: &mheard::Heard) -> Result<(), StoreError>
     let timestamp = heard.timestamp.to_string();
     let (frequency, locator) = (&heard.frequency, &heard.locator);
     // Try to update existing entry first (same port, station, mode).
-    let updated = conn
-        .execute(
-            "UPDATE mheard SET count = count + 1, last_heard = ?1, digis = ?2, \
+    let updated = conn.execute(
+        "UPDATE mheard SET count = count + 1, last_heard = ?1, digis = ?2, \
              frequency = ?3, locator = ?4 \
              WHERE port = ?5 AND station = ?6 AND mode = ?7",
-            params![timestamp, digis, frequency, locator, port, station, mode],
-        )
-        .map_err(|e| StoreError::Database(format!("mheard update: {e}")))?;
+        params![timestamp, digis, frequency, locator, port, station, mode],
+    )?;
 
     if updated > 0 {
         return Ok(());
@@ -125,17 +121,12 @@ fn do_update(conn: &Connection, heard: &mheard::Heard) -> Result<(), StoreError>
         "INSERT INTO mheard (port, station, mode, count, last_heard, digis, frequency, locator) \
          VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7)",
         params![port, station, mode, timestamp, digis, frequency, locator],
-    )
-    .map_err(|e| StoreError::Database(format!("mheard insert: {e}")))?;
+    )?;
 
     Ok(())
 }
 
 /// A column that does not hold what its name says.
-fn corrupt(what: String) -> rusqlite::Error {
-    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, what.into())
-}
-
 /// Parse a mode character into an `mheard::Mode`.
 fn parse_mode(s: &str) -> rusqlite::Result<mheard::Mode> {
     s.chars()
@@ -169,35 +160,29 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<mheard::Entry> {
 fn entries(
     stmt: &mut rusqlite::Statement<'_>,
     params: impl rusqlite::Params,
-    what: &str,
-) -> Result<Vec<mheard::Entry>, StoreError> {
+) -> rusqlite::Result<Vec<mheard::Entry>> {
     stmt.query(params)
         .and_then(|rows| rows.and_then(row_to_entry).collect::<rusqlite::Result<Vec<_>>>())
-        .map_err(|e| StoreError::Database(format!("mheard {what}: {e}")))
 }
 
 fn do_entries_for_port(
     conn: &Connection,
     port: &str,
     keep: usize,
-) -> Result<Vec<mheard::Entry>, StoreError> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT port, station, mode, count, last_heard, digis, frequency, locator \
+) -> rusqlite::Result<Vec<mheard::Entry>> {
+    let mut stmt = conn.prepare(
+        "SELECT port, station, mode, count, last_heard, digis, frequency, locator \
              FROM mheard WHERE port = ?1 ORDER BY last_heard DESC LIMIT ?2",
-        )
-        .map_err(|e| StoreError::Database(format!("mheard entries prepare: {e}")))?;
-    entries(&mut stmt, params![port, keep as i64], "entries")
+    )?;
+    entries(&mut stmt, params![port, keep as i64])
 }
 
-fn do_all_entries(conn: &Connection, keep: usize) -> Result<Vec<mheard::Entry>, StoreError> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT port, station, mode, count, last_heard, digis, frequency, locator \
+fn do_all_entries(conn: &Connection, keep: usize) -> rusqlite::Result<Vec<mheard::Entry>> {
+    let mut stmt = conn.prepare(
+        "SELECT port, station, mode, count, last_heard, digis, frequency, locator \
              FROM mheard ORDER BY last_heard DESC LIMIT ?1",
-        )
-        .map_err(|e| StoreError::Database(format!("mheard all_entries prepare: {e}")))?;
-    entries(&mut stmt, params![keep as i64], "all_entries")
+    )?;
+    entries(&mut stmt, params![keep as i64])
 }
 
 /// Parse a space-separated digi path string into station IDs.

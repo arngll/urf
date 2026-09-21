@@ -317,14 +317,11 @@ impl Bbs {
     /// Kill (delete) a message by ID: the sysop may kill any, an
     /// operator their own.
     pub fn kill(&mut self, id: message::Id) -> Result<KillResult, StoreError> {
-        let header = self
-            .messages
-            .get_header(id)?
-            .ok_or_else(|| StoreError::Logic(format!("message {id} not found")))?;
+        let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
         let own = header.from.eq_ignore_ascii_case(self.operator.as_str())
             || header.to.eq_ignore_ascii_case(self.operator.as_str());
         if !(self.is_sysop || own) {
-            return Err(StoreError::Logic("Not authorized to kill this message.".into()));
+            return Ok(KillResult::NotYours);
         }
         self.messages.kill_message(id)?;
         Ok(KillResult::Killed(id))
@@ -599,6 +596,7 @@ pub enum Read {
 pub enum KillResult {
     /// Message was successfully killed.
     Killed(message::Id),
+    NotYours,
 }
 
 /// Result of a send (create message) operation.
@@ -954,7 +952,7 @@ mod tests {
         let (mut bbs, store) = test_bbs("N7LEM");
         let id =
             seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Theirs", "body");
-        assert_eq!(bbs.kill(id).unwrap_err().to_string(), "Not authorized to kill this message.");
+        assert!(matches!(bbs.kill(id).unwrap(), KillResult::NotYours));
         assert!(!store.get_header(id).unwrap().unwrap().killed);
 
         let (mut sysop, store) = test_bbs_as("N7LEM", true);

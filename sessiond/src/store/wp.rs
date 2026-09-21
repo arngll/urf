@@ -11,7 +11,7 @@ use crate::types::wp;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::store::Query;
-use crate::store::error::StoreError;
+use crate::store::error::{StoreError, corrupt};
 
 use crate::store::actor::DbActor;
 use crate::store::schema;
@@ -44,7 +44,7 @@ impl Handle {
     ) -> Result<bool, StoreError> {
         let call = call.to_string();
         let info = info.clone();
-        self.db.call(move |conn| do_update(conn, &call, wp_type, &info, timestamp))?
+        self.db.call(move |conn| do_update(conn, &call, wp_type, &info, timestamp))
     }
 
     /// Increment the seen counter and update last-seen timestamp.
@@ -57,17 +57,12 @@ impl Handle {
                 params![timestamp as i64, call],
             )
             .map(|_| ())
-            .map_err(|e| StoreError::Database(format!("bump_seen({call}): {e}")))
-        })?
+        })
     }
 
     /// Reset the changed flag on all records.
     pub fn clear_changed(&self) -> Result<(), StoreError> {
-        self.db.call(|conn| {
-            conn.execute("UPDATE wp_records SET changed = 0", [])
-                .map(|_| ())
-                .map_err(|e| StoreError::Database(format!("clear_changed: {e}")))
-        })?
+        self.db.call(|conn| conn.execute("UPDATE wp_records SET changed = 0", []).map(|_| ()))
     }
 
     /// Promote secondary records to primary after stability threshold.
@@ -79,7 +74,7 @@ impl Handle {
     /// Look up the WP record for a callsign.
     pub fn lookup(&self, call: &str) -> Result<Option<wp::Record>, StoreError> {
         let call = call.to_string();
-        self.db.call(move |conn| do_lookup(conn, &call))?
+        self.db.call(move |conn| do_lookup(conn, &call))
     }
 
     /// Look up the home BBS for a callsign.
@@ -93,13 +88,12 @@ impl Handle {
             )
             .optional()
             .map(|opt| opt.filter(|hb: &String| !hb.is_empty()))
-            .map_err(|e| StoreError::Database(format!("wp lookup_homebbs: {e}")))
-        })?
+        })
     }
 
     pub fn matching(&self, query: &Query) -> Result<Vec<wp::Record>, StoreError> {
         let query = query.clone();
-        self.db.call(move |conn| do_matching(conn, &query))?
+        self.db.call(move |conn| do_matching(conn, &query))
     }
 
     /// Return the total number of stored records.
@@ -107,18 +101,17 @@ impl Handle {
         self.db.call(|conn| {
             conn.query_row("SELECT COUNT(*) FROM wp_records", [], |row| row.get::<_, i64>(0))
                 .map(|n| n as usize)
-                .map_err(|e| StoreError::Database(format!("wp record_count: {e}")))
-        })?
+        })
     }
 
     /// Return all stored records.
     pub fn all_records(&self) -> Result<Vec<wp::Record>, StoreError> {
-        self.db.call(do_all_records)?
+        self.db.call(do_all_records)
     }
 
     /// Return only records with the changed flag set.
     pub fn changed_records(&self) -> Result<Vec<wp::Record>, StoreError> {
-        self.db.call(do_changed_records)?
+        self.db.call(do_changed_records)
     }
 
     /// Whether the WP subsystem is enabled.
@@ -141,30 +134,19 @@ impl Handle {
 // SQL helpers
 // ---------------------------------------------------------------------------
 
-fn wp_type_to_str(t: wp::Type) -> &'static str {
-    match t {
-        wp::Type::Guessed => "G",
-        wp::Type::Inferred => "I",
-        wp::Type::User => "U",
-    }
-}
-
-fn str_to_wp_type(s: &str) -> wp::Type {
-    match s {
-        "U" => wp::Type::User,
-        "I" => wp::Type::Inferred,
-        _ => wp::Type::Guessed,
-    }
-}
-
 fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<wp::Record> {
-    let wp_type_str: String = row.get("wp_type")?;
+    let wp_type: String = row.get("wp_type")?;
+    let wp_type = wp_type
+        .chars()
+        .next()
+        .and_then(wp::Type::from_char)
+        .ok_or_else(|| corrupt(format!("wp_type {wp_type:?}")))?;
     Ok(wp::Record {
         callsign: row.get("callsign")?,
         name: row.get("name")?,
-        wp_type: str_to_wp_type(&wp_type_str),
+        wp_type,
         changed: row.get::<_, i64>("changed")? != 0,
-        seen_count: row.get::<_, i64>("seen_count")? as u16,
+        seen_count: row.get("seen_count")?,
         last_modified: row.get::<_, i64>("last_modified")? as u64,
         last_seen: row.get::<_, i64>("last_seen")? as u64,
         first_homebbs: row.get("first_homebbs")?,
@@ -176,42 +158,30 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<wp::Record> {
     })
 }
 
-fn do_lookup(conn: &Connection, call: &str) -> Result<Option<wp::Record>, StoreError> {
+fn do_lookup(conn: &Connection, call: &str) -> rusqlite::Result<Option<wp::Record>> {
     conn.query_row("SELECT * FROM wp_records WHERE callsign = ?1", params![call], row_to_record)
         .optional()
-        .map_err(|e| StoreError::Database(format!("wp lookup({call}): {e}")))
 }
 
 fn do_matching(conn: &Connection, query: &Query) -> Result<Vec<wp::Record>, StoreError> {
     let (clause, value) = query.clause("first_homebbs", "first_zip");
     let sql = format!("SELECT * FROM wp_records WHERE {clause} ORDER BY callsign ASC");
-    let mut stmt = conn
-        .prepare(&sql)
-        .map_err(|e| StoreError::Database(format!("wp matching prepare: {e}")))?;
-    let rows = stmt
-        .query_map(params![value], row_to_record)
-        .map_err(|e| StoreError::Database(format!("wp matching query: {e}")))?;
-    Ok(rows.filter_map(Result::ok).collect())
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![value], row_to_record)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 fn do_all_records(conn: &Connection) -> Result<Vec<wp::Record>, StoreError> {
-    let mut stmt = conn
-        .prepare("SELECT * FROM wp_records ORDER BY callsign ASC")
-        .map_err(|e| StoreError::Database(format!("wp all_records prepare: {e}")))?;
-    let rows = stmt
-        .query_map([], row_to_record)
-        .map_err(|e| StoreError::Database(format!("wp all_records query: {e}")))?;
-    Ok(rows.filter_map(Result::ok).collect())
+    let mut stmt = conn.prepare("SELECT * FROM wp_records ORDER BY callsign ASC")?;
+    let rows = stmt.query_map([], row_to_record)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 fn do_changed_records(conn: &Connection) -> Result<Vec<wp::Record>, StoreError> {
-    let mut stmt = conn
-        .prepare("SELECT * FROM wp_records WHERE changed != 0 ORDER BY callsign ASC")
-        .map_err(|e| StoreError::Database(format!("wp changed_records prepare: {e}")))?;
-    let rows = stmt
-        .query_map([], row_to_record)
-        .map_err(|e| StoreError::Database(format!("wp changed_records query: {e}")))?;
-    Ok(rows.filter_map(Result::ok).collect())
+    let mut stmt =
+        conn.prepare("SELECT * FROM wp_records WHERE changed != 0 ORDER BY callsign ASC")?;
+    let rows = stmt.query_map([], row_to_record)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 fn do_update(
@@ -245,9 +215,8 @@ fn do_update(
         let sql = format!("UPDATE wp_records SET {set_clause} WHERE callsign = ?1");
         conn.execute(
             &sql,
-            params![call, name, wp_type_to_str(wp_type), timestamp as i64, homebbs, zip, qth],
-        )
-        .map_err(|e| StoreError::Database(format!("wp update({call}): {e}")))?;
+            params![call, name, wp_type.as_char().to_string(), timestamp as i64, homebbs, zip, qth],
+        )?;
     } else {
         let (first_hb, second_hb) =
             if wp_type == wp::Type::User { (homebbs, "") } else { ("", homebbs) };
@@ -261,7 +230,7 @@ fn do_update(
             params![
                 call,
                 name,
-                wp_type_to_str(wp_type),
+                wp_type.as_char().to_string(),
                 timestamp as i64,
                 first_hb,
                 second_hb,
@@ -270,8 +239,7 @@ fn do_update(
                 first_qth,
                 second_qth,
             ],
-        )
-        .map_err(|e| StoreError::Database(format!("wp insert({call}): {e}")))?;
+        )?;
     }
 
     Ok(true)
@@ -491,5 +459,30 @@ mod tests {
         assert!(enabled.enabled().unwrap());
         let disabled = Handle::open(Path::new(":memory:"), false).unwrap();
         assert!(!disabled.enabled().unwrap());
+    }
+
+    #[test]
+    fn a_record_whose_type_is_not_a_type_is_an_error_not_a_guess() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wp.db");
+        let store = Handle::open(&path, true).unwrap();
+        store
+            .update("N7LEM", wp::Type::User, &user_info("Dan", "N7LEM", "QTH", "06111"), 1)
+            .unwrap();
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute("UPDATE wp_records SET wp_type = 'X' WHERE callsign = 'N7LEM'", [])
+            .unwrap();
+
+        let err = store.all_records().unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "database: Conversion error from type Text at index: 0, wp_type \"X\""
+        );
+        assert_eq!(
+            store.lookup("N7LEM").unwrap_err().to_string(),
+            "database: Conversion error from type Text at index: 0, wp_type \"X\"",
+            "the row is refused wherever it is read"
+        );
     }
 }

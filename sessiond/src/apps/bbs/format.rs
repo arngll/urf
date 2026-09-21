@@ -63,6 +63,7 @@ pub fn format_send_result(result: &SendResult) -> String {
 pub fn format_kill_result(result: &KillResult) -> String {
     match result {
         KillResult::Killed(id) => format!("Message {id} killed.\n"),
+        KillResult::NotYours => "Not authorized to kill this message.\n".to_owned(),
     }
 }
 

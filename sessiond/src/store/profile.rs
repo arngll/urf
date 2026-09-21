@@ -35,7 +35,7 @@ impl Handle {
 impl Handle {
     /// Insert or update a profile.
     pub fn put(&self, profile: user::Profile) -> Result<(), StoreError> {
-        self.db.call(move |conn| upsert_profile(conn, &profile))?
+        self.db.call(move |conn| upsert_profile(conn, &profile))
     }
 
     /// Retrieve the profile for `call`, creating a default if absent.
@@ -45,7 +45,7 @@ impl Handle {
         now: Timestamp,
     ) -> Result<user::Profile, StoreError> {
         let operator = operator.clone();
-        self.db.call(move |conn| do_get_or_create(conn, &operator, now))?
+        self.db.call(move |conn| do_get_or_create(conn, &operator, now))
     }
 
     /// Record a login event for `call` (creates the profile if missing).
@@ -62,16 +62,15 @@ impl Handle {
                 "UPDATE profiles SET last_connected = ?1, connects_in = connects_in + 1 \
                  WHERE call = ?2",
                 params![now.to_string(), call],
-            )
-            .map(|_| ())
-            .map_err(|e| StoreError::Database(format!("record_login({call}): {e}")))
-        })?
+            )?;
+            Ok::<(), StoreError>(())
+        })
     }
 
     /// Retrieve the profile for `call`, if it exists.
     pub fn get(&self, operator: &station::Callsign) -> Result<Option<user::Profile>, StoreError> {
         let call = operator.to_string();
-        self.db.call(move |conn| do_get_profile(conn, &call))?
+        self.db.call(move |conn| do_get_profile(conn, &call))
     }
 
     /// Return the total number of stored profiles.
@@ -79,13 +78,12 @@ impl Handle {
         self.db.call(|conn| {
             conn.query_row("SELECT COUNT(*) FROM profiles", [], |row| row.get::<_, i64>(0))
                 .map(|n| n as usize)
-                .map_err(|e| StoreError::Database(format!("profile_count: {e}")))
-        })?
+        })
     }
 
     /// Return all stored profiles.
     pub fn all_profiles(&self) -> Result<Vec<user::Profile>, StoreError> {
-        self.db.call(do_all_profiles)?
+        self.db.call(do_all_profiles)
     }
 
     /// Look up the home BBS for a callsign.
@@ -100,13 +98,12 @@ impl Handle {
             })
             .optional()
             .map(|opt| opt.filter(|hb: &String| !hb.is_empty()))
-            .map_err(|e| StoreError::Database(format!("lookup_homebbs: {e}")))
-        })?
+        })
     }
 
     pub fn matching(&self, query: &Query) -> Result<Vec<user::Profile>, StoreError> {
         let query = query.clone();
-        self.db.call(move |conn| do_matching(conn, &query))?
+        self.db.call(move |conn| do_matching(conn, &query))
     }
 }
 
@@ -165,10 +162,9 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
     })
 }
 
-fn do_get_profile(conn: &Connection, call: &str) -> Result<Option<user::Profile>, StoreError> {
+fn do_get_profile(conn: &Connection, call: &str) -> rusqlite::Result<Option<user::Profile>> {
     conn.query_row("SELECT * FROM profiles WHERE call = ?1", params![call], row_to_profile)
         .optional()
-        .map_err(|e| StoreError::Database(format!("get_profile({call}): {e}")))
 }
 
 fn do_get_or_create(
@@ -256,33 +252,24 @@ fn upsert_profile(conn: &Connection, p: &user::Profile) -> Result<(), StoreError
             p.connects_in as i64,
             p.connects_out as i64,
         ],
-    )
-    .map_err(|e| StoreError::Database(format!("upsert_profile: {e}")))?;
+    )?;
     Ok(())
 }
 
 fn do_matching(conn: &Connection, query: &Query) -> Result<Vec<user::Profile>, StoreError> {
     let (clause, value) = query.clause("homebbs", "zip");
     let sql = format!("SELECT * FROM profiles WHERE {clause} ORDER BY call ASC");
-    let mut stmt = conn
-        .prepare(&sql)
-        .map_err(|e| StoreError::Database(format!("profile matching prepare: {e}")))?;
-    let rows = stmt
-        .query_map(params![value], row_to_profile)
-        .map_err(|e| StoreError::Database(format!("profile matching query: {e}")))?;
-    Ok(rows.filter_map(Result::ok).collect())
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![value], row_to_profile)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 fn do_all_profiles(conn: &Connection) -> Result<Vec<user::Profile>, StoreError> {
-    let mut stmt = conn
-        .prepare("SELECT * FROM profiles ORDER BY call ASC")
-        .map_err(|e| StoreError::Database(format!("all_profiles prepare: {e}")))?;
+    let mut stmt = conn.prepare("SELECT * FROM profiles ORDER BY call ASC")?;
 
-    let rows = stmt
-        .query_map([], row_to_profile)
-        .map_err(|e| StoreError::Database(format!("all_profiles query: {e}")))?;
+    let rows = stmt.query_map([], row_to_profile)?;
 
-    Ok(rows.filter_map(Result::ok).collect())
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 pub fn seed_station(

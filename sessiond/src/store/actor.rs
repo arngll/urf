@@ -50,24 +50,17 @@ impl DbActor {
     /// Open a SQLite database at `path`, apply standard pragmas and the
     /// given schema, then spawn the actor thread.
     pub fn open(path: &Path, schema: &'static str, thread_name: &str) -> Result<Self, StoreError> {
-        let conn =
-            Connection::open(path).map_err(|e| StoreError::Database(format!("open: {e}")))?;
-
-        conn.execute_batch(PRAGMAS).map_err(|e| StoreError::Database(format!("pragmas: {e}")))?;
-
-        conn.execute_batch(schema).map_err(|e| StoreError::Database(format!("schema: {e}")))?;
+        let conn = Connection::open(path)?;
+        conn.execute_batch(PRAGMAS)?;
+        conn.execute_batch(schema)?;
 
         let (tx, rx): (Sender<Job>, _) = crossbeam_channel::bounded(CHANNEL_CAPACITY);
 
-        let name = thread_name.to_string();
-        std::thread::Builder::new()
-            .name(name.clone())
-            .spawn(move || {
-                while let Ok(f) = rx.recv() {
-                    f(&conn);
-                }
-            })
-            .map_err(|e| StoreError::Database(format!("spawn {name}: {e}")))?;
+        std::thread::Builder::new().name(thread_name.to_string()).spawn(move || {
+            while let Ok(f) = rx.recv() {
+                f(&conn);
+            }
+        })?;
 
         Ok(Self { tx })
     }
@@ -76,17 +69,21 @@ impl DbActor {
     ///
     /// Blocks the calling thread until the actor executes the closure and
     /// sends the result back through a bounded(1) reply channel.
-    pub fn call<T: Send + 'static>(
+    pub fn call<T, E>(
         &self,
-        f: impl FnOnce(&Connection) -> T + Send + 'static,
-    ) -> Result<T, StoreError> {
+        f: impl FnOnce(&Connection) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, StoreError>
+    where
+        T: Send + 'static,
+        E: Into<StoreError> + Send + 'static,
+    {
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         self.tx
             .send(Box::new(move |conn| {
                 let _ = reply_tx.send(f(conn));
             }))
-            .map_err(|_| StoreError::Database("actor thread has shut down".into()))?;
-        reply_rx.recv().map_err(|_| StoreError::Database("actor reply channel closed".into()))
+            .map_err(|_| StoreError::Gone)?;
+        reply_rx.recv().map_err(|_| StoreError::Gone)?.map_err(Into::into)
     }
 }
 
@@ -99,9 +96,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = DbActor::open(&dir.path().join("test.db"), "", "test-actor")?;
         let answer = db.call(|conn| {
-            conn.execute_batch("CREATE TABLE t (x INTEGER)").unwrap();
-            conn.execute("INSERT INTO t VALUES (?1)", rusqlite::params![42]).unwrap();
-            conn.query_row("SELECT x FROM t", [], |row| row.get::<_, i64>(0)).unwrap()
+            conn.execute_batch("CREATE TABLE t (x INTEGER)")?;
+            conn.execute("INSERT INTO t VALUES (?1)", rusqlite::params![42])?;
+            conn.query_row("SELECT x FROM t", [], |row| row.get::<_, i64>(0))
         })?;
         assert_eq!(answer, 42);
         Ok(())
@@ -111,14 +108,10 @@ mod tests {
     fn call_executes_write() -> Result<(), StoreError> {
         let dir = tempfile::tempdir().unwrap();
         let db = DbActor::open(&dir.path().join("test.db"), "", "test-write")?;
-        db.call(|conn| {
-            conn.execute_batch("CREATE TABLE t (x INTEGER)").unwrap();
-        })?;
-        db.call(|conn| {
-            conn.execute("INSERT INTO t VALUES (1)", []).unwrap();
-        })?;
+        db.call(|conn| conn.execute_batch("CREATE TABLE t (x INTEGER)"))?;
+        db.call(|conn| conn.execute("INSERT INTO t VALUES (1)", []))?;
         let count = db.call(|conn| {
-            conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get::<_, i64>(0)).unwrap()
+            conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get::<_, i64>(0))
         })?;
         assert_eq!(count, 1);
         Ok(())
@@ -129,15 +122,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db1 = DbActor::open(&dir.path().join("test.db"), "", "test-clone")?;
         let db2 = db1.clone();
-        db1.call(|conn| {
-            conn.execute_batch("CREATE TABLE t (x INTEGER)").unwrap();
-        })?;
-        db2.call(|conn| {
-            conn.execute("INSERT INTO t VALUES (99)", []).unwrap();
-        })?;
-        let val = db1.call(|conn| {
-            conn.query_row("SELECT x FROM t", [], |row| row.get::<_, i64>(0)).unwrap()
-        })?;
+        db1.call(|conn| conn.execute_batch("CREATE TABLE t (x INTEGER)"))?;
+        db2.call(|conn| conn.execute("INSERT INTO t VALUES (99)", []))?;
+        let val =
+            db1.call(|conn| conn.query_row("SELECT x FROM t", [], |row| row.get::<_, i64>(0)))?;
         assert_eq!(val, 99);
         Ok(())
     }
@@ -150,24 +138,21 @@ mod tests {
             "CREATE TABLE IF NOT EXISTS things (id INTEGER PRIMARY KEY);",
             "test-schema",
         )?;
-        let count = db.call(|conn| {
-            conn.query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='things'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap()
-        })?;
-        assert_eq!(count, 1);
+        db.call(|conn| conn.execute("INSERT INTO things (id) VALUES (7)", []))?;
+        let got = db
+            .call(|conn| conn.query_row("SELECT id FROM things", [], |row| row.get::<_, i64>(0)))?;
+        assert_eq!(got, 7);
         Ok(())
     }
 
     #[test]
-    fn dropped_actor_shuts_down() -> Result<(), StoreError> {
+    fn a_database_error_is_carried_whole() {
         let dir = tempfile::tempdir().unwrap();
-        let db = DbActor::open(&dir.path().join("test.db"), "", "test-drop")?;
-        drop(db);
-        // The actor thread should exit; this test just verifies no panic.
-        Ok(())
+        let db = DbActor::open(&dir.path().join("test.db"), "", "test-error").unwrap();
+        let err = db.call(|conn| conn.execute("SELECT * FROM no_such_table", [])).unwrap_err();
+        assert!(
+            matches!(&err, StoreError::Database(rusqlite::Error::SqliteFailure(_, Some(text))) if text == "no such table: no_such_table"),
+            "{err:?}"
+        );
     }
 }
