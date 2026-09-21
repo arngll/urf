@@ -345,7 +345,7 @@ services {
         }
         igate {
             address tcp "noam.aprs2.net" 14580
-            passcode 12345
+            passcode 15504
             filter "m/50"
             path "WIDE2-1"
         }

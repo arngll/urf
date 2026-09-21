@@ -6,11 +6,8 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::aprs::types::{CourseSpeed, Extension, Located, Payload, Position, Symbol};
 
-/// Maximum number of stations tracked.
-const MAX_STATIONS: usize = 5000;
-
 /// Station aging timeout in seconds (12 hours).
-const STATION_AGE_SECS: u64 = 12 * 3600;
+pub const STATION_AGE_SECS: u64 = 12 * 3600;
 
 /// Maximum position history entries per station.
 const MAX_POSITION_HISTORY: usize = 50;
@@ -58,10 +55,6 @@ pub struct StationDb {
 }
 
 impl StationDb {
-    pub fn new() -> Self {
-        Self { stations: HashMap::new(), max_stations: MAX_STATIONS, age_secs: STATION_AGE_SECS }
-    }
-
     pub fn with_limits(max_stations: usize, age_secs: u64) -> Self {
         Self { stations: HashMap::new(), max_stations, age_secs }
     }
@@ -169,15 +162,13 @@ impl StationDb {
     }
 }
 
-impl Default for StationDb {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn db() -> StationDb {
+        StationDb::with_limits(5000, STATION_AGE_SECS)
+    }
     use crate::aprs::types::{Position, Symbol};
 
     fn pos_payload(lat: f64, lon: f64) -> Payload {
@@ -193,7 +184,7 @@ mod tests {
 
     #[test]
     fn test_add_station() {
-        let mut db = StationDb::new();
+        let mut db = db();
         db.process_packet("W1AW", &pos_payload(41.71, -72.73), "vhf0", 1000);
         assert_eq!(db.count(), 1);
         let st = db.get("W1AW").unwrap();
@@ -203,7 +194,7 @@ mod tests {
 
     #[test]
     fn test_update_station() {
-        let mut db = StationDb::new();
+        let mut db = db();
         db.process_packet("W1AW", &pos_payload(41.71, -72.73), "vhf0", 1000);
         db.process_packet("W1AW", &pos_payload(41.72, -72.74), "vhf0", 2000);
         assert_eq!(db.count(), 1);
@@ -239,7 +230,7 @@ mod tests {
 
     #[test]
     fn test_status_update() {
-        let mut db = StationDb::new();
+        let mut db = db();
         let status = Payload::Status { text: "Online".to_string() };
         db.process_packet("W1AW", &status, "vhf0", 1000);
         let st = db.get("W1AW").unwrap();
@@ -248,7 +239,7 @@ mod tests {
 
     #[test]
     fn test_mic_e_update() {
-        let mut db = StationDb::new();
+        let mut db = db();
         let mic_e = Payload::Position(Located {
             pos: Position::new(42.0, -72.0),
             symbol: Symbol::new(b'/', b'>'),
@@ -265,7 +256,7 @@ mod tests {
 
     #[test]
     fn test_iter() {
-        let mut db = StationDb::new();
+        let mut db = db();
         db.process_packet("A", &pos_payload(1.0, 1.0), "vhf0", 100);
         db.process_packet("B", &pos_payload(2.0, 2.0), "vhf0", 200);
         let calls: Vec<&str> = db.iter().map(|s| s.id.as_str()).collect();
@@ -273,15 +264,8 @@ mod tests {
     }
 
     #[test]
-    fn test_default() {
-        let db = StationDb::default();
-        assert_eq!(db.count(), 0);
-        assert_eq!(db.max_stations, MAX_STATIONS);
-    }
-
-    #[test]
     fn test_position_history() {
-        let mut db = StationDb::new();
+        let mut db = db();
         db.process_packet("W1AW", &pos_payload(41.71, -72.73), "vhf0", 1000);
         db.process_packet("W1AW", &pos_payload(41.72, -72.74), "vhf0", 2000);
         db.process_packet("W1AW", &pos_payload(41.73, -72.75), "vhf0", 3000);
@@ -311,7 +295,7 @@ mod tests {
 
     #[test]
     fn test_all_stations_sorted() {
-        let mut db = StationDb::new();
+        let mut db = db();
         db.process_packet("OLD", &pos_payload(1.0, 1.0), "vhf0", 100);
         db.process_packet("MID", &pos_payload(2.0, 2.0), "vhf0", 200);
         db.process_packet("NEW", &pos_payload(3.0, 3.0), "vhf0", 300);

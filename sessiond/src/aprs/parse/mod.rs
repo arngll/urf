@@ -51,12 +51,13 @@ pub fn parse_aprs_payload(dst: &[u8], info: &[u8]) -> Result<Payload, Error> {
         }
         // MIC-E (current data)
         b'`' | b'\x1c' | b'\'' | b'\x1d' => {
-            let (pos, symbol, course_speed, status) = mice::decode_mic_e(dst, payload)?;
+            let mice::MicEResult { pos, symbol, course_speed, status, altitude } =
+                mice::decode_mic_e_full(dst, payload)?;
             Ok(Payload::Position(Located {
                 pos,
                 symbol,
                 course_speed: Some(course_speed),
-                extension: None,
+                extension: altitude.map(Extension::Altitude),
                 comment: status,
                 messaging: false,
             }))

@@ -444,7 +444,20 @@ fn parse_aprs_config(
             Some(config::AprsIgate {
                 host,
                 port,
-                passcode: kdl_u16(d, "passcode")?.map(Passcode::new),
+                passcode: kdl_u16(d, "passcode")?
+                    .map(|code| {
+                        let passcode = Passcode::new(code);
+                        if crate::aprs::config::validate_passcode(&id.to_string(), passcode) {
+                            Ok(passcode)
+                        } else {
+                            Err(invalid(
+                                "igate passcode",
+                                code,
+                                format!("not the passcode for {id}"),
+                            ))
+                        }
+                    })
+                    .transpose()?,
                 filter: kdl_str(d, "filter")?.unwrap_or_default(),
                 path: positional_strings(d, "path")?,
             })
@@ -1592,7 +1605,7 @@ services {
         }
         igate {
             address tcp "noam.aprs2.net" 14580
-            passcode 12345
+            passcode 15504
             filter "m/50"
             path "WIDE2-1"
         }
@@ -1626,7 +1639,7 @@ services {
                 igate: Some(config::AprsIgate {
                     host: "noam.aprs2.net".into(),
                     port: 14580,
-                    passcode: Some(Passcode::new(12345)),
+                    passcode: Some(Passcode::new(15504)),
                     filter: "m/50".into(),
                     path: vec!["WIDE2-1".into()],
                 }),
@@ -1653,6 +1666,12 @@ services {
         assert_eq!(
             value_error("services { aprs { id \"N7LEM-9\"; igate { passcode 1 } } }"),
             "missing services.aprs.igate.address"
+        );
+        assert_eq!(
+            value_error(
+                "services { aprs { id \"N7LEM-9\"; igate { address tcp \"h\" 14580; passcode 12345 } } }"
+            ),
+            "igate passcode = \"12345\": not the passcode for N7LEM-9"
         );
         assert_eq!(
             value_error(

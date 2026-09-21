@@ -58,7 +58,7 @@ services {
         }
         igate {
             address tcp "rotate.aprs2.net" 14580
-            passcode 12345
+            passcode 15504
         }
     }
     node {
@@ -429,7 +429,7 @@ The APRS digipeater and IGate; `id` is required.
 | `services.aprs.beacon.status` | string | `""` | The status text. |
 | `services.aprs.igate` | block | none | Gate to APRS-IS. |
 | `services.aprs.igate.address` | `tcp "host" port` | required | The APRS-IS server. |
-| `services.aprs.igate.passcode` | integer | none | The APRS-IS passcode; without one the uplink is receive-only. |
+| `services.aprs.igate.passcode` | integer | none | The APRS-IS passcode for `services.aprs.id`; another id's is refused; without one the uplink is receive-only. |
 | `services.aprs.igate.filter` | string | `""` | The APRS-IS filter. |
 | `services.aprs.igate.path` | strings | none | The path for packets gated to RF. |
 | `services.aprs.digipeat` | block | none | Digipeat these path aliases. |

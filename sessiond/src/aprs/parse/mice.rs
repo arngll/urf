@@ -170,6 +170,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_altitude_in_the_status_is_read() {
+        let full = decode_mic_e_full(b"S32UVT", b"(_fn\"Oj/hi /A=001234").unwrap();
+        assert_eq!(full.altitude, Some(1234.0));
+        assert_eq!(full.status, "hi /A=001234");
+        assert_eq!(decode_mic_e_full(b"S32UVT", b"(_fn\"Oj/").unwrap().altitude, None);
+    }
+
+    #[test]
     fn a_phoenix_packet_decodes_to_its_position_course_and_speed() {
         let (pos, symbol, moving, status) = decode_mic_e(b"S32UVT", b"(_fn\"Oj/").unwrap();
         assert_eq!((pos.lat * 1e5).round() / 1e5, 33.42733);

@@ -20,8 +20,28 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::aprs::config::Passcode;
-use crate::aprs::is_client::build_login_string;
 use crate::core::services::aprs::AprsHandle;
+
+/// Build the APRS-IS login string.
+///
+/// Format: `user CALL pass PASSCODE vers noded 0.1 filter FILTER`
+/// `None` passcode sends "-1" for receive-only mode.
+pub fn build_login_string(
+    call: &str,
+    passcode: Option<Passcode>,
+    filter: &str,
+    version: &str,
+) -> String {
+    let pass_str = match passcode {
+        Some(pc) => pc.to_string(),
+        None => "-1".to_string(),
+    };
+    let mut login = format!("user {call} pass {pass_str} vers noded {version}");
+    if !filter.is_empty() {
+        login.push_str(&format!(" filter {filter}"));
+    }
+    login
+}
 
 /// Configuration for the APRS-IS client.
 pub struct IsClientConfig {
@@ -195,5 +215,20 @@ async fn relay(
                 writer.flush().await?;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_login_names_the_passcode_or_minus_one_and_the_filter() {
+        let w1aw = crate::aprs::config::compute_passcode("W1AW");
+        assert_eq!(
+            build_login_string("W1AW", Some(w1aw), "r/42/-72/100", "0.1"),
+            "user W1AW pass 25988 vers noded 0.1 filter r/42/-72/100"
+        );
+        assert_eq!(build_login_string("W1AW", None, "", "0.1"), "user W1AW pass -1 vers noded 0.1");
     }
 }

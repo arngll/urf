@@ -144,7 +144,7 @@ impl Engine {
         let enabled = !config.id.is_empty();
         Self {
             config,
-            stations: StationDb::with_limits(max_stations, 12 * 3600),
+            stations: StationDb::with_limits(max_stations, crate::aprs::station::STATION_AGE_SECS),
             dupe: DupeFilter::new(),
             messages: MessageQueue::new(),
             next_beacon: None,

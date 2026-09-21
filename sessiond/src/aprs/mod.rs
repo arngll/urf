@@ -14,7 +14,6 @@ pub mod error;
 pub mod gate;
 pub mod geo;
 pub mod gps;
-pub mod is_client;
 pub mod message_handler;
 pub mod parse;
 pub mod station;
