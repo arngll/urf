@@ -22,7 +22,6 @@ pub struct Metrics {
     registry: Registry,
     uptime: Gauge,
     sessions: Gauge,
-    streams: Gauge,
 }
 
 impl Metrics {
@@ -36,10 +35,7 @@ impl Metrics {
         let sessions = Gauge::default();
         registry.register("usrv_node_sessions", "Number of active sessions", sessions.clone());
 
-        let streams = Gauge::default();
-        registry.register("usrv_node_streams", "Number of active event streams", streams.clone());
-
-        Self { registry, uptime, sessions, streams }
+        Self { registry, uptime, sessions }
     }
 
     /// Encode the registry in OpenMetrics text format.
@@ -61,10 +57,8 @@ pub async fn handle_metrics(
     State(state): State<super::HttpState>,
     Extension(metrics): Extension<Arc<Metrics>>,
 ) -> impl IntoResponse {
-    let counts = state.engine.sessions.view().counts();
     metrics.uptime.set(state.uptime().as_secs());
-    metrics.sessions.set(counts.sessions as i64);
-    metrics.streams.set(counts.streams as i64);
+    metrics.sessions.set(state.engine.sessions.view().len() as i64);
 
     let body = metrics.encode();
 
@@ -86,7 +80,6 @@ mod tests {
         let encoded = metrics.encode();
         assert!(encoded.contains("usrv_node_uptime_seconds"));
         assert!(encoded.contains("usrv_node_sessions"));
-        assert!(encoded.contains("usrv_node_streams"));
     }
 
     #[test]

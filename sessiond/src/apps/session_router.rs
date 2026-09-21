@@ -145,7 +145,7 @@ impl Router for ServiceRouter {
             port: info.port.clone(),
             ..SessionRecord::new(user.clone(), my_id, Origin::Engine(info.protocol))
         };
-        let session_key = self.sessions.inner().write().unwrap().insert(record);
+        let session_key = self.sessions.insert(record);
         let proven = if info.authenticated {
             if self.auth.is_sysop(user.operator()).await {
                 crate::apps::session::Proven::Sysop

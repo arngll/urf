@@ -146,9 +146,7 @@ pub fn cmd_wp(
 }
 
 pub fn cmd_stats(uptime: SignedDuration, sessions: &SessionsView) -> StatsData {
-    StatsData {
-        system: SystemStats { uptime, sessions: sessions.len(), streams: sessions.stream_count() },
-    }
+    StatsData { system: SystemStats { uptime, sessions: sessions.len() } }
 }
 
 /// Query active user session data.
@@ -177,7 +175,6 @@ pub fn cmd_dump(
         node_id: node_id.clone(),
         alias: alias.cloned(),
         session_count: sessions.len(),
-        stream_count: sessions.stream_count(),
         monitor_log: monitor_log.len(),
         mheard_count: mheard.count().unwrap_or(0),
         sessions: session_entries,
@@ -282,35 +279,32 @@ mod tests {
 
     #[test]
     fn users_counts_the_sessions_and_names_each_user_with_how_it_arrived() {
-        use crate::core::sessions::{SessionStats, Sessions};
+        use crate::core::sessions::Sessions;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let sessions = Sessions::new();
         {
-            let mut table = sessions.inner().write().unwrap();
-            table.insert(SessionRecord {
+            sessions.insert(SessionRecord {
                 remote: Some(Address::Socket("127.0.0.1:42466".parse().unwrap())),
                 ..SessionRecord::new(id("KZ2X"), id("N7LEM"), Origin::Engine(Protocol::Telnet))
             });
-            table.insert(SessionRecord::circuit(
+            sessions.insert(SessionRecord::circuit(
                 id("KZ2X"),
                 id("VK2DOT"),
                 Address::Station(id("N7LEM")),
                 Protocol::Netrom,
-                SessionStats::new(),
             ));
-            table.insert(SessionRecord {
+            sessions.insert(SessionRecord {
                 remote: Some(Address::Station(id("N7LEM"))),
                 port: Some("vhf0".to_owned()),
                 ..SessionRecord::new(id("N7LEM"), id("VK2DOT"), Origin::Engine(Protocol::Ax25))
             });
-            table.insert(SessionRecord::circuit(
+            sessions.insert(SessionRecord::circuit(
                 id("VK2DOT-7"),
                 id("N7LEM"),
                 Address::X121(crate::types::rose::Address::parse("2080110001").unwrap()),
                 Protocol::Rose,
-                SessionStats::new(),
             ));
-            table.insert(SessionRecord::new(id("N7LEM"), id("N7LEM"), Origin::Terminal));
+            sessions.insert(SessionRecord::new(id("N7LEM"), id("N7LEM"), Origin::Terminal));
         }
         let entries = build_user_entries(&sessions.view());
         assert_eq!(
@@ -331,14 +325,12 @@ mod tests {
 
     #[test]
     fn users_names_an_inp3_circuit_by_its_node_and_a_link_by_its_caller() {
-        use crate::core::sessions::SessionStats;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let netrom = SessionRecord::circuit(
             id("VK2DOT"),
             id("N7LEM"),
             Address::Station(id("VK2RZA")),
             Protocol::Inp3,
-            SessionStats::new(),
         );
         assert_eq!(arrival(&netrom), "VK2DOT (INP3 VK2RZA)");
         let link = SessionRecord::link(id("W1AW"), id("N7LEM"), None);

@@ -189,7 +189,7 @@ mod tests {
                 crate::core::sessions::Origin::Engine(crate::core::transport::Protocol::Netrom),
             )
         };
-        let key = sessions.inner().write().unwrap().insert(record);
+        let key = sessions.insert(record);
         let mut state = State::from_key(
             station::Id::parse("KZ2X").unwrap(),
             Proven::Sysop,

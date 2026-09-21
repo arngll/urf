@@ -410,10 +410,7 @@ impl Maker {
         let circuit = established.circuit;
         let placed =
             Placed { protocol: established.protocol, called, port: established.port, circuit };
-        let mut table = self.engine.sessions.inner().write().unwrap();
-        let recorded = caller
-            .filter(|key| table.get_mut(*key).map(|record| record.placed = Some(placed)).is_some());
-        drop(table);
+        let recorded = caller.filter(|key| self.engine.sessions.placed(*key, placed));
         let placed =
             recorded.map(|key| PlacedCall::new(self.engine.sessions.clone(), key, circuit));
         Box::new(GatewayMode::new(established.adapter, placed))
@@ -580,7 +577,7 @@ mod tests {
                 Origin::Engine(crate::core::transport::Protocol::Telnet),
             )
         };
-        let key = ts.sessions.inner().write().unwrap().insert(record);
+        let key = ts.sessions.insert(record);
         let state = State::from_key(id("KZ2X"), Proven::Nothing, id("N7LEM"), key, &ts.sessions);
         let endpoint = Endpoint::Ax25 {
             port: Some("vhf0".to_owned()),

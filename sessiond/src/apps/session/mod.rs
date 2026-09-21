@@ -207,7 +207,7 @@ struct Registered {
 
 impl Drop for Registered {
     fn drop(&mut self) {
-        self.sessions.inner().write().unwrap_or_else(|e| e.into_inner()).remove(self.key);
+        self.sessions.remove(self.key);
         log::info!("Session closed: {}", self.id);
     }
 }
@@ -267,7 +267,7 @@ impl State {
         sessions: &Sessions,
     ) -> Self {
         let record = SessionRecord::new(id.clone(), node_id.clone(), Origin::Terminal);
-        let session_key = sessions.inner().write().unwrap().insert(record);
+        let session_key = sessions.insert(record);
         log::info!("Session opened: {id}");
         Self::from_key(id, proven, node_id, session_key, sessions)
     }
@@ -282,10 +282,8 @@ impl State {
     }
 
     pub fn doing(&self, doing: crate::core::sessions::Doing) {
-        let Some(registered) = &self.registered else { return };
-        let mut table = registered.sessions.inner().write().unwrap_or_else(|e| e.into_inner());
-        if let Some(record) = table.get_mut(registered.key) {
-            record.doing = Some(doing);
+        if let Some(registered) = &self.registered {
+            registered.sessions.doing(registered.key, doing);
         }
     }
 
@@ -300,9 +298,8 @@ impl State {
         if let Some(paclen) = self.paclen {
             env.push(("PACLEN", paclen.to_string()));
         }
-        if let Some(registered) = &self.registered {
-            let table = registered.sessions.inner().read().unwrap_or_else(|e| e.into_inner());
-            if let Some(record) = table.get(registered.key) {
+        if let Some(registered) = &self.registered
+            && let Some(record) = registered.sessions.view().record(registered.key) {
                 env.push((
                     "PROTOCOL",
                     match record.origin {
@@ -317,7 +314,6 @@ impl State {
                     env.push(("PORT", port.clone()));
                 }
             }
-        }
         env
     }
 
@@ -633,11 +629,7 @@ mod tests {
     fn a_row_registered_elsewhere_is_owned_by_the_session_it_is_given_to() {
         let sessions = Sessions::new();
         let view = sessions.view();
-        let key = sessions.inner().write().unwrap().insert(SessionRecord::new(
-            id("N7LEM"),
-            id("N7LEM"),
-            Origin::Terminal,
-        ));
+        let key = sessions.insert(SessionRecord::new(id("N7LEM"), id("N7LEM"), Origin::Terminal));
         let session = State::from_key(id("N7LEM"), Proven::Nothing, id("N7LEM"), key, &sessions);
         assert_eq!(view.len(), 1);
         drop(session);
@@ -777,13 +769,9 @@ mod tests {
             // The session registers the write half, as a live one does.
             let sessions = Sessions::new();
             let id = station::Id::parse("W1AW").unwrap();
-            let key = sessions.inner().write().unwrap().insert(SessionRecord::new(
-                id.clone(),
-                id,
-                Origin::Engine(Protocol::Ax25),
-            ));
-            sessions.inner().write().unwrap().get_mut(key).unwrap().tell =
-                Some(std::sync::Arc::new(io.tty().writer()));
+            let key =
+                sessions.insert(SessionRecord::new(id.clone(), id, Origin::Engine(Protocol::Ax25)));
+            sessions.tell_through(key, std::sync::Arc::new(io.tty().writer()));
 
             let mut tty = io.take_tty();
             let read = tty.read_line();
@@ -818,23 +806,19 @@ mod tests {
 
         let sessions = Sessions::new();
         let id = station::Id::parse("W1AW").unwrap();
-        let key = sessions.inner().write().unwrap().insert(SessionRecord::new(
-            id.clone(),
-            id,
-            Origin::Engine(Protocol::Ax25),
-        ));
+        let key =
+            sessions.insert(SessionRecord::new(id.clone(), id, Origin::Engine(Protocol::Ax25)));
 
         // Registered, but nothing registered a way to reach it.
         assert_eq!(sessions.view().tell(key, "hello\n").await, None);
         assert!(sessions.view().tellable().is_empty(), "so it is not one to number");
 
         let mut io = MockIo::new();
-        sessions.inner().write().unwrap().get_mut(key).unwrap().tell =
-            Some(std::sync::Arc::new(io.tty().writer()));
+        sessions.tell_through(key, std::sync::Arc::new(io.tty().writer()));
         assert_eq!(sessions.view().tellable().len(), 1, "now it is");
 
         // And a session that has ended is no longer there to tell.
-        sessions.inner().write().unwrap().remove(key);
+        sessions.remove(key);
         assert_eq!(sessions.view().tell(key, "hello\n").await, None);
     }
 

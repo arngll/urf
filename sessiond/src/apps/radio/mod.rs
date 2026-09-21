@@ -56,9 +56,7 @@ pub async fn handle_radio_session(
 
     // A clone of the write half in the registry is how anything else
     // says something to this session while it waits in a read.
-    if let Some(record) = sessions.inner().write().unwrap().get_mut(session_key) {
-        record.tell = Some(std::sync::Arc::new(tty_writer.clone()));
-    }
+    sessions.tell_through(session_key, std::sync::Arc::new(tty_writer.clone()));
 
     let io = tty::Tty::new(tty_reader, tty_writer, echo);
 
@@ -150,7 +148,7 @@ mod tests {
         );
         let record =
             SessionRecord::new(id("N7LEM"), id("VK2DOT-3"), Origin::Engine(Protocol::Ax25));
-        let key = ts.sessions.inner().write().unwrap().insert(record);
+        let key = ts.sessions.insert(record);
         let (near, far) = pair(8);
         let session = tokio::spawn(async move {
             let _ts = ts;

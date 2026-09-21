@@ -229,7 +229,6 @@ impl ResponseFormat for command::StatsData {
         let sys = &self.system;
         out.push_str(&format!("Uptime: {}\n", format_uptime(sys.uptime)));
         out.push_str(&format!("Sessions: {}\n", sys.sessions));
-        out.push_str(&format!("Streams: {}\n", sys.streams));
         out.push_str("Protocol engine: not attached\n");
         out
     }
@@ -293,7 +292,6 @@ impl ResponseFormat for command::DumpData {
         let mut out = String::from("=== Node State Dump ===\n");
         out.push_str(&format!("Call: {}\n", station_label(&self.node_id, self.alias.as_ref())));
         out.push_str(&format!("Sessions: {}\n", self.session_count));
-        out.push_str(&format!("Streams: {}\n", self.stream_count));
         out.push_str(&format!("MonitorLog: {}\n", self.monitor_log));
         out.push_str(&format!("MHeard: {}\n", self.mheard_count));
         out.push_str("Protocol engine: not attached\n");

@@ -224,15 +224,11 @@ mod tests {
         );
 
         let who = station::Id::parse("W1AW").unwrap();
-        let key = sessions.inner().write().unwrap().insert(SessionRecord::new(
-            who.clone(),
-            who,
-            Origin::Engine(Protocol::Ax25),
-        ));
+        let key =
+            sessions.insert(SessionRecord::new(who.clone(), who, Origin::Engine(Protocol::Ax25)));
         let mut io = MockIo::new();
         let written = io.output_handle();
-        sessions.inner().write().unwrap().get_mut(key).unwrap().tell =
-            Some(std::sync::Arc::new(io.tty().writer()));
+        sessions.tell_through(key, std::sync::Arc::new(io.tty().writer()));
 
         assert_eq!(
             stack.dispatch("SEND 1 call from VK2DOT?", &mut state).await,

@@ -161,8 +161,6 @@ pub struct SystemStats {
     pub uptime: jiff::SignedDuration,
     /// Number of active sessions.
     pub sessions: usize,
-    /// Number of active streams.
-    pub streams: usize,
 }
 
 /// Node state diagnostic dump (for the `DUMP` command).
@@ -174,8 +172,6 @@ pub struct DumpData {
     pub alias: Option<crate::types::netrom::Alias>,
     /// Active session count.
     pub session_count: usize,
-    /// Active stream count.
-    pub stream_count: usize,
     /// Monitor log entry count.
     pub monitor_log: usize,
     /// MHeard entry count.

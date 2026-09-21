@@ -117,9 +117,9 @@ pub fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
     let body = html! {
         h2 { "Sessions: " (sessions.len()) }
         table {
-            tr { th { "Left" } th { "Circuit" } th { "Port" } th { "Q" } th {} th { "Right" } }
+            tr { th { "Left" } th { "Circuit" } th { "Port" } th {} th { "Right" } }
             @if sessions.is_empty() {
-                tr { td colspan="6" { "(none)" } }
+                tr { td colspan="5" { "(none)" } }
             } @else {
                 @for entry in sessions {
                     @let session = &entry.record;
@@ -127,7 +127,6 @@ pub fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
                         td { (crate::apps::commands::arrival(session)) }
                         td { (engine_circuit(session)) }
                         td { (engine_port(session)) }
-                        td { (session.stats.tx_pending()) }
                         @if let Some(placed) = &session.placed {
                             td { "<-->" }
                             td { (crate::apps::commands::call_placed(placed)) }
@@ -215,24 +214,16 @@ pub fn page_streams(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
         h2 { "Streams (" (sessions.len()) ")" }
         table {
             tr {
-                th { "Call" } th { "State" } th { "Target" } th { "Type" }
-                th { "TX Seg" } th { "RX Seg" } th { "TX Q" }
-                th { "Uptime" }
+                th { "Call" } th { "Target" } th { "Type" } th { "Uptime" }
             }
             @if sessions.is_empty() {
-                tr { td colspan="8" { "(none)" } }
+                tr { td colspan="4" { "(none)" } }
             } @else {
                 @for entry in sessions {
                     @let sess = &entry.record;
                     @let target_str = match &sess.remote {
                         Some(remote) => format!("{remote}"),
                         None => "(idle)".into(),
-                    };
-                    @let state_str = match sess.state {
-                        crate::core::sessions::State::Disconnected => "Disconnected",
-                        crate::core::sessions::State::ConnectSent => "ConnectSent",
-                        crate::core::sessions::State::Connected => "Connected",
-                        crate::core::sessions::State::DisconnectSent => "DisconnectSent",
                     };
                     @let uptime: String = sess.connect_time
                         .map(|t| {
@@ -242,12 +233,8 @@ pub fn page_streams(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
                         .unwrap_or_default();
                     tr {
                         td { (sess.user) }
-                        td { (state_str) }
                         td { (target_str) }
                         td { (format!("{:?}", sess.origin)) }
-                        td { (sess.stats.sent()) }
-                        td { (sess.stats.rcvd()) }
-                        td { (sess.stats.tx_pending()) }
                         td { (uptime) }
                     }
                 }
@@ -525,59 +512,23 @@ mod tests {
         let body = page_streams("N7LEM", &[]).into_string();
         assert!(body.contains("Streams (0)"));
         assert!(body.contains("(none)"));
-        assert!(body.contains("TX Seg"));
-        assert!(body.contains("RX Seg"));
     }
 
     #[test]
-    fn streams_page_shows_segment_counts() {
-        use crate::core::sessions::{SessionDisplayEntry, SessionRecord, SessionStats};
+    fn a_stream_row_names_the_caller_the_far_end_and_how_it_arrived() {
+        use crate::core::sessions::{SessionDisplayEntry, SessionRecord};
         use crate::types::keys::SessionKey;
         use crate::types::station::Id;
-
-        let stats = SessionStats::new();
-        // Simulate 42 sent and 17 received segments.
-        for _ in 0..42 {
-            stats.inc_sent();
-        }
-        for _ in 0..17 {
-            stats.inc_rcvd();
-        }
 
         let record = SessionRecord::circuit(
             Id::parse("W1AW").unwrap(),
             Id::parse("N7LEM").unwrap(),
             crate::core::transport::Address::Station(Id::parse("VK2RZA").unwrap()),
             crate::core::transport::Protocol::Netrom,
-            stats,
         );
         let entry = SessionDisplayEntry { key: SessionKey::default(), record };
         let body = page_streams("N7LEM", &[entry]).into_string();
-        assert!(body.contains("W1AW"), "should show user callsign");
-        assert!(body.contains(">42<"), "should show TX seg count 42");
-        assert!(body.contains(">17<"), "should show RX seg count 17");
-    }
-
-    #[test]
-    fn streams_page_shows_tx_queue_depth() {
-        use crate::core::sessions::{SessionDisplayEntry, SessionRecord, SessionStats};
-        use crate::types::keys::SessionKey;
-        use crate::types::station::Id;
-
-        let stats = SessionStats::new();
-        stats.set_tx_pending(7);
-
-        let record = SessionRecord::circuit(
-            Id::parse("W1AW").unwrap(),
-            Id::parse("N7LEM").unwrap(),
-            crate::core::transport::Address::Station(Id::parse("VK2RZA").unwrap()),
-            crate::core::transport::Protocol::Netrom,
-            stats,
-        );
-        let entry = SessionDisplayEntry { key: SessionKey::default(), record };
-        let body = page_streams("N7LEM", &[entry]).into_string();
-        assert!(body.contains("TX Q"), "should have TX Q header");
-        assert!(body.contains(">7<"), "should show TX queue depth 7");
+        assert!(body.contains("<td>W1AW</td><td>VK2RZA</td><td>Engine(Netrom)</td>"), "{body}");
     }
 
     #[test]
@@ -695,20 +646,16 @@ mod tests {
     }
 
     #[test]
-    fn streams_page_disconnected_state() {
-        use crate::core::sessions::{SessionDisplayEntry, SessionRecord, SessionStats};
+    fn a_link_with_no_far_end_is_idle() {
+        use crate::core::sessions::{SessionDisplayEntry, SessionRecord};
         use crate::types::keys::SessionKey;
         use crate::types::station::Id;
 
-        let stats = SessionStats::new();
-        let mut record =
+        let record =
             SessionRecord::link(Id::parse("K6BP").unwrap(), Id::parse("N7LEM").unwrap(), None);
-        record.state = crate::core::sessions::State::Disconnected;
-        record.stats = stats;
         let entry = SessionDisplayEntry { key: SessionKey::default(), record };
         let body = page_streams("N7LEM", &[entry]).into_string();
-        assert!(body.contains("Disconnected"), "disconnected state");
-        assert!(body.contains("(idle)"), "no target");
+        assert!(body.contains("<td>K6BP</td><td>(idle)</td>"), "{body}");
     }
 
     #[test]
@@ -881,28 +828,24 @@ mod tests {
 
     #[test]
     fn users_page_a_link_with_no_placed_call() {
-        use crate::core::sessions::{SessionDisplayEntry, SessionRecord, SessionStats};
+        use crate::core::sessions::{SessionDisplayEntry, SessionRecord};
         use crate::types::keys::SessionKey;
         use crate::types::station::Id;
 
-        let stats = SessionStats::new();
-        stats.set_tx_pending(5);
-        let mut rec = SessionRecord::link(
+        let rec = SessionRecord::link(
             Id::parse("W1AW").unwrap(),
             Id::parse("N7LEM").unwrap(),
             Some(std::time::Instant::now()),
         );
-        rec.stats = stats;
 
         let entries = vec![SessionDisplayEntry { key: SessionKey::default(), record: rec }];
         let body = page_users("N7LEM", &entries).into_string();
         assert!(body.contains("W1AW (AX.25)"), "L2 uplink format");
-        assert!(body.contains(">5<"), "TX queue depth");
     }
 
     #[test]
     fn users_page_names_a_rose_far_end_by_number() {
-        use crate::core::sessions::{SessionDisplayEntry, SessionRecord, SessionStats};
+        use crate::core::sessions::{SessionDisplayEntry, SessionRecord};
         use crate::types::keys::SessionKey;
         use crate::types::station::Id;
 
@@ -913,7 +856,6 @@ mod tests {
                 crate::types::rose::Address::parse("2080110001").unwrap(),
             ),
             crate::core::transport::Protocol::Rose,
-            SessionStats::new(),
         );
         let entries = vec![SessionDisplayEntry { key: SessionKey::default(), record }];
         let body = page_users("N7LEM", &entries).into_string();

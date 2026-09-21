@@ -589,7 +589,7 @@ mod tests {
         .unwrap();
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
         let record = SessionRecord::new(id("N7LEM"), id("N7LEM"), Origin::Terminal);
-        let key = ts.sessions.inner().write().unwrap().insert(record);
+        let key = ts.sessions.insert(record);
         let mut state = State::from_key(
             id("N7LEM"),
             crate::apps::session::Proven::Sysop,
@@ -662,7 +662,7 @@ mod tests {
             (Origin::Engine(Protocol::Telnet), "N7LEM", "N7LEM-5"),
         ] {
             let record = SessionRecord::new(id(user), id("N7LEM"), origin);
-            let key = ts.sessions.inner().write().unwrap().insert(record);
+            let key = ts.sessions.insert(record);
             let mut state =
                 State::from_key(id(user), Proven::Nothing, id("N7LEM"), key, &ts.sessions);
             let [_, Response::Transition(Next::Call(Endpoint::Ax25 { src: placed, .. }))] =

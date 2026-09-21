@@ -37,12 +37,7 @@ impl PlacedCall {
 
 impl Drop for PlacedCall {
     fn drop(&mut self) {
-        let mut table = self.sessions.inner().write().unwrap_or_else(|e| e.into_inner());
-        if let Some(record) = table.get_mut(self.caller)
-            && record.placed.as_ref().is_some_and(|placed| placed.circuit == self.circuit)
-        {
-            record.placed = None;
-        }
+        self.sessions.call_ended(self.caller, self.circuit);
     }
 }
 
