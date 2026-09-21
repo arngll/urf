@@ -1,2 +1,8 @@
 binds "AprsCommands"
 command "ap*rs" category="Services" help="APRS status" returns="text"
+command "aprss*end" category="Services" help="Send an APRS message" returns="text" {
+    args {
+        param "call" type="station"
+        param "text" type="text"
+    }
+}

@@ -256,18 +256,34 @@ impl Commands for ConversCommands {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AprsCommands {
     Status,
+    Send { call: station::Id, text: String },
 }
+
+const APRS_SIGNATURES: &[Signature] = &[
+    Signature { operation: "aprs", params: &[], quals: &[] },
+    Signature {
+        operation: "aprssend",
+        params: &[
+            Reads::required("call", ValueType::Station),
+            Reads::required("text", ValueType::Text),
+        ],
+        quals: &[],
+    },
+];
 
 impl Bound for AprsCommands {
     const NAME: &'static str = "AprsCommands";
 
     fn signatures() -> &'static [Signature] {
-        &[Signature { operation: "aprs", params: &[], quals: &[] }]
+        APRS_SIGNATURES
     }
 
-    fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+    fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
             "aprs" => Ok(Self::Status),
+            "aprssend" => {
+                Ok(Self::Send { call: bound.station("call")?, text: bound.text("text")? })
+            }
             other => Err(unknown(other)),
         }
     }
@@ -282,7 +298,15 @@ impl Commands for AprsCommands {
         context: &mut Self::Context,
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
-        text(status(context).await.format())
+        match self {
+            Self::Status => text(status(context).await.format()),
+            Self::Send { call, text: message } => {
+                match context.aprs.send_message(call.to_string(), message).await {
+                    Ok(msg_no) => text(format!("APRS message {msg_no} to {call} queued\n")),
+                    Err(e) => text(format!("*** APRSSEND: {e}\n")),
+                }
+            }
+        }
     }
 }
 
@@ -332,6 +356,23 @@ mod tests {
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
         State::new(id.clone(), Proven::Nothing, id)
+    }
+
+    #[test]
+    fn aprssend_binds_the_call_and_the_text() {
+        let bound = aprs_definitions().resolve("aprssend W1AW hello there").unwrap();
+        assert_eq!(
+            AprsCommands::bind(&bound.verb.bind, &bound).unwrap(),
+            AprsCommands::Send {
+                call: station::Id::parse("W1AW").unwrap(),
+                text: "hello there".into()
+            }
+        );
+        let bound = aprs_definitions().resolve("aprss w1aw-7 hi").unwrap();
+        assert_eq!(
+            AprsCommands::bind(&bound.verb.bind, &bound).unwrap(),
+            AprsCommands::Send { call: station::Id::parse("W1AW-7").unwrap(), text: "hi".into() }
+        );
     }
 
     #[test]

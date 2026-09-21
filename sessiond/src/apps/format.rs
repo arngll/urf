@@ -472,7 +472,6 @@ mod tests {
         );
     }
 
-    
     use crate::apps::command::UserEntry;
     use crate::types::station;
 

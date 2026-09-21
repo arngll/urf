@@ -477,7 +477,12 @@ impl Engine {
         for ma in msg_actions {
             match ma {
                 MessageAction::SendMessage { addressee, text, msg_no } => {
-                    let info = format!(":{}{}{{{}", pad_addressee(&addressee), text, msg_no,);
+                    let info = format!(":{}:{}{{{}", pad_addressee(&addressee), text, msg_no);
+                    let path =
+                        self.config.beacon.as_ref().map(|b| b.path.as_slice()).unwrap_or(&[]);
+                    let is_line =
+                        beacon::format_tnc2_line(&self.config.id, &self.config.dst, path, &info);
+                    actions.push(Action::SendToIs { line: is_line });
                     self.transmit_on_all_ports(&mut actions, info.into_bytes());
                 }
                 MessageAction::Delivered { msg_no } => {
@@ -538,6 +543,12 @@ impl Engine {
         }
 
         actions
+    }
+
+    /// Queue a message to `addressee`; the tick sends it and retries it
+    /// until it is acknowledged or gives up.  Returns the message number.
+    pub fn queue_message(&mut self, addressee: &str, text: &str, now: u64) -> String {
+        self.messages.queue_message(addressee, text, now)
     }
 
     /// Get station count.
@@ -648,6 +659,39 @@ mod tests {
         let actions = engine.process_rf_frame("W1AW", "APRS", &[], info, "vhf0", 1001);
         // Duplicate should produce no actions
         assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn a_queued_message_is_sent_with_its_number_and_acknowledged_by_the_addressee() {
+        let mut engine = Engine::new(test_config());
+        assert_eq!(engine.queue_message("W1AW", "hello there", 1000), "1");
+        let sent: Vec<String> = engine
+            .tick(1000)
+            .into_iter()
+            .filter_map(|action| match action {
+                Action::TransmitRf { port, info } => {
+                    Some(format!("{port}: {}", String::from_utf8(info).unwrap()))
+                }
+                Action::SendToIs { line } => Some(format!("is: {line}")),
+                Action::MessageDelivered { .. } | Action::MessageTimedOut { .. } => None,
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                "is: N0CALL-5>APBPQR,WIDE1-1,WIDE2-1::W1AW     :hello there{1",
+                "vhf0: :W1AW     :hello there{1",
+            ]
+        );
+        let actions =
+            engine.process_rf_frame("W1AW", "APRS", &[], b":N0CALL-5 :ack1", "vhf0", 1001);
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, Action::MessageDelivered { msg_no } if msg_no == "1")),
+            "{actions:?}"
+        );
+        assert_eq!(engine.messages.pending_count(), 0);
     }
 
     #[test]

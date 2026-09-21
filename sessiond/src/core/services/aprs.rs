@@ -41,6 +41,11 @@ enum AprsCommand {
     MessagesPending {
         reply: oneshot::Sender<usize>,
     },
+    SendMessage {
+        addressee: String,
+        text: String,
+        reply: oneshot::Sender<String>,
+    },
     /// Inbound TNC2 line received from APRS-IS.
     IsLine(String),
 }
@@ -71,6 +76,16 @@ impl AprsHandle {
     pub async fn messages_pending(&self) -> Result<usize, AprsError> {
         let (reply, rx) = oneshot::channel();
         self.tx.send(AprsCommand::MessagesPending { reply }).await.map_err(|_| AprsError::Gone)?;
+        rx.await.map_err(|_| AprsError::Gone)
+    }
+
+    /// Queue an APRS message to `addressee`; the number it goes out with.
+    pub async fn send_message(&self, addressee: String, text: String) -> Result<String, AprsError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(AprsCommand::SendMessage { addressee, text, reply })
+            .await
+            .map_err(|_| AprsError::Gone)?;
         rx.await.map_err(|_| AprsError::Gone)
     }
 
@@ -189,6 +204,9 @@ async fn run_aprs_task(
                     }
                     AprsCommand::MessagesPending { reply } => {
                         let _ = reply.send(engine.messages.pending_count());
+                    }
+                    AprsCommand::SendMessage { addressee, text, reply } => {
+                        let _ = reply.send(engine.queue_message(&addressee, &text, unix_now()));
                     }
                     AprsCommand::IsLine(line) => {
                         let now = unix_now();
