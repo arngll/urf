@@ -215,8 +215,8 @@ pub struct Engine {
     nodes: HashMap<String, Node>,
     /// Chat links (parallel to config.links).
     links: Vec<Link>,
-    /// Pending connect requests for the task to consume.
-    pending: VecDeque<RetryRequest>,
+    /// Whether /F asked for the link tasks to be woken.
+    wake_links: bool,
 
     /// Local user output channels, keyed by UserId.
     local_users: HashMap<UserId, mpsc::Sender<String>>,
@@ -252,24 +252,12 @@ impl Engine {
             })
             .collect();
 
-        // At startup, all configured links should connect immediately.
-        let pending: VecDeque<RetryRequest> = config
-            .links
-            .iter()
-            .enumerate()
-            .map(|(i, cfg)| RetryRequest {
-                link_id: LinkId(i as u32),
-                dst: cfg.id.clone(),
-                delay: std::time::Duration::ZERO,
-            })
-            .collect();
-
         Self {
             config,
             users: HashMap::new(),
             nodes: HashMap::new(),
             links,
-            pending,
+            wake_links: false,
             local_users: HashMap::new(),
             next_user_id: 1,
             dup_cache: VecDeque::new(),
@@ -680,16 +668,22 @@ impl Engine {
     pub fn cmd_force_links(&mut self) -> String {
         for link in &mut self.links {
             if link.life.is_idle() {
-                let dst = self.config.links[link.config_index].id.clone();
                 link.life = Life::idle().connecting();
-                self.pending.push_back(RetryRequest {
-                    link_id: link.id,
-                    dst,
-                    delay: std::time::Duration::ZERO,
-                });
             }
         }
+        self.wake_links = true;
         "Link reconnect forced\n".to_string()
+    }
+
+    /// Whether /F asked, since the last time this was asked, for the
+    /// link tasks to be woken from their backoff.
+    pub fn take_link_wake(&mut self) -> bool {
+        std::mem::take(&mut self.wake_links)
+    }
+
+    /// Every link the task must run: its id and the node it reaches.
+    pub fn links(&self) -> impl Iterator<Item = (LinkId, &station::Id)> {
+        self.links.iter().map(|link| (link.id, &self.config.links[link.config_index].id))
     }
 
     fn cmd_join_room(&mut self, user_id: UserId, args: &str) -> String {
@@ -772,18 +766,11 @@ impl Engine {
 
             // Send *RTL handshake
             self.send_handshake_to_link(link_id, "*RTL");
-
-            if let Some(link) = self.find_link_mut(link_id) {
-                link.life = link.life.session_up();
-            }
         }
     }
 
     /// Link's L4 session disconnected. Clean up remote users/nodes from this link.
-    ///
-    /// Returns a [`RetryRequest`] with exponential backoff delay so the
-    /// caller can schedule a reconnection without polling.
-    pub fn link_disconnected(&mut self, link_id: LinkId) -> Option<RetryRequest> {
+    pub fn link_disconnected(&mut self, link_id: LinkId) {
         let link_cfg_id =
             self.find_link(link_id).map(|l| self.config.links[l.config_index].id.clone());
 
@@ -815,19 +802,10 @@ impl Engine {
             self.send_to_all_links(Some(link_id), &frame);
         }
 
-        // Reset link state and compute backoff.
-        let retry = if let Some(idx) = self.links.iter().position(|l| l.id == link_id) {
-            let link = &mut self.links[idx];
+        if let Some(link) = self.find_link_mut(link_id) {
             link.life = link.life.lost();
-            let delay = backoff_delay(link.life.tries());
-            let dst = self.config.links[link.config_index].id.clone();
-            Some(RetryRequest { link_id, dst, delay })
-        } else {
-            None
-        };
-
+        }
         self.link_txs.remove(&link_id);
-        retry
     }
 
     /// Process incoming *RTL handshake from a link.
@@ -1185,7 +1163,7 @@ impl Engine {
     /// Called every ~10 seconds by the chat task.
     ///
     /// Sends keepalives to all linked nodes.  Link reconnection is
-    /// event-driven via [`RetryRequest`] — not polled here.
+    /// the link task's — not polled here.
     pub fn timer_tick(&mut self) {
         self.send_keepalives();
     }
@@ -1375,32 +1353,11 @@ impl Engine {
     }
 
     /// Mark a link connection as failed.
-    ///
-    /// Returns a [`RetryRequest`] with exponential backoff delay so the
-    /// caller can schedule a retry without polling.
-    pub fn link_connect_failed(&mut self, link_id: LinkId) -> Option<RetryRequest> {
-        let retry = if let Some(idx) = self.links.iter().position(|l| l.id == link_id) {
-            let link = &mut self.links[idx];
+    pub fn link_connect_failed(&mut self, link_id: LinkId) {
+        if let Some(link) = self.find_link_mut(link_id) {
             link.life = link.life.lost();
-            let delay = backoff_delay(link.life.tries());
-
-            let dst = self.config.links[link.config_index].id.clone();
-            Some(RetryRequest { link_id, dst, delay })
-        } else {
-            None
-        };
+        }
         self.link_txs.remove(&link_id);
-        retry
-    }
-
-    /// Drain pending connect requests for the task to schedule.
-    pub fn take_pending_connects(&mut self) -> VecDeque<RetryRequest> {
-        std::mem::take(&mut self.pending)
-    }
-
-    /// View pending connect requests without consuming them.
-    pub fn pending_connects(&self) -> &VecDeque<RetryRequest> {
-        &self.pending
     }
 
     // -- Status accessors for web UI --
@@ -1742,9 +1699,8 @@ mod tests {
     fn link_state_machine() {
         let engine = Engine::new(test_config_with_link());
         assert_eq!(engine.links.len(), 1);
-        // Links start Connecting with a pending connect request.
+        // Links start Connecting; the task connects them.
         assert_eq!(engine.links[0].life.name(), "Connecting");
-        assert_eq!(engine.pending_connects().len(), 1);
     }
 
     #[test]
@@ -1794,10 +1750,9 @@ mod tests {
             },
         );
 
-        let retry = engine.link_disconnected(LinkId(0));
+        engine.link_disconnected(LinkId(0));
         assert!(engine.links[0].life.is_idle());
         assert!(!engine.users.contains_key(&user_key));
-        assert!(retry.is_some(), "should return retry request");
     }
 
     #[test]
@@ -1870,23 +1825,6 @@ mod tests {
     }
 
     #[test]
-    fn force_links_resets_retry_count() {
-        let mut engine = Engine::new(test_config_with_link());
-        // Drain initial pending connects, set link to Idle with accumulated retries.
-        engine.take_pending_connects();
-        engine.links[0].life = Life::idle();
-
-        let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
-        let resp = engine.user_input(id, "/F").unwrap();
-
-        assert!(resp.contains("forced"));
-        assert_eq!(engine.links[0].life.name(), "Connecting");
-        assert_eq!(engine.links[0].life.tries(), 0);
-        assert_eq!(engine.pending_connects().len(), 1);
-    }
-
-    #[test]
     fn ports_command() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, _rx) = mpsc::channel(16);
@@ -1923,129 +1861,72 @@ mod tests {
     // ====================================================================
 
     #[test]
-    fn connect_failed_returns_retry_with_backoff() {
-        let mut engine = Engine::new(test_config_with_link());
-        engine.links[0].life = Life::idle().connecting();
-
-        let retry = engine.link_connect_failed(LinkId(0));
-        assert!(retry.is_some(), "should return retry request");
-        let retry = retry.unwrap();
-        assert_eq!(retry.link_id, LinkId(0));
-        // First failure: base delay (5 seconds)
-        assert_eq!(retry.delay, std::time::Duration::from_secs(5));
-    }
-
-    #[test]
-    fn successive_failures_increase_backoff() {
+    fn the_task_owns_the_wait_and_backoff_delay_doubles_to_a_cap() {
         use std::time::Duration;
-        let mut engine = Engine::new(test_config_with_link());
-
-        // First failure
-        engine.links[0].life = engine.links[0].life.connecting();
-        let r1 = engine.link_connect_failed(LinkId(0)).unwrap();
-        assert_eq!(r1.delay, Duration::from_secs(5));
-
-        // Second failure
-        engine.links[0].life = engine.links[0].life.connecting();
-        let r2 = engine.link_connect_failed(LinkId(0)).unwrap();
-        assert_eq!(r2.delay, Duration::from_secs(10));
-
-        // Third failure
-        engine.links[0].life = engine.links[0].life.connecting();
-        let r3 = engine.link_connect_failed(LinkId(0)).unwrap();
-        assert_eq!(r3.delay, Duration::from_secs(20));
+        assert_eq!(backoff_delay(0), Duration::ZERO);
+        assert_eq!(backoff_delay(1), Duration::from_secs(5));
+        assert_eq!(backoff_delay(2), Duration::from_secs(10));
+        assert_eq!(backoff_delay(3), Duration::from_secs(20));
+        assert_eq!(backoff_delay(20), Duration::from_secs(300));
     }
 
     #[test]
-    fn backoff_caps_at_five_minutes() {
-        use std::time::Duration;
+    fn a_link_that_drops_and_comes_back_is_linked_again() {
+        // link_connected on an Idle link stayed Idle, so a link that
+        // had ever dropped relayed nothing outbound after reconnecting.
         let mut engine = Engine::new(test_config_with_link());
-
-        // Fail many times to hit the cap
-        for _ in 0..20 {
-            engine.links[0].life = engine.links[0].life.connecting();
-            engine.link_connect_failed(LinkId(0));
-        }
-
-        engine.links[0].life = engine.links[0].life.connecting();
-        let retry = engine.link_connect_failed(LinkId(0)).unwrap();
-        assert_eq!(retry.delay, Duration::from_secs(300));
-    }
-
-    #[test]
-    fn disconnect_returns_retry_with_backoff() {
-        let mut engine = Engine::new(test_config_with_link());
-        let (tx, _rx) = mpsc::channel(16);
+        let (tx, rx) = mpsc::channel(16);
         engine.set_link_tx(LinkId(0), tx);
-        engine.links[0].life = Life::idle().connecting().session_up().answered();
-
-        let retry = engine.link_disconnected(LinkId(0));
-        assert!(retry.is_some(), "should return retry request");
-        let retry = retry.unwrap();
-        assert_eq!(retry.link_id, LinkId(0));
-        assert_eq!(retry.delay, std::time::Duration::from_secs(5));
-    }
-
-    #[test]
-    fn successful_link_resets_backoff() {
-        use std::time::Duration;
-        let mut engine = Engine::new(test_config_with_link());
-
-        // Fail a few times to build up backoff
-        for _ in 0..3 {
-            engine.links[0].life = Life::idle().connecting();
-            engine.link_connect_failed(LinkId(0));
-        }
-
-        // Succeed — link fully connects
-        engine.links[0].life = Life::idle().connecting();
         engine.link_connected(LinkId(0));
-        engine.links[0].life = Life::idle().connecting().session_up().answered();
+        engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
+        assert_eq!(engine.links[0].life, Life::Linked(Linked));
 
-        // Now disconnect — backoff should be reset to base
-        let (tx, _rx) = mpsc::channel(16);
+        engine.link_disconnected(LinkId(0));
+        assert_eq!(engine.links[0].life, Life::Idle(Idle));
+
+        let (tx, mut rx2) = mpsc::channel(16);
         engine.set_link_tx(LinkId(0), tx);
-        let retry = engine.link_disconnected(LinkId(0)).unwrap();
-        assert_eq!(retry.delay, Duration::from_secs(5));
+        engine.link_connected(LinkId(0));
+        assert_eq!(engine.links[0].life, Life::Greeting(Greeting), "greeting again");
+        assert_eq!(rx2.try_recv().unwrap(), LinkMessage::Handshake("*RTL".to_string()));
+        engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
+        assert_eq!(engine.links[0].life, Life::Linked(Linked));
+        drop(rx);
     }
 
     #[test]
-    fn force_links_returns_immediate_connects() {
+    fn a_failed_connect_leaves_the_link_idle() {
         let mut engine = Engine::new(test_config_with_link());
-        // Drain initial pending connects, set link to Idle.
-        engine.take_pending_connects();
+        engine.link_connect_failed(LinkId(0));
+        assert_eq!(engine.links[0].life, Life::Idle(Idle));
+    }
+
+    #[test]
+    fn force_marks_idle_links_connecting_and_asks_for_the_tasks_to_be_woken() {
+        let mut engine = Engine::new(test_config_with_link());
         engine.links[0].life = Life::idle();
+        assert!(!engine.take_link_wake());
 
         let (tx, _rx) = mpsc::channel(16);
         let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
-        let _ = engine.user_input(id, "/F").unwrap();
-
-        let connects = engine.take_pending_connects();
-        assert_eq!(connects.len(), 1);
-        assert_eq!(connects[0].link_id, LinkId(0));
-        assert_eq!(connects[0].delay, std::time::Duration::ZERO);
+        assert_eq!(engine.user_input(id, "/F"), Some("Link reconnect forced\n".to_string()));
+        assert_eq!(engine.links[0].life, Life::Connecting(Connecting));
+        assert!(engine.take_link_wake());
+        assert!(!engine.take_link_wake(), "asked once");
     }
 
     #[test]
-    fn timer_tick_does_not_return_connect_requests() {
+    fn timer_tick_does_not_connect() {
         let mut engine = Engine::new(test_config_with_link());
-        // Drain initial connects and reset link to Idle.
-        engine.take_pending_connects();
         engine.links[0].life = Life::idle();
-        // timer_tick only sends keepalives — does not initiate connects.
         engine.timer_tick();
         assert!(engine.links[0].life.is_idle());
-        assert!(engine.pending_connects().is_empty());
     }
 
     #[test]
-    fn initial_connects_returned_at_startup() {
+    fn every_configured_link_is_one_the_task_runs() {
         let engine = Engine::new(test_config_with_link());
-        // At startup, all configured links should have pending connects
-        // with zero delay (connect immediately).
-        let connects = engine.pending_connects();
-        assert_eq!(connects.len(), 1);
-        assert_eq!(connects[0].link_id, LinkId(0));
-        assert_eq!(connects[0].delay, std::time::Duration::ZERO);
+        let links: Vec<_> = engine.links().collect();
+        assert_eq!(links, vec![(LinkId(0), &station::Id::parse("VK2DOT").unwrap())]);
     }
 }

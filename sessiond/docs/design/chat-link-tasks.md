@@ -68,9 +68,13 @@ The chat task:
 
 - `timer_tick()` returns `()` — only sends keepalives, no connect
   requests.
-- `link_connect_failed()` / `link_disconnected()` return
-  `Option<RetryRequest>` for informational purposes (the link task
-  manages its own retry, but the engine tracks state).
+- `link_connect_failed()` / `link_disconnected()` return `()`: the
+  link task manages its own retry; the engine only tracks the link's
+  state, and `link_connected()` puts any link into `Greeting`, since
+  the task's word that the session is up is what counts.
+- `/F` sets idle links `Connecting` and raises a flag the chat task
+  reads after every user input (`take_link_wake()`) to wake the link
+  tasks.
 - `make_links()` deleted.
 - `delay_counter` field replaced by `retry_count` on `Link`.
 - `LinkState::Failed` removed — failure transitions to `Idle`.

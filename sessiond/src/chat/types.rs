@@ -67,14 +67,10 @@ pub struct Node {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Idle {
-    pub tries: u8,
-}
+pub struct Idle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Connecting {
-    tries: u8,
-}
+pub struct Connecting;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Greeting;
@@ -84,7 +80,7 @@ pub struct Linked;
 
 impl Idle {
     pub fn connect(self) -> Connecting {
-        Connecting { tries: self.tries }
+        Connecting
     }
 }
 
@@ -94,7 +90,7 @@ impl Connecting {
     }
 
     pub fn failed(self) -> Idle {
-        Idle { tries: self.tries.saturating_add(1) }
+        Idle
     }
 
     pub fn answered(self) -> Linked {
@@ -108,13 +104,13 @@ impl Greeting {
     }
 
     pub fn lost(self) -> Idle {
-        Idle { tries: 1 }
+        Idle
     }
 }
 
 impl Linked {
     pub fn lost(self) -> Idle {
-        Idle { tries: 1 }
+        Idle
     }
 }
 
@@ -128,7 +124,7 @@ pub enum Life {
 
 impl Life {
     pub fn idle() -> Self {
-        Self::Idle(Idle { tries: 0 })
+        Self::Idle(Idle)
     }
 
     pub fn is_linked(self) -> bool {
@@ -143,14 +139,6 @@ impl Life {
         matches!(self, Self::Greeting(_) | Self::Linked(_))
     }
 
-    pub fn tries(self) -> u8 {
-        match self {
-            Self::Idle(idle) => idle.tries,
-            Self::Connecting(connecting) => connecting.tries,
-            Self::Greeting(_) | Self::Linked(_) => 0,
-        }
-    }
-
     pub fn connecting(self) -> Self {
         match self {
             Self::Idle(idle) => Self::Connecting(idle.connect()),
@@ -158,10 +146,15 @@ impl Life {
         }
     }
 
+    /// The link task's session is up, whatever the engine thought:
+    /// a task that reconnected after a drop the engine saw is
+    /// greeting again.
     pub fn session_up(self) -> Self {
         match self {
             Self::Connecting(connecting) => Self::Greeting(connecting.session_up()),
-            other => other,
+            Self::Idle(idle) => Self::Greeting(idle.connect().session_up()),
+            Self::Greeting(greeting) => Self::Greeting(greeting),
+            Self::Linked(linked) => Self::Greeting(linked.lost().connect().session_up()),
         }
     }
 
@@ -178,14 +171,13 @@ impl Life {
             Self::Connecting(connecting) => Self::Idle(connecting.failed()),
             Self::Greeting(greeting) => Self::Idle(greeting.lost()),
             Self::Linked(linked) => Self::Idle(linked.lost()),
-            Self::Idle(idle) => Self::Idle(Idle { tries: idle.tries.saturating_add(1) }),
+            Self::Idle(idle) => Self::Idle(idle),
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Idle(Idle { tries: 0 }) => "Idle",
-            Self::Idle(_) => "Retrying",
+            Self::Idle(_) => "Idle",
             Self::Connecting(_) => "Connecting",
             Self::Greeting(_) => "Greeting",
             Self::Linked(_) => "Linked",
@@ -201,21 +193,6 @@ pub struct Link {
     pub last_sent: Instant,
     pub last_heard: Instant,
     pub rtt: Option<u32>,
-}
-
-/// Request from the engine to retry a link connection after a delay.
-///
-/// Returned by [`Engine::link_connect_failed`](crate::chat::engine::Engine::link_connect_failed) and
-/// [`Engine::link_disconnected`](crate::chat::engine::Engine::link_disconnected) so the task can schedule an async
-/// retry without polling.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RetryRequest {
-    /// Which link to reconnect.
-    pub link_id: LinkId,
-    /// Remote node to connect to.
-    pub dst: station::Id,
-    /// How long to wait before attempting the connection.
-    pub delay: std::time::Duration,
 }
 
 /// A historical chat message for replay.

@@ -13,4 +13,4 @@ pub mod types;
 pub use engine::{Config, Engine, LinkCfg, backoff_delay};
 pub use message::{Message, MessageBody, Topic};
 pub use protocol::LinkMessage;
-pub use types::{HistoryRecord, Life, Link, LinkId, Node, RetryRequest, User, UserId};
+pub use types::{HistoryRecord, Life, Link, LinkId, Node, User, UserId};

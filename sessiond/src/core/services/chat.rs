@@ -73,8 +73,6 @@ pub enum Command {
     LinkConnectFailed { link_id: LinkId },
     /// Incoming data from a link task bridge loop.
     LinkData { link_id: LinkId, msg: LinkMessage },
-    /// Force all links to reconnect immediately.
-    ForceLinks,
 
     // -- Queries (web UI / status commands) --
     /// Query all chat users.
@@ -152,11 +150,6 @@ impl Handle {
             .await
             .map_err(|_| ChatError::Gone)?;
         reply_rx.await.map_err(|_| ChatError::Gone)
-    }
-
-    /// Force all links to reconnect.
-    pub async fn force_links(&self) {
-        let _ = self.cmd_tx.send(Command::ForceLinks).await;
     }
 
     /// Query whether chat is enabled.
@@ -285,10 +278,11 @@ async fn run_chat_task(
     let local: station::Id = engine.node_id();
     let mut force_notifiers: Vec<Arc<Notify>> = Vec::new();
 
-    // Drain the engine's initial pending connects (one per configured link).
-    for req in engine.take_pending_connects() {
+    let links: Vec<(LinkId, station::Id)> =
+        engine.links().map(|(id, dst)| (id, dst.clone())).collect();
+    for (link_id, dst) in links {
         let (msg_tx, msg_rx) = mpsc::channel::<LinkMessage>(LINK_MSG_CHANNEL_CAPACITY);
-        engine.set_link_tx(req.link_id, msg_tx);
+        engine.set_link_tx(link_id, msg_tx);
 
         let force = Arc::new(Notify::new());
         force_notifiers.push(Arc::clone(&force));
@@ -299,7 +293,7 @@ async fn run_chat_task(
             cancel: cancel.clone(),
         };
 
-        tokio::spawn(run_link_task(req.link_id, req.dst, local.clone(), ctx, msg_rx, force));
+        tokio::spawn(run_link_task(link_id, dst, local.clone(), ctx, msg_rx, force));
     }
 
     loop {
@@ -371,20 +365,23 @@ async fn run_link_task(
         retry_count = 0;
         let _ = ctx.cmd_tx.send(Command::LinkTaskUp { link_id }).await;
 
-        // Drain outbox: send non-expired messages.
+        // Drain outbox: send non-expired messages.  A send that fails
+        // is the link gone; there is no bridging what is gone.
         let now = Instant::now();
+        let mut drained = true;
         while let Some((ts, msg)) = outbox.pop_front() {
             if now.duration_since(ts) < LINK_MESSAGE_TTL {
                 let encoded = Bytes::from(msg.encode());
                 if adapter.send(encoded).await.is_err() {
+                    drained = false;
                     break;
                 }
             }
         }
 
         // -- Bridge loop --
-        let disconnected =
-            bridge_loop(link_id, adapter.as_ref(), &mut msg_rx, &ctx.cmd_tx, &ctx.cancel).await;
+        let disconnected = drained
+            && bridge_loop(link_id, adapter.as_ref(), &mut msg_rx, &ctx.cmd_tx, &ctx.cancel).await;
         adapter.disconnect();
 
         let _ = ctx.cmd_tx.send(Command::LinkDisconnected { link_id }).await;
@@ -535,6 +532,12 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
 
         Command::UserInput { user_id, line, reply } => {
             let result = engine.user_input(user_id, &line);
+            if engine.take_link_wake() {
+                // /F: wake every link task from its backoff sleep.
+                for notify in force_notifiers {
+                    notify.notify_waiters();
+                }
+            }
             // Also deliver slash-command responses via the user's TX channel,
             // since sessions listen on chat_rx, not the reply oneshot.
             if let Some(ref response) = result
@@ -550,22 +553,15 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
         }
 
         Command::LinkDisconnected { link_id } => {
-            let _ = engine.link_disconnected(link_id);
+            engine.link_disconnected(link_id);
         }
 
         Command::LinkConnectFailed { link_id } => {
-            let _ = engine.link_connect_failed(link_id);
+            engine.link_connect_failed(link_id);
         }
 
         Command::LinkData { link_id, msg } => {
             engine.link_message_received(link_id, msg);
-        }
-
-        Command::ForceLinks => {
-            // Wake all link tasks from backoff sleep for immediate retry.
-            for notify in force_notifiers {
-                notify.notify_waiters();
-            }
         }
 
         // -- Query commands --
