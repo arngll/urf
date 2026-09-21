@@ -251,8 +251,8 @@ async fn read_binary_message(
     let mut tmp = [0u8; 4096];
     loop {
         if !buf.is_empty() {
-            match transfer::decode_binary_message_counted(buf) {
-                Ok((title, body, _offset, consumed)) => {
+            match transfer::decode(buf) {
+                Ok((transfer::Body { title, body, .. }, consumed)) => {
                     buf.drain(..consumed);
                     return Ok((body, title));
                 }
@@ -419,15 +419,7 @@ mod tests {
             "FB P N7LEM VK2DOT VK2DOT NEW 3",
             "F>",
         ]);
-        io.chunk(
-            transfer::encode_binary_message(
-                "Two",
-                &lzhuf::compress(b"two", lzhuf::Framing::B0),
-                0,
-                256,
-            )
-            .unwrap(),
-        );
+        io.chunk(transfer::encode("Two", &lzhuf::compress(b"two", lzhuf::Framing::B0), 0).unwrap());
         io.chunk(b"FQ\r".to_vec());
 
         let outcome = run_fbb_receive(
@@ -475,13 +467,8 @@ mod tests {
         let (forward, stored) = recording_forward(vec![Disposition::Accept]);
         let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F> 59"]);
         io.chunk(
-            transfer::encode_binary_message(
-                "Fifth try",
-                &lzhuf::compress(b"body", lzhuf::Framing::B0),
-                0,
-                256,
-            )
-            .unwrap(),
+            transfer::encode("Fifth try", &lzhuf::compress(b"body", lzhuf::Framing::B0), 0)
+                .unwrap(),
         );
         io.chunk(b"FQ\r".to_vec());
 
@@ -506,13 +493,8 @@ mod tests {
         let (forward, stored) = recording_forward(vec![Disposition::Accept]);
         let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F>"]);
         io.chunk(
-            transfer::encode_binary_message(
-                "Fifth try",
-                &lzhuf::compress(b"body", lzhuf::Framing::B0),
-                0,
-                256,
-            )
-            .unwrap(),
+            transfer::encode("Fifth try", &lzhuf::compress(b"body", lzhuf::Framing::B0), 0)
+                .unwrap(),
         );
         io.chunk(b"FQ\r".to_vec());
 
@@ -540,13 +522,9 @@ mod tests {
     async fn the_partners_ff_in_the_same_chunk_as_the_last_body_is_heard() {
         let (forward, stored) = recording_forward(vec![Disposition::Accept]);
         let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F>"]);
-        let mut chunk = transfer::encode_binary_message(
-            "Fifth try",
-            &lzhuf::compress(b"body", lzhuf::Framing::B0),
-            0,
-            256,
-        )
-        .unwrap();
+        let mut chunk =
+            transfer::encode("Fifth try", &lzhuf::compress(b"body", lzhuf::Framing::B0), 0)
+                .unwrap();
         chunk.extend_from_slice(b"FF\r");
         io.chunk(chunk);
 

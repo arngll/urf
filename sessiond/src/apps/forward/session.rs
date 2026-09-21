@@ -459,13 +459,9 @@ mod tests {
                     other => panic!("unexpected {other:?}"),
                 }
             }
-            let mut chunk = transfer::encode_binary_message(
-                "Fifth try",
-                &lzhuf::compress(b"body", lzhuf::Framing::B0),
-                0,
-                256,
-            )
-            .unwrap();
+            let mut chunk =
+                transfer::encode("Fifth try", &lzhuf::compress(b"body", lzhuf::Framing::B0), 0)
+                    .unwrap();
             chunk.extend_from_slice(b"FF\r");
             partner.send(Bytes::from(chunk)).await.unwrap();
             read_to_close(&partner).await
