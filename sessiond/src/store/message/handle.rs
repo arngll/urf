@@ -293,6 +293,11 @@ impl Handle {
         self.db.call(move |conn| do_count_new_for(conn, &call))
     }
 
+    #[cfg(test)]
+    pub(crate) fn forget_bids_for_tests(&self) -> Result<(), StoreError> {
+        self.db.call(|conn| conn.execute_batch("DROP TABLE msg_bids"))
+    }
+
     /// Check whether a BID already exists.
     pub fn has_bid(&self, bid: &str) -> Result<bool, StoreError> {
         let bid = bid.to_string();

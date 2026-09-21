@@ -262,8 +262,8 @@ impl ForwardEngine {
                     Ok(true) => Disposition::Reject,
                     Ok(false) => Disposition::Accept,
                     Err(e) => {
-                        log::warn!("BID check failed for {}: {e}, accepting", prop.bid());
-                        Disposition::Accept
+                        log::warn!("BID check failed for {}: {e}; deferring", prop.bid());
+                        Disposition::Defer
                     }
                 }
             })
@@ -833,6 +833,30 @@ mod tests {
             engine.dispositions(&[proposal("KNOWN"), proposal("NEW"), proposal("")], &store);
 
         assert_eq!(decided, vec![Disposition::Reject, Disposition::Accept, Disposition::Accept]);
+    }
+
+    #[test]
+    fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
+        let dir = TempDir::new().unwrap();
+        let engine = ForwardEngine::new(vec![], "TEST".into());
+        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
+        store.forget_bids_for_tests().unwrap();
+        let proposal = |bid: &str| {
+            Proposal::Message(proposal::Message {
+                format: Kind::Binary,
+                msg_type: message::Type::Bulletin,
+                from: "VK2DOT".into(),
+                to: "WX".into(),
+                at_bbs: "WW".into(),
+                bid: bid.into(),
+                size: 4,
+            })
+        };
+
+        assert_eq!(
+            engine.dispositions(&[proposal("UNCHECKED"), proposal("")], &store),
+            vec![Disposition::Defer, Disposition::Accept]
+        );
     }
 
     #[test]
