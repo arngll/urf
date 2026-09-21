@@ -261,7 +261,7 @@ impl AppModes {
 #[derive(Clone)]
 pub struct StationView {
     pub my_id: station::Id,
-    pub my_alias: String,
+    pub my_alias: Option<crate::types::netrom::Alias>,
     pub config: &'static station::Config,
     pub monitor_log: MonitorLog,
     pub started_at: Timestamp,

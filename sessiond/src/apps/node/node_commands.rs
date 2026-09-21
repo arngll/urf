@@ -38,7 +38,7 @@ pub(crate) fn definitions() -> &'static Definitions {
 pub struct NodeHandles {
     pub connector: std::sync::Arc<dyn crate::core::transport::Connector>,
     pub my_id: station::Id,
-    pub my_alias: String,
+    pub my_alias: Option<crate::types::netrom::Alias>,
     pub config: &'static station::Config,
     pub monitor_log: crate::core::monitor::MonitorLog,
     pub started_at: Timestamp,
@@ -247,7 +247,7 @@ impl NodeCommands {
             Self::Users => shown(commands::query_users(&handles.sessions)),
             Self::Info => shown(commands::cmd_info(
                 &handles.my_id,
-                &handles.my_alias,
+                handles.my_alias.as_ref(),
                 &handles.config.station.info,
                 &handles.sessions,
             )),
@@ -260,7 +260,7 @@ impl NodeCommands {
             }
             Self::Dump => shown(commands::cmd_dump(
                 &handles.my_id,
-                &handles.my_alias,
+                handles.my_alias.as_ref(),
                 &handles.monitor_log,
                 &handles.sessions,
                 &handles.mheard,

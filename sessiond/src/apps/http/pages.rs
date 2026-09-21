@@ -85,11 +85,12 @@ pub struct ChatMessageEntry {
 // ---------------------------------------------------------------------------
 
 pub fn page_index(
-    alias: &str,
-    call: &str,
+    id: &crate::types::station::Id,
+    alias: Option<&crate::types::netrom::Alias>,
     session_count: usize,
     engine: Result<&crate::core::transport::Status, &crate::core::transport::EngineError>,
 ) -> Markup {
+    let call = id.to_string();
     let engine = match engine {
         Ok(status) => format!(
             "attached: {} listener(s), {} circuit(s)",
@@ -102,14 +103,14 @@ pub fn page_index(
         }
     };
     let body = html! {
-        h1 { (call) " (" (alias) ")" }
+        h1 { (crate::apps::format::station_label(id, alias)) }
         p { "usrv Station" }
         table {
             tr { td { "Sessions" } td { (session_count) } }
             tr { td { "Protocol engine" } td { (engine) } }
         }
     };
-    layout::page("Home", call, body)
+    layout::page("Home", &call, body)
 }
 
 pub fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
@@ -186,22 +187,27 @@ pub fn page_mheard(mheard: &crate::store::mheard::Handle, call: &str) -> Markup 
     layout::page("MHeard", call, body)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn page_stats(alias: &str, uptime_secs: i64, call: &str, session_count: usize) -> Markup {
+pub fn page_stats(
+    id: &crate::types::station::Id,
+    alias: Option<&crate::types::netrom::Alias>,
+    uptime_secs: i64,
+    session_count: usize,
+) -> Markup {
+    let call = id.to_string();
     let uptime_hrs = uptime_secs / 3600;
     let uptime_mins = (uptime_secs % 3600) / 60;
 
     let body = html! {
         h2 { "Statistics" }
         table {
-            tr { td { "Station" } td { (call) " (" (alias) ")" } }
+            tr { td { "Station" } td { (crate::apps::format::station_label(id, alias)) } }
             tr { td { "Version" } td { "usrv 0.1.0" } }
             tr { td { "Uptime" } td { (uptime_hrs) "h " (uptime_mins) "m" } }
             tr { td { "Sessions" } td { (session_count) } }
             tr { td { "Protocol engine" } td { "not attached" } }
         }
     };
-    layout::page("Stats", call, body)
+    layout::page("Stats", &call, body)
 }
 
 pub fn page_streams(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
@@ -462,9 +468,27 @@ mod tests {
     use super::*;
     use crate::core::transport::EngineError;
 
+    fn n7lem() -> crate::types::station::Id {
+        crate::types::station::Id::parse("N7LEM").unwrap()
+    }
+
+    fn test_alias() -> crate::types::netrom::Alias {
+        crate::types::netrom::Alias::parse("TEST").unwrap()
+    }
+
+    #[test]
+    fn a_station_without_an_alias_is_named_by_its_call_alone() {
+        let body = page_index(&n7lem(), None, 0, Err(&EngineError::NoBackend)).into_string();
+        assert!(body.contains("<h1>N7LEM</h1>"), "{body}");
+        let body = page_index(&n7lem(), Some(&test_alias()), 0, Err(&EngineError::NoBackend))
+            .into_string();
+        assert!(body.contains("<h1>N7LEM (TEST)</h1>"), "{body}");
+    }
+
     #[test]
     fn index_page_contains_callsign() {
-        let body = page_index("TEST", "N7LEM", 0, Err(&EngineError::NoBackend)).into_string();
+        let body = page_index(&n7lem(), Some(&test_alias()), 0, Err(&EngineError::NoBackend))
+            .into_string();
         assert!(body.contains("N7LEM"));
         assert!(body.contains("TEST"));
     }
@@ -477,7 +501,7 @@ mod tests {
 
     #[test]
     fn stats_page_has_version() {
-        let body = page_stats("TEST", 0, "N7LEM", 0).into_string();
+        let body = page_stats(&n7lem(), Some(&test_alias()), 0, 0).into_string();
         assert!(body.contains("usrv"));
     }
 
@@ -490,7 +514,8 @@ mod tests {
 
     #[test]
     fn nav_bar_present() {
-        let body = page_index("TEST", "N7LEM", 0, Err(&EngineError::NoBackend)).into_string();
+        let body = page_index(&n7lem(), Some(&test_alias()), 0, Err(&EngineError::NoBackend))
+            .into_string();
         assert!(body.contains("/streams"));
         assert!(body.contains("/mheard"));
     }
@@ -635,17 +660,23 @@ mod tests {
     #[test]
     fn index_page_says_what_the_engine_is_doing() {
         use crate::core::transport::{EngineError, Status};
-        let attached = page_index("TEST", "N7LEM", 0, Ok(&Status::default())).into_string();
+        let attached =
+            page_index(&n7lem(), Some(&test_alias()), 0, Ok(&Status::default())).into_string();
         assert!(attached.contains("attached: 0 listener(s), 0 circuit(s)"), "{attached}");
-        let unreachable =
-            page_index("TEST", "N7LEM", 0, Err(&EngineError::Failed("connection refused".into())))
-                .into_string();
+        let unreachable = page_index(
+            &n7lem(),
+            Some(&test_alias()),
+            0,
+            Err(&EngineError::Failed("connection refused".into())),
+        )
+        .into_string();
         assert!(unreachable.contains("out of reach: connection refused"), "{unreachable}");
     }
 
     #[test]
     fn index_page_renders_all_counters() {
-        let body = page_index("TEST", "N7LEM", 7, Err(&EngineError::NoBackend)).into_string();
+        let body = page_index(&n7lem(), Some(&test_alias()), 7, Err(&EngineError::NoBackend))
+            .into_string();
         assert!(body.contains("N7LEM"), "callsign");
         assert!(body.contains("TEST"), "alias");
         assert!(body.contains(">7<"), "sessions count");
@@ -655,7 +686,7 @@ mod tests {
 
     #[test]
     fn stats_page_renders_all_fields() {
-        let body = page_stats("TEST", 3600, "N7LEM", 6).into_string();
+        let body = page_stats(&n7lem(), Some(&test_alias()), 3600, 6).into_string();
         assert!(body.contains("N7LEM"), "callsign");
         assert!(body.contains("TEST"), "alias");
         assert!(body.contains("usrv 0.1.0"), "version string");

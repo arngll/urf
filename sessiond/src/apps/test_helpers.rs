@@ -34,7 +34,7 @@ pub struct TestStation {
     /// Node's own callsign.
     pub my_id: station::Id,
     /// Node alias.
-    pub my_alias: String,
+    pub my_alias: Option<crate::types::netrom::Alias>,
     /// Node configuration.
     pub config: &'static station::Config,
     /// Monitor log ring buffer.
@@ -78,11 +78,8 @@ pub fn spawn_station_with_config(config: station::Config) -> (TestStation, Cance
     );
     let monitor_log = MonitorLog::new(crate::core::monitor::MONITOR_LOG_CAPACITY);
 
-    let my_id =
-        config.station.id.clone().unwrap_or_else(|| {
-            station::Id::parse("N0CALL").expect("fallback test callsign is valid")
-        });
-    let my_alias = config.node_alias().map_or_else(String::new, ToString::to_string);
+    let my_id = config.station.id.clone();
+    let my_alias = config.node_alias().cloned();
 
     let bundle = TestStation {
         my_id,

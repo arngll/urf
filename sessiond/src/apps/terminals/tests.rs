@@ -64,7 +64,7 @@ async fn auth_with(users: &[(&str, &str)]) -> AuthService {
     for (call, password) in users {
         local.set_password(&crate::test_util::who(call), password).await.unwrap();
     }
-    AuthService::new(Config::default(), Arc::new(local))
+    AuthService::new(Config::for_tests(), Arc::new(local))
 }
 
 fn free_address() -> String {
@@ -459,7 +459,7 @@ async fn an_ssh_caller_may_authenticate_with_a_registered_public_key() {
         .set_ssh_keys(&crate::test_util::who("K1ABC"), &key.public_key().to_openssh().unwrap())
         .await
         .unwrap();
-    let serving = Serving::start(AuthService::new(Config::default(), Arc::new(local))).await;
+    let serving = Serving::start(AuthService::new(Config::for_tests(), Arc::new(local))).await;
     let mut client = serving.client();
     let address = free_address();
     let listener = client.listen(ssh(&address)).await.unwrap().into_inner().listener;

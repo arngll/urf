@@ -39,11 +39,7 @@ async fn main() -> anyhow::Result<()> {
 
     let _telemetry = usrv::telemetry::init("usrv", &sc.telemetry)?;
 
-    let my_id = sc
-        .station
-        .id
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("identity.node_id is not set in the configuration"))?;
+    let my_id = sc.station.id.clone();
 
     log::info!("usrv daemon starting");
     log::info!("Station: {my_id}");

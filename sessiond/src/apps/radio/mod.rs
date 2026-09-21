@@ -111,7 +111,7 @@ mod tests {
         outcome: Result<message::Id, Rejection>,
     ) -> (ChannelAdapter, tokio::task::JoinHandle<()>, tokio::task::JoinHandle<Vec<Stored>>) {
         let mut config = crate::test_util::test_config();
-        config.station.id = Some(id("VK2DOT"));
+        config.station.id = id("VK2DOT");
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         if let Some(password) = registered {
             ts.identity.set_password(&crate::test_util::who("N7LEM"), password).await.unwrap();

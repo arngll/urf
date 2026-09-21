@@ -91,9 +91,20 @@ fn format_uptime(td: jiff::SignedDuration) -> String {
 
 // ── Trait implementations ─────────────────────────────────────────────
 
+pub fn station_label(
+    id: &crate::types::station::Id,
+    alias: Option<&crate::types::netrom::Alias>,
+) -> String {
+    match alias {
+        Some(alias) => format!("{id} ({alias})"),
+        None => id.to_string(),
+    }
+}
+
 impl ResponseFormat for command::InfoData {
     fn format(&self) -> String {
-        let mut out = format!("{} ({})\n", self.node_id, self.alias);
+        let mut out = station_label(&self.node_id, self.alias.as_ref());
+        out.push('\n');
         if !self.info_msg.is_empty() {
             out.push_str(&self.info_msg);
             out.push('\n');
@@ -280,7 +291,7 @@ impl ResponseFormat for command::AprsData {
 impl ResponseFormat for command::DumpData {
     fn format(&self) -> String {
         let mut out = String::from("=== Node State Dump ===\n");
-        out.push_str(&format!("Call: {} Alias: {}\n", self.node_id, self.alias));
+        out.push_str(&format!("Call: {}\n", station_label(&self.node_id, self.alias.as_ref())));
         out.push_str(&format!("Sessions: {}\n", self.session_count));
         out.push_str(&format!("Streams: {}\n", self.stream_count));
         out.push_str(&format!("MonitorLog: {}\n", self.monitor_log));

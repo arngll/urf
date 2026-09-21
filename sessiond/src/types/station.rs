@@ -524,7 +524,7 @@ mod tests {
 ///
 /// The canonical configuration type for the noded node, parsed from KDL
 /// by `crate::config`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Config {
     /// The station: its callsigns, texts and locator.
     pub station: StationConfig,
@@ -553,6 +553,22 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn new(station: StationConfig) -> Self {
+        Self {
+            station,
+            netrom: None,
+            tls: None,
+            tnc: None,
+            sessions: None,
+            daemon: None,
+            services: None,
+            telemetry: TelemetryConfig::default(),
+            storage: StorageConfig::default(),
+            isp: None,
+            tnc_emu: Vec::new(),
+        }
+    }
+
     /// The BBS, when the station runs one.
     pub fn mail(&self) -> Option<&MailConfig> {
         self.services.as_ref()?.bbs.as_ref()
@@ -583,9 +599,9 @@ mod config_tests {
     use super::*;
 
     #[test]
-    fn default_station_config_has_sensible_values() {
-        let sc = Config::default();
-        assert!(sc.station.id.is_none());
+    fn a_new_station_config_has_sensible_values() {
+        let sc = Config::new(StationConfig::new(Id::parse("N7LEM").unwrap()));
+        assert_eq!(sc.station.id.to_string(), "N7LEM");
         // A config that names no services stays honest: the binary
         // decides what "no services" means (noded applies the
         // station defaults; the daemon requires the absence).

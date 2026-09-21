@@ -497,8 +497,7 @@ fn a_call_to(dst: &str) -> Endpoint {
 
 /// N7LEM, whose BBS answers at N7LEM-1 and advertises LEMBBS.
 fn destinations() -> Destinations {
-    let mut config = station::Config::default();
-    config.station.id = Some(id("N7LEM"));
+    let mut config = station::Config::new(crate::types::config::StationConfig::new(id("N7LEM")));
     config.services = Some(ServicesConfig {
         bbs: Some(crate::types::config::MailConfig {
             address: vec![
@@ -544,8 +543,7 @@ fn offering(names: &[&str]) -> BTreeMap<port::Num, engine_seam::Port> {
 
 #[test]
 fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
-    let mut config = station::Config::default();
-    config.station.id = Some(id("N7LEM"));
+    let mut config = station::Config::new(crate::types::config::StationConfig::new(id("N7LEM")));
     config.services = Some(ServicesConfig {
         bbs: Some(crate::types::config::MailConfig {
             address: vec![ServiceAddress::Ax25 {
@@ -1280,8 +1278,7 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
         addr: addr.parse().unwrap(),
         tls: tls.map(|(cert, key)| TlsConfig { cert: cert.into(), key: key.into() }),
     };
-    let mut config = station::Config::default();
-    config.station.id = Some(id("N7LEM"));
+    let mut config = station::Config::new(crate::types::config::StationConfig::new(id("N7LEM")));
     config.services = Some(ServicesConfig {
         bbs: Some(crate::types::config::MailConfig { srp: true, ..Default::default() }),
         telnet: Some(TelnetConfig {

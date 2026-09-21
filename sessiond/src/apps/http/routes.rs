@@ -77,10 +77,13 @@ pub fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>) -> Ro
 
 async fn handle_index(State(state): State<HttpState>) -> Markup {
     let session_count = state.engine.sessions.view().len();
-    let alias = state.station.my_alias.clone();
-    let call = state.station.my_id.to_string();
     let engine = state.engine.connector.status().await;
-    pages::page_index(&alias, &call, session_count, engine.as_ref())
+    pages::page_index(
+        &state.station.my_id,
+        state.station.my_alias.as_ref(),
+        session_count,
+        engine.as_ref(),
+    )
 }
 
 async fn handle_users(State(state): State<HttpState>) -> Markup {
@@ -96,10 +99,13 @@ async fn handle_mheard(State(state): State<HttpState>) -> Markup {
 
 async fn handle_stats(State(state): State<HttpState>) -> Markup {
     let session_count = state.engine.sessions.view().len();
-    let alias = state.station.my_alias.clone();
     let uptime_secs = state.uptime().as_secs();
-    let call = state.station.my_id.to_string();
-    pages::page_stats(&alias, uptime_secs, &call, session_count)
+    pages::page_stats(
+        &state.station.my_id,
+        state.station.my_alias.as_ref(),
+        uptime_secs,
+        session_count,
+    )
 }
 
 async fn handle_mail(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
@@ -522,7 +528,7 @@ struct ApiInfoInner {
     #[serde(rename = "NodeCall")]
     node_id: String,
     #[serde(rename = "Alias")]
-    alias: String,
+    alias: Option<String>,
     #[serde(rename = "Locator")]
     locator: String,
     #[serde(rename = "Version")]
@@ -535,7 +541,7 @@ async fn handle_api_info(
     let info = ApiInfo {
         info: ApiInfoInner {
             node_id: state.station.my_id.to_string(),
-            alias: state.station.my_alias.clone(),
+            alias: state.station.my_alias.as_ref().map(ToString::to_string),
             locator: state.station.config.station.locator.clone(),
             version: env!("CARGO_PKG_VERSION").to_string(),
         },

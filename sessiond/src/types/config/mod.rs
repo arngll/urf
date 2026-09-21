@@ -330,10 +330,10 @@ pub struct NetromStation {
 }
 
 /// Station identity: callsigns, aliases, and unique identifiers.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct StationConfig {
     /// The station's ID.
-    pub id: Option<station::Id>,
+    pub id: station::Id,
     /// The connect text sent to a caller.
     pub ctext: String,
     /// What the INFO command shows.
@@ -341,6 +341,18 @@ pub struct StationConfig {
     /// The Maidenhead locator.
     pub locator: String,
     pub position: Option<Position>,
+}
+
+impl StationConfig {
+    pub fn new(id: station::Id) -> Self {
+        Self {
+            id,
+            ctext: String::new(),
+            info: String::new(),
+            locator: String::new(),
+            position: None,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

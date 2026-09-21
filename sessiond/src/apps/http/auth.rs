@@ -104,7 +104,8 @@ mod tests {
 
     async fn configured(password: &str) -> Configured {
         let local = Local::new(store::Handle::in_memory()).unwrap();
-        let auth = AuthService::new(Default::default(), std::sync::Arc::new(local));
+        let auth =
+            AuthService::new(crate::apps::auth::Config::for_tests(), std::sync::Arc::new(local));
         if !password.is_empty() {
             auth.set_password(&who("N7LEM"), password).await.unwrap();
             auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).await.unwrap();

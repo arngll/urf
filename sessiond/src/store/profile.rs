@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use crate::types::{station, user};
+use crate::types::{netrom, station, user};
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -275,12 +275,14 @@ fn do_all_profiles(conn: &Connection) -> Result<Vec<user::Profile>, StoreError> 
 pub fn seed_station(
     profiles: &Handle,
     operator: &station::Callsign,
-    alias: &str,
+    alias: Option<&netrom::Alias>,
     locator: &str,
 ) -> Result<(), StoreError> {
     let mut profile = profiles.get_or_create(operator, Timestamp::now())?;
-    if profile.name.is_empty() {
-        profile.name = alias.to_owned();
+    if profile.name.is_empty()
+        && let Some(alias) = alias
+    {
+        profile.name = alias.to_string();
     }
     if profile.homebbs.is_empty() {
         profile.homebbs = operator.to_string();

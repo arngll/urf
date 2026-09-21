@@ -135,7 +135,7 @@ Each binary refuses a section the other one reads.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `station.id` | station ID | none; both binaries need it | The station ID: what the node answers at and calls as. |
+| `station.id` | station ID | required | The station ID: what the node answers at and calls as. |
 | `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing. |
 | `station.ctext` | string | `""` | The connect text sent to a caller (noded). |
 | `station.info` | string | `""` | What the `INFO` command shows (noded). |

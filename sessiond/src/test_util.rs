@@ -32,8 +32,7 @@ pub fn who(text: &str) -> station::Callsign {
 /// exercise mail file I/O should set `mail_data_dir` to a
 /// `TempDir`-backed path.
 pub fn test_config() -> station::Config {
-    let mut sc = station::Config::default();
-    sc.station.id = Some(test_call());
+    let mut sc = station::Config::new(crate::types::config::StationConfig::new(test_call()));
     sc.storage.sqlite_data_dir = ":memory:".into();
     sc
 }

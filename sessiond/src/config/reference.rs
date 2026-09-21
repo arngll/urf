@@ -66,12 +66,20 @@ mod tests {
         out
     }
 
+    fn whole(example: &str) -> String {
+        if example.lines().any(|l| l.starts_with("station {")) {
+            example.to_owned()
+        } else {
+            format!("{example}\nstation {{ id \"N7LEM\" }}\n")
+        }
+    }
+
     #[test]
     fn every_example_in_the_reference_is_accepted() {
         let examples = examples("");
         assert_eq!(examples.len(), 5);
         for example in examples {
-            if let Err(e) = parse_kdl_station_config(&example) {
+            if let Err(e) = parse_kdl_station_config(&whole(&example)) {
                 panic!("{e}\n{example}");
             }
         }

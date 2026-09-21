@@ -61,13 +61,13 @@ pub(crate) fn call_placed(placed: &Placed) -> String {
 
 pub fn cmd_info(
     node_id: &station::Id,
-    alias: &str,
+    alias: Option<&crate::types::netrom::Alias>,
     info_msg: &str,
     sessions: &SessionsView,
 ) -> InfoData {
     InfoData {
         node_id: node_id.clone(),
-        alias: alias.to_string(),
+        alias: alias.cloned(),
         info_msg: info_msg.to_string(),
         session_count: sessions.len(),
     }
@@ -159,7 +159,7 @@ pub fn query_users(sessions: &SessionsView) -> crate::apps::command::UsersData {
 /// DUMP command -- returns a diagnostic dump of node state.
 pub fn cmd_dump(
     node_id: &station::Id,
-    alias: &str,
+    alias: Option<&crate::types::netrom::Alias>,
     monitor_log: &crate::core::monitor::MonitorLog,
     sessions: &SessionsView,
     mheard: &mheard_store::Handle,
@@ -175,7 +175,7 @@ pub fn cmd_dump(
 
     DumpData {
         node_id: node_id.clone(),
-        alias: alias.to_string(),
+        alias: alias.cloned(),
         session_count: sessions.len(),
         stream_count: sessions.stream_count(),
         monitor_log: monitor_log.len(),

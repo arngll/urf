@@ -150,15 +150,7 @@ impl Commands for SysopCommands {
                 // A line of its own, so it does not land in the
                 // middle of what they are typing, and named, so
                 // they know who is talking to them.
-                let notice = format!(
-                    "\n*** {}: {said}\n",
-                    context
-                        .config
-                        .station
-                        .id
-                        .as_ref()
-                        .map_or_else(|| "the node".to_owned(), ToString::to_string)
-                );
+                let notice = format!("\n*** {}: {said}\n", context.config.station.id);
                 text(match context.sessions.tell(key, &notice).await {
                     Some(true) => format!("Told {user}.\n"),
                     Some(false) | None => format!("*** SEND: {user} has gone\n"),

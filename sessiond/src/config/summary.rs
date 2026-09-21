@@ -6,8 +6,7 @@ use crate::types::station;
 
 pub fn summary(sc: &station::Config) -> Vec<String> {
     let mut out = Vec::new();
-    let node = sc.station.id.as_ref().map_or_else(|| "not set".to_string(), |id| id.to_string());
-    out.push(format!("station: {node}"));
+    out.push(format!("station: {}", sc.station.id));
     out.push(match &sc.tnc {
         Some(tnc) => format!("tnc: {}", tnc.address),
         None => "tnc: not attached".to_string(),

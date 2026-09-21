@@ -8,9 +8,16 @@ use std::sync::Arc;
 use crate::identity::{self, Challenge, Flags, Identity, Proven, Role, Token, Verified};
 use crate::types::station;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Config {
-    pub node_id: Option<station::Id>,
+    pub node_id: station::Id,
+}
+
+impl Config {
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Self {
+        Self { node_id: crate::test_util::test_call() }
+    }
 }
 
 impl From<&crate::types::station::Config> for Config {
@@ -125,8 +132,8 @@ impl AuthService {
     ) -> Result<(), identity::Error> {
         self.identity.revoke(operator, role).await
     }
-    pub fn node_id(&self) -> Option<&station::Id> {
-        self.config.node_id.as_ref()
+    pub fn node_id(&self) -> &station::Id {
+        &self.config.node_id
     }
 }
 
@@ -169,7 +176,7 @@ mod tests {
     #[tokio::test]
     async fn a_database_with_no_rows_holds_no_sysop() {
         let local = Local::new(store::Handle::in_memory()).unwrap();
-        let auth = AuthService::new(Config::default(), Arc::new(local));
+        let auth = AuthService::new(Config::for_tests(), Arc::new(local));
         assert_eq!(auth.verify_password(&who("N7LEM"), "s3cret").await, Verified::Failed);
         assert!(!auth.is_sysop(&who("N7LEM")).await);
         auth.grant(&who("KZ2X"), Role::Sysop).await.unwrap();
@@ -177,15 +184,14 @@ mod tests {
     }
 
     fn station_named(id: &str) -> crate::types::station::Config {
-        let mut sc = crate::types::station::Config::default();
-        sc.station.id = Some(station::Id::parse(id).unwrap());
-        sc
+        crate::types::station::Config::new(crate::types::config::StationConfig::new(
+            station::Id::parse(id).unwrap(),
+        ))
     }
 
     #[test]
     fn the_config_takes_its_node_id_from_the_station() {
         let config = Config::from(&station_named("N7LEM"));
-        assert_eq!(config.node_id, Some(station::Id::parse("N7LEM").unwrap()));
-        assert_eq!(Config::from(&crate::types::station::Config::default()).node_id, None);
+        assert_eq!(config.node_id, station::Id::parse("N7LEM").unwrap());
     }
 }

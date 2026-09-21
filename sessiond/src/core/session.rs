@@ -153,12 +153,9 @@ impl Destinations {
         // The node's aliases reach the station ID NET/ROM circuits are
         // addressed to, which no address block need name.
         if let Some(node) = &services.node {
-            let circuits = config
-                .netrom
-                .as_ref()
-                .map(|netrom| netrom.id.clone())
-                .or_else(|| config.station.id.clone());
-            table.add("the node", &node.address, Service::Node, circuits)?;
+            let circuits =
+                config.netrom.as_ref().map_or(&config.station.id, |netrom| &netrom.id).clone();
+            table.add("the node", &node.address, Service::Node, Some(circuits))?;
         }
         Ok(table)
     }
@@ -341,8 +338,8 @@ mod tests {
     /// A station whose BBS, chat and one spawn service each answer
     /// somewhere of their own.
     fn configured() -> station::Config {
-        let mut config = station::Config::default();
-        config.station.id = Some(id("N7LEM"));
+        let mut config =
+            station::Config::new(crate::types::config::StationConfig::new(id("N7LEM")));
         config.services = Some(ServicesConfig {
             bbs: Some(crate::types::config::MailConfig {
                 address: vec![
@@ -471,7 +468,10 @@ mod tests {
 
     #[test]
     fn a_station_with_no_services_sends_every_caller_to_the_node() {
-        let table = Destinations::from_config(&station::Config::default()).unwrap();
+        let table = Destinations::from_config(&station::Config::new(
+            crate::types::config::StationConfig::new(id("N7LEM")),
+        ))
+        .unwrap();
         assert_eq!(table.service_for(&at("N7LEM-1"), None), Service::Node);
     }
 

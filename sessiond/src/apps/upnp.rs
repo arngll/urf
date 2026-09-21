@@ -224,38 +224,24 @@ pub async fn upnp_renew(mappings: &[PortMapping], local_ip: SocketAddrV4) {
 }
 
 /// Build the default set of port mappings from node configuration.
-pub fn build_mappings(
-    http_port: u16,
-    telnet_port: u16,
-    agw_port: u16,
-    node_id: &str,
-) -> Vec<PortMapping> {
+pub fn build_mappings(http: Option<u16>, telnet: Option<u16>, node_id: &str) -> Vec<PortMapping> {
     let mut mappings = Vec::new();
 
-    if http_port > 0 {
+    if let Some(port) = http {
         mappings.push(PortMapping {
-            internal_port: http_port,
-            external_port: http_port,
+            internal_port: port,
+            external_port: port,
             protocol: "TCP".into(),
             description: format!("{node_id} HTTP"),
         });
     }
 
-    if telnet_port > 0 {
+    if let Some(port) = telnet {
         mappings.push(PortMapping {
-            internal_port: telnet_port,
-            external_port: telnet_port,
+            internal_port: port,
+            external_port: port,
             protocol: "TCP".into(),
             description: format!("{node_id} Telnet"),
-        });
-    }
-
-    if agw_port > 0 {
-        mappings.push(PortMapping {
-            internal_port: agw_port,
-            external_port: agw_port,
-            protocol: "TCP".into(),
-            description: format!("{node_id} AGW"),
         });
     }
 
@@ -309,26 +295,24 @@ mod tests {
 
     #[test]
     fn build_mappings_all_ports() {
-        let mappings = build_mappings(8080, 8010, 8001, "N7LEM");
-        assert_eq!(mappings.len(), 3);
+        let mappings = build_mappings(Some(8080), Some(8010), "N7LEM");
+        assert_eq!(mappings.len(), 2);
         assert_eq!(mappings[0].internal_port, 8080);
         assert_eq!(mappings[0].description, "N7LEM HTTP");
         assert_eq!(mappings[1].internal_port, 8010);
         assert_eq!(mappings[1].description, "N7LEM Telnet");
-        assert_eq!(mappings[2].internal_port, 8001);
-        assert_eq!(mappings[2].description, "N7LEM AGW");
     }
 
     #[test]
-    fn build_mappings_skip_zero() {
-        let mappings = build_mappings(8080, 0, 0, "N7LEM");
+    fn build_mappings_skip_absent() {
+        let mappings = build_mappings(Some(8080), None, "N7LEM");
         assert_eq!(mappings.len(), 1);
         assert_eq!(mappings[0].description, "N7LEM HTTP");
     }
 
     #[test]
     fn build_mappings_empty() {
-        let mappings = build_mappings(0, 0, 0, "N7LEM");
+        let mappings = build_mappings(None, None, "N7LEM");
         assert!(mappings.is_empty());
     }
 }

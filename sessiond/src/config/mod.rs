@@ -228,7 +228,7 @@ services {
         let sc = parse_kdl_station_config(kdl).unwrap().into_config();
 
         // Identity
-        assert_eq!(sc.station.id.as_ref().unwrap().to_string(), "N7LEM");
+        assert_eq!(sc.station.id.to_string(), "N7LEM");
 
         // Services — per-service Option<Config>
         let svc = sc.services.as_ref().unwrap();

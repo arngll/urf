@@ -106,14 +106,11 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Initialize the APRS engine from station config.
-    ///
-    /// Returns `None` if APRS is not configured (no APRS identity set).
-    pub fn from_station_config(
-        config: &crate::types::station::Config,
+    /// Initialize the APRS engine from the APRS service's config.
+    pub fn for_service(
+        a: &crate::types::config::AprsStationConfig,
         offered: &std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port>,
-    ) -> Option<Self> {
-        let a = config.aprs()?;
+    ) -> Self {
         let aprs_call = a.id.to_string();
         let ports: Vec<String> = if a.ports.is_empty() {
             offered.values().map(|port| port.name.clone()).collect()
@@ -136,7 +133,7 @@ impl Engine {
             },
             max_stations: a.max_stations,
         };
-        Some(Self::new(aprs_config))
+        Self::new(aprs_config)
     }
 
     pub fn new(config: Config) -> Self {
@@ -1031,24 +1028,23 @@ mod tests {
             ))
             .unwrap()
             .into_config()
+            .aprs()
+            .unwrap()
+            .clone()
         };
         let ports = |engine: &Engine| engine.config().ports.clone();
 
-        let engine =
-            Engine::from_station_config(&station("; ports \"vhf1\""), &offered(&["vhf0", "vhf1"]))
-                .unwrap();
+        let engine = Engine::for_service(&station("; ports \"vhf1\""), &offered(&["vhf0", "vhf1"]));
         assert_eq!(ports(&engine), ["vhf1"]);
 
-        let engine =
-            Engine::from_station_config(&station(""), &offered(&["vhf0", "vhf1"])).unwrap();
+        let engine = Engine::for_service(&station(""), &offered(&["vhf0", "vhf1"]));
         assert_eq!(
             ports(&engine),
             ["vhf0", "vhf1"],
             "naming no port is every port the engine offers"
         );
 
-        let engine =
-            Engine::from_station_config(&station("; ports \"70cm\""), &offered(&["vhf0"])).unwrap();
+        let engine = Engine::for_service(&station("; ports \"70cm\""), &offered(&["vhf0"]));
         assert_eq!(
             ports(&engine),
             ["70cm"],

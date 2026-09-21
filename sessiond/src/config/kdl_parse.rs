@@ -308,9 +308,11 @@ fn parse_tcp_bindings(
 
 fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, ConfigError> {
     let mut cfg = config::StationConfig {
-        id: kdl_station_id(doc, "id")?,
         position: parse_position(doc)?,
-        ..Default::default()
+        ..config::StationConfig::new(
+            kdl_station_id(doc, "id")?
+                .ok_or_else(|| ConfigError::Missing("station.id".to_string()))?,
+        )
     };
     set_str!(doc, cfg, ctext);
     set_str!(doc, cfg, info);
@@ -1257,11 +1259,10 @@ fn parse_services(
 /// This is the main entry point for the direct KDL parser, eliminating the
 /// `serde_json::Value` intermediary used by the legacy parser.
 pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, ConfigError> {
-    let station_doc = kdl_children(doc, "station");
-    let station = match station_doc {
-        Some(d) => parse_station_stanza(d)?,
-        None => config::StationConfig::default(),
+    let Some(station_doc) = kdl_children(doc, "station") else {
+        return Err(ConfigError::Missing("station.id".to_string()));
     };
+    let station = parse_station_stanza(station_doc)?;
     let position = station.position;
     let mut cfg = station::Config {
         station,
@@ -1280,9 +1281,12 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
             .unwrap_or_default(),
         isp: kdl_children(doc, "isp").map(parse_isp_config).transpose()?,
         tnc_emu: kdl_collect_singular(doc, "tnc_emu_port", parse_tnc_emu_port_config)?,
-        ..Default::default()
+        sessions: None,
+        tnc: None,
+        daemon: None,
+        storage: config::StorageConfig::default(),
     };
-    if let Some(dir) = station_doc.map(|d| kdl_str(d, "storage")).transpose()?.flatten() {
+    if let Some(dir) = kdl_str(station_doc, "storage")? {
         cfg.storage.sqlite_data_dir = dir.into();
     }
     if let Some(d) = kdl_children(doc, "sessions") {
@@ -1315,11 +1319,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_empty_document() {
+    fn a_document_without_a_station_is_refused() {
         let doc: KdlDocument = "".parse().unwrap();
-        let cfg = parse_station_config(&doc).unwrap();
-        assert!(cfg.station.id.is_none());
-        assert!(cfg.mail().is_none());
+        assert_eq!(
+            parse_station_config(&doc).unwrap_err().to_string(),
+            crate::config::ConfigError::Missing("station.id".to_string()).to_string()
+        );
+    }
+
+    #[test]
+    fn a_station_without_an_id_is_refused() {
+        let doc: KdlDocument = "station { ctext \"hi\" }".parse().unwrap();
+        assert_eq!(
+            parse_station_config(&doc).unwrap_err().to_string(),
+            crate::config::ConfigError::Missing("station.id".to_string()).to_string()
+        );
     }
 
     #[test]
@@ -1328,7 +1342,7 @@ mod tests {
             .parse()
             .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.station.id, Some(station::Id::parse("N7LEM").unwrap()));
+        assert_eq!(cfg.station.id, station::Id::parse("N7LEM").unwrap());
         assert_eq!(
             cfg.services.unwrap().node.unwrap().ax25_callsign(),
             Some(&station::Id::parse("N7LEM-5").unwrap())
@@ -1346,7 +1360,9 @@ mod tests {
     #[test]
     fn the_tnc_section_says_where_the_protocol_engine_is() {
         let doc: KdlDocument =
-            "tnc {\n    address url \"http://127.0.0.1:9100\"\n}\n".parse().unwrap();
+            "tnc {\n    address url \"http://127.0.0.1:9100\"\n}\nstation { id \"N7LEM\" }\n"
+                .parse()
+                .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(
             cfg.tnc,
@@ -1359,7 +1375,10 @@ mod tests {
 
     #[test]
     fn a_tnc_address_that_is_not_an_endpoint_is_a_configuration_error() {
-        let doc: KdlDocument = "tnc {\n    address url \"not an endpoint\"\n}\n".parse().unwrap();
+        let doc: KdlDocument =
+            "tnc {\n    address url \"not an endpoint\"\n}\nstation { id \"N7LEM\" }\n"
+                .parse()
+                .unwrap();
         assert_eq!(
             parse_station_config(&doc).unwrap_err().to_string(),
             "invalid value for address url: 'not an endpoint' (not a gRPC endpoint: invalid uri character)"
@@ -1378,7 +1397,7 @@ mod tests {
     /// for an engine without saying where it is.
     #[test]
     fn a_tnc_section_without_an_address_is_rejected() {
-        let doc: KdlDocument = "tnc {\n    \n}\n".parse().unwrap();
+        let doc: KdlDocument = "tnc {\n    \n}\nstation { id \"N7LEM\" }\n".parse().unwrap();
         assert_eq!(
             parse_station_config(&doc).unwrap_err().to_string(),
             "missing required parameter: tnc.address"
@@ -1398,6 +1417,7 @@ services {
         }
     }
 }
+station { id "N7LEM" }
 "#
         .parse()
         .unwrap();
@@ -1418,6 +1438,7 @@ services {
         }
     }
 }
+station { id "N7LEM" }
 "#
         .parse()
         .unwrap();
@@ -1437,6 +1458,7 @@ services {
         host_key "/etc/usrv/ssh_host_key"
     }
 }
+station { id "N7LEM" }
 "#
         .parse()
         .unwrap();
@@ -1455,7 +1477,7 @@ station {
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.station.id.as_ref().unwrap().to_string(), "VK2DOT");
+        assert_eq!(cfg.station.id.to_string(), "VK2DOT");
     }
 
     #[test]
@@ -1527,7 +1549,7 @@ station {
         assert_eq!(
             cfg.station,
             config::StationConfig {
-                id: Some(station::Id::parse("N7LEM").unwrap()),
+                id: station::Id::parse("N7LEM").unwrap(),
                 ctext: "Welcome\r".into(),
                 info: "A node in a shed".into(),
                 locator: "FN20xx".into(),
@@ -1675,7 +1697,7 @@ services {
         );
         assert_eq!(
             value_error(
-                "station { position 47.6 -122.3 }\nservices { aprs { id \"N7LEM-9\"; beacon { symbol \"//\" \"-\" } } }"
+                "station { id \"N7LEM\"; position 47.6 -122.3 }\nservices { aprs { id \"N7LEM-9\"; beacon { symbol \"//\" \"-\" } } }"
             ),
             "symbol = \"//\": expected one character"
         );
@@ -1843,7 +1865,7 @@ services {
 "#,
         )
         .unwrap();
-        assert_eq!(cfg.station.id.as_ref().unwrap().to_string(), "N7LEM");
+        assert_eq!(cfg.station.id.to_string(), "N7LEM");
         let mail = cfg.mail().unwrap();
         assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "VK2DOT");
     }
@@ -2030,6 +2052,7 @@ services {
         address tcp "*" 9080
     }
 }
+station { id "N7LEM" }
 "#
         .parse()
         .unwrap();
@@ -2045,8 +2068,11 @@ services {
     fn the_isp_gateway_is_secured_by_port_unless_told_otherwise() {
         use config::Security;
         let parse = |isp: &str| {
-            let doc: KdlDocument =
-                format!("isp {{\nsmtp_host \"s\"\npop3_host \"p\"\n{isp}\n}}").parse().unwrap();
+            let doc: KdlDocument = format!(
+                "isp {{\nsmtp_host \"s\"\npop3_host \"p\"\n{isp}\n}}\nstation {{ id \"N7LEM\" }}"
+            )
+            .parse()
+            .unwrap();
             parse_station_config(&doc).map(|cfg| {
                 let isp = cfg.isp.unwrap();
                 (isp.smtp.unwrap().security, isp.pop3.unwrap().security)
@@ -2081,6 +2107,7 @@ services {
         }
     }
 }
+station { id "N7LEM" }
 "#
         .parse()
         .unwrap();
@@ -2125,6 +2152,7 @@ services {
         maint { interval "1d12h" }
     }
 }
+station { id "N7LEM" }
 "#
         .parse()
         .unwrap();
@@ -2152,6 +2180,7 @@ services {
         }
     }
 }
+station { id "N7LEM" }
 "#
         .parse()
         .unwrap();
@@ -2169,6 +2198,7 @@ services {
     #[test]
     fn a_partners_fwd_times_are_bands_of_the_day() {
         let doc: KdlDocument = r#"
+station { id "N7LEM" }
 services {
     bbs {
         forward_remote {
@@ -2197,6 +2227,7 @@ services {
     #[test]
     fn a_fwd_times_band_is_hhmm_to_hhmm() {
         let doc: KdlDocument = r#"
+station { id "N7LEM" }
 services {
     bbs {
         forward_remote {
@@ -2224,6 +2255,7 @@ services {
         maint { interval 30 }
     }
 }
+station { id "N7LEM" }
 "#
         .parse()
         .unwrap();
@@ -2244,6 +2276,7 @@ services {
         }
     }
 }
+station { id "N7LEM" }
 "#
         .parse()
         .unwrap();
@@ -2288,7 +2321,7 @@ services {
 
         let sc = parse_station_config(&doc).unwrap();
 
-        assert_eq!(sc.station.id.as_ref().unwrap().to_string(), "N7LEM");
+        assert_eq!(sc.station.id.to_string(), "N7LEM");
         assert_eq!(sc.services.as_ref().unwrap().telnet.as_ref().unwrap().tcp[0].addr.port(), 9000);
         assert_eq!(sc.services.as_ref().unwrap().http.as_ref().unwrap().tcp[0].addr.port(), 9080);
         assert_eq!(sc.station.ctext, "Welcome to N7LEM!\r\n");
@@ -2317,6 +2350,13 @@ services {
 
     /// Parse through the auditing entry point.
     fn parse(kdl: &str) -> Result<station::Config, crate::config::ConfigError> {
+        let stationed;
+        let kdl = if kdl.contains("station") {
+            kdl
+        } else {
+            stationed = format!("{kdl}\nstation {{ id \"N7LEM\" }}");
+            &stationed
+        };
         parse_kdl_station_config(kdl).map(|c| c.into_config())
     }
 
@@ -2442,6 +2482,7 @@ services {
     #[test]
     fn a_forward_remote_says_how_it_is_reached() {
         let doc: KdlDocument = r#"
+station { id "N7LEM" }
 services {
     bbs {
         forward_remote {
@@ -2480,6 +2521,7 @@ services {
     #[test]
     fn a_partner_may_be_reached_by_abtp_with_a_password() {
         let doc: KdlDocument = r#"
+station { id "N7LEM" }
 services {
     bbs {
         forward_remote {
@@ -2721,7 +2763,7 @@ services {
     fn a_beacon_interval_of_zero_is_refused() {
         assert_eq!(
             value_error(
-                "station { position 47.6 -122.3 }\nservices { aprs { id \"N7LEM-9\"; beacon { interval 0 } } }"
+                "station { id \"N7LEM\"; position 47.6 -122.3 }\nservices { aprs { id \"N7LEM-9\"; beacon { interval 0 } } }"
             ),
             "beacon interval = \"0\": an interval of zero never comes round: \
              leave the beacon block out to send no beacon"

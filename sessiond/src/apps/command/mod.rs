@@ -37,7 +37,7 @@ pub struct InfoData {
     /// Node station identity.
     pub node_id: station::Id,
     /// Node alias.
-    pub alias: String,
+    pub alias: Option<crate::types::netrom::Alias>,
     /// Sysop-configured info message.
     pub info_msg: String,
     /// Number of active L4 sessions.
@@ -171,7 +171,7 @@ pub struct DumpData {
     /// Node station identity.
     pub node_id: station::Id,
     /// Node alias.
-    pub alias: String,
+    pub alias: Option<crate::types::netrom::Alias>,
     /// Active session count.
     pub session_count: usize,
     /// Active stream count.

@@ -67,16 +67,13 @@ async fn main() -> anyhow::Result<()> {
 
     let _telemetry = usrv::telemetry::init("noded", &sc.telemetry)?;
 
-    let my_id = sc
-        .station
-        .id
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("identity.node_id is not set in the configuration"))?;
-    let my_alias: String = sc.node_alias().map_or_else(String::new, ToString::to_string);
+    let my_id = sc.station.id.clone();
+    let my_alias = sc.node_alias().cloned();
     let node_id_str = my_id.to_string();
 
     log::info!("noded starting");
-    log::info!("Station: {node_id_str} ({my_alias})");
+    let station_label = usrv::apps::format::station_label(&my_id, my_alias.as_ref());
+    log::info!("Station: {station_label}");
 
     // Which service answers at which callsign.  A conflict here is a
     // configuration error: the station cannot know who was called.
@@ -93,7 +90,7 @@ async fn main() -> anyhow::Result<()> {
     if let Err(e) = usrv::store::profile::seed_station(
         &profiles,
         my_id.operator(),
-        &my_alias,
+        my_alias.as_ref(),
         &sc.station.locator,
     ) {
         log::warn!("recording our own station: {e}");
@@ -186,29 +183,26 @@ async fn main() -> anyhow::Result<()> {
 
     // APRS engine task, with the optional APRS-IS uplink.
     let offered = connector.ports();
-    let aprs_handle = usrv::aprs::engine::Engine::from_station_config(sc, &offered).map(|engine| {
-        let aprs = sc.aprs().expect("the engine came from the APRS service");
-        let is_config = aprs.igate.as_ref().map(|igate| usrv::apps::aprs_is::IsClientConfig {
-            host: igate.host.clone(),
-            port: igate.port,
-            id: aprs.id.to_string(),
-            passcode: igate.passcode,
-            filter: igate.filter.clone(),
+    let aprs_handle = sc.aprs().map(|aprs| {
+        let engine = usrv::aprs::engine::Engine::for_service(aprs, &offered);
+        let uplink = aprs.igate.as_ref().map(|igate| {
+            let config = usrv::apps::aprs_is::IsClientConfig {
+                host: igate.host.clone(),
+                port: igate.port,
+                id: aprs.id.to_string(),
+                passcode: igate.passcode,
+                filter: igate.filter.clone(),
+            };
+            (config, mpsc::channel(64))
         });
-        let (aprs_is_tx, is_rx) = if is_config.is_some() {
-            let (tx, rx) = mpsc::channel(64);
-            (Some(tx), Some(rx))
-        } else {
-            (None, None)
-        };
         let handle = usrv::core::services::aprs::spawn(
             engine,
             connector.clone(),
-            aprs_is_tx,
+            uplink.as_ref().map(|(_, (tx, _))| tx.clone()),
             datagram_tx.subscribe(),
             cancel.child_token(),
         );
-        if let (Some(cfg), Some(rx)) = (is_config, is_rx) {
+        if let Some((cfg, (_, rx))) = uplink {
             log::info!("APRS-IS: client connecting to {}:{}", cfg.host, cfg.port);
             usrv::apps::aprs_is::spawn_is_client(cfg, handle.clone(), rx, cancel.child_token());
         }
@@ -469,9 +463,8 @@ async fn main() -> anyhow::Result<()> {
     // gateway never expires them, and release them on shutdown.
     if svc.upnp.is_some() {
         let mappings = usrv::apps::upnp::build_mappings(
-            svc.http.as_ref().map(|c| c.tcp.first()).map_or(0, |b| b.addr.port()),
-            svc.telnet.as_ref().map(|c| c.tcp.first()).map_or(0, |b| b.addr.port()),
-            0, // The engine owns radio-side services; nothing to map here.
+            svc.http.as_ref().map(|c| c.tcp.first().addr.port()),
+            svc.telnet.as_ref().map(|c| c.tcp.first().addr.port()),
             &node_id_str,
         );
         if !mappings.is_empty() {
@@ -507,8 +500,8 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(mail_timer::run_mail_timer(sc.mail().is_some(), wp.clone(), cancel.child_token()));
 
     match &sc.tnc {
-        Some(engine) => log::info!("noded up: {my_id} ({my_alias}) — engine at {}", engine.address),
-        None => log::info!("noded up: {my_id} ({my_alias}) — protocol engine not attached"),
+        Some(engine) => log::info!("noded up: {station_label} — engine at {}", engine.address),
+        None => log::info!("noded up: {station_label} — protocol engine not attached"),
     }
 
     // ── Main loop: shutdown coordination only ───────────────────────
