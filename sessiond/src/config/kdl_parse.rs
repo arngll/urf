@@ -23,9 +23,10 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use crate::types::config;
 use crate::types::config::{
-    AprsPathAlias, ChatLinkConfig, FbbFilterConfig, ForwardRemoteConfig, ForwardVia, IspConfig,
-    LifetimeOverride, MailConfig, MqttConfig, Passcode, RelayConfig, TncEmuPortConfig,
+    AprsPathAlias, ChatLinkConfig, FbbFilterConfig, FilterResult, ForwardRemoteConfig, ForwardVia,
+    IspConfig, LifetimeOverride, MailConfig, MqttConfig, Passcode, RelayConfig, TncEmuPortConfig,
 };
+use crate::types::message;
 use crate::types::netrom;
 use crate::types::station;
 
@@ -1151,16 +1152,29 @@ fn parse_forward_remote_config(doc: &KdlDocument) -> Result<ForwardRemoteConfig,
 fn parse_fbb_filter_config(doc: &KdlDocument) -> Result<FbbFilterConfig, ConfigError> {
     let mut cfg = FbbFilterConfig::default();
     if let Some(c) = kdl_char(doc, "action")? {
-        cfg.action = c;
+        cfg.action = match c.to_ascii_uppercase() {
+            'A' => FilterResult::Accept,
+            'R' => FilterResult::Reject,
+            'H' => FilterResult::Hold,
+            _ => return Err(invalid("fbb_filter action", c, "expected A, R or H")),
+        };
     }
     if let Some(c) = kdl_char(doc, "msg_type")? {
-        cfg.msg_type = c;
+        cfg.msg_type = match c {
+            '*' => None,
+            c => Some(
+                message::Type::from_char(c)
+                    .ok_or_else(|| invalid("fbb_filter msg_type", c, "expected P, B, T or *"))?,
+            ),
+        };
     }
     set_str!(doc, cfg, from);
     set_str!(doc, cfg, at);
     set_str!(doc, cfg, to);
     set_str!(doc, cfg, bid);
-    set_usize!(doc, cfg, max_len);
+    if let Some(len) = kdl_usize(doc, "max_len")? {
+        cfg.max_len = (len > 0).then_some(len);
+    }
     Ok(cfg)
 }
 
@@ -2739,6 +2753,50 @@ services {
         let svc = sc.services.as_ref().unwrap();
         assert_eq!(svc.bbs.as_ref().unwrap().address.len(), 2);
         assert_eq!(svc.chat.as_ref().unwrap().address.len(), 1);
+    }
+
+    #[test]
+    fn a_rule_is_typed_at_the_boundary() {
+        let sc = accept(
+            r#"
+services {
+    bbs {
+        filters {
+            fbb_filter { action "h"; msg_type "B"; from "VK*"; max_len 0 }
+            fbb_filter { action "R"; msg_type "*"; max_len 5000 }
+            fbb_filter { }
+        }
+    }
+}
+"#,
+        );
+        let rules = &sc.mail().unwrap().filters.fbb_filters;
+        assert_eq!(
+            rules[0],
+            FbbFilterConfig {
+                action: FilterResult::Hold,
+                msg_type: Some(message::Type::Bulletin),
+                from: "VK*".to_owned(),
+                ..FbbFilterConfig::default()
+            }
+        );
+        assert_eq!(
+            rules[1],
+            FbbFilterConfig {
+                action: FilterResult::Reject,
+                max_len: Some(5000),
+                ..Default::default()
+            }
+        );
+        assert_eq!(rules[2], FbbFilterConfig::default());
+        assert_eq!(
+            value_error("services { bbs { filters { fbb_filter { action \"X\" } } } }"),
+            "fbb_filter action = \"X\": expected A, R or H"
+        );
+        assert_eq!(
+            value_error("services { bbs { filters { fbb_filter { msg_type \"Q\" } } } }"),
+            "fbb_filter msg_type = \"Q\": expected P, B, T or *"
+        );
     }
 
     #[test]

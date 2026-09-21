@@ -986,7 +986,7 @@ mod tests {
             operator: None,
             data_dir: std::path::PathBuf::from(":memory:"),
             otp_keyphrase: None,
-            filter_config: Default::default(),
+            filters: Default::default(),
             session_timeout: std::time::Duration::from_secs(1800),
             sysop: Default::default(),
         }

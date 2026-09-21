@@ -4,44 +4,14 @@
 //!
 //! Design: [mail-filters](/docs/design/mail-filters.md)
 
-#[derive(Debug, Clone, Default)]
-pub struct FilterConfig {
-    pub rej_from: Vec<String>,
-    pub rej_to: Vec<String>,
-    pub rej_at: Vec<String>,
-    pub rej_bid: Vec<String>,
-    pub hold_from: Vec<String>,
-    pub hold_to: Vec<String>,
-    pub hold_at: Vec<String>,
-    pub hold_bid: Vec<String>,
-    pub bad_words: Vec<String>,
-    pub filter_wp_bulls: bool,
-    pub dont_check_from_call: bool,
-    pub fbb_filters: Vec<FbbFilter>,
-    pub refuse_bulls: bool,
-}
+use wildmatch::WildMatch;
 
-#[derive(Debug, Clone)]
-pub struct FbbFilter {
-    pub action: char,
-    pub msg_type: char,
-    pub from: String,
-    pub at: String,
-    pub to: String,
-    pub bid: String,
-    pub max_len: usize,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FilterResult {
-    Accept,
-    Reject,
-    Hold,
-}
+use crate::types::config::{FbbFilterConfig, FilterResult, MailFilterConfig};
+use crate::types::message;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Message<'a> {
-    pub kind: char,
+    pub kind: message::Type,
     pub from: &'a str,
     pub to: &'a str,
     pub at: &'a str,
@@ -51,49 +21,28 @@ pub struct Message<'a> {
     pub length: usize,
 }
 
-impl FbbFilter {
-    fn says(&self) -> FilterResult {
-        match self.action.to_ascii_uppercase() {
-            'R' => FilterResult::Reject,
-            'H' => FilterResult::Hold,
-            _ => FilterResult::Accept,
-        }
-    }
-
+impl FbbFilterConfig {
     fn matches(&self, message: &Message<'_>) -> bool {
         let named = |pattern: &str, text: &str| pattern.is_empty() || wildcard_match(pattern, text);
-        (self.msg_type == '*' || self.msg_type.eq_ignore_ascii_case(&message.kind))
+        self.msg_type.is_none_or(|kind| kind == message.kind)
             && named(&self.from, message.from)
             && named(&self.to, message.to)
             && named(&self.at, message.at)
-            && named(&self.bid, message.bid)
-            && (self.max_len == 0 || message.length >= self.max_len)
+            && (self.bid.is_empty()
+                || (!message.bid.is_empty() && wildcard_match(&self.bid, message.bid)))
+            && self.max_len.is_none_or(|least| message.length >= least)
     }
 }
 
-pub fn wildcard_match(pattern: &str, text: &str) -> bool {
-    let pattern: Vec<char> = pattern.to_ascii_uppercase().chars().collect();
-    let text: Vec<char> = text.to_ascii_uppercase().chars().collect();
-    matches_from(&pattern, &text)
-}
-
-fn matches_from(pattern: &[char], text: &[char]) -> bool {
-    match pattern.split_first() {
-        None => text.is_empty(),
-        Some(('*', rest)) => (0..=text.len()).any(|at| matches_from(rest, &text[at..])),
-        Some(('?', rest)) => !text.is_empty() && matches_from(rest, &text[1..]),
-        Some((one, rest)) => match text.split_first() {
-            Some((first, more)) if first == one => matches_from(rest, more),
-            _ => false,
-        },
-    }
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    WildMatch::new(&pattern.to_ascii_uppercase()).matches(&text.to_ascii_uppercase())
 }
 
 fn any(patterns: &[String], text: &str) -> bool {
     patterns.iter().any(|pattern| wildcard_match(pattern, text))
 }
 
-impl FilterConfig {
+impl MailFilterConfig {
     fn rejects(&self, message: &Message<'_>) -> bool {
         any(&self.rej_from, message.from)
             || any(&self.rej_to, message.to)
@@ -114,12 +63,12 @@ impl FilterConfig {
     }
 
     fn refuses(&self, message: &Message<'_>) -> bool {
-        (self.refuse_bulls && message.kind.eq_ignore_ascii_case(&'B'))
+        (self.refuse_bulls && message.kind == message::Type::Bulletin)
             || (self.filter_wp_bulls && message.to.eq_ignore_ascii_case("WP"))
     }
 
     fn by_rule(&self, message: &Message<'_>) -> Option<FilterResult> {
-        match self.fbb_filters.iter().find(|rule| rule.matches(message))?.says() {
+        match self.fbb_filters.iter().find(|rule| rule.matches(message))?.action {
             FilterResult::Accept => None,
             said => Some(said),
         }
@@ -142,56 +91,14 @@ impl FilterConfig {
     }
 }
 
-pub fn msg_type_to_char(mt: crate::types::message::Type) -> char {
-    use crate::types::message;
-    match mt {
-        message::Type::Personal => 'P',
-        message::Type::Bulletin => 'B',
-        message::Type::Traffic => 'T',
-    }
-}
-
-impl FilterConfig {
-    /// Build filter configuration from mail config.
-    pub fn from_mail_config(mail: &crate::types::config::MailConfig) -> Self {
-        let f = &mail.filters;
-        Self {
-            rej_from: f.rej_from.clone(),
-            rej_to: f.rej_to.clone(),
-            rej_at: f.rej_at.clone(),
-            rej_bid: f.rej_bid.clone(),
-            hold_from: f.hold_from.clone(),
-            hold_to: f.hold_to.clone(),
-            hold_at: f.hold_at.clone(),
-            hold_bid: f.hold_bid.clone(),
-            bad_words: f.bad_words.clone(),
-            filter_wp_bulls: f.filter_wp_bulls,
-            dont_check_from_call: f.dont_check_from_call,
-            refuse_bulls: f.refuse_bulls,
-            fbb_filters: f
-                .fbb_filters
-                .iter()
-                .map(|fb| FbbFilter {
-                    action: fb.action,
-                    msg_type: fb.msg_type,
-                    from: fb.from.clone(),
-                    at: fb.at.clone(),
-                    to: fb.to.clone(),
-                    bid: fb.bid.clone(),
-                    max_len: fb.max_len,
-                })
-                .collect(),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use message::Type::{Bulletin, Personal, Traffic};
 
     fn message() -> Message<'static> {
         Message {
-            kind: 'P',
+            kind: Personal,
             from: "N7LEM",
             to: "W1AW",
             at: "W1AW.CT.USA.NA",
@@ -202,16 +109,8 @@ mod tests {
         }
     }
 
-    fn rule(action: char, kind: char) -> FbbFilter {
-        FbbFilter {
-            action,
-            msg_type: kind,
-            from: String::new(),
-            at: String::new(),
-            to: String::new(),
-            bid: String::new(),
-            max_len: 0,
-        }
+    fn rule(action: FilterResult, kind: Option<message::Type>) -> FbbFilterConfig {
+        FbbFilterConfig { action, msg_type: kind, ..FbbFilterConfig::default() }
     }
 
     #[test]
@@ -233,7 +132,7 @@ mod tests {
         for (field, pattern) in
             [("from", "N7*"), ("to", "W1AW"), ("at", "*.USA.*"), ("bid", "1234*")]
         {
-            let mut config = FilterConfig::default();
+            let mut config = MailFilterConfig::default();
             match field {
                 "from" => config.rej_from = vec![pattern.into()],
                 "to" => config.rej_to = vec![pattern.into()],
@@ -242,43 +141,52 @@ mod tests {
             }
             assert_eq!(config.what_to_do(&message()), FilterResult::Reject, "{field}");
         }
-        assert_eq!(FilterConfig::default().what_to_do(&message()), FilterResult::Accept);
+        assert_eq!(MailFilterConfig::default().what_to_do(&message()), FilterResult::Accept);
     }
 
     #[test]
     fn a_message_a_hold_pattern_names_waits_for_the_sysop() {
-        let config = FilterConfig { hold_from: vec!["N7LEM".into()], ..FilterConfig::default() };
+        let config =
+            MailFilterConfig { hold_from: vec!["N7LEM".into()], ..MailFilterConfig::default() };
         assert_eq!(config.what_to_do(&message()), FilterResult::Hold);
     }
 
     #[test]
     fn a_bad_word_in_the_subject_or_the_body_holds_the_message() {
-        let config = FilterConfig { bad_words: vec!["SPAM".into()], ..FilterConfig::default() };
+        let config =
+            MailFilterConfig { bad_words: vec!["SPAM".into()], ..MailFilterConfig::default() };
         let subject = Message { subject: "Cheap spam here", ..message() };
         assert_eq!(config.what_to_do(&subject), FilterResult::Hold);
         let body = Message { body: "buy SPAM now", ..message() };
         assert_eq!(config.what_to_do(&body), FilterResult::Hold);
         assert_eq!(config.what_to_do(&message()), FilterResult::Accept);
-        let none = FilterConfig::default();
+        let none = MailFilterConfig::default();
         assert_eq!(none.what_to_do(&subject), FilterResult::Accept);
     }
 
     #[test]
     fn the_first_rule_that_matches_decides_and_accepting_stops_the_rest() {
-        let reject_all =
-            FilterConfig { fbb_filters: vec![rule('R', '*')], ..FilterConfig::default() };
+        let reject_all = MailFilterConfig {
+            fbb_filters: vec![rule(FilterResult::Reject, None)],
+            ..MailFilterConfig::default()
+        };
         assert_eq!(reject_all.what_to_do(&message()), FilterResult::Reject);
 
-        let hold_bulletins =
-            FilterConfig { fbb_filters: vec![rule('H', 'B')], ..FilterConfig::default() };
+        let hold_bulletins = MailFilterConfig {
+            fbb_filters: vec![rule(FilterResult::Hold, Some(Bulletin))],
+            ..MailFilterConfig::default()
+        };
         assert_eq!(hold_bulletins.what_to_do(&message()), FilterResult::Accept);
-        let bulletin = Message { kind: 'B', ..message() };
+        let bulletin = Message { kind: Bulletin, ..message() };
         assert_eq!(hold_bulletins.what_to_do(&bulletin), FilterResult::Hold);
 
-        let accept_first = FilterConfig {
-            fbb_filters: vec![FbbFilter { from: "N7LEM".into(), ..rule('A', '*') }, rule('R', '*')],
+        let accept_first = MailFilterConfig {
+            fbb_filters: vec![
+                FbbFilterConfig { from: "N7LEM".into(), ..rule(FilterResult::Accept, None) },
+                rule(FilterResult::Reject, None),
+            ],
             rej_to: vec!["W1AW".into()],
-            ..FilterConfig::default()
+            ..MailFilterConfig::default()
         };
         assert_eq!(
             accept_first.what_to_do(&message()),
@@ -289,9 +197,12 @@ mod tests {
 
     #[test]
     fn a_rule_that_names_a_length_is_for_messages_at_least_that_long() {
-        let config = FilterConfig {
-            fbb_filters: vec![FbbFilter { max_len: 1000, ..rule('R', '*') }],
-            ..FilterConfig::default()
+        let config = MailFilterConfig {
+            fbb_filters: vec![FbbFilterConfig {
+                max_len: Some(1000),
+                ..rule(FilterResult::Reject, None)
+            }],
+            ..MailFilterConfig::default()
         };
         let small = Message { length: 999, ..message() };
         let exact = Message { length: 1000, ..message() };
@@ -303,13 +214,13 @@ mod tests {
 
     #[test]
     fn a_rule_matches_only_where_every_field_it_names_matches() {
-        let config = FilterConfig {
-            fbb_filters: vec![FbbFilter {
+        let config = MailFilterConfig {
+            fbb_filters: vec![FbbFilterConfig {
                 from: "VK*".into(),
                 to: "W1AW".into(),
-                ..rule('R', 'P')
+                ..rule(FilterResult::Reject, Some(Personal))
             }],
-            ..FilterConfig::default()
+            ..MailFilterConfig::default()
         };
         assert_eq!(config.what_to_do(&message()), FilterResult::Accept, "the from does not match");
         let theirs = Message { from: "VK2DOT", ..message() };
@@ -318,22 +229,22 @@ mod tests {
 
     #[test]
     fn what_the_operator_refuses_outright_is_refused_before_any_rule() {
-        let bulletins = FilterConfig { refuse_bulls: true, ..FilterConfig::default() };
-        let bulletin = Message { kind: 'B', ..message() };
+        let bulletins = MailFilterConfig { refuse_bulls: true, ..MailFilterConfig::default() };
+        let bulletin = Message { kind: Bulletin, ..message() };
         assert_eq!(bulletins.what_to_do(&bulletin), FilterResult::Reject);
         assert_eq!(bulletins.what_to_do(&message()), FilterResult::Accept);
-        let traffic = Message { kind: 'T', ..message() };
+        let traffic = Message { kind: Traffic, ..message() };
         assert_eq!(bulletins.what_to_do(&traffic), FilterResult::Accept);
 
-        let wp = FilterConfig { filter_wp_bulls: true, ..FilterConfig::default() };
+        let wp = MailFilterConfig { filter_wp_bulls: true, ..MailFilterConfig::default() };
         let to_wp = Message { to: "WP", ..message() };
         assert_eq!(wp.what_to_do(&to_wp), FilterResult::Reject);
         assert_eq!(wp.what_to_do(&message()), FilterResult::Accept);
 
-        let both = FilterConfig {
+        let both = MailFilterConfig {
             refuse_bulls: true,
-            fbb_filters: vec![rule('A', '*')],
-            ..FilterConfig::default()
+            fbb_filters: vec![rule(FilterResult::Accept, None)],
+            ..MailFilterConfig::default()
         };
         assert_eq!(
             both.what_to_do(&bulletin),
@@ -344,20 +255,26 @@ mod tests {
 
     #[test]
     fn a_message_with_no_bid_is_not_held_by_a_bid_pattern() {
-        let config = FilterConfig {
+        let config = MailFilterConfig {
             rej_bid: vec!["*".into()],
             hold_bid: vec!["*".into()],
-            ..FilterConfig::default()
+            ..MailFilterConfig::default()
         };
         let without = Message { bid: "", ..message() };
         assert_eq!(config.what_to_do(&without), FilterResult::Accept);
     }
 
     #[test]
-    fn a_message_type_has_the_letter_the_rules_name_it_by() {
-        use crate::types::message;
-        assert_eq!(msg_type_to_char(message::Type::Personal), 'P');
-        assert_eq!(msg_type_to_char(message::Type::Bulletin), 'B');
-        assert_eq!(msg_type_to_char(message::Type::Traffic), 'T');
+    fn a_rule_naming_a_bid_does_not_match_a_message_without_one() {
+        let config = MailFilterConfig {
+            fbb_filters: vec![FbbFilterConfig {
+                bid: "*".into(),
+                ..rule(FilterResult::Reject, None)
+            }],
+            ..MailFilterConfig::default()
+        };
+        let without = Message { bid: "", ..message() };
+        assert_eq!(config.what_to_do(&without), FilterResult::Accept);
+        assert_eq!(config.what_to_do(&message()), FilterResult::Reject);
     }
 }

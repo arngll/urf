@@ -13,12 +13,12 @@ use std::time::Duration;
 use jiff::Timestamp;
 
 use crate::mail::fbb::proposal::{Disposition, Proposal, ProposalFormat};
-use crate::mail::filters::{self, FilterConfig, FilterResult};
+use crate::mail::filters;
 use crate::mail::housekeeping::{self, HousekeepingConfig, HousekeepingResult};
 use crate::mail::routing;
 use crate::mail::session::TxEntry;
 use crate::store::{StoreError, message as message_store, profile, wp};
-use crate::types::config::ForwardRemoteConfig;
+use crate::types::config::{FilterResult, ForwardRemoteConfig, MailFilterConfig};
 use crate::types::duration::friendly;
 use crate::types::{message, station};
 
@@ -55,7 +55,7 @@ pub struct ForwardEngine {
     /// The routing table: which partner a message goes to.
     routes: routing::Routes,
     /// Message filter configuration for inbound forwarded messages.
-    filter_config: FilterConfig,
+    filters: MailFilterConfig,
     sysop: crate::mail::sysop::Address,
 }
 
@@ -74,7 +74,7 @@ impl ForwardEngine {
             partners,
             schedules,
             routes,
-            filter_config: FilterConfig::default(),
+            filters: MailFilterConfig::default(),
             sysop: crate::mail::sysop::Address::Mailbox,
         }
     }
@@ -82,7 +82,7 @@ impl ForwardEngine {
     pub fn from_station_config(config: &crate::types::station::Config, local: String) -> Self {
         match config.mail() {
             Some(mail) => Self {
-                filter_config: FilterConfig::from_mail_config(mail),
+                filters: mail.filters.clone(),
                 sysop: crate::mail::sysop::Address::from_station_config(config),
                 ..Self::with_routing(
                     mail.forward_remotes.clone(),
@@ -263,8 +263,8 @@ impl ForwardEngine {
         proposals
             .iter()
             .map(|prop| {
-                let would_throw_away = self.filter_config.what_to_do(&filters::Message {
-                    kind: filters::msg_type_to_char(prop.msg_type),
+                let would_throw_away = self.filters.what_to_do(&filters::Message {
+                    kind: prop.msg_type,
                     from: &prop.from,
                     to: &prop.to,
                     at: &prop.at_bbs,
@@ -307,10 +307,9 @@ impl ForwardEngine {
         store: &message_store::Handle,
     ) -> Result<message::Id, Rejection> {
         // Apply message filters to inbound forwarded messages
-        let type_char = filters::msg_type_to_char(msg_type);
         let body_str_for_filter = String::from_utf8_lossy(body);
-        let filter_result = self.filter_config.what_to_do(&filters::Message {
-            kind: type_char,
+        let filter_result = self.filters.what_to_do(&filters::Message {
+            kind: msg_type,
             from,
             to,
             at: at_bbs,
@@ -1352,18 +1351,15 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let store = message_store::Handle::open(&dir.path().join("mail.db")).unwrap();
         let mut engine = ForwardEngine::new(Vec::new(), "N7LEM".to_owned());
-        engine.filter_config = FilterConfig {
+        engine.filters = MailFilterConfig {
             rej_from: vec!["W1AW".into()],
-            fbb_filters: vec![crate::mail::filters::FbbFilter {
-                action: 'R',
-                msg_type: 'B',
-                from: String::new(),
-                at: String::new(),
-                to: String::new(),
-                bid: String::new(),
-                max_len: 5000,
+            fbb_filters: vec![crate::types::config::FbbFilterConfig {
+                action: FilterResult::Reject,
+                msg_type: Some(message::Type::Bulletin),
+                max_len: Some(5000),
+                ..Default::default()
             }],
-            ..FilterConfig::default()
+            ..MailFilterConfig::default()
         };
 
         let proposed = |kind, from: &str, size| Proposal {

@@ -9,8 +9,9 @@
 
 use crate::core::services::forward::{ForwardError, ForwardHandle};
 use crate::mail::BbsConfig;
-use crate::mail::filters::{self, FilterResult};
+use crate::mail::filters;
 use crate::store::{StoreError, message as message_store, profile};
+use crate::types::config::FilterResult;
 use crate::types::{message, station, user, wp};
 use jiff::Timestamp;
 
@@ -452,9 +453,8 @@ impl Bbs {
         subject: &str,
         body: &str,
     ) -> Result<SendResult, SendError> {
-        let type_char = filters::msg_type_to_char(msg_type);
-        let filter_result = self.config.filter_config.what_to_do(&filters::Message {
-            kind: type_char,
+        let filter_result = self.config.filters.what_to_do(&filters::Message {
+            kind: msg_type,
             from: self.operator.as_str(),
             to,
             at,
@@ -711,7 +711,6 @@ pub(crate) mod tests_support {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mail::filters::FilterConfig;
     use std::path::Path;
 
     fn test_stores() -> (message_store::Handle, profile::Handle, crate::store::wp::Handle) {
@@ -732,7 +731,7 @@ mod tests {
             operator: None,
             data_dir: std::path::PathBuf::new(),
             otp_keyphrase: None,
-            filter_config: FilterConfig::default(),
+            filters: Default::default(),
             session_timeout: std::time::Duration::from_secs(300),
             sysop: Default::default(),
         }
@@ -1029,7 +1028,7 @@ mod tests {
     async fn send_rejected_by_filter() {
         let (messages, profiles, wp) = test_stores();
         let mut config = test_config();
-        config.filter_config.rej_to = vec!["BANNED".to_string()];
+        config.filters.rej_to = vec!["BANNED".to_string()];
         let forward = tests_support::forward_for(&messages, &profiles, &wp);
         let mut bbs =
             Bbs::new(who("N7LEM"), false, test_identity(), messages, profiles, wp, forward, config);
@@ -1042,7 +1041,7 @@ mod tests {
     async fn send_held_by_filter() {
         let (messages, profiles, wp) = test_stores();
         let mut config = test_config();
-        config.filter_config.hold_to = vec!["SUSPECT".to_string()];
+        config.filters.hold_to = vec!["SUSPECT".to_string()];
         let forward = tests_support::forward_for(&messages, &profiles, &wp);
         let mut bbs =
             Bbs::new(who("N7LEM"), false, test_identity(), messages, profiles, wp, forward, config);

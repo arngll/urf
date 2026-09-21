@@ -397,13 +397,13 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.filters.dont_check_from_call` | bool | `#false` | Do not check the sender's callsign. |
 | `services.bbs.filters.refuse_bulls` | bool | `#false` | Refuse every bulletin. |
 | `services.bbs.filters.fbb_filter` | blocks | none | An FBB-style filter. |
-| `services.bbs.filters.fbb_filter.action` | one character | `" "` | What to do with a match. |
-| `services.bbs.filters.fbb_filter.msg_type` | one character | `" "` | The message type it applies to. |
+| `services.bbs.filters.fbb_filter.action` | `A`, `R` or `H` | `"A"` | Accept, reject or hold a match. |
+| `services.bbs.filters.fbb_filter.msg_type` | `P`, `B`, `T` or `*` | `"*"` | The message type it applies to. |
 | `services.bbs.filters.fbb_filter.from` | string | `""` | The sender pattern. |
 | `services.bbs.filters.fbb_filter.at` | string | `""` | The AT pattern. |
 | `services.bbs.filters.fbb_filter.to` | string | `""` | The recipient pattern. |
 | `services.bbs.filters.fbb_filter.bid` | string | `""` | The BID pattern. |
-| `services.bbs.filters.fbb_filter.max_len` | integer | `0` | The largest size the filter passes. |
+| `services.bbs.filters.fbb_filter.max_len` | integer | `0` | The rule applies to messages at least this long; `0` is any length. |
 
 ### `services.bbs.autofwd`
 

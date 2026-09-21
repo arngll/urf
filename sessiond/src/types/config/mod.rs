@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use derive_builder::Builder;
 
+use crate::types::message;
 use crate::types::station;
 
 /// Per-sender/recipient/BBS lifetime override for bulletin housekeeping.
@@ -198,30 +199,24 @@ pub struct RelayConfig {
     pub authenticate: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FilterResult {
+    #[default]
+    Accept,
+    Reject,
+    Hold,
+}
+
 /// FBB-style filter rule from config.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FbbFilterConfig {
-    pub action: char,
-    pub msg_type: char,
+    pub action: FilterResult,
+    pub msg_type: Option<message::Type>,
     pub from: String,
     pub at: String,
     pub to: String,
     pub bid: String,
-    pub max_len: usize,
-}
-
-impl Default for FbbFilterConfig {
-    fn default() -> Self {
-        Self {
-            action: ' ',
-            msg_type: ' ',
-            from: String::new(),
-            at: String::new(),
-            to: String::new(),
-            bid: String::new(),
-            max_len: 0,
-        }
-    }
+    pub max_len: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
