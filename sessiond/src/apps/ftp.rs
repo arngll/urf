@@ -283,7 +283,6 @@ pub(crate) fn parse_msg_id(filename: &str) -> Option<crate::types::message::Id> 
 
 /// Decompose a virtual path into its logical parts.
 #[derive(Debug)]
-#[allow(dead_code)] // Category field used for structural matching.
 pub(crate) enum VPath<'a> {
     Root,
     Bulletins,

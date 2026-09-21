@@ -373,26 +373,23 @@ pub struct FwdPartnerDetail {
 pub fn page_fwd_detail(bbs_id: &str, p: &FwdPartnerDetail) -> Markup {
     let body = html! {
         h2 { "Forward Partner: " (p.id) }
-        form method="post" action=(format!("/mail-admin/fwd/{}", p.id)) {
-            div.section {
-                h3 { "Routing" }
-                div.field { label { "TO Calls:" } input type="text" name="to_calls" value=(p.to_calls); }
-                div.field { label { "AT Calls:" } input type="text" name="at_calls" value=(p.at_calls); }
-                div.field { label { "HA Patterns:" } input type="text" name="ha_patterns" value=(p.ha_patterns); }
-            }
-            div.section {
-                h3 { "Settings" }
-                div.field { label { "Interval (seconds):" } input type="number" name="fwd_interval" value=(p.fwd_interval); }
-                div.field { label { "Max Block Size:" } input type="number" name="max_block_size" value=(p.max_block_size); }
-                div.field { label { "Allow B1 (LZH):" } input type="checkbox" name="allow_b1" value="1" checked[p.allow_b1]; }
-                div.field { label { "Reverse Forward:" } input type="checkbox" name="reverse" value="1" checked[p.reverse]; }
-                div.field { label { "Personal Only:" } input type="checkbox" name="personal_only" value="1" checked[p.personal_only]; }
-            }
-            div.section {
-                h3 { "Connect Script" }
-                textarea name="connect_script" rows="6" cols="60" { (p.connect_script) }
-            }
-            input type="submit" value="Save Forward Config";
+        div.section {
+            h3 { "Routing" }
+            div.field { label { "TO Calls:" } span { (p.to_calls) } }
+            div.field { label { "AT Calls:" } span { (p.at_calls) } }
+            div.field { label { "HA Patterns:" } span { (p.ha_patterns) } }
+        }
+        div.section {
+            h3 { "Settings" }
+            div.field { label { "Interval (seconds):" } span { (p.fwd_interval) } }
+            div.field { label { "Max Block Size:" } span { (p.max_block_size) } }
+            div.field { label { "Allow B1 (LZH):" } span { (p.allow_b1) } }
+            div.field { label { "Reverse Forward:" } span { (p.reverse) } }
+            div.field { label { "Personal Only:" } span { (p.personal_only) } }
+        }
+        div.section {
+            h3 { "Connect Script" }
+            pre { (p.connect_script) }
         }
         p { "Queue Length: " (p.queue_len) }
         p { a href="/mail-admin/fwd" { "Back to Forwarding" } }
@@ -493,37 +490,34 @@ pub struct HkConfig {
 pub fn page_housekeeping(bbs_id: &str, hk: &HkConfig) -> Markup {
     let body = html! {
         h2 { "Housekeeping Configuration" }
-        form method="post" action="/mail-admin/hk" {
-            div.section {
-                h3 { "Personal Message Lifetimes (days)" }
-                div.field { label { "Read:" } input type="number" name="pr" value=(hk.personal_read); }
-                div.field { label { "Unread:" } input type="number" name="pur" value=(hk.personal_unread); }
-                div.field { label { "Forwarded:" } input type="number" name="pf" value=(hk.personal_fwd); }
-                div.field { label { "Not Forwarded:" } input type="number" name="pnf" value=(hk.personal_not_fwd); }
-            }
-            div.section {
-                h3 { "Bulletin Lifetimes (days)" }
-                div.field { label { "Forwarded:" } input type="number" name="bf" value=(hk.bulletin_fwd); }
-                div.field { label { "Not Forwarded:" } input type="number" name="bnf" value=(hk.bulletin_not_fwd); }
-            }
-            div.section {
-                h3 { "NTS Traffic Lifetimes (days)" }
-                div.field { label { "Delivered:" } input type="number" name="td" value=(hk.traffic_delivered); }
-                div.field { label { "Forwarded:" } input type="number" name="tf" value=(hk.traffic_fwd); }
-                div.field { label { "Unforwarded:" } input type="number" name="tu" value=(hk.traffic_unfwd); }
-            }
-            div.section {
-                h3 { "Other" }
-                div.field { label { "BID Lifetime (days):" } input type="number" name="bid" value=(hk.bid_lifetime); }
-                div.field { label { "Maint Interval:" }
-                    @if let Some(d) = hk.maint_interval {
-                        span { (crate::apps::format::format_duration(d)) }
-                    } @else {
-                        span { "(disabled)" }
-                    }
+        div.section {
+            h3 { "Personal Message Lifetimes (days)" }
+            div.field { label { "Read:" } span { (hk.personal_read) } }
+            div.field { label { "Unread:" } span { (hk.personal_unread) } }
+            div.field { label { "Forwarded:" } span { (hk.personal_fwd) } }
+            div.field { label { "Not Forwarded:" } span { (hk.personal_not_fwd) } }
+        }
+        div.section {
+            h3 { "Bulletin Lifetimes (days)" }
+            div.field { label { "Forwarded:" } span { (hk.bulletin_fwd) } }
+            div.field { label { "Not Forwarded:" } span { (hk.bulletin_not_fwd) } }
+        }
+        div.section {
+            h3 { "NTS Traffic Lifetimes (days)" }
+            div.field { label { "Delivered:" } span { (hk.traffic_delivered) } }
+            div.field { label { "Forwarded:" } span { (hk.traffic_fwd) } }
+            div.field { label { "Unforwarded:" } span { (hk.traffic_unfwd) } }
+        }
+        div.section {
+            h3 { "Other" }
+            div.field { label { "BID Lifetime (days):" } span { (hk.bid_lifetime) } }
+            div.field { label { "Maint Interval:" }
+                @if let Some(d) = hk.maint_interval {
+                    span { (crate::apps::format::format_duration(d)) }
+                } @else {
+                    span { "(disabled)" }
                 }
             }
-            input type="submit" value="Save Housekeeping";
         }
     };
     mail_page("Housekeeping", bbs_id, body)

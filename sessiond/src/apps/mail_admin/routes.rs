@@ -69,10 +69,10 @@ pub fn mail_admin_router(state: HttpState) -> Router {
         .route("/users", get(handle_user_list))
         .route("/user/{call}", get(handle_user_detail).post(handle_user_save))
         .route("/fwd", get(handle_fwd_list))
-        .route("/fwd/{call}", get(handle_fwd_detail).post(handle_fwd_save))
+        .route("/fwd/{call}", get(handle_fwd_detail))
         .route("/wp", get(handle_wp_list))
         .route("/wp/{call}", get(handle_wp_detail))
-        .route("/hk", get(handle_housekeeping).post(handle_housekeeping_save))
+        .route("/hk", get(handle_housekeeping))
         .route("/welcome", get(handle_welcome).post(handle_welcome_save))
         .with_state(state)
 }
@@ -537,37 +537,6 @@ async fn handle_fwd_detail(
     }
 }
 
-#[derive(Deserialize)]
-#[allow(dead_code)]
-struct FwdSaveForm {
-    to_calls: String,
-    at_calls: String,
-    ha_patterns: String,
-    fwd_interval: u32,
-    max_block_size: usize,
-    #[serde(default)]
-    allow_b1: Option<String>,
-    #[serde(default)]
-    reverse: Option<String>,
-    #[serde(default)]
-    personal_only: Option<String>,
-    connect_script: String,
-}
-
-async fn handle_fwd_save(
-    _auth: SysopAuth,
-    State(state): State<HttpState>,
-    Path(call): Path<String>,
-    axum::Form(_form): axum::Form<FwdSaveForm>,
-) -> Response {
-    // Note: ForwardRemoteConfig fields are not publicly mutable at runtime
-    // in the current architecture — config changes require a restart.
-    // We record the intent and show a save confirmation.
-    let bbs_id = bbs_id(&state);
-    PreEscaped(pages::page_saved(&format!("Forward config for {call}"), &bbs_id).into_string())
-        .into_response()
-}
-
 async fn handle_wp_list(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
     let bbs_id = bbs_id(&state);
     store_query_response((|| -> Result<String, StoreError> {
@@ -649,35 +618,6 @@ async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -
         .into_string(),
     };
     PreEscaped(html).into_response()
-}
-
-#[derive(Deserialize)]
-#[allow(dead_code)]
-struct HkSaveForm {
-    pr: u64,
-    pur: u64,
-    pf: u64,
-    pnf: u64,
-    bf: u64,
-    bnf: u64,
-    td: u64,
-    tf: u64,
-    tu: u64,
-    bid: u64,
-}
-
-async fn handle_housekeeping_save(
-    _auth: SysopAuth,
-    State(state): State<HttpState>,
-    axum::Form(form): axum::Form<HkSaveForm>,
-) -> Response {
-    // Runtime config mutation is not supported — housekeeping config is
-    // owned by the forward task and derived from the static config.
-    // Config changes require a restart (step 19: Config as &'static).
-    log::warn!("Housekeeping config save requested but runtime mutation is disabled");
-    let _ = form;
-    let bbs_id = bbs_id(&state);
-    PreEscaped(pages::page_saved("Housekeeping config", &bbs_id).into_string()).into_response()
 }
 
 /// Welcome message editor.

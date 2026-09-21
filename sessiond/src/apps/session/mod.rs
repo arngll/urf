@@ -445,7 +445,6 @@ impl State {
 }
 
 #[cfg(test)]
-#[allow(dead_code)]
 /// A real TTY, driven by a test.
 ///
 /// Not a double: `MockIo` was one, and it implemented the trait this
@@ -590,12 +589,6 @@ pub(crate) mod mock_io {
                 .into_iter()
                 .map(|w| String::from_utf8_lossy(&w).into_owned())
                 .collect()
-        }
-
-        /// What was written, as bytes.
-        pub fn take_raw_output(&mut self) -> Vec<u8> {
-            let mut held = self.written.lock().unwrap_or_else(|e| e.into_inner());
-            std::mem::take(&mut *held).concat()
         }
 
         /// A handle on the written bytes, for a test watching from
