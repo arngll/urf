@@ -166,19 +166,23 @@ fn noded_rejects_two_services_at_one_callsign() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
-        r#"
-station {
+        &format!(
+            r#"
+station {{
     id "N7LEM"
-}
-services {
-    bbs {
+    storage "{}"
+}}
+services {{
+    bbs {{
         address ax25 "N7LEM-1"
-    }
-    chat {
+    }}
+    chat {{
         address ax25 "N7LEM-1"
-    }
-}
+    }}
+}}
 "#,
+            dir.path().display()
+        ),
     );
 
     let child = spawn_noded(&config);

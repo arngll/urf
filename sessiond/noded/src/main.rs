@@ -99,6 +99,16 @@ async fn main() -> anyhow::Result<()> {
     log::info!("noded starting");
     log::info!("Station: {node_id_str} ({my_alias})");
 
+    // Which service answers at which callsign.  A conflict here is a
+    // configuration error: the station cannot know who was called.
+    // Read before the engine is attached, because it is what says
+    // where the station answers.
+    let destinations =
+        usrv::core::session::Destinations::from_config(sc).map_err(|e| anyhow::anyhow!("{e}"))?;
+    for (reaching, alias, quality) in destinations.advertised() {
+        log::info!("Advertising {alias} as reaching {reaching} at quality {quality}");
+    }
+
     let (profiles, wp, hadr, mheard, messages) = usrv::store::open_stores(sc)?;
     if let Err(e) = usrv::store::profile::seed_station(
         &profiles,
@@ -110,16 +120,6 @@ async fn main() -> anyhow::Result<()> {
     }
     let sessions = usrv::core::sessions::Sessions::new();
     let cancel = CancellationToken::new();
-
-    // Which service answers at which callsign.  A conflict here is a
-    // configuration error: the station cannot know who was called.
-    // Read before the engine is attached, because it is what says
-    // where the station answers.
-    let destinations =
-        usrv::core::session::Destinations::from_config(sc).map_err(|e| anyhow::anyhow!("{e}"))?;
-    for (reaching, alias, quality) in destinations.advertised() {
-        log::info!("Advertising {alias} as reaching {reaching} at quality {quality}");
-    }
 
     // Monitor broadcast channel — created here, cloned to all consumers.
     let (monitor_tx, _) =
