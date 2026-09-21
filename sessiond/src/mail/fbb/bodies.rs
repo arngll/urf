@@ -45,7 +45,7 @@ impl Bodies {
                 (Proposal::Message(proposal), lzhuf::compress(body, self.framing())?)
             }
             Self::B2 => {
-                let header = b2::B2Header {
+                let em = b2::Em {
                     mid: proposal.bid.clone(),
                     date: b2_date(created),
                     msg_type: proposal.msg_type,
@@ -53,10 +53,10 @@ impl Bodies {
                     to: proposal.to.clone(),
                     subject: title.to_owned(),
                     mbo: String::new(),
-                    body_size: body.len(),
+                    body: body.to_vec(),
                     files: Vec::new(),
-                };
-                let em = b2::encode_b2_message(&header, body, &[]);
+                }
+                .encode();
                 let wire = lzhuf::compress(&em, Framing::B1)?;
                 let proposal = Proposal::Encapsulated {
                     bid: proposal.bid,
@@ -77,20 +77,19 @@ impl Bodies {
         match proposal {
             Proposal::Encapsulated { .. } => {
                 let em = lzhuf::decompress(raw, Framing::B1, LIMIT)?;
-                let (header, body, files) = b2::parse_b2_message(&em)?;
+                let em = b2::Em::parse(&em)?;
                 Ok(Delivery {
-                    msg_type: header.msg_type,
-                    from: header.from,
-                    to: header.to,
+                    msg_type: em.msg_type,
+                    from: em.from,
+                    to: em.to,
                     at_bbs: String::new(),
-                    bid: header.mid,
-                    subject: header.subject,
-                    body: Bytes::from(body),
-                    attachments: header
+                    bid: em.mid,
+                    subject: em.subject,
+                    body: Bytes::from(em.body),
+                    attachments: em
                         .files
                         .into_iter()
-                        .zip(files)
-                        .map(|(file, data)| Attachment::octet_stream(file.name, data))
+                        .map(|file| Attachment::octet_stream(file.name, file.data))
                         .collect(),
                 })
             }

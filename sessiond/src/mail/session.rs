@@ -1335,7 +1335,7 @@ mod tests {
         };
 
         // Build a B2 EM container, compress it, then binary-frame it.
-        let b2_header = b2::B2Header {
+        let em_container = b2::Em {
             mid: "BID_RX".into(),
             date: "2024/01/15 14:30".into(),
             msg_type: message::Type::Personal,
@@ -1343,10 +1343,10 @@ mod tests {
             to: "N7LEM".into(),
             subject: "Test B2 Message".into(),
             mbo: "RELAY".into(),
-            body_size: 5,
+            body: b"Hello".to_vec(),
             files: Vec::new(),
-        };
-        let em_container = b2::encode_b2_message(&b2_header, b"Hello", &[]);
+        }
+        .encode();
         let compressed = lzhuf::compress(&em_container, lzhuf::Framing::B1).unwrap();
         let framed = transfer::encode("BID_RX", &compressed, 0).unwrap();
 
@@ -1476,7 +1476,7 @@ mod tests {
         };
         assert_eq!(*compressed_size, compressed.len());
         let em = lzhuf::decompress(compressed, lzhuf::Framing::B1, 1 << 20).unwrap();
-        assert_eq!(b2::parse_b2_message(&em).unwrap().1, b"Hello World test message");
+        assert_eq!(b2::Em::parse(&em).unwrap().body, b"Hello World test message");
     }
 
     #[test]
