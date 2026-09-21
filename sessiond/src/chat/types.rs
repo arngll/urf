@@ -29,8 +29,6 @@ pub struct User {
     pub node: station::Id,
     /// Current topic.
     pub topic: Topic,
-    /// Current room (default "Main").
-    pub room: String,
     /// User preference flags.
     pub prefs: Preferences,
     /// When the user connected.

@@ -36,6 +36,7 @@ use std::time::Instant;
 use bytes::Bytes;
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use crate::chat::message::Topic;
 use crate::chat::{Config, Engine, HistoryRecord, Life, LinkId, LinkMessage, Node, User, UserId};
 use crate::types::station;
 
@@ -82,7 +83,7 @@ pub enum Command {
     /// Query known remote nodes.
     QueryNodes { reply: oneshot::Sender<Vec<Node>> },
     /// Query active rooms.
-    QueryRooms { reply: oneshot::Sender<Vec<(String, usize)>> },
+    QueryTopics { reply: oneshot::Sender<Vec<(Topic, usize)>> },
     /// Query recent history, optionally filtered by topic.
     QueryHistory { topic: Option<String>, limit: usize, reply: oneshot::Sender<Vec<HistoryRecord>> },
     /// Query whether chat is enabled.
@@ -189,9 +190,9 @@ impl Handle {
     }
 
     /// Query active rooms with user counts.
-    pub async fn query_rooms(&self) -> Vec<(String, usize)> {
+    pub async fn query_topics(&self) -> Vec<(Topic, usize)> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        if self.cmd_tx.send(Command::QueryRooms { reply: reply_tx }).await.is_err() {
+        if self.cmd_tx.send(Command::QueryTopics { reply: reply_tx }).await.is_err() {
             return Vec::new();
         }
         reply_rx.await.unwrap_or_default()
@@ -592,9 +593,8 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
             let _ = reply.send(nodes);
         }
 
-        Command::QueryRooms { reply } => {
-            let rooms = engine.all_rooms();
-            let _ = reply.send(rooms);
+        Command::QueryTopics { reply } => {
+            let _ = reply.send(engine.all_topics());
         }
 
         Command::QueryHistory { topic, limit, reply } => {
@@ -910,7 +910,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn query_rooms() {
+    async fn query_topics() {
         let cancel = tokio_util::sync::CancellationToken::new();
         let (handle, _accept_rx) = spawn_test_chat(test_config(), cancel.clone());
 
@@ -920,8 +920,7 @@ mod tests {
             .await
             .unwrap();
 
-        let rooms = handle.query_rooms().await;
-        assert!(!rooms.is_empty());
+        assert_eq!(handle.query_topics().await, vec![(Topic::default(), 1)]);
 
         cancel.cancel();
     }

@@ -6,6 +6,7 @@
 //! templates with automatic escaping.  Pages are self-contained
 //! (inline CSS, no external deps).
 
+use crate::chat::message::Topic;
 use crate::core::sessions::{SessionDisplayEntry, SessionRecord};
 use maud::{Markup, PreEscaped, html};
 
@@ -66,10 +67,10 @@ pub struct MonitorEntry {
     pub detail: String,
 }
 
-/// Entry for the chat rooms page.
+/// Entry for the chat topics page.
 #[derive(Debug, Clone)]
-pub struct ChatRoomEntry {
-    pub name: String,
+pub struct ChatTopicEntry {
+    pub topic: Topic,
     pub user_count: usize,
 }
 
@@ -384,27 +385,27 @@ pub fn page_monitor(node_id: &str, entries: &[MonitorEntry]) -> Markup {
     layout::page("Monitor", node_id, body)
 }
 
-pub fn page_chat_rooms(
+pub fn page_chat_topics(
     node_id: &str,
     enabled: bool,
-    rooms: &[ChatRoomEntry],
+    topics: &[ChatTopicEntry],
     total_users: usize,
 ) -> Markup {
     let body = html! {
-        h2 { "Chat Rooms" }
+        h2 { "Chat Topics" }
         @if !enabled {
             p { "Chat is not enabled" }
         } @else {
-            p { (total_users) " users in " (rooms.len()) " rooms" }
+            p { (total_users) " users in " (topics.len()) " topics" }
             table {
-                tr { th { "Room" } th { "Users" } }
-                @if rooms.is_empty() {
-                    tr { td colspan="2" { "(no active rooms)" } }
+                tr { th { "Topic" } th { "Users" } }
+                @if topics.is_empty() {
+                    tr { td colspan="2" { "(no active topics)" } }
                 } @else {
-                    @for room in rooms {
+                    @for entry in topics {
                         tr {
-                            td { a href=(format!("/chat/messages?room={}", room.name)) { (room.name) } }
-                            td { (room.user_count) }
+                            td { a href=(format!("/chat/messages?topic={}", entry.topic.as_str())) { (entry.topic) } }
+                            td { (entry.user_count) }
                         }
                     }
                 }
@@ -416,12 +417,12 @@ pub fn page_chat_rooms(
 
 pub fn page_chat_messages(
     node_id: &str,
-    room: &str,
+    topic: &Topic,
     enabled: bool,
     messages: &[ChatMessageEntry],
 ) -> Markup {
     let body = html! {
-        h2 { "Chat " (PreEscaped("&mdash;")) " " (room) }
+        h2 { "Chat " (PreEscaped("&mdash;")) " " (topic) }
         @if !enabled {
             p { "Chat is not enabled" }
         } @else {
@@ -437,12 +438,12 @@ pub fn page_chat_messages(
             }
             h3 { "Send Message" }
             form method="post" action="/chat/send" {
-                input type="hidden" name="room" value=(room) {}
+                input type="hidden" name="topic" value=(topic.as_str()) {}
                 label { "Call: " input type="text" name="callsign" size="10" {} }
                 label { " Message: " input type="text" name="text" size="50" {} }
                 input type="submit" value="Send" {}
             }
-            p { a href="/chat/" { "Back to Rooms" } }
+            p { a href="/chat/" { "Back to Topics" } }
         }
     };
     layout::page("Chat", node_id, body)
@@ -604,14 +605,14 @@ mod tests {
     }
 
     #[test]
-    fn chat_rooms_disabled() {
-        let body = page_chat_rooms("N7LEM", false, &[], 0).into_string();
+    fn chat_topics_disabled() {
+        let body = page_chat_topics("N7LEM", false, &[], 0).into_string();
         assert!(body.contains("not enabled"));
     }
 
     #[test]
     fn chat_messages_has_send_form() {
-        let body = page_chat_messages("N7LEM", "Main", true, &[]).into_string();
+        let body = page_chat_messages("N7LEM", &Topic::default(), true, &[]).into_string();
         assert!(body.contains("Send Message"));
         assert!(body.contains("/chat/send"));
         assert!(body.contains("callsign"));
@@ -800,24 +801,25 @@ mod tests {
     }
 
     #[test]
-    fn chat_rooms_with_entries() {
-        let rooms = vec![
-            ChatRoomEntry { name: "Main".into(), user_count: 3 },
-            ChatRoomEntry { name: "DX".into(), user_count: 1 },
+    fn chat_topics_with_entries() {
+        let topics = vec![
+            ChatTopicEntry { topic: Topic::default(), user_count: 3 },
+            ChatTopicEntry { topic: Topic::new("DX"), user_count: 1 },
         ];
-        let body = page_chat_rooms("N7LEM", true, &rooms, 4).into_string();
-        assert!(body.contains("4 users in 2 rooms"), "summary");
-        assert!(body.contains("Main"), "room name");
+        let body = page_chat_topics("N7LEM", true, &topics, 4).into_string();
+        assert!(body.contains("4 users in 2 topics"), "summary");
+        assert!(body.contains("href=\"/chat/messages?topic=\">(none)<"), "the lobby");
         assert!(body.contains(">3<"), "user count");
-        assert!(body.contains("DX"), "second room");
+        assert!(body.contains("href=\"/chat/messages?topic=DX\">DX<"), "second topic");
     }
 
     #[test]
     fn chat_messages_with_entries() {
         let msgs = vec![ChatMessageEntry { formatted: "N7LEM: Hello world".into() }];
-        let body = page_chat_messages("N7LEM", "Main", true, &msgs).into_string();
+        let body = page_chat_messages("N7LEM", &Topic::new("DX"), true, &msgs).into_string();
         assert!(body.contains("N7LEM: Hello world"), "message content");
-        assert!(body.contains("Main"), "room name in header");
+        assert!(body.contains("Chat &mdash; DX"), "topic in header");
+        assert!(body.contains("name=\"topic\" value=\"DX\""), "topic in the send form");
     }
 
     #[test]

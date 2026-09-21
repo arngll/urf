@@ -104,7 +104,6 @@ struct DupEntry {
 pub enum ChatCommands {
     Topic(String),
     Users,
-    Join(String),
     Send(String, String),
     Name(String),
     Qth(String),
@@ -128,11 +127,6 @@ const SIGNATURES: &[Signature] = &[
         quals: &[],
     },
     Signature { operation: "users", params: &[], quals: &[] },
-    Signature {
-        operation: "join",
-        params: &[Reads::optional("room", ValueType::Word)],
-        quals: &[],
-    },
     Signature {
         operation: "send",
         params: &[
@@ -186,7 +180,6 @@ impl Bound for ChatCommands {
         Ok(match operation {
             "topic" => Self::Topic(word("topic")?),
             "users" => Self::Users,
-            "join" => Self::Join(word("room")?),
             "send" => Self::Send(bound.word("call")?, bound.text("text")?),
             "name" => Self::Name(text("name")?),
             "qth" => Self::Qth(text("qth")?),
@@ -321,7 +314,6 @@ impl Engine {
             qth: String::new(),
             node: node_id.clone(),
             topic: Topic::default(),
-            room: "Main".to_string(),
             prefs: Preferences::default(),
             time_connected: Instant::now(),
             local: Some(user_id),
@@ -451,7 +443,6 @@ impl Engine {
             ChatCommands::Ports => Some(self.cmd_ports()),
             ChatCommands::History(minutes) => Some(self.cmd_history(&minutes)),
             ChatCommands::Force => Some(self.cmd_force_links()),
-            ChatCommands::Join(room) => Some(self.cmd_join_room(user_id, &room)),
             ChatCommands::Help => Some(self.cmd_help()),
             ChatCommands::Bye | ChatCommands::Quit => None,
         }
@@ -459,13 +450,8 @@ impl Engine {
 
     fn cmd_topic(&mut self, user_id: UserId, args: &str) -> String {
         if args.is_empty() {
-            // List all active topics
-            let mut topics: std::collections::BTreeMap<&Topic, usize> = Default::default();
-            for user in self.users.values() {
-                *topics.entry(&user.topic).or_insert(0) += 1;
-            }
             let mut out = String::from("Topics:\n");
-            for (topic, count) in &topics {
+            for (topic, count) in self.all_topics() {
                 out.push_str(&format!("  {topic} ({count} users)\n"));
             }
             return out;
@@ -686,45 +672,6 @@ impl Engine {
         self.links.iter().map(|link| (link.id, &self.config.links[link.config_index].id))
     }
 
-    fn cmd_join_room(&mut self, user_id: UserId, args: &str) -> String {
-        if args.is_empty() {
-            // List rooms
-            let mut rooms: HashMap<&str, usize> = HashMap::new();
-            for user in self.users.values() {
-                let room = if user.room.is_empty() { "Main" } else { &user.room };
-                *rooms.entry(room).or_insert(0) += 1;
-            }
-            let mut out = String::from("Rooms:\n");
-            for (room, count) in &rooms {
-                out.push_str(&format!("  {room} ({count} users)\n"));
-            }
-            return out;
-        }
-
-        let room_name = args.to_string();
-        let id;
-        let old_room;
-        if let Some((_key, user)) = self.find_local_user_mut(user_id) {
-            old_room = user.room.clone();
-            id = user.id.clone();
-            user.room = room_name.clone();
-        } else {
-            return "Not connected to chat\n".to_string();
-        }
-
-        // Notify old room
-        if old_room != room_name {
-            let msg = format!("*** {id} has left room {old_room}\n");
-            self.text_tell_room(&old_room, &id, &msg);
-        }
-
-        // Notify new room
-        let msg = format!("*** {id} has joined room {room_name}\n");
-        self.text_tell_room(&room_name, &id, &msg);
-
-        format!("Joined room: {room_name}\n")
-    }
-
     fn cmd_help(&self) -> String {
         let mut out = String::from("Chat commands:\n");
         for entry in definitions().help() {
@@ -939,7 +886,6 @@ impl Engine {
                 qth: qth.to_string(),
                 node: msg.node.clone(),
                 topic: Topic::default(),
-                room: "Main".to_string(),
                 prefs: Preferences::default(),
                 time_connected: Instant::now(),
                 local: None,
@@ -1297,19 +1243,6 @@ impl Engine {
         }
     }
 
-    /// Send text to all local users in the given room, excluding `exclude`.
-    fn text_tell_room(&self, room: &str, exclude: &station::Id, text: &str) {
-        for user in self.users.values() {
-            if user.room == room
-                && user.node == self.config.node_id
-                && user.id != *exclude
-                && let Some(local) = user.local
-            {
-                let _ = self.send_to_local_user(local, text);
-            }
-        }
-    }
-
     /// Send text to a local user by UserId.
     fn send_to_local_user(&self, user_id: UserId, text: &str) -> Result<(), ()> {
         if let Some(tx) = self.local_users.get(&user_id) {
@@ -1382,16 +1315,13 @@ impl Engine {
         self.nodes.values()
     }
 
-    /// Get all rooms currently in use. Returns a list of (room_name, user_count) pairs.
-    pub fn all_rooms(&self) -> Vec<(String, usize)> {
-        let mut rooms: HashMap<String, usize> = HashMap::new();
+    /// The topics in use, each with how many users are in it.
+    pub fn all_topics(&self) -> Vec<(Topic, usize)> {
+        let mut topics: std::collections::BTreeMap<Topic, usize> = Default::default();
         for user in self.users.values() {
-            let room = if user.room.is_empty() { "Main" } else { &user.room };
-            *rooms.entry(room.to_string()).or_insert(0) += 1;
+            *topics.entry(user.topic.clone()).or_insert(0) += 1;
         }
-        let mut result: Vec<(String, usize)> = rooms.into_iter().collect();
-        result.sort_by(|a, b| a.0.cmp(&b.0));
-        result
+        topics.into_iter().collect()
     }
 
     /// Get recent history records, optionally filtered by topic.
@@ -1563,6 +1493,18 @@ mod tests {
 
         let user = engine.users.get("W1AW@N7LEM").unwrap();
         assert_eq!(user.topic, "General");
+    }
+
+    #[test]
+    fn join_is_topic() {
+        let mut engine = Engine::new(test_config());
+        let (tx, _rx) = mpsc::channel(16);
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+
+        assert_eq!(engine.user_input(id, "/J DX").unwrap(), "Topic changed to: DX\n  W1AW\n");
+        assert_eq!(engine.users.get("W1AW@N7LEM").unwrap().topic, "DX");
+        assert_eq!(engine.all_topics(), vec![(Topic::new("DX"), 1)]);
+        assert_eq!(engine.user_input(id, "/JOIN").unwrap(), "Topics:\n  DX (1 users)\n");
     }
 
     #[test]
@@ -1745,7 +1687,6 @@ mod tests {
                 qth: "".to_string(),
                 node: station::Id::parse("VK2DOT").unwrap(),
                 topic: Topic::default(),
-                room: "Main".to_string(),
                 prefs: Preferences::default(),
                 time_connected: Instant::now(),
                 local: None,

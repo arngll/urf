@@ -5,9 +5,9 @@ command "t*opic" category="Chat" help="Join a topic, or list them" returns="text
     }
 }
 command "u*sers" category="Chat" help="List users in this topic" returns="text"
-command "j*oin" category="Chat" help="Join a room, or list them" returns="text" {
+command "j*oin" category="Chat" help="Join a topic, or list them" bind="topic" returns="text" {
     args {
-        param "room" type="word" min=0
+        param "topic" type="word" min=0
     }
 }
 command "s*end" category="Chat" help="Send a private message" returns="text" {

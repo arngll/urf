@@ -16,6 +16,7 @@ use tower_http::trace::TraceLayer;
 
 use serde::{Deserialize, Serialize};
 
+use crate::chat::message::Topic;
 use crate::store::StoreError;
 
 use super::HttpState;
@@ -48,7 +49,7 @@ pub fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>) -> Ro
         .route("/aprs/stations", get(handle_aprs_stations))
         .route("/aprs/icons.png", get(handle_aprs_icons))
         .route("/monitor", get(handle_monitor))
-        .route("/chat/", get(handle_chat_rooms))
+        .route("/chat/", get(handle_chat_topics))
         .route("/chat/messages", get(handle_chat_messages))
         .route("/chat/send", post(handle_chat_send))
         .route("/aisdata.txt", get(handle_aisdata_txt))
@@ -230,48 +231,42 @@ async fn handle_monitor(State(state): State<HttpState>) -> Markup {
 // Chat routes
 // ---------------------------------------------------------------------------
 
-/// GET /chat/ -- room list page.
-async fn handle_chat_rooms(State(state): State<HttpState>) -> Markup {
+/// GET /chat/ -- topic list page.
+async fn handle_chat_topics(State(state): State<HttpState>) -> Markup {
     let call = state.station.my_id.to_string();
     let Some(ref chat) = state.services.chat else {
-        return pages::page_chat_rooms(&call, false, &[], 0);
+        return pages::page_chat_topics(&call, false, &[], 0);
     };
 
-    let rooms = chat.query_rooms().await;
-    let total_users: usize = rooms.iter().map(|(_, c)| c).sum();
-    let entries: Vec<pages::ChatRoomEntry> = rooms
-        .iter()
-        .map(|(name, count)| pages::ChatRoomEntry { name: name.clone(), user_count: *count })
+    let topics = chat.query_topics().await;
+    let total_users: usize = topics.iter().map(|(_, c)| c).sum();
+    let entries: Vec<pages::ChatTopicEntry> = topics
+        .into_iter()
+        .map(|(topic, user_count)| pages::ChatTopicEntry { topic, user_count })
         .collect();
-    pages::page_chat_rooms(&call, true, &entries, total_users)
+    pages::page_chat_topics(&call, true, &entries, total_users)
 }
 
 /// Query parameters for chat messages.
 #[derive(Deserialize)]
 struct ChatMessagesQuery {
     #[serde(default)]
-    room: String,
+    topic: String,
 }
 
-/// GET /chat/messages?room=NAME -- recent messages for a room.
+/// GET /chat/messages?topic=NAME -- recent messages in a topic.
 async fn handle_chat_messages(
     State(state): State<HttpState>,
     Query(params): Query<ChatMessagesQuery>,
 ) -> Markup {
     let call = state.station.my_id.to_string();
-    let room = params.room;
-    let display_room = if room.is_empty() { "Main" } else { &room };
+    let topic = Topic::new(params.topic);
 
     let Some(ref chat) = state.services.chat else {
-        return pages::page_chat_messages(&call, display_room, false, &[]);
+        return pages::page_chat_messages(&call, &topic, false, &[]);
     };
 
-    let topic_filter = if room.is_empty() || room.eq_ignore_ascii_case("Main") {
-        Some(String::new())
-    } else {
-        Some(room.clone())
-    };
-    let messages = chat.query_history(topic_filter, 50).await;
+    let messages = chat.query_history(Some(topic.as_str().to_owned()), 50).await;
 
     // Messages are in reverse order (most recent first), display oldest first.
     let entries: Vec<pages::ChatMessageEntry> = messages
@@ -280,28 +275,28 @@ async fn handle_chat_messages(
         .map(|msg| pages::ChatMessageEntry { formatted: msg.formatted.clone() })
         .collect();
 
-    pages::page_chat_messages(&call, display_room, true, &entries)
+    pages::page_chat_messages(&call, &topic, true, &entries)
 }
 
 /// Form data for sending a chat message.
 #[derive(Deserialize)]
 struct ChatSendForm {
     #[serde(default)]
-    room: String,
+    topic: String,
     #[serde(default)]
     text: String,
     #[serde(default)]
     callsign: String,
 }
 
-/// POST /chat/send -- send a message to a room.
+/// POST /chat/send -- send a message in a topic.
 async fn handle_chat_send(
     State(state): State<HttpState>,
     axum::Form(form): axum::Form<ChatSendForm>,
 ) -> Result<impl IntoResponse, StatusCode> {
     let callsign = form.callsign.trim().to_uppercase();
     let text = form.text.trim().to_string();
-    let room = form.room.clone();
+    let topic = form.topic.clone();
 
     if !callsign.is_empty() && !text.is_empty() {
         let name = callsign.clone();
@@ -310,9 +305,8 @@ async fn handle_chat_send(
         if let Some(ref chat) = state.services.chat {
             let (chat_tx, _chat_rx) = tokio::sync::mpsc::channel(64);
             if let Ok((user_id, _welcome)) = chat.user_login(id, name, chat_tx).await {
-                if !room.is_empty() && !room.eq_ignore_ascii_case("Main") {
-                    let join_cmd = format!("/J {room}");
-                    let _ = chat.user_input(user_id, join_cmd).await;
+                if !topic.is_empty() {
+                    let _ = chat.user_input(user_id, format!("/T {topic}")).await;
                 }
                 let _ = chat.user_input(user_id, text).await;
                 chat.user_logout(user_id).await;
@@ -321,12 +315,7 @@ async fn handle_chat_send(
     }
 
     // Redirect back to the messages page
-    let redirect_url = if room.is_empty() {
-        "/chat/messages?room=Main".to_string()
-    } else {
-        format!("/chat/messages?room={room}")
-    };
-    Ok(axum::response::Redirect::to(&redirect_url))
+    Ok(axum::response::Redirect::to(&format!("/chat/messages?topic={topic}")))
 }
 
 async fn handle_streams(State(state): State<HttpState>) -> Markup {
