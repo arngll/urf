@@ -32,6 +32,12 @@ pub enum Rejection {
     Store(StoreError),
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Partner {
+    pub config: ForwardRemoteConfig,
+    pub queued: usize,
+}
+
 impl From<StoreError> for Rejection {
     fn from(e: StoreError) -> Self {
         match e {
@@ -104,11 +110,6 @@ impl ForwardEngine {
     /// Number of configured remotes.
     pub(crate) fn remote_count(&self) -> usize {
         self.partners.len()
-    }
-
-    /// Iterator over all configured remote station IDs.
-    pub(crate) fn remote_ids(&self) -> impl Iterator<Item = &station::Id> {
-        self.partners.iter().filter_map(|p| p.id.as_ref())
     }
 
     /// Called periodically (~60s). Decrements timers, returns station IDs ready to connect.
@@ -381,25 +382,28 @@ impl ForwardEngine {
 
     // --- Display commands (FWD QUEUE / FWD SHOW) ---
 
-    /// Return per-remote queue counts (number of pending messages per partner).
-    pub(crate) fn fwd_queue_counts(
+    pub(crate) fn partners(
         &self,
         store: &message_store::Handle,
-    ) -> std::collections::HashMap<station::Id, usize> {
-        let mut counts = std::collections::HashMap::new();
-        for partner in &self.partners {
-            if let Some(id) = partner.id.as_ref() {
-                match store.pending_for_remote(id) {
-                    Ok(pending) => {
-                        counts.insert(id.clone(), pending.len());
-                    }
-                    Err(e) => {
-                        log::error!("fwd_queue_counts store error for {id}: {e}");
-                    }
-                }
-            }
-        }
-        counts
+    ) -> Result<Vec<(station::Id, Partner)>, StoreError> {
+        self.partners
+            .iter()
+            .filter_map(|config| config.id.as_ref().map(|id| (id, config)))
+            .map(|(id, config)| {
+                let queued = store.pending_for_remote(id)?.len();
+                Ok((id.clone(), Partner { config: config.clone(), queued }))
+            })
+            .collect()
+    }
+
+    pub(crate) fn partner(
+        &self,
+        store: &message_store::Handle,
+        remote: &station::Id,
+    ) -> Result<Option<Partner>, StoreError> {
+        let Some(config) = self.remote_config(remote) else { return Ok(None) };
+        let queued = store.pending_for_remote(remote)?.len();
+        Ok(Some(Partner { config: config.clone(), queued }))
     }
 
     /// Find a remote's index by station identifier (internal helper).
@@ -858,14 +862,22 @@ mod tests {
     fn no_remotes_returns_empty() {
         let engine = ForwardEngine::new(vec![], "TEST".into());
         assert_eq!(engine.remote_count(), 0);
-        assert_eq!(engine.remote_ids().count(), 0);
     }
 
     #[test]
-    fn the_remote_ids_are_the_partners_in_order() {
+    fn the_partners_are_listed_in_order_with_what_waits_for_them() {
+        let dir = TempDir::new().unwrap();
+        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
         let partners = vec![make_partner("W1AW", 60), make_partner("VK2DOT", 120)];
         let engine = ForwardEngine::new(partners, "TEST".into());
-        assert_eq!(engine.remote_ids().cloned().collect::<Vec<_>>(), [id("W1AW"), id("VK2DOT")]);
+        let listed: Vec<(station::Id, usize)> = engine
+            .partners(&store)
+            .unwrap()
+            .into_iter()
+            .map(|(id, partner)| (id, partner.queued))
+            .collect();
+        assert_eq!(listed, [(id("W1AW"), 0), (id("VK2DOT"), 0)]);
+        assert_eq!(engine.partner(&store, &id("K1ABC")).unwrap(), None);
     }
 
     #[test]

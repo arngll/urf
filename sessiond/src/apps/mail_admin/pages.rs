@@ -122,6 +122,23 @@ pub struct MsgListEntry {
     pub is_held: bool,
 }
 
+fn pager(page_num: usize, total_pages: usize, filter: &str) -> Markup {
+    html! {
+        @if total_pages > 1 {
+            p {
+                @if page_num > 1 {
+                    a href=(format!("/mail-admin/msgs?page={}&filter={}", page_num - 1, filter)) { "Prev" }
+                    " "
+                }
+                "Page " (page_num) " of " (total_pages) " "
+                @if page_num < total_pages {
+                    a href=(format!("/mail-admin/msgs?page={}&filter={}", page_num + 1, filter)) { "Next" }
+                }
+            }
+        }
+    }
+}
+
 /// Message list page.
 pub fn page_msg_list(
     bbs_id: &str,
@@ -140,18 +157,7 @@ pub fn page_msg_list(
             input type="submit" value="Filter";
             " " a href="/mail-admin/msgs" { "Clear" }
         }
-        @if total_pages > 1 {
-            p {
-                @if page_num > 1 {
-                    a href=(format!("/mail-admin/msgs?page={}&filter={}", page_num - 1, filter)) { "Prev" }
-                    " "
-                }
-                "Page " (page_num) " of " (total_pages) " "
-                @if page_num < total_pages {
-                    a href=(format!("/mail-admin/msgs?page={}&filter={}", page_num + 1, filter)) { "Next" }
-                }
-            }
-        }
+        (pager(page_num, total_pages, filter))
         table {
             tr { th { "ID" } th { "Type" } th { "Status" } th { "From" } th { "To" } th { "Subject" } th { "Size" } th { "Created" } }
             @if messages.is_empty() {
@@ -172,18 +178,7 @@ pub fn page_msg_list(
                 }
             }
         }
-        @if total_pages > 1 {
-            p {
-                @if page_num > 1 {
-                    a href=(format!("/mail-admin/msgs?page={}&filter={}", page_num - 1, filter)) { "Prev" }
-                    " "
-                }
-                "Page " (page_num) " of " (total_pages) " "
-                @if page_num < total_pages {
-                    a href=(format!("/mail-admin/msgs?page={}&filter={}", page_num + 1, filter)) { "Next" }
-                }
-            }
-        }
+        (pager(page_num, total_pages, filter))
     };
     mail_page("Messages", bbs_id, body)
 }

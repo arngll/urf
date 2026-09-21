@@ -8,11 +8,13 @@
 
 use tokio::sync::{mpsc, oneshot};
 
+use crate::mail::engine::Partner;
 use crate::mail::fbb::proposal::{Disposition, Proposal};
 use crate::mail::fbb::sid::Offer;
 use crate::mail::{Delivery, HousekeepingResult, Rejection};
+use crate::store::StoreError;
 use crate::types::fwd_history::Outcome;
-use crate::types::{config::ForwardRemoteConfig, message, station};
+use crate::types::{message, station};
 
 /// Channel capacity for forward commands.
 pub(crate) const FORWARD_CMD_CAPACITY: usize = 64;
@@ -44,17 +46,12 @@ pub enum ForwardCommand {
     RunHousekeeping {
         reply: oneshot::Sender<HousekeepingResult>,
     },
-    /// Query the number of configured remotes.
-    QueryRemoteCount {
-        reply: oneshot::Sender<usize>,
+    Partners {
+        reply: oneshot::Sender<Result<Vec<(station::Id, Partner)>, StoreError>>,
     },
-    /// Query remote IDs and their configs.
-    QueryRemotes {
-        reply: oneshot::Sender<Vec<(station::Id, ForwardRemoteConfig)>>,
-    },
-    /// Query per-remote queue counts.
-    QueryFwdQueueCounts {
-        reply: oneshot::Sender<std::collections::HashMap<station::Id, usize>>,
+    Partner {
+        remote: station::Id,
+        reply: oneshot::Sender<Result<Option<Partner>, StoreError>>,
     },
     Reached {
         remote: station::Id,
@@ -151,24 +148,22 @@ impl ForwardHandle {
         reply_rx.await.map_err(|_| ForwardError::Gone)
     }
 
-    /// Query the number of configured remotes.
-    pub async fn remote_count(&self) -> Result<usize, ForwardError> {
+    pub async fn partners(&self) -> Result<Vec<(station::Id, Partner)>, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
-            .send(ForwardCommand::QueryRemoteCount { reply: reply_tx })
+            .send(ForwardCommand::Partners { reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
-        reply_rx.await.map_err(|_| ForwardError::Gone)
+        Ok(reply_rx.await.map_err(|_| ForwardError::Gone)??)
     }
 
-    /// Query all remote IDs and their configs.
-    pub async fn remotes(&self) -> Result<Vec<(station::Id, ForwardRemoteConfig)>, ForwardError> {
+    pub async fn partner(&self, remote: &station::Id) -> Result<Option<Partner>, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
-            .send(ForwardCommand::QueryRemotes { reply: reply_tx })
+            .send(ForwardCommand::Partner { remote: remote.clone(), reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
-        reply_rx.await.map_err(|_| ForwardError::Gone)
+        Ok(reply_rx.await.map_err(|_| ForwardError::Gone)??)
     }
 
     pub async fn reached(&self, remote: &station::Id) -> Result<(), ForwardError> {
@@ -207,18 +202,6 @@ impl ForwardHandle {
             .map_err(|_| ForwardError::Gone)?;
         reply_rx.await.map_err(|_| ForwardError::Gone)
     }
-
-    /// Query per-remote queue counts.
-    pub async fn fwd_queue_counts(
-        &self,
-    ) -> Result<std::collections::HashMap<station::Id, usize>, ForwardError> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(ForwardCommand::QueryFwdQueueCounts { reply: reply_tx })
-            .await
-            .map_err(|_| ForwardError::Gone)?;
-        reply_rx.await.map_err(|_| ForwardError::Gone)
-    }
 }
 
 /// The forward task is no longer running.
@@ -233,6 +216,13 @@ pub enum ForwardError {
     Gone,
     /// The task rejected the operation (e.g. duplicate BID).
     Rejected(Rejection),
+    Store(StoreError),
+}
+
+impl From<StoreError> for ForwardError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
 }
 
 impl std::fmt::Display for ForwardError {
@@ -240,6 +230,7 @@ impl std::fmt::Display for ForwardError {
         match self {
             Self::Gone => f.write_str("forward task gone"),
             Self::Rejected(reason) => write!(f, "forward: {reason}"),
+            Self::Store(e) => write!(f, "forward: {e}"),
         }
     }
 }
@@ -255,7 +246,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(1);
         let handle = ForwardHandle::new(tx);
         drop(rx);
-        let err = handle.remote_count().await.unwrap_err();
+        let err = handle.partners().await.unwrap_err();
         assert!(matches!(err, ForwardError::Gone), "expected ForwardError::Gone, got: {err:?}");
     }
 

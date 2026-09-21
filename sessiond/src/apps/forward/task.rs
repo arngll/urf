@@ -195,22 +195,11 @@ impl ForwardTask {
                 let result = self.engine.run_housekeeping(&self.messages, &self.hk_config, now);
                 let _ = reply.send(result);
             }
-            ForwardCommand::QueryRemoteCount { reply } => {
-                let _ = reply.send(self.engine.remote_count());
+            ForwardCommand::Partners { reply } => {
+                let _ = reply.send(self.engine.partners(&self.messages));
             }
-            ForwardCommand::QueryRemotes { reply } => {
-                let remotes: Vec<_> = self
-                    .engine
-                    .remote_ids()
-                    .filter_map(|id| {
-                        self.engine.remote_config(id).map(|cfg| (id.clone(), cfg.clone()))
-                    })
-                    .collect();
-                let _ = reply.send(remotes);
-            }
-            ForwardCommand::QueryFwdQueueCounts { reply } => {
-                let counts = self.engine.fwd_queue_counts(&self.messages);
-                let _ = reply.send(counts);
+            ForwardCommand::Partner { remote, reply } => {
+                let _ = reply.send(self.engine.partner(&self.messages, &remote));
             }
             ForwardCommand::Reached { remote } => {
                 self.engine.reached(&remote, Timestamp::now());
@@ -650,7 +639,7 @@ mod tests {
 
         fwd_handle.confirm_sent(msg_id, w1aw.clone()).await.unwrap();
         // Send a round-trip query to ensure the fire-and-forget has been processed.
-        let _ = fwd_handle.remote_count().await;
+        let _ = fwd_handle.partners().await;
 
         assert!(messages.pending_for_remote(&w1aw).unwrap().is_empty());
         cancel.cancel();

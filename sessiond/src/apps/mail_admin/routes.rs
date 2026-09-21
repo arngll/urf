@@ -10,28 +10,61 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
-use maud::PreEscaped;
+use maud::{Markup, html};
 use serde::Deserialize;
 
+use crate::core::services::forward::ForwardError;
+use crate::identity;
+use crate::mail::engine::Partner;
 use crate::store::StoreError;
 
 use crate::apps::http::HttpState;
-use crate::types::message;
+use crate::types::{message, station};
 
 use crate::apps::http::auth::SysopAuth;
 
 use super::pages;
 
-/// Map a store query result into a Response, mapping store errors to 500.
-fn store_query_response(result: Result<String, StoreError>) -> Response {
-    match result {
-        Ok(html) => PreEscaped(html).into_response(),
-        Err(e) => {
-            log::error!("store error: {e}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+#[derive(Debug, thiserror::Error)]
+enum Error {
+    #[error("store: {0}")]
+    Store(#[from] StoreError),
+    #[error("{0}")]
+    Forward(#[from] ForwardError),
+    #[error("{0}")]
+    Identity(#[from] identity::Error),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    #[error("{what} not found")]
+    NotFound { what: String, back: &'static str },
+}
+
+impl Error {
+    fn not_found(what: impl std::fmt::Display, back: &'static str) -> Self {
+        Self::NotFound { what: what.to_string(), back }
+    }
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        match &self {
+            Self::NotFound { what, back } => (
+                StatusCode::NOT_FOUND,
+                html! {
+                    h2 { (what) " not found" }
+                    a href=(back) { "Back" }
+                },
+            )
+                .into_response(),
+            Self::Store(_) | Self::Forward(_) | Self::Identity(_) | Self::Io(_) => {
+                log::error!("mail admin: {self}");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
         }
     }
 }
+
+type Page = Result<Markup, Error>;
 
 /// The callsign the BBS answers to, for page headings.
 ///
@@ -75,36 +108,27 @@ pub fn mail_admin_router(state: HttpState) -> Router {
         .with_state(state)
 }
 
-async fn handle_index(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
-    let bbs_id = bbs_id(&state);
-    store_query_response((|| -> Result<String, StoreError> {
-        let msg_count = state.stores.messages.message_count()?;
-        let user_count = state.stores.profiles.profile_count()?;
-        Ok(pages::page_index(&bbs_id, msg_count, user_count).into_string())
-    })())
+async fn handle_index(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
+    let msg_count = state.stores.messages.message_count()?;
+    let user_count = state.stores.profiles.profile_count()?;
+    Ok(pages::page_index(&bbs_id(&state), msg_count, user_count))
 }
 
-async fn handle_status(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
-    let fwd_queues: Vec<(crate::types::station::Id, usize)> = match state.services.forward.as_ref()
-    {
-        Some(fwd) => {
-            let mut waiting: Vec<_> =
-                fwd.fwd_queue_counts().await.unwrap_or_default().into_iter().collect();
-            waiting.sort_by_key(|(id, _)| id.to_string());
-            waiting
-        }
+async fn partners(state: &HttpState) -> Result<Vec<(station::Id, Partner)>, Error> {
+    let mut partners = match &state.services.forward {
+        Some(fwd) => fwd.partners().await?,
         None => Vec::new(),
     };
-    let fwd_count = match state.services.forward.as_ref() {
-        Some(fwd) => fwd.remote_count().await.unwrap_or(0),
-        None => 0,
-    };
+    partners.sort_by_key(|(id, _)| id.to_string());
+    Ok(partners)
+}
 
-    let bbs_id = bbs_id(&state);
-    store_query_response((|| -> Result<String, StoreError> {
-        let msg_count = state.stores.messages.message_count()?;
-        Ok(pages::page_status(&bbs_id, msg_count, fwd_count, &fwd_queues).into_string())
-    })())
+async fn handle_status(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
+    let partners = partners(&state).await?;
+    let fwd_queues: Vec<(station::Id, usize)> =
+        partners.iter().map(|(id, partner)| (id.clone(), partner.queued)).collect();
+    let msg_count = state.stores.messages.message_count()?;
+    Ok(pages::page_status(&bbs_id(&state), msg_count, partners.len(), &fwd_queues))
 }
 
 fn mail_data_dir(state: &HttpState) -> &std::path::Path {
@@ -127,97 +151,96 @@ async fn handle_msg_list(
     _auth: SysopAuth,
     State(state): State<HttpState>,
     Query(params): Query<MsgListQuery>,
-) -> Response {
+) -> Page {
     let page_num = params.page.max(1);
     let filter = params.filter;
-    let bbs_id = bbs_id(&state);
-    store_query_response((|| -> Result<String, StoreError> {
-        let all = state.stores.messages.all_headers()?;
-        let page_size = 50usize;
-        let filtered: Vec<_> = all
+    let all = state.stores.messages.all_headers()?;
+    let page_size = 50usize;
+    let wanted = filter.to_uppercase();
+    let filtered: Vec<_> = all
+        .iter()
+        .rev()
+        .filter(|h| {
+            wanted.is_empty()
+                || h.from.to_uppercase().contains(&wanted)
+                || h.to.to_uppercase().contains(&wanted)
+                || h.bid.to_uppercase().contains(&wanted)
+                || h.subject.to_uppercase().contains(&wanted)
+        })
+        .collect();
+    let total = filtered.len();
+    let skip = (page_num - 1) * page_size;
+    let entries: Vec<pages::MsgListEntry> = filtered
+        .iter()
+        .skip(skip)
+        .take(page_size)
+        .map(|h| pages::MsgListEntry {
+            id: h.id.into(),
+            msg_type: format!("{}", h.msg_type),
+            status: format!("{}", h.status()),
+            from: h.from.clone(),
+            to: h.to.clone(),
+            subject: h.subject.clone(),
+            size: h.body_length,
+            created: format_datetime(h.created),
+            is_killed: h.killed,
+            is_held: h.held,
+        })
+        .collect();
+    Ok(pages::page_msg_list(&bbs_id(&state), &entries, total, page_num, page_size, &filter))
+}
+
+fn header(state: &HttpState, msg_id: message::Id) -> Result<message::Header, Error> {
+    state
+        .stores
+        .messages
+        .get_header(msg_id)?
+        .ok_or_else(|| Error::not_found(format!("Message {msg_id}"), "/mail-admin/msgs"))
+}
+
+fn msg_detail(state: &HttpState, msg_id: message::Id) -> Result<pages::MsgDetail, Error> {
+    let header = header(state, msg_id)?;
+    let body = state.stores.messages.read_body(msg_id)?;
+    Ok(pages::MsgDetail {
+        id: header.id.into(),
+        msg_type: format!("{}", header.msg_type),
+        status: format!("{}", header.status()),
+        from: header.from,
+        to: header.to,
+        at: header.at,
+        bid: header.bid,
+        subject: header.subject,
+        size: header.body_length,
+        created: format_datetime(header.created),
+        body,
+        attachments: header
+            .attachments
             .iter()
-            .rev()
-            .filter(|h| {
-                if filter.is_empty() {
-                    true
-                } else {
-                    let f = filter.to_uppercase();
-                    h.from.to_uppercase().contains(&f)
-                        || h.to.to_uppercase().contains(&f)
-                        || h.bid.to_uppercase().contains(&f)
-                        || h.subject.to_uppercase().contains(&f)
-                }
-            })
-            .collect();
-        let total = filtered.len();
-        let skip = (page_num - 1) * page_size;
-        let entries: Vec<pages::MsgListEntry> = filtered
-            .iter()
-            .skip(skip)
-            .take(page_size)
-            .map(|h| pages::MsgListEntry {
-                id: h.id.into(),
-                msg_type: format!("{}", h.msg_type),
-                status: format!("{}", h.status()),
-                from: h.from.clone(),
-                to: h.to.clone(),
-                subject: h.subject.clone(),
-                size: h.body_length,
-                created: format_datetime(h.created),
-                is_killed: h.killed,
-                is_held: h.held,
-            })
-            .collect();
-        Ok(pages::page_msg_list(&bbs_id, &entries, total, page_num, page_size, &filter)
-            .into_string())
-    })())
+            .enumerate()
+            .map(|(i, a)| (i, a.name.clone(), a.size))
+            .collect(),
+    })
 }
 
 async fn handle_msg_detail(
     _auth: SysopAuth,
     State(state): State<HttpState>,
     Path(msg_id): Path<message::Id>,
-) -> Response {
-    let bbs_id = bbs_id(&state);
-    store_query_response((|| -> Result<String, StoreError> {
-        let header = match state.stores.messages.get_header(msg_id)? {
-            Some(h) => h,
-            None => {
-                return Ok(maud::html! {
-                    h2 { "Message " (msg_id) " Not Found" }
-                    a href="/mail-admin/msgs" { "Back" }
-                }
-                .into_string());
-            }
-        };
-        let body = state.stores.messages.read_body(msg_id)?;
-        let attachments: Vec<(usize, String, usize)> = header
-            .attachments
-            .iter()
-            .enumerate()
-            .map(|(i, a)| (i, a.name.clone(), a.size))
-            .collect();
-        let msg = pages::MsgDetail {
-            id: header.id.into(),
-            msg_type: format!("{}", header.msg_type),
-            status: format!("{}", header.status()),
-            from: header.from.clone(),
-            to: header.to.clone(),
-            at: header.at.clone(),
-            bid: header.bid.clone(),
-            subject: header.subject.clone(),
-            size: header.body_length,
-            created: format_datetime(header.created),
-            body,
-            attachments,
-        };
-        Ok(pages::page_msg_detail(&bbs_id, &msg).into_string())
-    })())
+) -> Page {
+    Ok(pages::page_msg_detail(&bbs_id(&state), &msg_detail(&state, msg_id)?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Action {
+    Kill,
+    Hold,
+    Unhold,
 }
 
 #[derive(Deserialize)]
 struct MsgActionForm {
-    action: String,
+    action: Action,
 }
 
 async fn handle_msg_action(
@@ -225,57 +248,13 @@ async fn handle_msg_action(
     State(state): State<HttpState>,
     Path(msg_id): Path<message::Id>,
     axum::Form(form): axum::Form<MsgActionForm>,
-) -> Response {
-    match form.action.as_str() {
-        "kill" => {
-            if let Err(e) = state.stores.messages.kill_message(msg_id) {
-                log::error!("kill_message({msg_id}): {e}");
-            }
-        }
-        "hold" => {
-            if let Err(e) = state.stores.messages.hold_message(msg_id) {
-                log::error!("hold_message({msg_id}): {e}");
-            }
-        }
-        "unhold" => {
-            if let Err(e) = state.stores.messages.unhold_message(msg_id) {
-                log::error!("unhold_message({msg_id}): {e}");
-            }
-        }
-        _ => {}
+) -> Page {
+    match form.action {
+        Action::Kill => state.stores.messages.kill_message(msg_id)?,
+        Action::Hold => state.stores.messages.hold_message(msg_id)?,
+        Action::Unhold => state.stores.messages.unhold_message(msg_id)?,
     }
-    // Redirect back to message detail
-    let bbs_id = bbs_id(&state);
-    store_query_response((|| -> Result<String, StoreError> {
-        let header = match state.stores.messages.get_header(msg_id)? {
-            Some(h) => h,
-            None => {
-                return Ok(pages::page_saved("Message action", &bbs_id).into_string());
-            }
-        };
-        let body = state.stores.messages.read_body(msg_id)?;
-        let attachments: Vec<(usize, String, usize)> = header
-            .attachments
-            .iter()
-            .enumerate()
-            .map(|(i, a)| (i, a.name.clone(), a.size))
-            .collect();
-        let msg = pages::MsgDetail {
-            id: header.id.into(),
-            msg_type: format!("{}", header.msg_type),
-            status: format!("{}", header.status()),
-            from: header.from.clone(),
-            to: header.to.clone(),
-            at: header.at.clone(),
-            bid: header.bid.clone(),
-            subject: header.subject.clone(),
-            size: header.body_length,
-            created: format_datetime(header.created),
-            body,
-            attachments,
-        };
-        Ok(pages::page_msg_detail(&bbs_id, &msg).into_string())
-    })())
+    Ok(pages::page_msg_detail(&bbs_id(&state), &msg_detail(&state, msg_id)?))
 }
 
 /// Download message as text file.
@@ -283,41 +262,27 @@ async fn handle_msg_download(
     _auth: SysopAuth,
     State(state): State<HttpState>,
     Path(msg_id): Path<message::Id>,
-) -> Response {
-    let result: Result<Option<String>, StoreError> = (|| {
-        let header = match state.stores.messages.get_header(msg_id)? {
-            Some(h) => h,
-            None => return Ok(None),
-        };
-        let body = state.stores.messages.read_body(msg_id)?;
-        Ok(Some(format!(
-            "From: {}\nTo: {}\nSubject: {}\nDate: {}\nType: {}\nStatus: {}\n\n{}",
-            header.from,
-            header.to,
-            header.subject,
-            format_datetime(header.created),
-            header.msg_type,
-            header.status(),
-            body,
-        )))
-    })();
-
-    let text = match result {
-        Ok(Some(t)) => t,
-        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
-        Err(e) => {
-            log::error!("store error: {e}");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
-    Response::builder()
+) -> Result<Response, Error> {
+    let header = header(&state, msg_id)?;
+    let body = state.stores.messages.read_body(msg_id)?;
+    let text = format!(
+        "From: {}\nTo: {}\nSubject: {}\nDate: {}\nType: {}\nStatus: {}\n\n{}",
+        header.from,
+        header.to,
+        header.subject,
+        format_datetime(header.created),
+        header.msg_type,
+        header.status(),
+        body,
+    );
+    Ok(Response::builder()
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .header(
             header::CONTENT_DISPOSITION,
             format!("attachment; filename=\"SavedMsg{msg_id:05}.txt\""),
         )
         .body(axum::body::Body::from(text))
-        .unwrap()
+        .unwrap())
 }
 
 /// Download attachment.
@@ -325,89 +290,64 @@ async fn handle_msg_attachment(
     _auth: SysopAuth,
     State(state): State<HttpState>,
     Path((msg_id, idx)): Path<(message::Id, usize)>,
-) -> Response {
-    // Get attachment name and data directly from the store.
-    let result: Result<(String, Vec<u8>), StoreError> = (|| {
-        let name = state
-            .stores
-            .messages
-            .get_header(msg_id)?
-            .and_then(|h| h.attachments.get(idx).map(|a| a.name.clone()))
-            .unwrap_or_else(|| format!("attachment_{idx}.bin"));
-        let data = state.stores.messages.read_attachment(msg_id, idx)?;
-        Ok((name, data))
-    })();
-
-    let (name, data) = match result {
-        Ok(pair) => pair,
-        Err(e) => {
-            log::error!("store error: {e}");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
+) -> Result<Response, Error> {
+    let header = header(&state, msg_id)?;
+    let Some(attachment) = header.attachments.get(idx) else {
+        return Err(Error::not_found(
+            format!("Attachment {idx} of message {msg_id}"),
+            "/mail-admin/msgs",
+        ));
     };
-
-    if data.is_empty() {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    Response::builder()
+    let data = state.stores.messages.read_attachment(msg_id, idx)?;
+    Ok(Response::builder()
         .header(header::CONTENT_TYPE, "application/octet-stream")
-        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{}\"", attachment.name),
+        )
         .body(axum::body::Body::from(data))
-        .unwrap()
+        .unwrap())
 }
 
-async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
-    let bbs_id = bbs_id(&state);
-    store_query_response((|| -> Result<String, StoreError> {
-        let profiles = state.stores.profiles.all_profiles()?;
-        let mut users: Vec<pages::UserListEntry> = profiles
-            .into_iter()
-            .map(|p| pages::UserListEntry {
-                call: p.call.to_string(),
-                name: p.name.clone(),
-                homebbs: p.homebbs.clone(),
-                last_connected: format_datetime(p.last_connected),
-            })
-            .collect();
-        users.sort_by(|a, b| a.call.cmp(&b.call));
-        Ok(pages::page_user_list(&bbs_id, &users).into_string())
-    })())
+async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
+    let profiles = state.stores.profiles.all_profiles()?;
+    let mut users: Vec<pages::UserListEntry> = profiles
+        .into_iter()
+        .map(|p| pages::UserListEntry {
+            call: p.call.to_string(),
+            name: p.name,
+            homebbs: p.homebbs,
+            last_connected: format_datetime(p.last_connected),
+        })
+        .collect();
+    users.sort_by(|a, b| a.call.cmp(&b.call));
+    Ok(pages::page_user_list(&bbs_id(&state), &users))
 }
 
 async fn handle_user_detail(
     _auth: SysopAuth,
     State(state): State<HttpState>,
-    Path(call): Path<String>,
-) -> Response {
-    let bbs_id = bbs_id(&state);
-    let Ok(operator) = crate::types::station::Callsign::new(&call) else {
-        return store_query_response(Ok(String::new()));
-    };
+    Path(operator): Path<station::Callsign>,
+) -> Page {
     let sysop = state.auth.is_sysop(&operator).await;
-    store_query_response((|| -> Result<String, StoreError> {
-        match state.stores.profiles.get(&operator)? {
-            Some(p) => {
-                let user = pages::UserDetail {
-                    call: p.call.to_string(),
-                    name: p.name.clone(),
-                    homebbs: p.homebbs.clone(),
-                    qth: p.qth.clone(),
-                    zip: p.zip.clone(),
-                    page_len: p.page_len,
-                    is_sysop: sysop,
-                    is_expert: p.expert,
-                    last_connected: format_datetime(p.last_connected),
-                    last_listed: p.last_listed,
-                };
-                Ok(pages::page_user_detail(&bbs_id, &user).into_string())
-            }
-            None => Ok(maud::html! {
-                h2 { "User " (call) " Not Found" }
-                a href="/mail-admin/users" { "Back" }
-            }
-            .into_string()),
-        }
-    })())
+    let p = state
+        .stores
+        .profiles
+        .get(&operator)?
+        .ok_or_else(|| Error::not_found(format!("User {operator}"), "/mail-admin/users"))?;
+    let user = pages::UserDetail {
+        call: p.call.to_string(),
+        name: p.name,
+        homebbs: p.homebbs,
+        qth: p.qth,
+        zip: p.zip,
+        page_len: p.page_len,
+        is_sysop: sysop,
+        is_expert: p.expert,
+        last_connected: format_datetime(p.last_connected),
+        last_listed: p.last_listed,
+    };
+    Ok(pages::page_user_detail(&bbs_id(&state), &user))
 }
 
 #[derive(Deserialize)]
@@ -429,170 +369,119 @@ struct UserSaveForm {
 async fn handle_user_save(
     _auth: SysopAuth,
     State(state): State<HttpState>,
-    Path(call): Path<String>,
+    Path(operator): Path<station::Callsign>,
     axum::Form(form): axum::Form<UserSaveForm>,
-) -> Response {
-    let Ok(operator) = crate::types::station::Callsign::new(&call) else {
-        return store_query_response(Ok(String::new()));
-    };
+) -> Page {
     let now = jiff::Timestamp::now();
-    if let Ok(mut p) = state.stores.profiles.get_or_create(&operator, now) {
-        p.name = form.name.clone();
-        p.homebbs = form.homebbs.clone();
-        p.qth = form.qth.clone();
-        p.zip = form.zip.clone();
-        p.page_len = form.page_len;
-        p.last_listed = form.last_listed;
-
-        p.expert = form.expert.is_some();
-        let _ = state.stores.profiles.put(p);
-    }
-    let sysop = if form.sysop.is_some() {
-        state.auth.grant(&operator, crate::identity::Role::Sysop).await
+    let mut p = state.stores.profiles.get_or_create(&operator, now)?;
+    p.name = form.name;
+    p.homebbs = form.homebbs;
+    p.qth = form.qth;
+    p.zip = form.zip;
+    p.page_len = form.page_len;
+    p.last_listed = form.last_listed;
+    p.expert = form.expert.is_some();
+    state.stores.profiles.put(p)?;
+    if form.sysop.is_some() {
+        state.auth.grant(&operator, identity::Role::Sysop).await?;
     } else {
-        state.auth.revoke(&operator, crate::identity::Role::Sysop).await
-    };
-    if let Err(e) = sysop {
-        log::warn!("mail admin: sysop role for {operator}: {e}");
+        state.auth.revoke(&operator, identity::Role::Sysop).await?;
     }
-    if !form.password.is_empty()
-        && let Err(e) = state.auth.set_password(&operator, &form.password).await
-    {
-        log::warn!("mail admin: password for {operator}: {e}");
+    if !form.password.is_empty() {
+        state.auth.set_password(&operator, &form.password).await?;
     }
-    let bbs_id = bbs_id(&state);
-    PreEscaped(pages::page_saved("User profile", &bbs_id).into_string()).into_response()
+    Ok(pages::page_saved("User profile", &bbs_id(&state)))
 }
 
-async fn handle_fwd_list(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
-    let bbs_id = bbs_id(&state);
-    let remotes = match state.services.forward.as_ref() {
-        Some(fwd) => fwd.remotes().await.unwrap_or_default(),
-        None => Vec::new(),
-    };
-    let queue_counts = match state.services.forward.as_ref() {
-        Some(fwd) => fwd.fwd_queue_counts().await.unwrap_or_default(),
-        None => std::collections::HashMap::new(),
-    };
-    let mut partners = Vec::new();
-    for (id, cfg) in &remotes {
-        let call = id.to_string();
-        let queue_len = queue_counts.get(id).copied().unwrap_or(0);
-        let interval = cfg.fwd_interval;
-        partners.push(pages::FwdPartnerEntry { id: call, queue_len, interval, enabled: true });
-    }
-    let html = pages::page_fwd_list(&bbs_id, &partners).into_string();
-    PreEscaped(html).into_response()
+async fn handle_fwd_list(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
+    let partners: Vec<pages::FwdPartnerEntry> = partners(&state)
+        .await?
+        .into_iter()
+        .map(|(id, partner)| pages::FwdPartnerEntry {
+            id: id.to_string(),
+            queue_len: partner.queued,
+            interval: partner.config.fwd_interval,
+            enabled: partner.config.enabled,
+        })
+        .collect();
+    Ok(pages::page_fwd_list(&bbs_id(&state), &partners))
 }
 
 async fn handle_fwd_detail(
     _auth: SysopAuth,
     State(state): State<HttpState>,
-    Path(call): Path<String>,
-) -> Response {
-    let bbs_id = bbs_id(&state);
-
-    let remotes = match state.services.forward.as_ref() {
-        Some(fwd) => fwd.remotes().await.unwrap_or_default(),
-        None => Vec::new(),
+    Path(remote): Path<station::Id>,
+) -> Page {
+    let partner = match &state.services.forward {
+        Some(fwd) => fwd.partner(&remote).await?,
+        None => None,
     };
-    let queue_counts = match state.services.forward.as_ref() {
-        Some(fwd) => fwd.fwd_queue_counts().await.unwrap_or_default(),
-        None => std::collections::HashMap::new(),
+    let Some(Partner { config: cfg, queued }) = partner else {
+        return Err(Error::not_found(format!("Forward remote {remote}"), "/mail-admin/fwd"));
     };
-    let remote_id = crate::types::station::Id::parse(&call).ok();
-    let cfg =
-        remote_id.as_ref().and_then(|id| remotes.iter().find(|(rid, _)| rid == id).map(|(_, c)| c));
-
-    match cfg {
-        Some(cfg) => {
-            let queue_len =
-                remote_id.as_ref().and_then(|id| queue_counts.get(id).copied()).unwrap_or(0);
-            let detail = pages::FwdPartnerDetail {
-                id: cfg.id.as_ref().map(|id| id.to_string()).unwrap_or_default(),
-                to_calls: cfg.to_calls.join(","),
-                at_calls: cfg.at_calls.join(","),
-                ha_patterns: cfg.ha_patterns.join(","),
-                fwd_interval: cfg.fwd_interval,
-                max_block_size: cfg.max_fbb_block_size,
-                allow_b1: cfg.allow_b1,
-                reverse: cfg.reverse_flag,
-                personal_only: cfg.personal_only,
-                connect_script: cfg.connect_script.join("\n"),
-                queue_len,
-            };
-            let html = pages::page_fwd_detail(&bbs_id, &detail).into_string();
-            PreEscaped(html).into_response()
-        }
-        None => {
-            let html = maud::html! {
-                h2 { "Forward remote " (call) " not found" }
-                a href="/mail-admin/fwd" { "Back" }
-            }
-            .into_string();
-            PreEscaped(html).into_response()
-        }
-    }
+    let detail = pages::FwdPartnerDetail {
+        id: remote.to_string(),
+        to_calls: cfg.to_calls.join(","),
+        at_calls: cfg.at_calls.join(","),
+        ha_patterns: cfg.ha_patterns.join(","),
+        fwd_interval: cfg.fwd_interval,
+        max_block_size: cfg.max_fbb_block_size,
+        allow_b1: cfg.allow_b1,
+        reverse: cfg.reverse_flag,
+        personal_only: cfg.personal_only,
+        connect_script: cfg.connect_script.join("\n"),
+        queue_len: queued,
+    };
+    Ok(pages::page_fwd_detail(&bbs_id(&state), &detail))
 }
 
-async fn handle_wp_list(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
-    let bbs_id = bbs_id(&state);
-    store_query_response((|| -> Result<String, StoreError> {
-        let all_records = state.stores.wp.all_records()?;
-        let mut records: Vec<pages::WpListEntry> = all_records
-            .into_iter()
-            .map(|r| pages::WpListEntry {
-                call: r.callsign.clone(),
-                wp_type: format!("{:?}", r.wp_type),
-                homebbs: r.first_homebbs.clone(),
-                name: r.name.clone(),
-                qth: r.first_qth.clone(),
-                seen_count: r.seen_count,
-            })
-            .collect();
-        records.sort_by(|a, b| a.call.cmp(&b.call));
-        Ok(pages::page_wp_list(&bbs_id, &records).into_string())
-    })())
+async fn handle_wp_list(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
+    let all_records = state.stores.wp.all_records()?;
+    let mut records: Vec<pages::WpListEntry> = all_records
+        .into_iter()
+        .map(|r| pages::WpListEntry {
+            call: r.callsign,
+            wp_type: format!("{:?}", r.wp_type),
+            homebbs: r.first_homebbs,
+            name: r.name,
+            qth: r.first_qth,
+            seen_count: r.seen_count,
+        })
+        .collect();
+    records.sort_by(|a, b| a.call.cmp(&b.call));
+    Ok(pages::page_wp_list(&bbs_id(&state), &records))
 }
 
 async fn handle_wp_detail(
     _auth: SysopAuth,
     State(state): State<HttpState>,
     Path(call): Path<String>,
-) -> Response {
-    let bbs_id = bbs_id(&state);
-    store_query_response((|| -> Result<String, StoreError> {
-        match state.stores.wp.lookup(&call.to_uppercase())? {
-            Some(r) => {
-                let wp = pages::WpDetail {
-                    call: r.callsign.clone(),
-                    wp_type: format!("{:?}", r.wp_type),
-                    first_homebbs: r.first_homebbs.clone(),
-                    second_homebbs: r.second_homebbs.clone(),
-                    name: r.name.clone(),
-                    first_qth: r.first_qth.clone(),
-                    second_qth: r.second_qth.clone(),
-                    first_zip: r.first_zip.clone(),
-                    second_zip: r.second_zip.clone(),
-                    seen_count: r.seen_count,
-                    last_modified: format_timestamp(r.last_modified),
-                    last_seen: format_timestamp(r.last_seen),
-                };
-                Ok(pages::page_wp_detail(&bbs_id, &wp).into_string())
-            }
-            None => Ok(maud::html! {
-                h2 { "WP record " (call) " not found" }
-                a href="/mail-admin/wp" { "Back" }
-            }
-            .into_string()),
-        }
-    })())
+) -> Page {
+    let r = state
+        .stores
+        .wp
+        .lookup(&call.to_uppercase())?
+        .ok_or_else(|| Error::not_found(format!("WP record {call}"), "/mail-admin/wp"))?;
+    let wp = pages::WpDetail {
+        call: r.callsign,
+        wp_type: format!("{:?}", r.wp_type),
+        first_homebbs: r.first_homebbs,
+        second_homebbs: r.second_homebbs,
+        name: r.name,
+        first_qth: r.first_qth,
+        second_qth: r.second_qth,
+        first_zip: r.first_zip,
+        second_zip: r.second_zip,
+        seen_count: r.seen_count,
+        last_modified: format_timestamp(r.last_modified),
+        last_seen: format_timestamp(r.last_seen),
+    };
+    Ok(pages::page_wp_detail(&bbs_id(&state), &wp))
 }
 
-async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
+async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -> Markup {
     let bbs_id = bbs_id(&state);
-    let cfg = state.station.config;
-    let html = match cfg.mail() {
+    match state.station.config.mail() {
         Some(m) => {
             let view = pages::HkConfig {
                 personal_read: m.personal_lifetime_days as u64,
@@ -607,25 +496,26 @@ async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -
                 bid_lifetime: m.bid_lifetime_days as u64,
                 maint_interval: m.maint.as_ref().map(|maint| maint.interval),
             };
-            pages::page_housekeeping(&bbs_id, &view).into_string()
+            pages::page_housekeeping(&bbs_id, &view)
         }
-        None => maud::html! {
+        None => html! {
             h2 { "Mail subsystem is not configured" }
             a href="/mail-admin/" { "Back" }
-        }
-        .into_string(),
-    };
-    PreEscaped(html).into_response()
+        },
+    }
 }
 
 /// Welcome message editor.
 ///
 /// Reads/writes `WelcomeMsg.txt` in the mail data directory.
-async fn handle_welcome(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
-    let bbs_id = bbs_id(&state);
+async fn handle_welcome(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
     let welcome_path = mail_data_dir(&state).join("WelcomeMsg.txt");
-    let welcome = tokio::fs::read_to_string(&welcome_path).await.unwrap_or_default();
-    pages::page_welcome(&bbs_id, &welcome).into_response()
+    let welcome = match tokio::fs::read_to_string(&welcome_path).await {
+        Ok(welcome) => welcome,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(pages::page_welcome(&bbs_id(&state), &welcome))
 }
 
 #[derive(Deserialize)]
@@ -637,13 +527,10 @@ async fn handle_welcome_save(
     _auth: SysopAuth,
     State(state): State<HttpState>,
     axum::Form(form): axum::Form<WelcomeSaveForm>,
-) -> Response {
+) -> Page {
     let welcome_path = mail_data_dir(&state).join("WelcomeMsg.txt");
-    if let Err(e) = tokio::fs::write(&welcome_path, form.welcome.as_bytes()).await {
-        log::error!("Failed to write welcome message to {}: {e}", welcome_path.display());
-    }
-    let bbs_id = bbs_id(&state);
-    pages::page_saved("Welcome message", &bbs_id).into_response()
+    tokio::fs::write(&welcome_path, form.welcome.as_bytes()).await?;
+    Ok(pages::page_saved("Welcome message", &bbs_id(&state)))
 }
 
 /// Format a `Timestamp` into a human-readable date string.
@@ -680,22 +567,33 @@ mod tests {
     }
 
     #[test]
-    fn format_timestamp_real_date() {
-        // 2024-01-15 12:00 UTC = 1705320000
-        let ts = 1705320000u64;
-        let s = format_timestamp(ts);
-        assert!(s.starts_with("2024-01-15"));
-        assert!(s.contains("12:00"));
-    }
-
-    #[test]
     fn format_timestamp_known_date() {
-        // 2024-01-15 11:30 UTC = 1705318200
         assert_eq!(format_timestamp(1_705_318_200), "2024-01-15 11:30");
     }
 
     #[test]
-    fn format_timestamp_never() {
-        assert_eq!(format_timestamp(0), "(never)");
+    fn format_datetime_never_and_known() {
+        assert_eq!(format_datetime(jiff::Timestamp::UNIX_EPOCH), "(never)");
+        assert_eq!(
+            format_datetime(jiff::Timestamp::from_second(1_705_318_200).unwrap()),
+            "2024-01-15 11:30"
+        );
+    }
+
+    #[tokio::test]
+    async fn what_is_not_found_is_a_404_page_with_a_way_back() {
+        let response = Error::not_found("Message 7", "/mail-admin/msgs").into_response();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            std::str::from_utf8(&body).unwrap(),
+            "<h2>Message 7 not found</h2><a href=\"/mail-admin/msgs\">Back</a>"
+        );
+    }
+
+    #[test]
+    fn a_store_failure_is_a_500() {
+        let failed = Error::Store(StoreError::Io(std::io::Error::other("disk full")));
+        assert_eq!(failed.into_response().status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 }
