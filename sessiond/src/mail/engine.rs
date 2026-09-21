@@ -1032,8 +1032,16 @@ mod tests {
             ..Default::default()
         };
 
-        let result = engine.run_housekeeping(&store, &config, ts(100_000));
-        assert!(result.bids_removed > 0 || result.expired > 0);
+        assert_eq!(
+            engine.run_housekeeping(&store, &config, ts(100_000)),
+            HousekeepingResult {
+                expired: 1,
+                purged: 1,
+                bids_removed: 1,
+                old_logs_deleted: 0,
+                non_delivery_reports: 0
+            }
+        );
     }
 
     #[test]
@@ -1123,8 +1131,7 @@ mod tests {
         let w1aw = id("W1AW");
         let queue = engine.build_tx_queue(&w1aw, &store).unwrap();
         assert_eq!(queue.len(), 1);
-        // Auto-generated BID should be "id_from"
-        assert!(queue[0].proposal.bid.contains("N7LEM"));
+        assert_eq!(queue[0].proposal.bid, "1_N7LEM");
     }
 
     // --- Forward display command tests ---

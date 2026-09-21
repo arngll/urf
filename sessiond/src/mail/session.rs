@@ -1002,19 +1002,14 @@ mod tests {
 
     // --- SID exchange ---
 
+    fn our_sid() -> FwdAction {
+        FwdAction::Send(format!("[noded-{}-FHB12D$]\r", env!("CARGO_PKG_VERSION")).into_bytes())
+    }
+
     #[test]
     fn on_connected_sends_sid() {
         let session = AwaitingSid::new_outgoing(&partner(), vec![]);
-        let actions = session.on_connected();
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            FwdAction::Send(data) => {
-                let s = String::from_utf8_lossy(data);
-                assert!(s.starts_with("[noded"));
-                assert!(s.contains("FHB"));
-            }
-            _ => panic!("expected Send"),
-        }
+        assert_eq!(session.on_connected(), vec![our_sid()]);
     }
 
     #[test]
@@ -1036,20 +1031,13 @@ mod tests {
 
     #[test]
     fn sid_exchange_with_proposals() {
-        let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID123", b"Hello world");
-        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
+        let entry = || make_tx_entry(message::Id(1), "VK2DOT", "BID123", b"Hello world");
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry()]);
         session.on_connected();
 
         let phase = LinePhase::AwaitingSid(session);
         let (actions, next) = step_line(phase, "[FBB-7.0.10-FHB$]");
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            FwdAction::Send(data) => {
-                let s = String::from_utf8_lossy(data);
-                assert!(s.contains("FB P N7LEM NOAM VK2DOT"));
-            }
-            _ => panic!("expected Send with proposals"),
-        }
+        assert_eq!(actions, vec![proposed(&[entry()])]);
         assert!(matches!(next, Transition::Line(LinePhase::AwaitingFs(_))));
     }
 
@@ -1203,6 +1191,13 @@ mod tests {
 
     // --- B2 (Winlink) ---
 
+    fn awaiting_fs(transition: Transition) -> AwaitingFs {
+        match transition {
+            Transition::Line(LinePhase::AwaitingFs(af)) => af,
+            other => panic!("expected AwaitingFs, got {other:?}"),
+        }
+    }
+
     #[test]
     fn b2_negotiation_both_support() {
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello");
@@ -1210,56 +1205,25 @@ mod tests {
         session.on_connected();
 
         let (actions, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
-        match next {
-            Transition::Line(LinePhase::AwaitingFs(ref af)) => {
-                assert_eq!(af.transfer, Transfer::Blocks(Bodies::B2));
-            }
-            _ => panic!("expected AwaitingFs"),
-        }
-
-        match &actions[0] {
-            FwdAction::Send(data) => {
-                let s = String::from_utf8_lossy(data);
-                assert!(s.contains("FC EM"), "expected FC proposal, got: {}", s);
-            }
-            _ => panic!("expected Send"),
-        }
+        let af = awaiting_fs(next);
+        assert_eq!(af.transfer, Transfer::Blocks(Bodies::B2));
+        assert!(
+            matches!(af.batch[0].proposal, Proposal::Encapsulated { .. }),
+            "{:?}",
+            af.batch[0].proposal
+        );
+        assert_eq!(actions, vec![proposals_of(&af.batch)]);
     }
 
     #[test]
     fn b2_negotiation_remote_no_b2() {
-        let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello");
-        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
+        let entry = || make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello");
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry()]);
         session.on_connected();
 
         let (actions, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
-        match next {
-            Transition::Line(LinePhase::AwaitingFs(ref af)) => {
-                assert_eq!(af.transfer, Transfer::Blocks(Bodies::B0));
-            }
-            _ => panic!("expected AwaitingFs"),
-        }
-
-        match &actions[0] {
-            FwdAction::Send(data) => {
-                let s = String::from_utf8_lossy(data);
-                assert!(s.contains("FB P"), "expected FB proposal, got: {}", s);
-            }
-            _ => panic!("expected Send"),
-        }
-    }
-
-    #[test]
-    fn b2_sid_advertises_flag_2() {
-        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
-        let actions = session.on_connected();
-        match &actions[0] {
-            FwdAction::Send(data) => {
-                let s = String::from_utf8_lossy(data);
-                assert!(s.contains('2'), "SID should contain '2' flag: {}", s);
-            }
-            _ => panic!("expected Send"),
-        }
+        assert_eq!(awaiting_fs(next).transfer, Transfer::Blocks(Bodies::B0));
+        assert_eq!(actions, vec![proposed(&[entry()])]);
     }
 
     #[test]
@@ -1286,10 +1250,11 @@ mod tests {
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID1", b"Hello B2 message");
         let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
+        let af = awaiting_fs(next);
+        let body = transfer::encode(&af.batch[0].title, &af.batch[0].wire, 0).unwrap();
 
-        let (actions, next) = step_line(expect_line(next), "FS +");
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], FwdAction::Send(_)));
+        let (actions, next) = step_line(LinePhase::AwaitingFs(af), "FS +");
+        assert_eq!(actions, vec![FwdAction::Send(body)]);
 
         let (actions, next) = step_line(expect_line(next), "FF");
         assert_eq!(actions, vec![FwdAction::MarkForwarded { msg_id: message::Id(42) }, fq()]);
@@ -1654,7 +1619,16 @@ mod tests {
     fn proposed(entries: &[TxEntry]) -> FwdAction {
         let proposals: Vec<Proposal> =
             entries.iter().map(|e| Proposal::Message(e.proposal.clone())).collect();
-        let (lines, trailer) = proposal::encode_proposals(&proposals);
+        proposal_lines(&proposals)
+    }
+
+    fn proposals_of(batch: &[Proposed]) -> FwdAction {
+        let proposals: Vec<Proposal> = batch.iter().map(|p| p.proposal.clone()).collect();
+        proposal_lines(&proposals)
+    }
+
+    fn proposal_lines(proposals: &[Proposal]) -> FwdAction {
+        let (lines, trailer) = proposal::encode_proposals(proposals);
         let mut data = String::new();
         for line in lines.iter().chain([&trailer]) {
             data.push_str(line);
@@ -1853,23 +1827,17 @@ mod tests {
         let entry =
             make_tx_entry(message::Id(99), "VK2DOT", "MIX_BID", b"Mixed session test body data");
         let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
-        let connect_actions = session.on_connected();
-        assert_eq!(connect_actions.len(), 1);
+        assert_eq!(session.on_connected(), vec![our_sid()]);
 
         let (sid_actions, next) =
             step_line(LinePhase::AwaitingSid(session), "[RMS Express-1.5.43.0-B2FHIM$]");
-        match &next {
-            Transition::Line(LinePhase::AwaitingFs(af)) => {
-                assert_eq!(af.transfer, Transfer::Blocks(Bodies::B2))
-            }
-            _ => panic!("expected AwaitingFs"),
-        }
-        assert_eq!(sid_actions.len(), 1);
+        let af = awaiting_fs(next);
+        assert_eq!(af.transfer, Transfer::Blocks(Bodies::B2));
+        assert_eq!(sid_actions, vec![proposals_of(&af.batch)]);
+        let body = transfer::encode(&af.batch[0].title, &af.batch[0].wire, 0).unwrap();
 
-        let af = expect_line(next);
-        let (fs_actions, next) = step_line(af, "FS +");
-        assert_eq!(fs_actions.len(), 1);
-        assert!(matches!(fs_actions[0], FwdAction::Send(_)));
+        let (fs_actions, next) = step_line(LinePhase::AwaitingFs(af), "FS +");
+        assert_eq!(fs_actions, vec![FwdAction::Send(body)]);
 
         let (actions, next) = step_line(expect_line(next), "FF");
         assert_eq!(actions, vec![FwdAction::MarkForwarded { msg_id: message::Id(99) }, fq()]);
@@ -2194,9 +2162,7 @@ mod tests {
             }
         }
 
-        assert!(!stored.is_empty(), "should have stored a message");
-        assert_eq!(stored[0].0, "DBID1");
-        assert_eq!(stored[0].1, body);
+        assert_eq!(stored, vec![("DBID1".to_owned(), body.to_vec())]);
     }
 
     #[test]

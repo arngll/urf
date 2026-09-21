@@ -106,14 +106,10 @@ mod tests {
     fn header_beacon_single_message() {
         let headers = vec![make_header(42, Type::Personal, "G8BPQ", "M0ABC", "Test msg")];
         let payload = format_header_beacon(&headers);
-        let text = String::from_utf8(payload).unwrap();
-
-        assert!(text.contains("42"));
-        assert!(text.contains("M0ABC"));
-        assert!(text.contains("G8BPQ"));
-        assert!(text.contains("Test msg"));
-        // Must end with sentinel
-        assert!(text.contains("!!\r"));
+        assert_eq!(
+            String::from_utf8(payload).unwrap(),
+            "42     N    100 M0ABC         G8BPQ  040324 Test msg\r42     !!\r"
+        );
     }
 
     #[test]
@@ -123,21 +119,17 @@ mod tests {
             make_header(20, Type::Bulletin, "C", "D", "Second"),
         ];
         let payload = format_header_beacon(&headers);
-        let text = String::from_utf8(payload).unwrap();
-
-        // Last line should reference id 20
-        let lines: Vec<&str> = text.trim_end().split('\r').collect();
-        let sentinel = lines.last().unwrap();
-        assert!(sentinel.contains("20"));
-        assert!(sentinel.contains("!!"));
+        assert_eq!(
+            String::from_utf8(payload).unwrap(),
+            "10     N    100 B             A      040324 First\r\
+             20     N    100 D             C      040324 Second\r\
+             20     !!\r"
+        );
     }
 
     #[test]
     fn header_beacon_empty_list() {
-        let payload = format_header_beacon(&[]);
-        let text = String::from_utf8(payload).unwrap();
-        assert!(text.contains("0"));
-        assert!(text.contains("!!\r"));
+        assert_eq!(format_header_beacon(&[]), b"0      !!\r");
     }
 
     #[test]
@@ -174,9 +166,9 @@ mod tests {
     fn header_beacon_shows_status_char() {
         let mut hdr = make_header(5, Type::Personal, "A", "B", "Subject");
         hdr.killed = true;
-        let payload = format_header_beacon(&[hdr]);
-        let text = String::from_utf8(payload).unwrap();
-        // Killed status should show 'K'
-        assert!(text.contains(" K "));
+        assert_eq!(
+            String::from_utf8(format_header_beacon(&[hdr])).unwrap(),
+            "5      K    100 B             A      040324 Subject\r5      !!\r"
+        );
     }
 }

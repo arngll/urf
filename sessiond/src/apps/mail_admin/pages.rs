@@ -566,9 +566,9 @@ mod tests {
     #[test]
     fn index_page_contains_counts() {
         let html = page_index("N7LEM-1", 42, 10).into_string();
-        assert!(html.contains("42"));
-        assert!(html.contains("10"));
-        assert!(html.contains("N7LEM-1"));
+        assert!(html.contains("<tr><td>BBS Callsign</td><td>N7LEM-1</td></tr>"), "{html}");
+        assert!(html.contains("<tr><td>Messages</td><td>42</td></tr>"), "{html}");
+        assert!(html.contains("<tr><td>User Profiles</td><td>10</td></tr>"), "{html}");
     }
 
     #[test]
@@ -592,9 +592,13 @@ mod tests {
             is_held: false,
         }];
         let html = page_msg_list("N7LEM", &entries, 1, 1, 50, "").into_string();
-        assert!(html.contains("123"));
-        assert!(html.contains("Test subject"));
-        assert!(html.contains("/mail-admin/msg/123"));
+        assert!(
+            html.contains(
+                "<tr class=\"\"><td><a href=\"/mail-admin/msg/123\">123</a></td><td>P</td><td>N</td>\
+                 <td>N7LEM</td><td>W1AW</td><td>Test subject</td><td>256</td><td>2024-01-01</td></tr>"
+            ),
+            "{html}"
+        );
     }
 
     #[test]
@@ -614,10 +618,16 @@ mod tests {
             attachments: vec![],
         };
         let html = page_msg_detail("N7LEM", &msg).into_string();
-        assert!(html.contains("Kill Message"));
-        assert!(html.contains("Hold"));
-        assert!(html.contains("Unhold"));
-        assert!(html.contains("Message body here"));
+        for action in ["kill", "hold", "unhold"] {
+            assert!(
+                html.contains(&format!(
+                    "<form method=\"post\" action=\"/mail-admin/msg/42/action\" style=\"display:inline\">\
+                     <input type=\"hidden\" name=\"action\" value=\"{action}\">"
+                )),
+                "{html}"
+            );
+        }
+        assert!(html.contains("<pre>Message body here</pre>"), "{html}");
     }
 
     #[test]
@@ -629,9 +639,13 @@ mod tests {
             last_connected: "2024-01-01".into(),
         }];
         let html = page_user_list("N7LEM", &users).into_string();
-        assert!(html.contains("W1AW"));
-        assert!(html.contains("ARRL HQ"));
-        assert!(html.contains("/mail-admin/user/W1AW"));
+        assert!(
+            html.contains(
+                "<tr><td><a href=\"/mail-admin/user/W1AW\">W1AW</a></td><td>ARRL HQ</td>\
+                 <td>W1AW.CT.USA.NOAM</td><td>2024-01-01</td></tr>"
+            ),
+            "{html}"
+        );
     }
 
     #[test]
@@ -664,9 +678,12 @@ mod tests {
             enabled: true,
         }];
         let html = page_fwd_list("N7LEM", &partners).into_string();
-        assert!(html.contains("W1AW"));
-        assert!(html.contains("<td>1h</td>"));
-        assert!(html.contains("5"));
+        assert!(
+            html.contains(
+                "<tr><td><a href=\"/mail-admin/fwd/W1AW\">W1AW</a></td><td>5</td><td>1h</td><td>Yes</td></tr>"
+            ),
+            "{html}"
+        );
     }
 
     #[test]
@@ -685,10 +702,12 @@ mod tests {
             maint_interval: Some(std::time::Duration::from_secs(24 * 3600)),
         };
         let html = page_housekeeping("N7LEM", &hk).into_string();
-        assert!(html.contains("30")); // personal
-        assert!(html.contains("60")); // bid
-        assert!(html.contains("1d")); // maint: 24h = 1d
-        assert!(html.contains("Housekeeping"));
+        assert!(
+            html.contains("<div class=\"field\"><label>Read:</label><span>30</span></div>"),
+            "{html}"
+        );
+        assert!(html.contains("<label>BID Lifetime (days):</label><span>60</span>"), "{html}");
+        assert!(html.contains("<label>Maint Interval:</label><span>1d</span>"), "{html}");
     }
 
     #[test]
@@ -707,7 +726,7 @@ mod tests {
             maint_interval: Some(std::time::Duration::from_secs(5400)),
         };
         let html = page_housekeeping("N7LEM", &hk).into_string();
-        assert!(html.contains("1h 30m"));
+        assert!(html.contains("<label>Maint Interval:</label><span>1h 30m</span>"), "{html}");
     }
 
     #[test]
@@ -726,7 +745,7 @@ mod tests {
             maint_interval: None,
         };
         let html = page_housekeeping("N7LEM", &hk).into_string();
-        assert!(html.contains("(disabled)"));
+        assert!(html.contains("<label>Maint Interval:</label><span>(disabled)</span>"), "{html}");
     }
 
     #[test]
@@ -747,9 +766,13 @@ mod tests {
             seen_count: 3,
         }];
         let html = page_wp_list("N7LEM", &records).into_string();
-        assert!(html.contains("VK2DOT"));
-        assert!(html.contains("Sydney"));
-        assert!(html.contains("/mail-admin/wp/VK2DOT"));
+        assert!(
+            html.contains(
+                "<tr><td><a href=\"/mail-admin/wp/VK2DOT\">VK2DOT</a></td><td>User</td>\
+                 <td>VK2RZA.NSW.AUS.OC</td><td>Dave</td><td>Sydney</td><td>3</td></tr>"
+            ),
+            "{html}"
+        );
     }
 
     #[test]
@@ -769,9 +792,12 @@ mod tests {
             attachments: vec![(0, "doc.txt".into(), 1024)],
         };
         let html = page_msg_detail("N7LEM", &msg).into_string();
-        assert!(html.contains("doc.txt"));
-        assert!(html.contains("1024 bytes"));
-        assert!(html.contains("/mail-admin/msg/10/attachment/0"));
+        assert!(
+            html.contains(
+                "<li><a href=\"/mail-admin/msg/10/attachment/0\">doc.txt</a> (1024 bytes)</li>"
+            ),
+            "{html}"
+        );
     }
 
     #[test]

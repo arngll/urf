@@ -194,9 +194,7 @@ mod tests {
         let mut data = vec![0xFF, 0x00]; // Malformed frame (single byte 0xFF then delimiter)
         data.extend_from_slice(&encode(b"valid"));
         let mut buf = bytes::BytesMut::new();
-        let frames = feed(&mut buf, &data);
-        // The malformed frame may or may not decode; the valid one should always work.
-        assert!(frames.iter().any(|f| f == b"valid"));
+        assert_eq!(feed(&mut buf, &data), vec![b"valid".to_vec()]);
     }
 
     #[test]
