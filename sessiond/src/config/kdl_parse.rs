@@ -741,7 +741,7 @@ fn parse_spawn_service(
     name: &str,
     doc: &KdlDocument,
 ) -> Result<config::services::SpawnServiceConfig, ConfigError> {
-    let (program, args) = parse_command_node(doc)?;
+    let (program, args) = parse_command_node(name, doc)?;
     let address = parse_address_block(doc)?;
     config::services::SpawnServiceConfigBuilder::default()
         .name(name)
@@ -808,20 +808,23 @@ fn parse_gateway_service(
 /// Parse `command "program" "arg1" "arg2"` — first positional arg is the
 /// program, the rest are arguments.
 fn parse_command_node(
+    name: &str,
     doc: &KdlDocument,
 ) -> Result<(std::path::PathBuf, Vec<std::ffi::OsString>), ConfigError> {
     let Some(node) = kdl_node(doc, "command") else {
-        return Ok((std::path::PathBuf::new(), Vec::new()));
+        return Err(ConfigError::Missing(format!("command in spawn \"{name}\"")));
     };
-    let args = node
+    let mut args = node
         .entries()
         .iter()
         .filter(|e| e.name().is_none())
         .map(|e| string_of("command", e.value()))
-        .collect::<Result<Vec<String>, _>>()?;
-    let program = args.first().map(|s| s.into()).unwrap_or_default();
-    let rest = args.into_iter().skip(1).map(std::ffi::OsString::from).collect();
-    Ok((program, rest))
+        .collect::<Result<Vec<String>, _>>()?
+        .into_iter();
+    let Some(program) = args.next() else {
+        return Err(ConfigError::Missing(format!("a program after command in spawn \"{name}\"")));
+    };
+    Ok((program.into(), args.map(std::ffi::OsString::from).collect()))
 }
 
 fn session_interface(
@@ -2428,6 +2431,21 @@ services {
             })
         );
         assert_eq!(accept("station { id \"N7LEM\" }").daemon, None);
+    }
+
+    #[test]
+    fn a_spawn_service_without_a_command_is_refused_by_name() {
+        assert_eq!(
+            parse("services { spawn \"WX\" { address tcp \"*\" 8023 } }").unwrap_err().to_string(),
+            "missing required parameter: command in spawn \"WX\""
+        );
+        assert_eq!(
+            parse("services { spawn \"WX\" { command; address tcp \"*\" 8023 } }")
+                .unwrap_err()
+                .to_string(),
+            "configuration does not match the schema:\n  line 1: \"command\" in services > spawn takes at least 1 value, got 0",
+            "the schema refuses an empty command before the parser sees it"
+        );
     }
 
     #[test]
