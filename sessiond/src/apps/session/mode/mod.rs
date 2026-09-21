@@ -69,25 +69,9 @@ pub enum Next {
     /// FBB B2F mail relay protocol.
     FbbRelay { ours: SidFlags, theirs: SidFlags },
     /// Spawn an external command as a child process with piped stdio.
-    Spawn(SpawnCommand),
+    Spawn(Arc<config::services::SpawnServiceConfig>),
     /// Authenticated Block Transfer Protocol session.
     Abtp,
-}
-
-// ── SpawnCommand ────────────────────────────────────────────────
-
-/// An external program to spawn as a session mode.
-///
-/// The child process receives caller identity via environment
-/// variables and communicates through piped stdin/stdout.  The
-/// session's [`Tty`] bridges bytes between the transport
-/// and the child.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpawnCommand {
-    pub name: config::services::Name,
-    pub program: config::services::Program,
-    /// Command-line arguments.
-    pub args: Vec<std::ffi::OsString>,
 }
 
 impl From<&Next> for crate::core::sessions::Doing {
@@ -434,8 +418,8 @@ impl Maker {
     }
 
     /// Construct a Spawn mode for an external command.
-    pub fn spawn(&self, cmd: &SpawnCommand) -> Box<dyn Mode> {
-        Box::new(spawn::SpawnMode::new(cmd.clone()))
+    pub fn spawn(&self, service: &Arc<config::services::SpawnServiceConfig>) -> Box<dyn Mode> {
+        Box::new(spawn::SpawnMode::new(service.clone()))
     }
 
     pub async fn abtp(&self, state: &State) -> Box<dyn Mode> {
@@ -548,7 +532,7 @@ mod tests {
     use crate::apps::session::mock_io::MockIo;
     use crate::apps::test_helpers::spawn_station;
     use crate::core::sessions::{Origin, SessionRecord};
-    use crate::types::config::services::{Name, Program};
+    use crate::types::config::services::{Name, Program, SpawnServiceConfig};
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -672,11 +656,12 @@ mod tests {
             "call"
         );
         assert_eq!(
-            said(Next::Spawn(SpawnCommand {
+            said(Next::Spawn(Arc::new(SpawnServiceConfig {
                 name: Name::parse("TIP").unwrap(),
                 program: Program::parse("/opt/local/sbin/axpad").unwrap(),
-                args: Vec::new()
-            })),
+                args: Vec::new(),
+                address: Vec::new()
+            }))),
             "TIP",
             "a spawn is known by the name its service was given, not by its program"
         );
@@ -693,11 +678,12 @@ mod tests {
             None
         );
         assert_eq!(
-            Next::Spawn(SpawnCommand {
+            Next::Spawn(Arc::new(SpawnServiceConfig {
                 name: Name::parse("TEST").unwrap(),
                 program: Program::parse("/bin/echo").unwrap(),
-                args: vec!["hello".into()]
-            })
+                args: vec!["hello".into()],
+                address: Vec::new()
+            }))
             .kind(),
             None
         );
@@ -882,11 +868,12 @@ mod tests {
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        let cmd = SpawnCommand {
+        let cmd = Arc::new(SpawnServiceConfig {
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "echo hello".into()],
-        };
+            address: Vec::new(),
+        });
         let mode = cache
             .get_or_create(&Next::Spawn(cmd), &maker, &modes, &state, None, MockIo::new().tty())
             .await;

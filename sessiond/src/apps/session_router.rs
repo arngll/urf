@@ -14,8 +14,8 @@
 use std::sync::Arc;
 
 use crate::apps::radio;
+use crate::apps::session::mode::Next;
 use crate::apps::session::mode::{AppModes, Maker};
-use crate::apps::session::mode::{Next, SpawnCommand};
 use crate::core::session::{Answered, Destinations, Info, Router, Service};
 use crate::core::sessions::{Origin, SessionRecord, Sessions};
 use crate::core::transport::{Address, Protocol};
@@ -195,11 +195,7 @@ fn mode_for(
         Service::Chat => Some(Next::Chat),
         Service::Convers => Some(Next::Convers),
         Service::Abtp => Some(Next::Abtp),
-        Service::Spawn(cfg) => Some(Next::Spawn(SpawnCommand {
-            name: cfg.name.clone(),
-            program: cfg.program.clone(),
-            args: cfg.args.clone(),
-        })),
+        Service::Spawn(cfg) => Some(Next::Spawn(cfg.clone())),
         Service::Gateway(cfg) => Some(Next::Call(match &cfg.call {
             GatewayCall::Ax25 { port, dst, via } => Endpoint::Ax25 {
                 port: Some(port.clone()),

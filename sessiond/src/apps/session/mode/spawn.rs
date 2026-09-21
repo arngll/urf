@@ -15,9 +15,12 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
-use super::{Mode, Next, SpawnCommand};
+use std::sync::Arc;
+
+use super::{Mode, Next};
 use crate::apps::session::State;
 use crate::apps::tty::Tty;
+use crate::types::config::services::SpawnServiceConfig;
 use async_trait::async_trait;
 
 const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -26,21 +29,21 @@ const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 ///
 /// Ephemeral: created fresh for each invocation, never cached.
 pub struct SpawnMode {
-    cmd: SpawnCommand,
+    service: Arc<SpawnServiceConfig>,
 }
 
 impl SpawnMode {
-    /// Create a new spawn mode for the given command.
-    pub fn new(cmd: SpawnCommand) -> Self {
-        Self { cmd }
+    /// Create a new spawn mode for the given service.
+    pub fn new(service: Arc<SpawnServiceConfig>) -> Self {
+        Self { service }
     }
 }
 
 #[async_trait]
 impl Mode for SpawnMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
-        let mut command = Command::new(self.cmd.program.as_path());
-        command.args(&self.cmd.args);
+        let mut command = Command::new(self.service.program.as_path());
+        command.args(&self.service.args);
         for (name, value) in state.environment() {
             command.env(name, value);
         }
@@ -53,7 +56,7 @@ impl Mode for SpawnMode {
         {
             Ok(child) => child,
             Err(e) => {
-                let _ = tty.send(&format!("Failed to spawn {}: {e}\n", self.cmd.program)).await;
+                let _ = tty.send(&format!("Failed to spawn {}: {e}\n", self.service.program)).await;
                 return Some(Next::Node);
             }
         };
@@ -141,11 +144,12 @@ mod tests {
 
     #[tokio::test]
     async fn spawn_echo_returns_output() {
-        let cmd = SpawnCommand {
+        let cmd = Arc::new(SpawnServiceConfig {
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "echo hello".into()],
-        };
+            address: Vec::new(),
+        });
         let mut mode = SpawnMode::new(cmd);
         let mut io = MockIo::new();
         let mut state = test_state();
@@ -159,11 +163,12 @@ mod tests {
 
     #[tokio::test]
     async fn spawn_echoes_the_callsign_env() {
-        let cmd = SpawnCommand {
+        let cmd = Arc::new(SpawnServiceConfig {
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "echo $CALLSIGN".into()],
-        };
+            address: Vec::new(),
+        });
         let mut mode = SpawnMode::new(cmd);
         let mut io = MockIo::new();
         let mut state = test_state();
@@ -199,11 +204,12 @@ mod tests {
         );
 
         let script = "echo \"$CALLSIGN|$NODE|$PROTOCOL|$REMOTE|$PORT|$ROLES|$AUTHENTICATED\"";
-        let mut mode = SpawnMode::new(SpawnCommand {
+        let mut mode = SpawnMode::new(Arc::new(SpawnServiceConfig {
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), script.into()],
-        });
+            address: Vec::new(),
+        }));
         let mut io = MockIo::new();
 
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
@@ -213,11 +219,12 @@ mod tests {
     #[tokio::test]
     async fn a_session_with_no_row_says_only_what_it_knows() {
         let script = "echo \"$CALLSIGN|$NODE|[$PROTOCOL][$REMOTE][$PORT]|[$ROLES]|$AUTHENTICATED\"";
-        let mut mode = SpawnMode::new(SpawnCommand {
+        let mut mode = SpawnMode::new(Arc::new(SpawnServiceConfig {
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), script.into()],
-        });
+            address: Vec::new(),
+        }));
         let mut io = MockIo::new();
         let mut state = test_state();
 
@@ -227,11 +234,12 @@ mod tests {
 
     #[tokio::test]
     async fn spawn_bad_command_returns_error() {
-        let cmd = SpawnCommand {
+        let cmd = Arc::new(SpawnServiceConfig {
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/nonexistent/program").unwrap(),
             args: vec![],
-        };
+            address: Vec::new(),
+        });
         let mut mode = SpawnMode::new(cmd);
         let mut io = MockIo::new();
         let mut state = test_state();
@@ -245,11 +253,12 @@ mod tests {
 
     #[tokio::test]
     async fn spawn_nonzero_exit_reports_status() {
-        let cmd = SpawnCommand {
+        let cmd = Arc::new(SpawnServiceConfig {
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "exit 42".into()],
-        };
+            address: Vec::new(),
+        });
         let mut mode = SpawnMode::new(cmd);
         let mut io = MockIo::new();
         let mut state = test_state();
@@ -264,11 +273,12 @@ mod tests {
     #[tokio::test]
     async fn spawn_reads_input_line() {
         // Shell script that reads a line and echoes it back.
-        let cmd = SpawnCommand {
+        let cmd = Arc::new(SpawnServiceConfig {
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "read LINE && echo \"GOT: $LINE\"".into()],
-        };
+            address: Vec::new(),
+        });
         let mut mode = SpawnMode::new(cmd);
         let mut io = MockIo::with_input(vec!["test input"]);
         let mut state = test_state();
@@ -282,11 +292,12 @@ mod tests {
 
     #[tokio::test]
     async fn the_caller_going_away_ends_a_child_that_would_not() {
-        let cmd = SpawnCommand {
+        let cmd = Arc::new(SpawnServiceConfig {
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "sleep 300".into()],
-        };
+            address: Vec::new(),
+        });
         let mut mode = SpawnMode::new(cmd);
         let mut io = MockIo::with_input(vec![]);
         let mut state = test_state();
