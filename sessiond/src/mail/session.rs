@@ -974,13 +974,17 @@ mod tests {
         );
     }
 
+    fn w1aw() -> ForwardRemoteConfig {
+        ForwardRemoteConfig::new(crate::types::station::Id::parse("W1AW").unwrap())
+    }
+
     fn partner() -> ForwardRemoteConfig {
-        ForwardRemoteConfig { allow_b1: true, allow_b2: true, ..Default::default() }
+        ForwardRemoteConfig { allow_b1: true, allow_b2: true, ..w1aw() }
     }
 
     #[test]
     fn a_forward_session_offers_what_the_partners_block_allows_and_didadit() {
-        let partner = ForwardRemoteConfig { allow_b1: true, ..Default::default() };
+        let partner = ForwardRemoteConfig { allow_b1: true, ..w1aw() };
         let actions = AwaitingSid::new_outgoing(&partner, vec![]).on_connected();
         let sid = format!("[noded-{}-FHB1D$]\r", env!("CARGO_PKG_VERSION"));
         assert_eq!(actions, vec![FwdAction::Send(sid.into_bytes())]);
@@ -2365,9 +2369,8 @@ mod tests {
 
     fn mbl_partner(ctrl_z: bool) -> ForwardRemoteConfig {
         ForwardRemoteConfig {
-            id: Some(crate::types::station::Id::parse("W1AW").unwrap()),
             forwarding: crate::types::config::Forwarding::Mbl { ctrl_z },
-            ..Default::default()
+            ..ForwardRemoteConfig::new(crate::types::station::Id::parse("W1AW").unwrap())
         }
     }
 

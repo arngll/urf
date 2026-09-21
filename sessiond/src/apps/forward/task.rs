@@ -213,7 +213,8 @@ impl ForwardTask {
                 }
             }
             ForwardCommand::Offer { remote, reply } => {
-                let _ = reply.send(self.engine.remote_config(&remote).map(|c| Offer::to(Some(c))));
+                let _ = reply
+                    .send(self.engine.remote_config(&remote).map(|c| Offer::to(Some(c.as_ref()))));
             }
             ForwardCommand::IsPartner { remote, reply } => {
                 let _ = reply.send(self.engine.remote_config(&remote).is_some());
@@ -225,7 +226,7 @@ impl ForwardTask {
     fn spawn_session(&self, remote: &station::Id) {
         // Verify the remote is still configured, and take how it is
         // reached from the same place its callsign comes from.
-        let Some(config) = self.engine.remote_config(remote) else {
+        let Some(config) = self.engine.remote_config(remote).cloned() else {
             log::warn!("Forward: unknown remote {remote}");
             return;
         };
@@ -457,9 +458,8 @@ mod tests {
             crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
-                id: Some(station::Id::parse("W1AW").unwrap()),
                 allow_b2: true,
-                ..Default::default()
+                ..ForwardRemoteConfig::new(station::Id::parse("W1AW").unwrap())
             }],
             "N7LEM".into(),
         );
@@ -493,10 +493,9 @@ mod tests {
             crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
-                id: Some(station::Id::parse("W1AW").unwrap()),
                 fwd_interval: Some(Duration::from_secs(60)),
                 reverse_flag,
-                ..Default::default()
+                ..ForwardRemoteConfig::new(station::Id::parse("W1AW").unwrap())
             }],
             "N7LEM".into(),
         );
@@ -596,9 +595,8 @@ mod tests {
             crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
-                id: Some(station::Id::parse("W1AW").unwrap()),
                 fwd_interval: Some(Duration::from_secs(60)),
-                ..Default::default()
+                ..ForwardRemoteConfig::new(station::Id::parse("W1AW").unwrap())
             }],
             "N7LEM".into(),
         );

@@ -249,7 +249,7 @@ impl TimeBand {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForwardRemoteConfig {
     /// Remote station identifier (required for routing).
-    pub id: Option<station::Id>,
+    pub id: station::Id,
     /// How to reach the partner when it is time to forward.
     pub via: ForwardVia,
     pub abtp: Option<AbtpPartner>,
@@ -291,10 +291,10 @@ pub struct ForwardRemoteConfig {
     pub connect_script: Vec<String>,
 }
 
-impl Default for ForwardRemoteConfig {
-    fn default() -> Self {
+impl ForwardRemoteConfig {
+    pub fn new(id: station::Id) -> Self {
         Self {
-            id: None,
+            id,
             via: ForwardVia::default(),
             forwarding: Forwarding::default(),
             abtp: None,

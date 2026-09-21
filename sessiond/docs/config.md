@@ -356,7 +356,7 @@ and its listeners.  Present, the BBS runs.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.bbs.forward_remote.id` | station ID | required | The partner BBS. |
-| `services.bbs.forward_remote.enabled` | bool | `#true` | `#false` keeps the block but does not forward. |
+| `services.bbs.forward_remote.enabled` | bool | `#true` | `#false` keeps the block: nothing is routed to the partner and the timer does not call it; the partner may still call and is answered. |
 | `services.bbs.forward_remote.to_calls` | list of strings | none | Route messages to these callsigns here. |
 | `services.bbs.forward_remote.at_calls` | list of strings | none | Route messages at these BBSs here. |
 | `services.bbs.forward_remote.ha_patterns` | list of strings | none | Route bulletins whose hierarchical address matches here. |

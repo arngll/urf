@@ -9,6 +9,7 @@
 use jiff::Timestamp;
 use tokio::time::{Duration, Instant, sleep};
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::core::services::forward::{ForwardError, ForwardHandle};
@@ -102,7 +103,7 @@ pub async fn run_forward_session(
     fwd: ForwardHandle,
     remote: station::Id,
     endpoint: Endpoint,
-    partner: ForwardRemoteConfig,
+    partner: Arc<ForwardRemoteConfig>,
     tx_queue: Vec<TxEntry>,
     now: Timestamp,
 ) {
@@ -132,7 +133,7 @@ pub async fn run_forward_session(
 
     // Run connect script if present
     let mut tx_queue = tx_queue;
-    let mut partner = partner;
+    let mut partner = Cow::Borrowed(&*partner);
     let mut idle = None;
     if !partner.connect_script.is_empty() {
         let script =
@@ -145,7 +146,7 @@ pub async fn run_forward_session(
             Ok(flags) => {
                 log::info!("Forward[{remote}]: script completed, flags={flags:?}");
                 if flags.text_forwarding {
-                    partner.forwarding = Forwarding::Mbl { ctrl_z: false };
+                    partner.to_mut().forwarding = Forwarding::Mbl { ctrl_z: false };
                 }
                 idle = flags.idle_time.map(|seconds| Duration::from_secs(seconds.into()));
                 // Apply msg_filter to TX queue
@@ -533,7 +534,7 @@ mod tests {
             read_to_close(&mut partner).await
         });
         let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(
-            &ForwardRemoteConfig::default(),
+            &ForwardRemoteConfig::new(station::Id::parse("VK2DOT").unwrap()),
             vec![],
         ));
 

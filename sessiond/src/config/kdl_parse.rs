@@ -74,14 +74,6 @@ macro_rules! set_usize {
 }
 
 /// Set an `Option<station::Id>` field from KDL if present.
-macro_rules! set_station_id {
-    ($doc:expr, $cfg:expr, $field:ident) => {
-        if let Some(id) = kdl_station_id($doc, stringify!($field))? {
-            $cfg.$field = Some(id);
-        }
-    };
-}
-
 /// Set a `Vec<String>` field from KDL dash-children if present.
 macro_rules! set_string_list {
     ($doc:expr, $cfg:expr, $field:ident) => {
@@ -951,12 +943,13 @@ fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<config::AbtpPartner>, 
 }
 
 fn parse_forward_remote_config(doc: &KdlDocument) -> Result<ForwardRemoteConfig, ConfigError> {
+    let id = kdl_station_id(doc, "id")?
+        .ok_or_else(|| ConfigError::Missing("forward_remote.id".to_string()))?;
     let mut cfg = ForwardRemoteConfig {
         via: parse_forward_via(doc)?,
         abtp: parse_abtp_partner(doc)?,
-        ..Default::default()
+        ..ForwardRemoteConfig::new(id)
     };
-    set_station_id!(doc, cfg, id);
     set_bool!(doc, cfg, enabled);
     set_string_list!(doc, cfg, to_calls);
     set_string_list!(doc, cfg, at_calls);
@@ -1740,7 +1733,7 @@ services {
         );
         let mail = cfg.mail().unwrap();
         assert_eq!(mail.personal_lifetime_days, 60);
-        assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "VK2DOT");
+        assert_eq!(mail.forward_remotes[0].id.to_string(), "VK2DOT");
         assert_eq!(
             mail.address,
             vec![config::services::Address::Ax25 {
@@ -1867,7 +1860,7 @@ services {
         .unwrap();
         assert_eq!(cfg.station.id.to_string(), "N7LEM");
         let mail = cfg.mail().unwrap();
-        assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "VK2DOT");
+        assert_eq!(mail.forward_remotes[0].id.to_string(), "VK2DOT");
     }
 
     fn value_error(kdl: &str) -> String {
@@ -2165,6 +2158,15 @@ station { id "N7LEM" }
     }
 
     #[test]
+    fn a_forward_remote_without_an_id_is_refused() {
+        let doc: KdlDocument = "services { bbs { forward_remote { to_calls { - \"N7LEM\" } } } }\nstation { id \"N7LEM\" }"
+            .parse()
+            .unwrap();
+        let err = parse_station_config(&doc).unwrap_err();
+        assert!(matches!(&err, ConfigError::Missing(key) if key == "forward_remote.id"), "{err}");
+    }
+
+    #[test]
     fn parse_forward_remotes() {
         let doc: KdlDocument = r#"
 services {
@@ -2187,7 +2189,7 @@ station { id "N7LEM" }
         let cfg = parse_station_config(&doc).unwrap();
         let mail = cfg.mail().unwrap();
         assert_eq!(mail.forward_remotes.len(), 1);
-        assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "W1AW");
+        assert_eq!(mail.forward_remotes[0].id.to_string(), "W1AW");
         assert_eq!(mail.forward_remotes[0].to_calls, vec!["N7LEM", "VK2DOT"]);
         assert_eq!(mail.forward_remotes[0].fwd_interval, Some(Duration::from_secs(1800)));
         assert_eq!(mail.forward_remotes[0].rev_fwd_interval, None);

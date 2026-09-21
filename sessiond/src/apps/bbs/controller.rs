@@ -659,10 +659,10 @@ pub(crate) mod tests_support {
         hadr: &crate::store::hadr::Handle,
     ) -> ForwardHandle {
         let remote = crate::types::config::ForwardRemoteConfig {
-            id: Some(crate::types::station::Id::try_from("W1AW").unwrap()),
-            enabled: true,
             to_calls: vec!["W1AW".to_string()],
-            ..Default::default()
+            ..crate::types::config::ForwardRemoteConfig::new(
+                crate::types::station::Id::try_from("W1AW").unwrap(),
+            )
         };
         crate::apps::forward::task::spawn_forward_task(
             crate::mail::ForwardEngine::new(vec![remote], "N7LEM".to_string()),

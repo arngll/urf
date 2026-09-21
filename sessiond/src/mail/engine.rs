@@ -8,6 +8,7 @@
 //! message database via `message::Handle::enqueue_for_remotes` and related
 //! methods.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -34,7 +35,7 @@ pub enum Rejection {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Partner {
-    pub config: ForwardRemoteConfig,
+    pub config: Arc<ForwardRemoteConfig>,
     pub queued: usize,
 }
 
@@ -47,17 +48,16 @@ impl From<StoreError> for Rejection {
     }
 }
 
-struct Schedule {
+struct Scheduled {
+    config: Arc<ForwardRemoteConfig>,
+    /// Countdown timer (decremented each tick, fires at 0).
     timer: Duration,
     reached: Option<Timestamp>,
 }
 
 /// The forwarding engine — manages scheduling and remote configuration.
 pub struct ForwardEngine {
-    /// Forward remote configurations.
-    partners: Vec<ForwardRemoteConfig>,
-    /// Per-remote countdown timers (decremented each tick, fires at 0).
-    schedules: Vec<Schedule>,
+    partners: Vec<Scheduled>,
     /// The routing table: which partner a message goes to.
     routes: routing::Routes,
     /// Message filter configuration for inbound forwarded messages.
@@ -74,14 +74,17 @@ impl ForwardEngine {
         partners: Vec<ForwardRemoteConfig>,
         settings: routing::Settings,
     ) -> Self {
-        let schedules = partners
-            .iter()
-            .map(|p| Schedule { timer: p.fwd_interval.unwrap_or_default(), reached: None })
-            .collect();
         let routes = routing::Routes::new(&partners, settings);
+        let partners = partners
+            .into_iter()
+            .map(|config| Scheduled {
+                timer: config.fwd_interval.unwrap_or_default(),
+                reached: None,
+                config: Arc::new(config),
+            })
+            .collect();
         Self {
             partners,
-            schedules,
             routes,
             filters: MailFilterConfig::default(),
             sysop: crate::mail::sysop::Address::Mailbox,
@@ -115,40 +118,43 @@ impl ForwardEngine {
     /// Called periodically (~60s). Decrements timers, returns station IDs ready to connect.
     pub(crate) fn timer_tick(&mut self, elapsed: Duration, now: Timestamp) -> Vec<station::Id> {
         let mut ready = Vec::new();
-        for (partner, schedule) in self.partners.iter().zip(self.schedules.iter_mut()) {
-            let Some(interval) = partner.fwd_interval else { continue };
-            if schedule.timer > elapsed {
-                schedule.timer -= elapsed;
+        for partner in &mut self.partners {
+            let config = &partner.config;
+            if !config.enabled {
                 continue;
             }
-            schedule.timer = interval;
+            let Some(interval) = config.fwd_interval else { continue };
+            if partner.timer > elapsed {
+                partner.timer -= elapsed;
+                continue;
+            }
+            partner.timer = interval;
             let in_band =
-                partner.fwd_times.is_empty() || partner.fwd_times.iter().any(|b| b.admits(now));
-            if let Some(id) = &partner.id
-                && in_band
-            {
-                ready.push(id.clone());
+                config.fwd_times.is_empty() || config.fwd_times.iter().any(|b| b.admits(now));
+            if in_band {
+                ready.push(config.id.clone());
             }
         }
         ready
     }
 
     pub(crate) fn reverse_due(&self, remote: &station::Id, now: Timestamp) -> bool {
-        let Some(idx) = self.find_remote(remote) else {
+        let Some(partner) = self.find(remote) else {
             return false;
         };
-        let partner = &self.partners[idx];
-        let least = partner.rev_fwd_interval.or(partner.fwd_interval);
-        partner.reverse_flag
-            && match (self.schedules[idx].reached, least) {
+        let config = &partner.config;
+        let least = config.rev_fwd_interval.or(config.fwd_interval);
+        config.enabled
+            && config.reverse_flag
+            && match (partner.reached, least) {
                 (Some(at), Some(least)) => at.checked_add(least).is_ok_and(|due| now >= due),
                 _ => true,
             }
     }
 
     pub(crate) fn reached(&mut self, remote: &station::Id, now: Timestamp) {
-        if let Some(idx) = self.find_remote(remote) {
-            self.schedules[idx].reached = Some(now);
+        if let Some(partner) = self.partners.iter_mut().find(|p| p.config.id == *remote) {
+            partner.reached = Some(now);
         }
     }
 
@@ -388,10 +394,10 @@ impl ForwardEngine {
     ) -> Result<Vec<(station::Id, Partner)>, StoreError> {
         self.partners
             .iter()
-            .filter_map(|config| config.id.as_ref().map(|id| (id, config)))
-            .map(|(id, config)| {
+            .map(|partner| {
+                let id = &partner.config.id;
                 let queued = store.pending_for_remote(id)?.len();
-                Ok((id.clone(), Partner { config: config.clone(), queued }))
+                Ok((id.clone(), Partner { config: partner.config.clone(), queued }))
             })
             .collect()
     }
@@ -401,19 +407,18 @@ impl ForwardEngine {
         store: &message_store::Handle,
         remote: &station::Id,
     ) -> Result<Option<Partner>, StoreError> {
-        let Some(config) = self.remote_config(remote) else { return Ok(None) };
+        let Some(partner) = self.find(remote) else { return Ok(None) };
         let queued = store.pending_for_remote(remote)?.len();
-        Ok(Some(Partner { config: config.clone(), queued }))
+        Ok(Some(Partner { config: partner.config.clone(), queued }))
     }
 
-    /// Find a remote's index by station identifier (internal helper).
-    fn find_remote(&self, id: &station::Id) -> Option<usize> {
-        self.partners.iter().position(|p| p.id.as_ref().is_some_and(|pid| pid == id))
+    fn find(&self, id: &station::Id) -> Option<&Scheduled> {
+        self.partners.iter().find(|p| p.config.id == *id)
     }
 
     /// Get a reference to a remote's configuration.
-    pub(crate) fn remote_config(&self, remote: &station::Id) -> Option<&ForwardRemoteConfig> {
-        self.find_remote(remote).map(|idx| &self.partners[idx])
+    pub(crate) fn remote_config(&self, remote: &station::Id) -> Option<&Arc<ForwardRemoteConfig>> {
+        self.find(remote).map(|partner| &partner.config)
     }
 }
 
@@ -432,10 +437,9 @@ mod tests {
 
     fn make_partner(call: &str, interval_secs: u64) -> ForwardRemoteConfig {
         ForwardRemoteConfig {
-            id: Some(station::Id::parse(call).unwrap()),
             fwd_interval: Some(Duration::from_secs(interval_secs)),
             ha_patterns: vec!["WW".into()],
-            ..Default::default()
+            ..ForwardRemoteConfig::new(station::Id::parse(call).unwrap())
         }
     }
 
@@ -579,6 +583,32 @@ mod tests {
 
         assert!(store.pending_for_remote(&id("W1AW")).unwrap().contains(&msg_id));
         assert!(store.pending_for_remote(&id("VK2DOT")).unwrap().contains(&msg_id));
+    }
+
+    #[test]
+    fn a_disabled_partner_is_neither_called_nor_routed_to_but_still_answered() {
+        let dir = TempDir::new().unwrap();
+        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
+        let partner = ForwardRemoteConfig {
+            enabled: false,
+            to_calls: vec!["VK2DOT".into()],
+            reverse_flag: true,
+            ..make_partner("W1AW", 60)
+        };
+        let mut engine = ForwardEngine::new(vec![partner], "TEST".into());
+
+        assert_eq!(engine.timer_tick(Duration::from_secs(60), ts(0)), Vec::<station::Id>::new());
+        assert!(!engine.reverse_due(&id("W1AW"), ts(1000)));
+        let hdr = make_header(message::Id(0), "VK2DOT", "", message::Type::Personal);
+        let msg_id = store.create_message(hdr, "body").unwrap();
+        let msg = store.get_header(msg_id).unwrap().unwrap();
+        let queued =
+            engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
+        assert_eq!(queued, Vec::<station::Id>::new());
+        assert!(
+            engine.remote_config(&id("W1AW")).is_some(),
+            "a call from the partner is still answered"
+        );
     }
 
     #[test]
@@ -1100,22 +1130,13 @@ mod tests {
     // --- Forward display command tests ---
 
     #[test]
-    fn find_remote_by_id() {
-        let partners = vec![make_partner("W1AW", 60)];
-        let engine = ForwardEngine::new(partners, "TEST".into());
-
-        assert_eq!(engine.find_remote(&id("W1AW")), Some(0));
-        assert_eq!(engine.find_remote(&id("NOBODY")), None);
-    }
-
-    #[test]
     fn remote_config_access() {
         let partners = vec![make_partner("W1AW", 60)];
         let engine = ForwardEngine::new(partners, "TEST".into());
 
         let w1aw = id("W1AW");
         let cfg = engine.remote_config(&w1aw).unwrap();
-        assert!(cfg.id.as_ref().is_some_and(|sid| sid.to_string() == "W1AW"));
+        assert_eq!(cfg.id, w1aw);
         assert!(engine.remote_config(&id("NOBODY")).is_none());
     }
 

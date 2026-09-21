@@ -37,7 +37,10 @@ struct Addressed<'a> {
 
 impl Partner {
     fn of(config: &ForwardRemoteConfig, settings: &Settings) -> Option<Self> {
-        let id = config.id.clone()?;
+        if !config.enabled {
+            return None;
+        }
+        let id = config.id.clone();
         if id.to_string().eq_ignore_ascii_case(&settings.local) {
             return None;
         }
@@ -320,7 +323,7 @@ mod tests {
     }
 
     fn make_partner(call: &str) -> ForwardRemoteConfig {
-        ForwardRemoteConfig { id: Some(station::Id::parse(call).unwrap()), ..Default::default() }
+        ForwardRemoteConfig::new(station::Id::parse(call).unwrap())
     }
 
     struct Prefers {
