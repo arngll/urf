@@ -35,17 +35,17 @@ pre { background: #fff; border: 1px solid #ccc; padding: 10px; overflow-x: auto;
 const LOG_EXTENSIONS: &[&str] = &["log", "txt", "adif", "adi"];
 
 /// Discover log files in the given directory.
-pub fn discover_log_files(data_dir: &Path) -> Vec<LogFileInfo> {
+pub async fn discover_log_files(data_dir: &Path) -> Vec<LogFileInfo> {
     let mut files = Vec::new();
 
     // Check the data directory itself
-    scan_dir_for_logs(data_dir, data_dir, &mut files);
+    scan_dir_for_logs(data_dir, data_dir, &mut files).await;
 
     // Check common subdirectories
     for subdir in &["logs", "Logs", "log", "Log"] {
         let sub_path = data_dir.join(subdir);
-        if sub_path.is_dir() {
-            scan_dir_for_logs(&sub_path, data_dir, &mut files);
+        if tokio::fs::metadata(&sub_path).await.is_ok_and(|m| m.is_dir()) {
+            scan_dir_for_logs(&sub_path, data_dir, &mut files).await;
         }
     }
 
@@ -53,15 +53,17 @@ pub fn discover_log_files(data_dir: &Path) -> Vec<LogFileInfo> {
     files
 }
 
-fn scan_dir_for_logs(dir: &Path, base: &Path, files: &mut Vec<LogFileInfo>) {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return,
+async fn scan_dir_for_logs(dir: &Path, base: &Path, files: &mut Vec<LogFileInfo>) {
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+        return;
     };
 
-    for entry in entries.flatten() {
+    while let Ok(Some(entry)) = entries.next_entry().await {
         let path = entry.path();
-        if !path.is_file() {
+        let Ok(metadata) = entry.metadata().await else {
+            continue;
+        };
+        if !metadata.is_file() {
             continue;
         }
 
@@ -69,10 +71,7 @@ fn scan_dir_for_logs(dir: &Path, base: &Path, files: &mut Vec<LogFileInfo>) {
 
         if LOG_EXTENSIONS.contains(&ext.as_str()) {
             let name = path.strip_prefix(base).unwrap_or(&path).to_string_lossy().to_string();
-
-            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-
-            files.push(LogFileInfo { name, full_path: path, size });
+            files.push(LogFileInfo { name, full_path: path, size: metadata.len() });
         }
     }
 }
@@ -201,7 +200,7 @@ pub async fn handle_logs_index(
 
     let data_dir = state.station.config.storage.data_dir.clone();
 
-    let files = discover_log_files(Path::new(&data_dir));
+    let files = discover_log_files(Path::new(&data_dir)).await;
     Ok(page_log_index(&node_id, &data_dir, &files).into_response())
 }
 
@@ -224,11 +223,11 @@ pub async fn handle_log_view(
 
     let log_path = Path::new(&data_dir).join(&safe_name);
 
-    let canonical_data = match std::fs::canonicalize(&data_dir) {
+    let canonical_data = match tokio::fs::canonicalize(&data_dir).await {
         Ok(p) => p,
         Err(_) => PathBuf::from(&data_dir),
     };
-    let canonical_log = match std::fs::canonicalize(&log_path) {
+    let canonical_log = match tokio::fs::canonicalize(&log_path).await {
         Ok(p) => p,
         Err(_) => {
             return Ok(page_log_error(&node_id, &format!("Log file '{safe_name}' not found."))
@@ -241,7 +240,7 @@ pub async fn handle_log_view(
             .into_response());
     }
 
-    let content = match std::fs::read(&canonical_log) {
+    let content = match tokio::fs::read(&canonical_log).await {
         Ok(bytes) => {
             if bytes.len() > 1_048_576 {
                 let start = bytes.len() - 1_048_576;
@@ -317,26 +316,21 @@ mod tests {
         assert_eq!(format_size(5 * 1024 * 1024), "5.0 MB");
     }
 
-    #[test]
-    fn discover_log_files_from_tmpdir() {
-        let dir = std::env::temp_dir().join("usrv_test_logs");
-        let _ = fs::create_dir_all(&dir);
-        fs::write(dir.join("test.log"), "hello").unwrap();
-        fs::write(dir.join("test.txt"), "world").unwrap();
-        fs::write(dir.join("test.bin"), "binary").unwrap();
+    #[tokio::test]
+    async fn discover_log_files_from_tmpdir() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("test.log"), "hello").unwrap();
+        fs::write(dir.path().join("test.txt"), "world").unwrap();
+        fs::write(dir.path().join("test.bin"), "binary").unwrap();
 
-        let files = discover_log_files(&dir);
+        let files = discover_log_files(dir.path()).await;
         let names: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
-        assert!(names.contains(&"test.log"));
-        assert!(names.contains(&"test.txt"));
-        assert!(!names.contains(&"test.bin"));
-
-        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(names, ["test.log", "test.txt"]);
     }
 
-    #[test]
-    fn discover_log_files_nonexistent_dir() {
-        let files = discover_log_files(Path::new("/nonexistent/path/abc123"));
+    #[tokio::test]
+    async fn discover_log_files_nonexistent_dir() {
+        let files = discover_log_files(Path::new("/nonexistent/path/abc123")).await;
         assert!(files.is_empty());
     }
 

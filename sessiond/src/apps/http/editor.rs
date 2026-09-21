@@ -94,7 +94,7 @@ pub async fn handle_editor_get(
         .into_response());
     }
 
-    let content = match std::fs::read_to_string(&config_path) {
+    let content = match tokio::fs::read_to_string(&config_path).await {
         Ok(c) => c,
         Err(e) => {
             return Ok(page_editor(
@@ -138,7 +138,7 @@ pub async fn handle_editor_post(
         .into_response());
     }
 
-    match std::fs::write(&config_path, &form.content) {
+    match tokio::fs::write(&config_path, &form.content).await {
         Ok(()) => Ok(page_editor(
             &node_id,
             &config_path,
