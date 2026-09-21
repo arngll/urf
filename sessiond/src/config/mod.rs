@@ -31,8 +31,16 @@ pub enum ConfigError {
     Misplaced(Vec<String>),
 }
 
+/// What a binary was asked to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Run,
+    Check,
+    AddSysop(station::Callsign),
+}
+
 pub struct Invocation {
-    pub check: bool,
+    pub command: Command,
     pub config_path: String,
     pub reader: schema::Owner,
 }
@@ -42,17 +50,30 @@ impl Invocation {
         args: impl IntoIterator<Item = String>,
         default_path: &str,
         reader: schema::Owner,
-    ) -> Self {
-        let mut check = false;
+    ) -> Result<Self, lexopt::Error> {
+        use lexopt::prelude::*;
+        let mut parser = lexopt::Parser::from_args(args);
+        let mut command = Command::Run;
         let mut config_path = None;
-        for arg in args {
-            if arg == "--check" {
-                check = true;
-            } else {
-                config_path = Some(arg);
+        while let Some(arg) = parser.next()? {
+            match arg {
+                Long("check") => command = Command::Check,
+                Long("add-sysop") => {
+                    let call = parser.value()?.string()?;
+                    let operator = station::Callsign::of(&call).map_err(|e| {
+                        lexopt::Error::Custom(format!("{call} is no callsign: {e}").into())
+                    })?;
+                    command = Command::AddSysop(operator);
+                }
+                Value(path) if config_path.is_none() => config_path = Some(path.string()?),
+                other => return Err(other.unexpected()),
             }
         }
-        Self { check, config_path: config_path.unwrap_or_else(|| default_path.to_string()), reader }
+        Ok(Self {
+            command,
+            config_path: config_path.unwrap_or_else(|| default_path.to_string()),
+            reader,
+        })
     }
 
     pub fn load(&self) -> anyhow::Result<Box<station::Config>> {
@@ -142,20 +163,31 @@ mod tests {
     }
 
     #[test]
-    fn an_invocation_is_a_flag_and_a_path_in_either_order() {
-        let args = |a: &[&str]| a.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let i = Invocation::parse(args(&[]), "usrv.kdl", schema::Owner::Either);
-        assert_eq!((i.check, i.config_path.as_str()), (false, "usrv.kdl"));
-        let i = Invocation::parse(args(&["site.kdl"]), "usrv.kdl", schema::Owner::Either);
-        assert_eq!((i.check, i.config_path.as_str()), (false, "site.kdl"));
-        let i =
-            Invocation::parse(args(&["--check", "site.kdl"]), "usrv.kdl", schema::Owner::Either);
-        assert_eq!((i.check, i.config_path.as_str()), (true, "site.kdl"));
-        let i =
-            Invocation::parse(args(&["site.kdl", "--check"]), "usrv.kdl", schema::Owner::Either);
-        assert_eq!((i.check, i.config_path.as_str()), (true, "site.kdl"));
-        let i = Invocation::parse(args(&["--check"]), "noded.kdl", schema::Owner::Either);
-        assert_eq!((i.check, i.config_path.as_str()), (true, "noded.kdl"));
+    fn an_invocation_is_a_command_and_a_path_in_either_order() {
+        let parse = |a: &[&str]| {
+            Invocation::parse(a.iter().map(ToString::to_string), "usrv.kdl", schema::Owner::Either)
+                .map(|i| (i.command, i.config_path))
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(parse(&[]), Ok((Command::Run, "usrv.kdl".to_owned())));
+        assert_eq!(parse(&["site.kdl"]), Ok((Command::Run, "site.kdl".to_owned())));
+        assert_eq!(parse(&["--check", "site.kdl"]), Ok((Command::Check, "site.kdl".to_owned())));
+        assert_eq!(parse(&["site.kdl", "--check"]), Ok((Command::Check, "site.kdl".to_owned())));
+        assert_eq!(
+            parse(&["--add-sysop", "n7lem"]),
+            Ok((Command::AddSysop(station::Callsign::of("N7LEM").unwrap()), "usrv.kdl".to_owned()))
+        );
+        assert_eq!(
+            parse(&["--add-sysop"]),
+            Err("missing argument for option '--add-sysop'".into())
+        );
+        assert!(
+            parse(&["--add-sysop", "1234567890"])
+                .unwrap_err()
+                .starts_with("1234567890 is no callsign: ")
+        );
+        assert_eq!(parse(&["--verbose"]), Err("invalid option '--verbose'".into()));
+        assert_eq!(parse(&["a.kdl", "b.kdl"]), Err("unexpected argument \"b.kdl\"".into()));
     }
     use super::*;
 

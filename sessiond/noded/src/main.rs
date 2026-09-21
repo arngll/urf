@@ -30,9 +30,9 @@ use tokio_util::sync::CancellationToken;
 use usrv::apps::auth;
 use usrv::apps::http;
 use usrv::apps::tls;
-use usrv::config::Invocation;
 use usrv::config::schema::Owner;
 use usrv::config::summary::summary;
+use usrv::config::{Command, Invocation};
 use usrv::core::services::{chat, mail_timer};
 use usrv::core::transport::Unattached;
 use usrv::types::station;
@@ -41,12 +41,11 @@ use usrv::types::station;
 async fn main() -> anyhow::Result<()> {
     // Parse config before telemetry so config-file settings take effect.
     // Errors go to stderr via anyhow — no logger needed yet.
-    let (sysop, args) = take_add_sysop(std::env::args().skip(1).collect())?;
-    let invocation = Invocation::parse(args, "noded.kdl", Owner::Node);
+    let invocation = Invocation::parse(std::env::args().skip(1), "noded.kdl", Owner::Node)?;
     let sc: &'static station::Config = Box::leak(invocation.load()?);
 
-    if let Some(call) = sysop {
-        return add_sysop(sc, &call);
+    if let Command::AddSysop(operator) = &invocation.command {
+        return add_sysop(sc, operator);
     }
 
     let answers_on_tcp = sc.services.as_ref().is_some_and(|svc| {
@@ -65,7 +64,7 @@ async fn main() -> anyhow::Result<()> {
             invocation.config_path
         );
     }
-    if invocation.check {
+    if invocation.command == Command::Check {
         for line in summary(sc) {
             println!("{line}");
         }
@@ -587,54 +586,28 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn take_add_sysop(mut args: Vec<String>) -> anyhow::Result<(Option<String>, Vec<String>)> {
-    let Some(at) = args.iter().position(|a| a == "--add-sysop") else {
-        return Ok((None, args));
-    };
-    let Some(call) = args.get(at + 1).cloned() else {
-        anyhow::bail!("--add-sysop needs a callsign: noded --add-sysop N7LEM [noded.kdl]");
-    };
-    args.drain(at..=at + 1);
-    Ok((Some(call), args))
-}
-
-fn add_sysop(sc: &station::Config, call: &str) -> anyhow::Result<()> {
-    let operator = usrv::types::station::Callsign::of(call)
-        .map_err(|e| anyhow::anyhow!("{call} is no callsign: {e}"))?;
+fn add_sysop(
+    sc: &station::Config,
+    operator: &usrv::types::station::Callsign,
+) -> anyhow::Result<()> {
     let path = usrv::store::db_path(sc, "identity.db")?;
     let password = ask_password(&format!("password for {operator}: "))?;
     let store = usrv::identity::store::Handle::open(&path)?;
-    usrv::identity::add_sysop(&store, &operator, &password)?;
+    usrv::identity::add_sysop(&store, operator, &password)?;
     eprintln!("{operator} holds the sysop role in {}", path.display());
     eprintln!("PASSWORD at the node prompt proves it.");
     Ok(())
 }
 
 fn ask_password(prompt: &str) -> anyhow::Result<String> {
-    use nix::sys::termios::{LocalFlags, SetArg, tcgetattr, tcsetattr};
-    use std::io::{BufRead, Write};
-
+    use std::io::{BufRead, IsTerminal};
     let stdin = std::io::stdin();
     // Not a terminal: the password is piped in, and there is no echo
     // to turn off and no prompt worth writing.
-    let restore = match tcgetattr(&stdin) {
-        Ok(original) => {
-            let mut hushed = original.clone();
-            hushed.local_flags.remove(LocalFlags::ECHO);
-            tcsetattr(&stdin, SetArg::TCSANOW, &hushed)?;
-            let mut err = std::io::stderr();
-            write!(err, "{prompt}")?;
-            err.flush()?;
-            Some(original)
-        }
-        Err(_) => None,
-    };
-    let mut line = String::new();
-    let read = stdin.lock().read_line(&mut line);
-    if let Some(original) = restore {
-        let _ = tcsetattr(&stdin, SetArg::TCSANOW, &original);
-        let _ = writeln!(std::io::stderr());
+    if !stdin.is_terminal() {
+        let mut line = String::new();
+        stdin.lock().read_line(&mut line)?;
+        return Ok(line.trim_end_matches(['\r', '\n']).to_string());
     }
-    read?;
-    Ok(line.trim_end_matches(['\r', '\n']).to_string())
+    Ok(rpassword::prompt_password(prompt)?)
 }

@@ -14,9 +14,9 @@
 
 use std::sync::Arc;
 
-use usrv::config::Invocation;
 use usrv::config::schema::Owner;
 use usrv::config::summary::summary;
+use usrv::config::{Command, Invocation};
 use usrv::core::transport::Unattached;
 use usrv::types::station;
 
@@ -31,14 +31,18 @@ fn engine_state(sc: &station::Config) -> String {
 async fn main() -> anyhow::Result<()> {
     // Parse config before telemetry so config-file settings take effect.
     // Errors go to stderr via anyhow — no logger needed yet.
-    let invocation = Invocation::parse(std::env::args().skip(1), "usrv.kdl", Owner::Daemon);
+    let invocation = Invocation::parse(std::env::args().skip(1), "usrv.kdl", Owner::Daemon)?;
     let sc: &'static station::Config = Box::leak(invocation.load()?);
 
-    if invocation.check {
-        for line in summary(sc) {
-            println!("{line}");
+    match invocation.command {
+        Command::Run => {}
+        Command::Check => {
+            for line in summary(sc) {
+                println!("{line}");
+            }
+            return Ok(());
         }
-        return Ok(());
+        Command::AddSysop(_) => anyhow::bail!("--add-sysop is noded's: noded --add-sysop CALL"),
     }
 
     let _telemetry = usrv::telemetry::init("usrv", &sc.telemetry)?;

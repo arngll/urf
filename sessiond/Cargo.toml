@@ -77,6 +77,7 @@ opentelemetry-appender-tracing = "0.31"
 retrocompressor = "1.0.1"
 keshvar = "0.7.0"
 wildmatch = "2.6.1"
+lexopt = "0.3.2"
 
 [dev-dependencies]
 http-body-util = "0.1"
