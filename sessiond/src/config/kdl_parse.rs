@@ -82,15 +82,6 @@ macro_rules! set_u32 {
     };
 }
 
-/// Set a `u64` field from KDL if present.
-macro_rules! set_u64 {
-    ($doc:expr, $cfg:expr, $field:ident) => {
-        if let Some(v) = kdl_u64($doc, stringify!($field))? {
-            $cfg.$field = v;
-        }
-    };
-}
-
 /// Set a `usize` field from KDL if present.
 macro_rules! set_usize {
     ($doc:expr, $cfg:expr, $field:ident) => {
@@ -422,10 +413,7 @@ fn parse_chat_config(doc: &KdlDocument) -> Result<config::ChatConfig, ConfigErro
     let mut b = config::ChatConfigBuilder::default();
     bset_str!(doc, b, welcome);
     b.address(parse_address_block(doc)?);
-    // Legacy format: `chat_link { ... }`.
-    let mut links = kdl_collect_singular(doc, "chat_link", parse_chat_link_config)?;
-    // Target format: `link { remote "..."; alias "..." }`.
-    links.extend(kdl_collect_singular(doc, "link", parse_chat_link_config)?);
+    let links = kdl_collect_singular(doc, "link", parse_chat_link_config)?;
     if !links.is_empty() {
         b.links(links);
     }
@@ -509,7 +497,15 @@ fn parse_aprs_config(
             let position =
                 position.ok_or_else(|| ConfigError::Missing("station.position".to_string()))?;
             let mut beacon = config::AprsBeacon::new(position);
-            if let Some(interval) = kdl_u32(d, "interval")? {
+            if let Some(interval) = kdl_duration(d, "interval")? {
+                if interval.is_zero() {
+                    return Err(invalid(
+                        "beacon interval",
+                        "0",
+                        "an interval of zero never comes round: leave the beacon block out \
+                         to send no beacon",
+                    ));
+                }
                 beacon.interval = interval;
             }
             if kdl_node(d, "path").is_some() {
@@ -649,25 +645,15 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
         }
         b.maint(Some(maint));
     }
-    // Lifetime overrides: try singular nodes, fall back to dash-children.
-    let mut lifetime_from = kdl_collect_singular(doc, "ltfrom_entry", parse_lifetime_override)?;
-    if lifetime_from.is_empty() {
-        lifetime_from = parse_lifetime_override_list(doc, "lifetime_from")?;
-    }
+    let lifetime_from = parse_lifetime_override_list(doc, "lifetime_from")?;
     if !lifetime_from.is_empty() {
         b.lifetime_from(lifetime_from);
     }
-    let mut lifetime_to = kdl_collect_singular(doc, "ltto_entry", parse_lifetime_override)?;
-    if lifetime_to.is_empty() {
-        lifetime_to = parse_lifetime_override_list(doc, "lifetime_to")?;
-    }
+    let lifetime_to = parse_lifetime_override_list(doc, "lifetime_to")?;
     if !lifetime_to.is_empty() {
         b.lifetime_to(lifetime_to);
     }
-    let mut lifetime_at = kdl_collect_singular(doc, "ltat_entry", parse_lifetime_override)?;
-    if lifetime_at.is_empty() {
-        lifetime_at = parse_lifetime_override_list(doc, "lifetime_at")?;
-    }
+    let lifetime_at = parse_lifetime_override_list(doc, "lifetime_at")?;
     if !lifetime_at.is_empty() {
         b.lifetime_at(lifetime_at);
     }
@@ -738,7 +724,9 @@ fn parse_mail_filter_config(doc: &KdlDocument) -> Result<config::MailFilterConfi
 fn parse_autofwd_config(doc: &KdlDocument) -> Result<config::AutofwdConfig, ConfigError> {
     let mut b = config::AutofwdConfigBuilder::default();
     bset_bool!(doc, b, enabled);
-    bset_u32!(doc, b, reselect_interval_secs);
+    if let Some(interval) = kdl_duration(doc, "reselect_interval")? {
+        b.reselect_interval(interval);
+    }
     bset_bool!(doc, b, persist);
     bset_str!(doc, b, file);
     Ok(b.build()?)
@@ -1119,8 +1107,12 @@ fn parse_forward_remote_config(doc: &KdlDocument) -> Result<ForwardRemoteConfig,
     set_string_list!(doc, cfg, at_calls);
     set_string_list!(doc, cfg, ha_patterns);
     set_string_list!(doc, cfg, ha_patterns_personal);
-    set_u32!(doc, cfg, fwd_interval);
-    set_u32!(doc, cfg, rev_fwd_interval);
+    if let Some(interval) = kdl_duration(doc, "fwd_interval")? {
+        cfg.fwd_interval = (!interval.is_zero()).then_some(interval);
+    }
+    if let Some(interval) = kdl_duration(doc, "rev_fwd_interval")? {
+        cfg.rev_fwd_interval = (!interval.is_zero()).then_some(interval);
+    }
     set_bool!(doc, cfg, reverse_flag);
     set_usize!(doc, cfg, max_fbb_block_size);
     set_bool!(doc, cfg, allow_b1);
@@ -1140,7 +1132,9 @@ fn parse_forward_remote_config(doc: &KdlDocument) -> Result<ForwardRemoteConfig,
     }
     set_bool!(doc, cfg, personal_only);
     set_bool!(doc, cfg, send_new);
-    set_u32!(doc, cfg, con_timeout);
+    if let Some(timeout) = kdl_duration(doc, "con_timeout")? {
+        cfg.con_timeout = timeout;
+    }
     set_str!(doc, cfg, hierarchical_address);
     cfg.fwd_times = kdl_string_list(doc, "fwd_times")?
         .iter()
@@ -1262,7 +1256,16 @@ fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
     set_bool!(doc, cfg, gmail_mode);
     set_str!(doc, cfg, ehlo_name);
     set_str!(doc, cfg, my_domain);
-    set_u64!(doc, cfg, poll_interval_secs);
+    if let Some(interval) = kdl_duration(doc, "poll_interval")? {
+        if interval < Duration::from_secs(30) {
+            return Err(invalid(
+                "poll_interval",
+                crate::types::duration::friendly(interval),
+                "the ISP is polled no oftener than every 30s",
+            ));
+        }
+        cfg.poll_interval = interval;
+    }
     set_bool!(doc, cfg, ampr_direct);
     set_str!(doc, cfg, remote_email);
     Ok(cfg)
@@ -1789,7 +1792,7 @@ services {
                 max_stations: 5000,
                 icon_file: None,
                 beacon: Some(config::AprsBeacon {
-                    interval: 600,
+                    interval: Duration::from_secs(600),
                     path: vec!["WIDE1-1".into()],
                     symbol: config::AprsSymbol { table: b'/', code: b'-' },
                     position,
@@ -2193,7 +2196,7 @@ services {
         maint { interval "12h" }
         autofwd {
             enabled #true
-            reselect_interval_secs 7200
+            reselect_interval 7200
         }
     }
 }
@@ -2208,7 +2211,7 @@ services {
             std::time::Duration::from_secs(12 * 3600)
         );
         assert!(mail.autofwd.enabled);
-        assert_eq!(mail.autofwd.reselect_interval_secs, 7200);
+        assert_eq!(mail.autofwd.reselect_interval, Duration::from_secs(7200));
     }
 
     #[test]
@@ -2276,7 +2279,9 @@ services {
         assert_eq!(mail.forward_remotes.len(), 1);
         assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "W1AW");
         assert_eq!(mail.forward_remotes[0].to_calls, vec!["N7LEM", "VK2DOT"]);
-        assert_eq!(mail.forward_remotes[0].fwd_interval, 1800);
+        assert_eq!(mail.forward_remotes[0].fwd_interval, Some(Duration::from_secs(1800)));
+        assert_eq!(mail.forward_remotes[0].rev_fwd_interval, None);
+        assert_eq!(mail.forward_remotes[0].con_timeout, Duration::from_secs(120));
         assert!(mail.forward_remotes[0].allow_b1);
     }
 
@@ -2392,7 +2397,7 @@ services {
         personal_lifetime_days 60
         autofwd {
             enabled #true
-            reselect_interval_secs 7200
+            reselect_interval 7200
         }
     }
 }
@@ -2415,7 +2420,7 @@ services {
         let mail = sc.mail().expect("mail should be Some");
         assert_eq!(mail.personal_lifetime_days, 60);
         assert!(mail.autofwd.enabled);
-        assert_eq!(mail.autofwd.reselect_interval_secs, 7200);
+        assert_eq!(mail.autofwd.reselect_interval, Duration::from_secs(7200));
     }
 
     // ── Strict parsing regressions ───────────────────────────────
@@ -2737,15 +2742,11 @@ services {
     }
 
     #[test]
-    fn both_lifetime_override_spellings_are_accepted() {
+    fn lifetime_overrides_are_dash_items() {
         let sc = accept(
             r#"
 services {
     bbs {
-        ltfrom_entry {
-            call "N7LEM"
-            days 30
-        }
         lifetime_from {
             - {
                 call "VK2DOT"
@@ -2756,10 +2757,62 @@ services {
 }
 "#,
         );
-        // The singular spelling wins, as it did before the audit.
         let lifetime_from = &sc.mail().unwrap().lifetime_from;
         assert_eq!(lifetime_from.len(), 1);
-        assert_eq!(lifetime_from[0].call, "N7LEM");
+        assert_eq!(lifetime_from[0].call, "VK2DOT");
+        assert_eq!(lifetime_from[0].days, 45);
+    }
+
+    #[test]
+    fn a_partner_interval_of_zero_is_no_timer_at_all() {
+        let sc = accept(
+            r#"
+services {
+    bbs {
+        forward_remote {
+            id "W1AW"
+            fwd_interval 0
+            rev_fwd_interval "45m"
+            con_timeout "90s"
+        }
+        forward_remote {
+            id "VK2DOT"
+            fwd_interval "2h"
+            rev_fwd_interval 0
+        }
+    }
+}
+"#,
+        );
+        let partners = &sc.mail().unwrap().forward_remotes;
+        assert_eq!(partners[0].fwd_interval, None);
+        assert_eq!(partners[0].rev_fwd_interval, Some(Duration::from_secs(45 * 60)));
+        assert_eq!(partners[0].con_timeout, Duration::from_secs(90));
+        assert_eq!(partners[1].fwd_interval, Some(Duration::from_secs(2 * 3600)));
+        assert_eq!(partners[1].rev_fwd_interval, None);
+    }
+
+    #[test]
+    fn a_beacon_interval_of_zero_is_refused() {
+        assert_eq!(
+            value_error(
+                "station { position 47.6 -122.3 }\nservices { aprs { id \"N7LEM-9\"; beacon { interval 0 } } }"
+            ),
+            "beacon interval = \"0\": an interval of zero never comes round: \
+             leave the beacon block out to send no beacon"
+        );
+    }
+
+    #[test]
+    fn the_isp_is_polled_no_oftener_than_every_thirty_seconds() {
+        assert_eq!(
+            value_error("isp { poll_interval \"10s\" }"),
+            "poll_interval = \"10s\": the ISP is polled no oftener than every 30s"
+        );
+        assert_eq!(
+            accept("isp { poll_interval \"30s\" }").isp.poll_interval,
+            Duration::from_secs(30)
+        );
     }
 
     #[test]

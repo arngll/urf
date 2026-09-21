@@ -166,7 +166,7 @@ services {
         personal_lifetime_days 60
         autofwd {
             enabled #true
-            reselect_interval_secs 7200
+            reselect_interval 7200
         }
     }
 }
@@ -203,7 +203,7 @@ services {
         let mail = sc.mail().expect("mail section should be Some");
         assert_eq!(mail.personal_lifetime_days, 60);
         assert!(mail.autofwd.enabled);
-        assert_eq!(mail.autofwd.reselect_interval_secs, 7200);
+        assert_eq!(mail.autofwd.reselect_interval, std::time::Duration::from_secs(7200));
     }
 
     /// The explicit `tcp "<addr>" <port>` binding form yields the

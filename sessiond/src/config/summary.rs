@@ -120,7 +120,10 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
             line.push_str(&format!(" on ports {}", ports.join(" ")));
         }
         if let Some(beacon) = &aprs.beacon {
-            line.push_str(&format!(", beacon every {}s", beacon.interval));
+            line.push_str(&format!(
+                ", beacon every {}",
+                crate::types::duration::friendly(beacon.interval)
+            ));
         }
         if let Some(igate) = &aprs.igate {
             line.push_str(&format!(", APRS-IS at {}:{}", igate.host, igate.port));
@@ -202,7 +205,11 @@ fn partner(p: &ForwardRemoteConfig) -> String {
             via.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
         ),
     };
-    format!("forward: {id} every {}s by {protocol} over {via}", p.fwd_interval)
+    let timer = match p.fwd_interval {
+        Some(interval) => format!("every {}", crate::types::duration::friendly(interval)),
+        None => "on no timer".to_owned(),
+    };
+    format!("forward: {id} {timer} by {protocol} over {via}")
 }
 
 fn security(s: Security) -> &'static str {
@@ -300,8 +307,8 @@ isp {
                 "smtp: 127.0.0.1:2525",
                 "ftp: 127.0.0.1:2121 (passive 50000-50100)",
                 "abtp: answers at N7LEM-3",
-                "forward: VK2DOT every 600s by ABTP at VK2DOT-3 over AX.25 port vhf0",
-                "forward: W1AW every 3600s by FBB over NET/ROM",
+                "forward: VK2DOT every 10m by ABTP at VK2DOT-3 over AX.25 port vhf0",
+                "forward: W1AW every 1h by FBB over NET/ROM",
                 "chat: answers at N7LEM-2, LEMCHT (quality 255)",
                 "convers: answers at the node prompt",
                 "relay: 127.0.0.1:8772",
@@ -349,7 +356,7 @@ services {
         );
         assert_eq!(
             got.iter().find(|line| line.starts_with("aprs:")).unwrap(),
-            "aprs: N7LEM-9 on ports vhf0 vhf1, beacon every 600s, APRS-IS at noam.aprs2.net:14580, digipeats WIDE TEMP"
+            "aprs: N7LEM-9 on ports vhf0 vhf1, beacon every 10m, APRS-IS at noam.aprs2.net:14580, digipeats WIDE TEMP"
         );
         let got = lines(
             r#"

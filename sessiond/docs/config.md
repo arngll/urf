@@ -289,7 +289,6 @@ Every listening service takes these.
 | `services.chat.link` | blocks | none | A link to another chat node. |
 | `services.chat.link.remote` | station ID | required | The node to link to. |
 | `services.chat.link.alias` | string | `""` | Its alias. |
-| `services.chat.chat_link` | blocks | none | The legacy spelling of `services.chat.link`. |
 
 ### `services.convers`
 
@@ -332,14 +331,11 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.maint.interval` | duration | `"24h"` | How often maintenance runs.  Zero is refused: to run none, leave the `maint` block out. |
 | `services.bbs.maint.interval.secs` | integer | `0` | The block spelling of a duration: seconds. |
 | `services.bbs.maint.interval.nanos` | integer | `0` | The block spelling of a duration: nanoseconds. |
-| `services.bbs.ltfrom_entry` | blocks | none | A lifetime override by sender. |
-| `services.bbs.ltfrom_entry.call` | string | `""` | The sender. |
-| `services.bbs.ltfrom_entry.days` | integer | `0` | The lifetime. |
-| `services.bbs.lifetime_from` | list of blocks | none | The same overrides as dash items. |
-| `services.bbs.ltto_entry` | blocks | none | A lifetime override by recipient; the keys of `services.bbs.ltfrom_entry`. |
-| `services.bbs.lifetime_to` | list of blocks | none | The same as dash items. |
-| `services.bbs.ltat_entry` | blocks | none | A lifetime override by AT address; the keys of `services.bbs.ltfrom_entry`. |
-| `services.bbs.lifetime_at` | list of blocks | none | The same as dash items. |
+| `services.bbs.lifetime_from` | list of blocks | none | Lifetime overrides by sender. |
+| `services.bbs.lifetime_from.call` | string | `""` | The sender. |
+| `services.bbs.lifetime_from.days` | integer | `0` | The lifetime. |
+| `services.bbs.lifetime_to` | list of blocks | none | Lifetime overrides by recipient; the keys of `services.bbs.lifetime_from`. |
+| `services.bbs.lifetime_at` | list of blocks | none | Lifetime overrides by AT address; the keys of `services.bbs.lifetime_from`. |
 | `services.bbs.hierarchical_address` | string | `""` | This station's own hierarchical address, such as `GB7XXX.GBR.EU`: the area a bulletin has reached when its address holds ours. |
 | `services.bbs.four_char_continents` | bool | `#false` | Match continents by four characters. |
 | `services.bbs.forward_personal_to_many` | bool | `#false` | Send a personal message to every matching route. |
@@ -368,8 +364,8 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.forward_remote.at_calls` | list of strings | none | Route messages at these BBSs here. |
 | `services.bbs.forward_remote.ha_patterns` | list of strings | none | Route bulletins whose hierarchical address matches here. |
 | `services.bbs.forward_remote.ha_patterns_personal` | list of strings | none | The same for personal messages. |
-| `services.bbs.forward_remote.fwd_interval` | integer seconds | `3600` | How often to call. |
-| `services.bbs.forward_remote.rev_fwd_interval` | integer seconds | `0` | The least time between reverse calls, from the last call that reached the partner; `0` is every `fwd_interval`. |
+| `services.bbs.forward_remote.fwd_interval` | duration | `"1h"` | How often the timer calls; `0` never calls on the timer. |
+| `services.bbs.forward_remote.rev_fwd_interval` | duration | `0` | The least time between reverse calls, from the last call that reached the partner; `0` is every `fwd_interval`. |
 | `services.bbs.forward_remote.reverse_flag` | bool | `#false` | Call the partner for its mail even with nothing to send. |
 | `services.bbs.forward_remote.max_fbb_block_size` | integer | `10000` | The largest FBB block. |
 | `services.bbs.forward_remote.mbl` | block, `ctrl_z=#true` | absent | Forward to this partner MBL style: a message goes as plain ASCII at its prompt, with no proposals and no compression, ended by `/EX` or, with `ctrl_z=#true`, by Ctrl-Z.  Its SID then offers neither `F` nor `B`.  A partner that sets `allow_b1` or `allow_b2` cannot also be MBL. |
@@ -377,7 +373,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.forward_remote.allow_b2` | bool | `#false` | Offer FBB B2. |
 | `services.bbs.forward_remote.personal_only` | bool | `#false` | Forward personal messages only. |
 | `services.bbs.forward_remote.send_new` | bool | `#false` | Call as soon as a message is queued. |
-| `services.bbs.forward_remote.con_timeout` | integer seconds | `120` | How long the partner has to answer our SID when it calls us; a caller no block names has 120 seconds. |
+| `services.bbs.forward_remote.con_timeout` | duration | `"2m"` | How long the partner has to answer our SID when it calls us; a caller no block names has 120 seconds. |
 | `services.bbs.forward_remote.hierarchical_address` | string | `""` | The partner's hierarchical address. |
 | `services.bbs.forward_remote.fwd_times` | list of strings | none | Bands of the day, `HHMM-HHMM` in UTC, when the timer may call; a band may pass midnight. |
 | `services.bbs.forward_remote.connect_script` | list of strings | none | The connect script. |
@@ -414,7 +410,7 @@ and its listeners.  Present, the BBS runs.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.bbs.autofwd.enabled` | bool | `#false` | Choose routes from observed forwarding. |
-| `services.bbs.autofwd.reselect_interval_secs` | integer | `3600` | How often to choose again. |
+| `services.bbs.autofwd.reselect_interval` | duration | `"1h"` | How often to choose again. |
 | `services.bbs.autofwd.persist` | bool | `#false` | Keep the choices across restarts. |
 | `services.bbs.autofwd.file` | path | `""` | Where to keep them. |
 
@@ -431,7 +427,7 @@ The APRS digipeater and IGate; `id` is required.
 | `services.aprs.max_stations` | integer | `5000` | How many heard stations to remember. |
 | `services.aprs.icon_file` | path | none | The symbol icon sheet the web map uses. |
 | `services.aprs.beacon` | block | none | Send a position beacon; needs `station.position`. |
-| `services.aprs.beacon.interval` | integer seconds | `1800` | How often. |
+| `services.aprs.beacon.interval` | duration | `"30m"` | How often.  Zero is refused: to send none, leave the `beacon` block out. |
 | `services.aprs.beacon.path` | strings | `"WIDE1-1" "WIDE2-1"` | The beacon's digipeater path. |
 | `services.aprs.beacon.symbol` | two one-character strings | `"/" "#"` | The symbol table and the symbol. |
 | `services.aprs.beacon.phg` | string | `""` | Power, height, gain. |
@@ -549,6 +545,6 @@ the call ends the caller is at the node.
 | `isp.gmail_mode` | bool | `#false` | Address mail the way Gmail expects. |
 | `isp.ehlo_name` | string | `""` | The name sent in EHLO. |
 | `isp.my_domain` | string | `""` | The station's mail domain. |
-| `isp.poll_interval_secs` | integer seconds | `300` | How often to poll. |
+| `isp.poll_interval` | duration | `"5m"` | How often to poll, no oftener than `"30s"`. |
 | `isp.ampr_direct` | bool | `#false` | Deliver to ampr.org addresses directly. |
 | `isp.remote_email` | string | `""` | The address mail is sent from. |

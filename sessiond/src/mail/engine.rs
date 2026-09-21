@@ -8,6 +8,8 @@
 //! message database via `message::Handle::enqueue_for_remotes` and related
 //! methods.
 
+use std::time::Duration;
+
 use jiff::Timestamp;
 
 use crate::mail::fbb::proposal::{Disposition, Proposal, ProposalFormat};
@@ -17,6 +19,7 @@ use crate::mail::routing;
 use crate::mail::session::TxEntry;
 use crate::store::{StoreError, message as message_store, profile, wp};
 use crate::types::config::ForwardRemoteConfig;
+use crate::types::duration::friendly;
 use crate::types::{message, station};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -39,7 +42,7 @@ impl From<StoreError> for Rejection {
 }
 
 struct Schedule {
-    timer: u32,
+    timer: Duration,
     reached: Option<Timestamp>,
 }
 
@@ -62,8 +65,10 @@ impl ForwardEngine {
     }
 
     pub fn with_routing(partners: Vec<ForwardRemoteConfig>, settings: routing::Settings) -> Self {
-        let schedules =
-            partners.iter().map(|p| Schedule { timer: p.fwd_interval, reached: None }).collect();
+        let schedules = partners
+            .iter()
+            .map(|p| Schedule { timer: p.fwd_interval.unwrap_or_default(), reached: None })
+            .collect();
         let routes = routing::Routes::new(&partners, settings);
         Self {
             partners,
@@ -116,15 +121,16 @@ impl ForwardEngine {
     }
 
     /// Called periodically (~60s). Decrements timers, returns station IDs ready to connect.
-    pub fn timer_tick(&mut self, elapsed_secs: u32, now: Timestamp) -> Vec<station::Id> {
+    pub fn timer_tick(&mut self, elapsed: Duration, now: Timestamp) -> Vec<station::Id> {
         let at = now.to_zoned(jiff::tz::TimeZone::UTC).time();
         let mut ready = Vec::new();
         for (partner, schedule) in self.partners.iter().zip(self.schedules.iter_mut()) {
-            if schedule.timer > elapsed_secs {
-                schedule.timer -= elapsed_secs;
+            let Some(interval) = partner.fwd_interval else { continue };
+            if schedule.timer > elapsed {
+                schedule.timer -= elapsed;
                 continue;
             }
-            schedule.timer = partner.fwd_interval;
+            schedule.timer = interval;
             let in_band =
                 partner.fwd_times.is_empty() || partner.fwd_times.iter().any(|b| b.contains(at));
             if let Some(id) = &partner.id
@@ -141,10 +147,12 @@ impl ForwardEngine {
             return false;
         };
         let partner = &self.partners[idx];
+        let least = partner.rev_fwd_interval.or(partner.fwd_interval);
         partner.reverse_flag
-            && self.schedules[idx].reached.is_none_or(|at| {
-                now.as_second() - at.as_second() >= i64::from(partner.rev_fwd_interval)
-            })
+            && match (self.schedules[idx].reached, least) {
+                (Some(at), Some(least)) => at.checked_add(least).is_ok_and(|due| now >= due),
+                _ => true,
+            }
     }
 
     pub fn reached(&mut self, remote: &station::Id, now: Timestamp) {
@@ -542,13 +550,14 @@ impl ForwardEngine {
 
         let id_str = p.id.as_ref().map(|id| id.to_string()).unwrap_or_default();
         let yes = |b: bool| if b { "yes" } else { "no" };
-        let reverse = if p.rev_fwd_interval > 0 { p.rev_fwd_interval } else { p.fwd_interval };
+        let every = |interval: Option<Duration>| match interval {
+            Some(interval) => format!("every {}", friendly(interval)),
+            None => "on no timer".to_owned(),
+        };
         format!(
-            "{id_str}\n  calls out every {}s, reverse every {}s\n  \
-             calls out: {}   answers a poll: {}   sends new at once: {}\n",
-            p.fwd_interval,
-            reverse,
-            yes(p.fwd_interval > 0),
+            "{id_str}\n  calls out {}, reverse {}\n  answers a poll: {}   sends new at once: {}\n",
+            every(p.fwd_interval),
+            every(p.rev_fwd_interval.or(p.fwd_interval)),
             yes(p.reverse_flag),
             yes(p.send_new),
         )
@@ -582,10 +591,10 @@ mod tests {
         station::Id::parse(s).unwrap()
     }
 
-    fn make_partner(call: &str, interval: u32) -> ForwardRemoteConfig {
+    fn make_partner(call: &str, interval_secs: u64) -> ForwardRemoteConfig {
         ForwardRemoteConfig {
             id: Some(station::Id::parse(call).unwrap()),
-            fwd_interval: interval,
+            fwd_interval: Some(Duration::from_secs(interval_secs)),
             ha_patterns: vec!["WW".into()],
             ..Default::default()
         }
@@ -622,15 +631,15 @@ mod tests {
         let mut engine = ForwardEngine::new(partners, "TEST".into());
 
         // After 30s, nothing fires
-        let ready = engine.timer_tick(30, ts(0));
+        let ready = engine.timer_tick(Duration::from_secs(30), ts(0));
         assert!(ready.is_empty());
 
         // After another 30s (total 60s), VK2DOT fires
-        let ready = engine.timer_tick(30, ts(0));
+        let ready = engine.timer_tick(Duration::from_secs(30), ts(0));
         assert_eq!(ready, vec![id("VK2DOT")]);
 
         // After another 60s (total 120s), both fire (VK2DOT again, W1AW first time)
-        let ready = engine.timer_tick(60, ts(0));
+        let ready = engine.timer_tick(Duration::from_secs(60), ts(0));
         assert!(ready.contains(&id("W1AW")));
         assert!(ready.contains(&id("VK2DOT")));
     }
@@ -642,10 +651,16 @@ mod tests {
         let mut engine = ForwardEngine::new(vec![partner], "TEST".into());
         let at = |hhmm: &str| format!("2026-09-17T{hhmm}:00Z").parse::<Timestamp>().unwrap();
 
-        assert_eq!(engine.timer_tick(60, at("07:59")), Vec::<station::Id>::new());
-        assert_eq!(engine.timer_tick(60, at("08:00")), vec![id("W1AW")]);
-        assert_eq!(engine.timer_tick(60, at("10:00")), vec![id("W1AW")]);
-        assert_eq!(engine.timer_tick(60, at("10:01")), Vec::<station::Id>::new());
+        assert_eq!(
+            engine.timer_tick(Duration::from_secs(60), at("07:59")),
+            Vec::<station::Id>::new()
+        );
+        assert_eq!(engine.timer_tick(Duration::from_secs(60), at("08:00")), vec![id("W1AW")]);
+        assert_eq!(engine.timer_tick(Duration::from_secs(60), at("10:00")), vec![id("W1AW")]);
+        assert_eq!(
+            engine.timer_tick(Duration::from_secs(60), at("10:01")),
+            Vec::<station::Id>::new()
+        );
     }
 
     #[test]
@@ -655,16 +670,19 @@ mod tests {
         let mut engine = ForwardEngine::new(vec![partner], "TEST".into());
         let at = |hhmm: &str| format!("2026-09-17T{hhmm}:00Z").parse::<Timestamp>().unwrap();
 
-        assert_eq!(engine.timer_tick(60, at("23:00")), vec![id("W1AW")]);
-        assert_eq!(engine.timer_tick(60, at("01:30")), vec![id("W1AW")]);
-        assert_eq!(engine.timer_tick(60, at("12:00")), Vec::<station::Id>::new());
+        assert_eq!(engine.timer_tick(Duration::from_secs(60), at("23:00")), vec![id("W1AW")]);
+        assert_eq!(engine.timer_tick(Duration::from_secs(60), at("01:30")), vec![id("W1AW")]);
+        assert_eq!(
+            engine.timer_tick(Duration::from_secs(60), at("12:00")),
+            Vec::<station::Id>::new()
+        );
     }
 
     #[test]
     fn a_reverse_partner_is_due_a_call_once_rev_fwd_interval_has_passed_since_one_reached_it() {
         let mut partner = make_partner("W1AW", 60);
         partner.reverse_flag = true;
-        partner.rev_fwd_interval = 3600;
+        partner.rev_fwd_interval = Some(Duration::from_secs(3600));
         let mut engine = ForwardEngine::new(vec![partner], "TEST".into());
         let w1aw = id("W1AW");
 
@@ -1296,8 +1314,8 @@ mod tests {
 
         assert_eq!(
             engine.fwd_show("W1AW"),
-            "W1AW\n  calls out every 300s, reverse every 300s\n  \
-             calls out: yes   answers a poll: yes   sends new at once: yes\n"
+            "W1AW\n  calls out every 5m, reverse every 5m\n  \
+             answers a poll: yes   sends new at once: yes\n"
         );
     }
 

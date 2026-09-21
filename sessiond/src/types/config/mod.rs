@@ -15,7 +15,8 @@ pub mod services;
 pub mod sessions;
 pub mod tnc;
 
-use bitflags::bitflags;
+use std::time::Duration;
+
 use derive_builder::Builder;
 
 use crate::types::station;
@@ -127,8 +128,8 @@ pub struct IspConfig {
     pub ehlo_name: String,
     /// Local domain for email addresses.
     pub my_domain: String,
-    /// Interval in seconds between POP3 poll cycles.
-    pub poll_interval_secs: u64,
+    /// Interval between POP3 poll cycles.
+    pub poll_interval: Duration,
     /// Route 44.x.x.x (AMPRNet) addresses directly.
     pub ampr_direct: bool,
     /// Remote email address for gateway.
@@ -151,7 +152,7 @@ impl Default for IspConfig {
             gmail_mode: false,
             ehlo_name: String::new(),
             my_domain: String::new(),
-            poll_interval_secs: 300,
+            poll_interval: Duration::from_secs(300),
             ampr_direct: false,
             remote_email: String::new(),
         }
@@ -305,10 +306,10 @@ pub struct ForwardRemoteConfig {
     pub ha_patterns: Vec<String>,
     /// Hierarchical address patterns for personal messages.
     pub ha_patterns_personal: Vec<String>,
-    /// Forwarding interval in seconds.
-    pub fwd_interval: u32,
-    /// Reverse forwarding interval in seconds (0 = same as fwd_interval).
-    pub rev_fwd_interval: u32,
+    /// Forwarding interval (`None` = never on the timer).
+    pub fwd_interval: Option<Duration>,
+    /// Reverse forwarding interval (`None` = same as fwd_interval).
+    pub rev_fwd_interval: Option<Duration>,
     /// Whether this partner initiates reverse forwarding.
     pub reverse_flag: bool,
     /// Maximum FBB block size.
@@ -322,8 +323,8 @@ pub struct ForwardRemoteConfig {
     pub personal_only: bool,
     /// Forward new messages immediately (don't wait for interval timer).
     pub send_new: bool,
-    /// Connect timeout in seconds.
-    pub con_timeout: u32,
+    /// Connect timeout.
+    pub con_timeout: Duration,
     /// Hierarchical address of this BBS partner (for routing decisions).
     pub hierarchical_address: String,
     /// Forwarding time bands as strings, e.g. "0000-0600", "1800-2359".
@@ -345,15 +346,15 @@ impl Default for ForwardRemoteConfig {
             at_calls: Vec::new(),
             ha_patterns: Vec::new(),
             ha_patterns_personal: Vec::new(),
-            fwd_interval: 3600,
-            rev_fwd_interval: 0,
+            fwd_interval: Some(Duration::from_secs(3600)),
+            rev_fwd_interval: None,
             reverse_flag: false,
             max_fbb_block_size: 10000,
             allow_b1: false,
             allow_b2: false,
             personal_only: false,
             send_new: false,
-            con_timeout: 120,
+            con_timeout: Duration::from_secs(120),
             hierarchical_address: String::new(),
             fwd_times: Vec::new(),
             connect_script: Vec::new(),
@@ -368,24 +369,6 @@ pub struct MqttConfig {
     pub port: u16,
     pub user: String,
     pub password: String,
-}
-
-bitflags! {
-    /// KISS option flags.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct KissFlags: u16 {
-        const CHECKSUM     = 0x0001;
-        const POLLINGKISS  = 0x0002;
-        const ACKMODE      = 0x0004;
-        const POLLEDKISS   = 0x0008;
-        const D700         = 0x0010;
-        const TNCX         = 0x0020;
-        const PITNC        = 0x0040;
-        const NOPARAMS     = 0x0080;
-        const FLDIGI       = 0x0100;
-        const TRACKER      = 0x0200;
-        const FASTI2C      = 0x0400;
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -655,7 +638,7 @@ pub struct AprsStationConfig {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AprsBeacon {
-    pub interval: u32,
+    pub interval: Duration,
     pub path: Vec<String>,
     pub symbol: AprsSymbol,
     pub position: Position,
@@ -666,7 +649,7 @@ pub struct AprsBeacon {
 impl AprsBeacon {
     pub fn new(position: Position) -> Self {
         Self {
-            interval: 1800,
+            interval: Duration::from_secs(1800),
             path: vec!["WIDE1-1".to_string(), "WIDE2-1".to_string()],
             symbol: AprsSymbol { table: b'/', code: b'#' },
             position,
@@ -704,12 +687,12 @@ pub struct AprsDigipeat {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaintConfig {
     /// Housekeeping interval.
-    pub interval: std::time::Duration,
+    pub interval: Duration,
 }
 
 impl Default for MaintConfig {
     fn default() -> Self {
-        Self { interval: std::time::Duration::from_secs(24 * 3600) }
+        Self { interval: Duration::from_secs(24 * 3600) }
     }
 }
 
@@ -864,9 +847,9 @@ pub struct AutofwdConfig {
     /// Enable automatic forward partner selection.
     #[builder(default)]
     pub enabled: bool,
-    /// Reselection interval (seconds).
-    #[builder(default = "3600")]
-    pub reselect_interval_secs: u32,
+    /// Reselection interval.
+    #[builder(default = "Duration::from_secs(3600)")]
+    pub reselect_interval: Duration,
     /// Enable JSON persistence of HADR data across restarts.
     #[builder(default)]
     pub persist: bool,

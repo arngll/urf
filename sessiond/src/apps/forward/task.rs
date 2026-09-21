@@ -125,7 +125,7 @@ impl ForwardTask {
                 _ = tick.tick() => {
                     self.route_pending();
                     if self.engine.remote_count() > 0 {
-                        for remote in self.engine.timer_tick(60, Timestamp::now()) {
+                        for remote in self.engine.timer_tick(Duration::from_secs(60), Timestamp::now()) {
                             self.spawn_session(&remote);
                         }
                     }
@@ -476,7 +476,7 @@ mod tests {
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
                 id: Some(station::Id::parse("W1AW").unwrap()),
-                fwd_interval: 60,
+                fwd_interval: Some(Duration::from_secs(60)),
                 reverse_flag,
                 ..Default::default()
             }],
@@ -552,7 +552,7 @@ mod tests {
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
                 id: Some(station::Id::parse("W1AW").unwrap()),
-                fwd_interval: 60,
+                fwd_interval: Some(Duration::from_secs(60)),
                 ..Default::default()
             }],
             "N7LEM".into(),

@@ -3,6 +3,7 @@
 //! APRS engine — ties together station DB, dupe filter, digi, messaging, and gating.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use crate::aprs::beacon;
 use crate::aprs::config::Config;
@@ -72,7 +73,7 @@ pub struct Engine {
     pub stations: StationDb,
     dupe: DupeFilter,
     pub messages: MessageQueue,
-    beacon_timer: u32,
+    beacon_timer: Duration,
     age_timer: u32,
     enabled: bool,
     /// Tracks when we last gated a message for a source callsign,
@@ -134,7 +135,7 @@ impl Engine {
             stations: StationDb::with_limits(max_stations, 12 * 3600),
             dupe: DupeFilter::new(),
             messages: MessageQueue::new(),
-            beacon_timer: 0,
+            beacon_timer: Duration::ZERO,
             age_timer: 0,
             enabled,
             last_msg_gated: HashMap::new(),
@@ -507,12 +508,11 @@ impl Engine {
 
         // Beacon timer
         if let Some(beacon) = &self.config.beacon
-            && beacon.interval > 0
             && !self.config.rx_only
         {
-            self.beacon_timer += 1;
+            self.beacon_timer += Duration::from_secs(1);
             if self.beacon_timer >= beacon.interval {
-                self.beacon_timer = 0;
+                self.beacon_timer = Duration::ZERO;
                 let info = beacon::format_position_beacon(beacon);
                 let is_line = beacon::format_tnc2_line(
                     &self.config.id,
@@ -625,7 +625,7 @@ mod tests {
             id: "N0CALL-5".to_string(),
             ports: vec!["vhf0".to_owned()],
             beacon: Some(AprsBeacon {
-                interval: 60,
+                interval: Duration::from_secs(60),
                 ..AprsBeacon::new(Position { lat: 42.0, lon: -72.0 })
             }),
             ..Default::default()
@@ -688,7 +688,7 @@ mod tests {
         let config = Config {
             id: "N0CALL".to_string(),
             beacon: Some(AprsBeacon {
-                interval: 2,
+                interval: Duration::from_secs(2),
                 ..AprsBeacon::new(Position { lat: 42.0, lon: -72.0 })
             }),
             ..Default::default()

@@ -6,7 +6,6 @@
 //! between internet email and the BBS message store.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::core::services::forward::ForwardHandle;
 use crate::store::StoreError;
@@ -44,17 +43,17 @@ pub fn start_isp_gateway(
         return None;
     }
     log::info!(
-        "ISP gateway: starting (SMTP={}:{}, POP3={}:{}, poll={}s)",
+        "ISP gateway: starting (SMTP={}:{}, POP3={}:{}, poll every {})",
         config.smtp_host,
         config.smtp_port,
         config.pop3_host,
         config.pop3_port,
-        config.poll_interval_secs,
+        crate::types::duration::friendly(config.poll_interval),
     );
 
     let tls = client_connector();
     Some(tokio::spawn(async move {
-        let interval = Duration::from_secs(config.poll_interval_secs.max(30));
+        let interval = config.poll_interval;
         loop {
             // POP3 poll
             if !config.pop3_host.is_empty() {

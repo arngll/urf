@@ -99,7 +99,7 @@ pub struct FwdPartnerView {
     pub to_calls: String,
     pub at_calls: String,
     pub ha_patterns: String,
-    pub fwd_interval: u32,
+    pub fwd_interval: Option<std::time::Duration>,
     pub enabled: bool,
 }
 

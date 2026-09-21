@@ -263,7 +263,7 @@ static ISP: Section = Section {
         key("gmail_mode", Type::Value),
         key("ehlo_name", Type::Value),
         key("my_domain", Type::Value),
-        key("poll_interval_secs", Type::Value),
+        key("poll_interval", Type::Value),
         key("ampr_direct", Type::Value),
         key("remote_email", Type::Value),
     ],
@@ -386,7 +386,7 @@ static AUTOFWD: Section = Section {
     name: "autofwd",
     keys: &[
         key("enabled", Type::Value),
-        key("reselect_interval_secs", Type::Value),
+        key("reselect_interval", Type::Value),
         key("persist", Type::Value),
         key("file", Type::Value),
     ],
@@ -451,11 +451,8 @@ static SERVICES_MAIL: Section = Section {
         key("traffic_lifetime_days", Type::Value),
         key("bid_lifetime_days", Type::Value),
         key("maint", Type::Block(&MAINT)),
-        key("ltfrom_entry", Type::Blocks(&LIFETIME)),
         key("lifetime_from", Type::BlockItems(&LIFETIME)),
-        key("ltto_entry", Type::Blocks(&LIFETIME)),
         key("lifetime_to", Type::BlockItems(&LIFETIME)),
-        key("ltat_entry", Type::Blocks(&LIFETIME)),
         key("lifetime_at", Type::BlockItems(&LIFETIME)),
         key("hierarchical_address", Type::Value),
         key("four_char_continents", Type::Value),
@@ -502,7 +499,6 @@ static CHAT: Section = Section {
         key("address", Type::Addresses(&RADIO_ADDRESS)),
         key("welcome", Type::Value),
         key("link", Type::Blocks(&CHAT_LINK)),
-        key("chat_link", Type::Blocks(&CHAT_LINK)),
     ],
 };
 

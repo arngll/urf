@@ -334,12 +334,12 @@ fn the_reference_config_passes_check() {
             "pop3: 127.0.0.1:1110",
             "ftp: 127.0.0.1:2121 (passive 50000-50100)",
             "abtp: answers at N7LEM-3",
-            "forward: VK2DOT every 600s by ABTP at VK2DOT-3 over AX.25 port vhf0",
-            "forward: W1AW every 3600s by FBB over NET/ROM",
+            "forward: VK2DOT every 10m by ABTP at VK2DOT-3 over AX.25 port vhf0",
+            "forward: W1AW every 1h by FBB over NET/ROM",
             "chat: answers at N7LEM-2, LEMCHT (quality 255)",
             "relay: 127.0.0.1:8772",
             "spawn WX: /usr/local/bin/wx --raw, answers at N7LEM-4",
-            "aprs: N7LEM-9, beacon every 1800s, APRS-IS at rotate.aprs2.net:14580",
+            "aprs: N7LEM-9, beacon every 30m, APRS-IS at rotate.aprs2.net:14580",
             "",
         ]
         .join("\n")

@@ -6,6 +6,8 @@
 //! and returns a `Markup` value rendered by maud's compile-time templates
 //! with automatic escaping.
 
+use std::time::Duration;
+
 use maud::{Markup, html};
 
 use crate::apps::http::layout;
@@ -327,7 +329,7 @@ pub fn page_user_detail(bbs_id: &str, user: &UserDetail) -> Markup {
 pub struct FwdPartnerEntry {
     pub id: String,
     pub queue_len: usize,
-    pub interval: u32,
+    pub interval: Option<Duration>,
     pub enabled: bool,
 }
 
@@ -344,7 +346,7 @@ pub fn page_fwd_list(bbs_id: &str, partners: &[FwdPartnerEntry]) -> Markup {
                     tr {
                         td { a href=(format!("/mail-admin/fwd/{}", p.id)) { (p.id) } }
                         td { (p.queue_len) }
-                        td { (p.interval) "s" }
+                        td { (timer(p.interval)) }
                         td { @if p.enabled { "Yes" } @else { "No" } }
                     }
                 }
@@ -354,13 +356,20 @@ pub fn page_fwd_list(bbs_id: &str, partners: &[FwdPartnerEntry]) -> Markup {
     mail_page("Forwarding", bbs_id, body)
 }
 
+fn timer(interval: Option<Duration>) -> String {
+    match interval {
+        Some(interval) => crate::types::duration::friendly(interval),
+        None => "none".to_owned(),
+    }
+}
+
 /// Forwarding partner detail.
 pub struct FwdPartnerDetail {
     pub id: String,
     pub to_calls: String,
     pub at_calls: String,
     pub ha_patterns: String,
-    pub fwd_interval: u32,
+    pub fwd_interval: Option<Duration>,
     pub max_block_size: usize,
     pub allow_b1: bool,
     pub reverse: bool,
@@ -381,7 +390,7 @@ pub fn page_fwd_detail(bbs_id: &str, p: &FwdPartnerDetail) -> Markup {
         }
         div.section {
             h3 { "Settings" }
-            div.field { label { "Interval (seconds):" } span { (p.fwd_interval) } }
+            div.field { label { "Interval:" } span { (timer(p.fwd_interval)) } }
             div.field { label { "Max Block Size:" } span { (p.max_block_size) } }
             div.field { label { "Allow B1 (LZH):" } span { (p.allow_b1) } }
             div.field { label { "Reverse Forward:" } span { (p.reverse) } }
@@ -657,12 +666,12 @@ mod tests {
         let partners = vec![FwdPartnerEntry {
             id: "W1AW".into(),
             queue_len: 5,
-            interval: 3600,
+            interval: Some(Duration::from_secs(3600)),
             enabled: true,
         }];
         let html = page_fwd_list("N7LEM", &partners).into_string();
         assert!(html.contains("W1AW"));
-        assert!(html.contains("3600s"));
+        assert!(html.contains("<td>1h</td>"));
         assert!(html.contains("5"));
     }
 

@@ -29,7 +29,7 @@ impl Offer {
     pub fn to(partner: Option<&ForwardRemoteConfig>) -> Offer {
         Offer {
             sid: SidFlags::offered_to(partner),
-            open_for: Duration::from_secs(partner.map_or(120, |p| u64::from(p.con_timeout))),
+            open_for: partner.map_or(Duration::from_secs(120), |p| p.con_timeout),
         }
     }
 }
@@ -239,7 +239,8 @@ mod tests {
 
     #[test]
     fn an_offer_is_open_for_the_partners_con_timeout() {
-        let partner = ForwardRemoteConfig { con_timeout: 30, ..Default::default() };
+        let partner =
+            ForwardRemoteConfig { con_timeout: Duration::from_secs(30), ..Default::default() };
         assert_eq!(Offer::to(Some(&partner)).open_for, Duration::from_secs(30));
         assert_eq!(Offer::to(None).open_for, Duration::from_secs(120));
     }
