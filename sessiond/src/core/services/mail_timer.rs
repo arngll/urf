@@ -30,8 +30,6 @@ pub async fn run_mail_timer(mail_enabled: bool, wp: wp::Handle, cancel: Cancella
 
 /// Run one round of mail maintenance.
 fn run_mail_maintenance(wp: &wp::Handle) {
-    use crate::store::wp::Store as _;
-
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

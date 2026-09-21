@@ -21,8 +21,6 @@ use crate::core::transport::Address;
 use crate::store::mheard as mheard_store;
 
 // Store traits must be in scope for method dispatch on concrete Handle types.
-use crate::store::hadr::Store as _;
-use crate::store::wp::Store as _;
 
 /// Build structured user entries for the `USERS` command.
 pub(crate) fn build_user_entries(sessions: &SessionsView) -> Vec<crate::apps::command::UserEntry> {

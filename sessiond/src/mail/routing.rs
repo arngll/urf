@@ -127,8 +127,8 @@ impl Routes {
     pub fn for_message(
         &self,
         msg: &message::Header,
-        wp: Option<&dyn wp::Store>,
-        profiles: Option<&dyn profile::Store>,
+        wp: Option<&wp::Handle>,
+        profiles: Option<&profile::Handle>,
     ) -> Vec<station::Id> {
         let area = Address::of_message(&msg.at, self.four_char_continents);
         let taken = self.decide(msg, area.as_ref());
@@ -256,8 +256,6 @@ impl Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::profile::Store as _;
-    use crate::store::wp::Store as _;
     use crate::test_util::who;
     use crate::types::message;
     use crate::types::station;

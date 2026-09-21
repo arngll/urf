@@ -23,41 +23,6 @@ use crate::store::error::StoreError;
 use crate::store::actor::DbActor;
 use crate::store::schema;
 
-/// Abstract interface for the HADR forwarding-history database.
-///
-/// Tracks per-destination, per-partner forwarding statistics and uses them
-/// to select the best forwarding partner for each destination.
-pub trait Store: Send + Sync {
-    /// Record a forwarding attempt result.
-    fn record_fwd(
-        &self,
-        dst: &str,
-        partner: &station::Id,
-        success: bool,
-        rtt: Duration,
-        bytes: u64,
-        now: Timestamp,
-    ) -> Result<(), StoreError>;
-
-    /// Update the hop count for a destination/partner pair.
-    fn update_hops(&self, dst: &str, partner: &station::Id, hops: u8) -> Result<(), StoreError>;
-
-    /// Force partner reselection on the next `select_partner` call.
-    fn invalidate(&self, dst: &str) -> Result<(), StoreError>;
-
-    /// Discard entries older than `now - stale`.
-    fn discard_stale(&self, now: Timestamp, stale: SignedDuration) -> Result<(), StoreError>;
-
-    /// Select the best forwarding partner for a destination.
-    fn select_partner(&self, dst: &str, now: Timestamp) -> Result<Option<station::Id>, StoreError>;
-
-    /// Return the number of tracked destinations.
-    fn destination_count(&self) -> Result<usize, StoreError>;
-
-    /// Return all tracked destination histories.
-    fn destinations(&self) -> Result<Vec<DestinationHistory>, StoreError>;
-}
-
 /// Minimum successes before a partner is eligible for selection.
 const MIN_SUCCESSES: u32 = 2;
 /// Minimum success rate (0.0–1.0) for HADR selection.
@@ -80,8 +45,9 @@ impl Handle {
     }
 }
 
-impl Store for Handle {
-    fn record_fwd(
+impl Handle {
+    /// Record a forwarding attempt result.
+    pub fn record_fwd(
         &self,
         dst: &str,
         partner: &station::Id,
@@ -97,7 +63,13 @@ impl Store for Handle {
             .call(move |conn| do_record_fwd(conn, &dst, &partner, success, rtt, bytes, now_ts))?
     }
 
-    fn update_hops(&self, dst: &str, partner: &station::Id, hops: u8) -> Result<(), StoreError> {
+    /// Update the hop count for a destination/partner pair.
+    pub fn update_hops(
+        &self,
+        dst: &str,
+        partner: &station::Id,
+        hops: u8,
+    ) -> Result<(), StoreError> {
         let dst = dst.to_string();
         let partner = partner.to_string();
         self.db.call(move |conn| {
@@ -110,7 +82,8 @@ impl Store for Handle {
         })?
     }
 
-    fn invalidate(&self, dst: &str) -> Result<(), StoreError> {
+    /// Force partner reselection on the next `select_partner` call.
+    pub fn invalidate(&self, dst: &str) -> Result<(), StoreError> {
         let dst = dst.to_string();
         self.db.call(move |conn| {
             conn.execute(
@@ -122,13 +95,19 @@ impl Store for Handle {
         })?
     }
 
-    fn discard_stale(&self, now: Timestamp, stale: SignedDuration) -> Result<(), StoreError> {
+    /// Discard entries older than `now - stale`.
+    pub fn discard_stale(&self, now: Timestamp, stale: SignedDuration) -> Result<(), StoreError> {
         let now_ts = now.as_second();
         let stale_secs = stale.as_secs();
         self.db.call(move |conn| do_discard_stale(conn, now_ts, stale_secs))?
     }
 
-    fn select_partner(&self, dst: &str, now: Timestamp) -> Result<Option<station::Id>, StoreError> {
+    /// Select the best forwarding partner for a destination.
+    pub fn select_partner(
+        &self,
+        dst: &str,
+        now: Timestamp,
+    ) -> Result<Option<station::Id>, StoreError> {
         let dst = dst.to_string();
         let now_ts = now.as_second();
         let call = self.db.call(move |conn| do_select_partner(conn, &dst, now_ts))??;
@@ -138,7 +117,8 @@ impl Store for Handle {
         }
     }
 
-    fn destination_count(&self) -> Result<usize, StoreError> {
+    /// Return the number of tracked destinations.
+    pub fn destination_count(&self) -> Result<usize, StoreError> {
         self.db.call(|conn| {
             conn.query_row("SELECT COUNT(DISTINCT dst) FROM partner_stats", [], |row| {
                 row.get::<_, i64>(0)
@@ -148,7 +128,8 @@ impl Store for Handle {
         })?
     }
 
-    fn destinations(&self) -> Result<Vec<DestinationHistory>, StoreError> {
+    /// Return all tracked destination histories.
+    pub fn destinations(&self) -> Result<Vec<DestinationHistory>, StoreError> {
         self.db.call(do_destinations)?
     }
 }

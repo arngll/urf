@@ -16,59 +16,6 @@ use crate::store::error::StoreError;
 use crate::store::actor::DbActor;
 use crate::store::schema;
 
-/// Abstract interface for the White Pages database.
-///
-/// Tracks station information (home BBS, QTH, name, ZIP) with dual-copy
-/// semantics and authority-based update rules.
-pub trait Store: Send + Sync {
-    /// Apply an update to the WP record for `call`.
-    ///
-    /// Returns `true` if the update was accepted, `false` if rejected.
-    fn update(
-        &self,
-        call: &str,
-        wp_type: wp::Type,
-        info: &wp::UpdateInfo,
-        timestamp: u64,
-    ) -> Result<bool, StoreError>;
-
-    /// Increment the seen counter and update last-seen timestamp.
-    fn bump_seen(&self, call: &str, timestamp: u64) -> Result<(), StoreError>;
-
-    /// Reset the changed flag on all records.
-    fn clear_changed(&self) -> Result<(), StoreError>;
-
-    /// Promote secondary records to primary after stability threshold.
-    fn housekeeping(&self, now: u64) -> Result<(), StoreError>;
-
-    /// Look up the WP record for a callsign.
-    fn lookup(&self, call: &str) -> Result<Option<wp::Record>, StoreError>;
-
-    /// Look up the home BBS for a callsign.
-    fn lookup_homebbs(&self, call: &str) -> Result<Option<String>, StoreError>;
-
-    /// Return the total number of stored records.
-    fn record_count(&self) -> Result<usize, StoreError>;
-
-    fn matching(&self, query: &Query) -> Result<Vec<wp::Record>, StoreError>;
-
-    /// Return all stored records.
-    fn all_records(&self) -> Result<Vec<wp::Record>, StoreError>;
-
-    /// Return only records with the changed flag set.
-    fn changed_records(&self) -> Result<Vec<wp::Record>, StoreError>;
-
-    /// Whether the WP subsystem is enabled.
-    fn enabled(&self) -> Result<bool, StoreError>;
-
-    /// Generate a WP broadcast message from changed records.
-    fn create_wp_broadcast(
-        &self,
-        max_age_secs: u64,
-        now: u64,
-    ) -> Result<Option<String>, StoreError>;
-}
-
 /// Handle to the SQLite WP store.
 #[derive(Clone)]
 pub struct Handle {
@@ -84,8 +31,11 @@ impl Handle {
     }
 }
 
-impl Store for Handle {
-    fn update(
+impl Handle {
+    /// Apply an update to the WP record for `call`.
+    ///
+    /// Returns `true` if the update was accepted, `false` if rejected.
+    pub fn update(
         &self,
         call: &str,
         wp_type: wp::Type,
@@ -97,7 +47,8 @@ impl Store for Handle {
         self.db.call(move |conn| do_update(conn, &call, wp_type, &info, timestamp))?
     }
 
-    fn bump_seen(&self, call: &str, timestamp: u64) -> Result<(), StoreError> {
+    /// Increment the seen counter and update last-seen timestamp.
+    pub fn bump_seen(&self, call: &str, timestamp: u64) -> Result<(), StoreError> {
         let call = call.to_string();
         self.db.call(move |conn| {
             conn.execute(
@@ -110,7 +61,8 @@ impl Store for Handle {
         })?
     }
 
-    fn clear_changed(&self) -> Result<(), StoreError> {
+    /// Reset the changed flag on all records.
+    pub fn clear_changed(&self) -> Result<(), StoreError> {
         self.db.call(|conn| {
             conn.execute("UPDATE wp_records SET changed = 0", [])
                 .map(|_| ())
@@ -118,17 +70,20 @@ impl Store for Handle {
         })?
     }
 
-    fn housekeeping(&self, _now: u64) -> Result<(), StoreError> {
+    /// Promote secondary records to primary after stability threshold.
+    pub fn housekeeping(&self, _now: u64) -> Result<(), StoreError> {
         // WP promotion logic deferred to full implementation.
         Ok(())
     }
 
-    fn lookup(&self, call: &str) -> Result<Option<wp::Record>, StoreError> {
+    /// Look up the WP record for a callsign.
+    pub fn lookup(&self, call: &str) -> Result<Option<wp::Record>, StoreError> {
         let call = call.to_string();
         self.db.call(move |conn| do_lookup(conn, &call))?
     }
 
-    fn lookup_homebbs(&self, call: &str) -> Result<Option<String>, StoreError> {
+    /// Look up the home BBS for a callsign.
+    pub fn lookup_homebbs(&self, call: &str) -> Result<Option<String>, StoreError> {
         let call = call.to_string();
         self.db.call(move |conn| {
             conn.query_row(
@@ -142,12 +97,13 @@ impl Store for Handle {
         })?
     }
 
-    fn matching(&self, query: &Query) -> Result<Vec<wp::Record>, StoreError> {
+    pub fn matching(&self, query: &Query) -> Result<Vec<wp::Record>, StoreError> {
         let query = query.clone();
         self.db.call(move |conn| do_matching(conn, &query))?
     }
 
-    fn record_count(&self) -> Result<usize, StoreError> {
+    /// Return the total number of stored records.
+    pub fn record_count(&self) -> Result<usize, StoreError> {
         self.db.call(|conn| {
             conn.query_row("SELECT COUNT(*) FROM wp_records", [], |row| row.get::<_, i64>(0))
                 .map(|n| n as usize)
@@ -155,19 +111,23 @@ impl Store for Handle {
         })?
     }
 
-    fn all_records(&self) -> Result<Vec<wp::Record>, StoreError> {
+    /// Return all stored records.
+    pub fn all_records(&self) -> Result<Vec<wp::Record>, StoreError> {
         self.db.call(do_all_records)?
     }
 
-    fn changed_records(&self) -> Result<Vec<wp::Record>, StoreError> {
+    /// Return only records with the changed flag set.
+    pub fn changed_records(&self) -> Result<Vec<wp::Record>, StoreError> {
         self.db.call(do_changed_records)?
     }
 
-    fn enabled(&self) -> Result<bool, StoreError> {
+    /// Whether the WP subsystem is enabled.
+    pub fn enabled(&self) -> Result<bool, StoreError> {
         Ok(self.enabled)
     }
 
-    fn create_wp_broadcast(
+    /// Generate a WP broadcast message from changed records.
+    pub fn create_wp_broadcast(
         &self,
         _max_age_secs: u64,
         _now: u64,

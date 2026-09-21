@@ -17,8 +17,6 @@ use tower_http::trace::TraceLayer;
 use serde::{Deserialize, Serialize};
 
 use crate::store::StoreError;
-use crate::store::profile::Store as _;
-use crate::store::wp::Store as _;
 
 use super::HttpState;
 use super::aprs_pages::{self, StationInfo};

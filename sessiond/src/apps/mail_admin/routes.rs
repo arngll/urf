@@ -16,8 +16,6 @@ use serde::Deserialize;
 use crate::store::StoreError;
 
 use crate::apps::http::HttpState;
-use crate::store::profile::Store as _;
-use crate::store::wp::Store as _;
 use crate::types::message;
 
 use crate::apps::http::auth::SysopAuth;

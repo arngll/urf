@@ -10,8 +10,6 @@
 use crate::core::services::forward::{ForwardError, ForwardHandle};
 use crate::mail::BbsConfig;
 use crate::mail::filters::{self, FilterResult};
-use crate::store::profile::Store as _;
-use crate::store::wp::Store as _;
 use crate::store::{StoreError, message as message_store, profile};
 use crate::types::{message, station, user, wp};
 use jiff::Timestamp;
@@ -1315,7 +1313,6 @@ mod tests {
     #[tokio::test]
     async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
         use crate::store::Query;
-        use crate::store::wp::Store as _;
         let (messages, profiles, wp) = test_stores();
         let known = |call: &str, homebbs: &str, zip: &str| {
             wp.update(

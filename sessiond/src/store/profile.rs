@@ -18,39 +18,6 @@ use crate::store::parse_db_timestamp;
 use crate::store::actor::DbActor;
 use crate::store::schema;
 
-/// Abstract interface for user profile storage.
-///
-/// Uses a `get`/`put` pattern instead of interior mutability: callers retrieve
-/// an owned [`user::Profile`], mutate it, then store it back.
-pub trait Store: Send + Sync {
-    /// Insert or update a profile.
-    fn put(&self, profile: user::Profile) -> Result<(), StoreError>;
-
-    /// Retrieve the profile for `call`, creating a default if absent.
-    fn get_or_create(
-        &self,
-        operator: &station::Callsign,
-        now: Timestamp,
-    ) -> Result<user::Profile, StoreError>;
-
-    /// Record a login event for `call` (creates the profile if missing).
-    fn record_login(&self, operator: &station::Callsign, now: Timestamp) -> Result<(), StoreError>;
-
-    /// Retrieve the profile for `call`, if it exists.
-    fn get(&self, operator: &station::Callsign) -> Result<Option<user::Profile>, StoreError>;
-
-    /// Return the total number of stored profiles.
-    fn profile_count(&self) -> Result<usize, StoreError>;
-
-    /// Return all stored profiles.
-    fn all_profiles(&self) -> Result<Vec<user::Profile>, StoreError>;
-
-    /// Look up the home BBS for a callsign.
-    fn lookup_homebbs(&self, operator: &station::Callsign) -> Result<Option<String>, StoreError>;
-
-    fn matching(&self, query: &Query) -> Result<Vec<user::Profile>, StoreError>;
-}
-
 /// Handle to the SQLite profile store.
 #[derive(Clone)]
 pub struct Handle {
@@ -65,12 +32,14 @@ impl Handle {
     }
 }
 
-impl Store for Handle {
-    fn put(&self, profile: user::Profile) -> Result<(), StoreError> {
+impl Handle {
+    /// Insert or update a profile.
+    pub fn put(&self, profile: user::Profile) -> Result<(), StoreError> {
         self.db.call(move |conn| upsert_profile(conn, &profile))?
     }
 
-    fn get_or_create(
+    /// Retrieve the profile for `call`, creating a default if absent.
+    pub fn get_or_create(
         &self,
         operator: &station::Callsign,
         now: Timestamp,
@@ -79,7 +48,12 @@ impl Store for Handle {
         self.db.call(move |conn| do_get_or_create(conn, &operator, now))?
     }
 
-    fn record_login(&self, operator: &station::Callsign, now: Timestamp) -> Result<(), StoreError> {
+    /// Record a login event for `call` (creates the profile if missing).
+    pub fn record_login(
+        &self,
+        operator: &station::Callsign,
+        now: Timestamp,
+    ) -> Result<(), StoreError> {
         let operator = operator.clone();
         self.db.call(move |conn| {
             let call = operator.as_str();
@@ -94,12 +68,14 @@ impl Store for Handle {
         })?
     }
 
-    fn get(&self, operator: &station::Callsign) -> Result<Option<user::Profile>, StoreError> {
+    /// Retrieve the profile for `call`, if it exists.
+    pub fn get(&self, operator: &station::Callsign) -> Result<Option<user::Profile>, StoreError> {
         let call = operator.to_string();
         self.db.call(move |conn| do_get_profile(conn, &call))?
     }
 
-    fn profile_count(&self) -> Result<usize, StoreError> {
+    /// Return the total number of stored profiles.
+    pub fn profile_count(&self) -> Result<usize, StoreError> {
         self.db.call(|conn| {
             conn.query_row("SELECT COUNT(*) FROM profiles", [], |row| row.get::<_, i64>(0))
                 .map(|n| n as usize)
@@ -107,11 +83,16 @@ impl Store for Handle {
         })?
     }
 
-    fn all_profiles(&self) -> Result<Vec<user::Profile>, StoreError> {
+    /// Return all stored profiles.
+    pub fn all_profiles(&self) -> Result<Vec<user::Profile>, StoreError> {
         self.db.call(do_all_profiles)?
     }
 
-    fn lookup_homebbs(&self, operator: &station::Callsign) -> Result<Option<String>, StoreError> {
+    /// Look up the home BBS for a callsign.
+    pub fn lookup_homebbs(
+        &self,
+        operator: &station::Callsign,
+    ) -> Result<Option<String>, StoreError> {
         let call = operator.to_string();
         self.db.call(move |conn| {
             conn.query_row("SELECT homebbs FROM profiles WHERE call = ?1", params![call], |row| {
@@ -123,7 +104,7 @@ impl Store for Handle {
         })?
     }
 
-    fn matching(&self, query: &Query) -> Result<Vec<user::Profile>, StoreError> {
+    pub fn matching(&self, query: &Query) -> Result<Vec<user::Profile>, StoreError> {
         let query = query.clone();
         self.db.call(move |conn| do_matching(conn, &query))?
     }
@@ -151,8 +132,8 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
         expert: row.get("expert")?,
         page_len: row.get::<_, i64>("page_len")? as u16,
         last_listed: row.get::<_, i64>("last_listed")? as u32,
-        last_connected: parse_db_timestamp(&row.get::<_, String>("last_connected")?),
-        created: parse_db_timestamp(&row.get::<_, String>("created")?),
+        last_connected: parse_db_timestamp(&row.get::<_, String>("last_connected")?)?,
+        created: parse_db_timestamp(&row.get::<_, String>("created")?)?,
         msgs_received: [
             row.get::<_, i64>("msgs_received_p")? as u32,
             row.get::<_, i64>("msgs_received_b")? as u32,

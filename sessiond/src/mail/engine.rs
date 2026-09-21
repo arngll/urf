@@ -5,7 +5,7 @@
 //! Coordinates with the message store (passed by reference, not owned) to
 //! build transmit queues and process received messages. The send queue
 //! (which messages need to go to which remotes) is stored in the SQLite
-//! message database via `message::Store::enqueue_for_remotes` and related
+//! message database via `message::Handle::enqueue_for_remotes` and related
 //! methods.
 
 use jiff::Timestamp;
@@ -157,7 +157,7 @@ impl ForwardEngine {
     pub fn route_new_message(
         &self,
         msg: &message::Header,
-        store: &dyn message_store::Store,
+        store: &message_store::Handle,
     ) -> Result<(), StoreError> {
         self.route_new_message_with_wp(msg, None, store)
     }
@@ -166,8 +166,8 @@ impl ForwardEngine {
     pub fn route_new_message_with_wp(
         &self,
         msg: &message::Header,
-        wp: Option<&dyn wp::Store>,
-        store: &dyn message_store::Store,
+        wp: Option<&wp::Handle>,
+        store: &message_store::Handle,
     ) -> Result<(), StoreError> {
         let remote_ids = self.routes.for_message(msg, wp, None);
         if !remote_ids.is_empty() {
@@ -180,9 +180,9 @@ impl ForwardEngine {
     pub fn route_new_message_with_profiles(
         &self,
         msg: &message::Header,
-        wp: Option<&dyn wp::Store>,
-        profiles: Option<&dyn profile::Store>,
-        store: &dyn message_store::Store,
+        wp: Option<&wp::Handle>,
+        profiles: Option<&profile::Handle>,
+        store: &message_store::Handle,
     ) -> Result<Vec<station::Id>, StoreError> {
         let remote_ids = self.routes.for_message(msg, wp, profiles);
         // Queued and marked together, even where it is for nobody: a
@@ -196,7 +196,7 @@ impl ForwardEngine {
     pub fn build_tx_queue(
         &self,
         remote: &station::Id,
-        store: &dyn message_store::Store,
+        store: &message_store::Handle,
     ) -> Result<Vec<TxEntry>, StoreError> {
         let pending = store.pending_for_remote(remote)?;
         let mut queue = Vec::new();
@@ -250,7 +250,7 @@ impl ForwardEngine {
     pub fn dispositions(
         &self,
         proposals: &[Proposal],
-        store: &dyn message_store::Store,
+        store: &message_store::Handle,
     ) -> Vec<Disposition> {
         proposals
             .iter()
@@ -296,7 +296,7 @@ impl ForwardEngine {
         subject: &str,
         body: &[u8],
         attachments: &[(String, String, Vec<u8>)],
-        store: &dyn message_store::Store,
+        store: &message_store::Handle,
     ) -> Result<message::Id, Rejection> {
         // Apply message filters to inbound forwarded messages
         let type_char = filters::msg_type_to_char(msg_type);
@@ -375,7 +375,7 @@ impl ForwardEngine {
     /// Run housekeeping: expire old messages, purge killed, clean BIDs.
     pub fn run_housekeeping(
         &self,
-        store: &dyn message_store::Store,
+        store: &message_store::Handle,
         config: &HousekeepingConfig,
         now: Timestamp,
     ) -> HousekeepingResult {
@@ -436,7 +436,7 @@ impl ForwardEngine {
     /// Return per-remote queue counts (number of pending messages per partner).
     pub fn fwd_queue_counts(
         &self,
-        store: &dyn message_store::Store,
+        store: &message_store::Handle,
     ) -> std::collections::HashMap<station::Id, usize> {
         let mut counts = std::collections::HashMap::new();
         for partner in &self.partners {
@@ -458,7 +458,7 @@ impl ForwardEngine {
     ///
     /// If `bbs` is `None`, shows all partners with queued message counts.
     /// If `bbs` is `Some(call)`, shows the individual message IDs queued for that partner.
-    pub fn fwd_queue(&self, bbs: Option<&str>, store: &dyn message_store::Store) -> String {
+    pub fn fwd_queue(&self, bbs: Option<&str>, store: &message_store::Handle) -> String {
         if let Some(bbs_id) = bbs {
             return self.fwd_queue_detail(bbs_id, store);
         }
@@ -491,7 +491,7 @@ impl ForwardEngine {
     }
 
     /// Display detailed queue for a specific BBS remote.
-    fn fwd_queue_detail(&self, bbs_id: &str, store: &dyn message_store::Store) -> String {
+    fn fwd_queue_detail(&self, bbs_id: &str, store: &message_store::Handle) -> String {
         let id = match station::Id::parse(bbs_id) {
             Ok(id) => id,
             Err(_) => return format!("Invalid callsign: {bbs_id}\n"),
@@ -994,7 +994,6 @@ mod tests {
 
     #[test]
     fn route_new_message_with_wp_fallback() {
-        use crate::store::wp::Store as _;
         use crate::types::wp;
 
         let dir = TempDir::new().unwrap();
