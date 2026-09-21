@@ -221,16 +221,6 @@ impl Destinations {
         Ok(())
     }
 
-    /// The service answering at `id`.
-    ///
-    /// A service's own station ID is matched first, SSID and all.
-    /// Failing that, a caller who dialled a service's NET/ROM alias
-    /// reaches it too — an alias names the service whatever SSID is
-    /// attached.
-    ///
-    /// The node answers for any station ID no service claimed, so a
-    /// caller always reaches something, and for every X.121 number
-    /// and HAM-64 address, since no service claims those.
     /// Whether this station answers at `id`, by a service's own
     /// address or by the node's.
     ///
@@ -240,6 +230,16 @@ impl Destinations {
         self.by_id.contains_key(id)
     }
 
+    /// The service answering at `dialled`.
+    ///
+    /// A service's own station ID is matched first, SSID and all.
+    /// Failing that, a caller who dialled a service's NET/ROM alias
+    /// reaches it too — an alias names the service whatever SSID is
+    /// attached.
+    ///
+    /// The node answers for any station ID no service claimed, so a
+    /// caller always reaches something, and for every X.121 number
+    /// and HAM-64 address, since no service claims those.
     pub fn service_for(&self, dialled: &Address, named: Option<&str>) -> Service {
         let id = match dialled {
             Address::Station(id) => id,

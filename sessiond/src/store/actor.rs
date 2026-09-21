@@ -30,6 +30,9 @@ PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 PRAGMA foreign_keys = ON;";
 
+/// A boxed closure that runs on the actor thread.
+type Job = Box<dyn FnOnce(&Connection) + Send>;
+
 /// A closure-based SQLite actor that owns a `Connection` on a dedicated
 /// OS thread.
 ///
@@ -38,9 +41,6 @@ PRAGMA foreign_keys = ON;";
 ///
 /// Dropping every clone of a `DbActor` closes the channel and causes the
 /// actor thread to exit.
-/// A boxed closure that runs on the actor thread.
-type Job = Box<dyn FnOnce(&Connection) + Send>;
-
 #[derive(Clone)]
 pub struct DbActor {
     tx: Sender<Job>,

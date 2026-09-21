@@ -1170,7 +1170,7 @@ async fn an_attachment_that_listens_for_nothing_still_dials_out() {
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some("port1"))), &[1]);
     let (monitor, _) = broadcast::channel(16);
     let (datagrams, _) = broadcast::channel(16);
-    let engine = Attached::attach(&serve(double).await, Listeners::none(), monitor, datagrams);
+    let engine = Attached::attach(&serve(double).await, Listeners::default(), monitor, datagrams);
 
     let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
     assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(GREETING))));

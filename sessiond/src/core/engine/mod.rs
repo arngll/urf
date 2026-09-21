@@ -89,11 +89,6 @@ const OUTSTANDING_ACCEPTS: usize = 4;
 
 // ── Where the station answers ────────────────────────────────────
 
-/// Where the station answers callers.
-///
-/// The engine holds a listener for each of these on usrv's behalf.
-/// Built from the station's identity and the services it configures,
-/// because usrv holds the service configuration and so is the half
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Telnet {
     pub service: String,
@@ -115,8 +110,13 @@ pub struct Ssh {
     pub host_key: Option<std::path::PathBuf>,
 }
 
+/// Where the station answers callers.
+///
+/// The engine holds a listener for each of these on usrv's behalf.
+/// Built from the station's identity and the services it configures,
+/// because usrv holds the service configuration and so is the half
 /// that says what to listen for.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Listeners {
     /// The callsigns to answer on over AX.25.
     ax25: BTreeMap<station::Id, config::services::Ports>,
@@ -228,16 +228,6 @@ impl Listeners {
             })
             .unwrap_or_default();
         Self { ax25: BTreeMap::new(), netrom: BTreeMap::new(), whatever_else: false, telnet, ssh }
-    }
-
-    pub fn none() -> Self {
-        Self {
-            ax25: BTreeMap::new(),
-            netrom: BTreeMap::new(),
-            whatever_else: false,
-            telnet: Vec::new(),
-            ssh: Vec::new(),
-        }
     }
 
     /// The listeners to ask the engine for, in a settled order.

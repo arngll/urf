@@ -62,11 +62,6 @@ impl std::fmt::Display for ReadError {
 
 impl std::error::Error for ReadError {}
 
-/// Control-plane interface to the protocol engine.
-///
-/// The gRPC client to ukza implements this.  Test doubles implement
-/// it over in-memory channels (see
-/// [`crate::protocol::transport::pair`]).
 /// An outbound call: where it goes, and over which protocol.
 ///
 /// Each protocol needs different things and names the caller
@@ -258,6 +253,11 @@ impl std::fmt::Display for Endpoint {
     }
 }
 
+/// Control-plane interface to the protocol engine.
+///
+/// The gRPC client to ukza implements this.  Test doubles implement
+/// it over in-memory channels (see
+/// [`crate::protocol::transport::pair`]).
 #[async_trait::async_trait]
 pub trait Connector: Send + Sync {
     /// Place an outbound call.

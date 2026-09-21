@@ -148,7 +148,7 @@ async fn main() -> anyhow::Result<()> {
         Some(engine) => {
             let attached = usrv::core::engine::Attached::attach(
                 &engine.address,
-                usrv::core::engine::Listeners::none(),
+                usrv::core::engine::Listeners::default(),
                 monitor_tx,
                 datagram_tx,
             );

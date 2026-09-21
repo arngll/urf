@@ -161,12 +161,6 @@ impl std::fmt::Display for Doing {
     }
 }
 
-/// Session record for the display/lifecycle registry.
-///
-/// Every active session has one entry, keyed by [`SessionKey`].
-/// Transport internals (windows, circuits, timers) live in the
-/// protocol engine; this record holds only what the session
-/// server itself knows.
 /// A way to say something to a session that is not listening for it.
 ///
 /// The write goes to the terminal, not through the session's own
@@ -190,6 +184,12 @@ impl std::fmt::Debug for dyn Tell {
     }
 }
 
+/// Session record for the display/lifecycle registry.
+///
+/// Every active session has one entry, keyed by [`SessionKey`].
+/// Transport internals (windows, circuits, timers) live in the
+/// protocol engine; this record holds only what the session
+/// server itself knows.
 #[derive(Debug, Clone)]
 pub struct SessionRecord {
     /// How to say something to this session while it waits in a read.
