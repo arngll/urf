@@ -59,10 +59,18 @@ pub struct MheardEntry {
     pub mode: crate::types::mheard::Mode,
     /// Digipeater path (if any).
     pub digis: Vec<station::Id>,
-    /// Frequency string (from rig controller).
-    pub frequency: String,
-    /// Maidenhead grid locator.
-    pub locator: String,
+    /// Frequency string (from rig controller), when one was reported.
+    pub frequency: Option<String>,
+    /// Maidenhead grid locator, when one was reported.
+    pub locator: Option<String>,
+}
+
+/// The MHEARD list with the moment it is shown at, so the ages are
+/// the display's to compute.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MheardDisplay {
+    pub entries: Vec<MheardEntry>,
+    pub now: Timestamp,
 }
 
 impl MheardEntry {

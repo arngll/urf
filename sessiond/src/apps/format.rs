@@ -157,15 +157,14 @@ impl ResponseFormat for [command::LinkedEntry] {
     }
 }
 
-impl ResponseFormat for [command::MheardEntry] {
+impl ResponseFormat for command::MheardDisplay {
     fn format(&self) -> String {
-        if self.is_empty() {
+        if self.entries.is_empty() {
             return "MHeard: (none)\n".into();
         }
         let mut out = String::from("MHeard:\n");
-        let now = jiff::Timestamp::now();
-        for e in self {
-            let elapsed_secs = now.as_second() - e.last_heard.as_second();
+        for e in &self.entries {
+            let elapsed_secs = self.now.as_second() - e.last_heard.as_second();
             let elapsed = format_elapsed(jiff::SignedDuration::from_secs(elapsed_secs));
             let via = if e.digis.is_empty() { String::new() } else { format_via(&e.digis) };
             let mut line = format!(
@@ -177,11 +176,11 @@ impl ResponseFormat for [command::MheardEntry] {
                 e.count,
                 via,
             );
-            if !e.locator.is_empty() {
-                line.push_str(&format!(" Loc={}", e.locator));
+            if let Some(locator) = &e.locator {
+                line.push_str(&format!(" Loc={locator}"));
             }
-            if !e.frequency.is_empty() {
-                line.push_str(&format!(" Freq={}", e.frequency));
+            if let Some(frequency) = &e.frequency {
+                line.push_str(&format!(" Freq={frequency}"));
             }
             out.push_str(&line);
             out.push('\n');
@@ -215,11 +214,11 @@ impl ResponseFormat for command::MheardExtDisplay {
                 if !e.digis.is_empty() {
                     line.push_str(&format_via(&e.digis));
                 }
-                if !e.locator.is_empty() {
-                    line.push_str(&format!(" Loc={}", e.locator));
+                if let Some(locator) = &e.locator {
+                    line.push_str(&format!(" Loc={locator}"));
                 }
-                if !e.frequency.is_empty() {
-                    line.push_str(&format!(" Freq={}", e.frequency));
+                if let Some(frequency) = &e.frequency {
+                    line.push_str(&format!(" Freq={frequency}"));
                 }
             }
             out.push_str(&line);
@@ -628,8 +627,8 @@ mod tests {
             count: 42,
             mode: crate::types::mheard::Mode::Packet,
             digis: vec![],
-            frequency: String::new(),
-            locator: String::new(),
+            frequency: None,
+            locator: None,
         }
     }
 

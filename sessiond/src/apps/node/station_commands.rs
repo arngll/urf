@@ -156,7 +156,13 @@ impl Commands for StationCommands {
         Box::pin(async move {
             match self {
                 Self::Ports => text(ports_listing(&context.connector.ports())),
-                Self::Heard => text(commands::cmd_mheard(&context.mheard).format()),
+                Self::Heard => text(
+                    command::MheardDisplay {
+                        entries: commands::cmd_mheard(&context.mheard),
+                        now: jiff::Timestamp::now(),
+                    }
+                    .format(),
+                ),
                 Self::HeardSince { clock, verbose, port } => {
                     let ports = context.connector.ports();
                     let named = match port {
@@ -439,7 +445,11 @@ mod tests {
             ask(unattached.clone(), "ports").await,
             said("No ports — protocol engine not attached\n")
         );
-        let empty = commands::cmd_mheard(&crate::apps::test_helpers::make_mheard()).format();
+        let empty = command::MheardDisplay {
+            entries: commands::cmd_mheard(&crate::apps::test_helpers::make_mheard()),
+            now: jiff::Timestamp::UNIX_EPOCH,
+        }
+        .format();
         assert_eq!(ask(unattached.clone(), "mh").await, said(&empty));
         for line in ["mhu", "mhl 1", "mhv", "mhuv 2", "mhlv"] {
             let responses = ask(unattached.clone(), line).await;

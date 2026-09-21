@@ -84,8 +84,8 @@ fn store_to_mheard_entry(entry: crate::types::mheard::Entry) -> MheardEntry {
         count: entry.count,
         mode: entry.mode,
         digis: entry.digis,
-        frequency: entry.frequency,
-        locator: entry.locator,
+        frequency: Some(entry.frequency).filter(|s| !s.is_empty()),
+        locator: Some(entry.locator).filter(|s| !s.is_empty()),
     }
 }
 
