@@ -182,7 +182,6 @@ pub mod outbound {
                     Action::DeliverPayload(_) | Action::TransferComplete { .. } => {
                         return Err(Error::Unexpected("data from the receiver".into()));
                     }
-                    Action::Close(_) => {}
                 }
             }
             Ok(())
@@ -244,7 +243,6 @@ pub mod inbound {
                         Action::Acknowledged { .. } | Action::Refused(_) => {
                             return Err(Error::Unexpected("an answer from the sender".into()));
                         }
-                        Action::Close(_) => {}
                     }
                 }
             }

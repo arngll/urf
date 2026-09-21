@@ -23,16 +23,12 @@ use super::frame::{self, Direction, Frame, FrameHeader, PROTOCOL_VERSION, Transf
 /// ABTP session state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
-    /// Waiting for SRP-6a key exchange to complete.
-    Init,
     /// Authenticated and ready for transfers.
     Ready,
     /// Actively sending data frames.
     Sending,
     /// Actively receiving data frames.
     Receiving,
-    /// Transfer complete or session closed.
-    Closed,
 }
 
 /// Transfer metadata for file or stream transfers.
@@ -151,8 +147,6 @@ pub enum Action {
     /// [`AbtpSession::begin_receive`] to accept.  Data frames arriving
     /// before `begin_receive` are silently dropped.
     TransferRequested(Transfer),
-    /// Session closed (possibly with an error message).
-    Close(Option<String>),
     Acknowledged {
         crc32: u32,
     },
@@ -481,12 +475,6 @@ impl AbtpSession {
         self.actions.push(Action::SendFrame(frame.encode(&self.session_key)));
     }
 
-    /// Close the session.
-    pub fn close(&mut self, reason: Option<String>) {
-        self.state = State::Closed;
-        self.actions.push(Action::Close(reason));
-    }
-
     // -----------------------------------------------------------------------
     // Internal helpers
     // -----------------------------------------------------------------------
@@ -761,15 +749,6 @@ mod tests {
             let result = receiver.receive_frame(data);
             assert!(result.is_err());
         }
-    }
-
-    #[test]
-    fn close_session() {
-        let mut session = AbtpSession::new(test_key());
-        session.close(Some("done".into()));
-        assert_eq!(session.state(), State::Closed);
-        let actions = session.drain_actions();
-        assert!(matches!(&actions[0], Action::Close(Some(msg)) if msg == "done"));
     }
 
     #[test]

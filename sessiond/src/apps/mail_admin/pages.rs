@@ -564,16 +564,6 @@ pub fn page_saved(section: &str, bbs_id: &str) -> Markup {
     mail_page("Saved", bbs_id, body)
 }
 
-/// 403 Forbidden page.
-pub fn page_forbidden(bbs_id: &str) -> Markup {
-    let body = html! {
-        h2 { "403 Forbidden" }
-        p { "Sysop authentication is required to access mail administration." }
-        p { "Use HTTP Basic auth with the sysop password." }
-    };
-    mail_page("Forbidden", bbs_id, body)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

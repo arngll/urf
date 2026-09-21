@@ -108,11 +108,6 @@ impl ForwardEngine {
         self.partners.iter().filter_map(|p| p.id.as_ref())
     }
 
-    /// Get a remote's station identifier.
-    pub fn remote_id(&self, remote: &station::Id) -> Option<&station::Id> {
-        self.find_remote(remote).and_then(|idx| self.partners[idx].id.as_ref())
-    }
-
     /// Get a remote's connect script.
     pub fn remote_script(&self, remote: &station::Id) -> Vec<String> {
         self.find_remote(remote)
@@ -159,29 +154,6 @@ impl ForwardEngine {
         if let Some(idx) = self.find_remote(remote) {
             self.schedules[idx].reached = Some(now);
         }
-    }
-
-    /// Route a newly created message to forward remotes.
-    pub fn route_new_message(
-        &self,
-        msg: &message::Header,
-        store: &message_store::Handle,
-    ) -> Result<(), StoreError> {
-        self.route_new_message_with_wp(msg, None, store)
-    }
-
-    /// Route a newly created message, consulting WP for personal messages with no AT.
-    pub fn route_new_message_with_wp(
-        &self,
-        msg: &message::Header,
-        wp: Option<&wp::Handle>,
-        store: &message_store::Handle,
-    ) -> Result<(), StoreError> {
-        let remote_ids = self.routes.for_message(msg, wp, None, None);
-        if !remote_ids.is_empty() {
-            store.enqueue_for_remotes(msg.id, remote_ids)?;
-        }
-        Ok(())
     }
 
     /// Route a newly created message, consulting profiles and WP.
@@ -439,7 +411,7 @@ impl ForwardEngine {
     }
 
     /// Find a remote's index by station identifier (internal helper).
-    pub fn find_remote(&self, id: &station::Id) -> Option<usize> {
+    fn find_remote(&self, id: &station::Id) -> Option<usize> {
         self.partners.iter().position(|p| p.id.as_ref().is_some_and(|pid| pid == id))
     }
 
@@ -607,7 +579,7 @@ mod tests {
         let hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
         let msg_id = store.create_message(hdr, "wx data").unwrap();
         let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-        engine.route_new_message(&msg, &store).unwrap();
+        engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
 
         assert!(store.pending_for_remote(&id("W1AW")).unwrap().contains(&msg_id));
         assert!(store.pending_for_remote(&id("VK2DOT")).unwrap().contains(&msg_id));
@@ -626,7 +598,7 @@ mod tests {
         let hdr = make_header(message::Id(0), "VK2DOT", "", message::Type::Personal);
         let msg_id = store.create_message(hdr, "body").unwrap();
         let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-        engine.route_new_message(&msg, &store).unwrap();
+        engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
 
         let queue = engine.build_tx_queue(&id("W1AW"), &store).unwrap();
         assert_eq!(queue.len(), 1);
@@ -652,7 +624,7 @@ mod tests {
 
         // Route it
         let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-        engine.route_new_message(&msg, &store).unwrap();
+        engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
 
         // Build TX queue
         let w1aw = id("W1AW");
@@ -674,7 +646,7 @@ mod tests {
         let msg_id = store.create_message(hdr, "wx data").unwrap();
 
         let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-        engine.route_new_message(&msg, &store).unwrap();
+        engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
 
         // Kill the message
         store.kill_message(msg_id).unwrap();
@@ -695,7 +667,7 @@ mod tests {
         let msg_id = store.create_message(hdr, "wx data").unwrap();
 
         let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-        engine.route_new_message(&msg, &store).unwrap();
+        engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
 
         let w1aw = id("W1AW");
         assert!(!store.pending_for_remote(&w1aw).unwrap().is_empty());
@@ -885,16 +857,14 @@ mod tests {
     fn no_remotes_returns_empty() {
         let engine = ForwardEngine::new(vec![], "TEST".into());
         assert_eq!(engine.remote_count(), 0);
-        assert!(engine.remote_id(&id("W1AW")).is_none());
+        assert_eq!(engine.remote_ids().count(), 0);
     }
 
     #[test]
-    fn remote_id_lookup() {
+    fn the_remote_ids_are_the_partners_in_order() {
         let partners = vec![make_partner("W1AW", 60), make_partner("VK2DOT", 120)];
         let engine = ForwardEngine::new(partners, "TEST".into());
-        assert_eq!(engine.remote_id(&id("W1AW")), Some(&id("W1AW")));
-        assert_eq!(engine.remote_id(&id("VK2DOT")), Some(&id("VK2DOT")));
-        assert!(engine.remote_id(&id("NOBODY")).is_none());
+        assert_eq!(engine.remote_ids().cloned().collect::<Vec<_>>(), [id("W1AW"), id("VK2DOT")]);
     }
 
     #[test]
@@ -925,7 +895,7 @@ mod tests {
         let msg_id = store.create_message(hdr, "test").unwrap();
         let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
-        engine.route_new_message_with_wp(&msg, Some(&wp), &store).unwrap();
+        engine.route_new_message_with_profiles(&msg, Some(&wp), None, None, &store).unwrap();
         assert!(store.pending_for_remote(&id("W1AW")).unwrap().contains(&msg_id));
     }
 
@@ -945,7 +915,7 @@ mod tests {
         let msg_id = store.create_message(hdr, "test").unwrap();
         let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
-        engine.route_new_message(&msg, &store).unwrap();
+        engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
         assert!(!store.pending_for_remote(&id("W1AW")).unwrap().contains(&msg_id));
     }
 

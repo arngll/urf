@@ -65,7 +65,7 @@ impl SidFlags {
     }
 
     pub fn line(&self) -> String {
-        generate_sid("noded", env!("CARGO_PKG_VERSION"), self)
+        generate_sid(env!("CARGO_PKG_VERSION"), self)
     }
 
     fn offers_b1(&self) -> bool {
@@ -112,10 +112,10 @@ pub fn parse_sid(s: &str) -> Option<SidFlags> {
     Some(flags)
 }
 
-/// Generate a SID string from software name, version, and capability flags.
+/// Generate a SID string from version and capability flags.
 ///
 /// Returns a bracketed string like `[noded-2.0.0-FHB$]`.
-pub fn generate_sid(software: &str, version: &str, flags: &SidFlags) -> String {
+pub fn generate_sid(version: &str, flags: &SidFlags) -> String {
     let mut flag_str = String::new();
     if flags.blocked {
         flag_str.push('F');
@@ -135,7 +135,7 @@ pub fn generate_sid(software: &str, version: &str, flags: &SidFlags) -> String {
     if flags.didadit {
         flag_str.push('D');
     }
-    format!("[{software}-{version}-{flag_str}$]")
+    format!("[noded-{version}-{flag_str}$]")
 }
 
 #[cfg(test)]
@@ -297,7 +297,7 @@ mod tests {
             b2: false,
             didadit: false,
         };
-        let sid = generate_sid("noded", "2.0.0", &flags);
+        let sid = generate_sid("2.0.0", &flags);
         assert_eq!(sid, "[noded-2.0.0-FHB$]");
 
         let parsed = parse_sid(&sid).unwrap();
@@ -314,8 +314,8 @@ mod tests {
             b2: true,
             didadit: true,
         };
-        let sid = generate_sid("Test", "1.0", &flags);
-        assert_eq!(sid, "[Test-1.0-FHB12D$]");
+        let sid = generate_sid("1.0", &flags);
+        assert_eq!(sid, "[noded-1.0-FHB12D$]");
 
         let parsed = parse_sid(&sid).unwrap();
         assert_eq!(parsed, flags);
@@ -324,8 +324,8 @@ mod tests {
     #[test]
     fn generate_no_flags() {
         let flags = SidFlags::default();
-        let sid = generate_sid("Bare", "0.1", &flags);
-        assert_eq!(sid, "[Bare-0.1-$]");
+        let sid = generate_sid("0.1", &flags);
+        assert_eq!(sid, "[noded-0.1-$]");
     }
 
     #[test]
@@ -355,9 +355,9 @@ mod tests {
             didadit: true,
             ..Default::default()
         };
-        let sid = generate_sid("Test", "1.0", &flags);
+        let sid = generate_sid("1.0", &flags);
         assert!(sid.contains('D'));
-        assert_eq!(sid, "[Test-1.0-FHBD$]");
+        assert_eq!(sid, "[noded-1.0-FHBD$]");
     }
 
     #[test]
@@ -369,8 +369,8 @@ mod tests {
             didadit: true,
             ..Default::default()
         };
-        let sid = generate_sid("UBPQ64", "0.1", &flags);
-        assert_eq!(sid, "[UBPQ64-0.1-FHBD$]");
+        let sid = generate_sid("0.1", &flags);
+        assert_eq!(sid, "[noded-0.1-FHBD$]");
 
         let parsed = parse_sid(&sid).unwrap();
         assert_eq!(parsed, flags);
