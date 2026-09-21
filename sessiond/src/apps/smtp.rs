@@ -352,41 +352,12 @@ pub async fn start_smtp_server(
     let scheme = if tls.is_some() { "SMTPS" } else { "SMTP" };
     log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
 
-    let join = if let Some(tls) = tls {
-        util::tls_accept_loop(listener, "SMTPS", cancel, tls, move |stream, addr, permit| {
-            let auth = auth.clone();
-            let node_id = node_id.clone();
-            let forward = forward.clone();
-            async move {
-                log::info!("SMTPS: connection from {addr}");
-                if let Err(e) =
-                    handle_smtp_connection(stream, &auth, &node_id, forward.as_ref()).await
-                {
-                    log::debug!("SMTPS {addr}: {e}");
-                }
-                log::info!("SMTPS: {addr} disconnected");
-                drop(permit);
-            }
-        })
-    } else {
-        util::tcp_accept_loop(listener, "SMTP", cancel, move |stream, addr, permit| {
-            let auth = auth.clone();
-            let node_id = node_id.clone();
-            let forward = forward.clone();
-            async move {
-                log::info!("SMTP: connection from {addr}");
-                if let Err(e) =
-                    handle_smtp_connection(stream, &auth, &node_id, forward.as_ref()).await
-                {
-                    log::debug!("SMTP {addr}: {e}");
-                }
-                log::info!("SMTP: {addr} disconnected");
-                drop(permit);
-            }
-        })
-    };
-
-    Ok(join)
+    Ok(util::serve(listener, scheme, cancel, tls, move |stream, _addr| {
+        let auth = auth.clone();
+        let node_id = node_id.clone();
+        let forward = forward.clone();
+        async move { handle_smtp_connection(stream, &auth, &node_id, forward.as_ref()).await }
+    }))
 }
 
 #[derive(Debug, thiserror::Error)]

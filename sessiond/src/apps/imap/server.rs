@@ -45,40 +45,20 @@ pub async fn start_imap_server(
     let scheme = if tls.is_some() { "IMAPS" } else { "IMAP" };
     log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
 
-    let join = if let Some(tls) = tls {
-        util::tls_accept_loop(listener, "IMAPS", cancel, tls, move |stream, addr, permit| {
-            let auth = auth.clone();
-            let node_id = node_id.clone();
-            let messages = messages.clone();
-            async move {
-                log::info!("IMAPS: connection from {addr}");
-                let tls_stream = tokio_rustls::TlsStream::Server(stream);
-                let imap_stream = Stream::tls(tls_stream);
-                if let Err(e) = run_imap_session(imap_stream, &auth, &node_id, &messages).await {
-                    log::debug!("IMAPS {addr}: {e}");
+    Ok(util::serve(listener, scheme, cancel, tls, move |stream, _addr| {
+        let auth = auth.clone();
+        let node_id = node_id.clone();
+        let messages = messages.clone();
+        async move {
+            let imap_stream = match stream {
+                tokio_util::either::Either::Left(tcp) => Stream::insecure(tcp),
+                tokio_util::either::Either::Right(secured) => {
+                    Stream::tls(tokio_rustls::TlsStream::Server(secured))
                 }
-                log::info!("IMAPS: {addr} disconnected");
-                drop(permit);
-            }
-        })
-    } else {
-        util::tcp_accept_loop(listener, "IMAP", cancel, move |stream, addr, permit| {
-            let auth = auth.clone();
-            let node_id = node_id.clone();
-            let messages = messages.clone();
-            async move {
-                log::info!("IMAP: connection from {addr}");
-                let imap_stream = Stream::insecure(stream);
-                if let Err(e) = run_imap_session(imap_stream, &auth, &node_id, &messages).await {
-                    log::debug!("IMAP {addr}: {e}");
-                }
-                log::info!("IMAP: {addr} disconnected");
-                drop(permit);
-            }
-        })
-    };
-
-    Ok(join)
+            };
+            run_imap_session(imap_stream, &auth, &node_id, &messages).await
+        }
+    }))
 }
 
 #[derive(Debug, thiserror::Error)]

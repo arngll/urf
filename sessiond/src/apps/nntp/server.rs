@@ -37,45 +37,13 @@ pub async fn start_nntp_server(
     let scheme = if tls.is_some() { "NNTPS" } else { "NNTP" };
     log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
 
-    let join = if let Some(tls) = tls {
-        util::tls_accept_loop(listener, "NNTPS", cancel, tls, move |stream, addr, permit| {
-            let auth = auth.clone();
-            let node_id = node_id.clone();
-            let messages = messages.clone();
-            let forward = forward.clone();
-            async move {
-                log::info!("NNTPS: connection from {addr}");
-                if let Err(e) =
-                    handle_nntp_connection(stream, &auth, &node_id, &messages, forward.as_ref())
-                        .await
-                {
-                    log::debug!("NNTPS {addr}: {e}");
-                }
-                log::info!("NNTPS: {addr} disconnected");
-                drop(permit);
-            }
-        })
-    } else {
-        util::tcp_accept_loop(listener, "NNTP", cancel, move |stream, addr, permit| {
-            let auth = auth.clone();
-            let node_id = node_id.clone();
-            let messages = messages.clone();
-            let forward = forward.clone();
-            async move {
-                log::info!("NNTP: connection from {addr}");
-                if let Err(e) =
-                    handle_nntp_connection(stream, &auth, &node_id, &messages, forward.as_ref())
-                        .await
-                {
-                    log::debug!("NNTP {addr}: {e}");
-                }
-                log::info!("NNTP: {addr} disconnected");
-                drop(permit);
-            }
-        })
-    };
-
-    Ok(join)
+    Ok(util::serve(listener, scheme, cancel, tls, move |stream, _addr| {
+        let auth = auth.clone();
+        let node_id = node_id.clone();
+        let messages = messages.clone();
+        let forward = forward.clone();
+        async move { handle_nntp_connection(stream, &auth, &node_id, &messages, forward.as_ref()).await }
+    }))
 }
 
 #[derive(Debug, thiserror::Error)]

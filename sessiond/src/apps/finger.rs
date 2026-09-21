@@ -15,8 +15,8 @@ use std::io;
 use std::net::SocketAddr;
 
 use futures_util::StreamExt;
-use tokio::io::AsyncWriteExt;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::sync::CancellationToken;
@@ -128,22 +128,15 @@ pub async fn start_finger_server(
     let listener = TcpListener::bind(addr).await?;
     log::info!("Finger server listening on {}", listener.local_addr().unwrap_or(addr));
 
-    Ok(util::tcp_accept_loop(listener, "FINGER", cancel, move |stream, addr, permit| {
+    Ok(util::serve(listener, "FINGER", cancel, None, move |stream, addr| {
         let state = state.clone();
-        async move {
-            log::info!("Finger: connection from {addr}");
-            if let Err(e) = handle_connection(stream, addr, &state).await {
-                log::debug!("Finger {addr}: {e}");
-            }
-            log::info!("Finger: {addr} disconnected");
-            drop(permit);
-        }
+        async move { handle_connection(stream, addr, &state).await }
     }))
 }
 
 /// Handle a single Finger connection.
-async fn handle_connection(
-    stream: TcpStream,
+async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
     addr: SocketAddr,
     state: &FingerState,
 ) -> io::Result<()> {

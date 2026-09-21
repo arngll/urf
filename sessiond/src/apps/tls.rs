@@ -8,11 +8,14 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use rustls::ServerConfig;
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+use tokio::net::TcpStream;
 use tokio_rustls::TlsAcceptor;
+use tokio_rustls::server::TlsStream;
 
 use crate::types::config;
 
@@ -50,6 +53,27 @@ pub enum TlsError {
     /// The generated key pair did not serialize as a private key.
     #[error("the generated key is not a private key: {0}")]
     KeyDer(&'static str),
+}
+
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, thiserror::Error)]
+pub enum HandshakeError {
+    #[error("TLS handshake failed: {0}")]
+    Failed(#[from] std::io::Error),
+    #[error("TLS handshake took longer than {0:?}")]
+    TimedOut(Duration),
+}
+
+pub async fn accept_within(
+    acceptor: &TlsAcceptor,
+    stream: TcpStream,
+    within: Duration,
+) -> Result<TlsStream<TcpStream>, HandshakeError> {
+    match tokio::time::timeout(within, acceptor.accept(stream)).await {
+        Ok(done) => done.map_err(HandshakeError::Failed),
+        Err(_) => Err(HandshakeError::TimedOut(within)),
+    }
 }
 
 /// Shared TLS state wrapping a [`TlsAcceptor`].

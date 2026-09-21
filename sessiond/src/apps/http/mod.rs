@@ -29,7 +29,7 @@ use tokio_rustls::server::TlsStream;
 use tokio_util::sync::CancellationToken;
 
 use crate::apps::session;
-use crate::apps::tls::TlsState;
+use crate::apps::tls::{self, TlsState};
 
 /// HTTP server configuration.
 #[derive(Debug, Clone)]
@@ -145,16 +145,10 @@ impl axum::serve::Listener for TlsListener {
                 }
             };
 
-            match tokio::time::timeout(Duration::from_secs(10), self.tls.acceptor().accept(stream))
-                .await
-            {
-                Ok(Ok(tls_stream)) => return (tls_stream, addr),
-                Ok(Err(e)) => {
-                    log::debug!("HTTPS: TLS handshake failed for {addr}: {e}");
-                    continue;
-                }
-                Err(_) => {
-                    log::debug!("HTTPS: TLS handshake timeout for {addr}");
+            match tls::accept_within(self.tls.acceptor(), stream, tls::HANDSHAKE_TIMEOUT).await {
+                Ok(secured) => return (secured, addr),
+                Err(e) => {
+                    log::debug!("HTTPS: {addr}: {e}");
                     continue;
                 }
             }

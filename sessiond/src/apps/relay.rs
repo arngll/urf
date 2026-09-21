@@ -29,7 +29,7 @@ use std::net::SocketAddr;
 
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::sync::CancellationToken;
@@ -100,13 +100,13 @@ pub async fn start_relay_server(
         None
     };
 
-    Ok(util::tcp_accept_loop(listener, "RELAY", cancel, move |stream, addr, permit| {
+    Ok(util::serve(listener, "RELAY", cancel, None, move |stream, addr| {
         let forward = forward.clone();
         let login = login.clone();
         let connector = connector.clone();
         let fallback_msg = fallback_msg.clone();
         async move {
-            if let Err(e) = handle_connection(
+            handle_connection(
                 stream,
                 addr,
                 &login,
@@ -115,10 +115,6 @@ pub async fn start_relay_server(
                 fallback_msg.as_deref(),
             )
             .await
-            {
-                log::debug!("Relay {addr}: {e}");
-            }
-            drop(permit);
         }
     }))
 }
@@ -156,8 +152,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> FbbIo for FramedFbbIo<'_, S> {
 }
 
 /// Handle a single relay connection.
-async fn handle_connection(
-    stream: TcpStream,
+async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    stream: S,
     addr: SocketAddr,
     login: &Login,
     connector: &std::sync::Arc<dyn crate::core::transport::Connector>,
@@ -230,8 +226,8 @@ async fn handle_connection(
     run_incoming_fbb(&mut framed, addr, &call, forward).await
 }
 
-async fn pat_gateway(
-    mut framed: Framed<TcpStream, LinesCodec>,
+async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    mut framed: Framed<S, LinesCodec>,
     id: &station::Id,
     port: Option<&str>,
     dst: &station::Id,
@@ -268,12 +264,12 @@ async fn pat_gateway(
     join(stream, circuit.as_ref()).await
 }
 
-async fn join(
-    stream: TcpStream,
+async fn join<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    stream: S,
     circuit: &dyn crate::protocol::transport::Adapter,
 ) -> io::Result<()> {
     use crate::protocol::transport::Received;
-    let (mut from_client, mut to_client) = stream.into_split();
+    let (mut from_client, mut to_client) = tokio::io::split(stream);
     let mut buf = vec![0u8; 4096];
     loop {
         tokio::select! {
@@ -376,6 +372,7 @@ mod tests {
     use crate::mail::fbb::proposal::{Proposal, ProposalFormat};
     use crate::mail::fbb::transfer::{self, encode_binary_message};
     use crate::types::message;
+    use tokio::net::TcpStream;
 
     #[tokio::test]
     async fn the_relay_listens_on_the_configured_interface() {

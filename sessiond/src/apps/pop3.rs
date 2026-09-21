@@ -317,37 +317,12 @@ pub async fn start_pop3_server(
     let scheme = if tls.is_some() { "POP3S" } else { "POP3" };
     log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
 
-    let join = if let Some(tls) = tls {
-        util::tls_accept_loop(listener, "POP3S", cancel, tls, move |stream, addr, permit| {
-            let auth = auth.clone();
-            let node_id = node_id.clone();
-            let messages = messages.clone();
-            async move {
-                log::info!("POP3S: connection from {addr}");
-                if let Err(e) = handle_pop3_connection(stream, &auth, &node_id, &messages).await {
-                    log::debug!("POP3S {addr}: {e}");
-                }
-                log::info!("POP3S: {addr} disconnected");
-                drop(permit);
-            }
-        })
-    } else {
-        util::tcp_accept_loop(listener, "POP3", cancel, move |stream, addr, permit| {
-            let auth = auth.clone();
-            let node_id = node_id.clone();
-            let messages = messages.clone();
-            async move {
-                log::info!("POP3: connection from {addr}");
-                if let Err(e) = handle_pop3_connection(stream, &auth, &node_id, &messages).await {
-                    log::debug!("POP3 {addr}: {e}");
-                }
-                log::info!("POP3: {addr} disconnected");
-                drop(permit);
-            }
-        })
-    };
-
-    Ok(join)
+    Ok(util::serve(listener, scheme, cancel, tls, move |stream, _addr| {
+        let auth = auth.clone();
+        let node_id = node_id.clone();
+        let messages = messages.clone();
+        async move { handle_pop3_connection(stream, &auth, &node_id, &messages).await }
+    }))
 }
 
 #[derive(Debug, thiserror::Error)]
