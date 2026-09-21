@@ -24,6 +24,9 @@ use crate::protocol::transport::{Adapter, ChannelAdapter, Received, pair};
 use crate::types::crypto::srp;
 use crate::types::station;
 
+const LOGIN_PROMPT: &[u8] = b"user: ";
+const PASSWORD_PROMPT: &[u8] = b"password: ";
+
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(60);
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
@@ -83,7 +86,7 @@ where
 {
     let mut telnet = TelnetStream::new(stream);
     telnet.negotiate().await?;
-    telnet.write_raw(auth.login_msg().as_bytes()).await?;
+    telnet.write_raw(LOGIN_PROMPT).await?;
     let (user, authenticated) =
         match tokio::time::timeout(LOGIN_TIMEOUT, login(&mut telnet, auth, srp)).await {
             Ok(user) => user?,
@@ -127,7 +130,7 @@ where
         }
         let Ok(operator) = station::Callsign::new(typed) else {
             telnet.write_raw(b"That is not a callsign.\r\n").await?;
-            telnet.write_raw(auth.login_msg().as_bytes()).await?;
+            telnet.write_raw(LOGIN_PROMPT).await?;
             continue;
         };
         let user = station::Id::from(operator.clone());
@@ -139,7 +142,7 @@ where
         if !known {
             return Ok((user, false));
         }
-        telnet.write_raw(auth.password_msg().as_bytes()).await?;
+        telnet.write_raw(PASSWORD_PROMPT).await?;
         let password = telnet.read_password().await?;
         match auth.verify_password(&operator, password.trim()).await {
             crate::identity::Verified::Authenticated { .. } => return Ok((user, true)),
@@ -150,7 +153,7 @@ where
                 telnet.write_raw(b"Invalid password\r\n").await?;
             }
         }
-        telnet.write_raw(auth.login_msg().as_bytes()).await?;
+        telnet.write_raw(LOGIN_PROMPT).await?;
     }
 }
 

@@ -8,29 +8,14 @@ use std::sync::Arc;
 use crate::identity::{self, Challenge, Flags, Identity, Proven, Role, Token, Verified};
 use crate::types::station;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Config {
-    pub login_msg: String,
-    pub password_msg: String,
-    pub node_id: String,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            login_msg: "user: ".into(),
-            password_msg: "password: ".into(),
-            node_id: String::new(),
-        }
-    }
+    pub node_id: Option<station::Id>,
 }
 
 impl From<&crate::types::station::Config> for Config {
     fn from(sc: &crate::types::station::Config) -> Self {
-        Self {
-            node_id: sc.station.id.as_ref().map_or(String::new(), |id| id.to_string()),
-            ..Default::default()
-        }
+        Self { node_id: sc.station.id.clone() }
     }
 }
 
@@ -140,16 +125,8 @@ impl AuthService {
     ) -> Result<(), identity::Error> {
         self.identity.revoke(operator, role).await
     }
-    pub fn login_msg(&self) -> &str {
-        &self.config.login_msg
-    }
-
-    pub fn password_msg(&self) -> &str {
-        &self.config.password_msg
-    }
-
-    pub fn node_id(&self) -> &str {
-        &self.config.node_id
+    pub fn node_id(&self) -> Option<&station::Id> {
+        self.config.node_id.as_ref()
     }
 }
 
@@ -165,8 +142,7 @@ mod tests {
 
     async fn service() -> AuthService {
         let local = Arc::new(Local::new(store::Handle::in_memory()).unwrap());
-        let auth =
-            AuthService::new(Config { node_id: "N7LEM".into(), ..Default::default() }, local);
+        let auth = AuthService::new(Config::from(&station_named("N7LEM")), local);
         auth.set_password(&who("N7LEM"), "s3cret").await.unwrap();
         auth.grant(&who("N7LEM"), Role::Sysop).await.unwrap();
         auth
@@ -200,13 +176,16 @@ mod tests {
         assert!(auth.is_sysop(&who("kz2x")).await);
     }
 
-    #[test]
-    fn the_config_takes_its_texts_from_the_station() {
+    fn station_named(id: &str) -> crate::types::station::Config {
         let mut sc = crate::types::station::Config::default();
-        sc.station.id = Some(station::Id::parse(&who("N7LEM")).unwrap());
-        let config = Config::from(&sc);
-        assert_eq!(config.node_id, "N7LEM");
-        assert_eq!(config.login_msg, "user: ");
-        assert_eq!(config.password_msg, "password: ");
+        sc.station.id = Some(station::Id::parse(id).unwrap());
+        sc
+    }
+
+    #[test]
+    fn the_config_takes_its_node_id_from_the_station() {
+        let config = Config::from(&station_named("N7LEM"));
+        assert_eq!(config.node_id, Some(station::Id::parse("N7LEM").unwrap()));
+        assert_eq!(Config::from(&crate::types::station::Config::default()).node_id, None);
     }
 }

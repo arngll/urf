@@ -184,11 +184,9 @@ impl Service {
                 let tls = match telnet.tls {
                     None => None,
                     Some(tls) if tls.cert.is_empty() && tls.key.is_empty() => {
-                        let hostname = match auth.node_id() {
-                            "" => "localhost",
-                            node => node,
-                        };
-                        Some(crate::apps::tls::generate_self_signed(hostname).map_err(|e| {
+                        let hostname =
+                            auth.node_id().map_or("localhost".to_owned(), |id| id.to_string());
+                        Some(crate::apps::tls::generate_self_signed(&hostname).map_err(|e| {
                             Status::failed_precondition(format!("TLS for {address}: {e}"))
                         })?)
                     }
