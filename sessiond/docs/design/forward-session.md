@@ -249,8 +249,10 @@ Actions are dispatched via handles:
 
 Optional BBS-command connect script runs before the FBB session:
 
-- Drives a `ScriptExecutor` state machine
-- Can emit `Send(data)`, `StartTimer(seconds)`, `CheckInterlock`, etc.
+- A parsed `Script` starts into a `Running` typestate: awaiting a
+  line, paused, interlocked, done, retry, or failed, each with only
+  the transition it can take, so the runner sends what it is given
+  and answers only what the script waits for
 - Returns `ScriptFlags` on completion (may include `msg_filter`)
 - Failure or timeout aborts the session
 

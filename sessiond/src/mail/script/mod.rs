@@ -9,6 +9,6 @@ pub mod executor;
 pub mod parser;
 pub mod types;
 
-pub use executor::ScriptExecutor;
+pub use executor::Script;
 pub use parser::{check_time_band, parse_script};
 pub use types::{MsgTypeFilter, ScriptCommand, ScriptFlags};

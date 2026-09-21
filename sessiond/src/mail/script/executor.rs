@@ -2,46 +2,11 @@
 
 //! Connect script executor — pure state machine.
 //!
-//! Driven by external events (connected, line received, timer expired).
-//! Produces actions for the caller to dispatch (send data, timers, and so on).
+//! Driven by external events (line received, timer expired).
+//! Produces the lines to send and says what it waits for next.
 
 use crate::mail::script::parser::check_time_band;
 use crate::mail::script::types::{MsgTypeFilter, ScriptCommand, ScriptFlags};
-
-/// Script executor states.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ScriptState {
-    /// Not yet started.
-    Init,
-    /// Waiting for a response line (success or error detection).
-    WaitingResponse,
-    /// Paused — waiting for timer to expire.
-    Paused,
-    /// Script completed successfully.
-    Done,
-    /// Script failed.
-    Failed,
-    /// Script skipped (e.g., time band restriction).
-    Skipped,
-}
-
-/// Actions produced by the script executor.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ScriptAction {
-    /// Send raw data through the session.
-    Send(Vec<u8>),
-    /// Start a timer (seconds). On expiry, call `on_timer_expired()`.
-    StartTimer(u32),
-    /// Script wants to retry after a delay. Caller should wait, then restart.
-    RetryAfterDelay { seconds: u32 },
-    /// Script completed — flags accumulated during execution.
-    ScriptDone { flags: ScriptFlags },
-    /// Script failed — abort the session.
-    Abort { reason: String },
-    /// Check if a port has active connections (INTERLOCK command).
-    /// Caller should check the port and call on_interlock_free() or on_interlock_busy().
-    CheckInterlock { port: u16 },
-}
 
 /// Keywords indicating connection failure in remote responses.
 const ERROR_KEYWORDS: &[&str] = &[
@@ -60,10 +25,30 @@ const ERROR_KEYWORDS: &[&str] = &[
 /// Keywords indicating successful connection.
 const SUCCESS_KEYWORDS: &[&str] = &[" CONNECTED", "OK", "PACLEN", "###LINK MADE"];
 
-/// The script executor state machine.
-pub struct ScriptExecutor {
+#[derive(Debug, Clone, PartialEq)]
+pub struct Script {
     commands: Vec<ScriptCommand>,
-    state: ScriptState,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Running {
+    AwaitingLine(AwaitingLine),
+    Paused { seconds: u32, then: Ready },
+    Interlocked { port: u16, then: Ready },
+    Done(ScriptFlags),
+    Retry { seconds: u32, script: Script },
+    Failed(String),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct AwaitingLine(Run);
+
+#[derive(Debug, PartialEq)]
+pub struct Ready(Run);
+
+#[derive(Debug, PartialEq)]
+struct Run {
+    commands: Vec<ScriptCommand>,
     /// Current position in the command list.
     index: usize,
     /// Whether the first Connect has been seen (L4 target).
@@ -76,29 +61,9 @@ pub struct ScriptExecutor {
     flags: ScriptFlags,
 }
 
-impl ScriptExecutor {
-    /// Create a new executor with parsed commands.
+impl Script {
     pub fn new(commands: Vec<ScriptCommand>) -> Self {
-        Self {
-            commands,
-            state: ScriptState::Init,
-            index: 0,
-            first_connect_seen: false,
-            skip_con: false,
-            skip_prompt: false,
-            need_lf: false,
-            flags: ScriptFlags::default(),
-        }
-    }
-
-    /// Get the current state.
-    pub fn state(&self) -> &ScriptState {
-        &self.state
-    }
-
-    /// Get the accumulated flags.
-    pub fn flags(&self) -> &ScriptFlags {
-        &self.flags
+        Self { commands }
     }
 
     /// Extract the first Connect callsign from the script (the L4 target).
@@ -113,81 +78,74 @@ impl ScriptExecutor {
     /// Start script execution. Checks time bands and emits initial actions.
     ///
     /// `now_secs_since_midnight` is used for TIMES checks.
-    pub fn start(&mut self, now_secs_since_midnight: u32) -> Vec<ScriptAction> {
-        self.state = ScriptState::Init;
-        self.index = 0;
-        self.first_connect_seen = false;
-        self.skip_con = false;
-        self.skip_prompt = false;
-        self.need_lf = false;
-        self.flags = ScriptFlags::default();
-
+    pub fn start(self, now_secs_since_midnight: u32) -> (Vec<Vec<u8>>, Running) {
         // Check for TIMES restriction at the start
         for cmd in &self.commands {
             if let ScriptCommand::Times { start_hhmm, end_hhmm } = cmd
                 && !check_time_band(*start_hhmm, *end_hhmm, now_secs_since_midnight)
             {
-                self.state = ScriptState::Skipped;
-                return vec![ScriptAction::Abort { reason: "Outside time band".into() }];
+                return (Vec::new(), Running::Failed("Outside time band".into()));
             }
         }
-
-        // Process commands until we need to wait
-        self.advance()
-    }
-
-    /// Called when a line of text is received from the remote.
-    pub fn on_line_received(&mut self, line: &str) -> Vec<ScriptAction> {
-        if self.state != ScriptState::WaitingResponse {
-            return Vec::new();
+        Run {
+            commands: self.commands,
+            index: 0,
+            first_connect_seen: false,
+            skip_con: false,
+            skip_prompt: false,
+            need_lf: false,
+            flags: ScriptFlags::default(),
         }
+        .advance()
+    }
+}
 
+impl AwaitingLine {
+    /// Called when a line of text is received from the remote.
+    pub fn line(self, line: &str) -> (Vec<Vec<u8>>, Running) {
         let upper = line.to_ascii_uppercase();
 
         // Check for error keywords
         for keyword in ERROR_KEYWORDS {
             if upper.contains(keyword) {
                 // Look for ELSE DELAY in remaining commands
-                return self.handle_error();
+                return (Vec::new(), self.0.handle_error());
             }
         }
 
         // Check for success keywords
         for keyword in SUCCESS_KEYWORDS {
             if upper.contains(keyword) {
-                return self.advance();
+                return self.0.advance();
             }
         }
 
         // Neither error nor success — keep waiting
-        Vec::new()
+        (Vec::new(), Running::AwaitingLine(self))
+    }
+}
+
+impl Ready {
+    /// Called when a timer expires (from PAUSE or retry delay).
+    pub fn elapsed(self) -> (Vec<Vec<u8>>, Running) {
+        self.0.advance()
     }
 
     /// Called when the interlocked port is free (no active connections).
-    pub fn on_interlock_free(&mut self) -> Vec<ScriptAction> {
-        if self.state != ScriptState::WaitingResponse {
-            return Vec::new();
-        }
-        self.advance()
+    pub fn free(self) -> (Vec<Vec<u8>>, Running) {
+        self.0.advance()
     }
 
     /// Called when the interlocked port is busy (has active connections).
-    pub fn on_interlock_busy(&mut self) -> Vec<ScriptAction> {
-        self.state = ScriptState::Failed;
-        vec![ScriptAction::Abort { reason: "Interlocked port is busy".into() }]
+    pub fn busy(self) -> Running {
+        Running::Failed("Interlocked port is busy".into())
     }
+}
 
-    /// Called when a timer expires (from PAUSE or retry delay).
-    pub fn on_timer_expired(&mut self) -> Vec<ScriptAction> {
-        if self.state != ScriptState::Paused {
-            return Vec::new();
-        }
-        self.advance()
-    }
-
+impl Run {
     /// Advance through commands, producing actions until we need to wait.
-    fn advance(&mut self) -> Vec<ScriptAction> {
-        let mut actions = Vec::new();
+    fn advance(mut self) -> (Vec<Vec<u8>>, Running) {
+        let mut sends = Vec::new();
 
         while self.index < self.commands.len() {
             let cmd = self.commands[self.index].clone();
@@ -203,17 +161,15 @@ impl ScriptExecutor {
                     if !self.first_connect_seen {
                         // First connect = L4 target (already connected by caller)
                         self.first_connect_seen = true;
-                        // The caller already did L4Connect, just continue
                         continue;
                     } else {
                         // Subsequent connect = send as raw text through session
-                        actions.push(ScriptAction::Send(self.line(&format!("C {call}"))));
+                        sends.push(self.line(&format!("C {call}")));
                         if self.skip_con {
                             // SKIPCON — don't wait for response
                             continue;
                         }
-                        self.state = ScriptState::WaitingResponse;
-                        return actions;
+                        return (sends, Running::AwaitingLine(AwaitingLine(self)));
                     }
                 }
 
@@ -223,9 +179,7 @@ impl ScriptExecutor {
                 }
 
                 ScriptCommand::Pause { seconds } => {
-                    self.state = ScriptState::Paused;
-                    actions.push(ScriptAction::StartTimer(seconds));
-                    return actions;
+                    return (sends, Running::Paused { seconds, then: Ready(self) });
                 }
 
                 ScriptCommand::MsgType { send_b, send_p, send_t } => {
@@ -249,13 +203,7 @@ impl ScriptExecutor {
                 }
 
                 ScriptCommand::Interlock { port } => {
-                    // Emit a CheckInterlock action — the caller must check if
-                    // the specified port has active connections. If it does,
-                    // the caller should call on_interlock_busy() to abort.
-                    // If not, the caller should call on_interlock_free() to continue.
-                    self.state = ScriptState::WaitingResponse;
-                    actions.push(ScriptAction::CheckInterlock { port });
-                    return actions;
+                    return (sends, Running::Interlocked { port, then: Ready(self) });
                 }
 
                 ScriptCommand::IdleTime { seconds } => {
@@ -270,13 +218,12 @@ impl ScriptExecutor {
 
                 ScriptCommand::Raw { text } => {
                     if !text.is_empty() {
-                        actions.push(ScriptAction::Send(self.line(&text)));
+                        sends.push(self.line(&text));
                         if self.skip_prompt {
                             continue;
                         }
                         // Wait for response after sending raw text
-                        self.state = ScriptState::WaitingResponse;
-                        return actions;
+                        return (sends, Running::AwaitingLine(AwaitingLine(self)));
                     }
                     continue;
                 }
@@ -284,9 +231,7 @@ impl ScriptExecutor {
         }
 
         // All commands processed — script is done
-        self.state = ScriptState::Done;
-        actions.push(ScriptAction::ScriptDone { flags: self.flags.clone() });
-        actions
+        (sends, Running::Done(self.flags))
     }
 
     fn line(&self, text: &str) -> Vec<u8> {
@@ -295,21 +240,22 @@ impl ScriptExecutor {
     }
 
     /// Handle an error response — look for ELSE DELAY, otherwise abort.
-    fn handle_error(&mut self) -> Vec<ScriptAction> {
+    fn handle_error(mut self) -> Running {
         // Search forward for ELSE DELAY
         while self.index < self.commands.len() {
             let cmd = &self.commands[self.index];
             self.index += 1;
 
             if let ScriptCommand::ElseDelay { seconds } = cmd {
-                self.state = ScriptState::Failed;
-                return vec![ScriptAction::RetryAfterDelay { seconds: *seconds }];
+                return Running::Retry {
+                    seconds: *seconds,
+                    script: Script { commands: self.commands },
+                };
             }
         }
 
         // No ELSE DELAY found — abort
-        self.state = ScriptState::Failed;
-        vec![ScriptAction::Abort { reason: "Connection failed, no ELSE DELAY".into() }]
+        Running::Failed("Connection failed, no ELSE DELAY".into())
     }
 }
 
@@ -318,323 +264,225 @@ mod tests {
     use super::*;
     use crate::mail::script::parser::parse_script;
 
-    #[test]
-    fn empty_script() {
-        let mut exec = ScriptExecutor::new(vec![]);
-        let actions = exec.start(12 * 3600);
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::ScriptDone { .. }));
-        assert_eq!(*exec.state(), ScriptState::Done);
+    const NOON: u32 = 12 * 3600;
+
+    fn script(lines: &[&str]) -> Script {
+        Script::new(parse_script(&lines.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>()))
     }
 
-    #[test]
-    fn single_connect_script() {
-        let cmds = parse_script(&["C W1AW".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        // first_connect_call should return W1AW
-        assert_eq!(exec.first_connect_call(), Some("W1AW"));
-
-        let actions = exec.start(12 * 3600);
-        // First connect is consumed (caller handles L4), so script is done
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::ScriptDone { .. }));
+    fn started(lines: &[&str]) -> (Vec<Vec<u8>>, Running) {
+        script(lines).start(NOON)
     }
 
-    #[test]
-    fn multi_hop_connect() {
-        let cmds = parse_script(&["C RELAY".into(), "C W1AW".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        assert_eq!(exec.first_connect_call(), Some("RELAY"));
-
-        let actions = exec.start(12 * 3600);
-        // First connect consumed; second sends "C W1AW\r" and waits
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::Send(_)));
-        assert_eq!(*exec.state(), ScriptState::WaitingResponse);
-
-        // Simulate success response
-        let actions = exec.on_line_received("W1AW CONNECTED to RELAY");
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::ScriptDone { .. }));
+    fn waiting(running: Running) -> AwaitingLine {
+        match running {
+            Running::AwaitingLine(waiting) => waiting,
+            other => panic!("not waiting for a line: {other:?}"),
+        }
     }
 
-    #[test]
-    fn error_triggers_else_delay() {
-        let cmds = parse_script(&["C RELAY".into(), "C W1AW".into(), "ELSE DELAY 300".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        exec.start(12 * 3600);
-
-        // Simulate error
-        let actions = exec.on_line_received("BUSY from W1AW");
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::RetryAfterDelay { seconds: 300 }));
-    }
-
-    #[test]
-    fn error_no_else_aborts() {
-        let cmds = parse_script(&["C RELAY".into(), "C W1AW".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        exec.start(12 * 3600);
-
-        let actions = exec.on_line_received("FAILURE connecting to W1AW");
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::Abort { .. }));
-    }
-
-    #[test]
-    fn times_in_band() {
-        let cmds = parse_script(&["TIMES 0800 2300".into(), "C W1AW".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        let actions = exec.start(12 * 3600); // noon
-        // Should proceed
-        assert!(matches!(actions.last(), Some(ScriptAction::ScriptDone { .. })));
-    }
-
-    #[test]
-    fn times_out_of_band() {
-        let cmds = parse_script(&["TIMES 0800 2300".into(), "C W1AW".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        let actions = exec.start(3 * 3600); // 3 AM
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::Abort { .. }));
-        assert_eq!(*exec.state(), ScriptState::Skipped);
-    }
-
-    #[test]
-    fn pause_command() {
-        let cmds = parse_script(&["C RELAY".into(), "PAUSE 5".into(), "C W1AW".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        let actions = exec.start(12 * 3600);
-        // First connect consumed, then PAUSE
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::StartTimer(5)));
-        assert_eq!(*exec.state(), ScriptState::Paused);
-
-        // Timer expires
-        let actions = exec.on_timer_expired();
-        // Should send C W1AW
-        assert!(!actions.is_empty());
-        assert!(matches!(actions[0], ScriptAction::Send(_)));
-    }
-
-    #[test]
-    fn skipcon_flag() {
-        let cmds = parse_script(&["C RELAY".into(), "SKIPCON".into(), "C W1AW".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        let actions = exec.start(12 * 3600);
-        // With SKIPCON, the second Connect sends but doesn't wait for response
-        // So we get Send + ScriptDone
-        assert_eq!(actions.len(), 2);
-        assert!(matches!(actions[0], ScriptAction::Send(_)));
-        assert!(matches!(actions[1], ScriptAction::ScriptDone { .. }));
-    }
-
-    #[test]
-    fn flag_accumulation() {
-        let cmds = parse_script(&[
-            "C W1AW".into(),
-            "TEXTFORWARDING".into(),
-            "NEEDLF".into(),
-            "MSGTYPE B P".into(),
-            "IDLETIME 300".into(),
-            "SKIPPROMPT".into(),
-        ]);
-        let mut exec = ScriptExecutor::new(cmds);
-        let actions = exec.start(12 * 3600);
-
-        // All flags are immediate, so done
-        assert!(matches!(actions.last(), Some(ScriptAction::ScriptDone { .. })));
-
-        if let ScriptAction::ScriptDone { flags } = &actions.last().unwrap() {
-            assert!(flags.text_forwarding);
-            assert_eq!(flags.idle_time, Some(300));
-            let filter = flags.msg_filter.as_ref().unwrap();
-            assert!(filter.send_b);
-            assert!(filter.send_p);
-            assert!(!filter.send_t);
+    fn ready(running: Running) -> Ready {
+        match running {
+            Running::Paused { then, .. } | Running::Interlocked { then, .. } => then,
+            other => panic!("not paused or interlocked: {other:?}"),
         }
     }
 
     #[test]
-    fn msgtype_r_is_accepted_and_the_turn_is_given_anyway() {
-        let cmds = parse_script(&["C W1AW".into(), "MSGTYPE B P T R".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        let actions = exec.start(12 * 3600);
-        let Some(ScriptAction::ScriptDone { flags }) = actions.last() else {
-            panic!("{actions:?}")
-        };
+    fn an_empty_script_is_done_at_once() {
+        assert_eq!(started(&[]), (vec![], Running::Done(ScriptFlags::default())));
+    }
+
+    #[test]
+    fn the_first_connect_is_the_call_the_runner_places() {
+        let one = script(&["C W1AW"]);
+        assert_eq!(one.first_connect_call(), Some("W1AW"));
+        assert_eq!(one.start(NOON), (vec![], Running::Done(ScriptFlags::default())));
+        assert_eq!(script(&[]).first_connect_call(), None);
+        assert_eq!(script(&["NEEDLF", "TEXTFORWARDING"]).first_connect_call(), None);
+    }
+
+    #[test]
+    fn a_later_connect_is_sent_and_answered() {
+        let two = script(&["C RELAY", "C W1AW"]);
+        assert_eq!(two.first_connect_call(), Some("RELAY"));
+        let (sends, running) = two.start(NOON);
+        assert_eq!(sends, [b"C W1AW\r".to_vec()]);
         assert_eq!(
-            flags.msg_filter,
-            Some(MsgTypeFilter { send_b: true, send_p: true, send_t: true })
+            waiting(running).line("W1AW CONNECTED to RELAY"),
+            (vec![], Running::Done(ScriptFlags::default()))
         );
     }
 
     #[test]
-    fn needlf_ends_the_lines_the_script_sends_with_crlf() {
-        let cmds = parse_script(&["C RELAY".into(), "NEEDLF".into(), "C W1AW".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        assert_eq!(exec.start(12 * 3600), vec![ScriptAction::Send(b"C W1AW\r\n".to_vec())]);
-    }
-
-    #[test]
-    fn skipprompt_sends_raw_text_without_waiting() {
-        let cmds = parse_script(&["C RELAY".into(), "SKIPPROMPT".into(), "BBS".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
+    fn an_error_line_retries_after_else_delay_or_fails_without_one() {
+        let (_, running) = started(&["C RELAY", "C W1AW", "ELSE DELAY 300"]);
+        let (sends, retry) = waiting(running).line("BUSY from W1AW");
+        assert_eq!(sends, Vec::<Vec<u8>>::new());
         assert_eq!(
-            exec.start(12 * 3600),
-            vec![
-                ScriptAction::Send(b"BBS\r".to_vec()),
-                ScriptAction::ScriptDone { flags: ScriptFlags::default() }
-            ]
+            retry,
+            Running::Retry {
+                seconds: 300,
+                script: script(&["C RELAY", "C W1AW", "ELSE DELAY 300"])
+            }
+        );
+
+        let (_, running) = started(&["C RELAY", "C W1AW"]);
+        assert_eq!(
+            waiting(running).line("FAILURE connecting to W1AW"),
+            (vec![], Running::Failed("Connection failed, no ELSE DELAY".into()))
         );
     }
 
     #[test]
     fn a_retry_starts_the_script_over() {
-        let cmds = parse_script(&["C RELAY".into(), "C W1AW".into(), "ELSE DELAY 30".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        assert_eq!(exec.start(12 * 3600), vec![ScriptAction::Send(b"C W1AW\r".to_vec())]);
+        let (_, running) = started(&["C RELAY", "C W1AW", "ELSE DELAY 30"]);
+        let Running::Retry { seconds: 30, script } = waiting(running).line("BUSY").1 else {
+            panic!("no retry")
+        };
+        let (sends, running) = script.start(NOON);
+        assert_eq!(sends, [b"C W1AW\r".to_vec()]);
+        assert!(matches!(running, Running::AwaitingLine(_)));
+    }
+
+    #[test]
+    fn times_admits_the_band_and_refuses_outside_it() {
+        assert!(matches!(started(&["TIMES 0800 2300", "C W1AW"]).1, Running::Done(_)));
         assert_eq!(
-            exec.on_line_received("BUSY from W1AW"),
-            vec![ScriptAction::RetryAfterDelay { seconds: 30 }]
+            script(&["TIMES 0800 2300", "C W1AW"]).start(3 * 3600),
+            (vec![], Running::Failed("Outside time band".into()))
         );
-        assert_eq!(exec.start(12 * 3600), vec![ScriptAction::Send(b"C W1AW\r".to_vec())]);
-        assert_eq!(*exec.state(), ScriptState::WaitingResponse);
     }
 
     #[test]
-    fn raw_command_sends_and_waits() {
-        let cmds = parse_script(&["C RELAY".into(), "BBS".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        let actions = exec.start(12 * 3600);
-        // Sends "BBS\r" and waits for response
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::Send(_)));
-        assert_eq!(*exec.state(), ScriptState::WaitingResponse);
-
-        // Success response
-        let actions = exec.on_line_received("OK connected to BBS");
-        assert!(matches!(actions.last(), Some(ScriptAction::ScriptDone { .. })));
+    fn pause_waits_then_goes_on() {
+        let (sends, running) = started(&["C RELAY", "PAUSE 5", "C W1AW"]);
+        assert_eq!(sends, Vec::<Vec<u8>>::new());
+        assert!(matches!(running, Running::Paused { seconds: 5, .. }));
+        let (sends, running) = ready(running).elapsed();
+        assert_eq!(sends, [b"C W1AW\r".to_vec()]);
+        assert!(matches!(running, Running::AwaitingLine(_)));
     }
 
     #[test]
-    fn success_keywords() {
-        let cmds = parse_script(&["C RELAY".into(), "C W1AW".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        exec.start(12 * 3600);
+    fn skipcon_sends_the_connect_without_waiting() {
+        assert_eq!(
+            started(&["C RELAY", "SKIPCON", "C W1AW"]),
+            (vec![b"C W1AW\r".to_vec()], Running::Done(ScriptFlags::default()))
+        );
+    }
 
-        // Test various success keywords
-        for keyword in &[" CONNECTED", "OK", "PACLEN", "###LINK MADE"] {
-            let mut exec2 = ScriptExecutor::new(parse_script(&["C RELAY".into(), "C W1AW".into()]));
-            exec2.start(12 * 3600);
-            let actions = exec2.on_line_received(&format!("W1AW{}", keyword));
-            assert!(!actions.is_empty(), "Should advance on '{}'", keyword);
+    #[test]
+    fn the_flags_accumulate_and_msgtype_r_means_nothing() {
+        assert_eq!(
+            started(&[
+                "C W1AW",
+                "TEXTFORWARDING",
+                "NEEDLF",
+                "MSGTYPE B P",
+                "IDLETIME 300",
+                "SKIPPROMPT"
+            ]),
+            (
+                vec![],
+                Running::Done(ScriptFlags {
+                    text_forwarding: true,
+                    msg_filter: Some(MsgTypeFilter { send_b: true, send_p: true, send_t: false }),
+                    idle_time: Some(300),
+                })
+            )
+        );
+        assert_eq!(
+            started(&["C W1AW", "MSGTYPE B P T R"]),
+            (
+                vec![],
+                Running::Done(ScriptFlags {
+                    text_forwarding: false,
+                    msg_filter: Some(MsgTypeFilter { send_b: true, send_p: true, send_t: true }),
+                    idle_time: None,
+                })
+            )
+        );
+    }
+
+    #[test]
+    fn needlf_ends_the_lines_the_script_sends_with_crlf() {
+        let (sends, _) = started(&["C RELAY", "NEEDLF", "C W1AW"]);
+        assert_eq!(sends, [b"C W1AW\r\n".to_vec()]);
+    }
+
+    #[test]
+    fn a_raw_line_is_sent_and_waits_unless_skipprompt() {
+        let (sends, running) = started(&["C RELAY", "BBS"]);
+        assert_eq!(sends, [b"BBS\r".to_vec()]);
+        assert_eq!(
+            waiting(running).line("OK connected to BBS"),
+            (vec![], Running::Done(ScriptFlags::default()))
+        );
+        assert_eq!(
+            started(&["C RELAY", "SKIPPROMPT", "BBS"]),
+            (vec![b"BBS\r".to_vec()], Running::Done(ScriptFlags::default()))
+        );
+    }
+
+    #[test]
+    fn success_and_error_keywords_are_told_apart_and_anything_else_is_ignored() {
+        for keyword in [" CONNECTED", "OK", "PACLEN", "###LINK MADE"] {
+            let (_, running) = started(&["C RELAY", "C W1AW"]);
+            assert!(
+                matches!(waiting(running).line(&format!("W1AW{keyword}")).1, Running::Done(_)),
+                "{keyword}"
+            );
         }
-    }
-
-    #[test]
-    fn error_keywords() {
-        for keyword in &["BUSY", "FAILURE", "SORRY", "DISCONNECTED", "REJECTED"] {
-            let mut exec = ScriptExecutor::new(parse_script(&["C RELAY".into(), "C W1AW".into()]));
-            exec.start(12 * 3600);
-            let actions = exec.on_line_received(&format!("W1AW {}", keyword));
-            assert!(!actions.is_empty(), "Should handle error on '{}'", keyword);
+        for keyword in ["BUSY", "FAILURE", "SORRY", "DISCONNECTED", "REJECTED"] {
+            let (_, running) = started(&["C RELAY", "C W1AW"]);
+            assert!(
+                matches!(waiting(running).line(&format!("W1AW {keyword}")).1, Running::Failed(_)),
+                "{keyword}"
+            );
         }
+        let (_, running) = started(&["C RELAY", "C W1AW"]);
+        let (sends, running) = waiting(running).line("Welcome to RELAY node");
+        assert_eq!(sends, Vec::<Vec<u8>>::new());
+        assert!(matches!(running, Running::AwaitingLine(_)));
     }
 
     #[test]
-    fn unrecognized_line_ignored() {
-        let cmds = parse_script(&["C RELAY".into(), "C W1AW".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        exec.start(12 * 3600);
-
-        // Random text — not error or success
-        let actions = exec.on_line_received("Welcome to RELAY node");
-        assert!(actions.is_empty());
-        assert_eq!(*exec.state(), ScriptState::WaitingResponse);
-    }
-
-    #[test]
-    fn multi_hop_with_pause() {
-        let cmds = parse_script(&[
-            "TIMES 0800 2300".into(),
-            "C RELAY".into(),
-            "PAUSE 2".into(),
-            "C NODE2".into(),
-            "PAUSE 2".into(),
-            "C W1AW".into(),
-            "ELSE DELAY 300".into(),
+    fn a_multi_hop_script_pauses_between_connects() {
+        let (sends, running) = started(&[
+            "TIMES 0800 2300",
+            "C RELAY",
+            "PAUSE 2",
+            "C NODE2",
+            "PAUSE 2",
+            "C W1AW",
+            "ELSE DELAY 300",
         ]);
-        let mut exec = ScriptExecutor::new(cmds);
-
-        // Start at noon
-        let actions = exec.start(12 * 3600);
-        // TIMES ok, first connect consumed, PAUSE 2
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::StartTimer(2)));
-
-        // Timer expires → sends "C NODE2\r", waits
-        let actions = exec.on_timer_expired();
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::Send(_)));
-
-        // Success → PAUSE 2
-        let actions = exec.on_line_received("NODE2 CONNECTED to RELAY");
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::StartTimer(2)));
-
-        // Timer expires → sends "C W1AW\r", waits
-        let actions = exec.on_timer_expired();
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::Send(_)));
-
-        // Success → done (ELSE DELAY skipped in normal flow)
-        let actions = exec.on_line_received("W1AW CONNECTED");
-        assert!(matches!(actions.last(), Some(ScriptAction::ScriptDone { .. })));
+        assert_eq!(sends, Vec::<Vec<u8>>::new());
+        assert!(matches!(running, Running::Paused { seconds: 2, .. }));
+        let (sends, running) = ready(running).elapsed();
+        assert_eq!(sends, [b"C NODE2\r".to_vec()]);
+        let (sends, running) = waiting(running).line("NODE2 CONNECTED to RELAY");
+        assert_eq!(sends, Vec::<Vec<u8>>::new());
+        assert!(matches!(running, Running::Paused { seconds: 2, .. }));
+        let (sends, running) = ready(running).elapsed();
+        assert_eq!(sends, [b"C W1AW\r".to_vec()]);
+        assert_eq!(
+            waiting(running).line("W1AW CONNECTED"),
+            (vec![], Running::Done(ScriptFlags::default()))
+        );
     }
 
     #[test]
-    fn first_connect_call_empty_script() {
-        let exec = ScriptExecutor::new(vec![]);
-        assert_eq!(exec.first_connect_call(), None);
-    }
+    fn an_interlock_goes_on_when_the_port_is_free_and_fails_when_busy() {
+        let (sends, running) = started(&["C RELAY", "INTERLOCK 2", "C W1AW"]);
+        assert_eq!(sends, Vec::<Vec<u8>>::new());
+        assert!(matches!(running, Running::Interlocked { port: 2, .. }));
+        let (sends, running) = ready(running).free();
+        assert_eq!(sends, [b"C W1AW\r".to_vec()]);
+        assert!(matches!(running, Running::AwaitingLine(_)));
 
-    #[test]
-    fn first_connect_call_no_connect() {
-        let cmds = parse_script(&["NEEDLF".into(), "TEXTFORWARDING".into()]);
-        let exec = ScriptExecutor::new(cmds);
-        assert_eq!(exec.first_connect_call(), None);
-    }
-
-    #[test]
-    fn interlock_port_free_continues() {
-        let cmds = parse_script(&["C RELAY".into(), "INTERLOCK 2".into(), "C W1AW".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        let actions = exec.start(12 * 3600);
-        // Should emit CheckInterlock
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::CheckInterlock { port: 2 }));
-
-        // Port is free — continue
-        let actions = exec.on_interlock_free();
-        // Should send "C W1AW\r" and wait
-        assert!(!actions.is_empty());
-        assert!(matches!(actions[0], ScriptAction::Send(_)));
-    }
-
-    #[test]
-    fn interlock_port_busy_aborts() {
-        let cmds = parse_script(&["C RELAY".into(), "INTERLOCK 2".into(), "C W1AW".into()]);
-        let mut exec = ScriptExecutor::new(cmds);
-        exec.start(12 * 3600);
-
-        // Port is busy — abort
-        let actions = exec.on_interlock_busy();
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], ScriptAction::Abort { .. }));
-        if let ScriptAction::Abort { reason } = &actions[0] {
-            assert!(reason.contains("busy"));
-        }
-        assert_eq!(*exec.state(), ScriptState::Failed);
+        let (_, running) = started(&["C RELAY", "INTERLOCK 2", "C W1AW"]);
+        assert_eq!(ready(running).busy(), Running::Failed("Interlocked port is busy".into()));
     }
 }

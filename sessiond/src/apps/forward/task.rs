@@ -276,8 +276,8 @@ impl ForwardTask {
         let connect_script = self.engine.remote_script(remote);
         if !connect_script.is_empty() {
             let commands = crate::mail::script::parse_script(&connect_script);
-            let executor = crate::mail::script::ScriptExecutor::new(commands);
-            if let Some(first_call) = executor.first_connect_call() {
+            let script = crate::mail::script::Script::new(commands);
+            if let Some(first_call) = script.first_connect_call() {
                 match station::Id::parse(first_call) {
                     Ok(id) => {
                         log::info!("Forward[{remote}]: script overrides L4 target: {dst} → {id}");
