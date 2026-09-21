@@ -197,15 +197,11 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "upload", params: &[], quals: &[] },
 ];
 
-fn text(text: String) -> Result<Evaluated, Diagnostic> {
-    Ok(Evaluated::value(Value::Text(text)))
-}
-
 fn current(what: &str, value: &str) -> Result<Evaluated, Diagnostic> {
     if value.is_empty() {
-        text(format!("{what} is not set\n"))
+        Evaluated::text(format!("{what} is not set\n"))
     } else {
-        text(format!("{what} is {value}\n"))
+        Evaluated::text(format!("{what} is {value}\n"))
     }
 }
 
@@ -372,12 +368,14 @@ impl BbsCommands {
         match self {
             Self::SetPassword(password) => {
                 bbs.change_password(password);
-                text("Password updated.\n".to_owned())
+                Evaluated::text("Password updated.\n".to_owned())
             }
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Operator => {
                 let Some(dst) = bbs.talks_at().cloned() else {
-                    return text("*** Nobody to talk to here.  Leave mail instead.\n".to_owned());
+                    return Evaluated::text(
+                        "*** Nobody to talk to here.  Leave mail instead.\n".to_owned(),
+                    );
                 };
                 // The BBS reaches the talk service as a client, over
                 // the loopback, rather than keeping a second copy of
@@ -402,24 +400,24 @@ impl BbsCommands {
             Self::Read { which } => {
                 let ids = chosen(bbs, &which)?;
                 if ids.is_empty() {
-                    return text("No messages.\n".to_owned());
+                    return Evaluated::text("No messages.\n".to_owned());
                 }
                 let mut out = String::new();
                 for id in ids {
                     out.push_str(&format::format_message(&bbs.read(id).map_err(store_error)?));
                 }
-                text(out)
+                Evaluated::text(out)
             }
             Self::Kill { which } => {
                 let ids = chosen(bbs, &which)?;
                 if ids.is_empty() {
-                    return text("No messages.\n".to_owned());
+                    return Evaluated::text("No messages.\n".to_owned());
                 }
                 let mut out = String::new();
                 for id in ids {
                     out.push_str(&format::format_kill_result(&bbs.kill(id).map_err(store_error)?));
                 }
-                text(out)
+                Evaluated::text(out)
             }
             Self::List { which } => {
                 let headers = bbs.list(&which).map_err(store_error)?;
@@ -428,32 +426,32 @@ impl BbsCommands {
             Self::Categories => {
                 let categories = bbs.categories().map_err(store_error)?;
                 if categories.is_empty() {
-                    return text("No bulletins.\n".to_owned());
+                    return Evaluated::text("No bulletins.\n".to_owned());
                 }
                 let mut out = String::new();
                 for (category, count) in categories {
                     out.push_str(&format!("{category:<10} {count:>5}\n"));
                 }
-                text(out)
+                Evaluated::text(out)
             }
             Self::Reply { which } => {
                 let Some(id) = chosen(bbs, &which)?.into_iter().next() else {
-                    return text("No messages.\n".to_owned());
+                    return Evaluated::text("No messages.\n".to_owned());
                 };
                 match bbs.reply_to(id).map_err(store_error)? {
-                    Taken::Got(composing) => text(format!(
+                    Taken::Got(composing) => Evaluated::text(format!(
                         "Reply to {} -- Subject: {}\n",
                         composing.to,
                         composing.subject.unwrap_or_default()
                     )),
-                    Taken::NotFound => text("No such message.\n".to_owned()),
-                    Taken::NotYours => text("That message is not yours.\n".to_owned()),
+                    Taken::NotFound => Evaluated::text("No such message.\n".to_owned()),
+                    Taken::NotYours => Evaluated::text("That message is not yours.\n".to_owned()),
                 }
             }
             Self::Copy { which, to } => {
                 let ids = chosen(bbs, &which)?;
                 if ids.is_empty() {
-                    return text("No messages.\n".to_owned());
+                    return Evaluated::text("No messages.\n".to_owned());
                 }
                 let mut out = String::new();
                 for id in ids {
@@ -468,13 +466,13 @@ impl BbsCommands {
                     };
                     out.push_str(&said);
                 }
-                text(out)
+                Evaluated::text(out)
             }
             Self::Info(lookup) => {
                 use crate::store::Query;
                 let by = |query: Query| bbs.known_by(&query).map_err(store_error);
                 let (found, nobody) = match lookup {
-                    Lookup::Nobody => return text("Who?\n".to_owned()),
+                    Lookup::Nobody => return Evaluated::text("Who?\n".to_owned()),
                     Lookup::Operator(operator) => (
                         bbs.known(&operator)
                             .map_err(store_error)?
@@ -488,13 +486,13 @@ impl BbsCommands {
                     Lookup::Home(area) => (by(Query::Area(area))?, "Nobody here in that area"),
                 };
                 if found.is_empty() {
-                    return text(if bbs.white_pages_enabled() {
+                    return Evaluated::text(if bbs.white_pages_enabled() {
                         format!("{nobody}.\n")
                     } else {
                         format!("{nobody}, and the White Pages is not enabled.\n")
                     });
                 }
-                text(format::format_known(&found))
+                Evaluated::text(format::format_known(&found))
             }
             Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
             Self::Date { days } => {
@@ -510,44 +508,44 @@ impl BbsCommands {
             }
             Self::Node => Ok(Evaluated::then(Control::Transition(Next::Node))),
             Self::Chat => Ok(Evaluated::then(Control::Transition(Next::Chat))),
-            Self::Version => text(crate::apps::commands::cmd_version()),
+            Self::Version => Evaluated::text(crate::apps::commands::cmd_version()),
             Self::Users => {
                 let Some(sessions) = state.sessions() else {
-                    return text("No sessions.\n".to_owned());
+                    return Evaluated::text("No sessions.\n".to_owned());
                 };
-                text(crate::apps::format::ResponseFormat::format(
+                Evaluated::text(crate::apps::format::ResponseFormat::format(
                     &crate::apps::commands::query_users(&sessions),
                 ))
             }
             Self::Name(Some(name)) => {
                 bbs.set_name(&name).map_err(store_error)?;
-                text("Name updated.\n".to_owned())
+                Evaluated::text("Name updated.\n".to_owned())
             }
             Self::Name(None) => current("Name", &bbs.view_profile().map_err(store_error)?.name),
             Self::HomeBbs(Some(home)) => {
                 bbs.set_homebbs(&home).map_err(store_error)?;
-                text("HomeBBS updated.\n".to_owned())
+                Evaluated::text("HomeBBS updated.\n".to_owned())
             }
             Self::HomeBbs(None) => {
                 current("HomeBBS", &bbs.view_profile().map_err(store_error)?.homebbs)
             }
             Self::Qth(Some(qth)) => {
                 bbs.set_qth(&qth).map_err(store_error)?;
-                text("QTH updated.\n".to_owned())
+                Evaluated::text("QTH updated.\n".to_owned())
             }
             Self::Qth(None) => current("QTH", &bbs.view_profile().map_err(store_error)?.qth),
             Self::Zip(Some(zip)) => {
                 bbs.set_zip(&zip).map_err(store_error)?;
-                text("ZIP updated.\n".to_owned())
+                Evaluated::text("ZIP updated.\n".to_owned())
             }
             Self::Zip(None) => current("ZIP", &bbs.view_profile().map_err(store_error)?.zip),
             Self::Profile => {
-                text(format::format_profile(&bbs.view_profile().map_err(store_error)?))
+                Evaluated::text(format::format_profile(&bbs.view_profile().map_err(store_error)?))
             }
             Self::Download { file } => {
-                text(format!("DIDADIT download '{file}' not yet implemented.\n"))
+                Evaluated::text(format!("DIDADIT download '{file}' not yet implemented.\n"))
             }
-            Self::Upload => text("DIDADIT upload not yet implemented.\n".to_owned()),
+            Self::Upload => Evaluated::text("DIDADIT upload not yet implemented.\n".to_owned()),
         }
     }
 }

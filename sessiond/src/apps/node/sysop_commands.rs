@@ -19,7 +19,7 @@ use std::sync::LazyLock;
 
 use tokio::sync::broadcast;
 
-use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
+use crate::apps::command::definitions::{Diagnostic, Invocation, ValueType};
 use crate::apps::command::eval::{Bound, Commands, Evaluated, Reads, Signature};
 use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
@@ -77,10 +77,6 @@ const SIGNATURES: &[Signature] = &[
     },
 ];
 
-fn text(text: String) -> Result<Evaluated, Diagnostic> {
-    Ok(Evaluated::value(Value::Text(text)))
-}
-
 /// Toggle monitor-to-file.  Returns the new enabled state.
 fn toggle_mon_to_file(handles: &SysopHandles) -> bool {
     let enabled =
@@ -121,19 +117,24 @@ impl Commands for SysopCommands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         match self {
-            Self::ConnectText => text(crate::apps::commands::cmd_ctext(context.config).format()),
+            Self::ConnectText => {
+                Evaluated::text(crate::apps::commands::cmd_ctext(context.config).format())
+            }
             Self::MonitorToFile => {
                 let enabled = toggle_mon_to_file(context);
-                text(format!("Monitor to file: {}\n", if enabled { "ON" } else { "OFF" }))
+                Evaluated::text(format!(
+                    "Monitor to file: {}\n",
+                    if enabled { "ON" } else { "OFF" }
+                ))
             }
-            Self::Maintenance => text(match &context.forward {
+            Self::Maintenance => Evaluated::text(match &context.forward {
                 Some(fwd) => match fwd.run_housekeeping().await {
                     Ok(stats) => format!("Housekeeping complete: {stats}\n"),
                     Err(e) => format!("Housekeeping error: {e}\n"),
                 },
                 None => "Housekeeping error: Mail disabled\n".to_owned(),
             }),
-            Self::ForwardStats => text(if context.config.mail().is_some() {
+            Self::ForwardStats => Evaluated::text(if context.config.mail().is_some() {
                 crate::apps::commands::cmd_fwdstat(context.config, &context.hadr).format()
             } else {
                 format!("{}\n", crate::apps::command::error::MailDisabled)
@@ -145,13 +146,13 @@ impl Commands for SysopCommands {
                     .and_then(|at| tellable.get(at))
                     .map(|(key, user)| (*key, user.clone()))
                 else {
-                    return text(format!("*** SEND: there is no session {which}\n"));
+                    return Evaluated::text(format!("*** SEND: there is no session {which}\n"));
                 };
                 // A line of its own, so it does not land in the
                 // middle of what they are typing, and named, so
                 // they know who is talking to them.
                 let notice = format!("\n*** {}: {said}\n", context.config.station.id);
-                text(match context.sessions.tell(key, &notice).await {
+                Evaluated::text(match context.sessions.tell(key, &notice).await {
                     Some(true) => format!("Told {user}.\n"),
                     Some(false) | None => format!("*** SEND: {user} has gone\n"),
                 })

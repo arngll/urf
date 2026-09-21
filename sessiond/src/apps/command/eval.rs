@@ -52,6 +52,10 @@ impl Evaluated {
         Self { value: None, control: Control::Stay }
     }
 
+    pub fn text(text: impl Into<String>) -> Result<Self, super::definitions::Diagnostic> {
+        Ok(Self::value(Value::Text(text.into())))
+    }
+
     pub fn then(control: Control) -> Self {
         Self { value: None, control }
     }

@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 
 use crate::apps::command;
-use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
+use crate::apps::command::definitions::{Diagnostic, Invocation, ValueType};
 use crate::apps::command::eval::{Bound, Commands, Evaluated, Reads, Signature};
 use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
@@ -109,10 +109,6 @@ fn absent(what: &str, why: &EngineError) -> String {
     }
 }
 
-fn text(text: String) -> Result<Evaluated, Diagnostic> {
-    Ok(Evaluated::value(Value::Text(text)))
-}
-
 async fn tables(connector: &dyn Connector, what: &str) -> Result<routing::Tables, String> {
     connector.routes().await.map_err(|e| absent(what, &e))
 }
@@ -165,8 +161,8 @@ impl Commands for StationCommands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         match self {
-            Self::Ports => text(ports_listing(&context.connector.ports())),
-            Self::Heard => text(
+            Self::Ports => Evaluated::text(ports_listing(&context.connector.ports())),
+            Self::Heard => Evaluated::text(
                 command::MheardDisplay {
                     entries: commands::cmd_mheard(&context.mheard),
                     now: jiff::Timestamp::now(),
@@ -179,7 +175,7 @@ impl Commands for StationCommands {
                     None => None,
                     Some(num) => match crate::core::transport::named(&ports, num) {
                         Some(name) => Some(name),
-                        None => return text(format!("*** there is no port {num}\n")),
+                        None => return Evaluated::text(format!("*** there is no port {num}\n")),
                     },
                 };
                 let entries = commands::cmd_mheard_ext(&context.mheard, named);
@@ -187,21 +183,23 @@ impl Commands for StationCommands {
                     Clock::Utc => jiff::tz::TimeZone::UTC,
                     Clock::Local => jiff::tz::TimeZone::system(),
                 };
-                text(command::MheardExtDisplay { entries, tz, verbose }.format())
+                Evaluated::text(command::MheardExtDisplay { entries, tz, verbose }.format())
             }
-            Self::Nodes { node } => text(match tables(&*context.connector, "nodes").await {
-                Err(why) => why,
-                Ok(tables) => match node {
-                    None => commands::cmd_nodes(&tables).format(),
-                    Some(name) => commands::cmd_node(&tables, &name)
-                        .map_or_else(|| "Not found\n".to_owned(), |routes| routes.format()),
-                },
-            }),
-            Self::Links => text(match context.connector.status().await {
+            Self::Nodes { node } => {
+                Evaluated::text(match tables(&*context.connector, "nodes").await {
+                    Err(why) => why,
+                    Ok(tables) => match node {
+                        None => commands::cmd_nodes(&tables).format(),
+                        Some(name) => commands::cmd_node(&tables, &name)
+                            .map_or_else(|| "Not found\n".to_owned(), |routes| routes.format()),
+                    },
+                })
+            }
+            Self::Links => Evaluated::text(match context.connector.status().await {
                 Ok(status) => commands::cmd_links(&status, jiff::Timestamp::now()).format(),
                 Err(why) => absent("links", &why),
             }),
-            Self::Routes => text(match tables(&*context.connector, "routes").await {
+            Self::Routes => Evaluated::text(match tables(&*context.connector, "routes").await {
                 Ok(tables) => commands::cmd_routes(&tables).format(),
                 Err(why) => why,
             }),

@@ -10,7 +10,7 @@
 
 use crate::apps::command;
 use crate::apps::command::definitions::Definitions;
-use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
+use crate::apps::command::definitions::{Diagnostic, Invocation, ValueType};
 use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
 use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
@@ -45,14 +45,6 @@ parsed_once!(chat_definitions, CHAT);
 parsed_once!(convers_definitions, CONVERS);
 parsed_once!(aprs_definitions, APRS);
 
-fn text(text: String) -> Result<Evaluated, Diagnostic> {
-    Ok(Evaluated::value(Value::Text(text)))
-}
-
-fn unknown(operation: &str) -> Diagnostic {
-    Diagnostic::Unknown(operation.to_owned())
-}
-
 // ── WP ──────────────────────────────────────────────────────────────
 
 const WP_SIGNATURES: &[Signature] = &[Signature {
@@ -81,7 +73,7 @@ impl Bound for WpCommands {
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
             "wp" => Ok(Self::Lookup { query: bound.text_opt("query")? }),
-            other => Err(unknown(other)),
+            other => Err(Diagnostic::unknown(other)),
         }
     }
 }
@@ -96,7 +88,7 @@ impl Commands for WpCommands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         let Self::Lookup { query } = self;
-        text(match commands::cmd_wp(&context.wp, query.as_deref().unwrap_or("")) {
+        Evaluated::text(match commands::cmd_wp(&context.wp, query.as_deref().unwrap_or("")) {
             Ok(data) => data.format(),
             Err(e) => format!("{e}\n"),
         })
@@ -125,7 +117,7 @@ impl Bound for CmsCommands {
         match operation {
             "cms" => Ok(Self::Cms),
             "flmsg" => Ok(Self::Flmsg),
-            other => Err(unknown(other)),
+            other => Err(Diagnostic::unknown(other)),
         }
     }
 }
@@ -139,7 +131,7 @@ impl Commands for CmsCommands {
         _context: &mut Self::Context,
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
-        text(match self {
+        Evaluated::text(match self {
             Self::Cms => "CMS status: not running\n".to_owned(),
             Self::Flmsg => "FLMSG: not configured\n".to_owned(),
         })
@@ -163,7 +155,7 @@ impl Bound for MailCommands {
     fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
             "bbs" => Ok(Self::Enter),
-            other => Err(unknown(other)),
+            other => Err(Diagnostic::unknown(other)),
         }
     }
 }
@@ -198,7 +190,7 @@ impl Bound for ChatCommands {
     fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
             "chat" => Ok(Self::Enter),
-            other => Err(unknown(other)),
+            other => Err(Diagnostic::unknown(other)),
         }
     }
 }
@@ -233,7 +225,7 @@ impl Bound for ConversCommands {
     fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
             "convers" => Ok(Self::Enter),
-            other => Err(unknown(other)),
+            other => Err(Diagnostic::unknown(other)),
         }
     }
 }
@@ -284,7 +276,7 @@ impl Bound for AprsCommands {
             "aprssend" => {
                 Ok(Self::Send { call: bound.station("call")?, text: bound.text("text")? })
             }
-            other => Err(unknown(other)),
+            other => Err(Diagnostic::unknown(other)),
         }
     }
 }
@@ -299,11 +291,13 @@ impl Commands for AprsCommands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         match self {
-            Self::Status => text(status(context).await.format()),
+            Self::Status => Evaluated::text(status(context).await.format()),
             Self::Send { call, text: message } => {
                 match context.aprs.send_message(call.to_string(), message).await {
-                    Ok(msg_no) => text(format!("APRS message {msg_no} to {call} queued\n")),
-                    Err(e) => text(format!("*** APRSSEND: {e}\n")),
+                    Ok(msg_no) => {
+                        Evaluated::text(format!("APRS message {msg_no} to {call} queued\n"))
+                    }
+                    Err(e) => Evaluated::text(format!("*** APRSSEND: {e}\n")),
                 }
             }
         }

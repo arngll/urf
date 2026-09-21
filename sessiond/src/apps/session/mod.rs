@@ -299,21 +299,22 @@ impl State {
             env.push(("PACLEN", paclen.to_string()));
         }
         if let Some(registered) = &self.registered
-            && let Some(record) = registered.sessions.view().record(registered.key) {
-                env.push((
-                    "PROTOCOL",
-                    match record.origin {
-                        Origin::Engine(protocol) => protocol.word().to_owned(),
-                        Origin::Terminal => "TERMINAL".to_owned(),
-                    },
-                ));
-                if let Some(remote) = &record.remote {
-                    env.push(("REMOTE", remote.to_string()));
-                }
-                if let Some(port) = &record.port {
-                    env.push(("PORT", port.clone()));
-                }
+            && let Some(record) = registered.sessions.view().record(registered.key)
+        {
+            env.push((
+                "PROTOCOL",
+                match record.origin {
+                    Origin::Engine(protocol) => protocol.word().to_owned(),
+                    Origin::Terminal => "TERMINAL".to_owned(),
+                },
+            ));
+            if let Some(remote) = &record.remote {
+                env.push(("REMOTE", remote.to_string()));
             }
+            if let Some(port) = &record.port {
+                env.push(("PORT", port.clone()));
+            }
+        }
         env
     }
 

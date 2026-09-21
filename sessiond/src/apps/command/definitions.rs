@@ -286,6 +286,12 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl Diagnostic {
+    pub fn unknown(operation: &str) -> Self {
+        Self::Unknown(operation.to_owned())
+    }
+}
+
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
