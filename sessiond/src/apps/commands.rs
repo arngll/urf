@@ -184,7 +184,7 @@ pub fn cmd_dump(
         alias: alias.to_string(),
         session_count: sessions.len(),
         stream_count: sessions.stream_count(),
-        monitor_log: monitor_log.lock().unwrap().len(),
+        monitor_log: monitor_log.len(),
         mheard_count: mheard.count().unwrap_or(0),
         sessions: session_entries,
     }

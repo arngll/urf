@@ -30,7 +30,7 @@ pub struct MonitorFrame {
 pub struct DecodedFrame {
     pub src: station::Id,
     pub dst: station::Id,
-    pub digis: Vec<String>,
+    pub digis: Vec<Hop>,
     pub frame_type: String,
     pub body: String,
     pub full_text: String,
@@ -38,10 +38,17 @@ pub struct DecodedFrame {
     pub direction: Direction,
 }
 
+/// A digipeater on a frame's path, and whether it has repeated it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Hop {
-    id: station::Id,
-    repeated: bool,
+pub struct Hop {
+    pub id: station::Id,
+    pub repeated: bool,
+}
+
+impl std::fmt::Display for Hop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}{}", self.id, if self.repeated { "*" } else { "" })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -363,11 +370,7 @@ pub fn decode_frame(
     Some(DecodedFrame {
         src: parsed.src.clone(),
         dst: parsed.dst.clone(),
-        digis: parsed
-            .via
-            .iter()
-            .map(|hop| if hop.repeated { format!("{}*", hop.id) } else { hop.id.to_string() })
-            .collect(),
+        digis: parsed.via.clone(),
         frame_type,
         body: lines.join("\n"),
         full_text,
@@ -378,68 +381,67 @@ pub fn decode_frame(
 
 // ── Monitor log subscriber ──────────────────────────────────────────
 
-/// Shared ring buffer of decoded monitor frames for the web UI.
-///
-/// Created by [`spawn_monitor_log`] and shared with HTTP routes for
-/// read-only access.  The subscriber task writes; readers clone the
-/// Arc and lock for snapshots.
-pub type MonitorLog = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<DecodedFrame>>>;
-
 /// Default ring buffer capacity for the monitor log.
 pub const MONITOR_LOG_CAPACITY: usize = 200;
 
 /// Default capacity for the monitor broadcast channel.
 pub const MONITOR_BROADCAST_CAPACITY: usize = 256;
 
-/// Spawn a monitor log subscriber task.
-///
-/// Subscribes to the monitor broadcast channel, decodes each raw frame,
-/// and appends to the given shared ring buffer (capped at `capacity`).
-/// The `MonitorLog` is typically created by `Station::new` and passed here.
-pub fn spawn_monitor_log(
-    log: &MonitorLog,
-    monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
+/// The most recent decoded frames, for the monitor pages and
+/// commands: a ring of `capacity`.
+#[derive(Clone)]
+pub struct MonitorLog {
+    frames: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<DecodedFrame>>>,
     capacity: usize,
-    cancel: tokio_util::sync::CancellationToken,
-) {
-    let log_clone = log.clone();
-    let mut rx = monitor_tx.subscribe();
-
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => break,
-                result = rx.recv() => {
-                    match result {
-                        Ok(frame) => {
-                            if let Some(decoded) = decode_frame(
-                                &frame.raw, &frame.port, frame.direction, frame.timestamp,
-                            ) {
-                                let mut buf = log_clone.lock().unwrap();
-                                buf.push_back(decoded);
-                                if buf.len() > capacity {
-                                    buf.pop_front();
-                                }
-                            }
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                            log::warn!("monitor log subscriber lagged, dropped {n} frames");
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    }
-                }
-            }
-        }
-    });
 }
 
-// ── Heard stations ───────────────────────────────────────────────
+impl MonitorLog {
+    pub fn new(capacity: usize) -> Self {
+        Self { frames: Default::default(), capacity }
+    }
 
-pub fn spawn_mheard_updater(
+    fn push(&self, frame: DecodedFrame) {
+        let mut frames = self.frames.lock().unwrap_or_else(|e| e.into_inner());
+        frames.push_back(frame);
+        if frames.len() > self.capacity {
+            frames.pop_front();
+        }
+    }
+
+    /// The newest `n` frames, newest first.
+    pub fn recent(&self, n: usize) -> Vec<DecodedFrame> {
+        let frames = self.frames.lock().unwrap_or_else(|e| e.into_inner());
+        frames.iter().rev().take(n).cloned().collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.frames.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// Whether a subscriber goes on after a frame.
+enum Flow {
+    Continue,
+    Stop,
+}
+
+/// What a subscriber does with each frame the monitor broadcasts.
+trait Sink: Send + 'static {
+    fn take(&mut self, frame: MonitorFrame) -> impl Future<Output = Flow> + Send;
+}
+
+/// Run `sink` over the monitor broadcast until it stops, the channel
+/// closes, or `cancel` says so.  A lagging subscriber loses frames
+/// and is told so, once per lag.
+fn subscribe(
     monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
-    mheard: crate::store::mheard::Handle,
+    name: &'static str,
     cancel: tokio_util::sync::CancellationToken,
+    mut sink: impl Sink,
 ) {
     let mut rx = monitor_tx.subscribe();
     tokio::spawn(async move {
@@ -449,13 +451,12 @@ pub fn spawn_mheard_updater(
                 () = cancel.cancelled() => break,
                 result = rx.recv() => match result {
                     Ok(frame) => {
-                        if let Some(heard) = heard(&frame)
-                            && let Err(e) = mheard.update(&heard) {
-                                log::warn!("heard-stations store: {e}");
-                            }
+                        if let Flow::Stop = sink.take(frame).await {
+                            break;
+                        }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                        log::warn!("heard-stations subscriber lagged, dropped {n} frames");
+                        log::warn!("{name} subscriber lagged, dropped {n} frames");
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 },
@@ -464,16 +465,58 @@ pub fn spawn_mheard_updater(
     });
 }
 
+/// Spawn a monitor log subscriber task: every frame the monitor
+/// broadcasts, decoded into `log`.
+pub fn spawn_monitor_log(
+    log: MonitorLog,
+    monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
+    cancel: tokio_util::sync::CancellationToken,
+) {
+    subscribe(monitor_tx, "monitor log", cancel, ToLog(log));
+}
+
+struct ToLog(MonitorLog);
+
+impl Sink for ToLog {
+    async fn take(&mut self, frame: MonitorFrame) -> Flow {
+        if let Some(decoded) =
+            decode_frame(&frame.raw, &frame.port, frame.direction, frame.timestamp)
+        {
+            self.0.push(decoded);
+        }
+        Flow::Continue
+    }
+}
+
+// ── Heard stations ───────────────────────────────────────────────
+
+pub fn spawn_mheard_updater(
+    monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
+    mheard: crate::store::mheard::Handle,
+    cancel: tokio_util::sync::CancellationToken,
+) {
+    subscribe(monitor_tx, "heard-stations", cancel, ToHeard(mheard));
+}
+
+struct ToHeard(crate::store::mheard::Handle);
+
+impl Sink for ToHeard {
+    async fn take(&mut self, frame: MonitorFrame) -> Flow {
+        if let Some(heard) = heard(&frame)
+            && let Err(e) = self.0.update(&heard)
+        {
+            log::warn!("heard-stations store: {e}");
+        }
+        Flow::Continue
+    }
+}
+
 fn heard(frame: &MonitorFrame) -> Option<crate::types::mheard::Heard> {
     if frame.direction != Direction::Rx {
         return None;
     }
     let decoded = decode_frame(&frame.raw, &frame.port, frame.direction, frame.timestamp)?;
-    let digis = decoded
-        .digis
-        .iter()
-        .filter_map(|digi| station::Id::parse(digi.trim_end_matches('*')).ok())
-        .collect();
+    let digis = decoded.digis.iter().map(|hop| hop.id.clone()).collect();
     Some(crate::types::mheard::Heard {
         id: decoded.src,
         port: Some(frame.port.clone()),
@@ -503,90 +546,69 @@ pub fn spawn_monitor_to_file(
     cancel: tokio_util::sync::CancellationToken,
 ) -> tokio_util::sync::CancellationToken {
     let child = cancel.child_token();
-    let task_token = child.clone();
-    let mut rx = monitor_tx.subscribe();
+    subscribe(
+        monitor_tx,
+        "monitor-to-file",
+        child.clone(),
+        ToFile { log_dir, current_date: None, file: None },
+    );
+    child
+}
 
-    tokio::spawn(async move {
+struct ToFile {
+    log_dir: std::path::PathBuf,
+    // Track the currently open date so we rotate on day boundaries.
+    current_date: Option<jiff::civil::Date>,
+    file: Option<tokio::fs::File>,
+}
+
+impl Sink for ToFile {
+    async fn take(&mut self, frame: MonitorFrame) -> Flow {
         use tokio::io::AsyncWriteExt;
+        let Some(decoded) = decode_frame(&frame.raw, &frame.port, frame.direction, frame.timestamp)
+        else {
+            return Flow::Continue;
+        };
+        let today = frame.timestamp.to_zoned(jiff::tz::TimeZone::UTC).date();
 
-        // Track the currently open date so we rotate on day boundaries.
-        let mut current_date: Option<jiff::civil::Date> = None;
-        let mut file: Option<tokio::fs::File> = None;
-
-        loop {
-            tokio::select! {
-                biased;
-                () = task_token.cancelled() => break,
-                result = rx.recv() => {
-                    match result {
-                        Ok(frame) => {
-                            let decoded = match decode_frame(
-                                &frame.raw, &frame.port, frame.direction, frame.timestamp,
-                            ) {
-                                Some(d) => d,
-                                None => continue,
-                            };
-
-                            let today = frame.timestamp.to_zoned(jiff::tz::TimeZone::UTC).date();
-
-                            // Open or rotate the log file when the date changes.
-                            if current_date != Some(today) {
-                                // Ensure the directory exists.
-                                if let Err(e) = tokio::fs::create_dir_all(&log_dir).await {
-                                    log::error!("monitor-to-file: cannot create log dir: {e}");
-                                    break;
-                                }
-
-                                let filename = format!(
-                                    "PacketLog_{:04}-{:02}-{:02}.log",
-                                    today.year(),
-                                    today.month(),
-                                    today.day(),
-                                );
-                                let path = log_dir.join(filename);
-
-                                match tokio::fs::OpenOptions::new()
-                                    .create(true)
-                                    .append(true)
-                                    .open(&path)
-                                    .await
-                                {
-                                    Ok(f) => {
-                                        file = Some(f);
-                                        current_date = Some(today);
-                                    }
-                                    Err(e) => {
-                                        log::error!(
-                                            "monitor-to-file: cannot open {}: {e}",
-                                            path.display()
-                                        );
-                                        break;
-                                    }
-                                }
-                            }
-
-                            if let Some(f) = file.as_mut() {
-                                let mut line = decoded.full_text;
-                                if !line.ends_with('\n') {
-                                    line.push('\n');
-                                }
-                                if let Err(e) = f.write_all(line.as_bytes()).await {
-                                    log::error!("monitor-to-file: write error: {e}");
-                                    break;
-                                }
-                            }
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                            log::warn!("monitor-to-file subscriber lagged, dropped {n} frames");
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    }
+        // Open or rotate the log file when the date changes.
+        if self.current_date != Some(today) {
+            // Ensure the directory exists.
+            if let Err(e) = tokio::fs::create_dir_all(&self.log_dir).await {
+                log::error!("monitor-to-file: cannot create log dir: {e}");
+                return Flow::Stop;
+            }
+            let filename = format!(
+                "PacketLog_{:04}-{:02}-{:02}.log",
+                today.year(),
+                today.month(),
+                today.day(),
+            );
+            let path = self.log_dir.join(filename);
+            match tokio::fs::OpenOptions::new().create(true).append(true).open(&path).await {
+                Ok(f) => {
+                    self.file = Some(f);
+                    self.current_date = Some(today);
+                }
+                Err(e) => {
+                    log::error!("monitor-to-file: cannot open {}: {e}", path.display());
+                    return Flow::Stop;
                 }
             }
         }
-    });
 
-    child
+        if let Some(f) = self.file.as_mut() {
+            let mut line = decoded.full_text;
+            if !line.ends_with('\n') {
+                line.push('\n');
+            }
+            if let Err(e) = f.write_all(line.as_bytes()).await {
+                log::error!("monitor-to-file: write error: {e}");
+                return Flow::Stop;
+            }
+        }
+        Flow::Continue
+    }
 }
 
 #[cfg(test)]
@@ -649,7 +671,10 @@ mod tests {
     fn a_frame_that_goes_through_digipeaters_says_which_have_repeated_it() {
         let raw = frame("N7LEM", "W1AW", &["RELAY*", "WIDE2-2"], 0x03, &[0xF0, b'x']);
         let decoded = heard(&raw);
-        assert_eq!(decoded.digis, ["RELAY*", "WIDE2-2"]);
+        assert_eq!(
+            decoded.digis.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["RELAY*", "WIDE2-2"]
+        );
         assert_eq!(
             decoded.full_text,
             "12:34:56 rx vhf0  N7LEM>W1AW via RELAY*,WIDE2-2  UI pid=F0 len=1\n    x"

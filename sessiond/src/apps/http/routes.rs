@@ -202,11 +202,11 @@ fn aprs_not_enabled(call: &str) -> Markup {
 
 async fn handle_monitor(State(state): State<HttpState>) -> Markup {
     let call = state.station.my_id.to_string();
-    let recent = state.station.monitor_log.lock().unwrap();
-    let entries: Vec<pages::MonitorEntry> = recent
+    let entries: Vec<pages::MonitorEntry> = state
+        .station
+        .monitor_log
+        .recent(100)
         .iter()
-        .rev()
-        .take(100)
         .map(|frame| pages::MonitorEntry {
             port: frame.port.clone(),
             direction: if frame.direction == crate::core::events::Direction::Tx {

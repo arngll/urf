@@ -76,8 +76,7 @@ pub fn spawn_station_with_config(config: station::Config) -> (TestStation, Cance
         crate::apps::auth::Config::from(config),
         identity.clone(),
     );
-    let monitor_log: MonitorLog =
-        Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+    let monitor_log = MonitorLog::new(crate::core::monitor::MONITOR_LOG_CAPACITY);
 
     let my_id =
         config.station.id.clone().unwrap_or_else(|| {

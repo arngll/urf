@@ -150,14 +150,9 @@ async fn main() -> anyhow::Result<()> {
     };
 
     // Monitor log ring buffer + subscriber task.
-    let monitor_log: usrv::core::monitor::MonitorLog =
-        Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
-    usrv::core::monitor::spawn_monitor_log(
-        &monitor_log,
-        &monitor_tx,
-        usrv::core::monitor::MONITOR_LOG_CAPACITY,
-        cancel.child_token(),
-    );
+    let monitor_log =
+        usrv::core::monitor::MonitorLog::new(usrv::core::monitor::MONITOR_LOG_CAPACITY);
+    usrv::core::monitor::spawn_monitor_log(monitor_log.clone(), &monitor_tx, cancel.child_token());
     usrv::core::monitor::spawn_mheard_updater(&monitor_tx, mheard.clone(), cancel.child_token());
 
     let identities =

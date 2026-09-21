@@ -182,7 +182,7 @@ async fn publish_frame(
     let payload = TracePayload {
         src: decoded.src,
         dst: decoded.dst,
-        digis: decoded.digis,
+        digis: decoded.digis.iter().map(ToString::to_string).collect(),
         frame_type: decoded.frame_type,
         body: decoded.body,
         port: frame.port.clone(),

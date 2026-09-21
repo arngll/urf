@@ -442,13 +442,8 @@ mod tests {
         use crate::types::config::ForwardRemoteConfig;
         use crate::types::station;
 
-        let crate::store::Stores {
-            profiles,
-            wp,
-            hadr: _hadr,
-            mheard: _mheard,
-            messages,
-        } = crate::store::open_stores(&test_config()).expect("open test stores");
+        let crate::store::Stores { profiles, wp, hadr: _hadr, mheard: _mheard, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
                 id: Some(station::Id::parse("W1AW").unwrap()),
@@ -476,13 +471,8 @@ mod tests {
         use crate::types::config::ForwardRemoteConfig;
         use crate::types::station;
 
-        let crate::store::Stores {
-            profiles,
-            wp,
-            hadr: _hadr,
-            mheard: _mheard,
-            messages,
-        } = crate::store::open_stores(&test_config()).expect("open test stores");
+        let crate::store::Stores { profiles, wp, hadr: _hadr, mheard: _mheard, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
                 id: Some(station::Id::parse("W1AW").unwrap()),
@@ -528,13 +518,8 @@ mod tests {
 
     #[tokio::test]
     async fn fwd_receive_message_via_forward_handle() {
-        let crate::store::Stores {
-            profiles,
-            wp,
-            hadr: _hadr,
-            mheard: _mheard,
-            messages,
-        } = crate::store::open_stores(&test_config()).expect("open test stores");
+        let crate::store::Stores { profiles, wp, hadr: _hadr, mheard: _mheard, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(vec![], String::new());
         let cancel = CancellationToken::new();
         let fwd_handle =
@@ -562,13 +547,8 @@ mod tests {
         use crate::types::config::ForwardRemoteConfig;
         use crate::types::station;
 
-        let crate::store::Stores {
-            profiles,
-            wp,
-            hadr: _hadr,
-            mheard: _mheard,
-            messages,
-        } = crate::store::open_stores(&test_config()).expect("open test stores");
+        let crate::store::Stores { profiles, wp, hadr: _hadr, mheard: _mheard, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
                 id: Some(station::Id::parse("W1AW").unwrap()),
@@ -621,13 +601,8 @@ mod tests {
 
     #[tokio::test]
     async fn fwd_receive_duplicate_bid_rejected() {
-        let crate::store::Stores {
-            profiles,
-            wp,
-            hadr: _hadr,
-            mheard: _mheard,
-            messages,
-        } = crate::store::open_stores(&test_config()).expect("open test stores");
+        let crate::store::Stores { profiles, wp, hadr: _hadr, mheard: _mheard, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(vec![], String::new());
         let cancel = CancellationToken::new();
         let fwd_handle =
@@ -666,13 +641,8 @@ mod tests {
 
     #[tokio::test]
     async fn forward_handle_run_housekeeping() {
-        let crate::store::Stores {
-            profiles,
-            wp,
-            hadr: _hadr,
-            mheard: _mheard,
-            messages,
-        } = crate::store::open_stores(&test_config()).expect("open test stores");
+        let crate::store::Stores { profiles, wp, hadr: _hadr, mheard: _mheard, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(vec![], String::new());
         let hk_config = crate::mail::HousekeepingConfig::default();
         let cancel = CancellationToken::new();
