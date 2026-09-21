@@ -41,7 +41,7 @@ enum OpenHandle {
 /// SFTP session handler backed by the BBS message store.
 pub struct SftpSession {
     messages: message::Handle,
-    node_id: String,
+    node_id: station::Id,
     /// Authenticated user's callsign.
     operator: Option<station::Callsign>,
     /// Open handles, keyed by handle string.
@@ -54,7 +54,7 @@ impl SftpSession {
     /// Create a new SFTP session for the given authenticated user.
     pub fn new(
         messages: message::Handle,
-        node_id: String,
+        node_id: station::Id,
         operator: Option<station::Callsign>,
     ) -> Self {
         Self { messages, node_id, operator, handles: HashMap::new(), next_handle: 0 }
@@ -304,7 +304,7 @@ impl russh_sftp::server::Handler for SftpSession {
             .map_err(|_| StatusCode::Failure)?
             .ok_or(StatusCode::NoSuchFile)?;
         let body = self.messages.read_body(msg_id).map_err(|_| StatusCode::Failure)?;
-        let rendered = ftp::render_message(&hdr, &body, &self.node_id);
+        let rendered = crate::mail::rfc822::render(&hdr, &body, &self.node_id);
 
         let handle_str = self.alloc_handle();
         self.handles.insert(handle_str.clone(), OpenHandle::File { data: rendered.into_bytes() });

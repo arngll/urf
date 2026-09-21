@@ -10,6 +10,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use crate::mail::rfc822;
 use crate::types::station;
 use imap_next::imap_types::IntoStatic;
 use imap_next::imap_types::command::CommandBody;
@@ -268,6 +269,7 @@ async fn run_imap_session(
                                             Some(&body),
                                             &item_names,
                                             uid,
+                                            node_id,
                                         );
                                         if let Ok(v) = Vec1::try_from(items) {
                                             server.enqueue_data(Data::Fetch {
@@ -284,7 +286,8 @@ async fn run_imap_session(
                                     }
                                 }
                             } else {
-                                let items = build_fetch_response(msg, None, &item_names, uid);
+                                let items =
+                                    build_fetch_response(msg, None, &item_names, uid, node_id);
                                 if let Ok(v) = Vec1::try_from(items) {
                                     server.enqueue_data(Data::Fetch { seq: msg.seq, items: v });
                                 }
@@ -567,6 +570,7 @@ fn build_fetch_response(
     body: Option<&str>,
     items: &[FetchItem],
     uid_mode: bool,
+    node_id: &station::Id,
 ) -> Vec<MessageDataItem<'static>> {
     let mut result = Vec::new();
 
@@ -579,21 +583,20 @@ fn build_fetch_response(
                 result.push(MessageDataItem::Flags(current_flags(msg)));
             }
             FetchItem::Envelope => {
-                result.push(build_envelope(msg));
+                result.push(build_envelope(msg, node_id));
             }
             FetchItem::InternalDate => {
                 result.push(build_internal_date(msg));
             }
             FetchItem::Rfc822Size => {
                 let size = body
-                    .map(|b| format_rfc822(msg, b).len() as u32)
+                    .map(|b| rfc822::render(&msg.header, b, node_id).len() as u32)
                     .unwrap_or(msg.header.body_length as u32);
                 result.push(MessageDataItem::Rfc822Size(size));
             }
             FetchItem::Rfc822 | FetchItem::Body => {
                 if let Some(b) = body {
-                    let rfc822 = format_rfc822(msg, b);
-                    let nstring = string_to_nstring(&rfc822);
+                    let nstring = string_to_nstring(&rfc822::render(&msg.header, b, node_id));
                     result.push(MessageDataItem::Rfc822(nstring));
                 }
             }
@@ -619,18 +622,12 @@ fn current_flags(msg: &MailboxMessage) -> Vec<FlagFetch<'static>> {
     flags
 }
 
-fn build_envelope(msg: &MailboxMessage) -> MessageDataItem<'static> {
-    let from_addr = make_address(&msg.header.from);
-    let to_addr = make_address(&msg.header.to);
-    let date = string_to_nstring(
-        &msg.header
-            .created
-            .to_zoned(jiff::tz::TimeZone::UTC)
-            .strftime("%d-%b-%Y %H:%M:%S +0000")
-            .to_string(),
-    );
+fn build_envelope(msg: &MailboxMessage, node_id: &station::Id) -> MessageDataItem<'static> {
+    let from_addr = make_address(&msg.header.from, node_id);
+    let to_addr = make_address(&msg.header.to, node_id);
+    let date = string_to_nstring(&rfc822::date(msg.header.created));
     let subject = string_to_nstring(&msg.header.subject);
-    let message_id = string_to_nstring(&format!("<{}@bbs.local>", msg.header.id));
+    let message_id = string_to_nstring(&rfc822::message_id(msg.header.id, node_id));
 
     MessageDataItem::Envelope(Envelope {
         date,
@@ -657,12 +654,12 @@ fn build_internal_date(msg: &MailboxMessage) -> MessageDataItem<'static> {
     )
 }
 
-fn make_address(name: &str) -> Address<'static> {
+fn make_address(name: &str, node_id: &station::Id) -> Address<'static> {
     Address {
         name: NString(None),
         adl: NString(None),
-        mailbox: string_to_nstring(name),
-        host: string_to_nstring("bbs.local"),
+        mailbox: string_to_nstring(&name.to_ascii_lowercase()),
+        host: string_to_nstring(&node_id.to_string().to_ascii_lowercase()),
     }
 }
 
@@ -674,25 +671,6 @@ fn string_to_nstring(s: &str) -> NString<'static> {
         // Fall back to literal for strings that can't be quoted.
         NString(Some(IString::Literal(Literal::try_from(s.as_bytes().to_vec()).unwrap())))
     }
-}
-
-/// Format a BBS message as a minimal RFC 822 message.
-fn format_rfc822(msg: &MailboxMessage, body: &str) -> String {
-    let date = msg
-        .header
-        .created
-        .to_zoned(jiff::tz::TimeZone::UTC)
-        .strftime("%a, %d %b %Y %H:%M:%S +0000");
-    format!(
-        "From: {}@bbs.local\r\n\
-         To: {}@bbs.local\r\n\
-         Subject: {}\r\n\
-         Date: {}\r\n\
-         Message-ID: <{}@bbs.local>\r\n\
-         \r\n\
-         {}",
-        msg.header.from, msg.header.to, msg.header.subject, date, msg.header.id, body,
-    )
 }
 
 #[cfg(test)]
@@ -719,6 +697,10 @@ mod tests {
             held: false,
             delivered: false,
         }
+    }
+
+    fn node() -> station::Id {
+        station::Id::parse("N7LEM").unwrap()
     }
 
     fn test_msg(id: u32, seq: u32) -> MailboxMessage {
@@ -862,29 +844,12 @@ mod tests {
         assert!(ns.0.is_some());
     }
 
-    // ── format_rfc822 ────────────────────────────────────────
-
-    #[test]
-    fn format_rfc822_writes_the_headers_a_blank_line_and_the_body() {
-        let msg = test_msg(42, 1);
-        assert_eq!(
-            format_rfc822(&msg, "Hello world"),
-            "From: N7LEM@bbs.local\r\n\
-             To: W1AW@bbs.local\r\n\
-             Subject: Test subject\r\n\
-             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
-             Message-ID: <42@bbs.local>\r\n\
-             \r\n\
-             Hello world"
-        );
-    }
-
     // ── build_fetch_response ─────────────────────────────────
 
     #[test]
     fn build_fetch_uid_only() {
         let msg = test_msg(42, 1);
-        let items = build_fetch_response(&msg, None, &[FetchItem::Uid], false);
+        let items = build_fetch_response(&msg, None, &[FetchItem::Uid], false, &node());
         assert_eq!(items.len(), 1);
         assert!(matches!(items[0], MessageDataItem::Uid(uid) if uid.get() == 42));
     }
@@ -892,7 +857,7 @@ mod tests {
     #[test]
     fn build_fetch_flags() {
         let msg = test_msg(10, 1);
-        let items = build_fetch_response(&msg, None, &[FetchItem::Flags], false);
+        let items = build_fetch_response(&msg, None, &[FetchItem::Flags], false, &node());
         assert_eq!(items.len(), 1);
         assert!(matches!(&items[0], MessageDataItem::Flags(f) if f.is_empty()));
     }
@@ -901,7 +866,7 @@ mod tests {
     fn build_fetch_uid_mode_always_includes_uid() {
         let msg = test_msg(42, 1);
         // Request only flags, but uid_mode=true should append UID.
-        let items = build_fetch_response(&msg, None, &[FetchItem::Flags], true);
+        let items = build_fetch_response(&msg, None, &[FetchItem::Flags], true, &node());
         assert_eq!(items.len(), 2);
         assert!(items.iter().any(|i| matches!(i, MessageDataItem::Uid(uid) if uid.get() == 42)));
     }
@@ -910,7 +875,7 @@ mod tests {
     fn build_fetch_rfc822_size_without_body() {
         let msg = test_msg(10, 1);
         // Without body, should fall back to header.body_length.
-        let items = build_fetch_response(&msg, None, &[FetchItem::Rfc822Size], false);
+        let items = build_fetch_response(&msg, None, &[FetchItem::Rfc822Size], false, &node());
         assert_eq!(items.len(), 1);
         assert!(matches!(items[0], MessageDataItem::Rfc822Size(42)));
     }
@@ -918,7 +883,7 @@ mod tests {
     #[test]
     fn build_fetch_envelope_fields() {
         let msg = test_msg(10, 1);
-        let items = build_fetch_response(&msg, None, &[FetchItem::Envelope], false);
+        let items = build_fetch_response(&msg, None, &[FetchItem::Envelope], false, &node());
         assert_eq!(items.len(), 1);
         match &items[0] {
             MessageDataItem::Envelope(env) => {

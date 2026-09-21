@@ -130,7 +130,6 @@ where
                 Response::FetchArticle { msg_id, parts, article_num } => {
                     let id = *msg_id;
                     let anum = *article_num;
-                    let node_id_str = node_id.to_string();
                     let group = session.current_group().unwrap_or("bbs.misc").to_string();
                     let found = messages.get_header(id).and_then(|header| match header {
                         Some(h) if groups::is_article(&h) => Ok(Some((h, messages.read_body(id)?))),
@@ -147,13 +146,13 @@ where
                             continue;
                         }
                     };
-                    let hdrs = article::format_headers(&hdr, &group, &node_id_str);
+                    let hdrs = article::format_headers(&hdr, &group, node_id);
                     let status_code = match parts {
                         ArticleParts::Full => 220,
                         ArticleParts::Head => 221,
                         ArticleParts::Body => 222,
                     };
-                    let msg_id_str = article::format_message_id(id, &node_id_str);
+                    let msg_id_str = crate::mail::rfc822::message_id(id, node_id);
                     framed
                         .get_mut()
                         .write_all(
@@ -176,7 +175,6 @@ where
                     }
                 }
                 Response::FetchXover { category, low, high } => {
-                    let node_id_str = node_id.to_string();
                     let headers = match messages.list_bulletins(category, message::Id(0), 10000) {
                         Ok(headers) => headers,
                         Err(e) => {
@@ -187,7 +185,7 @@ where
                     framed.get_mut().write_all(b"224 Overview information follows\r\n").await?;
                     for (article_num, h) in (1usize..).zip(headers.iter()) {
                         if (*low..=*high).contains(&article_num) {
-                            let line = article::format_xover_line(h, article_num, &node_id_str);
+                            let line = article::format_xover_line(h, article_num, node_id);
                             framed.get_mut().write_all(line.as_bytes()).await?;
                             framed.get_mut().write_all(b"\r\n").await?;
                         }
@@ -242,7 +240,6 @@ where
                     framed.get_mut().write_all(b".\r\n").await?;
                 }
                 Response::FetchNewNews { wildmat, since_unix } => {
-                    let node_id_str = node_id.to_string();
                     let headers = match messages.all_headers() {
                         Ok(headers) => headers,
                         Err(e) => {
@@ -256,7 +253,8 @@ where
                     for hdr in headers.into_iter().filter(groups::is_article) {
                         let group = groups::category_to_group(&hdr.to.to_ascii_uppercase());
                         if hdr.created >= since && wildmat_matches(wildmat, &group) {
-                            let line = format!("<{}@{}>\r\n", hdr.id, node_id_str);
+                            let line =
+                                format!("{}\r\n", crate::mail::rfc822::message_id(hdr.id, node_id));
                             framed.get_mut().write_all(line.as_bytes()).await?;
                         }
                     }

@@ -174,7 +174,7 @@ impl Metadata for Meta {
 #[derive(Clone)]
 pub struct Storage {
     messages: message::Handle,
-    node_id: String,
+    node_id: station::Id,
     /// Set after `enter()` — the authenticated user's callsign.
     operator: Option<station::Callsign>,
 }
@@ -189,7 +189,7 @@ impl Debug for Storage {
 }
 
 impl Storage {
-    fn new(messages: message::Handle, node_id: String) -> Self {
+    fn new(messages: message::Handle, node_id: station::Id) -> Self {
         Self { messages, node_id, operator: None }
     }
 
@@ -248,31 +248,6 @@ pub(crate) fn sanitize_subject(s: &str) -> String {
 pub(crate) fn msg_filename(hdr: &crate::types::message::Header) -> String {
     let subj = sanitize_subject(&hdr.subject);
     format!("{}_{}.txt", hdr.id, if subj.is_empty() { "untitled" } else { &subj })
-}
-
-/// Render a message as text (RFC 822-ish headers + body).
-pub(crate) fn render_message(
-    hdr: &crate::types::message::Header,
-    body: &str,
-    node_id: &str,
-) -> String {
-    let date = crate::apps::nntp::article::format_date(hdr.created);
-    format!(
-        "From: {from}@{node}\r\n\
-         To: {to}\r\n\
-         Subject: {subject}\r\n\
-         Date: {date}\r\n\
-         Message-ID: {mid}\r\n\
-         \r\n\
-         {body}",
-        from = hdr.from,
-        node = node_id.to_ascii_lowercase(),
-        to = hdr.to,
-        subject = hdr.subject,
-        date = date,
-        mid = crate::apps::nntp::article::format_message_id(hdr.id, node_id),
-        body = body,
-    )
 }
 
 /// Parse a message ID from a virtual filename like "42_subject.txt".
@@ -453,7 +428,7 @@ impl StorageBackend<User> for Storage {
             .read_body(hdr.id)
             .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
 
-        let rendered = render_message(&hdr, &body, &self.node_id);
+        let rendered = crate::mail::rfc822::render(&hdr, &body, &self.node_id);
         let bytes = rendered.into_bytes();
         let start = start_pos as usize;
         let slice = if start < bytes.len() { &bytes[start..] } else { &[] };
@@ -532,13 +507,12 @@ pub fn start_ftp_server(
     messages: message::Handle,
     cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, io::Error> {
-    let node_str = node_id.to_string();
     let messages_clone = messages.clone();
 
     let authenticator = Arc::new(Auth { auth });
 
     let server = ServerBuilder::with_user_detail_provider(
-        Box::new(move || Storage::new(messages_clone.clone(), node_str.clone())),
+        Box::new(move || Storage::new(messages_clone.clone(), node_id.clone())),
         Arc::new(UserProvider),
     )
     .authenticator(authenticator)
@@ -596,7 +570,7 @@ mod tests {
             store.create_message(header(Type::Personal, "W1AW", "K1ABC"), "their secret").unwrap();
         let bulletin =
             store.create_message(header(Type::Bulletin, "W1AW", "WX"), "weather").unwrap();
-        let mut storage = Storage::new(store, "N7LEM".into());
+        let mut storage = Storage::new(store, station::Id::parse("N7LEM").unwrap());
         StorageBackend::<User>::enter(
             &mut storage,
             &User { call: station::Callsign::new("N7LEM").unwrap() },

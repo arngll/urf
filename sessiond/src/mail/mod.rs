@@ -14,6 +14,7 @@ pub mod fbb;
 pub mod filters;
 pub mod ha;
 pub mod housekeeping;
+pub mod rfc822;
 pub mod routing;
 pub mod script;
 pub mod session;

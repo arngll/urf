@@ -476,17 +476,7 @@ where
             return stream.write_all(b"-ERR [SYS/TEMP] Server error\r\n").await;
         }
     };
-    let node = node_id.to_string();
-    let headers = format!(
-        "From: {}@{}\r\nTo: {}@{}\r\nSubject: {}\r\nDate: {}\r\nMessage-ID: {}\r\n",
-        header.from.to_ascii_lowercase(),
-        node.to_ascii_lowercase(),
-        header.to.to_ascii_lowercase(),
-        node.to_ascii_lowercase(),
-        header.subject,
-        crate::apps::nntp::article::format_date(header.created),
-        crate::apps::nntp::article::format_message_id(id, &node),
-    );
+    let headers = crate::mail::rfc822::headers(&header, node_id);
     let full = format!("{headers}\r\n{body}");
     let text: String = match top {
         None => {
