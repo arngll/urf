@@ -14,7 +14,6 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use derive_builder::Builder;
-use serde::{Deserialize, Serialize};
 
 use crate::types::config::ConfigBuildError;
 use crate::types::netrom;
@@ -38,7 +37,7 @@ use super::{ChatConfig, FingerConfig, HttpConfig, SshConfig, TelnetConfig, Trans
 /// };
 /// assert_eq!(binding.addr.port(), 8010);
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TcpBinding {
     /// Resolved socket address.
     pub addr: SocketAddr,
@@ -55,10 +54,9 @@ impl TcpBinding {
 
 /// The TCP bindings of a service: one at least, since a service with
 /// nothing to listen on is not a service.  Parsed, not checked: the
-/// parser and serde refuse an empty list, so the first binding is
-/// always there to be taken.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "Vec<TcpBinding>", into = "Vec<TcpBinding>")]
+/// parser refuses an empty list, so the first binding is always
+/// there to be taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bindings(Vec<TcpBinding>);
 
 impl Bindings {
@@ -126,7 +124,7 @@ impl std::error::Error for NoBindings {}
 /// };
 /// assert!(tls.cert.ends_with("cert.pem"));
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TlsConfig {
     /// Path to PEM-encoded certificate chain.
     pub cert: PathBuf,
@@ -156,7 +154,7 @@ pub struct TlsConfig {
 /// ];
 /// assert_eq!(addrs.len(), 3);
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Address {
     /// Reachable via a TCP socket.
     Tcp(TcpBinding),
@@ -171,7 +169,7 @@ pub enum Address {
     },
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Ports {
     #[default]
     Every,
@@ -180,7 +178,7 @@ pub enum Ports {
 
 /// The node's command interface: where it answers besides the station
 /// callsign, and the NET/ROM aliases it is advertised under.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NodeService {
     pub address: Vec<Address>,
 }
@@ -194,7 +192,7 @@ impl NodeService {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeardConfig {
     pub keep: usize,
     pub every: std::time::Duration,
@@ -206,7 +204,7 @@ impl Default for HeardConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BeaconConfig {
     pub name: String,
     pub from: Option<station::Id>,
@@ -233,7 +231,7 @@ pub struct BeaconConfig {
 ///     .unwrap();
 /// assert_eq!(cfg.name, "TIP");
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Eq, Builder)]
 #[builder(build_fn(error = "ConfigBuildError", validate = "Self::validate"), setter(into))]
 pub struct SpawnServiceConfig {
     /// Command name (typed at node prompt, shown in APPLICATIONS).
@@ -248,14 +246,14 @@ pub struct SpawnServiceConfig {
     pub address: Vec<Address>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatewayServiceConfig {
     pub name: String,
     pub call: GatewayCall,
     pub address: Vec<Address>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GatewayCall {
     Ax25 { port: String, dst: station::Id, via: Vec<station::Id> },
     Netrom { dst: station::Id },
@@ -273,7 +271,7 @@ impl SpawnServiceConfigBuilder {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbtpService {
     pub address: Vec<Address>,
 }
@@ -291,23 +289,17 @@ pub struct AbtpService {
 /// assert!(cfg.telnet.is_none());
 /// assert!(cfg.spawn.is_empty());
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ServicesConfig {
     /// The node's command interface, where it names addresses of its own.
-    #[serde(default)]
     pub node: Option<NodeService>,
-    #[serde(default)]
     pub beacons: Vec<BeaconConfig>,
-    #[serde(default)]
     pub heard: Option<HeardConfig>,
     /// The APRS digipeater and IGate.
-    #[serde(default)]
     pub aprs: Option<super::AprsStationConfig>,
     /// Map the configured listeners through the router by UPnP.
-    #[serde(default)]
     pub upnp: Option<super::UpnpConfig>,
     /// The MQTT bridge, publishing what the station hears to a broker.
-    #[serde(default)]
     pub mqtt: Option<super::MqttConfig>,
     /// Telnet service.
     pub telnet: Option<TelnetConfig>,

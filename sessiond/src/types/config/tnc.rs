@@ -9,7 +9,6 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -22,8 +21,7 @@ pub enum Error {
 
 /// Where the engine serves the session interface: a URL to dial over
 /// TCP, or a Unix domain socket on this host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Address {
     Tcp(http::Uri),
     Unix(std::path::PathBuf),
@@ -102,17 +100,5 @@ mod tests {
         let address = Address::parse("unix:/run/ukza/sessions.sock").unwrap();
         assert_eq!(address, Address::Unix("/run/ukza/sessions.sock".into()));
         assert_eq!(address.to_string(), "unix:/run/ukza/sessions.sock");
-        let json = serde_json::to_string(&address).unwrap();
-        assert_eq!(json, "\"unix:/run/ukza/sessions.sock\"");
-        assert_eq!(serde_json::from_str::<Address>(&json).unwrap(), address);
-    }
-
-    #[test]
-    fn an_address_round_trips_through_serde_as_the_operator_wrote_it() {
-        let address = Address::parse("http://127.0.0.1:50052").unwrap();
-        let json = serde_json::to_string(&address).unwrap();
-        assert_eq!(json, "\"http://127.0.0.1:50052\"");
-        assert_eq!(serde_json::from_str::<Address>(&json).unwrap(), address);
-        assert!(serde_json::from_str::<Address>("\"nope\"").is_err());
     }
 }

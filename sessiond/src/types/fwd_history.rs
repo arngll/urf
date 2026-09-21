@@ -5,48 +5,27 @@
 //!
 //! These types track per-partner, per-destination forwarding statistics
 //! that the HADR algorithm uses to dynamically select optimal forwarding
-//! partners.  All types derive [`serde::Serialize`] and
-//! [`serde::Deserialize`] for JSON persistence.
+//! partners.
 
 use std::time::Duration;
 
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
 
 use crate::types::station;
-
-/// Serde helper: serialize/deserialize a [`Duration`] as integer milliseconds.
-mod serde_duration_ms {
-    use std::time::Duration;
-
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    pub fn serialize<S: Serializer>(d: &Duration, s: S) -> Result<S::Ok, S::Error> {
-        (d.as_millis() as u64).serialize(s)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
-        let ms = u64::deserialize(d)?;
-        Ok(Duration::from_millis(ms))
-    }
-}
 
 /// Per-partner statistics for forwarding to a specific destination.
 ///
 /// Tracks round-trip time, success/failure counts, byte volume, and
 /// hop count.  The HADR algorithm scores partners using these metrics.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct PartnerStats {
     /// Station identifier of the forward partner.
     pub id: station::Id,
     /// Last measured round-trip time.
-    #[serde(with = "serde_duration_ms")]
     pub last_rtt: Duration,
     /// Exponential weighted moving average round-trip time.
-    #[serde(with = "serde_duration_ms")]
     pub avg_rtt: Duration,
     /// Timestamp of the last forwarding attempt.
-    #[serde(with = "jiff::fmt::serde::timestamp::second::required")]
     pub last_attempt: Timestamp,
     /// Number of successful forwards via this partner.
     pub success_count: u32,
@@ -57,7 +36,6 @@ pub struct PartnerStats {
     /// Hop count (from NET/ROM neighbor quality).
     pub hops: u8,
     /// Timestamp of the last stats update.
-    #[serde(with = "jiff::fmt::serde::timestamp::second::required")]
     pub last_updated: Timestamp,
 }
 
@@ -94,7 +72,7 @@ impl PartnerStats {
 /// Collects [`PartnerStats`] for each partner that has been used (or
 /// could be used) to forward mail to this destination, and remembers
 /// the currently selected partner.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct DestinationHistory {
     /// Destination identifier (callsign or hierarchical address).
     pub dst: String,
@@ -103,7 +81,6 @@ pub struct DestinationHistory {
     /// Currently selected partner (from last HADR selection).
     pub selected_partner: Option<station::Id>,
     /// Timestamp of the last automatic reselection.
-    #[serde(with = "jiff::fmt::serde::timestamp::second::required")]
     pub last_auto_select: Timestamp,
 }
 
@@ -194,25 +171,5 @@ mod tests {
         // Calling again does not duplicate.
         hist.get_or_create_partner(&id("N0ARY"));
         assert_eq!(hist.partners.len(), 1);
-    }
-
-    #[test]
-    fn serde_roundtrip() {
-        let mut hist = DestinationHistory::new("WL2K".into());
-        let partner = hist.get_or_create_partner(&id("N0ARY"));
-        partner.success_count = 42;
-        partner.avg_rtt = Duration::from_millis(2500);
-        partner.total_bytes = 1_048_576;
-        hist.selected_partner = Some(id("N0ARY"));
-
-        let json = serde_json::to_string(&hist).unwrap();
-        let parsed: DestinationHistory = serde_json::from_str(&json).unwrap();
-
-        assert_eq!(parsed.dst, "WL2K");
-        assert_eq!(parsed.partners.len(), 1);
-        assert_eq!(parsed.partners[0].id, id("N0ARY"));
-        assert_eq!(parsed.partners[0].success_count, 42);
-        assert_eq!(parsed.partners[0].avg_rtt, Duration::from_millis(2500));
-        assert_eq!(parsed.selected_partner, Some(id("N0ARY")));
     }
 }

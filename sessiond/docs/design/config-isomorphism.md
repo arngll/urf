@@ -4,8 +4,12 @@ Epic: ubpq-g9t, Feature: ubpq-g9t.1
 
 ## Northstar
 
-The KDL config file and `station::Config` are isomorphic.  The config
-file _is_ the type, serialized.
+The KDL config file and `station::Config` are isomorphic: every
+block in the file is a sub-object on the struct, and the direct
+parser in `config/kdl_parse.rs` is the one mapping between them.
+There is no serde in between.  A JSON intermediary was tried and did
+not work out; the direct parser is the correct shape (Dan,
+2026-09-21).
 
 - Station-wide data lives at the top level of both the file and
   the struct.

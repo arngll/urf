@@ -556,9 +556,8 @@ mod tests {
 /// The canonical configuration type for the noded node, parsed from KDL
 /// by `crate::config`.
 /// converts legacy BPQ32 `.cfg` files into this structure.
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
 pub struct Config {
     /// The station: its callsigns, texts and locator.
     #[builder(default)]
@@ -645,20 +644,6 @@ mod config_tests {
         assert_eq!(sc.storage.sqlite_data_dir, "./data");
         assert!(sc.aprs().is_none());
         assert!(sc.mail().is_none());
-    }
-
-    #[test]
-    fn station_config_serde_roundtrip() {
-        let mut sc = Config::default();
-        sc.station.id = Some(Id::parse("VK2DOT").unwrap());
-        let svc = sc.services.get_or_insert_with(Default::default);
-        svc.chat =
-            Some(config::ChatConfig { welcome: "Hi".into(), ..config::ChatConfig::default() });
-
-        let json = serde_json::to_string(&sc).unwrap();
-        let back: Config = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.station.id.as_ref().unwrap().to_string(), "VK2DOT");
-        assert!(back.services.as_ref().unwrap().chat.is_some());
     }
 
     #[test]

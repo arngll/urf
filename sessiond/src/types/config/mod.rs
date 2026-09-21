@@ -17,14 +17,13 @@ pub mod tnc;
 
 use bitflags::bitflags;
 use derive_builder::Builder;
-use serde::{Deserialize, Serialize};
 
 use crate::types::station;
 
 /// Per-sender/recipient/BBS lifetime override for bulletin housekeeping.
 ///
 /// Used for `lifetime_from`, `lifetime_to`, and `lifetime_at` config entries.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LifetimeOverride {
     /// Callsign pattern to match.
     pub call: String,
@@ -33,7 +32,7 @@ pub struct LifetimeOverride {
 }
 
 /// APRS digipeater path alias entry (e.g., WIDE with max hops 7).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AprsPathAlias {
     /// Callsign alias (e.g., "WIDE").
     pub call: String,
@@ -41,7 +40,7 @@ pub struct AprsPathAlias {
     pub hops: u8,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Position {
     pub lat: f64,
     pub lon: f64,
@@ -50,8 +49,7 @@ pub struct Position {
 /// APRS-IS authentication passcode (a 15-bit hash, 0-32767).
 ///
 /// `None` in `Option<Passcode>` represents receive-only mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Passcode(u16);
 
 impl Passcode {
@@ -73,7 +71,7 @@ impl std::fmt::Display for Passcode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Security {
     None,
     StartTls,
@@ -103,8 +101,7 @@ impl std::str::FromStr for Security {
 }
 
 /// ISP email gateway configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone)]
 pub struct IspConfig {
     /// Whether the ISP gateway is enabled.
     pub enabled: bool,
@@ -162,8 +159,7 @@ impl Default for IspConfig {
 }
 
 /// TNC emulator port configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone)]
 pub struct TncEmuPortConfig {
     /// Whether this TNC emulator is enabled.
     pub enabled: bool,
@@ -184,7 +180,7 @@ impl Default for TncEmuPortConfig {
 }
 
 /// Configuration for a chat inter-node link.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatLinkConfig {
     /// Remote station callsign.
     pub remote: station::Id,
@@ -193,7 +189,7 @@ pub struct ChatLinkConfig {
 }
 
 /// Configuration for the relay port (Winlink/PAT gateway service).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelayConfig {
     pub tcp: services::Bindings,
     /// Send a warning message when the CMS is unavailable.
@@ -202,8 +198,7 @@ pub struct RelayConfig {
 }
 
 /// FBB-style filter rule from config.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FbbFilterConfig {
     pub action: char,
     pub msg_type: char,
@@ -228,7 +223,7 @@ impl Default for FbbFilterConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Forwarding {
     #[default]
     Fbb,
@@ -242,7 +237,7 @@ pub enum Forwarding {
 /// A BBS on the same channel is an AX.25 link; one the network knows a
 /// route to is a NET/ROM circuit.  Which it is belongs beside the
 /// partner's callsign, not in the code that dials (usrv-bdz).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ForwardVia {
     /// A NET/ROM circuit, routed by the engine.  What a partner with no
     /// address of its own is assumed to be.
@@ -258,13 +253,13 @@ pub enum ForwardVia {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbtpPartner {
     pub password: crate::types::abtp::Password,
     pub id: Option<station::Id>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeBand {
     pub start: jiff::civil::Time,
     pub end: jiff::civil::Time,
@@ -293,8 +288,7 @@ impl TimeBand {
 }
 
 /// Configuration for a mail forwarding remote.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ForwardRemoteConfig {
     /// Remote station identifier (required for routing).
     pub id: Option<station::Id>,
@@ -368,8 +362,7 @@ impl Default for ForwardRemoteConfig {
 }
 
 /// MQTT configuration.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MqttConfig {
     pub host: String,
     pub port: u16,
@@ -379,7 +372,7 @@ pub struct MqttConfig {
 
 bitflags! {
     /// KISS option flags.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct KissFlags: u16 {
         const CHECKSUM     = 0x0001;
         const POLLINGKISS  = 0x0002;
@@ -426,15 +419,14 @@ impl From<String> for ConfigBuildError {
 // Identity
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetromStation {
     pub id: station::Id,
 }
 
 /// Station identity: callsigns, aliases, and unique identifiers.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
 pub struct StationConfig {
     /// The station's ID.
     #[builder(default)]
@@ -468,18 +460,18 @@ impl Default for StationConfig {
 /// air and callers reach the station's services.  Naming none leaves
 /// the station unattached: the local services still work, and radio
 /// calls are refused honestly.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TncConfig {
     /// The gRPC endpoint the engine listens on, `http://host:port`.
     pub address: tnc::Address,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionsConfig {
     pub address: sessions::Address,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaemonConfig {
     pub address: tnc::Address,
 }
@@ -504,14 +496,12 @@ pub struct DaemonConfig {
 ///
 /// Presence in [`ServicesConfig`](services::ServicesConfig) means the chat
 /// service is offered.  `None` = chat disabled.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Eq, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
 pub struct ChatConfig {
     /// Where chat answers callers: its own AX.25 callsign, its
     /// NET/ROM alias, or both.  Empty means chat is reachable only
     /// by command from the node.
-    #[serde(default)]
     #[builder(default)]
     pub address: Vec<services::Address>,
     /// Welcome message shown when a user joins chat.
@@ -536,14 +526,12 @@ impl Default for ChatConfig {
 ///
 /// Presence in [`ServicesConfig`](services::ServicesConfig) means the
 /// conference is offered.  `None` = no conference.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Eq, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
 pub struct ConversConfig {
     /// Where callers reach the conference: its own AX.25 station ID,
     /// its NET/ROM alias, or both.  Empty means the conference is
     /// reachable only by command from the node.
-    #[serde(default)]
     #[builder(default)]
     pub address: Vec<services::Address>,
     /// This host's name, as it goes on the wire.  `None` takes the
@@ -551,11 +539,9 @@ pub struct ConversConfig {
     #[builder(default)]
     pub host: Option<String>,
     /// Channel numbers a name is accepted for.
-    #[serde(default)]
     #[builder(default)]
     pub channels: std::collections::BTreeMap<String, u32>,
     /// The other conference hosts this one links to.
-    #[serde(default)]
     #[builder(default)]
     pub links: Vec<station::Id>,
 }
@@ -576,9 +562,8 @@ impl Default for ConversConfig {
 /// - `OTEL_EXPORTER_OTLP_ENDPOINT` overrides [`otlp_endpoint`](Self::otlp_endpoint)
 /// - `OTEL_SERVICE_NAME` overrides [`service_name`](Self::service_name)
 /// - `RUST_LOG` overrides [`log_filter`](Self::log_filter)
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
 pub struct TelemetryConfig {
     /// OTLP exporter endpoint (e.g. `"http://localhost:4317"`).
     ///
@@ -613,9 +598,8 @@ impl Default for TelemetryConfig {
 // ---------------------------------------------------------------------------
 
 /// TLS certificate configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Eq, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
 pub struct TlsConfig {
     /// Path to PEM-encoded certificate chain.
     #[builder(default)]
@@ -639,9 +623,8 @@ impl Default for TlsConfig {
 // ---------------------------------------------------------------------------
 
 /// Storage path configuration.
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
 pub struct StorageConfig {
     /// Path to the main config file (set at startup, not from config file).
     #[builder(default)]
@@ -665,7 +648,7 @@ impl Default for StorageConfig {
 // ---------------------------------------------------------------------------
 
 /// APRS (Automatic Packet Reporting System) configuration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AprsStationConfig {
     pub id: station::Id,
     /// Destination address for APRS packets (e.g. "APBPQR").
@@ -682,7 +665,7 @@ pub struct AprsStationConfig {
     pub digipeat: AprsDigipeat,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AprsBeacon {
     pub interval: u32,
     pub path: Vec<String>,
@@ -705,13 +688,13 @@ impl AprsBeacon {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AprsSymbol {
     pub table: u8,
     pub code: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AprsIgate {
     pub host: String,
     pub port: u16,
@@ -720,7 +703,7 @@ pub struct AprsIgate {
     pub path: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AprsDigipeat {
     pub trace: Vec<AprsPathAlias>,
     pub flood: Vec<AprsPathAlias>,
@@ -730,8 +713,7 @@ pub struct AprsDigipeat {
 // Mail / BBS
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MaintConfig {
     /// Housekeeping interval.
     pub interval: std::time::Duration,
@@ -744,9 +726,8 @@ impl Default for MaintConfig {
 }
 
 /// BBS and mail subsystem configuration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
 pub struct MailConfig {
     /// Base directory for mail data files.
     #[builder(default = "String::from(\"./mail\")")]
@@ -838,9 +819,8 @@ impl Default for MailConfig {
 }
 
 /// Message rejection and hold filters.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
 pub struct MailFilterConfig {
     /// Reject messages from these senders.
     #[builder(default)]
@@ -890,9 +870,8 @@ impl Default for MailFilterConfig {
 }
 
 /// Automatic forwarding configuration (HADR algorithm).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
 pub struct AutofwdConfig {
     /// Enable automatic forward partner selection.
     #[builder(default)]
@@ -918,8 +897,7 @@ impl Default for AutofwdConfig {
 // Per-service configs (presence = enabled)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Transmit {
     Anyone,
     #[default]
@@ -954,78 +932,74 @@ impl std::str::FromStr for Transmit {
 ///
 /// Present on [`station::Config`] as `Option<TelnetConfig>` — `None` means
 /// the telnet service is not configured.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TelnetConfig {
     /// TCP bindings (host:port, optionally with TLS).
     pub tcp: services::Bindings,
-    #[serde(default)]
     pub transmit: Transmit,
 }
 
 /// SSH server configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SshConfig {
     /// TCP bindings.
     pub tcp: services::Bindings,
     /// Host key file path.  `None` defers to the server's default
     /// (a key persisted under the storage directory).
     pub host_key: Option<String>,
-    #[serde(default)]
     pub transmit: Transmit,
 }
 
 /// HTTP server configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpConfig {
     /// TCP bindings.
     pub tcp: services::Bindings,
     /// Enable WebSocket Remote Host Protocol.
-    #[serde(default = "default_true")]
     pub rhp_enabled: bool,
 }
 
 /// SMTP server configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SmtpConfig {
     /// TCP bindings.
     pub tcp: services::Bindings,
 }
 
 /// POP3 server configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pop3Config {
     /// TCP bindings.
     pub tcp: services::Bindings,
 }
 
 /// NNTP server configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NntpConfig {
     /// TCP bindings.
     pub tcp: services::Bindings,
 }
 
 /// IMAP4 server configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImapConfig {
     /// TCP bindings.
     pub tcp: services::Bindings,
 }
 
 /// Finger protocol server configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FingerConfig {
     /// TCP bindings.
     pub tcp: services::Bindings,
 }
 
 /// FTP server configuration (read-only access to message store).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FtpConfig {
     /// TCP bindings.
     pub tcp: services::Bindings,
     /// Passive port range for data connections.
-    #[serde(default = "FtpConfig::default_passive_ports")]
     pub passive_ports: (u16, u16),
 }
 
@@ -1034,10 +1008,6 @@ impl FtpConfig {
     pub fn default_passive_ports() -> (u16, u16) {
         (49152, 65535)
     }
-}
-
-fn default_true() -> bool {
-    true
 }
 
 // ---------------------------------------------------------------------------
@@ -1049,7 +1019,7 @@ fn default_true() -> bool {
 // ---------------------------------------------------------------------------
 
 /// UPnP port-forwarding configuration.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UpnpConfig {}
 
 // ---------------------------------------------------------------------------
@@ -1117,15 +1087,6 @@ mod tests {
     fn passcode_display_zero() {
         let p = Passcode::new(0);
         assert_eq!(p.to_string(), "0");
-    }
-
-    #[test]
-    fn passcode_serde_roundtrip() {
-        let p = Passcode::new(9876);
-        let json = serde_json::to_string(&p).unwrap();
-        assert_eq!(json, "9876");
-        let back: Passcode = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, p);
     }
 
     // ── FtpConfig::default_passive_ports ─────────────────────────
