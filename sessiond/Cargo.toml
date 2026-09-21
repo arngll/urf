@@ -39,7 +39,6 @@ rand = "0.8"
 rcgen = "0.14"
 rusqlite = { version = "0.38", features = ["bundled"] }
 russh = "0.57"
-russh-keys = "0.49"
 russh-sftp = "2.1"
 rustls = "0.23"
 rustls-pki-types = { version = "1", features = ["std"] }
@@ -50,7 +49,6 @@ slotmap = "1"
 smtp-proto = "0.2"
 srp = "0.6"
 strum = { version = "0.28", features = ["derive"] }
-subtle = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["full", "test-util"] }
 tokio-rustls = "0.26"
