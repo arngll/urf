@@ -30,6 +30,22 @@ use crate::apps::session::State;
 use crate::apps::tty::Tty;
 use async_trait::async_trait;
 
+#[derive(Debug, thiserror::Error)]
+enum Refusal {
+    #[error("the caller hung up before its {0}")]
+    HungUp(&'static str),
+    #[error(transparent)]
+    Handshake(#[from] handshake::Error),
+    #[error("the hello names {named}, the caller is {caller}")]
+    WrongCaller { named: station::Id, caller: station::Id },
+    #[error(transparent)]
+    Identity(#[from] crate::identity::Error),
+    #[error("{0} has no password here")]
+    NoPassword(station::Id),
+    #[error(transparent)]
+    Tty(#[from] crate::apps::tty::Error),
+}
+
 pub(super) struct AbtpMode {
     mail: MailHandles,
 }
@@ -81,7 +97,8 @@ impl AbtpMode {
             Ok(key) => key,
             Err(reason) => {
                 warn!("ABTP {remote}: {reason}");
-                let _ = tty.send_raw(&framing::encode(&handshake::refusal(&reason))).await;
+                let _ =
+                    tty.send_raw(&framing::encode(&handshake::refusal(&reason.to_string()))).await;
                 return None;
             }
         };
@@ -126,33 +143,31 @@ impl AbtpMode {
         remote: &station::Id,
         frames: &mut Frames,
         idle: Duration,
-    ) -> Result<Key, String> {
-        let frame = frames.next(tty, idle).await.ok_or("the caller hung up before its hello")?;
-        let hello = handshake::hello(&frame).map_err(|e| e.to_string())?;
+    ) -> Result<Key, Refusal> {
+        let frame = frames.next(tty, idle).await.ok_or(Refusal::HungUp("hello"))?;
+        let hello = handshake::hello(&frame)?;
         if hello.id() != remote {
-            return Err(format!("the hello names {}, the caller is {remote}", hello.id()));
+            return Err(Refusal::WrongCaller { named: hello.id().clone(), caller: remote.clone() });
         }
         let challenge = self
             .mail
             .identity
             .srp_challenge(remote.operator())
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("{remote} has no password here"))?;
+            .await?
+            .ok_or_else(|| Refusal::NoPassword(remote.clone()))?;
         let frame = hello.challenge(&challenge.salt, &challenge.b_pub);
-        tty.send_raw(&framing::encode(&frame)).await.map_err(|e| e.to_string())?;
-        let frame = frames.next(tty, idle).await.ok_or("the caller hung up before its proof")?;
-        let (a_pub, m1) = handshake::proof(&frame).map_err(|e| e.to_string())?;
+        tty.send_raw(&framing::encode(&frame)).await?;
+        let frame = frames.next(tty, idle).await.ok_or(Refusal::HungUp("proof"))?;
+        let (a_pub, m1) = handshake::proof(&frame)?;
         let proven = self
             .mail
             .identity
             .srp_prove(challenge.token, &a_pub, &m1)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| handshake::Error::BadProof.to_string())?;
+            .await?
+            .ok_or(handshake::Error::BadProof)?;
         let confirmation = handshake::confirmation(&proven.server_proof);
-        tty.send_raw(&framing::encode(&confirmation)).await.map_err(|e| e.to_string())?;
-        handshake::key(&proven.session_key).map_err(|e| e.to_string())
+        tty.send_raw(&framing::encode(&confirmation)).await?;
+        Ok(handshake::key(&proven.session_key)?)
     }
 
     async fn store(
@@ -160,7 +175,7 @@ impl AbtpMode {
         remote: &station::Id,
         envelope: &crate::mail::abtp::Envelope,
         body: Vec<u8>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ForwardError> {
         let bid = envelope.bid.clone();
         match self.mail.forward.receive_message(envelope.delivery(body.into())).await {
             Ok(msg_id) => {
@@ -176,7 +191,7 @@ impl AbtpMode {
             }
             Err(e) => {
                 warn!("ABTP {remote}: store rejected bid={bid}: {e}");
-                Err(e.to_string())
+                Err(e)
             }
         }
     }

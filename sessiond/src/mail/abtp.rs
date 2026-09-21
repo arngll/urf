@@ -269,11 +269,14 @@ pub mod inbound {
             Ok(())
         }
 
-        pub fn stored(&mut self, outcome: Result<(), String>) -> Result<Vec<Vec<u8>>, Error> {
+        pub fn stored(
+            &mut self,
+            outcome: Result<(), impl std::fmt::Display>,
+        ) -> Result<Vec<Vec<u8>>, Error> {
             let crc32 = self.complete_crc32.take().ok_or(Error::NothingToAnswer)?;
             match outcome {
                 Ok(()) => self.session.acknowledge(crc32)?,
-                Err(reason) => self.session.refuse(&reason)?,
+                Err(reason) => self.session.refuse(&reason.to_string())?,
             }
             Ok(self
                 .session
