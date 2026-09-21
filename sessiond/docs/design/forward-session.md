@@ -41,7 +41,9 @@ Remotes with timers ≤ 0 are returned as "ready" and the timer resets to
 ### Housekeeping
 
 Optional periodic housekeeping (configurable interval or disabled). Runs
-`engine.run_housekeeping()` to expire old messages and clean up BIDs.
+`engine.run_housekeeping()` to expire old messages and clean up BIDs,
+and, with `maint.packet_log_days`, to delete packet logs older than
+that.
 A personal message queued for a partner lives by the not-forwarded
 lifetime; one merely unread by the unread lifetime.
 A personal message that expires unread and unforwarded is reported to

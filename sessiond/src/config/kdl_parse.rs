@@ -566,18 +566,29 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     set_u32!(doc, cfg, bid_lifetime_days);
     if let Some(node) = kdl_node(doc, "maint") {
         let mut maint = config::MaintConfig::default();
-        if let Some(children) = node.children()
-            && let Some(interval) = kdl_duration(children, "interval")?
-        {
-            if interval.is_zero() {
-                return Err(invalid(
-                    "interval",
-                    "0",
-                    "an interval of zero never comes round: leave the maint block out \
-                     to run no maintenance",
-                ));
+        if let Some(children) = node.children() {
+            if let Some(interval) = kdl_duration(children, "interval")? {
+                if interval.is_zero() {
+                    return Err(invalid(
+                        "interval",
+                        "0",
+                        "an interval of zero never comes round: leave the maint block out \
+                         to run no maintenance",
+                    ));
+                }
+                maint.interval = interval;
             }
-            maint.interval = interval;
+            if let Some(days) = kdl_u32(children, "packet_log_days")? {
+                if days == 0 {
+                    return Err(invalid(
+                        "packet_log_days",
+                        "0",
+                        "packet logs are kept a whole number of days: leave the key out \
+                         to keep them all",
+                    ));
+                }
+                maint.packet_log_days = Some(days);
+            }
         }
         cfg.maint = Some(maint);
     }
@@ -2113,6 +2124,26 @@ station { id "N7LEM" }
         );
         assert!(mail.autofwd.enabled);
         assert_eq!(mail.autofwd.reselect_interval, Duration::from_secs(7200));
+    }
+
+    #[test]
+    fn packet_logs_are_kept_for_whole_days_or_for_good() {
+        let parse = |mail: &str| {
+            let doc: KdlDocument =
+                format!("station {{ id \"N7LEM\" }}\nservices {{ bbs {{\n{mail}\n}} }}")
+                    .parse()
+                    .unwrap();
+            parse_station_config(&doc).map(|cfg| cfg.mail().unwrap().maint.clone())
+        };
+        assert_eq!(
+            parse("maint { packet_log_days 14 }").unwrap(),
+            Some(config::MaintConfig {
+                packet_log_days: Some(14),
+                ..config::MaintConfig::default()
+            })
+        );
+        assert_eq!(parse("maint { }").unwrap().unwrap().packet_log_days, None);
+        assert!(parse("maint { packet_log_days 0 }").is_err());
     }
 
     #[test]

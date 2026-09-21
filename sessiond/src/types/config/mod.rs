@@ -583,11 +583,12 @@ pub struct AprsDigipeat {
 pub struct MaintConfig {
     /// Housekeeping interval.
     pub interval: Duration,
+    pub packet_log_days: Option<u32>,
 }
 
 impl Default for MaintConfig {
     fn default() -> Self {
-        Self { interval: Duration::from_secs(24 * 3600) }
+        Self { interval: Duration::from_secs(24 * 3600), packet_log_days: None }
     }
 }
 

@@ -152,8 +152,10 @@ static DURATION: Section =
 static TLS_INLINE: Section =
     Section { name: "tls", keys: &[key("cert", Type::Value), key("key", Type::Value)] };
 
-static MAINT: Section =
-    Section { name: "maint", keys: &[key("interval", Type::ValueOrBlock(&DURATION))] };
+static MAINT: Section = Section {
+    name: "maint",
+    keys: &[key("interval", Type::ValueOrBlock(&DURATION)), key("packet_log_days", Type::Value)],
+};
 
 static TCP_BLOCK: Section =
     Section { name: "address", keys: &[key("tls", Type::Block(&TLS_INLINE))] };

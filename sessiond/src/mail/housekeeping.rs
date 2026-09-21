@@ -6,6 +6,7 @@
 //! message store and forward state store and passes them in.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use crate::mail::sysop;
 use crate::types::config::LifetimeOverride;
@@ -52,6 +53,13 @@ pub struct HousekeepingConfig {
     pub lifetime_to: Vec<LifetimeOverride>,
     /// Per-BBS (via/@) lifetime overrides (bulletin only).
     pub lifetime_at: Vec<LifetimeOverride>,
+    pub packet_logs: Option<PacketLogs>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PacketLogs {
+    pub dir: PathBuf,
+    pub keep: SignedDuration,
 }
 
 impl Default for HousekeepingConfig {
@@ -70,6 +78,7 @@ impl Default for HousekeepingConfig {
             lifetime_from: Vec::new(),
             lifetime_to: Vec::new(),
             lifetime_at: Vec::new(),
+            packet_logs: None,
         }
     }
 }
@@ -96,6 +105,7 @@ impl HousekeepingConfig {
             lifetime_from: Vec::new(),
             lifetime_to: Vec::new(),
             lifetime_at: Vec::new(),
+            packet_logs: None,
         }
     }
 
@@ -113,6 +123,11 @@ impl HousekeepingConfig {
         hk.lifetime_from = m.lifetime_from.clone();
         hk.lifetime_to = m.lifetime_to.clone();
         hk.lifetime_at = m.lifetime_at.clone();
+        hk.packet_logs = m
+            .maint
+            .as_ref()
+            .and_then(|maint| maint.packet_log_days)
+            .map(|kept| PacketLogs { dir: config.storage.data_dir.clone(), keep: days(kept) });
         Some(hk)
     }
 }
@@ -139,39 +154,6 @@ impl std::fmt::Display for HousekeepingResult {
             self.non_delivery_reports,
         )
     }
-}
-
-/// Find log files older than `max_age` in `log_dir`.
-///
-/// Scans for `*.log` files whose mtime exceeds the given age threshold.
-/// Returns the list of paths to delete; the caller is responsible for
-/// performing the actual filesystem deletions at the IO boundary.
-pub fn find_old_log_files(
-    log_dir: &std::path::Path,
-    max_age: std::time::Duration,
-    now: std::time::SystemTime,
-) -> Vec<std::path::PathBuf> {
-    use std::fs;
-    let mut old_files = Vec::new();
-
-    let entries = match fs::read_dir(log_dir) {
-        Ok(e) => e,
-        Err(_) => return old_files,
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().is_some_and(|ext| ext == "log")
-            && let Ok(meta) = fs::metadata(&path)
-            && let Ok(modified) = meta.modified()
-            && let Ok(age) = now.duration_since(modified)
-            && age > max_age
-        {
-            old_files.push(path);
-        }
-    }
-
-    old_files
 }
 
 /// Generate a traffic report showing per-type message counts.

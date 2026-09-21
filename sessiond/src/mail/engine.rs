@@ -376,6 +376,15 @@ impl ForwardEngine {
             Err(e) => log::warn!("Housekeeping: purge and expiry failed: {e}"),
         }
 
+        if let Some(logs) = &config.packet_logs {
+            match prune_packet_logs(&logs.dir, logs.keep, now) {
+                Ok(deleted) => result.old_logs_deleted = deleted,
+                Err(e) => {
+                    log::warn!("Housekeeping: pruning packet logs in {}: {e}", logs.dir.display());
+                }
+            }
+        }
+
         let left = store.all_headers().unwrap_or_default();
         let said = format!("{result}\n\n{}", housekeeping::generate_traffic_report(&left));
         let (notice, text) = self.sysop.housekeeping(&said, now);
@@ -422,9 +431,36 @@ impl ForwardEngine {
     }
 }
 
+fn prune_packet_logs(
+    dir: &std::path::Path,
+    keep: jiff::SignedDuration,
+    now: Timestamp,
+) -> std::io::Result<usize> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    let cutoff = std::time::SystemTime::from(now - keep);
+    let mut deleted = 0;
+    for entry in entries {
+        let path = entry?.path();
+        let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else { continue };
+        if !(name.starts_with("PacketLog_") && name.ends_with(".log")) {
+            continue;
+        }
+        if std::fs::metadata(&path)?.modified()? < cutoff {
+            std::fs::remove_file(&path)?;
+            deleted += 1;
+        }
+    }
+    Ok(deleted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mail::housekeeping::PacketLogs;
     use crate::store::message as message_store;
     use crate::types::config::TimeBand;
     use crate::types::station;
@@ -1014,6 +1050,42 @@ mod tests {
         assert_eq!(result.purged, 1);
         // Send queue entries are cleaned by purge_killed in the store
         assert!(store.pending_for_remote(&id("W1AW")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn packet_logs_past_their_days_are_pruned_and_the_rest_kept() {
+        let dir = TempDir::new().unwrap();
+        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
+        let engine = ForwardEngine::new(vec![], "TEST".into());
+        let now = ts(20 * 86_400);
+        let logs = dir.path().join("logs");
+        std::fs::create_dir(&logs).unwrap();
+        let aged = |name: &str, days_ago: i64| {
+            let path = logs.join(name);
+            std::fs::write(&path, "x").unwrap();
+            let at = std::time::SystemTime::from(now - SignedDuration::from_hours(24 * days_ago));
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
+        };
+        aged("PacketLog_2024-01-01.log", 10);
+        aged("PacketLog_2024-01-09.log", 2);
+        aged("notes.log", 10);
+        let config = HousekeepingConfig {
+            packet_logs: Some(PacketLogs {
+                dir: logs.clone(),
+                keep: SignedDuration::from_hours(24 * 7),
+            }),
+            ..HousekeepingConfig::default()
+        };
+
+        let result = engine.run_housekeeping(&store, &config, now);
+
+        assert_eq!(result.old_logs_deleted, 1);
+        let mut left: Vec<String> = std::fs::read_dir(&logs)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["PacketLog_2024-01-09.log", "notes.log"]);
     }
 
     #[test]

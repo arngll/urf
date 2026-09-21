@@ -328,6 +328,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.maint.interval` | duration | `"24h"` | How often maintenance runs.  Zero is refused: to run none, leave the `maint` block out. |
 | `services.bbs.maint.interval.secs` | integer | `0` | The block spelling of a duration: seconds. |
 | `services.bbs.maint.interval.nanos` | integer | `0` | The block spelling of a duration: nanoseconds. |
+| `services.bbs.maint.packet_log_days` | integer | none | Each maintenance run deletes the packet logs (`PacketLog_YYYY-MM-DD.log` in `storage.data_dir`, written by the sysop's monitor-to-file command) older than this many days.  Absent, they are kept.  Zero is refused. |
 | `services.bbs.lifetime_from` | list of blocks | none | Lifetime overrides by sender. |
 | `services.bbs.lifetime_from.call` | string | `""` | The sender. |
 | `services.bbs.lifetime_from.days` | integer | `0` | The lifetime. |
