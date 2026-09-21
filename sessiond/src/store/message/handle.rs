@@ -127,14 +127,16 @@ impl Handle {
         })?
     }
 
-    /// Run periodic maintenance (purge killed messages, expire old BIDs).
+    /// Run periodic maintenance (purge killed messages, expire old BIDs)
+    /// in one transaction.
     ///
-    /// Returns `(purged_count, expired_bid_count)`.
+    /// Returns the purged messages and the number of expired BIDs.
     pub fn run_housekeeping(
         &self,
         bid_max_age: SignedDuration,
-    ) -> Result<(usize, usize), StoreError> {
-        self.db.call(move |conn| do_run_housekeeping(conn, bid_max_age))?
+        now: Timestamp,
+    ) -> Result<(Vec<message::Id>, usize), StoreError> {
+        self.db.call(move |conn| do_run_housekeeping(conn, bid_max_age, now))?
     }
 
     // -- Write ---------------------------------------------------------------
@@ -163,15 +165,9 @@ impl Handle {
         self.db.call(move |conn| do_create_message(conn, header, &body, &attachment_data))?
     }
 
-    /// Mark a message as killed.  Fails if the caller lacks authority.
-    pub fn kill_message(
-        &self,
-        id: message::Id,
-        caller: &str,
-        is_sysop: bool,
-    ) -> Result<(), StoreError> {
-        let caller = caller.to_string();
-        self.db.call(move |conn| do_kill_message(conn, id, &caller, is_sysop))?
+    /// Mark a message as killed.
+    pub fn kill_message(&self, id: message::Id) -> Result<(), StoreError> {
+        self.db.call(move |conn| do_kill_message(conn, id))?
     }
 
     /// Place a message on hold (sysop action).
@@ -388,14 +384,6 @@ impl Handle {
 // SQL helpers
 // ---------------------------------------------------------------------------
 
-fn msg_type_to_str(t: &message::Type) -> &'static str {
-    match t {
-        message::Type::Personal => "P",
-        message::Type::Bulletin => "B",
-        message::Type::Traffic => "T",
-    }
-}
-
 fn now_iso8601() -> String {
     Timestamp::now().to_string()
 }
@@ -523,7 +511,7 @@ fn do_create_message(
     header.id = id;
 
     let id_val = id.0 as i64;
-    let msg_type = msg_type_to_str(&header.msg_type);
+    let msg_type = header.msg_type.as_char().to_string();
 
     tx.execute(
         "INSERT INTO message_headers \
@@ -588,26 +576,13 @@ fn do_create_message(
     Ok(id)
 }
 
-fn do_kill_message(
-    conn: &Connection,
-    id: message::Id,
-    caller: &str,
-    is_sysop: bool,
-) -> Result<(), StoreError> {
-    let tx =
-        conn.unchecked_transaction().map_err(|e| StoreError::Database(format!("begin: {e}")))?;
-
-    let header = do_get_header(&tx, id)?
-        .ok_or_else(|| StoreError::Logic(format!("message {id} not found")))?;
-
-    if !is_sysop && header.from != caller && header.to != caller {
-        return Err(StoreError::Logic("Not authorized to kill this message.".into()));
-    }
-
-    tx.execute("UPDATE message_headers SET killed = 1 WHERE id = ?1", params![id.0 as i64])
+fn do_kill_message(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
+    let changed = conn
+        .execute("UPDATE message_headers SET killed = 1 WHERE id = ?1", params![id.0 as i64])
         .map_err(|e| StoreError::Database(format!("kill_message: {e}")))?;
-
-    tx.commit().map_err(|e| StoreError::Database(format!("commit: {e}")))?;
+    if changed == 0 {
+        return Err(StoreError::Logic(format!("message {id} not found")));
+    }
     Ok(())
 }
 
@@ -645,7 +620,12 @@ fn do_kill_by_ids(conn: &Connection, ids: &[message::Id]) -> Result<(), StoreErr
 fn do_purge_killed(conn: &Connection) -> Result<Vec<message::Id>, StoreError> {
     let tx =
         conn.unchecked_transaction().map_err(|e| StoreError::Database(format!("begin: {e}")))?;
+    let ids = purge_killed_within(&tx)?;
+    tx.commit().map_err(|e| StoreError::Database(format!("commit: {e}")))?;
+    Ok(ids)
+}
 
+fn purge_killed_within(tx: &Connection) -> Result<Vec<message::Id>, StoreError> {
     let ids: Vec<message::Id> = {
         let mut stmt = tx
             .prepare("SELECT id FROM message_headers WHERE killed = 1")
@@ -672,9 +652,6 @@ fn do_purge_killed(conn: &Connection) -> Result<Vec<message::Id>, StoreError> {
         tx.execute("DELETE FROM message_headers WHERE id = ?1", params![id_val])
             .map_err(|e| StoreError::Database(format!("purge headers: {e}")))?;
     }
-
-    tx.commit().map_err(|e| StoreError::Database(format!("commit: {e}")))?;
-
     Ok(ids)
 }
 
@@ -693,43 +670,13 @@ fn do_expire_bids(
 fn do_run_housekeeping(
     conn: &Connection,
     bid_max_age: SignedDuration,
-) -> Result<(usize, usize), StoreError> {
+    now: Timestamp,
+) -> Result<(Vec<message::Id>, usize), StoreError> {
     let tx =
         conn.unchecked_transaction().map_err(|e| StoreError::Database(format!("begin: {e}")))?;
-
-    // Purge killed messages.
-    let killed_ids: Vec<i64> = {
-        let mut stmt = tx
-            .prepare("SELECT id FROM message_headers WHERE killed = 1")
-            .map_err(|e| StoreError::Database(format!("housekeeping select: {e}")))?;
-        stmt.query_map([], |row| row.get(0))
-            .map_err(|e| StoreError::Database(format!("housekeeping query: {e}")))?
-            .filter_map(Result::ok)
-            .collect()
-    };
-
-    let purged = killed_ids.len();
-    for id in &killed_ids {
-        tx.execute("DELETE FROM send_queue WHERE msg_id = ?1", params![id])
-            .map_err(|e| StoreError::Database(format!("housekeeping del send_queue: {e}")))?;
-        tx.execute("DELETE FROM attachment_data WHERE msg_id = ?1", params![id])
-            .map_err(|e| StoreError::Database(format!("housekeeping del att_data: {e}")))?;
-        tx.execute("DELETE FROM attachments WHERE msg_id = ?1", params![id])
-            .map_err(|e| StoreError::Database(format!("housekeeping del att: {e}")))?;
-        tx.execute("DELETE FROM message_bodies WHERE msg_id = ?1", params![id])
-            .map_err(|e| StoreError::Database(format!("housekeeping del body: {e}")))?;
-        tx.execute("DELETE FROM message_headers WHERE id = ?1", params![id])
-            .map_err(|e| StoreError::Database(format!("housekeeping del hdr: {e}")))?;
-    }
-
-    // Expire old BIDs.
-    let cutoff = (Timestamp::now() - bid_max_age).to_string();
-    let expired = tx
-        .execute("DELETE FROM msg_bids WHERE created < ?1", params![cutoff])
-        .map_err(|e| StoreError::Database(format!("housekeeping del bids: {e}")))?;
-
+    let purged = purge_killed_within(&tx)?;
+    let expired = do_expire_bids(&tx, bid_max_age, now)?;
     tx.commit().map_err(|e| StoreError::Database(format!("commit: {e}")))?;
-
     Ok((purged, expired))
 }
 
@@ -1090,7 +1037,7 @@ mod tests {
         let store = test_store();
         let id =
             store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
-        store.kill_message(id, "N7LEM", false).unwrap();
+        store.kill_message(id).unwrap();
         let h = store.get_header(id).unwrap().unwrap();
         assert!(h.killed);
         assert_eq!(h.status(), message::Status::Killed);
@@ -1101,7 +1048,7 @@ mod tests {
         let store = test_store();
         let id =
             store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
-        store.kill_message(id, "N7LEM", false).unwrap();
+        store.kill_message(id).unwrap();
         assert!(store.get_header(id).unwrap().unwrap().killed);
         store.unkill_message(id).unwrap();
         let h = store.get_header(id).unwrap().unwrap();
@@ -1169,7 +1116,7 @@ mod tests {
         let store = test_store();
         let id =
             store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
-        store.kill_message(id, "N7LEM", false).unwrap();
+        store.kill_message(id).unwrap();
         let list =
             store.list_for_user(&crate::test_util::who("VK2DOT"), message::Id(0), 100).unwrap();
         assert!(list.is_empty());
@@ -1214,39 +1161,11 @@ mod tests {
         let store = test_store();
         let id =
             store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
-        store.kill_message(id, "N7LEM", false).unwrap();
+        store.kill_message(id).unwrap();
         let purged = store.purge_killed().unwrap();
         assert_eq!(purged, vec![id]);
         // Message is gone entirely.
         assert!(store.get_header(id).unwrap().is_none());
-    }
-
-    #[test]
-    fn kill_unauthorized_fails() {
-        let store = test_store();
-        let id =
-            store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
-        let result = store.kill_message(id, "NOBODY", false);
-        assert!(result.is_err());
-        assert!(!store.get_header(id).unwrap().unwrap().killed);
-    }
-
-    #[test]
-    fn kill_by_sender_succeeds() {
-        let store = test_store();
-        let id =
-            store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
-        store.kill_message(id, "N7LEM", false).unwrap();
-        assert!(store.get_header(id).unwrap().unwrap().killed);
-    }
-
-    #[test]
-    fn kill_by_sysop_succeeds() {
-        let store = test_store();
-        let id =
-            store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
-        store.kill_message(id, "SYSOP", true).unwrap();
-        assert!(store.get_header(id).unwrap().unwrap().killed);
     }
 
     // -- Send queue tests ---------------------------------------------------
@@ -1308,7 +1227,7 @@ mod tests {
         let r1 = remote("W1AW");
         store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
 
-        store.kill_message(id, "N7LEM", false).unwrap();
+        store.kill_message(id).unwrap();
         store.confirm_sent(id, &r1).unwrap();
         let h = store.get_header(id).unwrap().unwrap();
         assert!(h.forwarded_at.is_none(), "killed messages should not get forwarded_at");
@@ -1337,7 +1256,7 @@ mod tests {
         store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
         assert_eq!(store.pending_for_remote(&r1).unwrap().len(), 1);
 
-        store.kill_message(id, "N7LEM", false).unwrap();
+        store.kill_message(id).unwrap();
         assert!(store.pending_for_remote(&r1).unwrap().is_empty());
     }
 
@@ -1375,7 +1294,7 @@ mod tests {
         let r1 = remote("W1AW");
         store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
 
-        store.kill_message(id, "N7LEM", false).unwrap();
+        store.kill_message(id).unwrap();
         assert!(store.pending_for_remote(&r1).unwrap().is_empty());
 
         store.unkill_message(id).unwrap();
@@ -1450,7 +1369,7 @@ mod tests {
         let r1 = remote("W1AW");
         store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
 
-        store.kill_message(id, "N7LEM", false).unwrap();
+        store.kill_message(id).unwrap();
         let purged = store.purge_killed().unwrap();
         assert_eq!(purged, vec![id]);
 

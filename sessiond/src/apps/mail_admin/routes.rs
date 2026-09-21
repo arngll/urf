@@ -223,7 +223,7 @@ async fn handle_msg_action(
 ) -> Response {
     match form.action.as_str() {
         "kill" => {
-            if let Err(e) = state.stores.messages.kill_message(msg_id, "SYSOP", true) {
+            if let Err(e) = state.stores.messages.kill_message(msg_id) {
                 log::error!("kill_message({msg_id}): {e}");
             }
         }

@@ -326,12 +326,20 @@ impl Bbs {
         Ok(Read::Message(Box::new(MessageContent { header, body })))
     }
 
-    /// Kill (delete) a message by ID.
+    /// Kill (delete) a message by ID: the sysop may kill any, an
+    /// operator their own.
     pub fn kill(&mut self, id: message::Id) -> Result<KillResult, StoreError> {
-        match self.messages.kill_message(id, self.operator.as_str(), self.is_sysop) {
-            Ok(()) => Ok(KillResult::Killed(id)),
-            Err(e) => Err(e),
+        let header = self
+            .messages
+            .get_header(id)?
+            .ok_or_else(|| StoreError::Logic(format!("message {id} not found")))?;
+        let own = header.from.eq_ignore_ascii_case(self.operator.as_str())
+            || header.to.eq_ignore_ascii_case(self.operator.as_str());
+        if !(self.is_sysop || own) {
+            return Err(StoreError::Logic("Not authorized to kill this message.".into()));
         }
+        self.messages.kill_message(id)?;
+        Ok(KillResult::Killed(id))
     }
 
     /// Count new (unread) personal messages for the current user.
@@ -991,6 +999,21 @@ mod tests {
 
         let result = bbs.kill(id).unwrap();
         assert!(matches!(result, KillResult::Killed(killed_id) if killed_id == id));
+    }
+
+    #[tokio::test]
+    async fn another_operators_message_is_the_sysops_to_kill_and_not_ours() {
+        let (mut bbs, store) = test_bbs("N7LEM");
+        let id =
+            seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Theirs", "body");
+        assert_eq!(bbs.kill(id).unwrap_err().to_string(), "Not authorized to kill this message.");
+        assert!(!store.get_header(id).unwrap().unwrap().killed);
+
+        let (mut sysop, store) = test_bbs_as("N7LEM", true);
+        let id =
+            seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Theirs", "body");
+        assert!(matches!(sysop.kill(id).unwrap(), KillResult::Killed(k) if k == id));
+        assert!(store.get_header(id).unwrap().unwrap().killed);
     }
 
     // ── send ─────────────────────────────────────────────────

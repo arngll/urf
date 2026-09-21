@@ -406,19 +406,13 @@ impl ForwardEngine {
         }
 
         // 2. Purge killed messages (removes headers + body files + send_queue entries)
-        match store.purge_killed() {
-            Ok(purged_ids) => {
-                result.purged = purged_ids.len();
-            }
-            Err(e) => {
-                log::warn!("Housekeeping: purge failed: {e}");
-            }
-        }
-
         // 3. Expire old BIDs
-        match store.expire_bids(config.bid_lifetime, now) {
-            Ok(n) => result.bids_removed = n,
-            Err(e) => log::warn!("Housekeeping: expire_bids failed: {e}"),
+        match store.run_housekeeping(config.bid_lifetime, now) {
+            Ok((purged, expired)) => {
+                result.purged = purged.len();
+                result.bids_removed = expired;
+            }
+            Err(e) => log::warn!("Housekeeping: purge and expiry failed: {e}"),
         }
 
         let left = store.all_headers().unwrap_or_default();
@@ -771,7 +765,7 @@ mod tests {
         engine.route_new_message(&msg, &store).unwrap();
 
         // Kill the message
-        store.kill_message(msg_id, "N7LEM", true).unwrap();
+        store.kill_message(msg_id).unwrap();
 
         let w1aw = id("W1AW");
         let queue = engine.build_tx_queue(&w1aw, &store).unwrap();
