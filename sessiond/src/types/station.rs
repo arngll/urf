@@ -2,15 +2,9 @@
 
 //! A station: its addressing, and its configuration.
 //!
-//! Two principal types model station addressing:
-//!
-//! - [`Id`] represents a station's logical identity (callsign + SSID) as a
-//!   parsed, validated type.  `PartialEq` compares identity only, making it
-//!   safe for map keys, configuration values, and display.
-//!   address, including protocol-level metadata bits (extension, command/
-//!   response, has-been-repeated).  Use it for protocol frame processing.
-//!
-//! encoding frames.
+//! [`Id`] represents a station's logical identity (callsign + SSID) as a
+//! parsed, validated type.  `PartialEq` compares identity only, making it
+//! safe for map keys, configuration values, and display.
 
 use std::fmt;
 use std::ops::Deref;
@@ -39,10 +33,6 @@ pub enum Error {
     SsidOutOfRange(u8),
     #[error("invalid SSID format: {0}")]
     InvalidSsid(String),
-    #[error("invalid wire ID length: expected 7, got {0}")]
-    InvalidLength(usize),
-    #[error("wire ID is all zeros")]
-    AllZeros,
 }
 
 // ── Callsign ────────────────────────────────────────────────────────
@@ -242,16 +232,12 @@ impl Id {
             let base = &s[..pos];
             let ssid_str = &s[pos + 1..];
             let n: u8 = ssid_str.parse().map_err(|_| Error::InvalidSsid(ssid_str.to_string()))?;
-            if n > 15 {
-                return Err(Error::SsidOutOfRange(n));
-            }
-            (base, n)
+            (base, Ssid::from_repr(n).ok_or(Error::SsidOutOfRange(n))?)
         } else {
-            (s, 0u8)
+            (s, Ssid::default())
         };
         let call = Callsign::new(base)?;
-        let ssid = Ssid::from_repr(ssid_val).unwrap_or_default();
-        Ok(Self { call, ssid })
+        Ok(Self { call, ssid: ssid_val })
     }
 
     /// The base callsign (without SSID).
@@ -270,21 +256,6 @@ impl Id {
 
     pub fn with_ssid(&self, ssid: Ssid) -> Self {
         Self { call: self.call.clone(), ssid }
-    }
-}
-
-/// Extension trait for `Option<Id>` to simplify display formatting.
-pub trait OptionalId {
-    /// Returns the display string of the contained `Id`, or an empty string if `None`.
-    fn display(&self) -> String;
-}
-
-impl OptionalId for Option<Id> {
-    fn display(&self) -> String {
-        match self {
-            Some(id) => id.to_string(),
-            None => String::new(),
-        }
     }
 }
 
@@ -555,7 +526,6 @@ mod tests {
 ///
 /// The canonical configuration type for the noded node, parsed from KDL
 /// by `crate::config`.
-/// converts legacy BPQ32 `.cfg` files into this structure.
 #[derive(Debug, Clone, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 pub struct Config {
