@@ -103,7 +103,7 @@ impl AbtpMode {
             }
         };
         info!("ABTP {remote}: authenticated");
-        let mut inbound = Inbound::new(*key.as_bytes());
+        let mut inbound = Inbound::new(&key);
 
         while let Some(frame) = frames.next(tty, idle).await {
             let steps = match inbound.on_frame(&frame) {

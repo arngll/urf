@@ -70,7 +70,7 @@ async fn session(
     let key = identify(caller, &mut frames, l4)
         .await
         .map_err(|e| format!("the handshake failed: {e}"))?;
-    exchange(fwd, remote, Outbound::new(*key.as_bytes(), tx_queue), &mut frames, l4, ledger).await
+    exchange(fwd, remote, Outbound::new(&key, tx_queue), &mut frames, l4, ledger).await
 }
 
 async fn identify(caller: Caller, frames: &mut Frames, l4: &dyn Adapter) -> Result<Key, String> {
@@ -268,7 +268,7 @@ mod tests {
             };
             answer(&far, confirmation).await;
 
-            let mut inbound = Inbound::new(*key.as_bytes());
+            let mut inbound = Inbound::new(&key);
             let mut bodies = Vec::new();
             loop {
                 let frame = match frames.next(&far).await {

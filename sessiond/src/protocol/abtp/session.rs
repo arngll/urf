@@ -14,7 +14,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use super::frame::{self, Direction, Frame, FrameHeader, PROTOCOL_VERSION, TransferType, flags};
+use super::frame::{self, Direction, Frame, FrameHeader, Kind, TransferType};
+use crate::types::abtp::Key;
 
 // ---------------------------------------------------------------------------
 // Session state
@@ -109,6 +110,19 @@ impl Transfer {
 // Actions (sans-IO output)
 // ---------------------------------------------------------------------------
 
+#[derive(Debug)]
+enum Stage {
+    Ready,
+    Sending(Transfer),
+    Receiving(Transfer),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sent {
+    pub frames: usize,
+    pub crc32: Option<u32>,
+}
+
 /// A buffered out-of-order frame (payload + flags).
 #[derive(Debug, Clone)]
 struct BufferedFrame {
@@ -128,6 +142,8 @@ pub enum Error {
     WrongState { expected: State, actual: State },
     #[error("malformed frame: {0}")]
     Malformed(String),
+    #[error("no transfer to answer")]
+    NoTransfer,
 }
 
 /// An action the session wants the caller to perform.
@@ -164,11 +180,10 @@ pub enum Action {
 /// data.  The session produces [`Action`] values that the caller must
 /// execute.
 pub struct AbtpSession {
-    state: State,
+    stage: Stage,
     /// HMAC-SHA256 session key derived from SRP-6a.
-    session_key: [u8; 32],
-    /// Current transfer metadata.
-    transfer: Transfer,
+    session_key: Key,
+    answering: Option<TransferType>,
     /// Next sequence number to send.
     next_seq: u16,
     /// Sent frames keyed by sequence number (for retransmission).
@@ -190,11 +205,11 @@ impl AbtpSession {
     ///
     /// The session starts in [`State::Ready`] (SRP exchange is assumed to
     /// have already completed externally).
-    pub fn new(session_key: [u8; 32]) -> Self {
+    pub fn new(session_key: &Key) -> Self {
         Self {
-            state: State::Ready,
-            session_key,
-            transfer: Transfer::default(),
+            stage: Stage::Ready,
+            session_key: session_key.clone(),
+            answering: None,
             next_seq: 0,
             sent_frames: VecDeque::new(),
             received_frames: BTreeMap::new(),
@@ -207,12 +222,19 @@ impl AbtpSession {
 
     /// Current session state.
     pub fn state(&self) -> State {
-        self.state
+        match self.stage {
+            Stage::Ready => State::Ready,
+            Stage::Sending(_) => State::Sending,
+            Stage::Receiving(_) => State::Receiving,
+        }
     }
 
     /// Current transfer metadata.
-    pub fn transfer(&self) -> &Transfer {
-        &self.transfer
+    pub fn transfer(&self) -> Option<&Transfer> {
+        match &self.stage {
+            Stage::Ready => None,
+            Stage::Sending(transfer) | Stage::Receiving(transfer) => Some(transfer),
+        }
     }
 
     /// Drain pending actions.
@@ -233,8 +255,7 @@ impl AbtpSession {
         self.expect(State::Ready)?;
         let payload = transfer.encode();
         let header = FrameHeader {
-            flags: flags::INIT,
-            version: PROTOCOL_VERSION,
+            kind: Kind::Init,
             direction: transfer.direction,
             transfer_type: transfer.transfer_type,
             seq: 0,
@@ -249,8 +270,8 @@ impl AbtpSession {
     /// Begin a new transfer as the sender.
     pub fn begin_send(&mut self, transfer: Transfer) -> Result<(), Error> {
         self.expect(State::Ready)?;
-        self.transfer = transfer;
-        self.state = State::Sending;
+        self.answering = Some(transfer.transfer_type);
+        self.stage = Stage::Sending(transfer);
         self.next_seq = 0;
         self.sent_frames.clear();
         self.tx_crc = crc32fast::Hasher::new();
@@ -260,9 +281,14 @@ impl AbtpSession {
     /// Enqueue a data payload for transmission.
     ///
     /// The payload is split into frames, HMAC-signed, and queued as
-    /// [`Action::SendFrame`] actions.  Returns the number of frames produced.
-    pub fn send_data(&mut self, data: &[u8], is_last: bool) -> Result<usize, Error> {
-        self.expect(State::Sending)?;
+    /// [`Action::SendFrame`] actions.  Returns the number of frames produced
+    /// and, on the last send, the CRC-32 of everything sent.
+    pub fn send_data(&mut self, data: &[u8], is_last: bool) -> Result<Sent, Error> {
+        let Stage::Sending(transfer) = &self.stage else {
+            return Err(Error::WrongState { expected: State::Sending, actual: self.state() });
+        };
+        let (direction, transfer_type, compressed) =
+            (transfer.direction, transfer.transfer_type, transfer.compressed);
 
         self.tx_crc.update(data);
         let mut count = 0;
@@ -274,20 +300,11 @@ impl AbtpSession {
             let seq = self.next_seq;
             self.next_seq = self.next_seq.wrapping_add(1);
 
-            let mut frame_flags = 0u8;
-            if is_final_chunk && is_last {
-                frame_flags |= flags::EOT;
-            }
-            if self.transfer.compressed {
-                frame_flags |= flags::COMPRESSED;
-            }
-
             let frame = Frame {
                 header: FrameHeader {
-                    flags: frame_flags,
-                    version: PROTOCOL_VERSION,
-                    direction: self.transfer.direction,
-                    transfer_type: self.transfer.transfer_type,
+                    kind: Kind::Data { eot: is_final_chunk && is_last, compressed },
+                    direction,
+                    transfer_type,
                     seq,
                     retx_index: 0,
                 },
@@ -303,13 +320,12 @@ impl AbtpSession {
             count += 1;
         }
 
-        if is_last {
-            let crc = self.tx_crc.clone().finalize();
-            self.transfer.crc32 = crc;
-            self.state = State::Ready;
-        }
+        let crc32 = is_last.then(|| {
+            self.stage = Stage::Ready;
+            self.tx_crc.clone().finalize()
+        });
 
-        Ok(count)
+        Ok(Sent { frames: count, crc32 })
     }
 
     // -----------------------------------------------------------------------
@@ -319,8 +335,8 @@ impl AbtpSession {
     /// Begin receiving a transfer.
     pub fn begin_receive(&mut self, transfer: Transfer) -> Result<(), Error> {
         self.expect(State::Ready)?;
-        self.transfer = transfer;
-        self.state = State::Receiving;
+        self.answering = Some(transfer.transfer_type);
+        self.stage = Stage::Receiving(transfer);
         self.next_expected_seq = 0;
         self.received_frames.clear();
         self.rx_crc = crc32fast::Hasher::new();
@@ -334,44 +350,43 @@ impl AbtpSession {
     pub fn receive_frame(&mut self, data: &[u8]) -> Result<(), Error> {
         let decoded = Frame::decode(data, &self.session_key)?;
 
-        // Handle retransmit requests.
-        if decoded.header.flags & flags::RETRANSMIT != 0 {
-            self.handle_retransmit_request(&decoded.payload);
-            return Ok(());
-        }
-
-        if decoded.header.flags & flags::ACK != 0 {
-            let crc32 = <[u8; 4]>::try_from(decoded.payload.as_slice()).map_err(|_| {
-                Error::Malformed(format!("ACK holds {} bytes, not a CRC-32", decoded.payload.len()))
-            })?;
-            self.actions.push(Action::Acknowledged { crc32: u32::from_le_bytes(crc32) });
-            return Ok(());
-        }
-
-        if decoded.header.flags & flags::NAK != 0 {
-            let reason = String::from_utf8_lossy(&decoded.payload).into_owned();
-            self.actions.push(Action::Refused(reason));
-            return Ok(());
-        }
-
-        // INIT frame in Ready state: decode transfer metadata and
-        // notify the caller.  The caller decides whether to accept
-        // (by calling `begin_receive`).
-        if decoded.header.flags & flags::INIT != 0 {
-            self.expect(State::Ready)?;
-            if let Some(transfer) = Transfer::decode_init(&decoded.payload) {
-                self.actions.push(Action::TransferRequested(transfer));
+        let is_eot = match decoded.header.kind {
+            Kind::Retransmit => return self.handle_retransmit_request(&decoded.payload),
+            Kind::Ack => {
+                let crc32 = <[u8; 4]>::try_from(decoded.payload.as_slice()).map_err(|_| {
+                    Error::Malformed(format!(
+                        "ACK holds {} bytes, not a CRC-32",
+                        decoded.payload.len()
+                    ))
+                })?;
+                self.actions.push(Action::Acknowledged { crc32: u32::from_le_bytes(crc32) });
+                return Ok(());
             }
-            return Ok(());
-        }
+            Kind::Nak => {
+                let reason = String::from_utf8_lossy(&decoded.payload).into_owned();
+                self.actions.push(Action::Refused(reason));
+                return Ok(());
+            }
+            // INIT frame in Ready state: decode transfer metadata and
+            // notify the caller.  The caller decides whether to accept
+            // (by calling `begin_receive`).
+            Kind::Init => {
+                self.expect(State::Ready)?;
+                if let Some(transfer) = Transfer::decode_init(&decoded.payload) {
+                    self.answering = Some(transfer.transfer_type);
+                    self.actions.push(Action::TransferRequested(transfer));
+                }
+                return Ok(());
+            }
+            Kind::Data { eot, .. } => eot,
+        };
 
         // Only process data frames in Receiving state.
-        if self.state != State::Receiving {
+        if self.state() != State::Receiving {
             return Ok(());
         }
 
         let seq = decoded.header.seq;
-        let is_eot = decoded.header.flags & flags::EOT != 0;
         let ahead = seq.wrapping_sub(self.next_expected_seq);
 
         if ahead == 0 {
@@ -393,16 +408,16 @@ impl AbtpSession {
             if saw_eot {
                 let crc = self.rx_crc.clone().finalize();
                 self.actions.push(Action::TransferComplete { crc32: crc });
-                self.state = State::Ready;
+                self.stage = Stage::Ready;
             }
         } else if ahead <= WINDOW {
             // Out-of-order: buffer for later.
             self.received_frames.insert(seq, BufferedFrame { payload: decoded.payload, is_eot });
             if is_eot {
-                self.request_retransmit(seq);
+                self.request_retransmit(seq)?;
             }
         } else if ahead < 0x8000 {
-            self.request_retransmit(seq.wrapping_add(1));
+            self.request_retransmit(seq.wrapping_add(1))?;
         }
         // Duplicate (seq < next_expected_seq) — silently ignore.
 
@@ -414,7 +429,11 @@ impl AbtpSession {
     /// Scans from `next_expected_seq` up to `up_to_seq` and returns the
     /// missing sequence numbers.  If there are gaps, a retransmit request
     /// frame is queued as an [`Action::SendFrame`].
-    pub fn request_retransmit(&mut self, up_to_seq: u16) -> Vec<u16> {
+    pub fn request_retransmit(&mut self, up_to_seq: u16) -> Result<Vec<u16>, Error> {
+        let Stage::Receiving(transfer) = &self.stage else {
+            return Err(Error::WrongState { expected: State::Receiving, actual: self.state() });
+        };
+        let transfer_type = transfer.transfer_type;
         let mut missing = Vec::new();
         let mut seq = self.next_expected_seq;
         while seq != up_to_seq {
@@ -428,10 +447,9 @@ impl AbtpSession {
             let payload = frame::encode_retransmit_request(&missing);
             let frame = Frame {
                 header: FrameHeader {
-                    flags: flags::RETRANSMIT,
-                    version: PROTOCOL_VERSION,
+                    kind: Kind::Retransmit,
                     direction: Direction::Pull,
-                    transfer_type: self.transfer.transfer_type,
+                    transfer_type,
                     seq: 0,
                     retx_index: self.next_expected_seq,
                 },
@@ -441,38 +459,45 @@ impl AbtpSession {
             self.actions.push(Action::SendFrame(encoded));
         }
 
-        missing
+        Ok(missing)
     }
 
     pub fn acknowledge(&mut self, crc32: u32) -> Result<(), Error> {
         self.expect(State::Ready)?;
-        self.answer(flags::ACK, crc32.to_le_bytes().to_vec());
-        Ok(())
+        self.answer(Kind::Ack, crc32.to_le_bytes().to_vec())
     }
 
     pub fn refuse(&mut self, reason: &str) -> Result<(), Error> {
-        if self.state != State::Ready {
-            self.expect(State::Receiving)?;
-            self.received_frames.clear();
-            self.state = State::Ready;
+        match self.stage {
+            Stage::Ready => {}
+            Stage::Receiving(_) => {
+                self.received_frames.clear();
+                self.stage = Stage::Ready;
+            }
+            Stage::Sending(_) => {
+                return Err(Error::WrongState {
+                    expected: State::Receiving,
+                    actual: State::Sending,
+                });
+            }
         }
-        self.answer(flags::NAK, reason.as_bytes().to_vec());
-        Ok(())
+        self.answer(Kind::Nak, reason.as_bytes().to_vec())
     }
 
-    fn answer(&mut self, flag: u8, payload: Vec<u8>) {
+    fn answer(&mut self, kind: Kind, payload: Vec<u8>) -> Result<(), Error> {
+        let transfer_type = self.answering.ok_or(Error::NoTransfer)?;
         let frame = Frame {
             header: FrameHeader {
-                flags: flag,
-                version: PROTOCOL_VERSION,
+                kind,
                 direction: Direction::Pull,
-                transfer_type: self.transfer.transfer_type,
+                transfer_type,
                 seq: 0,
                 retx_index: 0,
             },
             payload,
         };
         self.actions.push(Action::SendFrame(frame.encode(&self.session_key)));
+        Ok(())
     }
 
     // -----------------------------------------------------------------------
@@ -480,10 +505,10 @@ impl AbtpSession {
     // -----------------------------------------------------------------------
 
     fn expect(&self, expected: State) -> Result<(), Error> {
-        if self.state == expected {
+        if self.state() == expected {
             Ok(())
         } else {
-            Err(Error::WrongState { expected, actual: self.state })
+            Err(Error::WrongState { expected, actual: self.state() })
         }
     }
 
@@ -494,13 +519,13 @@ impl AbtpSession {
         }
     }
 
-    fn handle_retransmit_request(&mut self, payload: &[u8]) {
-        let missing_seqs = frame::decode_retransmit_request(payload);
-        for seq in missing_seqs {
+    fn handle_retransmit_request(&mut self, payload: &[u8]) -> Result<(), Error> {
+        for seq in frame::decode_retransmit_request(payload)? {
             if let Some((_, frame_data)) = self.sent_frames.iter().find(|(sent, _)| *sent == seq) {
                 self.actions.push(Action::SendFrame(frame_data.clone()));
             }
         }
+        Ok(())
     }
 }
 
@@ -512,8 +537,8 @@ impl AbtpSession {
 mod tests {
     use super::*;
 
-    fn test_key() -> [u8; 32] {
-        [0xCC; 32]
+    fn test_key() -> Key {
+        Key::from([0xCC; 32])
     }
 
     fn make_transfer() -> Transfer {
@@ -529,18 +554,18 @@ mod tests {
 
     #[test]
     fn session_starts_ready() {
-        let session = AbtpSession::new(test_key());
+        let session = AbtpSession::new(&test_key());
         assert_eq!(session.state(), State::Ready);
     }
 
     #[test]
     fn send_single_frame() {
-        let mut session = AbtpSession::new(test_key());
+        let mut session = AbtpSession::new(&test_key());
         session.begin_send(make_transfer()).unwrap();
         assert_eq!(session.state(), State::Sending);
 
-        let count = session.send_data(b"hello", true).unwrap();
-        assert_eq!(count, 1);
+        let sent = session.send_data(b"hello", true).unwrap();
+        assert_eq!(sent.frames, 1);
         assert_eq!(session.state(), State::Ready);
 
         let actions = session.drain_actions();
@@ -550,7 +575,7 @@ mod tests {
 
     #[test]
     fn send_multiple_frames_returns_to_ready() {
-        let mut session = AbtpSession::new(test_key());
+        let mut session = AbtpSession::new(&test_key());
         session.begin_send(make_transfer()).unwrap();
 
         session.send_data(b"chunk1", false).unwrap();
@@ -566,8 +591,8 @@ mod tests {
     #[test]
     fn receive_in_order() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
-        let mut receiver = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
+        let mut receiver = AbtpSession::new(&key);
 
         sender.begin_send(make_transfer()).unwrap();
         sender.send_data(b"data1", false).unwrap();
@@ -599,8 +624,8 @@ mod tests {
     #[test]
     fn receive_out_of_order_buffers() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
-        let mut receiver = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
+        let mut receiver = AbtpSession::new(&key);
 
         sender.begin_send(make_transfer()).unwrap();
         sender.send_data(b"frame0", false).unwrap();
@@ -644,8 +669,8 @@ mod tests {
     #[test]
     fn retransmit_request() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
-        let mut receiver = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
+        let mut receiver = AbtpSession::new(&key);
 
         sender.begin_send(make_transfer()).unwrap();
         sender.send_data(b"f0", false).unwrap();
@@ -655,7 +680,7 @@ mod tests {
         let _ = sender.drain_actions();
 
         receiver.begin_receive(make_transfer()).unwrap();
-        let missing = receiver.request_retransmit(4);
+        let missing = receiver.request_retransmit(4).unwrap();
         assert_eq!(missing, vec![0, 1, 2, 3]);
 
         // The request should have produced a SendFrame action.
@@ -667,7 +692,7 @@ mod tests {
     #[test]
     fn retransmit_response() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
 
         sender.begin_send(make_transfer()).unwrap();
         sender.send_data(b"f0", false).unwrap();
@@ -678,8 +703,7 @@ mod tests {
         let retx_payload = frame::encode_retransmit_request(&[0]);
         let retx_frame = Frame {
             header: FrameHeader {
-                flags: flags::RETRANSMIT,
-                version: PROTOCOL_VERSION,
+                kind: Kind::Retransmit,
                 direction: Direction::Pull,
                 transfer_type: TransferType::File,
                 seq: 0,
@@ -700,8 +724,8 @@ mod tests {
     #[test]
     fn crc32_matches_between_sender_and_receiver() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
-        let mut receiver = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
+        let mut receiver = AbtpSession::new(&key);
 
         let data = b"CRC32 integrity test data";
         let expected_crc = {
@@ -711,8 +735,8 @@ mod tests {
         };
 
         sender.begin_send(make_transfer()).unwrap();
-        sender.send_data(data, true).unwrap();
-        assert_eq!(sender.transfer().crc32, expected_crc);
+        let finished = sender.send_data(data, true).unwrap();
+        assert_eq!(finished.crc32, Some(expected_crc));
 
         let send_actions = sender.drain_actions();
         receiver.begin_receive(make_transfer()).unwrap();
@@ -735,10 +759,10 @@ mod tests {
 
     #[test]
     fn wrong_session_key_rejects_frame() {
-        let key_a = [0xAA; 32];
-        let key_b = [0xBB; 32];
-        let mut sender = AbtpSession::new(key_a);
-        let mut receiver = AbtpSession::new(key_b);
+        let key_a = Key::from([0xAA; 32]);
+        let key_b = Key::from([0xBB; 32]);
+        let mut sender = AbtpSession::new(&key_a);
+        let mut receiver = AbtpSession::new(&key_b);
 
         sender.begin_send(make_transfer()).unwrap();
         sender.send_data(b"mismatch", true).unwrap();
@@ -754,8 +778,8 @@ mod tests {
     #[test]
     fn duplicate_frames_ignored() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
-        let mut receiver = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
+        let mut receiver = AbtpSession::new(&key);
 
         sender.begin_send(make_transfer()).unwrap();
         sender.send_data(b"data", true).unwrap();
@@ -778,7 +802,7 @@ mod tests {
     #[test]
     fn stream_mode_bidirectional() {
         let key = test_key();
-        let mut session = AbtpSession::new(key);
+        let mut session = AbtpSession::new(&key);
 
         let transfer = Transfer {
             transfer_type: TransferType::Stream,
@@ -798,8 +822,8 @@ mod tests {
         use super::super::framing;
 
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
-        let mut receiver = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
+        let mut receiver = AbtpSession::new(&key);
         // Sender produces frames.
         sender.begin_send(make_transfer()).unwrap();
         sender.send_data(b"hello ABTP", true).unwrap();
@@ -840,7 +864,7 @@ mod tests {
 
     // ── usrv-ruv.1 ─────────────────────────────────────────────
 
-    fn frames_of(actions: &[Action], key: &[u8; 32]) -> Vec<Frame> {
+    fn frames_of(actions: &[Action], key: &Key) -> Vec<Frame> {
         actions
             .iter()
             .filter_map(|a| match a {
@@ -878,17 +902,19 @@ mod tests {
     #[test]
     fn eot_is_set_on_the_last_chunk_only() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
         let data = vec![0x5A; 2 * frame::MAX_PAYLOAD_LEN + 10];
         sender.begin_send(make_transfer()).unwrap();
-        assert_eq!(sender.send_data(&data, true).unwrap(), 3);
+        assert_eq!(sender.send_data(&data, true).unwrap().frames, 3);
         let actions = sender.drain_actions();
 
-        let eots: Vec<bool> =
-            frames_of(&actions, &key).iter().map(|f| f.header.flags & flags::EOT != 0).collect();
+        let eots: Vec<bool> = frames_of(&actions, &key)
+            .iter()
+            .map(|f| matches!(f.header.kind, Kind::Data { eot: true, .. }))
+            .collect();
         assert_eq!(eots, vec![false, false, true]);
 
-        let mut receiver = AbtpSession::new(key);
+        let mut receiver = AbtpSession::new(&key);
         receiver.begin_receive(make_transfer()).unwrap();
         let received = receive_all(&mut receiver, &actions);
         assert_eq!(payloads(&received), data);
@@ -899,17 +925,17 @@ mod tests {
     #[test]
     fn an_empty_last_send_still_ends_the_transfer() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
         sender.begin_send(make_transfer()).unwrap();
         sender.send_data(b"body", false).unwrap();
-        assert_eq!(sender.send_data(b"", true).unwrap(), 1);
+        assert_eq!(sender.send_data(b"", true).unwrap().frames, 1);
         let actions = sender.drain_actions();
         let frames = frames_of(&actions, &key);
         assert_eq!(frames.len(), 2);
         assert!(frames[1].payload.is_empty());
-        assert_eq!(frames[1].header.flags & flags::EOT, flags::EOT);
+        assert_eq!(frames[1].header.kind, Kind::Data { eot: true, compressed: false });
 
-        let mut receiver = AbtpSession::new(key);
+        let mut receiver = AbtpSession::new(&key);
         receiver.begin_receive(make_transfer()).unwrap();
         let received = receive_all(&mut receiver, &actions);
         assert_eq!(payloads(&received), b"body");
@@ -918,7 +944,7 @@ mod tests {
 
     #[test]
     fn a_call_in_the_wrong_state_is_an_error_not_a_panic() {
-        let mut session = AbtpSession::new(test_key());
+        let mut session = AbtpSession::new(&test_key());
         assert_eq!(
             session.send_data(b"x", true),
             Err(Error::WrongState { expected: State::Sending, actual: State::Ready })
@@ -942,10 +968,10 @@ mod tests {
     #[test]
     fn an_init_frame_mid_transfer_is_an_error() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
         sender.send_init(&make_transfer()).unwrap();
         let init = sender.drain_actions();
-        let mut receiver = AbtpSession::new(key);
+        let mut receiver = AbtpSession::new(&key);
         receiver.begin_receive(make_transfer()).unwrap();
         let Action::SendFrame(data) = &init[0] else { panic!() };
         assert_eq!(
@@ -957,7 +983,7 @@ mod tests {
     #[test]
     fn the_retransmit_cache_holds_only_the_last_frames() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
         sender.begin_send(make_transfer()).unwrap();
         for i in 0..RETX_CACHE + 5 {
             sender.send_data(&[i as u8], i == RETX_CACHE + 4).unwrap();
@@ -967,8 +993,7 @@ mod tests {
         let request = |seqs: &[u16]| {
             Frame {
                 header: FrameHeader {
-                    flags: flags::RETRANSMIT,
-                    version: PROTOCOL_VERSION,
+                    kind: Kind::Retransmit,
                     direction: Direction::Pull,
                     transfer_type: TransferType::File,
                     seq: 0,
@@ -990,21 +1015,21 @@ mod tests {
     #[test]
     fn an_out_of_order_eot_asks_for_what_is_missing() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
         sender.begin_send(make_transfer()).unwrap();
         sender.send_data(b"f0", false).unwrap();
         sender.send_data(b"f1", false).unwrap();
         sender.send_data(b"f2", true).unwrap();
         let sent = sender.drain_actions();
 
-        let mut receiver = AbtpSession::new(key);
+        let mut receiver = AbtpSession::new(&key);
         receiver.begin_receive(make_transfer()).unwrap();
         let Action::SendFrame(last) = &sent[2] else { panic!() };
         receiver.receive_frame(last).unwrap();
         let asked = frames_of(&receiver.drain_actions(), &key);
         assert_eq!(asked.len(), 1);
-        assert_eq!(asked[0].header.flags, flags::RETRANSMIT);
-        assert_eq!(frame::decode_retransmit_request(&asked[0].payload), vec![0, 1]);
+        assert_eq!(asked[0].header.kind, Kind::Retransmit);
+        assert_eq!(frame::decode_retransmit_request(&asked[0].payload), Ok(vec![0, 1]));
 
         let received = receive_all(&mut receiver, &sent[..2]);
         assert_eq!(payloads(&received), b"f0f1f2");
@@ -1014,14 +1039,14 @@ mod tests {
     #[test]
     fn a_frame_too_far_ahead_is_dropped_and_the_gap_requested() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
         sender.begin_send(make_transfer()).unwrap();
         for i in 0..=WINDOW + 1 {
             sender.send_data(&[i as u8], i == WINDOW + 1).unwrap();
         }
         let sent = sender.drain_actions();
 
-        let mut receiver = AbtpSession::new(key);
+        let mut receiver = AbtpSession::new(&key);
         receiver.begin_receive(make_transfer()).unwrap();
         let Action::SendFrame(far) = &sent[WINDOW as usize + 1] else { panic!() };
         receiver.receive_frame(far).unwrap();
@@ -1029,7 +1054,7 @@ mod tests {
         assert_eq!(asked.len(), 1);
         assert_eq!(
             frame::decode_retransmit_request(&asked[0].payload),
-            (0..=WINDOW + 1).collect::<Vec<u16>>()
+            Ok((0..=WINDOW + 1).collect::<Vec<u16>>())
         );
 
         let received = receive_all(&mut receiver, &sent);
@@ -1052,20 +1077,20 @@ mod tests {
     #[test]
     fn an_acknowledgment_names_the_crc_of_what_arrived() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
-        let mut receiver = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
+        let mut receiver = AbtpSession::new(&key);
         sender.begin_send(make_transfer()).unwrap();
-        sender.send_data(b"mail", true).unwrap();
+        let finished = sender.send_data(b"mail", true).unwrap();
         let sent = sender.drain_actions();
         receiver.begin_receive(make_transfer()).unwrap();
         let crc = completed(&receive_all(&mut receiver, &sent));
-        assert_eq!(sender.transfer().crc32, crc);
+        assert_eq!(finished.crc32, Some(crc));
 
         receiver.acknowledge(crc).unwrap();
         let ack = receiver.drain_actions();
         let frames = frames_of(&ack, &key);
         assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].header.flags, flags::ACK);
+        assert_eq!(frames[0].header.kind, Kind::Ack);
         assert_eq!(frames[0].payload, crc.to_le_bytes());
 
         assert_eq!(receive_all(&mut sender, &ack), vec![Action::Acknowledged { crc32: crc }]);
@@ -1075,8 +1100,8 @@ mod tests {
     #[test]
     fn a_refusal_names_its_reason() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
-        let mut receiver = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
+        let mut receiver = AbtpSession::new(&key);
         sender.begin_send(make_transfer()).unwrap();
         sender.send_data(b"mail", true).unwrap();
         receiver.begin_receive(make_transfer()).unwrap();
@@ -1086,7 +1111,7 @@ mod tests {
         let nak = receiver.drain_actions();
         let frames = frames_of(&nak, &key);
         assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].header.flags, flags::NAK);
+        assert_eq!(frames[0].header.kind, Kind::Nak);
         assert_eq!(frames[0].payload, b"no room");
 
         assert_eq!(receive_all(&mut sender, &nak), vec![Action::Refused("no room".into())]);
@@ -1095,16 +1120,16 @@ mod tests {
     #[test]
     fn a_receiver_may_refuse_mid_transfer_and_is_ready_again() {
         let key = test_key();
-        let mut receiver = AbtpSession::new(key);
+        let mut receiver = AbtpSession::new(&key);
         receiver.begin_receive(make_transfer()).unwrap();
         receiver.refuse("no room").unwrap();
         assert_eq!(receiver.state(), State::Ready);
-        assert_eq!(frames_of(&receiver.drain_actions(), &key)[0].header.flags, flags::NAK);
+        assert_eq!(frames_of(&receiver.drain_actions(), &key)[0].header.kind, Kind::Nak);
     }
 
     #[test]
     fn acknowledging_while_receiving_is_an_error() {
-        let mut receiver = AbtpSession::new(test_key());
+        let mut receiver = AbtpSession::new(&test_key());
         receiver.begin_receive(make_transfer()).unwrap();
         assert_eq!(
             receiver.acknowledge(0),
@@ -1115,11 +1140,10 @@ mod tests {
     #[test]
     fn a_short_acknowledgment_is_malformed() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
         let short = Frame {
             header: FrameHeader {
-                flags: flags::ACK,
-                version: PROTOCOL_VERSION,
+                kind: Kind::Ack,
                 direction: Direction::Pull,
                 transfer_type: TransferType::File,
                 seq: 0,
@@ -1188,7 +1212,7 @@ mod tests {
     #[test]
     fn send_init_produces_frame() {
         let key = test_key();
-        let mut session = AbtpSession::new(key);
+        let mut session = AbtpSession::new(&key);
         let transfer = make_transfer();
 
         session.send_init(&transfer).unwrap();
@@ -1202,8 +1226,8 @@ mod tests {
     #[test]
     fn init_frame_triggers_transfer_requested() {
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
-        let mut receiver = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
+        let mut receiver = AbtpSession::new(&key);
         let transfer = make_transfer();
 
         // Sender sends INIT frame.
@@ -1234,8 +1258,8 @@ mod tests {
         use super::super::framing;
 
         let key = test_key();
-        let mut sender = AbtpSession::new(key);
-        let mut receiver = AbtpSession::new(key);
+        let mut sender = AbtpSession::new(&key);
+        let mut receiver = AbtpSession::new(&key);
         let transfer = make_transfer();
 
         // Step 1: Sender sends INIT.

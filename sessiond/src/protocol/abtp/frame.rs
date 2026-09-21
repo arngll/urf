@@ -22,6 +22,8 @@ use winnow::binary::{be_u8, be_u16};
 use winnow::error::ContextError;
 use winnow::token::rest;
 
+use crate::types::abtp::Key;
+
 /// ABTP protocol version.
 pub const PROTOCOL_VERSION: u8 = 0x01;
 
@@ -40,18 +42,54 @@ type HmacSha256 = Hmac<Sha256>;
 // Flag bits
 // ---------------------------------------------------------------------------
 
-/// Frame flag bits.
-pub mod flags {
+const INIT: u8 = 0x80;
+const EOT: u8 = 0x40;
+const COMPRESSED: u8 = 0x20;
+const RETRANSMIT: u8 = 0x10;
+const ACK: u8 = 0x08;
+const NAK: u8 = 0x04;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
     /// Session initiation request.
-    pub const INIT: u8 = 0x80;
-    /// End-of-transfer marker.
-    pub const EOT: u8 = 0x40;
-    /// Payload is deflate-compressed.
-    pub const COMPRESSED: u8 = 0x20;
+    Init,
+    Data {
+        /// End-of-transfer marker.
+        eot: bool,
+        /// Payload is deflate-compressed.
+        compressed: bool,
+    },
     /// Retransmit request (payload contains missing sequence numbers).
-    pub const RETRANSMIT: u8 = 0x10;
-    pub const ACK: u8 = 0x08;
-    pub const NAK: u8 = 0x04;
+    Retransmit,
+    Ack,
+    Nak,
+}
+
+impl Kind {
+    fn bits(self) -> u8 {
+        match self {
+            Self::Init => INIT,
+            Self::Data { eot, compressed } => {
+                (if eot { EOT } else { 0 }) | (if compressed { COMPRESSED } else { 0 })
+            }
+            Self::Retransmit => RETRANSMIT,
+            Self::Ack => ACK,
+            Self::Nak => NAK,
+        }
+    }
+
+    fn parse(byte: u8) -> Result<Self, FrameError> {
+        match byte {
+            INIT => Ok(Self::Init),
+            RETRANSMIT => Ok(Self::Retransmit),
+            ACK => Ok(Self::Ack),
+            NAK => Ok(Self::Nak),
+            data if data & !(EOT | COMPRESSED) == 0 => {
+                Ok(Self::Data { eot: data & EOT != 0, compressed: data & COMPRESSED != 0 })
+            }
+            other => Err(FrameError::Flags(other)),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -118,17 +156,14 @@ impl TryFrom<u8> for TransferType {
 /// Parsed ABTP frame header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameHeader {
-    /// Flag bits (see [`flags`]).
-    pub flags: u8,
-    /// Protocol version (must be [`PROTOCOL_VERSION`]).
-    pub version: u8,
+    pub kind: Kind,
     /// Transfer direction.
     pub direction: Direction,
     /// Transfer type.
     pub transfer_type: TransferType,
     /// Frame sequence number within the transfer.
     pub seq: u16,
-    /// Retransmit bitmap index (meaningful only when [`flags::RETRANSMIT`] is set).
+    /// Retransmit bitmap index (meaningful only for [`Kind::Retransmit`]).
     pub retx_index: u16,
 }
 
@@ -150,6 +185,10 @@ pub enum FrameError {
     /// Unsupported protocol version.
     #[error("unsupported protocol version: {0:#04x}")]
     UnsupportedVersion(u8),
+    #[error("flag byte {0:#04x} is no one kind of frame")]
+    Flags(u8),
+    #[error("a retransmit request of {0} bytes is not whole sequence numbers")]
+    OddRetransmitRequest(usize),
     /// Invalid direction byte.
     #[error("invalid direction: {0:#04x}")]
     InvalidDirection(u8),
@@ -177,12 +216,12 @@ impl Frame {
     /// # Examples
     ///
     /// ```
-    /// use usrv::protocol::abtp::frame::{Frame, FrameHeader, Direction, TransferType, PROTOCOL_VERSION};
+    /// use usrv::protocol::abtp::frame::{Frame, FrameHeader, Direction, Kind, TransferType};
+    /// use usrv::types::abtp::Key;
     ///
     /// let frame = Frame {
     ///     header: FrameHeader {
-    ///         flags: 0,
-    ///         version: PROTOCOL_VERSION,
+    ///         kind: Kind::Data { eot: false, compressed: false },
     ///         direction: Direction::Push,
     ///         transfer_type: TransferType::File,
     ///         seq: 0,
@@ -191,19 +230,19 @@ impl Frame {
     ///     payload: b"hello".to_vec(),
     /// };
     ///
-    /// let key = [0xAA; 32];
+    /// let key = Key::from([0xAA; 32]);
     /// let encoded = frame.encode(&key);
     /// let decoded = Frame::decode(&encoded, &key).unwrap();
     /// assert_eq!(decoded.payload, b"hello");
     /// ```
-    pub fn encode(&self, session_key: &[u8; 32]) -> Vec<u8> {
+    pub fn encode(&self, session_key: &Key) -> Vec<u8> {
         let payload_len = self.payload.len();
         let total_len = HEADER_LEN + payload_len + HMAC_TAG_LEN;
         let mut buf = Vec::with_capacity(total_len);
 
         // Header
-        buf.push(self.header.flags);
-        buf.push(self.header.version);
+        buf.push(self.header.kind.bits());
+        buf.push(PROTOCOL_VERSION);
         buf.push(self.header.direction as u8);
         buf.push(self.header.transfer_type as u8);
         buf.extend_from_slice(&self.header.seq.to_be_bytes());
@@ -224,7 +263,7 @@ impl Frame {
     ///
     /// Verifies the HMAC-SHA256 tag using the provided session key.
     /// Returns an error if the frame is malformed or the HMAC does not match.
-    pub fn decode(data: &[u8], session_key: &[u8; 32]) -> Result<Self, FrameError> {
+    pub fn decode(data: &[u8], session_key: &Key) -> Result<Self, FrameError> {
         let min_len = HEADER_LEN + HMAC_TAG_LEN;
         if data.len() < min_len {
             return Err(FrameError::TooShort(data.len()));
@@ -246,6 +285,7 @@ impl Frame {
         if version != PROTOCOL_VERSION {
             return Err(FrameError::UnsupportedVersion(version));
         }
+        let kind = Kind::parse(flags)?;
         let dir_byte = be_u8::<_, ContextError>.parse_next(&mut input).unwrap();
         let type_byte = be_u8::<_, ContextError>.parse_next(&mut input).unwrap();
         let seq = be_u16::<_, ContextError>.parse_next(&mut input).unwrap();
@@ -265,7 +305,7 @@ impl Frame {
         }
 
         Ok(Frame {
-            header: FrameHeader { flags, version, direction, transfer_type, seq, retx_index },
+            header: FrameHeader { kind, direction, transfer_type, seq, retx_index },
             payload: actual_payload.to_vec(),
         })
     }
@@ -288,21 +328,17 @@ pub fn encode_retransmit_request(missing_seqs: &[u16]) -> Vec<u8> {
 
 /// Decode a retransmit request payload into a list of missing sequence numbers.
 ///
-/// Each sequence number is a big-endian `u16`. A trailing odd byte (if any)
-/// is logged and discarded — this indicates a protocol violation.
-pub fn decode_retransmit_request(payload: &[u8]) -> Vec<u16> {
+/// Each sequence number is a big-endian `u16`.
+pub fn decode_retransmit_request(payload: &[u8]) -> Result<Vec<u16>, FrameError> {
     if !payload.len().is_multiple_of(2) {
-        log::warn!(
-            "ABTP retransmit request has odd length {} (trailing byte discarded)",
-            payload.len()
-        );
+        return Err(FrameError::OddRetransmitRequest(payload.len()));
     }
     let mut input = payload;
     let mut seqs = Vec::new();
     while let Ok(seq) = be_u16::<_, ContextError>.parse_next(&mut input) {
         seqs.push(seq);
     }
-    seqs
+    Ok(seqs)
 }
 
 // ---------------------------------------------------------------------------
@@ -310,8 +346,9 @@ pub fn decode_retransmit_request(payload: &[u8]) -> Vec<u16> {
 // ---------------------------------------------------------------------------
 
 /// Compute truncated HMAC-SHA256 (first 16 bytes) over the given data.
-fn compute_hmac(key: &[u8; 32], data: &[u8]) -> [u8; HMAC_TAG_LEN] {
-    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC key length is always valid");
+fn compute_hmac(key: &Key, data: &[u8]) -> [u8; HMAC_TAG_LEN] {
+    let mut mac =
+        HmacSha256::new_from_slice(key.as_bytes()).expect("HMAC key length is always valid");
     mac.update(data);
     let result = mac.finalize().into_bytes();
     let mut tag = [0u8; HMAC_TAG_LEN];
@@ -327,15 +364,14 @@ fn compute_hmac(key: &[u8; 32], data: &[u8]) -> [u8; HMAC_TAG_LEN] {
 mod tests {
     use super::*;
 
-    fn test_key() -> [u8; 32] {
-        [0xAA; 32]
+    fn test_key() -> Key {
+        Key::from([0xAA; 32])
     }
 
-    fn make_frame(flags: u8, seq: u16, payload: &[u8]) -> Frame {
+    fn make_frame(kind: Kind, seq: u16, payload: &[u8]) -> Frame {
         Frame {
             header: FrameHeader {
-                flags,
-                version: PROTOCOL_VERSION,
+                kind,
                 direction: Direction::Push,
                 transfer_type: TransferType::File,
                 seq,
@@ -345,9 +381,17 @@ mod tests {
         }
     }
 
+    fn signed(unsigned: &[u8], key: &Key) -> Vec<u8> {
+        let mut frame = unsigned.to_vec();
+        frame.extend_from_slice(&compute_hmac(key, unsigned));
+        frame
+    }
+
+    const DATA: Kind = Kind::Data { eot: false, compressed: false };
+
     #[test]
     fn encode_decode_roundtrip_empty_payload() {
-        let frame = make_frame(0, 0, b"");
+        let frame = make_frame(DATA, 0, b"");
         let key = test_key();
         let encoded = frame.encode(&key);
         let decoded = Frame::decode(&encoded, &key).unwrap();
@@ -356,7 +400,7 @@ mod tests {
 
     #[test]
     fn encode_decode_roundtrip_with_payload() {
-        let frame = make_frame(0, 42, b"hello ABTP world");
+        let frame = make_frame(DATA, 42, b"hello ABTP world");
         let key = test_key();
         let encoded = frame.encode(&key);
         let decoded = Frame::decode(&encoded, &key).unwrap();
@@ -364,28 +408,47 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_all_flag_combinations() {
+    fn every_kind_of_frame_round_trips() {
         let key = test_key();
-        for flags in [0, flags::INIT, flags::EOT, flags::COMPRESSED, flags::RETRANSMIT] {
-            let frame = make_frame(flags, 1, b"data");
-            let encoded = frame.encode(&key);
-            let decoded = Frame::decode(&encoded, &key).unwrap();
-            assert_eq!(decoded.header.flags, flags);
+        for kind in [
+            DATA,
+            Kind::Data { eot: true, compressed: false },
+            Kind::Data { eot: false, compressed: true },
+            Kind::Data { eot: true, compressed: true },
+            Kind::Init,
+            Kind::Retransmit,
+            Kind::Ack,
+            Kind::Nak,
+        ] {
+            let frame = make_frame(kind, 1, b"data");
+            let decoded = Frame::decode(&frame.encode(&key), &key).unwrap();
+            assert_eq!(decoded.header.kind, kind);
         }
     }
 
     #[test]
+    fn a_flag_byte_naming_two_kinds_is_refused() {
+        let key = test_key();
+        let mut unsigned = make_frame(Kind::Init, 0, b"").encode(&key);
+        unsigned.truncate(unsigned.len() - HMAC_TAG_LEN);
+        unsigned[0] = 0x80 | 0x40;
+        assert_eq!(Frame::decode(&signed(&unsigned, &key), &key), Err(FrameError::Flags(0xC0)));
+        unsigned[0] = 0x08 | 0x04;
+        assert_eq!(Frame::decode(&signed(&unsigned, &key), &key), Err(FrameError::Flags(0x0C)));
+    }
+
+    #[test]
     fn decode_wrong_key_fails() {
-        let frame = make_frame(0, 0, b"secret");
+        let frame = make_frame(DATA, 0, b"secret");
         let key = test_key();
         let encoded = frame.encode(&key);
-        let wrong_key = [0xBB; 32];
+        let wrong_key = Key::from([0xBB; 32]);
         assert!(matches!(Frame::decode(&encoded, &wrong_key), Err(FrameError::HmacMismatch)));
     }
 
     #[test]
     fn decode_tampered_payload_fails() {
-        let frame = make_frame(0, 0, b"original");
+        let frame = make_frame(DATA, 0, b"original");
         let key = test_key();
         let mut encoded = frame.encode(&key);
         // Tamper with the payload area (after header, before HMAC).
@@ -395,7 +458,7 @@ mod tests {
 
     #[test]
     fn decode_tampered_header_fails() {
-        let frame = make_frame(0, 0, b"data");
+        let frame = make_frame(DATA, 0, b"data");
         let key = test_key();
         let mut encoded = frame.encode(&key);
         // Tamper with the flags byte.
@@ -412,11 +475,14 @@ mod tests {
 
     #[test]
     fn decode_wrong_version() {
-        let mut frame = make_frame(0, 0, b"");
-        frame.header.version = 0xFF;
         let key = test_key();
-        let encoded = frame.encode(&key);
-        assert!(matches!(Frame::decode(&encoded, &key), Err(FrameError::UnsupportedVersion(0xFF))));
+        let mut unsigned = make_frame(DATA, 0, b"").encode(&key);
+        unsigned.truncate(unsigned.len() - HMAC_TAG_LEN);
+        unsigned[1] = 0xFF;
+        assert_eq!(
+            Frame::decode(&signed(&unsigned, &key), &key),
+            Err(FrameError::UnsupportedVersion(0xFF))
+        );
     }
 
     #[test]
@@ -440,7 +506,7 @@ mod tests {
     fn sequence_number_preserved() {
         let key = test_key();
         for seq in [0, 1, 255, 256, 0xFFFF] {
-            let frame = make_frame(0, seq, b"");
+            let frame = make_frame(DATA, seq, b"");
             let encoded = frame.encode(&key);
             let decoded = Frame::decode(&encoded, &key).unwrap();
             assert_eq!(decoded.header.seq, seq);
@@ -451,21 +517,15 @@ mod tests {
     fn retransmit_request_roundtrip() {
         let missing = vec![0, 5, 10, 100, 0xFFFE];
         let payload = encode_retransmit_request(&missing);
-        let decoded = decode_retransmit_request(&payload);
-        assert_eq!(decoded, missing);
-    }
-
-    #[test]
-    fn retransmit_request_empty() {
-        let payload = encode_retransmit_request(&[]);
-        assert!(payload.is_empty());
-        assert!(decode_retransmit_request(&payload).is_empty());
+        assert_eq!(decode_retransmit_request(&payload), Ok(missing));
+        assert_eq!(decode_retransmit_request(&[]), Ok(vec![]));
+        assert_eq!(decode_retransmit_request(&[0, 5, 9]), Err(FrameError::OddRetransmitRequest(3)));
     }
 
     #[test]
     fn large_payload() {
         let payload: Vec<u8> = (0..1024).map(|i| (i % 256) as u8).collect();
-        let frame = make_frame(0, 99, &payload);
+        let frame = make_frame(DATA, 99, &payload);
         let key = test_key();
         let encoded = frame.encode(&key);
         let decoded = Frame::decode(&encoded, &key).unwrap();
@@ -478,8 +538,7 @@ mod tests {
         for dir in [Direction::Push, Direction::Pull, Direction::Bidirectional] {
             let frame = Frame {
                 header: FrameHeader {
-                    flags: 0,
-                    version: PROTOCOL_VERSION,
+                    kind: DATA,
                     direction: dir,
                     transfer_type: TransferType::Stream,
                     seq: 0,
@@ -494,23 +553,11 @@ mod tests {
     }
 
     #[test]
-    fn combined_flags() {
-        let key = test_key();
-        let frame = make_frame(flags::INIT | flags::COMPRESSED, 0, b"init+compressed");
-        let encoded = frame.encode(&key);
-        let decoded = Frame::decode(&encoded, &key).unwrap();
-        assert!(decoded.header.flags & flags::INIT != 0);
-        assert!(decoded.header.flags & flags::COMPRESSED != 0);
-        assert!(decoded.header.flags & flags::EOT == 0);
-    }
-
-    #[test]
     fn retx_index_preserved() {
         let key = test_key();
         let frame = Frame {
             header: FrameHeader {
-                flags: flags::RETRANSMIT,
-                version: PROTOCOL_VERSION,
+                kind: Kind::Retransmit,
                 direction: Direction::Pull,
                 transfer_type: TransferType::File,
                 seq: 0,

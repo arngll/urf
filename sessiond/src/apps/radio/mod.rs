@@ -84,7 +84,7 @@ mod tests {
     use crate::mail::abtp::outbound::Step;
     use crate::mail::fbb::proposal::{self, Kind};
     use crate::mail::session::TxEntry;
-    use crate::protocol::abtp::frame::{Frame, flags};
+    use crate::protocol::abtp::frame::{self, Frame};
     use crate::protocol::abtp::framing;
     use crate::protocol::abtp::handshake::{self, Caller};
     use crate::protocol::transport::Delimited;
@@ -223,32 +223,32 @@ mod tests {
     }
 
     /// Identify, send one message, and answer with what came back:
-    /// the flags of the answer and the outbound steps it produced.
+    /// the kind of the answer and the outbound steps it produced.
     async fn deliver_one(
         far: &ChannelAdapter,
         password: &str,
-    ) -> Result<(u8, Vec<Step>), handshake::Error> {
+    ) -> Result<(frame::Kind, Vec<Step>), handshake::Error> {
         let mut decoder = framing::frames();
         let mut buf = BytesMut::new();
         let key = identify(far, &mut decoder, &mut buf, password).await?;
-        let mut outbound = Outbound::new(*key.as_bytes(), one_message());
+        let mut outbound = Outbound::new(&key, one_message());
         for step in outbound.start().unwrap() {
             if let Step::Send(frame) = step {
                 send(far, frame).await;
             }
         }
         let answer = next(far, &mut decoder, &mut buf).await;
-        let flags = Frame::decode(&answer, key.as_bytes()).unwrap().header.flags;
-        Ok((flags, outbound.on_frame(&answer).unwrap()))
+        let kind = Frame::decode(&answer, &key).unwrap().header.kind;
+        Ok((kind, outbound.on_frame(&answer).unwrap()))
     }
 
     #[tokio::test]
     async fn an_abtp_caller_proves_its_password_and_its_message_is_stored() {
         let (far, session, stored) = vk2dot(Some("s3cret"), Ok(message::Id(3))).await;
 
-        let (flags, steps) = deliver_one(&far, "s3cret").await.unwrap();
+        let (kind, steps) = deliver_one(&far, "s3cret").await.unwrap();
 
-        assert_eq!(flags, flags::ACK);
+        assert_eq!(kind, frame::Kind::Ack);
         assert_eq!(steps, vec![Step::MarkForwarded(message::Id(1)), Step::Done]);
         far.disconnect();
         session.await.unwrap();
@@ -290,9 +290,9 @@ mod tests {
         let (far, session, _stored) =
             vk2dot(Some("s3cret"), Err(Rejection::DuplicateBid("1_N7LEM".into()))).await;
 
-        let (flags, steps) = deliver_one(&far, "s3cret").await.unwrap();
+        let (kind, steps) = deliver_one(&far, "s3cret").await.unwrap();
 
-        assert_eq!(flags, flags::ACK);
+        assert_eq!(kind, frame::Kind::Ack);
         assert_eq!(steps[0], Step::MarkForwarded(message::Id(1)));
         far.disconnect();
         session.await.unwrap();
@@ -303,9 +303,9 @@ mod tests {
         let (far, session, _stored) =
             vk2dot(Some("s3cret"), Err(Rejection::Store("disk full".into()))).await;
 
-        let (flags, steps) = deliver_one(&far, "s3cret").await.unwrap();
+        let (kind, steps) = deliver_one(&far, "s3cret").await.unwrap();
 
-        assert_eq!(flags, flags::NAK);
+        assert_eq!(kind, frame::Kind::Nak);
         assert_eq!(
             steps[0],
             Step::Refused { msg_id: message::Id(1), reason: "forward: disk full".into() }
