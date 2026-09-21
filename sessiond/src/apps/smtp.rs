@@ -90,99 +90,34 @@ impl Session {
     /// Process one line of input from the client.
     pub fn process_line(&mut self, line: &str) -> Vec<Response> {
         match &self.state {
-            State::Init | State::Ready => self.handle_command(line),
+            State::Init | State::Ready | State::MailFrom(_) | State::RcptTo { .. } => {
+                self.command(line)
+            }
             State::AuthUser => self.handle_auth_user(line),
             State::AuthPass(_) => self.handle_auth_pass(line),
-            State::MailFrom(_) | State::RcptTo { .. } => self.handle_command(line),
             State::Data { .. } => self.handle_data_line(line),
         }
     }
 
-    fn handle_command(&mut self, line: &str) -> Vec<Response> {
-        let line = line.trim();
-        let upper = line.to_ascii_uppercase();
-
-        if upper.starts_with("EHLO") || upper.starts_with("HELO") {
-            self.state = State::Ready;
-            return vec![
-                Response::Reply(format!("250-{} Hello", self.node_id)),
-                Response::Reply("250-AUTH LOGIN".into()),
-                Response::Reply("250 OK".into()),
-            ];
-        }
-
-        if upper.starts_with("AUTH LOGIN") {
-            self.state = State::AuthUser;
-            // 334 VXNlcm5hbWU6 = base64("Username:")
-            return vec![Response::Reply("334 VXNlcm5hbWU6".into())];
-        }
-
-        if upper.starts_with("MAIL FROM:") {
-            let Some(login) = &self.authenticated_call else {
-                return vec![Response::Reply("530 Authentication required".into())];
-            };
-            let addr = line[10..].trim();
-            let call = extract_callsign(addr);
-            if !call.eq_ignore_ascii_case(login) {
-                return vec![Response::Reply(format!("553 {call} is not your callsign"))];
-            }
-            self.state = State::MailFrom(login.to_ascii_uppercase());
-            return vec![Response::Reply("250 OK".into())];
-        }
-
-        if upper.starts_with("RCPT TO:") {
-            let addr = line[8..].trim();
-            let call = extract_callsign(addr);
-
-            match std::mem::replace(&mut self.state, State::Ready) {
-                State::MailFrom(from) => {
-                    self.state = State::RcptTo { from, to: vec![call] };
-                    return vec![Response::Reply("250 OK".into())];
-                }
-                State::RcptTo { from, mut to } => {
-                    to.push(call);
-                    self.state = State::RcptTo { from, to };
-                    return vec![Response::Reply("250 OK".into())];
-                }
-                other => {
-                    self.state = other;
-                    return vec![Response::Reply("503 Bad sequence of commands".into())];
-                }
+    fn command(&mut self, line: &str) -> Vec<Response> {
+        use smtp_proto::Error;
+        let mut receiver = smtp_proto::request::receiver::RequestReceiver::default();
+        let bytes = format!("{line}\r\n");
+        match receiver.ingest(&mut bytes.as_bytes().iter()) {
+            Ok(request) => self.on_request(request),
+            Err(Error::NeedsMoreData { .. }) => Vec::new(),
+            Err(Error::UnknownCommand) => vec![Response::Reply("500 Unknown command".into())],
+            Err(
+                Error::InvalidSenderAddress
+                | Error::InvalidRecipientAddress
+                | Error::SyntaxError { .. }
+                | Error::InvalidParameter { .. }
+                | Error::UnsupportedParameter { .. },
+            ) => vec![Response::Reply("501 Syntax error in parameters or arguments".into())],
+            Err(Error::ResponseTooLong | Error::InvalidResponse { .. }) => {
+                vec![Response::Reply("500 Syntax error".into())]
             }
         }
-
-        if upper == "DATA" {
-            match std::mem::replace(&mut self.state, State::Ready) {
-                State::RcptTo { from, to } => {
-                    self.state = State::Data { from, to, lines: Vec::new() };
-                    return vec![Response::Reply(
-                        "354 Start mail input; end with <CRLF>.<CRLF>".into(),
-                    )];
-                }
-                other => {
-                    self.state = other;
-                    return vec![Response::Reply("503 Bad sequence of commands".into())];
-                }
-            }
-        }
-
-        if upper == "RSET" {
-            self.state = State::Ready;
-            return vec![Response::Reply("250 OK".into())];
-        }
-
-        if upper == "NOOP" {
-            return vec![Response::Reply("250 OK".into())];
-        }
-
-        if upper == "QUIT" {
-            return vec![
-                Response::Reply(format!("221 {} closing connection", self.node_id)),
-                Response::Close,
-            ];
-        }
-
-        vec![Response::Reply("500 Unknown command".into())]
     }
 
     /// Process a typed SMTP request parsed by `smtp-proto`.
@@ -190,7 +125,7 @@ impl Session {
     /// Handles command-mode requests (EHLO, MAIL FROM, RCPT TO, DATA,
     /// AUTH, RSET, NOOP, QUIT). DATA body collection and AUTH
     /// challenge-response remain in [`Self::process_line`].
-    pub fn on_request(&mut self, req: smtp_proto::Request<Cow<'_, str>>) -> Vec<Response> {
+    fn on_request(&mut self, req: smtp_proto::Request<Cow<'_, str>>) -> Vec<Response> {
         use smtp_proto::Request;
 
         match req {
@@ -208,11 +143,14 @@ impl Session {
                 vec![Response::Reply("334 VXNlcm5hbWU6".into())]
             }
             Request::Mail { from } => {
-                if self.authenticated_call.is_none() {
+                let Some(login) = &self.authenticated_call else {
                     return vec![Response::Reply("530 Authentication required".into())];
-                }
+                };
                 let call = extract_callsign(&from.address);
-                self.state = State::MailFrom(call);
+                if !call.eq_ignore_ascii_case(login) {
+                    return vec![Response::Reply(format!("553 {call} is not your callsign"))];
+                }
+                self.state = State::MailFrom(login.to_ascii_uppercase());
                 vec![Response::Reply("250 OK".into())]
             }
             Request::Rcpt { to } => {
@@ -252,13 +190,19 @@ impl Session {
                 Response::Reply(format!("221 {} closing connection", self.node_id)),
                 Response::Close,
             ],
-            Request::Vrfy { .. } | Request::Expn { .. } | Request::Help { .. } => {
+            Request::Vrfy { .. }
+            | Request::Expn { .. }
+            | Request::Help { .. }
+            | Request::Lhlo { .. }
+            | Request::Bdat { .. }
+            | Request::Etrn { .. }
+            | Request::Atrn { .. }
+            | Request::Burl { .. } => {
                 vec![Response::Reply("502 Command not implemented".into())]
             }
             Request::StartTls => {
                 vec![Response::Reply("502 STARTTLS not supported".into())]
             }
-            _ => vec![Response::Reply("500 Unknown command".into())],
         }
     }
 
@@ -469,40 +413,11 @@ where
     let actions = session.on_connect();
     send_smtp_responses(framed.get_mut(), &actions).await?;
 
-    let mut receiver = smtp_proto::request::receiver::RequestReceiver::default();
-
     while let Some(result) = framed.next().await {
         let line = result?;
-
-        // DATA and AUTH states use raw line processing.
-        if matches!(session.state(), State::Data { .. } | State::AuthUser | State::AuthPass(_)) {
-            let actions = session.process_line(&line);
-            execute_smtp_actions(framed.get_mut(), &mut session, &actions, auth, node_id, forward)
-                .await?;
-            continue;
-        }
-
-        // Command mode: feed the line to smtp-proto for typed parsing.
-        let cmd_bytes = format!("{line}\r\n");
-        let mut iter = cmd_bytes.as_bytes().iter();
-        match receiver.ingest(&mut iter) {
-            Ok(request) => {
-                let actions = session.on_request(request);
-                execute_smtp_actions(
-                    framed.get_mut(),
-                    &mut session,
-                    &actions,
-                    auth,
-                    node_id,
-                    forward,
-                )
-                .await?;
-            }
-            Err(smtp_proto::Error::NeedsMoreData { .. }) => {}
-            Err(_) => {
-                framed.get_mut().write_all(b"500 Syntax error\r\n").await?;
-            }
-        }
+        let actions = session.process_line(&line);
+        execute_smtp_actions(framed.get_mut(), &mut session, &actions, auth, node_id, forward)
+            .await?;
     }
 
     Ok(())
@@ -800,6 +715,26 @@ mod tests {
             panic!("{actions:?}")
         };
         assert_eq!(from, "SYSOP");
+    }
+
+    #[test]
+    fn a_command_smtp_proto_does_not_know_is_500_and_bad_arguments_are_501() {
+        let mut session = Session::new("N7LEM");
+        session.on_connect();
+        session.process_line("EHLO test");
+        do_auth(&mut session);
+        assert_eq!(
+            session.process_line("FROB"),
+            vec![Response::Reply("500 Unknown command".into())]
+        );
+        assert_eq!(
+            session.process_line("MAIL FROM:<sysop"),
+            vec![Response::Reply("501 Syntax error in parameters or arguments".into())]
+        );
+        assert_eq!(
+            session.process_line("BDAT 12"),
+            vec![Response::Reply("502 Command not implemented".into())]
+        );
     }
 
     #[test]
