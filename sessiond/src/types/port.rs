@@ -27,7 +27,7 @@ use std::str::FromStr;
 /// assert_eq!(p.get(), 1);
 ///
 /// assert!(port::Num::new(0).is_none());
-/// assert!(port::Num::new(129).is_none());
+/// assert_eq!(port::Num::new(65535).map(port::Num::get), Some(65535));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Num(NonZeroU16);

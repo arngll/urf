@@ -1,5 +1,5 @@
 #!/bin/sh
-# verify-build.sh — format, lint, test; emit a single JSON report.
+# verify-build.sh — format, lint, test, doctest; emit a single JSON report.
 # Exit 0 = clean, exit 2 = blocking issues found.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
@@ -17,6 +17,9 @@ trap 'rm -f "$build_log"' EXIT
   cargo nextest run --workspace --message-format libtest-json-plus 2>"$build_log"
   printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
     "$(tail -n 30 "$build_log" | jq -Rs .)"
+  cargo test -q --doc --workspace >"$build_log" 2>&1
+  printf '{"reason":"doctest","status":%d,"output":%s}\n' "$?" \
+    "$(tail -n 30 "$build_log" | jq -Rs .)"
 } | jq -s '
   { clippy: ([.[] | select(.reason == "compiler-message") | .message
         | select(.level == "warning" or .level == "error")
@@ -32,15 +35,18 @@ trap 'rm -f "$build_log"' EXIT
       passed:   [.[] | select(.type == "test" and .event == "ok")]      | length,
       failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,
       not_run:  ([.[] | select(.type == "suite" and (.ignored // 0) > 0)
-                      | {binary: .nextest.test_binary, ignored}]
+                      | {binary: "\(.nextest.crate)::\(.nextest.test_binary)", ignored}]
                  | group_by(.binary)
                  | map({binary: .[0].binary, ignored: (map(.ignored) | max)})),
       failures: [.[] | select(.type == "test" and .event == "failed")
                       | {name, exec_time, stdout}]},
     nextest: ([.[] | select(.reason == "nextest")] | first
+              | if .status == 0 then {status} else . end),
+    doctest: ([.[] | select(.reason == "doctest")] | first
               | if .status == 0 then {status} else . end)
   } | .tests.ignored = ([.tests.not_run[].ignored] | add // 0)
-    | .tests.ran = (.tests.passed + .tests.failed + .tests.ignored)
+    | .tests.total = (.tests.passed + .tests.failed + .tests.ignored)
     | .blocked = ((.clippy | length) > 0 or .tests.failed > 0
-                  or .nextest.status != 0 or .tests.ran == 0)
+                  or .nextest.status != 0 or .doctest.status != 0
+                  or .tests.total == 0)
     | ., if .blocked then "" | halt_error(2) else empty end'
