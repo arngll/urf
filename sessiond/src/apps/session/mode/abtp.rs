@@ -9,8 +9,6 @@
 //! The sans-IO [`Inbound`] sequencer drives the protocol;
 //! this module wires it to session IO and the message store.
 
-use std::future::Future;
-use std::pin::Pin;
 use std::time::Duration;
 
 use bytes::BytesMut;
@@ -29,6 +27,7 @@ use crate::types::station;
 use super::{MailHandles, Mode, Next};
 use crate::apps::session::State;
 use crate::apps::tty::Tty;
+use async_trait::async_trait;
 
 pub(super) struct AbtpMode {
     mail: MailHandles,
@@ -196,18 +195,13 @@ impl AbtpMode {
     }
 }
 
+#[async_trait]
 impl Mode for AbtpMode {
-    fn run<'a>(
-        &'a mut self,
-        tty: &'a mut Tty,
-        state: &'a mut State,
-    ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
-        Box::pin(async move {
-            tty.set_raw(true);
-            let result = self.run_inner(tty, state).await;
-            tty.set_raw(false);
-            result
-        })
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+        tty.set_raw(true);
+        let result = self.run_inner(tty, state).await;
+        tty.set_raw(false);
+        result
     }
 
     fn suspend(&mut self, _tty: &mut Tty) {

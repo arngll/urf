@@ -11,8 +11,6 @@
 //! conference, `/bye` included — the conference closes a caller by
 //! dropping them, which the mode sees as its channel closing.
 
-use std::future::Future;
-use std::pin::Pin;
 
 use bytes::Bytes;
 use tokio::sync::mpsc;
@@ -21,6 +19,7 @@ use crate::apps::session::State;
 use crate::apps::tty::Tty;
 
 use super::{Mode, Next};
+use async_trait::async_trait;
 
 /// The conference, as one circuit sees it.
 ///
@@ -73,13 +72,10 @@ impl ConversMode {
     }
 }
 
+#[async_trait]
 impl Mode for ConversMode {
-    fn run<'a>(
-        &'a mut self,
-        tty: &'a mut Tty,
-        state: &'a mut State,
-    ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
-        Box::pin(self.relay(tty, state))
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+        self.relay(tty, state).await
     }
 
     fn suspend(&mut self, _tty: &mut Tty) {

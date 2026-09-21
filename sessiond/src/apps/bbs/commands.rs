@@ -14,12 +14,13 @@ use super::controller::{Bbs, Taken};
 use super::format;
 use crate::apps::command::definitions::{DateSpec, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{
-    Bound, BoxFuture, Commands, Control, Evaluated, Reads, Signature,
+    Bound, Commands, Control, Evaluated, Reads, Signature,
 };
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
 use crate::types::message::{self, Selection};
 use crate::types::station;
+use async_trait::async_trait;
 
 /// What the BBS does, one variant per operation its definitions bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -628,14 +629,15 @@ impl Bound for BbsCommands {
     }
 }
 
+#[async_trait]
 impl Commands for BbsCommands {
     type Context = Arc<Mutex<Bbs>>;
 
-    fn run<'a>(
+    async fn run(
         self,
-        context: &'a mut Self::Context,
-        state: &'a mut State,
-    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+        context: &mut Self::Context,
+        state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
         let (result, change) = {
             let mut bbs = context.lock().unwrap_or_else(|e| e.into_inner());
             let result = self.perform(&mut bbs, state);
@@ -645,14 +647,12 @@ impl Commands for BbsCommands {
                     .map(|p| (bbs.identity().clone(), bbs.operator().clone(), p)),
             )
         };
-        Box::pin(async move {
-            if let Some((identity, operator, password)) = change {
-                identity.set_password(&operator, &password).await.map_err(|e| {
-                    Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() }
-                })?;
-            }
-            result
-        })
+        if let Some((identity, operator, password)) = change {
+            identity.set_password(&operator, &password).await.map_err(|e| {
+                Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() }
+            })?;
+        }
+        result
     }
 }
 

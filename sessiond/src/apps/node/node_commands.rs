@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use super::connect::Target;
 use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{
-    Bound, BoxFuture, Commands, Control, Evaluated, Reads, Signature,
+    Bound, Commands, Control, Evaluated, Reads, Signature,
 };
 use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
@@ -21,6 +21,7 @@ use crate::apps::session::mode::Next;
 use crate::core::sessions::SessionsView;
 use crate::core::transport::Endpoint;
 use crate::types::station;
+use async_trait::async_trait;
 
 /// The session's own commands, as definitions.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/node.kdl");
@@ -274,16 +275,16 @@ impl Bound for NodeCommands {
     }
 }
 
+#[async_trait]
 impl Commands for NodeCommands {
     type Context = NodeHandles;
 
-    fn run<'a>(
+    async fn run(
         self,
-        context: &'a mut Self::Context,
-        state: &'a mut State,
-    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
-        let result = self.perform(context, state);
-        Box::pin(async move { result })
+        context: &mut Self::Context,
+        state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
+        self.perform(context, state)
     }
 }
 

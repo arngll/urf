@@ -334,10 +334,11 @@ mod tests {
     use super::*;
     use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
     use crate::apps::command::eval::{
-        Bound, BoxFuture, Commands, Control, Evaluated, Reads, Signature,
+        Bound, Commands, Control, Evaluated, Reads, Signature,
     };
     use crate::apps::session::Proven;
     use crate::test_util::who;
+    use async_trait::async_trait;
 
     use crate::core::transport::Endpoint;
     use crate::types::{rose, station};
@@ -849,20 +850,20 @@ command "f*lag" returns="bool" help="Flag" {
         }
     }
 
+    #[async_trait]
     impl Commands for ReplCommands {
         type Context = ();
 
-        fn run<'a>(
+        async fn run(
             self,
-            _context: &'a mut Self::Context,
-            _state: &'a mut State,
-        ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
-            let result = Ok(match self {
+            _context: &mut Self::Context,
+            _state: &mut State,
+        ) -> Result<Evaluated, Diagnostic> {
+            Ok(match self {
                 Self::Bye => Evaluated::then(Control::Exit),
                 Self::Show(v) | Self::Flag(v) => Evaluated::value(v),
                 Self::Pick(which) => Evaluated::value(Value::Command(which.to_ascii_uppercase())),
-            });
-            Box::pin(async move { result })
+            })
         }
     }
 

@@ -11,7 +11,7 @@
 use crate::apps::command;
 use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{
-    Bound, BoxFuture, Commands, Control, Evaluated, Reads, Signature,
+    Bound, Commands, Control, Evaluated, Reads, Signature,
 };
 use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
@@ -19,6 +19,7 @@ use crate::apps::session::State;
 use crate::apps::session::mode::Next;
 use crate::core::services::aprs::AprsHandle;
 use crate::types::station;
+use async_trait::async_trait;
 
 pub(crate) const WP: &str = include_str!("definitions/wp.kdl");
 pub(crate) const CMS: &str = include_str!("definitions/cms.kdl");
@@ -73,20 +74,20 @@ impl Bound for WpCommands {
     }
 }
 
+#[async_trait]
 impl Commands for WpCommands {
     type Context = WpHandles;
 
-    fn run<'a>(
+    async fn run(
         self,
-        context: &'a mut Self::Context,
-        _state: &'a mut State,
-    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+        context: &mut Self::Context,
+        _state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
         let Self::Lookup { query } = self;
-        let result = text(match commands::cmd_wp(&context.wp, query.as_deref().unwrap_or("")) {
+        text(match commands::cmd_wp(&context.wp, query.as_deref().unwrap_or("")) {
             Ok(data) => data.format(),
             Err(e) => format!("{e}\n"),
-        });
-        Box::pin(async move { result })
+        })
     }
 }
 
@@ -118,19 +119,19 @@ impl Bound for CmsCommands {
     }
 }
 
+#[async_trait]
 impl Commands for CmsCommands {
     type Context = ();
 
-    fn run<'a>(
+    async fn run(
         self,
-        _context: &'a mut Self::Context,
-        _state: &'a mut State,
-    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
-        let result = text(match self {
+        _context: &mut Self::Context,
+        _state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
+        text(match self {
             Self::Cms => "CMS status: not running\n".to_owned(),
             Self::Flmsg => "FLMSG: not configured\n".to_owned(),
-        });
-        Box::pin(async move { result })
+        })
     }
 }
 
@@ -156,15 +157,16 @@ impl Bound for MailCommands {
     }
 }
 
+#[async_trait]
 impl Commands for MailCommands {
     type Context = ();
 
-    fn run<'a>(
+    async fn run(
         self,
-        _context: &'a mut Self::Context,
-        _state: &'a mut State,
-    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
-        Box::pin(async move { Ok(Evaluated::then(Control::Transition(Next::Bbs))) })
+        _context: &mut Self::Context,
+        _state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
+        Ok(Evaluated::then(Control::Transition(Next::Bbs)))
     }
 }
 
@@ -190,15 +192,16 @@ impl Bound for ChatCommands {
     }
 }
 
+#[async_trait]
 impl Commands for ChatCommands {
     type Context = ();
 
-    fn run<'a>(
+    async fn run(
         self,
-        _context: &'a mut Self::Context,
-        _state: &'a mut State,
-    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
-        Box::pin(async move { Ok(Evaluated::then(Control::Transition(Next::Chat))) })
+        _context: &mut Self::Context,
+        _state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
+        Ok(Evaluated::then(Control::Transition(Next::Chat)))
     }
 }
 
@@ -224,15 +227,16 @@ impl Bound for ConversCommands {
     }
 }
 
+#[async_trait]
 impl Commands for ConversCommands {
     type Context = ();
 
-    fn run<'a>(
+    async fn run(
         self,
-        _context: &'a mut Self::Context,
-        _state: &'a mut State,
-    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
-        Box::pin(async move { Ok(Evaluated::then(Control::Transition(Next::Convers))) })
+        _context: &mut Self::Context,
+        _state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
+        Ok(Evaluated::then(Control::Transition(Next::Convers)))
     }
 }
 
@@ -258,15 +262,16 @@ impl Bound for AprsCommands {
     }
 }
 
+#[async_trait]
 impl Commands for AprsCommands {
     type Context = AprsHandle;
 
-    fn run<'a>(
+    async fn run(
         self,
-        context: &'a mut Self::Context,
-        _state: &'a mut State,
-    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
-        Box::pin(async move { text(status(context).await.format()) })
+        context: &mut Self::Context,
+        _state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
+        text(status(context).await.format())
     }
 }
 

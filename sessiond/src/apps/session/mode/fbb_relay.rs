@@ -16,9 +16,7 @@
 //! The same protocol over TCP is [`relay`](crate::apps::relay), which
 //! authenticates a caller first.  A session already knows who called.
 
-use std::future::Future;
 use std::io;
-use std::pin::Pin;
 use std::time::Duration;
 
 use crate::apps::fbb_receive::{self, FbbIo};
@@ -27,6 +25,7 @@ use crate::apps::tty::Tty;
 use crate::mail::fbb::sid::SidFlags;
 
 use super::{MailHandles, Mode, Next};
+use async_trait::async_trait;
 
 /// A session's [`Io`] seen as an [`FbbIo`].
 ///
@@ -85,35 +84,30 @@ impl FbbRelayMode {
     }
 }
 
+#[async_trait]
 impl Mode for FbbRelayMode {
-    fn run<'a>(
-        &'a mut self,
-        tty: &'a mut Tty,
-        state: &'a mut State,
-    ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
-        Box::pin(async move {
-            let remote = state.id.to_string();
-            let label = format!("BBS {remote}");
-            let mut bridge = Bridge::new(tty, state.idle_limit());
-            let outcome = fbb_receive::run_fbb_receive(
-                &mut bridge,
-                &label,
-                &remote,
-                &self.ours,
-                &self.theirs,
-                Some(&self.mail.forward),
-            )
-            .await;
-            match outcome {
-                Ok(outcome) => {
-                    log::info!("{label}: forwarding session ended: {outcome:?}");
-                }
-                Err(e) => {
-                    log::warn!("{label}: forwarding session failed: {e}");
-                }
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+        let remote = state.id.to_string();
+        let label = format!("BBS {remote}");
+        let mut bridge = Bridge::new(tty, state.idle_limit());
+        let outcome = fbb_receive::run_fbb_receive(
+            &mut bridge,
+            &label,
+            &remote,
+            &self.ours,
+            &self.theirs,
+            Some(&self.mail.forward),
+        )
+        .await;
+        match outcome {
+            Ok(outcome) => {
+                log::info!("{label}: forwarding session ended: {outcome:?}");
             }
-            None
-        })
+            Err(e) => {
+                log::warn!("{label}: forwarding session failed: {e}");
+            }
+        }
+        None
     }
 
     fn suspend(&mut self, _tty: &mut Tty) {

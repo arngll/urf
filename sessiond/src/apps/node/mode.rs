@@ -14,8 +14,6 @@
 //! the session machinery reaches them only through the
 //! [`AppModes`](crate::apps::session::mode::AppModes) registry.
 
-use std::future::Future;
-use std::pin::Pin;
 
 use crate::apps::session::mode::{
     AppModeFactory, AppModeFuture, EngineHandles, Mode, Next, StationView,
@@ -36,6 +34,7 @@ use super::{
     text_ui::{Collect, Collected},
 };
 use crate::apps::command::definitions::Definitions;
+use async_trait::async_trait;
 
 // ── Factory ─────────────────────────────────────────────────────────
 
@@ -266,19 +265,14 @@ impl NodeMode {
 
 // ── Mode implementation ──────────────────────────────────────────────
 
+#[async_trait]
 impl Mode for NodeMode {
-    fn run<'a>(
-        &'a mut self,
-        tty: &'a mut Tty,
-        state: &'a mut State,
-    ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
-        Box::pin(async move {
-            let greeting = !std::mem::replace(&mut self.resumed, true);
-            if greeting && !self.ctext.is_empty() && tty.send(&self.ctext).await.is_err() {
-                return None;
-            }
-            self.command_loop(tty, state).await
-        })
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+        let greeting = !std::mem::replace(&mut self.resumed, true);
+        if greeting && !self.ctext.is_empty() && tty.send(&self.ctext).await.is_err() {
+            return None;
+        }
+        self.command_loop(tty, state).await
     }
 
     fn suspend(&mut self, _tty: &mut Tty) {

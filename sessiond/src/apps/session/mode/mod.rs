@@ -49,6 +49,7 @@ use tokio::sync::{broadcast, mpsc};
 
 use super::State;
 use crate::apps::tty::Tty;
+use async_trait::async_trait;
 
 // ── Next ─────────────────────────────────────────────────────────
 
@@ -147,19 +148,15 @@ impl Next {
 /// persistent state.  Resumable modes are cached by the session
 /// and resumed on re-entry.
 ///
-/// Generic over `I: Io` so that each transport (telnet, SSH, radio)
-/// uses its concrete IO type while modes are still dyn-dispatched
-/// via `Box<dyn Mode>`.  The boxed future in `run` is the cost
-/// of dyn compatibility; `suspend` is synchronous and free.
+/// Modes are dyn-dispatched via `Box<dyn Mode>`; async_trait boxes
+/// the future `run` returns, the cost of dyn compatibility, while
+/// `suspend` is synchronous and free.
+#[async_trait]
 pub trait Mode: Send {
     /// Run this mode until it decides to transition.
     ///
     /// Returns `Some(next)` to switch modes, or `None` to disconnect.
-    fn run<'a>(
-        &'a mut self,
-        tty: &'a mut Tty,
-        state: &'a mut State,
-    ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>>;
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next>;
 
     /// Called by the session after `run` returns `Some`.
     ///
@@ -196,16 +193,11 @@ impl ErrorStub {
     }
 }
 
+#[async_trait]
 impl Mode for ErrorStub {
-    fn run<'a>(
-        &'a mut self,
-        tty: &'a mut Tty,
-        _state: &'a mut State,
-    ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
-        Box::pin(async move {
-            let _ = tty.send(&self.message).await;
-            self.fallback.clone()
-        })
+    async fn run(&mut self, tty: &mut Tty, _state: &mut State) -> Option<Next> {
+        let _ = tty.send(&self.message).await;
+        self.fallback.clone()
     }
 
     fn suspend(&mut self, _tty: &mut Tty) {}

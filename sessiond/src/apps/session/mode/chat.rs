@@ -11,8 +11,6 @@
 //! exit commands (`/B`, `/QUIT`) locally; all other input (including
 //! slash commands like `/T`, `/U`, `/S`) is forwarded to the engine.
 
-use std::future::Future;
-use std::pin::Pin;
 
 use tokio::sync::mpsc;
 
@@ -20,6 +18,7 @@ use crate::apps::session::State;
 use crate::apps::tty::Tty;
 
 use super::{Mode, Next};
+use async_trait::async_trait;
 
 /// Chat session mode.
 ///
@@ -112,22 +111,17 @@ impl ChatMode {
     }
 }
 
+#[async_trait]
 impl Mode for ChatMode {
-    fn run<'a>(
-        &'a mut self,
-        tty: &'a mut Tty,
-        state: &'a mut State,
-    ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
-        Box::pin(async move {
-            if self.first_entry {
-                self.first_entry = false;
-                if !self.welcome.is_empty() && tty.send(&self.welcome).await.is_err() {
-                    return None;
-                }
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+        if self.first_entry {
+            self.first_entry = false;
+            if !self.welcome.is_empty() && tty.send(&self.welcome).await.is_err() {
+                return None;
             }
+        }
 
-            self.relay(tty, state).await
-        })
+        self.relay(tty, state).await
     }
 
     fn suspend(&mut self, _tty: &mut Tty) {

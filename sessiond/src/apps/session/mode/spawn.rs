@@ -10,8 +10,6 @@
 //! and echo on the transport side.  The child reads complete lines
 //! from stdin and writes output to stdout.
 
-use std::future::Future;
-use std::pin::Pin;
 use std::process::Stdio;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -20,6 +18,7 @@ use tokio::process::Command;
 use super::{Mode, Next, SpawnCommand};
 use crate::apps::session::State;
 use crate::apps::tty::Tty;
+use async_trait::async_trait;
 
 const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -37,93 +36,88 @@ impl SpawnMode {
     }
 }
 
+#[async_trait]
 impl Mode for SpawnMode {
-    fn run<'a>(
-        &'a mut self,
-        tty: &'a mut Tty,
-        state: &'a mut State,
-    ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
-        Box::pin(async move {
-            let mut command = Command::new(&self.cmd.program);
-            command.args(&self.cmd.args);
-            for (name, value) in state.environment() {
-                command.env(name, value);
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+        let mut command = Command::new(&self.cmd.program);
+        command.args(&self.cmd.args);
+        for (name, value) in state.environment() {
+            command.env(name, value);
+        }
+        let mut child = match command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(e) => {
+                let _ = tty
+                    .send(&format!("Failed to spawn {}: {e}\n", self.cmd.program.display()))
+                    .await;
+                return Some(Next::Node);
             }
-            let mut child = match command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .kill_on_drop(true)
-                .spawn()
-            {
-                Ok(child) => child,
-                Err(e) => {
-                    let _ = tty
-                        .send(&format!("Failed to spawn {}: {e}\n", self.cmd.program.display()))
-                        .await;
-                    return Some(Next::Node);
-                }
-            };
+        };
 
-            // Option so we can drop stdin to signal EOF to the child
-            // while continuing to drain its stdout.
-            let mut child_stdin = child.stdin.take();
-            let child_stdout = child.stdout.take().expect("piped");
-            let mut stdout_lines = BufReader::new(child_stdout).lines();
-            let mut gone = false;
+        // Option so we can drop stdin to signal EOF to the child
+        // while continuing to drain its stdout.
+        let mut child_stdin = child.stdin.take();
+        let child_stdout = child.stdout.take().expect("piped");
+        let mut stdout_lines = BufReader::new(child_stdout).lines();
+        let mut gone = false;
 
-            loop {
-                tokio::select! {
-                    biased;
+        loop {
+            tokio::select! {
+                biased;
 
-                    _ = tokio::time::sleep(EXIT_GRACE), if gone => break,
+                _ = tokio::time::sleep(EXIT_GRACE), if gone => break,
 
-                    // Child stdout → session output.
-                    line = stdout_lines.next_line() => {
-                        match line {
-                            Ok(Some(line)) => {
-                                if tty.send(&format!("{line}\n")).await.is_err() {
-                                    break;
-                                }
+                // Child stdout → session output.
+                line = stdout_lines.next_line() => {
+                    match line {
+                        Ok(Some(line)) => {
+                            if tty.send(&format!("{line}\n")).await.is_err() {
+                                break;
                             }
-                            Ok(None) | Err(_) => break,
                         }
+                        Ok(None) | Err(_) => break,
                     }
+                }
 
-                    // Session input → child stdin.
-                    // Guard: only poll when stdin is open.
-                    line = tty.read_line(), if child_stdin.is_some() => {
-                        match line {
-                            Ok(line) => {
-                                let mut data = line.to_vec();
-                                data.push(b'\n');
-                                let stdin = child_stdin.as_mut().unwrap();
-                                if stdin.write_all(&data).await.is_err() {
-                                    child_stdin = None;
-                                }
-                            }
-                            Err(_) => {
-                                // Session disconnected or no more input.
-                                // Drop stdin to signal EOF to the child.
+                // Session input → child stdin.
+                // Guard: only poll when stdin is open.
+                line = tty.read_line(), if child_stdin.is_some() => {
+                    match line {
+                        Ok(line) => {
+                            let mut data = line.to_vec();
+                            data.push(b'\n');
+                            let stdin = child_stdin.as_mut().unwrap();
+                            if stdin.write_all(&data).await.is_err() {
                                 child_stdin = None;
-                                gone = true;
                             }
+                        }
+                        Err(_) => {
+                            // Session disconnected or no more input.
+                            // Drop stdin to signal EOF to the child.
+                            child_stdin = None;
+                            gone = true;
                         }
                     }
                 }
             }
+        }
 
-            drop(child_stdin);
-            let waited = tokio::time::timeout(EXIT_GRACE, child.wait()).await;
-            if let Ok(Ok(status)) = waited
-                && !status.success()
-            {
-                let code = status.code().map_or("signal".into(), |c| c.to_string());
-                let _ = tty.send(&format!("Process exited: {code}\n")).await;
-            }
+        drop(child_stdin);
+        let waited = tokio::time::timeout(EXIT_GRACE, child.wait()).await;
+        if let Ok(Ok(status)) = waited
+            && !status.success()
+        {
+            let code = status.code().map_or("signal".into(), |c| c.to_string());
+            let _ = tty.send(&format!("Process exited: {code}\n")).await;
+        }
 
-            Some(Next::Node)
-        })
+        Some(Next::Node)
     }
 
     fn suspend(&mut self, _tty: &mut Tty) {

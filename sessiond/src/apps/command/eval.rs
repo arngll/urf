@@ -69,17 +69,18 @@ pub trait Bound: Sized + Send + 'static {
 }
 
 /// A bound set whose operations run on the stack, against a context.
+#[async_trait::async_trait]
 pub trait Commands: Bound {
     /// What the operations run against: the controller, or the
     /// handles the set needs.
     type Context: Send;
 
     /// Run, for what the call is worth and what it asks of the session.
-    fn run<'a>(
+    async fn run(
         self,
-        context: &'a mut Self::Context,
-        state: &'a mut State,
-    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>>;
+        context: &mut Self::Context,
+        state: &mut State,
+    ) -> Result<Evaluated, Diagnostic>;
 }
 
 /// What an operation reads of the call it is bound to.

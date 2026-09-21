@@ -12,8 +12,6 @@
 //! the session machinery reaches them only through the
 //! [`AppModes`](crate::apps::session::mode::AppModes) registry.
 
-use std::future::Future;
-use std::pin::Pin;
 
 use crate::apps::StoreHandles;
 use crate::apps::session::State;
@@ -25,6 +23,7 @@ use crate::mail::fbb::sid;
 
 use super::{Bbs, Caller, Collect, Collected, Composition, MAX_BODY_BYTES, TextUi};
 use crate::apps::node::Response;
+use async_trait::async_trait;
 
 // ── Factory ─────────────────────────────────────────────────────────
 
@@ -267,22 +266,17 @@ impl BbsMode {
     }
 }
 
+#[async_trait]
 impl Mode for BbsMode {
-    fn run<'a>(
-        &'a mut self,
-        tty: &'a mut Tty,
-        state: &'a mut State,
-    ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
-        Box::pin(async move {
-            if self.stage == Stage::Greeting {
-                self.stage = Stage::Offered;
-                if tty.send(&self.ui.welcome()).await.is_err() {
-                    return None;
-                }
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+        if self.stage == Stage::Greeting {
+            self.stage = Stage::Offered;
+            if tty.send(&self.ui.welcome()).await.is_err() {
+                return None;
             }
+        }
 
-            self.command_loop(tty, state).await
-        })
+        self.command_loop(tty, state).await
     }
 
     fn suspend(&mut self, _tty: &mut Tty) {

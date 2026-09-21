@@ -19,12 +19,13 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 
 use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
-use crate::apps::command::eval::{Bound, BoxFuture, Commands, Evaluated, Reads, Signature};
+use crate::apps::command::eval::{Bound, Commands, Evaluated, Reads, Signature};
 use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
 use crate::core::monitor::MonitorFrame;
 use crate::core::services::forward::ForwardHandle;
 use crate::types::station;
+use async_trait::async_trait;
 
 /// The sysop's commands, as definitions.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
@@ -112,63 +113,60 @@ impl Bound for SysopCommands {
     }
 }
 
+#[async_trait]
 impl Commands for SysopCommands {
     type Context = SysopHandles;
 
-    fn run<'a>(
+    async fn run(
         self,
-        context: &'a mut Self::Context,
-        _state: &'a mut State,
-    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
-        Box::pin(async move {
-            match self {
-                Self::ConnectText => {
-                    text(crate::apps::commands::cmd_ctext(context.config).format())
-                }
-                Self::MonitorToFile => {
-                    let enabled = toggle_mon_to_file(context);
-                    text(format!("Monitor to file: {}\n", if enabled { "ON" } else { "OFF" }))
-                }
-                Self::Maintenance => text(match &context.forward {
-                    Some(fwd) => match fwd.run_housekeeping().await {
-                        Ok(stats) => format!("Housekeeping complete: {stats}\n"),
-                        Err(e) => format!("Housekeeping error: {e}\n"),
-                    },
-                    None => "Housekeeping error: Mail disabled\n".to_owned(),
-                }),
-                Self::ForwardStats => text(if context.config.mail().is_some() {
-                    crate::apps::commands::cmd_fwdstat(context.config, &context.hadr).format()
-                } else {
-                    format!("{}\n", crate::apps::command::error::MailDisabled)
-                }),
-                Self::Say { which, text: said } => {
-                    let tellable = context.sessions.tellable();
-                    let Some((key, user)) = which
-                        .checked_sub(1)
-                        .and_then(|at| tellable.get(at))
-                        .map(|(key, user)| (*key, user.clone()))
-                    else {
-                        return text(format!("*** SEND: there is no session {which}\n"));
-                    };
-                    // A line of its own, so it does not land in the
-                    // middle of what they are typing, and named, so
-                    // they know who is talking to them.
-                    let notice = format!(
-                        "\n*** {}: {said}\n",
-                        context
-                            .config
-                            .station
-                            .id
-                            .as_ref()
-                            .map_or_else(|| "the node".to_owned(), ToString::to_string)
-                    );
-                    text(match context.sessions.tell(key, &notice).await {
-                        Some(true) => format!("Told {user}.\n"),
-                        Some(false) | None => format!("*** SEND: {user} has gone\n"),
-                    })
-                }
+        context: &mut Self::Context,
+        _state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
+        match self {
+            Self::ConnectText => text(crate::apps::commands::cmd_ctext(context.config).format()),
+            Self::MonitorToFile => {
+                let enabled = toggle_mon_to_file(context);
+                text(format!("Monitor to file: {}\n", if enabled { "ON" } else { "OFF" }))
             }
-        })
+            Self::Maintenance => text(match &context.forward {
+                Some(fwd) => match fwd.run_housekeeping().await {
+                    Ok(stats) => format!("Housekeeping complete: {stats}\n"),
+                    Err(e) => format!("Housekeeping error: {e}\n"),
+                },
+                None => "Housekeeping error: Mail disabled\n".to_owned(),
+            }),
+            Self::ForwardStats => text(if context.config.mail().is_some() {
+                crate::apps::commands::cmd_fwdstat(context.config, &context.hadr).format()
+            } else {
+                format!("{}\n", crate::apps::command::error::MailDisabled)
+            }),
+            Self::Say { which, text: said } => {
+                let tellable = context.sessions.tellable();
+                let Some((key, user)) = which
+                    .checked_sub(1)
+                    .and_then(|at| tellable.get(at))
+                    .map(|(key, user)| (*key, user.clone()))
+                else {
+                    return text(format!("*** SEND: there is no session {which}\n"));
+                };
+                // A line of its own, so it does not land in the
+                // middle of what they are typing, and named, so
+                // they know who is talking to them.
+                let notice = format!(
+                    "\n*** {}: {said}\n",
+                    context
+                        .config
+                        .station
+                        .id
+                        .as_ref()
+                        .map_or_else(|| "the node".to_owned(), ToString::to_string)
+                );
+                text(match context.sessions.tell(key, &notice).await {
+                    Some(true) => format!("Told {user}.\n"),
+                    Some(false) | None => format!("*** SEND: {user} has gone\n"),
+                })
+            }
+        }
     }
 }
 

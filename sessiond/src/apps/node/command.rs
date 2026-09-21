@@ -524,7 +524,7 @@ fn format_category(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::apps::command::eval::{Bound, BoxFuture, Commands, Reads, Signature};
+    use crate::apps::command::eval::{Bound, Commands, Reads, Signature};
     use crate::types::station;
 
     use super::super::definitions_parser::DefinitionsParser;
@@ -588,22 +588,22 @@ mod tests {
         }
     }
 
+    #[async_trait]
     impl Commands for InfoSet {
         type Context = ();
 
-        fn run<'a>(
+        async fn run(
             self,
-            _context: &'a mut Self::Context,
-            state: &'a mut session::State,
-        ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
-            let result = Ok(match self {
+            _context: &mut Self::Context,
+            state: &mut session::State,
+        ) -> Result<Evaluated, Diagnostic> {
+            Ok(match self {
                 Self::Me => Evaluated::value(Value::Station(state.id.clone())),
                 Self::Version => Evaluated::value(Value::Word("v1.0".into())),
                 Self::Bye => Evaluated::then(Control::Exit),
                 Self::Pick(which) => Evaluated::value(Value::Command(which.to_ascii_uppercase())),
                 Self::Count => Evaluated::value(Value::Int(3)),
-            });
-            Box::pin(async move { result })
+            })
         }
     }
 
@@ -638,15 +638,16 @@ mod tests {
         }
     }
 
+    #[async_trait]
     impl Commands for MailSet {
         type Context = ();
 
-        fn run<'a>(
+        async fn run(
             self,
-            _context: &'a mut Self::Context,
-            _state: &'a mut session::State,
-        ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
-            let result = Ok(match self {
+            _context: &mut Self::Context,
+            _state: &mut session::State,
+        ) -> Result<Evaluated, Diagnostic> {
+            Ok(match self {
                 Self::List { range, from } => {
                     let from = from.map_or("-".to_string(), |v| v.to_string());
                     Evaluated::value(Value::Text(format!("list {range} from {from}")))
@@ -657,8 +658,7 @@ mod tests {
                 Self::Send { to, subject } => {
                     Evaluated::value(Value::Word(format!("to {to}: {subject}")))
                 }
-            });
-            Box::pin(async move { result })
+            })
         }
     }
 

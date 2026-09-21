@@ -21,8 +21,6 @@
 //!    user exits (`/B`), the remote disconnects, or the session
 //!    times out.
 
-use std::future::Future;
-use std::pin::Pin;
 
 use crate::core::sessions::SessionEvent;
 use crate::protocol::transport::{Close, Reason, Reset};
@@ -32,6 +30,7 @@ use crate::apps::session::State;
 use crate::apps::tty::Tty;
 
 use super::{Mode, Next};
+use async_trait::async_trait;
 
 /// Command from GatewayMode to the L4 session bridge.
 ///
@@ -244,22 +243,17 @@ fn was_reset(reset: &Reset) -> String {
     format!("Reset {reset}\n")
 }
 
+#[async_trait]
 impl Mode for GatewayMode {
-    fn run<'a>(
-        &'a mut self,
-        tty: &'a mut Tty,
-        state: &'a mut State,
-    ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
-        Box::pin(async move {
-            if let Err(transition) = self.setup(tty, state).await {
-                log::debug!("gateway run: setup returned Err({transition:?})");
-                return transition;
-            }
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+        if let Err(transition) = self.setup(tty, state).await {
+            log::debug!("gateway run: setup returned Err({transition:?})");
+            return transition;
+        }
 
-            let result = self.relay(tty, state).await;
-            log::debug!("gateway run: relay returned {result:?}");
-            result
-        })
+        let result = self.relay(tty, state).await;
+        log::debug!("gateway run: relay returned {result:?}");
+        result
     }
 
     fn suspend(&mut self, _tty: &mut Tty) {
