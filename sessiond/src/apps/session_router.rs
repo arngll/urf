@@ -659,6 +659,7 @@ mod terminal_tests {
                 &stores.messages,
                 &stores.profiles,
                 &stores.wp,
+                &stores.hadr,
             )),
             bbs_config: crate::mail::BbsConfig::from_station_config(ts.config),
 

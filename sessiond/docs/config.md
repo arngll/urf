@@ -406,10 +406,8 @@ and its listeners.  Present, the BBS runs.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.bbs.autofwd.enabled` | bool | `#false` | Choose routes from observed forwarding. |
-| `services.bbs.autofwd.reselect_interval` | duration | `"1h"` | How often to choose again. |
-| `services.bbs.autofwd.persist` | bool | `#false` | Keep the choices across restarts. |
-| `services.bbs.autofwd.file` | path | `""` | Where to keep them. |
+| `services.bbs.autofwd.enabled` | bool | `#false` | Choose among equally good partners from observed forwarding. |
+| `services.bbs.autofwd.reselect_interval` | duration | `"1h"` | How long a choice stands before it is made again. |
 
 ### `services.aprs`
 

@@ -177,7 +177,7 @@ impl ForwardEngine {
         wp: Option<&wp::Handle>,
         store: &message_store::Handle,
     ) -> Result<(), StoreError> {
-        let remote_ids = self.routes.for_message(msg, wp, None);
+        let remote_ids = self.routes.for_message(msg, wp, None, None);
         if !remote_ids.is_empty() {
             store.enqueue_for_remotes(msg.id, remote_ids)?;
         }
@@ -190,9 +190,10 @@ impl ForwardEngine {
         msg: &message::Header,
         wp: Option<&wp::Handle>,
         profiles: Option<&profile::Handle>,
+        history: Option<&dyn routing::History>,
         store: &message_store::Handle,
     ) -> Result<Vec<station::Id>, StoreError> {
-        let remote_ids = self.routes.for_message(msg, wp, profiles);
+        let remote_ids = self.routes.for_message(msg, wp, profiles, history);
         // Queued and marked together, even where it is for nobody: a
         // message considered and found local is as done as one queued,
         // and either way the scan must not weigh it again.
@@ -874,7 +875,7 @@ mod tests {
         let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
         let queued: Vec<station::Id> =
-            engine.route_new_message_with_profiles(&msg, None, None, &store).unwrap();
+            engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
 
         assert_eq!(queued, vec![id("W1AW")]);
         assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![msg_id]);

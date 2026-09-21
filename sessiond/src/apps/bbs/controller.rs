@@ -631,10 +631,11 @@ pub(crate) mod tests_support {
         let messages = message_store::Handle::open(memory).unwrap();
         let profiles = profile::Handle::open(memory).unwrap();
         let wp = crate::store::wp::Handle::open(memory, false).unwrap();
+        let hadr = hadr();
         let identity: std::sync::Arc<dyn crate::identity::Identity> = std::sync::Arc::new(
             crate::identity::Local::new(crate::identity::store::Handle::in_memory()).unwrap(),
         );
-        let forward = forward_for(&messages, &profiles, &wp);
+        let forward = forward_for(&messages, &profiles, &wp, &hadr);
         let bbs = Bbs::new(
             station::Callsign::of(call).unwrap(),
             sysop,
@@ -648,10 +649,15 @@ pub(crate) mod tests_support {
         TestBbs { bbs, messages, identity }
     }
 
+    pub(crate) fn hadr() -> crate::store::hadr::Handle {
+        crate::store::hadr::Handle::open(std::path::Path::new(":memory:")).unwrap()
+    }
+
     pub(crate) fn forward_for(
         messages: &message_store::Handle,
         profiles: &profile::Handle,
         wp: &crate::store::wp::Handle,
+        hadr: &crate::store::hadr::Handle,
     ) -> ForwardHandle {
         let remote = crate::types::config::ForwardRemoteConfig {
             id: Some(crate::types::station::Id::try_from("W1AW").unwrap()),
@@ -665,6 +671,8 @@ pub(crate) mod tests_support {
             messages.clone(),
             profiles.clone(),
             wp.clone(),
+            hadr.clone(),
+            crate::types::config::AutofwdConfig::default(),
             None,
             std::sync::Arc::new(crate::core::transport::Unattached),
             crate::types::station::Id::try_from("N7LEM").unwrap(),
@@ -1040,7 +1048,7 @@ mod tests {
     #[tokio::test]
     async fn a_message_stored_behind_the_forward_task_is_routed_on_the_next_scan() {
         let (messages, profiles, wp) = test_stores();
-        let forward = tests_support::forward_for(&messages, &profiles, &wp);
+        let forward = tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr());
         let partner = crate::types::station::Id::try_from("W1AW").unwrap();
 
         // Straight into the store, as any other producer might, with
@@ -1305,7 +1313,7 @@ mod tests {
         known("N7LEM", "W1AW.CT.USA.NOAM", "98101");
         known("VK2DOT", "VK2AAA.NSW.AUS.OC", "2000");
 
-        let forward = tests_support::forward_for(&messages, &profiles, &wp);
+        let forward = tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr());
         let bbs = Bbs::new(
             who("K1ABC"),
             false,
@@ -1353,7 +1361,7 @@ mod tests {
     async fn the_directory_answers_from_profiles_before_the_white_pages() {
         use crate::store::Query;
         let (messages, profiles, wp) = test_stores();
-        let forward = tests_support::forward_for(&messages, &profiles, &wp);
+        let forward = tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr());
         let bbs = Bbs::new(
             who("K1ABC"),
             false,

@@ -760,7 +760,12 @@ mod tests {
             messages.clone(),
             profiles.clone(),
             wp.clone(),
-            controller::tests_support::forward_for(&messages, &profiles, &wp),
+            controller::tests_support::forward_for(
+                &messages,
+                &profiles,
+                &wp,
+                &controller::tests_support::hadr(),
+            ),
             make_bbs_config(),
         );
         let mut ui = TextUi::new(bbs, Caller::User);
@@ -871,7 +876,12 @@ mod tests {
             messages.clone(),
             profiles.clone(),
             wp.clone(),
-            controller::tests_support::forward_for(&messages, &profiles, &wp),
+            controller::tests_support::forward_for(
+                &messages,
+                &profiles,
+                &wp,
+                &controller::tests_support::hadr(),
+            ),
             make_bbs_config(),
         );
         assert_eq!(
@@ -892,7 +902,12 @@ mod tests {
             messages.clone(),
             profiles.clone(),
             wp.clone(),
-            controller::tests_support::forward_for(&messages, &profiles, &wp),
+            controller::tests_support::forward_for(
+                &messages,
+                &profiles,
+                &wp,
+                &controller::tests_support::hadr(),
+            ),
             make_bbs_config(),
         );
         let offer = crate::mail::fbb::sid::parse_sid("[noded-0.1.0-FHB12$]").unwrap();

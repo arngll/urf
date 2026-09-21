@@ -6,6 +6,7 @@ use bytes::{Bytes, BytesMut};
 use tokio::time::Duration;
 use tokio_util::codec::Decoder;
 
+use super::session::Ledger;
 use crate::core::services::forward::ForwardHandle;
 use crate::core::transport::{Connector, Endpoint};
 use crate::mail::abtp::Outbound;
@@ -31,20 +32,30 @@ pub async fn run_abtp_session(
     tx_queue: Vec<TxEntry>,
 ) {
     let dst = endpoint.to_string();
+    let mut ledger = Ledger::open(&tx_queue);
     log::info!("ABTP[{remote}]: connecting to {dst} ({} messages queued)", tx_queue.len());
     let adapter = match connector.connect(endpoint).await {
         Ok(established) => established.adapter,
         Err(e) => {
             log::warn!("ABTP[{remote}]: connect to {dst} failed: {e}");
+            ledger.close(&fwd, &remote, false).await;
             return;
         }
     };
     let caller = Caller::new(&my_id, password.as_str());
-    match session(&fwd, &remote, caller, tx_queue, adapter.as_ref()).await {
-        Ok(()) => log::info!("ABTP[{remote}]: session with {dst} complete"),
-        Err(e) => log::warn!("ABTP[{remote}]: {e}"),
-    }
+    let complete =
+        match session(&fwd, &remote, caller, tx_queue, adapter.as_ref(), &mut ledger).await {
+            Ok(()) => {
+                log::info!("ABTP[{remote}]: session with {dst} complete");
+                true
+            }
+            Err(e) => {
+                log::warn!("ABTP[{remote}]: {e}");
+                false
+            }
+        };
     adapter.disconnect();
+    ledger.close(&fwd, &remote, complete).await;
 }
 
 async fn session(
@@ -53,12 +64,13 @@ async fn session(
     caller: Caller,
     tx_queue: Vec<TxEntry>,
     l4: &dyn Adapter,
+    ledger: &mut Ledger,
 ) -> Result<(), String> {
     let mut frames = Frames::default();
     let key = identify(caller, &mut frames, l4)
         .await
         .map_err(|e| format!("the handshake failed: {e}"))?;
-    exchange(fwd, remote, Outbound::new(*key.as_bytes(), tx_queue), &mut frames, l4).await
+    exchange(fwd, remote, Outbound::new(*key.as_bytes(), tx_queue), &mut frames, l4, ledger).await
 }
 
 async fn identify(
@@ -80,9 +92,10 @@ async fn exchange(
     mut outbound: Outbound,
     frames: &mut Frames,
     l4: &dyn Adapter,
+    ledger: &mut Ledger,
 ) -> Result<(), String> {
     let steps = outbound.start().map_err(|e| e.to_string())?;
-    if perform(fwd, remote, l4, steps).await? {
+    if perform(fwd, remote, l4, steps, ledger).await? {
         return Ok(());
     }
     loop {
@@ -94,7 +107,7 @@ async fn exchange(
             }
         };
         let steps = outbound.on_frame(&frame).map_err(|e| e.to_string())?;
-        if perform(fwd, remote, l4, steps).await? {
+        if perform(fwd, remote, l4, steps, ledger).await? {
             return Ok(());
         }
     }
@@ -109,12 +122,14 @@ async fn perform(
     remote: &station::Id,
     l4: &dyn Adapter,
     steps: Vec<Step>,
+    ledger: &mut Ledger,
 ) -> Result<bool, String> {
     for step in steps {
         match step {
             Step::Send(frame) => send(l4, frame).await?,
             Step::MarkForwarded(msg_id) => {
                 log::info!("ABTP[{remote}]: message #{msg_id} acknowledged");
+                ledger.taken(msg_id);
                 fwd.confirm_sent(msg_id, remote.clone()).await.map_err(|e| e.to_string())?;
             }
             Step::Refused { msg_id, reason } => {
@@ -288,7 +303,9 @@ mod tests {
         let (fwd, confirmed) = recording_forward();
         let queue = vec![entry(1, b"first"), entry(2, b"second")];
 
-        session(&fwd, &id("VK2DOT"), n7lem_with("s3cret"), queue, &near).await.unwrap();
+        session(&fwd, &id("VK2DOT"), n7lem_with("s3cret"), queue, &near, &mut Ledger::open(&[]))
+            .await
+            .unwrap();
         near.disconnect();
         drop(fwd);
 
@@ -305,10 +322,16 @@ mod tests {
         let partner = partner(far, "s3cret", Ok(()));
         let (fwd, confirmed) = recording_forward();
 
-        let err =
-            session(&fwd, &id("VK2DOT"), n7lem_with("wrong"), vec![entry(1, b"first")], &near)
-                .await
-                .unwrap_err();
+        let err = session(
+            &fwd,
+            &id("VK2DOT"),
+            n7lem_with("wrong"),
+            vec![entry(1, b"first")],
+            &near,
+            &mut Ledger::open(&[]),
+        )
+        .await
+        .unwrap_err();
         near.disconnect();
         drop(fwd);
 
@@ -323,9 +346,16 @@ mod tests {
         let partner = partner(far, "s3cret", Err("no room".into()));
         let (fwd, confirmed) = recording_forward();
 
-        session(&fwd, &id("VK2DOT"), n7lem_with("s3cret"), vec![entry(1, b"first")], &near)
-            .await
-            .unwrap();
+        session(
+            &fwd,
+            &id("VK2DOT"),
+            n7lem_with("s3cret"),
+            vec![entry(1, b"first")],
+            &near,
+            &mut Ledger::open(&[]),
+        )
+        .await
+        .unwrap();
         near.disconnect();
         drop(fwd);
 
@@ -342,10 +372,16 @@ mod tests {
             far.disconnect();
         });
 
-        let err =
-            session(&fwd, &id("VK2DOT"), n7lem_with("s3cret"), vec![entry(1, b"first")], &near)
-                .await
-                .unwrap_err();
+        let err = session(
+            &fwd,
+            &id("VK2DOT"),
+            n7lem_with("s3cret"),
+            vec![entry(1, b"first")],
+            &near,
+            &mut Ledger::open(&[]),
+        )
+        .await
+        .unwrap_err();
         drop(fwd);
 
         assert_eq!(err, "the handshake failed: the partner hung up");
@@ -372,10 +408,16 @@ mod tests {
             far.disconnect();
         });
 
-        let err =
-            session(&fwd, &id("VK2DOT"), n7lem_with("s3cret"), vec![entry(1, b"first")], &near)
-                .await
-                .unwrap_err();
+        let err = session(
+            &fwd,
+            &id("VK2DOT"),
+            n7lem_with("s3cret"),
+            vec![entry(1, b"first")],
+            &near,
+            &mut Ledger::open(&[]),
+        )
+        .await
+        .unwrap_err();
         drop(fwd);
 
         assert_eq!(err, "the partner hung up with 1 message(s) unanswered");
@@ -389,10 +431,16 @@ mod tests {
         let (fwd, _confirmed) = recording_forward();
         let t0 = tokio::time::Instant::now();
 
-        let err =
-            session(&fwd, &id("VK2DOT"), n7lem_with("s3cret"), vec![entry(1, b"first")], &near)
-                .await
-                .unwrap_err();
+        let err = session(
+            &fwd,
+            &id("VK2DOT"),
+            n7lem_with("s3cret"),
+            vec![entry(1, b"first")],
+            &near,
+            &mut Ledger::open(&[]),
+        )
+        .await
+        .unwrap_err();
 
         assert_eq!(err, "the handshake failed: no answer from the partner in 300s");
         assert_eq!(t0.elapsed(), ANSWER_WAIT);
@@ -405,7 +453,9 @@ mod tests {
         let partner = partner(far, "s3cret", Ok(()));
         let (fwd, _confirmed) = recording_forward();
 
-        session(&fwd, &id("VK2DOT"), n7lem_with("s3cret"), vec![], &near).await.unwrap();
+        session(&fwd, &id("VK2DOT"), n7lem_with("s3cret"), vec![], &near, &mut Ledger::open(&[]))
+            .await
+            .unwrap();
         near.disconnect();
 
         assert_eq!(partner.await.unwrap(), Vec::<Vec<u8>>::new());

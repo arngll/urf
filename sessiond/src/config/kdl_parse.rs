@@ -622,8 +622,6 @@ fn parse_autofwd_config(doc: &KdlDocument) -> Result<config::AutofwdConfig, Conf
     if let Some(interval) = kdl_duration(doc, "reselect_interval")? {
         cfg.reselect_interval = interval;
     }
-    set_bool!(doc, cfg, persist);
-    set_str!(doc, cfg, file);
     Ok(cfg)
 }
 

@@ -12,7 +12,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use crate::types::fwd_history::{DestinationHistory, PartnerStats};
+use crate::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use crate::types::station;
 use jiff::{SignedDuration, Timestamp};
 use log::error;
@@ -31,6 +31,8 @@ const MIN_SUCCESS_RATE: f64 = 0.5;
 const EWMA_ALPHA_NEW: f64 = 0.1;
 
 /// Default staleness threshold for discarding old HADR entries.
+pub const STALE_AFTER: SignedDuration = SignedDuration::from_hours(30 * 24);
+
 /// Handle to the SQLite HADR store.
 #[derive(Clone)]
 pub struct Handle {
@@ -51,15 +53,13 @@ impl Handle {
         &self,
         dst: &str,
         partner: &station::Id,
-        success: bool,
-        rtt: Duration,
-        bytes: u64,
+        outcome: Outcome,
         now: Timestamp,
     ) -> Result<(), StoreError> {
         let dst = dst.to_string();
         let partner = partner.to_string();
         let now_ts = now.as_second();
-        self.db.call(move |conn| do_record_fwd(conn, &dst, &partner, success, rtt, bytes, now_ts))
+        self.db.call(move |conn| do_record_fwd(conn, &dst, &partner, outcome, now_ts))
     }
 
     /// Update the hop count for a destination/partner pair.
@@ -104,14 +104,12 @@ impl Handle {
         &self,
         dst: &str,
         now: Timestamp,
+        reselect: Duration,
     ) -> Result<Option<station::Id>, StoreError> {
         let dst = dst.to_string();
         let now_ts = now.as_second();
-        let call = self.db.call(move |conn| do_select_partner(conn, &dst, now_ts))?;
-        match call {
-            Some(c) => Ok(station::Id::parse(&c).ok()),
-            None => Ok(None),
-        }
+        let reselect_secs = i64::try_from(reselect.as_secs()).unwrap_or(i64::MAX);
+        self.db.call(move |conn| do_select_partner(conn, &dst, now_ts, reselect_secs))
     }
 
     /// Return the number of tracked destinations.
@@ -138,12 +136,14 @@ fn do_record_fwd(
     conn: &Connection,
     dst: &str,
     partner: &str,
-    success: bool,
-    rtt: Duration,
-    bytes: u64,
+    outcome: Outcome,
     now: i64,
 ) -> Result<(), StoreError> {
-    let rtt_ms = rtt.as_millis() as i64;
+    let rtt_ms = outcome.rtt().as_millis() as i64;
+    let (success, bytes) = match outcome {
+        Outcome::Delivered { bytes, .. } => (true, bytes),
+        Outcome::Failed { .. } => (false, 0),
+    };
 
     let existing: Option<(i64, i64, i64, i64)> = conn
         .query_row(
@@ -207,8 +207,13 @@ fn do_discard_stale(conn: &Connection, now: i64, stale_secs: i64) -> Result<(), 
     Ok(())
 }
 
-fn do_select_partner(conn: &Connection, dst: &str, now: i64) -> Result<Option<String>, StoreError> {
-    // Check if we already have a selected partner.
+fn do_select_partner(
+    conn: &Connection,
+    dst: &str,
+    now: i64,
+    reselect_secs: i64,
+) -> Result<Option<station::Id>, StoreError> {
+    // A choice already made stands until it is due to be made again.
     let meta: Option<(String, i64)> = conn
         .query_row(
             "SELECT selected_partner, last_auto_select FROM destination_meta WHERE dst = ?1",
@@ -217,10 +222,11 @@ fn do_select_partner(conn: &Connection, dst: &str, now: i64) -> Result<Option<St
         )
         .optional()?;
 
-    if let Some((ref selected, _)) = meta
-        && !selected.is_empty()
+    if let Some((selected, chosen_at)) = meta
+        && now - chosen_at < reselect_secs
+        && let Ok(id) = station::Id::parse(&selected)
     {
-        return Ok(Some(selected.clone()));
+        return Ok(Some(id));
     }
 
     // Score all partners: score = (avg_rtt + hops * 100) / success_rate (lower is better).
@@ -264,6 +270,11 @@ fn do_select_partner(conn: &Connection, dst: &str, now: i64) -> Result<Option<St
     let Some(selected) = best.map(|(call, _, _)| call) else {
         return Ok(None);
     };
+    let id = station::Id::parse(&selected).map_err(|e| {
+        StoreError::Database(crate::store::error::corrupt(format!(
+            "partner_stats.partner_call {selected:?}: {e}"
+        )))
+    })?;
 
     // Store selection.
     conn.execute(
@@ -272,7 +283,7 @@ fn do_select_partner(conn: &Connection, dst: &str, now: i64) -> Result<Option<St
         params![dst, selected, now],
     )?;
 
-    Ok(Some(selected))
+    Ok(Some(id))
 }
 
 fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreError> {
@@ -285,42 +296,42 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
              ORDER BY m.dst, p.partner_call",
     )?;
 
-    type JoinedRow = (
-        String,         // dst
-        String,         // selected_partner
-        i64,            // last_auto_select
-        Option<String>, // partner_call
-        Option<i64>,    // last_rtt_ms
-        Option<i64>,    // avg_rtt_ms
-        Option<i64>,    // last_attempt
-        Option<i64>,    // success_count
-        Option<i64>,    // fail_count
-        Option<i64>,    // total_bytes
-        Option<i64>,    // hops
-        Option<i64>,    // last_updated
-    );
+    struct Row {
+        dst: String,
+        selected_partner: String,
+        last_auto_select: i64,
+        partner_call: Option<String>,
+        last_rtt: Option<i64>,
+        avg_rtt: Option<i64>,
+        last_attempt: Option<i64>,
+        succ: Option<i64>,
+        fail: Option<i64>,
+        bytes: Option<i64>,
+        hops: Option<i64>,
+        updated: Option<i64>,
+    }
 
-    let rows: Vec<JoinedRow> = stmt
+    let rows: Vec<Row> = stmt
         .query_map([], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
-                row.get(7)?,
-                row.get(8)?,
-                row.get(9)?,
-                row.get(10)?,
-                row.get(11)?,
-            ))
+            Ok(Row {
+                dst: row.get(0)?,
+                selected_partner: row.get(1)?,
+                last_auto_select: row.get(2)?,
+                partner_call: row.get(3)?,
+                last_rtt: row.get(4)?,
+                avg_rtt: row.get(5)?,
+                last_attempt: row.get(6)?,
+                succ: row.get(7)?,
+                fail: row.get(8)?,
+                bytes: row.get(9)?,
+                hops: row.get(10)?,
+                updated: row.get(11)?,
+            })
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut result: Vec<DestinationHistory> = Vec::new();
-    for (
+    for Row {
         dst,
         selected_partner,
         last_auto_select,
@@ -333,7 +344,7 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
         bytes,
         hops,
         updated,
-    ) in rows
+    } in rows
     {
         // Start a new destination group when the dst changes.
         if result.last().is_none_or(|d| d.dst != dst) {
@@ -389,6 +400,8 @@ mod tests {
     use super::*;
     use crate::types::station;
 
+    const RESELECT: Duration = Duration::from_secs(3600);
+
     fn open_store() -> Handle {
         Handle::open(Path::new(":memory:")).unwrap()
     }
@@ -407,14 +420,19 @@ mod tests {
     fn empty_store() {
         let store = open_store();
         assert_eq!(store.destination_count().unwrap(), 0);
-        assert!(store.select_partner("N7LEM", ts(1000)).unwrap().is_none());
+        assert!(store.select_partner("N7LEM", ts(1000), RESELECT).unwrap().is_none());
     }
 
     #[test]
     fn record_fwd_creates_entry() {
         let store = open_store();
         store
-            .record_fwd("N7LEM", &partner("W1AW"), true, Duration::from_millis(500), 1024, ts(1000))
+            .record_fwd(
+                "N7LEM",
+                &partner("W1AW"),
+                Outcome::Delivered { rtt: Duration::from_millis(500), bytes: 1024 },
+                ts(1000),
+            )
             .unwrap();
         assert_eq!(store.destination_count().unwrap(), 1);
     }
@@ -423,10 +441,20 @@ mod tests {
     fn multiple_destinations() {
         let store = open_store();
         store
-            .record_fwd("N7LEM", &partner("W1AW"), true, Duration::from_millis(100), 100, ts(1000))
+            .record_fwd(
+                "N7LEM",
+                &partner("W1AW"),
+                Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                ts(1000),
+            )
             .unwrap();
         store
-            .record_fwd("VK2DOT", &partner("W1AW"), true, Duration::from_millis(200), 200, ts(1001))
+            .record_fwd(
+                "VK2DOT",
+                &partner("W1AW"),
+                Outcome::Delivered { rtt: Duration::from_millis(200), bytes: 200 },
+                ts(1001),
+            )
             .unwrap();
         assert_eq!(store.destination_count().unwrap(), 2);
     }
@@ -439,11 +467,25 @@ mod tests {
         let p = partner("W1AW");
 
         // First sample: avg_rtt = 1000 ms (initial value, no smoothing).
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(1000), 100, ts(1000)).unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(1000), bytes: 100 },
+                ts(1000),
+            )
+            .unwrap();
 
         // Second sample: 500 ms.
         // EWMA: 1000 * 0.9 + 500 * 0.1 = 900 + 50 = 950.
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(500), 100, ts(1001)).unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(500), bytes: 100 },
+                ts(1001),
+            )
+            .unwrap();
 
         let dests = store.destinations().unwrap();
         assert_eq!(dests.len(), 1);
@@ -458,13 +500,34 @@ mod tests {
         let p = partner("W1AW");
 
         // Initial: 1000 ms.
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(1000), 100, ts(100)).unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(1000), bytes: 100 },
+                ts(100),
+            )
+            .unwrap();
 
         // After 500: 1000 * 0.9 + 500 * 0.1 = 950.
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(500), 100, ts(101)).unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(500), bytes: 100 },
+                ts(101),
+            )
+            .unwrap();
 
         // After 200: 950 * 0.9 + 200 * 0.1 = 855 + 20 = 875.
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(200), 100, ts(102)).unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(200), bytes: 100 },
+                ts(102),
+            )
+            .unwrap();
 
         let dests = store.destinations().unwrap();
         assert_eq!(dests[0].partners[0].avg_rtt.as_millis(), 875);
@@ -476,9 +539,25 @@ mod tests {
     fn success_and_failure_counts() {
         let store = open_store();
         let p = partner("W1AW");
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(100), 100, ts(100)).unwrap();
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(100), 100, ts(101)).unwrap();
-        store.record_fwd("N7LEM", &p, false, Duration::from_millis(100), 0, ts(102)).unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                ts(100),
+            )
+            .unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                ts(101),
+            )
+            .unwrap();
+        store
+            .record_fwd("N7LEM", &p, Outcome::Failed { rtt: Duration::from_millis(100) }, ts(102))
+            .unwrap();
 
         let dests = store.destinations().unwrap();
         assert_eq!(dests[0].partners[0].success_count, 2);
@@ -489,8 +568,22 @@ mod tests {
     fn total_bytes_accumulated() {
         let store = open_store();
         let p = partner("W1AW");
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(100), 500, ts(100)).unwrap();
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(100), 300, ts(101)).unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 500 },
+                ts(100),
+            )
+            .unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 300 },
+                ts(101),
+            )
+            .unwrap();
 
         let dests = store.destinations().unwrap();
         assert_eq!(dests[0].partners[0].total_bytes, 800);
@@ -504,9 +597,16 @@ mod tests {
         let p = partner("W1AW");
 
         // Only 1 success — below MIN_SUCCESSES (2).
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(100), 100, ts(100)).unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                ts(100),
+            )
+            .unwrap();
 
-        assert!(store.select_partner("N7LEM", ts(200)).unwrap().is_none());
+        assert!(store.select_partner("N7LEM", ts(200), RESELECT).unwrap().is_none());
     }
 
     #[test]
@@ -514,10 +614,24 @@ mod tests {
         let store = open_store();
         let p = partner("W1AW");
 
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(100), 100, ts(100)).unwrap();
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(100), 100, ts(101)).unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                ts(100),
+            )
+            .unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                ts(101),
+            )
+            .unwrap();
 
-        let selected = store.select_partner("N7LEM", ts(200)).unwrap();
+        let selected = store.select_partner("N7LEM", ts(200), RESELECT).unwrap();
         assert_eq!(selected, Some(partner("W1AW")));
     }
 
@@ -530,18 +644,28 @@ mod tests {
         // Fast partner: 100 ms RTT.
         for i in 0..3 {
             store
-                .record_fwd("N7LEM", &fast, true, Duration::from_millis(100), 100, ts(100 + i))
+                .record_fwd(
+                    "N7LEM",
+                    &fast,
+                    Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                    ts(100 + i),
+                )
                 .unwrap();
         }
 
         // Slow partner: 1000 ms RTT.
         for i in 0..3 {
             store
-                .record_fwd("N7LEM", &slow, true, Duration::from_millis(1000), 100, ts(200 + i))
+                .record_fwd(
+                    "N7LEM",
+                    &slow,
+                    Outcome::Delivered { rtt: Duration::from_millis(1000), bytes: 100 },
+                    ts(200 + i),
+                )
                 .unwrap();
         }
 
-        let selected = store.select_partner("N7LEM", ts(300)).unwrap();
+        let selected = store.select_partner("N7LEM", ts(300), RESELECT).unwrap();
         assert_eq!(selected, Some(partner("FAST")));
     }
 
@@ -551,13 +675,33 @@ mod tests {
         let p = partner("FLAKY");
 
         // 2 successes, 3 failures = 40% success rate < MIN_SUCCESS_RATE (50%).
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(100), 100, ts(100)).unwrap();
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(100), 100, ts(101)).unwrap();
-        store.record_fwd("N7LEM", &p, false, Duration::from_millis(100), 0, ts(102)).unwrap();
-        store.record_fwd("N7LEM", &p, false, Duration::from_millis(100), 0, ts(103)).unwrap();
-        store.record_fwd("N7LEM", &p, false, Duration::from_millis(100), 0, ts(104)).unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                ts(100),
+            )
+            .unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                ts(101),
+            )
+            .unwrap();
+        store
+            .record_fwd("N7LEM", &p, Outcome::Failed { rtt: Duration::from_millis(100) }, ts(102))
+            .unwrap();
+        store
+            .record_fwd("N7LEM", &p, Outcome::Failed { rtt: Duration::from_millis(100) }, ts(103))
+            .unwrap();
+        store
+            .record_fwd("N7LEM", &p, Outcome::Failed { rtt: Duration::from_millis(100) }, ts(104))
+            .unwrap();
 
-        assert!(store.select_partner("N7LEM", ts(200)).unwrap().is_none());
+        assert!(store.select_partner("N7LEM", ts(200), RESELECT).unwrap().is_none());
     }
 
     #[test]
@@ -566,15 +710,48 @@ mod tests {
         let p = partner("W1AW");
         for i in 0..3 {
             store
-                .record_fwd("N7LEM", &p, true, Duration::from_millis(100), 100, ts(100 + i))
+                .record_fwd(
+                    "N7LEM",
+                    &p,
+                    Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                    ts(100 + i),
+                )
                 .unwrap();
         }
 
         // First call selects and caches.
-        let sel1 = store.select_partner("N7LEM", ts(200)).unwrap();
+        let sel1 = store.select_partner("N7LEM", ts(200), RESELECT).unwrap();
         // Second call returns cached.
-        let sel2 = store.select_partner("N7LEM", ts(201)).unwrap();
+        let sel2 = store.select_partner("N7LEM", ts(201), RESELECT).unwrap();
         assert_eq!(sel1, sel2);
+    }
+
+    #[test]
+    fn a_choice_stands_for_the_reselect_interval_and_is_then_made_again() {
+        let store = open_store();
+        let (w1aw, k1abc) = (partner("W1AW"), partner("K1ABC"));
+        let delivered = Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 };
+        for i in 0..3 {
+            store.record_fwd("N7LEM", &w1aw, delivered, ts(100 + i)).unwrap();
+        }
+        assert_eq!(store.select_partner("N7LEM", ts(200), RESELECT).unwrap(), Some(w1aw.clone()));
+
+        for i in 0..3 {
+            store
+                .record_fwd("N7LEM", &w1aw, Outcome::Failed { rtt: Duration::ZERO }, ts(300 + i))
+                .unwrap();
+            store.record_fwd("N7LEM", &k1abc, delivered, ts(300 + i)).unwrap();
+        }
+        assert_eq!(
+            store.select_partner("N7LEM", ts(400), RESELECT).unwrap(),
+            Some(w1aw),
+            "the choice stands while it is fresh"
+        );
+        assert_eq!(
+            store.select_partner("N7LEM", ts(200 + 3600), RESELECT).unwrap(),
+            Some(k1abc),
+            "and is made again from what the sessions taught"
+        );
     }
 
     // ── invalidate ───────────────────────────────────────────
@@ -585,15 +762,20 @@ mod tests {
         let p = partner("W1AW");
         for i in 0..3 {
             store
-                .record_fwd("N7LEM", &p, true, Duration::from_millis(100), 100, ts(100 + i))
+                .record_fwd(
+                    "N7LEM",
+                    &p,
+                    Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                    ts(100 + i),
+                )
                 .unwrap();
         }
 
-        store.select_partner("N7LEM", ts(200)).unwrap();
+        store.select_partner("N7LEM", ts(200), RESELECT).unwrap();
         store.invalidate("N7LEM").unwrap();
 
         // After invalidate, selection should re-run (still picks W1AW since it's the only partner).
-        let sel = store.select_partner("N7LEM", ts(300)).unwrap();
+        let sel = store.select_partner("N7LEM", ts(300), RESELECT).unwrap();
         assert_eq!(sel, Some(partner("W1AW")));
     }
 
@@ -603,7 +785,14 @@ mod tests {
     fn update_hops() {
         let store = open_store();
         let p = partner("W1AW");
-        store.record_fwd("N7LEM", &p, true, Duration::from_millis(100), 100, ts(100)).unwrap();
+        store
+            .record_fwd(
+                "N7LEM",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                ts(100),
+            )
+            .unwrap();
 
         store.update_hops("N7LEM", &p, 3).unwrap();
 
@@ -620,10 +809,20 @@ mod tests {
         // Same RTT (100 ms), but different hop counts.
         for i in 0..3 {
             store
-                .record_fwd("N7LEM", &near, true, Duration::from_millis(100), 100, ts(100 + i))
+                .record_fwd(
+                    "N7LEM",
+                    &near,
+                    Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                    ts(100 + i),
+                )
                 .unwrap();
             store
-                .record_fwd("N7LEM", &far, true, Duration::from_millis(100), 100, ts(200 + i))
+                .record_fwd(
+                    "N7LEM",
+                    &far,
+                    Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                    ts(200 + i),
+                )
                 .unwrap();
         }
 
@@ -633,7 +832,7 @@ mod tests {
         store.update_hops("N7LEM", &near, 1).unwrap();
         store.update_hops("N7LEM", &far, 5).unwrap();
 
-        let sel = store.select_partner("N7LEM", ts(400)).unwrap();
+        let sel = store.select_partner("N7LEM", ts(400), RESELECT).unwrap();
         assert_eq!(sel, Some(partner("NEAR")));
     }
 
@@ -645,9 +844,23 @@ mod tests {
         let p = partner("W1AW");
 
         // Old entry.
-        store.record_fwd("OLD", &p, true, Duration::from_millis(100), 100, ts(1_000)).unwrap();
+        store
+            .record_fwd(
+                "OLD",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                ts(1_000),
+            )
+            .unwrap();
         // Fresh entry.
-        store.record_fwd("FRESH", &p, true, Duration::from_millis(100), 100, ts(100_000)).unwrap();
+        store
+            .record_fwd(
+                "FRESH",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                ts(100_000),
+            )
+            .unwrap();
 
         store.discard_stale(ts(100_000), SignedDuration::from_secs(10_000)).unwrap();
 
@@ -660,7 +873,14 @@ mod tests {
     fn discard_stale_cleans_up_orphaned_meta() {
         let store = open_store();
         let p = partner("W1AW");
-        store.record_fwd("GONE", &p, true, Duration::from_millis(100), 100, ts(1_000)).unwrap();
+        store
+            .record_fwd(
+                "GONE",
+                &p,
+                Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                ts(1_000),
+            )
+            .unwrap();
 
         // Discard everything older than now (200_000).
         store.discard_stale(ts(200_000), SignedDuration::from_secs(1_000)).unwrap();
@@ -681,10 +901,20 @@ mod tests {
 
         for i in 0..2 {
             store
-                .record_fwd("N7LEM", &p1, true, Duration::from_millis(100), 100, ts(100 + i))
+                .record_fwd(
+                    "N7LEM",
+                    &p1,
+                    Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                    ts(100 + i),
+                )
                 .unwrap();
             store
-                .record_fwd("N7LEM", &p2, true, Duration::from_millis(200), 200, ts(200 + i))
+                .record_fwd(
+                    "N7LEM",
+                    &p2,
+                    Outcome::Delivered { rtt: Duration::from_millis(200), bytes: 200 },
+                    ts(200 + i),
+                )
                 .unwrap();
         }
 
@@ -700,11 +930,16 @@ mod tests {
         let p = partner("W1AW");
         for i in 0..3 {
             store
-                .record_fwd("N7LEM", &p, true, Duration::from_millis(100), 100, ts(100 + i))
+                .record_fwd(
+                    "N7LEM",
+                    &p,
+                    Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
+                    ts(100 + i),
+                )
                 .unwrap();
         }
 
-        store.select_partner("N7LEM", ts(200)).unwrap();
+        store.select_partner("N7LEM", ts(200), RESELECT).unwrap();
 
         let dests = store.destinations().unwrap();
         assert_eq!(dests[0].selected_partner, Some(partner("W1AW")));

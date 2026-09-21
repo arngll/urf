@@ -197,6 +197,8 @@ async fn main() -> anyhow::Result<()> {
         messages.clone(),
         profiles.clone(),
         wp.clone(),
+        hadr.clone(),
+        sc.mail().map(|mail| mail.autofwd.clone()).unwrap_or_default(),
         maint_interval,
         connector.clone(),
         my_id.clone(),

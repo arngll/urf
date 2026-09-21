@@ -20,7 +20,58 @@ use crate::mail::session::{
 };
 use crate::protocol::transport::{Adapter, Received};
 use crate::types::config::ForwardRemoteConfig;
-use crate::types::station;
+use crate::types::fwd_history::Outcome;
+use crate::types::{message, station};
+
+pub(crate) struct Ledger {
+    started: tokio::time::Instant,
+    destinations: Vec<String>,
+    sizes: std::collections::HashMap<message::Id, u64>,
+    delivered: u64,
+}
+
+impl Ledger {
+    pub(crate) fn open(tx_queue: &[TxEntry]) -> Self {
+        let mut destinations: Vec<String> = tx_queue
+            .iter()
+            .map(|entry| {
+                let proposal = &entry.proposal;
+                if proposal.at_bbs.is_empty() { &proposal.to } else { &proposal.at_bbs }
+            })
+            .map(|dst| dst.to_ascii_uppercase())
+            .collect();
+        destinations.sort();
+        destinations.dedup();
+        Self {
+            started: tokio::time::Instant::now(),
+            destinations,
+            sizes: tx_queue
+                .iter()
+                .map(|entry| (entry.msg_id, entry.proposal.size as u64))
+                .collect(),
+            delivered: 0,
+        }
+    }
+
+    pub(crate) fn taken(&mut self, msg_id: message::Id) {
+        self.delivered += self.sizes.get(&msg_id).copied().unwrap_or(0);
+    }
+
+    pub(crate) async fn close(self, fwd: &ForwardHandle, remote: &station::Id, complete: bool) {
+        if self.destinations.is_empty() {
+            return;
+        }
+        let rtt = self.started.elapsed();
+        let outcome = if complete {
+            Outcome::Delivered { rtt, bytes: self.delivered }
+        } else {
+            Outcome::Failed { rtt }
+        };
+        if let Err(e) = fwd.session_ended(remote, self.destinations, outcome).await {
+            log::warn!("Forward[{remote}]: telling the forward task how the session ended: {e}");
+        }
+    }
+}
 
 /// Run an outgoing forward session to a remote.
 ///
@@ -37,6 +88,7 @@ pub async fn run_forward_session(
     connect_script: Vec<String>,
 ) {
     let dst = endpoint.to_string();
+    let mut ledger = Ledger::open(&tx_queue);
     log::info!(
         "Forward[{}]: connecting to {} ({} messages queued, script={} lines)",
         remote,
@@ -53,6 +105,7 @@ pub async fn run_forward_session(
         }
         Err(e) => {
             log::warn!("Forward[{remote}]: connect to {dst} failed: {e}");
+            ledger.close(&fwd, &remote, false).await;
             return;
         }
     };
@@ -79,6 +132,7 @@ pub async fn run_forward_session(
             Err(e) => {
                 log::warn!("Forward[{remote}]: script failed: {e}");
                 l4.disconnect();
+                ledger.close(&fwd, &remote, false).await;
                 return;
             }
         }
@@ -91,22 +145,24 @@ pub async fn run_forward_session(
     // Create and start the forward session state machine.
     let session = AwaitingSid::new_outgoing(&partner, tx_queue);
     let actions = session.on_connected();
-    if let Err(e) = dispatch_fwd_actions(&fwd, actions, &remote, l4).await {
+    if let Err(e) = dispatch_fwd_actions(&fwd, actions, &remote, l4, &mut ledger).await {
         log::warn!("Forward[{remote}]: dispatch error: {e}");
         l4.disconnect();
+        ledger.close(&fwd, &remote, false).await;
         return;
     }
 
     let phase = LinePhase::AwaitingSid(session);
-    let end = match run_phases(&fwd, phase, &remote, l4).await {
-        Ok(end) => end,
+    let (end, complete) = match run_phases(&fwd, phase, &remote, l4, &mut ledger).await {
+        Ok(end) => (end, true),
         Err(e) => {
             log::warn!("Forward[{remote}]: session error: {e}");
-            End::Disconnect
+            (End::Disconnect, false)
         }
     };
 
     hang_up(l4, end).await;
+    ledger.close(&fwd, &remote, complete).await;
     log::info!("Forward[{remote}]: session with {dst} complete");
 }
 
@@ -128,6 +184,7 @@ async fn run_phases(
     phase: LinePhase,
     remote: &station::Id,
     l4: &dyn Adapter,
+    ledger: &mut Ledger,
 ) -> Result<End, String> {
     let mut phase = Phase::Line(phase);
     let mut buf: Vec<u8> = Vec::new();
@@ -160,7 +217,7 @@ async fn run_phases(
                 }
             };
             phase = loop {
-                dispatch_fwd_actions(fwd, actions, remote, l4).await?;
+                dispatch_fwd_actions(fwd, actions, remote, l4, ledger).await?;
                 match next {
                     Transition::Line(lp) => break Phase::Line(lp),
                     Transition::Binary(bp) => break Phase::Binary(*bp),
@@ -335,6 +392,7 @@ async fn dispatch_fwd_actions(
     actions: Vec<FwdAction>,
     remote: &station::Id,
     l4: &dyn Adapter,
+    ledger: &mut Ledger,
 ) -> Result<(), String> {
     for action in actions {
         match action {
@@ -355,6 +413,7 @@ async fn dispatch_fwd_actions(
                 }
             }
             FwdAction::MarkForwarded { msg_id } => {
+                ledger.taken(msg_id);
                 let _ = fwd.confirm_sent(msg_id, remote.clone()).await;
             }
             FwdAction::Error(e) => {
@@ -449,11 +508,13 @@ mod tests {
             vec![],
         ));
 
-        let end =
-            tokio::time::timeout(Duration::from_secs(60), run_phases(&fwd, phase, &remote, &ours))
-                .await
-                .expect("the session must not wait for a line it already has")
-                .unwrap();
+        let end = tokio::time::timeout(
+            Duration::from_secs(60),
+            run_phases(&fwd, phase, &remote, &ours, &mut Ledger::open(&[])),
+        )
+        .await
+        .expect("the session must not wait for a line it already has")
+        .unwrap();
         hang_up(&ours, end).await;
         drop(fwd);
 
@@ -498,5 +559,38 @@ mod tests {
 
         assert_eq!(t0.elapsed(), Duration::ZERO);
         assert_eq!(partner.recv().await, Ok(Received::Closed(Close::normal())));
+    }
+
+    fn carrying(msg_id: u32, to: &str, at_bbs: &str, size: usize) -> TxEntry {
+        TxEntry {
+            proposal: crate::mail::fbb::proposal::Message {
+                format: crate::mail::fbb::proposal::Kind::Binary,
+                msg_type: message::Type::Personal,
+                from: "N7LEM".into(),
+                to: to.into(),
+                at_bbs: at_bbs.into(),
+                bid: format!("{msg_id}_N7LEM"),
+                size,
+            },
+            msg_id: message::Id(msg_id),
+            body: Vec::new(),
+            created: jiff::Timestamp::UNIX_EPOCH,
+            subject: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_ledger_names_each_destination_once_and_counts_what_the_partner_took() {
+        let queue = [
+            carrying(1, "W1AW", "gb7xyz", 100),
+            carrying(2, "K1ABC", "GB7XYZ", 250),
+            carrying(3, "VK2DOT", "", 40),
+        ];
+        let mut ledger = Ledger::open(&queue);
+        assert_eq!(ledger.destinations, ["GB7XYZ", "VK2DOT"]);
+        ledger.taken(message::Id(2));
+        ledger.taken(message::Id(3));
+        ledger.taken(message::Id(9));
+        assert_eq!(ledger.delivered, 290);
     }
 }

@@ -113,6 +113,32 @@ taking `EU`, `DB0FOO` at `DB0FOO.DEU.EU` taking `EU`, and `W1AW` at
 | personal `@W1AW.CT.USA` | W1AW | its `@BBS` names the partner |
 | personal `@VE3XYZ.ON.CAN` | W1AW | only its route, `WW`, holds North America |
 
+## Choosing among equals: HADR
+
+Routing often finds one partner; sometimes it finds several that are
+equally good, and unless `forward_personal_to_many` is on it queues the
+message for one.  Which one is the history's to say when
+`services.bbs.autofwd` is enabled: every forwarding session reports how
+it ended, per destination it carried mail for (the BBS the message is
+at, or the callsign when it names none), as delivered with its round
+trip and the bytes the partner took, or failed; the HADR store keeps
+an EWMA of the round trip, the counts of successes and failures and
+the bytes per (destination, partner); and where routing must pick one
+of several it asks the store for the destination's best partner and
+takes it when it is one of those found.  A partner is eligible once it
+has two successes and half its attempts succeeded; the score is the
+smoothed round trip plus a hundred milliseconds per hop, divided by the
+success rate, lowest wins, and more bytes carried breaks a tie.  A
+choice stands for `reselect_interval` and is then made again.  Rows
+untouched for thirty days are discarded at housekeeping.  `FWDSTAT`
+shows the table.
+
+What the store has not seen it cannot choose by, so the first partner
+found is the choice until the sessions have taught it otherwise; and
+when it is off, routing is exactly what the rules above say.  The hop
+count is recorded but nothing fills it yet: it belongs to the engine's
+NET/ROM route table (usrv-6so.140).
+
 ## Where the behavior comes from
 
 LinBPQ routes this way, and a BBS that routes otherwise misroutes mail

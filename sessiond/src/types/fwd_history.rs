@@ -13,6 +13,20 @@ use jiff::Timestamp;
 
 use crate::types::station;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Delivered { rtt: Duration, bytes: u64 },
+    Failed { rtt: Duration },
+}
+
+impl Outcome {
+    pub fn rtt(self) -> Duration {
+        match self {
+            Self::Delivered { rtt, .. } | Self::Failed { rtt } => rtt,
+        }
+    }
+}
+
 /// Per-partner statistics for forwarding to a specific destination.
 ///
 /// Tracks round-trip time, success/failure counts, byte volume, and
@@ -98,11 +112,6 @@ impl DestinationHistory {
     /// Find a partner's stats by station identifier, or `None`.
     pub fn find_partner(&self, id: &station::Id) -> Option<&PartnerStats> {
         self.partners.iter().find(|p| p.id == *id)
-    }
-
-    /// Find a partner's stats by station identifier (mutable), or `None`.
-    pub fn find_partner_mut(&mut self, id: &station::Id) -> Option<&mut PartnerStats> {
-        self.partners.iter_mut().find(|p| p.id == *id)
     }
 
     /// Get or create a partner's stats entry.

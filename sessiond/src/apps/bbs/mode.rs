@@ -334,6 +334,7 @@ mod tests {
             &stores.messages,
             &stores.profiles,
             &stores.wp,
+            &stores.hadr,
         );
         let make = factory(&stores, forward, make_bbs_config(), ts.auth.clone());
         let mut state = test_state();
@@ -356,6 +357,7 @@ mod tests {
             &stores.messages,
             &stores.profiles,
             &stores.wp,
+            &stores.hadr,
         );
         let make = factory(&stores, forward, make_bbs_config(), ts.auth.clone());
 

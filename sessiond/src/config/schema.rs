@@ -381,12 +381,7 @@ static MAIL_FILTERS: Section = Section {
 
 static AUTOFWD: Section = Section {
     name: "autofwd",
-    keys: &[
-        key("enabled", Type::Value),
-        key("reselect_interval", Type::Value),
-        key("persist", Type::Value),
-        key("file", Type::Value),
-    ],
+    keys: &[key("enabled", Type::Value), key("reselect_interval", Type::Value)],
 };
 
 static FORWARD_REMOTE: Section = Section {

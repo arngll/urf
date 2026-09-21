@@ -702,20 +702,11 @@ pub struct AutofwdConfig {
     pub enabled: bool,
     /// Reselection interval.
     pub reselect_interval: Duration,
-    /// Enable JSON persistence of HADR data across restarts.
-    pub persist: bool,
-    /// Path to the HADR persistence file.
-    pub file: String,
 }
 
 impl Default for AutofwdConfig {
     fn default() -> Self {
-        Self {
-            enabled: false,
-            reselect_interval: Duration::from_secs(3600),
-            persist: false,
-            file: String::new(),
-        }
+        Self { enabled: false, reselect_interval: Duration::from_secs(3600) }
     }
 }
 

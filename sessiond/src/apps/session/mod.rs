@@ -941,6 +941,7 @@ mod tests {
                 &stores.messages,
                 &stores.profiles,
                 &stores.wp,
+                &stores.hadr,
             )),
             bbs_config: Some(make_bbs_config()),
             ..Default::default()

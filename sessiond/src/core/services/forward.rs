@@ -11,6 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::mail::fbb::proposal::{Disposition, Proposal};
 use crate::mail::fbb::sid::Offer;
 use crate::mail::{Delivery, HousekeepingResult, Rejection};
+use crate::types::fwd_history::Outcome;
 use crate::types::{config::ForwardRemoteConfig, message, station};
 
 /// Channel capacity for forward commands.
@@ -57,6 +58,11 @@ pub enum ForwardCommand {
     },
     Reached {
         remote: station::Id,
+    },
+    SessionEnded {
+        remote: station::Id,
+        destinations: Vec<String>,
+        outcome: Outcome,
     },
     Offer {
         remote: station::Id,
@@ -168,6 +174,18 @@ impl ForwardHandle {
     pub async fn reached(&self, remote: &station::Id) -> Result<(), ForwardError> {
         self.tx
             .send(ForwardCommand::Reached { remote: remote.clone() })
+            .await
+            .map_err(|_| ForwardError::Gone)
+    }
+
+    pub async fn session_ended(
+        &self,
+        remote: &station::Id,
+        destinations: Vec<String>,
+        outcome: Outcome,
+    ) -> Result<(), ForwardError> {
+        self.tx
+            .send(ForwardCommand::SessionEnded { remote: remote.clone(), destinations, outcome })
             .await
             .map_err(|_| ForwardError::Gone)
     }

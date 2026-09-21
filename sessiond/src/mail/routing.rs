@@ -106,6 +106,10 @@ fn upper(text: &[String]) -> Vec<String> {
     text.iter().map(|one| one.to_ascii_uppercase()).collect()
 }
 
+pub trait History {
+    fn best_partner(&self, dst: &str, among: &[station::Id]) -> Option<station::Id>;
+}
+
 pub struct Routes {
     partners: Vec<Partner>,
     here: Address,
@@ -129,9 +133,10 @@ impl Routes {
         msg: &message::Header,
         wp: Option<&wp::Handle>,
         profiles: Option<&profile::Handle>,
+        history: Option<&dyn History>,
     ) -> Vec<station::Id> {
         let area = Address::of_message(&msg.at, self.four_char_continents);
-        let taken = self.decide(msg, area.as_ref());
+        let taken = self.decide(msg, area.as_ref(), history);
         if !taken.is_empty() || !msg.at.is_empty() || msg.msg_type == message::Type::Bulletin {
             return taken;
         }
@@ -147,13 +152,18 @@ impl Routes {
             let home = home.to_string();
             let area = Address::of_message(&home, self.four_char_continents);
             let said = message::Header { at: home, ..msg.clone() };
-            let taken = self.decide(&said, area.as_ref());
+            let taken = self.decide(&said, area.as_ref(), history);
             (!taken.is_empty()).then_some(taken)
         })
         .unwrap_or_default()
     }
 
-    fn decide(&self, msg: &message::Header, area: Option<&Address>) -> Vec<station::Id> {
+    fn decide(
+        &self,
+        msg: &message::Header,
+        area: Option<&Address>,
+        history: Option<&dyn History>,
+    ) -> Vec<station::Id> {
         let message = Addressed {
             to: msg.to.to_ascii_uppercase(),
             area,
@@ -162,7 +172,7 @@ impl Routes {
         };
         match self.floods(&message) {
             true => self.everyone_in_the_area(&message),
-            false => self.one_partner(&message),
+            false => self.one_partner(&message, history),
         }
     }
 
@@ -189,10 +199,14 @@ impl Routes {
         }
     }
 
-    fn one_partner(&self, message: &Addressed<'_>) -> Vec<station::Id> {
-        self.by_the_call(message)
-            .or_else(|| self.by_the_bbs(message))
-            .or_else(|| self.by_the_closest_route(message))
+    fn one_partner(
+        &self,
+        message: &Addressed<'_>,
+        history: Option<&dyn History>,
+    ) -> Vec<station::Id> {
+        self.by_the_call(message, history)
+            .or_else(|| self.by_the_bbs(message, history))
+            .or_else(|| self.by_the_closest_route(message, history))
             .unwrap_or_else(|| self.by_the_start_of_the_bbs(message))
     }
 
@@ -204,33 +218,52 @@ impl Routes {
         &self,
         found: Vec<station::Id>,
         message: &Addressed<'_>,
+        history: Option<&dyn History>,
     ) -> Option<Vec<station::Id>> {
         match (found.is_empty(), self.to_every_best && message.personal) {
             (true, _) => None,
             (false, true) => Some(found),
-            (false, false) => Some(found.into_iter().take(1).collect()),
+            (false, false) => {
+                let dst = if message.bbs.is_empty() { &message.to } else { message.bbs };
+                let chosen = history
+                    .and_then(|history| history.best_partner(dst, &found))
+                    .unwrap_or_else(|| found[0].clone());
+                Some(vec![chosen])
+            }
         }
     }
 
-    fn by_the_call(&self, message: &Addressed<'_>) -> Option<Vec<station::Id>> {
+    fn by_the_call(
+        &self,
+        message: &Addressed<'_>,
+        history: Option<&dyn History>,
+    ) -> Option<Vec<station::Id>> {
         let found = self
             .taking(message)
             .filter(|partner| partner.calls.contains(&message.to))
             .map(|partner| partner.id.clone())
             .collect();
-        self.first_or_all(found, message)
+        self.first_or_all(found, message, history)
     }
 
-    fn by_the_bbs(&self, message: &Addressed<'_>) -> Option<Vec<station::Id>> {
+    fn by_the_bbs(
+        &self,
+        message: &Addressed<'_>,
+        history: Option<&dyn History>,
+    ) -> Option<Vec<station::Id>> {
         let found = self
             .taking(message)
             .filter(|partner| partner.keeps(message.bbs))
             .map(|partner| partner.id.clone())
             .collect();
-        self.first_or_all(found, message)
+        self.first_or_all(found, message, history)
     }
 
-    fn by_the_closest_route(&self, message: &Addressed<'_>) -> Option<Vec<station::Id>> {
+    fn by_the_closest_route(
+        &self,
+        message: &Addressed<'_>,
+        history: Option<&dyn History>,
+    ) -> Option<Vec<station::Id>> {
         let area = message.area?;
         let mut closest: Vec<(usize, station::Id)> = self
             .taking(message)
@@ -239,7 +272,7 @@ impl Routes {
         let best = closest.iter().map(|(depth, _)| *depth).max()?;
         closest.retain(|(depth, _)| *depth == best);
         let found = closest.into_iter().map(|(_, id)| id).collect();
-        self.first_or_all(found, message)
+        self.first_or_all(found, message, history)
     }
 
     fn by_the_start_of_the_bbs(&self, message: &Addressed<'_>) -> Vec<station::Id> {
@@ -290,6 +323,42 @@ mod tests {
         ForwardRemoteConfig { id: Some(station::Id::parse(call).unwrap()), ..Default::default() }
     }
 
+    struct Prefers {
+        partner: station::Id,
+        asked: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl History for Prefers {
+        fn best_partner(&self, dst: &str, _among: &[station::Id]) -> Option<station::Id> {
+            self.asked.borrow_mut().push(dst.to_owned());
+            Some(self.partner.clone())
+        }
+    }
+
+    #[test]
+    fn the_history_chooses_among_equally_good_partners() {
+        let first = ForwardRemoteConfig { to_calls: vec!["W1AW".into()], ..make_partner("N1AA") };
+        let second = ForwardRemoteConfig { to_calls: vec!["W1AW".into()], ..make_partner("N2BB") };
+        let routes = Routes::new(&[first, second], Settings::default());
+        let msg = make_header(message::Type::Personal, "N7LEM", "W1AW", "");
+
+        assert_eq!(routes.for_message(&msg, None, None, None), vec![id("N1AA")]);
+
+        let prefers = Prefers { partner: id("N2BB"), asked: Default::default() };
+        assert_eq!(routes.for_message(&msg, None, None, Some(&prefers)), vec![id("N2BB")]);
+        assert_eq!(prefers.asked.borrow().as_slice(), ["W1AW"]);
+
+        let at_bbs = make_header(message::Type::Personal, "N7LEM", "W1AW", "GB7XYZ");
+        let keeps = |call: &str| ForwardRemoteConfig {
+            at_calls: vec!["GB7XYZ".into()],
+            ..make_partner(call)
+        };
+        let routes = Routes::new(&[keeps("N1AA"), keeps("N2BB")], Settings::default());
+        let prefers = Prefers { partner: id("N2BB"), asked: Default::default() };
+        assert_eq!(routes.for_message(&at_bbs, None, None, Some(&prefers)), vec![id("N2BB")]);
+        assert_eq!(prefers.asked.borrow().as_slice(), ["GB7XYZ"]);
+    }
+
     // --- WP routing fallback tests ---
 
     fn make_wp_store(dir: &tempfile::TempDir, enabled: bool) -> crate::store::wp::Handle {
@@ -319,7 +388,8 @@ mod tests {
 
         // Message to N7LEM with no AT — should find W1AW via WP
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None);
+        let result =
+            Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None, None);
         assert_eq!(result, vec![id("RELAY")]);
     }
 
@@ -343,7 +413,8 @@ mod tests {
 
         // Message with AT already set — WP not consulted
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "VK2RZ");
-        let result = Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None);
+        let result =
+            Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None, None);
         assert_eq!(result, vec![id("RELAY")]);
     }
 
@@ -359,7 +430,8 @@ mod tests {
 
         // Message to unknown call — WP has no record
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
-        let result = Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None);
+        let result =
+            Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None, None);
         assert!(result.is_empty());
     }
 
@@ -383,7 +455,8 @@ mod tests {
 
         // Message to N7LEM with no AT — WP gives "W1AW.NOAM.USA", matches HA pattern "USA"
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None);
+        let result =
+            Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None, None);
         assert_eq!(result, vec![id("RELAY")]);
     }
 
@@ -406,7 +479,8 @@ mod tests {
         p.at_calls = vec!["W1AW".into()];
 
         let msg = make_header(message::Type::Traffic, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None);
+        let result =
+            Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None, None);
         assert_eq!(result, vec![id("RELAY")]);
     }
 
@@ -417,7 +491,7 @@ mod tests {
 
         // No WP, no AT — can't route
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[p], Settings::default()).for_message(&msg, None, None);
+        let result = Routes::new(&[p], Settings::default()).for_message(&msg, None, None, None);
         assert!(result.is_empty());
     }
 
@@ -442,8 +516,12 @@ mod tests {
         partner.at_calls = vec!["W1AW".into()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result =
-            Routes::new(&[partner], Settings::default()).for_message(&msg, None, Some(&profiles));
+        let result = Routes::new(&[partner], Settings::default()).for_message(
+            &msg,
+            None,
+            Some(&profiles),
+            None,
+        );
         assert_eq!(result, vec![id("RELAY")]);
     }
 
@@ -480,6 +558,7 @@ mod tests {
             &msg,
             Some(&wp),
             Some(&profiles),
+            None,
         );
         assert_eq!(result, vec![id("RELAY")]); // Profile HB used, not WP
     }
@@ -513,6 +592,7 @@ mod tests {
             &msg,
             Some(&wp),
             Some(&profiles),
+            None,
         );
         assert_eq!(result, vec![id("RELAY")]); // WP fallback works
     }
@@ -529,8 +609,12 @@ mod tests {
 
         // No profile, no WP — can't route
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
-        let result =
-            Routes::new(&[partner], Settings::default()).for_message(&msg, None, Some(&profiles));
+        let result = Routes::new(&[partner], Settings::default()).for_message(
+            &msg,
+            None,
+            Some(&profiles),
+            None,
+        );
         assert!(result.is_empty());
     }
 
@@ -546,7 +630,7 @@ mod tests {
     }
 
     fn sent(routes: &Routes, msg: &message::Header) -> Vec<String> {
-        routes.for_message(msg, None, None).iter().map(station::Id::to_string).collect()
+        routes.for_message(msg, None, None, None).iter().map(station::Id::to_string).collect()
     }
 
     fn bulletin(at: &str) -> message::Header {
