@@ -109,7 +109,8 @@ async fn main() -> anyhow::Result<()> {
         log::info!("Advertising {alias} as reaching {reaching} at quality {quality}");
     }
 
-    let (profiles, wp, hadr, mheard, messages) = usrv::store::open_stores(sc)?;
+    let usrv::store::Stores { profiles, wp, hadr, mheard, messages } =
+        usrv::store::open_stores(sc)?;
     if let Err(e) = usrv::store::profile::seed_station(
         &profiles,
         my_id.operator(),

@@ -55,16 +55,8 @@ impl Handle {
     /// here: a read shows the newest `keep` of them, and
     /// [`trim`](Handle::trim) deletes the rest in its own time.
     pub fn update(&self, heard: &mheard::Heard) -> Result<(), StoreError> {
-        let station = heard.id.to_string();
-        let digis_str = heard.digis.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(" ");
-        let ts = heard.timestamp.to_string();
-        let mode_ch = String::from(heard.mode.as_char());
-        let freq = heard.frequency.clone();
-        let loc = heard.locator.clone();
-        let port = heard.port.clone().unwrap_or_default();
-        self.db.call(move |conn| {
-            do_update(conn, &port, &station, &digis_str, &mode_ch, &ts, &freq, &loc)
-        })?
+        let heard = heard.clone();
+        self.db.call(move |conn| do_update(conn, &heard))?
     }
 
     /// Load all entries for a specific port, most recently heard first.
@@ -93,34 +85,6 @@ impl Handle {
         })?
     }
 
-    /// Remove all entries.
-    pub fn clear_all(&self) -> Result<(), StoreError> {
-        self.db.call(|conn| {
-            conn.execute("DELETE FROM mheard", [])
-                .map(|_| ())
-                .map_err(|e| StoreError::Database(format!("mheard clear_all: {e}")))
-        })?
-    }
-
-    /// Remove all entries for a specific port.
-    pub fn clear_port(&self, port: &str) -> Result<(), StoreError> {
-        let port = port.to_owned();
-        self.db.call(move |conn| {
-            conn.execute("DELETE FROM mheard WHERE port = ?1", params![port])
-                .map(|_| ())
-                .map_err(|e| StoreError::Database(format!("mheard clear_port: {e}")))
-        })?
-    }
-
-    /// Remove entries older than the given cutoff time.
-    pub fn clear_older_than(&self, cutoff: Timestamp) -> Result<usize, StoreError> {
-        let ts = cutoff.to_string();
-        self.db.call(move |conn| {
-            conn.execute("DELETE FROM mheard WHERE last_heard < ?1", params![ts])
-                .map_err(|e| StoreError::Database(format!("mheard clear_older_than: {e}")))
-        })?
-    }
-
     /// Return the total number of stored entries.
     pub fn count(&self) -> Result<usize, StoreError> {
         self.db.call(|conn| {
@@ -135,17 +99,13 @@ impl Handle {
 // SQL helpers
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
-fn do_update(
-    conn: &Connection,
-    port: &str,
-    station: &str,
-    digis: &str,
-    mode: &str,
-    timestamp: &str,
-    frequency: &str,
-    locator: &str,
-) -> Result<(), StoreError> {
+fn do_update(conn: &Connection, heard: &mheard::Heard) -> Result<(), StoreError> {
+    let port = heard.port.as_deref().unwrap_or_default();
+    let station = heard.id.to_string();
+    let digis = heard.digis.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
+    let mode = String::from(heard.mode.as_char());
+    let timestamp = heard.timestamp.to_string();
+    let (frequency, locator) = (&heard.frequency, &heard.locator);
     // Try to update existing entry first (same port, station, mode).
     let updated = conn
         .execute(
@@ -171,38 +131,49 @@ fn do_update(
     Ok(())
 }
 
-/// Parse an RFC 3339 timestamp string into a `Timestamp`.
-fn parse_timestamp(s: &str) -> Result<Timestamp, StoreError> {
-    s.parse::<Timestamp>().map_err(|e| StoreError::Database(format!("bad timestamp {s:?}: {e}")))
+/// A column that does not hold what its name says.
+fn corrupt(what: String) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, what.into())
 }
 
-/// Parse a mode character into an `mheard::Mode`, defaulting to Packet.
-fn parse_mode(s: &str) -> mheard::Mode {
-    s.chars().next().and_then(mheard::Mode::from_char).unwrap_or(mheard::Mode::Packet)
+/// Parse a mode character into an `mheard::Mode`.
+fn parse_mode(s: &str) -> rusqlite::Result<mheard::Mode> {
+    s.chars()
+        .next()
+        .and_then(mheard::Mode::from_char)
+        .ok_or_else(|| corrupt(format!("bad mheard mode: {s:?}")))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn row_to_entry(
-    port: &str,
-    station: &str,
-    mode: &str,
-    count: u32,
-    last_heard_str: &str,
-    digis_str: &str,
-    frequency: &str,
-    locator: &str,
-) -> Result<mheard::Entry, StoreError> {
+/// A row of the mheard table, as an entry: every column by name.
+fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<mheard::Entry> {
+    let port: String = row.get("port")?;
+    let station: String = row.get("station")?;
+    let last_heard: String = row.get("last_heard")?;
     Ok(mheard::Entry {
-        id: station::Id::parse(station)
-            .map_err(|_| StoreError::Database(format!("bad station ID: {station}")))?,
-        port: (!port.is_empty()).then(|| port.to_owned()),
-        count,
-        last_heard: parse_timestamp(last_heard_str)?,
-        mode: parse_mode(mode),
-        digis: parse_digi_path(digis_str),
-        frequency: frequency.to_owned(),
-        locator: locator.to_owned(),
+        id: station::Id::parse(&station)
+            .map_err(|_| corrupt(format!("bad station ID: {station}")))?,
+        port: (!port.is_empty()).then_some(port),
+        count: row.get::<_, i64>("count")? as u32,
+        last_heard: last_heard
+            .parse::<Timestamp>()
+            .map_err(|e| corrupt(format!("bad timestamp {last_heard:?}: {e}")))?,
+        mode: parse_mode(&row.get::<_, String>("mode")?)?,
+        digis: parse_digi_path(&row.get::<_, String>("digis")?)?,
+        frequency: row.get("frequency")?,
+        locator: row.get("locator")?,
     })
+}
+
+/// The rows a statement yields, as entries; a row that will not read
+/// is an error, not a gap.
+fn entries(
+    stmt: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+    what: &str,
+) -> Result<Vec<mheard::Entry>, StoreError> {
+    stmt.query(params)
+        .and_then(|rows| rows.and_then(row_to_entry).collect::<rusqlite::Result<Vec<_>>>())
+        .map_err(|e| StoreError::Database(format!("mheard {what}: {e}")))
 }
 
 fn do_entries_for_port(
@@ -212,30 +183,11 @@ fn do_entries_for_port(
 ) -> Result<Vec<mheard::Entry>, StoreError> {
     let mut stmt = conn
         .prepare(
-            "SELECT station, mode, count, last_heard, digis, frequency, locator \
+            "SELECT port, station, mode, count, last_heard, digis, frequency, locator \
              FROM mheard WHERE port = ?1 ORDER BY last_heard DESC LIMIT ?2",
         )
         .map_err(|e| StoreError::Database(format!("mheard entries prepare: {e}")))?;
-
-    let rows = stmt
-        .query_map(params![port, keep as i64], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)? as u32,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?,
-            ))
-        })
-        .map_err(|e| StoreError::Database(format!("mheard entries query: {e}")))?;
-
-    rows.filter_map(|r| r.ok())
-        .map(|(station, mode, count, ts, digis, freq, loc)| {
-            row_to_entry(port, &station, &mode, count, &ts, &digis, &freq, &loc)
-        })
-        .collect()
+    entries(&mut stmt, params![port, keep as i64], "entries")
 }
 
 fn do_all_entries(conn: &Connection, keep: usize) -> Result<Vec<mheard::Entry>, StoreError> {
@@ -245,35 +197,14 @@ fn do_all_entries(conn: &Connection, keep: usize) -> Result<Vec<mheard::Entry>, 
              FROM mheard ORDER BY last_heard DESC LIMIT ?1",
         )
         .map_err(|e| StoreError::Database(format!("mheard all_entries prepare: {e}")))?;
-
-    let rows = stmt
-        .query_map(params![keep as i64], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)? as u32,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?,
-                row.get::<_, String>(7)?,
-            ))
-        })
-        .map_err(|e| StoreError::Database(format!("mheard all_entries query: {e}")))?;
-
-    rows.filter_map(|r| r.ok())
-        .map(|(port, station, mode, count, ts, digis, freq, loc)| {
-            row_to_entry(&port, &station, &mode, count, &ts, &digis, &freq, &loc)
-        })
-        .collect()
+    entries(&mut stmt, params![keep as i64], "all_entries")
 }
 
 /// Parse a space-separated digi path string into station IDs.
-fn parse_digi_path(s: &str) -> Vec<station::Id> {
-    if s.is_empty() {
-        return Vec::new();
-    }
-    s.split_whitespace().filter_map(|d| station::Id::parse(d).ok()).collect()
+fn parse_digi_path(s: &str) -> rusqlite::Result<Vec<station::Id>> {
+    s.split_whitespace()
+        .map(|d| station::Id::parse(d).map_err(|_| corrupt(format!("bad digi: {d:?}"))))
+        .collect()
 }
 
 #[cfg(test)]
@@ -431,15 +362,6 @@ mod tests {
     }
 
     #[test]
-    fn clear_all_empties_store() {
-        let store = open_memory();
-        store.update(&heard("vhf0", "N7LEM", mheard::Mode::Packet, ts(1000))).unwrap();
-        store.clear_all().unwrap();
-
-        assert_eq!(store.count().unwrap(), 0);
-    }
-
-    #[test]
     fn empty_store() {
         let store = open_memory();
         assert!(store.all_entries().unwrap().is_empty());
@@ -492,34 +414,6 @@ mod tests {
         assert_eq!(store.trim().unwrap(), 5, "the five past what it keeps");
         assert_eq!(store.count().unwrap(), 10);
         assert_eq!(store.trim().unwrap(), 0, "and nothing the next time");
-    }
-
-    #[test]
-    fn clear_port_only_affects_target() {
-        let store = open_memory();
-        store.update(&heard("vhf0", "AA1AA", mheard::Mode::Packet, ts(1000))).unwrap();
-        store.update(&heard("vhf1", "BB2BB", mheard::Mode::Packet, ts(2000))).unwrap();
-        store.update(&heard("vhf0", "CC3CC", mheard::Mode::Packet, ts(3000))).unwrap();
-
-        store.clear_port("vhf0").unwrap();
-
-        assert!(store.entries_for_port("vhf0").unwrap().is_empty());
-        assert_eq!(store.entries_for_port("vhf1").unwrap().len(), 1);
-    }
-
-    #[test]
-    fn clear_older_than_removes_old_entries() {
-        let store = open_memory();
-        store.update(&heard("vhf0", "AA1AA", mheard::Mode::Packet, ts(1000))).unwrap();
-        store.update(&heard("vhf0", "BB2BB", mheard::Mode::Packet, ts(2000))).unwrap();
-        store.update(&heard("vhf0", "CC3CC", mheard::Mode::Packet, ts(3000))).unwrap();
-
-        let removed = store.clear_older_than(ts(2500)).unwrap();
-        assert_eq!(removed, 2); // AA1AA and BB2BB
-
-        let entries = store.entries_for_port("vhf0").unwrap();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].id, call("CC3CC"));
     }
 
     #[test]

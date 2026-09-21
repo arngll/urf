@@ -29,7 +29,6 @@ use crate::core::services::forward::{FORWARD_CMD_CAPACITY, ForwardCommand, Forwa
 use crate::core::transport::{Connector, Endpoint};
 use crate::mail::fbb::sid::Offer;
 use crate::mail::{ForwardEngine, HousekeepingConfig};
-use crate::store::wp::Store as _;
 use crate::store::{message as message_store, profile, wp};
 use crate::types::config::ForwardVia;
 use crate::types::{message, station};
@@ -339,7 +338,7 @@ impl ForwardTask {
                 return;
             }
         };
-        let wp_ref: Option<&dyn crate::store::wp::Store> =
+        let wp_ref: Option<&crate::store::wp::Handle> =
             if self.wp_enabled { Some(&self.wp) } else { None };
         let queued = match self.engine.route_new_message_with_profiles(
             &hdr,
@@ -443,8 +442,13 @@ mod tests {
         use crate::types::config::ForwardRemoteConfig;
         use crate::types::station;
 
-        let (profiles, wp, _hadr, _mheard, messages) =
-            crate::store::open_stores(&test_config()).expect("open test stores");
+        let crate::store::Stores {
+            profiles,
+            wp,
+            hadr: _hadr,
+            mheard: _mheard,
+            messages,
+        } = crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
                 id: Some(station::Id::parse("W1AW").unwrap()),
@@ -472,8 +476,13 @@ mod tests {
         use crate::types::config::ForwardRemoteConfig;
         use crate::types::station;
 
-        let (profiles, wp, _hadr, _mheard, messages) =
-            crate::store::open_stores(&test_config()).expect("open test stores");
+        let crate::store::Stores {
+            profiles,
+            wp,
+            hadr: _hadr,
+            mheard: _mheard,
+            messages,
+        } = crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
                 id: Some(station::Id::parse("W1AW").unwrap()),
@@ -519,8 +528,13 @@ mod tests {
 
     #[tokio::test]
     async fn fwd_receive_message_via_forward_handle() {
-        let (profiles, wp, _hadr, _mheard, messages) =
-            crate::store::open_stores(&test_config()).expect("open test stores");
+        let crate::store::Stores {
+            profiles,
+            wp,
+            hadr: _hadr,
+            mheard: _mheard,
+            messages,
+        } = crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(vec![], String::new());
         let cancel = CancellationToken::new();
         let fwd_handle =
@@ -548,8 +562,13 @@ mod tests {
         use crate::types::config::ForwardRemoteConfig;
         use crate::types::station;
 
-        let (profiles, wp, _hadr, _mheard, messages) =
-            crate::store::open_stores(&test_config()).expect("open test stores");
+        let crate::store::Stores {
+            profiles,
+            wp,
+            hadr: _hadr,
+            mheard: _mheard,
+            messages,
+        } = crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
                 id: Some(station::Id::parse("W1AW").unwrap()),
@@ -602,8 +621,13 @@ mod tests {
 
     #[tokio::test]
     async fn fwd_receive_duplicate_bid_rejected() {
-        let (profiles, wp, _hadr, _mheard, messages) =
-            crate::store::open_stores(&test_config()).expect("open test stores");
+        let crate::store::Stores {
+            profiles,
+            wp,
+            hadr: _hadr,
+            mheard: _mheard,
+            messages,
+        } = crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(vec![], String::new());
         let cancel = CancellationToken::new();
         let fwd_handle =
@@ -642,8 +666,13 @@ mod tests {
 
     #[tokio::test]
     async fn forward_handle_run_housekeeping() {
-        let (profiles, wp, _hadr, _mheard, messages) =
-            crate::store::open_stores(&test_config()).expect("open test stores");
+        let crate::store::Stores {
+            profiles,
+            wp,
+            hadr: _hadr,
+            mheard: _mheard,
+            messages,
+        } = crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(vec![], String::new());
         let hk_config = crate::mail::HousekeepingConfig::default();
         let cancel = CancellationToken::new();

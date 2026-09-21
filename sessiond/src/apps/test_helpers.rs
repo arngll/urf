@@ -67,7 +67,7 @@ pub fn spawn_station() -> (TestStation, CancellationToken) {
 /// Create a [`TestStation`] from a custom configuration.
 pub fn spawn_station_with_config(config: station::Config) -> (TestStation, CancellationToken) {
     let config = leak_config(config);
-    let (profiles, wp, hadr, mheard, messages) =
+    let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
         crate::store::open_stores(config).expect("open test stores");
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
     let identity: Arc<dyn crate::identity::Identity> =
@@ -175,7 +175,7 @@ impl Connector for Offering {
     async fn connect(
         &self,
         endpoint: crate::core::transport::Endpoint,
-    ) -> Result<crate::core::transport::Established, crate::core::transport::ConnectError> {
+    ) -> Result<crate::core::transport::Established, crate::core::transport::EngineError> {
         Unattached.connect(endpoint).await
     }
 
@@ -186,7 +186,7 @@ impl Connector for Offering {
         dst: station::Id,
         path: &[station::Id],
         payload: bytes::Bytes,
-    ) -> Result<(), crate::core::transport::ConnectError> {
+    ) -> Result<(), crate::core::transport::EngineError> {
         Unattached.send_ui(port, src, dst, path, payload).await
     }
 
@@ -198,7 +198,7 @@ impl Connector for Offering {
         relay: Option<crate::types::arngll::Address>,
         ack: Option<bool>,
         payload: bytes::Bytes,
-    ) -> Result<crate::core::transport::Sent, crate::core::transport::ConnectError> {
+    ) -> Result<crate::core::transport::Sent, crate::core::transport::EngineError> {
         Unattached.send_arngll(port, src, dst, relay, ack, payload).await
     }
 
@@ -226,13 +226,13 @@ impl Connector for Offering {
 
     async fn routes(
         &self,
-    ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::ReadError> {
+    ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::EngineError> {
         Unattached.routes().await
     }
 
     async fn status(
         &self,
-    ) -> Result<crate::core::transport::Status, crate::core::transport::ReadError> {
+    ) -> Result<crate::core::transport::Status, crate::core::transport::EngineError> {
         Unattached.status().await
     }
 
@@ -253,7 +253,7 @@ impl Connector for Answering {
     async fn connect(
         &self,
         endpoint: crate::core::transport::Endpoint,
-    ) -> Result<crate::core::transport::Established, crate::core::transport::ConnectError> {
+    ) -> Result<crate::core::transport::Established, crate::core::transport::EngineError> {
         let (near, far) = crate::protocol::transport::pair(16);
         self.0.send((endpoint, far)).await.expect("the test holds the far end");
         Ok(crate::core::transport::Established {
@@ -271,7 +271,7 @@ impl Connector for Answering {
         dst: station::Id,
         path: &[station::Id],
         payload: bytes::Bytes,
-    ) -> Result<(), crate::core::transport::ConnectError> {
+    ) -> Result<(), crate::core::transport::EngineError> {
         Unattached.send_ui(port, src, dst, path, payload).await
     }
 
@@ -283,7 +283,7 @@ impl Connector for Answering {
         relay: Option<crate::types::arngll::Address>,
         ack: Option<bool>,
         payload: bytes::Bytes,
-    ) -> Result<crate::core::transport::Sent, crate::core::transport::ConnectError> {
+    ) -> Result<crate::core::transport::Sent, crate::core::transport::EngineError> {
         Unattached.send_arngll(port, src, dst, relay, ack, payload).await
     }
 
@@ -310,13 +310,13 @@ impl Connector for Answering {
 
     async fn routes(
         &self,
-    ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::ReadError> {
+    ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::EngineError> {
         Unattached.routes().await
     }
 
     async fn status(
         &self,
-    ) -> Result<crate::core::transport::Status, crate::core::transport::ReadError> {
+    ) -> Result<crate::core::transport::Status, crate::core::transport::EngineError> {
         Unattached.status().await
     }
 

@@ -204,8 +204,7 @@ mod tests {
     ) -> ((CommandStack, &'static station::Config), crate::core::sessions::Sessions) {
         let config = crate::test_util::test_config();
         let config = Box::leak(Box::new(config));
-        let (_profiles, _wp, hadr, _mheard, _messages) =
-            crate::store::open_stores(config).expect("open test stores");
+        let hadr = crate::store::open_stores(config).expect("open test stores").hadr;
         let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
         let handles = SysopHandles {
             config,

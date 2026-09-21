@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-//! Store traits and SQLite-backed implementations for noded.
+//! SQLite-backed stores for noded.
 //!
-//! Each sub-module defines a `Store` trait for a particular storage concern
-//! and provides a concrete SQLite `Handle` implementation.  Auxiliary stores
-//! (profiles, WP, BIDs, HADR) use the [`actor::DbActor`] closure-dispatch
-//! pattern; the [`message`] store uses a dedicated `Request` enum actor.
+//! Each sub-module provides a SQLite `Handle` for a particular storage
+//! concern, over the [`actor::DbActor`] closure-dispatch pattern.
 //!
 //! All stores own a [`rusqlite::Connection`] on a dedicated OS thread.
-//!
-//! Use the module path to disambiguate: `profile::Store`, `wp::Store`, etc.
 
 pub mod actor;
 pub mod error;
@@ -48,11 +44,9 @@ impl Query {
     }
 }
 
-/// Open all station-level data stores.
-///
-/// Returns individual cloneable handles that callers distribute to
-/// consumers directly.  Each handle wraps a channel sender to a
-/// [`actor::DbActor`] thread.
+/// Where the database called `name` lives under the station's
+/// storage, the directory made if it is not there; `:memory:` for
+/// a station that keeps nothing.
 pub fn db_path(config: &station::Config, name: &str) -> Result<std::path::PathBuf, StoreError> {
     if config.storage.sqlite_data_dir == ":memory:" {
         return Ok(std::path::PathBuf::from(":memory:"));
@@ -62,49 +56,47 @@ pub fn db_path(config: &station::Config, name: &str) -> Result<std::path::PathBu
     Ok(dir.join(name))
 }
 
-pub fn open_stores(
-    config: &station::Config,
-) -> Result<(profile::Handle, wp::Handle, hadr::Handle, mheard::Handle, message::Handle), StoreError>
-{
-    let sqlite_dir = std::path::PathBuf::from(&config.storage.sqlite_data_dir);
-    let in_memory = config.storage.sqlite_data_dir == ":memory:";
+/// The station's data stores, each a cloneable handle on a channel
+/// to its own [`actor::DbActor`] thread.
+#[derive(Clone)]
+pub struct Stores {
+    pub profiles: profile::Handle,
+    pub wp: wp::Handle,
+    pub hadr: hadr::Handle,
+    pub mheard: mheard::Handle,
+    pub messages: message::Handle,
+}
 
-    let db_path = |name: &str| -> std::path::PathBuf {
-        if in_memory { std::path::PathBuf::from(":memory:") } else { sqlite_dir.join(name) }
-    };
-
-    if !in_memory {
-        std::fs::create_dir_all(&sqlite_dir)?;
-    }
-
-    let profiles = profile::Handle::open(&db_path("profiles_node.db"))?;
+/// Open all station-level data stores.
+pub fn open_stores(config: &station::Config) -> Result<Stores, StoreError> {
+    let profiles = profile::Handle::open(&db_path(config, "profiles_node.db")?)?;
     let wp_enabled = config.mail().is_some_and(|m| m.wp_enabled);
-    let wp = wp::Handle::open(&db_path("wp.db"), wp_enabled)?;
-    let hadr = hadr::Handle::open(&db_path("hadr.db"))?;
+    let wp = wp::Handle::open(&db_path(config, "wp.db")?, wp_enabled)?;
+    let hadr = hadr::Handle::open(&db_path(config, "hadr.db")?)?;
     let keep = config
         .services
         .as_ref()
         .and_then(|services| services.heard.as_ref())
         .map_or(mheard::KEEP, |heard| heard.keep);
-    let mheard = mheard::Handle::open(&db_path("mheard.db"), keep)?;
-    let messages = message::Handle::open(&db_path("messages.db"))?;
-
-    Ok((profiles, wp, hadr, mheard, messages))
+    let mheard = mheard::Handle::open(&db_path(config, "mheard.db")?, keep)?;
+    let messages = message::Handle::open(&db_path(config, "messages.db")?)?;
+    Ok(Stores { profiles, wp, hadr, mheard, messages })
 }
 
 /// Parse a timestamp from the database.
 ///
-/// Accepts RFC 3339 / ISO 8601 strings.  Falls back to parsing as a
-/// Unix epoch integer for backward compatibility with databases that
-/// pre-date the string-timestamp schema.
-pub(crate) fn parse_db_timestamp(s: &str) -> Timestamp {
-    s.parse::<Timestamp>().unwrap_or_else(|_| {
-        match s.parse::<i64>().ok().and_then(|secs| Timestamp::from_second(secs).ok()) {
-            Some(ts) => ts,
-            None => {
-                log::warn!("Malformed timestamp in database: {s:?}, defaulting to epoch");
-                Timestamp::UNIX_EPOCH
-            }
-        }
+/// Accepts RFC 3339 / ISO 8601 strings, and a Unix epoch integer
+/// from a database that pre-dates the string-timestamp schema.
+/// Anything else is a corrupt row.
+pub(crate) fn parse_db_timestamp(s: &str) -> rusqlite::Result<Timestamp> {
+    if let Ok(ts) = s.parse::<Timestamp>() {
+        return Ok(ts);
+    }
+    s.parse::<i64>().ok().and_then(|secs| Timestamp::from_second(secs).ok()).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            format!("malformed timestamp in database: {s:?}").into(),
+        )
     })
 }
