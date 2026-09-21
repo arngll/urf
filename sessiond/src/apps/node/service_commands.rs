@@ -275,7 +275,7 @@ impl Bound for AprsCommands {
 
 #[async_trait]
 impl Commands for AprsCommands {
-    type Context = AprsHandle;
+    type Context = AprsHandles;
 
     async fn run(
         self,
@@ -286,8 +286,15 @@ impl Commands for AprsCommands {
     }
 }
 
+#[derive(Clone)]
+pub struct AprsHandles {
+    pub aprs: AprsHandle,
+    pub position: Option<crate::aprs::types::Position>,
+}
+
 /// What the APRS service knows, as the command shows it.
-async fn status(aprs: &AprsHandle) -> command::AprsData {
+async fn status(handles: &AprsHandles) -> command::AprsData {
+    let AprsHandles { aprs, position } = handles;
     let (Ok(stations), Ok(messages_pending)) =
         (aprs.stations().await, aprs.messages_pending().await)
     else {
@@ -302,6 +309,9 @@ async fn status(aprs: &AprsHandle) -> command::AprsData {
             Some(command::AprsStation {
                 id,
                 pos: st.pos.map(|p| (p.lat, p.lon)),
+                range: position
+                    .zip(st.pos)
+                    .map(|(here, there)| crate::aprs::geo::range(&here, &there)),
                 packet_count: st.packet_count,
                 last_port: st.last_port,
             })

@@ -127,7 +127,10 @@ pub(crate) fn factory(
             parsers.push(Box::new(
                 DefinitionsParser::<AprsCommands>::new(
                     service_commands::aprs_definitions().clone(),
-                    aprs.clone(),
+                    service_commands::AprsHandles {
+                        aprs: aprs.clone(),
+                        position: station.config.station.position,
+                    },
                 )
                 .expect("aprs.kdl binds AprsCommands"),
             ));

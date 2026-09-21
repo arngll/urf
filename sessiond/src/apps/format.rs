@@ -264,8 +264,12 @@ impl ResponseFormat for command::AprsData {
                 Some((lat, lon)) => format!("{lat:.4},{lon:.4}"),
                 None => "n/a".to_string(),
             };
+            let range = match st.range {
+                Some(range) => format!(" Range={:.1}km/{:03.0}deg", range.km, range.bearing),
+                None => String::new(),
+            };
             out.push_str(&format!(
-                "  {:<10} Pos={} Pkts={} Port={}\n",
+                "  {:<10} Pos={} Pkts={} Port={}{range}\n",
                 st.id, pos_str, st.packet_count, st.last_port,
             ));
         }
@@ -436,9 +440,39 @@ where
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use std::time::Duration;
 
-    use super::*;
+    #[test]
+    fn the_aprs_status_names_each_station_with_its_range_when_known() {
+        let id = |s: &str| crate::types::station::Id::parse(s).unwrap();
+        let data = command::AprsData {
+            station_count: 2,
+            messages_pending: 1,
+            stations: vec![
+                command::AprsStation {
+                    id: id("W1AW"),
+                    pos: Some((41.71, -72.73)),
+                    range: Some(crate::aprs::geo::Range { km: 12.34, bearing: 245.6 }),
+                    packet_count: 42,
+                    last_port: "vhf0".into(),
+                },
+                command::AprsStation {
+                    id: id("N0POS"),
+                    pos: None,
+                    range: None,
+                    packet_count: 1,
+                    last_port: "vhf0".into(),
+                },
+            ],
+        };
+        assert_eq!(
+            data.format(),
+            "APRS: 2 stations tracked\nMessages pending: 1\n  W1AW       Pos=41.7100,-72.7300 Pkts=42 Port=vhf0 Range=12.3km/246deg\n  N0POS      Pos=n/a Pkts=1 Port=vhf0\n"
+        );
+    }
+
+    
     use crate::apps::command::UserEntry;
     use crate::types::station;
 

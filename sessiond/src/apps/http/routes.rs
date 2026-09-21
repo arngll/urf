@@ -435,6 +435,7 @@ async fn handle_aprs_stations(
     let filter = params.get("filter").cloned();
     let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let now = unix_now();
+    let here = state.station.config.station.position;
     let in_grid = |st: &&crate::aprs::station::Station| match (&filter, st.pos) {
         (Some(grid), Some(pos)) => {
             crate::aprs::geo::to_maidenhead(pos.lat, pos.lon).is_some_and(|g| g.starts_with(grid))
@@ -454,6 +455,7 @@ async fn handle_aprs_stations(
                 symbol_code: symbol.code as char,
                 lat: st.pos.map(|p| p.lat),
                 lon: st.pos.map(|p| p.lon),
+                range: here.zip(st.pos).map(|(here, there)| crate::aprs::geo::range(&here, &there)),
                 last_heard: aprs_pages::elapsed(now, st.last_heard),
                 packet_count: st.packet_count,
                 comment: st.last_comment.clone(),

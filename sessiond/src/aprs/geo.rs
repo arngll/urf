@@ -5,6 +5,8 @@
 //! Maidenhead conversion delegates to the [`maidenhead`] crate.
 //! All public functions use (latitude, longitude) parameter order.
 
+use crate::aprs::types::Position;
+
 const EARTH_RADIUS_KM: f64 = 6371.0;
 const KM_PER_MI: f64 = 1.609_344;
 
@@ -40,6 +42,19 @@ pub fn bearing(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 
     let brng = x.atan2(y).to_degrees();
     (brng + 360.0) % 360.0
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Range {
+    pub km: f64,
+    pub bearing: f64,
+}
+
+pub fn range(from: &Position, to: &Position) -> Range {
+    Range {
+        km: distance_km(from.lat, from.lon, to.lat, to.lon),
+        bearing: bearing(from.lat, from.lon, to.lat, to.lon),
+    }
 }
 
 /// Encode a position as a 6-character Maidenhead grid locator.
@@ -117,6 +132,17 @@ mod tests {
     fn test_maidenhead_invalid() {
         assert!(from_maidenhead("XX").is_none());
         assert!(to_maidenhead(91.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn a_range_is_the_distance_and_the_initial_bearing() {
+        let hartford = Position::new(41.71, -72.73);
+        let phoenix = Position::new(33.42733, -112.129);
+        let there = range(&hartford, &phoenix);
+        assert_eq!(
+            ((there.km * 10.0).round() / 10.0, (there.bearing * 10.0).round() / 10.0),
+            (3559.0, 268.1)
+        );
     }
 
     #[test]

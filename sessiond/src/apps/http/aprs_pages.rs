@@ -93,6 +93,7 @@ pub struct StationListEntry {
     pub symbol_code: char,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
+    pub range: Option<crate::aprs::geo::Range>,
     pub last_heard: String,
     pub packet_count: u32,
     pub comment: String,
@@ -127,7 +128,7 @@ pub fn page_aprs_stations(stations: &[StationListEntry], node_id: &str) -> Marku
         h2 { "APRS Stations (" (stations.len()) ")" }
         table {
             tr {
-                th { "Call" } th { "Symbol" } th { "Position" }
+                th { "Call" } th { "Symbol" } th { "Position" } th { "Range" }
                 th { "Last Heard" } th { "Packets" } th { "Comment" }
             }
             @for st in stations {
@@ -139,6 +140,10 @@ pub fn page_aprs_stations(stations: &[StationListEntry], node_id: &str) -> Marku
                     },
                     _ => "n/a".to_string(),
                 };
+                @let range = match st.range {
+                    Some(range) => format!("{:.1} km at {:03.0}\u{b0}", range.km, range.bearing),
+                    None => "n/a".to_string(),
+                };
                 @let (ix, iy) = icon_css_position(st.symbol_table, st.symbol_code);
                 @let icon_style = format!("background-position: {ix}px {iy}px");
                 tr {
@@ -148,6 +153,7 @@ pub fn page_aprs_stations(stations: &[StationListEntry], node_id: &str) -> Marku
                         (st.symbol_name)
                     }
                     td { (pos_str) }
+                    td { (range) }
                     td { (st.last_heard) }
                     td { (st.packet_count) }
                     td { (st.comment) }
@@ -279,6 +285,7 @@ mod tests {
                 symbol_code: '-',
                 lat: Some(41.71),
                 lon: Some(-72.73),
+                range: Some(crate::aprs::geo::Range { km: 12.34, bearing: 245.6 }),
                 last_heard: "5m ago".into(),
                 packet_count: 42,
                 comment: "ARRL HQ".into(),
@@ -290,6 +297,7 @@ mod tests {
                 symbol_code: ' ',
                 lat: None,
                 lon: None,
+                range: None,
                 last_heard: "1h ago".into(),
                 packet_count: 1,
                 comment: String::new(),
@@ -301,6 +309,7 @@ mod tests {
         assert!(html.contains("House QTH"));
         assert!(html.contains("N0POS"));
         assert!(html.contains("n/a"));
+        assert!(html.contains("<td>12.3 km at 246\u{b0}</td>"), "{html}");
     }
 
     #[test]
