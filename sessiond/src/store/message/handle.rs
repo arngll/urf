@@ -76,6 +76,15 @@ impl Handle {
 
     // -- Routing -------------------------------------------------------------
 
+    pub fn queued(&self) -> Result<std::collections::HashSet<message::Id>, StoreError> {
+        self.db.call(|conn| {
+            let mut stmt = conn.prepare("SELECT DISTINCT msg_id FROM send_queue")?;
+            let ids =
+                stmt.query_map([], |row| row.get::<_, i64>(0))?.collect::<Result<Vec<i64>, _>>()?;
+            Ok::<_, rusqlite::Error>(ids.into_iter().map(|id| message::Id(id as u32)).collect())
+        })
+    }
+
     /// Messages the forward engine has not yet considered, oldest first.
     pub fn unrouted(&self) -> Result<Vec<message::Id>, StoreError> {
         self.db.call(|conn| {

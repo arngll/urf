@@ -345,9 +345,9 @@ impl ForwardEngine {
         let mut result = HousekeepingResult::default();
 
         // 1. Find and kill expired messages
-        match store.all_headers() {
-            Ok(headers) => {
-                let expiry = housekeeping::expire(&headers, config, now);
+        match store.all_headers().and_then(|headers| Ok((headers, store.queued()?))) {
+            Ok((headers, queued)) => {
+                let expiry = housekeeping::expire(&headers, &queued, config, now);
                 for (report, text) in expiry.non_delivery_reports {
                     match store.create_message(report, &text) {
                         Ok(_) => result.non_delivery_reports += 1,
@@ -362,7 +362,7 @@ impl ForwardEngine {
                 }
             }
             Err(e) => {
-                log::warn!("Housekeeping: all_headers failed: {e}");
+                log::warn!("Housekeeping: reading the headers and the send queue: {e}");
             }
         }
 
@@ -1014,6 +1014,29 @@ mod tests {
         assert_eq!(result.purged, 1);
         // Send queue entries are cleaned by purge_killed in the store
         assert!(store.pending_for_remote(&id("W1AW")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_message_queued_for_a_partner_outlives_one_merely_unread() {
+        let dir = TempDir::new().unwrap();
+        let engine = ForwardEngine::new(vec![make_partner("W1AW", 60)], "TEST".into());
+        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
+        let mut hdr = make_header(message::Id(0), "VK2DOT", "NOAM", message::Type::Personal);
+        hdr.created = ts(1000);
+        let queued = store.create_message(hdr.clone(), "queued").unwrap();
+        store.enqueue_for_remotes(queued, vec![id("W1AW")]).unwrap();
+        let unread = store.create_message(hdr, "unread").unwrap();
+        let config = HousekeepingConfig {
+            personal_unread: SignedDuration::from_secs(500),
+            personal_not_forwarded: SignedDuration::from_secs(200_000),
+            ..HousekeepingConfig::default()
+        };
+
+        let result = engine.run_housekeeping(&store, &config, ts(100_000));
+
+        assert_eq!((result.expired, result.purged), (1, 1));
+        assert!(store.get_header(queued).unwrap().is_some());
+        assert!(store.get_header(unread).unwrap().is_none());
     }
 
     #[test]
