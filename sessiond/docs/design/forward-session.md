@@ -6,14 +6,13 @@ The forward session is usrv's outbound message forwarding system. It
 exchanges FBB-format messages with remote BBS stations on a configurable
 schedule. The architecture separates concerns into four layers:
 
-1. **ForwardEngine** (mail crate) — timer scheduling, remote configuration,
-   TX queue building
-2. **ForwardTask** (apps crate) — long-lived service spawning individual
-   sessions
-3. **ForwardSession** (mail crate) — pure state machine (protocol logic,
-   no I/O)
-4. **Session runner** (apps crate) — async I/O wrapper driving the state
-   machine
+1. **ForwardEngine** (`mail::engine`) — timer scheduling, partner
+   configuration, TX queue building
+2. **Forward task** (`apps::forward::task`) — long-lived service
+   spawning individual sessions
+3. **State machine** (`mail::session`) — pure protocol logic, no I/O
+4. **Session runner** (`apps::forward::session`) — async I/O wrapper
+   driving the state machine
 
 ## File Locations
 
@@ -33,10 +32,11 @@ schedule. The architecture separates concerns into four layers:
 
 ### Timer-Based Scheduling
 
-The forward task runs a 60-second interval timer. On each tick it calls
-`engine.timer_tick(60)`, which decrements per-remote countdown timers.
-Remotes with timers ≤ 0 are returned as "ready" and the timer resets to
-`partner.fwd_interval`.
+The forward task runs a 60-second interval timer.  On each tick it
+calls `engine.timer_tick(elapsed, now)`, which counts each partner's
+timer down.  A partner whose timer has run out is returned as ready,
+if it is enabled and `now` falls in one of its `fwd_times`, and its
+timer starts over from `fwd_interval`.
 
 ### Housekeeping
 
@@ -55,34 +55,39 @@ reported on.
 
 The forward task responds to `ForwardCommand` variants:
 
-- `ReceiveMessage` — store inbound forwarded messages
-- `ConfirmSent` — mark a message as delivered to a remote
-- `RunHousekeeping` — manual housekeeping request
-- Query commands (remote count, forward queue, etc.)
+- `ReceiveMessage` — store an inbound forwarded message
+- `Dispositions` — decide a partner's proposals
+- `RoutePending` — route what the engine has not yet considered
+- `ConfirmSent` — mark a message as delivered to a partner
+- `RunHousekeeping` — a housekeeping run now
+- `Reached`, `SessionEnded` — what a session reports back
+- `Offer`, `IsPartner`, `Partners`, `Partner` — what the BBS and the
+  admin pages ask about partners
 
 ## Connection Flow
 
 ```
 Timer tick fires
   ↓
-engine.timer_tick(60) → ready remotes
+engine.timer_tick(elapsed, now) → ready partners
   ↓
-For each ready remote:
-  ├─ verify remote is still configured
-  ├─ engine.build_tx_queue(remote) — read message headers + bodies
-  ├─ engine.remote_script(remote) — get optional connect script
-  └─ tokio::spawn(run_forward_session(...))
+For each ready partner:
+  ├─ engine.remote_config(partner) — its Arc<ForwardRemoteConfig>
+  ├─ engine.build_tx_queue(partner) — read message headers + bodies
+  ├─ nothing queued and no reverse call due → skip
+  ├─ a block with `abtp` → tokio::spawn(run_abtp_session(...))
+  └─ else tokio::spawn(run_forward_session(...))
 ```
 
 ### Session Startup
 
-1. Parse destination callsign to `station::Id`
-2. L4 connect → `(SessionKey, mpsc::Receiver<SessionEvent>)`
-3. Wait for Connected event
-4. Run connect script (if present)
-5. Create `ForwardSession` state machine with TX queue
-6. Call `on_connected()` — state machine emits initial SID
-7. Enter main event loop
+1. The station to call is the partner's id, or the first `C call` of
+   its connect script
+2. `connector.connect(endpoint)` → `Established { circuit, .. }`
+3. Run the connect script, if any, on the circuit
+4. `AwaitingSid::new_outgoing(&partner, tx_queue)`
+5. `on_connected()` — the state machine emits our SID
+6. Enter the event loop
 
 ## TX Queue
 
@@ -106,12 +111,18 @@ each read of the session.
 standard Handle pattern:
 
 - `dispositions(proposals)` — decide a partner's proposals: a BID the
-  store knows is declined (`ForwardEngine::dispositions`)
-- `receive_message(...)` — store inbound messages
-- `confirm_sent(msg_id, remote)` — mark outgoing message as delivered
-- `run_housekeeping()` — trigger manual housekeeping
-- `remote_count()`, `remotes()`, `fwd_queue()`, `fwd_queue_detail(bbs)`,
-  `fwd_queue_counts()` — query methods
+  store knows is declined, one it cannot check is deferred
+  (`ForwardEngine::dispositions`)
+- `receive_message(delivery)` — store an inbound message
+- `route_pending()` — route what has not been considered
+- `confirm_sent(msg_id, remote)` — mark an outgoing message delivered
+- `run_housekeeping()` — a housekeeping run now
+- `reached(remote)`, `session_ended(remote, destinations, outcome)` —
+  what a session reports
+- `offer(remote)`, `is_partner(remote)` — what the BBS asks when a
+  station calls
+- `partners()`, `partner(remote)` — each partner's config and what
+  waits for it, for the admin pages
 
 ## State Machine
 
@@ -134,7 +145,7 @@ protocol as typestate phases.
   bodies we sent (`MarkForwarded`).  The `F>` trailer must cancel the
   byte sum of the proposal lines with their CRs (`proposal::Checksum`,
   LinBPQ's rule); a mismatch is answered with
-  `*** Proposal Checksum Error` and ends the session.
+  `*** the proposal checksum does not match` and ends the session.
 - `Deciding` — the proposals are in; the shell answers
   `decide(dispositions)`, which sends `FS` and expects bodies for what
   was accepted, or takes our turn when nothing was.
@@ -220,9 +231,9 @@ the rest arrives.
 ```rust
 pub enum FwdAction {
     Send(Vec<u8>),
-    StoreMessage { msg_type, from, to, at_bbs, bid, subject, body, attachments },
+    StoreMessage(Delivery),
     MarkForwarded { msg_id },
-    Error(String),
+    Error(session::Error),
 }
 ```
 
@@ -244,7 +255,7 @@ Actions are dispatched via handles:
 - `Send(data)` → the circuit
 - `StoreMessage` → `fwd_handle.receive_message(...)`
 - `MarkForwarded` → `fwd_handle.confirm_sent(msg_id, remote)`
-- `Error` → return from the loop
+- `Error` → the runner's own `Error`, and the session ends
 
 ## Message Confirmation Flow
 
@@ -302,29 +313,38 @@ Unlike older parts of the system, the session runner uses narrow handles:
 
 - `ForwardHandle` — store mutations
 - `Connector::status` — port interlock (connect script only)
-- L4 session via `SessionKey` + event channel
+- the `transport::Circuit` the connector established
 
 ### Pure Async I/O
 
-All session I/O is async via tokio channels. No synchronous blocking.
-Cancellation via `CancellationToken` propagates from main.
+All session I/O is async on the circuit.  No synchronous blocking.
+The forward task stops on the station's cancellation token; a
+session that is running ends when its circuit does.
 
 ## Configuration
 
 ```kdl
-forward_remotes {
-    remote id="W1AW" {
-        fwd_interval 3600  // seconds
-        connect_script { ... }
+services {
+    bbs {
+        forward_remote {
+            id "W1AW"
+            fwd_interval "1h"
+            connect_script { - "C RELAY"; - "C W1AW" }
+        }
     }
 }
+station { id "N7LEM" }
 ```
 
-Per-remote timing managed by `fwd_timers: Vec<u32>` in the engine.
-Timers decremented on each 60-second tick; when ≤ 0, session fires and
-timer resets.  A partner with `fwd_times` is called only when the tick
-falls inside one of its bands (UTC, whole minutes, a band may pass
-midnight), as LinBPQ's `FWDTimerProc` checks `FWDBands`.
+The engine keeps one `Vec<Scheduled>`, each a partner's
+`Arc<ForwardRemoteConfig>` with its countdown timer and when a call
+last reached it.  The timer counts down on each 60-second tick; when
+it runs out a session fires and it starts over.  A partner with
+`enabled #false` is never called and nothing is routed to it, though
+it is answered when it calls.  A partner with `fwd_times` is called
+only when the tick falls inside one of its bands (UTC, whole minutes,
+a band may pass midnight), as LinBPQ's `FWDTimerProc` checks
+`FWDBands`.
 A partner with nothing queued is called anyway when it has
 `reverse_flag` and `rev_fwd_interval` has passed since a call last
 reached it (`ForwardHandle::reached`, sent once the connection and
@@ -332,15 +352,10 @@ its script are up), so it can send us its mail: LinBPQ's `ReverseFlag`
 and `LastReverseForward`.  An ABTP partner is not, since an ABTP
 caller only sends.
 
-## ABTP Equivalent Strategy
+## ABTP
 
-For ABTP outbound forwarding, follow the same pattern:
-
-1. `AbtpEngine` — timer scheduling + TX queue building
-2. `AbtpTask` — spawns `run_abtp_session`
-3. `AbtpSession` — pure state machine
-4. `AbtpHandle` — command channel
-5. Session runner follows same event loop pattern
-
-Key differences: ABTP-specific protocol (not FBB), different store
-patterns, script support likely reusable.
+A partner whose block has `abtp` is called by
+`apps::forward::abtp::run_abtp_session` from the same timer and the
+same TX queue; the sans-IO sequencer is `mail::abtp::Outbound` over
+`protocol::abtp::AbtpSession`, and the runner follows the same event
+loop pattern.  See [abtp-wiring.md](abtp-wiring.md).

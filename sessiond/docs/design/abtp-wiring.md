@@ -7,7 +7,7 @@ Inbound and outbound mail end to end over an SRP-6a session key
 
 ## Overview
 
-The ABTP protocol layer (`protocol/src/abtp/`) provides a sans-IO
+The ABTP protocol layer (`src/protocol/abtp/`) provides a sans-IO
 state machine (`AbtpSession`), COBS framing (`framing::frames`),
 and HMAC-SHA256 authenticated frames.  This document covers the
 wiring needed to connect the protocol to the session mode
@@ -27,14 +27,9 @@ Like FBB forwarding, ABTP has two entry paths:
 
 ### Inbound: AbtpMode
 
-`AbtpMode` is an ephemeral session mode.  Entry via:
-
-- **SID detection** — BBS mode detects an ABTP handshake token in the
-  first line from a connecting station, transitions via
-  `Next::Abtp`.
-- **Dedicated TCP port** — an `abtp` service, which the session router
-  starts in `Next::Abtp`.
-- **Node command** — `ABTP` command from node mode.
+`AbtpMode` is an ephemeral session mode.  A call to one of the
+addresses of the `abtp` service reaches `Service::Abtp`, which the
+session router starts in `Next::Abtp`; nothing else enters it.
 
 `Maker::abtp(state)` asks the forward task whether the caller is a
 partner (`ForwardHandle::is_partner`); a caller no block names is
@@ -43,23 +38,23 @@ TTY raw from the first byte, so nothing cooks the caller's frames
 before the mode runs.
 
 `AbtpMode::run`:
-1. `io.set_raw(true)` — raw binary transport.
+1. `tty.set_raw(true)` — raw binary transport.
 2. The SRP-6a exchange above; then `mail::abtp::Inbound` with the
    session key.
 3. Loop: read raw bytes → COBS decode → `inbound.on_frame()` →
-   perform the steps: send frames via `io.send_raw()`, and for each
+   perform the steps: send frames via `tty.send_raw()`, and for each
    complete message call `ForwardHandle::receive_message`, then
    `inbound.stored(..)` with the outcome — a message stored or
    already known is acknowledged, one the store cannot keep is
    refused with the reason — and send what it answers.
 4. On disconnect, a frame under another key, or a protocol error,
-   `io.set_raw(false)` and end the session.
+   `tty.set_raw(false)` and end the session.
 
 ### Outbound: ABTP Forward Task
 
 The forward task spawns `apps::forward::abtp::run_abtp_session`
 instead of the FBB runner when the partner's block has `abtp`,
-dialling `abtp.call` or the partner's own callsign the way `via`
+dialling `abtp.id` or the partner's own callsign the way `via`
 says.  A partner with `send_new` gets a session the moment a message
 is routed to it; every partner gets one on its `fwd_interval`.
 
@@ -123,7 +118,7 @@ the first ABTP frame:
 
 1. `0x01` the caller's callsign.
 2. `0x02` the salt and `B`: the answerer looks the caller's SRP
-   verifier up in its profile store, the one the BBS `PASSWORD`
+   verifier up in its identity store, the one the BBS `PASSWORD`
    command and the sysop's mail admin write.
 3. `0x03` `A` and the caller's proof `M1`.
 4. `0x04` the answerer's proof `M2`; or `0x05` a refusal with its
@@ -136,15 +131,6 @@ password here; a wrong password is a bad proof.  No shared secret is
 configured anywhere: the caller holds a password, the answerer a
 verifier.
 
-## Implementation Order
-
-1. Add `Next::Abtp` variant, `mode::Initial::Abtp`, maker factory.
-2. Create `AbtpMode` skeleton (raw mode, PSK, basic send/receive loop).
-3. Wire inbound message delivery (receive transfer → ForwardHandle).
-4. Wire outbound message sending (build TX queue → send transfers).
-5. SRP-6a key exchange (replace PSK).
-6. Config: ABTP port/SSID, PSK/SRP credentials.
-
 ## Configuration
 
 ABTP answers at a callsign of its own, the ax25d model every other
@@ -153,13 +139,14 @@ binary stream:
 
 ```kdl
 services {
-    mail {
+    bbs {
         abtp {
             address ax25 "N7LEM-3"
             address netrom "LEMABT" quality=200
         }
     }
 }
+station { id "N7LEM" }
 ```
 
 `Destinations` answers `Service::Abtp` for those callsigns and the
@@ -169,12 +156,15 @@ The caller's block names the password it proves at that partner and,
 when it is not the partner's own callsign, the callsign to dial:
 
 ```kdl
-mail {
-    forward_remote {
-        id "VK2DOT"
-        abtp password="…" call="VK2DOT-3"
+services {
+    bbs {
+        forward_remote {
+            id "VK2DOT"
+            abtp password="s3cret" id="VK2DOT-3"
+        }
     }
 }
+station { id "N7LEM" }
 ```
 
 On the answering station the caller is a BBS user who has set a
