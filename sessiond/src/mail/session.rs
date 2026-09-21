@@ -1111,6 +1111,15 @@ mod tests {
     }
 
     #[test]
+    fn a_partner_asking_for_a_restart_is_sent_the_body_from_there() {
+        let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
+        let (actions, _) = after_fs(vec![entry], "FS !3");
+        let wire = lzhuf::compress(b"Hello world", lzhuf::Framing::B0);
+        let body = transfer::encode_binary_message("BID123", &wire, 3, 256).unwrap();
+        assert_eq!(actions, vec![FwdAction::Send(body)]);
+    }
+
+    #[test]
     fn a_partner_that_quits_after_the_bodies_confirms_them_and_we_hang_up() {
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
         let (_, next) = after_fs(vec![entry], "FS +");

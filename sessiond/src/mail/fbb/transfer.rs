@@ -57,6 +57,13 @@ pub enum TransferError {
     },
     /// The title exceeds [`MAX_TITLE_LEN`] bytes.
     TitleTooLong,
+    /// The partner asked to restart past the end of the body.
+    RestartPastEnd {
+        /// The offset the partner asked for.
+        offset: usize,
+        /// The body's length.
+        len: usize,
+    },
 }
 
 impl std::fmt::Display for TransferError {
@@ -72,7 +79,10 @@ impl std::fmt::Display for TransferError {
                     "data block checksum mismatch: expected 0x{expected:02X}, got 0x{got:02X}"
                 )
             }
-            TransferError::TitleTooLong => write!(f, "title exceeds 255 bytes"),
+            TransferError::TitleTooLong => write!(f, "title exceeds {MAX_TITLE_LEN} bytes"),
+            TransferError::RestartPastEnd { offset, len } => {
+                write!(f, "restart at {offset} is past the end of a {len} byte body")
+            }
         }
     }
 }
@@ -119,6 +129,9 @@ pub fn encode_binary_message(
     if title_bytes.len() > MAX_TITLE_LEN {
         return Err(TransferError::TitleTooLong);
     }
+    let Some(rest) = body.get(offset..) else {
+        return Err(TransferError::RestartPastEnd { offset, len: body.len() });
+    };
 
     let mut out = Vec::new();
 
@@ -138,7 +151,7 @@ pub fn encode_binary_message(
     let mut session_checksum: u8 = 0;
 
     // Data blocks: [0x02] [len: u8, 0=256] [data bytes..]
-    for chunk in body.chunks(block_size) {
+    for chunk in rest.chunks(block_size) {
         let len = chunk.len();
         out.push(MARKER_DATA);
         // Length byte: 0 means 256
@@ -309,23 +322,47 @@ mod tests {
     }
 
     #[test]
-    fn offset_preservation() {
-        let title = "Resume Test";
-        let body = b"data";
-        let encoded = encode_binary_message(title, body, 42, DEFAULT_BLOCK_SIZE).unwrap();
-        let (_, _, offset) = decode_binary_message(&encoded).unwrap();
-        assert_eq!(offset, 42);
+    fn a_restart_sends_the_body_from_the_offset_and_says_so() {
+        // LinBPQ skips RestartFrom bytes of the compressed body and the
+        // receiver appends from there (FBBRoutines.c:1446-1463); sending
+        // the whole body after that header corrupted the message.
+        let encoded = encode_binary_message("Resume Test", b"data", 2, DEFAULT_BLOCK_SIZE).unwrap();
+        assert_eq!(
+            encoded,
+            [
+                &[0x01, 19][..],
+                b"Resume Test\x00000002\x00",
+                &[0x02, 2, b't', b'a'],
+                &[0x04, b't'.wrapping_add(b'a').wrapping_neg()],
+            ]
+            .concat()
+        );
+        let (_, dec_body, offset) = decode_binary_message(&encoded).unwrap();
+        assert_eq!((dec_body.as_slice(), offset), (&b"ta"[..], 2));
+    }
+
+    #[test]
+    fn a_restart_past_the_end_is_refused() {
+        assert_eq!(
+            encode_binary_message("Resume Test", b"data", 5, DEFAULT_BLOCK_SIZE),
+            Err(TransferError::RestartPastEnd { offset: 5, len: 4 })
+        );
+        assert_eq!(
+            encode_binary_message("Resume Test", b"data", 4, DEFAULT_BLOCK_SIZE).unwrap().len(),
+            2 + 19 + 2,
+            "a restart at the end sends the header and the end marker only"
+        );
     }
 
     #[test]
     fn large_offset() {
-        let title = "Large Offset";
-        let body = b"x";
         // 6-digit ASCII offset can hold up to 999999
         let offset = 70_000usize;
-        let encoded = encode_binary_message(title, body, offset, DEFAULT_BLOCK_SIZE).unwrap();
-        let (_, _, dec_offset) = decode_binary_message(&encoded).unwrap();
-        assert_eq!(dec_offset, offset);
+        let body = vec![b'x'; 70_003];
+        let encoded =
+            encode_binary_message("Large Offset", &body, offset, DEFAULT_BLOCK_SIZE).unwrap();
+        let (_, dec_body, dec_offset) = decode_binary_message(&encoded).unwrap();
+        assert_eq!((dec_body.as_slice(), dec_offset), (&b"xxx"[..], offset));
     }
 
     #[test]
@@ -482,8 +519,8 @@ mod tests {
         // Verify the exact wire format of the header:
         // [0x01] [strlen(title)+8] [title..NUL] ["%06d" offset..NUL]
         let title = "Hello";
-        let body = b"";
-        let encoded = encode_binary_message(title, body, 123, DEFAULT_BLOCK_SIZE).unwrap();
+        let body = vec![b'x'; 123];
+        let encoded = encode_binary_message(title, &body, 123, DEFAULT_BLOCK_SIZE).unwrap();
 
         assert_eq!(encoded[0], 0x01); // MARKER_HEADER
         assert_eq!(encoded[1], 5 + 8); // title_len(5) + 8
