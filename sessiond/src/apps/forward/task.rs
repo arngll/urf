@@ -169,10 +169,11 @@ impl ForwardTask {
                 let wp_lookup = self
                     .wp_enabled
                     .then(|| (delivery.from.clone(), delivery.to.clone(), delivery.body.clone()));
-                let result = self.engine.receive_message(delivery, &self.messages);
+                let now = Timestamp::now();
+                let result = self.engine.receive_message(delivery, &self.messages, now);
                 if let Ok(msg_id) = &result {
                     if let Some((from, to, body)) = wp_lookup {
-                        update_wp_from_message(&self.wp, &from, &to, &body);
+                        update_wp_from_message(&self.wp, &from, &to, &body, now);
                     }
                     self.route(*msg_id);
                 }
@@ -273,9 +274,8 @@ impl ForwardTask {
         }
 
         // Get connect script.
-        let connect_script = self.engine.remote_script(remote);
-        if !connect_script.is_empty() {
-            let commands = crate::mail::script::parse_script(&connect_script);
+        if !config.connect_script.is_empty() {
+            let commands = crate::mail::script::parse_script(&config.connect_script);
             let script = crate::mail::script::Script::new(commands);
             if let Some(first_call) = script.first_connect_call() {
                 match station::Id::parse(first_call) {
@@ -308,7 +308,7 @@ impl ForwardTask {
             called,
             config.clone(),
             tx_queue,
-            connect_script,
+            Timestamp::now(),
         ));
     }
 
@@ -388,11 +388,8 @@ fn endpoint(via: &ForwardVia, dst: station::Id, my_id: &station::Id) -> Endpoint
 
 /// Update WhitePages from a received message's sender and, if addressed
 /// to "WP", parse the body as a WP update message.
-fn update_wp_from_message(wp: &wp::Handle, from: &str, to: &str, body: &[u8]) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+fn update_wp_from_message(wp: &wp::Handle, from: &str, to: &str, body: &[u8], now: Timestamp) {
+    let now = u64::try_from(now.as_second()).unwrap_or_default();
     let sender = from.to_ascii_uppercase();
     if crate::mail::wp::logic::validate_wp_call(&sender)
         && let Err(e) = wp.update(

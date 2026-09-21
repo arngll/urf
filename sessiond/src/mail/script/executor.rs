@@ -5,7 +5,8 @@
 //! Driven by external events (line received, timer expired).
 //! Produces the lines to send and says what it waits for next.
 
-use crate::mail::script::parser::check_time_band;
+use jiff::Timestamp;
+
 use crate::mail::script::types::{MsgTypeFilter, ScriptCommand, ScriptFlags};
 
 /// Keywords indicating connection failure in remote responses.
@@ -77,12 +78,12 @@ impl Script {
 
     /// Start script execution. Checks time bands and emits initial actions.
     ///
-    /// `now_secs_since_midnight` is used for TIMES checks.
-    pub(crate) fn start(self, now_secs_since_midnight: u32) -> (Vec<Vec<u8>>, Running) {
+    /// `now` is used for TIMES checks.
+    pub(crate) fn start(self, now: Timestamp) -> (Vec<Vec<u8>>, Running) {
         // Check for TIMES restriction at the start
         for cmd in &self.commands {
-            if let ScriptCommand::Times { start_hhmm, end_hhmm } = cmd
-                && !check_time_band(*start_hhmm, *end_hhmm, now_secs_since_midnight)
+            if let ScriptCommand::Times(band) = cmd
+                && !band.admits(now)
             {
                 return (Vec::new(), Running::Failed("Outside time band".into()));
             }
@@ -152,7 +153,7 @@ impl Run {
             self.index += 1;
 
             match cmd {
-                ScriptCommand::Times { .. } => {
+                ScriptCommand::Times(_) => {
                     // Already checked in start(), skip
                     continue;
                 }
@@ -264,7 +265,7 @@ mod tests {
     use super::*;
     use crate::mail::script::parser::parse_script;
 
-    const NOON: u32 = 12 * 3600;
+    const NOON: Timestamp = Timestamp::constant(12 * 3600, 0);
 
     fn script(lines: &[&str]) -> Script {
         Script::new(parse_script(&lines.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>()))
@@ -349,7 +350,7 @@ mod tests {
     fn times_admits_the_band_and_refuses_outside_it() {
         assert!(matches!(started(&["TIMES 0800 2300", "C W1AW"]).1, Running::Done(_)));
         assert_eq!(
-            script(&["TIMES 0800 2300", "C W1AW"]).start(3 * 3600),
+            script(&["TIMES 0800 2300", "C W1AW"]).start(Timestamp::constant(3 * 3600, 0)),
             (vec![], Running::Failed("Outside time band".into()))
         );
     }

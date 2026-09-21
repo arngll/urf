@@ -269,15 +269,19 @@ session outside the band; the first `C call` is the station the
 session calls and each later one is sent as a line and answered by
 the far end; `ELSE DELAY n` waits `n` seconds after an error line
 (BUSY, FAILURE, and the like) and starts the script over; `PAUSE n`
-waits; `MSGTYPE B P T` limits what is sent (an `R` is accepted; the
-session gives the partner the turn regardless); `SKIPCON` sends the
-next `C` without waiting for its answer; `SKIPPROMPT` sends any other
-line without waiting; `TEXTFORWARDING` makes the session MBL text
-mode; `INTERLOCK n` aborts when the engine has a circuit up on port
-`n`; `IDLETIME n` bounds each read of the session; `NEEDLF` ends the
-lines the script sends with CR LF.  Anything else is sent as typed.
+waits `n` seconds, still reading the link, so a hang-up during the
+pause ends the script at once; `MSGTYPE B P T` limits what is sent
+(an `R` is accepted; the session gives the partner the turn
+regardless); `SKIPCON` sends the next `C` without waiting for its
+answer; `SKIPPROMPT` sends any other line without waiting;
+`TEXTFORWARDING` makes the session MBL text mode; `INTERLOCK n`
+aborts when the engine has a circuit up on port `n`; `IDLETIME n`
+bounds each read of the session; `NEEDLF` ends the lines the script
+sends with CR LF.  Anything else is sent as typed.
 The whole script, retries included, must finish within the partner's
-`con_timeout`.
+`con_timeout`.  The runner is given the time it started at and keeps
+its own clock from there; `TIMES` is judged in UTC like `fwd_times`,
+by the same `TimeBand`.
 
 ## Design Principles
 

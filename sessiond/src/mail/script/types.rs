@@ -2,11 +2,13 @@
 
 //! Connect script command types.
 
+use crate::types::config::TimeBand;
+
 /// A parsed connect script command.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ScriptCommand {
     /// Time band restriction — only connect during this window.
-    Times { start_hhmm: u16, end_hhmm: u16 },
+    Times(TimeBand),
     /// Connect to a callsign. First occurrence = L4 target; subsequent = sent as text.
     Connect { call: String },
     /// On error, delay and retry from the beginning.

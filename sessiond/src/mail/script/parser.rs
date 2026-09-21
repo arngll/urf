@@ -3,6 +3,7 @@
 //! Connect script parser — converts raw script strings into typed commands.
 
 use crate::mail::script::types::ScriptCommand;
+use crate::types::config::TimeBand;
 
 /// Parse a list of raw script lines into typed commands.
 pub(crate) fn parse_script(lines: &[String]) -> Vec<ScriptCommand> {
@@ -24,9 +25,9 @@ fn parse_line(line: &str) -> ScriptCommand {
     // TIMES start end (HHMM format)
     if cmd == "TIMES"
         && parts.len() >= 3
-        && let (Ok(start), Ok(end)) = (parts[1].parse::<u16>(), parts[2].parse::<u16>())
+        && let Ok(band) = TimeBand::hhmm(parts[1], parts[2])
     {
-        return ScriptCommand::Times { start_hhmm: start, end_hhmm: end };
+        return ScriptCommand::Times(band);
     }
 
     // C or CONNECT call
@@ -105,32 +106,6 @@ fn parse_line(line: &str) -> ScriptCommand {
     ScriptCommand::Raw { text: line.to_string() }
 }
 
-/// Check if the current time falls within a time band.
-///
-/// Times are in HHMM format (e.g., 0800 = 8:00 AM, 2300 = 11:00 PM).
-/// `now_secs` is seconds since midnight.
-///
-/// If start <= end: time must be in [start, end)
-/// If start > end: wraps around midnight — time must be >= start OR < end
-pub(crate) fn check_time_band(start_hhmm: u16, end_hhmm: u16, now_secs: u32) -> bool {
-    let start_secs = hhmm_to_secs(start_hhmm);
-    let end_secs = hhmm_to_secs(end_hhmm);
-
-    if start_secs <= end_secs {
-        now_secs >= start_secs && now_secs < end_secs
-    } else {
-        // Wraps around midnight
-        now_secs >= start_secs || now_secs < end_secs
-    }
-}
-
-/// Convert HHMM to seconds since midnight.
-fn hhmm_to_secs(hhmm: u16) -> u32 {
-    let h = (hhmm / 100) as u32;
-    let m = (hhmm % 100) as u32;
-    h * 3600 + m * 60
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,7 +125,7 @@ mod tests {
     #[test]
     fn parse_times() {
         let cmds = parse_script(&["TIMES 0800 2300".into()]);
-        assert_eq!(cmds, vec![ScriptCommand::Times { start_hhmm: 800, end_hhmm: 2300 }]);
+        assert_eq!(cmds, vec![ScriptCommand::Times(TimeBand::parse("0800-2300").unwrap())]);
     }
 
     #[test]
@@ -229,23 +204,6 @@ mod tests {
     }
 
     #[test]
-    fn time_band_normal() {
-        // 08:00 to 23:00
-        assert!(check_time_band(800, 2300, 8 * 3600)); // 08:00 — in band
-        assert!(check_time_band(800, 2300, 12 * 3600)); // 12:00 — in band
-        assert!(!check_time_band(800, 2300, 7 * 3600)); // 07:00 — before
-        assert!(!check_time_band(800, 2300, 23 * 3600)); // 23:00 — at end (exclusive)
-    }
-
-    #[test]
-    fn time_band_midnight_wrap() {
-        // 22:00 to 06:00 (overnight)
-        assert!(check_time_band(2200, 600, 23 * 3600)); // 23:00 — in band
-        assert!(check_time_band(2200, 600, 3600)); // 01:00 — in band
-        assert!(!check_time_band(2200, 600, 12 * 3600)); // 12:00 — not in band
-    }
-
-    #[test]
     fn parse_multi_line_script() {
         let lines: Vec<String> = vec![
             "TIMES 0800 2300".into(),
@@ -256,7 +214,7 @@ mod tests {
         ];
         let cmds = parse_script(&lines);
         assert_eq!(cmds.len(), 5);
-        assert!(matches!(cmds[0], ScriptCommand::Times { .. }));
+        assert!(matches!(cmds[0], ScriptCommand::Times(_)));
         assert!(matches!(cmds[1], ScriptCommand::Connect { .. }));
         assert!(matches!(cmds[2], ScriptCommand::Pause { .. }));
         assert!(matches!(cmds[3], ScriptCommand::Connect { .. }));

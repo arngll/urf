@@ -6,7 +6,8 @@
 //! runs the FBB protocol state machine, dispatches actions (store messages,
 //! mark forwarded) through the decomposed handles.
 
-use tokio::time::{Duration, sleep};
+use jiff::Timestamp;
+use tokio::time::{Duration, Instant, sleep};
 
 use std::sync::Arc;
 
@@ -103,7 +104,7 @@ pub async fn run_forward_session(
     endpoint: Endpoint,
     partner: ForwardRemoteConfig,
     tx_queue: Vec<TxEntry>,
-    connect_script: Vec<String>,
+    now: Timestamp,
 ) {
     let dst = endpoint.to_string();
     let mut ledger = Ledger::open(&tx_queue);
@@ -112,7 +113,7 @@ pub async fn run_forward_session(
         remote,
         dst,
         tx_queue.len(),
-        connect_script.len(),
+        partner.connect_script.len(),
     );
 
     // Open the connection through the protocol engine.
@@ -133,8 +134,9 @@ pub async fn run_forward_session(
     let mut tx_queue = tx_queue;
     let mut partner = partner;
     let mut idle = None;
-    if !connect_script.is_empty() {
-        let script = run_script_phase(&remote, &connect_script, l4, connector.as_ref());
+    if !partner.connect_script.is_empty() {
+        let script =
+            run_script_phase(&remote, &partner.connect_script, l4, connector.as_ref(), now);
         let outcome = match tokio::time::timeout(partner.con_timeout, script).await {
             Ok(outcome) => outcome,
             Err(_) => Err(Error::ScriptTimeout(partner.con_timeout)),
@@ -281,9 +283,12 @@ async fn run_script_phase(
     script_lines: &[String],
     l4: &dyn Adapter,
     connector: &dyn Connector,
+    started_at: Timestamp,
 ) -> Result<ScriptFlags, Error> {
+    let started = Instant::now();
+    let now = || started_at + started.elapsed();
     let mut line_buf = Vec::new();
-    let (sends, mut running) = Script::new(parse_script(script_lines)).start(secs_since_midnight());
+    let (sends, mut running) = Script::new(parse_script(script_lines)).start(now());
     send_all(l4, sends).await?;
     loop {
         running = match running {
@@ -291,14 +296,14 @@ async fn run_script_phase(
             Running::Failed(reason) => return Err(Error::Script(reason)),
             Running::Retry { seconds, script } => {
                 log::info!("Forward[{remote}]: script starts over in {seconds}s");
-                sleep(Duration::from_secs(seconds.into())).await;
+                wait(l4, seconds, &mut line_buf).await?;
                 line_buf.clear();
-                let (sends, next) = script.start(secs_since_midnight());
+                let (sends, next) = script.start(now());
                 send_all(l4, sends).await?;
                 next
             }
             Running::Paused { seconds, then } => {
-                sleep(Duration::from_secs(seconds.into())).await;
+                wait(l4, seconds, &mut line_buf).await?;
                 let (sends, next) = then.elapsed();
                 send_all(l4, sends).await?;
                 next
@@ -345,11 +350,19 @@ async fn send_all(l4: &dyn Adapter, sends: Vec<Vec<u8>>) -> Result<(), Error> {
     Ok(())
 }
 
-fn secs_since_midnight() -> u32 {
-    use std::time::SystemTime;
-    let since_epoch =
-        SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
-    (since_epoch % 86400) as u32
+async fn wait(l4: &dyn Adapter, seconds: u32, line_buf: &mut Vec<u8>) -> Result<(), Error> {
+    let over = sleep(Duration::from_secs(seconds.into()));
+    tokio::pin!(over);
+    loop {
+        tokio::select! {
+            _ = &mut over => return Ok(()),
+            received = l4.recv() => match received {
+                Ok(Received::Data(data)) => line_buf.extend_from_slice(&data),
+                Ok(Received::Reset(reset)) => return Err(Error::ScriptReset(reset)),
+                Ok(Received::Closed(_)) | Err(_) => return Err(Error::ScriptDisconnected),
+            },
+        }
+    }
 }
 
 async fn port_busy(connector: &dyn Connector, port: u16) -> bool {
@@ -411,6 +424,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use crate::core::services::forward::ForwardCommand;
+    use crate::core::transport::Unattached;
     use crate::mail::fbb::lzhuf;
     use crate::mail::fbb::proposal::Disposition;
     use crate::mail::fbb::transfer;
@@ -450,6 +464,43 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hang_up_during_a_pause_ends_the_script_at_once() {
+        let (ours, partner) = pair(4);
+        let script = ["C RELAY".to_owned(), "PAUSE 30".to_owned(), "C W1AW".to_owned()];
+        let began = Instant::now();
+        let remote = station::Id::parse("W1AW").unwrap();
+        let phase = run_script_phase(
+            &remote,
+            &script,
+            &ours,
+            &Unattached,
+            Timestamp::constant(12 * 3600, 0),
+        );
+        partner.disconnect();
+        assert!(matches!(phase.await, Err(Error::ScriptDisconnected)));
+        assert_eq!(began.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pause_keeps_what_the_link_says_for_the_next_wait() {
+        let (ours, partner) = pair(4);
+        let script = ["C RELAY".to_owned(), "PAUSE 30".to_owned(), "C W1AW".to_owned()];
+        partner.send(Bytes::from_static(b"*** CONNECTED to W1AW\r")).await.unwrap();
+        let flags = run_script_phase(
+            &station::Id::parse("W1AW").unwrap(),
+            &script,
+            &ours,
+            &Unattached,
+            Timestamp::constant(12 * 3600, 0),
+        )
+        .await
+        .unwrap();
+        assert_eq!(flags, ScriptFlags::default());
+        let Ok(Received::Data(sent)) = partner.recv().await else { panic!("no line") };
+        assert_eq!(sent, Bytes::from_static(b"C W1AW\r"));
     }
 
     #[tokio::test(start_paused = true)]

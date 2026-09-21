@@ -111,16 +111,8 @@ impl ForwardEngine {
         self.partners.iter().filter_map(|p| p.id.as_ref())
     }
 
-    /// Get a remote's connect script.
-    pub(crate) fn remote_script(&self, remote: &station::Id) -> Vec<String> {
-        self.find_remote(remote)
-            .map(|idx| self.partners[idx].connect_script.clone())
-            .unwrap_or_default()
-    }
-
     /// Called periodically (~60s). Decrements timers, returns station IDs ready to connect.
     pub(crate) fn timer_tick(&mut self, elapsed: Duration, now: Timestamp) -> Vec<station::Id> {
-        let at = now.to_zoned(jiff::tz::TimeZone::UTC).time();
         let mut ready = Vec::new();
         for (partner, schedule) in self.partners.iter().zip(self.schedules.iter_mut()) {
             let Some(interval) = partner.fwd_interval else { continue };
@@ -130,7 +122,7 @@ impl ForwardEngine {
             }
             schedule.timer = interval;
             let in_band =
-                partner.fwd_times.is_empty() || partner.fwd_times.iter().any(|b| b.contains(at));
+                partner.fwd_times.is_empty() || partner.fwd_times.iter().any(|b| b.admits(now));
             if let Some(id) = &partner.id
                 && in_band
             {
@@ -277,6 +269,7 @@ impl ForwardEngine {
         &self,
         delivery: Delivery,
         store: &message_store::Handle,
+        now: Timestamp,
     ) -> Result<message::Id, Rejection> {
         let Delivery { msg_type, from, to, at_bbs, bid, subject, body, attachments } = delivery;
         let body_text = String::from_utf8_lossy(&body);
@@ -295,8 +288,6 @@ impl ForwardEngine {
             log::info!("Forwarded message from {from} to {to} rejected by filter");
             return Err(Rejection::Filtered);
         }
-
-        let now = Timestamp::now();
 
         let held = if filter_result == FilterResult::Hold {
             log::info!("Forwarded message from {from} to {to} held by filter");
@@ -698,6 +689,7 @@ mod tests {
                     b"cheap spam here",
                 ),
                 &store,
+                ts(100_000),
             )
             .unwrap();
 
@@ -726,6 +718,7 @@ mod tests {
                     b"cheap spam here",
                 ),
                 &store,
+                ts(100_000),
             )
             .unwrap();
 
@@ -759,6 +752,7 @@ mod tests {
                     b"Hello world",
                 ),
                 &store,
+                ts(100_000),
             )
             .unwrap();
 
@@ -786,6 +780,7 @@ mod tests {
                     b"data",
                 ),
                 &store,
+                ts(100_000),
             )
             .unwrap();
         let proposal = |bid: &str| {
@@ -825,6 +820,7 @@ mod tests {
                     b"data",
                 ),
                 &store,
+                ts(100_000),
             )
             .unwrap();
 
@@ -832,6 +828,7 @@ mod tests {
         let result = engine.receive_message(
             delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "BID123", "Weather2", b"data2"),
             &store,
+            ts(100_000),
         );
         match result {
             Err(Rejection::DuplicateBid(bid)) => assert_eq!(bid, "BID123"),
@@ -921,32 +918,6 @@ mod tests {
 
         engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
         assert!(!store.pending_for_remote(&id("W1AW")).unwrap().contains(&msg_id));
-    }
-
-    #[test]
-    fn remote_script_returns_script() {
-        let mut p = make_partner("W1AW", 60);
-        p.connect_script = vec!["C RELAY".into(), "C W1AW".into()];
-        let engine = ForwardEngine::new(vec![p], "TEST".into());
-        let w1aw = id("W1AW");
-        let script = engine.remote_script(&w1aw);
-        assert_eq!(script.len(), 2);
-        assert_eq!(script[0], "C RELAY");
-    }
-
-    #[test]
-    fn remote_script_empty_when_no_script() {
-        let p = make_partner("W1AW", 60);
-        let engine = ForwardEngine::new(vec![p], "TEST".into());
-        let w1aw = id("W1AW");
-        assert!(engine.remote_script(&w1aw).is_empty());
-    }
-
-    #[test]
-    fn remote_script_unknown_returns_empty() {
-        let engine = ForwardEngine::new(vec![], "TEST".into());
-        let w1aw = id("W1AW");
-        assert!(engine.remote_script(&w1aw).is_empty());
     }
 
     #[test]

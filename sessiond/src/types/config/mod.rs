@@ -222,14 +222,22 @@ impl TimeBand {
         }
     }
 
+    pub fn admits(&self, now: jiff::Timestamp) -> bool {
+        self.contains(now.to_zoned(jiff::tz::TimeZone::UTC).time())
+    }
+
     pub fn parse(band: &str) -> Result<TimeBand, NotATimeBand> {
+        let (start, end) = band.split_once('-').ok_or(NotATimeBand)?;
+        Self::hhmm(start, end)
+    }
+
+    pub fn hhmm(start: &str, end: &str) -> Result<TimeBand, NotATimeBand> {
         let hhmm = |s: &str| {
             if s.len() != 4 || !s.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
             jiff::civil::Time::new(s[..2].parse().ok()?, s[2..].parse().ok()?, 0, 0).ok()
         };
-        let (start, end) = band.split_once('-').ok_or(NotATimeBand)?;
         Ok(TimeBand {
             start: hhmm(start).ok_or(NotATimeBand)?,
             end: hhmm(end).ok_or(NotATimeBand)?,
