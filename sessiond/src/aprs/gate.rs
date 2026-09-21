@@ -112,9 +112,7 @@ mod tests {
             "!4200.00N/07200.00W#",
             "N0CALL",
         );
-        assert!(result.is_some());
-        let line = result.unwrap();
-        assert!(line.contains("qAR,N0CALL"));
+        assert_eq!(result.as_deref(), Some("W1AW-5>APRS,WIDE1-1,qAR,N0CALL:!4200.00N/07200.00W#"));
     }
 
     #[test]

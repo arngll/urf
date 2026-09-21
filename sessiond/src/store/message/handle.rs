@@ -1312,35 +1312,6 @@ mod tests {
         assert!(!h.read);
     }
 
-    /// Verify that send_queue `created` column is a valid ISO8601 string.
-    #[test]
-    fn created_is_iso8601() {
-        let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("test.db");
-        let store = Handle::open(&db_path).unwrap();
-        let id =
-            store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
-        let r1 = remote("W1AW");
-        store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
-
-        let conn = Connection::open(&db_path).unwrap();
-        let created: String = conn
-            .query_row(
-                "SELECT created FROM send_queue WHERE remote_id = ?1 AND msg_id = ?2",
-                params![r1.to_string(), id.0 as i64],
-                |row| row.get(0),
-            )
-            .unwrap();
-
-        // ISO8601 format: YYYY-MM-DDTHH:MM:SS...
-        assert!(created.contains('T'), "should contain 'T' separator: {created}");
-        assert!(created.len() >= 19, "should be at least YYYY-MM-DDTHH:MM:SS: {created}");
-        assert!(
-            created.chars().next().unwrap().is_ascii_digit(),
-            "should start with digit: {created}"
-        );
-    }
-
     /// Full lifecycle: create → route to 2 remotes → confirm both →
     /// forwarded_at set → verify all attributes independent.
     #[test]
@@ -1402,7 +1373,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert!(created.contains('T'), "created should be ISO8601: {created}");
+        created.parse::<jiff::Timestamp>().unwrap_or_else(|e| panic!("{created}: {e}"));
 
         // last_delivery_attempt should be NULL initially.
         let attempt: Option<String> = conn
@@ -1426,6 +1397,7 @@ mod tests {
             )
             .unwrap();
         assert!(attempt.is_some());
-        assert!(attempt.unwrap().contains('T'), "attempt should be ISO8601");
+        let attempt = attempt.unwrap();
+        attempt.parse::<jiff::Timestamp>().unwrap_or_else(|e| panic!("{attempt}: {e}"));
     }
 }

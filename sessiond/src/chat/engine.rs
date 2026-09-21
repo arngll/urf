@@ -460,7 +460,7 @@ impl Engine {
     fn cmd_topic(&mut self, user_id: UserId, args: &str) -> String {
         if args.is_empty() {
             // List all active topics
-            let mut topics: HashMap<&Topic, usize> = HashMap::new();
+            let mut topics: std::collections::BTreeMap<&Topic, usize> = Default::default();
             for user in self.users.values() {
                 *topics.entry(&user.topic).or_insert(0) += 1;
             }
@@ -1513,8 +1513,10 @@ mod tests {
         assert!(result.is_ok());
         let (id, welcome) = result.unwrap();
         assert_eq!(id, UserId(1));
-        assert!(welcome.contains("Welcome!"));
-        assert!(welcome.contains("W1AW"));
+        assert_eq!(
+            welcome,
+            "Welcome!\nHello W1AW, welcome to N7LEM chat\nType /H for help\nUsers:\n  W1AW\n"
+        );
     }
 
     #[test]
@@ -1547,7 +1549,7 @@ mod tests {
         engine.user_input(id1, "Hello!");
         // User 2 should receive the message
         let msg = rx2.try_recv().unwrap();
-        assert!(msg.contains("W1AW: Hello!"));
+        assert_eq!(msg, "W1AW: Hello!\n");
     }
 
     #[test]
@@ -1557,7 +1559,7 @@ mod tests {
         let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         let resp = engine.user_input(id, "/T General").unwrap();
-        assert!(resp.contains("Topic changed to: General"));
+        assert_eq!(resp, "Topic changed to: General\n  W1AW\n");
 
         let user = engine.users.get("W1AW@N7LEM").unwrap();
         assert_eq!(user.topic, "General");
@@ -1575,7 +1577,7 @@ mod tests {
 
         engine.user_input(id1, "/T General");
         let resp = engine.user_input(id1, "/T").unwrap();
-        assert!(resp.contains("Topics:"));
+        assert_eq!(resp, "Topics:\n  (none) (1 users)\n  General (1 users)\n");
     }
 
     #[test]
@@ -1589,10 +1591,10 @@ mod tests {
             engine.user_login(station::Id::parse("N7LEM-2").unwrap(), "Test", tx2).unwrap();
 
         let resp = engine.user_input(id1, "/S N7LEM-2 Hello private").unwrap();
-        assert!(resp.contains("Private to N7LEM-2"));
+        assert_eq!(resp, "Private to N7LEM-2: Hello private\n");
 
         let msg = rx2.try_recv().unwrap();
-        assert!(msg.contains("Private from W1AW"));
+        assert_eq!(msg, "*** Private from W1AW: Hello private\n");
     }
 
     #[test]
@@ -1602,10 +1604,10 @@ mod tests {
         let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         let resp = engine.user_input(id, "/N John Smith").unwrap();
-        assert!(resp.contains("Name set to: John Smith"));
+        assert_eq!(resp, "Name set to: John Smith\n");
 
         let resp = engine.user_input(id, "/Q Sydney").unwrap();
-        assert!(resp.contains("QTH set to: Sydney"));
+        assert_eq!(resp, "QTH set to: Sydney\n");
     }
 
     #[test]
@@ -1615,10 +1617,10 @@ mod tests {
         let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         let resp = engine.user_input(id, "/E").unwrap();
-        assert!(resp.contains("Echo: ON"));
+        assert_eq!(resp, "Echo: ON\n");
 
         let resp = engine.user_input(id, "/E").unwrap();
-        assert!(resp.contains("Echo: OFF"));
+        assert_eq!(resp, "Echo: OFF\n");
     }
 
     #[test]

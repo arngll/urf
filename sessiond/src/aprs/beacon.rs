@@ -165,11 +165,7 @@ mod tests {
             ..AprsBeacon::new(Position { lat: 49.08333, lon: -72.075 })
         };
         let info = format_position_beacon(&config);
-        assert!(info.starts_with("!49"));
-        assert!(info.contains("N/"));
-        assert!(info.contains("W#"));
-        assert!(info.contains("PHG5132"));
-        assert!(info.contains("Test digi"));
+        assert_eq!(info, "!4905.00N/07204.50W#PHG5132 Test digi");
     }
 
     #[test]
@@ -179,8 +175,7 @@ mod tests {
             ..AprsBeacon::new(Position { lat: -33.86, lon: 151.21 })
         };
         let info = format_position_beacon(&config);
-        assert!(info.contains("S/"));
-        assert!(info.contains("E-"));
+        assert_eq!(info, "!3351.60S/15112.60E-");
     }
 
     #[test]

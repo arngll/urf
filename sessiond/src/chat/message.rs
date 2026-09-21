@@ -15,7 +15,7 @@ use crate::types::station;
 /// Topics partition the chat namespace — users subscribe to a topic and
 /// see only messages in that topic.  The empty topic is the default
 /// ("lobby").
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
 pub struct Topic(String);
 
 impl Topic {

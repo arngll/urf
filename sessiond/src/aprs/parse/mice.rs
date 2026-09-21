@@ -112,14 +112,11 @@ pub fn decode_mic_e(
     let dc_byte = payload[4] as u16 - 28;
     let se_byte = payload[5] as u16 - 28;
 
-    let speed_tens = sp_byte / 10;
-    let speed_units_and_course_hundreds = sp_byte % 10;
-    let mut speed = (speed_tens * 10 + dc_byte / 10) as f64;
+    let mut speed = (sp_byte * 10 + dc_byte / 10) as f64;
     if speed >= 800.0 {
         speed -= 800.0;
     }
-    let course_hundreds = speed_units_and_course_hundreds * 100;
-    let mut course = course_hundreds + dc_byte % 10 * 10 + se_byte;
+    let mut course = dc_byte % 10 * 100 + se_byte;
     if course >= 400 {
         course -= 400;
     }
@@ -196,24 +193,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_mic_e_basic() {
-        // Destination "S32U6T" encodes lat ~33°26.xx' S
-        // Using a simple known example
-        let dst = b"T4SQYR"; // ~44°39.39'N
-        // Minimal valid payload: 3 lon + 3 speed/course + sym_code + sym_table
-        let payload = &[
-            28 + 97, // lon deg
-            28 + 12, // lon min
-            28 + 50, // lon min frac
-            28 + 20, // speed/dc
-            28 + 36, // dc/se
-            28,      // se
-            b'k',    // symbol code
-            b'/',    // symbol table
-        ];
-        let result = decode_mic_e(dst, payload);
-        // Just verify it doesn't error out
-        assert!(result.is_ok());
+    fn a_phoenix_packet_decodes_to_its_position_course_and_speed() {
+        let (pos, symbol, moving, status) = decode_mic_e(b"S32UVT", b"(_fn\"Oj/").unwrap();
+        assert_eq!((pos.lat * 1e5).round() / 1e5, 33.42733);
+        assert_eq!((pos.lon * 1e5).round() / 1e5, -112.129);
+        assert_eq!(pos.ambiguity, 0);
+        assert_eq!(symbol, Symbol::new(b'/', b'j'));
+        assert_eq!(moving, CourseSpeed { course: 251, speed: 20.0 });
+        assert_eq!(status, "");
+    }
+
+    #[test]
+    fn a_stationary_packet_has_no_course_or_speed() {
+        let stationary = [b'(', b'_', b'f', 28 + 80, 28 + 4, 28, b'j', b'/'];
+        let (_, _, moving, _) = decode_mic_e(b"S32UVT", &stationary).unwrap();
+        assert_eq!(moving, CourseSpeed { course: 0, speed: 0.0 });
     }
 
     #[test]

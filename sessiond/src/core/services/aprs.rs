@@ -637,10 +637,8 @@ mod tests {
 
     #[test]
     fn grid_square_conversion() {
-        let grid = lat_lon_to_grid(42.0, -72.0);
-        assert_eq!(grid.len(), 6);
-        // FN32 is the expected grid square for 42N 72W
-        assert!(grid.starts_with("FN"));
+        assert_eq!(lat_lon_to_grid(42.0, -72.0), "FN42aa");
+        assert_eq!(lat_lon_to_grid(41.7642, -72.6869), "FN31ps", "Hartford");
     }
 
     #[test]

@@ -73,16 +73,8 @@ mod tests {
 
     #[test]
     fn passcode_known() {
-        let pc = compute_passcode("N0CALL");
-        let v: u16 = pc.into();
-        assert!(v > 0 && v <= 32767);
-    }
-
-    #[test]
-    fn passcode_strips_ssid() {
-        let pc1 = compute_passcode("W1AW");
-        let pc2 = compute_passcode("W1AW-5");
-        assert_eq!(pc1, pc2);
+        assert_eq!(u16::from(compute_passcode("N0CALL")), 13023);
+        assert_eq!(u16::from(compute_passcode("n0call-7")), 13023, "SSID and case do not count");
     }
 
     #[test]
