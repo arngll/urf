@@ -527,22 +527,7 @@ fn generate_isp_bid(from: &str, subject: &str) -> String {
 
 /// Guess a MIME content type from a filename extension.
 fn guess_content_type(name: &str) -> String {
-    let lower = name.to_ascii_lowercase();
-    if lower.ends_with(".txt") {
-        "text/plain".into()
-    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-        "image/jpeg".into()
-    } else if lower.ends_with(".png") {
-        "image/png".into()
-    } else if lower.ends_with(".gif") {
-        "image/gif".into()
-    } else if lower.ends_with(".pdf") {
-        "application/pdf".into()
-    } else if lower.ends_with(".zip") {
-        "application/zip".into()
-    } else {
-        "application/octet-stream".into()
-    }
+    mime_guess::from_path(name).first_or_octet_stream().to_string()
 }
 
 /// Parsed routing information from an email address.
@@ -868,6 +853,6 @@ mod tests {
 
     #[test]
     fn guess_content_type_unknown() {
-        assert_eq!(guess_content_type("file.xyz"), "application/octet-stream");
+        assert_eq!(guess_content_type("file.no-such-type"), "application/octet-stream");
     }
 }

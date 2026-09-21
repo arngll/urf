@@ -30,6 +30,7 @@ libunftp = { version = "0.23", default-features = false, features = ["aws_lc_rs"
 log = "0.4"
 logos = "0.16"
 maidenhead = "0.2"
+mime_guess = "2"
 maud = { version = "0.27", features = ["axum"] }
 md-5 = "0.10"
 nectar = "0.4"

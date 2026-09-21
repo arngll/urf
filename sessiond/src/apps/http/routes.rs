@@ -612,7 +612,7 @@ async fn handle_fallback(State(state): State<HttpState>, req: axum::extract::Req
                 && canonical.starts_with(&html_canonical)
                 && let Ok(contents) = tokio::fs::read(&canonical).await
             {
-                let content_type = guess_content_type(canonical.to_str().unwrap_or(""));
+                let content_type = super::content_type(&canonical);
                 return Response::builder()
                     .header(header::CONTENT_TYPE, content_type)
                     .body(axum::body::Body::from(contents))
@@ -624,40 +624,6 @@ async fn handle_fallback(State(state): State<HttpState>, req: axum::extract::Req
     // 404
     let call = state.station.my_id.to_string();
     (StatusCode::NOT_FOUND, pages::page_404(&call)).into_response()
-}
-
-/// Guess Content-Type from file extension.
-fn guess_content_type(path: &str) -> &'static str {
-    let lower = path.to_lowercase();
-    if lower.ends_with(".html") || lower.ends_with(".htm") {
-        "text/html; charset=utf-8"
-    } else if lower.ends_with(".js") {
-        "application/javascript"
-    } else if lower.ends_with(".css") {
-        "text/css"
-    } else if lower.ends_with(".json") {
-        "application/json"
-    } else if lower.ends_with(".png") {
-        "image/png"
-    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-        "image/jpeg"
-    } else if lower.ends_with(".gif") {
-        "image/gif"
-    } else if lower.ends_with(".bmp") {
-        "image/bmp"
-    } else if lower.ends_with(".ico") {
-        "image/x-icon"
-    } else if lower.ends_with(".svg") {
-        "image/svg+xml"
-    } else if lower.ends_with(".pdf") {
-        "application/pdf"
-    } else if lower.ends_with(".txt") {
-        "text/plain; charset=utf-8"
-    } else if lower.ends_with(".xml") {
-        "application/xml"
-    } else {
-        "application/octet-stream"
-    }
 }
 
 // ---------------------------------------------------------------------------

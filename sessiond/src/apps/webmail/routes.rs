@@ -872,19 +872,7 @@ async fn handle_template_file(
 
     let data = tokio::fs::read(&canonical).await.map_err(|_| StatusCode::NOT_FOUND)?;
 
-    // Determine content type from extension
-    let content_type = match file_path.extension().and_then(|e| e.to_str()) {
-        Some("html") | Some("htm") => "text/html; charset=utf-8",
-        Some("css") => "text/css",
-        Some("js") => "application/javascript",
-        Some("png") => "image/png",
-        Some("jpg") | Some("jpeg") => "image/jpeg",
-        Some("gif") => "image/gif",
-        Some("svg") => "image/svg+xml",
-        Some("txt") => "text/plain; charset=utf-8",
-        Some("xml") => "application/xml",
-        _ => "application/octet-stream",
-    };
+    let content_type = crate::apps::http::content_type(&file_path);
 
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(header::CONTENT_TYPE, content_type.parse().unwrap());
