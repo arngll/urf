@@ -22,6 +22,7 @@ use imap_next::imap_types::flag::{Flag, FlagFetch, FlagPerm, StoreResponse, Stor
 use imap_next::imap_types::mailbox::Mailbox;
 use imap_next::imap_types::response::{Capability, Code, Data, Greeting, Status};
 use imap_next::imap_types::sequence::{SeqOrUid, Sequence, SequenceSet};
+use imap_next::imap_types::status::{StatusDataItem, StatusDataItemName};
 use imap_next::server::{Event, Options, Server};
 use imap_next::stream::Stream;
 
@@ -397,7 +398,42 @@ async fn run_imap_session(
                         enqueue_ok(&mut server, tag, "EXPUNGE completed");
                     }
 
-                    CommandBody::Status { .. } => {
+                    CommandBody::Status { mailbox, item_names } => {
+                        let Some(operator) = session.operator().cloned() else {
+                            enqueue_bad(&mut server, tag, "Not authenticated");
+                            continue;
+                        };
+                        let name = mailbox_name(&mailbox);
+                        let msgs = match session::load_mailbox(messages, &operator, &name) {
+                            Ok(msgs) => msgs,
+                            Err(e) => {
+                                log::error!("IMAP STATUS load error: {e}");
+                                enqueue_no(&mut server, tag, "No such mailbox");
+                                continue;
+                            }
+                        };
+                        let count = msgs.len() as u32;
+                        let uid_next = msgs.last().map(|m| m.uid.get() + 1).unwrap_or(1);
+                        let unseen = msgs.iter().filter(|m| !m.header.read).count() as u32;
+                        let items: Vec<StatusDataItem> = item_names
+                            .iter()
+                            .filter_map(|name| match name {
+                                StatusDataItemName::Messages => {
+                                    Some(StatusDataItem::Messages(count))
+                                }
+                                StatusDataItemName::Recent => Some(StatusDataItem::Recent(0)),
+                                StatusDataItemName::Unseen => Some(StatusDataItem::Unseen(unseen)),
+                                StatusDataItemName::UidNext => Some(StatusDataItem::UidNext(
+                                    NonZeroU32::new(uid_next).unwrap(),
+                                )),
+                                StatusDataItemName::UidValidity => {
+                                    Some(StatusDataItem::UidValidity(NonZeroU32::new(1).unwrap()))
+                                }
+                                StatusDataItemName::Deleted
+                                | StatusDataItemName::DeletedStorage => None,
+                            })
+                            .collect();
+                        server.enqueue_data(Data::Status { mailbox, items: items.into() });
                         enqueue_ok(&mut server, tag, "STATUS completed");
                     }
 
