@@ -105,7 +105,6 @@ pub fn cmd_mheard_ext(
 }
 
 pub fn cmd_wp(
-    fallback_id: &station::Id,
     wp: &crate::store::wp::Handle,
     query: &str,
 ) -> Result<WpResult, crate::apps::command::error::WpDisabled> {
@@ -123,18 +122,29 @@ pub fn cmd_wp(
         return Ok(WpResult::Summary { record_count });
     }
     let call = query.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
-    match wp.lookup(&call).ok().flatten() {
-        Some(rec) => Ok(WpResult::Found(WpRecord {
-            id: station::Id::parse(&rec.callsign).unwrap_or_else(|_| fallback_id.clone()),
-            wp_type: rec.wp_type.as_char().to_string(),
-            name: rec.name.clone(),
-            homebbs: rec.first_homebbs.clone(),
-            qth: rec.first_qth.clone(),
-            zip: rec.first_zip.clone(),
-            seen_count: rec.seen_count as u32,
-        })),
-        None => Ok(WpResult::NotFound { query: call }),
-    }
+    let found = wp.lookup(&call).unwrap_or_else(|e| {
+        log::error!("WP lookup error: {e}");
+        None
+    });
+    let Some(rec) = found else {
+        return Ok(WpResult::NotFound { query: call });
+    };
+    let id = match station::Id::parse(&rec.callsign) {
+        Ok(id) => id,
+        Err(e) => {
+            log::error!("WP record {:?} holds no callsign: {e}", rec.callsign);
+            return Ok(WpResult::NotFound { query: call });
+        }
+    };
+    Ok(WpResult::Found(WpRecord {
+        id,
+        wp_type: rec.wp_type.as_char().to_string(),
+        name: rec.name.clone(),
+        homebbs: rec.first_homebbs.clone(),
+        qth: rec.first_qth.clone(),
+        zip: rec.first_zip.clone(),
+        seen_count: rec.seen_count as u32,
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]

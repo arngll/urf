@@ -92,7 +92,7 @@ pub(crate) fn factory(
         .expect("station.kdl binds StationCommands");
         let wp = DefinitionsParser::<WpCommands>::new(
             parse(service_commands::WP),
-            WpHandles { my_id: station.my_id.clone(), wp: wp.clone() },
+            WpHandles { wp: wp.clone() },
         )
         .expect("wp.kdl binds WpCommands");
         let cms = DefinitionsParser::<CmsCommands>::new(parse(service_commands::CMS), ())

@@ -48,9 +48,8 @@ const WP_SIGNATURES: &[Signature] = &[Signature {
     quals: &[],
 }];
 
-/// What WP runs against: the station's own callsign, and the store.
+/// What WP runs against: the store.
 pub struct WpHandles {
-    pub my_id: station::Id,
     pub wp: crate::store::wp::Handle,
 }
 
@@ -83,12 +82,10 @@ impl Commands for WpCommands {
         _state: &'a mut State,
     ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
         let Self::Lookup { query } = self;
-        let result = text(
-            match commands::cmd_wp(&context.my_id, &context.wp, query.as_deref().unwrap_or("")) {
-                Ok(data) => data.format(),
-                Err(e) => format!("{e}\n"),
-            },
-        );
+        let result = text(match commands::cmd_wp(&context.wp, query.as_deref().unwrap_or("")) {
+            Ok(data) => data.format(),
+            Err(e) => format!("{e}\n"),
+        });
         Box::pin(async move { result })
     }
 }
@@ -382,7 +379,7 @@ mod tests {
     async fn the_status_commands_are_worth_their_text() {
         let (shared, cancel) = crate::apps::test_helpers::spawn_station();
         std::mem::forget(cancel);
-        let handles = WpHandles { my_id: shared.my_id.clone(), wp: shared.wp.clone() };
+        let handles = WpHandles { wp: shared.wp.clone() };
         let mut stack = CommandStack::new(vec![
             Box::new(
                 DefinitionsParser::<CmsCommands>::new(Definitions::parse(CMS).unwrap(), ())
@@ -402,10 +399,10 @@ mod tests {
             stack.dispatch("flmsg", &mut state).await,
             vec![Response::Output("FLMSG: not configured\n".into())]
         );
-        let summary = crate::apps::commands::cmd_wp(&shared.my_id, &shared.wp, "")
+        let summary = crate::apps::commands::cmd_wp(&shared.wp, "")
             .map_or_else(|e| format!("{e}\n"), |data| data.format());
         assert_eq!(stack.dispatch("wp", &mut state).await, vec![Response::Output(summary)]);
-        let looked_up = crate::apps::commands::cmd_wp(&shared.my_id, &shared.wp, "K1ABC")
+        let looked_up = crate::apps::commands::cmd_wp(&shared.wp, "K1ABC")
             .map_or_else(|e| format!("{e}\n"), |data| data.format());
         assert_eq!(stack.dispatch("wp k1abc", &mut state).await, vec![Response::Output(looked_up)]);
     }

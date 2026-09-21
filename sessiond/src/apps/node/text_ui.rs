@@ -379,7 +379,7 @@ mod tests {
         .unwrap();
         let wp = DefinitionsParser::<WpCommands>::new(
             Definitions::parse(super::super::service_commands::WP).unwrap(),
-            WpHandles { my_id: shared.my_id.clone(), wp: shared.wp.clone() },
+            WpHandles { wp: shared.wp.clone() },
         )
         .unwrap();
         let cms = DefinitionsParser::<CmsCommands>::new(
