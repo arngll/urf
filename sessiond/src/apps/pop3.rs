@@ -81,11 +81,6 @@ impl Session {
         &self.deleted
     }
 
-    /// Set the mailbox contents (called by server after FetchMailbox).
-    pub fn set_mailbox(&mut self, entries: Vec<MailboxEntry>) {
-        self.mailbox = entries;
-    }
-
     /// Called when a client connects. Returns the greeting.
     pub fn on_connect(&mut self) -> Vec<Response> {
         vec![Response::Reply(format!("+OK {} noded POP3 server ready", self.node_id,))]
@@ -116,14 +111,12 @@ impl Session {
                     if arg.is_empty() {
                         return vec![Response::Reply("-ERR Missing password".into())];
                     }
-                    let call = match std::mem::replace(&mut self.state, State::Authorization) {
-                        State::UserGiven(c) => c,
-                        _ => unreachable!(),
+                    let State::UserGiven(call) = &self.state else {
+                        return vec![Response::Reply("-ERR Bad sequence of commands".into())];
                     };
                     // Return FetchMailbox with credentials for the server wiring to verify.
-                    // The caller must call auth_failed() or set_mailbox() + on_authenticated().
-                    self.state = State::Transaction { call: call.clone() };
-                    vec![Response::FetchMailbox { call, password: arg.to_string() }]
+                    // The caller must call confirm_auth() with the result.
+                    vec![Response::FetchMailbox { call: call.clone(), password: arg.to_string() }]
                 }
                 "QUIT" => {
                     self.state = State::Authorization;
@@ -147,17 +140,25 @@ impl Session {
         }
     }
 
-    /// Called when authentication fails — resets to Authorization state.
-    pub fn auth_failed(&mut self) -> Vec<Response> {
-        self.state = State::Authorization;
-        vec![Response::Reply("-ERR Authentication failed".into())]
-    }
-
-    /// Called after a successful password check to send the maildrop info.
-    pub fn on_authenticated(&mut self) -> Vec<Response> {
-        let count = self.active_count();
-        let size = self.active_size();
-        vec![Response::Reply(format!("+OK Maildrop has {count} messages ({size} octets)",))]
+    /// Confirm or reject authentication after FetchMailbox: the
+    /// operator's maildrop, or nothing.
+    pub fn confirm_auth(&mut self, mailbox: Option<Vec<MailboxEntry>>) -> Vec<Response> {
+        let State::UserGiven(call) = &self.state else {
+            return Vec::new();
+        };
+        match mailbox {
+            Some(entries) => {
+                self.state = State::Transaction { call: call.clone() };
+                self.mailbox = entries;
+                let count = self.active_count();
+                let size = self.active_size();
+                vec![Response::Reply(format!("+OK Maildrop has {count} messages ({size} octets)"))]
+            }
+            None => {
+                self.state = State::Authorization;
+                vec![Response::Reply("-ERR Authentication failed".into())]
+            }
+        }
     }
 
     fn active_entries(&self) -> impl Iterator<Item = &MailboxEntry> {
@@ -393,7 +394,7 @@ where
 
                     let Some(operator) = operator.filter(|_| authenticated) else {
                         log::info!("POP3: auth failed for {call}");
-                        let fail_actions = session.auth_failed();
+                        let fail_actions = session.confirm_auth(None);
                         send_pop3_replies(framed.get_mut(), &fail_actions).await?;
                         continue;
                     };
@@ -434,8 +435,7 @@ where
                         }
                     }
 
-                    session.set_mailbox(entries);
-                    let auth_actions = session.on_authenticated();
+                    let auth_actions = session.confirm_auth(Some(entries));
                     send_pop3_replies(framed.get_mut(), &auth_actions).await?;
                 }
                 Response::RetrieveMessage(msg_id) => {
@@ -561,7 +561,7 @@ mod tests {
         session.process_line("USER N7LEM");
         let actions = session.process_line("PASS secret");
         assert!(actions.iter().any(|a| matches!(a, Response::FetchMailbox { .. })));
-        session.set_mailbox(make_mailbox());
+        session.confirm_auth(Some(make_mailbox()));
         session
     }
 
@@ -588,11 +588,25 @@ mod tests {
         }
 
         let actions = session.process_line("PASS mypassword");
-        assert!(actions.iter().any(|a| matches!(a, Response::FetchMailbox { .. })));
-        match &session.state {
-            State::Transaction { call } => assert_eq!(call, "N7LEM"),
-            _ => panic!("expected Transaction state"),
-        }
+        assert_eq!(
+            actions,
+            vec![Response::FetchMailbox { call: "N7LEM".into(), password: "mypassword".into() }]
+        );
+        assert_eq!(*session.state(), State::UserGiven("N7LEM".into()), "not proved yet");
+
+        assert_eq!(
+            session.confirm_auth(None),
+            vec![Response::Reply("-ERR Authentication failed".into())]
+        );
+        assert_eq!(*session.state(), State::Authorization);
+
+        session.process_line("USER n7lem");
+        session.process_line("PASS mypassword");
+        assert_eq!(
+            session.confirm_auth(Some(Vec::new())),
+            vec![Response::Reply("+OK Maildrop has 0 messages (0 octets)".into())]
+        );
+        assert_eq!(*session.state(), State::Transaction { call: "N7LEM".into() });
     }
 
     #[test]
@@ -797,7 +811,7 @@ mod tests {
             _ => panic!("expected FetchMailbox"),
         }
         // Server rejects
-        let actions = session.auth_failed();
+        let actions = session.confirm_auth(None);
         match &actions[0] {
             Response::Reply(s) => assert!(s.starts_with("-ERR")),
             _ => panic!("expected -ERR"),

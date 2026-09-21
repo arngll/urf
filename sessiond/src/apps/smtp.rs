@@ -48,7 +48,7 @@ pub struct Session {
     /// Node callsign (used in greeting).
     node_id: String,
     /// Authenticated callsign (None until AUTH succeeds).
-    authenticated_call: Option<String>,
+    authenticated_call: Option<station::Callsign>,
 }
 
 /// Extract a callsign from an email address or angle-bracket form.
@@ -78,7 +78,7 @@ impl Session {
 
     /// Get the authenticated callsign (if any).
     pub fn authenticated_call(&self) -> Option<&str> {
-        self.authenticated_call.as_deref()
+        self.authenticated_call.as_ref().map(station::Callsign::as_str)
     }
 
     /// Called when a client connects. Returns the greeting.
@@ -147,10 +147,10 @@ impl Session {
                     return vec![Response::Reply("530 Authentication required".into())];
                 };
                 let call = extract_callsign(&from.address);
-                if !call.eq_ignore_ascii_case(login) {
+                if !call.eq_ignore_ascii_case(login.as_str()) {
                     return vec![Response::Reply(format!("553 {call} is not your callsign"))];
                 }
-                self.state = State::MailFrom(login.to_ascii_uppercase());
+                self.state = State::MailFrom(login.as_str().to_owned());
                 vec![Response::Reply("250 OK".into())]
             }
             Request::Rcpt { to } => {
@@ -254,22 +254,14 @@ impl Session {
     /// Confirm or reject authentication after VerifyAuth.
     ///
     /// Called by the server wiring layer after checking credentials.
-    pub fn confirm_auth(&mut self, accepted: bool) -> Vec<Response> {
-        if accepted {
-            // The username was stored in the VerifyAuth response; caller passes it back.
-            // We need to extract it from the pending state — but since we already
-            // transitioned to Ready, the caller must pass the username.
-            // Actually, we set the state to Ready in handle_auth_pass, so the caller
-            // should pass the username from VerifyAuth.
-            vec![Response::Reply("235 Authentication successful".into())]
-        } else {
-            vec![Response::Reply("535 Authentication failed".into())]
+    pub fn confirm_auth(&mut self, proved: Option<&station::Callsign>) -> Vec<Response> {
+        match proved {
+            Some(operator) => {
+                self.authenticated_call = Some(operator.clone());
+                vec![Response::Reply("235 Authentication successful".into())]
+            }
+            None => vec![Response::Reply("535 Authentication failed".into())],
         }
-    }
-
-    /// Set the authenticated callsign (called by server wiring after confirm_auth).
-    pub fn set_authenticated_call(&mut self, call: String) {
-        self.authenticated_call = Some(call);
     }
 
     fn handle_data_line(&mut self, line: &str) -> Vec<Response> {
@@ -465,11 +457,11 @@ where
 
                 if accepted {
                     log::info!("SMTP: auth success for {username}");
-                    session.set_authenticated_call(username.clone());
                 } else {
                     log::info!("SMTP: auth failed for {username}");
                 }
-                let confirm_actions = session.confirm_auth(accepted);
+                let confirm_actions =
+                    session.confirm_auth(operator.as_ref().ok().filter(|_| accepted));
                 send_smtp_responses(stream, &confirm_actions).await?;
             }
             Response::StoreMessage { from, to, subject, body } => {
@@ -549,8 +541,7 @@ mod tests {
         let actions = session.process_line(&b64(b"secret"));
         match &actions[0] {
             Response::VerifyAuth { username, .. } => {
-                session.set_authenticated_call(username.clone());
-                session.confirm_auth(true);
+                session.confirm_auth(Some(&station::Callsign::new(username).unwrap()));
             }
             _ => panic!("expected VerifyAuth"),
         }
@@ -626,13 +617,8 @@ mod tests {
         }
 
         // Simulate server confirming auth
-        session.set_authenticated_call("SYSOP".into());
-        let actions = session.confirm_auth(true);
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("235")),
-            _ => panic!("expected 235"),
-        }
+        let actions = session.confirm_auth(Some(&station::Callsign::new("SYSOP").unwrap()));
+        assert_eq!(actions, vec![Response::Reply("235 Authentication successful".into())]);
         assert_eq!(session.authenticated_call(), Some("SYSOP"));
         assert_eq!(*session.state(), State::Ready);
     }
@@ -671,11 +657,8 @@ mod tests {
             Response::VerifyAuth { .. } => {}
             _ => panic!("expected VerifyAuth"),
         }
-        let actions = session.confirm_auth(false);
-        match &actions[0] {
-            Response::Reply(s) => assert!(s.starts_with("535")),
-            _ => panic!("expected 535"),
-        }
+        let actions = session.confirm_auth(None);
+        assert_eq!(actions, vec![Response::Reply("535 Authentication failed".into())]);
         assert!(session.authenticated_call().is_none());
     }
 
