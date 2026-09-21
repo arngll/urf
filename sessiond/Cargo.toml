@@ -10,9 +10,9 @@ async-trait = "0.1"
 backoff = { version = "0.4", default-features = false }
 axum = { version = "0.8", features = ["ws", "multipart"] }
 base64 = "0.22"
-bitflags = { version = "2", features = ["serde"] }
+bitflags = "2"
 bytes = "1"
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+chrono = { version = "0.4", default-features = false }
 cobs = "0.5"
 crc = "3"
 crc32fast = "1"
@@ -52,7 +52,7 @@ srp = "0.6"
 strsim = "0.11"
 strum = { version = "0.28", features = ["derive"] }
 thiserror = "2"
-tokio = { version = "1", features = ["full", "test-util"] }
+tokio = { version = "1", features = ["full"] }
 tokio-rustls = "0.26"
 tokio-util = { version = "0.7", features = ["rt", "codec"] }
 tonic = "0.12"
@@ -61,7 +61,6 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["compression-gzip", "compression-deflate", "trace"] }
 usession = { path = "../usession" }
-tracing = "0.1"
 unftp-core = "0.1"
 unicode-width = "0.2"
 webpki-roots = "1"
@@ -83,7 +82,10 @@ wildmatch = "2.6.1"
 http-body-util = "0.1"
 proptest = "1"
 tempfile = "3"
-tower = { version = "0.5", features = ["util"] }
+tokio = { version = "1", features = ["test-util"] }
+
+[package.metadata.cargo-machete]
+ignored = ["md-5"]
 
 [workspace]
 members = [".", "noded", "ttylinkd"]

@@ -647,16 +647,13 @@ fn build_envelope(msg: &MailboxMessage) -> MessageDataItem<'static> {
 }
 
 fn build_internal_date(msg: &MailboxMessage) -> MessageDataItem<'static> {
-    let secs = msg.header.created.as_second();
-    let chrono_dt = chrono::DateTime::from_timestamp(secs, 0)
+    use imap_next::imap_types::datetime::DateTime;
+    let created = chrono::DateTime::from_timestamp(msg.header.created.as_second(), 0)
         .unwrap_or(chrono::DateTime::UNIX_EPOCH)
-        .with_timezone(&chrono::FixedOffset::east_opt(0).unwrap());
+        .fixed_offset();
     MessageDataItem::InternalDate(
-        imap_next::imap_types::datetime::DateTime::try_from(chrono_dt).unwrap_or_else(|_| {
-            let epoch = chrono::DateTime::UNIX_EPOCH
-                .with_timezone(&chrono::FixedOffset::east_opt(0).unwrap());
-            imap_next::imap_types::datetime::DateTime::try_from(epoch).unwrap()
-        }),
+        DateTime::try_from(created)
+            .unwrap_or_else(|_| DateTime::unvalidated(chrono::DateTime::UNIX_EPOCH.fixed_offset())),
     )
 }
 

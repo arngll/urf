@@ -630,7 +630,6 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
- "serde",
  "wasm-bindgen",
  "windows-link",
 ]
@@ -5025,7 +5024,6 @@ dependencies = [
  "tonic 0.12.3",
  "tower 0.5.3",
  "tower-http",
- "tracing",
  "tracing-log",
  "tracing-opentelemetry",
  "tracing-subscriber",

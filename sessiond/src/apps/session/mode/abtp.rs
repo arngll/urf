@@ -12,8 +12,8 @@
 use std::time::Duration;
 
 use bytes::BytesMut;
+use log::{info, warn};
 use tokio_util::codec::Decoder;
-use tracing::{info, warn};
 
 use crate::core::services::forward::ForwardError;
 use crate::mail::Rejection;

@@ -2,7 +2,7 @@
 
 //! Telemetry initialization, shared by the usrv and noded binaries.
 //!
-//! Sets up a [`tracing`] subscriber pipeline that replaces `env_logger`.
+//! Sets up a `tracing` subscriber pipeline that replaces `env_logger`.
 //! A [`tracing_log::LogTracer`] bridges existing `log` macro call sites
 //! into the tracing ecosystem, so library crates need no migration.
 //!
@@ -160,7 +160,7 @@ pub fn init(binary: &str, config: &TelemetryConfig) -> Result<TelemetryGuard, Te
             .with(otel_log_layer)
             .try_init()?;
 
-        tracing::info!("OpenTelemetry export enabled to {endpoint}");
+        log::info!("OpenTelemetry export enabled to {endpoint}");
 
         Ok(TelemetryGuard {
             tracer_provider: Some(tracer_provider),
