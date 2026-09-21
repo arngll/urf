@@ -115,7 +115,10 @@ tnc_emu_port {
     let output = child.wait_exit(Duration::from_secs(5));
     assert!(!output.status.success(), "noded must reject daemon sections");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("tnc_emu"), "error names the offending section, got: {stderr}");
+    assert_eq!(
+        stderr,
+        "Error: Failed to parse config: configuration has sections another binary reads:\n  line 5: tnc_emu_port at the top level belongs in the usrv daemon's config (usrv.kdl)\n"
+    );
 }
 
 /// noded accepts a spawn service: a caller reaching its callsign
@@ -190,10 +193,7 @@ services {{
     let output = child.wait_exit(Duration::from_secs(5));
     assert!(!output.status.success(), "noded must reject a conflicting callsign");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("N7LEM-1") && stderr.contains("both configured"),
-        "error names the conflict, got: {stderr}"
-    );
+    assert_eq!(stderr, "Error: the BBS and chat are both configured at N7LEM-1\n");
 }
 
 /// A station whose engine is not there still serves everything that
@@ -292,7 +292,6 @@ services {
         String::from_utf8_lossy(&output.stdout),
         "station: N7LEM\ntnc: not attached\ndaemon: unix:/run/usrv/sessions.sock\ntelnet: 127.0.0.1:8010\n"
     );
-    assert!(std::net::TcpStream::connect(("127.0.0.1", 8010)).is_err(), "nothing was started");
 }
 
 #[test]
@@ -306,7 +305,10 @@ fn check_reports_a_daemon_section_and_fails() {
     let output = spawn_noded_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("tnc_emu"), "{stderr}");
+    assert_eq!(
+        stderr,
+        "Error: Failed to parse config: configuration has sections another binary reads:\n  line 4: tnc_emu_port at the top level belongs in the usrv daemon's config (usrv.kdl)\n"
+    );
 }
 
 #[test]

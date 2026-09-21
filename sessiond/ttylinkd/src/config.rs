@@ -186,13 +186,16 @@ talk {
     fn a_talk_block_that_answers_nowhere_is_refused() {
         let text = MINIMAL.replace("    address ax25 \"KZ2X-4\"\n", "");
         let err = Config::parse(&text).expect_err("nowhere to answer");
-        assert!(err.to_string().contains("address"), "{err}");
+        assert_eq!(err.to_string(), "a talk block needs an address for callers to reach");
     }
 
     #[test]
     fn holding_no_conversations_at_once_is_refused() {
         let text = MINIMAL.replace("talk {", "talk {\n    at-once 0");
         let err = Config::parse(&text).expect_err("zero is not a number of conversations");
-        assert!(err.to_string().contains("at least one"), "{err}");
+        assert_eq!(
+            err.to_string(),
+            "at-once is how many conversations at once, so it is at least one"
+        );
     }
 }
