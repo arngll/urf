@@ -47,7 +47,7 @@ pub enum FwdAction {
 /// An outgoing message queued for forwarding.
 #[derive(Debug)]
 pub struct TxEntry {
-    pub proposal: Proposal,
+    pub proposal: proposal::Message,
     pub msg_id: message::Id,
     pub body: Vec<u8>,
     /// Message creation timestamp.
@@ -125,7 +125,7 @@ impl Transfer {
         let TxEntry { proposal, msg_id, body, created, subject: _ } = entry;
         let (proposal, wire) = match self {
             Self::Blocks(bodies) => bodies.pack(proposal, created, &title, &body),
-            Self::Didadit => (proposal, body),
+            Self::Didadit => (Proposal::Message(proposal), body),
         };
         Proposed { proposal, msg_id, created, title, wire }
     }
@@ -541,7 +541,7 @@ fn sender_for(entry: &Proposed) -> (DidaditSession, Vec<FwdAction>) {
     let md5_hex = format!("{digest:x}");
 
     let info = InfoFields {
-        filename: entry.proposal.bid.clone(),
+        filename: entry.proposal.bid().to_owned(),
         file_size: body.len() as u64,
         file_md5: md5_hex,
         file_date: u64::try_from(entry.created.as_second()).ok(),
@@ -733,17 +733,21 @@ impl ReceivingBodies {
                     }
                     DidaditAction::TransferComplete { .. } => {
                         if self.rx_index < self.rx_proposals.len() {
-                            let prop = &self.rx_proposals[self.rx_index];
-                            fwd_actions.push(FwdAction::StoreMessage(Delivery {
-                                msg_type: prop.msg_type,
-                                from: prop.from.clone(),
-                                to: prop.to.clone(),
-                                at_bbs: prop.at_bbs.clone(),
-                                bid: prop.bid.clone(),
-                                subject: prop.bid.clone(),
-                                body: bytes::Bytes::from(std::mem::take(didadit_rx_body)),
-                                attachments: Vec::new(),
-                            }));
+                            fwd_actions.push(match &self.rx_proposals[self.rx_index] {
+                                Proposal::Message(prop) => FwdAction::StoreMessage(Delivery {
+                                    msg_type: prop.msg_type,
+                                    from: prop.from.clone(),
+                                    to: prop.to.clone(),
+                                    at_bbs: prop.at_bbs.clone(),
+                                    bid: prop.bid.clone(),
+                                    subject: prop.bid.clone(),
+                                    body: bytes::Bytes::from(std::mem::take(didadit_rx_body)),
+                                    attachments: Vec::new(),
+                                }),
+                                Proposal::Encapsulated { bid, .. } => FwdAction::Error(format!(
+                                    "DIDADIT transfer of encapsulated {bid} is not supported"
+                                )),
+                            });
                         }
 
                         self.rx_index += 1;
@@ -910,19 +914,18 @@ mod tests {
     use super::*;
     use crate::mail::fbb::b2;
     use crate::mail::fbb::lzhuf;
-    use crate::mail::fbb::proposal::ProposalFormat;
+    use crate::mail::fbb::proposal::{Kind, Message};
 
     fn make_tx_entry(msg_id: message::Id, to: &str, bid: &str, body: &[u8]) -> TxEntry {
         TxEntry {
-            proposal: Proposal {
-                format: ProposalFormat::Binary,
+            proposal: proposal::Message {
+                format: Kind::Binary,
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: to.into(),
                 at_bbs: "NOAM".into(),
                 bid: bid.into(),
                 size: body.len(),
-                compressed_size: 0,
             },
             msg_id,
             body: body.to_vec(),
@@ -1272,8 +1275,14 @@ mod tests {
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
         match next {
             Transition::Line(LinePhase::AwaitingFs(af)) => {
-                assert_eq!(af.batch[0].proposal.format, ProposalFormat::Encapsulated);
-                assert_eq!(af.batch[0].proposal.compressed_size, af.batch[0].wire.len());
+                assert_eq!(
+                    af.batch[0].proposal,
+                    Proposal::Encapsulated {
+                        bid: "BID1".into(),
+                        size: af.batch[0].proposal.size(),
+                        compressed_size: af.batch[0].wire.len()
+                    }
+                );
             }
             _ => panic!("expected AwaitingFs"),
         }
@@ -1307,8 +1316,14 @@ mod tests {
         match next {
             Transition::Line(LinePhase::ReceivingProposals(ref rp)) => {
                 assert_eq!(rp.rx_proposals.len(), 1);
-                assert_eq!(rp.rx_proposals[0].format, ProposalFormat::Encapsulated);
-                assert_eq!(rp.rx_proposals[0].bid, "BID_REMOTE");
+                assert_eq!(
+                    rp.rx_proposals[0],
+                    Proposal::Encapsulated {
+                        bid: "BID_REMOTE".into(),
+                        size: 5000,
+                        compressed_size: 1234
+                    }
+                );
             }
             _ => panic!("expected ReceivingProposals"),
         }
@@ -1471,7 +1486,10 @@ mod tests {
             panic!("expected AwaitingFs, got {next:?}")
         };
         let compressed = &offered.batch[0].wire;
-        assert_eq!(offered.batch[0].proposal.compressed_size, compressed.len());
+        let Proposal::Encapsulated { compressed_size, .. } = &offered.batch[0].proposal else {
+            panic!("expected an FC proposal, got {:?}", offered.batch[0].proposal)
+        };
+        assert_eq!(*compressed_size, compressed.len());
         let em = lzhuf::decompress(compressed, lzhuf::Framing::B1, 1 << 20).unwrap();
         assert_eq!(b2::parse_b2_message(&em).unwrap().1, b"Hello World test message");
     }
@@ -1486,7 +1504,7 @@ mod tests {
         assert!(actions.is_empty());
         let deciding = expect_decide(next);
         assert_eq!(
-            deciding.proposals().iter().map(|p| p.bid.as_str()).collect::<Vec<_>>(),
+            deciding.proposals().iter().map(Proposal::bid).collect::<Vec<_>>(),
             ["BID1", "BID2"]
         );
 
@@ -1659,7 +1677,8 @@ mod tests {
 
     /// The proposal lines and trailer for `entries`, as sent.
     fn proposed(entries: &[TxEntry]) -> FwdAction {
-        let proposals: Vec<Proposal> = entries.iter().map(|e| e.proposal.clone()).collect();
+        let proposals: Vec<Proposal> =
+            entries.iter().map(|e| Proposal::Message(e.proposal.clone())).collect();
         let (lines, trailer) = proposal::encode_proposals(&proposals);
         let mut data = String::new();
         for line in lines.iter().chain([&trailer]) {
@@ -1898,7 +1917,14 @@ mod tests {
         match next {
             Transition::Line(LinePhase::AwaitingFs(af)) => {
                 assert_eq!(af.transfer, Transfer::Blocks(Bodies::B0));
-                assert_eq!(af.batch[0].proposal.format, ProposalFormat::Binary);
+                assert!(
+                    matches!(
+                        &af.batch[0].proposal,
+                        Proposal::Message(Message { format: Kind::Binary, .. })
+                    ),
+                    "{:?}",
+                    af.batch[0].proposal
+                );
             }
             _ => panic!("expected AwaitingFs"),
         }

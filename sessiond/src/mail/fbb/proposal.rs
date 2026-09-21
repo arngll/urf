@@ -22,11 +22,35 @@
 
 use crate::types::message;
 
-/// A single FBB forwarding proposal.
+/// A single FBB forwarding proposal: a message named by its header
+/// (`FA` or `FB`), or a B2 encapsulated message named by its BID and
+/// sizes (`FC`), whose header travels inside the container.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Proposal {
-    /// `FA` (ASCII) or `FB` (binary/compressed).
-    pub format: ProposalFormat,
+pub enum Proposal {
+    Message(Message),
+    Encapsulated { bid: String, size: usize, compressed_size: usize },
+}
+
+impl Proposal {
+    pub fn bid(&self) -> &str {
+        match self {
+            Self::Message(message) => &message.bid,
+            Self::Encapsulated { bid, .. } => bid,
+        }
+    }
+
+    pub fn size(&self) -> usize {
+        match self {
+            Self::Message(message) => message.size,
+            Self::Encapsulated { size, .. } => *size,
+        }
+    }
+}
+
+/// An `FA` or `FB` proposal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Message {
+    pub format: Kind,
     /// Message type: Personal, Bulletin, or Traffic.
     pub msg_type: message::Type,
     /// Originating callsign.
@@ -39,28 +63,23 @@ pub struct Proposal {
     pub bid: String,
     /// Uncompressed message body size in bytes.
     pub size: usize,
-    /// Compressed size (0 for FA/ASCII proposals).
-    pub compressed_size: usize,
 }
 
 /// The proposal format type.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ProposalFormat {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
     /// `FA` — ASCII (uncompressed) transfer.
     Ascii,
     /// `FB` — binary (compressed) transfer.
     Binary,
-    /// `FC` — encapsulated message (B2/Winlink) with LZHUF compression.
-    Encapsulated,
 }
 
-impl ProposalFormat {
+impl Kind {
     /// Return the two-character wire representation.
     pub fn as_str(&self) -> &'static str {
         match self {
-            ProposalFormat::Ascii => "FA",
-            ProposalFormat::Binary => "FB",
-            ProposalFormat::Encapsulated => "FC",
+            Kind::Ascii => "FA",
+            Kind::Binary => "FB",
         }
     }
 }
@@ -99,34 +118,6 @@ impl Disposition {
             Disposition::Reject => "-".to_string(),
             Disposition::Defer => "=".to_string(),
             Disposition::Restart(offset) => format!("!{offset}"),
-        }
-    }
-
-    /// Return the single-character wire representation.
-    ///
-    /// For `Restart`, returns `!` (the offset is not included).
-    /// Use [`to_wire()`](Self::to_wire) to get the full representation.
-    pub fn as_char(&self) -> char {
-        match self {
-            Disposition::Accept => '+',
-            Disposition::Reject => '-',
-            Disposition::Defer => '=',
-            Disposition::Restart(_) => '!',
-        }
-    }
-
-    /// Parse a single disposition character (without offset).
-    ///
-    /// This handles: `+`, `Y`, `H` (accept), `-`, `N`, `R`, `E` (reject),
-    /// `=`, `L` (defer). For `!` and `A` (restart with offset), use
-    /// [`parse_fs_line()`] which handles the trailing digits.
-    pub fn from_char(c: char) -> Option<Self> {
-        match c {
-            '+' | 'Y' | 'y' | 'H' | 'h' => Some(Disposition::Accept),
-            '-' | 'N' | 'n' | 'R' | 'r' | 'E' | 'e' => Some(Disposition::Reject),
-            '=' | 'L' | 'l' => Some(Disposition::Defer),
-            '!' | 'A' | 'a' => Some(Disposition::Restart(0)),
-            _ => None,
         }
     }
 }
@@ -232,8 +223,8 @@ fn parse_fa_fb_proposal(parts: &[&str]) -> Result<Proposal, ProposalError> {
     }
 
     let format = match parts[0] {
-        "FA" => ProposalFormat::Ascii,
-        "FB" => ProposalFormat::Binary,
+        "FA" => Kind::Ascii,
+        "FB" => Kind::Binary,
         other => return Err(ProposalError::InvalidFormat(other.into())),
     };
 
@@ -247,14 +238,13 @@ fn parse_fa_fb_proposal(parts: &[&str]) -> Result<Proposal, ProposalError> {
     let size = parts[6]
         .parse::<usize>()
         .map_err(|_| ProposalError::MissingField("size (not a number)".into()))?;
-    let compressed_size = match parts.get(7) {
-        Some(field) => field
+    if let Some(field) = parts.get(7) {
+        field
             .parse::<usize>()
-            .map_err(|_| ProposalError::MissingField("compressed_size (not a number)".into()))?,
-        None => 0,
-    };
+            .map_err(|_| ProposalError::MissingField("compressed_size (not a number)".into()))?;
+    }
 
-    Ok(Proposal {
+    Ok(Proposal::Message(Message {
         format,
         msg_type,
         from: parts[2].to_string(),
@@ -262,17 +252,13 @@ fn parse_fa_fb_proposal(parts: &[&str]) -> Result<Proposal, ProposalError> {
         to: parts[4].to_string(),
         bid: parts[5].to_string(),
         size,
-        compressed_size,
-    })
+    }))
 }
 
 /// Parse an FC (B2/encapsulated) proposal line.
 ///
 /// Format: `FC EM <bid> <uncompressed_size> <compressed_size> 0`
 ///
-/// FC proposals don't include from/to/at_bbs/msg_type in the proposal line —
-/// those fields are inside the encapsulated message (EM) container. The
-/// Proposal struct stores empty strings and defaults to Personal type.
 fn parse_fc_proposal(parts: &[&str]) -> Result<Proposal, ProposalError> {
     if parts.len() < 6 {
         return Err(ProposalError::MissingField(format!(
@@ -296,16 +282,7 @@ fn parse_fc_proposal(parts: &[&str]) -> Result<Proposal, ProposalError> {
         .parse::<usize>()
         .map_err(|_| ProposalError::MissingField("compressed_size (not a number)".into()))?;
 
-    Ok(Proposal {
-        format: ProposalFormat::Encapsulated,
-        msg_type: message::Type::Personal, // placeholder — real type is in EM body
-        from: String::new(),
-        to: String::new(),
-        at_bbs: String::new(),
-        bid,
-        size,
-        compressed_size,
-    })
+    Ok(Proposal::Encapsulated { bid, size, compressed_size })
 }
 
 /// Encode a [`Proposal`] into its wire-format line.
@@ -313,20 +290,20 @@ fn parse_fc_proposal(parts: &[&str]) -> Result<Proposal, ProposalError> {
 /// FA/FB: `FB P F6FBB N7LEM NOAM 12345_F6FBB 1234 567`
 /// FC:    `FC EM 12345_F6FBB 1234 567 0`
 pub fn encode_proposal_line(p: &Proposal) -> String {
-    match p.format {
-        ProposalFormat::Encapsulated => encode_fc_proposal(&p.bid, p.size, p.compressed_size),
-        _ => {
-            format!(
-                "{} {} {} {} {} {} {}",
-                p.format.as_str(),
-                p.msg_type.as_char(),
-                p.from,
-                p.at_bbs,
-                p.to,
-                p.bid,
-                p.size,
-            )
+    match p {
+        Proposal::Encapsulated { bid, size, compressed_size } => {
+            encode_fc_proposal(bid, *size, *compressed_size)
         }
+        Proposal::Message(m) => format!(
+            "{} {} {} {} {} {} {}",
+            m.format.as_str(),
+            m.msg_type.as_char(),
+            m.from,
+            m.at_bbs,
+            m.to,
+            m.bid,
+            m.size,
+        ),
     }
 }
 
@@ -423,79 +400,109 @@ pub fn encode_proposals(proposals: &[Proposal]) -> (Vec<String>, String) {
 mod tests {
     use super::*;
 
+    fn named(
+        format: Kind,
+        msg_type: message::Type,
+        from: &str,
+        at_bbs: &str,
+        to: &str,
+        bid: &str,
+        size: usize,
+    ) -> Proposal {
+        Proposal::Message(Message {
+            format,
+            msg_type,
+            from: from.into(),
+            to: to.into(),
+            at_bbs: at_bbs.into(),
+            bid: bid.into(),
+            size,
+        })
+    }
+
     #[test]
     fn a_proposal_is_the_line_linbpq_writes() {
         // FBBRoutines.c:1026 -- "%s %c %s %s %s %s %d\r" over
         // FA/FB, type, From, ATBBS, To, BID, Size.
-        let p = Proposal {
-            format: ProposalFormat::Binary,
-            msg_type: message::Type::Personal,
-            from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            at_bbs: "VK2DOT-4".into(),
-            bid: "1_N7LEM".into(),
-            size: 62,
-            compressed_size: 0,
-        };
+        let p = named(
+            Kind::Binary,
+            message::Type::Personal,
+            "N7LEM",
+            "VK2DOT-4",
+            "VK2DOT",
+            "1_N7LEM",
+            62,
+        );
         assert_eq!(encode_proposal_line(&p), "FB P N7LEM VK2DOT-4 VK2DOT 1_N7LEM 62");
         assert_eq!(parse_proposal_line(&encode_proposal_line(&p)).unwrap(), p);
+        assert_eq!(Kind::Ascii.as_str(), "FA");
     }
 
     #[test]
-    fn a_proposal_with_a_compressed_size_still_reads() {
-        // What we used to write, and what a peer may append.
-        let p = parse_proposal_line("FB P F6FBB NOAM N7LEM 12345_F6FBB 1234 567").unwrap();
-        assert_eq!((p.from.as_str(), p.at_bbs.as_str(), p.to.as_str()), ("F6FBB", "NOAM", "N7LEM"));
-        assert_eq!((p.size, p.compressed_size), (1234, 567));
+    fn a_proposal_line_reads_as_the_message_it_names() {
+        assert_eq!(
+            parse_proposal_line("FB P F6FBB NOAM N7LEM 12345_F6FBB 1234 567").unwrap(),
+            named(
+                Kind::Binary,
+                message::Type::Personal,
+                "F6FBB",
+                "NOAM",
+                "N7LEM",
+                "12345_F6FBB",
+                1234
+            ),
+            "a compressed size, which we used to write and a peer may append, is read past"
+        );
+        assert_eq!(
+            parse_proposal_line("FA B W1AW AMPR ARRL 99_W1AW 500 0").unwrap(),
+            named(Kind::Ascii, message::Type::Bulletin, "W1AW", "AMPR", "ARRL", "99_W1AW", 500)
+        );
+        assert_eq!(
+            parse_proposal_line("FB T N0ARY K6BP NOCAL 7777_N0ARY 256 128").unwrap(),
+            named(
+                Kind::Binary,
+                message::Type::Traffic,
+                "N0ARY",
+                "K6BP",
+                "NOCAL",
+                "7777_N0ARY",
+                256
+            )
+        );
     }
 
     #[test]
-    fn parse_fb_proposal() {
-        let p = parse_proposal_line("FB P F6FBB NOAM N7LEM 12345_F6FBB 1234 567").unwrap();
-        assert_eq!(p.format, ProposalFormat::Binary);
-        assert_eq!(p.msg_type, message::Type::Personal);
-        assert_eq!(p.from, "F6FBB");
-        assert_eq!(p.to, "N7LEM");
-        assert_eq!(p.at_bbs, "NOAM");
-        assert_eq!(p.bid, "12345_F6FBB");
-        assert_eq!(p.size, 1234);
-        assert_eq!(p.compressed_size, 567);
+    fn an_fc_proposal_names_only_its_bid_and_sizes() {
+        let p =
+            Proposal::Encapsulated { bid: "12345_N7LEM".into(), size: 5000, compressed_size: 1234 };
+        assert_eq!(encode_proposal_line(&p), "FC EM 12345_N7LEM 5000 1234 0");
+        assert_eq!(parse_proposal_line("FC EM 12345_N7LEM 5000 1234 0").unwrap(), p);
+        assert_eq!((p.bid(), p.size()), ("12345_N7LEM", 5000));
+        assert_eq!(encode_fc_proposal("BID_W1AW", 2000, 800), "FC EM BID_W1AW 2000 800 0");
     }
 
     #[test]
-    fn parse_fa_bulletin() {
-        let p = parse_proposal_line("FA B W1AW AMPR ARRL 99_W1AW 500 0").unwrap();
-        assert_eq!(p.format, ProposalFormat::Ascii);
-        assert_eq!(p.msg_type, message::Type::Bulletin);
-        assert_eq!(p.from, "W1AW");
-        assert_eq!(p.to, "ARRL");
-        assert_eq!(p.at_bbs, "AMPR");
-        assert_eq!(p.bid, "99_W1AW");
-        assert_eq!(p.size, 500);
-        assert_eq!(p.compressed_size, 0);
-    }
-
-    #[test]
-    fn parse_traffic_proposal() {
-        let p = parse_proposal_line("FB T N0ARY K6BP NOCAL 7777_N0ARY 256 128").unwrap();
-        assert_eq!(p.msg_type, message::Type::Traffic);
-    }
-
-    #[test]
-    fn encode_decode_roundtrip() {
-        let original = Proposal {
-            format: ProposalFormat::Binary,
-            msg_type: message::Type::Personal,
-            from: "F6FBB".into(),
-            to: "N7LEM".into(),
-            at_bbs: "NOAM".into(),
-            bid: "12345_F6FBB".into(),
-            size: 1234,
-            compressed_size: 0,
-        };
-        let line = encode_proposal_line(&original);
-        let parsed = parse_proposal_line(&line).unwrap();
-        assert_eq!(parsed, original);
+    fn a_batch_is_its_lines_and_their_checksum() {
+        let proposals = vec![
+            named(Kind::Binary, message::Type::Personal, "F6FBB", "NOAM", "N7LEM", "BID1", 100),
+            Proposal::Encapsulated { bid: "BID2".into(), size: 2000, compressed_size: 800 },
+            named(Kind::Ascii, message::Type::Bulletin, "W1AW", "AMPR", "ARRL", "BID3", 200),
+        ];
+        let (lines, trailer) = encode_proposals(&proposals);
+        assert_eq!(
+            lines,
+            [
+                "FB P F6FBB NOAM N7LEM BID1 100",
+                "FC EM BID2 2000 800 0",
+                "FA B W1AW AMPR ARRL BID3 200"
+            ]
+        );
+        let mut sum = Checksum::default();
+        for line in &lines {
+            sum.add_line(line);
+        }
+        assert_eq!(trailer, sum.trailer());
+        assert_eq!(sum.verify(&trailer), Ok(()));
     }
 
     #[test]
@@ -667,37 +674,6 @@ mod tests {
     }
 
     #[test]
-    fn encode_proposals_batch() {
-        let proposals = vec![
-            Proposal {
-                format: ProposalFormat::Binary,
-                msg_type: message::Type::Personal,
-                from: "F6FBB".into(),
-                to: "N7LEM".into(),
-                at_bbs: "NOAM".into(),
-                bid: "BID1".into(),
-                size: 100,
-                compressed_size: 50,
-            },
-            Proposal {
-                format: ProposalFormat::Ascii,
-                msg_type: message::Type::Bulletin,
-                from: "W1AW".into(),
-                to: "ARRL".into(),
-                at_bbs: "AMPR".into(),
-                bid: "BID2".into(),
-                size: 200,
-                compressed_size: 0,
-            },
-        ];
-        let (lines, cksum_line) = encode_proposals(&proposals);
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0], "FB P F6FBB NOAM N7LEM BID1 100");
-        assert_eq!(lines[1], "FA B W1AW AMPR ARRL BID2 200");
-        assert_eq!(cksum_line, "F> 4C");
-    }
-
-    #[test]
     fn encode_proposals_empty_batch() {
         let (lines, cksum_line) = encode_proposals(&[]);
         assert!(lines.is_empty());
@@ -705,46 +681,6 @@ mod tests {
     }
 
     // --- FC (B2/encapsulated) proposal tests ---
-
-    #[test]
-    fn parse_fc_proposal() {
-        let p = parse_proposal_line("FC EM 12345_N7LEM 5000 1234 0").unwrap();
-        assert_eq!(p.format, ProposalFormat::Encapsulated);
-        assert_eq!(p.bid, "12345_N7LEM");
-        assert_eq!(p.size, 5000);
-        assert_eq!(p.compressed_size, 1234);
-        // FC proposals have placeholder from/to/at_bbs
-        assert!(p.from.is_empty());
-        assert!(p.to.is_empty());
-        assert!(p.at_bbs.is_empty());
-    }
-
-    #[test]
-    fn encode_fc_proposal_format() {
-        let line = encode_fc_proposal("BID_W1AW", 2000, 800);
-        assert_eq!(line, "FC EM BID_W1AW 2000 800 0");
-    }
-
-    #[test]
-    fn fc_encode_decode_roundtrip() {
-        let original = Proposal {
-            format: ProposalFormat::Encapsulated,
-            msg_type: message::Type::Personal,
-            from: String::new(),
-            to: String::new(),
-            at_bbs: String::new(),
-            bid: "TESTBID_123".into(),
-            size: 4096,
-            compressed_size: 1500,
-        };
-        let line = encode_proposal_line(&original);
-        assert_eq!(line, "FC EM TESTBID_123 4096 1500 0");
-        let parsed = parse_proposal_line(&line).unwrap();
-        assert_eq!(parsed.format, ProposalFormat::Encapsulated);
-        assert_eq!(parsed.bid, "TESTBID_123");
-        assert_eq!(parsed.size, 4096);
-        assert_eq!(parsed.compressed_size, 1500);
-    }
 
     #[test]
     fn fc_missing_em_keyword() {
@@ -762,57 +698,5 @@ mod tests {
             ProposalError::MissingField(s) => assert!(s.contains("6 fields")),
             other => panic!("expected MissingField, got {:?}", other),
         }
-    }
-
-    #[test]
-    fn mixed_fa_fb_fc_batch_checksum() {
-        let proposals = vec![
-            Proposal {
-                format: ProposalFormat::Binary,
-                msg_type: message::Type::Personal,
-                from: "N7LEM".into(),
-                to: "VK2DOT".into(),
-                at_bbs: "OCEANA".into(),
-                bid: "BID1".into(),
-                size: 100,
-                compressed_size: 50,
-            },
-            Proposal {
-                format: ProposalFormat::Encapsulated,
-                msg_type: message::Type::Personal,
-                from: String::new(),
-                to: String::new(),
-                at_bbs: String::new(),
-                bid: "BID2".into(),
-                size: 2000,
-                compressed_size: 800,
-            },
-            Proposal {
-                format: ProposalFormat::Ascii,
-                msg_type: message::Type::Bulletin,
-                from: "W1AW".into(),
-                to: "ARRL".into(),
-                at_bbs: "USA".into(),
-                bid: "BID3".into(),
-                size: 300,
-                compressed_size: 0,
-            },
-        ];
-        let (lines, cksum_line) = encode_proposals(&proposals);
-        assert_eq!(lines.len(), 3);
-        assert!(lines[0].starts_with("FB "));
-        assert!(lines[1].starts_with("FC EM "));
-        assert!(lines[2].starts_with("FA "));
-        let mut sum = Checksum::default();
-        for line in &lines {
-            sum.add_line(line);
-        }
-        assert_eq!(cksum_line, sum.trailer());
-        assert_eq!(sum.verify(&cksum_line), Ok(()));
-    }
-
-    #[test]
-    fn fc_proposal_format_as_str() {
-        assert_eq!(ProposalFormat::Encapsulated.as_str(), "FC");
     }
 }

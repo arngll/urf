@@ -170,7 +170,7 @@ mod tests {
     use crate::core::services::forward::ForwardCommand;
     use crate::mail::abtp::Inbound;
     use crate::mail::abtp::inbound;
-    use crate::mail::fbb::proposal::{Proposal, ProposalFormat};
+    use crate::mail::fbb::proposal::{self, Kind};
     use crate::protocol::abtp::handshake;
     use crate::protocol::transport::{ChannelAdapter, pair};
     use crate::types::crypto::srp;
@@ -186,15 +186,14 @@ mod tests {
 
     fn entry(n: u32, body: &[u8]) -> TxEntry {
         TxEntry {
-            proposal: Proposal {
-                format: ProposalFormat::Binary,
+            proposal: proposal::Message {
+                format: Kind::Binary,
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: "VK2DOT".into(),
                 at_bbs: "VK2DOT".into(),
                 bid: format!("{n}_N7LEM"),
                 size: body.len(),
-                compressed_size: 0,
             },
             msg_id: message::Id(n),
             body: body.to_vec(),

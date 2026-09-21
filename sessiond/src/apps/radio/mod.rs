@@ -84,7 +84,7 @@ mod tests {
     use crate::mail::Rejection;
     use crate::mail::abtp::Outbound;
     use crate::mail::abtp::outbound::Step;
-    use crate::mail::fbb::proposal::{Proposal, ProposalFormat};
+    use crate::mail::fbb::proposal::{self, Kind};
     use crate::mail::session::TxEntry;
     use crate::protocol::abtp::frame::{Frame, flags};
     use crate::protocol::abtp::framing::{self, CobsFrameDecoder};
@@ -207,15 +207,14 @@ mod tests {
 
     fn one_message() -> Vec<TxEntry> {
         vec![TxEntry {
-            proposal: Proposal {
-                format: ProposalFormat::Binary,
+            proposal: proposal::Message {
+                format: Kind::Binary,
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: "VK2DOT".into(),
                 at_bbs: "VK2DOT".into(),
                 bid: "1_N7LEM".into(),
                 size: 5,
-                compressed_size: 0,
             },
             msg_id: message::Id(1),
             body: b"hello".to_vec(),

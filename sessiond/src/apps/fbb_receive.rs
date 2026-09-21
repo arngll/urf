@@ -114,14 +114,7 @@ pub async fn run_fbb_receive(
 
             match proposal::parse_proposal_line(&line) {
                 Ok(prop) => {
-                    log::debug!(
-                        "{label}: proposal {} {} from={} to={} bid={}",
-                        prop.format.as_str(),
-                        prop.msg_type.as_char(),
-                        prop.from,
-                        prop.to,
-                        prop.bid,
-                    );
+                    log::debug!("{label}: proposal {line}");
                     checksum.add_line(&line);
                     proposals.push(prop);
                 }

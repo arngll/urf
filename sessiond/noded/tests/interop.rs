@@ -6,7 +6,7 @@ use std::io::Write;
 use std::time::Duration;
 
 use usrv::mail::fbb::lzhuf;
-use usrv::mail::fbb::proposal::{self, Proposal, ProposalFormat};
+use usrv::mail::fbb::proposal::{self, Kind, Proposal};
 use usrv::mail::fbb::transfer;
 use usrv::types::message;
 
@@ -68,16 +68,15 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
         let body = b"Hello K1ABC,\r\nthe peer sends its regards.\r\n";
         let packed = lzhuf::compress(body, lzhuf::Framing::B0);
         let framed = transfer::encode_binary_message("From the peer", &packed, 0, 250).unwrap();
-        let proposal = Proposal {
-            format: ProposalFormat::Binary,
+        let proposal = Proposal::Message(proposal::Message {
+            format: Kind::Binary,
             msg_type: message::Type::Personal,
             from: "W1AW".into(),
             to: "K1ABC".into(),
             at_bbs: "N7LEM".into(),
             bid: "1_W1AW".into(),
             size: body.len(),
-            compressed_size: packed.len(),
-        };
+        });
         let (lines, checksum) = proposal::encode_proposals(std::slice::from_ref(&proposal));
         for line in &lines {
             say(&mut peer, line);

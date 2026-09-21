@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
-use crate::mail::fbb::proposal::{Disposition, Proposal, ProposalFormat};
+use crate::mail::fbb::proposal::{self, Disposition, Kind, Proposal};
 use crate::mail::filters;
 use crate::mail::housekeeping::{self, HousekeepingConfig, HousekeepingResult};
 use crate::mail::routing;
@@ -225,8 +225,8 @@ impl ForwardEngine {
                 Err(_) => continue,
             };
 
-            let proposal = Proposal {
-                format: ProposalFormat::Binary,
+            let proposal = proposal::Message {
+                format: Kind::Binary,
                 msg_type: header.msg_type,
                 from: header.from.clone(),
                 to: header.to.clone(),
@@ -237,7 +237,6 @@ impl ForwardEngine {
                     header.bid.clone()
                 },
                 size: body.len(),
-                compressed_size: 0,
             };
 
             queue.push(TxEntry {
@@ -263,27 +262,32 @@ impl ForwardEngine {
         proposals
             .iter()
             .map(|prop| {
-                let would_throw_away = self.filters.what_to_do(&filters::Message {
-                    kind: prop.msg_type,
-                    from: &prop.from,
-                    to: &prop.to,
-                    at: &prop.at_bbs,
-                    bid: &prop.bid,
-                    subject: "",
-                    body: "",
-                    length: prop.size,
-                }) == FilterResult::Reject;
+                let would_throw_away = match prop {
+                    Proposal::Message(m) => {
+                        self.filters.what_to_do(&filters::Message {
+                            kind: m.msg_type,
+                            from: &m.from,
+                            to: &m.to,
+                            at: &m.at_bbs,
+                            bid: &m.bid,
+                            subject: "",
+                            body: "",
+                            length: m.size,
+                        }) == FilterResult::Reject
+                    }
+                    Proposal::Encapsulated { .. } => false,
+                };
                 if would_throw_away {
                     return Disposition::Reject;
                 }
-                if prop.bid.is_empty() {
+                if prop.bid().is_empty() {
                     return Disposition::Accept;
                 }
-                match store.has_bid(&prop.bid) {
+                match store.has_bid(prop.bid()) {
                     Ok(true) => Disposition::Reject,
                     Ok(false) => Disposition::Accept,
                     Err(e) => {
-                        log::warn!("BID check failed for {}: {e}, accepting", prop.bid);
+                        log::warn!("BID check failed for {}: {e}, accepting", prop.bid());
                         Disposition::Accept
                     }
                 }
@@ -626,7 +630,9 @@ mod tests {
         let queue = engine.build_tx_queue(&id("W1AW"), &store).unwrap();
         assert_eq!(queue.len(), 1);
         assert_eq!(
-            crate::mail::fbb::proposal::encode_proposal_line(&queue[0].proposal),
+            crate::mail::fbb::proposal::encode_proposal_line(&Proposal::Message(
+                queue[0].proposal.clone()
+            )),
             "FB P N7LEM W1AW VK2DOT 1_N7LEM 4",
             "an empty field would collapse the line"
         );
@@ -808,15 +814,16 @@ mod tests {
                 &store,
             )
             .unwrap();
-        let proposal = |bid: &str| Proposal {
-            format: ProposalFormat::Binary,
-            msg_type: message::Type::Bulletin,
-            from: "VK2DOT".into(),
-            to: "WX".into(),
-            at_bbs: "WW".into(),
-            bid: bid.into(),
-            size: 4,
-            compressed_size: 0,
+        let proposal = |bid: &str| {
+            Proposal::Message(proposal::Message {
+                format: Kind::Binary,
+                msg_type: message::Type::Bulletin,
+                from: "VK2DOT".into(),
+                to: "WX".into(),
+                at_bbs: "WW".into(),
+                bid: bid.into(),
+                size: 4,
+            })
         };
 
         let decided =
@@ -1170,15 +1177,16 @@ mod tests {
             ..MailFilterConfig::default()
         };
 
-        let proposed = |kind, from: &str, size| Proposal {
-            format: crate::mail::fbb::proposal::ProposalFormat::Ascii,
-            msg_type: kind,
-            from: from.to_owned(),
-            to: "ALL".to_owned(),
-            at_bbs: "NOAM".to_owned(),
-            bid: String::new(),
-            size,
-            compressed_size: 0,
+        let proposed = |kind, from: &str, size| {
+            Proposal::Message(proposal::Message {
+                format: Kind::Ascii,
+                msg_type: kind,
+                from: from.to_owned(),
+                to: "ALL".to_owned(),
+                at_bbs: "NOAM".to_owned(),
+                bid: String::new(),
+                size,
+            })
         };
 
         assert_eq!(

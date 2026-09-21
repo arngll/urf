@@ -5,7 +5,7 @@ use jiff::Timestamp;
 
 use crate::mail::fbb::b2;
 use crate::mail::fbb::lzhuf::{self, Framing};
-use crate::mail::fbb::proposal::{Proposal, ProposalFormat};
+use crate::mail::fbb::proposal::{self, Proposal};
 use crate::mail::{Attachment, Delivery};
 
 const LIMIT: usize = 10 * 1024 * 1024;
@@ -27,13 +27,15 @@ impl Bodies {
 
     pub fn pack(
         self,
-        proposal: Proposal,
+        proposal: proposal::Message,
         created: Timestamp,
         title: &str,
         body: &[u8],
     ) -> (Proposal, Vec<u8>) {
         match self {
-            Self::B0 | Self::B1 => (proposal, lzhuf::compress(body, self.framing())),
+            Self::B0 | Self::B1 => {
+                (Proposal::Message(proposal), lzhuf::compress(body, self.framing()))
+            }
             Self::B2 => {
                 let header = b2::B2Header {
                     mid: proposal.bid.clone(),
@@ -48,11 +50,10 @@ impl Bodies {
                 };
                 let em = b2::encode_b2_message(&header, body, &[]);
                 let wire = lzhuf::compress(&em, Framing::B1);
-                let proposal = Proposal {
-                    format: ProposalFormat::Encapsulated,
+                let proposal = Proposal::Encapsulated {
+                    bid: proposal.bid,
                     size: em.len(),
                     compressed_size: wire.len(),
-                    ..proposal
                 };
                 (proposal, wire)
             }
@@ -65,8 +66,8 @@ impl Bodies {
         title: String,
         raw: &[u8],
     ) -> Result<Delivery, String> {
-        match proposal.format {
-            ProposalFormat::Encapsulated => {
+        match proposal {
+            Proposal::Encapsulated { .. } => {
                 let em = lzhuf::decompress(raw, Framing::B1, LIMIT)
                     .map_err(|e| format!("B2 decompress failed: {e}"))?;
                 let (header, body, files) =
@@ -87,7 +88,7 @@ impl Bodies {
                         .collect(),
                 })
             }
-            ProposalFormat::Ascii | ProposalFormat::Binary => {
+            Proposal::Message(proposal) => {
                 let body = lzhuf::decompress(raw, self.framing(), LIMIT)
                     .map_err(|e| format!("decompress failed: {e}"))?;
                 Ok(Delivery {

@@ -296,7 +296,7 @@ mod tests {
     use super::inbound;
     use super::outbound;
     use super::*;
-    use crate::mail::fbb::proposal::{Proposal, ProposalFormat};
+    use crate::mail::fbb::proposal::{self, Kind};
     use crate::protocol::abtp::frame::{Frame, flags};
     use crate::protocol::abtp::session::State;
     use jiff::Timestamp;
@@ -305,15 +305,14 @@ mod tests {
 
     fn entry(id: u32, bid: &str, body: &[u8]) -> TxEntry {
         TxEntry {
-            proposal: Proposal {
-                format: ProposalFormat::Binary,
+            proposal: proposal::Message {
+                format: Kind::Binary,
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: "VK2DOT".into(),
                 at_bbs: "NOAM".into(),
                 bid: bid.into(),
                 size: body.len(),
-                compressed_size: 0,
             },
             msg_id: message::Id(id),
             body: body.to_vec(),
