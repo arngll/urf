@@ -194,7 +194,9 @@ fn chat_mode_factory(chat: chat_service::Handle) -> AppModeFactory {
                 chat.user_logout(user_id).await;
             });
 
-            Some(Box::new(ChatMode::new(chat_rx, input_tx, welcome)) as Box<dyn session::mode::Mode>)
+            let greeting = (!welcome.is_empty()).then_some(welcome);
+            Some(Box::new(ChatMode::new(chat_rx, input_tx, greeting))
+                as Box<dyn session::mode::Mode>)
         })
     })
 }

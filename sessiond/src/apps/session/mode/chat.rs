@@ -35,9 +35,7 @@ pub struct ChatMode {
     /// Sender for forwarding user input to the engine.
     input_tx: mpsc::Sender<String>,
     /// Welcome text (sent on first entry only).
-    welcome: String,
-    /// Whether the welcome has been sent.
-    first_entry: bool,
+    greeting: Option<String>,
 }
 
 impl ChatMode {
@@ -47,13 +45,13 @@ impl ChatMode {
     ///   the engine.
     /// - `input_tx`: channel for forwarding user-typed lines to the
     ///   engine (slash commands, chat text, etc.).
-    /// - `welcome`: text to send on first entry (user list, motd).
+    /// - `greeting`: text to send on first entry (user list, motd).
     pub fn new(
         chat_rx: mpsc::Receiver<String>,
         input_tx: mpsc::Sender<String>,
-        welcome: String,
+        greeting: Option<String>,
     ) -> Self {
-        Self { chat_rx, input_tx, welcome, first_entry: true }
+        Self { chat_rx, input_tx, greeting }
     }
 
     /// The chat relay loop.
@@ -113,11 +111,10 @@ impl ChatMode {
 #[async_trait]
 impl Mode for ChatMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
-        if self.first_entry {
-            self.first_entry = false;
-            if !self.welcome.is_empty() && tty.send(&self.welcome).await.is_err() {
-                return None;
-            }
+        if let Some(greeting) = self.greeting.take()
+            && tty.send(&greeting).await.is_err()
+        {
+            return None;
         }
 
         self.relay(tty, state).await
@@ -158,7 +155,8 @@ mod tests {
     fn make_chat_mode(welcome: &str) -> (ChatMode, mpsc::Sender<String>, mpsc::Receiver<String>) {
         let (chat_tx, chat_rx) = mpsc::channel(16);
         let (input_tx, input_rx) = mpsc::channel(16);
-        let mode = ChatMode::new(chat_rx, input_tx, welcome.into());
+        let mode =
+            ChatMode::new(chat_rx, input_tx, (!welcome.is_empty()).then(|| welcome.to_owned()));
         (mode, chat_tx, input_rx)
     }
 
@@ -265,7 +263,7 @@ mod tests {
         let mut io = MockIo::new();
         let user = io.feed();
 
-        let mut mode = ChatMode::new(chat_rx, input_tx, String::new());
+        let mut mode = ChatMode::new(chat_rx, input_tx, None);
 
         let mut state = test_state();
 
@@ -295,7 +293,7 @@ mod tests {
         let mut io = MockIo::new();
         let user = io.feed();
 
-        let mut mode = ChatMode::new(chat_rx, input_tx, String::new());
+        let mut mode = ChatMode::new(chat_rx, input_tx, None);
 
         let mut state = test_state();
 

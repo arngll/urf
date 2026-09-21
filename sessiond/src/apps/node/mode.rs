@@ -144,8 +144,8 @@ pub(crate) fn factory(
             forward.clone(),
             CommandStack::new(parsers),
         );
-        let ctext = station.config.station.ctext.clone();
-        Box::pin(async move { Some(Box::new(NodeMode::new(ui, ctext)) as Box<dyn Mode>) })
+        let greeting = Some(station.config.station.ctext.clone()).filter(|text| !text.is_empty());
+        Box::pin(async move { Some(Box::new(NodeMode::new(ui, greeting)) as Box<dyn Mode>) })
     })
 }
 
@@ -160,16 +160,13 @@ pub(crate) fn factory(
 struct NodeMode {
     /// The text UI wrapping the composable command stack.
     ui: TextUi,
-    ctext: String,
-    /// Whether a run has happened: the first greets with the connect
-    /// text before the prompt, and every return shows the prompt alone.
-    resumed: bool,
+    greeting: Option<String>,
 }
 
 impl NodeMode {
     /// Create a new node mode wrapping the given text UI.
-    fn new(ui: TextUi, ctext: String) -> Self {
-        Self { ui, ctext, resumed: false }
+    fn new(ui: TextUi, greeting: Option<String>) -> Self {
+        Self { ui, greeting }
     }
 
     /// The interactive node command loop.
@@ -270,8 +267,9 @@ impl NodeMode {
 #[async_trait]
 impl Mode for NodeMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
-        let greeting = !std::mem::replace(&mut self.resumed, true);
-        if greeting && !self.ctext.is_empty() && tty.send(&self.ctext).await.is_err() {
+        if let Some(greeting) = self.greeting.take()
+            && tty.send(&greeting).await.is_err()
+        {
             return None;
         }
         self.command_loop(tty, state).await
