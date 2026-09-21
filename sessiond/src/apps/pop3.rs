@@ -298,7 +298,6 @@ use tokio::task::JoinHandle;
 use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
-use crate::store::StoreError;
 use crate::types::station;
 
 use crate::apps::auth;
@@ -400,41 +399,18 @@ where
                     };
 
                     log::info!("POP3: auth success for {call}");
-                    // Fetch mailbox: query for user's messages
-                    let mailbox_data = match (|| -> Result<String, StoreError> {
-                        let headers = messages.list_for_user(&operator, message::Id(0), 1000)?;
-                        let mut out = String::new();
-                        for h in &headers {
-                            // Format: id,body_length
-                            out.push_str(&format!("{},{}\n", h.id, h.body_length));
-                        }
-                        Ok(out)
-                    })() {
-                        Ok(s) => s,
+                    let entries = match messages.list_for_user(&operator, message::Id(0), 1000) {
+                        Ok(headers) => headers
+                            .iter()
+                            .zip(1..)
+                            .map(|(h, seq)| MailboxEntry { seq, msg_id: h.id, size: h.body_length })
+                            .collect(),
                         Err(e) => {
                             log::error!("POP3 store error: {e}");
                             framed.get_mut().write_all(b"-ERR [SYS/TEMP] Server error\r\n").await?;
                             continue;
                         }
                     };
-
-                    // Parse mailbox data into MailboxEntry
-                    let mut entries = Vec::new();
-                    let mut seq = 1;
-                    for line in mailbox_data.lines() {
-                        if line.is_empty() {
-                            continue;
-                        }
-                        let parts: Vec<&str> = line.split(',').collect();
-                        if parts.len() >= 2
-                            && let (Ok(msg_id), Ok(size)) =
-                                (parts[0].parse::<message::Id>(), parts[1].parse::<usize>())
-                        {
-                            entries.push(MailboxEntry { seq, msg_id, size });
-                            seq += 1;
-                        }
-                    }
-
                     let auth_actions = session.confirm_auth(Some(entries));
                     send_pop3_replies(framed.get_mut(), &auth_actions).await?;
                 }

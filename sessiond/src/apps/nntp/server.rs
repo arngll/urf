@@ -134,38 +134,18 @@ where
                     log::debug!("NNTP: GROUP {group_name}");
                     let category = groups::group_to_category(group_name)
                         .unwrap_or_else(|| group_name.to_ascii_uppercase());
-
-                    let result = match (|| -> Result<String, StoreError> {
-                        let headers = messages.list_bulletins(&category, message::Id(0), 10000)?;
-                        let mut ids = String::new();
-                        for h in &headers {
-                            if !ids.is_empty() {
-                                ids.push(',');
-                            }
-                            ids.push_str(&h.id.to_string());
-                        }
-                        Ok(ids)
-                    })() {
-                        Ok(s) => s,
+                    let headers = match messages.list_bulletins(&category, message::Id(0), 10000) {
+                        Ok(headers) => headers,
                         Err(e) => {
-                            log::error!("NNTP store error: {e}");
-                            framed.get_mut().write_all(b"403 Internal fault\r\n").await?;
+                            fault(framed.get_mut(), e).await?;
                             continue;
                         }
                     };
-
-                    let article_ids: Vec<message::Id> = result
-                        .split(',')
-                        .filter(|s| !s.is_empty())
-                        .filter_map(|s| s.parse().ok())
-                        .collect();
-
+                    let article_ids: Vec<message::Id> = headers.iter().map(|h| h.id).collect();
                     let count = article_ids.len();
                     let low = if count > 0 { 1 } else { 0 };
                     let high = count;
-
                     session.set_article_ids(article_ids);
-
                     framed
                         .get_mut()
                         .write_all(format!("211 {count} {low} {high} {group_name}\r\n",).as_bytes())
@@ -173,98 +153,67 @@ where
                 }
                 Response::FetchArticle { msg_id, parts, article_num } => {
                     let id = *msg_id;
-                    let p = parts.clone();
                     let anum = *article_num;
                     let node_id_str = node_id.to_string();
                     let group = session.current_group().unwrap_or("bbs.misc").to_string();
-
-                    let result = match (|| -> Result<String, StoreError> {
-                        let hdr = match messages.get_header(id)? {
-                            Some(h) if groups::is_article(&h) => h,
-                            _ => return Ok("ERR".into()),
-                        };
-                        let body = messages.read_body(id)?;
-                        let (hdrs, body_text) =
-                            article::format_article(&hdr, &body, &group, anum, &node_id_str);
-                        Ok(format!("OK\t{hdrs}\t{body_text}"))
-                    })() {
-                        Ok(s) => s,
+                    let found = messages.get_header(id).and_then(|header| match header {
+                        Some(h) if groups::is_article(&h) => Ok(Some((h, messages.read_body(id)?))),
+                        _ => Ok(None),
+                    });
+                    let (hdr, body) = match found {
+                        Ok(Some(found)) => found,
+                        Ok(None) => {
+                            framed.get_mut().write_all(b"430 No such article\r\n").await?;
+                            continue;
+                        }
                         Err(e) => {
-                            log::error!("NNTP store error: {e}");
-                            framed.get_mut().write_all(b"403 Internal fault\r\n").await?;
+                            fault(framed.get_mut(), e).await?;
                             continue;
                         }
                     };
-
-                    if let Some(rest) = result.strip_prefix("OK\t") {
-                        let (hdrs, body_text) = if let Some(tab_pos) = rest.find('\t') {
-                            (&rest[..tab_pos], &rest[tab_pos + 1..])
-                        } else {
-                            (rest, "")
-                        };
-
-                        let status_code = match p {
-                            ArticleParts::Full => 220,
-                            ArticleParts::Head => 221,
-                            ArticleParts::Body => 222,
-                        };
-
-                        let msg_id_str = article::format_message_id(id, &node_id_str);
-                        framed
-                            .get_mut()
-                            .write_all(
-                                format!("{status_code} {anum} {msg_id_str} article\r\n",)
-                                    .as_bytes(),
-                            )
-                            .await?;
-
-                        match p {
-                            ArticleParts::Full => {
-                                framed.get_mut().write_all(hdrs.as_bytes()).await?;
-                                framed.get_mut().write_all(b"\r\n").await?;
-                                wire::write_dot_stuffed(framed.get_mut(), body_text).await?;
-                            }
-                            ArticleParts::Head => {
-                                framed.get_mut().write_all(hdrs.as_bytes()).await?;
-                                framed.get_mut().write_all(b".\r\n").await?;
-                            }
-                            ArticleParts::Body => {
-                                wire::write_dot_stuffed(framed.get_mut(), body_text).await?;
-                            }
+                    let (hdrs, body_text) =
+                        article::format_article(&hdr, &body, &group, anum, &node_id_str);
+                    let status_code = match parts {
+                        ArticleParts::Full => 220,
+                        ArticleParts::Head => 221,
+                        ArticleParts::Body => 222,
+                    };
+                    let msg_id_str = article::format_message_id(id, &node_id_str);
+                    framed
+                        .get_mut()
+                        .write_all(
+                            format!("{status_code} {anum} {msg_id_str} article\r\n",).as_bytes(),
+                        )
+                        .await?;
+                    match parts {
+                        ArticleParts::Full => {
+                            framed.get_mut().write_all(hdrs.as_bytes()).await?;
+                            framed.get_mut().write_all(b"\r\n").await?;
+                            wire::write_dot_stuffed(framed.get_mut(), &body_text).await?;
                         }
-                    } else {
-                        framed.get_mut().write_all(b"430 No such article\r\n").await?;
+                        ArticleParts::Head => {
+                            framed.get_mut().write_all(hdrs.as_bytes()).await?;
+                            framed.get_mut().write_all(b".\r\n").await?;
+                        }
+                        ArticleParts::Body => {
+                            wire::write_dot_stuffed(framed.get_mut(), &body_text).await?;
+                        }
                     }
                 }
                 Response::FetchXover { category, low, high } => {
-                    let lo = *low;
-                    let hi = *high;
                     let node_id_str = node_id.to_string();
-
-                    let result = match (|| -> Result<String, StoreError> {
-                        let headers = messages.list_bulletins(category, message::Id(0), 10000)?;
-                        let mut out = String::new();
-                        for (article_num, h) in (1usize..).zip(headers.iter()) {
-                            if (lo..=hi).contains(&article_num) {
-                                let line = article::format_xover_line(h, article_num, &node_id_str);
-                                out.push_str(&line);
-                                out.push('\n');
-                            }
-                        }
-                        Ok(out)
-                    })() {
-                        Ok(s) => s,
+                    let headers = match messages.list_bulletins(category, message::Id(0), 10000) {
+                        Ok(headers) => headers,
                         Err(e) => {
-                            log::error!("NNTP store error: {e}");
-                            framed.get_mut().write_all(b"403 Internal fault\r\n").await?;
+                            fault(framed.get_mut(), e).await?;
                             continue;
                         }
                     };
-
                     framed.get_mut().write_all(b"224 Overview information follows\r\n").await?;
-                    for xline in result.lines() {
-                        if !xline.is_empty() {
-                            framed.get_mut().write_all(xline.as_bytes()).await?;
+                    for (article_num, h) in (1usize..).zip(headers.iter()) {
+                        if (*low..=*high).contains(&article_num) {
+                            let line = article::format_xover_line(h, article_num, &node_id_str);
+                            framed.get_mut().write_all(line.as_bytes()).await?;
                             framed.get_mut().write_all(b"\r\n").await?;
                         }
                     }
@@ -305,65 +254,37 @@ where
                     }
                 }
                 Response::ListActive => {
-                    let result = match (|| -> Result<String, StoreError> {
-                        let headers = messages.all_headers()?;
-                        let active = groups::list_active_groups(&headers);
-                        let mut out = String::new();
-                        for g in &active {
-                            out.push_str(&format!("{} {} {} y\n", g.name, g.high, g.low,));
-                        }
-                        Ok(out)
-                    })() {
-                        Ok(s) => s,
+                    let headers = match messages.all_headers() {
+                        Ok(headers) => headers,
                         Err(e) => {
-                            log::error!("NNTP store error: {e}");
-                            framed.get_mut().write_all(b"403 Internal fault\r\n").await?;
+                            fault(framed.get_mut(), e).await?;
                             continue;
                         }
                     };
-
                     framed.get_mut().write_all(b"215 List of newsgroups follows\r\n").await?;
-                    for gline in result.lines() {
-                        if !gline.is_empty() {
-                            framed.get_mut().write_all(gline.as_bytes()).await?;
-                            framed.get_mut().write_all(b"\r\n").await?;
-                        }
+                    for g in groups::list_active_groups(&headers) {
+                        let line = format!("{} {} {} y\r\n", g.name, g.high, g.low);
+                        framed.get_mut().write_all(line.as_bytes()).await?;
                     }
                     framed.get_mut().write_all(b".\r\n").await?;
                 }
                 Response::FetchNewNews { wildmat, since_unix } => {
-                    let since = *since_unix;
                     let node_id_str = node_id.to_string();
-                    let result = match (|| -> Result<String, StoreError> {
-                        let headers = messages.all_headers()?;
-                        let since_dt = jiff::Timestamp::from_second(since as i64)
-                            .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
-                        let mut msg_ids = Vec::new();
-                        for hdr in headers.into_iter().filter(groups::is_article) {
-                            // Filter by date
-                            if hdr.created >= since_dt {
-                                // Filter by wildmat pattern (simple * matching)
-                                let group = groups::category_to_group(&hdr.to.to_ascii_uppercase());
-                                if wildmat_matches(wildmat, &group) {
-                                    msg_ids.push(format!("<{}@{}>", hdr.id, node_id_str));
-                                }
-                            }
-                        }
-                        Ok(msg_ids.join("\n"))
-                    })() {
-                        Ok(s) => s,
+                    let headers = match messages.all_headers() {
+                        Ok(headers) => headers,
                         Err(e) => {
-                            log::error!("NNTP store error: {e}");
-                            framed.get_mut().write_all(b"403 Internal fault\r\n").await?;
+                            fault(framed.get_mut(), e).await?;
                             continue;
                         }
                     };
-
+                    let since = jiff::Timestamp::from_second(*since_unix as i64)
+                        .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
                     framed.get_mut().write_all(b"230 List of new articles follows\r\n").await?;
-                    for line in result.lines() {
-                        if !line.is_empty() {
+                    for hdr in headers.into_iter().filter(groups::is_article) {
+                        let group = groups::category_to_group(&hdr.to.to_ascii_uppercase());
+                        if hdr.created >= since && wildmat_matches(wildmat, &group) {
+                            let line = format!("<{}@{}>\r\n", hdr.id, node_id_str);
                             framed.get_mut().write_all(line.as_bytes()).await?;
-                            framed.get_mut().write_all(b"\r\n").await?;
                         }
                     }
                     framed.get_mut().write_all(b".\r\n").await?;
@@ -376,6 +297,11 @@ where
     }
 
     Ok(())
+}
+
+async fn fault<S: AsyncWrite + Unpin>(stream: &mut S, e: StoreError) -> Result<(), std::io::Error> {
+    log::error!("NNTP store error: {e}");
+    stream.write_all(b"403 Internal fault\r\n").await
 }
 
 /// Simple wildmat pattern matching for NNTP newsgroup names.

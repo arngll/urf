@@ -45,7 +45,6 @@ pub enum Response {
     FetchGroup(String),
     /// Fetch an article (caller retrieves and formats).
     FetchArticle { msg_id: message::Id, parts: ArticleParts, article_num: usize },
-    /// Fetch XOVER data for a range.
     /// Fetch the overview of the articles numbered `low..=high` in
     /// the selected group; the numbers are the group's, as GROUP
     /// reported them, not message ids.
