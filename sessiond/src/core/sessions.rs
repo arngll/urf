@@ -83,10 +83,6 @@ impl std::error::Error for ChannelClosed {}
 pub enum SessionEvent {
     /// The L4 session has connected.
     Connected,
-    /// The connection attempt failed.
-    ConnectFailed {
-        reason: String,
-    },
     /// Data received from the remote end.
     Data(Bytes),
     Reset(crate::protocol::transport::Reset),

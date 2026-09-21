@@ -202,6 +202,13 @@ impl TtyWriter {
             .map_err(|_| WriteError::Disconnected)
     }
 
+    pub async fn write_text(&self, data: Bytes) -> Result<(), WriteError> {
+        self.cmd_tx
+            .send(Cmd::Write { data, convert: true })
+            .await
+            .map_err(|_| WriteError::Disconnected)
+    }
+
     /// Write raw bytes without conversion.
     pub async fn write(&self, data: Bytes) -> Result<(), WriteError> {
         self.cmd_tx
@@ -871,6 +878,11 @@ impl Tty {
     pub async fn send(&mut self, text: &str) -> Result<(), Error> {
         self.sync_mode().await?;
         self.writer.write_str(text).await.map_err(map_write_err)
+    }
+
+    pub async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.sync_mode().await?;
+        self.writer.write_text(Bytes::copy_from_slice(bytes)).await.map_err(map_write_err)
     }
 
     pub async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), Error> {

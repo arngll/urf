@@ -229,7 +229,7 @@ async fn poll_tnc_sessions(
             Ok(SessionEvent::Reset(reset)) => {
                 log::info!("TNC stream {stream}: link reset {reset}");
             }
-            Ok(SessionEvent::Disconnected(_)) | Ok(SessionEvent::ConnectFailed { .. }) => {
+            Ok(SessionEvent::Disconnected(_)) => {
                 let actions = session.on_disconnected(stream);
                 for a in actions {
                     if let Action::Output(d) = a {

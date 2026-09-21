@@ -37,16 +37,14 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::core::monitor::{MonitorFrame, MonitorLog};
-use crate::core::sessions::{Placed, SessionEvent, Sessions};
+use crate::core::sessions::{Placed, Sessions};
 use crate::core::transport::{Address, Connector, Endpoint, EngineError};
 use crate::mail::fbb::sid::SidFlags;
-use crate::protocol::transport::{self, Received};
 use crate::types::config;
 use crate::types::keys::SessionKey;
 use crate::types::station;
-use bytes::Bytes;
 use jiff::Timestamp;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::broadcast;
 
 use super::State;
 use crate::apps::tty::Tty;
@@ -316,9 +314,6 @@ pub struct MailHandles {
     pub identity: std::sync::Arc<dyn crate::identity::Identity>,
 }
 
-/// Channel capacity for session event streams created during connect.
-const SESSION_EVENT_CHANNEL_CAPACITY: usize = 64;
-
 const INTERRUPT: u8 = 0x03;
 
 async fn wait_for_interrupt(tty: &mut Tty, typed: &mut Vec<u8>) {
@@ -374,7 +369,7 @@ impl Maker {
         caller: Option<SessionKey>,
         tty: &mut Tty,
     ) -> Box<dyn Mode> {
-        use self::gateway::{GatewayCmd, GatewayMode};
+        use self::gateway::{GatewayMode, PlacedCall};
 
         let called = match &endpoint {
             Endpoint::Ax25 { dst, .. } | Endpoint::Netrom { dst, .. } => {
@@ -416,68 +411,12 @@ impl Maker {
         let placed =
             Placed { protocol: established.protocol, called, port: established.port, circuit };
         let mut table = self.engine.sessions.inner().write().unwrap();
-        if let Some(record) = caller.and_then(|key| table.get_mut(key)) {
-            record.placed = Some(placed);
-        }
+        let recorded = caller
+            .filter(|key| table.get_mut(*key).map(|record| record.placed = Some(placed)).is_some());
         drop(table);
-        let adapter = established.adapter;
-        let sessions = self.engine.sessions.clone();
-
-        let (event_tx, event_rx) = mpsc::channel::<SessionEvent>(SESSION_EVENT_CHANNEL_CAPACITY);
-        let (cmd_tx, mut cmd_rx) = mpsc::channel::<GatewayCmd>(32);
-
-        // Bridge task: adapter <-> GatewayMode event/cmd channels.
-        tokio::spawn(async move {
-            let _ = event_tx.send(SessionEvent::Connected).await;
-
-            let adapter_send = adapter.clone();
-            loop {
-                tokio::select! {
-                    // Data from the engine -> GatewayMode.
-                    result = adapter.recv() => {
-                        match result {
-                            Ok(Received::Data(bytes)) => {
-                                if event_tx.send(SessionEvent::Data(bytes)).await.is_err() {
-                                    break;
-                                }
-                            }
-                            Ok(Received::Reset(reset)) => {
-                                if event_tx.send(SessionEvent::Reset(reset)).await.is_err() {
-                                    break;
-                                }
-                            }
-                            Ok(Received::Closed(close)) => {
-                                let _ = event_tx.send(SessionEvent::Disconnected(close)).await;
-                                break;
-                            }
-                            Err(transport::Error::Disconnected) => break,
-                        }
-                    }
-                    // Commands from GatewayMode -> the engine.
-                    cmd = cmd_rx.recv() => {
-                        match cmd {
-                            Some(GatewayCmd::Data(data)) => {
-                                if adapter_send.send(Bytes::from(data)).await.is_err() {
-                                    break;
-                                }
-                            }
-                            Some(GatewayCmd::Disconnect) | None => {
-                                adapter_send.disconnect();
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-            let mut table = sessions.inner().write().unwrap();
-            if let Some(record) = caller.and_then(|key| table.get_mut(key))
-                && record.placed.as_ref().is_some_and(|placed| placed.circuit == circuit)
-            {
-                record.placed = None;
-            }
-        });
-
-        Box::new(GatewayMode::new(event_rx, cmd_tx))
+        let placed =
+            recorded.map(|key| PlacedCall::new(self.engine.sessions.clone(), key, circuit));
+        Box::new(GatewayMode::new(established.adapter, placed))
     }
 
     /// Construct an FBB mail relay mode.
@@ -630,7 +569,7 @@ mod tests {
     #[tokio::test]
     async fn a_placed_call_is_paired_with_the_session_that_placed_it_until_it_ends() {
         let (mut ts, _cancel) = spawn_station();
-        let (far_tx, mut far_rx) = mpsc::channel(1);
+        let (far_tx, mut far_rx) = tokio::sync::mpsc::channel(1);
         ts.connector = Arc::new(crate::apps::test_helpers::Answering(far_tx));
         let (maker, app_modes) = (ts.maker(), ts.app_modes());
         let record = SessionRecord {
@@ -656,6 +595,7 @@ mod tests {
             .get_or_create(&Next::Call(endpoint), &maker, &app_modes, &state, None, io.tty())
             .await;
         let (_, far) = far_rx.recv().await.expect("the call reaches the far end");
+        let mut state = state;
         let users = || {
             crate::apps::commands::build_user_entries(&ts.sessions.view())
                 .into_iter()
@@ -670,14 +610,17 @@ mod tests {
             )]
         );
 
-        transport::Adapter::disconnect(&far);
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while users() != [("KZ2X (Telnet 127.0.0.1:42466)".to_owned(), None)] {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("the placed call leaves the session that placed it when it ends");
+        crate::protocol::transport::Adapter::disconnect(&far);
+        let mode =
+            cache.get_or_create(&Next::Node, &maker, &app_modes, &state, None, io.tty()).await;
+        let _ = mode;
+        let call = cache.ephemeral.as_mut().expect("the call is the ephemeral mode");
+        assert_eq!(call.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(
+            users(),
+            [("KZ2X (Telnet 127.0.0.1:42466)".to_owned(), None)],
+            "the placed call leaves the session that placed it when it ends"
+        );
     }
 
     // ── ErrorStub tests ──────────────────────────────────────────
