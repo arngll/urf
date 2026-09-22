@@ -115,6 +115,19 @@ fn watch_modems(
     }
 }
 
+/// Join a thread that has been told to stop, and say whether it ended
+/// on its own terms: a panic is logged here, once, and reported by
+/// the process's exit status.
+fn joined(what: &str, thread: std::thread::JoinHandle<()>) -> bool {
+    match thread.join() {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::error!("{what} thread panicked: {e:?}");
+            false
+        }
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -292,10 +305,7 @@ fn main() -> anyhow::Result<()> {
     // Port threads exit when modem channels disconnect or shutdown signal fires.
     let mut had_panic = false;
     for t in threads {
-        if let Err(e) = t.join() {
-            tracing::error!("port thread panicked: {e:?}");
-            had_panic = true;
-        }
+        had_panic |= !joined("port", t);
     }
     info!("all port threads exited");
 
@@ -303,10 +313,7 @@ fn main() -> anyhow::Result<()> {
     // switch takes the links down.
     if let Some((handle, thread)) = router {
         handle.shutdown();
-        if let Err(e) = thread.join() {
-            tracing::error!("router thread panicked: {e:?}");
-            had_panic = true;
-        }
+        had_panic |= !joined("router", thread);
     }
 
     // Tell the management thread to shut down, then drop our switch
@@ -314,17 +321,11 @@ fn main() -> anyhow::Result<()> {
     // ROSE lets its calls and neighbor links go the same way.
     if let Some((handle, thread)) = rose {
         handle.shutdown();
-        if let Err(e) = thread.join() {
-            tracing::error!("rose thread panicked: {e:?}");
-            had_panic = true;
-        }
+        had_panic |= !joined("rose", thread);
     }
     switch.shutdown();
     drop(switch);
-    if let Err(e) = mgmt_thread.join() {
-        tracing::error!("management thread panicked: {e:?}");
-        had_panic = true;
-    }
+    had_panic |= !joined("management", mgmt_thread);
     info!("management thread exited");
 
     // The links are down, so nothing is left blocked on one of them;
