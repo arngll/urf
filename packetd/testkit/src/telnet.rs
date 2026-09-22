@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 pub struct Telnet {
     stream: TcpStream,
     seen: String,
+    /// Read past the last thing expected and not yet looked at:
+    /// what arrives in one read with an answer is the start of the
+    /// next.
+    pending: String,
 }
 
 impl Telnet {
@@ -19,6 +23,7 @@ impl Telnet {
         Self {
             stream: super::wait::connect(port, timeout),
             seen: String::new(),
+            pending: String::new(),
         }
     }
 
@@ -33,8 +38,9 @@ impl Telnet {
         &self.seen
     }
 
-    /// Read until `needle` has arrived since the last call; what
-    /// arrived, as text.
+    /// Read until `needle` has arrived since the last thing expected;
+    /// what arrived up to and including it, as text.  What arrived
+    /// after it waits for the next call.
     pub fn expect(&mut self, needle: &str, within: Duration) -> String {
         match self.try_expect(needle, within) {
             Ok(got) => got,
@@ -46,19 +52,22 @@ impl Telnet {
     /// than raised, for a test that wants to add what it knows.
     pub fn try_expect(&mut self, needle: &str, within: Duration) -> Result<String, String> {
         let deadline = Instant::now() + within;
-        let mut got = String::new();
+        let mut got = std::mem::take(&mut self.pending);
         let mut buf = [0u8; 4096];
         loop {
-            if got.contains(needle) {
+            if let Some(at) = got.find(needle) {
+                self.pending = got.split_off(at + needle.len());
                 self.seen.push_str(&got);
                 return Ok(got);
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(format!(
+                let why = format!(
                     "no {needle:?} within {within:?}; the conversation so far:\n{}\n{got}",
                     self.seen
-                ));
+                );
+                self.pending = got;
+                return Err(why);
             }
             self.stream
                 .set_read_timeout(Some(remaining.min(Duration::from_millis(500))))
@@ -119,5 +128,42 @@ mod tests {
             b"hi!\xFFx"
         );
         assert_eq!(strip_telnet(&[b'a', 0xFF]), b"a");
+    }
+
+    /// Two lines that arrive in one read are two answers: the second
+    /// is not lost with the first.
+    #[test]
+    fn what_arrives_with_an_answer_is_the_start_of_the_next() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .write_all(b"callsign: password: KZ2X, waiting.\r\n*** call from W1AW\r\nhello\r\n")
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+        });
+        let mut telnet = Telnet::connect(port, Duration::from_secs(5));
+        assert_eq!(
+            telnet.expect("callsign: ", Duration::from_secs(5)),
+            "callsign: "
+        );
+        assert_eq!(
+            telnet.expect("password: ", Duration::from_secs(5)),
+            "password: "
+        );
+        assert_eq!(
+            telnet.expect("*** call from", Duration::from_secs(5)),
+            "KZ2X, waiting.\r\n*** call from"
+        );
+        assert_eq!(
+            telnet.expect("hello", Duration::from_secs(5)),
+            " W1AW\r\nhello"
+        );
+        assert_eq!(
+            telnet.seen(),
+            "callsign: password: KZ2X, waiting.\r\n*** call from W1AW\r\nhello"
+        );
+        server.join().unwrap();
     }
 }
