@@ -1,0 +1,3306 @@
+// SPDX-License-Identifier: MIT
+
+use super::super::{ControlField, Path, PollFinal, SupervisoryKind, UnnumberedKind};
+use super::*;
+use bytes::Bytes;
+
+fn default_connected() -> Connected {
+    Connected::initial(
+        Modulus::Mod8,
+        RejectMode::Rej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    )
+}
+
+// --- T2, the acknowledgment the session's reading owes the peer ---
+
+fn rr_response(ctx: &LinkContext, nr: u8) -> Frame {
+    Frame::response_s(
+        ctx.remote_id,
+        ctx.local_id,
+        SupervisoryKind::Rr,
+        Seq::new(nr, Modulus::Mod8).unwrap(),
+        Final::NotFinal,
+    )
+}
+
+fn t2_restart(ctx: &LinkContext) -> Timers {
+    Timers::One(TimerControl::Restart(TimerId::T2, ctx.params.resp_delay))
+}
+
+// --- The peer's enquiry ---
+
+fn poll(ctx: &LinkContext, nr: u8) -> Frame {
+    Frame::command_s(
+        ctx.local_id,
+        ctx.remote_id,
+        SupervisoryKind::Rr,
+        Seq::new(nr, Modulus::Mod8).unwrap(),
+        Poll::Poll,
+    )
+}
+
+fn final_response(ctx: &LinkContext, kind: SupervisoryKind, nr: u8) -> Frame {
+    Frame::response_s(
+        ctx.remote_id,
+        ctx.local_id,
+        kind,
+        Seq::new(nr, Modulus::Mod8).unwrap(),
+        Final::Final,
+    )
+}
+
+#[test]
+fn a_poll_is_answered_at_once_with_rr_final_at_vr() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    let _ = conn.take_rx_data(&ctx).expect("a");
+    assert!(conn.ack_pending);
+
+    let _effects = conn.on_s_frame(&ctx, &poll(&ctx, 0));
+    assert_eq!(
+        conn.take_frames(),
+        vec![final_response(&ctx, SupervisoryKind::Rr, 1)]
+    );
+    assert!(
+        !conn.ack_pending,
+        "the answer is the acknowledgment T2 owed"
+    );
+    assert_eq!(conn.on_t2_expired(&ctx), Effects::EMPTY);
+}
+
+#[test]
+fn a_poll_while_our_receiver_is_busy_is_answered_with_rnr_final() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    conn.flow = conn.flow.set_rx_busy();
+
+    let _effects = conn.on_s_frame(&ctx, &poll(&ctx, 0));
+    assert_eq!(
+        conn.take_frames(),
+        vec![final_response(&ctx, SupervisoryKind::Rnr, 0)]
+    );
+}
+
+#[test]
+fn an_i_frame_with_p_set_is_answered_at_once() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let mut frame = inbound_i_frame(0, 0, b"a");
+    frame.control = ControlField::I {
+        ns: Seq::new(0, Modulus::Mod8).unwrap(),
+        nr: Seq::new(0, Modulus::Mod8).unwrap(),
+        poll: Poll::Poll,
+    };
+
+    let effects = conn.on_s_frame(&ctx, &frame);
+    assert_eq!(effects, Effects::EMPTY, "an I-frame is not an S-frame");
+    let _effects = conn.on_i_frame(&ctx, &frame);
+    // The frame is ours, whether or not the session has taken it,
+    // so V(R) is 1 and the answer says so.
+    assert_eq!(
+        conn.take_frames(),
+        vec![final_response(&ctx, SupervisoryKind::Rr, 1)]
+    );
+}
+
+#[test]
+fn a_frame_that_arrives_starts_t2_and_taking_it_says_nothing() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // Received is acknowledged: the peer is owed N(R) 1, and T2
+    // says when that word goes if no frame takes it first.
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    assert_eq!(effects.timers, t2_restart(&ctx));
+    assert!(conn.ack_pending);
+
+    // Taking it tells the peer nothing it does not know.
+    let (_pid, _data, effects) = conn.take_rx_data(&ctx).expect("the frame");
+    assert_eq!(effects, Effects::EMPTY);
+}
+
+#[test]
+fn t2_acknowledges_what_the_window_holds() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+
+    let _effects = conn.on_t2_expired(&ctx);
+    assert_eq!(conn.take_frames(), vec![rr_response(&ctx, 2)]);
+    assert!(!conn.ack_pending);
+
+    // Nothing more is owed, so T2 again says nothing.
+    let effects = conn.on_t2_expired(&ctx);
+    assert_eq!(effects, Effects::EMPTY);
+    assert_eq!(conn.take_frames(), vec![]);
+}
+
+#[test]
+fn an_i_frame_out_satisfies_the_acknowledgment_t2_was_waiting_to_send() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    let _ = conn.take_rx_data(&ctx).expect("a");
+    assert!(conn.ack_pending);
+
+    let _ = conn
+        .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
+        .expect("room to send");
+    assert!(
+        !conn.ack_pending,
+        "the I-frame's N(R) is the acknowledgment"
+    );
+    let frames = conn.take_frames();
+    assert_eq!(frames.len(), 1);
+    assert!(matches!(frames[0].control, ControlField::I { nr, .. } if nr.value() == 1));
+    assert_eq!(conn.on_t2_expired(&ctx), Effects::EMPTY);
+}
+
+#[test]
+fn the_rr_that_clears_busy_acknowledges_only_what_it_names() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    // The window (4) fills, and the next frame is refused.  All
+    // four are acknowledged -- they arrived -- and RNR says there
+    // is no room for a fifth.  RNR names N(R), so nothing is
+    // pending after it.
+    for n in 0..4u8 {
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(n, 0, b"x"));
+    }
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"x"));
+    let rnr = Frame::response_s(
+        ctx.remote_id,
+        ctx.local_id,
+        SupervisoryKind::Rnr,
+        Seq::new(4, Modulus::Mod8).unwrap(),
+        Final::NotFinal,
+    );
+    assert_eq!(conn.take_frames(), vec![rnr.clone(), rnr]);
+    assert!(!conn.ack_pending);
+
+    // The first take makes room and withdraws the RNR at once,
+    // with the same N(R): the peer may send again.
+    let (_pid, _data, effects) = conn.take_rx_data(&ctx).expect("first");
+    assert_eq!(effects.transmit, vec![rr_response(&ctx, 4)]);
+    assert!(!conn.ack_pending);
+
+    // The rest are read in silence: the peer knows we have them.
+    for _ in 0..3 {
+        let (_pid, _data, effects) = conn.take_rx_data(&ctx).expect("more");
+        assert_eq!(effects, Effects::EMPTY);
+    }
+    let _ = conn.on_t2_expired(&ctx);
+    assert_eq!(conn.take_frames(), vec![]);
+}
+
+// --- WindowSize ---
+
+#[test]
+fn window_size_valid_mod8() {
+    for k in 1..=7u8 {
+        let ws = WindowSize::new(k, Modulus::Mod8).unwrap();
+        assert_eq!(ws.get(), k);
+    }
+}
+
+#[test]
+fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() {
+    let configured = Configured {
+        window_size: WindowSize::new(2, Modulus::Mod8).unwrap(),
+        max_info_len: NonZeroU16::new(128).unwrap(),
+        t1: Duration::from_secs(7),
+        t2: Duration::from_millis(250),
+        t3: Duration::from_secs(60),
+        n2: NonZeroU8::new(3).unwrap(),
+        xid_retries: 2,
+    };
+    assert_eq!(
+        NegotiatedParams::from(configured),
+        NegotiatedParams {
+            modulus: Modulus::Mod8,
+            window_size: WindowSize::new(2, Modulus::Mod8).unwrap(),
+            max_info_len: 128,
+            ack_timeout: Duration::from_secs(7),
+            resp_delay: Duration::from_millis(250),
+            idle_timeout: Duration::from_secs(60),
+            max_retries: 3,
+            xid_max_retries: 2,
+            reject_mode: RejectMode::Rej,
+            compression: false,
+        }
+    );
+    assert_eq!(
+        NegotiatedParams::from(Configured::default()),
+        NegotiatedParams::v2_0_defaults(),
+        "the defaults are the v2.0 defaults"
+    );
+}
+
+#[test]
+fn window_size_zero_rejected() {
+    assert!(WindowSize::new(0, Modulus::Mod8).is_none());
+    assert!(WindowSize::new(0, Modulus::Mod128).is_none());
+}
+
+#[test]
+fn window_size_overflow_rejected() {
+    assert!(WindowSize::new(8, Modulus::Mod8).is_none());
+    assert!(WindowSize::new(128, Modulus::Mod128).is_none());
+}
+
+#[test]
+fn window_size_valid_mod128() {
+    assert!(WindowSize::new(127, Modulus::Mod128).is_some());
+    assert!(WindowSize::new(1, Modulus::Mod128).is_some());
+}
+
+// --- NegotiatedParams v2.0 defaults ---
+
+#[test]
+fn v2_0_defaults_modulus_is_mod8() {
+    assert_eq!(NegotiatedParams::v2_0_defaults().modulus, Modulus::Mod8);
+}
+
+#[test]
+fn v2_0_defaults_window_size_is_4() {
+    assert_eq!(NegotiatedParams::v2_0_defaults().window_size.get(), 4);
+}
+
+#[test]
+fn v2_0_defaults_max_info_len_is_256() {
+    assert_eq!(NegotiatedParams::v2_0_defaults().max_info_len, 256);
+}
+
+#[test]
+fn v2_0_defaults_reject_mode_is_rej() {
+    assert_eq!(
+        NegotiatedParams::v2_0_defaults().reject_mode,
+        RejectMode::Rej
+    );
+}
+
+#[test]
+fn v2_0_defaults_max_retries_is_10() {
+    assert_eq!(NegotiatedParams::v2_0_defaults().max_retries, 10);
+}
+
+// --- Connected initial state ---
+
+#[test]
+fn connected_initial_sequences_are_zero() {
+    let conn = default_connected();
+    assert_eq!(conn.vs().value(), 0);
+    assert_eq!(conn.windows.rx.vr().value(), 0);
+    assert_eq!(conn.va().value(), 0);
+    assert_eq!(conn.modulus(), Modulus::Mod8);
+    assert_eq!(conn.reject_mode, RejectMode::Rej);
+}
+
+#[test]
+fn connected_initial_flags_are_clear() {
+    let conn = default_connected();
+    assert!(!conn.flow.tx_busy());
+    assert!(!conn.flow.rx_busy());
+    assert!(!conn.ack_pending);
+    assert!(!conn.reject_exception);
+    assert!(!conn.srej_enabled());
+    assert_eq!(conn.retry_count, 0);
+}
+
+#[test]
+fn connected_initial_pending_empty() {
+    let conn = default_connected();
+    assert!(conn.windows.tx.outstanding() == 0);
+}
+
+#[test]
+fn connected_initial_mod128_srej() {
+    let conn = Connected::initial(
+        Modulus::Mod128,
+        RejectMode::Srej,
+        WindowSize::new(32, Modulus::Mod128).unwrap(),
+    );
+    assert_eq!(conn.modulus(), Modulus::Mod128);
+    assert_eq!(conn.reject_mode, RejectMode::Srej);
+    assert!(conn.srej_enabled());
+}
+
+// --- TimerId ---
+
+#[test]
+fn timer_id_display() {
+    assert_eq!(TimerId::T1.to_string(), "T1");
+    assert_eq!(TimerId::T2.to_string(), "T2");
+    assert_eq!(TimerId::T3.to_string(), "T3");
+}
+
+// --- ErrorCode ---
+
+#[test]
+fn error_code_display_includes_letter() {
+    // Verify every variant has a display string starting with its letter.
+    let codes = [
+        (ErrorCode::A, "A:"),
+        (ErrorCode::B, "B:"),
+        (ErrorCode::C, "C:"),
+        (ErrorCode::D, "D:"),
+        (ErrorCode::E, "E:"),
+        (ErrorCode::F, "F:"),
+        (ErrorCode::G, "G:"),
+        (ErrorCode::H, "H:"),
+        (ErrorCode::I, "I:"),
+        (ErrorCode::J, "J:"),
+        (ErrorCode::K, "K:"),
+        (ErrorCode::L, "L:"),
+        (ErrorCode::M, "M:"),
+        (ErrorCode::N, "N:"),
+        (ErrorCode::O, "O:"),
+        (ErrorCode::P, "P:"),
+        (ErrorCode::Q, "Q:"),
+        (ErrorCode::R, "R:"),
+        (ErrorCode::S, "S:"),
+        (ErrorCode::T, "T:"),
+        (ErrorCode::U, "U:"),
+        (ErrorCode::V, "V:"),
+    ];
+    for (code, prefix) in &codes {
+        assert!(
+            code.to_string().starts_with(prefix),
+            "{code:?} display should start with {prefix}"
+        );
+    }
+}
+
+#[test]
+fn terminal_error_codes() {
+    // G, H, I, T, U, V are terminal — they accompany transitions
+    // to Disconnected.
+    for code in [
+        ErrorCode::G,
+        ErrorCode::H,
+        ErrorCode::I,
+        ErrorCode::T,
+        ErrorCode::U,
+        ErrorCode::V,
+    ] {
+        assert!(code.is_terminal(), "{code:?} should be terminal");
+    }
+
+    // And each says how it ended the link, so nobody has to guess.
+    for code in [
+        ErrorCode::G,
+        ErrorCode::H,
+        ErrorCode::I,
+        ErrorCode::T,
+        ErrorCode::U,
+    ] {
+        assert_eq!(code.fatal(), Some(Fatal::RetriesExhausted), "{code:?}");
+    }
+    assert_eq!(ErrorCode::V.fatal(), Some(Fatal::NoMachine));
+}
+
+#[test]
+fn recoverable_error_codes() {
+    // All other codes are recoverable — the link stays connected.
+    for code in [
+        ErrorCode::A,
+        ErrorCode::B,
+        ErrorCode::C,
+        ErrorCode::D,
+        ErrorCode::E,
+        ErrorCode::F,
+        ErrorCode::J,
+        ErrorCode::K,
+        ErrorCode::L,
+        ErrorCode::M,
+        ErrorCode::N,
+        ErrorCode::O,
+        ErrorCode::P,
+        ErrorCode::Q,
+        ErrorCode::R,
+        ErrorCode::S,
+    ] {
+        assert!(!code.is_terminal(), "{code:?} should be recoverable");
+        assert_eq!(code.fatal(), None, "{code:?}");
+    }
+}
+
+#[test]
+fn indication_terminal_variants() {
+    let id = station::Id::try_from("NJ7P").unwrap();
+    assert!(Indication::Disconnect { remote: id }.is_terminal());
+    assert!(Indication::DisconnectConfirm.is_terminal());
+    assert!(Indication::ConnectRefused.is_terminal());
+    for code in [
+        ErrorCode::G,
+        ErrorCode::H,
+        ErrorCode::I,
+        ErrorCode::T,
+        ErrorCode::U,
+        ErrorCode::V,
+    ] {
+        assert!(Indication::Error { code }.is_terminal(), "{code:?}");
+    }
+}
+
+#[test]
+fn indication_non_terminal_variants() {
+    assert!(!Indication::ConnectConfirm.is_terminal());
+    assert!(!Indication::Error { code: ErrorCode::F }.is_terminal());
+    assert!(!Indication::Error { code: ErrorCode::J }.is_terminal());
+    assert!(
+        !Indication::UnitData {
+            data: Bytes::from_static(b"x")
+        }
+        .is_terminal()
+    );
+}
+
+// --- Disconnected transitions ---
+
+fn test_ctx() -> LinkContext {
+    LinkContext::new(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        NegotiatedParams::v2_0_defaults(),
+        NonZeroU32::new(1200).unwrap(),
+    )
+}
+
+/// Build a command U-frame from peer (NJ7P←N7LEM) for testing.
+fn inbound_u_frame(kind: UnnumberedKind, poll: bool) -> Frame {
+    Frame {
+        path: Path::command(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+        ),
+        control: ControlField::U {
+            kind,
+            poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
+        },
+        pid: None,
+        info: Bytes::new(),
+    }
+}
+
+fn ui_frame(poll: bool, data: &[u8]) -> Frame {
+    Frame {
+        path: Path::command(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+        ),
+        control: ControlField::U {
+            kind: UnnumberedKind::Ui,
+            poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
+        },
+        pid: Some(super::super::Pid::NoLayer3),
+        info: Bytes::copy_from_slice(data),
+    }
+}
+
+#[test]
+fn a_call_to_an_unknown_station_asks_before_it_connects() {
+    // The 2017 revision of 6.3.2: parameter negotiation happens
+    // before the connection is made.  So a call under auto opens
+    // with the XID, not with a SABM(E), and nothing is committed to
+    // until the answer comes back.
+    let mut ctx = test_ctx();
+    let t1 = ctx.timing.t1();
+    let ConnectRequestResult::Xid(state, effects) = Disconnected.on_connect_request(&mut ctx)
+    else {
+        panic!("auto negotiates first");
+    };
+    assert_eq!(state, XidSent { retry_count: 0 });
+
+    // XID P=1, command (dst C=1, src C=0), holding what we can do.
+    let [ref frame] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    assert_eq!(frame.path.dst.id, ctx.remote_id);
+    assert!(frame.path.dst.c_or_h);
+    assert_eq!(frame.path.src.id, ctx.local_id);
+    assert!(!frame.path.src.c_or_h);
+    assert_eq!(
+        frame.control,
+        ControlField::U {
+            kind: UnnumberedKind::Xid,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }
+    );
+    let said = super::super::xid::XidParams::parse(&frame.info).unwrap();
+    assert!(said.supports_mod128(), "we say we can do modulo 128");
+
+    // Waited for as long as an XID and its answer take on this
+    // channel, not as long as a longest frame: T1 is what data
+    // costs, and this is a question whose failure costs a
+    // capability (ukza-7fy.28).
+    let Timers::One(TimerControl::Start(TimerId::T1, waited)) = effects.timers else {
+        panic!("T1 runs on the XID");
+    };
+    assert_eq!(
+        waited,
+        ctx.timing.t1_for(
+            U_FRAME_OCTETS + frame.info.len() as u32,
+            ctx.params.resp_delay
+        )
+    );
+    assert!(waited < t1 / 2, "and it is a fraction of T1: {waited:?}");
+}
+
+#[test]
+fn connect_request_v20_sends_sabm() {
+    let mut ctx = test_ctx();
+    ctx.version = Version::V20;
+    let ConnectRequestResult::Sabm(state, effects) = Disconnected.on_connect_request(&mut ctx)
+    else {
+        panic!("v20 opens with SABM");
+    };
+
+    assert_eq!(
+        state,
+        SabmSent {
+            retry_count: 0,
+            asked: PhantomData,
+        }
+    );
+    let [ref frame] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    assert_eq!(
+        frame.control,
+        ControlField::U {
+            kind: UnnumberedKind::Sabm,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }
+    );
+}
+
+#[test]
+fn connect_request_v20_plus_sends_sabme() {
+    let mut ctx = test_ctx();
+    ctx.version = Version::V20Plus;
+    let ConnectRequestResult::Sabme(state, effects) = Disconnected.on_connect_request(&mut ctx)
+    else {
+        panic!("v20+ opens with SABME");
+    };
+
+    assert_eq!(
+        state,
+        SabmeSent {
+            retry_count: 0,
+            asked: PhantomData,
+        }
+    );
+    let [ref frame] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    assert_eq!(
+        frame.control,
+        ControlField::U {
+            kind: UnnumberedKind::Sabme,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }
+    );
+}
+
+#[test]
+fn v20_plus_asks_a_station_that_answers_no_xid_nothing() {
+    // Linux net/ax25 takes a SABME and would answer an XID with DM,
+    // so v20+ sends none: the SABME, its UA, and the link is up.
+    let mut ctx = test_ctx();
+    ctx.version = Version::V20Plus;
+    let ConnectRequestResult::Sabme(state, effects) = Disconnected.on_connect_request(&mut ctx)
+    else {
+        panic!("v20+ opens with SABME");
+    };
+    let [ref frame] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    assert_eq!(
+        frame.control,
+        ControlField::U {
+            kind: UnnumberedKind::Sabme,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }
+    );
+
+    let ua = Frame::response_u(
+        ctx.local_id,
+        ctx.remote_id,
+        UnnumberedKind::Ua,
+        Final::Final,
+    );
+    let (connected, effects) = state.on_ua(&mut ctx, &ua);
+    assert_eq!(connected.modulus(), Modulus::Mod128);
+    assert!(effects.transmit.is_empty(), "no XID follows the UA");
+    assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
+}
+
+#[test]
+fn disconnected_on_sabm() {
+    let mut ctx = test_ctx();
+    let t3 = ctx.params.idle_timeout;
+    let remote = ctx.remote_id;
+    let (mut state, effects) =
+        Disconnected.on_sabm(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
+
+    // Connected in mod-8 mode
+    assert_eq!(state.vs().value(), 0);
+    assert_eq!(state.windows.rx.vr().value(), 0);
+    assert_eq!(state.va().value(), 0);
+    assert_eq!(state.modulus(), Modulus::Mod8);
+    assert_eq!(state.reject_mode, RejectMode::Rej);
+
+    // Context updated to mod-8
+    assert_eq!(ctx.params.modulus, Modulus::Mod8);
+
+    // UA F=1 (copies P=1), response (dst C=0, src C=1)
+    let frames = state.windows.tx.take_frames();
+    assert_eq!(frames.len(), 1);
+    let ua = &frames[0];
+    assert!(!ua.path.dst.c_or_h);
+    assert!(ua.path.src.c_or_h);
+    assert_eq!(
+        ua.control,
+        ControlField::U {
+            kind: UnnumberedKind::Ua,
+            poll_final: PollFinal::Final(Final::Final),
+        }
+    );
+
+    assert_eq!(
+        effects.timers,
+        Timers::One(TimerControl::Start(TimerId::T3, t3))
+    );
+    assert_eq!(effects.indications, vec![Indication::Connect { remote }]);
+}
+
+#[test]
+fn disconnected_on_sabme() {
+    let mut ctx = test_ctx();
+    let (mut state, effects) =
+        Disconnected.on_sabme(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabme, true));
+
+    assert_eq!(state.modulus(), Modulus::Mod128);
+    assert_eq!(state.vs().value(), 0);
+    assert_eq!(ctx.params.modulus, Modulus::Mod128);
+
+    let frames = state.windows.tx.take_frames();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(
+        frames[0].control,
+        ControlField::U {
+            kind: UnnumberedKind::Ua,
+            poll_final: PollFinal::Final(Final::Final),
+        }
+    );
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Connect {
+            remote: ctx.remote_id
+        }]
+    );
+}
+
+#[test]
+fn disconnected_on_disc() {
+    let ctx = test_ctx();
+    let (state, effects) =
+        Disconnected.answer_command(&ctx, &inbound_u_frame(UnnumberedKind::Disc, true));
+
+    assert_eq!(state, Disconnected);
+
+    // DM F=1 (copies P=1), response
+    let [ref dm] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    assert!(!dm.path.dst.c_or_h);
+    assert!(dm.path.src.c_or_h);
+    assert_eq!(
+        dm.control,
+        ControlField::U {
+            kind: UnnumberedKind::Dm,
+            poll_final: PollFinal::Final(Final::Final),
+        }
+    );
+}
+
+#[test]
+fn disconnected_on_disc_p0() {
+    let ctx = test_ctx();
+    let (_, effects) =
+        Disconnected.answer_command(&ctx, &inbound_u_frame(UnnumberedKind::Disc, false));
+
+    let [ref dm] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    assert_eq!(
+        dm.control,
+        ControlField::U {
+            kind: UnnumberedKind::Dm,
+            poll_final: PollFinal::Final(Final::NotFinal),
+        }
+    );
+}
+
+#[test]
+fn disconnected_on_ui_delivers_payload() {
+    let ctx = test_ctx();
+    let (state, effects) = Disconnected.on_ui(&ctx, &ui_frame(false, b"hello"));
+
+    assert_eq!(state, Disconnected);
+    assert!(effects.transmit.is_empty());
+    assert_eq!(
+        effects.indications,
+        vec![Indication::UnitData {
+            data: Bytes::from_static(b"hello"),
+        }]
+    );
+}
+
+#[test]
+fn disconnected_on_ui_p1_also_sends_dm() {
+    let ctx = test_ctx();
+    let (_, effects) = Disconnected.on_ui(&ctx, &ui_frame(true, b"poll"));
+
+    assert_eq!(
+        effects.indications,
+        vec![Indication::UnitData {
+            data: Bytes::from_static(b"poll"),
+        }]
+    );
+
+    let [ref dm] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    assert_eq!(
+        dm.control,
+        ControlField::U {
+            kind: UnnumberedKind::Dm,
+            poll_final: PollFinal::Final(Final::Final),
+        }
+    );
+}
+
+// --- SabmSent and SabmeSent transitions ---
+
+fn ua_frame() -> Frame {
+    inbound_u_frame(UnnumberedKind::Ua, true)
+}
+
+fn dm_frame() -> Frame {
+    inbound_u_frame(UnnumberedKind::Dm, true)
+}
+
+#[test]
+fn awaiting_mod128_on_ua_connects() {
+    let mut ctx = test_ctx();
+    let state = SabmeSent {
+        retry_count: 0,
+        asked: PhantomData,
+    };
+    let (connected, effects) = state.on_ua(&mut ctx, &ua_frame());
+
+    assert_eq!(connected.modulus(), Modulus::Mod128);
+    assert_eq!(connected.vs().value(), 0);
+    assert_eq!(connected.windows.rx.vr().value(), 0);
+    assert_eq!(ctx.params.modulus, Modulus::Mod128);
+
+    // The UA is the whole of it.  Whatever was to be negotiated
+    // was negotiated before the SABME went out, so nothing is
+    // asked here and the link is up at once.
+    assert!(effects.transmit.is_empty());
+    assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
+}
+
+#[test]
+fn awaiting_mod8_on_ua_connects() {
+    let mut ctx = test_ctx();
+    let state = SabmSent {
+        retry_count: 2,
+        asked: PhantomData,
+    };
+    let (connected, effects) = state.on_ua(&mut ctx, &ua_frame());
+
+    assert_eq!(connected.modulus(), Modulus::Mod8);
+    assert_eq!(connected.reject_mode, RejectMode::Rej);
+    assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
+}
+
+#[test]
+fn a_dm_or_frmr_to_our_sabme_is_the_peer_refusing_the_call() {
+    let ctx = test_ctx();
+
+    // Nothing falls back here.  Either the XID response said this
+    // station takes a SABME, so a DM to one refuses the call rather
+    // than the version, or the operator said v20+ and was wrong.
+    let (next, effects) = SabmeSent {
+        retry_count: 0,
+        asked: PhantomData,
+    }
+    .on_dm(&ctx, &dm_frame());
+    assert_eq!(next, Disconnected);
+    assert_eq!(
+        effects,
+        Effects {
+            transmit: Vec::new(),
+            timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+            indications: vec![Indication::Disconnect {
+                remote: ctx.remote_id
+            }],
+            round_trip: RoundTrip::None,
+        }
+    );
+
+    // LinBPQ says it with FRMR where the specification has DM, and
+    // it refuses the same thing.
+    let frmr = Frame::response_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Frmr,
+        Final::Final,
+    );
+    let (next, from_frmr) = SabmeSent {
+        retry_count: 0,
+        asked: PhantomData,
+    }
+    .on_frmr(&ctx, &frmr);
+    assert_eq!(next, Disconnected);
+    assert_eq!(from_frmr, effects, "the same answer, said another way");
+
+    // And a peer that will not take a SABM has refused it too.
+    let (next, _) = SabmSent {
+        retry_count: 0,
+        asked: PhantomData,
+    }
+    .on_frmr(&ctx, &frmr);
+    assert_eq!(next, Disconnected);
+}
+
+#[test]
+fn a_dm_to_our_sabm_is_the_peer_refusing() {
+    let ctx = test_ctx();
+    let state = SabmSent {
+        retry_count: 0,
+        asked: PhantomData,
+    };
+    let result = state.on_dm(&ctx, &dm_frame());
+
+    // The peer said no.  That is a disconnect the peer began, not
+    // a timeout: nothing more is sent and T1 stops.
+    let (next, effects) = result;
+    assert_eq!(next, Disconnected);
+    assert_eq!(
+        effects,
+        Effects {
+            transmit: Vec::new(),
+            timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+            indications: vec![Indication::Disconnect {
+                remote: ctx.remote_id
+            }],
+            round_trip: RoundTrip::None,
+        }
+    );
+}
+
+#[test]
+fn awaiting_t1_retries_when_under_n2() {
+    let ctx = test_ctx();
+    let t1 = ctx.timing.t1();
+    let state = SabmeSent {
+        retry_count: 0,
+        asked: PhantomData,
+    };
+    let result = state.on_t1_expired(&ctx);
+
+    let Retry::Again(next, effects) = result else {
+        panic!("expected Retry");
+    };
+    assert_eq!(next.retry_count, 1);
+
+    let [ref frame] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    assert_eq!(
+        frame.control,
+        ControlField::U {
+            kind: UnnumberedKind::Sabme,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }
+    );
+    assert_eq!(
+        effects.timers,
+        Timers::One(TimerControl::Start(TimerId::T1, t1))
+    );
+}
+
+#[test]
+fn a_silent_peer_costs_xid_commands_and_then_a_sabm() {
+    // A station that answers nothing is not a station that refuses,
+    // so under auto the connection is made with SABM, which is the
+    // least it could be asked for.  The XIDs are what asking cost.
+    let mut ctx = test_ctx();
+    let mut state = XidSent { retry_count: 0 };
+    for _ in 0..ctx.params.xid_max_retries {
+        let XidSentT1Result::Retry(next, effects) = state.on_t1_expired(&mut ctx) else {
+            panic!("expected another XID");
+        };
+        let [ref frame] = effects.transmit[..] else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Xid,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }
+        );
+        state = next;
+    }
+
+    let XidSentT1Result::Asked(ConnectRequestResult::Sabm(next, effects)) =
+        state.on_t1_expired(&mut ctx)
+    else {
+        panic!("expected the SABM");
+    };
+    assert_eq!(
+        next,
+        SabmSent {
+            retry_count: 0,
+            asked: PhantomData,
+        }
+    );
+    assert_eq!(
+        ctx.params.modulus,
+        Modulus::Mod8,
+        "6.3.2's default set, modulo 8 among it"
+    );
+    let [ref frame] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    assert_eq!(
+        frame.control,
+        ControlField::U {
+            kind: UnnumberedKind::Sabm,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }
+    );
+}
+
+#[test]
+fn a_silent_peer_the_operator_called_v22_is_a_failed_call() {
+    let mut ctx = test_ctx();
+    ctx.version = Version::V22;
+    let state = XidSent {
+        retry_count: ctx.params.xid_max_retries,
+    };
+    let XidSentT1Result::GiveUp(next, effects) = state.on_t1_expired(&mut ctx) else {
+        panic!("v22 does not settle for less");
+    };
+    assert_eq!(next, Disconnected);
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Error { code: ErrorCode::G }]
+    );
+}
+
+#[test]
+fn a_frmr_or_dm_to_our_xid_makes_the_v2_0_connection() {
+    // LinBPQ answers an XID with FRMR; Linux net/ax25 has no XID
+    // code at all and answers DM.  Both mean the same thing, and
+    // 6.3.2 says what to do with it: the default set, modulo 8
+    // among it, and the connection made with SABM.
+    for kind in [UnnumberedKind::Frmr, UnnumberedKind::Dm] {
+        let mut ctx = test_ctx();
+        ctx.params.modulus = Modulus::Mod128;
+        let answer = Frame::response_u(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            kind,
+            Final::Final,
+        );
+        let state = XidSent { retry_count: 0 };
+        let result = match kind {
+            UnnumberedKind::Frmr => state.on_frmr(&mut ctx, &answer),
+            _ => state.on_dm(&mut ctx, &answer),
+        };
+        let ConnectRequestResult::Sabm(next, effects) = result else {
+            panic!("expected the SABM for {kind:?}");
+        };
+        assert_eq!(
+            next,
+            SabmSent {
+                retry_count: 0,
+                asked: PhantomData,
+            }
+        );
+        assert_eq!(ctx.params.modulus, Modulus::Mod8);
+        let [ref frame] = effects.transmit[..] else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabm,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }
+        );
+    }
+}
+
+#[test]
+fn an_xid_response_that_agrees_to_mod_128_makes_the_v2_2_connection() {
+    let mut ctx = test_ctx();
+    let peer = super::super::xid::XidParams::capabilities(&ctx.params, true);
+    let mut answer = Frame::response_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Xid,
+        Final::Final,
+    );
+    answer.info = Bytes::from(peer.encode());
+
+    let ConnectRequestResult::Sabme(next, effects) =
+        XidSent { retry_count: 0 }.on_xid_response(&mut ctx, &answer)
+    else {
+        panic!("both said modulo 128, so the connection is made with SABME");
+    };
+    assert_eq!(
+        next,
+        SabmeSent {
+            retry_count: 0,
+            asked: PhantomData,
+        }
+    );
+    assert_eq!(ctx.params.modulus, Modulus::Mod128);
+    let [ref frame] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    assert_eq!(
+        frame.control,
+        ControlField::U {
+            kind: UnnumberedKind::Sabme,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }
+    );
+}
+
+#[test]
+fn an_xid_response_that_asks_for_mod_8_makes_the_v2_0_connection() {
+    // A v2.2 station may still want modulo 8, and what both agree
+    // to is what the link is made with.
+    let mut ctx = test_ctx();
+    let peer = super::super::xid::XidParams::capabilities(&ctx.params, false);
+    let mut answer = Frame::response_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Xid,
+        Final::Final,
+    );
+    answer.info = Bytes::from(peer.encode());
+
+    let ConnectRequestResult::Sabm(next, _) =
+        XidSent { retry_count: 0 }.on_xid_response(&mut ctx, &answer)
+    else {
+        panic!("modulo 8 is what they agreed to");
+    };
+    assert_eq!(
+        next,
+        SabmSent {
+            retry_count: 0,
+            asked: PhantomData,
+        }
+    );
+    assert_eq!(ctx.params.modulus, Modulus::Mod8);
+}
+
+#[test]
+fn awaiting_t1_gives_up_at_n2() {
+    let ctx = test_ctx();
+    let state = SabmeSent {
+        retry_count: ctx.params.max_retries,
+        asked: PhantomData,
+    };
+    let result = state.on_t1_expired(&ctx);
+
+    let Retry::GiveUp(next, effects) = result else {
+        panic!("expected GiveUp");
+    };
+    assert_eq!(next, Disconnected);
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Error { code: ErrorCode::G }]
+    );
+}
+
+// --- AwaitingRelease transitions ---
+
+#[test]
+fn awaiting_release_on_ua() {
+    let ctx = test_ctx();
+    let state = AwaitingRelease { retry_count: 0 };
+    let (next, effects) = state.on_ua(&ctx, &ua_frame());
+
+    assert_eq!(next, Disconnected);
+    assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    assert_eq!(effects.indications, vec![Indication::DisconnectConfirm]);
+}
+
+#[test]
+fn awaiting_release_on_dm() {
+    let ctx = test_ctx();
+    let state = AwaitingRelease { retry_count: 0 };
+    let (next, effects) = state.on_dm(&ctx, &dm_frame());
+
+    assert_eq!(next, Disconnected);
+    assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    assert_eq!(effects.indications, vec![Indication::DisconnectConfirm]);
+}
+
+#[test]
+fn awaiting_release_t1_retries() {
+    let ctx = test_ctx();
+    let t1 = ctx.timing.t1();
+    let state = AwaitingRelease { retry_count: 0 };
+    let result = state.on_t1_expired(&ctx);
+
+    let Retry::Again(next, effects) = result else {
+        panic!("expected Retry");
+    };
+    assert_eq!(next.retry_count, 1);
+
+    let [ref disc] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    assert_eq!(
+        disc.control,
+        ControlField::U {
+            kind: UnnumberedKind::Disc,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }
+    );
+    assert_eq!(
+        effects.timers,
+        Timers::One(TimerControl::Start(TimerId::T1, t1))
+    );
+}
+
+#[test]
+fn awaiting_release_t1_gives_up() {
+    let ctx = test_ctx();
+    let state = AwaitingRelease {
+        retry_count: ctx.params.max_retries,
+    };
+    let result = state.on_t1_expired(&ctx);
+
+    let Retry::GiveUp(next, effects) = result else {
+        panic!("expected GiveUp");
+    };
+    assert_eq!(next, Disconnected);
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Error { code: ErrorCode::H }]
+    );
+}
+
+// --- Connected I-frame send/receive ---
+
+/// An I-frame from the peer that polls: it wants an answer now.
+fn poll_i_frame(ns: u8, nr: u8, data: &[u8]) -> Frame {
+    let mut frame = inbound_i_frame(ns, nr, data);
+    if let ControlField::I { ref mut poll, .. } = frame.control {
+        *poll = Poll::Poll;
+    }
+    frame
+}
+
+fn inbound_i_frame(ns: u8, nr: u8, data: &[u8]) -> Frame {
+    Frame {
+        path: Path::command(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+        ),
+        control: ControlField::I {
+            ns: Seq::new(ns, Modulus::Mod8).unwrap(),
+            nr: Seq::new(nr, Modulus::Mod8).unwrap(),
+            poll: Poll::NoPoll,
+        },
+        pid: Some(super::super::Pid::NoLayer3),
+        info: Bytes::copy_from_slice(data),
+    }
+}
+
+#[test]
+fn connected_send_i_frame() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _effects = conn
+        .on_data_request(
+            &ctx,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"hello"),
+        )
+        .unwrap();
+
+    // I-frame: N(S)=0, N(R)=0, command, P=0
+    let frames = conn.take_frames();
+    assert_eq!(frames.len(), 1);
+    let frame = &frames[0];
+    assert!(frame.path.dst.c_or_h); // command
+    assert!(!frame.path.src.c_or_h);
+    assert_eq!(
+        frame.control,
+        ControlField::I {
+            ns: Seq::new(0, Modulus::Mod8).unwrap(),
+            nr: Seq::new(0, Modulus::Mod8).unwrap(),
+            poll: Poll::NoPoll,
+        }
+    );
+    assert_eq!(&frame.info[..], b"hello");
+}
+
+#[test]
+fn connected_send_increments_vs() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _ = conn.on_data_request(
+        &ctx,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"first"),
+    );
+    assert_eq!(conn.vs().value(), 1);
+
+    let _ = conn.on_data_request(
+        &ctx,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"second"),
+    );
+    assert_eq!(conn.vs().value(), 2);
+}
+
+#[test]
+fn connected_send_starts_t1() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let effects = conn
+        .on_data_request(
+            &ctx,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"data"),
+        )
+        .unwrap();
+
+    assert!(matches!(
+        effects.timers,
+        Timers::One(TimerControl::Start(TimerId::T1, _))
+    ));
+}
+
+#[test]
+fn connected_send_window_full() {
+    // Send window capacity = tx_window ring buffer size.
+    let mut ctx = test_ctx();
+    ctx.params.window_size = WindowSize::new(2, Modulus::Mod8).unwrap();
+    let mut conn = Connected::initial(
+        Modulus::Mod8,
+        RejectMode::Rej,
+        WindowSize::new(2, Modulus::Mod8).unwrap(),
+    );
+
+    // Fill the send window (2 frames per ctx.params.window_size).
+    assert!(
+        conn.on_data_request(
+            &ctx,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"one")
+        )
+        .is_ok()
+    );
+    assert!(
+        conn.on_data_request(
+            &ctx,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"two")
+        )
+        .is_ok()
+    );
+
+    // Window full — third send returns None.
+    assert!(
+        conn.on_data_request(
+            &ctx,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"three")
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn connected_receive_i_frame() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"payload"));
+
+    // Data leaves through the window, which is where it is now.
+    let (_pid, data) = conn
+        .windows
+        .rx
+        .take_next()
+        .expect("frame should be in window");
+    assert_eq!(data, Bytes::from_static(b"payload"));
+    assert!(
+        conn.ack_pending,
+        "the peer is owed word of a frame we have, read or not"
+    );
+}
+
+#[test]
+fn connected_receive_out_of_sequence() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // Expect N(S)=0, receive N(S)=2 — out of sequence.
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"skipped"));
+
+    // REJ sent with N(R)=V(R)=0.
+    let frames = conn.take_frames();
+    assert_eq!(frames.len(), 1);
+    let frame = &frames[0];
+    assert_eq!(
+        frame.control,
+        ControlField::S {
+            kind: SupervisoryKind::Rej,
+            nr: Seq::new(0, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::NotFinal),
+        }
+    );
+
+    // V(R) unchanged.
+    assert_eq!(conn.windows.rx.vr().value(), 0);
+
+    // No data delivered.
+    assert!(effects.indications.is_empty());
+}
+
+#[test]
+fn a_window_past_half_the_modulus_files_nothing_ahead_and_a_stale_copy_never_takes_a_later_frames_place()
+ {
+    let ctx = test_ctx();
+    let mut conn = Connected::initial(
+        Modulus::Mod8,
+        RejectMode::Rej,
+        WindowSize::new(7, Modulus::Mod8).unwrap(),
+    );
+    for (ns, text) in [(0u8, &b"0"[..]), (1, b"1")] {
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(ns, 0, text));
+        assert_eq!(
+            conn.windows.rx.take_next().map(|(_, d)| d),
+            Some(Bytes::from_static(text))
+        );
+    }
+    assert_eq!(conn.windows.rx.vr().value(), 2);
+
+    // A copy of N(S)=0 again, two behind: at k = 7 it looks six
+    // ahead as well, so it is not filed; REJ says where we are.
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"0 again"));
+    assert_eq!(
+        conn.windows.rx.occupancy(),
+        0,
+        "a stale copy is not filed ahead"
+    );
+    let frames = conn.take_frames();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(
+        frames[0].control,
+        ControlField::S {
+            kind: SupervisoryKind::Rej,
+            nr: Seq::new(2, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::NotFinal),
+        }
+    );
+
+    // A frame one ahead is just as ambiguous at this window: not
+    // filed either, and the reject exception stands until V(R)
+    // moves on.
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"3"));
+    assert_eq!(conn.windows.rx.occupancy(), 0);
+    assert!(conn.take_frames().is_empty());
+
+    // The frame we wanted arrives and is delivered; the stale
+    // copy's data is nowhere in what the session reads.
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"2"));
+    assert_eq!(
+        conn.windows.rx.take_next().map(|(_, d)| d),
+        Some(Bytes::from_static(b"2"))
+    );
+    assert_eq!(conn.windows.rx.take_next(), None);
+    assert_eq!(conn.windows.rx.vr().value(), 3);
+}
+
+#[test]
+fn a_window_within_half_the_modulus_still_files_a_frame_ahead() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"3"));
+    assert_eq!(
+        conn.windows.rx.occupancy(),
+        1,
+        "three ahead at k = 4 is unambiguous"
+    );
+    assert_eq!(conn.windows.rx.vr().value(), 0);
+}
+
+#[test]
+fn connected_receive_updates_va() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // Send two frames so V(S)=2.
+    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"a"));
+    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"b"));
+    assert_eq!(conn.vs().value(), 2);
+    assert_eq!(conn.va().value(), 0);
+
+    assert_eq!(conn.windows.tx.outstanding() as usize, 2);
+
+    // Receive I-frame with N(R)=2 — peer acks both our frames.
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 2, b"reply"));
+    assert_eq!(conn.va().value(), 2);
+    // Acknowledged frames drained from pending queue.
+    assert!(conn.windows.tx.outstanding() == 0);
+}
+
+#[test]
+fn connected_rr_drains_pending() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"a"));
+    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"b"));
+    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"c"));
+    assert_eq!(conn.windows.tx.outstanding() as usize, 3);
+
+    // RR N(R)=2 — acks frames 0 and 1, frame 2 still pending.
+    let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+    assert_eq!(conn.va().value(), 2);
+    assert_eq!(conn.windows.tx.outstanding() as usize, 1);
+    assert_eq!(&conn.windows.tx.pending_data(0).unwrap()[..], b"c");
+}
+
+#[test]
+fn pending_ns_derived_from_position() {
+    // After removing ns from PendingIframe, the sequence number
+    // is derived from va + index.  Verify this after partial ack.
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // Send 4 frames: N(S) = 0, 1, 2, 3.
+    for msg in [b"a", b"b", b"c", b"d"] {
+        let _ = conn
+            .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(msg))
+            .unwrap();
+    }
+    assert_eq!(conn.windows.tx.outstanding() as usize, 4);
+
+    // Ack first 2: V(A) advances to 2.
+    let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+    assert_eq!(conn.va().value(), 2);
+    assert_eq!(conn.windows.tx.outstanding() as usize, 2);
+
+    // Remaining frames have N(S) = 2 and 3 (derived from va + index).
+    assert_eq!(conn.windows.tx.pending_ns(0).value(), 2);
+    assert_eq!(conn.windows.tx.pending_ns(1).value(), 3);
+    assert_eq!(&conn.windows.tx.pending_data(0).unwrap()[..], b"c");
+    assert_eq!(&conn.windows.tx.pending_data(1).unwrap()[..], b"d");
+}
+
+#[test]
+fn i_frame_exceeding_max_info_len_error_o() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // max_info_len is 256 (v2.0 default). Send I-frame with 257 bytes.
+    let oversized = vec![0xAA; 257];
+    let effects = conn.on_i_frame(
+        &ctx,
+        &inbound_i_frame_with_pid(0, 0, super::super::Pid::NoLayer3, &oversized),
+    );
+
+    // Error O: exceeds max length. Frame not inserted.
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Error { code: ErrorCode::O }],
+    );
+    assert!(
+        conn.windows.rx.take_next().is_none(),
+        "oversized frame should not be buffered"
+    );
+}
+
+#[test]
+fn connected_receive_invalid_nr_is_error_j() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 5, b"bad_nr"));
+
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Error { code: ErrorCode::J }]
+    );
+    assert_eq!(conn.va().value(), 0);
+}
+
+// --- Receive window integration ---
+
+#[test]
+fn recv_window_in_order_frame_inserts_no_data_indication() {
+    // In-order I-frame goes into the receive window, NOT into
+    // effects.indication.  Session pulls via take_next().
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"hello"));
+
+    // Frame is in the window, which is how it is delivered.
+    let (_pid, data) = conn
+        .windows
+        .rx
+        .take_next()
+        .expect("frame should be in window");
+    assert_eq!(data, Bytes::from_static(b"hello"));
+    assert!(
+        conn.ack_pending,
+        "the peer is owed word of a frame we have, read or not"
+    );
+}
+
+#[test]
+fn recv_window_out_of_order_buffered_rej() {
+    // Out-of-order frame is buffered.  REJ sent for the gap.
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"second"));
+
+    // Frame buffered, not delivered (gap at 0).
+    assert!(conn.windows.rx.take_next().is_none());
+    // REJ sent.
+    let frames = conn.take_frames();
+    assert_eq!(frames.len(), 1);
+    let frame = &frames[0];
+    assert_eq!(
+        frame.control,
+        ControlField::S {
+            kind: SupervisoryKind::Rej,
+            nr: Seq::zero(Modulus::Mod8),
+            poll_final: PollFinal::Final(Final::NotFinal),
+        }
+    );
+    assert!(conn.reject_exception);
+}
+
+#[test]
+fn recv_window_below_low_sends_rr() {
+    // N(S) below low (already consumed) → RR(low).
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // Insert and consume frame 0 to advance low to 1.
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"first"));
+    conn.windows.rx.take_next();
+
+    // Now frame 0 arrives again (retransmit).
+    let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"first"));
+
+    // RR with our current low (== V(R) == 1).
+    let frames = conn.take_frames();
+    assert_eq!(frames.len(), 1);
+    let frame = &frames[0];
+    assert_eq!(
+        frame.control,
+        ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: Seq::new(1, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::NotFinal),
+        }
+    );
+}
+
+#[test]
+fn recv_window_full_sends_rnr() {
+    // Window full → RNR.
+    let ctx = test_ctx();
+    let mut conn = Connected::initial(
+        Modulus::Mod8,
+        RejectMode::Rej,
+        WindowSize::new(3, Modulus::Mod8).unwrap(),
+    );
+
+    // Fill 3-slot window.
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+
+    // Next frame can't fit.
+    let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
+
+    // Two RNRs: the one the third frame's arrival prompted, since
+    // it filled the window, and the one that refuses the fourth.
+    // Both name three received.
+    let frames = conn.take_frames();
+    assert_eq!(
+        frames
+            .iter()
+            .map(|f| f.control)
+            .collect::<std::vec::Vec<_>>(),
+        std::vec![
+            ControlField::S {
+                kind: SupervisoryKind::Rnr,
+                nr: Seq::new(3, Modulus::Mod8).unwrap(),
+                poll_final: PollFinal::Final(Final::NotFinal),
+            };
+            2
+        ]
+    );
+    assert!(conn.flow.rx_busy());
+}
+
+#[test]
+fn a_frame_the_window_holds_is_acknowledged_before_the_session_reads_it() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // The peer sends one, and polls with the next.  What we
+    // acknowledge is what we have, not what the session has read:
+    // a peer cannot tell a frame we are holding from one it lost.
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    let _ = conn.on_i_frame(&ctx, &poll_i_frame(1, 0, b"b"));
+    let frames = conn.take_frames();
+    assert_eq!(
+        frames.last().map(|f| f.control),
+        Some(ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: Seq::new(2, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::Final),
+        }),
+        "both are ours, and N(R) says so"
+    );
+    assert!(!conn.flow.rx_busy(), "two of four slots is not busy");
+
+    // The session reads them at its own pace, and that changes
+    // nothing on the wire: they were acknowledged when they came.
+    assert!(conn.take_rx_data(&ctx).is_some());
+    assert!(conn.take_rx_data(&ctx).is_some());
+    assert!(conn.take_rx_data(&ctx).is_none());
+}
+
+#[test]
+fn a_window_the_session_has_not_emptied_says_so_with_rnr() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // Four frames fill the window, and all four are acknowledged.
+    // The last says the receiver cannot take more: that is what
+    // RNR is for, and the peer waits rather than retransmitting.
+    for ns in 0u8..4 {
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(ns, 0, b"x"));
+    }
+    let frames = conn.take_frames();
+    assert_eq!(
+        frames.last().map(|f| f.control),
+        Some(ControlField::S {
+            kind: SupervisoryKind::Rnr,
+            nr: Seq::new(4, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::NotFinal),
+        }),
+        "four received, four acknowledged, and no room for a fifth"
+    );
+    assert!(conn.flow.rx_busy());
+
+    // The session takes one: there is room again, and the peer is
+    // told with an RR at the same N(R).
+    let (_, _, effects) = conn.take_rx_data(&ctx).expect("a frame to take");
+    assert_eq!(
+        effects.transmit.last().map(|f| f.control),
+        Some(ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: Seq::new(4, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::NotFinal),
+        })
+    );
+    assert!(!conn.flow.rx_busy());
+}
+
+/// Window=4 (Mod8 default, = modulus/2): the is_full() guard must
+/// fire before the distance heuristic.  Without it, ns=4 has
+/// distance=4 >= modulus/2=4 and would be misclassified as "below low."
+#[test]
+fn recv_window_full_at_modulus_half_sends_rnr() {
+    let ctx = test_ctx();
+    let mut conn = default_connected(); // window=4, Mod8
+
+    // Fill all 4 slots.
+    for ns in 0u8..4 {
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(ns, 0, b"x"));
+    }
+    assert!(conn.windows.rx.is_full());
+
+    // ns=4: distance=4=modulus/2.  Without is_full() guard, this
+    // would hit "below low" and produce RR instead of RNR.
+    let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"y"));
+
+    let frames = conn.take_frames();
+    assert!(
+        frames.iter().all(|f| matches!(
+            f.control,
+            ControlField::S {
+                kind: SupervisoryKind::Rnr,
+                ..
+            }
+        )),
+        "expected RNRs, got {:?}",
+        frames
+            .iter()
+            .map(|f| f.control)
+            .collect::<std::vec::Vec<_>>()
+    );
+    assert!(conn.flow.rx_busy());
+}
+
+/// Above-window frame when window is NOT full: distance >= window_size
+/// but < modulus/2.  Peer skipped sequence numbers — sequencing error,
+/// not flow control.  Sends REJ per AX.25 §4.3.2.4.
+#[test]
+fn recv_window_above_window_not_full_sends_rej() {
+    let ctx = test_ctx();
+    let mut conn = Connected::initial(
+        Modulus::Mod8,
+        RejectMode::Rej,
+        WindowSize::new(3, Modulus::Mod8).unwrap(),
+    );
+
+    // Insert frames 0 and 1 — window has 2 of 3 slots occupied.
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+    assert!(!conn.windows.rx.is_full());
+
+    // ns=3: distance=3=window_size.  Outside window but < modulus/2=4.
+    // Peer jumped ahead — trigger REJ, not RxBusy.
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"c"));
+
+    let frames = conn.take_frames();
+    assert_eq!(frames.len(), 1);
+    let frame = &frames[0];
+    assert!(
+        matches!(
+            frame.control,
+            ControlField::S {
+                kind: SupervisoryKind::Rej,
+                ..
+            }
+        ),
+        "expected REJ for above-window frame, got {:?}",
+        frame.control
+    );
+    assert!(!conn.flow.rx_busy(), "above-window should not enter RxBusy");
+    assert!(conn.reject_exception, "reject_exception should be set");
+    // Error P: N(S) out of window.
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Error { code: ErrorCode::P }],
+    );
+
+    // ns=4: distance=4=modulus/2 → "below low" (stale), sends RR.
+    // No duplicate REJ because this frame takes a different code path.
+    let _effects2 = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"d"));
+    let frames2 = conn.take_frames();
+    assert_eq!(frames2.len(), 1);
+    let frame2 = &frames2[0];
+    assert!(
+        matches!(
+            frame2.control,
+            ControlField::S {
+                kind: SupervisoryKind::Rr,
+                ..
+            }
+        ),
+        "stale frame should get RR, got {:?}",
+        frame2.control
+    );
+}
+
+#[test]
+fn take_rx_data_delivers_and_syncs_vr() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // Insert frame 0.
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"hello"));
+
+    // take_rx_data returns the frame and syncs vr.
+    let (_pid, data, effects) = conn.take_rx_data(&ctx).expect("data should be available");
+    assert_eq!(&data[..], b"hello");
+    assert_eq!(
+        conn.windows.rx.vr().value(),
+        1,
+        "acknowledged when it arrived"
+    );
+    // Not busy, and nothing is owed by the taking: the peer was
+    // told what we had when we had it.
+    assert_eq!(effects, Effects::EMPTY);
+}
+
+#[test]
+fn take_rx_data_clears_rx_busy_and_sends_rr() {
+    let ctx = test_ctx();
+    let mut conn = Connected::initial(
+        Modulus::Mod8,
+        RejectMode::Rej,
+        WindowSize::new(3, Modulus::Mod8).unwrap(),
+    );
+
+    // Fill 3-slot window.
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+
+    // Trigger RxBusy by receiving a 4th frame.
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
+    assert!(conn.flow.rx_busy());
+
+    // Drain the RNRs the busy condition pushed.
+    let _ = conn.take_frames();
+
+    // Consume one frame — clears RxBusy, produces RR.
+    let (_pid, data, effects) = conn.take_rx_data(&ctx).expect("data available");
+    assert_eq!(&data[..], b"a");
+    assert!(!conn.flow.rx_busy());
+    assert_eq!(conn.flow, FlowState::Ready);
+
+    // The RR names the three we have, which is what it named
+    // before: what changed is that there is room again.
+    let frames = effects.transmit;
+    assert_eq!(frames.len(), 1);
+    let frame = &frames[0];
+    assert_eq!(
+        frame.control,
+        ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: Seq::new(3, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::NotFinal),
+        }
+    );
+}
+
+#[test]
+fn take_rx_data_returns_none_on_gap() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // Insert frame 1 (gap at 0).
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+
+    // take_rx_data returns None — gap at head.
+    assert!(conn.take_rx_data(&ctx).is_none());
+}
+
+#[test]
+fn recv_window_srej_for_newly_revealed_gap() {
+    // SREJ mode: out-of-order frame sends SREJ for the newly
+    // revealed gap (contiguous range old_high.next()..ns).
+    let ctx = test_ctx();
+    let mut conn = Connected::initial(
+        Modulus::Mod8,
+        RejectMode::Srej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    );
+
+    // Frame 0 first (in order, no gap).
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+
+    // Frame 2 arrives — gap at 1.
+    let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+
+    let frames = conn.take_frames();
+    assert_eq!(frames.len(), 1);
+    let frame = &frames[0];
+    assert_eq!(
+        frame.control,
+        ControlField::S {
+            kind: SupervisoryKind::Srej,
+            nr: Seq::new(1, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::NotFinal),
+        }
+    );
+}
+
+#[test]
+fn recv_window_srej_not_repeated_for_known_gap() {
+    // Subsequent frames after a gap don't re-SREJ for the same gap.
+    let ctx = test_ctx();
+    let mut conn = Connected::initial(
+        Modulus::Mod8,
+        RejectMode::Srej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    );
+
+    // Frame 1 reveals gap at 0 → SREJ(0).
+    let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+    assert_eq!(conn.take_frames().len(), 1);
+
+    // Frame 2 arrives — no NEW gap (0 already SREJ'd, 1 already received).
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+
+    // No transmit — no new gaps to report.
+    assert!(effects.transmit.is_empty());
+}
+
+#[test]
+fn recv_window_srej_gap_fill_no_spurious_reject() {
+    // SREJ mode: filling a known gap should NOT send another
+    // reject.  old_high doesn't move on gap-fill, so the
+    // ns.distance_from(old_high) wraps to a large value unless
+    // we guard against it.
+    let ctx = test_ctx();
+    let mut conn = Connected::initial(
+        Modulus::Mod8,
+        RejectMode::Srej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    );
+
+    // Frame 2 arrives — SREJ(0), SREJ(1) for the gap.
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+
+    // Frame 1 fills part of the gap — should be silent.
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+    assert!(effects.transmit.is_empty());
+
+    // Frame 0 fills the rest — should also be silent.
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    assert!(effects.transmit.is_empty());
+}
+
+#[test]
+fn recv_window_srej_large_gap_falls_back_to_rej() {
+    // Gap larger than half the window → fall back to REJ.
+    let ctx = test_ctx();
+    let mut conn = Connected::initial(
+        Modulus::Mod8,
+        RejectMode::Srej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    );
+
+    // Frame 3 arrives with low=0 → gap of 3 (> half of 4) → REJ.
+    let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
+
+    let frames = conn.take_frames();
+    assert_eq!(frames.len(), 1);
+    let frame = &frames[0];
+    assert_eq!(
+        frame.control,
+        ControlField::S {
+            kind: SupervisoryKind::Rej,
+            nr: Seq::zero(Modulus::Mod8),
+            poll_final: PollFinal::Final(Final::NotFinal),
+        }
+    );
+}
+
+#[test]
+fn recv_window_srej_window4_gap_fill() {
+    // SREJ with default window=4 (not 7).
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    // default_connected is Mod8/Rej — override to SREJ.
+    conn.reject_mode = RejectMode::Srej;
+
+    // Frame 0 in order.
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+
+    // Frame 2: gap at 1 → SREJ(1).
+    let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+    let frames = conn.take_frames();
+    assert_eq!(frames.len(), 1);
+    let frame = &frames[0];
+    assert_eq!(
+        frame.control,
+        ControlField::S {
+            kind: SupervisoryKind::Srej,
+            nr: Seq::new(1, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::NotFinal),
+        }
+    );
+
+    // Fill the gap with frame 1 — silent.
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+    assert!(effects.transmit.is_empty());
+}
+
+#[test]
+fn recv_window_srej_window4_large_gap_falls_back() {
+    // Window=4, half=2.  Gap of 3 should fall back to REJ.
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    conn.reject_mode = RejectMode::Srej;
+
+    // Frame 3 arrives with low=0 → gap of 3 (> half of 4) → REJ.
+    let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
+    let frames = conn.take_frames();
+    assert_eq!(frames.len(), 1);
+    let frame = &frames[0];
+    assert_eq!(
+        frame.control,
+        ControlField::S {
+            kind: SupervisoryKind::Rej,
+            nr: Seq::zero(Modulus::Mod8),
+            poll_final: PollFinal::Final(Final::NotFinal),
+        }
+    );
+}
+
+// --- Connected supervisory frame handling ---
+
+fn inbound_s_frame(kind: SupervisoryKind, nr: u8, poll: bool) -> Frame {
+    Frame {
+        path: Path::command(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+        ),
+        control: ControlField::S {
+            kind,
+            nr: Seq::new(nr, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
+        },
+        pid: None,
+        info: Bytes::new(),
+    }
+}
+
+#[test]
+fn connected_rr_advances_va() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // Send 3 frames: V(S)=3, V(A)=0.
+    for i in 0..3 {
+        let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from(vec![i]));
+    }
+    assert_eq!(conn.vs().value(), 3);
+
+    // RR N(R)=2 → V(A) advances to 2.
+    let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+    assert_eq!(conn.va().value(), 2);
+
+    // Still have frame 2 outstanding, so T1 not stopped.
+    assert_eq!(effects.timers, Timers::None);
+}
+
+#[test]
+fn connected_rr_all_acked_stops_t1() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // Send 2 frames.
+    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"a"));
+    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"b"));
+
+    // RR N(R)=2 → all acked, T1 stopped.
+    let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+    assert_eq!(conn.va().value(), 2);
+    assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+}
+
+#[test]
+fn connected_rnr_sets_tx_busy() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"a"));
+    let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rnr, 1, false));
+
+    assert!(conn.flow.tx_busy());
+    // Can't send while peer is busy.
+    assert!(
+        conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"b"))
+            .is_err()
+    );
+}
+
+#[test]
+fn connected_s_frame_invalid_nr_is_error_j() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 5, false));
+
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Error { code: ErrorCode::J }]
+    );
+    assert_eq!(conn.va().value(), 0);
+}
+
+fn connected_mod128() -> (Connected, LinkContext) {
+    let ctx = LinkContext::new(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        NegotiatedParams::defaults_at(Modulus::Mod128),
+        std::num::NonZeroU32::new(1200).unwrap(),
+    );
+    let conn = Connected::initial(Modulus::Mod128, RejectMode::Rej, ctx.params.window_size);
+    (conn, ctx)
+}
+
+fn inbound_i_frame_mod128(ns: u8, nr: u8) -> Frame {
+    Frame {
+        path: Path::command(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+        ),
+        control: ControlField::I {
+            ns: Seq::new(ns, Modulus::Mod128).unwrap(),
+            nr: Seq::new(nr, Modulus::Mod128).unwrap(),
+            poll: Poll::NoPoll,
+        },
+        pid: Some(super::super::Pid::NoLayer3),
+        info: Bytes::from_static(b"x"),
+    }
+}
+
+/// What a mod-8 peer's I-frame looks like on a mod-128 link, which
+/// is the shape ukza-7fy.13 was about: its PID lands where the
+/// second control octet is read, so the N(R) comes out around 120
+/// and nothing else explains it.  Tolerance lets it by, which is
+/// what LinBPQ and Direwolf do and what ukza-gbq holds the question
+/// about; what keeps it from arising is that no such link is made,
+/// the negotiation having settled the modulus before either end
+/// asked for a connection (ax25_collision_negotiated.cfg).
+#[test]
+fn an_impossible_nr_is_reported() {
+    let (mut strict, ctx) = connected_mod128();
+    let effects = strict.on_i_frame(&ctx, &inbound_i_frame_mod128(0, 120));
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Error { code: ErrorCode::J }],
+        "the disagreement is reported, not swallowed"
+    );
+}
+
+#[test]
+fn connected_rej_retransmits() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // Send 3 frames: N(S) = 0, 1, 2.
+    let _ = conn.on_data_request(
+        &ctx,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"zero"),
+    );
+    let _ = conn.on_data_request(
+        &ctx,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"one"),
+    );
+    let _ = conn.on_data_request(
+        &ctx,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"two"),
+    );
+    assert_eq!(conn.vs().value(), 3);
+
+    // Drain the initial I-frames so only retransmits remain.
+    let _ = conn.take_frames();
+
+    // REJ N(R)=1 → acks frame 0, retransmit from 1.
+    let _effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 1, false));
+    assert_eq!(conn.va().value(), 1);
+
+    // Should retransmit frames 1 and 2 (now in the tx_window).
+    let frames = conn.take_frames();
+    assert_eq!(frames.len(), 2);
+
+    // V(S) stays at 3 (retransmits don't change V(S) — they reuse the
+    // original N(S) values).
+    assert_eq!(conn.vs().value(), 3);
+}
+
+#[test]
+fn a_peer_that_rejects_every_burst_is_answered_at_once_only_n2_times() {
+    // A REJ has the rest sent again at once, which is its point.
+    // A peer that answers every burst with another REJ would
+    // otherwise have the link retransmit as fast as the channel
+    // takes it and never reach N2, which every other recovery
+    // path counts toward (the class of linux-netdev/mod-orphan
+    // PR 8; ukza-1nl.25).
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    for text in [&b"zero"[..], b"one", b"two"] {
+        let _ = conn.on_data_request(
+            &ctx,
+            super::super::Pid::NoLayer3,
+            Bytes::copy_from_slice(text),
+        );
+    }
+    let _ = conn.take_frames();
+    for _ in 0..ctx.params.max_retries {
+        let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 0, false));
+        assert_eq!(conn.take_frames().len(), 3, "sent again at once");
+    }
+    let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 0, false));
+    assert_eq!(
+        conn.take_frames().len(),
+        0,
+        "past N2 the burst waits for T1, whose recovery gives up"
+    );
+    // A frame that got through resets the count: the rest go at
+    // once again.
+    let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 1, false));
+    assert_eq!(conn.take_frames().len(), 2);
+}
+
+#[test]
+fn connected_srej_retransmits_one() {
+    let ctx = test_ctx();
+    let mut conn = Connected::initial(
+        Modulus::Mod8,
+        RejectMode::Srej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    );
+
+    // Send 3 frames.
+    let _ = conn.on_data_request(
+        &ctx,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"zero"),
+    );
+    let _ = conn.on_data_request(
+        &ctx,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"one"),
+    );
+    let _ = conn.on_data_request(
+        &ctx,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"two"),
+    );
+
+    // Drain the initial I-frames so only retransmits remain.
+    let _ = conn.take_frames();
+
+    // SREJ N(R)=1 → retransmit only frame 1.
+    let _effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Srej, 1, false));
+
+    // Verify it's the right frame.
+    let frames = conn.take_frames();
+    assert_eq!(frames.len(), 1);
+    let frame = &frames[0];
+    assert_eq!(&frame.info[..], b"one");
+}
+
+// --- Connected disconnect and link reset ---
+
+#[test]
+fn connected_disconnect_request() {
+    let ctx = test_ctx();
+    let conn = default_connected();
+    let (state, effects) = conn.on_disconnect_request(&ctx);
+
+    assert_eq!(state, AwaitingRelease { retry_count: 0 });
+
+    // DISC command.
+    let [ref disc] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    assert!(disc.path.dst.c_or_h); // command
+    assert_eq!(
+        disc.control,
+        ControlField::U {
+            kind: UnnumberedKind::Disc,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }
+    );
+
+    // T3 stopped, T1 started.
+    assert_eq!(
+        effects.timers,
+        Timers::Two(
+            TimerControl::Stop(TimerId::T3),
+            TimerControl::Start(TimerId::T1, ctx.timing.t1()),
+        )
+    );
+}
+
+#[test]
+fn connected_on_disc() {
+    let ctx = test_ctx();
+    let conn = default_connected();
+    let (state, effects) = conn.on_disc(&ctx, &inbound_u_frame(UnnumberedKind::Disc, true));
+
+    assert_eq!(state, Disconnected);
+
+    // UA response with F=1.
+    let [ref ua] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    assert!(!ua.path.dst.c_or_h); // response
+    assert_eq!(
+        ua.control,
+        ControlField::U {
+            kind: UnnumberedKind::Ua,
+            poll_final: PollFinal::Final(Final::Final),
+        }
+    );
+
+    // T1 and T3 stopped.
+    assert_eq!(
+        effects.timers,
+        Timers::Two(
+            TimerControl::Stop(TimerId::T1),
+            TimerControl::Stop(TimerId::T3),
+        )
+    );
+
+    // Disconnect indication.
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Disconnect {
+            remote: ctx.remote_id
+        }]
+    );
+}
+
+#[test]
+fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    for text in [&b"one"[..], b"two", b"three"] {
+        let _ = conn
+            .on_data_request(
+                &ctx,
+                super::super::Pid::NoLayer3,
+                Bytes::copy_from_slice(text),
+            )
+            .expect("room");
+    }
+    assert_eq!(conn.vs().value(), 3);
+    conn.windows.tx.take_frames();
+    let tr = TimerRecovery { inner: conn };
+
+    // The peer's RR(F) acknowledges one: two and three go again,
+    // and T1 runs on them.
+    let (mut back, effects) = tr.on_final_response(&ctx, &rr_response_final(&ctx, 1));
+    assert_eq!(
+        effects.timers,
+        Timers::Two(
+            TimerControl::Start(TimerId::T1, ctx.timing.t1()),
+            TimerControl::Stop(TimerId::T3)
+        )
+    );
+    let again: Vec<u8> = back
+        .take_frames()
+        .iter()
+        .filter_map(|f| match f.control {
+            ControlField::I { ns, .. } => Some(ns.value()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(again, vec![1, 2]);
+
+    // Everything acknowledged: nothing goes, T1 stops, T3 watches.
+    let mut conn = default_connected();
+    let _ = conn
+        .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
+        .expect("room");
+    conn.windows.tx.take_frames();
+    let tr = TimerRecovery { inner: conn };
+    let (mut back, effects) = tr.on_final_response(&ctx, &rr_response_final(&ctx, 1));
+    assert!(effects.transmit.is_empty());
+    assert_eq!(
+        effects.timers,
+        Timers::Two(
+            TimerControl::Stop(TimerId::T1),
+            TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)
+        )
+    );
+    assert!(back.take_frames().is_empty());
+}
+
+fn rr_response_final(ctx: &LinkContext, nr: u8) -> Frame {
+    Frame::response_s(
+        ctx.remote_id,
+        ctx.local_id,
+        SupervisoryKind::Rr,
+        Seq::new(nr, Modulus::Mod8).unwrap(),
+        Final::Final,
+    )
+}
+
+#[test]
+fn timer_recovery_t1_sends_enquiry() {
+    let ctx = test_ctx();
+    let conn = default_connected();
+    let tr = TimerRecovery { inner: conn };
+    let result = tr.on_t1_expired(&ctx);
+
+    let Retry::Again(next, effects) = result else {
+        panic!("expected Retry");
+    };
+    assert_eq!(next.inner.retry_count, 1);
+
+    // RR P=1 enquiry (command).
+    let [ref rr] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    assert!(rr.path.dst.c_or_h); // command
+    assert_eq!(
+        rr.control,
+        ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: Seq::zero(Modulus::Mod8),
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }
+    );
+
+    // T1 restarted.
+    assert_eq!(
+        effects.timers,
+        Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
+    );
+}
+
+#[test]
+fn timer_recovery_t1_gives_up() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    conn.retry_count = ctx.params.max_retries;
+    let tr = TimerRecovery { inner: conn };
+    let result = tr.on_t1_expired(&ctx);
+
+    let Retry::GiveUp(next, effects) = result else {
+        panic!("expected GiveUp");
+    };
+    assert_eq!(next, Disconnected);
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Error { code: ErrorCode::T }]
+    );
+}
+
+#[test]
+fn timer_recovery_t1_expired_peer_busy_gives_error_u() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    conn.retry_count = ctx.params.max_retries;
+    // Set TxBusy to simulate extended peer busy.
+    conn.flow = super::FlowState::TxBusy;
+    let tr = TimerRecovery { inner: conn };
+    let result = tr.on_t1_expired(&ctx);
+
+    let Retry::GiveUp(next, effects) = result else {
+        panic!("expected GiveUp");
+    };
+    assert_eq!(next, Disconnected);
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Error { code: ErrorCode::U }]
+    );
+}
+
+#[test]
+fn timer_recovery_final_response_recovers() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // Send a frame so V(S)=1, V(A)=0.
+    let _ = conn.on_data_request(
+        &ctx,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"test"),
+    );
+
+    let tr = TimerRecovery { inner: conn };
+
+    // RR F=1 with N(R)=1 — acks our frame, recovery complete.
+    let rr_response = Frame {
+        path: Path::response(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+        ),
+        control: ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: Seq::new(1, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::Final),
+        },
+        pid: None,
+        info: Bytes::new(),
+    };
+
+    let (connected, effects) = tr.on_final_response(&ctx, &rr_response);
+    assert_eq!(connected.va().value(), 1);
+    assert_eq!(connected.retry_count, 0);
+    // T1 stopped since all acked, T3 started.
+    assert_eq!(
+        effects.timers,
+        Timers::Two(
+            TimerControl::Stop(TimerId::T1),
+            TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
+        )
+    );
+}
+
+#[test]
+fn timer_recovery_delegates_i_frame() {
+    let ctx = test_ctx();
+    let conn = default_connected();
+    let mut tr = TimerRecovery { inner: conn };
+
+    let _effects = tr.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"during_recovery"));
+
+    // Data in the receive window, where recovery leaves it too.
+    let (_pid, data) = tr
+        .inner
+        .windows
+        .rx
+        .take_next()
+        .expect("frame should be in window");
+    assert_eq!(data, Bytes::from_static(b"during_recovery"));
+    assert!(
+        tr.inner.ack_pending,
+        "the peer is owed word of a frame we have, read or not"
+    );
+}
+
+#[test]
+fn timer_recovery_partial_ack_does_not_stop_t1() {
+    // Partial ack: 2 frames outstanding, peer acks only the first.
+    // T1 must NOT be stopped since V(A)≠V(S).
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+
+    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"a"));
+    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"b"));
+    // V(S)=2, V(A)=0.
+
+    let tr = TimerRecovery { inner: conn };
+
+    // RR F=1 N(R)=1 — acks frame 0, frame 1 still outstanding.
+    let rr_partial = Frame {
+        path: Path::response(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+        ),
+        control: ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: Seq::new(1, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::Final),
+        },
+        pid: None,
+        info: Bytes::new(),
+    };
+
+    let (connected, effects) = tr.on_final_response(&ctx, &rr_partial);
+    assert_eq!(connected.va().value(), 1);
+    assert_eq!(connected.vs().value(), 2);
+    // V(A)=1 ≠ V(S)=2: frame 1 goes again and T1 runs on it.
+    assert_eq!(
+        effects.timers,
+        Timers::Two(
+            TimerControl::Start(TimerId::T1, ctx.timing.t1()),
+            TimerControl::Stop(TimerId::T3)
+        )
+    );
+}
+
+#[test]
+fn timer_recovery_rnr_final_sets_tx_busy() {
+    // RNR F=1 as the final response: peer is busy, recover to
+    // Connected with tx_busy set.
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _ = conn.on_data_request(
+        &ctx,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"data"),
+    );
+    // V(S)=1, V(A)=0.
+
+    let tr = TimerRecovery { inner: conn };
+
+    // RNR F=1 N(R)=1 — acks the frame, but peer says "stop sending."
+    let rnr_final = Frame {
+        path: Path::response(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+        ),
+        control: ControlField::S {
+            kind: SupervisoryKind::Rnr,
+            nr: Seq::new(1, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::Final),
+        },
+        pid: None,
+        info: Bytes::new(),
+    };
+
+    let (connected, effects) = tr.on_final_response(&ctx, &rnr_final);
+    assert_eq!(connected.va().value(), 1);
+    assert!(connected.flow.tx_busy(), "tx_busy must be set after RNR");
+    // Fully acked, so T1 stopped + T3 started.
+    assert_eq!(
+        effects.timers,
+        Timers::Two(
+            TimerControl::Stop(TimerId::T1),
+            TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
+        )
+    );
+}
+
+// --- XID integration ---
+
+#[test]
+fn connected_sabm_while_connected_resets() {
+    let mut ctx = test_ctx();
+    let mut conn = default_connected();
+
+    // Advance sequence state.
+    let _ = conn.on_data_request(
+        &ctx,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"data"),
+    );
+    assert_eq!(conn.vs().value(), 1);
+
+    // SABM received while connected → link reset.
+    let (mut reset, effects) =
+        conn.on_sabm_while_connected(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
+
+    // All sequence numbers reset to zero.
+    assert_eq!(reset.vs().value(), 0);
+    assert_eq!(reset.windows.rx.vr().value(), 0);
+    assert_eq!(reset.va().value(), 0);
+
+    // UA sent (in the new connection's tx_window).
+    let frames = reset.windows.tx.take_frames();
+    assert_eq!(frames.len(), 1);
+    let ua = &frames[0];
+    assert_eq!(
+        ua.control,
+        ControlField::U {
+            kind: UnnumberedKind::Ua,
+            poll_final: PollFinal::Final(Final::Final),
+        }
+    );
+
+    // Error F indication; nothing is outstanding, so T1 stops.
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Error { code: ErrorCode::F }]
+    );
+    assert_eq!(
+        effects.timers,
+        Timers::Two(
+            TimerControl::Stop(TimerId::T1),
+            TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
+        )
+    );
+}
+
+#[test]
+fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
+    let mut ctx = LinkContext::new(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        NegotiatedParams::defaults_at(Modulus::Mod128),
+        std::num::NonZeroU32::new(1200).unwrap(),
+    );
+    let awaiting = SabmeSent {
+        retry_count: 0,
+        asked: PhantomData,
+    };
+    let sabme = Frame::command_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Sabme,
+        Poll::Poll,
+    );
+
+    // Both called at once, at the same modulus: the request we
+    // answer is the link, so our own is abandoned rather than
+    // retransmitted into a station that is already up.
+    let (mut connected, effects) = awaiting.on_peer_same(&mut ctx, &sabme);
+    assert_eq!(
+        effects.indications,
+        vec![Indication::ConnectConfirm],
+        "the call we placed is confirmed, by their request"
+    );
+    let frames = connected.windows.tx.take_frames();
+    assert_eq!(
+        frames
+            .iter()
+            .map(|f| f.control)
+            .collect::<std::vec::Vec<_>>(),
+        std::vec![ControlField::U {
+            kind: UnnumberedKind::Ua,
+            poll_final: PollFinal::Final(Final::Final),
+        }],
+        "the UA answers the caller, and nothing else is asked"
+    );
+
+    // At another modulus the two asked each other for different
+    // things: section 6.3.6.2 has both ends enter the disconnected
+    // state and send DM, so our own request goes with it.
+    let awaiting = SabmeSent {
+        retry_count: 0,
+        asked: PhantomData,
+    };
+    let sabm = Frame::command_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Sabm,
+        Poll::Poll,
+    );
+    let (Disconnected, effects) = awaiting.on_peer_other(&ctx, &sabm);
+    let [answer] = &effects.transmit[..] else {
+        panic!("an answer");
+    };
+    assert_eq!(
+        answer.control,
+        ControlField::U {
+            kind: UnnumberedKind::Dm,
+            poll_final: PollFinal::Final(Final::Final),
+        }
+    );
+    assert_eq!(
+        effects.timers,
+        Timers::One(TimerControl::Stop(TimerId::T1)),
+        "our own request is no longer outstanding"
+    );
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Disconnect {
+            remote: station::Id::try_from("N7LEM").unwrap(),
+        }],
+        "the call we placed did not come up"
+    );
+}
+
+#[test]
+fn a_v20_link_that_takes_the_peers_sabm_is_up_at_once() {
+    let mut ctx = LinkContext::new(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        NegotiatedParams::defaults_at(Modulus::Mod8),
+        std::num::NonZeroU32::new(1200).unwrap(),
+    );
+    let awaiting = SabmSent {
+        retry_count: 1,
+        asked: PhantomData,
+    };
+    let sabm = Frame::command_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Sabm,
+        Poll::Poll,
+    );
+
+    let (mut connected, effects) = awaiting.on_peer_same(&mut ctx, &sabm);
+    assert_eq!(
+        effects.indications,
+        vec![Indication::ConnectConfirm],
+        "the call we placed is confirmed, by their request"
+    );
+    assert_eq!(
+        effects.timers,
+        Timers::One(TimerControl::Stop(TimerId::T1)),
+        "nothing of ours is outstanding any more"
+    );
+    let frames = connected.windows.tx.take_frames();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(
+        frames[0].control,
+        ControlField::U {
+            kind: UnnumberedKind::Ua,
+            poll_final: PollFinal::Final(Final::Final),
+        }
+    );
+}
+
+#[test]
+fn an_xid_command_is_answered_with_what_both_agree_on() {
+    // A link taken at v2.2 with our defaults; the peer proposes a
+    // window of 2 and a smaller I-field.
+    let mut ctx = LinkContext::new(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        NegotiatedParams::defaults_at(Modulus::Mod128),
+        std::num::NonZeroU32::new(1200).unwrap(),
+    );
+    let mut conn = Connected::initial(Modulus::Mod128, RejectMode::Rej, ctx.params.window_size);
+    let mut proposed = NegotiatedParams::from(Configured {
+        window_size: WindowSize::new(2, Modulus::Mod128).unwrap(),
+        max_info_len: NonZeroU16::new(128).unwrap(),
+        ..Configured::default()
+    });
+    proposed.modulus = Modulus::Mod128;
+    let mut xid = Frame::command_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Xid,
+        Poll::Poll,
+    );
+    xid.info = Bytes::from(super::super::xid::XidParams::from_params(&proposed).encode());
+
+    let effects = conn.on_xid_command(&mut ctx, &xid);
+    assert_eq!(ctx.params.window_size.get(), 2, "the smaller window");
+    assert_eq!(ctx.params.max_info_len, 128, "the smaller I-field");
+    assert_eq!(ctx.params.modulus, Modulus::Mod128);
+    let [answer] = &effects.transmit[..] else {
+        panic!("an XID response");
+    };
+    assert_eq!(
+        answer.control,
+        ControlField::U {
+            kind: UnnumberedKind::Xid,
+            poll_final: PollFinal::Final(Final::Final),
+        }
+    );
+    assert_eq!(answer.path.src.id, station::Id::try_from("NJ7P").unwrap());
+    assert_eq!(answer.path.dst.id, station::Id::try_from("N7LEM").unwrap());
+    let said = super::super::xid::XidParams::parse(&answer.info).unwrap();
+    assert_eq!(
+        said.negotiate(&super::super::xid::XidParams::from_params(&proposed))
+            .window_size
+            .get(),
+        2
+    );
+    assert!(effects.indications.is_empty(), "the link was already up");
+}
+
+#[test]
+fn modulus_derived_from_seq() {
+    // After removing the modulus field, modulus() must be derived
+    // from vs.modulus() and agree with vr and va.
+    let conn = Connected::initial(
+        Modulus::Mod8,
+        RejectMode::Rej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    );
+    assert_eq!(conn.modulus(), Modulus::Mod8);
+
+    let conn128 = Connected::initial(
+        Modulus::Mod128,
+        RejectMode::Rej,
+        WindowSize::new(32, Modulus::Mod128).unwrap(),
+    );
+    assert_eq!(conn128.modulus(), Modulus::Mod128);
+}
+
+// ================================================================
+// Compression tests — derived from TLA+ model traces.
+//
+// Each test corresponds to a specific counterexample trace
+// extracted from ax25_connected.tla, exercising a scenario that
+// the model checker verified.  Compression is handled by
+// CompressSession above the state machine; take_rx_data returns
+// raw (pid, data, effects) for the session layer to interpret.
+// ================================================================
+
+/// Build an inbound I-frame with a specific PID.
+fn inbound_i_frame_with_pid(ns: u8, nr: u8, pid: super::super::Pid, data: &[u8]) -> Frame {
+    Frame {
+        path: Path::command(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+        ),
+        control: ControlField::I {
+            ns: Seq::new(ns, Modulus::Mod8).unwrap(),
+            nr: Seq::new(nr, Modulus::Mod8).unwrap(),
+            poll: Poll::NoPoll,
+        },
+        pid: Some(pid),
+        info: Bytes::copy_from_slice(data),
+    }
+}
+
+/// TLA+ Trace 1: Successful compressed batch delivery.
+///
+/// Model trace (ws=2):
+///   State 2: SABM → Connected
+///   State 3: PeerSendsIFrame(N(S)=0, PID=CompressedMore)
+///   State 4: PeerSendsIFrame(N(S)=1, PID=CompressedFinal)
+///   State 5: SessionConsumes → decompress_buf=1
+///   State 6: SessionConsumes → delivered=1, decompress_buf=0
+///
+/// Concrete: two I-frames form a compressed batch.  The info
+/// fields concatenated and decompressed must yield the original
+/// PID (0xF0) + data.
+#[test]
+// Derived from TLA+ model trace.
+fn tla_trace1_compressed_batch_delivery() {
+    use super::super::Pid;
+    use super::super::compress::{self, CompressSession, DecompressResult};
+
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let mut cs = CompressSession::new(true, 256);
+
+    // Prepare the compressed payload: original PID (0xF0) + data.
+    let original_data = b"hello world hello world hello world";
+    let mut plaintext = vec![Pid::NoLayer3.to_byte()];
+    plaintext.extend_from_slice(original_data);
+    let compressed = compress::compress(&plaintext).expect("repetitive data should compress");
+
+    // Split compressed data into two fragments.
+    let mid = compressed.len() / 2;
+    let frag0 = &compressed[..mid];
+    let frag1 = &compressed[mid..];
+
+    // Peer sends CompressedMore (N(S)=0) then CompressedFinal (N(S)=1).
+    let _ = conn.on_i_frame(
+        &ctx,
+        &inbound_i_frame_with_pid(0, 0, Pid::CompressedMore, frag0),
+    );
+    let _ = conn.on_i_frame(
+        &ctx,
+        &inbound_i_frame_with_pid(1, 0, Pid::CompressedFinal, frag1),
+    );
+
+    // Feed frames through CompressSession: first accumulates, second decompresses.
+    let (pid0, data0, _effects0) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
+    assert_eq!(
+        cs.decompress_inbound(pid0, data0),
+        DecompressResult::Accumulating
+    );
+
+    let (pid1, data1, _effects1) = conn.take_rx_data(&ctx).expect("slot 1 occupied");
+    let result = cs.decompress_inbound(pid1, data1);
+    assert_eq!(
+        result,
+        DecompressResult::Decompressed(Bytes::from(original_data.as_slice()))
+    );
+
+    // No more data.
+    assert!(conn.take_rx_data(&ctx).is_none());
+}
+
+/// TLA+ Trace 1b: Single-frame compressed batch (no fragments).
+///
+/// CompressedFinal with no preceding CompressedMore — the batch
+/// is a single compressed frame.
+#[test]
+// Derived from TLA+ model trace.
+fn tla_trace1b_single_frame_compressed() {
+    use super::super::Pid;
+    use super::super::compress::{self, CompressSession, DecompressResult};
+
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let mut cs = CompressSession::new(true, 256);
+
+    let original_data = b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let mut plaintext = vec![Pid::NoLayer3.to_byte()];
+    plaintext.extend_from_slice(original_data);
+    let compressed = compress::compress(&plaintext).expect("repetitive data should compress");
+
+    let _ = conn.on_i_frame(
+        &ctx,
+        &inbound_i_frame_with_pid(0, 0, Pid::CompressedFinal, &compressed),
+    );
+
+    let (pid, data, _effects) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
+    let result = cs.decompress_inbound(pid, data);
+    assert_eq!(
+        result,
+        DecompressResult::Decompressed(Bytes::from(original_data.as_slice()))
+    );
+}
+
+/// TLA+ Trace 2: Interleaving triggers connection reset.
+///
+/// Model trace (ws=1):
+///   State 3: PeerSendsIFrame(N(S)=0, PID=CompressedMore)
+///   State 4: SessionConsumes → decompress_buf=1
+///   State 5: PeerSendsIFrame(N(S)=1, PID=Normal)
+///   State 6: SessionConsumes → compression_resets=1, link_state=Disconnected
+///
+/// Concrete: CompressedMore then Normal — interleaving detected,
+/// connection must reset.
+#[test]
+// Derived from TLA+ model trace.
+fn tla_trace2_interleaving_triggers_reset() {
+    use super::super::Pid;
+    use super::super::compress::{CompressSession, DecompressResult, Error as CompressError};
+
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let mut cs = CompressSession::new(true, 256);
+
+    // Peer sends CompressedMore (N(S)=0) — accumulates.
+    let _ = conn.on_i_frame(
+        &ctx,
+        &inbound_i_frame_with_pid(0, 0, Pid::CompressedMore, b"frag"),
+    );
+
+    // Peer sends Normal (N(S)=1) — interleaving!
+    let _ = conn.on_i_frame(
+        &ctx,
+        &inbound_i_frame_with_pid(1, 0, Pid::NoLayer3, b"text"),
+    );
+
+    // Feed slot 0 (CompressedMore) — accumulates.
+    let (pid0, data0, _effects0) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
+    assert_eq!(
+        cs.decompress_inbound(pid0, data0),
+        DecompressResult::Accumulating
+    );
+
+    // Feed slot 1 (Normal PID while accumulating) — interleaving error.
+    let (pid1, data1, _effects1) = conn.take_rx_data(&ctx).expect("slot 1 occupied");
+    assert_eq!(
+        cs.decompress_inbound(pid1, data1),
+        DecompressResult::Error(CompressError::Interleaving),
+    );
+    // CompressSession buf cleared by error.
+    assert!(!cs.is_accumulating());
+}
+
+/// TLA+ Trace 3: Accumulation overflow triggers reset.
+///
+/// Model trace (ws=1, MaxDecompressBuf=2):
+///   State 3: PeerSendsIFrame(N(S)=0, PID=CompressedMore) → buf=1
+///   State 4: SessionConsumes → decompress_buf=1
+///   State 5: PeerSendsIFrame(N(S)=1, PID=CompressedMore) → buf=2
+///   State 6: SessionConsumes → decompress_buf=2
+///   State 7: PeerSendsIFrame(N(S)=2, PID=CompressedMore) → buf=3 → OVERFLOW
+///   State 8: SessionConsumes → compression_resets=1, Disconnected
+///
+/// Concrete: too many CompressedMore without a terminating
+/// CompressedFinal — overflow bound hit, connection resets.
+#[test]
+// Derived from TLA+ model trace.
+fn tla_trace3_accumulation_overflow_resets() {
+    use super::super::Pid;
+    use super::super::compress::{CompressSession, DecompressResult, Error as CompressError};
+
+    let mut ctx = test_ctx();
+    // Allow large I-frames so Error O doesn't reject them first.
+    ctx.params.max_info_len = 8192;
+    let mut conn = Connected::initial(
+        Modulus::Mod128,
+        RejectMode::Rej,
+        WindowSize::new(32, Modulus::Mod128).unwrap(),
+    );
+    let mut cs = CompressSession::new(true, 8192);
+
+    // Each frame has a large payload to exceed MAX_ACCUMULATE
+    // (65536 bytes) in fewer frames.
+    let big_payload = vec![0xAA; 4096];
+    // 17 frames x 4096 = 69632 > 65536
+    for i in 0u8..17 {
+        let frame = Frame {
+            path: Path::command(
+                station::Id::try_from("NJ7P").unwrap(),
+                station::Id::try_from("N7LEM").unwrap(),
+            ),
+            control: ControlField::I {
+                ns: Seq::new(i, Modulus::Mod128).unwrap(),
+                nr: Seq::new(0, Modulus::Mod128).unwrap(),
+                poll: Poll::NoPoll,
+            },
+            pid: Some(Pid::CompressedMore),
+            info: Bytes::from(big_payload.clone()),
+        };
+        let _ = conn.on_i_frame(&ctx, &frame);
+    }
+
+    // Feed frames through CompressSession — overflow detected.
+    let mut saw_error = false;
+    while let Some((pid, data, _effects)) = conn.take_rx_data(&ctx) {
+        match cs.decompress_inbound(pid, data) {
+            DecompressResult::Error(CompressError::OutputTooLarge) => {
+                saw_error = true;
+                break;
+            }
+            DecompressResult::Accumulating => {}
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+    assert!(saw_error, "should have detected overflow");
+    assert!(!cs.is_accumulating());
+}
+
+/// TLA+ Trace 4: Disconnect clears compress session state.
+///
+/// Accumulate compressed fragments, then reset the session.
+/// The session state must be cleared — no stale data.
+#[test]
+// Derived from TLA+ model trace.
+fn tla_trace4_disconnect_clears_compress_session() {
+    use super::super::Pid;
+    use super::super::compress::{CompressSession, DecompressResult};
+
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let mut cs = CompressSession::new(true, 256);
+
+    // Accumulate a CompressedMore frame.
+    let _ = conn.on_i_frame(
+        &ctx,
+        &inbound_i_frame_with_pid(0, 0, Pid::CompressedMore, b"frag"),
+    );
+    let (pid, data, _effects) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
+    assert_eq!(
+        cs.decompress_inbound(pid, data),
+        DecompressResult::Accumulating
+    );
+    assert!(cs.is_accumulating());
+
+    // Disconnect — caller resets CompressSession.
+    cs.reset();
+    assert!(!cs.is_accumulating());
+
+    // Re-connect: fresh Connected, normal frame delivers cleanly.
+    let mut conn2 = default_connected();
+    let _ = conn2.on_i_frame(
+        &ctx,
+        &inbound_i_frame_with_pid(0, 0, Pid::NoLayer3, b"clean"),
+    );
+    let (pid2, data2, _effects) = conn2
+        .take_rx_data(&ctx)
+        .expect("normal delivery after reconnect");
+    assert_eq!(
+        cs.decompress_inbound(pid2, data2),
+        DecompressResult::Data(Bytes::from_static(b"clean"))
+    );
+}
+
+/// TLA+ Trace 5: Gap mid-batch recovered by retransmission.
+///
+/// Model trace (ws=4):
+///   State 3: PeerSendsIFrame(N(S)=0, PID=CompressedMore) → recv[0]
+///   State 4: PeerLosesFrame(N(S)=1)                      → gap
+///   State 5: PeerSendsIFrame(N(S)=2, PID=Normal)         → recv[2]
+///   State 6: SessionConsumes(slot 0, CompressedMore)      → buf=1
+///   State 7: SessionConsumes blocked (gap at slot 1)      → None
+///   State 8: Retransmit N(S)=1, PID=CompressedFinal      → recv[1]
+///   State 9: SessionConsumes(slot 1, CompressedFinal)     → deliver, buf=0
+///   State 10: SessionConsumes(slot 2, Normal)             → deliver
+///
+/// Concrete: compressed batch with a gap in the middle.
+/// The gap is filled by SREJ retransmission.  Delivery
+/// succeeds after the gap is filled.
+#[test]
+// Derived from TLA+ model trace.
+fn tla_trace5_gap_mid_batch_srej_recovery() {
+    use super::super::Pid;
+    use super::super::compress::{self, CompressSession, DecompressResult};
+
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let mut cs = CompressSession::new(true, 256);
+
+    // Prepare compressed data — highly repetitive so zlib compresses.
+    let original_data = b"ABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABC";
+    let mut plaintext = vec![Pid::NoLayer3.to_byte()];
+    plaintext.extend_from_slice(original_data);
+    let compressed = compress::compress(&plaintext).expect("repetitive data should compress");
+
+    let mid = compressed.len() / 2;
+    let frag0 = &compressed[..mid];
+    let frag1 = &compressed[mid..];
+
+    // N(S)=0: CompressedMore (first fragment).
+    let _ = conn.on_i_frame(
+        &ctx,
+        &inbound_i_frame_with_pid(0, 0, Pid::CompressedMore, frag0),
+    );
+
+    // N(S)=1 is LOST (PeerLosesFrame).  Skip to N(S)=2.
+
+    // N(S)=2: Normal frame (after the batch).
+    let _ = conn.on_i_frame(
+        &ctx,
+        &inbound_i_frame_with_pid(2, 0, Pid::NoLayer3, b"after"),
+    );
+
+    // Slot 0 delivers (CompressedMore) — accumulates in session.
+    let (pid0, data0, _effects0) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
+    assert_eq!(
+        cs.decompress_inbound(pid0, data0),
+        DecompressResult::Accumulating
+    );
+
+    // Slot 1 is empty (gap) — returns None.
+    assert!(conn.take_rx_data(&ctx).is_none());
+
+    // Retransmission: N(S)=1 arrives with CompressedFinal.
+    let _ = conn.on_i_frame(
+        &ctx,
+        &inbound_i_frame_with_pid(1, 0, Pid::CompressedFinal, frag1),
+    );
+
+    // Slot 1 now delivers — completes the compressed batch.
+    let (pid1, data1, _effects1) = conn.take_rx_data(&ctx).expect("slot 1 after gap fill");
+    assert_eq!(
+        cs.decompress_inbound(pid1, data1),
+        DecompressResult::Decompressed(Bytes::from(original_data.as_slice())),
+    );
+
+    // Slot 2: Normal frame.
+    let (pid2, data2, _effects2) = conn.take_rx_data(&ctx).expect("normal frame after batch");
+    assert_eq!(
+        cs.decompress_inbound(pid2, data2),
+        DecompressResult::Data(Bytes::from_static(b"after"))
+    );
+}
+
+/// Full TX→RX compression roundtrip using CompressSession.
+///
+/// TX side: CompressSession compresses, on_data_request sends with compressed PID.
+/// RX side: take_rx_data delivers raw frame, CompressSession decompresses.
+#[test]
+fn tx_rx_compression_roundtrip() {
+    use super::super::Pid;
+    use super::super::compress::{CompressSession, DecompressResult};
+
+    let original =
+        Bytes::from_static(b"hello world hello world hello world hello world hello world!!");
+
+    // TX side: compress with CompressSession, send via on_data_request.
+    let tx_cs = CompressSession::new(true, 256);
+    let (pid, payload) = tx_cs.compress_outbound(&original);
+    assert_eq!(pid, Pid::CompressedFinal);
+
+    let tx_ctx = test_ctx();
+    let mut tx_conn = default_connected();
+    tx_conn
+        .windows
+        .tx
+        .send(
+            tx_ctx.local_id,
+            tx_ctx.remote_id,
+            tx_conn.windows.rx.vr(),
+            pid,
+            payload,
+        )
+        .expect("should accept data");
+    let frames = tx_conn.windows.tx.take_frames();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].pid, Some(Pid::CompressedFinal));
+
+    // RX side: feed the compressed frame, decompress with CompressSession.
+    let rx_ctx = test_ctx();
+    let mut rx_conn = default_connected();
+    let mut rx_cs = CompressSession::new(true, 256);
+    let rx_frame = inbound_i_frame_with_pid(0, 0, Pid::CompressedFinal, &frames[0].info);
+    let _ = rx_conn.on_i_frame(&rx_ctx, &rx_frame);
+    let (rx_pid, rx_data, _effects) = rx_conn.take_rx_data(&rx_ctx).expect("slot 0 occupied");
+    let result = rx_cs.decompress_inbound(rx_pid, rx_data);
+    assert_eq!(result, DecompressResult::Decompressed(original));
+}
