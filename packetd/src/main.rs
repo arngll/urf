@@ -21,6 +21,7 @@ mod loopback;
 mod metrics;
 mod modem_adapter;
 mod monitor;
+mod mqtt;
 mod neighbor;
 mod port;
 mod rose;
@@ -264,6 +265,9 @@ fn main() -> anyhow::Result<()> {
     .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", config.sessions))?;
     tracing::info!("sessions is listening on {sessions_at}");
     watch_modems(runtime.handle(), &modem, &modem_specs, &switch, health);
+    if let Some(mqtt) = config.mqtt.clone() {
+        mqtt::start(runtime.handle(), mqtt, switch.clone(), node_id);
+    }
 
     // Spawn the switch management thread.
     let mgmt_switch = switch.clone();

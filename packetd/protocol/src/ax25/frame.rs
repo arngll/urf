@@ -736,6 +736,12 @@ impl Path {
         self.digipeaters.iter().map(|d| d.id).collect()
     }
 
+    /// The digipeaters in order, each with whether it has repeated
+    /// the frame.
+    pub fn hops(&self) -> impl Iterator<Item = (station::Id, bool)> + '_ {
+        self.digipeaters.iter().map(|d| (d.id, d.c_or_h))
+    }
+
     /// Go by way of `via`, in the order given.
     ///
     /// Every hop is unrepeated: the H bit belongs to whoever repeats

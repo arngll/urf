@@ -584,6 +584,8 @@ pub(crate) struct Config {
     pub(crate) ports: BTreeMap<String, PortConfig>,
     pub(crate) netrom: Option<NetromConfig>,
     pub(crate) rose: Option<RoseConfig>,
+    /// The MQTT broker the monitor publishes to, when there is one.
+    pub(crate) mqtt: Option<MqttConfig>,
     /// Per-peer AX.25 version overrides.
     pub(crate) peers: BTreeMap<station::Id, protocol::ax25::Version>,
 }
@@ -901,6 +903,7 @@ impl Config {
         let ports = parse_ports(doc)?;
         check_ports_on_modems(&modems, &ports)?;
         let netrom = parse_netrom(doc, &ports)?;
+        let mqtt = parse_mqtt(doc)?;
         let rose = parse_rose(doc, &ports)?;
         let peers = parse_peers(doc)?;
 
@@ -941,6 +944,7 @@ impl Config {
             ports,
             netrom,
             rose,
+            mqtt,
             peers,
         })
     }
@@ -1093,6 +1097,55 @@ fn parse_sessions(doc: &kdl::KdlDocument) -> Result<ukza::listen::Listen, Config
             reason: "expected tcp or unix".into(),
         }),
     }
+}
+
+/// The `mqtt` stanza: the broker the monitor's publisher speaks to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MqttConfig {
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) user: String,
+    pub(crate) password: String,
+}
+
+fn parse_mqtt(doc: &kdl::KdlDocument) -> Result<Option<MqttConfig>, ConfigError> {
+    let Some(node) = doc.get("mqtt") else {
+        return Ok(None);
+    };
+    let children = children(node, "mqtt")?;
+    let address = address_node(children, "mqtt", "a broker is one place")?;
+    if address_kind(address) != "tcp" {
+        return Err(ConfigError::InvalidValue {
+            node: "mqtt".into(),
+            field: "address",
+            value: address_kind(address).to_owned(),
+            reason: "a broker is reached over tcp".into(),
+        });
+    }
+    let host = address_value(address, "mqtt", "address tcp", "a host")?.to_owned();
+    let port =
+        address
+            .get(2)
+            .and_then(|v| v.as_integer())
+            .ok_or_else(|| ConfigError::WrongType {
+                node: "mqtt".into(),
+                field: "address tcp",
+                expected: "a port",
+            })?;
+    let port = u16::try_from(port).map_err(|_| ConfigError::OutOfRange {
+        node: "mqtt".into(),
+        field: "address tcp",
+        value: port,
+        range: "0..=65535",
+    })?;
+    Ok(Some(MqttConfig {
+        host,
+        port,
+        user: opt_str_arg(children, "user").unwrap_or_default().to_owned(),
+        password: opt_str_arg(children, "password")
+            .unwrap_or_default()
+            .to_owned(),
+    }))
 }
 
 fn parse_modems(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, ModemConfig>, ConfigError> {
@@ -2374,6 +2427,67 @@ modem "tw" {{
         assert_eq!(
             err.to_string(),
             "invalid value \"127.0.0.1 50051\" for 'address url' in node 'modem \"tw\"': invalid uri character"
+        );
+    }
+
+    #[test]
+    fn the_mqtt_stanza_names_the_broker_and_its_credentials() {
+        let config = Config::parse(&format!(
+            r#"
+node {{
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}}
+sessions {{
+    address tcp "127.0.0.1" 50052
+}}
+modem "tw" {{
+    address url "http://127.0.0.1:50051"
+}}
+{VHF_ON_TW}
+mqtt {{
+    address tcp "mqtt.example.net" 1883
+    user "u"
+    password "p"
+}}
+"#
+        ))
+        .unwrap();
+        assert_eq!(
+            config.mqtt,
+            Some(MqttConfig {
+                host: "mqtt.example.net".into(),
+                port: 1883,
+                user: "u".into(),
+                password: "p".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_broker_is_reached_over_tcp() {
+        let err = Config::parse(&format!(
+            r#"
+node {{
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}}
+sessions {{
+    address tcp "127.0.0.1" 50052
+}}
+modem "tw" {{
+    address url "http://127.0.0.1:50051"
+}}
+{VHF_ON_TW}
+mqtt {{
+    address unix "/run/mqtt.sock"
+}}
+"#
+        ))
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid value \"unix\" for 'address' in node 'mqtt': a broker is reached over tcp"
         );
     }
 

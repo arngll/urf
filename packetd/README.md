@@ -74,7 +74,15 @@ port "vhf" {
 netrom {
     quality 200
 }
+
+mqtt {
+    address tcp "mqtt.example.net" 1883
+}
 ```
+
+With an `mqtt` stanza the node publishes every frame it hears or
+sends to the broker, as a JSON trace and as the raw frame, under
+`PACKETNODE/`.
 
 ## Design
 
