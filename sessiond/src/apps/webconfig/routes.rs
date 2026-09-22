@@ -9,6 +9,8 @@
 //! deliberately left behind.  Chat status/disconnect is the one
 //! live admin page.
 
+use std::time::Instant;
+
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -45,37 +47,13 @@ async fn handle_config_index(_auth: SysopAuth, State(state): State<HttpState>) -
 async fn handle_chat_status(_auth: SysopAuth, State(state): State<HttpState>) -> Markup {
     let call = state.station.my_id.to_string();
     let Some(ref chat) = state.services.chat else {
-        return pages::page_chat_status(&call, &[], &[], 0);
+        return pages::page_chat_status(&call, &[], &[], 0, Instant::now());
     };
 
     let users = chat.query_users().await;
-    let user_rows: Vec<pages::ChatStatusUser> = users
-        .iter()
-        .map(|user| pages::ChatStatusUser {
-            id: user.id.to_string(),
-            name: user.name.clone(),
-            node: user.node.to_string(),
-            topic: user.topic.to_string(),
-            idle_secs: user.time_connected.elapsed().as_secs(),
-            qth: user.qth.clone(),
-        })
-        .collect();
-
     let links = chat.query_links().await;
-    let link_rows: Vec<pages::ChatStatusLink> = links
-        .iter()
-        .map(|link| {
-            let state_str = match (link.state.is_linked(), link.rtt) {
-                (true, Some(rtt)) => format!("Open RTT {rtt}"),
-                (true, None) => "Open".to_string(),
-                (false, _) => link.state.name().to_string(),
-            };
-            pages::ChatStatusLink { id: link.node_id.to_string(), state: state_str }
-        })
-        .collect();
-
     let local_count = chat.query_local_user_count().await;
-    pages::page_chat_status(&call, &user_rows, &link_rows, local_count)
+    pages::page_chat_status(&call, &users, &links, local_count, Instant::now())
 }
 
 /// Disconnect a chat user stream.

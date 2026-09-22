@@ -2,13 +2,16 @@
 
 //! HTML page generators for the web config interface.
 //!
-//! Each function takes a View struct with just the fields needed for display,
-//! and returns a `maud::Markup` value rendered via compile-time maud templates.
+//! Each function returns a `maud::Markup` value rendered via compile-time maud templates.
 //! Escaping is handled automatically by maud.
+
+use std::time::Instant;
 
 use maud::{Markup, PreEscaped, html};
 
 use crate::apps::http::layout;
+use crate::chat::types::User;
+use crate::core::services::chat::LinkInfo;
 
 /// Module-specific CSS rules for config pages.
 const EXTRA_CSS: &str = r#"
@@ -33,11 +36,7 @@ fn config_nav(node_id: &str) -> Markup {
             " | "
             a href="/" { "Home" }
             a href="/config/" { "Config Index" }
-            a href="/config/node" { "Node" }
-            a href="/config/bbs" { "BBS/Mail" }
-            a href="/config/chat" { "Chat" }
             a href="/config/chat/status" { "Chat Status" }
-            a href="/config/beacon" { "Beacon" }
             a href="/config/editor" { "Editor" }
         }
     }
@@ -65,28 +64,13 @@ pub fn page_config_index(node_id: &str) -> Markup {
 
 // -- Chat status page --
 
-/// View data for a connected chat user.
-pub struct ChatStatusUser {
-    pub id: String,
-    pub name: String,
-    pub node: String,
-    pub topic: String,
-    pub idle_secs: u64,
-    pub qth: String,
-}
-
-/// View data for a chat link.
-pub struct ChatStatusLink {
-    pub id: String,
-    pub state: String,
-}
-
 /// Chat status page -- shows users, links, local stream count (auto-refreshes every 10s).
 pub fn page_chat_status(
     node_id: &str,
-    users: &[ChatStatusUser],
-    links: &[ChatStatusLink],
+    users: &[User],
+    links: &[LinkInfo],
     local_count: usize,
+    now: Instant,
 ) -> Markup {
     let body = html! {
         h2 { "Chat Status" }
@@ -104,7 +88,7 @@ pub fn page_chat_status(
                             td { (u.node) }
                             td { (u.name) }
                             td { (u.topic) }
-                            td { (u.idle_secs) "s" }
+                            td { (now.duration_since(u.time_connected).as_secs()) "s" }
                             td { (u.qth) }
                         }
                     }
@@ -119,9 +103,14 @@ pub fn page_chat_status(
                     tr { td colspan="2" { "(no links configured)" } }
                 } @else {
                     @for l in links {
+                        @let state = match (l.state.is_linked(), l.rtt) {
+                            (true, Some(rtt)) => format!("Open RTT {rtt}"),
+                            (true, None) => "Open".to_string(),
+                            (false, _) => l.state.name().to_string(),
+                        };
                         tr {
-                            td { (l.id) }
-                            td { (l.state) }
+                            td { (l.node_id) }
+                            td { (state) }
                         }
                     }
                 }
@@ -140,6 +129,35 @@ pub fn page_chat_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    use crate::chat::message::Topic;
+    use crate::chat::types::{Life, LinkId, Linked, Preferences};
+    use crate::types::station::Id;
+
+    fn user(id: &str, name: &str, qth: &str, connected: Instant) -> User {
+        User {
+            id: Id::parse(id).unwrap(),
+            name: name.into(),
+            qth: qth.into(),
+            node: Id::parse("RAZOR").unwrap(),
+            topic: Topic::new("general"),
+            prefs: Preferences::default(),
+            time_connected: connected,
+            local: None,
+        }
+    }
+
+    fn link(state: Life, rtt: Option<u32>) -> LinkInfo {
+        LinkInfo {
+            id: LinkId(1),
+            config_index: 0,
+            state,
+            node_id: Id::parse("VK2DOT").unwrap(),
+            alias: "SYD".into(),
+            rtt,
+        }
+    }
 
     #[test]
     fn config_index_links_editor_and_chat_status() {
@@ -150,32 +168,34 @@ mod tests {
     }
 
     #[test]
-    fn chat_status_page_shows_users_and_links() {
-        let users = vec![ChatStatusUser {
-            id: "N7LEM".into(),
-            name: "John".into(),
-            node: "RAZOR".into(),
-            topic: "general".into(),
-            idle_secs: 42,
-            qth: "Portland".into(),
-        }];
-        let links = vec![ChatStatusLink { id: "VK2DOT".into(), state: "Open".into() }];
-        let html = page_chat_status("N7LEM-5", &users, &links, 3).into_string();
-        assert!(html.contains("N7LEM"));
-        assert!(html.contains("John"));
-        assert!(html.contains("RAZOR"));
-        assert!(html.contains("general"));
-        assert!(html.contains("42s"));
-        assert!(html.contains("Portland"));
-        assert!(html.contains("VK2DOT"));
-        assert!(html.contains("Open"));
+    fn a_chat_user_row_names_the_station_node_name_topic_idle_time_and_qth() {
+        let now = Instant::now();
+        let users = [user("N7LEM", "John", "Portland", now - Duration::from_secs(42))];
+        let html = page_chat_status("N7LEM-5", &users, &[], 3, now).into_string();
+        assert!(
+            html.contains("<tr><td>N7LEM</td><td>RAZOR</td><td>John</td><td>general</td><td>42s</td><td>Portland</td></tr>"),
+            "{html}"
+        );
         assert!(html.contains("3 local stream(s)"));
         assert!(html.contains("Chat Status"));
     }
 
     #[test]
+    fn a_chat_link_row_says_open_with_its_round_trip_or_its_state() {
+        let links = [
+            link(Life::Linked(Linked), Some(7)),
+            link(Life::Linked(Linked), None),
+            link(Life::idle(), None),
+        ];
+        let html = page_chat_status("N7LEM", &[], &links, 0, Instant::now()).into_string();
+        assert!(html.contains("<tr><td>VK2DOT</td><td>Open RTT 7</td></tr>"), "{html}");
+        assert!(html.contains("<tr><td>VK2DOT</td><td>Open</td></tr>"), "{html}");
+        assert!(html.contains("<tr><td>VK2DOT</td><td>Idle</td></tr>"), "{html}");
+    }
+
+    #[test]
     fn chat_status_page_auto_refresh() {
-        let html = page_chat_status("N7LEM", &[], &[], 0).into_string();
+        let html = page_chat_status("N7LEM", &[], &[], 0, Instant::now()).into_string();
         assert!(html.contains("setTimeout"));
         assert!(html.contains("10000"));
         assert!(html.contains("reload"));
@@ -183,7 +203,7 @@ mod tests {
 
     #[test]
     fn chat_status_page_disconnect_form() {
-        let html = page_chat_status("N7LEM", &[], &[], 0).into_string();
+        let html = page_chat_status("N7LEM", &[], &[], 0, Instant::now()).into_string();
         assert!(html.contains("Disconnect"));
         assert!(html.contains("user_id"));
         assert!(html.contains("POST"));
@@ -192,7 +212,7 @@ mod tests {
 
     #[test]
     fn chat_status_empty_tables() {
-        let html = page_chat_status("N7LEM", &[], &[], 0).into_string();
+        let html = page_chat_status("N7LEM", &[], &[], 0, Instant::now()).into_string();
         assert!(html.contains("no users connected"));
         assert!(html.contains("no links configured"));
         assert!(html.contains("0 local stream(s)"));
@@ -200,17 +220,9 @@ mod tests {
 
     #[test]
     fn chat_status_escapes_user_input() {
-        let users = vec![ChatStatusUser {
-            id: "CALL<xss>".into(),
-            name: "Name&bad".into(),
-            node: "NODE".into(),
-            topic: "".into(),
-            idle_secs: 0,
-            qth: "".into(),
-        }];
-        let html = page_chat_status("N7LEM", &users, &[], 0).into_string();
-        assert!(html.contains("CALL&lt;xss&gt;"));
+        let now = Instant::now();
+        let users = [user("N7LEM", "Name&bad", "", now)];
+        let html = page_chat_status("N7LEM", &users, &[], 0, now).into_string();
         assert!(html.contains("Name&amp;bad"));
-        assert!(!html.contains("<xss>"));
     }
 }

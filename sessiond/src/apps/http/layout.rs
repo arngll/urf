@@ -18,10 +18,6 @@ fn main_nav(node_id: &str) -> Markup {
             strong { (node_id) }
             " | "
             a href="/" { "Home" }
-            a href="/ports" { "Ports" }
-            a href="/nodes" { "Nodes" }
-            a href="/links" { "Links" }
-            a href="/routes" { "Routes" }
             a href="/users" { "Users" }
             a href="/streams" { "Streams" }
             a href="/mheard" { "MHeard" }

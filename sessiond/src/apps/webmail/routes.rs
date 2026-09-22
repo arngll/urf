@@ -63,7 +63,7 @@ const PAGE_SIZE: usize = 35;
 /// at the appropriate path prefix.
 pub fn router(http_state: crate::apps::http::HttpState) -> Router {
     routes(WebMailState {
-        node_id: http_state.node_id_str,
+        node_id: http_state.station.my_id.to_string(),
         data_dir: http_state.station.config.storage.data_dir.clone(),
         messages: http_state.stores.messages,
         auth: http_state.auth,

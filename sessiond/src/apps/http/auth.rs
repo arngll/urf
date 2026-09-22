@@ -10,15 +10,16 @@ use base64::Engine;
 
 use crate::apps::auth::AuthService;
 use crate::identity::Verified;
+use crate::types::station;
 
 pub trait HasAuthContext {
-    fn node_id(&self) -> &str;
+    fn node_id(&self) -> &station::Id;
     fn auth(&self) -> &AuthService;
 }
 
 impl HasAuthContext for super::HttpState {
-    fn node_id(&self) -> &str {
-        &self.node_id_str
+    fn node_id(&self) -> &station::Id {
+        &self.station.my_id
     }
 
     fn auth(&self) -> &AuthService {
@@ -90,15 +91,18 @@ mod tests {
     use crate::test_util::who;
 
     #[derive(Clone)]
-    struct Configured(AuthService);
+    struct Configured {
+        auth: AuthService,
+        id: station::Id,
+    }
 
     impl HasAuthContext for Configured {
-        fn node_id(&self) -> &str {
-            "N7LEM"
+        fn node_id(&self) -> &station::Id {
+            &self.id
         }
 
         fn auth(&self) -> &AuthService {
-            &self.0
+            &self.auth
         }
     }
 
@@ -109,7 +113,7 @@ mod tests {
             auth.set_password(&who("N7LEM"), password).await.unwrap();
             auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).await.unwrap();
         }
-        Configured(auth)
+        Configured { auth, id: crate::test_util::test_call() }
     }
 
     async fn sysop_status(configured: &Configured, authorization: Option<&str>) -> StatusCode {
@@ -149,7 +153,7 @@ mod tests {
     #[tokio::test]
     async fn a_user_who_is_not_sysop_is_refused_even_with_the_right_password() {
         let state = configured("secret").await;
-        state.0.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        state.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         assert_eq!(
             sysop_status(&state, Some("Basic SzFBQkM6aHVudGVyMg==")).await,
             StatusCode::UNAUTHORIZED

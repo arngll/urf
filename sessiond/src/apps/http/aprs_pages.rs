@@ -9,20 +9,10 @@
 use maud::{Markup, html};
 
 use super::pages;
-
-/// Station information for display in the APRS station detail page.
-///
-/// Populated from the APRS engine's `Station` in route handlers.
-#[derive(Debug, Clone)]
-pub struct StationInfo {
-    pub call: String,
-    pub lat: Option<f64>,
-    pub lon: Option<f64>,
-    pub comment: String,
-    pub packet_count: u32,
-    pub last_port: String,
-    pub last_heard: String,
-}
+use crate::aprs::geo;
+use crate::aprs::station::Station;
+use crate::aprs::symbol::symbol_name;
+use crate::aprs::types::{Position, Symbol};
 
 /// How long ago `then` was, as the pages say it.
 pub(crate) fn elapsed(now: u64, then: u64) -> String {
@@ -43,12 +33,12 @@ pub(crate) fn time_of_day(unix: u64) -> String {
 }
 
 /// Generate the APRS station detail page.
-pub fn page_aprs_station(station: &StationInfo, node_id: &str) -> Markup {
+pub fn page_aprs_station(station: &Station, now: u64, node_id: &str) -> Markup {
     let body = html! {
-        h2 { "APRS Station: " (station.call) }
+        h2 { "APRS Station: " (station.id) }
         table {
-            @match (station.lat, station.lon) {
-                (Some(lat), Some(lon)) => {
+            @match station.pos {
+                Some(Position { lat, lon, .. }) => {
                     @let ns = if lat >= 0.0 { 'N' } else { 'S' };
                     @let ew = if lon >= 0.0 { 'E' } else { 'W' };
                     tr {
@@ -63,40 +53,23 @@ pub fn page_aprs_station(station: &StationInfo, node_id: &str) -> Markup {
                         td { a href=(osm_url) target="_blank" { "View on OpenStreetMap" } }
                     }
                 },
-                _ => {
+                None => {
                     tr { td { strong { "Position" } } td { "Unknown" } }
                 },
             }
             tr { td { strong { "Packets" } } td { (station.packet_count) } }
             tr { td { strong { "Last Port" } } td { (station.last_port) } }
-            tr { td { strong { "Last Heard" } } td { (station.last_heard) } }
-            @if !station.comment.is_empty() {
-                tr { td { strong { "Comment" } } td { (station.comment) } }
+            tr { td { strong { "Last Heard" } } td { (elapsed(now, station.last_heard)) } }
+            @if !station.last_comment.is_empty() {
+                tr { td { strong { "Comment" } } td { (station.last_comment) } }
             }
         }
-        @if station.lat.is_some() {
-            p { a href=(format!("/aprs/station/{}/track", station.call)) { "Position History" } }
+        @if station.pos.is_some() {
+            p { a href=(format!("/aprs/station/{}/track", station.id)) { "Position History" } }
         }
         p { a href="/aprs" { "Back to APRS stations" } }
     };
     pages::page_aprs(node_id, body)
-}
-
-/// Station list entry for the stations overview page.
-#[derive(Debug, Clone)]
-pub struct StationListEntry {
-    pub call: String,
-    pub symbol_name: String,
-    /// APRS symbol table character (`/` or `\`).
-    pub symbol_table: char,
-    /// APRS symbol code character (e.g. `-` for house, `>` for car).
-    pub symbol_code: char,
-    pub lat: Option<f64>,
-    pub lon: Option<f64>,
-    pub range: Option<crate::aprs::geo::Range>,
-    pub last_heard: String,
-    pub packet_count: u32,
-    pub comment: String,
 }
 
 /// Icon cell size in the APRS symbol icon sheet (pixels).
@@ -118,7 +91,12 @@ pub fn icon_css_position(table: char, code: char) -> (i32, i32) {
 }
 
 /// Generate the APRS station list page.
-pub fn page_aprs_stations(stations: &[StationListEntry], node_id: &str) -> Markup {
+pub fn page_aprs_stations(
+    stations: &[&Station],
+    here: Option<Position>,
+    now: u64,
+    node_id: &str,
+) -> Markup {
     let body = html! {
         style {
             ".aprs-icon { display: inline-block; width: 21px; height: 21px; \
@@ -132,31 +110,36 @@ pub fn page_aprs_stations(stations: &[StationListEntry], node_id: &str) -> Marku
                 th { "Last Heard" } th { "Packets" } th { "Comment" }
             }
             @for st in stations {
-                @let pos_str = match (st.lat, st.lon) {
-                    (Some(lat), Some(lon)) => {
+                @let pos_str = match st.pos {
+                    Some(Position { lat, lon, .. }) => {
                         let ns = if lat >= 0.0 { 'N' } else { 'S' };
                         let ew = if lon >= 0.0 { 'E' } else { 'W' };
                         format!("{:.4}{} {:.4}{}", lat.abs(), ns, lon.abs(), ew)
                     },
-                    _ => "n/a".to_string(),
-                };
-                @let range = match st.range {
-                    Some(range) => format!("{:.1} km at {:03.0}\u{b0}", range.km, range.bearing),
                     None => "n/a".to_string(),
                 };
-                @let (ix, iy) = icon_css_position(st.symbol_table, st.symbol_code);
+                @let range = match here.zip(st.pos) {
+                    Some((here, there)) => {
+                        let range = geo::range(&here, &there);
+                        format!("{:.1} km at {:03.0}\u{b0}", range.km, range.bearing)
+                    }
+                    None => "n/a".to_string(),
+                };
+                @let symbol = st.symbol.unwrap_or(Symbol::new(b'/', b' '));
+                @let symbol_name = symbol_name(symbol.table, symbol.code);
+                @let (ix, iy) = icon_css_position(symbol.table as char, symbol.code as char);
                 @let icon_style = format!("background-position: {ix}px {iy}px");
                 tr {
-                    td { a href=(format!("/aprs/station/{}", st.call)) { (st.call) } }
+                    td { a href=(format!("/aprs/station/{}", st.id)) { (st.id) } }
                     td {
-                        span.aprs-icon style=(icon_style) title=(st.symbol_name) {}
-                        (st.symbol_name)
+                        span.aprs-icon style=(icon_style) title=(symbol_name) {}
+                        (symbol_name)
                     }
                     td { (pos_str) }
                     td { (range) }
-                    td { (st.last_heard) }
+                    td { (elapsed(now, st.last_heard)) }
                     td { (st.packet_count) }
-                    td { (st.comment) }
+                    td { (st.last_comment) }
                 }
             }
         }
@@ -165,29 +148,23 @@ pub fn page_aprs_stations(stations: &[StationListEntry], node_id: &str) -> Marku
     pages::page_aprs(node_id, body)
 }
 
-/// Position track entry.
-#[derive(Debug, Clone)]
-pub struct TrackEntry {
-    pub time: String,
-    pub lat: f64,
-    pub lon: f64,
-}
-
 /// Generate the APRS station position track page.
-pub fn page_aprs_track(call: &str, track: &[TrackEntry], node_id: &str) -> Markup {
+pub fn page_aprs_track(station: &Station, node_id: &str) -> Markup {
+    let call = &station.id;
+    let track = &station.position_history;
     let body = html! {
         h2 { "Position Track: " (call) " (" (track.len()) " points)" }
         table {
             tr { th { "Time" } th { "Latitude" } th { "Longitude" } th { "Map" } }
-            @for entry in track {
+            @for (at, pos) in track.iter().rev() {
                 @let osm_url = format!(
                     "https://www.openstreetmap.org/?mlat={}&mlon={}&zoom=14",
-                    entry.lat, entry.lon,
+                    pos.lat, pos.lon,
                 );
                 tr {
-                    td { (entry.time) }
-                    td { (format!("{:.5}", entry.lat)) }
-                    td { (format!("{:.5}", entry.lon)) }
+                    td { (time_of_day(*at)) }
+                    td { (format!("{:.5}", pos.lat)) }
+                    td { (format!("{:.5}", pos.lon)) }
                     td { a href=(osm_url) target="_blank" { "Map" } }
                 }
             }
@@ -205,125 +182,108 @@ pub fn page_aprs_track(call: &str, track: &[TrackEntry], node_id: &str) -> Marku
 mod tests {
     use super::*;
 
+    fn station(id: &str, pos: Option<Position>, comment: &str) -> Station {
+        Station {
+            id: id.to_string(),
+            pos,
+            symbol: None,
+            course_speed: None,
+            altitude: None,
+            last_comment: comment.to_string(),
+            status: String::new(),
+            last_heard: 1_000,
+            packet_count: 42,
+            last_port: "vhf0".to_string(),
+            position_history: Default::default(),
+        }
+    }
+
     #[test]
     fn station_page_with_position() {
-        let info = StationInfo {
-            call: "W1AW".into(),
-            lat: Some(41.7147),
-            lon: Some(-72.7272),
-            comment: "ARRL HQ".into(),
-            packet_count: 42,
-            last_port: "vhf0".to_owned(),
-            last_heard: "5m ago".into(),
-        };
-        let html = page_aprs_station(&info, "N7LEM").into_string();
-        assert!(html.contains("W1AW"));
-        assert!(html.contains("41.7147"));
-        assert!(html.contains("72.7272"));
-        assert!(html.contains("openstreetmap.org"));
-        assert!(html.contains("ARRL HQ"));
-        assert!(html.contains("42")); // packet count
+        let st = station("W1AW", Some(Position::new(41.7147, -72.7272)), "ARRL HQ");
+        let html = page_aprs_station(&st, 1_300, "N7LEM").into_string();
+        assert!(html.contains("<h2>APRS Station: W1AW</h2>"), "{html}");
+        assert!(html.contains("<td>41.7147N 72.7272W</td>"), "{html}");
+        assert!(
+            html.contains(
+                "href=\"https://www.openstreetmap.org/?mlat=41.7147&amp;mlon=-72.7272&amp;zoom=14\""
+            ),
+            "{html}"
+        );
+        assert!(html.contains("<tr><td><strong>Packets</strong></td><td>42</td></tr>"), "{html}");
+        assert!(
+            html.contains("<tr><td><strong>Last Port</strong></td><td>vhf0</td></tr>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<tr><td><strong>Last Heard</strong></td><td>5m ago</td></tr>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<tr><td><strong>Comment</strong></td><td>ARRL HQ</td></tr>"),
+            "{html}"
+        );
+        assert!(html.contains("/aprs/station/W1AW/track"));
+        assert!(html.contains("Position History"));
     }
 
     #[test]
     fn station_page_no_position() {
-        let info = StationInfo {
-            call: "N0POS".into(),
-            lat: None,
-            lon: None,
-            comment: String::new(),
-            packet_count: 1,
-            last_port: String::new(),
-            last_heard: "1h ago".into(),
-        };
-        let html = page_aprs_station(&info, "N7LEM").into_string();
+        let st = station("N0POS", None, "");
+        let html = page_aprs_station(&st, 4_600, "N7LEM").into_string();
         assert!(html.contains("N0POS"));
-        assert!(html.contains("Unknown"));
+        assert!(
+            html.contains("<tr><td><strong>Position</strong></td><td>Unknown</td></tr>"),
+            "{html}"
+        );
+        assert!(html.contains("<td>1h 0m ago</td>"), "{html}");
         assert!(!html.contains("openstreetmap"));
+        assert!(!html.contains("Comment"), "{html}");
+        assert!(!html.contains("Position History"), "{html}");
+        assert!(html.contains("Back to APRS"));
     }
 
     #[test]
     fn station_page_html_escaping() {
-        let info = StationInfo {
-            call: "CALL<>".into(),
-            lat: None,
-            lon: None,
-            comment: "<script>xss</script>".into(),
-            packet_count: 0,
-            last_port: String::new(),
-            last_heard: "".into(),
-        };
-        let html = page_aprs_station(&info, "N7LEM").into_string();
+        let st = station("CALL<>", None, "<script>xss</script>");
+        let html = page_aprs_station(&st, 1_000, "N7LEM").into_string();
         assert!(html.contains("CALL&lt;&gt;"));
         assert!(html.contains("&lt;script&gt;"));
         assert!(!html.contains("<script>xss</script>"));
     }
 
     #[test]
-    fn station_page_back_link() {
-        let info = StationInfo {
-            call: "W1AW".into(),
-            lat: None,
-            lon: None,
-            comment: String::new(),
-            packet_count: 0,
-            last_port: String::new(),
-            last_heard: "".into(),
-        };
-        let html = page_aprs_station(&info, "N7LEM").into_string();
-        assert!(html.contains("/aprs"));
-        assert!(html.contains("Back to APRS"));
-    }
-
-    #[test]
     fn station_list_page() {
-        let stations = vec![
-            StationListEntry {
-                call: "W1AW".into(),
-                symbol_name: "House QTH".into(),
-                symbol_table: '/',
-                symbol_code: '-',
-                lat: Some(41.71),
-                lon: Some(-72.73),
-                range: Some(crate::aprs::geo::Range { km: 12.34, bearing: 245.6 }),
-                last_heard: "5m ago".into(),
-                packet_count: 42,
-                comment: "ARRL HQ".into(),
-            },
-            StationListEntry {
-                call: "N0POS".into(),
-                symbol_name: "Unknown".into(),
-                symbol_table: '/',
-                symbol_code: ' ',
-                lat: None,
-                lon: None,
-                range: None,
-                last_heard: "1h ago".into(),
-                packet_count: 1,
-                comment: String::new(),
-            },
-        ];
-        let html = page_aprs_stations(&stations, "N7LEM").into_string();
+        let mut w1aw = station("W1AW", Some(Position::new(41.71, -72.73)), "ARRL HQ");
+        w1aw.symbol = Some(Symbol::new(b'/', b'-'));
+        let mut n0pos = station("N0POS", None, "");
+        n0pos.packet_count = 1;
+        n0pos.last_heard = 0;
+        let here = Position::new(41.6, -72.6);
+        let html = page_aprs_stations(&[&w1aw, &n0pos], Some(here), 1_300, "N7LEM").into_string();
         assert!(html.contains("APRS Stations (2)"));
-        assert!(html.contains("W1AW"));
-        assert!(html.contains("House QTH"));
-        assert!(html.contains("N0POS"));
-        assert!(html.contains("n/a"));
-        assert!(html.contains("<td>12.3 km at 246\u{b0}</td>"), "{html}");
+        assert!(
+            html.contains("<td><a href=\"/aprs/station/W1AW\">W1AW</a></td><td><span class=\"aprs-icon\" style=\"background-position: -273px 0px\" title=\"House QTH\"></span>House QTH</td><td>41.7100N 72.7300W</td><td>16.3 km at 319\u{b0}</td><td>5m ago</td><td>42</td><td>ARRL HQ</td>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<td><a href=\"/aprs/station/N0POS\">N0POS</a></td><td><span class=\"aprs-icon\" style=\"background-position: 0px 0px\" title=\"Unknown\"></span>Unknown</td><td>n/a</td><td>n/a</td><td>21m ago</td><td>1</td><td></td>"),
+            "{html}"
+        );
     }
 
     #[test]
     fn track_page() {
-        let track = vec![
-            TrackEntry { time: "12:00 UTC".into(), lat: 41.71, lon: -72.73 },
-            TrackEntry { time: "12:05 UTC".into(), lat: 41.72, lon: -72.74 },
-        ];
-        let html = page_aprs_track("W1AW", &track, "N7LEM").into_string();
-        assert!(html.contains("Position Track: W1AW"));
-        assert!(html.contains("2 points"));
-        assert!(html.contains("12:00 UTC"));
-        assert!(html.contains("41.71"));
-        assert!(html.contains("openstreetmap.org"));
+        let mut st = station("W1AW", Some(Position::new(41.72, -72.74)), "");
+        st.position_history.push_back((43_200, Position::new(41.71, -72.73)));
+        st.position_history.push_back((43_500, Position::new(41.72, -72.74)));
+        let html = page_aprs_track(&st, "N7LEM").into_string();
+        assert!(html.contains("Position Track: W1AW (2 points)"), "{html}");
+        assert!(
+            html.contains("<tr><td>12:05 UTC</td><td>41.72000</td><td>-72.74000</td><td><a href=\"https://www.openstreetmap.org/?mlat=41.72&amp;mlon=-72.74&amp;zoom=14\" target=\"_blank\">Map</a></td></tr><tr><td>12:00 UTC</td>"),
+            "{html}"
+        );
+        assert!(html.contains("/aprs/station/W1AW\">Back to Station"), "{html}");
     }
 
     #[test]
@@ -348,22 +308,6 @@ mod tests {
         let (x, y) = icon_css_position('/', '-');
         assert_eq!(x, -(13 * 21));
         assert_eq!(y, 0);
-    }
-
-    #[test]
-    fn station_detail_track_link() {
-        let info = StationInfo {
-            call: "W1AW".into(),
-            lat: Some(41.71),
-            lon: Some(-72.73),
-            comment: String::new(),
-            packet_count: 1,
-            last_port: "vhf0".to_owned(),
-            last_heard: "1m ago".into(),
-        };
-        let html = page_aprs_station(&info, "N7LEM").into_string();
-        assert!(html.contains("/aprs/station/W1AW/track"));
-        assert!(html.contains("Position History"));
     }
 
     #[test]

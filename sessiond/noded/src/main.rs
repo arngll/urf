@@ -338,7 +338,6 @@ async fn main() -> anyhow::Result<()> {
                     engine: engine.clone(),
                     stores: stores.clone(),
                     services: services.clone(),
-                    node_id_str: node_id_str.clone(),
                     maker: maker.clone(),
                     app_modes: app_modes.clone(),
                     auth: auth.clone(),

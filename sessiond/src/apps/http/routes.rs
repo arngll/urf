@@ -18,11 +18,13 @@ use tower_http::trace::TraceLayer;
 
 use serde::{Deserialize, Serialize};
 
+use crate::aprs::station::Station;
 use crate::chat::message::Topic;
 use crate::store::StoreError;
+use crate::types::message;
 
 use super::HttpState;
-use super::aprs_pages::{self, StationInfo};
+use super::aprs_pages;
 use super::logviewer;
 use super::metrics;
 use super::pages;
@@ -94,19 +96,25 @@ async fn handle_users(State(state): State<HttpState>) -> Markup {
     pages::page_users(&call, &sessions)
 }
 
-async fn handle_mheard(State(state): State<HttpState>) -> Markup {
+async fn handle_mheard(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
     let call = state.station.my_id.to_string();
-    pages::page_mheard(&state.stores.mheard, &call)
+    let heard = state.stores.mheard.all_entries().map_err(|e| {
+        log::error!("store error: {e}");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    Ok(pages::page_mheard(&call, &heard, jiff::Timestamp::now()))
 }
 
 async fn handle_stats(State(state): State<HttpState>) -> Markup {
     let session_count = state.engine.sessions.view().len();
     let uptime_secs = state.uptime().as_secs();
+    let engine = state.engine.connector.status().await;
     pages::page_stats(
         &state.station.my_id,
         state.station.my_alias.as_ref(),
         uptime_secs,
         session_count,
+        engine.as_ref(),
     )
 }
 
@@ -116,20 +124,8 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<Markup, StatusCod
         log::error!("store error: {e}");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    let messages: Vec<pages::MailListEntry> = headers
-        .iter()
-        .rev()
-        .filter(|h| !h.killed)
-        .take(50)
-        .map(|h| pages::MailListEntry {
-            id: h.id.into(),
-            msg_type: h.msg_type.to_string(),
-            from: h.from.clone(),
-            to: h.to.clone(),
-            subject: h.subject.clone(),
-            status: h.status().to_string(),
-        })
-        .collect();
+    let messages: Vec<&message::Header> =
+        headers.iter().rev().filter(|h| !h.killed).take(50).collect();
     Ok(pages::page_mail(&call, &messages))
 }
 
@@ -138,22 +134,11 @@ async fn handle_wp(State(state): State<HttpState>) -> Result<Markup, StatusCode>
     let store_result: Result<Markup, StoreError> = (|| {
         let enabled = state.stores.wp.enabled()?;
         if !enabled {
-            return Ok(pages::page_wp(&call, false, &[]));
+            return Ok(pages::page_wp(&call, None));
         }
         let mut records = state.stores.wp.all_records()?;
         records.sort_by(|a, b| a.callsign.cmp(&b.callsign));
-        let entries: Vec<pages::WpEntry> = records
-            .iter()
-            .map(|rec| pages::WpEntry {
-                callsign: rec.callsign.to_string(),
-                wp_type: rec.wp_type.to_string(),
-                homebbs: rec.first_homebbs.clone(),
-                name: rec.name.clone(),
-                qth: rec.first_qth.clone(),
-                seen_count: rec.seen_count as u32,
-            })
-            .collect();
-        Ok(pages::page_wp(&call, true, &entries))
+        Ok(pages::page_wp(&call, Some(&records)))
     })();
     match store_result {
         Ok(page) => Ok(page),
@@ -171,17 +156,7 @@ async fn handle_profiles(State(state): State<HttpState>) -> Result<Markup, Statu
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
     all_profiles.sort_by(|a, b| a.call.cmp(&b.call));
-    let entries: Vec<pages::ProfileEntry> = all_profiles
-        .iter()
-        .map(|p| pages::ProfileEntry {
-            call: p.call.to_string(),
-            name: p.name.clone(),
-            homebbs: p.homebbs.clone(),
-            qth: p.qth.clone(),
-            zip: p.zip.clone(),
-        })
-        .collect();
-    Ok(pages::page_profiles(&call, &entries))
+    Ok(pages::page_profiles(&call, &all_profiles))
 }
 
 async fn handle_aprs(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
@@ -191,18 +166,7 @@ async fn handle_aprs(State(state): State<HttpState>) -> Result<Markup, StatusCod
     };
 
     let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let entries: Vec<pages::AprsEntry> = stations
-        .iter()
-        .take(200)
-        .map(|st| pages::AprsEntry {
-            id: st.id.clone(),
-            position: st.pos.map_or("n/a".to_owned(), |p| format!("{:.4}, {:.4}", p.lat, p.lon)),
-            packet_count: st.packet_count,
-            last_port: st.last_port.clone(),
-            comment: st.last_comment.clone(),
-        })
-        .collect();
-    Ok(pages::page_aprs_overview(&call, &entries))
+    Ok(pages::page_aprs_overview(&call, &stations[..stations.len().min(200)]))
 }
 
 fn unix_now() -> u64 {
@@ -216,23 +180,7 @@ fn aprs_not_enabled(call: &str) -> Markup {
 
 async fn handle_monitor(State(state): State<HttpState>) -> Markup {
     let call = state.station.my_id.to_string();
-    let entries: Vec<pages::MonitorEntry> = state
-        .station
-        .monitor_log
-        .recent(100)
-        .iter()
-        .map(|frame| pages::MonitorEntry {
-            port: frame.port.clone(),
-            direction: if frame.direction == crate::core::events::Direction::Tx {
-                "TX"
-            } else {
-                "RX"
-            },
-            frame_type: frame.frame_type.clone(),
-            detail: frame.full_text.clone(),
-        })
-        .collect();
-    pages::page_monitor(&call, &entries)
+    pages::page_monitor(&call, &state.station.monitor_log.recent(100))
 }
 
 // ---------------------------------------------------------------------------
@@ -243,16 +191,11 @@ async fn handle_monitor(State(state): State<HttpState>) -> Markup {
 async fn handle_chat_topics(State(state): State<HttpState>) -> Markup {
     let call = state.station.my_id.to_string();
     let Some(ref chat) = state.services.chat else {
-        return pages::page_chat_topics(&call, false, &[], 0);
+        return pages::page_chat_topics(&call, None);
     };
 
     let topics = chat.query_topics().await;
-    let total_users: usize = topics.iter().map(|(_, c)| c).sum();
-    let entries: Vec<pages::ChatTopicEntry> = topics
-        .into_iter()
-        .map(|(topic, user_count)| pages::ChatTopicEntry { topic, user_count })
-        .collect();
-    pages::page_chat_topics(&call, true, &entries, total_users)
+    pages::page_chat_topics(&call, Some(&topics))
 }
 
 /// Query parameters for chat messages.
@@ -271,19 +214,11 @@ async fn handle_chat_messages(
     let topic = Topic::new(params.topic);
 
     let Some(ref chat) = state.services.chat else {
-        return pages::page_chat_messages(&call, &topic, false, &[]);
+        return pages::page_chat_messages(&call, &topic, None);
     };
 
     let messages = chat.query_history(Some(topic.as_str().to_owned()), 50).await;
-
-    // Messages are in reverse order (most recent first), display oldest first.
-    let entries: Vec<pages::ChatMessageEntry> = messages
-        .iter()
-        .rev()
-        .map(|msg| pages::ChatMessageEntry { formatted: msg.formatted.clone() })
-        .collect();
-
-    pages::page_chat_messages(&call, &topic, true, &entries)
+    pages::page_chat_messages(&call, &topic, Some(&messages))
 }
 
 /// Form data for sending a chat message.
@@ -404,18 +339,7 @@ async fn handle_aprs_station(
     let station = aprs.station(&station_call).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
 
     Ok(match station {
-        Some(st) => {
-            let info = StationInfo {
-                call: st.id,
-                lat: st.pos.map(|p| p.lat),
-                lon: st.pos.map(|p| p.lon),
-                comment: st.last_comment,
-                packet_count: st.packet_count,
-                last_port: st.last_port,
-                last_heard: aprs_pages::elapsed(unix_now(), st.last_heard),
-            };
-            aprs_pages::page_aprs_station(&info, &call)
-        }
+        Some(st) => aprs_pages::page_aprs_station(&st, unix_now(), &call),
         None => aprs_station_not_found(&call, &station_call),
     })
 }
@@ -444,34 +368,15 @@ async fn handle_aprs_stations(
     let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let now = unix_now();
     let here = state.station.config.station.position;
-    let in_grid = |st: &&crate::aprs::station::Station| match (&filter, st.pos) {
+    let in_grid = |st: &&Station| match (&filter, st.pos) {
         (Some(grid), Some(pos)) => {
             crate::aprs::geo::to_maidenhead(pos.lat, pos.lon).is_some_and(|g| g.starts_with(grid))
         }
         (Some(_), None) => false,
         (None, _) => true,
     };
-    let entries: Vec<aprs_pages::StationListEntry> = stations
-        .iter()
-        .filter(in_grid)
-        .map(|st| {
-            let symbol = st.symbol.unwrap_or(crate::aprs::types::Symbol::new(b'/', b' '));
-            aprs_pages::StationListEntry {
-                call: st.id.clone(),
-                symbol_name: crate::aprs::symbol::symbol_name(symbol.table, symbol.code).to_owned(),
-                symbol_table: symbol.table as char,
-                symbol_code: symbol.code as char,
-                lat: st.pos.map(|p| p.lat),
-                lon: st.pos.map(|p| p.lon),
-                range: here.zip(st.pos).map(|(here, there)| crate::aprs::geo::range(&here, &there)),
-                last_heard: aprs_pages::elapsed(now, st.last_heard),
-                packet_count: st.packet_count,
-                comment: st.last_comment.clone(),
-            }
-        })
-        .collect();
-
-    Ok(aprs_pages::page_aprs_stations(&entries, &call))
+    let stations: Vec<&Station> = stations.iter().filter(in_grid).collect();
+    Ok(aprs_pages::page_aprs_stations(&stations, here, now, &call))
 }
 
 async fn handle_aprs_track(
@@ -487,19 +392,7 @@ async fn handle_aprs_track(
 
     Ok(match station.filter(|st| !st.position_history.is_empty()) {
         None => aprs_station_not_found(&call, &station_call),
-        Some(st) => {
-            let track: Vec<aprs_pages::TrackEntry> = st
-                .position_history
-                .iter()
-                .rev()
-                .map(|(at, pos)| aprs_pages::TrackEntry {
-                    time: aprs_pages::time_of_day(*at),
-                    lat: pos.lat,
-                    lon: pos.lon,
-                })
-                .collect();
-            aprs_pages::page_aprs_track(&station_call, &track, &call)
-        }
+        Some(st) => aprs_pages::page_aprs_track(&st, &call),
     })
 }
 
@@ -606,10 +499,6 @@ async fn handle_404(State(state): State<HttpState>) -> Response {
     (StatusCode::NOT_FOUND, pages::page_404(&call)).into_response()
 }
 
-// ---------------------------------------------------------------------------
-// Display snapshot helpers
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -630,7 +519,6 @@ mod tests {
         let auth_svc = ts.auth.clone();
         let services = crate::apps::ServiceHandles::default();
         let state = HttpState {
-            node_id_str: ts.my_id.to_string(),
             station: ts.station_view(),
             engine: ts.engine_handles(),
             stores: ts.store_handles(),
