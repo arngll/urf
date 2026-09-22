@@ -893,27 +893,21 @@ mod tests {
 
     fn webmail_as(caller: &str, sysop: bool) -> (Router, String) {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
-        let header = |msg_type, to: &str, subject: &str| message::Header {
-            id: message::Id(0),
-            msg_type,
-            from: "N7LEM".into(),
-            to: to.into(),
-            at: String::new(),
-            bid: String::new(),
-            subject: subject.into(),
-            body_length: 0,
-            created: jiff::Timestamp::UNIX_EPOCH,
-            read_at: None,
-            forwarded_at: None,
-            attachments: vec![message::Attachment {
+        let header = |msg_type, to: &str, subject: &str| {
+            let mut header = crate::test_util::header(
+                0,
+                msg_type,
+                "N7LEM",
+                to,
+                subject,
+                jiff::Timestamp::UNIX_EPOCH,
+            );
+            header.attachments = vec![message::Attachment {
                 name: "note.txt".into(),
                 content_type: "text/plain".into(),
                 size: 4,
-            }],
-            read: false,
-            killed: false,
-            held: false,
-            delivered: false,
+            }];
+            header
         };
         let personal = ts
             .messages
@@ -1078,24 +1072,15 @@ mod tests {
 
     #[test]
     fn to_mail_header_conversion() {
-        let h = message::Header {
-            id: message::Id(42),
-            msg_type: message::Type::Personal,
-            from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            at: "".into(),
-            bid: "".into(),
-            subject: "Test".into(),
-            body_length: 5,
-            created: jiff::Timestamp::UNIX_EPOCH,
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            read: false,
-            killed: false,
-            held: false,
-            delivered: false,
-        };
+        let mut h = crate::test_util::header(
+            42,
+            message::Type::Personal,
+            "N7LEM",
+            "VK2DOT",
+            "Test",
+            jiff::Timestamp::UNIX_EPOCH,
+        );
+        h.body_length = 5;
         let mh = to_mail_header(&h);
         assert_eq!(mh.id, 42);
         assert_eq!(mh.msg_type, "P");

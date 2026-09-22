@@ -165,28 +165,15 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::message::{Header, Id, Type};
+    use crate::types::message::{Header, Type};
     use jiff::Timestamp;
 
     fn make_header(id: u32, msg_type: Type, from: &str, to: &str, subject: &str) -> Header {
-        Header {
-            id: Id(id),
-            msg_type,
-            from: from.into(),
-            to: to.into(),
-            at: String::new(),
-            bid: String::new(),
-            subject: subject.into(),
-            body_length: 100,
-            created: Timestamp::from_second(1_709_568_000).expect("valid timestamp"), // 2024-03-04 16:00:00 UTC
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            read: false,
-            killed: false,
-            held: false,
-            delivered: false,
-        }
+        // 2024-03-04 16:00:00 UTC
+        let created = Timestamp::constant(1_709_568_000, 0);
+        let mut header = crate::test_util::header(id, msg_type, from, to, subject, created);
+        header.body_length = 100;
+        header
     }
 
     #[test]

@@ -721,23 +721,15 @@ mod tests {
     }
 
     fn test_header() -> crate::types::message::Header {
-        crate::types::message::Header {
-            id: crate::types::message::Id(1),
-            msg_type: crate::types::message::Type::Personal,
-            from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            at: String::new(),
-            bid: String::new(),
-            subject: "Test".into(),
-            body_length: 100,
-            created: jiff::Timestamp::now(),
-            read_at: None,
-            forwarded_at: None,
-            attachments: vec![],
-            read: false,
-            killed: false,
-            held: false,
-            delivered: false,
-        }
+        let mut header = crate::test_util::header(
+            1,
+            crate::types::message::Type::Personal,
+            "N7LEM",
+            "VK2DOT",
+            "Test",
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        header.body_length = 100;
+        header
     }
 }

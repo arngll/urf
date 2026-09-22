@@ -323,24 +323,7 @@ mod tests {
     }
 
     fn make_header(id: message::Id, mt: message::Type, created: Timestamp) -> message::Header {
-        message::Header {
-            id,
-            msg_type: mt,
-            from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            at: String::new(),
-            bid: String::new(),
-            subject: "Test".into(),
-            body_length: 0,
-            created,
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            read: false,
-            killed: false,
-            held: false,
-            delivered: false,
-        }
+        crate::test_util::header(id.0, mt, "N7LEM", "VK2DOT", "Test", created)
     }
 
     fn queued(ids: &[u32]) -> HashSet<message::Id> {

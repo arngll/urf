@@ -44,3 +44,31 @@ pub fn test_config_with_bbs() -> station::Config {
         Some(crate::types::config::MailConfig::default());
     config
 }
+
+pub fn header(
+    id: u32,
+    msg_type: crate::types::message::Type,
+    from: &str,
+    to: &str,
+    subject: &str,
+    created: jiff::Timestamp,
+) -> crate::types::message::Header {
+    crate::types::message::Header {
+        id: crate::types::message::Id(id),
+        msg_type,
+        from: from.into(),
+        to: to.into(),
+        at: String::new(),
+        bid: String::new(),
+        subject: subject.into(),
+        body_length: 0,
+        created,
+        read_at: None,
+        forwarded_at: None,
+        attachments: Vec::new(),
+        read: false,
+        killed: false,
+        held: false,
+        delivered: false,
+    }
+}

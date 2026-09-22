@@ -41,24 +41,16 @@ mod tests {
     }
 
     fn header() -> message::Header {
-        message::Header {
-            id: message::Id(42),
-            msg_type: message::Type::Personal,
-            from: "VK2DOT".into(),
-            to: "W1AW".into(),
-            at: String::new(),
-            bid: String::new(),
-            subject: "Test subject".into(),
-            body_length: 11,
-            created: Timestamp::from_second(1_700_000_000).unwrap(),
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            read: false,
-            killed: false,
-            held: false,
-            delivered: false,
-        }
+        let mut header = crate::test_util::header(
+            42,
+            message::Type::Personal,
+            "VK2DOT",
+            "W1AW",
+            "Test subject",
+            Timestamp::constant(1_700_000_000, 0),
+        );
+        header.body_length = 11;
+        header
     }
 
     #[test]

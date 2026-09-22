@@ -679,24 +679,16 @@ mod tests {
     use crate::types::message;
 
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
-        message::Header {
-            id: message::Id(id),
-            msg_type: message::Type::Personal,
-            from: from.to_string(),
-            to: to.to_string(),
-            at: String::new(),
-            bid: String::new(),
-            subject: subject.to_string(),
-            body_length: 42,
-            created: jiff::Timestamp::from_second(1_700_000_000).unwrap(),
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            read: false,
-            killed: false,
-            held: false,
-            delivered: false,
-        }
+        let mut header = crate::test_util::header(
+            id,
+            message::Type::Personal,
+            from,
+            to,
+            subject,
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        header.body_length = 42;
+        header
     }
 
     fn node() -> station::Id {

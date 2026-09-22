@@ -415,24 +415,14 @@ mod tests {
         to: &str,
         subject: &str,
     ) -> message::Header {
-        message::Header {
-            id: message::Id(id),
+        crate::test_util::header(
+            id,
             msg_type,
-            from: from.to_string(),
-            to: to.to_string(),
-            at: String::new(),
-            bid: String::new(),
-            subject: subject.to_string(),
-            body_length: 0,
-            created: Timestamp::constant(1_700_000_000, 0),
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            read: false,
-            killed: false,
-            held: false,
-            delivered: false,
-        }
+            from,
+            to,
+            subject,
+            Timestamp::constant(1_700_000_000, 0),
+        )
     }
 
     fn aprs_station(id: &str, pos: Option<Position>, comment: &str) -> Station {

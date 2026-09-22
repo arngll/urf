@@ -908,24 +908,7 @@ mod tests {
     }
 
     fn make_header(to: &str, mt: message::Type) -> message::Header {
-        message::Header {
-            id: message::Id(0),
-            msg_type: mt,
-            from: "N7LEM".into(),
-            to: to.into(),
-            at: String::new(),
-            bid: String::new(),
-            subject: "Test".into(),
-            body_length: 0,
-            created: Timestamp::from_second(1_700_000_000).unwrap(),
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            read: false,
-            killed: false,
-            held: false,
-            delivered: false,
-        }
+        crate::test_util::header(0, mt, "N7LEM", to, "Test", Timestamp::constant(1_700_000_000, 0))
     }
 
     #[test]

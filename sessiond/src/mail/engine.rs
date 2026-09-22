@@ -480,24 +480,11 @@ mod tests {
     }
 
     fn make_header(id: message::Id, to: &str, at: &str, mt: message::Type) -> message::Header {
-        message::Header {
-            id,
-            msg_type: mt,
-            from: "N7LEM".into(),
-            to: to.into(),
-            at: at.into(),
-            bid: String::new(),
-            subject: "Test".into(),
-            body_length: 5,
-            created: Timestamp::UNIX_EPOCH,
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            read: false,
-            killed: false,
-            held: false,
-            delivered: false,
-        }
+        let mut header =
+            crate::test_util::header(id.0, mt, "N7LEM", to, "Test", Timestamp::UNIX_EPOCH);
+        header.at = at.into();
+        header.body_length = 5;
+        header
     }
 
     fn delivery(
