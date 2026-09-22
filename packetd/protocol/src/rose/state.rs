@@ -34,6 +34,7 @@ use bytes::Bytes;
 
 use super::facility::Facilities;
 use super::packet::{Cause, Lci, Packet, PacketBody};
+use crate::seq::{Mod8, Seq, Unacknowledged};
 
 /// Modulo-8 sequence numbers.
 const MODULUS: u8 = 8;
@@ -76,6 +77,12 @@ impl Window {
     /// How many frames.
     pub const fn get(self) -> u8 {
         self.0.get()
+    }
+}
+
+impl From<Window> for NonZeroU8 {
+    fn from(window: Window) -> Self {
+        window.0
     }
 }
 
@@ -187,11 +194,11 @@ pub struct Call {
     state: State,
     params: Params,
     facilities: Facilities,
-    /// V(S), V(R), V(A), and V(L): the last N(R) we sent.
-    vs: u8,
-    vr: u8,
-    va: u8,
-    vl: u8,
+    /// What is out: V(A) to V(S) and the pieces between them.
+    window: Unacknowledged<Mod8, (Bytes, bool)>,
+    /// V(R), and V(L): the last N(R) we sent.
+    vr: Seq<Mod8>,
+    vl: Seq<Mod8>,
     ack_pending: bool,
     peer_busy: bool,
     own_busy: bool,
@@ -199,8 +206,6 @@ pub struct Call {
     rejects: u8,
     /// Data the window has not yet taken.
     outbox: VecDeque<(Bytes, bool)>,
-    /// Data sent and not yet acknowledged, oldest first.
-    unacked: VecDeque<(Bytes, bool)>,
     /// The session has said goodbye and the CLEAR REQUEST is waiting
     /// on what it wrote; see `goodbye`.
     goodbye: bool,
@@ -241,21 +246,21 @@ impl Call {
     }
 
     fn new(lci: Lci, facilities: Facilities, params: Params, state: State) -> Self {
+        let window =
+            Unacknowledged::new(Mod8, params.window.into()).expect("a window is one to seven");
         Self {
             lci,
             state,
             params,
             facilities,
-            vs: 0,
-            vr: 0,
-            va: 0,
-            vl: 0,
+            window,
+            vr: Seq::zero(Mod8),
+            vl: Seq::zero(Mod8),
             ack_pending: false,
             rejects: 0,
             peer_busy: false,
             own_busy: false,
             outbox: VecDeque::new(),
-            unacked: VecDeque::new(),
             goodbye: false,
         }
     }
@@ -321,7 +326,7 @@ impl Call {
 
     /// What the far end has yet to acknowledge, queued and sent alike.
     fn owed(&self) -> usize {
-        self.outbox.len() + self.unacked.len()
+        self.outbox.len() + usize::from(self.window.outstanding())
     }
 
     /// Refuse a deferred call, or clear one, for `cause`: CLEAR
@@ -338,7 +343,7 @@ impl Call {
             _ => {}
         }
         self.outbox.clear();
-        self.unacked.clear();
+        self.window.restart();
         self.goodbye = false;
         self.state = State::AwaitingClearConfirmation;
         out.transmit.push(self.packet(PacketBody::ClearRequest {
@@ -483,14 +488,14 @@ impl Call {
                 );
             }
             PacketBody::Rr { nr } | PacketBody::Rnr { nr } | PacketBody::Rej { nr } => {
-                if !self.valid_nr(*nr) {
-                    self.reset(out);
-                    return;
+                match self.window.acknowledge(*nr) {
+                    Err(_) => {
+                        self.reset(out);
+                        return;
+                    }
+                    Ok(0) => {}
+                    Ok(_) => self.rejects = 0,
                 }
-                if *nr != self.va {
-                    self.rejects = 0;
-                }
-                self.acked(*nr);
                 match &packet.body {
                     PacketBody::Rnr { .. } => self.peer_busy = true,
                     PacketBody::Rej { .. } => {
@@ -523,14 +528,13 @@ impl Call {
                 data,
             } => {
                 self.peer_busy = false;
-                if !self.valid_nr(*nr) {
+                if self.window.acknowledge(*nr).is_err() {
                     self.reset(out);
                     return;
                 }
-                self.acked(*nr);
                 if *ns == self.vr {
                     out.timers.idle = self.idle_start();
-                    self.vr = (self.vr + 1) % MODULUS;
+                    self.vr = self.vr.next();
                     out.tell(Indication::Data {
                         data: data.clone(),
                         qualified: *q,
@@ -539,7 +543,7 @@ impl Call {
                 }
                 // The window full is acknowledged now; else the
                 // acknowledgment waits for data to ride on.
-                if (self.vl + self.params.window.get()) % MODULUS == self.vr {
+                if self.vr.distance_from(self.vl) == self.params.window.get() {
                     self.enquiry_response(out);
                     out.timers.timer = Some(TimerChange::Stop);
                 } else {
@@ -558,7 +562,7 @@ impl Call {
         match self.state {
             State::AwaitingCallAccepted | State::AwaitingResetConfirmation => {
                 self.outbox.clear();
-                self.unacked.clear();
+                self.window.restart();
                 self.state = State::AwaitingClearConfirmation;
                 out.transmit.push(self.packet(PacketBody::ClearRequest {
                     cause: Cause::DteOriginated,
@@ -588,26 +592,28 @@ impl Call {
     /// Send from the outbox while the window has room and the far
     /// end is not busy (Linux rose_kick).
     fn kick(&mut self, out: &mut Effects) {
-        if self.state != State::DataTransfer || self.peer_busy || self.outbox.is_empty() {
+        if self.state != State::DataTransfer
+            || self.peer_busy
+            || self.outbox.is_empty()
+            || self.window.is_full()
+        {
             return;
         }
-        let end = (self.va + self.params.window.get()) % MODULUS;
-        if self.vs == end {
-            return;
-        }
-        while self.vs != end {
-            let Some((data, qualified)) = self.outbox.pop_front() else {
-                break;
+        while let Some((data, qualified)) = self.outbox.pop_front() {
+            let ns = match self.window.send((data.clone(), qualified)) {
+                Ok(ns) => ns,
+                Err((data, qualified)) => {
+                    self.outbox.push_front((data, qualified));
+                    break;
+                }
             };
             out.transmit.push(self.packet(PacketBody::Data {
-                ns: self.vs,
+                ns,
                 nr: self.vr,
                 q: qualified,
                 more: false,
-                data: data.clone(),
+                data,
             }));
-            self.unacked.push_back((data, qualified));
-            self.vs = (self.vs + 1) % MODULUS;
         }
         out.timers.idle = self.idle_start();
         self.vl = self.vr;
@@ -629,25 +635,12 @@ impl Call {
         self.ack_pending = false;
     }
 
-    /// Whether `nr` acknowledges something between V(A) and V(S).
-    fn valid_nr(&self, nr: u8) -> bool {
-        nr.wrapping_sub(self.va) % MODULUS <= self.vs.wrapping_sub(self.va) % MODULUS
-    }
-
-    /// Everything up to `nr` is acknowledged (rose_frames_acked).
-    fn acked(&mut self, nr: u8) {
-        while self.va != nr && self.unacked.pop_front().is_some() {
-            self.va = (self.va + 1) % MODULUS;
-        }
-    }
-
     /// What was sent and not acknowledged goes again from V(A)
     /// (rose_requeue_frames).
     fn requeue(&mut self) {
-        while let Some(piece) = self.unacked.pop_back() {
-            self.outbox.push_front(piece);
-        }
-        self.vs = self.va;
+        let mut again = self.window.withdraw();
+        again.append(&mut self.outbox);
+        self.outbox = again;
     }
 
     /// An N(R) that acknowledges nothing: RESET REQUEST, T2.
@@ -681,7 +674,7 @@ impl Call {
     fn end(&mut self, out: &mut Effects, why: Closed) {
         self.state = State::Ready;
         self.outbox.clear();
-        self.unacked.clear();
+        self.window.restart();
         out.timers.timer = Some(TimerChange::Stop);
         out.timers.idle = Some(TimerChange::Stop);
         out.tell(Indication::Closed(why));
@@ -689,10 +682,9 @@ impl Call {
 
     fn zero(&mut self) {
         self.rejects = 0;
-        self.vs = 0;
-        self.vr = 0;
-        self.va = 0;
-        self.vl = 0;
+        self.window.restart();
+        self.vr = Seq::zero(Mod8);
+        self.vl = Seq::zero(Mod8);
         self.ack_pending = false;
         self.peer_busy = false;
         self.own_busy = false;
@@ -714,6 +706,10 @@ impl Call {
 mod tests {
     use super::*;
     use crate::rose::address::RoseAddress;
+
+    fn seq(value: u8) -> Seq<Mod8> {
+        Seq::at(value).unwrap()
+    }
     use crate::rose::facility::Party;
     use crate::station;
 
@@ -799,8 +795,8 @@ mod tests {
         assert_eq!(
             sent.transmit[0].body,
             PacketBody::Data {
-                ns: 0,
-                nr: 0,
+                ns: seq(0),
+                nr: seq(0),
                 q: false,
                 more: false,
                 data: Bytes::from_static(b"hello")
@@ -824,8 +820,8 @@ mod tests {
         assert_eq!(
             reply.transmit[0].body,
             PacketBody::Data {
-                ns: 0,
-                nr: 1,
+                ns: seq(0),
+                nr: seq(1),
                 q: false,
                 more: false,
                 data: Bytes::from_static(b"hi")
@@ -838,13 +834,13 @@ mod tests {
         );
         let heard = deliver(&reply, &mut a);
         assert_eq!(heard.indications.len(), 1);
-        assert_eq!(a.va, 1, "hello is acknowledged");
+        assert_eq!(a.window.va().value(), 1, "hello is acknowledged");
 
         // The hold-back runs out at A: RR goes.
         let ack = a.timer_expired();
-        assert_eq!(ack.transmit[0].body, PacketBody::Rr { nr: 1 });
+        assert_eq!(ack.transmit[0].body, PacketBody::Rr { nr: seq(1) });
         let _ = deliver(&ack, &mut b);
-        assert_eq!(b.va, 1);
+        assert_eq!(b.window.va().value(), 1);
 
         // A clears; B confirms and is told; A is told on the confirmation.
         let clearing = a.clear(Cause::DteOriginated, 0);
@@ -875,7 +871,7 @@ mod tests {
         let sent = a.send(Bytes::from_static(b"73"), false);
         assert!(matches!(
             sent.transmit[0].body,
-            PacketBody::Data { ns: 0, .. }
+            PacketBody::Data { ns, .. } if ns.value() == 0
         ));
         let heard = deliver(&sent, &mut b);
         assert_eq!(
@@ -902,7 +898,7 @@ mod tests {
 
         // The acknowledgment arrives and the clear goes on it.
         let ack = b.timer_expired();
-        assert_eq!(ack.transmit[0].body, PacketBody::Rr { nr: 1 });
+        assert_eq!(ack.transmit[0].body, PacketBody::Rr { nr: seq(1) });
         let clearing = deliver(&ack, &mut a);
         assert_eq!(
             clearing.transmit[0].body,
@@ -942,7 +938,7 @@ mod tests {
         let _ = a.send(Bytes::from_static(b"two"), false);
         let reject = Packet {
             lci: lci(1),
-            body: PacketBody::Rej { nr: 0 },
+            body: PacketBody::Rej { nr: seq(0) },
         };
         for _ in 0..MODULUS {
             let out = a.on_packet(&reject);
@@ -976,13 +972,13 @@ mod tests {
         // is full on one packet, so the acknowledgment goes at once
         // rather than waiting for data to ride on.
         let ack = deliver(&first, &mut b);
-        assert_eq!(ack.transmit[0].body, PacketBody::Rr { nr: 1 });
+        assert_eq!(ack.transmit[0].body, PacketBody::Rr { nr: seq(1) });
         let next = deliver(&ack, &mut a);
         assert_eq!(
             next.transmit[0].body,
             PacketBody::Data {
-                ns: 1,
-                nr: 0,
+                ns: seq(1),
+                nr: seq(0),
                 q: false,
                 more: false,
                 data: Bytes::from_static(b"two")
@@ -1040,11 +1036,11 @@ mod tests {
         let heard = deliver(&all, &mut b);
         assert_eq!(
             heard.transmit.last().unwrap().body,
-            PacketBody::Rr { nr: 7 },
+            PacketBody::Rr { nr: seq(7) },
             "the window full is acknowledged at once"
         );
         let busy = b.room(false);
-        assert_eq!(busy.transmit[0].body, PacketBody::Rnr { nr: 7 });
+        assert_eq!(busy.transmit[0].body, PacketBody::Rnr { nr: seq(7) });
         let heard = deliver(&busy, &mut a);
         assert!(
             heard.transmit.is_empty(),
@@ -1052,7 +1048,7 @@ mod tests {
         );
         let _ = deliver(&heard, &mut b);
         let free = b.room(true);
-        assert_eq!(free.transmit[0].body, PacketBody::Rr { nr: 7 });
+        assert_eq!(free.transmit[0].body, PacketBody::Rr { nr: seq(7) });
         let heard = deliver(&free, &mut a);
         assert_eq!(heard.transmit.len(), 2, "the rest goes");
         assert_eq!(a.queued(), 0);
@@ -1064,8 +1060,8 @@ mod tests {
         let ahead = Packet {
             lci: lci(1),
             body: PacketBody::Data {
-                ns: 3,
-                nr: 0,
+                ns: seq(3),
+                nr: seq(0),
                 q: false,
                 more: false,
                 data: Bytes::from_static(b"x"),
@@ -1073,13 +1069,13 @@ mod tests {
         };
         let out = b.on_packet(&ahead);
         assert!(out.indications.is_empty());
-        assert_eq!(b.vr, 0);
+        assert_eq!(b.vr.value(), 0);
 
         // An N(R) that acknowledges nothing A sent: reset, confirmed by
         // B, and both are back at zero.
         let bad = Packet {
             lci: lci(1),
-            body: PacketBody::Rr { nr: 5 },
+            body: PacketBody::Rr { nr: seq(5) },
         };
         let resetting = a.on_packet(&bad);
         assert_eq!(a.state(), State::AwaitingResetConfirmation);
@@ -1095,7 +1091,10 @@ mod tests {
         assert_eq!(confirmed.transmit[0].body, PacketBody::ResetConfirmation);
         let _ = deliver(&confirmed, &mut a);
         assert_eq!(a.state(), State::DataTransfer);
-        assert_eq!((a.vs, a.vr, a.va), (0, 0, 0));
+        assert_eq!(
+            (a.window.vs().value(), a.vr.value(), a.window.va().value()),
+            (0, 0, 0)
+        );
     }
 
     #[test]
@@ -1125,7 +1124,7 @@ mod tests {
         let taken = b.accept();
         assert_eq!(taken.transmit[0].body, PacketBody::CallAccepted);
         assert!(
-            matches!(taken.transmit[1].body, PacketBody::Data { ns: 0, .. }),
+            matches!(taken.transmit[1].body, PacketBody::Data { ns, .. } if ns.value() == 0),
             "what waited goes with the acceptance"
         );
         assert_eq!(b.state(), State::DataTransfer);

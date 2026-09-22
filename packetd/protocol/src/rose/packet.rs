@@ -11,6 +11,7 @@ use bytes::Bytes;
 use std::fmt;
 
 use super::address::RoseAddress;
+use crate::seq::{Mod8, Seq};
 
 // Wire constants (from Linux kernel include/net/rose.h).
 const GFI: u8 = 0x10;
@@ -38,6 +39,11 @@ const NR_MASK: u8 = 0xE0; // bits 7-5
 const NS_MASK: u8 = 0x0E; // bits 3-1
 const NR_SHIFT: u8 = 5;
 const NS_SHIFT: u8 = 1;
+
+/// A three-bit field is a number modulo 8.
+fn three_bits(value: u8) -> Seq<Mod8> {
+    Seq::at(value).expect("three bits are a number modulo 8")
+}
 const Q_BIT: u8 = 0x80; // Qualified data (in GFI byte)
 const D_BIT: u8 = 0x40; // Delivery confirmation (in GFI byte), not done here
 const MODULO_128: u8 = 0x20; // Sequence numbering bits 5-4 = 10, not done here
@@ -185,9 +191,9 @@ pub enum PacketBody {
     /// Data packet with sequence numbers.
     Data {
         /// Send sequence number N(S), 0–7.
-        ns: u8,
+        ns: Seq<Mod8>,
         /// Receive sequence number N(R), 0–7.
-        nr: u8,
+        nr: Seq<Mod8>,
         /// Qualified data flag.
         q: bool,
         /// More data flag.
@@ -196,11 +202,11 @@ pub enum PacketBody {
         data: Bytes,
     },
     /// Receiver Ready.
-    Rr { nr: u8 },
+    Rr { nr: Seq<Mod8> },
     /// Receiver Not Ready.
-    Rnr { nr: u8 },
+    Rnr { nr: Seq<Mod8> },
     /// Reject: send again from N(R).
-    Rej { nr: u8 },
+    Rej { nr: Seq<Mod8> },
     /// Diagnostic packet (LCI=0).
     Diagnostic { code: u8 },
 }
@@ -350,8 +356,8 @@ impl Packet {
 
             b if b & 0x01 == 0 => {
                 // Data packet: bit 0 = 0.
-                let nr = (b & NR_MASK) >> NR_SHIFT;
-                let ns = (b & NS_MASK) >> NS_SHIFT;
+                let nr = three_bits((b & NR_MASK) >> NR_SHIFT);
+                let ns = three_bits((b & NS_MASK) >> NS_SHIFT);
                 let more = b & M_BIT != 0;
                 let payload = if data.len() > 3 {
                     Bytes::copy_from_slice(&data[3..])
@@ -368,17 +374,17 @@ impl Packet {
             }
 
             b if b & 0x1F == RR => {
-                let nr = (b & NR_MASK) >> NR_SHIFT;
+                let nr = three_bits((b & NR_MASK) >> NR_SHIFT);
                 PacketBody::Rr { nr }
             }
 
             b if b & 0x1F == RNR => {
-                let nr = (b & NR_MASK) >> NR_SHIFT;
+                let nr = three_bits((b & NR_MASK) >> NR_SHIFT);
                 PacketBody::Rnr { nr }
             }
 
             b if b & 0x1F == REJ => {
-                let nr = (b & NR_MASK) >> NR_SHIFT;
+                let nr = three_bits((b & NR_MASK) >> NR_SHIFT);
                 PacketBody::Rej { nr }
             }
 
@@ -432,12 +438,16 @@ impl Packet {
             PacketBody::Data {
                 ns, nr, more, data, ..
             } => {
-                out.push((nr << NR_SHIFT) | (ns << NS_SHIFT) | if *more { M_BIT } else { 0 });
+                out.push(
+                    (nr.value() << NR_SHIFT)
+                        | (ns.value() << NS_SHIFT)
+                        | if *more { M_BIT } else { 0 },
+                );
                 out.extend_from_slice(data);
             }
-            PacketBody::Rr { nr } => out.push((nr << NR_SHIFT) | RR),
-            PacketBody::Rnr { nr } => out.push((nr << NR_SHIFT) | RNR),
-            PacketBody::Rej { nr } => out.push((nr << NR_SHIFT) | REJ),
+            PacketBody::Rr { nr } => out.push((nr.value() << NR_SHIFT) | RR),
+            PacketBody::Rnr { nr } => out.push((nr.value() << NR_SHIFT) | RNR),
+            PacketBody::Rej { nr } => out.push((nr.value() << NR_SHIFT) | REJ),
         }
 
         out
@@ -447,6 +457,10 @@ impl Packet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn seq(value: u8) -> Seq<Mod8> {
+        Seq::at(value).unwrap()
+    }
 
     #[test]
     fn lci_12_bit() {
@@ -522,7 +536,7 @@ mod tests {
             },
             Packet {
                 lci: Lci::try_from(7).unwrap(),
-                body: PacketBody::Rej { nr: 6 },
+                body: PacketBody::Rej { nr: seq(6) },
             },
         ] {
             let encoded = pkt.encode();
@@ -542,7 +556,7 @@ mod tests {
         assert_eq!(
             Packet {
                 lci: Lci::try_from(7).unwrap(),
-                body: PacketBody::Rej { nr: 6 }
+                body: PacketBody::Rej { nr: seq(6) }
             }
             .encode(),
             vec![0x10, 0x07, 0xC9]
@@ -609,8 +623,8 @@ mod tests {
                 more,
                 data,
             } => {
-                assert_eq!(*ns, 2);
-                assert_eq!(*nr, 3);
+                assert_eq!(*ns, seq(2));
+                assert_eq!(*nr, seq(3));
                 assert!(!q);
                 assert!(!more);
                 assert_eq!(&data[..], b"Hi");
@@ -629,8 +643,8 @@ mod tests {
             PacketBody::Data {
                 ns, nr, q, more, ..
             } => {
-                assert_eq!(*ns, 0);
-                assert_eq!(*nr, 1);
+                assert_eq!(*ns, seq(0));
+                assert_eq!(*nr, seq(1));
                 assert!(q);
                 assert!(more);
             }
@@ -643,7 +657,7 @@ mod tests {
         // N(R)=5: type = (5<<5) | 0x01 = 0xA1
         let data = [0x10, 0x01, 0xA1];
         let pkt = Packet::parse(&data).unwrap();
-        assert_eq!(pkt.body, PacketBody::Rr { nr: 5 });
+        assert_eq!(pkt.body, PacketBody::Rr { nr: seq(5) });
     }
 
     #[test]
@@ -651,7 +665,7 @@ mod tests {
         // N(R)=7: type = (7<<5) | 0x05 = 0xE5
         let data = [0x10, 0x01, 0xE5];
         let pkt = Packet::parse(&data).unwrap();
-        assert_eq!(pkt.body, PacketBody::Rnr { nr: 7 });
+        assert_eq!(pkt.body, PacketBody::Rnr { nr: seq(7) });
     }
 
     #[test]
@@ -711,8 +725,8 @@ mod tests {
         let pkt = Packet {
             lci: Lci::try_from(1).unwrap(),
             body: PacketBody::Data {
-                ns: 3,
-                nr: 5,
+                ns: seq(3),
+                nr: seq(5),
                 q: false,
                 more: false,
                 data: Bytes::from_static(b"hello"),
@@ -778,7 +792,7 @@ mod tests {
     fn encode_roundtrip_rr() {
         let pkt = Packet {
             lci: Lci::try_from(7).unwrap(),
-            body: PacketBody::Rr { nr: 6 },
+            body: PacketBody::Rr { nr: seq(6) },
         };
         let encoded = pkt.encode();
         let parsed = Packet::parse(&encoded).unwrap();
