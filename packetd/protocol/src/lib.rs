@@ -12,6 +12,7 @@ pub mod arngll;
 pub mod ax25;
 pub mod netrom;
 pub mod rose;
+pub mod seq;
 
 pub mod fcs;
 pub mod hamaddr;

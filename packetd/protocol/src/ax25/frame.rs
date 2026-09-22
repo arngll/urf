@@ -11,8 +11,6 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
-use std::fmt;
-
 use bitfield_struct::bitfield;
 
 use bytes::Bytes;
@@ -148,78 +146,13 @@ impl PollFinal {
 /// An AX.25 sequence number, composed with its modulus.
 ///
 /// The modulus determines the valid range and wrapping behavior:
-/// - Mod-8: values 0–7, used in single-byte control fields (v2.0).
-/// - Mod-128: values 0–127, used in two-byte control fields (v2.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Seq {
-    pub(crate) value: u8,
-    pub(crate) modulus: Modulus,
-}
+/// - Mod-8: values 0-7, used in single-byte control fields (v2.0).
+/// - Mod-128: values 0-127, used in two-byte control fields (v2.2).
+pub type Seq = crate::seq::Seq<Modulus>;
 
-impl Seq {
-    /// Create a sequence number, returning `None` if the value exceeds
-    /// the modulus range.
-    pub fn new(value: u8, modulus: Modulus) -> Option<Self> {
-        (value < modulus.value()).then_some(Self { value, modulus })
-    }
-
-    /// Zero for the given modulus.
-    pub fn zero(modulus: Modulus) -> Self {
-        Self { value: 0, modulus }
-    }
-
-    /// The raw numeric value.
-    pub fn value(self) -> u8 {
-        self.value
-    }
-
-    /// The modulus this sequence number belongs to.
-    pub fn modulus(self) -> Modulus {
-        self.modulus
-    }
-
-    /// Increment by 1, wrapping at the modulus.
-    pub fn next(self) -> Self {
-        self.advance(1)
-    }
-
-    /// Advance by `n`, wrapping at the modulus.
-    pub fn advance(self, n: u8) -> Self {
-        Self {
-            value: ((self.value as u16 + n as u16) % self.modulus.value() as u16) as u8,
-            modulus: self.modulus,
-        }
-    }
-
-    /// Modular distance from `other` to `self`: `(self - other) mod m`.
-    pub fn distance_from(self, other: Seq) -> u8 {
-        debug_assert_eq!(self.modulus, other.modulus);
-        let m = self.modulus.value();
-        (self.value + m - other.value) % m
-    }
-
-    /// Check whether `self` (as N(R)) satisfies `va <= self <= vs` in
-    /// modular sequence space.
-    ///
-    /// This is the validity check for received N(R) values per AX.25
-    /// section 4.3.3.3: "V(A) <= N(R) <= V(S)".
-    pub fn in_window(self, va: Seq, vs: Seq) -> bool {
-        debug_assert_eq!(self.modulus, va.modulus);
-        debug_assert_eq!(self.modulus, vs.modulus);
-        let m = self.modulus.value() as u16;
-        let nr = self.value as u16;
-        let a = va.value as u16;
-        let s = vs.value as u16;
-        // Normalize to va=0 so the comparison becomes 0 <= nr' <= vs'.
-        let nr_norm = (nr + m - a) % m;
-        let vs_norm = (s + m - a) % m;
-        nr_norm <= vs_norm
-    }
-}
-
-impl fmt::Display for Seq {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.value)
+impl crate::seq::Modulo for Modulus {
+    fn count(self) -> u16 {
+        u16::from(self.value())
     }
 }
 
