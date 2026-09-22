@@ -385,11 +385,8 @@ fn collect_queued_outbound(
                 })
                 .collect();
 
-            let from_email = format!(
-                "{}@{}",
-                header.from.to_ascii_lowercase(),
-                config.my_domain.as_deref().unwrap_or("noded.local")
-            );
+            let domain = config.my_domain.as_deref().unwrap_or("noded.local");
+            let from_email = format!("{}@{domain}", header.from.to_ascii_lowercase());
 
             entries.push(IspOutbound {
                 msg_id: header.id,
@@ -399,6 +396,8 @@ fn collect_queued_outbound(
                     subject: header.subject.clone(),
                     body,
                     attachments,
+                    message_id: format!("{}.{}@{domain}", header.id, header.created.as_second()),
+                    date: header.created,
                 },
             });
         }
@@ -512,18 +511,7 @@ fn resolve_outbound_email(
     to.contains('@').then(|| to.to_string())
 }
 
-/// Extract a callsign or identifier from an email From: header.
-///
-/// Handles formats like "N7LEM <n7lem@ampr.org>" or "n7lem@ampr.org".
 fn extract_callsign_from_email(from: &str) -> String {
-    // Check for "Name <email>" format
-    if let Some(lt) = from.find('<')
-        && let Some(gt) = from.find('>')
-    {
-        let email = &from[lt + 1..gt];
-        return email.split('@').next().unwrap_or(email).to_ascii_uppercase();
-    }
-    // Plain email address
     from.split('@').next().unwrap_or(from).to_ascii_uppercase()
 }
 
@@ -742,6 +730,8 @@ mod tests {
                 subject: "over tls".into(),
                 body: "hello".into(),
                 attachments: Vec::new(),
+                message_id: "1.1700000000@example.com".into(),
+                date: jiff::Timestamp::constant(1_700_000_000, 0),
             },
         };
 
@@ -807,11 +797,6 @@ mod tests {
     }
 
     #[test]
-    fn extract_callsign_angle_bracket() {
-        assert_eq!(extract_callsign_from_email("John Doe <n7lem@ampr.org>"), "N7LEM");
-    }
-
-    #[test]
     fn extract_callsign_plain_call() {
         assert_eq!(extract_callsign_from_email("N7LEM"), "N7LEM");
     }
@@ -821,7 +806,6 @@ mod tests {
             from: from.into(),
             to: "n7lem@ampr.org".into(),
             subject: subject.into(),
-            date: String::new(),
             body: body.into(),
             attachments: Vec::new(),
         }

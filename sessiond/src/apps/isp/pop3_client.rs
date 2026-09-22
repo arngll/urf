@@ -6,7 +6,7 @@
 //! and executes the returned [`Action`] values (send commands, process
 //! received emails, close socket).
 
-use super::mime;
+use mail_parser::{Address, MessageParser, MimeHeaders};
 
 /// POP3 client states.
 #[derive(Debug, PartialEq)]
@@ -38,9 +38,41 @@ pub struct ReceivedEmail {
     pub from: String,
     pub to: String,
     pub subject: String,
-    pub date: String,
     pub body: String,
     pub attachments: Vec<(String, Vec<u8>)>,
+}
+
+impl ReceivedEmail {
+    fn parse(raw: &str) -> Self {
+        let Some(message) = MessageParser::default().parse(raw) else {
+            return Self {
+                from: String::new(),
+                to: String::new(),
+                subject: String::new(),
+                body: raw.replace("\r\n", "\n"),
+                attachments: Vec::new(),
+            };
+        };
+        let address = |address: Option<&Address>| {
+            address
+                .and_then(Address::first)
+                .and_then(|addr| addr.address())
+                .unwrap_or_default()
+                .to_string()
+        };
+        Self {
+            from: address(message.from()),
+            to: address(message.to()),
+            subject: message.subject().unwrap_or_default().to_string(),
+            body: message.body_text(0).map(|text| text.replace("\r\n", "\n")).unwrap_or_default(),
+            attachments: message
+                .attachments()
+                .filter_map(|part| {
+                    part.attachment_name().map(|name| (name.to_string(), part.contents().to_vec()))
+                })
+                .collect(),
+        }
+    }
 }
 
 /// POP3 client state machine.
@@ -179,7 +211,7 @@ impl Client {
     fn collect_body_line(&mut self, line: &str) -> Vec<Action> {
         if line == "." {
             // End of message
-            let email = self.parse_collected_body();
+            let email = ReceivedEmail::parse(&self.body_lines.join("\r\n"));
             let mut actions = vec![Action::MessageReceived(email)];
 
             self.state = State::WaitDele;
@@ -208,72 +240,6 @@ impl Client {
             actions.push(Action::Send("QUIT\r\n".into()));
             actions.push(Action::Close);
         }
-    }
-
-    /// Parse the collected body lines into a `ReceivedEmail`.
-    fn parse_collected_body(&self) -> ReceivedEmail {
-        let mut from = String::new();
-        let mut to = String::new();
-        let mut subject = String::new();
-        let mut date = String::new();
-        let mut content_type = String::new();
-        let mut boundary = String::new();
-        let mut in_headers = true;
-        let mut body_lines = Vec::new();
-
-        for line in &self.body_lines {
-            if in_headers {
-                if line.is_empty() {
-                    in_headers = false;
-                    continue;
-                }
-                let lower = line.to_ascii_lowercase();
-                if lower.starts_with("from:") {
-                    from = line[5..].trim().to_string();
-                } else if lower.starts_with("to:") {
-                    to = line[3..].trim().to_string();
-                } else if lower.starts_with("subject:") {
-                    subject = line[8..].trim().to_string();
-                } else if lower.starts_with("date:") {
-                    date = line[5..].trim().to_string();
-                } else if lower.starts_with("content-type:") {
-                    content_type = line[13..].trim().to_string();
-                    if let Some(bp) = lower.find("boundary=") {
-                        let rest = &line[bp + 9..];
-                        boundary = rest
-                            .trim_matches('"')
-                            .trim_matches('\'')
-                            .split(';')
-                            .next()
-                            .unwrap_or("")
-                            .trim_matches('"')
-                            .to_string();
-                    }
-                }
-            } else {
-                body_lines.push(line.as_str());
-            }
-        }
-
-        let body_text = body_lines.join("\n");
-
-        let mut attachments = Vec::new();
-        let body = if !boundary.is_empty() && content_type.contains("multipart") {
-            let parts = mime::decode_multipart(&body_text, &boundary);
-            let mut text_body = String::new();
-            for part in parts {
-                if part.content_type.starts_with("text/") && part.filename.is_none() {
-                    text_body = String::from_utf8_lossy(&part.data).to_string();
-                } else if let Some(filename) = part.filename {
-                    attachments.push((filename, part.data));
-                }
-            }
-            text_body
-        } else {
-            body_text
-        };
-
-        ReceivedEmail { from, to, subject, date, body, attachments }
     }
 }
 
@@ -457,14 +423,16 @@ mod tests {
         c.process_line("AQID");
         c.process_line("--BOUND--");
         let actions = c.process_line(".");
-        for a in &actions {
-            if let Action::MessageReceived(e) = a {
-                assert_eq!(e.body.trim(), "text body");
-                assert_eq!(e.attachments.len(), 1);
-                assert_eq!(e.attachments[0].0, "file.bin");
-                assert_eq!(e.attachments[0].1, vec![1, 2, 3]);
-            }
-        }
+        assert_eq!(
+            actions[0],
+            Action::MessageReceived(ReceivedEmail {
+                from: "a@b.com".into(),
+                to: String::new(),
+                subject: "MIME test".into(),
+                body: "text body".into(),
+                attachments: vec![("file.bin".into(), vec![1, 2, 3])],
+            })
+        );
     }
 
     #[test]

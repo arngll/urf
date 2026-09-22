@@ -5,7 +5,9 @@
 //! Pure state machine: no I/O. The caller feeds response lines from the server
 //! and executes the returned [`Action`] values (send data, close socket).
 
-use super::mime;
+use jiff::Timestamp;
+use mail_builder::MessageBuilder;
+
 use crate::types::config::{Credentials, Security, SmtpAccount};
 
 /// SMTP client states.
@@ -40,6 +42,8 @@ pub struct OutboundEmail {
     pub subject: String,
     pub body: String,
     pub attachments: Vec<(String, Vec<u8>)>,
+    pub message_id: String,
+    pub date: Timestamp,
 }
 
 /// SMTP client state machine.
@@ -204,23 +208,18 @@ impl Client {
     /// Build the full RFC 822 message body with dot-stuffing and final dot.
     fn build_message_body(&self) -> String {
         let email = &self.email;
-        let mut body = String::new();
-
-        body.push_str(&format!("From: {}\r\n", email.from));
-        body.push_str(&format!("To: {}\r\n", email.to));
-        body.push_str(&format!("Subject: {}\r\n", email.subject));
-
-        if email.attachments.is_empty() {
-            body.push_str("Content-Type: text/plain; charset=UTF-8\r\n\r\n");
-            body.push_str(&email.body);
-        } else {
-            let (boundary, mime_body) = mime::encode_multipart(&email.body, &email.attachments);
-            body.push_str(&format!(
-                "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n"
-            ));
-            body.push_str(&mime_body);
+        let mut message = MessageBuilder::new()
+            .message_id(email.message_id.as_str())
+            .date(email.date.as_second())
+            .from(email.from.as_str())
+            .to(email.to.as_str())
+            .subject(email.subject.as_str())
+            .text_body(email.body.as_str());
+        for (name, data) in &email.attachments {
+            let content_type = mime_guess::from_path(name).first_or_octet_stream().to_string();
+            message = message.attachment(content_type, name.as_str(), data.as_slice());
         }
-
+        let body = message.write_to_string().expect("mail-builder writes UTF-8");
         crate::mail::wire::dot_stuffed(&body)
     }
 }
@@ -249,13 +248,41 @@ mod tests {
     }
 
     fn make_email() -> OutboundEmail {
+        email("Test", "Hello", Vec::new())
+    }
+
+    fn email(subject: &str, body: &str, attachments: Vec<(String, Vec<u8>)>) -> OutboundEmail {
         OutboundEmail {
             from: "bbs@example.com".into(),
             to: "user@example.com".into(),
-            subject: "Test".into(),
-            body: "Hello".into(),
-            attachments: Vec::new(),
+            subject: subject.into(),
+            body: body.into(),
+            attachments,
+            message_id: "42.1700000000@noded.local".into(),
+            date: Timestamp::constant(1_700_000_000, 0),
         }
+    }
+
+    fn data_sent(c: &mut Client) -> String {
+        c.process_line("220 OK");
+        c.process_line("250 OK");
+        c.process_line("334 user");
+        c.process_line("334 pass");
+        c.process_line("235 OK");
+        c.process_line("250 OK");
+        c.process_line("250 OK");
+        let actions = c.process_line("354 Go");
+        let Action::Send(s) = &actions[0] else { panic!("expected Send, got {:?}", actions[0]) };
+        s.clone()
+    }
+
+    #[test]
+    fn a_plain_message_is_sent_with_its_id_date_addresses_subject_and_body() {
+        let mut c = Client::new(make_smtp(), make_account(), make_email());
+        assert_eq!(
+            data_sent(&mut c),
+            "Message-ID: <42.1700000000@noded.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHello\r\n.\r\n"
+        );
     }
 
     fn make_client() -> Client {
@@ -386,13 +413,7 @@ mod tests {
         let mut c = Client::new(
             make_smtp(),
             make_account(),
-            OutboundEmail {
-                from: "a@b.com".into(),
-                to: "c@d.com".into(),
-                subject: "dots".into(),
-                body: ".leading dot\nnormal line".into(),
-                attachments: Vec::new(),
-            },
+            email("dots", ".leading dot\nnormal line", Vec::new()),
         );
         c.process_line("220 OK");
         c.process_line("250 OK");
@@ -407,47 +428,40 @@ mod tests {
     }
 
     #[test]
-    fn with_attachment() {
+    fn an_attachment_is_sent_as_a_named_mime_part_the_receiver_can_decode() {
         let mut c = Client::new(
             make_smtp(),
             make_account(),
-            OutboundEmail {
-                from: "a@b.com".into(),
-                to: "c@d.com".into(),
-                subject: "att".into(),
-                body: "see attached".into(),
-                attachments: vec![("file.bin".into(), vec![1, 2, 3])],
-            },
+            email("att", "see attached", vec![("file.bin".into(), vec![1, 2, 3])]),
         );
-        c.process_line("220 OK");
-        c.process_line("250 OK");
-        c.process_line("334 user");
-        c.process_line("334 pass");
-        c.process_line("235 OK");
-        c.process_line("250 OK");
-        c.process_line("250 OK");
-        let actions = c.process_line("354 Go");
-        let Action::Send(s) = &actions[0] else { panic!("expected Send, got {:?}", actions[0]) };
-        assert!(s.contains("multipart/mixed"));
-        assert!(s.contains("file.bin"));
-        assert!(s.contains("base64"));
+        let sent = data_sent(&mut c);
+        let raw = sent.strip_suffix("\r\n.\r\n").unwrap_or(&sent);
+        let message = mail_parser::MessageParser::default().parse(raw).unwrap();
+        use mail_parser::MimeHeaders;
+        assert_eq!(message.subject(), Some("att"));
+        assert_eq!(message.body_text(0).as_deref(), Some("see attached"));
+        let attachments: Vec<(String, String, Vec<u8>)> = message
+            .attachments()
+            .map(|part| {
+                let content_type = part.content_type().unwrap();
+                (
+                    part.attachment_name().unwrap().to_string(),
+                    format!("{}/{}", content_type.ctype(), content_type.subtype().unwrap_or("")),
+                    part.contents().to_vec(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            attachments,
+            [("file.bin".to_string(), "application/octet-stream".to_string(), vec![1, 2, 3])]
+        );
     }
 
     #[test]
     fn default_ehlo_name() {
         let mut smtp = make_smtp();
         smtp.ehlo_name = None;
-        let mut c = Client::new(
-            smtp,
-            make_account(),
-            OutboundEmail {
-                from: "a@b.com".into(),
-                to: "c@d.com".into(),
-                subject: "t".into(),
-                body: "b".into(),
-                attachments: Vec::new(),
-            },
-        );
+        let mut c = Client::new(smtp, make_account(), make_email());
         let actions = c.process_line("220 OK");
         let Action::Send(s) = &actions[0] else { panic!("expected Send, got {:?}", actions[0]) };
         assert!(s.contains("noded"));
