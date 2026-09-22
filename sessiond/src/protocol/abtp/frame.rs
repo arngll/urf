@@ -17,10 +17,6 @@
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
-use winnow::Parser;
-use winnow::binary::{be_u8, be_u16};
-use winnow::error::ContextError;
-use winnow::token::rest;
 
 use crate::types::abtp::Key;
 
@@ -167,6 +163,52 @@ pub struct FrameHeader {
     pub retx_index: u16,
 }
 
+impl FrameHeader {
+    fn bytes(&self, payload_len: u16) -> [u8; HEADER_LEN] {
+        let [seq_hi, seq_lo] = self.seq.to_be_bytes();
+        let [retx_hi, retx_lo] = self.retx_index.to_be_bytes();
+        let [len_hi, len_lo] = payload_len.to_be_bytes();
+        [
+            self.kind.bits(),
+            PROTOCOL_VERSION,
+            self.direction as u8,
+            self.transfer_type as u8,
+            seq_hi,
+            seq_lo,
+            retx_hi,
+            retx_lo,
+            len_hi,
+            len_lo,
+        ]
+    }
+
+    fn parse(head: &[u8; HEADER_LEN]) -> Result<(Self, u16), FrameError> {
+        let [
+            flags,
+            version,
+            direction,
+            transfer_type,
+            seq_hi,
+            seq_lo,
+            retx_hi,
+            retx_lo,
+            len_hi,
+            len_lo,
+        ] = *head;
+        if version != PROTOCOL_VERSION {
+            return Err(FrameError::UnsupportedVersion(version));
+        }
+        let header = Self {
+            kind: Kind::parse(flags)?,
+            direction: Direction::try_from(direction)?,
+            transfer_type: TransferType::try_from(transfer_type)?,
+            seq: u16::from_be_bytes([seq_hi, seq_lo]),
+            retx_index: u16::from_be_bytes([retx_hi, retx_lo]),
+        };
+        Ok((header, u16::from_be_bytes([len_hi, len_lo])))
+    }
+}
+
 /// A complete parsed ABTP frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
@@ -241,13 +283,7 @@ impl Frame {
         let mut buf = Vec::with_capacity(total_len);
 
         // Header
-        buf.push(self.header.kind.bits());
-        buf.push(PROTOCOL_VERSION);
-        buf.push(self.header.direction as u8);
-        buf.push(self.header.transfer_type as u8);
-        buf.extend_from_slice(&self.header.seq.to_be_bytes());
-        buf.extend_from_slice(&self.header.retx_index.to_be_bytes());
-        buf.extend_from_slice(&(payload_len as u16).to_be_bytes());
+        buf.extend_from_slice(&self.header.bytes(payload_len as u16));
 
         // Payload
         buf.extend_from_slice(&self.payload);
@@ -264,50 +300,23 @@ impl Frame {
     /// Verifies the HMAC-SHA256 tag using the provided session key.
     /// Returns an error if the frame is malformed or the HMAC does not match.
     pub fn decode(data: &[u8], session_key: &Key) -> Result<Self, FrameError> {
-        let min_len = HEADER_LEN + HMAC_TAG_LEN;
-        if data.len() < min_len {
+        let Some((frame_data, tag)) = data.split_last_chunk::<HMAC_TAG_LEN>() else {
             return Err(FrameError::TooShort(data.len()));
-        }
-
-        // Split off the HMAC tag.
-        let (frame_data, tag) = data.split_at(data.len() - HMAC_TAG_LEN);
-
-        // Verify HMAC.
-        let expected_tag = compute_hmac(session_key, frame_data);
-        if expected_tag != tag {
+        };
+        let Some((head, payload)) = frame_data.split_first_chunk::<HEADER_LEN>() else {
+            return Err(FrameError::TooShort(data.len()));
+        };
+        if compute_hmac(session_key, frame_data) != *tag {
             return Err(FrameError::HmacMismatch);
         }
-
-        // Parse header fields using winnow.
-        let mut input = frame_data;
-        let flags = be_u8::<_, ContextError>.parse_next(&mut input).unwrap();
-        let version = be_u8::<_, ContextError>.parse_next(&mut input).unwrap();
-        if version != PROTOCOL_VERSION {
-            return Err(FrameError::UnsupportedVersion(version));
-        }
-        let kind = Kind::parse(flags)?;
-        let dir_byte = be_u8::<_, ContextError>.parse_next(&mut input).unwrap();
-        let type_byte = be_u8::<_, ContextError>.parse_next(&mut input).unwrap();
-        let seq = be_u16::<_, ContextError>.parse_next(&mut input).unwrap();
-        let retx_index = be_u16::<_, ContextError>.parse_next(&mut input).unwrap();
-        let payload_len = be_u16::<_, ContextError>.parse_next(&mut input).unwrap() as usize;
-
-        let direction = Direction::try_from(dir_byte)?;
-        let transfer_type = TransferType::try_from(type_byte)?;
-
-        // Validate payload length.
-        let actual_payload: &[u8] = rest::<_, ContextError>.parse_next(&mut input).unwrap();
-        if actual_payload.len() != payload_len {
+        let (header, payload_len) = FrameHeader::parse(head)?;
+        if payload.len() != usize::from(payload_len) {
             return Err(FrameError::PayloadLengthMismatch {
-                header_len: payload_len,
-                actual_len: actual_payload.len(),
+                header_len: usize::from(payload_len),
+                actual_len: payload.len(),
             });
         }
-
-        Ok(Frame {
-            header: FrameHeader { kind, direction, transfer_type, seq, retx_index },
-            payload: actual_payload.to_vec(),
-        })
+        Ok(Frame { header, payload: payload.to_vec() })
     }
 }
 
@@ -333,12 +342,7 @@ pub fn decode_retransmit_request(payload: &[u8]) -> Result<Vec<u16>, FrameError>
     if !payload.len().is_multiple_of(2) {
         return Err(FrameError::OddRetransmitRequest(payload.len()));
     }
-    let mut input = payload;
-    let mut seqs = Vec::new();
-    while let Ok(seq) = be_u16::<_, ContextError>.parse_next(&mut input) {
-        seqs.push(seq);
-    }
-    Ok(seqs)
+    Ok(payload.as_chunks::<2>().0.iter().map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect())
 }
 
 // ---------------------------------------------------------------------------
@@ -388,6 +392,28 @@ mod tests {
     }
 
     const DATA: Kind = Kind::Data { eot: false, compressed: false };
+
+    #[test]
+    fn a_header_round_trips_through_its_ten_bytes() {
+        let header = FrameHeader {
+            kind: Kind::Data { eot: true, compressed: false },
+            direction: Direction::Push,
+            transfer_type: TransferType::File,
+            seq: 0x0102,
+            retx_index: 0x0304,
+        };
+        let bytes = header.bytes(0x0506);
+        assert_eq!(bytes[1], PROTOCOL_VERSION);
+        assert_eq!(&bytes[4..], &[0x01, 0x02, 0x03, 0x04, 0x05, 0x06]);
+        assert_eq!(FrameHeader::parse(&bytes), Ok((header, 0x0506)));
+    }
+
+    #[test]
+    fn a_header_of_another_version_is_refused() {
+        let mut bytes = make_frame(DATA, 0, b"").header.bytes(0);
+        bytes[1] = 0xFF;
+        assert_eq!(FrameHeader::parse(&bytes), Err(FrameError::UnsupportedVersion(0xFF)));
+    }
 
     #[test]
     fn encode_decode_roundtrip_empty_payload() {
