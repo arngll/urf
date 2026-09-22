@@ -95,6 +95,7 @@ impl Default for Allocator {
 }
 
 impl Allocator {
+    /// The next name.
     pub fn allocate(&mut self) -> CircuitId {
         let named = CircuitId::new(self.next_index, self.next_id);
         self.next_index = self.next_index.wrapping_add(1);

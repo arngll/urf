@@ -12,6 +12,7 @@ use std::sync::{Arc, RwLock};
 
 /// What a subscriber wants of what is published.
 pub(crate) trait Wants<T> {
+    /// Whether `item` is for this subscriber.
     fn wants(&self, item: &T) -> bool;
 }
 

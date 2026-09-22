@@ -76,6 +76,7 @@ pub async fn client_at(sessions: &str) -> SessionsClient<tonic::transport::Chann
     SessionsClient::new(dial::dial(sessions).await.unwrap())
 }
 
+/// The station `call` names, as the session interface carries it.
 pub fn station(call: &str) -> usession::Station {
     let id = protocol::station::Id::try_from(call).unwrap();
     usession::Station {

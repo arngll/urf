@@ -456,6 +456,7 @@ pub(crate) struct ConnectAckInfo {
 }
 
 impl ConnectAckInfo {
+    /// The information of a connect acknowledgment, off the wire.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         match bytes.first() {
             Some(&window) => Ok(Self { window }),
@@ -463,6 +464,7 @@ impl ConnectAckInfo {
         }
     }
 
+    /// The one byte of the acknowledgment's information.
     pub fn encode(&self) -> [u8; 1] {
         [self.window]
     }
