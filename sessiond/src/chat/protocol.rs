@@ -75,7 +75,7 @@ impl Frame {
                 // For Data/Send frames, we only split on the first few spaces
                 // to preserve message text. But for the wire format, we store
                 // all remaining fields as-is and let the caller split further.
-                rest.split(' ').map(|s| s.to_string()).collect()
+                rest.split(' ').map(std::string::ToString::to_string).collect()
             }
             None => Vec::new(),
         };

@@ -391,7 +391,7 @@ fn parse_aprs_config(doc: &KdlDocument) -> Result<config::AprsConfig, ConfigErro
 
 fn positional_values<'a>(doc: &'a KdlDocument, key: &str) -> impl Iterator<Item = &'a KdlValue> {
     kdl_node(doc, key)
-        .map(|node| node.entries().iter().filter(|e| e.name().is_none()).map(|e| e.value()))
+        .map(|node| node.entries().iter().filter(|e| e.name().is_none()).map(kdl::KdlEntry::value))
         .into_iter()
         .flatten()
 }
@@ -903,17 +903,16 @@ fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<config::AbtpPartner>, 
         value: value.to_string(),
         reason,
     };
-    let password = match named("password") {
-        Some(password) => crate::types::abtp::Password::new(password)
-            .map_err(|e| invalid("forward_remote > abtp password", password, e.to_string()))?,
-        None => {
-            let id = kdl_str(doc, "id")?.unwrap_or_default();
-            return Err(invalid(
-                "forward_remote > abtp",
-                &id,
-                "an abtp block names the password".into(),
-            ));
-        }
+    let password = if let Some(password) = named("password") {
+        crate::types::abtp::Password::new(password)
+            .map_err(|e| invalid("forward_remote > abtp password", password, e.to_string()))?
+    } else {
+        let id = kdl_str(doc, "id")?.unwrap_or_default();
+        return Err(invalid(
+            "forward_remote > abtp",
+            &id,
+            "an abtp block names the password".into(),
+        ));
     };
     let id = match named("id") {
         Some(call) => Some(
@@ -2154,7 +2153,7 @@ services {
             stationed = format!("{kdl}\nstation {{ id \"N7LEM\" }}");
             &stationed
         };
-        parse_kdl_station_config(kdl).map(|c| c.into_config())
+        parse_kdl_station_config(kdl).map(super::super::ParsedConfig::into_config)
     }
 
     /// Parse, expecting the file to be accepted.

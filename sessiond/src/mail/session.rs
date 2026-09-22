@@ -673,7 +673,7 @@ impl SendingDidadit {
                 let end = (start + length as usize).min(body.len());
                 let chunk = &body[start..end];
                 session.provide_data(offset, chunk);
-                let info_size = session.info().map(|i| i.file_size).unwrap_or(0);
+                let info_size = session.info().map_or(0, |i| i.file_size);
                 if (offset + chunk.len() as u64) >= info_size {
                     session.finish_sending();
                 }
@@ -1255,7 +1255,7 @@ mod tests {
             0,
         )
         .unwrap();
-        let (actions, outcome) = receiving.process_data(&mut body.to_vec());
+        let (actions, outcome) = receiving.process_data(&mut body.clone());
         assert_eq!(
             actions,
             vec![
@@ -1421,7 +1421,7 @@ mod tests {
         let compressed = lzhuf::compress(&em_container, lzhuf::Framing::B1).unwrap();
         let framed = transfer::encode("BID_RX", &compressed, 0).unwrap();
 
-        let (actions, outcome) = binary_phase.process_data(&mut framed.to_vec());
+        let (actions, outcome) = binary_phase.process_data(&mut framed.clone());
 
         assert_eq!(actions.len(), 2);
         match &actions[0] {
@@ -1463,7 +1463,7 @@ mod tests {
             0,
         )
         .unwrap();
-        let (actions, _) = binary_phase.process_data(&mut framed.to_vec());
+        let (actions, _) = binary_phase.process_data(&mut framed.clone());
 
         assert_eq!(
             actions[0],
@@ -1520,7 +1520,7 @@ mod tests {
         let receiving = receiving_one("BID9");
         let compressed = lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap();
         let framed = transfer::encode("Hi", &compressed, 0).unwrap();
-        let (actions, _) = receiving.process_data(&mut framed.to_vec());
+        let (actions, _) = receiving.process_data(&mut framed.clone());
         assert_eq!(actions[0], stored("BID9", "Hi", b"body"));
     }
 
@@ -1915,7 +1915,7 @@ mod tests {
 
         let bad_data = vec![0xFF, 0xFE, 0xFD, 0xFC, 0xFB];
         let framed = transfer::encode("BAD_BID", &bad_data, 0).unwrap();
-        let (actions, _) = binary_phase.process_data(&mut framed.to_vec());
+        let (actions, _) = binary_phase.process_data(&mut framed.clone());
 
         assert_eq!(actions.len(), 1);
         assert!(
@@ -2069,7 +2069,7 @@ mod tests {
         assert!(matches!(next, Transition::Binary(BinaryPhase::SendingDidadit(_))));
 
         let bytes = collect_sends(&actions);
-        assert!(bytes.windows(9).any(|w| w == b"#DIDADIT#"), "handshake should contain #DIDADIT#",);
+        assert!(bytes.windows(9).any(|w| w == b"#DIDADIT#"), "handshake should contain #DIDADIT#");
     }
 
     #[test]
@@ -2104,7 +2104,7 @@ mod tests {
 
             if !rx_bytes.is_empty() {
                 let bp = phase_slot.take().expect("phase consumed");
-                let (fwd_actions, outcome) = bp.process_data(&mut rx_bytes.to_vec());
+                let (fwd_actions, outcome) = bp.process_data(&mut rx_bytes.clone());
                 marked_ids.extend(fwd_actions.iter().filter_map(|a| match a {
                     FwdAction::MarkForwarded { msg_id } => Some(*msg_id),
                     _ => None,
@@ -2232,7 +2232,7 @@ mod tests {
                 match a {
                     DidaditAction::Send(d) => {
                         let bp = phase_slot.take().expect("phase consumed twice");
-                        let (fwd, outcome) = bp.process_data(&mut d.to_vec());
+                        let (fwd, outcome) = bp.process_data(&mut d.clone());
                         for fa in &fwd {
                             if let FwdAction::StoreMessage(delivery) = fa {
                                 stored.push((delivery.bid.clone(), delivery.body.to_vec()));
@@ -2254,7 +2254,7 @@ mod tests {
                         let start = offset as usize;
                         let end = (start + length as usize).min(body.len());
                         sender.provide_data(offset, &body[start..end]);
-                        let file_size = sender.info().map(|i| i.file_size).unwrap_or(0);
+                        let file_size = sender.info().map_or(0, |i| i.file_size);
                         if (offset + (end - start) as u64) >= file_size {
                             sender.finish_sending();
                         }
@@ -2296,7 +2296,7 @@ mod tests {
 
         let tx = sender.drain_actions();
         let handshake_bytes = collect_sends_didadit(&tx);
-        let (fwd, outcome) = binary_phase.process_data(&mut handshake_bytes.to_vec());
+        let (fwd, outcome) = binary_phase.process_data(&mut handshake_bytes.clone());
         let binary_phase = match outcome {
             Transition::Binary(bp) => bp,
             Transition::Done(_) | Transition::Line(_) | Transition::Decide(_) => {
@@ -2311,7 +2311,7 @@ mod tests {
         let abort = crate::protocol::didadit::block::encode_abort();
         let wire = abort.encode();
         let framed = crate::protocol::didadit::framing::encode(&wire);
-        let (fwd, _outcome) = binary_phase.process_data(&mut framed.to_vec());
+        let (fwd, _outcome) = binary_phase.process_data(&mut framed.clone());
         assert!(
             fwd.iter().any(|a| matches!(a, FwdAction::Error(_))),
             "should produce an error on abort",
@@ -2367,7 +2367,7 @@ mod tests {
                 Some(bp) => bp,
                 None => break,
             };
-            let (fwd, outcome) = rx_bp.process_data(&mut pending_for_rx.to_vec());
+            let (fwd, outcome) = rx_bp.process_data(&mut pending_for_rx.clone());
             pending_for_rx.clear();
             for a in &fwd {
                 if let FwdAction::StoreMessage(delivery) = a {
@@ -2385,7 +2385,7 @@ mod tests {
                     Some(bp) => bp,
                     None => break,
                 };
-                let (fwd2, outcome2) = tx_bp.process_data(&mut reply_bytes.to_vec());
+                let (fwd2, outcome2) = tx_bp.process_data(&mut reply_bytes.clone());
                 for a in &fwd2 {
                     if let FwdAction::MarkForwarded { msg_id } = a {
                         marked.push(*msg_id);

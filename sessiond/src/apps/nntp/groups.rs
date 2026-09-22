@@ -34,7 +34,7 @@ pub fn category_to_group(category: &str) -> String {
 /// `"bbs.wx"` → `Some("WX")`
 /// `"alt.test"` → `None`
 pub fn group_to_category(group: &str) -> Option<String> {
-    group.strip_prefix("bbs.").map(|cat| cat.to_ascii_uppercase())
+    group.strip_prefix("bbs.").map(str::to_ascii_uppercase)
 }
 
 /// List active groups from message headers.

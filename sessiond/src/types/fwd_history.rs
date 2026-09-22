@@ -116,12 +116,11 @@ impl DestinationHistory {
 
     /// Get or create a partner's stats entry.
     pub fn get_or_create_partner(&mut self, id: &station::Id) -> &mut PartnerStats {
-        let pos = match self.partners.iter().position(|p| p.id == *id) {
-            Some(i) => i,
-            None => {
-                self.partners.push(PartnerStats::new(id.clone()));
-                self.partners.len() - 1
-            }
+        let pos = if let Some(i) = self.partners.iter().position(|p| p.id == *id) {
+            i
+        } else {
+            self.partners.push(PartnerStats::new(id.clone()));
+            self.partners.len() - 1
         };
         &mut self.partners[pos]
     }

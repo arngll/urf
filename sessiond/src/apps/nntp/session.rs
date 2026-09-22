@@ -111,9 +111,7 @@ impl Session {
 
     /// Called when a client connects. Returns the greeting.
     pub fn on_connect(&mut self) -> Vec<Response> {
-        vec![Response::Reply(
-            format!("200 {} noded NNTP Service Ready (posting ok)", self.node_id,),
-        )]
+        vec![Response::Reply(format!("200 {} noded NNTP Service Ready (posting ok)", self.node_id))]
     }
 
     /// Process one line of input from the client.
@@ -143,7 +141,7 @@ impl Session {
         match cmd.as_str() {
             "MODE" => {
                 if arg1.eq_ignore_ascii_case("READER") {
-                    vec![Response::Reply(format!("200 {} reader mode", self.node_id,))]
+                    vec![Response::Reply(format!("200 {} reader mode", self.node_id))]
                 } else {
                     vec![Response::Reply("501 Unknown MODE".into())]
                 }

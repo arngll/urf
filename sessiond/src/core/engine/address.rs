@@ -438,12 +438,11 @@ pub fn offered(reply: &PortsReply) -> BTreeMap<port::Num, transport::Port> {
         .iter()
         .enumerate()
         .filter_map(|(at, p)| {
-            let num = match u16::try_from(at + 1).ok().and_then(port::Num::new) {
-                Some(num) => num,
-                None => {
-                    log::warn!("{:?} is past the last port usrv can number", p.name);
-                    return None;
-                }
+            let num = if let Some(num) = u16::try_from(at + 1).ok().and_then(port::Num::new) {
+                num
+            } else {
+                log::warn!("{:?} is past the last port usrv can number", p.name);
+                return None;
             };
             let station = match p.station.as_ref().map(station::Id::try_from) {
                 Some(Ok(id)) => Some(id),

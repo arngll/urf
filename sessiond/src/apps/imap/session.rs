@@ -222,7 +222,7 @@ mod tests {
         let mut s = Session::new();
         s.authenticate(who("N7LEM"));
         assert!(s.is_authenticated());
-        assert_eq!(s.operator().map(|o| o.as_str()), Some("N7LEM"));
+        assert_eq!(s.operator().map(crate::types::station::Callsign::as_str), Some("N7LEM"));
     }
 
     #[test]

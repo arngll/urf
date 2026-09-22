@@ -176,7 +176,7 @@ impl Sessions {
     }
 
     fn write(&self) -> RwLockWriteGuard<'_, Table> {
-        self.0.write().unwrap_or_else(|e| e.into_inner())
+        self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn insert(&self, record: SessionRecord) -> SessionKey {
@@ -228,7 +228,7 @@ pub struct SessionsView(Arc<RwLock<Table>>);
 
 impl SessionsView {
     fn read(&self) -> RwLockReadGuard<'_, Table> {
-        self.0.read().unwrap_or_else(|e| e.into_inner())
+        self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Build a display snapshot of all sessions.

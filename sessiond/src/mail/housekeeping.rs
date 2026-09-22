@@ -115,10 +115,10 @@ impl HousekeepingConfig {
     pub fn from_station_config(config: &crate::types::station::Config) -> Option<Self> {
         let m = config.mail()?;
         let mut hk = Self::simple(
-            SignedDuration::from_hours(24 * m.personal_lifetime_days as i64),
-            SignedDuration::from_hours(24 * m.bulletin_lifetime_days as i64),
-            SignedDuration::from_hours(24 * m.traffic_lifetime_days as i64),
-            SignedDuration::from_hours(24 * m.bid_lifetime_days as i64),
+            SignedDuration::from_hours(24 * i64::from(m.personal_lifetime_days)),
+            SignedDuration::from_hours(24 * i64::from(m.bulletin_lifetime_days)),
+            SignedDuration::from_hours(24 * i64::from(m.traffic_lifetime_days)),
+            SignedDuration::from_hours(24 * i64::from(m.bid_lifetime_days)),
         );
         hk.lifetime_from = m.lifetime_from.clone();
         hk.lifetime_to = m.lifetime_to.clone();

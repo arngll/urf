@@ -193,7 +193,7 @@ async fn run_imap_session(
                         match session::load_mailbox(messages, &operator, &name) {
                             Ok(msgs) => {
                                 let count = msgs.len() as u32;
-                                let uid_next = msgs.last().map(|m| m.uid.get() + 1).unwrap_or(1);
+                                let uid_next = msgs.last().map_or(1, |m| m.uid.get() + 1);
                                 let unseen =
                                     msgs.iter().filter(|m| m.header.read_at.is_none()).count()
                                         as u32;
@@ -408,7 +408,7 @@ async fn run_imap_session(
                             }
                         };
                         let count = msgs.len() as u32;
-                        let uid_next = msgs.last().map(|m| m.uid.get() + 1).unwrap_or(1);
+                        let uid_next = msgs.last().map_or(1, |m| m.uid.get() + 1);
                         let unseen =
                             msgs.iter().filter(|m| m.header.read_at.is_none()).count() as u32;
                         let items: Vec<StatusDataItem> = item_names
@@ -592,9 +592,9 @@ fn build_fetch_response(
                 result.push(build_internal_date(msg));
             }
             FetchItem::Rfc822Size => {
-                let size = body
-                    .map(|b| rfc822::render(&msg.header, b, node_id).len() as u32)
-                    .unwrap_or(msg.header.body_length as u32);
+                let size = body.map_or(msg.header.body_length as u32, |b| {
+                    rfc822::render(&msg.header, b, node_id).len() as u32
+                });
                 result.push(MessageDataItem::Rfc822Size(size));
             }
             FetchItem::Rfc822 | FetchItem::Body => {

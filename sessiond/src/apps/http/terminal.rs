@@ -90,7 +90,7 @@ async fn run_terminal_session(
     let mut sess = session::Session::new(io, sess_state, maker, app_modes, initial);
 
     // Run the mode-switching loop until disconnect.
-    let _ = sess.run().await;
+    let () = sess.run().await;
 
     log::info!("WS terminal: session closed");
 }

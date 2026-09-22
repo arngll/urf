@@ -83,7 +83,7 @@ impl Session {
 
     /// Called when a client connects. Returns the greeting.
     pub fn on_connect(&mut self) -> Vec<Response> {
-        vec![Response::Reply(format!("+OK {} noded POP3 server ready", self.node_id,))]
+        vec![Response::Reply(format!("+OK {} noded POP3 server ready", self.node_id))]
     }
 
     /// Process one line of input from the client.
@@ -146,18 +146,15 @@ impl Session {
         let State::UserGiven(call) = &self.state else {
             return Vec::new();
         };
-        match mailbox {
-            Some(entries) => {
-                self.state = State::Transaction { call: call.clone() };
-                self.mailbox = entries;
-                let count = self.active_count();
-                let size = self.active_size();
-                vec![Response::Reply(format!("+OK Maildrop has {count} messages ({size} octets)"))]
-            }
-            None => {
-                self.state = State::Authorization;
-                vec![Response::Reply("-ERR Authentication failed".into())]
-            }
+        if let Some(entries) = mailbox {
+            self.state = State::Transaction { call: call.clone() };
+            self.mailbox = entries;
+            let count = self.active_count();
+            let size = self.active_size();
+            vec![Response::Reply(format!("+OK Maildrop has {count} messages ({size} octets)"))]
+        } else {
+            self.state = State::Authorization;
+            vec![Response::Reply("-ERR Authentication failed".into())]
         }
     }
 
@@ -178,7 +175,7 @@ impl Session {
     }
 
     fn handle_stat(&self) -> Vec<Response> {
-        vec![Response::Reply(format!("+OK {} {}", self.active_count(), self.active_size(),))]
+        vec![Response::Reply(format!("+OK {} {}", self.active_count(), self.active_size()))]
     }
 
     fn handle_list(&self, arg: &str) -> Vec<Response> {
@@ -202,7 +199,7 @@ impl Session {
                 if self.deleted.contains(&entry.msg_id) {
                     return vec![Response::Reply("-ERR Message deleted".into())];
                 }
-                return vec![Response::Reply(format!("+OK {} {}", entry.seq, entry.size,))];
+                return vec![Response::Reply(format!("+OK {} {}", entry.seq, entry.size))];
             }
             vec![Response::Reply("-ERR No such message".into())]
         }
@@ -258,7 +255,7 @@ impl Session {
     fn handle_rset(&mut self) -> Vec<Response> {
         let count = self.deleted.len();
         self.deleted.clear();
-        vec![Response::Reply(format!("+OK {count} messages undeleted",))]
+        vec![Response::Reply(format!("+OK {count} messages undeleted"))]
     }
 
     fn handle_uidl(&self, arg: &str) -> Vec<Response> {
@@ -277,7 +274,7 @@ impl Session {
                 if self.deleted.contains(&entry.msg_id) {
                     return vec![Response::Reply("-ERR Message deleted".into())];
                 }
-                return vec![Response::Reply(format!("+OK {} {}", entry.seq, entry.msg_id,))];
+                return vec![Response::Reply(format!("+OK {} {}", entry.seq, entry.msg_id))];
             }
             vec![Response::Reply("-ERR No such message".into())]
         }

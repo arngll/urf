@@ -74,7 +74,7 @@ impl Handle {
         self.db.call(move |conn| {
             conn.execute(
                 "UPDATE partner_stats SET hops = ?1 WHERE dst = ?2 AND partner_call = ?3",
-                params![hops as i64, dst, partner],
+                params![i64::from(hops), dst, partner],
             )
             .map(|_| ())
         })

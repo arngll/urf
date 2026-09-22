@@ -643,12 +643,17 @@ impl Commands for BbsCommands {
         state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         if let Self::SetPassword(password) = &self {
-            let operator = context.bbs.lock().unwrap_or_else(|e| e.into_inner()).operator().clone();
+            let operator = context
+                .bbs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .operator()
+                .clone();
             context.identity.set_password(&operator, password).await.map_err(|e| {
                 Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() }
             })?;
         }
-        let mut bbs = context.bbs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut bbs = context.bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.perform(&mut bbs, state)
     }
 }
@@ -768,7 +773,11 @@ mod tests {
         );
         assert_eq!(
             bound("s vk2dot"),
-            BbsCommands::Send { kind: message::Type::Personal, to: "VK2DOT".into(), at: "".into() }
+            BbsCommands::Send {
+                kind: message::Type::Personal,
+                to: "VK2DOT".into(),
+                at: String::new()
+            }
         );
         assert_eq!(bound("na John Smith"), BbsCommands::Name(Some("John Smith".into())));
         assert_eq!(bound("dd notes.txt"), BbsCommands::Download { file: "notes.txt".into() });

@@ -84,7 +84,7 @@ impl Session {
     /// Called when a client connects. Returns the greeting.
     pub fn on_connect(&mut self) -> Vec<Response> {
         self.state = State::Init;
-        vec![Response::Reply(format!("220 {} noded SMTP Service Ready", self.node_id,))]
+        vec![Response::Reply(format!("220 {} noded SMTP Service Ready", self.node_id))]
     }
 
     /// Process one line of input from the client.
@@ -208,16 +208,15 @@ impl Session {
 
     fn handle_auth_user(&mut self, line: &str) -> Vec<Response> {
         use base64::Engine;
-        let decoded = match base64::engine::general_purpose::STANDARD
+        let decoded = if let Some(s) = base64::engine::general_purpose::STANDARD
             .decode(line.trim())
             .ok()
             .and_then(|b| String::from_utf8(b).ok())
         {
-            Some(s) => s,
-            None => {
-                self.state = State::Ready;
-                return vec![Response::Reply("501 Invalid base64".into())];
-            }
+            s
+        } else {
+            self.state = State::Ready;
+            return vec![Response::Reply("501 Invalid base64".into())];
         };
         self.state = State::AuthPass(decoded);
         // 334 UGFzc3dvcmQ6 = base64("Password:")
@@ -315,7 +314,10 @@ fn parse_email_data(lines: &[String]) -> (String, String) {
 
     // If there were no headers (no blank line), treat everything as body
     if in_headers && subject.is_empty() {
-        return (String::new(), lines.iter().map(|l| l.as_str()).collect::<Vec<_>>().join("\n"));
+        return (
+            String::new(),
+            lines.iter().map(std::string::String::as_str).collect::<Vec<_>>().join("\n"),
+        );
     }
 
     (subject, body_lines.join("\n"))

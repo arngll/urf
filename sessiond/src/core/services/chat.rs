@@ -294,7 +294,7 @@ async fn run_chat_task(
         tokio::select! {
             biased;
 
-            _ = cancel.cancelled() => {
+            () = cancel.cancelled() => {
                 log::info!("Chat task shutting down");
                 break;
             }
@@ -341,23 +341,18 @@ async fn run_link_task(
 
     loop {
         // -- Connect phase --
-        let mut circuit = match connect_link(ctx.connector.as_ref(), link_id, &dst, &local).await {
-            Some(circuit) => circuit,
-            None => {
-                let _ = ctx.cmd_tx.send(Command::LinkConnectFailed { link_id }).await;
-                backoff_sleep(
-                    &mut backoff,
-                    &mut msg_rx,
-                    &mut outbox,
-                    &ctx.cancel,
-                    &force_reconnect,
-                )
+        let mut circuit = if let Some(circuit) =
+            connect_link(ctx.connector.as_ref(), link_id, &dst, &local).await
+        {
+            circuit
+        } else {
+            let _ = ctx.cmd_tx.send(Command::LinkConnectFailed { link_id }).await;
+            backoff_sleep(&mut backoff, &mut msg_rx, &mut outbox, &ctx.cancel, &force_reconnect)
                 .await;
-                if ctx.cancel.is_cancelled() {
-                    break;
-                }
-                continue;
+            if ctx.cancel.is_cancelled() {
+                break;
             }
+            continue;
         };
 
         // -- Connected --
@@ -441,7 +436,7 @@ async fn bridge_loop(
         tokio::select! {
             biased;
 
-            _ = cancel.cancelled() => return false,
+            () = cancel.cancelled() => return false,
 
             outgoing = msg_rx.recv() => {
                 match outgoing {
@@ -493,11 +488,11 @@ async fn backoff_sleep(
         tokio::select! {
             biased;
 
-            _ = cancel.cancelled() => return,
+            () = cancel.cancelled() => return,
 
-            _ = force_reconnect.notified() => return,
+            () = force_reconnect.notified() => return,
 
-            _ = tokio::time::sleep_until(deadline) => return,
+            () = tokio::time::sleep_until(deadline) => return,
 
             msg = msg_rx.recv() => {
                 match msg {
@@ -805,7 +800,7 @@ mod tests {
 
         cancel.cancel();
         // Ensure cleanup
-        let _ = handle.user_logout(user_id).await;
+        let () = handle.user_logout(user_id).await;
     }
 
     #[tokio::test(start_paused = true)]

@@ -148,7 +148,7 @@ impl ParsedConfig {
     pub fn finalize(mut self, config_path: &std::path::Path) -> Box<station::Config> {
         let abs = config_path.canonicalize().unwrap_or_else(|_| config_path.to_path_buf());
         self.0.storage.config_file_path = Some(abs.clone());
-        let dir = abs.parent().map(std::path::Path::to_path_buf).unwrap_or_else(|| ".".into());
+        let dir = abs.parent().map_or_else(|| ".".into(), std::path::Path::to_path_buf);
         self.0.storage.data_dir = dir;
         Box::new(self.0)
     }

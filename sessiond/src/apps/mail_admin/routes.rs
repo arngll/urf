@@ -482,27 +482,26 @@ async fn handle_wp_detail(
 
 async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -> Markup {
     let bbs_id = bbs_id(&state);
-    match state.station.config.mail() {
-        Some(m) => {
-            let view = pages::HkConfig {
-                personal_read: m.personal_lifetime_days as u64,
-                personal_unread: m.personal_lifetime_days as u64,
-                personal_fwd: m.personal_lifetime_days as u64,
-                personal_not_fwd: m.personal_lifetime_days as u64,
-                bulletin_fwd: m.bulletin_lifetime_days as u64,
-                bulletin_not_fwd: m.bulletin_lifetime_days as u64,
-                traffic_delivered: m.traffic_lifetime_days as u64,
-                traffic_fwd: m.traffic_lifetime_days as u64,
-                traffic_unfwd: m.traffic_lifetime_days as u64,
-                bid_lifetime: m.bid_lifetime_days as u64,
-                maint_interval: m.maint.as_ref().map(|maint| maint.interval),
-            };
-            pages::page_housekeeping(&bbs_id, &view)
-        }
-        None => html! {
+    if let Some(m) = state.station.config.mail() {
+        let view = pages::HkConfig {
+            personal_read: u64::from(m.personal_lifetime_days),
+            personal_unread: u64::from(m.personal_lifetime_days),
+            personal_fwd: u64::from(m.personal_lifetime_days),
+            personal_not_fwd: u64::from(m.personal_lifetime_days),
+            bulletin_fwd: u64::from(m.bulletin_lifetime_days),
+            bulletin_not_fwd: u64::from(m.bulletin_lifetime_days),
+            traffic_delivered: u64::from(m.traffic_lifetime_days),
+            traffic_fwd: u64::from(m.traffic_lifetime_days),
+            traffic_unfwd: u64::from(m.traffic_lifetime_days),
+            bid_lifetime: u64::from(m.bid_lifetime_days),
+            maint_interval: m.maint.as_ref().map(|maint| maint.interval),
+        };
+        pages::page_housekeeping(&bbs_id, &view)
+    } else {
+        html! {
             h2 { "Mail subsystem is not configured" }
             a href="/mail-admin/" { "Back" }
-        },
+        }
     }
 }
 

@@ -130,12 +130,12 @@ impl Handle {
                 tx.execute(
                     "INSERT OR IGNORE INTO send_queue (remote_id, msg_id, created) \
                      VALUES (?1, ?2, ?3)",
-                    params![remote.to_string(), msg_id.0 as i64, now],
+                    params![remote.to_string(), i64::from(msg_id.0), now],
                 )?;
             }
             tx.execute(
                 "UPDATE message_headers SET routed_at = ?1 WHERE id = ?2",
-                params![now, msg_id.0 as i64],
+                params![now, i64::from(msg_id.0)],
             )?;
             tx.commit()
         })
@@ -200,7 +200,7 @@ impl Handle {
             let now = now_iso8601();
             conn.execute(
                 "UPDATE message_headers SET read_at = ?1 WHERE id = ?2",
-                params![now, id.0 as i64],
+                params![now, i64::from(id.0)],
             )
             .map(|_| ())
         })
@@ -211,7 +211,7 @@ impl Handle {
         self.db.call(move |conn| {
             conn.execute(
                 "UPDATE message_headers SET delivered = 1 WHERE id = ?1 AND killed = 0",
-                params![id.0 as i64],
+                params![i64::from(id.0)],
             )
             .map(|_| ())
         })
@@ -409,7 +409,7 @@ impl Handle {
             conn.execute(
                 "UPDATE send_queue SET last_delivery_attempt = ?1 \
                  WHERE remote_id = ?2 AND msg_id = ?3",
-                params![now_iso8601(), remote.to_string(), msg_id.0 as i64],
+                params![now_iso8601(), remote.to_string(), i64::from(msg_id.0)],
             )
             .map(|_| ())
         })
@@ -478,7 +478,7 @@ fn load_attachments(
              WHERE msg_id = ?1 ORDER BY idx",
     )?;
 
-    let rows = stmt.query_map(params![msg_id.0 as i64], |row| {
+    let rows = stmt.query_map(params![i64::from(msg_id.0)], |row| {
         let size: i64 = row.get(2)?;
         Ok(message::Attachment {
             name: row.get(0)?,
@@ -537,7 +537,7 @@ fn do_create_message(
     let id = do_next_id(&tx)?;
     header.id = id;
 
-    let id_val = id.0 as i64;
+    let id_val = i64::from(id.0);
     let msg_type = header.msg_type.as_char().to_string();
 
     tx.execute(
@@ -598,8 +598,8 @@ fn do_create_message(
 }
 
 fn do_kill_message(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
-    let changed =
-        conn.execute("UPDATE message_headers SET killed = 1 WHERE id = ?1", params![id.0 as i64])?;
+    let changed = conn
+        .execute("UPDATE message_headers SET killed = 1 WHERE id = ?1", params![i64::from(id.0)])?;
     if changed == 0 {
         return Err(StoreError::NotFound(id));
     }
@@ -607,17 +607,17 @@ fn do_kill_message(conn: &Connection, id: message::Id) -> Result<(), StoreError>
 }
 
 fn do_hold(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
-    conn.execute("UPDATE message_headers SET held = 1 WHERE id = ?1", params![id.0 as i64])?;
+    conn.execute("UPDATE message_headers SET held = 1 WHERE id = ?1", params![i64::from(id.0)])?;
     Ok(())
 }
 
 fn do_unhold(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
-    conn.execute("UPDATE message_headers SET held = 0 WHERE id = ?1", params![id.0 as i64])?;
+    conn.execute("UPDATE message_headers SET held = 0 WHERE id = ?1", params![i64::from(id.0)])?;
     Ok(())
 }
 
 fn do_unkill(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
-    conn.execute("UPDATE message_headers SET killed = 0 WHERE id = ?1", params![id.0 as i64])?;
+    conn.execute("UPDATE message_headers SET killed = 0 WHERE id = ?1", params![i64::from(id.0)])?;
     Ok(())
 }
 
@@ -625,7 +625,10 @@ fn do_kill_by_ids(conn: &Connection, ids: &[message::Id]) -> Result<(), StoreErr
     let tx = conn.unchecked_transaction()?;
 
     for &id in ids {
-        tx.execute("UPDATE message_headers SET killed = 1 WHERE id = ?1", params![id.0 as i64])?;
+        tx.execute(
+            "UPDATE message_headers SET killed = 1 WHERE id = ?1",
+            params![i64::from(id.0)],
+        )?;
     }
 
     tx.commit()?;
@@ -650,7 +653,7 @@ fn purge_killed_within(tx: &Connection) -> Result<Vec<message::Id>, StoreError> 
     };
 
     for &id in &ids {
-        let id_val = id.0 as i64;
+        let id_val = i64::from(id.0);
         tx.execute("DELETE FROM send_queue WHERE msg_id = ?1", params![id_val])?;
         tx.execute("DELETE FROM attachment_data WHERE msg_id = ?1", params![id_val])?;
         tx.execute("DELETE FROM attachments WHERE msg_id = ?1", params![id_val])?;
@@ -687,7 +690,7 @@ fn do_set_next_id(conn: &Connection, id: message::Id) -> Result<(), StoreError> 
     let max_id: i64 =
         conn.query_row("SELECT COALESCE(MAX(id), 0) FROM message_headers", [], |row| row.get(0))?;
 
-    if (id.0 as i64) <= max_id {
+    if i64::from(id.0) <= max_id {
         return Err(StoreError::NextIdTaken { wanted: id, max: message::Id(max_id as u32) });
     }
 
@@ -707,7 +710,7 @@ fn do_store_attachment(
 ) -> Result<(), StoreError> {
     conn.execute(
         "INSERT OR REPLACE INTO attachment_data (msg_id, idx, data) VALUES (?1, ?2, ?3)",
-        params![msg_id.0 as i64, index as i64, data],
+        params![i64::from(msg_id.0), index as i64, data],
     )?;
     Ok(())
 }
@@ -721,7 +724,7 @@ fn do_get_header(
     let row = conn
         .query_row(
             "SELECT * FROM message_headers WHERE id = ?1",
-            params![id.0 as i64],
+            params![i64::from(id.0)],
             row_to_header,
         )
         .optional()?;
@@ -738,7 +741,7 @@ fn do_get_header(
 fn do_read_body(conn: &Connection, id: message::Id) -> Result<String, StoreError> {
     conn.query_row(
         "SELECT body FROM message_bodies WHERE msg_id = ?1",
-        params![id.0 as i64],
+        params![i64::from(id.0)],
         |row| row.get(0),
     )
     .optional()?
@@ -752,7 +755,7 @@ fn do_read_attachment(
 ) -> Result<Vec<u8>, StoreError> {
     conn.query_row(
         "SELECT data FROM attachment_data WHERE msg_id = ?1 AND idx = ?2",
-        params![msg_id.0 as i64, index as i64],
+        params![i64::from(msg_id.0), index as i64],
         |row| row.get(0),
     )
     .optional()?
@@ -771,7 +774,7 @@ fn do_list_for_user(
              ORDER BY id ASC LIMIT ?3",
     )?;
 
-    let rows = stmt.query_map(params![call, since_id.0 as i64, limit as i64], row_to_header)?;
+    let rows = stmt.query_map(params![call, i64::from(since_id.0), limit as i64], row_to_header)?;
 
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
@@ -788,7 +791,8 @@ fn do_list_bulletins(
              ORDER BY id ASC LIMIT ?3",
     )?;
 
-    let rows = stmt.query_map(params![category, since_id.0 as i64, limit as i64], row_to_header)?;
+    let rows =
+        stmt.query_map(params![category, i64::from(since_id.0), limit as i64], row_to_header)?;
 
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
@@ -803,7 +807,7 @@ fn do_list_all(
              WHERE killed = 0 AND id > ?1 ORDER BY id ASC LIMIT ?2",
     )?;
 
-    let rows = stmt.query_map(params![since_id.0 as i64, limit as i64], row_to_header)?;
+    let rows = stmt.query_map(params![i64::from(since_id.0), limit as i64], row_to_header)?;
 
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
@@ -844,7 +848,7 @@ fn do_enqueue_for_remotes(
         tx.execute(
             "INSERT OR IGNORE INTO send_queue (remote_id, msg_id, created) \
              VALUES (?1, ?2, ?3)",
-            params![remote.to_string(), msg_id.0 as i64, now],
+            params![remote.to_string(), i64::from(msg_id.0), now],
         )?;
     }
     tx.commit()?;
@@ -860,12 +864,12 @@ fn do_confirm_sent(
 
     tx.execute(
         "DELETE FROM send_queue WHERE remote_id = ?1 AND msg_id = ?2",
-        params![remote.to_string(), msg_id.0 as i64],
+        params![remote.to_string(), i64::from(msg_id.0)],
     )?;
 
     let remaining: i64 = tx.query_row(
         "SELECT COUNT(*) FROM send_queue WHERE msg_id = ?1",
-        params![msg_id.0 as i64],
+        params![i64::from(msg_id.0)],
         |row| row.get(0),
     )?;
 
@@ -874,7 +878,7 @@ fn do_confirm_sent(
         tx.execute(
             "UPDATE message_headers SET forwarded_at = ?1 \
              WHERE id = ?2 AND forwarded_at IS NULL AND killed = 0 AND delivered = 0",
-            params![now, msg_id.0 as i64],
+            params![now, i64::from(msg_id.0)],
         )?;
     }
 
@@ -1124,7 +1128,7 @@ mod tests {
         let conn = Connection::open(&db_path).unwrap();
         conn.execute(
             "UPDATE message_headers SET msg_type = 'Z' WHERE id = ?1",
-            params![id.0 as i64],
+            params![i64::from(id.0)],
         )
         .unwrap();
 
@@ -1431,7 +1435,7 @@ mod tests {
         let created: String = conn
             .query_row(
                 "SELECT created FROM send_queue WHERE remote_id = ?1 AND msg_id = ?2",
-                params![r1.to_string(), id.0 as i64],
+                params![r1.to_string(), i64::from(id.0)],
                 |row| row.get(0),
             )
             .unwrap();
@@ -1442,7 +1446,7 @@ mod tests {
             .query_row(
                 "SELECT last_delivery_attempt FROM send_queue \
                  WHERE remote_id = ?1 AND msg_id = ?2",
-                params![r1.to_string(), id.0 as i64],
+                params![r1.to_string(), i64::from(id.0)],
                 |row| row.get(0),
             )
             .unwrap();
@@ -1454,7 +1458,7 @@ mod tests {
             .query_row(
                 "SELECT last_delivery_attempt FROM send_queue \
                  WHERE remote_id = ?1 AND msg_id = ?2",
-                params![r1.to_string(), id.0 as i64],
+                params![r1.to_string(), i64::from(id.0)],
                 |row| row.get(0),
             )
             .unwrap();

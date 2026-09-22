@@ -12,8 +12,7 @@ pub fn friendly(d: std::time::Duration) -> String {
                     .relative(jiff::SpanRelativeTo::days_are_24_hours()),
             )
         })
-        .map(|s| format!("{s:#}"))
-        .unwrap_or_else(|_| format!("{dur:#}"))
+        .map_or_else(|_| format!("{dur:#}"), |s| format!("{s:#}"))
 }
 
 #[cfg(test)]

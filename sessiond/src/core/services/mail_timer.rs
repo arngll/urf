@@ -17,7 +17,7 @@ pub async fn run_mail_timer(wp: wp::Handle, cancel: CancellationToken) {
     loop {
         tokio::select! {
             biased;
-            _ = cancel.cancelled() => break,
+            () = cancel.cancelled() => break,
             _ = tick.tick() => run_mail_maintenance(&wp),
         }
     }

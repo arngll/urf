@@ -184,8 +184,11 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
 
     #[test]
     fn a_date_is_the_midnight_that_begins_it() {
-        assert_eq!(parse_date_yymmdd("260215").map(|at| at.as_second()), Some(1_771_113_600));
-        assert_eq!(parse_date_yymmdd("000101").map(|at| at.as_second()), Some(946_684_800));
+        assert_eq!(
+            parse_date_yymmdd("260215").map(jiff::Timestamp::as_second),
+            Some(1_771_113_600)
+        );
+        assert_eq!(parse_date_yymmdd("000101").map(jiff::Timestamp::as_second), Some(946_684_800));
     }
 
     #[test]

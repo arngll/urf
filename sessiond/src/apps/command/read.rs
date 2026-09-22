@@ -363,15 +363,16 @@ fn read_call(
         }
         let piece = match waiting.take() {
             Some(piece) => piece,
-            None => match next_piece(lex, &verb.name)? {
-                Some(piece) => piece,
-                None => {
+            None => {
+                if let Some(piece) = next_piece(lex, &verb.name)? {
+                    piece
+                } else {
                     if nested {
                         return Err(malformed(&verb.name, "a [ without its ]"));
                     }
                     break;
                 }
-            },
+            }
         };
         if piece == Piece::Close {
             if nested {
@@ -384,20 +385,19 @@ fn read_call(
                 Some(n) => (n, true),
                 None => (spelled.as_str(), false),
             };
-            let (qual, negated) = match verb.quals.iter().find(|q| q.answers_to(qname)) {
-                Some(q) => (q, false),
-                None => {
-                    let rest = qname
-                        .strip_prefix(['n', 'N'])
-                        .and_then(|n| n.strip_prefix(['o', 'O']))
-                        .ok_or_else(usage)?;
-                    let q = verb
-                        .quals
-                        .iter()
-                        .find(|q| q.ty == ValueType::Bool && q.answers_to(rest))
-                        .ok_or_else(usage)?;
-                    (q, true)
-                }
+            let (qual, negated) = if let Some(q) = verb.quals.iter().find(|q| q.answers_to(qname)) {
+                (q, false)
+            } else {
+                let rest = qname
+                    .strip_prefix(['n', 'N'])
+                    .and_then(|n| n.strip_prefix(['o', 'O']))
+                    .ok_or_else(usage)?;
+                let q = verb
+                    .quals
+                    .iter()
+                    .find(|q| q.ty == ValueType::Bool && q.answers_to(rest))
+                    .ok_or_else(usage)?;
+                (q, true)
             };
             let place = format!("/{}", qual.name);
             let value = match (qual.ty, has_value, negated) {

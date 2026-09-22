@@ -80,11 +80,11 @@ pub fn start_isp_gateway(
             }
 
             tokio::select! {
-                _ = cancel.cancelled() => {
+                () = cancel.cancelled() => {
                     log::info!("ISP gateway: shutting down");
                     break;
                 }
-                _ = tokio::time::sleep(interval) => {}
+                () = tokio::time::sleep(interval) => {}
             }
         }
     })

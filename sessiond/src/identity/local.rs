@@ -88,11 +88,11 @@ impl Local {
     }
 
     fn rng(&self) -> MutexGuard<'_, StdRng> {
-        self.rng.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.rng.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn pending(&self) -> MutexGuard<'_, HashMap<Token, (srp::ServerSession, Instant)>> {
-        let mut pending = self.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         pending.retain(|_, (_, issued)| issued.elapsed() < CHALLENGE_TTL);
         pending
     }
@@ -132,7 +132,7 @@ impl Local {
         password: &str,
     ) -> Result<(), Error> {
         if password.is_empty() {
-            return Ok(self.store.update(operator, |r| r.clear())?);
+            return Ok(self.store.update(operator, super::store::Record::clear)?);
         }
         let password = password.to_string();
         let username = operator.clone();
@@ -341,6 +341,6 @@ mod tests {
         assert!(hash.verifies("hunter2"));
         assert!(!hash.verifies("hunter3"));
         assert!(!hash.verifies(""));
-        assert!(!Argon2Hash("".into()).verifies("hunter2"));
+        assert!(!Argon2Hash(String::new()).verifies("hunter2"));
     }
 }

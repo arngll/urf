@@ -376,7 +376,7 @@ mod tests {
         let store = open_keeping(10);
         for i in 1..=15 {
             let call = format!("AA{i}X");
-            store.update(&heard("vhf0", &call, mheard::Mode::Packet, ts(i as i64))).unwrap();
+            store.update(&heard("vhf0", &call, mheard::Mode::Packet, ts(i64::from(i)))).unwrap();
         }
 
         assert_eq!(store.count().unwrap(), 15, "nothing is deleted as a station is heard");
@@ -393,7 +393,7 @@ mod tests {
         let store = open_keeping(10);
         for i in 1..=15 {
             let call = format!("AA{i}X");
-            store.update(&heard("vhf0", &call, mheard::Mode::Packet, ts(i as i64))).unwrap();
+            store.update(&heard("vhf0", &call, mheard::Mode::Packet, ts(i64::from(i)))).unwrap();
         }
 
         assert_eq!(store.trim().unwrap(), 5, "the five past what it keeps");

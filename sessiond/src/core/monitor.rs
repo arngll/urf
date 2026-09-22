@@ -401,7 +401,7 @@ impl MonitorLog {
     }
 
     fn push(&self, frame: DecodedFrame) {
-        let mut frames = self.frames.lock().unwrap_or_else(|e| e.into_inner());
+        let mut frames = self.frames.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         frames.push_back(frame);
         if frames.len() > self.capacity {
             frames.pop_front();
@@ -410,12 +410,12 @@ impl MonitorLog {
 
     /// The newest `n` frames, newest first.
     pub fn recent(&self, n: usize) -> Vec<DecodedFrame> {
-        let frames = self.frames.lock().unwrap_or_else(|e| e.into_inner());
+        let frames = self.frames.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         frames.iter().rev().take(n).cloned().collect()
     }
 
     pub fn len(&self) -> usize {
-        self.frames.lock().unwrap_or_else(|e| e.into_inner()).len()
+        self.frames.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -549,17 +549,14 @@ impl Capture {
         monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
         log_dir: std::path::PathBuf,
     ) -> bool {
-        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        match guard.take() {
-            Some(running) => {
-                running.cancel();
-                false
-            }
-            None => {
-                let parent = tokio_util::sync::CancellationToken::new();
-                *guard = Some(spawn_monitor_to_file(monitor_tx, log_dir, parent));
-                true
-            }
+        let mut guard = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(running) = guard.take() {
+            running.cancel();
+            false
+        } else {
+            let parent = tokio_util::sync::CancellationToken::new();
+            *guard = Some(spawn_monitor_to_file(monitor_tx, log_dir, parent));
+            true
         }
     }
 }

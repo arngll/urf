@@ -478,7 +478,7 @@ async fn handle_api_mheard(
                 "count": entry.count,
                 "last_heard": entry.last_heard.to_string(),
                 "mode": entry.mode.as_char().to_string(),
-                "digis": entry.digis.iter().map(|d| d.to_string()).collect::<Vec<_>>(),
+                "digis": entry.digis.iter().map(std::string::ToString::to_string).collect::<Vec<_>>(),
                 "frequency": entry.frequency,
                 "locator": entry.locator,
             })

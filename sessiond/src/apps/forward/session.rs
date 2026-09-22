@@ -273,13 +273,14 @@ async fn run_phases<L: Link>(
 
     loop {
         let received = match idle {
-            Some(idle) => match tokio::time::timeout(idle, l4.recv()).await {
-                Ok(received) => received,
-                Err(_) => {
+            Some(idle) => {
+                if let Ok(received) = tokio::time::timeout(idle, l4.recv()).await {
+                    received
+                } else {
                     log::warn!("Forward[{remote}]: nothing heard for {idle:?}; hanging up");
                     return Ok(End::Disconnect);
                 }
-            },
+            }
             None => l4.recv().await,
         };
         match received {
@@ -293,13 +294,14 @@ async fn run_phases<L: Link>(
 
         loop {
             let (mut actions, mut next) = match phase {
-                Phase::Line(lp) => match take_line(&mut buf) {
-                    Some(line) => lp.process_line(&line),
-                    None => {
+                Phase::Line(lp) => {
+                    if let Some(line) = take_line(&mut buf) {
+                        lp.process_line(&line)
+                    } else {
                         phase = Phase::Line(lp);
                         break;
                     }
-                },
+                }
                 Phase::Binary(bp) => {
                     if buf.is_empty() {
                         phase = Phase::Binary(bp);
@@ -405,7 +407,7 @@ async fn wait(l4: &mut Circuit, seconds: u32, line_buf: &mut Vec<u8>) -> Result<
     tokio::pin!(over);
     loop {
         tokio::select! {
-            _ = &mut over => return Ok(()),
+            () = &mut over => return Ok(()),
             received = l4.recv() => match received {
                 Ok(Received::Data(data)) => line_buf.extend_from_slice(&data),
                 Ok(Received::Reset(reset)) => return Err(Error::ScriptReset(reset)),

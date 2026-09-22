@@ -79,7 +79,7 @@ pub fn format_via(via: &[impl std::fmt::Display]) -> String {
     if via.is_empty() {
         String::new()
     } else {
-        let items: Vec<String> = via.iter().map(|v| v.to_string()).collect();
+        let items: Vec<String> = via.iter().map(std::string::ToString::to_string).collect();
         format!(" via {}", items.join(","))
     }
 }
@@ -416,7 +416,7 @@ impl ResponseFormat for command::FwdStatData {
                 for p in &dst.partners {
                     let total = p.success_count + p.fail_count;
                     let rate = if total > 0 {
-                        format!("{:.0}%", p.success_count as f64 / total as f64 * 100.0)
+                        format!("{:.0}%", f64::from(p.success_count) / f64::from(total) * 100.0)
                     } else {
                         "-".into()
                     };

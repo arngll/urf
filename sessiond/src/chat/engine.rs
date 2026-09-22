@@ -697,13 +697,13 @@ impl Engine {
         // Exchange state
         self.state_tell(link_id);
 
-        let (cfg_id, cfg_alias) = self
-            .find_link(link_id)
-            .map(|l| {
+        let (cfg_id, cfg_alias) = self.find_link(link_id).map_or_else(
+            || (self.config.node_id.clone(), String::new()),
+            |l| {
                 let cfg = &self.config.links[l.config_index];
                 (cfg.id.clone(), cfg.alias.clone())
-            })
-            .unwrap_or_else(|| (self.config.node_id.clone(), String::new()));
+            },
+        );
 
         // Add remote node
         self.nodes.insert(
@@ -779,8 +779,8 @@ impl Engine {
             (msg.origin.clone(), msg.node.clone()),
             User {
                 id: msg.origin.clone(),
-                name: name.to_string(),
-                qth: qth.to_string(),
+                name: name.clone(),
+                qth: qth.clone(),
                 node: msg.node.clone(),
                 topic: Topic::default(),
                 prefs: Preferences::default(),
@@ -849,8 +849,8 @@ impl Engine {
             return;
         }
         let remote_node_str = &frame.fields[0];
-        let alias = frame.fields.get(1).map(|s| s.as_str()).unwrap_or("");
-        let version = frame.fields.get(2).map(|s| s.to_string());
+        let alias = frame.fields.get(1).map_or("", std::string::String::as_str);
+        let version = frame.fields.get(2).cloned();
 
         let Ok(remote_id) = station::Id::parse(remote_node_str) else { return };
 
@@ -902,7 +902,7 @@ impl Engine {
             if let Ok(remote) = station::Id::parse(&frame.fields[0])
                 && let Some(node) = self.nodes.get_mut(&remote)
             {
-                node.version = Some(version.to_string());
+                node.version = Some(version.clone());
             }
         }
 
@@ -939,8 +939,8 @@ impl Engine {
         if let (Ok(call), Ok(node)) = (station::Id::parse(call), station::Id::parse(&frame.node))
             && let Some(user) = self.users.get_mut(&(call, node))
         {
-            user.name = name.to_string();
-            user.qth = qth.to_string();
+            user.name = name.clone();
+            user.qth = qth.clone();
         }
 
         // Relay
@@ -1223,7 +1223,7 @@ impl Engine {
 
     /// Get recent monitor log lines.
     pub fn get_monitor_lines(&self) -> Vec<&str> {
-        self.monitor_log.iter().map(|s| s.as_str()).collect()
+        self.monitor_log.iter().map(std::string::String::as_str).collect()
     }
 
     // ========================================================================
@@ -1552,7 +1552,7 @@ mod tests {
             User {
                 id: station::Id::parse("W1AW").unwrap(),
                 name: "Hiram".to_string(),
-                qth: "".to_string(),
+                qth: String::new(),
                 node: station::Id::parse("VK2DOT").unwrap(),
                 topic: Topic::default(),
                 prefs: Preferences::default(),

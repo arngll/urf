@@ -89,9 +89,10 @@ pub fn spawn(
         config
             .ports
             .iter()
-            .filter(|name| match numbered(offered, name) {
-                Some(_) => true,
-                None => {
+            .filter(|name| {
+                if numbered(offered, name).is_some() {
+                    true
+                } else {
                     log::warn!("mail beacon: this engine offers no port named {name:?}");
                     false
                 }

@@ -150,7 +150,7 @@ impl TextUi {
     }
 
     fn bbs(&self) -> MutexGuard<'_, Bbs> {
-        self.bbs.lock().unwrap_or_else(|e| e.into_inner())
+        self.bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn offer(&self) -> Offer {

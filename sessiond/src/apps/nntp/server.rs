@@ -124,7 +124,7 @@ where
                     session.set_article_ids(article_ids);
                     framed
                         .get_mut()
-                        .write_all(format!("211 {count} {low} {high} {group_name}\r\n",).as_bytes())
+                        .write_all(format!("211 {count} {low} {high} {group_name}\r\n").as_bytes())
                         .await?;
                 }
                 Response::FetchArticle { msg_id, parts, article_num } => {
@@ -156,7 +156,7 @@ where
                     framed
                         .get_mut()
                         .write_all(
-                            format!("{status_code} {anum} {msg_id_str} article\r\n",).as_bytes(),
+                            format!("{status_code} {anum} {msg_id_str} article\r\n").as_bytes(),
                         )
                         .await?;
                     match parts {

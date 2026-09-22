@@ -133,7 +133,7 @@ pub fn cmd_wp(
         homebbs: rec.first_homebbs.clone(),
         qth: rec.first_qth.clone(),
         zip: rec.first_zip.clone(),
-        seen_count: rec.seen_count as u32,
+        seen_count: u32::from(rec.seen_count),
     }))
 }
 

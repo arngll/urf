@@ -537,7 +537,7 @@ pub async fn start_ftp_server(
                     log::error!("FTP server error: {e}");
                 }
             }
-            _ = cancel.cancelled() => {
+            () = cancel.cancelled() => {
                 log::info!("FTP server shutting down");
             }
         }

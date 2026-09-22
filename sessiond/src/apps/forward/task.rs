@@ -128,7 +128,7 @@ impl ForwardTask {
         loop {
             tokio::select! {
                 biased;
-                _ = cancel.cancelled() => break,
+                () = cancel.cancelled() => break,
                 Some(cmd) = rx.recv() => {
                     self.process(cmd);
                 }

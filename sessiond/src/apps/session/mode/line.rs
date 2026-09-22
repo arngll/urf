@@ -105,7 +105,7 @@ impl<U: LineUi> LineMode<U> {
                     }
                 },
                 aside = self.ui.aside(state) => Got::Aside(aside),
-                _ = tokio::time::sleep_until(deadline) => Got::Idle,
+                () = tokio::time::sleep_until(deadline) => Got::Idle,
             };
             match got {
                 Got::Line(line) => {

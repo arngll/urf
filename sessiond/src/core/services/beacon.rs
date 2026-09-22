@@ -27,9 +27,10 @@ pub fn spawn(
             beacon
                 .ports
                 .iter()
-                .filter(|name| match crate::core::transport::numbered(offered, name) {
-                    Some(_) => true,
-                    None => {
+                .filter(|name| {
+                    if crate::core::transport::numbered(offered, name).is_some() {
+                        true
+                    } else {
                         log::warn!(
                             "beacon {}: this engine offers no port named {name:?}",
                             beacon.name

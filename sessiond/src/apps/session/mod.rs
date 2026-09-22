@@ -124,16 +124,13 @@ impl Session {
                     &mut self.tty,
                 )
                 .await;
-            match mode.run(&mut self.tty, &mut self.state).await {
-                Some(n) => {
-                    log::debug!("session loop: mode returned Some({n:?})");
-                    mode.suspend(&mut self.tty);
-                    next = n;
-                }
-                None => {
-                    log::debug!("session loop: mode returned None → disconnecting");
-                    return;
-                }
+            if let Some(n) = mode.run(&mut self.tty, &mut self.state).await {
+                log::debug!("session loop: mode returned Some({n:?})");
+                mode.suspend(&mut self.tty);
+                next = n;
+            } else {
+                log::debug!("session loop: mode returned None → disconnecting");
+                return;
             }
         }
     }
@@ -436,7 +433,7 @@ pub(crate) mod mock_io {
 
     impl NetworkHandle for Loopback {
         async fn write(&mut self, data: &[u8]) {
-            self.0.lock().unwrap_or_else(|e| e.into_inner()).push(data.to_vec());
+            self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(data.to_vec());
         }
         async fn flush(&mut self) {}
         fn set_raw(&mut self, _raw: bool) {}
@@ -553,7 +550,7 @@ pub(crate) mod mock_io {
 
         /// What was written, without waiting.
         pub fn written(&self) -> Vec<String> {
-            let mut held = self.written.lock().unwrap_or_else(|e| e.into_inner());
+            let mut held = self.written.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             std::mem::take(&mut *held)
                 .into_iter()
                 .map(|w| String::from_utf8_lossy(&w).into_owned())
@@ -853,7 +850,7 @@ mod tests {
     async fn run_empty_line_shows_prompt() {
         let mut io = MockIo::with_input(vec![""]);
         let mut session = make_session_parts(&mut io);
-        let _ = session.run().await;
+        let () = session.run().await;
         let output = io.take_output().await;
         assert!(output.iter().any(|s| s.contains("N7LEM > ")));
     }
@@ -862,7 +859,7 @@ mod tests {
     async fn run_parse_error_shows_error() {
         let mut io = MockIo::with_input(vec!["XYZNOTACMD"]);
         let mut session = make_session_parts(&mut io);
-        let _ = session.run().await;
+        let () = session.run().await;
         let output = io.take_output().await;
         assert!(output.iter().any(|s| s.contains("N7LEM > ")));
     }
@@ -871,7 +868,7 @@ mod tests {
     async fn run_nodes_command() {
         let mut io = MockIo::with_input(vec!["NODES"]);
         let mut session = make_session_parts(&mut io);
-        let _ = session.run().await;
+        let () = session.run().await;
         let output = io.take_output().await;
         assert!(output.contains(&"No nodes \u{2014} protocol engine not attached\n".to_owned()));
         assert!(output.iter().any(|s| s.contains("N7LEM > ")));
@@ -881,7 +878,7 @@ mod tests {
     async fn run_ports_command() {
         let mut io = MockIo::with_input(vec!["PORTS"]);
         let mut session = make_session_parts(&mut io);
-        let _ = session.run().await;
+        let () = session.run().await;
         let output = io.take_output().await;
         assert!(output.iter().any(|s| s.contains("protocol engine not attached")));
     }
@@ -899,7 +896,7 @@ mod tests {
     async fn run_listen_updates_session() {
         let mut io = MockIo::with_input(vec!["LISTEN 1 2"]);
         let mut session = make_session_parts(&mut io);
-        let _ = session.run().await;
+        let () = session.run().await;
         assert!(!session.state.listen.is_empty());
     }
 
@@ -907,7 +904,7 @@ mod tests {
     async fn run_paclen_updates_session() {
         let mut io = MockIo::with_input(vec!["PACLEN 236"]);
         let mut session = make_session_parts(&mut io);
-        let _ = session.run().await;
+        let () = session.run().await;
         assert_eq!(session.state.paclen.get(), NonZeroU16::new(236));
     }
 
@@ -915,7 +912,7 @@ mod tests {
     async fn run_idletime_updates_session() {
         let mut io = MockIo::with_input(vec!["IDLETIME 600"]);
         let mut session = make_session_parts(&mut io);
-        let _ = session.run().await;
+        let () = session.run().await;
         assert_eq!(session.state.idle_timeout, Some(Duration::from_secs(600)));
     }
 
@@ -988,7 +985,7 @@ mod tests {
         // Enter BBS, first line is a normal command (not a SID).
         let mut io = MockIo::with_input(vec!["BBS", "H", "B"]);
         let mut session = make_bbs_session(&mut io);
-        let _ = session.run().await;
+        let () = session.run().await;
         let output = io.take_output().await;
 
         // The welcome should include our SID.
@@ -1008,7 +1005,7 @@ mod tests {
         // Enter BBS, send a HELP command (not a SID).
         let mut io = MockIo::with_input(vec!["BBS", "H", "B"]);
         let mut session = make_bbs_session(&mut io);
-        let _ = session.run().await;
+        let () = session.run().await;
         let output = io.take_output().await;
 
         // Should see help output from the BBS.
@@ -1049,7 +1046,7 @@ mod tests {
         // "Unknown command" (structural enforcement via SysopParser).
         let mut io = MockIo::with_input(vec!["MAINT"]);
         let mut session = make_session_parts(&mut io);
-        let _ = session.run().await;
+        let () = session.run().await;
         let output = io.take_output().await;
         assert!(
             output.iter().any(|s| s.contains("Unknown command")),

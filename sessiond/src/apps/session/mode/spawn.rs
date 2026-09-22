@@ -72,7 +72,7 @@ impl Mode for SpawnMode {
             tokio::select! {
                 biased;
 
-                _ = tokio::time::sleep(EXIT_GRACE), if gone => break,
+                () = tokio::time::sleep(EXIT_GRACE), if gone => break,
 
                 // Child stdout → session output.
                 line = stdout_lines.next_line() => {
@@ -89,21 +89,18 @@ impl Mode for SpawnMode {
                 // Session input → child stdin.
                 // Guard: only poll when stdin is open.
                 line = tty.read_line(), if child_stdin.is_some() => {
-                    match line {
-                        Ok(line) => {
-                            let mut data = line.to_vec();
-                            data.push(b'\n');
-                            let stdin = child_stdin.as_mut().unwrap();
-                            if stdin.write_all(&data).await.is_err() {
-                                child_stdin = None;
-                            }
-                        }
-                        Err(_) => {
-                            // Session disconnected or no more input.
-                            // Drop stdin to signal EOF to the child.
+                    if let Ok(line) = line {
+                        let mut data = line.to_vec();
+                        data.push(b'\n');
+                        let stdin = child_stdin.as_mut().unwrap();
+                        if stdin.write_all(&data).await.is_err() {
                             child_stdin = None;
-                            gone = true;
                         }
+                    } else {
+                        // Session disconnected or no more input.
+                        // Drop stdin to signal EOF to the child.
+                        child_stdin = None;
+                        gone = true;
                     }
                 }
             }

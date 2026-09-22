@@ -1215,7 +1215,7 @@ mod tests {
             msg_type: message::Type::Personal,
             from: "N7LEM".into(),
             to: "VK2DOT".into(),
-            at: "".into(),
+            at: String::new(),
             bid: String::new(), // No BID
             subject: "Test".into(),
             body_length: 5,

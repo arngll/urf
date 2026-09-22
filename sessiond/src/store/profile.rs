@@ -178,11 +178,11 @@ fn upsert_profile(conn: &Connection, p: &user::Profile) -> Result<(), StoreError
             p.qth,
             p.zip,
             p.expert,
-            p.page_len as i64,
-            p.last_listed as i64,
+            i64::from(p.page_len),
+            i64::from(p.last_listed),
             p.last_connected.map_or_else(String::new, |at| at.to_string()),
             p.created.to_string(),
-            p.connects_in as i64,
+            i64::from(p.connects_in),
         ],
     )?;
     Ok(())

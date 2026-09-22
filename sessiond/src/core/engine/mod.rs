@@ -275,9 +275,10 @@ impl Listeners {
                         let what = format!("address ax25 {id}");
                         let named: Vec<String> = only
                             .iter()
-                            .filter(|name| match transport::numbered(offered, name) {
-                                Some(_) => true,
-                                None => {
+                            .filter(|name| {
+                                if transport::numbered(offered, name).is_some() {
+                                    true
+                                } else {
                                     log::warn!("{what}: this engine offers no port named {name:?}");
                                     false
                                 }

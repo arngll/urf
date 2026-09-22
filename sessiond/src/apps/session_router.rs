@@ -162,7 +162,7 @@ impl Router for ServiceRouter {
         let sessions = self.sessions.clone();
         let node_id = self.node_id.clone();
         tokio::spawn(async move {
-            let _ = radio::handle_radio_session(
+            let () = radio::handle_radio_session(
                 maker,
                 app_modes,
                 sessions,

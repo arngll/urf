@@ -255,8 +255,7 @@ impl Destinations {
         self.advertised
             .iter()
             .find(|a| a.alias.as_str().eq_ignore_ascii_case(id.callsign()))
-            .map(|a| a.service.clone())
-            .unwrap_or(Service::Node)
+            .map_or(Service::Node, |a| a.service.clone())
     }
 
     /// The NET/ROM aliases this station advertises: each with the

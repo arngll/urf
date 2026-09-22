@@ -56,14 +56,14 @@ where
     let mut telnet = TelnetStream::new(stream);
     telnet.negotiate().await?;
     telnet.write_raw(LOGIN_PROMPT).await?;
-    let (user, authenticated) =
-        match tokio::time::timeout(LOGIN_TIMEOUT, login(&mut telnet, auth, srp)).await {
-            Ok(user) => user?,
-            Err(_) => {
-                telnet.write_raw(b"\r\nLogin timeout\r\n").await?;
-                return Ok(());
-            }
-        };
+    let (user, authenticated) = if let Ok(user) =
+        tokio::time::timeout(LOGIN_TIMEOUT, login(&mut telnet, auth, srp)).await
+    {
+        user?
+    } else {
+        telnet.write_raw(b"\r\nLogin timeout\r\n").await?;
+        return Ok(());
+    };
     log::info!("telnet from {remote} on {local}: logged in as {user}");
     let (ours, theirs) = pair(CIRCUIT_QUEUE);
     let offer = Offer {
@@ -158,16 +158,13 @@ where
         Some((a_pub, m1)) => auth.finish_srp(challenge.token, &a_pub, &m1),
         None => None,
     };
-    match proven {
-        Some(proven) => {
-            let ok = format!("SRP OK {}\r\n", hex::encode(&proven.server_proof));
-            telnet.write_raw(ok.as_bytes()).await?;
-            Ok(true)
-        }
-        None => {
-            telnet.write_raw(b"SRP FAIL\r\n").await?;
-            Ok(false)
-        }
+    if let Some(proven) = proven {
+        let ok = format!("SRP OK {}\r\n", hex::encode(&proven.server_proof));
+        telnet.write_raw(ok.as_bytes()).await?;
+        Ok(true)
+    } else {
+        telnet.write_raw(b"SRP FAIL\r\n").await?;
+        Ok(false)
     }
 }
 
