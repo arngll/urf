@@ -6,16 +6,20 @@
 //! node's TCP services (HTTP, telnet, AGW, etc.) at startup/shutdown.
 //! Uses the `igd-next` crate for real SSDP discovery and SOAP calls.
 
-use std::net::{SocketAddr, SocketAddrV4};
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use igd_next::aio::Gateway;
-use igd_next::aio::tokio as igd_aio;
+use igd_next::aio::tokio::{self as igd_aio, Tokio};
 use igd_next::{PortMappingProtocol, SearchOptions};
+use tokio_util::sync::CancellationToken;
+
+use crate::types::config::services::ServicesConfig;
+use crate::types::station;
 
 /// Default lease duration in seconds (1 hour). An infinite lease (0) would
 /// be rejected by many consumer gateways, so 3600 is safer.  Callers
-/// must re-add mappings via [`upnp_renew`] before this elapses.
+/// must re-add mappings via [`Mapped::renew`] before this elapses.
 pub const DEFAULT_LEASE_SECS: u32 = 3600;
 
 /// Discovery timeout for SSDP search.
@@ -23,296 +27,236 @@ const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A UPnP port mapping request.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PortMapping {
-    /// Internal port (our service port).
-    pub internal_port: u16,
-    /// External port (exposed on gateway).
-    pub external_port: u16,
-    /// Protocol ("TCP" or "UDP").
-    pub protocol: String,
+pub struct Mapping {
+    pub port: u16,
+    pub protocol: PortMappingProtocol,
     /// Description for the mapping.
     pub description: String,
 }
 
-impl PortMapping {
-    /// Convert the protocol string to the `igd-next` enum.
-    pub fn mapping_protocol(&self) -> PortMappingProtocol {
-        if self.protocol.eq_ignore_ascii_case("UDP") {
-            PortMappingProtocol::UDP
-        } else {
-            PortMappingProtocol::TCP
+pub fn mappings(services: &ServicesConfig, node: &station::Id, local: IpAddr) -> Vec<Mapping> {
+    let listeners = [
+        ("HTTP", services.http.as_ref().map(|http| &http.tcp)),
+        ("Telnet", services.telnet.as_ref().map(|telnet| &telnet.tcp)),
+    ];
+    let mut mappings: Vec<Mapping> = Vec::new();
+    for (name, bindings) in listeners {
+        for binding in bindings.into_iter().flat_map(|tcp| tcp.iter()) {
+            let ip = binding.addr.ip();
+            let port = binding.addr.port();
+            let reachable = ip.is_unspecified() || ip == local;
+            if reachable && !mappings.iter().any(|m| m.port == port) {
+                mappings.push(Mapping {
+                    port,
+                    protocol: PortMappingProtocol::TCP,
+                    description: format!("{node} {name}"),
+                });
+            }
         }
     }
+    mappings
 }
 
-/// Result of UPnP operations.
-#[derive(Debug)]
-pub struct UpnpResult {
-    /// Successfully mapped ports.
-    pub mapped: Vec<PortMapping>,
-    /// Failed mappings with error messages.
-    pub failed: Vec<(PortMapping, String)>,
-    /// External IP address discovered (if any).
-    pub external_ip: Option<String>,
-}
-
-/// Initialize UPnP port mappings.
-///
-/// Attempts to discover the local IGD gateway and add the requested
-/// port mappings. Returns results for each mapping attempt.
-///
-/// This is a best-effort operation -- failures are logged but not fatal.
-pub async fn upnp_init(mappings: &[PortMapping], local_ip: SocketAddrV4) -> UpnpResult {
-    let mut result = UpnpResult { mapped: Vec::new(), failed: Vec::new(), external_ip: None };
-
-    if mappings.is_empty() {
-        return result;
-    }
-
+pub async fn run(services: ServicesConfig, node: station::Id, cancel: CancellationToken) {
     log::info!("UPnP: searching for IGD gateway...");
-
     let options = SearchOptions { timeout: Some(DISCOVERY_TIMEOUT), ..Default::default() };
-
-    let gateway: Gateway<igd_aio::Tokio> = match igd_aio::search_gateway(options).await {
-        Ok(gw) => {
-            log::info!("UPnP: found gateway at {}", gw.addr);
-            gw
-        }
+    let gateway = match igd_aio::search_gateway(options).await {
+        Ok(gateway) => gateway,
         Err(e) => {
             log::warn!("UPnP: gateway discovery failed: {e}");
-            for mapping in mappings {
-                result.failed.push((mapping.clone(), format!("gateway discovery failed: {e}")));
-            }
-            return result;
+            return;
         }
     };
-
-    // Try to get external IP
+    log::info!("UPnP: found gateway at {}", gateway.addr);
+    let local = match local_ip_toward(gateway.addr).await {
+        Ok(local) => local,
+        Err(e) => {
+            log::warn!("UPnP: no route to the gateway at {}: {e}", gateway.addr);
+            return;
+        }
+    };
+    let requested = mappings(&services, &node, local);
+    if requested.is_empty() {
+        return;
+    }
     match gateway.get_external_ip().await {
-        Ok(ip) => {
-            log::info!("UPnP: external IP is {ip}");
-            result.external_ip = Some(ip.to_string());
-        }
-        Err(e) => {
-            log::warn!("UPnP: could not get external IP: {e}");
-        }
+        Ok(ip) => log::info!("UPnP: external IP is {ip}"),
+        Err(e) => log::warn!("UPnP: could not get external IP: {e}"),
     }
 
-    // Add port mappings
-    for mapping in mappings {
-        let protocol = mapping.mapping_protocol();
-        let local_addr = SocketAddr::V4(SocketAddrV4::new(*local_ip.ip(), mapping.internal_port));
+    let mapped = Mapped::add(gateway, local, requested).await;
+    let renew_interval = Duration::from_secs(u64::from(DEFAULT_LEASE_SECS / 2));
+    loop {
+        tokio::select! {
+            () = cancel.cancelled() => break,
+            () = tokio::time::sleep(renew_interval) => mapped.renew().await,
+        }
+    }
+    mapped.release().await;
+}
 
-        log::info!(
-            "UPnP: mapping {} {} ext:{} -> {}",
-            mapping.protocol,
-            mapping.description,
-            mapping.external_port,
-            local_addr,
-        );
+async fn local_ip_toward(gateway: SocketAddr) -> std::io::Result<IpAddr> {
+    let unspecified: SocketAddr = match gateway {
+        SocketAddr::V4(_) => "0.0.0.0:0".parse().unwrap(),
+        SocketAddr::V6(_) => "[::]:0".parse().unwrap(),
+    };
+    let socket = tokio::net::UdpSocket::bind(unspecified).await?;
+    socket.connect(gateway).await?;
+    Ok(socket.local_addr()?.ip())
+}
 
-        match gateway
+pub struct Mapped {
+    gateway: Gateway<Tokio>,
+    local: IpAddr,
+    mappings: Vec<Mapping>,
+}
+
+impl Mapped {
+    pub async fn add(gateway: Gateway<Tokio>, local: IpAddr, requested: Vec<Mapping>) -> Self {
+        let mut mapped = Self { gateway, local, mappings: Vec::new() };
+        for mapping in requested {
+            log::info!(
+                "UPnP: mapping {:?} {} ext:{} -> {}",
+                mapping.protocol,
+                mapping.description,
+                mapping.port,
+                mapped.local_addr(&mapping),
+            );
+            match mapped.add_port(&mapping).await {
+                Ok(()) => {
+                    log::info!(
+                        "UPnP: successfully mapped {} ext:{}",
+                        mapping.description,
+                        mapping.port
+                    );
+                    mapped.mappings.push(mapping);
+                }
+                Err(e) => {
+                    log::warn!(
+                        "UPnP: failed to map {} ext:{}: {e}",
+                        mapping.description,
+                        mapping.port
+                    );
+                }
+            }
+        }
+        log::info!("UPnP: {} mapped", mapped.mappings.len());
+        mapped
+    }
+
+    fn local_addr(&self, mapping: &Mapping) -> SocketAddr {
+        SocketAddr::new(self.local, mapping.port)
+    }
+
+    async fn add_port(&self, mapping: &Mapping) -> Result<(), igd_next::AddPortError> {
+        self.gateway
             .add_port(
-                protocol,
-                mapping.external_port,
-                local_addr,
+                mapping.protocol,
+                mapping.port,
+                self.local_addr(mapping),
                 DEFAULT_LEASE_SECS,
                 &mapping.description,
             )
             .await
-        {
-            Ok(()) => {
-                log::info!(
-                    "UPnP: successfully mapped {} ext:{}",
-                    mapping.description,
-                    mapping.external_port
-                );
-                result.mapped.push(mapping.clone());
-            }
-            Err(e) => {
+    }
+
+    /// Renew UPnP port mappings (call periodically, e.g. every 30 minutes).
+    ///
+    /// Simply re-adds the mappings with a fresh lease duration.
+    pub async fn renew(&self) {
+        for mapping in &self.mappings {
+            if let Err(e) = self.add_port(mapping).await {
                 log::warn!(
-                    "UPnP: failed to map {} ext:{}: {}",
+                    "UPnP renew: failed to renew {} ext:{}: {e}",
                     mapping.description,
-                    mapping.external_port,
-                    e
+                    mapping.port
                 );
-                result.failed.push((mapping.clone(), e.to_string()));
             }
         }
     }
 
-    result
-}
-
-/// Remove UPnP port mappings (cleanup on shutdown).
-///
-/// Best-effort: logs errors but does not propagate them.
-pub async fn upnp_cleanup(mappings: &[PortMapping]) {
-    if mappings.is_empty() {
-        return;
-    }
-
-    let options = SearchOptions { timeout: Some(DISCOVERY_TIMEOUT), ..Default::default() };
-
-    let gateway: Gateway<igd_aio::Tokio> = match igd_aio::search_gateway(options).await {
-        Ok(gw) => gw,
-        Err(e) => {
-            log::warn!("UPnP cleanup: gateway discovery failed: {e}");
-            return;
-        }
-    };
-
-    for mapping in mappings {
-        let protocol = mapping.mapping_protocol();
-        log::info!(
-            "UPnP: removing {} {} ext:{}",
-            mapping.protocol,
-            mapping.description,
-            mapping.external_port,
-        );
-        if let Err(e) = gateway.remove_port(protocol, mapping.external_port).await {
-            log::warn!(
-                "UPnP: failed to remove {} ext:{}: {}",
+    /// Remove UPnP port mappings (cleanup on shutdown).
+    ///
+    /// Best-effort: logs errors but does not propagate them.
+    pub async fn release(self) {
+        for mapping in &self.mappings {
+            log::info!(
+                "UPnP: removing {:?} {} ext:{}",
+                mapping.protocol,
                 mapping.description,
-                mapping.external_port,
-                e
+                mapping.port
             );
+            if let Err(e) = self.gateway.remove_port(mapping.protocol, mapping.port).await {
+                log::warn!(
+                    "UPnP: failed to remove {} ext:{}: {e}",
+                    mapping.description,
+                    mapping.port
+                );
+            }
         }
     }
-}
-
-/// Renew UPnP port mappings (call periodically, e.g. every 30 minutes).
-///
-/// Simply re-adds the mappings with a fresh lease duration.
-pub async fn upnp_renew(mappings: &[PortMapping], local_ip: SocketAddrV4) {
-    if mappings.is_empty() {
-        return;
-    }
-
-    let options = SearchOptions { timeout: Some(DISCOVERY_TIMEOUT), ..Default::default() };
-
-    let gateway: Gateway<igd_aio::Tokio> = match igd_aio::search_gateway(options).await {
-        Ok(gw) => gw,
-        Err(e) => {
-            log::warn!("UPnP renew: gateway discovery failed: {e}");
-            return;
-        }
-    };
-
-    for mapping in mappings {
-        let protocol = mapping.mapping_protocol();
-        let local_addr = SocketAddr::V4(SocketAddrV4::new(*local_ip.ip(), mapping.internal_port));
-
-        if let Err(e) = gateway
-            .add_port(
-                protocol,
-                mapping.external_port,
-                local_addr,
-                DEFAULT_LEASE_SECS,
-                &mapping.description,
-            )
-            .await
-        {
-            log::warn!(
-                "UPnP renew: failed to renew {} ext:{}: {}",
-                mapping.description,
-                mapping.external_port,
-                e
-            );
-        }
-    }
-}
-
-/// Build the default set of port mappings from node configuration.
-pub fn build_mappings(http: Option<u16>, telnet: Option<u16>, node_id: &str) -> Vec<PortMapping> {
-    let mut mappings = Vec::new();
-
-    if let Some(port) = http {
-        mappings.push(PortMapping {
-            internal_port: port,
-            external_port: port,
-            protocol: "TCP".into(),
-            description: format!("{node_id} HTTP"),
-        });
-    }
-
-    if let Some(port) = telnet {
-        mappings.push(PortMapping {
-            internal_port: port,
-            external_port: port,
-            protocol: "TCP".into(),
-            description: format!("{node_id} Telnet"),
-        });
-    }
-
-    mappings
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::config::services::{Bindings, TcpBinding};
+    use crate::types::config::{HttpConfig, TelnetConfig};
 
-    #[test]
-    fn port_mapping_protocol_tcp() {
-        let m = PortMapping {
-            internal_port: 8080,
-            external_port: 8080,
-            protocol: "TCP".into(),
-            description: "test".into(),
-        };
-        assert!(matches!(m.mapping_protocol(), PortMappingProtocol::TCP));
+    fn binding(addr: &str) -> TcpBinding {
+        TcpBinding { addr: addr.parse().unwrap(), tls: None }
+    }
+
+    fn services(http: Vec<TcpBinding>, telnet: Vec<TcpBinding>) -> ServicesConfig {
+        ServicesConfig {
+            http: Bindings::new(http).map(|tcp| HttpConfig { tcp, rhp_enabled: false }),
+            telnet: Bindings::new(telnet)
+                .map(|tcp| TelnetConfig { tcp, transmit: Default::default() }),
+            ..Default::default()
+        }
+    }
+
+    fn tcp(port: u16, description: &str) -> Mapping {
+        Mapping { port, protocol: PortMappingProtocol::TCP, description: description.into() }
     }
 
     #[test]
-    fn port_mapping_protocol_udp() {
-        let m = PortMapping {
-            internal_port: 10093,
-            external_port: 10093,
-            protocol: "UDP".into(),
-            description: "test".into(),
-        };
-        assert!(matches!(m.mapping_protocol(), PortMappingProtocol::UDP));
+    fn every_http_and_telnet_listener_on_any_address_is_mapped_by_port() {
+        let services = services(
+            vec![TcpBinding::any(8080), TcpBinding::any(8443)],
+            vec![TcpBinding::any(8010)],
+        );
+        assert_eq!(
+            mappings(&services, &crate::test_util::test_call(), "192.0.2.1".parse().unwrap()),
+            [tcp(8080, "N7LEM HTTP"), tcp(8443, "N7LEM HTTP"), tcp(8010, "N7LEM Telnet")]
+        );
     }
 
     #[test]
-    fn port_mapping_protocol_case_insensitive() {
-        let m = PortMapping {
-            internal_port: 80,
-            external_port: 80,
-            protocol: "tcp".into(),
-            description: "test".into(),
-        };
-        assert!(matches!(m.mapping_protocol(), PortMappingProtocol::TCP));
-
-        let m2 = PortMapping {
-            internal_port: 80,
-            external_port: 80,
-            protocol: "Udp".into(),
-            description: "test".into(),
-        };
-        assert!(matches!(m2.mapping_protocol(), PortMappingProtocol::UDP));
+    fn a_listener_bound_away_from_the_gateway_is_not_mapped_and_a_port_is_mapped_once() {
+        let services = services(
+            vec![],
+            vec![binding("127.0.0.1:8010"), binding("192.0.2.1:8010"), binding("192.0.2.1:8011")],
+        );
+        assert_eq!(
+            mappings(&services, &crate::test_util::test_call(), "192.0.2.1".parse().unwrap()),
+            [tcp(8010, "N7LEM Telnet"), tcp(8011, "N7LEM Telnet")]
+        );
+        assert_eq!(
+            mappings(&services, &crate::test_util::test_call(), "192.0.2.2".parse().unwrap()),
+            []
+        );
     }
 
     #[test]
-    fn build_mappings_all_ports() {
-        let mappings = build_mappings(Some(8080), Some(8010), "N7LEM");
-        assert_eq!(mappings.len(), 2);
-        assert_eq!(mappings[0].internal_port, 8080);
-        assert_eq!(mappings[0].description, "N7LEM HTTP");
-        assert_eq!(mappings[1].internal_port, 8010);
-        assert_eq!(mappings[1].description, "N7LEM Telnet");
-    }
-
-    #[test]
-    fn build_mappings_skip_absent() {
-        let mappings = build_mappings(Some(8080), None, "N7LEM");
-        assert_eq!(mappings.len(), 1);
-        assert_eq!(mappings[0].description, "N7LEM HTTP");
-    }
-
-    #[test]
-    fn build_mappings_empty() {
-        let mappings = build_mappings(None, None, "N7LEM");
-        assert!(mappings.is_empty());
+    fn no_listeners_means_nothing_to_map() {
+        assert_eq!(
+            mappings(
+                &ServicesConfig::default(),
+                &crate::test_util::test_call(),
+                "192.0.2.1".parse().unwrap()
+            ),
+            []
+        );
     }
 }

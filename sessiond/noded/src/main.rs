@@ -473,38 +473,11 @@ async fn main() -> anyhow::Result<()> {
     // UPnP port mappings: add, then re-add at half-lease so the
     // gateway never expires them, and release them on shutdown.
     if svc.upnp.is_some() {
-        let mappings = usrv::apps::upnp::build_mappings(
-            svc.http.as_ref().map(|c| c.tcp.first().addr.port()),
-            svc.telnet.as_ref().map(|c| c.tcp.first().addr.port()),
-            &node_id_str,
-        );
-        if !mappings.is_empty() {
-            let upnp_cancel = cancel.child_token();
-            server_handles.push(tokio::spawn(async move {
-                let local_ip = std::net::SocketAddrV4::new(std::net::Ipv4Addr::UNSPECIFIED, 0);
-                let result = usrv::apps::upnp::upnp_init(&mappings, local_ip).await;
-                log::info!(
-                    "UPnP: {mapped} mapped, {failed} failed",
-                    mapped = result.mapped.len(),
-                    failed = result.failed.len(),
-                );
-                for (mapping, err) in &result.failed {
-                    log::warn!("UPnP: port {port} failed: {err}", port = mapping.internal_port);
-                }
-                let renew_interval = std::time::Duration::from_secs(u64::from(
-                    usrv::apps::upnp::DEFAULT_LEASE_SECS / 2,
-                ));
-                loop {
-                    tokio::select! {
-                        () = upnp_cancel.cancelled() => break,
-                        () = tokio::time::sleep(renew_interval) => {
-                            usrv::apps::upnp::upnp_renew(&mappings, local_ip).await;
-                        }
-                    }
-                }
-                usrv::apps::upnp::upnp_cleanup(&mappings).await;
-            }));
-        }
+        server_handles.push(tokio::spawn(usrv::apps::upnp::run(
+            svc.clone(),
+            my_id.clone(),
+            cancel.child_token(),
+        )));
     }
 
     // Mail maintenance timer.
