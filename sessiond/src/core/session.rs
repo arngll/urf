@@ -30,6 +30,7 @@ pub struct Info {
     pub local: Address,
     pub user: Option<station::Id>,
     pub authenticated: bool,
+    pub local_echo: bool,
     pub protocol: Protocol,
     /// The port the session arrived on, by name (`None` for circuits).
     pub port: Option<String>,

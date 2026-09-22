@@ -212,6 +212,7 @@ async fn a_telnet_caller_who_logs_in_is_offered_as_a_circuit_with_their_callsign
     assert_eq!(established.remote, socket(caller.local_addr().unwrap()));
     assert_eq!(established.local, socket(&address));
     assert_eq!(established.user, station("K1ABC"));
+    assert!(!established.local_echo);
 
     let status = client.status(StatusRequest {}).await.unwrap().into_inner();
     assert_eq!(status.listeners.len(), 1);
@@ -233,6 +234,25 @@ async fn a_telnet_caller_who_logs_in_is_offered_as_a_circuit_with_their_callsign
     assert_eq!(closed(&mut circuit).await.reason, usession::CloseReason::Normal as i32);
 }
 
+#[tokio::test]
+async fn a_telnet_caller_that_refuses_echo_is_offered_as_echoing_locally() {
+    let serving = Serving::start(auth_with(&[("K1ABC", "hunter2")]).await).await;
+    let mut client = serving.client();
+    let address = free_address();
+    let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
+    let (_to_usrv, accepting) = accept(&client, listener);
+
+    let mut caller = TcpStream::connect(&address).await.unwrap();
+    expect(&mut caller, "user: ").await;
+    caller.write_all(&[0xFF, 0xFE, 0x01]).await.unwrap();
+    caller.write_all(b"K1ABC\r\n").await.unwrap();
+    expect(&mut caller, "password: ").await;
+    caller.write_all(b"hunter2\r\n").await.unwrap();
+
+    let (established, _circuit) = offered(accepting).await;
+    assert_eq!(established.user, station("K1ABC"));
+    assert!(established.local_echo, "DONT ECHO is the caller saying it echoes for itself");
+}
 #[tokio::test]
 async fn a_callsign_without_credentials_is_admitted_as_itself() {
     let serving = Serving::start(auth_with(&[]).await).await;

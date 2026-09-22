@@ -171,6 +171,7 @@ impl Router for ServiceRouter {
                 circuit,
                 node_id,
                 info.protocol,
+                info.local_echo,
                 initial,
                 proven,
             )
@@ -234,6 +235,7 @@ mod tests {
             local: Address::Station(station::Id::parse("N7LEM").unwrap()),
             user: None,
             authenticated: false,
+            local_echo: false,
             protocol,
             port: None,
             circuit: CircuitId(7),
@@ -533,6 +535,7 @@ mod terminal_tests {
             local: Address::Socket(local.parse().unwrap()),
             user: Some(station::Id::parse(user).unwrap()),
             authenticated: true,
+            local_echo: false,
             protocol,
             port: None,
             circuit: CircuitId(11),
@@ -557,6 +560,22 @@ mod terminal_tests {
         )
     }
 
+    #[tokio::test]
+    async fn a_telnet_caller_that_echoes_locally_is_not_echoed() {
+        let (ts, _cancel) = spawn_station();
+        let (near, mut far) = pair(16);
+        let mut info = terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8010");
+        info.local_echo = true;
+        router(&ts, Destinations::default(), ts.app_modes()).route(info, near).await;
+        heard_until(&mut far, b"N7LEM > ").await;
+
+        far.send(bytes::Bytes::from_static(b"V\r")).await.unwrap();
+
+        assert_eq!(
+            String::from_utf8_lossy(&heard_until(&mut far, b"N7LEM > ").await),
+            format!("noded {}\r\nN7LEM > ", env!("CARGO_PKG_VERSION")),
+        );
+    }
     #[tokio::test]
     async fn a_telnet_caller_hears_the_connect_text_and_the_prompt_in_crlf_and_their_own_typing() {
         let mut config = crate::test_util::test_config();

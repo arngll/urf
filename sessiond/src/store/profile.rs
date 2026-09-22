@@ -364,6 +364,4 @@ mod tests {
         let store = open_memory();
         assert!(store.lookup_homebbs(&who("NOBODY")).unwrap().is_none());
     }
-
-    // ── put preserves counters ───────────────────────────────
 }

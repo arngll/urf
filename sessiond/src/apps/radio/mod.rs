@@ -36,6 +36,7 @@ pub async fn handle_radio_session(
     circuit: Circuit,
     node_id: station::Id,
     protocol: Protocol,
+    local_echo: bool,
     initial: session::mode::Next,
     proven: session::Proven,
 ) {
@@ -45,7 +46,7 @@ pub async fn handle_radio_session(
     let (sender, reader) = circuit.split();
     let network = io::RadioNetworkHandle::new(sender.clone());
     let terminal = matches!(protocol, Protocol::Telnet | Protocol::Ssh);
-    let echo = terminal.then_some(tty::EchoPolicy::Character);
+    let echo = (terminal && !local_echo).then_some(tty::EchoPolicy::Character);
     let mode =
         if initial == session::mode::Next::Abtp { tty::Mode::Raw } else { tty::Mode::Cooked };
     let line_ending = if terminal { tty::LineEnding::CrLf } else { tty::LineEnding::Cr };
@@ -162,6 +163,7 @@ mod tests {
                 near,
                 id("VK2DOT"),
                 Protocol::Ax25,
+                false,
                 Next::Abtp,
                 session::Proven::Nothing,
             )

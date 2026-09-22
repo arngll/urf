@@ -66,8 +66,15 @@ where
         };
     log::info!("telnet from {remote} on {local}: logged in as {user}");
     let (ours, theirs) = pair(CIRCUIT_QUEUE);
-    let offer =
-        Offer { protocol: Protocol::Telnet, remote, local, user, authenticated, circuit: theirs };
+    let offer = Offer {
+        protocol: Protocol::Telnet,
+        remote,
+        local,
+        user,
+        authenticated,
+        local_echo: !telnet.echo,
+        circuit: theirs,
+    };
     match offers.try_send(offer) {
         Ok(()) => {}
         Err(async_channel::TrySendError::Full(_)) => {

@@ -116,6 +116,7 @@ impl Caller {
             local: self.local,
             user,
             authenticated: true,
+            local_echo: false,
             circuit: theirs,
         };
         match self.offers.try_send(offer) {

@@ -52,6 +52,7 @@ struct Offer {
     local: SocketAddr,
     user: station::Id,
     authenticated: bool,
+    local_echo: bool,
     circuit: Circuit,
 }
 
@@ -354,6 +355,7 @@ impl Sessions for Service {
             local: Some(wire_socket(offer.local)),
             user: Some(usession::Station::from(&offer.user)),
             authenticated: offer.authenticated,
+            local_echo: offer.local_echo,
         };
         log::info!(
             "{} circuit {circuit_id} taken: {} from {} on {}",
