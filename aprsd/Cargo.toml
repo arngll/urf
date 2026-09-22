@@ -1,0 +1,37 @@
+[package]
+name = "uaprsd"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "An APRS daemon: digipeater, IGate, beacons and messaging on ukza's session interface, serving its station database to noded"
+
+[dependencies]
+anyhow = "1"
+backoff = { version = "0.4", default-features = false }
+hyper-util = { version = "0.1", features = ["tokio"] }
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+kdl = "6"
+maidenhead = "0.2"
+log = "0.4"
+prost = "0.13"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tonic = "0.12"
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+usession = { path = "../usession" }
+
+[build-dependencies]
+tonic-build = "0.12"
+
+[dev-dependencies]
+testkit = { path = "../ukza/testkit" }
+
+# prost is used by the service tonic_build generates into OUT_DIR,
+# which cargo-machete does not read.
+[package.metadata.cargo-machete]
+ignored = ["prost"]
