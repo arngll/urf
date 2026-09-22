@@ -7,6 +7,8 @@ use std::time::Duration;
 /// What becomes of a timer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimerChange {
+    /// Start it, or start it over, for this long.
     Start(Duration),
+    /// Stop it.
     Stop,
 }

@@ -75,6 +75,7 @@ pub struct Id {
 }
 
 impl Id {
+    /// The station `call`-`ssid`.
     pub fn new(call: Callsign, ssid: Ssid) -> Self {
         Self { call, ssid }
     }
@@ -166,7 +167,12 @@ pub enum DecodeError {
     /// A character byte, after shifting right 1, was not a valid callsign character
     /// or space (0x20).
     #[error("invalid character byte 0x{raw:02X} at index {byte_index}")]
-    InvalidChar { byte_index: usize, raw: u8 },
+    InvalidChar {
+        /// Where in the subfield.
+        byte_index: usize,
+        /// The byte as it came.
+        raw: u8,
+    },
     /// The callsign portion was not valid.
     #[error("invalid callsign in wire bytes: {0}")]
     Callsign(#[from] callsign::Error),

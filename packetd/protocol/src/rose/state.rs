@@ -130,9 +130,19 @@ pub struct Timers {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Closed {
     /// The far end cleared our request before taking it.
-    Refused { cause: Cause, diagnostic: u8 },
+    Refused {
+        /// Why.
+        cause: Cause,
+        /// The diagnostic code.
+        diagnostic: u8,
+    },
     /// The far end cleared the call.
-    Peer { cause: Cause, diagnostic: u8 },
+    Peer {
+        /// Why.
+        cause: Cause,
+        /// The diagnostic code.
+        diagnostic: u8,
+    },
     /// We cleared it, and the far end confirmed.
     Local,
     /// T3 ran out on our clear, or T1 or T2 on what came before it.
@@ -164,8 +174,11 @@ pub enum Indication {
     Connected,
     /// Data from the far end, in order.
     Data {
+        /// The data.
         data: Bytes,
+        /// The Q bit: qualified data.
         qualified: bool,
+        /// The M bit: more of the same message follows.
         more: bool,
     },
     /// The call is gone.
@@ -176,8 +189,11 @@ pub enum Indication {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[must_use = "ignoring effects loses packets and timer changes"]
 pub struct Effects {
+    /// The packets to send.
     pub transmit: Vec<Packet>,
+    /// The timers to start and stop.
     pub timers: Timers,
+    /// What the session is told.
     pub indications: Vec<Indication>,
 }
 

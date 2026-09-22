@@ -214,25 +214,47 @@ pub enum TimerControl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Indication {
     /// DL-CONNECT Indication: incoming connection from peer.
-    Connect { remote: station::Id },
+    Connect {
+        /// The peer.
+        remote: station::Id,
+    },
     /// DL-CONNECT Confirm: outgoing connection request succeeded.
     ConnectConfirm,
     /// DL-DISCONNECT Indication: peer initiated disconnect.
-    Disconnect { remote: station::Id },
+    Disconnect {
+        /// The peer.
+        remote: station::Id,
+    },
     /// DL-DISCONNECT Confirm: our disconnect request completed.
     DisconnectConfirm,
     /// DL-UNIT-DATA Indication: received UI frame payload.
-    UnitData { data: Bytes },
+    UnitData {
+        /// The UI frame's information.
+        data: Bytes,
+    },
     /// What the peer sent that the session had not taken when the link
     /// went.  The receive window is dropped with the state, so a
     /// teardown hands out what is left in it rather than losing it
     /// (ukza-6tc.6).
-    Data { pid: super::Pid, data: Bytes },
+    Data {
+        /// The protocol id of the information.
+        pid: super::Pid,
+        /// The information.
+        data: Bytes,
+    },
     /// DL-ERROR Indication: protocol error occurred.
-    Error { code: ErrorCode },
+    Error {
+        /// Which error, by the specification's letter.
+        code: ErrorCode,
+    },
     /// DL-DATA Request rejected: window full or peer busy.
     /// Returns the piece to the caller, PID and all, to offer again.
-    DataRequestRejected { pid: super::Pid, data: Bytes },
+    DataRequestRejected {
+        /// The piece's protocol id.
+        pid: super::Pid,
+        /// The piece.
+        data: Bytes,
+    },
     /// The peer sent a SABME this link will not take, and was
     /// answered DM.  Where the link was up it is down: the peer
     /// asked to continue in a version this link does not speak.
@@ -1822,6 +1844,7 @@ impl LinkContext {
         self.dama
     }
 
+    /// This context, for a link speaking `version`.
     pub fn with_version(mut self, version: Version) -> Self {
         self.version = version;
         self
@@ -1845,7 +1868,10 @@ pub enum Dama {
     /// A master speaks on this link: it sends only when polled, and
     /// `unanswered` counts the polls since one acknowledged everything
     /// the link had sent.
-    UnderMaster { unanswered: u8 },
+    UnderMaster {
+        /// Polls since one acknowledged everything the link had sent.
+        unanswered: u8,
+    },
 }
 
 /// What version of AX.25 a peer is taken to speak, and so how a call

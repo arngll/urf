@@ -21,6 +21,7 @@ impl std::ops::Deref for LogDir {
 }
 
 impl LogDir {
+    /// Where it is.
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -31,6 +32,8 @@ impl LogDir {
     }
 }
 
+/// The log directory for this test: kept if `UKZA_TEST_LOGS` says so,
+/// gone with the test otherwise.
 pub fn log_dir() -> LogDir {
     match std::env::var_os("UKZA_TEST_LOGS") {
         Some(under) => {

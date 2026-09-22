@@ -33,8 +33,11 @@ impl Mask {
 /// are reached through `neighbors`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route<N> {
+    /// The address prefix.
     pub prefix: RoseAddress,
+    /// How many digits of the prefix count.
     pub mask: Mask,
+    /// The neighbors that reach them.
     pub neighbors: Vec<N>,
 }
 

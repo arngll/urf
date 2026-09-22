@@ -60,6 +60,7 @@ impl TargetTime {
         Self::new(ticks.min(60_000) as u16)
     }
 
+    /// The time in 10 ms units.
     pub const fn ticks(self) -> u16 {
         self.0
     }
@@ -98,9 +99,19 @@ pub enum RipOption {
     /// Type 0x00: the node's alias.
     Alias(Alias),
     /// Type 0x01: the node's IP address and the mask of its network.
-    Ip { address: [u8; 4], mask: u8 },
+    Ip {
+        /// The address.
+        address: [u8; 4],
+        /// The mask of its network, as sent.
+        mask: u8,
+    },
     /// A type this node does not know, kept as received.
-    Other { kind: u8, data: Vec<u8> },
+    Other {
+        /// The type byte.
+        kind: u8,
+        /// The value as it came.
+        data: Vec<u8>,
+    },
 }
 
 impl RipOption {
@@ -145,11 +156,14 @@ impl RipOption {
 /// A routing information packet: one node and the way to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rip {
+    /// The node.
     pub node: station::Id,
     /// Routers between the sender and the node; 1 for the sender's
     /// own entry.
     pub hops: u8,
+    /// The sender's target time to the node.
     pub time: TargetTime,
+    /// What else the RIP says of the node.
     pub options: Vec<RipOption>,
 }
 
@@ -192,6 +206,7 @@ impl Rip {
 /// A routing information frame: RIPs, whole, in one I-frame.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Rif {
+    /// The RIPs, in the order sent.
     pub rips: Vec<Rip>,
 }
 
@@ -386,9 +401,11 @@ pub struct RttMessage {
     pub last: u32,
     /// Which message this is.
     pub id: u32,
+    /// The sender's alias.
     pub alias: Alias,
     /// The sender's software, nine bytes.
     pub software: [u8; 9],
+    /// The sender's flags.
     pub flags: Flags,
 }
 
@@ -460,7 +477,9 @@ pub struct ProbeParams {
     pub max_rtt: Duration,
     /// What our messages say of us.
     pub alias: Alias,
+    /// Our software, nine bytes, as our messages say it.
     pub software: [u8; 9],
+    /// Our flags, as our messages say them.
     pub flags: Flags,
 }
 
@@ -523,8 +542,11 @@ pub struct Probe {
 /// What a neighbor's messages said of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct About {
+    /// The neighbor's alias.
     pub alias: Alias,
+    /// The neighbor's software, nine bytes.
     pub software: [u8; 9],
+    /// The neighbor's flags.
     pub flags: Flags,
 }
 
@@ -548,6 +570,7 @@ impl Probe {
         }
     }
 
+    /// Where the measurement stands.
     pub fn phase(&self) -> Phase {
         self.phase
     }
@@ -562,10 +585,13 @@ impl Probe {
         self.srtt
     }
 
+    /// The neighbor's smoothed round trip to us, in 10 ms, once it
+    /// said.
     pub fn neighbor_srtt(&self) -> Option<u32> {
         self.neighbor_srtt
     }
 
+    /// What the neighbor's messages said of it, once one has.
     pub fn neighbor(&self) -> Option<&About> {
         self.neighbor.as_ref()
     }

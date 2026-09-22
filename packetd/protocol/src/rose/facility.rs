@@ -61,15 +61,20 @@ pub struct Facilities {
 /// the digipeaters between it and the ROSE node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Party {
+    /// Its X.121 address.
     pub address: RoseAddress,
+    /// Its AX.25 callsign.
     pub call: station::Id,
+    /// The digipeaters between it and the ROSE node.
     pub digis: Vec<station::Id>,
 }
 
 /// Where a call failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failed {
+    /// The callsign of the station the call failed at.
     pub call: station::Id,
+    /// Its address.
     pub address: RoseAddress,
 }
 

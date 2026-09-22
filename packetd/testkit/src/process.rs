@@ -100,6 +100,7 @@ impl ChildGuard {
         &self.name
     }
 
+    /// Its process id.
     pub fn id(&self) -> u32 {
         self.child.as_ref().expect("child present").id()
     }
@@ -186,6 +187,7 @@ impl ChildGuard {
         }
     }
 
+    /// Its exit status, if it has exited.
     pub fn try_wait(&mut self) -> Option<ExitStatus> {
         self.child
             .as_mut()
@@ -274,6 +276,7 @@ pub fn plain(text: &str) -> String {
     out
 }
 
+/// Write `contents` to `name` under `dir`, and say where.
 pub fn write_file(dir: &Path, name: &str, contents: &str) -> PathBuf {
     let path = dir.join(name);
     std::fs::File::create(&path)

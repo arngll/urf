@@ -27,6 +27,7 @@ impl Telnet {
         }
     }
 
+    /// Send a line, terminated as telnet wants.
     pub fn say(&mut self, line: &str) {
         self.stream
             .write_all(format!("{line}\r\n").as_bytes())

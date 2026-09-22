@@ -82,9 +82,13 @@ impl fmt::Debug for NetworkId {
 /// ARNGLL frame type (2 bits in FCF).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameType {
+    /// 0: a beacon.
     Beacon = 0,
+    /// 1: data.
     Data = 1,
+    /// 2: an acknowledgment.
     Ack = 2,
+    /// 3: a MAC command.
     MacCommand = 3,
 }
 
@@ -111,9 +115,13 @@ impl FrameType {
 /// How long a secured frame's message integrity code is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MicLen {
+    /// A 4-octet MIC.
     Octets4,
+    /// An 8-octet MIC.
     Octets8,
+    /// A 12-octet MIC.
     Octets12,
+    /// A 16-octet MIC.
     Octets16,
 }
 

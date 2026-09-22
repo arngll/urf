@@ -43,7 +43,12 @@ pub enum Param {
     PhyMtu(u16),
     /// Any other number, or a defined one with a value of the wrong
     /// shape, as it came.
-    Other { number: u16, value: Vec<u8> },
+    Other {
+        /// The parameter number.
+        number: u16,
+        /// The value as it came.
+        value: Vec<u8>,
+    },
 }
 
 /// What a station can do, the Caps parameter's flags.
@@ -78,21 +83,33 @@ impl Nonce {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MacCommand {
     /// 1: send a beacon, echoing the nonce if there is one.
-    BeaconRequest { nonce: Option<Nonce> },
+    BeaconRequest {
+        /// The nonce the beacon is to echo, if the request carries one.
+        nonce: Option<Nonce>,
+    },
     /// 2: report how this frame was received.
     SignalReportRequest,
     /// 3: how the request was received.
     SignalReportResponse(SignalReport),
     /// A command this implementation does not know, as it came.
-    Other { number: u8, payload: Vec<u8> },
+    Other {
+        /// The command number.
+        number: u8,
+        /// The payload as it came.
+        payload: Vec<u8>,
+    },
 }
 
 /// A signal report, dBm where signed; -128 and 0 mean unknown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignalReport {
+    /// Received signal strength, dBm.
     pub rssi: i8,
+    /// The noise floor, dBm.
     pub noise_floor: i8,
+    /// Link quality indicator, 0 to 255.
     pub lqi: u8,
+    /// The power the reported frame was sent at, dBm.
     pub tx_power: i8,
 }
 

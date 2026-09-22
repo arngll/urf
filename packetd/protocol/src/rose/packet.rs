@@ -100,16 +100,27 @@ impl fmt::Display for Lci {
 /// ROSE clear/reset cause codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cause {
+    /// 0x00: the DTE cleared the call.
     DteOriginated,
+    /// 0x01: number busy.
     NumberBusy,
+    /// 0x03: invalid facility request.
     InvalidFacility,
+    /// 0x05: network congestion.
     NetworkCongestion,
+    /// 0x09: out of order.
     OutOfOrder,
+    /// 0x0B: access barred.
     AccessBarred,
+    /// 0x0D: not obtainable.
     NotObtainable,
+    /// 0x11: remote procedure error.
     RemoteProcedure,
+    /// 0x13: local procedure error.
     LocalProcedure,
+    /// 0x39: ship absent.
     ShipAbsent,
+    /// Any other code, as it came.
     Other(u8),
 }
 
@@ -161,7 +172,9 @@ pub struct Packet {
 pub enum PacketBody {
     /// Call Request: establish a virtual call.
     CallRequest {
+        /// The called address.
         dest: RoseAddress,
+        /// The caller's address.
         src: RoseAddress,
         /// Raw facilities bytes (parsed separately if needed).
         facilities: Bytes,
@@ -170,7 +183,9 @@ pub enum PacketBody {
     CallAccepted,
     /// Clear Request: tear down a virtual call.
     ClearRequest {
+        /// Why.
         cause: Cause,
+        /// The diagnostic code.
         diagnostic: u8,
         /// What the node clearing the call says about it, encoded:
         /// where the call failed, where it does.  Empty for a call an
@@ -180,12 +195,22 @@ pub enum PacketBody {
     /// Clear Confirmation: acknowledge clear.
     ClearConfirmation,
     /// Reset Request: reset a virtual circuit.
-    ResetRequest { cause: Cause, diagnostic: u8 },
+    ResetRequest {
+        /// Why.
+        cause: Cause,
+        /// The diagnostic code.
+        diagnostic: u8,
+    },
     /// Reset Confirmation.
     ResetConfirmation,
     /// Restart Request, on LCI 0: every virtual call to the neighbor
     /// is cleared.
-    RestartRequest { cause: Cause, diagnostic: u8 },
+    RestartRequest {
+        /// Why.
+        cause: Cause,
+        /// The diagnostic code.
+        diagnostic: u8,
+    },
     /// Restart Confirmation.
     RestartConfirmation,
     /// Data packet with sequence numbers.
@@ -202,13 +227,25 @@ pub enum PacketBody {
         data: Bytes,
     },
     /// Receiver Ready.
-    Rr { nr: Seq<Mod8> },
+    Rr {
+        /// N(R): the sequence number expected next.
+        nr: Seq<Mod8>,
+    },
     /// Receiver Not Ready.
-    Rnr { nr: Seq<Mod8> },
+    Rnr {
+        /// N(R): the sequence number expected next.
+        nr: Seq<Mod8>,
+    },
     /// Reject: send again from N(R).
-    Rej { nr: Seq<Mod8> },
+    Rej {
+        /// N(R): the sequence number expected next.
+        nr: Seq<Mod8>,
+    },
     /// Diagnostic packet (LCI=0).
-    Diagnostic { code: u8 },
+    Diagnostic {
+        /// The diagnostic code.
+        code: u8,
+    },
 }
 
 /// ROSE packet parse error.

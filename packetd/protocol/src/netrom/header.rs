@@ -83,7 +83,12 @@ impl fmt::Display for NodeAddress {
 pub enum DecodeError {
     /// Invalid shifted-ASCII character.
     #[error("invalid NET/ROM address byte 0x{raw:02X} at index {byte_index}")]
-    InvalidChar { byte_index: usize, raw: u8 },
+    InvalidChar {
+        /// Where in the address.
+        byte_index: usize,
+        /// The byte as it came.
+        raw: u8,
+    },
     /// All-space callsign (empty).
     #[error("empty callsign in NET/ROM address")]
     EmptyCallsign,
@@ -190,7 +195,9 @@ pub enum Opcode {
 /// bytes are under opcode 0x00.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Family {
+    /// The protocol family.
     pub family: u8,
+    /// The id within the family.
     pub id: u8,
 }
 
@@ -309,34 +316,42 @@ impl TransportHeader {
         })
     }
 
+    /// The recipient's circuit index.
     pub fn circuit_index(&self) -> u8 {
         self.circuit_index
     }
 
+    /// The recipient's circuit id: which use of the index.
     pub fn circuit_id(&self) -> u8 {
         self.circuit_id
     }
 
+    /// The frame's own sequence number.
     pub fn tx_seq(&self) -> u8 {
         self.tx_seq
     }
 
+    /// The sequence number the sender expects next.
     pub fn rx_seq(&self) -> u8 {
         self.rx_seq
     }
 
+    /// What the frame is.
     pub fn opcode(&self) -> Opcode {
         self.opcode
     }
 
+    /// Whether more of the same message follows.
     pub fn more_follows(&self) -> bool {
         self.more_follows
     }
 
+    /// Whether the sender asks for `rx_seq` to be sent again.
     pub fn nak(&self) -> bool {
         self.nak
     }
 
+    /// Whether the sender asks for nothing more to be sent.
     pub fn choke(&self) -> bool {
         self.choke
     }
@@ -402,12 +417,16 @@ impl TransportHeader {
 /// operator the circuit is for, and the node asking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectRequestInfo {
+    /// The window proposed.
     pub window: u8,
+    /// The operator the circuit is for.
     pub user: station::Id,
+    /// The node asking.
     pub node: station::Id,
 }
 
 impl ConnectRequestInfo {
+    /// The information of a connect request, off the wire.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         let too_short = || Error::TooShort(bytes.len());
         let (&window, rest) = bytes.split_first().ok_or_else(too_short)?;
@@ -420,6 +439,7 @@ impl ConnectRequestInfo {
         })
     }
 
+    /// The fifteen bytes of the request's information.
     pub fn encode(&self) -> [u8; 15] {
         let mut out = [0u8; 15];
         out[0] = self.window;
@@ -470,7 +490,10 @@ pub enum Error {
     #[error(
         "service {service} asked for by number (LinBPQ's CREQX); this station addresses a service by callsign"
     )]
-    ServiceByNumber { service: u16 },
+    ServiceByNumber {
+        /// The number asked for.
+        service: u16,
+    },
 }
 
 // ---------------------------------------------------------------------------

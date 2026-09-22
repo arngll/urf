@@ -42,14 +42,17 @@ impl Bins {
         Self { dir }
     }
 
+    /// The `ukza` binary.
     pub fn ukza(&self) -> PathBuf {
         self.dir.join("ukza")
     }
 
+    /// The `ether` binary.
     pub fn ether(&self) -> PathBuf {
         self.dir.join("ether")
     }
 
+    /// The `call` binary.
     pub fn call(&self) -> PathBuf {
         self.dir.join("call")
     }
@@ -76,6 +79,7 @@ impl Bins {
 
 /// An ether: a modem with no radio in it, on the channels given.
 pub struct Ether {
+    /// The process.
     pub child: ChildGuard,
     /// The modem address a ukza names to reach it.
     pub url: String,
@@ -103,7 +107,9 @@ impl Ether {
 /// Where a ukza serves its session interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sessions {
+    /// At a TCP address.
     Tcp(std::net::SocketAddr),
+    /// At a unix socket.
     Unix(PathBuf),
 }
 
@@ -170,10 +176,12 @@ impl Station {
         self
     }
 
+    /// The station's callsign.
     pub fn callsign(&self) -> &str {
         &self.callsign
     }
 
+    /// The configuration file the station is built with.
     pub fn to_kdl(&self) -> String {
         format!(
             "node {{\n    callsign \"{call}\"\n    hamaddr \"{call}\"\n}}\n\nsessions {{\n    {sessions}\n}}\n\nmodem \"tw\" {{\n    address url \"{modem}\"\n}}\n\n{ports}{blocks}",
@@ -188,7 +196,9 @@ impl Station {
 
 /// A running ukza and where it serves sessions.
 pub struct Ukza {
+    /// The process.
     pub child: ChildGuard,
+    /// Where it serves sessions.
     pub sessions: Sessions,
 }
 

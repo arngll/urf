@@ -58,11 +58,14 @@ use crate::timers::TimerChange;
 /// one use of an index from the next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CircuitId {
+    /// The index.
     pub index: u8,
+    /// Which use of the index.
     pub id: u8,
 }
 
 impl CircuitId {
+    /// The name with this index and id.
     pub const fn new(index: u8, id: u8) -> Self {
         Self { index, id }
     }
@@ -108,8 +111,10 @@ impl Allocator {
 pub struct Window(NonZeroU8);
 
 impl Window {
+    /// The most the protocol allows.
     pub const MAX: Self = Self(NonZeroU8::new(127).unwrap());
 
+    /// A window of `frames`, if that is 1 to 127.
     pub const fn new(frames: u8) -> Option<Self> {
         if frames == 0 || frames > 127 {
             return None;
@@ -120,6 +125,7 @@ impl Window {
         }
     }
 
+    /// The window as a number of frames.
     pub const fn get(self) -> u8 {
         self.0.get()
     }
@@ -165,7 +171,9 @@ pub struct Params {
 /// follows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outgoing {
+    /// The transport header.
     pub header: TransportHeader,
+    /// What follows the header.
     pub info: Bytes,
 }
 
@@ -207,14 +215,25 @@ impl fmt::Display for Closed {
 pub enum Indication {
     /// A node's user asks for a circuit; `accept` or `refuse` answers.
     ConnectRequest {
+        /// The node asking.
         node: station::Id,
+        /// The user asking.
         user: station::Id,
+        /// The window proposed.
         window: Window,
     },
     /// Our request was taken, at this window.
-    Connected { window: Window },
+    Connected {
+        /// The window agreed.
+        window: Window,
+    },
     /// A frame's information, in order.
-    Data { data: Bytes, more_follows: bool },
+    Data {
+        /// The information.
+        data: Bytes,
+        /// Whether more of the same message follows.
+        more_follows: bool,
+    },
     /// The circuit is gone.
     Closed(Closed),
 }
@@ -223,8 +242,11 @@ pub enum Indication {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[must_use = "ignoring effects loses transmissions and timer updates"]
 pub struct Effects {
+    /// The frames to send.
     pub transmit: Vec<Outgoing>,
+    /// The timers to start and stop.
     pub timers: Timers,
+    /// What the session is told.
     pub indications: Vec<Indication>,
 }
 
@@ -391,6 +413,7 @@ impl Circuit {
         (circuit, effects)
     }
 
+    /// This end's name for the circuit.
     pub fn local(&self) -> CircuitId {
         self.local
     }
@@ -405,6 +428,7 @@ impl Circuit {
         }
     }
 
+    /// The node at the far end.
     pub fn remote_node(&self) -> station::Id {
         self.remote_node
     }
@@ -1034,18 +1058,22 @@ impl Circuits {
         Some(effects)
     }
 
+    /// The circuit this end calls `local`.
     pub fn get(&self, local: CircuitId) -> Option<&Circuit> {
         self.circuits.get(&local)
     }
 
+    /// Every circuit.
     pub fn iter(&self) -> impl Iterator<Item = &Circuit> {
         self.circuits.values()
     }
 
+    /// How many circuits there are.
     pub fn len(&self) -> usize {
         self.circuits.len()
     }
 
+    /// Whether there are no circuits.
     pub fn is_empty(&self) -> bool {
         self.circuits.is_empty()
     }

@@ -38,12 +38,19 @@ fn asked(result: ConnectRequestResult) -> (Link, Effects) {
 
 /// Runtime state of an AX.25 data link.
 pub enum Link {
+    /// No link.
     Disconnected(Disconnected),
+    /// Our XID sent, awaiting the peer's answer.
     XidSent(XidSent),
+    /// Our SABM sent, awaiting UA.
     SabmSent(SabmSent),
+    /// Our SABME sent, awaiting UA.
     SabmeSent(SabmeSent),
+    /// Our DISC sent, awaiting UA.
     AwaitingRelease(AwaitingRelease),
+    /// Connected.
     Connected(Connected),
+    /// Connected, with the peer being asked to acknowledge.
     TimerRecovery(TimerRecovery),
 }
 
@@ -116,6 +123,7 @@ impl Link {
         }
     }
 
+    /// The connected state, mutably: see [`Self::connected`].
     pub fn connected_mut(&mut self) -> Option<&mut Connected> {
         match self {
             Self::Connected(connected) => Some(connected),
@@ -286,6 +294,9 @@ impl Link {
             .1
     }
 
+    /// The link after `event`, and what the transition does.  A poll
+    /// means nothing unless the link is under DAMA, where it is the
+    /// turn to transmit.
     pub fn handle(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
         match ctx.dama() {
             Dama::None => match event {

@@ -13,7 +13,9 @@ use super::header::{Error, NetworkHeader, TransportHeader};
 /// A NET/ROM frame, split at 15 + 5 bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
+    /// The network header: origin, destination, time to live.
     pub network: NetworkHeader,
+    /// The transport header: the circuit and the opcode.
     pub transport: TransportHeader,
     /// Everything after the headers: a connect request's information,
     /// a circuit's data, a datagram's body.

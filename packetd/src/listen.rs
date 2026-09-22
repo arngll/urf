@@ -18,7 +18,9 @@ use tokio_stream::{Stream, StreamExt};
 /// A `--listen` argument: `host:port`, or a socket path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Listen {
+    /// A TCP socket at this address.
     Tcp(SocketAddr),
+    /// A unix socket at this path.
     Unix(PathBuf),
 }
 
@@ -53,7 +55,9 @@ impl std::fmt::Display for Listen {
 /// port 0 asks the kernel for a free port, and only the bound socket
 /// can say which it was given.
 pub enum Bound {
+    /// A TCP socket.
     Tcp(tokio::net::TcpListener),
+    /// A unix socket, at the path it was bound to.
     Unix(tokio::net::UnixListener, PathBuf),
 }
 

@@ -178,6 +178,7 @@ impl<M: Modulo, T> Unacknowledged<M, T> {
         self.held.len() as u8
     }
 
+    /// Whether nothing is out.
     pub fn is_empty(&self) -> bool {
         self.held.is_empty()
     }

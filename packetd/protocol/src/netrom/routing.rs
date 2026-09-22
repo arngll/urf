@@ -73,6 +73,7 @@ const NODES_SIGNATURE: u8 = 0xFF;
 pub struct Quality(NonZeroU8);
 
 impl Quality {
+    /// The best there is.
     pub const MAX: Self = Self(NonZeroU8::new(255).unwrap());
 
     /// A quality, or `None` for zero.
@@ -83,6 +84,7 @@ impl Quality {
         }
     }
 
+    /// The quality as a number.
     pub const fn get(self) -> u8 {
         self.0.get()
     }
@@ -112,6 +114,7 @@ impl fmt::Display for Quality {
 pub struct Alias([u8; 6]);
 
 impl Alias {
+    /// Six spaces: no alias.
     pub const BLANK: Self = Self([b' '; 6]);
 
     /// An alias from text: one to six characters that LinBPQ would
@@ -136,6 +139,7 @@ impl Alias {
         self.0
     }
 
+    /// Whether it is all spaces.
     pub fn is_blank(self) -> bool {
         self == Self::BLANK
     }
@@ -175,7 +179,9 @@ impl fmt::Debug for Alias {
 /// One destination advertised in a NODES broadcast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NodesEntry {
+    /// The node advertised.
     pub destination: station::Id,
+    /// Its alias.
     pub alias: Alias,
     /// The sender's next hop to the destination.
     pub best_neighbor: station::Id,
@@ -187,7 +193,9 @@ pub struct NodesEntry {
 /// sender's callsign is the UI frame's source, not part of the body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nodes {
+    /// The sender's alias.
     pub alias: Alias,
+    /// What the sender can reach.
     pub entries: Vec<NodesEntry>,
 }
 
@@ -292,13 +300,16 @@ impl NodesEntry {
 /// ports is two neighbors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Via<P> {
+    /// The station.
     pub id: station::Id,
+    /// The port.
     pub port: P,
 }
 
 /// A directly reachable node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Neighbor<P> {
+    /// Its name.
     pub via: Via<P>,
     /// Our quality to it: the port's, unless configured, and derated
     /// when a link to it is lost.
@@ -369,6 +380,7 @@ pub struct Peer {
 /// A way to a destination by measured time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Inp3Route<P> {
+    /// The neighbor it goes through.
     pub via: Via<P>,
     /// Routers between us and the node, this neighbor included.
     pub hops: u8,
@@ -400,10 +412,12 @@ pub fn inp3_quality(time: TargetTime, hops: u8) -> Option<Quality> {
 pub enum Hop<P> {
     /// An INP3 route, which beats a NET/ROM one.
     Inp3(Inp3Route<P>),
+    /// A NET/ROM route, by quality.
     Netrom(Route<P>),
 }
 
 impl<P: Copy> Hop<P> {
+    /// The neighbor it goes through.
     pub fn via(&self) -> Via<P> {
         match self {
             Self::Inp3(r) => r.via,
@@ -415,7 +429,9 @@ impl<P: Copy> Hop<P> {
 /// A way to a destination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Route<P> {
+    /// The neighbor it goes through.
     pub via: Via<P>,
+    /// How good the route is.
     pub quality: Quality,
     /// Broadcast intervals left before the route is forgotten.
     pub obsolescence: u8,
@@ -426,7 +442,9 @@ pub struct Route<P> {
 /// A node we know a way to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Destination<P> {
+    /// The node's callsign.
     pub id: station::Id,
+    /// The node's alias.
     pub alias: Alias,
     /// Configured: never evicted, and not learned about from NODES.
     pub locked: bool,
@@ -577,7 +595,9 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
 /// What the node is and how it keeps its table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Params {
+    /// The node's callsign.
     pub node: station::Id,
+    /// The node's alias.
     pub alias: Alias,
     /// Broadcast intervals a freshly heard route lives without being
     /// heard again.
@@ -628,7 +648,10 @@ pub enum Telling {
     New,
     /// Routes that got worse, or went, by more than the threshold;
     /// `always` tells every one that changed at all.
-    Negative { always: bool },
+    Negative {
+        /// Tell every route that changed at all.
+        always: bool,
+    },
     /// Routes that got better by more than the threshold.
     Positive,
 }
@@ -649,7 +672,12 @@ pub enum Routed<P> {
     /// For this node.
     Local(Frame),
     /// For another node, one hop older, through a neighbor.
-    Forward { via: Via<P>, frame: Frame },
+    Forward {
+        /// The neighbor to send it to.
+        via: Via<P>,
+        /// The frame, aged.
+        frame: Frame,
+    },
     /// No hops left.
     Expired,
     /// No route to its destination.
@@ -674,6 +702,7 @@ pub struct Table<P> {
 }
 
 impl<P: Copy + Ord + fmt::Debug> Table<P> {
+    /// An empty table for the node `params` describes.
     pub fn new(params: Params) -> Self {
         Self {
             configured: params.alias,
@@ -719,14 +748,17 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         callsign == self.params.node || self.applications.contains_key(&callsign)
     }
 
+    /// What the node is.
     pub fn params(&self) -> &Params {
         &self.params
     }
 
+    /// Every neighbor, in name order.
     pub fn neighbors(&self) -> impl Iterator<Item = &Neighbor<P>> {
         self.neighbors.values()
     }
 
+    /// Every destination, in callsign order.
     pub fn destinations(&self) -> impl Iterator<Item = &Destination<P>> {
         self.destinations.values()
     }

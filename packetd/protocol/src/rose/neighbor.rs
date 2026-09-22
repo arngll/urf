@@ -41,6 +41,7 @@ impl MaxCalls {
     /// Linux's default, `ROSE_DEFAULT_MAXVC`.
     pub const LINUX: MaxCalls = MaxCalls(50);
 
+    /// The limit as a number.
     pub fn get(self) -> u16 {
         self.0
     }
@@ -68,7 +69,9 @@ impl TryFrom<u16> for MaxCalls {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[must_use = "ignoring effects loses packets and timer changes"]
 pub struct Effects {
+    /// The packets to send.
     pub transmit: Vec<Packet>,
+    /// What becomes of T0.
     pub t0: Option<TimerChange>,
 }
 

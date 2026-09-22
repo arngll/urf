@@ -2,6 +2,8 @@
 //!
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
 
+#![warn(missing_docs)]
+
 pub mod callsign;
 pub use callsign::Callsign;
 
