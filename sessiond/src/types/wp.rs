@@ -8,7 +8,10 @@
 //! Inferred/Guessed updates only modify the secondary copy.
 //! The secondary is promoted to primary after 30 days of stability.
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+
+use crate::types::station;
 
 /// WP record type — determines authority level.
 ///
@@ -51,24 +54,38 @@ impl std::fmt::Display for Type {
     }
 }
 
+const RESERVED: &[&str] = &[
+    "AMPR", "CMS", "FILE", "GATEWAY", "MCAST", "RELAY", "RMS", "SERVER", "SMTP", "SWITCH", "SYNC",
+    "SYSOP", "SYSTEM", "WINLINK",
+];
+
+pub fn callsign(text: &str) -> Option<station::Callsign> {
+    let call = station::Callsign::of(text).ok()?;
+    let a_station = call.len() >= 3
+        && call.chars().any(|ch| ch.is_ascii_alphabetic())
+        && call.chars().any(|ch| ch.is_ascii_digit())
+        && !RESERVED.contains(&call.as_str());
+    a_station.then_some(call)
+}
+
 /// A White Pages record for a single callsign.
 ///
 /// Uses dual-copy semantics: User-type updates overwrite both copies,
 /// while Inferred/Guessed updates only modify the secondary copy.
 /// The secondary is promoted to primary after 30 days of stability.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
-    pub callsign: String,
+    pub callsign: station::Callsign,
     pub name: String,
     pub wp_type: Type,
     /// Whether this record has changed and needs propagation.
     pub changed: bool,
     /// Number of times this callsign has been seen.
     pub seen_count: u16,
-    /// Unix timestamp of last modification.
-    pub last_modified: u64,
-    /// Unix timestamp of last time this call was seen active.
-    pub last_seen: u64,
+    /// Last modification.
+    pub last_modified: Option<Timestamp>,
+    /// Last time this call was seen active.
+    pub last_seen: Option<Timestamp>,
     /// Primary home BBS (stable, promoted from secondary).
     pub first_homebbs: String,
     /// Secondary home BBS (updated by I/G, promoted after 30 days).
@@ -85,15 +102,15 @@ pub struct Record {
 
 impl Record {
     /// Create a new empty record for a callsign.
-    pub fn new(callsign: &str) -> Self {
+    pub fn new(callsign: station::Callsign) -> Self {
         Self {
-            callsign: callsign.to_ascii_uppercase(),
+            callsign,
             name: String::new(),
             wp_type: Type::Guessed,
             changed: false,
             seen_count: 0,
-            last_modified: 0,
-            last_seen: 0,
+            last_modified: None,
+            last_seen: None,
             first_homebbs: String::new(),
             second_homebbs: String::new(),
             first_zip: String::new(),
@@ -182,21 +199,39 @@ mod tests {
         assert_eq!(format!("{}", Type::User), "U");
     }
 
-    // ── Record::new ──────────────────────────────────────────
-
     #[test]
-    fn record_new_uppercases_callsign() {
-        let rec = Record::new("n7lem");
-        assert_eq!(rec.callsign, "N7LEM");
+    fn a_callsign_the_white_pages_keep_is_the_station_without_its_ssid() {
+        assert_eq!(callsign("n7lem").unwrap().as_str(), "N7LEM");
+        assert_eq!(callsign("VK2DOT-5").unwrap().as_str(), "VK2DOT");
+        for call in ["A1B", "AB1C", "W1AW"] {
+            assert!(callsign(call).is_some(), "{call}");
+        }
     }
 
     #[test]
+    fn a_callsign_needs_a_letter_a_digit_and_three_to_six_characters() {
+        for call in ["AB", "VK2DOTX", "ABCDE", "12345", "N7:EM", "N7 EM"] {
+            assert_eq!(callsign(call), None, "{call}");
+        }
+    }
+
+    #[test]
+    fn a_service_name_a_network_reserves_is_never_a_callsign() {
+        for call in ["RMS", "rms", "SYSOP", "WINLINK", "SMTP"] {
+            assert_eq!(callsign(call), None, "{call}");
+        }
+    }
+
+    // ── Record::new ──────────────────────────────────────────
+
+    #[test]
     fn record_new_defaults() {
-        let rec = Record::new("W1AW");
+        let rec = Record::new(callsign("W1AW").unwrap());
+        assert_eq!(rec.callsign.as_str(), "W1AW");
         assert_eq!(rec.wp_type, Type::Guessed);
         assert!(!rec.changed);
         assert_eq!(rec.seen_count, 0);
-        assert_eq!(rec.last_modified, 0);
+        assert_eq!((rec.last_modified, rec.last_seen), (None, None));
         assert!(rec.name.is_empty());
         assert!(rec.first_homebbs.is_empty());
         assert!(rec.second_homebbs.is_empty());

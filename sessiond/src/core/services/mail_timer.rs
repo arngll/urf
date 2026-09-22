@@ -25,13 +25,8 @@ pub async fn run_mail_timer(wp: wp::Handle, cancel: CancellationToken) {
 
 /// Run one round of mail maintenance.
 fn run_mail_maintenance(wp: &wp::Handle) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-
     if wp.enabled()
-        && let Err(e) = wp.housekeeping(now)
+        && let Err(e) = wp.housekeeping(jiff::Timestamp::now())
     {
         log::error!("WP housekeeping: {e}");
     }

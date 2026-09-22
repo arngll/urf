@@ -7,8 +7,10 @@
 
 use std::path::Path;
 
+use jiff::{SignedDuration, Timestamp};
+
 use crate::mail::wp::logic;
-use crate::types::wp;
+use crate::types::{station, wp};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::store::Query;
@@ -38,14 +40,14 @@ impl Handle {
     /// Returns `true` if the update was accepted, `false` if rejected.
     pub fn update(
         &self,
-        call: &str,
+        call: &station::Callsign,
         wp_type: wp::Type,
         info: &wp::UpdateInfo,
-        timestamp: u64,
+        at: Timestamp,
     ) -> Result<bool, StoreError> {
-        let call = call.to_string();
+        let call = call.clone();
         let info = info.clone();
-        self.db.call(move |conn| do_update(conn, &call, wp_type, &info, timestamp))
+        self.db.call(move |conn| do_update(conn, call, wp_type, &info, at))
     }
 
     /// Reset the changed flag on all records.
@@ -54,19 +56,19 @@ impl Handle {
     }
 
     /// Promote secondary records to primary after stability threshold.
-    pub fn housekeeping(&self, now: u64) -> Result<(), StoreError> {
+    pub fn housekeeping(&self, now: Timestamp) -> Result<(), StoreError> {
         self.db.call(move |conn| do_housekeeping(conn, now))
     }
 
     /// Look up the WP record for a callsign.
-    pub fn lookup(&self, call: &str) -> Result<Option<wp::Record>, StoreError> {
-        let call = call.to_string();
+    pub fn lookup(&self, call: &station::Callsign) -> Result<Option<wp::Record>, StoreError> {
+        let call = call.clone();
         self.db.call(move |conn| do_lookup(conn, &call))
     }
 
     /// Look up the home BBS for a callsign.
-    pub fn lookup_homebbs(&self, call: &str) -> Result<Option<String>, StoreError> {
-        let call = call.to_string();
+    pub fn lookup_homebbs(&self, call: &station::Callsign) -> Result<Option<String>, StoreError> {
+        let call = call.clone();
         self.db.call(move |conn| {
             Ok::<_, StoreError>(
                 do_lookup(conn, &call)?
@@ -106,15 +108,11 @@ impl Handle {
     /// Generate a WP broadcast message from changed records.
     pub fn create_wp_broadcast(
         &self,
-        max_age_secs: u64,
-        now: u64,
+        max_age: SignedDuration,
+        now: Timestamp,
     ) -> Result<Option<String>, StoreError> {
         self.db.call(move |conn| {
-            Ok::<_, StoreError>(logic::create_broadcast(
-                do_all_records(conn)?.iter(),
-                max_age_secs,
-                now,
-            ))
+            Ok::<_, StoreError>(logic::create_broadcast(do_all_records(conn)?.iter(), max_age, now))
         })
     }
 }
@@ -130,14 +128,17 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<wp::Record> {
         .next()
         .and_then(wp::Type::from_char)
         .ok_or_else(|| corrupt(format!("wp_type {wp_type:?}")))?;
+    let callsign: String = row.get("callsign")?;
+    let callsign = station::Callsign::new(&callsign)
+        .map_err(|e| corrupt(format!("callsign {callsign:?}: {e}")))?;
     Ok(wp::Record {
-        callsign: row.get("callsign")?,
+        callsign,
         name: row.get("name")?,
         wp_type,
         changed: row.get::<_, i64>("changed")? != 0,
         seen_count: row.get("seen_count")?,
-        last_modified: row.get::<_, i64>("last_modified")? as u64,
-        last_seen: row.get::<_, i64>("last_seen")? as u64,
+        last_modified: seconds(row.get("last_modified")?)?,
+        last_seen: seconds(row.get("last_seen")?)?,
         first_homebbs: row.get("first_homebbs")?,
         second_homebbs: row.get("second_homebbs")?,
         first_zip: row.get("first_zip")?,
@@ -147,9 +148,20 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<wp::Record> {
     })
 }
 
-fn do_lookup(conn: &Connection, call: &str) -> rusqlite::Result<Option<wp::Record>> {
-    conn.query_row("SELECT * FROM wp_records WHERE callsign = ?1", params![call], row_to_record)
-        .optional()
+fn seconds(stored: i64) -> rusqlite::Result<Option<Timestamp>> {
+    if stored == 0 {
+        return Ok(None);
+    }
+    Timestamp::from_second(stored).map(Some).map_err(|_| corrupt(format!("timestamp {stored}")))
+}
+
+fn do_lookup(conn: &Connection, call: &station::Callsign) -> rusqlite::Result<Option<wp::Record>> {
+    conn.query_row(
+        "SELECT * FROM wp_records WHERE callsign = ?1",
+        params![call.as_str()],
+        row_to_record,
+    )
+    .optional()
 }
 
 fn do_matching(conn: &Connection, query: &Query) -> Result<Vec<wp::Record>, StoreError> {
@@ -175,13 +187,13 @@ fn do_changed_records(conn: &Connection) -> Result<Vec<wp::Record>, StoreError> 
 
 fn do_update(
     conn: &Connection,
-    call: &str,
+    call: station::Callsign,
     wp_type: wp::Type,
     info: &wp::UpdateInfo,
-    timestamp: u64,
+    at: Timestamp,
 ) -> Result<bool, StoreError> {
-    let mut record = do_lookup(conn, call)?.unwrap_or_else(|| wp::Record::new(call));
-    let accepted = logic::apply_update(&mut record, wp_type, info, timestamp);
+    let mut record = do_lookup(conn, &call)?.unwrap_or_else(|| wp::Record::new(call));
+    let accepted = logic::apply_update(&mut record, wp_type, info, at);
     do_write(conn, &record)?;
     Ok(accepted)
 }
@@ -193,13 +205,13 @@ fn do_write(conn: &Connection, record: &wp::Record) -> Result<(), StoreError> {
          first_zip, second_zip, first_qth, second_qth) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
-            record.callsign,
+            record.callsign.as_str(),
             record.name,
             record.wp_type.as_char().to_string(),
             record.changed,
             record.seen_count,
-            record.last_modified as i64,
-            record.last_seen as i64,
+            record.last_modified.map_or(0, |at| at.as_second()),
+            record.last_seen.map_or(0, |at| at.as_second()),
             record.first_homebbs,
             record.second_homebbs,
             record.first_zip,
@@ -211,7 +223,7 @@ fn do_write(conn: &Connection, record: &wp::Record) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn do_housekeeping(conn: &Connection, now: u64) -> Result<(), StoreError> {
+fn do_housekeeping(conn: &Connection, now: Timestamp) -> Result<(), StoreError> {
     for mut record in do_all_records(conn)? {
         if logic::promote_if_stable(&mut record, now) {
             do_write(conn, &record)?;
@@ -224,6 +236,14 @@ fn do_housekeeping(conn: &Connection, now: u64) -> Result<(), StoreError> {
 mod tests {
     use super::*;
     use crate::types::wp;
+
+    fn call(text: &str) -> station::Callsign {
+        station::Callsign::new(text).unwrap()
+    }
+
+    fn at(secs: i64) -> Timestamp {
+        Timestamp::from_second(secs).unwrap()
+    }
 
     fn open_store() -> Handle {
         Handle::open(Path::new(":memory:"), true).unwrap()
@@ -244,17 +264,17 @@ mod tests {
     fn empty_store() {
         let store = open_store();
         assert_eq!(store.record_count().unwrap(), 0);
-        assert!(store.lookup("N7LEM").unwrap().is_none());
+        assert!(store.lookup(&call("N7LEM")).unwrap().is_none());
     }
 
     #[test]
     fn insert_and_lookup() {
         let store = open_store();
         let info = user_info("Dan", "W1AW", "CT", "06117");
-        store.update("N7LEM", wp::Type::User, &info, 1_700_000_000).unwrap();
+        store.update(&call("N7LEM"), wp::Type::User, &info, at(1_700_000_000)).unwrap();
 
-        let rec = store.lookup("N7LEM").unwrap().unwrap();
-        assert_eq!(rec.callsign, "N7LEM");
+        let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
+        assert_eq!(rec.callsign.as_str(), "N7LEM");
         assert_eq!(rec.name, "Dan");
         assert_eq!(rec.wp_type, wp::Type::User);
         assert!(rec.changed);
@@ -263,8 +283,12 @@ mod tests {
     #[test]
     fn record_count_after_inserts() {
         let store = open_store();
-        store.update("N7LEM", wp::Type::User, &user_info("Dan", "W1AW", "", ""), 1000).unwrap();
-        store.update("W1AW", wp::Type::User, &user_info("ARRL", "W1AW", "", ""), 1001).unwrap();
+        store
+            .update(&call("N7LEM"), wp::Type::User, &user_info("Dan", "W1AW", "", ""), at(1000))
+            .unwrap();
+        store
+            .update(&call("W1AW"), wp::Type::User, &user_info("ARRL", "W1AW", "", ""), at(1001))
+            .unwrap();
         assert_eq!(store.record_count().unwrap(), 2);
     }
 
@@ -274,9 +298,9 @@ mod tests {
     fn a_stations_own_word_sets_both_copies() {
         let store = open_store();
         let info = user_info("Dan", "W1AW", "CT", "06117");
-        store.update("N7LEM", wp::Type::User, &info, 1000).unwrap();
+        store.update(&call("N7LEM"), wp::Type::User, &info, at(1000)).unwrap();
 
-        let rec = store.lookup("N7LEM").unwrap().unwrap();
+        let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(
             (rec.first_homebbs.as_str(), rec.first_qth.as_str(), rec.first_zip.as_str()),
             ("W1AW", "CT", "06117")
@@ -291,9 +315,9 @@ mod tests {
     fn an_inference_is_what_we_last_heard_and_fills_what_we_had_nothing_for() {
         let store = open_store();
         let info = user_info("Dan", "VK2DOT", "NSW", "2000");
-        store.update("N7LEM", wp::Type::Inferred, &info, 1000).unwrap();
+        store.update(&call("N7LEM"), wp::Type::Inferred, &info, at(1000)).unwrap();
 
-        let rec = store.lookup("N7LEM").unwrap().unwrap();
+        let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!((rec.second_homebbs.as_str(), rec.second_qth.as_str()), ("VK2DOT", "NSW"));
         assert_eq!((rec.first_homebbs.as_str(), rec.first_qth.as_str()), ("VK2DOT", "NSW"));
     }
@@ -302,9 +326,9 @@ mod tests {
     fn a_guess_is_kept_as_a_guess() {
         let store = open_store();
         let info = user_info("", "VK2DOT", "", "");
-        store.update("N7LEM", wp::Type::Guessed, &info, 1000).unwrap();
+        store.update(&call("N7LEM"), wp::Type::Guessed, &info, at(1000)).unwrap();
 
-        let rec = store.lookup("N7LEM").unwrap().unwrap();
+        let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(rec.second_homebbs, "VK2DOT");
         assert_eq!(rec.first_homebbs, "VK2DOT");
         assert_eq!(rec.wp_type, wp::Type::Guessed);
@@ -315,12 +339,14 @@ mod tests {
     #[test]
     fn a_lesser_update_sets_only_what_we_last_heard() {
         let store = open_store();
-        store.update("N7LEM", wp::Type::User, &user_info("Dan", "W1AW", "", ""), 1000).unwrap();
+        store
+            .update(&call("N7LEM"), wp::Type::User, &user_info("Dan", "W1AW", "", ""), at(1000))
+            .unwrap();
         let accepted = store
-            .update("N7LEM", wp::Type::Inferred, &user_info("X", "VK2DOT", "", ""), 2000)
+            .update(&call("N7LEM"), wp::Type::Inferred, &user_info("X", "VK2DOT", "", ""), at(2000))
             .unwrap();
         assert!(accepted, "counted, though it moves only what we last heard");
-        let rec = store.lookup("N7LEM").unwrap().unwrap();
+        let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(
             (
                 rec.name.as_str(),
@@ -335,38 +361,45 @@ mod tests {
     #[test]
     fn an_update_older_than_the_record_is_refused_but_counts_as_a_sighting() {
         let store = open_store();
-        store.update("N7LEM", wp::Type::User, &user_info("Dan", "W1AW", "", ""), 2000).unwrap();
+        store
+            .update(&call("N7LEM"), wp::Type::User, &user_info("Dan", "W1AW", "", ""), at(2000))
+            .unwrap();
         let accepted = store
-            .update("N7LEM", wp::Type::User, &user_info("Old", "OLDER", "", ""), 1000)
+            .update(&call("N7LEM"), wp::Type::User, &user_info("Old", "OLDER", "", ""), at(1000))
             .unwrap();
         assert!(!accepted);
-        let rec = store.lookup("N7LEM").unwrap().unwrap();
+        let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!((rec.name.as_str(), rec.first_homebbs.as_str()), ("Dan", "W1AW"));
-        assert_eq!((rec.seen_count, rec.last_seen), (2, 2000));
+        assert_eq!((rec.seen_count, rec.last_seen), (2, Some(at(2000))));
     }
 
     #[test]
     fn same_authority_accepted() {
         let store = open_store();
-        store.update("N7LEM", wp::Type::User, &user_info("Dan", "W1AW", "", ""), 1000).unwrap();
+        store
+            .update(&call("N7LEM"), wp::Type::User, &user_info("Dan", "W1AW", "", ""), at(1000))
+            .unwrap();
         let accepted = store
-            .update("N7LEM", wp::Type::User, &user_info("Daniel", "W1AW", "", ""), 2000)
+            .update(&call("N7LEM"), wp::Type::User, &user_info("Daniel", "W1AW", "", ""), at(2000))
             .unwrap();
         assert!(accepted);
 
-        let rec = store.lookup("N7LEM").unwrap().unwrap();
+        let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(rec.name, "Daniel");
     }
 
     #[test]
     fn higher_authority_accepted() {
         let store = open_store();
-        store.update("N7LEM", wp::Type::Guessed, &user_info("", "VK2DOT", "", ""), 1000).unwrap();
-        let accepted =
-            store.update("N7LEM", wp::Type::User, &user_info("Dan", "W1AW", "", ""), 2000).unwrap();
+        store
+            .update(&call("N7LEM"), wp::Type::Guessed, &user_info("", "VK2DOT", "", ""), at(1000))
+            .unwrap();
+        let accepted = store
+            .update(&call("N7LEM"), wp::Type::User, &user_info("Dan", "W1AW", "", ""), at(2000))
+            .unwrap();
         assert!(accepted);
 
-        let rec = store.lookup("N7LEM").unwrap().unwrap();
+        let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(rec.wp_type, wp::Type::User);
         assert_eq!(rec.first_homebbs, "W1AW");
     }
@@ -374,26 +407,44 @@ mod tests {
     #[test]
     fn every_update_counts_as_having_seen_the_station() {
         let store = open_store();
-        store.update("N7LEM", wp::Type::Guessed, &wp::UpdateInfo::default(), 1000).unwrap();
-        store.update("N7LEM", wp::Type::Guessed, &wp::UpdateInfo::default(), 3000).unwrap();
-        store.update("N7LEM", wp::Type::Guessed, &wp::UpdateInfo::default(), 2000).unwrap();
-        let rec = store.lookup("N7LEM").unwrap().unwrap();
-        assert_eq!((rec.seen_count, rec.last_seen), (3, 3000));
+        store
+            .update(&call("N7LEM"), wp::Type::Guessed, &wp::UpdateInfo::default(), at(1000))
+            .unwrap();
+        store
+            .update(&call("N7LEM"), wp::Type::Guessed, &wp::UpdateInfo::default(), at(3000))
+            .unwrap();
+        store
+            .update(&call("N7LEM"), wp::Type::Guessed, &wp::UpdateInfo::default(), at(2000))
+            .unwrap();
+        let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
+        assert_eq!((rec.seen_count, rec.last_seen), (3, Some(at(3000))));
     }
 
     #[test]
     fn what_we_last_heard_becomes_what_we_stand_by_after_thirty_days() {
         let store = open_store();
         store
-            .update("N7LEM", wp::Type::User, &user_info("Dan", "W1AW", "CT", "06111"), 1000)
+            .update(
+                &call("N7LEM"),
+                wp::Type::User,
+                &user_info("Dan", "W1AW", "CT", "06111"),
+                at(1000),
+            )
             .unwrap();
         store
-            .update("N7LEM", wp::Type::Inferred, &user_info("", "VK2DOT", "NSW", "2000"), 2000)
+            .update(
+                &call("N7LEM"),
+                wp::Type::Inferred,
+                &user_info("", "VK2DOT", "NSW", "2000"),
+                at(2000),
+            )
             .unwrap();
-        store.housekeeping(2000 + logic::PROMOTE_THRESHOLD_SECS - 1).unwrap();
-        assert_eq!(store.lookup_homebbs("N7LEM").unwrap().as_deref(), Some("W1AW"));
-        store.housekeeping(2000 + logic::PROMOTE_THRESHOLD_SECS).unwrap();
-        let rec = store.lookup("N7LEM").unwrap().unwrap();
+        store
+            .housekeeping(at(2000) + logic::PROMOTE_THRESHOLD - SignedDuration::from_secs(1))
+            .unwrap();
+        assert_eq!(store.lookup_homebbs(&call("N7LEM")).unwrap().as_deref(), Some("W1AW"));
+        store.housekeeping(at(2000) + logic::PROMOTE_THRESHOLD).unwrap();
+        let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(
             (rec.first_homebbs.as_str(), rec.first_qth.as_str(), rec.first_zip.as_str()),
             ("VK2DOT", "NSW", "2000")
@@ -405,17 +456,22 @@ mod tests {
         let store = open_store();
         store
             .update(
-                "N7LEM",
+                &call("N7LEM"),
                 wp::Type::User,
                 &user_info("Dan", "W1AW", "Seattle", "98101"),
-                19737 * 86400,
+                at(19737 * 86400),
             )
             .unwrap();
         store
-            .update("VK2DOT", wp::Type::Guessed, &wp::UpdateInfo::default(), 19737 * 86400)
+            .update(
+                &call("VK2DOT"),
+                wp::Type::Guessed,
+                &wp::UpdateInfo::default(),
+                at(19737 * 86400),
+            )
             .unwrap();
         assert_eq!(
-            store.create_wp_broadcast(u64::MAX, 19737 * 86400).unwrap().as_deref(),
+            store.create_wp_broadcast(SignedDuration::MAX, at(19737 * 86400)).unwrap().as_deref(),
             Some("On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n")
         );
     }
@@ -425,16 +481,20 @@ mod tests {
     #[test]
     fn new_records_are_changed() {
         let store = open_store();
-        store.update("N7LEM", wp::Type::User, &user_info("Dan", "", "", ""), 1000).unwrap();
+        store
+            .update(&call("N7LEM"), wp::Type::User, &user_info("Dan", "", "", ""), at(1000))
+            .unwrap();
         let changed = store.changed_records().unwrap();
         assert_eq!(changed.len(), 1);
-        assert_eq!(changed[0].callsign, "N7LEM");
+        assert_eq!(changed[0].callsign.as_str(), "N7LEM");
     }
 
     #[test]
     fn clear_changed_resets_flag() {
         let store = open_store();
-        store.update("N7LEM", wp::Type::User, &user_info("Dan", "", "", ""), 1000).unwrap();
+        store
+            .update(&call("N7LEM"), wp::Type::User, &user_info("Dan", "", "", ""), at(1000))
+            .unwrap();
         store.clear_changed().unwrap();
         let changed = store.changed_records().unwrap();
         assert!(changed.is_empty());
@@ -445,21 +505,25 @@ mod tests {
     #[test]
     fn lookup_homebbs_returns_first() {
         let store = open_store();
-        store.update("N7LEM", wp::Type::User, &user_info("Dan", "W1AW", "", ""), 1000).unwrap();
-        assert_eq!(store.lookup_homebbs("N7LEM").unwrap(), Some("W1AW".into()));
+        store
+            .update(&call("N7LEM"), wp::Type::User, &user_info("Dan", "W1AW", "", ""), at(1000))
+            .unwrap();
+        assert_eq!(store.lookup_homebbs(&call("N7LEM")).unwrap(), Some("W1AW".into()));
     }
 
     #[test]
     fn lookup_homebbs_empty_returns_none() {
         let store = open_store();
-        store.update("N7LEM", wp::Type::Inferred, &user_info("", "", "", ""), 1000).unwrap();
-        assert!(store.lookup_homebbs("N7LEM").unwrap().is_none());
+        store
+            .update(&call("N7LEM"), wp::Type::Inferred, &user_info("", "", "", ""), at(1000))
+            .unwrap();
+        assert!(store.lookup_homebbs(&call("N7LEM")).unwrap().is_none());
     }
 
     #[test]
     fn lookup_homebbs_unknown_call() {
         let store = open_store();
-        assert!(store.lookup_homebbs("NOBODY").unwrap().is_none());
+        assert!(store.lookup_homebbs(&call("K9ZZZ")).unwrap().is_none());
     }
 
     // ── all_records ──────────────────────────────────────────
@@ -467,12 +531,12 @@ mod tests {
     #[test]
     fn all_records_sorted_by_callsign() {
         let store = open_store();
-        store.update("W1AW", wp::Type::User, &wp::UpdateInfo::default(), 1000).unwrap();
-        store.update("N7LEM", wp::Type::User, &wp::UpdateInfo::default(), 1001).unwrap();
+        store.update(&call("W1AW"), wp::Type::User, &wp::UpdateInfo::default(), at(1000)).unwrap();
+        store.update(&call("N7LEM"), wp::Type::User, &wp::UpdateInfo::default(), at(1001)).unwrap();
         let all = store.all_records().unwrap();
         assert_eq!(all.len(), 2);
-        assert_eq!(all[0].callsign, "N7LEM");
-        assert_eq!(all[1].callsign, "W1AW");
+        assert_eq!(all[0].callsign.as_str(), "N7LEM");
+        assert_eq!(all[1].callsign.as_str(), "W1AW");
     }
 
     // ── enabled ──────────────────────────────────────────────
@@ -491,7 +555,12 @@ mod tests {
         let path = dir.path().join("wp.db");
         let store = Handle::open(&path, true).unwrap();
         store
-            .update("N7LEM", wp::Type::User, &user_info("Dan", "N7LEM", "QTH", "06111"), 1)
+            .update(
+                &call("N7LEM"),
+                wp::Type::User,
+                &user_info("Dan", "N7LEM", "QTH", "06111"),
+                at(1),
+            )
             .unwrap();
         rusqlite::Connection::open(&path)
             .unwrap()
@@ -504,7 +573,7 @@ mod tests {
             "database: Conversion error from type Text at index: 0, wp_type \"X\""
         );
         assert_eq!(
-            store.lookup("N7LEM").unwrap_err().to_string(),
+            store.lookup(&call("N7LEM")).unwrap_err().to_string(),
             "database: Conversion error from type Text at index: 0, wp_type \"X\"",
             "the row is refused wherever it is read"
         );

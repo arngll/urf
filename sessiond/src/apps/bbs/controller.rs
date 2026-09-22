@@ -330,7 +330,7 @@ impl Bbs {
         {
             return Ok(Some(Known::from(profile)));
         }
-        Ok(self.wp.lookup(operator.as_str())?.map(Known::from))
+        Ok(self.wp.lookup(operator)?.map(Known::from))
     }
 
     pub fn white_pages_enabled(&self) -> bool {
@@ -343,9 +343,7 @@ impl Bbs {
             found.insert(profile.call.to_ascii_uppercase(), Known::from(profile));
         }
         for record in self.wp.matching(query)? {
-            found
-                .entry(record.callsign.to_ascii_uppercase())
-                .or_insert_with(|| Known::from(record));
+            found.entry(record.callsign.to_string()).or_insert_with(|| Known::from(record));
         }
         Ok(found.into_values().collect())
     }
@@ -486,12 +484,10 @@ impl Bbs {
 
     /// Best-effort WP update; errors are swallowed.
     fn wp_update(&self, info: &wp::UpdateInfo, now: Timestamp) {
-        if self.wp.enabled() {
-            let ts = now.as_second() as u64;
-            if let Err(e) = self.wp.update(self.operator.as_str(), wp::Type::User, info, ts) {
+        if self.wp.enabled()
+            && let Err(e) = self.wp.update(&self.operator, wp::Type::User, info, now) {
                 log::warn!("WP update for {}: {e}", self.operator);
             }
-        }
     }
 }
 
@@ -527,7 +523,7 @@ impl From<user::Profile> for Known {
 impl From<wp::Record> for Known {
     fn from(record: wp::Record) -> Self {
         Self {
-            call: record.callsign,
+            call: record.callsign.into(),
             name: record.name,
             homebbs: record.first_homebbs,
             qth: record.first_qth,
@@ -1266,14 +1262,14 @@ mod tests {
         let (messages, profiles, wp) = test_stores();
         let known = |call: &str, homebbs: &str, zip: &str| {
             wp.update(
-                call,
+                &station::Callsign::new(call).unwrap(),
                 crate::types::wp::Type::User,
                 &crate::types::wp::UpdateInfo {
                     homebbs: Some(homebbs.into()),
                     zip: Some(zip.into()),
                     ..Default::default()
                 },
-                1,
+                jiff::Timestamp::UNIX_EPOCH,
             )
             .unwrap();
         };
@@ -1286,8 +1282,11 @@ mod tests {
 
         let calls =
             |found: Vec<Known>| -> Vec<String> { found.into_iter().map(|k| k.call).collect() };
-        assert_eq!(bbs.wp.lookup("K1ABC").unwrap().unwrap().first_zip, "06111");
-        assert!(bbs.wp.lookup("NOBODY").unwrap().is_none());
+        assert_eq!(
+            bbs.wp.lookup(&station::Callsign::new("K1ABC").unwrap()).unwrap().unwrap().first_zip,
+            "06111"
+        );
+        assert!(bbs.wp.lookup(&station::Callsign::new("K9ZZZ").unwrap()).unwrap().is_none());
         assert_eq!(
             calls(bbs.known_by(&Query::HomeBbs("W1AW.CT.USA.NOAM".into())).unwrap()),
             ["K1ABC", "N7LEM"],

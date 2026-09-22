@@ -379,9 +379,7 @@ fn endpoint(via: &ForwardVia, dst: station::Id, my_id: &station::Id) -> Endpoint
 /// Update WhitePages from a received message's sender and, if addressed
 /// to "WP", parse the body as a WP update message.
 fn update_wp_from_message(wp: &wp::Handle, from: &str, to: &str, body: &[u8], now: Timestamp) {
-    let now = u64::try_from(now.as_second()).unwrap_or_default();
-    let sender = from.to_ascii_uppercase();
-    if crate::mail::wp::logic::validate_wp_call(&sender)
+    if let Some(sender) = crate::types::wp::callsign(from)
         && let Err(e) = wp.update(
             &sender,
             crate::types::wp::Type::Guessed,
@@ -406,7 +404,7 @@ fn update_wp_from_message(wp: &wp::Handle, from: &str, to: &str, body: &[u8], no
                 qth: (!entry.qth.is_empty()).then(|| entry.qth.clone()),
                 zip: (!entry.zip.is_empty()).then(|| entry.zip.clone()),
             },
-            entry.timestamp,
+            entry.timestamp.unwrap_or(now),
         ) {
             log::warn!("WP update for {}: {e}", entry.callsign);
         }

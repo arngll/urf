@@ -972,10 +972,10 @@ mod tests {
         // Create WP store with mapping
         let wp = crate::store::wp::Handle::open(&dir.path().join("wp.db"), true).unwrap();
         wp.update(
-            "VK2DOT",
+            &crate::types::station::Callsign::new("VK2DOT").unwrap(),
             wp::Type::User,
             &wp::UpdateInfo { homebbs: Some("RELAY".into()), ..Default::default() },
-            1000,
+            jiff::Timestamp::UNIX_EPOCH,
         )
         .unwrap();
 

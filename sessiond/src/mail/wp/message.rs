@@ -8,18 +8,20 @@
 //! ```
 //! Fields set to "?" mean unknown (mapped to empty string).
 
-use crate::types::wp;
+use jiff::Timestamp;
+
+use crate::types::{station, wp};
 
 /// A single entry parsed from a WP update message.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WpUpdateEntry {
-    pub callsign: String,
+    pub callsign: station::Callsign,
     pub wp_type: wp::Type,
     pub homebbs: String,
     pub zip: String,
     pub name: String,
     pub qth: String,
-    pub timestamp: u64,
+    pub timestamp: Option<Timestamp>,
 }
 
 /// Check if a message is addressed to WP.
@@ -30,10 +32,9 @@ pub(crate) fn is_wp_message(to: &str) -> bool {
 /// Parse a YYMMDD date to the unix timestamp of that day.
 ///
 /// Returns None if the format is invalid.
-pub(crate) fn parse_date_yymmdd(s: &str) -> Option<u64> {
+pub(crate) fn parse_date_yymmdd(s: &str) -> Option<Timestamp> {
     let day = jiff::civil::Date::strptime("%y%m%d", s).ok()?;
-    let at = day.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp().as_second();
-    u64::try_from(at).ok()
+    Some(day.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp())
 }
 
 /// Clean a WP field value — "?" maps to empty string.
@@ -46,8 +47,8 @@ fn parse_line(line: &str) -> Option<WpUpdateEntry> {
     if said.next()? != "On" {
         return None;
     }
-    let timestamp = parse_date_yymmdd(said.next()?).unwrap_or(0);
-    let (callsign, wp_type) = station(said.next()?);
+    let timestamp = parse_date_yymmdd(said.next()?);
+    let (callsign, wp_type) = station(said.next()?)?;
     if said.next()? != "@" {
         return None;
     }
@@ -63,10 +64,10 @@ fn parse_line(line: &str) -> Option<WpUpdateEntry> {
     Some(WpUpdateEntry { callsign, wp_type, homebbs, zip, name, qth, timestamp })
 }
 
-fn station(said: &str) -> (String, wp::Type) {
+fn station(said: &str) -> Option<(station::Callsign, wp::Type)> {
     let (call, kind) = said.split_once('/').unwrap_or((said, ""));
     let wp_type = kind.chars().next().and_then(wp::Type::from_char).unwrap_or(wp::Type::Guessed);
-    (call.to_ascii_uppercase(), wp_type)
+    Some((wp::callsign(call)?, wp_type))
 }
 
 fn stated(said: &str) -> String {
@@ -86,13 +87,13 @@ mod tests {
         let entries = parse_wp_message(body);
         assert_eq!(entries.len(), 1);
         let e = &entries[0];
-        assert_eq!(e.callsign, "N7LEM");
+        assert_eq!(e.callsign.as_str(), "N7LEM");
         assert_eq!(e.wp_type, wp::Type::User);
         assert_eq!(e.homebbs, "W1AW");
         assert_eq!(e.zip, "06001");
         assert_eq!(e.name, "John");
         assert_eq!(e.qth, "Connecticut");
-        assert!(e.timestamp > 0);
+        assert_eq!(e.timestamp, parse_date_yymmdd("260101"));
     }
 
     #[test]
@@ -103,8 +104,8 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
 ";
         let entries = parse_wp_message(body);
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].callsign, "N7LEM");
-        assert_eq!(entries[1].callsign, "VK2DOT");
+        assert_eq!(entries[0].callsign.as_str(), "N7LEM");
+        assert_eq!(entries[1].callsign.as_str(), "VK2DOT");
         assert_eq!(entries[1].wp_type, wp::Type::Inferred);
     }
 
@@ -128,6 +129,12 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
     }
 
     #[test]
+    fn a_line_about_a_service_rather_than_a_station_is_skipped() {
+        assert_eq!(parse_wp_message("On 260101 SYSOP/U @ W1AW zip ? ? ?\n"), vec![]);
+        assert_eq!(parse_wp_message("On 260101 WP/U @ W1AW zip ? ? ?\n"), vec![]);
+    }
+
+    #[test]
     fn parse_bad_format_skipped() {
         let body = "On 260101 N7LEM/U\n"; // too few fields
         let entries = parse_wp_message(body);
@@ -136,31 +143,31 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
 
     #[test]
     fn what_a_broadcast_says_is_what_a_reader_takes() {
-        let mut rec = wp::Record::new("N7LEM");
+        let mut rec = wp::Record::new(wp::callsign("N7LEM").unwrap());
         rec.wp_type = wp::Type::User;
         rec.first_homebbs = "W1AW".into();
         rec.first_zip = "06001".into();
         rec.name = "John".into();
         rec.first_qth = "CT".into();
         rec.changed = true;
-        rec.last_modified = parse_date_yymmdd("260101").unwrap();
+        rec.last_modified = parse_date_yymmdd("260101");
 
         let body = crate::mail::wp::logic::create_broadcast(
             std::iter::once(&rec),
-            u64::MAX,
-            rec.last_modified,
+            jiff::SignedDuration::MAX,
+            rec.last_modified.unwrap(),
         )
         .unwrap();
         assert_eq!(
             parse_wp_message(&body),
             vec![WpUpdateEntry {
-                callsign: "N7LEM".into(),
+                callsign: wp::callsign("N7LEM").unwrap(),
                 wp_type: wp::Type::User,
                 homebbs: "W1AW".into(),
                 zip: "06001".into(),
                 name: "John".into(),
                 qth: "CT".into(),
-                timestamp: 1_767_225_600,
+                timestamp: Some(Timestamp::from_second(1_767_225_600).unwrap()),
             }]
         );
     }
@@ -177,8 +184,8 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
 
     #[test]
     fn a_date_is_the_midnight_that_begins_it() {
-        assert_eq!(parse_date_yymmdd("260215"), Some(1_771_113_600));
-        assert_eq!(parse_date_yymmdd("000101"), Some(946_684_800));
+        assert_eq!(parse_date_yymmdd("260215").map(|at| at.as_second()), Some(1_771_113_600));
+        assert_eq!(parse_date_yymmdd("000101").map(|at| at.as_second()), Some(946_684_800));
     }
 
     #[test]

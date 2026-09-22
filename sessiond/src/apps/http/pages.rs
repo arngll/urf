@@ -657,7 +657,7 @@ mod tests {
 
     #[test]
     fn a_wp_row_is_the_records_call_type_home_bbs_name_qth_and_count() {
-        let mut record = wp::Record::new("W1AW");
+        let mut record = wp::Record::new(wp::callsign("W1AW").unwrap());
         record.wp_type = wp::Type::User;
         record.first_homebbs = "W1AW-5".into();
         record.name = "ARRL HQ".into();

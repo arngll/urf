@@ -317,7 +317,7 @@ async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> P
             call: p.call.to_string(),
             name: p.name,
             homebbs: p.homebbs,
-            last_connected: last_connected(p.last_connected),
+            last_connected: date_or_never(p.last_connected),
         })
         .collect();
     users.sort_by(|a, b| a.call.cmp(&b.call));
@@ -344,7 +344,7 @@ async fn handle_user_detail(
         page_len: p.page_len,
         is_sysop: sysop,
         is_expert: p.expert,
-        last_connected: last_connected(p.last_connected),
+        last_connected: date_or_never(p.last_connected),
         last_listed: p.last_listed,
     };
     Ok(pages::page_user_detail(&bbs_id(&state), &user))
@@ -440,7 +440,7 @@ async fn handle_wp_list(_auth: SysopAuth, State(state): State<HttpState>) -> Pag
     let mut records: Vec<pages::WpListEntry> = all_records
         .into_iter()
         .map(|r| pages::WpListEntry {
-            call: r.callsign,
+            call: r.callsign.into(),
             wp_type: format!("{:?}", r.wp_type),
             homebbs: r.first_homebbs,
             name: r.name,
@@ -457,13 +457,14 @@ async fn handle_wp_detail(
     State(state): State<HttpState>,
     Path(call): Path<String>,
 ) -> Page {
-    let r = state
-        .stores
-        .wp
-        .lookup(&call.to_uppercase())?
+    let r = station::Callsign::of(&call)
+        .ok()
+        .map(|call| state.stores.wp.lookup(&call))
+        .transpose()?
+        .flatten()
         .ok_or_else(|| Error::not_found(format!("WP record {call}"), "/mail-admin/wp"))?;
     let wp = pages::WpDetail {
-        call: r.callsign,
+        call: r.callsign.into(),
         wp_type: format!("{:?}", r.wp_type),
         first_homebbs: r.first_homebbs,
         second_homebbs: r.second_homebbs,
@@ -473,8 +474,8 @@ async fn handle_wp_detail(
         first_zip: r.first_zip,
         second_zip: r.second_zip,
         seen_count: r.seen_count,
-        last_modified: format_timestamp(r.last_modified),
-        last_seen: format_timestamp(r.last_seen),
+        last_modified: date_or_never(r.last_modified),
+        last_seen: date_or_never(r.last_seen),
     };
     Ok(pages::page_wp_detail(&bbs_id(&state), &wp))
 }
@@ -538,19 +539,8 @@ fn format_datetime(dt: jiff::Timestamp) -> String {
     dt.to_zoned(jiff::tz::TimeZone::UTC).strftime("%Y-%m-%d %H:%M").to_string()
 }
 
-fn last_connected(at: Option<jiff::Timestamp>) -> String {
+fn date_or_never(at: Option<jiff::Timestamp>) -> String {
     at.map_or_else(|| "(never)".to_owned(), format_datetime)
-}
-
-/// Format a Unix timestamp into a human-readable date string.
-fn format_timestamp(ts: u64) -> String {
-    if ts == 0 {
-        return "(never)".into();
-    }
-    match jiff::Timestamp::from_second(ts as i64) {
-        Ok(dt) => dt.to_zoned(jiff::tz::TimeZone::UTC).strftime("%Y-%m-%d %H:%M").to_string(),
-        Err(_) => format!("?{ts}"),
-    }
 }
 
 #[cfg(test)]
@@ -558,25 +548,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn format_timestamp_zero() {
-        assert_eq!(format_timestamp(0), "(never)");
-    }
-
-    #[test]
-    fn format_timestamp_epoch() {
-        assert_eq!(format_timestamp(86400), "1970-01-02 00:00");
-    }
-
-    #[test]
-    fn format_timestamp_known_date() {
-        assert_eq!(format_timestamp(1_705_318_200), "2024-01-15 11:30");
-    }
-
-    #[test]
-    fn a_last_connection_is_a_date_or_never() {
-        assert_eq!(last_connected(None), "(never)");
+    fn a_moment_is_a_date_or_never() {
+        assert_eq!(date_or_never(None), "(never)");
         assert_eq!(
-            last_connected(Some(jiff::Timestamp::from_second(1_705_318_200).unwrap())),
+            date_or_never(Some(jiff::Timestamp::from_second(86400).unwrap())),
+            "1970-01-02 00:00"
+        );
+        assert_eq!(
+            date_or_never(Some(jiff::Timestamp::from_second(1_705_318_200).unwrap())),
             "2024-01-15 11:30"
         );
     }

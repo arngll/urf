@@ -143,11 +143,10 @@ impl Routes {
         if !taken.is_empty() || !msg.at.is_empty() || msg.msg_type == message::Type::Bulletin {
             return taken;
         }
+        let to = station::Callsign::of(&msg.to).ok();
         [
-            station::Callsign::of(&msg.to)
-                .ok()
-                .and_then(|to| profiles.and_then(|p| p.lookup_homebbs(&to).ok().flatten())),
-            wp.and_then(|w| w.lookup_homebbs(&msg.to).ok().flatten()),
+            to.as_ref().and_then(|to| profiles.and_then(|p| p.lookup_homebbs(to).ok().flatten())),
+            to.as_ref().and_then(|to| wp.and_then(|w| w.lookup_homebbs(to).ok().flatten())),
         ]
         .into_iter()
         .flatten()
@@ -377,10 +376,10 @@ mod tests {
 
         // Add WP record for N7LEM → home BBS is W1AW
         wp.update(
-            "N7LEM",
+            &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
             &wp::UpdateInfo { homebbs: Some("W1AW".into()), ..Default::default() },
-            1000,
+            jiff::Timestamp::UNIX_EPOCH,
         )
         .unwrap();
 
@@ -403,10 +402,10 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let wp = make_wp_store(&dir, true);
         wp.update(
-            "N7LEM",
+            &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
             &wp::UpdateInfo { homebbs: Some("W1AW".into()), ..Default::default() },
-            1000,
+            jiff::Timestamp::UNIX_EPOCH,
         )
         .unwrap();
 
@@ -445,10 +444,10 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let wp = make_wp_store(&dir, true);
         wp.update(
-            "N7LEM",
+            &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
             &wp::UpdateInfo { homebbs: Some("W1AW.NOAM.USA".into()), ..Default::default() },
-            1000,
+            jiff::Timestamp::UNIX_EPOCH,
         )
         .unwrap();
 
@@ -470,10 +469,10 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let wp = make_wp_store(&dir, true);
         wp.update(
-            "N7LEM",
+            &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
             &wp::UpdateInfo { homebbs: Some("W1AW".into()), ..Default::default() },
-            1000,
+            jiff::Timestamp::UNIX_EPOCH,
         )
         .unwrap();
 
@@ -544,10 +543,10 @@ mod tests {
         // WP says N7LEM's home BBS is "WP_BBS"
         let wp = make_wp_store(&dir, true);
         wp.update(
-            "N7LEM",
+            &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
             &wp::UpdateInfo { homebbs: Some("WP_BBS".into()), ..Default::default() },
-            1000,
+            jiff::Timestamp::UNIX_EPOCH,
         )
         .unwrap();
 
@@ -579,10 +578,10 @@ mod tests {
         // WP has a homebbs
         let wp = make_wp_store(&dir, true);
         wp.update(
-            "N7LEM",
+            &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
             &wp::UpdateInfo { homebbs: Some("WP_BBS".into()), ..Default::default() },
-            1000,
+            jiff::Timestamp::UNIX_EPOCH,
         )
         .unwrap();
 
