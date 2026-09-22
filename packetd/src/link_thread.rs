@@ -14,7 +14,8 @@ use protocol::ax25::compress::{CompressSession, DecompressResult};
 use protocol::ax25::link::{Event, Link};
 use protocol::ax25::segment::{ReassembleResult, SegmentSession};
 use protocol::ax25::state::{
-    Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, TimerControl, TimerId, Timers,
+    Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, RoundTrip, TimerControl,
+    TimerId, Timers,
 };
 use protocol::ax25::{Addressed, Modulus, Pid};
 
@@ -58,6 +59,8 @@ pub(crate) struct LinkThread {
     /// kill timer reaps a link idle in both directions for
     /// `kill_timeout`.
     last_data: Option<Instant>,
+    /// When the round trip the link is timing began, while it is.
+    round_trip_began: Option<Instant>,
     /// How long the link may be idle before it is reaped; none, for
     /// as long as it likes.
     kill_timeout: Option<Duration>,
@@ -154,6 +157,7 @@ impl LinkThread {
             switch,
             timers: Deadlines::default(),
             last_data: None,
+            round_trip_began: None,
             kill_timeout: link_params.kill_timeout,
             dcd: None,
             session: None,
@@ -1151,6 +1155,27 @@ impl LinkThread {
 
 impl LinkThread {
     fn process_effects(&mut self, effects: Effects) {
+        self.process_effects_at(effects, Instant::now());
+    }
+
+    /// Effects applied with an explicit `now`, for the round trips
+    /// they begin and end.
+    fn process_effects_at(&mut self, effects: Effects, now: Instant) {
+        match effects.round_trip {
+            RoundTrip::None => {}
+            RoundTrip::Begin => self.round_trip_began = Some(now),
+            RoundTrip::Discard => self.round_trip_began = None,
+            RoundTrip::End { allowance } => {
+                if let Some(began) = self.round_trip_began.take() {
+                    let round_trip = now.saturating_duration_since(began) + allowance;
+                    self.ctx.measured(round_trip);
+                    trace!(
+                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                        ?round_trip, t1 = ?self.ctx.t1(), "round trip"
+                    );
+                }
+            }
+        }
         for mut frame in effects.transmit {
             trace!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
@@ -1189,6 +1214,7 @@ impl LinkThread {
                     "link teardown — clearing timers"
                 );
                 self.timers.clear();
+                self.round_trip_began = None;
                 self.last_data = None;
             }
         }
@@ -1988,11 +2014,49 @@ mod tests {
             transmit: vec![frame],
             timers: Timers::None,
             indications: Vec::new(),
+            round_trip: RoundTrip::None,
         };
         lt.process_effects(effects);
 
         let transmitted = port_rx.try_recv().expect("expected bytes on port channel");
         assert_eq!(&transmitted[..], &expected_bytes[..]);
+    }
+
+    /// T1 is what the channel has been measured to need, once the
+    /// link's round trips are stamped (ukza-1nl.10).
+    #[test]
+    fn the_link_waits_longer_for_a_channel_that_answers_slower() {
+        let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
+        let least = Duration::from_millis(3680);
+        assert_eq!(lt.ctx.t1(), least, "276 octets each way at 1200 baud");
+        let t0 = Instant::now();
+
+        let begin = Effects {
+            round_trip: RoundTrip::Begin,
+            ..Effects::EMPTY
+        };
+        let end = |allowance| Effects {
+            round_trip: RoundTrip::End { allowance },
+            ..Effects::EMPTY
+        };
+        // Four seconds on the air and a second's allowance: a five
+        // second round trip, and four times the least is as long as
+        // T1 goes.
+        lt.process_effects_at(begin.clone(), t0);
+        lt.process_effects_at(end(Duration::from_secs(1)), t0 + Duration::from_secs(4));
+        assert_eq!(lt.ctx.t1(), Duration::from_millis(14_720));
+
+        // A round trip discarded, then ended, is no sample.
+        lt.process_effects_at(begin, t0);
+        lt.process_effects_at(
+            Effects {
+                round_trip: RoundTrip::Discard,
+                ..Effects::EMPTY
+            },
+            t0,
+        );
+        lt.process_effects_at(end(Duration::ZERO), t0 + Duration::from_secs(60));
+        assert_eq!(lt.ctx.t1(), Duration::from_millis(14_720));
     }
 
     // -- link lifecycle --

@@ -1024,10 +1024,34 @@ question smaller than a data frame -- an XID -- is timed by its own
 size and the peer's response delay, never longer than T1
 (ukza-7fy.28).
 
-T1 is not adapted to the round trips the link measures.  An
-estimator for `T1 = max(t1_min, 2 * SRTT)` was written and never fed
-a sample, and ran the configured T1 doubled (ukza-1nl.9); adapting
-T1 is ukza-1nl.10.
+That is the least T1 is.  It lengthens to what the link measures the
+channel to need (ukza-1nl.10): a Jacobson/Karels estimator (RFC
+6298, the same `JacobsonKarels` the NET/ROM transport keeps) is fed
+the link's round trips, and T1 is `SRTT + 4 * RTTVAR`, never less
+than the least and never more than four times it -- N2 retries at
+that is what a link that stops answering costs.  It never shortens
+below the least: the operator's `t1` is what the link assumes of a
+channel until the channel proves slower, and a LinBPQ peer's fixed
+FRACK is not made to look slow by a T1 that has learned to be
+short.
+
+The link keeps no clock, so it marks where a round trip begins and
+ends (`Effects::round_trip`) and the link thread stamps both and
+hands the difference to `LinkContext::measured`.  What is timed is
+the first frame out -- T1 starting with it -- and its acknowledgment
+is the sample; a frame sent while one is being timed joins it, and
+an acknowledgment of the later one alone is no sample, since it was
+sent after the timing began.  An enquiry -- T3's, or the first T1
+sends -- is timed too, and its answer is short of what a data frame's
+acknowledgment covers by a longest frame's air time both ways and
+the peer's response delay, which is added.  Karn's rule is the
+link's to keep, since only it knows what went out twice: a frame
+sent again on REJ or SREJ, and an enquiry sent again at a second
+T1, discard what was being timed, and what comes back for it
+measures nothing.  Under a DAMA master T1 says nothing, and nothing
+is timed.  A channel busy (DCD) while a round trip is being timed
+is part of the round trip: T1 is paused for it, and what the
+measurement lengthens T1 by is what the channel cost.
 
 **DCD-aware timer pausing (Direwolf model):** When the channel is
 busy (DCD reported by Timberwolf's `WatchDcd` stream), T1 countdown

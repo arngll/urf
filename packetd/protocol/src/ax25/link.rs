@@ -10,8 +10,8 @@ use std::fmt;
 
 use super::state::{
     AwaitingRelease, ConnectRequestResult, Connected, Dama, Disconnected, Effects, ErrorCode,
-    Indication, LinkContext, Retry, SabmSent, SabmeSent, TimerControl, TimerId, TimerRecovery,
-    Timers, Windows, XidSent, XidSentT1Result,
+    Indication, LinkContext, Retry, RoundTrip, SabmSent, SabmeSent, TimerControl, TimerId,
+    TimerRecovery, Timers, Windows, XidSent, XidSentT1Result,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 use bytes::Bytes;
@@ -223,6 +223,8 @@ impl Link {
             ),
             event => self.dispatch(ctx, event),
         };
+        // T1 says nothing under a master, so nothing is timed for it.
+        effects.round_trip = RoundTrip::None;
         let mut link = link;
         let Some(w) = link.windows_mut() else {
             // Not up: nothing is held, and what was composed in hand
@@ -643,7 +645,7 @@ impl Link {
             // being over before the link was made.
             (Link::Connected(s), Event::T1Expired) => {
                 let tr = TimerRecovery { inner: s };
-                handle_timer_recovery_t1(tr, ctx)
+                retried(tr.on_first_t1_expired(ctx), Link::TimerRecovery)
             }
             (Link::Connected(mut s), Event::T2Expired) => {
                 let out = s.on_t2_expired(ctx);
@@ -763,7 +765,7 @@ mod tests {
 
     use super::super::Modulus;
     use super::super::state::{
-        Effects, Indication, NegotiatedParams, TimerControl, TimerId, Timers, Version,
+        Effects, Indication, NegotiatedParams, RoundTrip, TimerControl, TimerId, Timers, Version,
     };
     use super::super::{
         ControlField, Final, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
@@ -1067,6 +1069,105 @@ mod tests {
             effects.indications[..],
             [Indication::DataRequestRejected { .. }]
         )
+    }
+
+    // --- T1 adapted to the round trips the link measures (ukza-1nl.10) ---
+
+    fn rej(nr: u8) -> Frame {
+        Frame::response_s(
+            local_id(),
+            remote_id(),
+            SupervisoryKind::Rej,
+            Seq::new(nr, Modulus::Mod8).unwrap(),
+            Final::NotFinal,
+        )
+    }
+
+    fn rr_final(nr: u8) -> Frame {
+        Frame::response_s(
+            local_id(),
+            remote_id(),
+            SupervisoryKind::Rr,
+            Seq::new(nr, Modulus::Mod8).unwrap(),
+            Final::Final,
+        )
+    }
+
+    /// The first frame out starts T1 and the timing; its
+    /// acknowledgment is the sample.  A frame sent while one is being
+    /// timed joins it, and an acknowledgment of the later one alone
+    /// is no sample: it was sent after the timing began.
+    #[test]
+    fn a_fresh_frames_round_trip_is_measured_by_its_acknowledgment() {
+        let mut ctx = test_ctx();
+        let link = connected_link(&mut ctx);
+
+        let (link, effects) = send(link, &mut ctx);
+        assert_eq!(effects.round_trip, RoundTrip::Begin);
+        let (link, effects) = send(link, &mut ctx);
+        assert_eq!(effects.round_trip, RoundTrip::None);
+
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr(1)));
+        assert_eq!(
+            effects.round_trip,
+            RoundTrip::End {
+                allowance: Duration::ZERO
+            }
+        );
+        let (_link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr(2)));
+        assert_eq!(effects.round_trip, RoundTrip::None);
+    }
+
+    /// Karn's rule: a frame sent again is acknowledged once, and the
+    /// acknowledgment could be for either copy.
+    #[test]
+    fn a_frame_sent_again_measures_nothing() {
+        let mut ctx = test_ctx();
+        let link = connected_link(&mut ctx);
+        let (link, _effects) = send(link, &mut ctx);
+
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rej(0)));
+        assert_eq!(effects.round_trip, RoundTrip::Discard);
+        let (_link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr(1)));
+        assert_eq!(effects.round_trip, RoundTrip::None);
+    }
+
+    /// An idle link's enquiry is timed too, and what it measures is
+    /// short of what a data frame's acknowledgment would: 276 octets
+    /// each way at 1200 baud, and the 500 ms the link allows a peer to
+    /// answer data.
+    #[test]
+    fn an_enquiry_measures_the_channel_and_allows_for_a_data_frame() {
+        let mut ctx = test_ctx();
+        let link = connected_link(&mut ctx);
+
+        let (link, effects) = link.handle(&mut ctx, Event::T3Expired);
+        assert_eq!(effects.round_trip, RoundTrip::Begin);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr_final(0)));
+        assert!(matches!(link, Link::Connected(_)), "{link}");
+        assert_eq!(
+            effects.round_trip,
+            RoundTrip::End {
+                allowance: Duration::from_millis(4180)
+            }
+        );
+    }
+
+    /// The enquiry T1 running out sends is a fresh command and is
+    /// timed; the next T1 sends it again, and an answer could be to
+    /// either.
+    #[test]
+    fn an_enquiry_asked_again_measures_nothing() {
+        let mut ctx = test_ctx();
+        let link = connected_link(&mut ctx);
+        let (link, _effects) = send(link, &mut ctx);
+
+        let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
+        assert_eq!(effects.round_trip, RoundTrip::Begin);
+        let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
+        assert_eq!(effects.round_trip, RoundTrip::Discard);
+        let (_link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr_final(0)));
+        assert_eq!(effects.round_trip, RoundTrip::None);
     }
 
     #[test]

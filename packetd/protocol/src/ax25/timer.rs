@@ -3,13 +3,13 @@
 //! T1 is the acknowledgment timeout the link was configured with,
 //! floored by the time a longest frame takes to go and come back on
 //! the channel, so it never expires before an answer could have
-//! arrived.  A question smaller than a data frame is timed by its own
-//! size.  T1 is not adapted to the round trips the link measures: an
-//! estimator was written for that and never fed a sample, and ran the
-//! configured T1 doubled (ukza-1nl.9); adapting it is ukza-1nl.10.
+//! arrived; that is the least it is.  It lengthens to what the link
+//! measures the channel to need, as a `JacobsonKarels` estimator fed
+//! the round trips the link marks (`RoundTrip`) makes it, and never
+//! shortens below the least (ukza-1nl.10).  A question smaller than a
+//! data frame is timed by its own size.
 //!
-//! NET/ROM transport keeps its own estimator, `JacobsonKarels`,
-//! which is fed.
+//! NET/ROM transport keeps a `JacobsonKarels` of its own.
 
 use std::num::NonZeroU32;
 use std::time::Duration;
@@ -17,12 +17,21 @@ use std::time::Duration;
 /// How long a link waits: T1, and a question's own time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Timing {
-    /// T1, floored by the channel.
-    t1: Duration,
+    /// The least T1 can be: as configured, floored by the channel.
+    least: Duration,
+    /// A longest frame's time on the air both ways.
+    longest_both_ways: Duration,
     /// The link's speed, for timing a frame that is not the longest
     /// one.
     baud_rate: NonZeroU32,
+    /// What the channel has been measured to need, once it has been.
+    measured: Option<JacobsonKarels>,
 }
+
+/// How much longer than the least T1 goes, however slow the channel
+/// measures: N2 retries at this is what a link that stops answering
+/// costs.
+const MOST_OVER_LEAST: u32 = 4;
 
 /// How long `octets` take to go and come back at `baud_rate`.
 fn both_ways(octets: u32, baud_rate: NonZeroU32) -> Duration {
@@ -35,15 +44,40 @@ impl Timing {
     /// and the overhead) cannot go and come back at `baud_rate` in
     /// it, in which case that is T1.
     pub fn new(configured: Duration, baud_rate: NonZeroU32, max_frame_octets: u32) -> Self {
+        let longest_both_ways = both_ways(max_frame_octets, baud_rate);
         Self {
-            t1: configured.max(both_ways(max_frame_octets, baud_rate)),
+            least: configured.max(longest_both_ways),
+            longest_both_ways,
             baud_rate,
+            measured: None,
         }
     }
 
     /// T1: how long to wait for a frame to be acknowledged.
+    ///
+    /// What the channel has been measured to need (RFC 6298: the
+    /// smoothed round trip and four times its variance), never less
+    /// than the least and never more than [`MOST_OVER_LEAST`] times it;
+    /// the least until anything is measured.
     pub fn t1(&self) -> Duration {
-        self.t1
+        self.measured
+            .as_ref()
+            .map_or(self.least, |measured| measured.rto().max(self.least))
+    }
+
+    /// A round trip the link measured: what T1 must cover, as the
+    /// channel is answering.
+    pub fn measured(&mut self, round_trip: Duration) {
+        self.measured
+            .get_or_insert_with(|| JacobsonKarels::new(None, self.least * MOST_OVER_LEAST))
+            .update(round_trip);
+    }
+
+    /// What an enquiry's round trip is short of a data frame's: a
+    /// longest frame's time on the air both ways, and the `turnaround`
+    /// a peer may take before acknowledging data.
+    pub fn poll_allowance(&self, turnaround: Duration) -> Duration {
+        self.longest_both_ways + turnaround
     }
 
     /// How long to wait for the answer to a question of `octets`,
@@ -60,7 +94,7 @@ impl Timing {
     /// Never longer than T1: a channel so slow that a small frame takes
     /// as long as a large one has nothing better to offer.
     pub fn t1_for(&self, octets: u32, turnaround: Duration) -> Duration {
-        (both_ways(octets, self.baud_rate) + turnaround).min(self.t1)
+        (both_ways(octets, self.baud_rate) + turnaround).min(self.t1())
     }
 }
 
@@ -170,6 +204,43 @@ mod tests {
         assert_eq!(
             Timing::new(Duration::from_millis(100), baud(9600), 256).t1(),
             Duration::from_nanos(426_666_666),
+        );
+    }
+
+    /// T1 adapts to the round trips the link measures: it lengthens
+    /// when the channel answers slower than the operator assumed, and
+    /// never shortens below what was configured and what the channel
+    /// needs (ukza-1nl.10).
+    #[test]
+    fn t1_lengthens_to_what_the_link_measures_and_never_shortens_below_the_channel() {
+        // 276 octets each way at 1200 baud is 3.68 s, more than the
+        // configured three: the least T1 can be.
+        let least = Duration::from_millis(3680);
+        let mut timing = Timing::new(Duration::from_secs(3), baud(1200), 276);
+        assert_eq!(timing.t1(), least);
+
+        // A round trip of five seconds.  RFC 6298 makes the timeout
+        // SRTT + 4 * RTTVAR = 5 + 10 = 15 s, and four times the least
+        // is as long as T1 goes.
+        timing.measured(Duration::from_secs(5));
+        assert_eq!(timing.t1(), Duration::from_millis(14_720));
+
+        // Then one of four: SRTT 4.875 s, RTTVAR 2.125 s, 13.375 s.
+        timing.measured(Duration::from_secs(4));
+        assert_eq!(timing.t1(), Duration::from_millis(13_375));
+
+        // A channel that answers fast never brings T1 under the least.
+        for _ in 0..40 {
+            timing.measured(Duration::from_millis(100));
+        }
+        assert_eq!(timing.t1(), least);
+
+        // An enquiry is a short frame answered at once: what it
+        // measures is short of a longest frame's air time both ways
+        // and the response delay a peer may take over data.
+        assert_eq!(
+            timing.poll_allowance(Duration::from_millis(500)),
+            Duration::from_millis(4180)
         );
     }
 

@@ -261,6 +261,47 @@ pub enum Timers {
     Two(TimerControl, TimerControl),
 }
 
+/// Where a round trip the link is timing begins and ends.
+///
+/// The link keeps no clock: it says when it puts something on the
+/// air whose answer will measure the channel, and when that answer
+/// comes, and whoever drives it stamps the two and hands
+/// [`LinkContext::measured`] the difference.  Karn's rule is the
+/// link's to keep, since only it knows what went out twice: a frame
+/// or enquiry sent again is `Discard`ed, and its answer measures
+/// nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RoundTrip {
+    /// Nothing to time, and nothing timed.
+    #[default]
+    None,
+    /// A fresh frame or enquiry went out: stamp now.
+    Begin,
+    /// Its answer came: the time since the stamp, plus `allowance`,
+    /// is a sample of what T1 must cover.  An enquiry is a short
+    /// frame answered at once, so its allowance is a longest data
+    /// frame's air time and the response delay a peer may take; a
+    /// data frame's acknowledgment already covers both.
+    End {
+        /// What the sample is short of a data frame's round trip.
+        allowance: Duration,
+    },
+    /// What was being timed went out again, or ran out of time:
+    /// nothing that comes back for it can be told apart.
+    Discard,
+}
+
+impl RoundTrip {
+    /// This, unless it is nothing, in which case `other`: what an
+    /// acknowledgment ended comes before what the same frame then did.
+    fn or(self, other: Self) -> Self {
+        match self {
+            Self::None => other,
+            ended => ended,
+        }
+    }
+}
+
 /// Structured effects from a state machine transition.
 ///
 /// Each transition says what to transmit, up to two timer operations,
@@ -278,6 +319,8 @@ pub struct Effects {
     pub timers: Timers,
     /// What the upper layer is told, in order.
     pub indications: Vec<Indication>,
+    /// Where a round trip the link is timing begins or ends.
+    pub round_trip: RoundTrip,
 }
 
 impl Effects {
@@ -287,6 +330,7 @@ impl Effects {
         transmit: Vec::new(),
         timers: Timers::None,
         indications: Vec::new(),
+        round_trip: RoundTrip::None,
     };
 }
 
@@ -694,6 +738,19 @@ pub struct Connected {
     /// REJ-driven retransmits in a row with nothing acknowledged
     /// since, bounded by N2 as T1 expiries are.
     pub(crate) rejects: u8,
+    /// What is being timed for T1, while something is: the first
+    /// frame out, or an enquiry.
+    pub(crate) timed: Option<Timed>,
+}
+
+/// What a link times a round trip of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Timed {
+    /// A data frame, whose acknowledgment covers everything T1 must.
+    Frame,
+    /// An enquiry, answered at once, whose answer is short of that
+    /// by a data frame's allowance.
+    Poll,
 }
 
 // In-state operations use `&mut self` rather than consume-and-produce because
@@ -715,6 +772,7 @@ impl Connected {
             reject_exception: false,
             retry_count: 0,
             rejects: 0,
+            timed: None,
         }
     }
 
@@ -838,13 +896,33 @@ impl Connected {
     ///
     /// The pending queue is contiguous by construction — entry `i`
     /// has N(S) = `va.advance(i)`.  The drain count is exact.
-    fn acknowledge_up_to(&mut self, nr: Seq) {
-        if nr != self.va() {
+    /// Take the acknowledgment up to `nr`.  The first frame out is
+    /// the one being timed, so an acknowledgment that moves V(A) ends
+    /// its round trip.
+    fn acknowledge_up_to(&mut self, nr: Seq) -> RoundTrip {
+        let advanced = nr != self.va();
+        if advanced {
             // A frame got through in sequence: not a REJ storm.
             self.rejects = 0;
         }
         self.windows.tx.acknowledge_up_to(nr);
         self.retry_count = 0;
+        if advanced && self.timed == Some(Timed::Frame) {
+            self.timed = None;
+            return RoundTrip::End {
+                allowance: Duration::ZERO,
+            };
+        }
+        RoundTrip::None
+    }
+
+    /// What was being timed goes out again: Karn's rule discards it,
+    /// an answer being to either copy.
+    fn sent_again(&mut self) -> RoundTrip {
+        match self.timed.take() {
+            Some(_) => RoundTrip::Discard,
+            None => RoundTrip::None,
+        }
     }
 
     /// The lifetime timer expired: the acknowledgments the guard
@@ -896,6 +974,7 @@ impl Connected {
             self.windows.rx.vr(),
             Poll::Poll,
         );
+        self.timed = Some(Timed::Poll);
         self.windows.tx.push(rr);
         let effects = Effects {
             transmit: Vec::new(),
@@ -903,6 +982,7 @@ impl Connected {
                 TimerControl::Stop(TimerId::T3),
                 TimerControl::Start(TimerId::T1, ctx.timing.t1()),
             ),
+            round_trip: RoundTrip::Begin,
             ..Effects::EMPTY
         };
         (TimerRecovery { inner: self }, effects)
@@ -952,9 +1032,16 @@ impl Connected {
             (false, Some(lifetime)) => Timers::One(lifetime),
             (false, None) => Timers::None,
         };
+        let round_trip = if was_idle {
+            self.timed = Some(Timed::Frame);
+            RoundTrip::Begin
+        } else {
+            RoundTrip::None
+        };
         Ok(Effects {
             transmit: Vec::new(),
             timers,
+            round_trip,
             ..Effects::EMPTY
         })
     }
@@ -973,9 +1060,13 @@ impl Connected {
                 ..Effects::EMPTY
             };
         }
-        self.acknowledge_up_to(nr);
+        let ended = self.acknowledge_up_to(nr);
 
         let out = self.on_s_kind(ctx, kind, nr);
+        let out = Effects {
+            round_trip: ended.or(out.round_trip),
+            ..out
+        };
         if is_poll(frame) {
             // An enquiry: answered at once with F set, whatever else
             // the frame did.
@@ -1051,6 +1142,7 @@ impl Connected {
                 );
                 Effects {
                     transmit: Vec::new(),
+                    round_trip: self.sent_again(),
                     ..Effects::EMPTY
                 }
             }
@@ -1063,6 +1155,7 @@ impl Connected {
                 );
                 Effects {
                     transmit: Vec::new(),
+                    round_trip: self.sent_again(),
                     ..Effects::EMPTY
                 }
             }
@@ -1104,15 +1197,22 @@ impl Connected {
         }
 
         // Process N(R): acknowledge our frames up to N(R).
-        if nr.in_window(self.va(), self.vs()) {
-            self.acknowledge_up_to(nr);
-        } else {
+        if !nr.in_window(self.va(), self.vs()) {
             return Effects {
                 indications: vec![Indication::Error { code: ErrorCode::J }],
                 ..Effects::EMPTY
             };
         }
+        let ended = self.acknowledge_up_to(nr);
+        let out = self.on_i_ns(ctx, frame, ns);
+        Effects {
+            round_trip: ended.or(out.round_trip),
+            ..out
+        }
+    }
 
+    /// What an I-frame's N(S) and text do, its N(R) taken.
+    fn on_i_ns(&mut self, ctx: &LinkContext, frame: &Frame, ns: Seq) -> Effects {
         // Check N(S) against the receive window, whose room is
         // measured from what the session has not taken.
         let read = self.windows.rx.read();
@@ -1357,6 +1457,7 @@ impl Connected {
                 TimerControl::Stop(TimerId::T3),
             ),
             indications,
+            round_trip: RoundTrip::None,
         };
         (Disconnected, effects)
     }
@@ -1381,6 +1482,7 @@ impl Connected {
                 TimerControl::Stop(TimerId::T3),
             ),
             indications: vec![Indication::ConnectRefused],
+            round_trip: RoundTrip::None,
         };
         (Disconnected, effects)
     }
@@ -1411,6 +1513,7 @@ impl Connected {
                 TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
             ),
             indications: vec![Indication::Error { code: ErrorCode::F }],
+            round_trip: RoundTrip::None,
         };
         (connected, effects)
     }
@@ -1503,9 +1606,24 @@ impl TimerRecovery {
         let effects = Effects {
             transmit: vec![rr],
             timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1())),
+            round_trip: self.inner.sent_again(),
             ..Effects::EMPTY
         };
         Retry::Again(self, effects)
+    }
+
+    /// Ending in Connected: T1 ran out with something unanswered, and the
+    /// enquiry recovery sends is a fresh command, timed.
+    pub(crate) fn on_first_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self> {
+        self.inner.timed = None;
+        match self.on_t1_expired(ctx) {
+            Retry::Again(mut recovering, mut effects) => {
+                recovering.inner.timed = Some(Timed::Poll);
+                effects.round_trip = RoundTrip::Begin;
+                Retry::Again(recovering, effects)
+            }
+            gave_up => gave_up,
+        }
     }
 
     /// RR/RNR response with F=1 — recovery complete, return to Connected.
@@ -1514,6 +1632,15 @@ impl TimerRecovery {
         ctx: &LinkContext,
         frame: &Frame,
     ) -> (Connected, Effects) {
+        // The enquiry's answer, and the round trip it measures: an
+        // enquiry is short and answered at once, so a data frame's
+        // allowance is added.
+        let round_trip = match self.inner.timed.take() {
+            Some(Timed::Poll) => RoundTrip::End {
+                allowance: ctx.timing.poll_allowance(ctx.params.resp_delay),
+            },
+            _ => RoundTrip::None,
+        };
         // Process N(R) from the response.
         if let ControlField::S { nr, kind, .. } = frame.control {
             if nr.in_window(self.inner.va(), self.inner.vs()) {
@@ -1538,6 +1665,7 @@ impl TimerRecovery {
                         TimerControl::Stop(TimerId::T1),
                         TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
                     ),
+                    round_trip,
                     ..Effects::EMPTY
                 },
             );
@@ -1557,6 +1685,7 @@ impl TimerRecovery {
                     TimerControl::Start(TimerId::T1, ctx.timing.t1()),
                     TimerControl::Stop(TimerId::T3),
                 ),
+                round_trip,
                 ..Effects::EMPTY
             },
         )
@@ -1650,6 +1779,18 @@ impl LinkContext {
     /// can arrive.
     pub fn modulus(&self) -> Modulus {
         self.params.modulus
+    }
+
+    /// T1: how long the link waits for an acknowledgment, as the
+    /// channel has been answering.
+    pub fn t1(&self) -> Duration {
+        self.timing.t1()
+    }
+
+    /// A round trip measured on this link, allowance included: T1
+    /// adapts to it.
+    pub fn measured(&mut self, round_trip: Duration) {
+        self.timing.measured(round_trip);
     }
 
     /// The largest I-field the link may send.
@@ -1937,6 +2078,7 @@ fn accept_connection(
         indications: vec![Indication::Connect {
             remote: ctx.remote_id,
         }],
+        round_trip: RoundTrip::None,
     };
     (connected, effects)
 }
@@ -1984,6 +2126,7 @@ fn collided_differently(ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effe
         indications: vec![Indication::Disconnect {
             remote: ctx.remote_id,
         }],
+        round_trip: RoundTrip::None,
     };
     (Disconnected, effects)
 }
@@ -3133,6 +3276,7 @@ mod tests {
                 indications: vec![Indication::Disconnect {
                     remote: ctx.remote_id
                 }],
+                round_trip: RoundTrip::None,
             }
         );
 
@@ -3182,6 +3326,7 @@ mod tests {
                 indications: vec![Indication::Disconnect {
                     remote: ctx.remote_id
                 }],
+                round_trip: RoundTrip::None,
             }
         );
     }
