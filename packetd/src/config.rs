@@ -3631,4 +3631,75 @@ peers {
             "error should list valid modes: {msg}"
         );
     }
+
+    #[test]
+    #[ignore = "ukza-1nl.60: durations with units"]
+    fn a_timer_takes_a_bare_integer_in_its_unit_or_a_duration_with_units() {
+        let cfg = Config::parse(&config_with_ax25(
+            "t1 \"2s\"\nt2 \"250ms\"\nt3 \"1m\"\nkill-timeout \"10m\"\nframe-lifetime \"1500ms\"",
+        ))
+        .unwrap();
+        let ax25 = &cfg.ports["vhf"].ax25;
+        assert_eq!(
+            (
+                ax25.t1,
+                ax25.t2,
+                ax25.t3,
+                ax25.kill_timeout,
+                ax25.frame_lifetime
+            ),
+            (
+                Duration::from_secs(2),
+                Duration::from_millis(250),
+                Duration::from_secs(60),
+                Some(Duration::from_secs(600)),
+                Some(Duration::from_millis(1500)),
+            )
+        );
+    }
+
+    #[test]
+    #[ignore = "ukza-1nl.60: durations with units"]
+    fn the_netrom_rose_and_inp3_timers_take_units_too() {
+        let text = FULL_CONFIG
+            .replace(
+                "    broadcast-interval 3600\n",
+                "    broadcast-interval \"1h\"\n",
+            )
+            .replace("    ttl 7\n", "    ttl 7\n    ack-delay \"250ms\"\n")
+            .replace("        rtt-interval 30\n", "        rtt-interval \"4m\"\n")
+            .replace(
+                "    t1 30\n    idle 600\n",
+                "    t1 \"3m\"\n    idle \"1h\"\n",
+            );
+        let cfg = Config::parse(&text).unwrap();
+        let netrom = cfg.netrom.as_ref().unwrap();
+        assert_eq!(
+            (netrom.broadcast_interval, netrom.ack_delay),
+            (Duration::from_secs(3600), Duration::from_millis(250))
+        );
+        assert_eq!(
+            netrom.inp3.as_ref().unwrap().rtt_interval,
+            Duration::from_secs(240)
+        );
+        let rose = cfg.rose.as_ref().unwrap();
+        assert_eq!(
+            (rose.params.t1, rose.params.idle),
+            (Duration::from_secs(180), Some(Duration::from_secs(3600)))
+        );
+    }
+
+    #[test]
+    #[ignore = "ukza-1nl.60: durations with units"]
+    fn a_duration_that_is_not_one_is_refused_by_name() {
+        let refused = |overrides: &str| {
+            Config::parse(&config_with_ax25(overrides))
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(refused("t1 \"soon\""), "SOON");
+        assert_eq!(refused("t1 \"-2s\""), "NEGATIVE");
+        assert_eq!(refused("t1 #true"), "BOOL");
+        assert_eq!(refused("kill-timeout \"10 fortnights\""), "FORTNIGHTS");
+    }
 }
