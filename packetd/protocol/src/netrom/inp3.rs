@@ -119,15 +119,15 @@ impl RipOption {
     const IP: u8 = 0x01;
 
     fn parse(kind: u8, data: &[u8]) -> Self {
-        match kind {
-            Self::ALIAS if !data.is_empty() && data.len() <= 6 => {
+        match (kind, data) {
+            (Self::ALIAS, text) if !text.is_empty() && text.len() <= 6 => {
                 let mut alias = [b' '; 6];
-                alias[..data.len()].copy_from_slice(data);
+                alias[..text.len()].copy_from_slice(text);
                 Self::Alias(Alias::from(alias))
             }
-            Self::IP if data.len() == 5 => Self::Ip {
-                address: data[..4].try_into().unwrap(),
-                mask: data[4],
+            (Self::IP, &[a, b, c, d, mask]) => Self::Ip {
+                address: [a, b, c, d],
+                mask,
             },
             _ => Self::Other {
                 kind,
@@ -249,14 +249,14 @@ impl Rif {
         let mut rips = Vec::new();
         let mut at = 1;
         while at < payload.len() {
-            if payload.len() - at < 10 {
+            let Some(&[node @ .., hops, time_hi, time_lo]) = payload[at..].first_chunk::<10>()
+            else {
                 return Err(Error::Truncated(at));
-            }
-            let node = NodeAddress::parse(payload[at..at + 7].try_into().unwrap())
+            };
+            let node = NodeAddress::parse(&node)
                 .map_err(|_| Error::Callsign(at))?
                 .id();
-            let hops = payload[at + 7];
-            let time = TargetTime::new(u16::from_be_bytes([payload[at + 8], payload[at + 9]]));
+            let time = TargetTime::new(u16::from_be_bytes([time_hi, time_lo]));
             at += 10;
             let mut options = Vec::new();
             loop {
@@ -433,29 +433,36 @@ impl RttMessage {
     /// reads them, by `sscanf`, so a stamp aligned either way is
     /// taken.
     pub fn parse(text: &[u8]) -> Result<Self, Error> {
-        if text.len() < 99 || &text[..6] != b"L3RTT:" {
+        // The layout: the signature and four stamps, each ten wide and
+        // followed by a space; six bytes of alias; a seventh alias
+        // byte and the twelve of the version, which say nothing this
+        // reads; nine of software; twenty of flags.
+        let (stamps, rest) = text.split_first_chunk::<51>().ok_or(Error::NotRtt)?;
+        let (alias, rest) = rest.split_first_chunk::<6>().ok_or(Error::NotRtt)?;
+        let (_, rest) = rest.split_first_chunk::<13>().ok_or(Error::NotRtt)?;
+        let (software, rest) = rest.split_first_chunk::<9>().ok_or(Error::NotRtt)?;
+        let flags = rest.first_chunk::<20>().ok_or(Error::NotRtt)?;
+        if &stamps[..6] != b"L3RTT:" {
             return Err(Error::NotRtt);
         }
-        if [text[6], text[17], text[28], text[39], text[50]] != [b' '; 5] {
+        if [stamps[6], stamps[17], stamps[28], stamps[39], stamps[50]] != [b' '; 5] {
             return Err(Error::NotRtt);
         }
         let stamp = |from: usize| -> Result<u32, Error> {
-            std::str::from_utf8(&text[from..from + 10])
+            std::str::from_utf8(&stamps[from..from + 10])
                 .map_err(|_| Error::NotRtt)?
                 .trim()
                 .parse()
                 .map_err(|_| Error::NotRtt)
         };
-        let mut alias = [b' '; 6];
-        alias.copy_from_slice(&text[51..57]);
         Ok(Self {
             sent: stamp(7)?,
             srtt: stamp(18)?,
             last: stamp(29)?,
             id: stamp(40)?,
-            alias: Alias::from(alias),
-            software: text[70..79].try_into().unwrap(),
-            flags: Flags::parse(&text[79..99]),
+            alias: Alias::from(*alias),
+            software: *software,
+            flags: Flags::parse(flags),
         })
     }
 }
@@ -1084,5 +1091,64 @@ mod tests {
         // Nothing of ours is affected.
         assert_eq!(probe.phase(), Phase::Establishing);
         assert_eq!(RTT_TTL, 2);
+    }
+
+    #[test]
+    fn an_ip_option_is_four_address_bytes_and_a_mask_and_any_other_length_is_kept_as_it_came() {
+        assert_eq!(
+            RipOption::parse(0x01, &[44, 1, 2, 3, 24]),
+            RipOption::Ip {
+                address: [44, 1, 2, 3],
+                mask: 24,
+            }
+        );
+        assert_eq!(
+            RipOption::parse(0x01, &[44, 1, 2, 3]),
+            RipOption::Other {
+                kind: 0x01,
+                data: vec![44, 1, 2, 3],
+            }
+        );
+        assert_eq!(
+            RipOption::parse(0x01, &[44, 1, 2, 3, 24, 0]),
+            RipOption::Other {
+                kind: 0x01,
+                data: vec![44, 1, 2, 3, 24, 0],
+            }
+        );
+    }
+
+    #[test]
+    fn a_rip_is_cut_short_at_nine_bytes_and_read_at_ten() {
+        let mut rif = vec![0xFF];
+        rif.extend_from_slice(&NodeAddress::from(id("N7LEM")).encode());
+        rif.extend_from_slice(&[2, 0x01, 0x2C]);
+        assert_eq!(Rif::parse(&rif[..10]), Err(Error::Truncated(1)));
+        rif.push(0);
+        assert_eq!(
+            Rif::parse(&rif),
+            Ok(Rif {
+                rips: vec![Rip {
+                    node: id("N7LEM"),
+                    hops: 2,
+                    time: TargetTime::new(300),
+                    options: vec![],
+                }],
+            })
+        );
+    }
+
+    #[test]
+    fn an_rtt_message_is_read_at_ninety_nine_bytes_and_not_at_ninety_eight() {
+        let mut text = format!(
+            "L3RTT: {:<10} {:<10} {:<10} {:<10} {:<7}{}{}{}",
+            100, 50, 40, 7, "RAZOR", "LEVEL3_V2.1 ", "BPQ32004 ", "$M90 $N $H4 $I4"
+        )
+        .into_bytes();
+        text.resize(99, b' ');
+        let message = RttMessage::parse(&text).unwrap();
+        assert_eq!(message.alias, alias("RAZOR"));
+        assert_eq!(&message.software, b"BPQ32004 ");
+        assert_eq!(RttMessage::parse(&text[..98]), Err(Error::NotRtt));
     }
 }

@@ -222,20 +222,24 @@ impl Nodes {
     /// entry whose callsigns do not decode is skipped, and bytes that
     /// are not a whole entry are ignored, as LinBPQ does.
     pub fn parse(payload: &[u8]) -> Result<Self, NodesError> {
-        if payload.len() < NODES_PREFIX_LEN {
+        let Some(([signature, alias @ ..], entries)) =
+            payload.split_first_chunk::<NODES_PREFIX_LEN>()
+        else {
             return Err(NodesError::TooShort(payload.len()));
+        };
+        if *signature != NODES_SIGNATURE {
+            return Err(NodesError::NotNodes(*signature));
         }
-        if payload[0] != NODES_SIGNATURE {
-            return Err(NodesError::NotNodes(payload[0]));
-        }
-        let alias = Alias(payload[1..NODES_PREFIX_LEN].try_into().unwrap());
-        let entries = payload[NODES_PREFIX_LEN..]
+        let entries = entries
             .as_chunks::<ENTRY_LEN>()
             .0
             .iter()
             .filter_map(NodesEntry::parse)
             .collect();
-        Ok(Self { alias, entries })
+        Ok(Self {
+            alias: Alias(*alias),
+            entries,
+        })
     }
 
     /// The body of a PID 0xCF UI frame.
@@ -272,13 +276,16 @@ impl Nodes {
 
 impl NodesEntry {
     fn parse(bytes: &[u8; ENTRY_LEN]) -> Option<Self> {
-        let destination = NodeAddress::parse(bytes[0..7].try_into().unwrap()).ok()?;
-        let best_neighbor = NodeAddress::parse(bytes[13..20].try_into().unwrap()).ok()?;
+        let (destination, rest) = bytes.split_first_chunk::<7>()?;
+        let (alias, rest) = rest.split_first_chunk::<6>()?;
+        let Some((best_neighbor, &[quality])) = rest.split_first_chunk::<7>() else {
+            return None;
+        };
         Some(Self {
-            destination: destination.id(),
-            alias: Alias(bytes[7..13].try_into().unwrap()),
-            best_neighbor: best_neighbor.id(),
-            quality: Quality::new(bytes[20]),
+            destination: NodeAddress::parse(destination).ok()?.id(),
+            alias: Alias(*alias),
+            best_neighbor: NodeAddress::parse(best_neighbor).ok()?.id(),
+            quality: Quality::new(quality),
         })
     }
 
@@ -2998,6 +3005,23 @@ mod tests {
             t.hop(id("KA5D")).map(|h| h.via()),
             Some(from),
             "and the way to it is the way a circuit takes"
+        );
+    }
+
+    #[test]
+    fn a_nodes_broadcast_is_too_short_at_six_bytes_and_whole_at_seven() {
+        assert_eq!(Nodes::parse(&[0xFF; 6]), Err(NodesError::TooShort(6)));
+        assert_eq!(
+            Nodes::parse(&[0x00; 6]),
+            Err(NodesError::TooShort(6)),
+            "shortness before the signature"
+        );
+        assert_eq!(
+            Nodes::parse(b"\xFFNODE  "),
+            Ok(Nodes {
+                alias: alias("NODE"),
+                entries: vec![],
+            })
         );
     }
 }

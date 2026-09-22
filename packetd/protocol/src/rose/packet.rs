@@ -311,24 +311,21 @@ impl Packet {
                 // Bytes 4-8: destination address (5 bytes BCD).
                 // Bytes 9-13: source address (5 bytes BCD).
                 // Bytes 14+: facilities.
-                if data.len() < 4 + ADDR_LEN + ADDR_LEN {
-                    return Err(Error::CallRequestTruncated);
+                let ([_, _, _, lengths], rest) = data
+                    .split_first_chunk::<4>()
+                    .ok_or(Error::CallRequestTruncated)?;
+                let (dest, rest) = rest
+                    .split_first_chunk::<ADDR_LEN>()
+                    .ok_or(Error::CallRequestTruncated)?;
+                let (src, facilities) = rest
+                    .split_first_chunk::<ADDR_LEN>()
+                    .ok_or(Error::CallRequestTruncated)?;
+                if *lengths != ADDR_LENGTHS {
+                    return Err(Error::AddressLengths(*lengths));
                 }
-                if data[3] != ADDR_LENGTHS {
-                    return Err(Error::AddressLengths(data[3]));
-                }
-                let dest = RoseAddress::from_bytes(data[4..4 + ADDR_LEN].try_into().unwrap())
-                    .map_err(|_| Error::BadAddress)?;
-                let src = RoseAddress::from_bytes(
-                    data[4 + ADDR_LEN..4 + 2 * ADDR_LEN].try_into().unwrap(),
-                )
-                .map_err(|_| Error::BadAddress)?;
-                let fac_start = 4 + 2 * ADDR_LEN;
-                let facilities = if data.len() > fac_start {
-                    Bytes::copy_from_slice(&data[fac_start..])
-                } else {
-                    Bytes::new()
-                };
+                let dest = RoseAddress::from_bytes(*dest).map_err(|_| Error::BadAddress)?;
+                let src = RoseAddress::from_bytes(*src).map_err(|_| Error::BadAddress)?;
+                let facilities = Bytes::copy_from_slice(facilities);
                 PacketBody::CallRequest {
                     dest,
                     src,
@@ -868,5 +865,26 @@ mod tests {
         for cause in causes {
             assert_eq!(Cause::from_byte(cause.to_byte()), cause);
         }
+    }
+
+    #[test]
+    fn a_call_request_is_truncated_at_thirteen_bytes_and_whole_at_fourteen() {
+        let mut call = vec![0x10, 0x01, CALL_REQUEST, 0xAA];
+        call.extend([0x20, 0x80, 0x93, 0x12, 0x14, 0x20, 0x80, 0x12, 0x34, 0x56]);
+        assert_eq!(Packet::parse(&call[..13]), Err(Error::CallRequestTruncated));
+        assert_eq!(
+            Packet::parse(&call),
+            Ok(Packet {
+                lci: Lci::try_from(1).unwrap(),
+                body: PacketBody::CallRequest {
+                    dest: RoseAddress::parse_str("2080-931214").unwrap(),
+                    src: RoseAddress::parse_str("2080-123456").unwrap(),
+                    facilities: Bytes::new(),
+                },
+            })
+        );
+        // Shortness is seen before the address lengths byte is.
+        call[3] = 0xBB;
+        assert_eq!(Packet::parse(&call[..13]), Err(Error::CallRequestTruncated));
     }
 }
