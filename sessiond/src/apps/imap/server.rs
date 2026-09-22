@@ -194,7 +194,9 @@ async fn run_imap_session(
                             Ok(msgs) => {
                                 let count = msgs.len() as u32;
                                 let uid_next = msgs.last().map(|m| m.uid.get() + 1).unwrap_or(1);
-                                let unseen = msgs.iter().filter(|m| !m.header.read).count() as u32;
+                                let unseen =
+                                    msgs.iter().filter(|m| m.header.read_at.is_none()).count()
+                                        as u32;
 
                                 session.select(name, msgs);
 
@@ -407,7 +409,8 @@ async fn run_imap_session(
                         };
                         let count = msgs.len() as u32;
                         let uid_next = msgs.last().map(|m| m.uid.get() + 1).unwrap_or(1);
-                        let unseen = msgs.iter().filter(|m| !m.header.read).count() as u32;
+                        let unseen =
+                            msgs.iter().filter(|m| m.header.read_at.is_none()).count() as u32;
                         let items: Vec<StatusDataItem> = item_names
                             .iter()
                             .filter_map(|name| match name {
@@ -613,7 +616,7 @@ fn build_fetch_response(
 
 fn current_flags(msg: &MailboxMessage) -> Vec<FlagFetch<'static>> {
     let mut flags = Vec::new();
-    if msg.header.read {
+    if msg.header.read() {
         flags.push(FlagFetch::Flag(Flag::Seen));
     }
     if msg.deleted {
@@ -799,7 +802,7 @@ mod tests {
     #[test]
     fn current_flags_read() {
         let mut msg = test_msg(10, 1);
-        msg.header.read = true;
+        msg.header.read_at = Some(jiff::Timestamp::UNIX_EPOCH);
         let flags = current_flags(&msg);
         assert_eq!(flags, vec![FlagFetch::Flag(Flag::Seen)]);
     }
@@ -815,7 +818,7 @@ mod tests {
     #[test]
     fn current_flags_read_and_deleted() {
         let mut msg = test_msg(10, 1);
-        msg.header.read = true;
+        msg.header.read_at = Some(jiff::Timestamp::UNIX_EPOCH);
         msg.deleted = true;
         let flags = current_flags(&msg);
         assert_eq!(flags, vec![FlagFetch::Flag(Flag::Seen), FlagFetch::Flag(Flag::Deleted)]);

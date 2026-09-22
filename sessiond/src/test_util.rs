@@ -66,7 +66,6 @@ pub fn header(
         read_at: None,
         forwarded_at: None,
         attachments: Vec::new(),
-        read: false,
         killed: false,
         held: false,
         delivered: false,

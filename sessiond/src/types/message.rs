@@ -204,9 +204,6 @@ pub struct Header {
     pub attachments: Vec<Attachment>,
 
     // -- Independent boolean attributes --
-    /// Addressee has read this message.
-    #[serde(default)]
-    pub read: bool,
     /// Marked for deletion (reversible via unkill).
     #[serde(default)]
     pub killed: bool,
@@ -219,6 +216,10 @@ pub struct Header {
 }
 
 impl Header {
+    pub fn read(&self) -> bool {
+        self.read_at.is_some()
+    }
+
     pub fn readable_by(&self, operator: &station::Callsign, sysop: bool) -> bool {
         sysop
             || self.msg_type == Type::Bulletin
@@ -238,7 +239,7 @@ impl Header {
             Status::Delivered
         } else if self.forwarded_at.is_some() {
             Status::Forwarded
-        } else if self.read {
+        } else if self.read_at.is_some() {
             Status::Read
         } else {
             Status::New
@@ -390,7 +391,6 @@ mod tests {
             read_at: None,
             forwarded_at: None,
             attachments: Vec::new(),
-            read: false,
             killed: false,
             held: false,
             delivered: false,
@@ -527,7 +527,6 @@ mod tests {
             read_at: None,
             forwarded_at: None,
             attachments: Vec::new(),
-            read: false,
             killed: false,
             held: false,
             delivered: false,
@@ -541,7 +540,7 @@ mod tests {
         assert_eq!(back.to, "VK2DOT");
         assert_eq!(back.subject, "Hello");
         assert!(back.attachments.is_empty());
-        assert!(!back.read);
+        assert!(!back.read());
         assert!(!back.killed);
     }
 
@@ -560,13 +559,12 @@ mod tests {
             read_at: None,
             forwarded_at: None,
             attachments: Vec::new(),
-            read: false,
             killed: false,
             held: false,
             delivered: false,
         };
         assert_eq!(hdr.status(), Status::New);
-        hdr.read = true;
+        hdr.read_at = Some(ts(1_735_689_600));
         assert_eq!(hdr.status(), Status::Read);
         hdr.forwarded_at = Some(ts(1_767_225_600));
         assert_eq!(hdr.status(), Status::Forwarded);
@@ -607,7 +605,6 @@ mod tests {
                 Attachment { name: "doc.txt".into(), content_type: "text/plain".into(), size: 100 },
                 Attachment { name: "pic.png".into(), content_type: "image/png".into(), size: 2048 },
             ],
-            read: false,
             killed: false,
             held: false,
             delivered: false,
@@ -631,15 +628,14 @@ mod tests {
             subject: "".into(),
             body_length: 0,
             created: Timestamp::UNIX_EPOCH,
-            read_at: None,
+            read_at: Some(ts(1_735_689_600)),
             forwarded_at: Some(ts(1_735_689_600)),
             attachments: Vec::new(),
-            read: true,
             killed: false,
             held: false,
             delivered: false,
         };
-        assert!(hdr.read);
+        assert!(hdr.read());
         assert!(hdr.forwarded_at.is_some());
         assert_eq!(hdr.status(), Status::Forwarded);
     }
@@ -649,7 +645,7 @@ mod tests {
         let json = r#"{"id":1,"msg_type":"P","from":"N7LEM","to":"VK2DOT","at":"","bid":"","subject":"Old","body_length":5,"created":"1970-01-01T00:00:00Z","read_at":null,"forwarded_at":null}"#;
         let hdr: Header = serde_json::from_str(json).unwrap();
         assert!(hdr.attachments.is_empty());
-        assert!(!hdr.read);
+        assert!(!hdr.read());
         assert!(!hdr.killed);
         assert!(!hdr.held);
         assert!(!hdr.delivered);
@@ -672,7 +668,6 @@ mod tests {
             read_at: None,
             forwarded_at: None,
             attachments: Vec::new(),
-            read: false,
             killed: false,
             held: false,
             delivered: false,

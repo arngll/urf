@@ -407,7 +407,6 @@ impl Bbs {
             read_at: None,
             forwarded_at: None,
             attachments: Vec::new(),
-            read: false,
             killed: false,
             held,
             delivered: false,
@@ -753,7 +752,6 @@ mod tests {
             read_at: None,
             forwarded_at: None,
             attachments: Vec::new(),
-            read: false,
             killed: false,
             held: false,
             delivered: false,
@@ -922,7 +920,7 @@ mod tests {
 
         bbs.read(id).unwrap();
         let hdr = store.get_header(id).unwrap().unwrap();
-        assert!(hdr.read);
+        assert!(hdr.read());
     }
 
     // ── kill ─────────────────────────────────────────────────

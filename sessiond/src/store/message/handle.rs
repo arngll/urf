@@ -39,6 +39,7 @@ impl Handle {
         let db = DbActor::open(path, MESSAGE_SCHEMA, "msg-store")?;
         let handle = Self { db };
         handle.add_routed_at()?;
+        handle.drop_read()?;
         Ok(handle)
     }
 
@@ -70,6 +71,21 @@ impl Handle {
                 "CREATE INDEX IF NOT EXISTS message_headers_unrouted \
                      ON message_headers (id) WHERE routed_at IS NULL;",
             )?;
+            Ok::<(), rusqlite::Error>(())
+        })
+    }
+
+    fn drop_read(&self) -> Result<(), StoreError> {
+        self.db.call(|conn| {
+            let present: bool = conn
+                .prepare("SELECT 1 FROM pragma_table_info('message_headers') WHERE name = 'read'")
+                .and_then(|mut stmt| stmt.exists([]))?;
+            if present {
+                conn.execute_batch(
+                    "UPDATE message_headers SET read_at = created WHERE read = 1 AND read_at IS NULL;\n\
+                     ALTER TABLE message_headers DROP COLUMN read;",
+                )?;
+            }
             Ok::<(), rusqlite::Error>(())
         })
     }
@@ -183,7 +199,7 @@ impl Handle {
         self.db.call(move |conn| {
             let now = now_iso8601();
             conn.execute(
-                "UPDATE message_headers SET read = 1, read_at = ?1 WHERE id = ?2",
+                "UPDATE message_headers SET read_at = ?1 WHERE id = ?2",
                 params![now, id.0 as i64],
             )
             .map(|_| ())
@@ -334,7 +350,7 @@ impl Handle {
         self.db.call(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT DISTINCT to_call FROM message_headers \
-                 WHERE msg_type = 'P' AND read = 0 AND killed = 0 AND held = 0 ORDER BY to_call",
+                 WHERE msg_type = 'P' AND read_at IS NULL AND killed = 0 AND held = 0 ORDER BY to_call",
             )?;
             let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
             rows.collect::<Result<Vec<_>, _>>()
@@ -421,7 +437,6 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
     let created_str: String = row.get("created")?;
     let read_at_str: Option<String> = row.get("read_at")?;
     let forwarded_at_str: Option<String> = row.get("forwarded_at")?;
-    let read: bool = row.get("read")?;
     let killed: bool = row.get("killed")?;
     let held: bool = row.get("held")?;
     let delivered: bool = row.get("delivered")?;
@@ -448,7 +463,6 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
         read_at: read_at_str.as_deref().map(parse_db_timestamp).transpose()?,
         forwarded_at: forwarded_at_str.as_deref().map(parse_db_timestamp).transpose()?,
         attachments: Vec::new(),
-        read,
         killed,
         held,
         delivered,
@@ -530,9 +544,9 @@ fn do_create_message(
         "INSERT INTO message_headers \
          (id, msg_type, from_call, to_call, at_bbs, bid, subject, \
           body_length, created, read_at, forwarded_at, \
-          read, killed, held, delivered) \
+          killed, held, delivered) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, \
-                 ?12, ?13, ?14, ?15)",
+                 ?12, ?13, ?14)",
         params![
             id_val,
             msg_type,
@@ -545,7 +559,6 @@ fn do_create_message(
             header.created.to_string(),
             header.read_at.map(|dt| dt.to_string()),
             header.forwarded_at.map(|dt| dt.to_string()),
-            header.read,
             header.killed,
             header.held,
             header.delivered,
@@ -798,7 +811,7 @@ fn do_list_all(
 fn do_count_new_for(conn: &Connection, call: &str) -> rusqlite::Result<usize> {
     conn.query_row(
         "SELECT COUNT(*) FROM message_headers \
-         WHERE to_call = ?1 AND msg_type = 'P' AND read = 0 AND killed = 0",
+         WHERE to_call = ?1 AND msg_type = 'P' AND read_at IS NULL AND killed = 0",
         params![call],
         |row| row.get::<_, i64>(0),
     )
@@ -917,7 +930,7 @@ mod tests {
         let id =
             store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
         let h = store.get_header(id).unwrap().unwrap();
-        assert!(!h.read);
+        assert!(!h.read());
         assert!(!h.killed);
         assert!(!h.held);
         assert!(!h.delivered);
@@ -949,7 +962,7 @@ mod tests {
             store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
         store.mark_read(id).unwrap();
         let h = store.get_header(id).unwrap().unwrap();
-        assert!(h.read);
+        assert!(h.read());
         assert!(h.read_at.is_some());
         assert_eq!(h.status(), message::Status::Read);
     }
@@ -1011,7 +1024,7 @@ mod tests {
         store.hold_message(id).unwrap();
         store.unhold_message(id).unwrap();
         let h = store.get_header(id).unwrap().unwrap();
-        assert!(h.read, "read should be preserved through hold/unhold");
+        assert!(h.read(), "read should be preserved through hold/unhold");
         assert_eq!(h.status(), message::Status::Read);
     }
 
@@ -1038,7 +1051,7 @@ mod tests {
         store.mark_read(id).unwrap();
         store.confirm_sent(id, &r).unwrap();
         let h = store.get_header(id).unwrap().unwrap();
-        assert!(h.read);
+        assert!(h.read());
         assert!(h.forwarded_at.is_some());
         // Forwarded has higher priority than Read.
         assert_eq!(h.status(), message::Status::Forwarded);
@@ -1057,7 +1070,37 @@ mod tests {
     }
 
     #[test]
-    fn count_new_for_uses_read_flag() {
+    fn an_older_store_keeps_its_read_messages_read_when_the_flag_column_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("old.db");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE message_headers (\
+                 id INTEGER PRIMARY KEY, msg_type TEXT NOT NULL, \
+                 from_call TEXT NOT NULL, to_call TEXT NOT NULL, \
+                 at_bbs TEXT NOT NULL DEFAULT '', bid TEXT NOT NULL DEFAULT '', \
+                 subject TEXT NOT NULL DEFAULT '', body_length INTEGER NOT NULL DEFAULT 0, \
+                 created TEXT NOT NULL, read_at TEXT, forwarded_at TEXT, \
+                 read INTEGER NOT NULL DEFAULT 0, killed INTEGER NOT NULL DEFAULT 0, \
+                 held INTEGER NOT NULL DEFAULT 0, delivered INTEGER NOT NULL DEFAULT 0);\n\
+             INSERT INTO message_headers (id, msg_type, from_call, to_call, created, read) VALUES \
+                 (1, 'P', 'W1AW', 'N7LEM', '2023-11-14T22:13:20Z', 1), \
+                 (2, 'P', 'W1AW', 'N7LEM', '2023-11-14T22:13:20Z', 0);",
+        )
+        .unwrap();
+        drop(conn);
+
+        let store = Handle::open(&db_path).unwrap();
+        assert_eq!(
+            store.get_header(message::Id(1)).unwrap().unwrap().read_at,
+            Some(Timestamp::constant(1_700_000_000, 0))
+        );
+        assert_eq!(store.get_header(message::Id(2)).unwrap().unwrap().read_at, None);
+        assert_eq!(store.count_new_for("N7LEM").unwrap(), 1);
+    }
+
+    #[test]
+    fn count_new_for_counts_the_unread() {
         let store = test_store();
         let id1 =
             store.create_message(make_header("VK2DOT", message::Type::Personal), "a").unwrap();
@@ -1328,7 +1371,7 @@ mod tests {
         assert!(h.delivered);
         assert_eq!(h.status(), message::Status::Delivered);
         // Read state is independent — should still be false.
-        assert!(!h.read);
+        assert!(!h.read());
     }
 
     /// Full lifecycle: create → route to 2 remotes → confirm both →
@@ -1348,7 +1391,7 @@ mod tests {
 
         // Mark read (independent of queue).
         store.mark_read(id).unwrap();
-        assert!(store.get_header(id).unwrap().unwrap().read);
+        assert!(store.get_header(id).unwrap().unwrap().read());
         assert_eq!(
             store.pending_for_remote(&r1).unwrap(),
             vec![id],
@@ -1365,7 +1408,7 @@ mod tests {
         store.confirm_sent(id, &r2).unwrap();
         let h = store.get_header(id).unwrap().unwrap();
         assert!(h.forwarded_at.is_some());
-        assert!(h.read, "read should still be true");
+        assert!(h.read(), "read should still be true");
         assert!(!h.killed);
         assert!(!h.held);
         assert!(!h.delivered);

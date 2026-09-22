@@ -202,7 +202,7 @@ enum Stage {
 }
 
 fn stage(header: &message::Header, queued: &HashSet<message::Id>) -> Stage {
-    match (header.read, header.forwarded_at.is_some(), queued.contains(&header.id)) {
+    match (header.read_at.is_some(), header.forwarded_at.is_some(), queued.contains(&header.id)) {
         (true, _, _) => Stage::Read,
         (false, true, _) => Stage::Forwarded,
         (false, false, true) => Stage::Queued,
@@ -446,7 +446,6 @@ mod tests {
             ..HousekeepingConfig::simple(secs(500), days(30), days(30), days(60))
         };
         let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(90_000));
-        hdr.read = true;
         hdr.read_at = Some(ts(99_900)); // read recently
         let expired = expire(&[hdr], &queued(&[]), &config, now).ids;
         assert!(expired.is_empty(), "should not expire: read_at is recent");
@@ -458,7 +457,6 @@ mod tests {
         let config =
             HousekeepingConfig { personal_read: secs(500), ..HousekeepingConfig::default() };
         let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(90_000));
-        hdr.read = true;
         hdr.read_at = Some(ts(99_000)); // read long ago
         let expired = expire(&[hdr], &queued(&[]), &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
@@ -492,7 +490,6 @@ mod tests {
         let config =
             HousekeepingConfig { traffic_delivered: secs(500), ..HousekeepingConfig::default() };
         let mut hdr = make_header(message::Id(1), message::Type::Traffic, ts(90_000));
-        hdr.read = true;
         hdr.read_at = Some(ts(99_900)); // delivered recently
         let expired = expire(&[hdr], &queued(&[]), &config, now).ids;
         assert!(expired.is_empty());
@@ -525,7 +522,6 @@ mod tests {
         let h1 = make_header(message::Id(1), message::Type::Personal, ts(97_000));
         // Read personal, read_at 3000 ago < read limit 10000 -> keep
         let mut h2 = make_header(message::Id(2), message::Type::Personal, ts(80_000));
-        h2.read = true;
         h2.read_at = Some(ts(97_000));
         // Forwarded personal, forwarded_at 6000 ago > fwd limit 5000 -> expire
         let mut h3 = make_header(message::Id(3), message::Type::Personal, ts(80_000));

@@ -16,7 +16,6 @@ CREATE TABLE IF NOT EXISTS message_headers (
     created         TEXT    NOT NULL,
     read_at         TEXT,
     forwarded_at    TEXT,
-    read            INTEGER NOT NULL DEFAULT 0,
     killed          INTEGER NOT NULL DEFAULT 0,
     held            INTEGER NOT NULL DEFAULT 0,
     delivered       INTEGER NOT NULL DEFAULT 0,

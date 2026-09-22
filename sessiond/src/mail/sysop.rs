@@ -55,7 +55,6 @@ pub(crate) fn from_system(
         read_at: None,
         forwarded_at: None,
         attachments: Vec::new(),
-        read: false,
         killed: false,
         held: false,
         delivered: false,
