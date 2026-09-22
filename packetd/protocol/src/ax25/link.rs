@@ -328,12 +328,26 @@ impl Link {
     }
 
     /// Dispatch an event to the current state, returning the new state
-    /// and any effects.
+    /// and any effects.  Each state answers for itself; an event a
+    /// state has no answer for leaves it as it is.
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
-        match (self, event) {
-            // --- Disconnected ---
-            (Link::Disconnected(s), Event::ConnectRequest) => asked(s.on_connect_request(ctx)),
-            (Link::Disconnected(s), Event::FrameReceived(frame)) => match frame.control {
+        match self {
+            Link::Disconnected(s) => s.dispatch(ctx, event),
+            Link::SabmSent(s) => s.dispatch(ctx, event),
+            Link::SabmeSent(s) => s.dispatch(ctx, event),
+            Link::XidSent(s) => s.dispatch(ctx, event),
+            Link::AwaitingRelease(s) => s.dispatch(ctx, event),
+            Link::Connected(s) => s.dispatch(ctx, event),
+            Link::TimerRecovery(tr) => tr.dispatch(ctx, event),
+        }
+    }
+}
+impl Disconnected {
+    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+        let s = self;
+        match event {
+            Event::ConnectRequest => asked(s.on_connect_request(ctx)),
+            Event::FrameReceived(frame) => match frame.control {
                 ControlField::U {
                     kind: UnnumberedKind::Sabm,
                     ..
@@ -383,9 +397,16 @@ impl Link {
                 }
                 _ => (Link::Disconnected(s), Effects::EMPTY),
             },
+            _ => (Link::Disconnected(s), Effects::EMPTY),
+        }
+    }
+}
 
-            // --- SabmSent (state 1) ---
-            (Link::SabmSent(s), Event::FrameReceived(frame)) => match frame.control {
+impl SabmSent {
+    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+        let s = self;
+        match event {
+            Event::FrameReceived(frame) => match frame.control {
                 ControlField::U {
                     kind: UnnumberedKind::Ua,
                     ..
@@ -428,10 +449,17 @@ impl Link {
                 }
                 _ => (Link::SabmSent(s), Effects::EMPTY),
             },
-            (Link::SabmSent(s), Event::T1Expired) => retried(s.on_t1_expired(ctx), Link::SabmSent),
+            Event::T1Expired => retried(s.on_t1_expired(ctx), Link::SabmSent),
+            _ => (Link::SabmSent(s), Effects::EMPTY),
+        }
+    }
+}
 
-            // --- SabmeSent (state 5) ---
-            (Link::SabmeSent(s), Event::FrameReceived(frame)) => match frame.control {
+impl SabmeSent {
+    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+        let s = self;
+        match event {
+            Event::FrameReceived(frame) => match frame.control {
                 ControlField::U {
                     kind: UnnumberedKind::Ua,
                     ..
@@ -469,12 +497,18 @@ impl Link {
                 }
                 _ => (Link::SabmeSent(s), Effects::EMPTY),
             },
-            (Link::SabmeSent(s), Event::T1Expired) => {
-                retried(s.on_t1_expired(ctx), Link::SabmeSent)
-            }
+            Event::T1Expired => retried(s.on_t1_expired(ctx), Link::SabmeSent),
+            _ => (Link::SabmeSent(s), Effects::EMPTY),
+        }
+    }
+}
 
-            // --- XidSent: negotiating, with nothing yet committed to ---
-            (Link::XidSent(s), Event::FrameReceived(frame)) => match frame.control {
+impl XidSent {
+    /// Negotiating, with nothing yet committed to.
+    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+        let s = self;
+        match event {
+            Event::FrameReceived(frame) => match frame.control {
                 ControlField::U {
                     kind: UnnumberedKind::Xid,
                     ..
@@ -515,14 +549,21 @@ impl Link {
                 }
                 _ => (Link::XidSent(s), Effects::EMPTY),
             },
-            (Link::XidSent(s), Event::T1Expired) => match s.on_t1_expired(ctx) {
+            Event::T1Expired => match s.on_t1_expired(ctx) {
                 XidSentT1Result::Retry(next, out) => (Link::XidSent(next), out),
                 XidSentT1Result::Asked(result) => asked(result),
                 XidSentT1Result::GiveUp(next, out) => (Link::Disconnected(next), out),
             },
+            _ => (Link::XidSent(s), Effects::EMPTY),
+        }
+    }
+}
 
-            // --- AwaitingRelease ---
-            (Link::AwaitingRelease(s), Event::FrameReceived(frame)) => match frame.control {
+impl AwaitingRelease {
+    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+        let s = self;
+        match event {
+            Event::FrameReceived(frame) => match frame.control {
                 ControlField::U {
                     kind: UnnumberedKind::Ua,
                     ..
@@ -539,214 +580,211 @@ impl Link {
                 }
                 _ => (Link::AwaitingRelease(s), Effects::EMPTY),
             },
-            (Link::AwaitingRelease(s), Event::T1Expired) => {
-                retried(s.on_t1_expired(ctx), Link::AwaitingRelease)
-            }
+            Event::T1Expired => retried(s.on_t1_expired(ctx), Link::AwaitingRelease),
+            _ => (Link::AwaitingRelease(s), Effects::EMPTY),
+        }
+    }
+}
 
-            // --- Connected ---
-            (Link::Connected(mut s), Event::FrameReceived(frame)) => {
-                match frame.control {
-                    ControlField::I { .. } => {
-                        let out = s.on_i_frame(ctx, &frame);
-                        (Link::Connected(s), out)
-                    }
-                    ControlField::S { .. } => {
-                        let out = s.on_s_frame(ctx, &frame);
-                        (Link::Connected(s), out)
-                    }
-                    ControlField::U {
-                        kind: UnnumberedKind::Disc,
-                        ..
-                    } => {
-                        let (next, out) = s.on_disc(ctx, &frame);
-                        (Link::Disconnected(next), out)
-                    }
-                    ControlField::U {
-                        kind: UnnumberedKind::Dm,
-                        ..
-                    } => {
-                        let (next, out) = s.on_peer_dm(ctx);
-                        (Link::Disconnected(next), out)
-                    }
-                    ControlField::U {
-                        kind: UnnumberedKind::Sabme,
-                        ..
-                    } if !ctx.version.speaks_v22() => {
-                        let (next, out) = s.refuse_connection(ctx, &frame);
-                        (Link::Disconnected(next), out)
-                    }
-                    ControlField::U {
-                        kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
-                        ..
-                    } => {
-                        let (next, out) = s.on_sabm_while_connected(ctx, &frame);
-                        (Link::Connected(next), out)
-                    }
-                    ControlField::U {
-                        kind: UnnumberedKind::Xid,
-                        ..
-                    } if frame.command_response() == CommandResponse::Command => {
-                        // The peer's proposal on a live link, answered.
-                        // Nothing of ours is ever out here: 6.3.2 has
-                        // the negotiation happen before the connection
-                        // is made, and XidSent is where it happens.
-                        let out = s.on_xid_command(ctx, &frame);
-                        (Link::Connected(s), out)
-                    }
-                    // A UA on a link that is already the answer to a
-                    // request: error C, "unexpected UA in states 3, 4 or
-                    // 5", which is reported and nothing else.  A
-                    // packet-switched network duplicates and reorders,
-                    // so the link is not renumbered and no connection is
-                    // established that is established already -- acting
-                    // on the duplicate is what takes JNOS2 into the
-                    // firestorm its own lapb.c describes.  What a
-                    // repeated UA cannot show is a material difference,
-                    // since it says nothing but yes; the difference that
-                    // matters shows up as the first frame that will not
-                    // read at this modulus, which is error J.
-                    ControlField::U {
-                        kind: UnnumberedKind::Ua,
-                        ..
-                    } => (
-                        Link::Connected(s),
-                        Effects {
-                            indications: vec![Indication::Error { code: ErrorCode::C }],
-                            ..Effects::EMPTY
-                        },
-                    ),
-                    _ => (Link::Connected(s), Effects::EMPTY),
+impl Connected {
+    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+        let mut s = self;
+        match event {
+            Event::FrameReceived(frame) => match frame.control {
+                ControlField::I { .. } => {
+                    let out = s.on_i_frame(ctx, &frame);
+                    (Link::Connected(s), out)
                 }
-            }
-            (Link::Connected(mut s), Event::DataRequest(pid, data)) => {
-                match s.on_data_request(ctx, pid, data) {
-                    Ok(out) => (Link::Connected(s), out),
-                    Err(data) => (
-                        Link::Connected(s),
-                        Effects {
-                            indications: vec![Indication::DataRequestRejected { pid, data }],
-                            ..Effects::EMPTY
-                        },
-                    ),
+                ControlField::S { .. } => {
+                    let out = s.on_s_frame(ctx, &frame);
+                    (Link::Connected(s), out)
                 }
-            }
-            (Link::Connected(s), Event::DisconnectRequest) => {
+                ControlField::U {
+                    kind: UnnumberedKind::Disc,
+                    ..
+                } => {
+                    let (next, out) = s.on_disc(ctx, &frame);
+                    (Link::Disconnected(next), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Dm,
+                    ..
+                } => {
+                    let (next, out) = s.on_peer_dm(ctx);
+                    (Link::Disconnected(next), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Sabme,
+                    ..
+                } if !ctx.version.speaks_v22() => {
+                    let (next, out) = s.refuse_connection(ctx, &frame);
+                    (Link::Disconnected(next), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
+                    ..
+                } => {
+                    let (next, out) = s.on_sabm_while_connected(ctx, &frame);
+                    (Link::Connected(next), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Xid,
+                    ..
+                } if frame.command_response() == CommandResponse::Command => {
+                    // The peer's proposal on a live link, answered.
+                    // Nothing of ours is ever out here: 6.3.2 has
+                    // the negotiation happen before the connection
+                    // is made, and XidSent is where it happens.
+                    let out = s.on_xid_command(ctx, &frame);
+                    (Link::Connected(s), out)
+                }
+                // A UA on a link that is already the answer to a
+                // request: error C, "unexpected UA in states 3, 4 or
+                // 5", which is reported and nothing else.  A
+                // packet-switched network duplicates and reorders,
+                // so the link is not renumbered and no connection is
+                // established that is established already -- acting
+                // on the duplicate is what takes JNOS2 into the
+                // firestorm its own lapb.c describes.  What a
+                // repeated UA cannot show is a material difference,
+                // since it says nothing but yes; the difference that
+                // matters shows up as the first frame that will not
+                // read at this modulus, which is error J.
+                ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    ..
+                } => (Link::Connected(s), unexpected_ua()),
+                _ => (Link::Connected(s), Effects::EMPTY),
+            },
+            Event::DataRequest(pid, data) => match s.on_data_request(ctx, pid, data) {
+                Ok(out) => (Link::Connected(s), out),
+                Err(data) => (
+                    Link::Connected(s),
+                    Effects {
+                        indications: vec![Indication::DataRequestRejected { pid, data }],
+                        ..Effects::EMPTY
+                    },
+                ),
+            },
+            Event::DisconnectRequest => {
                 let (next, out) = s.on_disconnect_request(ctx);
-                (Link::AwaitingRelease(next), out)
-            }
-            // A session that hangs up while the link is recovering
-            // still hangs up: DISC goes as from Connected.
-            (Link::TimerRecovery(tr), Event::DisconnectRequest) => {
-                let (next, out) = tr.inner.on_disconnect_request(ctx);
                 (Link::AwaitingRelease(next), out)
             }
             // T1 on a live link is an unanswered I-frame or poll:
             // recovery.  There is no other kind here, the negotiation
             // being over before the link was made.
-            (Link::Connected(s), Event::T1Expired) => {
+            Event::T1Expired => {
                 let tr = TimerRecovery { inner: s };
                 retried(tr.on_first_t1_expired(ctx), Link::TimerRecovery)
             }
-            (Link::Connected(mut s), Event::T2Expired) => {
+            Event::T2Expired => {
                 let out = s.on_t2_expired(ctx);
                 (Link::Connected(s), out)
             }
-            (Link::Connected(mut s), Event::LifetimeExpired) => {
+            Event::LifetimeExpired => {
                 let out = s.on_lifetime_expired(ctx);
                 (Link::Connected(s), out)
             }
-            (Link::Connected(s), Event::T3Expired) => {
+            Event::T3Expired => {
                 let (tr, out) = s.on_t3_expired(ctx);
                 (Link::TimerRecovery(tr), out)
             }
-
-            // --- TimerRecovery ---
-            (Link::TimerRecovery(mut tr), Event::FrameReceived(frame)) => {
-                match frame.control {
-                    ControlField::I { .. } => {
-                        let out = tr.on_i_frame(ctx, &frame);
-                        (Link::TimerRecovery(tr), out)
-                    }
-                    ControlField::S { poll_final, .. }
-                        if poll_final.is_set()
-                            && frame.command_response() == CommandResponse::Response =>
-                    {
-                        // F=1 response — recovery complete.
-                        let (connected, out) = tr.on_final_response(ctx, &frame);
-                        (Link::Connected(connected), out)
-                    }
-                    ControlField::S { .. } => {
-                        // Any other S-frame during recovery: process the
-                        // ack, and answer it if it is the peer's enquiry.
-                        let out = tr.inner.on_s_frame(ctx, &frame);
-                        (Link::TimerRecovery(tr), out)
-                    }
-                    ControlField::U {
-                        kind: UnnumberedKind::Disc,
-                        ..
-                    } => {
-                        let (next, out) = tr.inner.on_disc(ctx, &frame);
-                        (Link::Disconnected(next), out)
-                    }
-                    ControlField::U {
-                        kind: UnnumberedKind::Dm,
-                        ..
-                    } => {
-                        let (next, out) = tr.inner.on_peer_dm(ctx);
-                        (Link::Disconnected(next), out)
-                    }
-                    ControlField::U {
-                        kind: UnnumberedKind::Sabme,
-                        ..
-                    } if !ctx.version.speaks_v22() => {
-                        let (next, out) = tr.inner.refuse_connection(ctx, &frame);
-                        (Link::Disconnected(next), out)
-                    }
-                    // A reset while recovering is a reset.
-                    ControlField::U {
-                        kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
-                        ..
-                    } => {
-                        let (next, out) = tr.inner.on_sabm_while_connected(ctx, &frame);
-                        (Link::Connected(next), out)
-                    }
-                    // XID is answered while recovering as when connected.
-                    ControlField::U {
-                        kind: UnnumberedKind::Xid,
-                        ..
-                    } => {
-                        let out = tr.inner.on_xid_command(ctx, &frame);
-                        (Link::TimerRecovery(tr), out)
-                    }
-                    // As in Connected, and state 4 is named in the same
-                    // error: reported, and nothing acted on.
-                    ControlField::U {
-                        kind: UnnumberedKind::Ua,
-                        ..
-                    } => (
-                        Link::TimerRecovery(tr),
-                        Effects {
-                            indications: vec![Indication::Error { code: ErrorCode::C }],
-                            ..Effects::EMPTY
-                        },
-                    ),
-                    _ => (Link::TimerRecovery(tr), Effects::EMPTY),
-                }
-            }
-            (Link::TimerRecovery(tr), Event::T1Expired) => handle_timer_recovery_t1(tr, ctx),
-            (Link::TimerRecovery(mut tr), Event::LifetimeExpired) => {
-                let out = tr.inner.on_lifetime_expired(ctx);
-                (Link::TimerRecovery(tr), out)
-            }
-
-            // --- Catch-all: event not applicable to current state ---
-            (state, _) => (state, Effects::EMPTY),
+            Event::ConnectRequest | Event::Polled => (Link::Connected(s), Effects::EMPTY),
         }
     }
 }
 
-fn handle_timer_recovery_t1(tr: TimerRecovery, ctx: &LinkContext) -> (Link, Effects) {
-    retried(tr.on_t1_expired(ctx), Link::TimerRecovery)
+impl TimerRecovery {
+    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+        let mut tr = self;
+        match event {
+            Event::FrameReceived(frame) => match frame.control {
+                ControlField::I { .. } => {
+                    let out = tr.on_i_frame(ctx, &frame);
+                    (Link::TimerRecovery(tr), out)
+                }
+                ControlField::S { poll_final, .. }
+                    if poll_final.is_set()
+                        && frame.command_response() == CommandResponse::Response =>
+                {
+                    // F=1 response — recovery complete.
+                    let (connected, out) = tr.on_final_response(ctx, &frame);
+                    (Link::Connected(connected), out)
+                }
+                ControlField::S { .. } => {
+                    // Any other S-frame during recovery: process the
+                    // ack, and answer it if it is the peer's enquiry.
+                    let out = tr.inner.on_s_frame(ctx, &frame);
+                    (Link::TimerRecovery(tr), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Disc,
+                    ..
+                } => {
+                    let (next, out) = tr.inner.on_disc(ctx, &frame);
+                    (Link::Disconnected(next), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Dm,
+                    ..
+                } => {
+                    let (next, out) = tr.inner.on_peer_dm(ctx);
+                    (Link::Disconnected(next), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Sabme,
+                    ..
+                } if !ctx.version.speaks_v22() => {
+                    let (next, out) = tr.inner.refuse_connection(ctx, &frame);
+                    (Link::Disconnected(next), out)
+                }
+                // A reset while recovering is a reset.
+                ControlField::U {
+                    kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
+                    ..
+                } => {
+                    let (next, out) = tr.inner.on_sabm_while_connected(ctx, &frame);
+                    (Link::Connected(next), out)
+                }
+                // XID is answered while recovering as when connected.
+                ControlField::U {
+                    kind: UnnumberedKind::Xid,
+                    ..
+                } => {
+                    let out = tr.inner.on_xid_command(ctx, &frame);
+                    (Link::TimerRecovery(tr), out)
+                }
+                // As in Connected, and state 4 is named in the same
+                // error: reported, and nothing acted on.
+                ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    ..
+                } => (Link::TimerRecovery(tr), unexpected_ua()),
+                _ => (Link::TimerRecovery(tr), Effects::EMPTY),
+            },
+            // A session that hangs up while the link is recovering
+            // still hangs up: DISC goes as from Connected.
+            Event::DisconnectRequest => {
+                let (next, out) = tr.inner.on_disconnect_request(ctx);
+                (Link::AwaitingRelease(next), out)
+            }
+            Event::T1Expired => retried(tr.on_t1_expired(ctx), Link::TimerRecovery),
+            Event::LifetimeExpired => {
+                let out = tr.inner.on_lifetime_expired(ctx);
+                (Link::TimerRecovery(tr), out)
+            }
+            _ => (Link::TimerRecovery(tr), Effects::EMPTY),
+        }
+    }
+}
+
+/// Error C: an unexpected UA in states 3, 4 or 5, reported and
+/// nothing else.
+fn unexpected_ua() -> Effects {
+    Effects {
+        indications: vec![Indication::Error { code: ErrorCode::C }],
+        ..Effects::EMPTY
+    }
 }
 
 /// A state's answer to T1 as the link: the state `again` wraps, or
