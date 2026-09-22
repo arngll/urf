@@ -15,9 +15,9 @@
 //! Design: [session-daemon](/docs/design/session-daemon.md)
 
 pub mod auth;
-pub mod bbs;
-pub mod command;
-pub mod commands;
+pub(crate) mod bbs;
+pub(crate) mod command;
+pub(crate) mod commands;
 pub mod finger;
 pub mod format;
 pub mod forward;
@@ -25,25 +25,25 @@ pub mod ftp;
 pub mod http;
 pub mod imap;
 pub mod isp;
-pub mod mail_admin;
+pub(crate) mod mail_admin;
 pub mod nntp;
-pub mod node;
+pub(crate) mod node;
 pub mod pop3;
-pub mod radio;
+pub(crate) mod radio;
 pub mod relay;
-pub mod rhp;
-pub mod serve;
+pub(crate) mod rhp;
+pub(crate) mod serve;
 pub mod session;
 pub mod session_router;
 pub mod smtp;
-pub mod ssh;
-pub mod telnet;
+pub(crate) mod ssh;
+pub(crate) mod telnet;
 pub mod terminals;
 pub mod tls;
-pub mod tty;
+pub(crate) mod tty;
 pub mod upnp;
-pub mod webconfig;
-pub mod webmail;
+pub(crate) mod webconfig;
+pub(crate) mod webmail;
 
 #[cfg(test)]
 pub(crate) mod test_helpers;

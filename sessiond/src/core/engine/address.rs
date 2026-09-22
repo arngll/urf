@@ -248,7 +248,7 @@ impl TryFrom<&MonitoredFrame> for MonitorFrame {
 ///
 /// An entry usrv cannot name is dropped with a warning, as in
 /// [`tables`].
-pub fn status(reply: &StatusReply) -> transport::Status {
+pub(crate) fn status(reply: &StatusReply) -> transport::Status {
     transport::Status { listeners: kept(&reply.listeners), circuits: kept(&reply.circuits) }
 }
 
@@ -319,7 +319,7 @@ impl TryFrom<&Neighbor> for routing::Neighbor {
 ///
 /// An entry usrv cannot name is dropped with a warning rather than
 /// failing the whole reply, as a port is in [`offered`].
-pub fn tables(reply: &RoutesReply) -> routing::Tables {
+pub(crate) fn tables(reply: &RoutesReply) -> routing::Tables {
     routing::Tables { destinations: kept(&reply.destinations), neighbors: kept(&reply.neighbors) }
 }
 
@@ -432,7 +432,7 @@ impl TryFrom<&Established> for Info {
 /// A port past the last usrv can number is dropped with a warning
 /// rather than failing the whole reply: the operator can still use
 /// the ports usrv can name.
-pub fn offered(reply: &PortsReply) -> BTreeMap<port::Num, transport::Port> {
+pub(crate) fn offered(reply: &PortsReply) -> BTreeMap<port::Num, transport::Port> {
     reply
         .ports
         .iter()

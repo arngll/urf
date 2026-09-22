@@ -6,14 +6,14 @@
 //! the noded node. Generates HTML status pages from live node state.
 //! Communicates with the node thread via decomposed handles.
 
-pub mod aprs_pages;
+pub(crate) mod aprs_pages;
 pub(crate) mod auth;
-pub mod editor;
+pub(crate) mod editor;
 pub(crate) mod layout;
-pub mod logviewer;
+pub(crate) mod logviewer;
 pub mod metrics;
-pub mod pages;
-pub mod routes;
+pub(crate) mod pages;
+pub(crate) mod routes;
 pub(crate) mod style;
 pub(crate) mod terminal;
 pub(crate) mod ws_io;
@@ -72,7 +72,7 @@ pub struct HttpState {
 
 impl HttpState {
     /// Station uptime, derived from wall-clock time.
-    pub fn uptime(&self) -> SignedDuration {
+    pub(crate) fn uptime(&self) -> SignedDuration {
         let secs = Timestamp::now().as_second() - self.station.started_at.as_second();
         SignedDuration::from_secs(secs.max(0))
     }

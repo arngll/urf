@@ -14,7 +14,7 @@ use crate::apps::command;
 use std::fmt::Write as _;
 
 /// A list of message headers as the BBS shows it, or "No messages."
-pub fn message_list(headers: &[crate::types::message::Header]) -> String {
+pub(crate) fn message_list(headers: &[crate::types::message::Header]) -> String {
     if headers.is_empty() {
         return "No messages.\n".into();
     }
@@ -61,7 +61,7 @@ fn cut(s: &str, max: usize) -> &str {
 /// Each concrete response type from [`crate::apps::command`] implements this
 /// trait independently, forming the output-side boundary adapter symmetric
 /// to the input-side parser.
-pub trait ResponseFormat {
+pub(crate) trait ResponseFormat {
     /// Produce a plain-text rendering suitable for BBS/terminal transports.
     fn format(&self) -> String;
 }
@@ -76,7 +76,7 @@ fn format_elapsed(td: jiff::SignedDuration) -> String {
 
 /// Format a digipeater path as `" via A,B,C"`, or an empty string if the
 /// path is empty.
-pub fn format_via(via: &[impl std::fmt::Display]) -> String {
+pub(crate) fn format_via(via: &[impl std::fmt::Display]) -> String {
     if via.is_empty() {
         String::new()
     } else {

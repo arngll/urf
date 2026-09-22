@@ -23,7 +23,7 @@ use crate::types::abtp::Key;
 
 /// ABTP session state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
+pub(crate) enum State {
     /// Authenticated and ready for transfers.
     Ready,
     /// Actively sending data frames.
@@ -70,7 +70,7 @@ impl Transfer {
     /// [1B type][1B direction][1B compressed][4B crc32 LE][8B total_size LE]
     /// [2B filename_len LE][N filename UTF-8]
     /// ```
-    pub fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let name_bytes = self.filename.as_bytes();
         let name_len = name_bytes.len().min(u16::MAX as usize);
         let mut buf = Vec::with_capacity(17 + name_len);
@@ -88,7 +88,7 @@ impl Transfer {
     ///
     /// Returns `None` if the payload is too short or contains invalid
     /// enum values.
-    pub fn decode_init(data: &[u8]) -> Option<Self> {
+    pub(crate) fn decode_init(data: &[u8]) -> Option<Self> {
         if data.len() < 17 {
             return None;
         }
@@ -118,7 +118,7 @@ enum Stage {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Sent {
+pub(crate) struct Sent {
     pub frames: usize,
     pub crc32: Option<u32>,
 }
@@ -130,12 +130,12 @@ struct BufferedFrame {
     is_eot: bool,
 }
 
-pub const WINDOW: u16 = 64;
+pub(crate) const WINDOW: u16 = 64;
 
-pub const RETX_CACHE: usize = 2 * WINDOW as usize;
+pub(crate) const RETX_CACHE: usize = 2 * WINDOW as usize;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Error {
+pub(crate) enum Error {
     #[error(transparent)]
     Frame(#[from] frame::FrameError),
     #[error("the session is {actual:?}, not {expected:?}")]
@@ -148,7 +148,7 @@ pub enum Error {
 
 /// An action the session wants the caller to perform.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Action {
+pub(crate) enum Action {
     /// Send a frame to the peer (already HMAC-signed, needs COBS framing).
     SendFrame(Vec<u8>),
     /// Deliver received payload data to the application.
@@ -205,7 +205,7 @@ impl AbtpSession {
     ///
     /// The session starts in [`State::Ready`] (SRP exchange is assumed to
     /// have already completed externally).
-    pub fn new(session_key: &Key) -> Self {
+    pub(crate) fn new(session_key: &Key) -> Self {
         Self {
             stage: Stage::Ready,
             session_key: session_key.clone(),
@@ -221,7 +221,7 @@ impl AbtpSession {
     }
 
     /// Current session state.
-    pub fn state(&self) -> State {
+    pub(crate) fn state(&self) -> State {
         match self.stage {
             Stage::Ready => State::Ready,
             Stage::Sending(_) => State::Sending,
@@ -238,7 +238,7 @@ impl AbtpSession {
     }
 
     /// Drain pending actions.
-    pub fn drain_actions(&mut self) -> Vec<Action> {
+    pub(crate) fn drain_actions(&mut self) -> Vec<Action> {
         std::mem::take(&mut self.actions)
     }
 
@@ -251,7 +251,7 @@ impl AbtpSession {
     /// Encodes the transfer metadata and queues an INIT-flagged frame
     /// as [`Action::SendFrame`].  The session remains in [`State::Ready`]
     /// until [`begin_send`](Self::begin_send) is called.
-    pub fn send_init(&mut self, transfer: &Transfer) -> Result<(), Error> {
+    pub(crate) fn send_init(&mut self, transfer: &Transfer) -> Result<(), Error> {
         self.expect(State::Ready)?;
         let payload = transfer.encode();
         let header = FrameHeader {
@@ -268,7 +268,7 @@ impl AbtpSession {
     }
 
     /// Begin a new transfer as the sender.
-    pub fn begin_send(&mut self, transfer: Transfer) -> Result<(), Error> {
+    pub(crate) fn begin_send(&mut self, transfer: Transfer) -> Result<(), Error> {
         self.expect(State::Ready)?;
         self.answering = Some(transfer.transfer_type);
         self.stage = Stage::Sending(transfer);
@@ -283,7 +283,7 @@ impl AbtpSession {
     /// The payload is split into frames, HMAC-signed, and queued as
     /// [`Action::SendFrame`] actions.  Returns the number of frames produced
     /// and, on the last send, the CRC-32 of everything sent.
-    pub fn send_data(&mut self, data: &[u8], is_last: bool) -> Result<Sent, Error> {
+    pub(crate) fn send_data(&mut self, data: &[u8], is_last: bool) -> Result<Sent, Error> {
         let Stage::Sending(transfer) = &self.stage else {
             return Err(Error::WrongState { expected: State::Sending, actual: self.state() });
         };
@@ -333,7 +333,7 @@ impl AbtpSession {
     // -----------------------------------------------------------------------
 
     /// Begin receiving a transfer.
-    pub fn begin_receive(&mut self, transfer: Transfer) -> Result<(), Error> {
+    pub(crate) fn begin_receive(&mut self, transfer: Transfer) -> Result<(), Error> {
         self.expect(State::Ready)?;
         self.answering = Some(transfer.transfer_type);
         self.stage = Stage::Receiving(transfer);
@@ -347,7 +347,7 @@ impl AbtpSession {
     ///
     /// Verifies the HMAC, delivers in-order payloads via
     /// [`Action::DeliverPayload`], and buffers out-of-order frames.
-    pub fn receive_frame(&mut self, data: &[u8]) -> Result<(), Error> {
+    pub(crate) fn receive_frame(&mut self, data: &[u8]) -> Result<(), Error> {
         let decoded = Frame::decode(data, &self.session_key)?;
 
         let is_eot = match decoded.header.kind {
@@ -429,7 +429,7 @@ impl AbtpSession {
     /// Scans from `next_expected_seq` up to `up_to_seq` and returns the
     /// missing sequence numbers.  If there are gaps, a retransmit request
     /// frame is queued as an [`Action::SendFrame`].
-    pub fn request_retransmit(&mut self, up_to_seq: u16) -> Result<Vec<u16>, Error> {
+    pub(crate) fn request_retransmit(&mut self, up_to_seq: u16) -> Result<Vec<u16>, Error> {
         let Stage::Receiving(transfer) = &self.stage else {
             return Err(Error::WrongState { expected: State::Receiving, actual: self.state() });
         };
@@ -462,12 +462,12 @@ impl AbtpSession {
         Ok(missing)
     }
 
-    pub fn acknowledge(&mut self, crc32: u32) -> Result<(), Error> {
+    pub(crate) fn acknowledge(&mut self, crc32: u32) -> Result<(), Error> {
         self.expect(State::Ready)?;
         self.answer(Kind::Ack, crc32.to_le_bytes().to_vec())
     }
 
-    pub fn refuse(&mut self, reason: &str) -> Result<(), Error> {
+    pub(crate) fn refuse(&mut self, reason: &str) -> Result<(), Error> {
         match self.stage {
             Stage::Ready => {}
             Stage::Receiving(_) => {

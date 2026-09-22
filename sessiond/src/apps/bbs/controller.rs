@@ -21,7 +21,7 @@ use jiff::Timestamp;
 /// A message goes to the store through the forward task, so either the
 /// store refused it or the task is gone.
 #[derive(Debug)]
-pub enum SendError {
+pub(crate) enum SendError {
     /// The store could not hold it.
     Store(StoreError),
     /// The forward task is unreachable, so nothing was stored.
@@ -58,7 +58,7 @@ impl From<ForwardError> for SendError {
 /// Methods return structured data, not formatted strings.  The UIs
 /// are responsible for rendering results into the appropriate medium
 /// (text, HTML, etc.).
-pub struct Bbs {
+pub(crate) struct Bbs {
     /// Callsign of the logged-in user.
     operator: station::Callsign,
     /// Whether the user has sysop privileges.
@@ -92,7 +92,7 @@ impl Bbs {
     /// [`count_new`](Self::count_new) and [`is_sysop`](Self::is_sysop)
     /// to render a welcome message appropriate for its medium.
     #[allow(clippy::too_many_arguments)]
-    pub fn new(
+    pub(crate) fn new(
         operator: station::Callsign,
         is_sysop: bool,
         messages: message_store::Handle,
@@ -117,11 +117,11 @@ impl Bbs {
 
     /// Begin composing a message: SEND has said whom to and of what
     /// kind, and the subject and body follow line by line.
-    pub fn compose(&mut self, kind: message::Type, to: String, at: String) {
+    pub(crate) fn compose(&mut self, kind: message::Type, to: String, at: String) {
         self.composing = Some(Composition { kind, to, at, subject: None });
     }
 
-    pub fn reply_to(&mut self, id: message::Id) -> Result<Taken<Composition>, StoreError> {
+    pub(crate) fn reply_to(&mut self, id: message::Id) -> Result<Taken<Composition>, StoreError> {
         let content = match self.read(id)? {
             Read::Message(content) => content,
             Read::NotFound => return Ok(Taken::NotFound),
@@ -142,7 +142,11 @@ impl Bbs {
         Ok(Taken::Got(composition))
     }
 
-    pub fn copy_to(&mut self, id: message::Id, to: &str) -> Result<Taken<SendResult>, SendError> {
+    pub(crate) fn copy_to(
+        &mut self,
+        id: message::Id,
+        to: &str,
+    ) -> Result<Taken<SendResult>, SendError> {
         let content = match self.read(id)? {
             Read::Message(content) => content,
             Read::NotFound => return Ok(Taken::NotFound),
@@ -159,27 +163,27 @@ impl Bbs {
     }
 
     /// The composition SEND began, taken by whoever collects it.
-    pub fn take_composition(&mut self) -> Option<Composition> {
+    pub(crate) fn take_composition(&mut self) -> Option<Composition> {
         self.composing.take()
     }
 
     /// The callsign of the logged-in user.
-    pub fn operator(&self) -> &station::Callsign {
+    pub(crate) fn operator(&self) -> &station::Callsign {
         &self.operator
     }
 
     /// Where `O` reaches a person, when the station runs a talk
     /// service to reach one at.
-    pub fn talks_at(&self) -> Option<&station::Id> {
+    pub(crate) fn talks_at(&self) -> Option<&station::Id> {
         self.config.operator.as_ref()
     }
 
-    pub fn call(&self) -> &str {
+    pub(crate) fn call(&self) -> &str {
         self.operator.as_str()
     }
 
     /// Whether the user has sysop privileges.
-    pub fn is_sysop(&self) -> bool {
+    pub(crate) fn is_sysop(&self) -> bool {
         self.is_sysop
     }
 
@@ -193,7 +197,10 @@ impl Bbs {
     /// The messages `which` selects, of those the user may see, in
     /// id order.  The store is asked now, so a query stays true as
     /// the store changes between commands.
-    pub fn select(&self, which: &message::Selection) -> Result<Vec<message::Header>, StoreError> {
+    pub(crate) fn select(
+        &self,
+        which: &message::Selection,
+    ) -> Result<Vec<message::Header>, StoreError> {
         let all: Vec<message::Header> =
             self.messages.all_headers()?.into_iter().filter(|h| self.shown(h)).collect();
         Ok(self.pick(which, &all))
@@ -261,21 +268,24 @@ impl Bbs {
     }
 
     /// A listing was shown: NEW is what comes after its last message.
-    pub fn listed(&mut self, headers: &[message::Header]) {
+    pub(crate) fn listed(&mut self, headers: &[message::Header]) {
         if let Some(last) = headers.last() {
             self.last_listed = last.id;
         }
     }
 
     /// The messages `which` selects, listed: NEW is what follows.
-    pub fn list(&mut self, which: &message::Selection) -> Result<Vec<message::Header>, StoreError> {
+    pub(crate) fn list(
+        &mut self,
+        which: &message::Selection,
+    ) -> Result<Vec<message::Header>, StoreError> {
         let headers = self.select(which)?;
         self.listed(&headers);
         Ok(headers)
     }
 
     /// Read a message by ID.
-    pub fn read(&mut self, id: message::Id) -> Result<Read, StoreError> {
+    pub(crate) fn read(&mut self, id: message::Id) -> Result<Read, StoreError> {
         let header = self.messages.get_header(id)?;
         let Some(header) = header else { return Ok(Read::NotFound) };
         if !header.readable_by(&self.operator, self.is_sysop) {
@@ -294,7 +304,7 @@ impl Bbs {
         Ok(Read::Message(Box::new(MessageContent { header, body })))
     }
 
-    pub fn attachment(&self, id: message::Id, index: usize) -> Result<Attached, StoreError> {
+    pub(crate) fn attachment(&self, id: message::Id, index: usize) -> Result<Attached, StoreError> {
         let Some(header) = self.messages.get_header(id)? else {
             return Ok(Attached::NotFound);
         };
@@ -310,7 +320,7 @@ impl Bbs {
 
     /// Kill (delete) a message by ID: the sysop may kill any, an
     /// operator their own.
-    pub fn kill(&mut self, id: message::Id) -> Result<KillResult, StoreError> {
+    pub(crate) fn kill(&mut self, id: message::Id) -> Result<KillResult, StoreError> {
         let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
         let own = header.from.eq_ignore_ascii_case(self.operator.as_str())
             || header.to.eq_ignore_ascii_case(self.operator.as_str());
@@ -322,16 +332,16 @@ impl Bbs {
     }
 
     /// Count new (unread) personal messages for the current user.
-    pub fn count_new(&self) -> Result<usize, StoreError> {
+    pub(crate) fn count_new(&self) -> Result<usize, StoreError> {
         self.messages.count_new_for(self.operator.as_str())
     }
 
     /// Total message count.
-    pub fn message_count(&self) -> Result<usize, StoreError> {
+    pub(crate) fn message_count(&self) -> Result<usize, StoreError> {
         self.messages.message_count()
     }
 
-    pub fn known(&self, operator: &station::Callsign) -> Result<Option<Known>, StoreError> {
+    pub(crate) fn known(&self, operator: &station::Callsign) -> Result<Option<Known>, StoreError> {
         if let Some(profile) = self.profiles.get(operator)?
             && !profile.is_blank()
         {
@@ -340,11 +350,11 @@ impl Bbs {
         Ok(self.wp.lookup(operator)?.map(Known::from))
     }
 
-    pub fn white_pages_enabled(&self) -> bool {
+    pub(crate) fn white_pages_enabled(&self) -> bool {
         self.wp.enabled()
     }
 
-    pub fn known_by(&self, query: &crate::store::Query) -> Result<Vec<Known>, StoreError> {
+    pub(crate) fn known_by(&self, query: &crate::store::Query) -> Result<Vec<Known>, StoreError> {
         let mut found = std::collections::BTreeMap::new();
         for profile in self.profiles.matching(query)? {
             found.insert(profile.call.to_ascii_uppercase(), Known::from(profile));
@@ -355,7 +365,7 @@ impl Bbs {
         Ok(found.into_values().collect())
     }
 
-    pub fn categories(&self) -> Result<Vec<(String, usize)>, StoreError> {
+    pub(crate) fn categories(&self) -> Result<Vec<(String, usize)>, StoreError> {
         let mut counts: std::collections::BTreeMap<String, usize> =
             std::collections::BTreeMap::new();
         for header in self.select(&message::Selection::Bulletins(None))? {
@@ -373,7 +383,7 @@ impl Bbs {
     /// doorbell with [`forward`](Self::forward) afterwards, and if
     /// that never happens the task's own timer finds the message
     /// anyway (usrv-3gx).
-    pub fn store(&mut self, outgoing: Outgoing) -> Result<SendResult, SendError> {
+    pub(crate) fn store(&mut self, outgoing: Outgoing) -> Result<SendResult, SendError> {
         let Outgoing { kind: msg_type, to, at, bid, subject, body, attachments } = outgoing;
         let (to, at, bid, subject, body) = (&*to, &*at, &*bid, &*subject, &*body);
         let filter_result = self.config.filters.what_to_do(&filters::Message {
@@ -428,20 +438,20 @@ impl Bbs {
     }
 
     /// The forward task, to be told a message was stored.
-    pub fn forward(&self) -> ForwardHandle {
+    pub(crate) fn forward(&self) -> ForwardHandle {
         self.forward.clone()
     }
 
     // ── Profile operations ─────────────────────────────────────
 
     /// Retrieve the user's profile.
-    pub fn view_profile(&self) -> Result<user::Profile, StoreError> {
+    pub(crate) fn view_profile(&self) -> Result<user::Profile, StoreError> {
         let now = Self::now();
         self.profiles.get_or_create(&self.operator, now)
     }
 
     /// Update the user's display name.
-    pub fn set_name(&self, name: &str) -> Result<(), StoreError> {
+    pub(crate) fn set_name(&self, name: &str) -> Result<(), StoreError> {
         let now = Self::now();
         let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.name = name.to_string();
@@ -451,7 +461,7 @@ impl Bbs {
     }
 
     /// Update the user's home BBS.
-    pub fn set_homebbs(&self, homebbs: &str) -> Result<(), StoreError> {
+    pub(crate) fn set_homebbs(&self, homebbs: &str) -> Result<(), StoreError> {
         let now = Self::now();
         let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.homebbs = homebbs.to_string();
@@ -464,7 +474,7 @@ impl Bbs {
     }
 
     /// Update the user's QTH (location).
-    pub fn set_qth(&self, qth: &str) -> Result<(), StoreError> {
+    pub(crate) fn set_qth(&self, qth: &str) -> Result<(), StoreError> {
         let now = Self::now();
         let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.qth = qth.to_string();
@@ -474,7 +484,7 @@ impl Bbs {
     }
 
     /// Update the user's ZIP/postal code.
-    pub fn set_zip(&self, zip: &str) -> Result<(), StoreError> {
+    pub(crate) fn set_zip(&self, zip: &str) -> Result<(), StoreError> {
         let now = Self::now();
         let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.zip = zip.to_string();
@@ -500,7 +510,7 @@ impl Bbs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Known {
+pub(crate) struct Known {
     pub call: String,
     pub name: String,
     pub homebbs: String,
@@ -510,7 +520,7 @@ pub struct Known {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Source {
+pub(crate) enum Source {
     Profile,
     WhitePages,
 }
@@ -543,7 +553,7 @@ impl From<wp::Record> for Known {
 
 /// What SEND settled before the subject and body were asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Composition {
+pub(crate) struct Composition {
     pub kind: message::Type,
     pub to: String,
     pub at: String,
@@ -551,7 +561,7 @@ pub struct Composition {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Taken<T> {
+pub(crate) enum Taken<T> {
     Got(T),
     NotFound,
     NotYours,
@@ -559,28 +569,28 @@ pub enum Taken<T> {
 
 /// Content of a read message.
 #[derive(Debug, Clone, PartialEq)]
-pub struct MessageContent {
+pub(crate) struct MessageContent {
     pub header: message::Header,
     /// The message body text.
     pub body: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Read {
+pub(crate) enum Read {
     Message(Box<MessageContent>),
     NotFound,
     NotYours,
 }
 
 #[derive(Debug, Clone)]
-pub enum Attached {
+pub(crate) enum Attached {
     Data { descriptor: message::Attachment, bytes: Vec<u8> },
     NotFound,
     NotYours,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Outgoing {
+pub(crate) struct Outgoing {
     pub kind: message::Type,
     pub to: String,
     pub at: String,
@@ -591,7 +601,7 @@ pub struct Outgoing {
 }
 
 impl Outgoing {
-    pub fn text(kind: message::Type, to: &str, at: &str, subject: &str, body: &str) -> Self {
+    pub(crate) fn text(kind: message::Type, to: &str, at: &str, subject: &str, body: &str) -> Self {
         Self {
             kind,
             to: to.to_owned(),
@@ -606,7 +616,7 @@ impl Outgoing {
 
 /// Result of a kill operation.
 #[derive(Debug, Clone)]
-pub enum KillResult {
+pub(crate) enum KillResult {
     /// Message was successfully killed.
     Killed(message::Id),
     NotYours,
@@ -614,7 +624,7 @@ pub enum KillResult {
 
 /// Result of a send (create message) operation.
 #[derive(Debug, Clone)]
-pub enum SendResult {
+pub(crate) enum SendResult {
     /// Message was accepted and saved.
     Saved(message::Id),
     /// Message was held for review (filter matched).

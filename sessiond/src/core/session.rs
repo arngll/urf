@@ -65,7 +65,7 @@ pub trait Router: Send + Sync + 'static {
 
 /// The service a caller reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Service {
+pub(crate) enum Service {
     /// The node's command interface.
     Node,
     /// The BBS.
@@ -224,7 +224,7 @@ impl Destinations {
     ///
     /// A call placed to one of these is a call to ourselves, and goes
     /// to the engine's loopback rather than out over the air.
-    pub fn answers_at(&self, id: &station::Id) -> bool {
+    pub(crate) fn answers_at(&self, id: &station::Id) -> bool {
         self.by_id.contains_key(id)
     }
 
@@ -238,7 +238,7 @@ impl Destinations {
     /// The node answers for any station ID no service claimed, so a
     /// caller always reaches something, and for every X.121 number
     /// and HAM-64 address, since no service claims those.
-    pub fn service_for(&self, dialled: &Address, named: Option<&str>) -> Service {
+    pub(crate) fn service_for(&self, dialled: &Address, named: Option<&str>) -> Service {
         let id = match dialled {
             Address::Station(id) => id,
             Address::Socket(_) => {
@@ -275,7 +275,7 @@ impl Destinations {
     /// station ID is not among them: no service claims it, and
     /// [`service_for`](Self::service_for) answers the node for
     /// anything unclaimed.
-    pub fn ids(&self) -> impl Iterator<Item = (&station::Id, &config::services::Ports)> {
+    pub(crate) fn ids(&self) -> impl Iterator<Item = (&station::Id, &config::services::Ports)> {
         self.ports.iter()
     }
 }

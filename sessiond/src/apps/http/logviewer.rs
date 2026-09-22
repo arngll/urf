@@ -35,7 +35,7 @@ pre { background: #fff; border: 1px solid #ccc; padding: 10px; overflow-x: auto;
 const LOG_EXTENSIONS: &[&str] = &["log", "txt", "adif", "adi"];
 
 /// Discover log files in the given directory.
-pub async fn discover_log_files(data_dir: &Path) -> Vec<LogFileInfo> {
+pub(crate) async fn discover_log_files(data_dir: &Path) -> Vec<LogFileInfo> {
     let mut files = Vec::new();
 
     // Check the data directory itself
@@ -71,24 +71,22 @@ async fn scan_dir_for_logs(dir: &Path, base: &Path, files: &mut Vec<LogFileInfo>
 
         if LOG_EXTENSIONS.contains(&ext.as_str()) {
             let name = path.strip_prefix(base).unwrap_or(&path).to_string_lossy().to_string();
-            files.push(LogFileInfo { name, full_path: path, size: metadata.len() });
+            files.push(LogFileInfo { name, size: metadata.len() });
         }
     }
 }
 
 /// Information about a discovered log file.
 #[derive(Debug, Clone)]
-pub struct LogFileInfo {
+pub(crate) struct LogFileInfo {
     /// Relative name (for display and URL).
     pub name: String,
-    /// Full filesystem path.
-    pub full_path: PathBuf,
     /// File size in bytes.
     pub size: u64,
 }
 
 /// Format a file size for display.
-pub fn format_size(bytes: u64) -> String {
+pub(crate) fn format_size(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
     } else if bytes < 1024 * 1024 {
@@ -100,7 +98,7 @@ pub fn format_size(bytes: u64) -> String {
 
 /// Sanitize a log file name to prevent path traversal.
 /// Returns the safe filename if valid, or None if it contains traversal.
-pub fn sanitize_log_name(name: &str) -> Option<String> {
+pub(crate) fn sanitize_log_name(name: &str) -> Option<String> {
     if name.is_empty() {
         return None;
     }
@@ -142,7 +140,7 @@ fn log_nav(node_id: &str) -> Markup {
 // ---------------------------------------------------------------------------
 
 /// Generate the log index page markup.
-pub fn page_log_index(node_id: &str, data_dir: &str, files: &[LogFileInfo]) -> Markup {
+pub(crate) fn page_log_index(node_id: &str, data_dir: &str, files: &[LogFileInfo]) -> Markup {
     let body = html! {
         h2 { "Log Files" }
         p { "Data directory: " code { (data_dir) } }
@@ -166,7 +164,7 @@ pub fn page_log_index(node_id: &str, data_dir: &str, files: &[LogFileInfo]) -> M
 }
 
 /// Generate a page showing log file contents.
-pub fn page_log_view(node_id: &str, log_name: &str, content: &str) -> Markup {
+pub(crate) fn page_log_view(node_id: &str, log_name: &str, content: &str) -> Markup {
     let body = html! {
         h2 { "Log: " (log_name) }
         p { a href="/logs" { (PreEscaped("&laquo;")) " Back to log list" } }
@@ -177,7 +175,7 @@ pub fn page_log_view(node_id: &str, log_name: &str, content: &str) -> Markup {
 }
 
 /// Generate an error page for log viewing.
-pub fn page_log_error(node_id: &str, message: &str) -> Markup {
+pub(crate) fn page_log_error(node_id: &str, message: &str) -> Markup {
     let body = html! {
         h2 { "Error" }
         p { (message) }
@@ -192,7 +190,7 @@ pub fn page_log_error(node_id: &str, message: &str) -> Markup {
 // ---------------------------------------------------------------------------
 
 /// GET /logs — list available log files.
-pub async fn handle_logs_index(
+pub(crate) async fn handle_logs_index(
     auth: SysopAuth,
     State(state): State<HttpState>,
 ) -> Result<impl IntoResponse, StatusCode> {
@@ -204,7 +202,7 @@ pub async fn handle_logs_index(
 }
 
 /// GET /logs/{name} — view a specific log file.
-pub async fn handle_log_view(
+pub(crate) async fn handle_log_view(
     auth: SysopAuth,
     State(state): State<HttpState>,
     AxumPath(name): AxumPath<String>,
@@ -329,11 +327,7 @@ mod tests {
 
     #[test]
     fn page_log_index_contains_files() {
-        let files = vec![LogFileInfo {
-            name: "node.log".into(),
-            full_path: PathBuf::from("/tmp/node.log"),
-            size: 12345,
-        }];
+        let files = vec![LogFileInfo { name: "node.log".into(), size: 12345 }];
         let html = page_log_index("N7LEM", "/tmp", &files).into_string();
         assert!(html.contains("node.log"));
         assert!(html.contains("12.1 KB"));

@@ -9,7 +9,7 @@ use crate::types::message;
 
 /// Information about an active newsgroup.
 #[derive(Debug, Clone)]
-pub struct GroupInfo {
+pub(crate) struct GroupInfo {
     /// NNTP group name (e.g. "bbs.wx").
     pub name: String,
     /// Lowest article message ID.
@@ -21,11 +21,11 @@ pub struct GroupInfo {
 /// Convert a BBS bulletin category to an NNTP newsgroup name.
 ///
 /// `"WX"` → `"bbs.wx"`
-pub fn is_article(hdr: &message::Header) -> bool {
+pub(crate) fn is_article(hdr: &message::Header) -> bool {
     hdr.msg_type == message::Type::Bulletin && !hdr.killed
 }
 
-pub fn category_to_group(category: &str) -> String {
+pub(crate) fn category_to_group(category: &str) -> String {
     format!("bbs.{}", category.to_ascii_lowercase())
 }
 
@@ -33,7 +33,7 @@ pub fn category_to_group(category: &str) -> String {
 ///
 /// `"bbs.wx"` → `Some("WX")`
 /// `"alt.test"` → `None`
-pub fn group_to_category(group: &str) -> Option<String> {
+pub(crate) fn group_to_category(group: &str) -> Option<String> {
     group.strip_prefix("bbs.").map(str::to_ascii_uppercase)
 }
 
@@ -41,7 +41,7 @@ pub fn group_to_category(group: &str) -> Option<String> {
 ///
 /// Scans all non-killed bulletin headers and collects unique categories
 /// with article counts and ID ranges.
-pub fn list_active_groups(headers: &[message::Header]) -> Vec<GroupInfo> {
+pub(crate) fn list_active_groups(headers: &[message::Header]) -> Vec<GroupInfo> {
     use std::collections::HashMap;
 
     let mut groups: HashMap<String, (message::Id, message::Id)> = HashMap::new();

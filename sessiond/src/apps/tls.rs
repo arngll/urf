@@ -55,17 +55,17 @@ pub enum TlsError {
     KeyDer(&'static str),
 }
 
-pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
-pub enum HandshakeError {
+pub(crate) enum HandshakeError {
     #[error("TLS handshake failed: {0}")]
     Failed(#[from] std::io::Error),
     #[error("TLS handshake took longer than {0:?}")]
     TimedOut(Duration),
 }
 
-pub async fn accept_within(
+pub(crate) async fn accept_within(
     acceptor: &TlsAcceptor,
     stream: TcpStream,
     within: Duration,
@@ -92,7 +92,7 @@ impl std::fmt::Debug for TlsState {
 
 impl TlsState {
     /// Returns a reference to the inner [`TlsAcceptor`].
-    pub fn acceptor(&self) -> &TlsAcceptor {
+    pub(crate) fn acceptor(&self) -> &TlsAcceptor {
         &self.acceptor
     }
 }
@@ -119,7 +119,7 @@ pub fn load_from_pem(cert_path: &Path, key_path: &Path) -> Result<TlsState, TlsE
 }
 
 /// Generate a self-signed certificate for the given hostname.
-pub fn generate_self_signed(hostname: &str) -> Result<TlsState, TlsError> {
+pub(crate) fn generate_self_signed(hostname: &str) -> Result<TlsState, TlsError> {
     let mut params = rcgen::CertificateParams::new(vec![hostname.to_string()])?;
     params.distinguished_name.push(rcgen::DnType::CommonName, hostname);
 

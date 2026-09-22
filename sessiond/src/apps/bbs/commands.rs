@@ -23,7 +23,7 @@ use async_trait::async_trait;
 
 /// What the BBS does, one variant per operation its definitions bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BbsCommands {
+pub(crate) enum BbsCommands {
     Bye,
     /// O: ask for a person, which is a call to the talk service.
     Operator,
@@ -228,7 +228,7 @@ fn selection(bound: &Invocation<'_>, name: &str) -> Result<Selection, Diagnostic
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Lookup {
+pub(crate) enum Lookup {
     Operator(station::Callsign),
     At(String),
     Zip(String),
@@ -623,7 +623,7 @@ impl Bound for BbsCommands {
     }
 }
 
-pub struct BbsContext {
+pub(crate) struct BbsContext {
     bbs: Arc<Mutex<Bbs>>,
     identity: crate::identity::Local,
 }

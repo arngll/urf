@@ -88,7 +88,7 @@ fn bbs_id(state: &HttpState) -> String {
 }
 
 /// Build the mail admin sub-router. Mounted at `/mail-admin`.
-pub fn mail_admin_router(state: HttpState) -> Router {
+pub(crate) fn mail_admin_router(state: HttpState) -> Router {
     Router::new()
         .route("/", get(handle_index))
         .route("/status", get(handle_status))

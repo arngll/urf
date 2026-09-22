@@ -127,7 +127,7 @@ pub struct Handle {
 
 impl Handle {
     /// Log a user into chat.
-    pub async fn user_login(
+    pub(crate) async fn user_login(
         &self,
         id: station::Id,
         name: String,
@@ -142,12 +142,12 @@ impl Handle {
     }
 
     /// Log a user out of chat.
-    pub async fn user_logout(&self, user_id: UserId) {
+    pub(crate) async fn user_logout(&self, user_id: UserId) {
         let _ = self.cmd_tx.send(Command::UserLogout { user_id }).await;
     }
 
     /// Send user input to chat.
-    pub async fn user_input(&self, user_id: UserId, line: String) -> Result<(), ChatError> {
+    pub(crate) async fn user_input(&self, user_id: UserId, line: String) -> Result<(), ChatError> {
         self.cmd_tx.send(Command::UserInput { user_id, line }).await.map_err(|_| ChatError::Gone)
     }
 
@@ -161,7 +161,7 @@ impl Handle {
     }
 
     /// Query all chat users.
-    pub async fn query_users(&self) -> Vec<User> {
+    pub(crate) async fn query_users(&self) -> Vec<User> {
         let (reply_tx, reply_rx) = oneshot::channel();
         if self.cmd_tx.send(Command::QueryUsers { reply: reply_tx }).await.is_err() {
             return Vec::new();
@@ -170,7 +170,7 @@ impl Handle {
     }
 
     /// Query chat link states.
-    pub async fn query_links(&self) -> Vec<LinkInfo> {
+    pub(crate) async fn query_links(&self) -> Vec<LinkInfo> {
         let (reply_tx, reply_rx) = oneshot::channel();
         if self.cmd_tx.send(Command::QueryLinks { reply: reply_tx }).await.is_err() {
             return Vec::new();
@@ -188,7 +188,7 @@ impl Handle {
     }
 
     /// Query active rooms with user counts.
-    pub async fn query_topics(&self) -> Vec<(Topic, usize)> {
+    pub(crate) async fn query_topics(&self) -> Vec<(Topic, usize)> {
         let (reply_tx, reply_rx) = oneshot::channel();
         if self.cmd_tx.send(Command::QueryTopics { reply: reply_tx }).await.is_err() {
             return Vec::new();
@@ -197,7 +197,7 @@ impl Handle {
     }
 
     /// Query local user count.
-    pub async fn query_local_user_count(&self) -> usize {
+    pub(crate) async fn query_local_user_count(&self) -> usize {
         let (reply_tx, reply_rx) = oneshot::channel();
         if self.cmd_tx.send(Command::QueryLocalUserCount { reply: reply_tx }).await.is_err() {
             return 0;
@@ -206,7 +206,11 @@ impl Handle {
     }
 
     /// Query recent history, optionally filtered by topic.
-    pub async fn query_history(&self, topic: Option<String>, limit: usize) -> Vec<HistoryRecord> {
+    pub(crate) async fn query_history(
+        &self,
+        topic: Option<String>,
+        limit: usize,
+    ) -> Vec<HistoryRecord> {
         let (reply_tx, reply_rx) = oneshot::channel();
         if self.cmd_tx.send(Command::QueryHistory { topic, limit, reply: reply_tx }).await.is_err()
         {
@@ -220,7 +224,7 @@ impl Handle {
 ///
 /// Returned when the command channel to the chat task is closed.
 #[derive(Debug, Clone)]
-pub enum ChatError {
+pub(crate) enum ChatError {
     /// The chat task has shut down and is unreachable.
     Gone,
 }

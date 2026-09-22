@@ -17,7 +17,7 @@
 
 pub(crate) mod backoff;
 pub mod engine;
-pub mod events;
+pub(crate) mod events;
 pub mod monitor;
 pub mod services;
 pub mod session;

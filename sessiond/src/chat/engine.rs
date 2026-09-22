@@ -86,7 +86,7 @@ struct DupEntry {
 
 /// The chat engine. Owns all chat state.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ChatCommands {
+pub(crate) enum ChatCommands {
     Topic(String),
     Users,
     Send(station::Id, String),
@@ -215,7 +215,7 @@ pub struct Engine {
 
 impl Engine {
     /// Create a new chat engine from configuration.
-    pub fn new(config: Config) -> Self {
+    pub(crate) fn new(config: Config) -> Self {
         let links: Vec<Link> = config
             .links
             .iter()
@@ -246,17 +246,17 @@ impl Engine {
     }
 
     /// Whether the chat system is enabled.
-    pub fn enabled(&self) -> bool {
+    pub(crate) fn enabled(&self) -> bool {
         self.config.enabled
     }
 
     /// Our node station ID.
-    pub fn node_id(&self) -> station::Id {
+    pub(crate) fn node_id(&self) -> station::Id {
         self.config.node_id.clone()
     }
 
     /// Get the configuration for a specific link by index.
-    pub fn link_config(&self, index: usize) -> &LinkCfg {
+    pub(crate) fn link_config(&self, index: usize) -> &LinkCfg {
         &self.config.links[index]
     }
 
@@ -266,7 +266,7 @@ impl Engine {
     }
 
     /// Register a link data TX channel for structured IO.
-    pub fn set_link_tx(&mut self, link_id: LinkId, tx: mpsc::Sender<LinkMessage>) {
+    pub(crate) fn set_link_tx(&mut self, link_id: LinkId, tx: mpsc::Sender<LinkMessage>) {
         self.link_txs.insert(link_id, tx);
     }
 
@@ -281,7 +281,7 @@ impl Engine {
 
     /// Local user joins chat. Returns (id, welcome_text).
     /// Broadcasts Join to all links.
-    pub fn user_login(
+    pub(crate) fn user_login(
         &mut self,
         id: station::Id,
         name: &str,
@@ -335,7 +335,7 @@ impl Engine {
     }
 
     /// Local user leaves chat. Broadcasts Leave to all links.
-    pub fn user_logout(&mut self, user_id: UserId) {
+    pub(crate) fn user_logout(&mut self, user_id: UserId) {
         let Some((id, _)) = self.local_users.remove(&user_id) else { return };
         let node_id = self.config.node_id.clone();
         if let Some(user) = self.users.remove(&(id.clone(), node_id.clone())) {
@@ -350,7 +350,7 @@ impl Engine {
     }
 
     /// Local user sends a line. Returns Some(text) for commands with direct response.
-    pub fn user_input(&mut self, user_id: UserId, line: &str) -> Option<String> {
+    pub(crate) fn user_input(&mut self, user_id: UserId, line: &str) -> Option<String> {
         let line = line.trim();
         if line.is_empty() {
             return None;
@@ -588,7 +588,7 @@ impl Engine {
         out
     }
 
-    pub fn cmd_force_links(&mut self) -> String {
+    pub(crate) fn cmd_force_links(&mut self) -> String {
         for link in &mut self.links {
             if link.life.is_idle() {
                 link.life = Life::idle().connecting();
@@ -600,12 +600,12 @@ impl Engine {
 
     /// Whether /F asked, since the last time this was asked, for the
     /// link tasks to be woken from their backoff.
-    pub fn take_link_wake(&mut self) -> bool {
+    pub(crate) fn take_link_wake(&mut self) -> bool {
         std::mem::take(&mut self.wake_links)
     }
 
     /// Every link the task must run: its id and the node it reaches.
-    pub fn links(&self) -> impl Iterator<Item = (LinkId, &station::Id)> {
+    pub(crate) fn links(&self) -> impl Iterator<Item = (LinkId, &station::Id)> {
         self.links.iter().map(|link| (link.id, &self.config.links[link.config_index].id))
     }
 
@@ -625,7 +625,7 @@ impl Engine {
     ///
     /// The bridge task handles `\r`-delimited reassembly and parsing;
     /// the engine receives pre-parsed [`LinkMessage`] values.
-    pub fn link_message_received(&mut self, link_id: LinkId, msg: LinkMessage) {
+    pub(crate) fn link_message_received(&mut self, link_id: LinkId, msg: LinkMessage) {
         match msg {
             LinkMessage::Handshake(ref text) if text == "*RTL" => {
                 self.handle_rtl(link_id);
@@ -643,7 +643,7 @@ impl Engine {
     }
 
     /// Link's L4 session connected (outgoing). Send *RTL handshake.
-    pub fn link_connected(&mut self, link_id: LinkId) {
+    pub(crate) fn link_connected(&mut self, link_id: LinkId) {
         if let Some(link) = self.find_link_mut(link_id) {
             link.life = link.life.session_up();
             link.last_heard = Instant::now();
@@ -654,7 +654,7 @@ impl Engine {
     }
 
     /// Link's L4 session disconnected. Clean up remote users/nodes from this link.
-    pub fn link_disconnected(&mut self, link_id: LinkId) {
+    pub(crate) fn link_disconnected(&mut self, link_id: LinkId) {
         let link_cfg_id =
             self.find_link(link_id).map(|l| self.config.links[l.config_index].id.clone());
 
@@ -991,7 +991,7 @@ impl Engine {
     ///
     /// Sends keepalives to all linked nodes.  Link reconnection is
     /// the link task's — not polled here.
-    pub fn timer_tick(&mut self) {
+    pub(crate) fn timer_tick(&mut self) {
         self.send_keepalives();
     }
 
@@ -1154,12 +1154,12 @@ impl Engine {
     }
 
     /// Get a reference to a local user's output channel.
-    pub fn engine_local_tx(&self, user_id: UserId) -> Option<&mpsc::Sender<String>> {
+    pub(crate) fn engine_local_tx(&self, user_id: UserId) -> Option<&mpsc::Sender<String>> {
         self.local_users.get(&user_id).map(|(_, tx)| tx)
     }
 
     /// Mark a link connection as failed.
-    pub fn link_connect_failed(&mut self, link_id: LinkId) {
+    pub(crate) fn link_connect_failed(&mut self, link_id: LinkId) {
         if let Some(link) = self.find_link_mut(link_id) {
             link.life = link.life.lost();
         }
@@ -1169,27 +1169,27 @@ impl Engine {
     // -- Status accessors for web UI --
 
     /// Iterate all known users (local and remote).
-    pub fn all_users(&self) -> impl Iterator<Item = &User> {
+    pub(crate) fn all_users(&self) -> impl Iterator<Item = &User> {
         self.users.values()
     }
 
     /// Number of local users currently connected.
-    pub fn local_user_count(&self) -> usize {
+    pub(crate) fn local_user_count(&self) -> usize {
         self.local_users.len()
     }
 
     /// Iterate all chat links with their state.
-    pub fn all_links(&self) -> &[Link] {
+    pub(crate) fn all_links(&self) -> &[Link] {
         &self.links
     }
 
     /// Iterate all known remote nodes.
-    pub fn all_nodes(&self) -> impl Iterator<Item = &Node> {
+    pub(crate) fn all_nodes(&self) -> impl Iterator<Item = &Node> {
         self.nodes.values()
     }
 
     /// The topics in use, each with how many users are in it.
-    pub fn all_topics(&self) -> Vec<(Topic, usize)> {
+    pub(crate) fn all_topics(&self) -> Vec<(Topic, usize)> {
         let mut topics = std::collections::BTreeMap::<Topic, usize>::new();
         for user in self.users.values() {
             *topics.entry(user.topic.clone()).or_insert(0) += 1;
@@ -1198,7 +1198,11 @@ impl Engine {
     }
 
     /// Get recent history records, optionally filtered by topic.
-    pub fn recent_history(&self, topic_filter: Option<&str>, limit: usize) -> Vec<&HistoryRecord> {
+    pub(crate) fn recent_history(
+        &self,
+        topic_filter: Option<&str>,
+        limit: usize,
+    ) -> Vec<&HistoryRecord> {
         self.history
             .iter()
             .rev()

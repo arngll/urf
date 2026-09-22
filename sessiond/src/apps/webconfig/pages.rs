@@ -50,7 +50,7 @@ fn config_page(title: &str, node_id: &str, body: Markup) -> Markup {
 // -- Page generators --
 
 /// Config index page with links to sub-sections.
-pub fn page_config_index(node_id: &str) -> Markup {
+pub(crate) fn page_config_index(node_id: &str) -> Markup {
     let body = html! {
         h2 { "Configuration" }
         ul {
@@ -65,7 +65,7 @@ pub fn page_config_index(node_id: &str) -> Markup {
 // -- Chat status page --
 
 /// Chat status page -- shows users, links, local stream count (auto-refreshes every 10s).
-pub fn page_chat_status(
+pub(crate) fn page_chat_status(
     node_id: &str,
     users: &[User],
     links: &[LinkInfo],

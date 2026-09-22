@@ -20,7 +20,7 @@ use crate::apps::node::command::HelpEntry;
 
 /// A defined macro: the command its call is resolved by, and its body.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Macro {
+pub(crate) struct Macro {
     pub verb: Command,
     pub body: Vec<Form>,
 }
@@ -28,7 +28,7 @@ pub struct Macro {
 /// A definition in progress: `def` with the signature, then lines
 /// until `end`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Definition {
+pub(crate) struct Definition {
     verb: Command,
     scope: Definitions,
     body: Vec<Form>,
@@ -36,14 +36,14 @@ pub struct Definition {
 
 /// What a line did to a definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Step {
+pub(crate) enum Step {
     More,
     Done(Box<Macro>),
 }
 
 /// Why a definition line, or a definition, is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Error(pub String);
+pub(crate) struct Error(pub String);
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -55,7 +55,7 @@ impl std::error::Error for Error {}
 
 /// The macros a session has, as definitions and their bodies.
 #[derive(Debug, Clone, Default)]
-pub struct Macros {
+pub(crate) struct Macros {
     definitions: Definitions,
     bodies: BTreeMap<String, Vec<Form>>,
 }
@@ -89,7 +89,7 @@ impl Definition {
     /// marked, then `name:type[=default]` per positional parameter
     /// and `/name[:type][=default]` per qualifier, a bool when it has
     /// no type.
-    pub fn start(signature: &str) -> Result<Self, Error> {
+    pub(crate) fn start(signature: &str) -> Result<Self, Error> {
         let mut items = signature.split_whitespace();
         let name = items.next().ok_or_else(|| Error("def needs a name".into()))?;
         let (name, least) = named(name)?;
@@ -115,14 +115,14 @@ impl Definition {
     }
 
     /// The name being defined.
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.verb.name
     }
 
     /// One line of the definition: `end` finishes it, the macro worth
     /// what its last line is; anything else is read now, against
     /// `outer` beneath the parameters and the macro itself.
-    pub fn line(&mut self, line: &str, outer: &dyn Defined) -> Result<Step, Diagnostic> {
+    pub(crate) fn line(&mut self, line: &str, outer: &dyn Defined) -> Result<Step, Diagnostic> {
         let line = line.trim();
         if line.eq_ignore_ascii_case("end") {
             let mut verb = self.verb.clone();
@@ -213,7 +213,7 @@ fn parameters(verb: &Command) -> Vec<Command> {
 
 impl Macros {
     /// Keep `macro_`, in place of one of the same name.
-    pub fn define(&mut self, macro_: Macro) -> Result<(), Error> {
+    pub(crate) fn define(&mut self, macro_: Macro) -> Result<(), Error> {
         let mut verbs: Vec<Command> = self
             .definitions
             .commands()
@@ -228,14 +228,14 @@ impl Macros {
     }
 
     /// The command `word` names, when it is a macro's.
-    pub fn command(&self, word: &str) -> Option<&Command> {
+    pub(crate) fn command(&self, word: &str) -> Option<&Command> {
         self.definitions.command(word)
     }
 
     /// What a bound call to a macro is worth: its body, in the scope
     /// where each parameter is a command worth the value the call
     /// gave it.
-    pub fn expansion(&self, bound: &Invocation<'_>) -> Option<Expansion> {
+    pub(crate) fn expansion(&self, bound: &Invocation<'_>) -> Option<Expansion> {
         let body = self.bodies.get(&bound.verb.name)?;
         let params =
             bound.verb.params.iter().enumerate().map(|(i, _)| bound.params.get(i).cloned());
@@ -244,12 +244,12 @@ impl Macros {
         Some(Expansion { body: body.clone(), scope })
     }
 
-    pub fn names(&self) -> Vec<String> {
+    pub(crate) fn names(&self) -> Vec<String> {
         self.definitions.commands().iter().map(|c| c.name.clone()).collect()
     }
 
     /// The macros as help entries, under Macros.
-    pub fn help(&self) -> Vec<HelpEntry> {
+    pub(crate) fn help(&self) -> Vec<HelpEntry> {
         self.definitions.help()
     }
 }

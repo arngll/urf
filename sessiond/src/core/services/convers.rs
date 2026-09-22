@@ -66,19 +66,19 @@ impl Handle {
     ///
     /// Whether it holds a person or another host is not asked here:
     /// the conference learns that from what the circuit sends.
-    pub async fn arrived(&self, to_them: mpsc::Sender<Bytes>) -> Option<Id> {
+    pub(crate) async fn arrived(&self, to_them: mpsc::Sender<Bytes>) -> Option<Id> {
         let (reply, answer) = oneshot::channel();
         self.cmd_tx.send(Command::Arrived { to_them, reply }).await.ok()?;
         answer.await.ok()
     }
 
     /// A whole line off a circuit.
-    pub async fn arrival(&self, id: Id, line: Vec<u8>) {
+    pub(crate) async fn arrival(&self, id: Id, line: Vec<u8>) {
         let _ = self.cmd_tx.send(Command::Arrival { id, line }).await;
     }
 
     /// This circuit is gone.
-    pub async fn left(&self, id: Id) {
+    pub(crate) async fn left(&self, id: Id) {
         let _ = self.cmd_tx.send(Command::Left { id }).await;
     }
 

@@ -12,25 +12,23 @@
 //! - [`keys`] — SlotMap arena keys ([`keys::SessionKey`]).
 //! - [`crypto`] — Cryptographic primitives for authentication.
 //! - [`fwd_history`] — Forwarding history types for dynamic path selection.
-//! - [`bid`] — BID deduplication entry type.
 //! - [`message`] — Message identity and classification types.
 //! - [`mheard`] — Heard-stations table types.
 //! - [`user`] — User profile and permission flags.
 //! - [`wp`] — White Pages record types.
 
 pub mod abtp;
-pub mod arngll;
-pub mod bid;
+pub(crate) mod arngll;
 pub mod config;
 pub mod crypto;
-pub mod duration;
+pub(crate) mod duration;
 pub mod fwd_history;
-pub mod keys;
+pub(crate) mod keys;
 pub mod message;
-pub mod mheard;
+pub(crate) mod mheard;
 pub mod netrom;
 pub mod port;
-pub mod rose;
+pub(crate) mod rose;
 pub mod station;
-pub mod user;
-pub mod wp;
+pub(crate) mod user;
+pub(crate) mod wp;

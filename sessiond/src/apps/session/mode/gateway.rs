@@ -19,14 +19,14 @@ use crate::apps::tty::Tty;
 use super::{Mode, Next};
 use async_trait::async_trait;
 
-pub struct PlacedCall {
+pub(crate) struct PlacedCall {
     sessions: Sessions,
     caller: SessionKey,
     circuit: CircuitId,
 }
 
 impl PlacedCall {
-    pub fn new(sessions: Sessions, caller: SessionKey, circuit: CircuitId) -> Self {
+    pub(crate) fn new(sessions: Sessions, caller: SessionKey, circuit: CircuitId) -> Self {
         Self { sessions, caller, circuit }
     }
 }
@@ -45,13 +45,13 @@ impl Drop for PlacedCall {
 /// The mode is line-oriented (cooked): user input is read via
 /// `read_line`, and `/B` exits cleanly.  Data sent to the remote
 /// has a trailing CR appended (matching AX.25/NET/ROM convention).
-pub struct GatewayMode {
+pub(crate) struct GatewayMode {
     circuit: Circuit,
     placed: Option<PlacedCall>,
 }
 
 impl GatewayMode {
-    pub fn new(circuit: Circuit, placed: Option<PlacedCall>) -> Self {
+    pub(crate) fn new(circuit: Circuit, placed: Option<PlacedCall>) -> Self {
         Self { circuit, placed }
     }
 

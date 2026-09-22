@@ -29,7 +29,7 @@ use async_trait::async_trait;
 /// Cached by the session across mode transitions.  While in another
 /// mode (e.g., Node), chat messages buffer in `chat_rx` and are
 /// delivered when the user returns to Chat.
-pub struct ChatMode {
+pub(crate) struct ChatMode {
     /// Incoming chat messages from the engine.
     chat_rx: mpsc::Receiver<String>,
     /// Sender for forwarding user input to the engine.
@@ -46,7 +46,7 @@ impl ChatMode {
     /// - `input_tx`: channel for forwarding user-typed lines to the
     ///   engine (slash commands, chat text, etc.).
     /// - `greeting`: text to send on first entry (user list, motd).
-    pub fn new(
+    pub(crate) fn new(
         chat_rx: mpsc::Receiver<String>,
         input_tx: mpsc::Sender<String>,
         greeting: Option<String>,

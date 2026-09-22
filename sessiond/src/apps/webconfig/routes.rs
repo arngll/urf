@@ -28,7 +28,7 @@ use crate::apps::http::editor;
 /// Build the webconfig sub-router.
 ///
 /// Returns a `Router<()>` suitable for nesting with `nest_service`.
-pub fn router(state: HttpState) -> Router {
+pub(crate) fn router(state: HttpState) -> Router {
     Router::new()
         .route("/", get(handle_config_index))
         .route("/chat/status", get(handle_chat_status).post(handle_chat_disconnect))

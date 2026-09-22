@@ -8,19 +8,19 @@ use serde::{Deserialize, Serialize};
 
 // --- Error codes ---
 
-pub const ERR_OK: u32 = 0;
-pub const ERR_INVALID_HANDLE: u32 = 3;
-pub const ERR_NO_RESOURCE: u32 = 5;
-pub const ERR_BAD_PARAMETER: u32 = 6;
-pub const ERR_ALREADY_OPEN: u32 = 9;
+pub(crate) const ERR_OK: u32 = 0;
+pub(crate) const ERR_INVALID_HANDLE: u32 = 3;
+pub(crate) const ERR_NO_RESOURCE: u32 = 5;
+pub(crate) const ERR_BAD_PARAMETER: u32 = 6;
+pub(crate) const ERR_ALREADY_OPEN: u32 = 9;
 
-pub const CONNECTED: u32 = 2;
+pub(crate) const CONNECTED: u32 = 2;
 
 // --- Requests ---
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
-pub enum RhpRequest {
+pub(crate) enum RhpRequest {
     Open {
         id: u32,
         #[serde(default)]
@@ -50,7 +50,7 @@ pub enum RhpRequest {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-pub enum RhpResponse {
+pub(crate) enum RhpResponse {
     OpenReply {
         id: u32,
         handle: u32,
@@ -94,27 +94,27 @@ pub enum RhpResponse {
 }
 
 impl RhpResponse {
-    pub fn open_ok(id: u32, handle: u32) -> Self {
+    pub(crate) fn open_ok(id: u32, handle: u32) -> Self {
         Self::OpenReply { id, handle, err_code: ERR_OK, err_text: String::new() }
     }
 
-    pub fn open_err(id: u32, code: u32, text: &str) -> Self {
+    pub(crate) fn open_err(id: u32, code: u32, text: &str) -> Self {
         Self::OpenReply { id, handle: 0, err_code: code, err_text: text.to_string() }
     }
 
-    pub fn send_ok(id: u32, handle: u32) -> Self {
+    pub(crate) fn send_ok(id: u32, handle: u32) -> Self {
         Self::SendReply { id, handle, err_code: ERR_OK, err_text: String::new(), status: 0 }
     }
 
-    pub fn send_err(id: u32, handle: u32, code: u32, text: &str) -> Self {
+    pub(crate) fn send_err(id: u32, handle: u32, code: u32, text: &str) -> Self {
         Self::SendReply { id, handle, err_code: code, err_text: text.to_string(), status: 0 }
     }
 
-    pub fn close_ok(id: u32, handle: u32) -> Self {
+    pub(crate) fn close_ok(id: u32, handle: u32) -> Self {
         Self::CloseReply { id, handle, errcode: ERR_OK, errtext: String::new() }
     }
 
-    pub fn close_err(id: u32, handle: u32, code: u32, text: &str) -> Self {
+    pub(crate) fn close_err(id: u32, handle: u32, code: u32, text: &str) -> Self {
         Self::CloseReply { id, handle, errcode: code, errtext: text.to_string() }
     }
 }

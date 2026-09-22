@@ -31,7 +31,7 @@ const MAX_QUERY_LEN: usize = 256;
 
 /// A parsed Finger query.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Query {
+pub(crate) enum Query {
     /// Empty query — list online users.
     ListUsers,
     /// Specific callsign query.
@@ -39,7 +39,7 @@ pub enum Query {
 }
 
 /// Parse a Finger query line (the part before `\r\n`).
-pub fn parse_query(line: &str) -> Result<Query, station::Error> {
+pub(crate) fn parse_query(line: &str) -> Result<Query, station::Error> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
         Ok(Query::ListUsers)
@@ -52,13 +52,13 @@ pub fn parse_query(line: &str) -> Result<Query, station::Error> {
 
 /// Data gathered from the node for a list-users query.
 #[derive(Debug, Clone)]
-pub struct OnlineUser {
+pub(crate) struct OnlineUser {
     pub description: String,
 }
 
 /// Format a Finger response for a specific user: their profile and
 /// whether they are on the node now, or nothing.
-pub fn format_user_response(node_id: &str, found: Option<(&user::Profile, bool)>) -> String {
+pub(crate) fn format_user_response(node_id: &str, found: Option<(&user::Profile, bool)>) -> String {
     let Some((profile, online)) = found else {
         return "User not found.\r\n".to_string();
     };
@@ -89,7 +89,7 @@ pub fn format_user_response(node_id: &str, found: Option<(&user::Profile, bool)>
 }
 
 /// Format a Finger response listing all online users.
-pub fn format_users_response(node_id: &str, users: &[OnlineUser]) -> String {
+pub(crate) fn format_users_response(node_id: &str, users: &[OnlineUser]) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "Online users at {node_id}:");
 

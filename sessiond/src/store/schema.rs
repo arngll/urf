@@ -3,7 +3,7 @@
 //! Embedded SQL schema definitions for all stores (messages, profiles, white
 //! pages, BIDs, HADR).
 
-pub const MESSAGE_SCHEMA: &str = "
+pub(crate) const MESSAGE_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS message_headers (
     id              INTEGER PRIMARY KEY,
     msg_type        TEXT    NOT NULL,
@@ -70,7 +70,7 @@ CREATE INDEX IF NOT EXISTS idx_headers_type   ON message_headers(msg_type);
 CREATE INDEX IF NOT EXISTS idx_send_queue_msg ON send_queue(msg_id);
 ";
 
-pub const PROFILE_SCHEMA: &str = "
+pub(crate) const PROFILE_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS profiles (
     call                TEXT    PRIMARY KEY,
     name                TEXT    NOT NULL DEFAULT '',
@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS profiles (
 );
 ";
 
-pub const WP_SCHEMA: &str = "
+pub(crate) const WP_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS wp_records (
     callsign        TEXT    PRIMARY KEY,
     name            TEXT    NOT NULL DEFAULT '',
@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS wp_records (
 );
 ";
 
-pub const MHEARD_SCHEMA: &str = "
+pub(crate) const MHEARD_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS mheard (
     port        TEXT    NOT NULL,
     station     TEXT    NOT NULL,
@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS mheard (
 CREATE INDEX IF NOT EXISTS idx_mheard_last ON mheard(last_heard);
 ";
 
-pub const HADR_SCHEMA: &str = "
+pub(crate) const HADR_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS partner_stats (
     dst           TEXT    NOT NULL,
     partner_call  TEXT    NOT NULL,

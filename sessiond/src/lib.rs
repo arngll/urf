@@ -24,6 +24,8 @@
 //! - [`telemetry`] — tracing/OTLP initialization shared by the
 //!   usrv and noded binaries.
 
+#![allow(rustdoc::private_intra_doc_links)]
+
 pub mod apps;
 pub mod chat;
 pub mod config;

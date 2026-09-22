@@ -45,7 +45,7 @@ pub struct TcpBinding {
 
 impl TcpBinding {
     /// Create a plaintext binding on all interfaces for the given port.
-    pub fn any(port: u16) -> Self {
+    pub(crate) fn any(port: u16) -> Self {
         Self { addr: SocketAddr::from(([0, 0, 0, 0], port)), tls: None }
     }
 }
@@ -64,13 +64,8 @@ impl Bindings {
     }
 
     /// One binding.
-    pub fn one(binding: TcpBinding) -> Self {
+    pub(crate) fn one(binding: TcpBinding) -> Self {
         Self(vec![binding])
-    }
-
-    /// The first binding, which every service has.
-    pub fn first(&self) -> &TcpBinding {
-        &self.0[0]
     }
 }
 
@@ -182,7 +177,7 @@ pub struct NodeService {
 }
 
 impl NodeService {
-    pub fn ax25_callsign(&self) -> Option<&station::Id> {
+    pub(crate) fn ax25_callsign(&self) -> Option<&station::Id> {
         self.address.iter().find_map(|address| match address {
             Address::Ax25 { id, .. } => Some(id),
             _ => None,
@@ -225,7 +220,7 @@ impl Name {
         if text.is_empty() { Err(EmptyName) } else { Ok(Self(text.to_owned())) }
     }
 
-    pub fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 }
@@ -249,7 +244,7 @@ impl Program {
         if path.as_os_str().is_empty() { Err(EmptyProgram) } else { Ok(Self(path)) }
     }
 
-    pub fn as_path(&self) -> &Path {
+    pub(crate) fn as_path(&self) -> &Path {
         &self.0
     }
 }
@@ -334,7 +329,7 @@ pub struct ServicesConfig {
 }
 
 impl ServicesConfig {
-    pub fn transmit_at(&self, listener: &SocketAddr) -> Transmit {
+    pub(crate) fn transmit_at(&self, listener: &SocketAddr) -> Transmit {
         let telnet = self.telnet.as_ref().filter(|t| t.tcp.iter().any(|b| b.addr == *listener));
         let ssh = self.ssh.as_ref().filter(|s| s.tcp.iter().any(|b| b.addr == *listener));
         match (telnet, ssh) {

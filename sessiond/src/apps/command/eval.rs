@@ -16,7 +16,7 @@ use crate::apps::session::mode::Next;
 
 /// What a call asks of the session besides its value.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Control {
+pub(crate) enum Control {
     Stay,
     Exit,
     Transition(Next),
@@ -25,47 +25,47 @@ pub enum Control {
 /// The body this call stands for: the stack evaluates it in the
 /// call's scope, and the call is worth the last.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Outcome {
+pub(crate) enum Outcome {
     Value(Evaluated),
     Expanded(Expansion),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Expansion {
+pub(crate) struct Expansion {
     pub body: Vec<Form>,
     pub scope: Vec<(Command, Option<Value>)>,
 }
 
 /// A call's value and what it asks of the session.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Evaluated {
+pub(crate) struct Evaluated {
     pub value: Option<Value>,
     pub control: Control,
 }
 
 impl Evaluated {
-    pub fn value(value: Value) -> Self {
+    pub(crate) fn value(value: Value) -> Self {
         Self { value: Some(value), control: Control::Stay }
     }
 
-    pub fn nothing() -> Self {
+    pub(crate) fn nothing() -> Self {
         Self { value: None, control: Control::Stay }
     }
 
-    pub fn text(text: impl Into<String>) -> Result<Self, super::definitions::Diagnostic> {
+    pub(crate) fn text(text: impl Into<String>) -> Result<Self, super::definitions::Diagnostic> {
         Ok(Self::value(Value::Text(text.into())))
     }
 
-    pub fn then(control: Control) -> Self {
+    pub(crate) fn then(control: Control) -> Self {
         Self { value: None, control }
     }
 }
 
-pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// A set a definitions file binds: what each operation reads of its
 /// call, and how a call is bound to one.  CLD's ROUTINE, typed.
-pub trait Bound: Sized + Send + 'static {
+pub(crate) trait Bound: Sized + Send + 'static {
     /// The set's name, which a definitions file binding it states.
     const NAME: &'static str;
 
@@ -79,7 +79,7 @@ pub trait Bound: Sized + Send + 'static {
 
 /// A bound set whose operations run on the stack, against a context.
 #[async_trait::async_trait]
-pub trait Commands: Bound {
+pub(crate) trait Commands: Bound {
     /// What the operations run against: the controller, or the
     /// handles the set needs.
     type Context: Send;
@@ -94,7 +94,7 @@ pub trait Commands: Bound {
 
 /// What an operation reads of the call it is bound to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Signature {
+pub(crate) struct Signature {
     pub operation: &'static str,
     pub params: &'static [Reads],
     pub quals: &'static [Reads],
@@ -103,18 +103,18 @@ pub struct Signature {
 /// One parameter or qualifier an operation reads: its declared name
 /// and type, and whether the operation takes its absence.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Reads {
+pub(crate) struct Reads {
     pub name: &'static str,
     pub ty: ValueType,
     pub optional: bool,
 }
 
 impl Reads {
-    pub const fn required(name: &'static str, ty: ValueType) -> Self {
+    pub(crate) const fn required(name: &'static str, ty: ValueType) -> Self {
         Self { name, ty, optional: false }
     }
 
-    pub const fn optional(name: &'static str, ty: ValueType) -> Self {
+    pub(crate) const fn optional(name: &'static str, ty: ValueType) -> Self {
         Self { name, ty, optional: true }
     }
 }

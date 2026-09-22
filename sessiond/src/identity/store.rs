@@ -12,7 +12,7 @@ use crate::store::actor::DbActor;
 use crate::types::crypto::srp;
 use crate::types::station;
 
-pub const SCHEMA: &str = "
+pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS users (
     call          TEXT    PRIMARY KEY,
     password_hash TEXT    NOT NULL DEFAULT '',
@@ -42,7 +42,7 @@ impl Record {
         self.srp = Some(credentials.srp);
     }
 
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.password_hash = None;
         self.srp = None;
     }
@@ -59,11 +59,12 @@ impl Handle {
         Ok(Self { db })
     }
 
-    pub fn in_memory() -> Self {
+    #[cfg(test)]
+    pub(crate) fn in_memory() -> Self {
         Self::open(Path::new(":memory:")).expect("an in-memory database opens")
     }
 
-    pub fn get(&self, operator: &station::Callsign) -> Result<Option<Record>, StoreError> {
+    pub(crate) fn get(&self, operator: &station::Callsign) -> Result<Option<Record>, StoreError> {
         let call = operator.to_string();
         self.db.call(move |conn| read(conn, &call))
     }
@@ -83,7 +84,7 @@ impl Handle {
         })
     }
 
-    pub fn roles(&self, operator: &station::Callsign) -> Result<Vec<Role>, StoreError> {
+    pub(crate) fn roles(&self, operator: &station::Callsign) -> Result<Vec<Role>, StoreError> {
         let call = operator.to_string();
         self.db.call(move |conn| {
             let mut statement =
@@ -100,7 +101,7 @@ impl Handle {
         })
     }
 
-    pub fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), StoreError> {
+    pub(crate) fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), StoreError> {
         let call = operator.to_string();
         self.db.call(move |conn| {
             conn.execute(
@@ -111,7 +112,11 @@ impl Handle {
         })
     }
 
-    pub fn revoke(&self, operator: &station::Callsign, role: Role) -> Result<(), StoreError> {
+    pub(crate) fn revoke(
+        &self,
+        operator: &station::Callsign,
+        role: Role,
+    ) -> Result<(), StoreError> {
         let call = operator.to_string();
         self.db.call(move |conn| {
             conn.execute(

@@ -24,7 +24,7 @@ use super::layout;
 // Station pages (accept typed display data)
 // ---------------------------------------------------------------------------
 
-pub fn page_index(
+pub(crate) fn page_index(
     id: &crate::types::station::Id,
     alias: Option<&crate::types::netrom::Alias>,
     session_count: usize,
@@ -55,7 +55,7 @@ fn engine_summary(engine: Result<&Status, &EngineError>) -> String {
     }
 }
 
-pub fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
+pub(crate) fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
     let body = html! {
         h2 { "Sessions: " (sessions.len()) }
         table {
@@ -92,7 +92,7 @@ fn engine_port(session: &SessionRecord) -> String {
     session.port.clone().unwrap_or_default()
 }
 
-pub fn page_mheard(call: &str, all: &[mheard::Entry], now: Timestamp) -> Markup {
+pub(crate) fn page_mheard(call: &str, all: &[mheard::Entry], now: Timestamp) -> Markup {
     let body = html! {
         h2 { "MHeard (" (all.len()) ")" }
         table {
@@ -127,7 +127,7 @@ pub fn page_mheard(call: &str, all: &[mheard::Entry], now: Timestamp) -> Markup 
     layout::page("MHeard", call, body)
 }
 
-pub fn page_stats(
+pub(crate) fn page_stats(
     id: &crate::types::station::Id,
     alias: Option<&crate::types::netrom::Alias>,
     uptime_secs: i64,
@@ -151,7 +151,7 @@ pub fn page_stats(
     layout::page("Stats", &call, body)
 }
 
-pub fn page_streams(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
+pub(crate) fn page_streams(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
     let body = html! {
         h2 { "Streams (" (sessions.len()) ")" }
         table {
@@ -190,7 +190,7 @@ pub fn page_streams(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
 // Pages accepting typed data from route handlers
 // ---------------------------------------------------------------------------
 
-pub fn page_mail(node_id: &str, messages: &[&message::Header]) -> Markup {
+pub(crate) fn page_mail(node_id: &str, messages: &[&message::Header]) -> Markup {
     let body = html! {
         h2 { "Mail" }
         table {
@@ -214,7 +214,7 @@ pub fn page_mail(node_id: &str, messages: &[&message::Header]) -> Markup {
     layout::page("Mail", node_id, body)
 }
 
-pub fn page_wp(node_id: &str, records: Option<&[wp::Record]>) -> Markup {
+pub(crate) fn page_wp(node_id: &str, records: Option<&[wp::Record]>) -> Markup {
     let body = html! {
         h2 { "White Pages" }
         @match records {
@@ -244,7 +244,7 @@ pub fn page_wp(node_id: &str, records: Option<&[wp::Record]>) -> Markup {
     layout::page("WP", node_id, body)
 }
 
-pub fn page_profiles(node_id: &str, profiles: &[user::Profile]) -> Markup {
+pub(crate) fn page_profiles(node_id: &str, profiles: &[user::Profile]) -> Markup {
     let body = html! {
         h2 { "User Profiles" }
         p { (profiles.len()) " profiles" }
@@ -269,12 +269,12 @@ pub fn page_profiles(node_id: &str, profiles: &[user::Profile]) -> Markup {
 }
 
 /// APRS page wrapper used by `aprs_pages` and route handlers.
-pub fn page_aprs(node_id: &str, body: Markup) -> Markup {
+pub(crate) fn page_aprs(node_id: &str, body: Markup) -> Markup {
     layout::page("APRS", node_id, body)
 }
 
 /// Main APRS station overview page.
-pub fn page_aprs_overview(node_id: &str, stations: &[Station]) -> Markup {
+pub(crate) fn page_aprs_overview(node_id: &str, stations: &[Station]) -> Markup {
     let body = html! {
         h2 { "APRS Stations" }
         p { (stations.len()) " stations tracked" }
@@ -299,7 +299,7 @@ pub fn page_aprs_overview(node_id: &str, stations: &[Station]) -> Markup {
     page_aprs(node_id, body)
 }
 
-pub fn page_monitor(node_id: &str, entries: &[DecodedFrame]) -> Markup {
+pub(crate) fn page_monitor(node_id: &str, entries: &[DecodedFrame]) -> Markup {
     let body = html! {
         h2 { "Monitor" }
         p { (entries.len()) " frames" }
@@ -322,7 +322,7 @@ pub fn page_monitor(node_id: &str, entries: &[DecodedFrame]) -> Markup {
     layout::page("Monitor", node_id, body)
 }
 
-pub fn page_chat_topics(node_id: &str, topics: Option<&[(Topic, usize)]>) -> Markup {
+pub(crate) fn page_chat_topics(node_id: &str, topics: Option<&[(Topic, usize)]>) -> Markup {
     let body = html! {
         h2 { "Chat Topics" }
         @match topics {
@@ -349,7 +349,7 @@ pub fn page_chat_topics(node_id: &str, topics: Option<&[(Topic, usize)]>) -> Mar
     layout::page("Chat", node_id, body)
 }
 
-pub fn page_chat_messages(
+pub(crate) fn page_chat_messages(
     node_id: &str,
     topic: &Topic,
     messages: Option<&[HistoryRecord]>,
@@ -384,7 +384,7 @@ pub fn page_chat_messages(
     layout::page("Chat", node_id, body)
 }
 
-pub fn page_404(call: &str) -> Markup {
+pub(crate) fn page_404(call: &str) -> Markup {
     let body = html! {
         h2 { "404 Not Found" }
         p { "Page not found." }

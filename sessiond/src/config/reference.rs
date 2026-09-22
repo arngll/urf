@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-pub const REFERENCE: &str = include_str!("../../docs/config.md");
+pub(crate) const REFERENCE: &str = include_str!("../../docs/config.md");
 
 /// The fenced `kdl` examples in the reference, those whose fence is
 /// tagged `tag` (`kdl usrv`), or every one of them for an empty tag.
@@ -8,7 +8,7 @@ pub fn examples(tag: &str) -> Vec<String> {
     fenced(REFERENCE, tag)
 }
 
-pub fn fenced(markdown: &str, tag: &str) -> Vec<String> {
+pub(crate) fn fenced(markdown: &str, tag: &str) -> Vec<String> {
     tagged(markdown)
         .into_iter()
         .filter(|(fence, _)| tag.is_empty() || fence == tag)
@@ -16,7 +16,7 @@ pub fn fenced(markdown: &str, tag: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn tagged(markdown: &str) -> Vec<(String, String)> {
+pub(crate) fn tagged(markdown: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut open: Option<(String, String)> = None;
     for line in markdown.lines() {

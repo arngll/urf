@@ -34,5 +34,5 @@
 
 pub mod frame;
 pub mod framing;
-pub mod handshake;
+pub(crate) mod handshake;
 pub mod session;

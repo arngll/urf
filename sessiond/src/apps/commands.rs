@@ -59,7 +59,7 @@ pub(crate) fn call_placed(placed: &Placed) -> String {
     format!("{} ({}{port})", placed.called, placed.protocol)
 }
 
-pub fn cmd_info(
+pub(crate) fn cmd_info(
     node_id: &station::Id,
     alias: Option<&crate::types::netrom::Alias>,
     info_msg: &str,
@@ -87,11 +87,11 @@ fn store_to_mheard_entry(entry: crate::types::mheard::Entry) -> MheardEntry {
     }
 }
 
-pub fn cmd_mheard(mheard: &mheard_store::Handle) -> Vec<MheardEntry> {
+pub(crate) fn cmd_mheard(mheard: &mheard_store::Handle) -> Vec<MheardEntry> {
     mheard.all_entries().unwrap_or_default().into_iter().map(store_to_mheard_entry).collect()
 }
 
-pub fn cmd_mheard_ext(
+pub(crate) fn cmd_mheard_ext(
     mheard: &mheard_store::Handle,
     port_filter: Option<&str>,
 ) -> Vec<MheardEntry> {
@@ -102,7 +102,7 @@ pub fn cmd_mheard_ext(
         .collect()
 }
 
-pub fn cmd_wp(
+pub(crate) fn cmd_wp(
     wp: &crate::store::wp::Handle,
     query: &str,
 ) -> Result<WpResult, crate::apps::command::error::WpDisabled> {
@@ -137,17 +137,17 @@ pub fn cmd_wp(
     }))
 }
 
-pub fn cmd_stats(uptime: SignedDuration, sessions: &SessionsView) -> StatsData {
+pub(crate) fn cmd_stats(uptime: SignedDuration, sessions: &SessionsView) -> StatsData {
     StatsData { system: SystemStats { uptime, sessions: sessions.len() } }
 }
 
 /// Query active user session data.
-pub fn query_users(sessions: &SessionsView) -> crate::apps::command::UsersData {
+pub(crate) fn query_users(sessions: &SessionsView) -> crate::apps::command::UsersData {
     crate::apps::command::UsersData { sessions: build_user_entries(sessions) }
 }
 
 /// DUMP command -- returns a diagnostic dump of node state.
-pub fn cmd_dump(
+pub(crate) fn cmd_dump(
     node_id: &station::Id,
     alias: Option<&crate::types::netrom::Alias>,
     monitor_log: &crate::core::monitor::MonitorLog,
@@ -173,12 +173,12 @@ pub fn cmd_dump(
     }
 }
 
-pub fn cmd_version() -> String {
+pub(crate) fn cmd_version() -> String {
     format!("noded {}\n", env!("CARGO_PKG_VERSION"))
 }
 
 /// DATE command -- returns the current UTC date and time as a formatted string.
-pub fn cmd_date() -> String {
+pub(crate) fn cmd_date() -> String {
     jiff::Timestamp::now()
         .to_zoned(jiff::tz::TimeZone::UTC)
         .strftime("%d %b %Y %H:%M:%S UTC")
@@ -186,7 +186,7 @@ pub fn cmd_date() -> String {
 }
 
 /// LINKED command -- returns linked (gateway) session entries.
-pub fn cmd_linked(sessions: &SessionsView) -> Vec<LinkedEntry> {
+pub(crate) fn cmd_linked(sessions: &SessionsView) -> Vec<LinkedEntry> {
     sessions
         .snapshot()
         .iter()
@@ -201,14 +201,17 @@ fn node_name(dest: &crate::types::netrom::routing::Destination) -> NodeName {
     NodeName { alias: dest.alias.clone(), station: dest.station.clone() }
 }
 
-pub fn cmd_nodes(tables: &crate::types::netrom::routing::Tables) -> NodesData {
+pub(crate) fn cmd_nodes(tables: &crate::types::netrom::routing::Tables) -> NodesData {
     let mut nodes: Vec<NodeName> = tables.destinations.iter().map(node_name).collect();
     nodes.sort_by_key(ToString::to_string);
     nodes.dedup();
     NodesData { nodes }
 }
 
-pub fn cmd_node(tables: &crate::types::netrom::routing::Tables, name: &str) -> Option<NodeRoutes> {
+pub(crate) fn cmd_node(
+    tables: &crate::types::netrom::routing::Tables,
+    name: &str,
+) -> Option<NodeRoutes> {
     let named = |dest: &crate::types::netrom::routing::Destination| {
         dest.station.to_string().eq_ignore_ascii_case(name)
             || dest.alias.as_ref().is_some_and(|alias| alias.as_str().eq_ignore_ascii_case(name))
@@ -219,7 +222,7 @@ pub fn cmd_node(tables: &crate::types::netrom::routing::Tables, name: &str) -> O
     Some(NodeRoutes { node, routes })
 }
 
-pub fn cmd_routes(tables: &crate::types::netrom::routing::Tables) -> RoutesData {
+pub(crate) fn cmd_routes(tables: &crate::types::netrom::routing::Tables) -> RoutesData {
     let mut neighbors: Vec<NeighborEntry> = tables
         .neighbors
         .iter()
@@ -241,20 +244,23 @@ pub fn cmd_routes(tables: &crate::types::netrom::routing::Tables) -> RoutesData 
     RoutesData { neighbors }
 }
 
-pub fn cmd_links(status: &crate::core::transport::Status, now: jiff::Timestamp) -> LinksData {
+pub(crate) fn cmd_links(
+    status: &crate::core::transport::Status,
+    now: jiff::Timestamp,
+) -> LinksData {
     let mut circuits = status.circuits.clone();
     circuits.sort_by_key(|c| c.circuit);
     LinksData { now, circuits }
 }
 
 /// Returns the node-global CTEXT.
-pub fn cmd_ctext(cfg: &station::Config) -> NodeCtext {
+pub(crate) fn cmd_ctext(cfg: &station::Config) -> NodeCtext {
     let ctext = if cfg.station.ctext.is_empty() { None } else { Some(cfg.station.ctext.clone()) };
     NodeCtext { ctext }
 }
 
 /// FWDSTAT command — returns HADR forwarding statistics.
-pub fn cmd_fwdstat(cfg: &station::Config, hadr: &crate::store::hadr::Handle) -> FwdStatData {
+pub(crate) fn cmd_fwdstat(cfg: &station::Config, hadr: &crate::store::hadr::Handle) -> FwdStatData {
     let mut destinations = hadr.destinations().unwrap_or_else(|e| {
         log::error!("HADR destinations error: {e}");
         Vec::new()

@@ -27,8 +27,8 @@ mod abtp;
 pub(crate) mod chat;
 pub(crate) mod convers;
 mod fbb_relay;
-pub mod gateway;
-pub mod line;
+pub(crate) mod gateway;
+pub(crate) mod line;
 mod spawn;
 
 use std::collections::HashMap;
@@ -55,7 +55,7 @@ use async_trait::async_trait;
 
 /// Which mode to transition to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Next {
+pub(crate) enum Next {
     /// Interactive node command mode.
     Node,
     /// Bulletin board system.
@@ -98,7 +98,7 @@ impl From<&Next> for crate::core::sessions::Doing {
 /// modes (Node, BBS, Chat) have a `Kind`; ephemeral modes
 /// (Gateway, FBB) are never cached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Kind {
+pub(crate) enum Kind {
     /// Node command mode.
     Node,
     /// BBS mode.
@@ -112,7 +112,7 @@ pub enum Kind {
 impl Next {
     /// Return the cache key if this mode is resumable, or `None`
     /// for ephemeral modes.
-    pub fn kind(&self) -> Option<Kind> {
+    pub(crate) fn kind(&self) -> Option<Kind> {
         match self {
             Self::Node => Some(Kind::Node),
             Self::Bbs => Some(Kind::Bbs),
@@ -135,7 +135,7 @@ impl Next {
 /// the future `run` returns, the cost of dyn compatibility, while
 /// `suspend` is synchronous and free.
 #[async_trait]
-pub trait Mode: Send {
+pub(crate) trait Mode: Send {
     /// Run this mode until it decides to transition.
     ///
     /// Returns `Some(next)` to switch modes, or `None` to disconnect.
@@ -160,7 +160,7 @@ pub trait Mode: Send {
 /// Produced by [`Cache::get_or_create`] when no [`AppModes`] factory
 /// is registered for a kind, or the factory declines, or a machinery
 /// mode fails to construct (e.g., a refused connect).
-pub struct ErrorStub {
+pub(crate) struct ErrorStub {
     /// The error message to send to the user.
     message: String,
     /// The mode to transition to after emitting the message, or
@@ -171,7 +171,7 @@ pub struct ErrorStub {
 impl ErrorStub {
     /// Create an error stub that will emit `message` and return
     /// `fallback`.
-    pub fn new(message: String, fallback: Option<Next>) -> Self {
+    pub(crate) fn new(message: String, fallback: Option<Next>) -> Self {
         Self { message, fallback }
     }
 }
@@ -189,7 +189,7 @@ impl Mode for ErrorStub {
 // ── Application mode registry ────────────────────────────────────
 
 /// The boxed future returned by an [`AppModeFactory`].
-pub type AppModeFuture = Pin<Box<dyn Future<Output = Option<Box<dyn Mode>>> + Send>>;
+pub(crate) type AppModeFuture = Pin<Box<dyn Future<Output = Option<Box<dyn Mode>>> + Send>>;
 
 /// A factory for an application-owned resumable mode.
 ///
@@ -197,7 +197,7 @@ pub type AppModeFuture = Pin<Box<dyn Future<Output = Option<Box<dyn Mode>>> + Se
 /// mode, or `None` when the application declines (e.g. a chat login
 /// rejected by the engine).  Construction may be async (channel
 /// setup, engine login).
-pub type AppModeFactory = Box<dyn Fn(&State) -> AppModeFuture + Send + Sync>;
+pub(crate) type AppModeFactory = Box<dyn Fn(&State) -> AppModeFuture + Send + Sync>;
 
 /// Registry of application mode factories, keyed by [`Kind`].
 ///
@@ -216,12 +216,12 @@ pub struct AppModes {
 
 impl AppModes {
     /// Create an empty registry.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// Register the factory for `kind`, replacing any previous one.
-    pub fn register(&mut self, kind: Kind, factory: AppModeFactory) {
+    pub(crate) fn register(&mut self, kind: Kind, factory: AppModeFactory) {
         self.factories.insert(kind, factory);
     }
 
@@ -229,7 +229,7 @@ impl AppModes {
     ///
     /// Returns `None` when no factory is registered or the factory
     /// declines; both surface as an [`ErrorStub`] in the session.
-    pub async fn create(&self, kind: Kind, state: &State) -> Option<Box<dyn Mode>> {
+    pub(crate) async fn create(&self, kind: Kind, state: &State) -> Option<Box<dyn Mode>> {
         self.factories.get(&kind)?(state).await
     }
 }
@@ -319,17 +319,19 @@ async fn wait_for_interrupt(tty: &mut Tty, typed: &mut Vec<u8>) {
 
 impl Maker {
     /// The station this makes modes for.
-    pub fn station(&self) -> &StationView {
+    pub(crate) fn station(&self) -> &StationView {
         &self.station
     }
 
     /// The engine handles the modes are made over.
+    #[cfg(test)]
     pub fn engine(&self) -> &EngineHandles {
         &self.engine
     }
 
     /// Create a `Maker` from daemon-side sub-structs.
-    pub fn new(station: StationView, engine: EngineHandles) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(station: StationView, engine: EngineHandles) -> Self {
         Self { station, engine, mail: None }
     }
 
@@ -344,7 +346,12 @@ impl Maker {
     /// caller's session, and spawns a bridge task between the adapter and
     /// the mode's event/command channels.  Returns an [`ErrorStub`]
     /// if the call fails.
-    pub async fn gateway(&self, endpoint: Endpoint, state: &State, tty: &mut Tty) -> Box<dyn Mode> {
+    pub(crate) async fn gateway(
+        &self,
+        endpoint: Endpoint,
+        state: &State,
+        tty: &mut Tty,
+    ) -> Box<dyn Mode> {
         self.place_call(endpoint, state.session_key(), tty).await
     }
 
@@ -408,7 +415,7 @@ impl Maker {
     /// welcome has already sent ours and the BBS has read theirs, so
     /// the exchange is over and what remains is the proposal loop
     /// (usrv-227).
-    pub fn fbb_relay(&self, ours: SidFlags, theirs: SidFlags) -> Box<dyn Mode> {
+    pub(crate) fn fbb_relay(&self, ours: SidFlags, theirs: SidFlags) -> Box<dyn Mode> {
         match &self.mail {
             Some(mail) => Box::new(fbb_relay::FbbRelayMode::new(mail.clone(), ours, theirs)),
             None => {
@@ -418,11 +425,14 @@ impl Maker {
     }
 
     /// Construct a Spawn mode for an external command.
-    pub fn spawn(&self, service: &Arc<config::services::SpawnServiceConfig>) -> Box<dyn Mode> {
+    pub(crate) fn spawn(
+        &self,
+        service: &Arc<config::services::SpawnServiceConfig>,
+    ) -> Box<dyn Mode> {
         Box::new(spawn::SpawnMode::new(service.clone()))
     }
 
-    pub async fn abtp(&self, state: &State) -> Box<dyn Mode> {
+    pub(crate) async fn abtp(&self, state: &State) -> Box<dyn Mode> {
         let Some(mail) = &self.mail else {
             log::warn!("ABTP from {}: mail is not configured here", state.id);
             return Box::new(ErrorStub::new(String::new(), None));
@@ -451,7 +461,7 @@ impl Maker {
 /// each time, stored in a separate slot, and overwritten on the next
 /// ephemeral creation.
 #[derive(Default)]
-pub struct Cache {
+pub(crate) struct Cache {
     /// Cached resumable modes, keyed by [`Kind`].
     cached: HashMap<Kind, Box<dyn Mode>>,
     /// Slot for the current ephemeral mode.  Overwritten on each
@@ -461,7 +471,7 @@ pub struct Cache {
 
 impl Cache {
     /// Create an empty mode cache.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
@@ -481,7 +491,7 @@ impl Cache {
     ///
     /// Async because some factories (chat, gateway) perform async
     /// setup (channel creation, L4 connect).
-    pub async fn get_or_create(
+    pub(crate) async fn get_or_create(
         &mut self,
         next: &Next,
         maker: &Maker,

@@ -42,14 +42,18 @@ type Job = Box<dyn FnOnce(&Connection) + Send>;
 /// Dropping every clone of a `DbActor` closes the channel and causes the
 /// actor thread to exit.
 #[derive(Clone)]
-pub struct DbActor {
+pub(crate) struct DbActor {
     tx: SyncSender<Job>,
 }
 
 impl DbActor {
     /// Open a SQLite database at `path`, apply standard pragmas and the
     /// given schema, then spawn the actor thread.
-    pub fn open(path: &Path, schema: &'static str, thread_name: &str) -> Result<Self, StoreError> {
+    pub(crate) fn open(
+        path: &Path,
+        schema: &'static str,
+        thread_name: &str,
+    ) -> Result<Self, StoreError> {
         let conn = Connection::open(path)?;
         conn.execute_batch(PRAGMAS)?;
         conn.execute_batch(schema)?;
@@ -69,7 +73,7 @@ impl DbActor {
     ///
     /// Blocks the calling thread until the actor executes the closure and
     /// sends the result back through a bounded(1) reply channel.
-    pub fn call<T, E>(
+    pub(crate) fn call<T, E>(
         &self,
         f: impl FnOnce(&Connection) -> Result<T, E> + Send + 'static,
     ) -> Result<T, StoreError>

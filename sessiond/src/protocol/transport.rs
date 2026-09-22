@@ -83,7 +83,7 @@ pub struct Close {
 }
 
 impl Close {
-    pub fn normal() -> Self {
+    pub(crate) fn normal() -> Self {
         Self { reason: Reason::Normal, detail: String::new() }
     }
 }
@@ -128,7 +128,7 @@ pub struct Sender {
 }
 
 impl Sender {
-    pub fn new(tx: mpsc::Sender<Bytes>, closed: CancellationToken) -> Self {
+    pub(crate) fn new(tx: mpsc::Sender<Bytes>, closed: CancellationToken) -> Self {
         Self { tx, closed }
     }
 
@@ -146,13 +146,13 @@ impl Sender {
     }
 
     /// Tear down the connection.
-    pub fn disconnect(&self) {
+    pub(crate) fn disconnect(&self) {
         self.closed.cancel();
     }
 }
 
 #[async_trait::async_trait]
-pub trait Reader: Send + Sync {
+pub(crate) trait Reader: Send + Sync {
     /// Receive data from the wire (transport → session).
     ///
     /// Returns `Ok(Received::Data)` when data arrives,
@@ -171,7 +171,7 @@ pub struct Circuit {
 }
 
 impl Circuit {
-    pub fn new(sender: Sender, reader: Box<dyn Reader>) -> Self {
+    pub(crate) fn new(sender: Sender, reader: Box<dyn Reader>) -> Self {
         Self { sender, reader }
     }
 
@@ -191,12 +191,12 @@ impl Circuit {
         self.sender.clone()
     }
 
-    pub fn split(self) -> (Sender, Box<dyn Reader>) {
+    pub(crate) fn split(self) -> (Sender, Box<dyn Reader>) {
         (self.sender, self.reader)
     }
 }
 
-pub fn pump<IO>(circuit: Circuit, io: IO)
+pub(crate) fn pump<IO>(circuit: Circuit, io: IO)
 where
     IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
 {
@@ -256,7 +256,7 @@ pub fn pair(capacity: usize) -> (Circuit, Circuit) {
 }
 
 /// The reading half of an in-memory circuit; see [`pair`].
-pub struct ChannelReader {
+pub(crate) struct ChannelReader {
     rx: mpsc::Receiver<Bytes>,
     closed: CancellationToken,
 }
@@ -280,7 +280,7 @@ impl Reader for ChannelReader {
 /// terminator, which is any byte in `ends`; what follows the last
 /// terminator stays for the next read.  An empty line says nothing
 /// and is not given up, so CR LF ends one line, not two.
-pub fn lines(held: &mut Vec<u8>, ends: &[u8]) -> Vec<Vec<u8>> {
+pub(crate) fn lines(held: &mut Vec<u8>, ends: &[u8]) -> Vec<Vec<u8>> {
     let mut whole = Vec::new();
     while let Some(end) = held.iter().position(|b| ends.contains(b)) {
         let line: Vec<u8> = held.drain(..=end).collect();
@@ -302,7 +302,7 @@ pub struct Delimited<E> {
 }
 
 impl<E> Delimited<E> {
-    pub fn new(delimiter: u8, decode: fn(&[u8]) -> Result<Vec<u8>, E>) -> Self {
+    pub(crate) fn new(delimiter: u8, decode: fn(&[u8]) -> Result<Vec<u8>, E>) -> Self {
         Self { delimiter, decode }
     }
 }

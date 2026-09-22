@@ -9,11 +9,11 @@
 //! formatting (output boundary adapter) lives in `crate::apps::format`.
 //! This module owns the core data types that both sides share.
 
-pub mod definitions;
-pub mod error;
-pub mod eval;
-pub mod macros;
-pub mod read;
+pub(crate) mod definitions;
+pub(crate) mod error;
+pub(crate) mod eval;
+pub(crate) mod macros;
+pub(crate) mod read;
 
 use crate::types::netrom::{self, routing};
 use crate::types::{fwd_history, station};
@@ -23,7 +23,7 @@ use jiff::Timestamp;
 
 /// A session entry (for the `USERS` command).
 #[derive(Debug, Clone, PartialEq)]
-pub struct UserEntry {
+pub(crate) struct UserEntry {
     /// Left-hand side session description.
     pub local: String,
     pub placed: Option<String>,
@@ -33,7 +33,7 @@ pub struct UserEntry {
 
 /// Node information (for the `INFO` command).
 #[derive(Debug, Clone, PartialEq)]
-pub struct InfoData {
+pub(crate) struct InfoData {
     /// Node station identity.
     pub node_id: station::Id,
     /// Node alias.
@@ -46,7 +46,7 @@ pub struct InfoData {
 
 /// A heard-station entry (for the `MHEARD` family).
 #[derive(Debug, Clone, PartialEq)]
-pub struct MheardEntry {
+pub(crate) struct MheardEntry {
     /// Source station identity.
     pub id: station::Id,
     /// Port number the station was heard on.
@@ -68,24 +68,24 @@ pub struct MheardEntry {
 /// The MHEARD list with the moment it is shown at, so the ages are
 /// the display's to compute.
 #[derive(Debug, Clone, PartialEq)]
-pub struct MheardDisplay {
+pub(crate) struct MheardDisplay {
     pub entries: Vec<MheardEntry>,
     pub now: Timestamp,
 }
 
 impl MheardEntry {
-    pub fn port(&self) -> &str {
+    pub(crate) fn port(&self) -> &str {
         self.port.as_deref().unwrap_or("-")
     }
 
-    pub fn heard_at(&self, tz: &jiff::tz::TimeZone) -> String {
+    pub(crate) fn heard_at(&self, tz: &jiff::tz::TimeZone) -> String {
         self.last_heard.to_zoned(tz.clone()).strftime("%Y-%m-%d %H:%M:%S").to_string()
     }
 }
 
 /// A linked (gateway) session entry (for the `LINKED` command).
 #[derive(Debug, Clone, PartialEq)]
-pub struct LinkedEntry {
+pub(crate) struct LinkedEntry {
     /// User station identity.
     pub user: station::Id,
     /// Local identity for this session.
@@ -94,7 +94,7 @@ pub struct LinkedEntry {
 
 /// White Pages lookup result (for the `WP` command).
 #[derive(Debug, Clone, PartialEq)]
-pub enum WpResult {
+pub(crate) enum WpResult {
     /// WP database summary (no callsign queried).
     Summary { record_count: usize },
     /// Record found.
@@ -105,7 +105,7 @@ pub enum WpResult {
 
 /// A White Pages record.
 #[derive(Debug, Clone, PartialEq)]
-pub struct WpRecord {
+pub(crate) struct WpRecord {
     /// Station identity.
     pub id: station::Id,
     /// WP record type.
@@ -124,7 +124,7 @@ pub struct WpRecord {
 
 /// APRS status data (for the `APRS` command).
 #[derive(Debug, Clone, PartialEq)]
-pub struct AprsData {
+pub(crate) struct AprsData {
     /// Number of tracked stations.
     pub station_count: usize,
     /// Number of pending messages.
@@ -135,7 +135,7 @@ pub struct AprsData {
 
 /// An APRS station entry.
 #[derive(Debug, Clone, PartialEq)]
-pub struct AprsStation {
+pub(crate) struct AprsStation {
     /// Station identity.
     pub id: station::Id,
     /// Position (latitude, longitude), if known.
@@ -149,14 +149,14 @@ pub struct AprsStation {
 
 /// System and per-port statistics (for the `STATS` command).
 #[derive(Debug, Clone, PartialEq)]
-pub struct StatsData {
+pub(crate) struct StatsData {
     /// System-level statistics.
     pub system: SystemStats,
 }
 
 /// System-wide statistics.
 #[derive(Debug, Clone, PartialEq)]
-pub struct SystemStats {
+pub(crate) struct SystemStats {
     /// Station uptime.
     pub uptime: jiff::SignedDuration,
     /// Number of active sessions.
@@ -165,7 +165,7 @@ pub struct SystemStats {
 
 /// Node state diagnostic dump (for the `DUMP` command).
 #[derive(Debug, Clone, PartialEq)]
-pub struct DumpData {
+pub(crate) struct DumpData {
     /// Node station identity.
     pub node_id: station::Id,
     /// Node alias.
@@ -182,7 +182,7 @@ pub struct DumpData {
 
 /// A session summary in a diagnostic dump.
 #[derive(Debug, Clone, PartialEq)]
-pub struct DumpSessionEntry {
+pub(crate) struct DumpSessionEntry {
     /// User station identity.
     pub user: station::Id,
     /// Local identity.
@@ -190,7 +190,7 @@ pub struct DumpSessionEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NodeName {
+pub(crate) struct NodeName {
     pub alias: Option<netrom::Alias>,
     pub station: station::Id,
 }
@@ -205,50 +205,50 @@ impl std::fmt::Display for NodeName {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NodesData {
+pub(crate) struct NodesData {
     pub nodes: Vec<NodeName>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NodeRoutes {
+pub(crate) struct NodeRoutes {
     pub node: NodeName,
     pub routes: Vec<routing::Destination>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NeighborEntry {
+pub(crate) struct NeighborEntry {
     pub neighbor: routing::Neighbor,
     pub nodes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoutesData {
+pub(crate) struct RoutesData {
     pub neighbors: Vec<NeighborEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LinksData {
+pub(crate) struct LinksData {
     pub now: Timestamp,
     pub circuits: Vec<crate::core::transport::CircuitStatus>,
 }
 
 /// Node-global CTEXT.
 #[derive(Debug, Clone, PartialEq)]
-pub struct NodeCtext {
+pub(crate) struct NodeCtext {
     /// The CTEXT string (`None` if not set).
     pub ctext: Option<String>,
 }
 
 /// Users query result (for the `USERS` command).
 #[derive(Debug, Clone, PartialEq)]
-pub struct UsersData {
+pub(crate) struct UsersData {
     /// Active session entries.
     pub sessions: Vec<UserEntry>,
 }
 
 /// HADR forwarding statistics (for the `FWDSTAT` command).
 #[derive(Debug, Clone)]
-pub struct FwdStatData {
+pub(crate) struct FwdStatData {
     /// Whether AutoFWD is enabled in the node configuration.
     pub enabled: bool,
     /// Per-destination forwarding histories.
@@ -257,7 +257,7 @@ pub struct FwdStatData {
 
 /// Wrapper for extended MHeard display, with display options.
 #[derive(Debug, Clone)]
-pub struct MheardExtDisplay {
+pub(crate) struct MheardExtDisplay {
     /// The MHeard entries to format.
     pub entries: Vec<MheardEntry>,
     /// Timezone for display.

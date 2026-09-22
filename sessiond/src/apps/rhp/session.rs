@@ -11,7 +11,7 @@ use crate::types::station;
 use super::types::{CONNECTED, RhpResponse};
 
 /// State of an individual RHP session.
-pub struct RhpSession {
+pub(crate) struct RhpSession {
     pub sender: Sender,
     pub local: station::Id,
     pub remote: station::Id,
@@ -20,18 +20,23 @@ pub struct RhpSession {
 }
 
 /// Manages RHP sessions for a single WebSocket client.
-pub struct RhpConnection {
+pub(crate) struct RhpConnection {
     sessions: HashMap<u32, RhpSession>,
     next_handle: u32,
 }
 
 impl RhpConnection {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { sessions: HashMap::new(), next_handle: 1 }
     }
 
     /// Allocate a new session handle and register the session.
-    pub fn open_session(&mut self, sender: Sender, local: station::Id, remote: station::Id) -> u32 {
+    pub(crate) fn open_session(
+        &mut self,
+        sender: Sender,
+        local: station::Id,
+        remote: station::Id,
+    ) -> u32 {
         let handle = self.next_handle;
         self.next_handle += 1;
 
@@ -40,26 +45,27 @@ impl RhpConnection {
         handle
     }
 
-    pub fn is_open(&self, local: &station::Id, remote: &station::Id) -> bool {
+    pub(crate) fn is_open(&self, local: &station::Id, remote: &station::Id) -> bool {
         self.sessions.values().any(|s| s.local == *local && s.remote == *remote)
     }
 
     /// Look up a session by handle.
-    pub fn get_session(&self, handle: u32) -> Option<&RhpSession> {
+    pub(crate) fn get_session(&self, handle: u32) -> Option<&RhpSession> {
         self.sessions.get(&handle)
     }
 
     /// Remove a session by handle.
-    pub fn remove_session(&mut self, handle: u32) -> Option<RhpSession> {
+    pub(crate) fn remove_session(&mut self, handle: u32) -> Option<RhpSession> {
         self.sessions.remove(&handle)
     }
 
     /// All active handles.
-    pub fn handles(&self) -> Vec<u32> {
+    #[cfg(test)]
+    pub(crate) fn handles(&self) -> Vec<u32> {
         self.sessions.keys().copied().collect()
     }
 
-    pub fn event(&mut self, handle: u32, event: SessionEvent) -> Vec<RhpResponse> {
+    pub(crate) fn event(&mut self, handle: u32, event: SessionEvent) -> Vec<RhpResponse> {
         let Some(session) = self.sessions.get_mut(&handle) else {
             return Vec::new();
         };
@@ -87,7 +93,7 @@ impl RhpConnection {
     }
 
     /// Disconnect every active session's circuit.
-    pub fn disconnect_all(&self) {
+    pub(crate) fn disconnect_all(&self) {
         for s in self.sessions.values() {
             s.sender.disconnect();
         }

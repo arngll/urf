@@ -19,10 +19,10 @@ use crate::protocol::transport::{Circuit, Received};
 use crate::types::abtp::{Key, Password};
 use crate::types::station;
 
-pub const ANSWER_WAIT: Duration = Duration::from_secs(300);
+pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(300);
 
 #[allow(clippy::too_many_arguments)]
-pub async fn run_abtp_session(
+pub(crate) async fn run_abtp_session(
     connector: Arc<dyn Connector>,
     fwd: ForwardHandle,
     remote: station::Id,

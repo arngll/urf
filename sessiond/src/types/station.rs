@@ -153,11 +153,11 @@ pub enum Ssid {
 
 impl Ssid {
     /// Return the numeric value of this SSID.
-    pub fn as_u8(self) -> u8 {
+    pub(crate) fn as_u8(self) -> u8 {
         self.into()
     }
 
-    pub fn flipped(self) -> Self {
+    pub(crate) fn flipped(self) -> Self {
         match self {
             Self::S0 => Self::S15,
             Self::S1 => Self::S14,
@@ -252,7 +252,7 @@ impl Id {
         self.ssid
     }
 
-    pub fn with_ssid(&self, ssid: Ssid) -> Self {
+    pub(crate) fn with_ssid(&self, ssid: Ssid) -> Self {
         Self { call: self.call.clone(), ssid }
     }
 }
@@ -550,6 +550,7 @@ pub struct Config {
 }
 
 impl Config {
+    #[cfg(test)]
     pub fn new(station: StationConfig) -> Self {
         Self {
             station,

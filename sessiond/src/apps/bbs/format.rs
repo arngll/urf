@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use super::{KillResult, Read, SendResult};
 
 /// Format a read message (header + body) as text.
-pub fn format_message(read: &Read) -> String {
+pub(crate) fn format_message(read: &Read) -> String {
     let content = match read {
         Read::Message(content) => content,
         Read::NotFound => return "Message not found.\n".into(),
@@ -53,7 +53,7 @@ pub fn format_message(read: &Read) -> String {
 }
 
 /// Format the result of a send operation.
-pub fn format_send_result(result: &SendResult) -> String {
+pub(crate) fn format_send_result(result: &SendResult) -> String {
     match result {
         SendResult::Saved(id) => format!("Message {id} saved.\n"),
         SendResult::Held(id) => format!("Message {id} held for review.\n"),
@@ -62,7 +62,7 @@ pub fn format_send_result(result: &SendResult) -> String {
 }
 
 /// Format the result of a kill operation.
-pub fn format_kill_result(result: &KillResult) -> String {
+pub(crate) fn format_kill_result(result: &KillResult) -> String {
     match result {
         KillResult::Killed(id) => format!("Message {id} killed.\n"),
         KillResult::NotYours => "Not authorized to kill this message.\n".to_owned(),
@@ -70,7 +70,7 @@ pub fn format_kill_result(result: &KillResult) -> String {
 }
 
 /// Format a user profile for display.
-pub fn format_profile(p: &user::Profile) -> String {
+pub(crate) fn format_profile(p: &user::Profile) -> String {
     format!(
         "Call: {}\nName: {}\nHomeBBS: {}\nQTH: {}\nZIP: {}\n",
         p.call,
@@ -81,7 +81,7 @@ pub fn format_profile(p: &user::Profile) -> String {
     )
 }
 
-pub fn format_known(found: &[super::controller::Known]) -> String {
+pub(crate) fn format_known(found: &[super::controller::Known]) -> String {
     let said = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
     let mut out =
         String::from("Callsign   Name             Home BBS         QTH              Zip\n");

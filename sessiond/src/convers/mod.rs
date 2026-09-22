@@ -4,10 +4,9 @@
 //!
 //! Design: [convers](/docs/design/convers.md)
 
-pub mod engine;
-pub mod protocol;
-pub mod types;
+pub(crate) mod engine;
+pub(crate) mod protocol;
+pub(crate) mod types;
 
-pub use engine::Conference;
-pub use protocol::{Channel, Host, User};
-pub use types::{DEFAULT, Id, Member, Say};
+pub(crate) use engine::Conference;
+pub(crate) use types::{Id, Say};

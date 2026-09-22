@@ -83,7 +83,7 @@ const PAGE_SIZE: usize = 35;
 ///
 /// Returns a `Router` with all WebMail routes. The caller should mount this
 /// at the appropriate path prefix.
-pub fn router(http_state: crate::apps::http::HttpState) -> Router {
+pub(crate) fn router(http_state: crate::apps::http::HttpState) -> Router {
     routes(WebMailState {
         node_id: http_state.station.my_id.to_string(),
         data_dir: http_state.station.config.storage.data_dir.clone(),

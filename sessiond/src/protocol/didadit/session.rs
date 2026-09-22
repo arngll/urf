@@ -36,7 +36,7 @@ const DEFAULT_BLOCK_SIZE: u32 = 256;
 
 /// DIDADIT session state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
+pub(crate) enum State {
     /// Waiting for handshake exchange.
     AwaitHandshake,
     /// Handshake complete; receiver waits for INFO block.
@@ -55,7 +55,7 @@ pub enum State {
 
 /// Whether this end is sending or receiving the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Role {
+pub(crate) enum Role {
     /// We are sending a file to the remote.
     Sender,
     /// We are receiving a file from the remote.
@@ -64,7 +64,7 @@ pub enum Role {
 
 /// An action the session wants the caller to perform.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Action {
+pub(crate) enum Action {
     /// Send raw bytes to the remote (SLIP-encoded block or handshake text).
     Send(Vec<u8>),
     /// Deliver received file data at the given offset.
@@ -93,7 +93,7 @@ pub enum Action {
 /// [`provide_data`]: DidaditSession::provide_data
 /// [`drain_actions`]: DidaditSession::drain_actions
 #[derive(Debug)]
-pub struct DidaditSession {
+pub(crate) struct DidaditSession {
     state: State,
     role: Role,
     info: Option<InfoFields>,
@@ -121,7 +121,7 @@ impl DidaditSession {
     /// The caller should call [`on_connected`] to initiate the handshake.
     ///
     /// [`on_connected`]: DidaditSession::on_connected
-    pub fn new_sender(info: InfoFields) -> Self {
+    pub(crate) fn new_sender(info: InfoFields) -> Self {
         Self {
             state: State::AwaitHandshake,
             role: Role::Sender,
@@ -140,7 +140,7 @@ impl DidaditSession {
     /// Create a new receiver session.
     ///
     /// The session waits for the sender's handshake initiation.
-    pub fn new_receiver() -> Self {
+    pub(crate) fn new_receiver() -> Self {
         Self {
             state: State::AwaitHandshake,
             role: Role::Receiver,
@@ -160,14 +160,14 @@ impl DidaditSession {
     ///
     /// For a sender, this transmits the `\n#DIDADIT#\n` handshake.
     /// For a receiver, this is a no-op (we wait for the sender).
-    pub fn on_connected(&mut self) {
+    pub(crate) fn on_connected(&mut self) {
         if self.role == Role::Sender {
             self.actions.push(Action::Send(HANDSHAKE_INIT.to_vec()));
         }
     }
 
     /// Feed raw bytes received from the transport layer.
-    pub fn receive_bytes(&mut self, data: &[u8]) {
+    pub(crate) fn receive_bytes(&mut self, data: &[u8]) {
         match self.state {
             State::AwaitHandshake => self.receive_handshake(data),
             State::Complete | State::Failed => {}
@@ -176,7 +176,7 @@ impl DidaditSession {
     }
 
     /// Provide file data that was previously requested via [`Action::NeedData`].
-    pub fn provide_data(&mut self, offset: u64, data: &[u8]) {
+    pub(crate) fn provide_data(&mut self, offset: u64, data: &[u8]) {
         if self.state != State::Transferring && self.state != State::AwaitFinAck {
             return;
         }
@@ -187,7 +187,7 @@ impl DidaditSession {
 
     /// Signal that all file data has been provided (sender calls after
     /// the last `provide_data`).
-    pub fn finish_sending(&mut self) {
+    pub(crate) fn finish_sending(&mut self) {
         if self.state != State::Transferring {
             return;
         }
@@ -197,17 +197,18 @@ impl DidaditSession {
     }
 
     /// Current session state.
-    pub fn state(&self) -> State {
+    #[cfg(test)]
+    pub(crate) fn state(&self) -> State {
         self.state
     }
 
     /// File metadata (available after INFO exchange).
-    pub fn info(&self) -> Option<&InfoFields> {
+    pub(crate) fn info(&self) -> Option<&InfoFields> {
         self.info.as_ref()
     }
 
     /// Drain pending actions for the caller to execute.
-    pub fn drain_actions(&mut self) -> Vec<Action> {
+    pub(crate) fn drain_actions(&mut self) -> Vec<Action> {
         std::mem::take(&mut self.actions)
     }
 

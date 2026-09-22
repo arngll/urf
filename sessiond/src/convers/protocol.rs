@@ -9,17 +9,17 @@
 //! command from a user typing `/who`: no terminal sends them.
 
 /// The two bytes that mark a line as a host's, not a user's.
-pub const MARK: [u8; 2] = [0xFF, 0x80];
+pub(crate) const MARK: [u8; 2] = [0xFF, 0x80];
 
 /// How long a name or a host may be on the wire.
-pub const NAMELEN: usize = 10;
+pub(crate) const NAMELEN: usize = 10;
 
 /// A channel, which is a number.
-pub type Channel = u32;
+pub(crate) type Channel = u32;
 
 /// What one host tells another.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Host {
+pub(crate) enum Host {
     /// The greeting: who the peer is.  Only the name is required.
     Hello {
         name: String,
@@ -68,7 +68,7 @@ pub enum Host {
 
 /// What a caller typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum User {
+pub(crate) enum User {
     Help,
     Bye,
     /// `/channel` with nothing asks which; with a word, moves.
@@ -136,7 +136,7 @@ fn split_first(text: &str) -> (&str, Option<&str>) {
 ///
 /// A line beginning `/` is a command; anything else is what they
 /// said, and goes to their channel.
-pub fn user(line: &str) -> User {
+pub(crate) fn user(line: &str) -> User {
     let line = line.trim_end_matches(['\r', '\n']);
     let Some(rest) = line.strip_prefix('/') else {
         return User::Said(line.to_owned());
@@ -167,7 +167,7 @@ pub fn user(line: &str) -> User {
 }
 
 /// Read a line another host sent, if it is one.
-pub fn host(line: &[u8]) -> Option<Host> {
+pub(crate) fn host(line: &[u8]) -> Option<Host> {
     let rest = line.strip_prefix(b"/")?;
     let rest = rest.strip_prefix(&MARK[..])?;
     let text = String::from_utf8_lossy(rest);
@@ -226,7 +226,7 @@ fn after(text: &str, fields: usize) -> &str {
 }
 
 /// A name or host as the wire holds it: uppercase and truncated.
-pub fn named(text: &str) -> String {
+pub(crate) fn named(text: &str) -> String {
     text.chars().take(NAMELEN).collect::<String>()
 }
 
@@ -235,7 +235,7 @@ impl Host {
     ///
     /// Bytes, not text: the mark is 0xFF 0x80, which is no UTF-8, so
     /// a line cannot be built as a `String` and stay itself.
-    pub fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = b"/".to_vec();
         out.extend_from_slice(&MARK);
         out.extend_from_slice(self.body().as_bytes());

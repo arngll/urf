@@ -7,14 +7,14 @@
 use super::protocol::{Channel, Host};
 
 /// Names one caller this host is holding.
-pub type Id = u64;
+pub(crate) type Id = u64;
 
 /// The channel a caller lands on before they move.
-pub const DEFAULT: Channel = 0;
+pub(crate) const DEFAULT: Channel = 0;
 
 /// Someone in the conference, here or at another host.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Member {
+pub(crate) struct Member {
     pub name: String,
     /// The host they are on; ours for a local caller.
     pub host: String,
@@ -25,7 +25,7 @@ pub struct Member {
 
 /// What the conference wants said.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Say {
+pub(crate) enum Say {
     /// To one caller of ours.
     To(Id, String),
     /// To every caller of ours on a channel, except `except`.

@@ -14,7 +14,7 @@ use crate::apps::http::style;
 /// Constructed from `MessageHeader` in the route handlers; this decouples
 /// the page generators from the message store types.
 #[derive(Debug, Clone)]
-pub struct MailHeader {
+pub(crate) struct MailHeader {
     pub id: u32,
     pub msg_type: String,
     pub from: String,
@@ -89,7 +89,7 @@ fn page_with_refresh(title: &str, node_id: &str, body: Markup, auto_refresh: boo
 }
 
 /// Login page with callsign and password fields.
-pub fn page_login(node_id: &str, error: Option<&str>) -> Markup {
+pub(crate) fn page_login(node_id: &str, error: Option<&str>) -> Markup {
     html! {
         (DOCTYPE)
         html {
@@ -127,7 +127,7 @@ pub fn page_login(node_id: &str, error: Option<&str>) -> Markup {
 /// `total` is the total number of pages.
 /// `filter` is the current search/filter string (shown in the UI).
 /// `type_filter` is the current type filter (B/P/T/Mine/toMe/fromMe or empty for all).
-pub fn page_list(
+pub(crate) fn page_list(
     node_id: &str,
     headers: &[MailHeader],
     page_num: u32,
@@ -149,7 +149,7 @@ pub fn page_list(
 ///
 /// Returned as the full page body on initial load, and as an htmx
 /// partial on subsequent requests (swapped into `#message-list`).
-pub fn list_content(
+pub(crate) fn list_content(
     headers: &[MailHeader],
     page_num: u32,
     total: u32,
@@ -242,7 +242,7 @@ pub fn list_content(
 }
 
 /// Message reading page with prev/next navigation links.
-pub fn page_read(
+pub(crate) fn page_read(
     node_id: &str,
     header: &MailHeader,
     body: &str,
@@ -300,7 +300,7 @@ pub fn page_read(
 }
 
 /// Compose / reply page.
-pub fn page_compose(
+pub(crate) fn page_compose(
     node_id: &str,
     to: &str,
     subject: &str,
@@ -341,7 +341,7 @@ pub fn page_compose(
 }
 
 /// Error page.
-pub fn page_error(node_id: &str, msg: &str) -> Markup {
+pub(crate) fn page_error(node_id: &str, msg: &str) -> Markup {
     let body = html! {
         h2 { "Error" }
         p.error { (msg) }

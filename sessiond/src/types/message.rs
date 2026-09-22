@@ -61,7 +61,7 @@ pub enum Type {
 
 impl Type {
     /// Single-character representation for protocol use.
-    pub fn as_char(&self) -> char {
+    pub(crate) fn as_char(&self) -> char {
         match self {
             Type::Personal => 'P',
             Type::Bulletin => 'B',
@@ -70,7 +70,7 @@ impl Type {
     }
 
     /// Parse from a single character.
-    pub fn from_char(c: char) -> Option<Self> {
+    pub(crate) fn from_char(c: char) -> Option<Self> {
         match c.to_ascii_uppercase() {
             'P' => Some(Type::Personal),
             'B' => Some(Type::Bulletin),
@@ -104,7 +104,7 @@ impl<'de> Deserialize<'de> for Type {
 /// Used for BBS protocol display and compatibility.  Priority order
 /// (highest to lowest): K > H > D > F > Y > N.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
+pub(crate) enum Status {
     /// N — unread
     New,
     /// Y — read by recipient
@@ -120,7 +120,7 @@ pub enum Status {
 }
 
 impl Status {
-    pub fn as_char(&self) -> char {
+    pub(crate) fn as_char(&self) -> char {
         match self {
             Status::New => 'N',
             Status::Read => 'Y',
@@ -131,7 +131,7 @@ impl Status {
         }
     }
 
-    pub fn from_char(c: char) -> Option<Self> {
+    pub(crate) fn from_char(c: char) -> Option<Self> {
         match c.to_ascii_uppercase() {
             'N' => Some(Status::New),
             'Y' => Some(Status::Read),
@@ -165,7 +165,7 @@ impl<'de> Deserialize<'de> for Status {
 
 /// A file attachment descriptor stored in the message header.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Attachment {
+pub(crate) struct Attachment {
     /// File name.
     pub name: String,
     /// MIME content type (e.g. "application/octet-stream").
@@ -180,7 +180,7 @@ pub struct Attachment {
 /// than a single overloaded character.  The display status (for BBS protocol
 /// compatibility) is computed by [`Header::status()`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Header {
+pub(crate) struct Header {
     pub id: Id,
     pub msg_type: Type,
     /// Sender callsign.
@@ -216,11 +216,11 @@ pub struct Header {
 }
 
 impl Header {
-    pub fn read(&self) -> bool {
+    pub(crate) fn read(&self) -> bool {
         self.read_at.is_some()
     }
 
-    pub fn readable_by(&self, operator: &station::Callsign, sysop: bool) -> bool {
+    pub(crate) fn readable_by(&self, operator: &station::Callsign, sysop: bool) -> bool {
         sysop
             || self.msg_type == Type::Bulletin
             || self.from.eq_ignore_ascii_case(operator.as_str())
@@ -230,7 +230,7 @@ impl Header {
     /// Compute the display status from the independent boolean attributes.
     ///
     /// Priority order (highest to lowest): K > H > D > F > Y > N.
-    pub fn status(&self) -> Status {
+    pub(crate) fn status(&self) -> Status {
         if self.killed {
             Status::Killed
         } else if self.held {
@@ -252,7 +252,7 @@ impl Header {
 /// composes and stays true as the store changes; or, once a listing
 /// has been shown, those messages themselves.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Selection {
+pub(crate) enum Selection {
     /// Every message the user may see.
     All,
     /// Since the last listing.
@@ -287,7 +287,7 @@ pub enum Selection {
 
 /// Why a message list literal is not one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NotAList(pub String);
+pub(crate) struct NotAList(pub String);
 
 impl fmt::Display for NotAList {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

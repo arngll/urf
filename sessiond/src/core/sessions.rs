@@ -112,7 +112,7 @@ pub struct SessionRecord {
 
 impl SessionRecord {
     /// Create a record for a session of the given origin.
-    pub fn new(user: Id, my_id: Id, origin: Origin) -> Self {
+    pub(crate) fn new(user: Id, my_id: Id, origin: Origin) -> Self {
         Self {
             tell: None,
             user,
@@ -128,12 +128,14 @@ impl SessionRecord {
     }
 
     /// Create a record for an incoming engine link session.
-    pub fn link(user: Id, my_id: Id, connect_time: Option<std::time::Instant>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn link(user: Id, my_id: Id, connect_time: Option<std::time::Instant>) -> Self {
         Self { connect_time, ..Self::new(user, my_id, Origin::Engine(Protocol::Ax25)) }
     }
 
     /// Create a record for an incoming network circuit session.
-    pub fn circuit(user: Id, my_id: Id, remote: Address, protocol: Protocol) -> Self {
+    #[cfg(test)]
+    pub(crate) fn circuit(user: Id, my_id: Id, remote: Address, protocol: Protocol) -> Self {
         Self { remote: Some(remote), ..Self::new(user, my_id, Origin::Engine(protocol)) }
     }
 }
@@ -179,19 +181,19 @@ impl Sessions {
         self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn insert(&self, record: SessionRecord) -> SessionKey {
+    pub(crate) fn insert(&self, record: SessionRecord) -> SessionKey {
         self.write().insert(record)
     }
 
-    pub fn remove(&self, key: SessionKey) -> Option<SessionRecord> {
+    pub(crate) fn remove(&self, key: SessionKey) -> Option<SessionRecord> {
         self.write().remove(key)
     }
 
-    pub fn placed(&self, key: SessionKey, placed: Placed) -> bool {
+    pub(crate) fn placed(&self, key: SessionKey, placed: Placed) -> bool {
         self.write().get_mut(key).map(|record| record.placed = Some(placed)).is_some()
     }
 
-    pub fn call_ended(&self, key: SessionKey, circuit: CircuitId) {
+    pub(crate) fn call_ended(&self, key: SessionKey, circuit: CircuitId) {
         if let Some(record) = self.write().get_mut(key)
             && record.placed.as_ref().is_some_and(|placed| placed.circuit == circuit)
         {
@@ -199,13 +201,13 @@ impl Sessions {
         }
     }
 
-    pub fn doing(&self, key: SessionKey, doing: Doing) {
+    pub(crate) fn doing(&self, key: SessionKey, doing: Doing) {
         if let Some(record) = self.write().get_mut(key) {
             record.doing = Some(doing);
         }
     }
 
-    pub fn tell_through(&self, key: SessionKey, tell: Arc<dyn Tell>) {
+    pub(crate) fn tell_through(&self, key: SessionKey, tell: Arc<dyn Tell>) {
         if let Some(record) = self.write().get_mut(key) {
             record.tell = Some(tell);
         }
@@ -232,7 +234,7 @@ impl SessionsView {
     }
 
     /// Build a display snapshot of all sessions.
-    pub fn snapshot(&self) -> Vec<SessionDisplayEntry> {
+    pub(crate) fn snapshot(&self) -> Vec<SessionDisplayEntry> {
         self.read()
             .iter()
             .map(|(key, record)| SessionDisplayEntry { key, record: record.clone() })
@@ -240,20 +242,21 @@ impl SessionsView {
     }
 
     /// Number of registered sessions.
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.read().len()
     }
 
     /// Whether no sessions are registered.
-    pub fn is_empty(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
         self.read().is_empty()
     }
 
-    pub fn record(&self, key: SessionKey) -> Option<SessionRecord> {
+    pub(crate) fn record(&self, key: SessionKey) -> Option<SessionRecord> {
         self.read().get(key).cloned()
     }
 
-    pub fn origin(&self, key: SessionKey) -> Option<Origin> {
+    pub(crate) fn origin(&self, key: SessionKey) -> Option<Origin> {
         self.read().get(key).map(|record| record.origin)
     }
 
@@ -263,14 +266,14 @@ impl SessionsView {
     /// its own; `Some(false)` when it had one and has gone.  The lock
     /// is released before the write, which is what lets the write
     /// wait on a terminal without holding the registry.
-    pub async fn tell(&self, key: SessionKey, text: &str) -> Option<bool> {
+    pub(crate) async fn tell(&self, key: SessionKey, text: &str) -> Option<bool> {
         let telling = self.read().get(key).and_then(|r| r.tell.clone())?;
         Some(telling.tell(text).await)
     }
 
     /// The sessions that can be told something, in the order `USERS`
     /// numbers them.
-    pub fn tellable(&self) -> Vec<(SessionKey, Id)> {
+    pub(crate) fn tellable(&self) -> Vec<(SessionKey, Id)> {
         self.read()
             .iter()
             .filter(|(_, record)| record.tell.is_some())

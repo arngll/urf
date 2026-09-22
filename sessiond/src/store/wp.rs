@@ -28,7 +28,7 @@ pub struct Handle {
 
 impl Handle {
     /// Open a WP store backed by SQLite at `path`.
-    pub fn open(path: &Path, enabled: bool) -> Result<Self, StoreError> {
+    pub(crate) fn open(path: &Path, enabled: bool) -> Result<Self, StoreError> {
         let db = DbActor::open(path, schema::WP_SCHEMA, "wp-store")?;
         Ok(Self { db, enabled })
     }
@@ -38,7 +38,7 @@ impl Handle {
     /// Apply an update to the WP record for `call`.
     ///
     /// Returns `true` if the update was accepted, `false` if rejected.
-    pub fn update(
+    pub(crate) fn update(
         &self,
         call: &station::Callsign,
         wp_type: wp::Type,
@@ -56,18 +56,24 @@ impl Handle {
     }
 
     /// Promote secondary records to primary after stability threshold.
-    pub fn housekeeping(&self, now: Timestamp) -> Result<(), StoreError> {
+    pub(crate) fn housekeeping(&self, now: Timestamp) -> Result<(), StoreError> {
         self.db.call(move |conn| do_housekeeping(conn, now))
     }
 
     /// Look up the WP record for a callsign.
-    pub fn lookup(&self, call: &station::Callsign) -> Result<Option<wp::Record>, StoreError> {
+    pub(crate) fn lookup(
+        &self,
+        call: &station::Callsign,
+    ) -> Result<Option<wp::Record>, StoreError> {
         let call = call.clone();
         self.db.call(move |conn| do_lookup(conn, &call))
     }
 
     /// Look up the home BBS for a callsign.
-    pub fn lookup_homebbs(&self, call: &station::Callsign) -> Result<Option<String>, StoreError> {
+    pub(crate) fn lookup_homebbs(
+        &self,
+        call: &station::Callsign,
+    ) -> Result<Option<String>, StoreError> {
         let call = call.clone();
         self.db.call(move |conn| {
             Ok::<_, StoreError>(
@@ -77,13 +83,13 @@ impl Handle {
         })
     }
 
-    pub fn matching(&self, query: &Query) -> Result<Vec<wp::Record>, StoreError> {
+    pub(crate) fn matching(&self, query: &Query) -> Result<Vec<wp::Record>, StoreError> {
         let query = query.clone();
         self.db.call(move |conn| do_matching(conn, &query))
     }
 
     /// Return the total number of stored records.
-    pub fn record_count(&self) -> Result<usize, StoreError> {
+    pub(crate) fn record_count(&self) -> Result<usize, StoreError> {
         self.db.call(|conn| {
             conn.query_row("SELECT COUNT(*) FROM wp_records", [], |row| row.get::<_, i64>(0))
                 .map(|n| n as usize)
@@ -91,7 +97,7 @@ impl Handle {
     }
 
     /// Return all stored records.
-    pub fn all_records(&self) -> Result<Vec<wp::Record>, StoreError> {
+    pub(crate) fn all_records(&self) -> Result<Vec<wp::Record>, StoreError> {
         self.db.call(do_all_records)
     }
 
@@ -101,7 +107,7 @@ impl Handle {
     }
 
     /// Whether the WP subsystem is enabled.
-    pub fn enabled(&self) -> bool {
+    pub(crate) fn enabled(&self) -> bool {
         self.enabled
     }
 

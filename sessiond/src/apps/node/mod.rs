@@ -9,15 +9,15 @@
 //! functions.  [`TextUi`] wraps the parser stack and handles sysop
 //! authentication (PASSWORD challenge/response).
 
-pub mod command;
-pub mod connect;
-pub mod definitions_parser;
+pub(crate) mod command;
+pub(crate) mod connect;
+pub(crate) mod definitions_parser;
 pub(crate) mod mode;
 pub(crate) mod node_commands;
 pub(crate) mod service_commands;
 pub(crate) mod station_commands;
 pub(crate) mod sysop_commands;
-pub mod text_ui;
+pub(crate) mod text_ui;
 
-pub use command::{CommandParser, CommandStack, HelpEntry};
-pub use text_ui::{Response, TextUi};
+pub(crate) use command::{CommandParser, CommandStack};
+pub(crate) use text_ui::{Response, TextUi};

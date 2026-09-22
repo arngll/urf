@@ -15,13 +15,13 @@ use super::{Challenge, Error, Flags, Proven, Role, Token, Verified, store};
 use crate::types::crypto::srp;
 use crate::types::station;
 
-pub const CHALLENGE_TTL: Duration = Duration::from_secs(60);
+pub(crate) const CHALLENGE_TTL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Argon2Hash(pub(crate) String);
 
 impl Argon2Hash {
-    pub fn of(rng: &mut (impl CryptoRng + RngCore), plain: &str) -> Result<Self, Error> {
+    pub(crate) fn of(rng: &mut (impl CryptoRng + RngCore), plain: &str) -> Result<Self, Error> {
         use argon2::{Argon2, PasswordHasher, password_hash::SaltString};
         let salt = SaltString::generate(rng);
         Argon2::default()
@@ -30,11 +30,11 @@ impl Argon2Hash {
             .map_err(Error::Hashing)
     }
 
-    pub fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 
-    pub fn verifies(&self, plain: &str) -> bool {
+    pub(crate) fn verifies(&self, plain: &str) -> bool {
         use argon2::{Argon2, PasswordVerifier, password_hash::PasswordHash};
         if plain.is_empty() {
             return false;
@@ -79,7 +79,7 @@ impl Local {
         Self::with_rng(store, StdRng::from_entropy())
     }
 
-    pub fn with_rng(store: store::Handle, rng: StdRng) -> Self {
+    pub(crate) fn with_rng(store: store::Handle, rng: StdRng) -> Self {
         Self {
             store,
             rng: Arc::new(Mutex::new(rng)),
@@ -118,15 +118,15 @@ impl Local {
         })
     }
 
-    pub fn is_sysop(&self, operator: &station::Callsign) -> Result<bool, Error> {
+    pub(crate) fn is_sysop(&self, operator: &station::Callsign) -> Result<bool, Error> {
         Ok(self.store.roles(operator)?.contains(&Role::Sysop))
     }
 
-    pub fn has_password(&self, operator: &station::Callsign) -> Result<bool, Error> {
+    pub(crate) fn has_password(&self, operator: &station::Callsign) -> Result<bool, Error> {
         Ok(self.store.get(operator)?.is_some_and(|r| r.password_hash.is_some() || r.srp.is_some()))
     }
 
-    pub async fn set_password(
+    pub(crate) async fn set_password(
         &self,
         operator: &station::Callsign,
         password: &str,
@@ -143,7 +143,10 @@ impl Local {
         Ok(self.store.update(operator, move |r| r.set(credentials))?)
     }
 
-    pub fn srp_challenge(&self, operator: &station::Callsign) -> Result<Option<Challenge>, Error> {
+    pub(crate) fn srp_challenge(
+        &self,
+        operator: &station::Callsign,
+    ) -> Result<Option<Challenge>, Error> {
         let Some(registration) = self.store.get(operator)?.and_then(|r| r.srp) else {
             return Ok(None);
         };
@@ -156,7 +159,7 @@ impl Local {
         Ok(Some(Challenge { salt: registration.salt, b_pub, token }))
     }
 
-    pub fn srp_prove(
+    pub(crate) fn srp_prove(
         &self,
         token: Token,
         a_pub: &[u8],
@@ -169,7 +172,7 @@ impl Local {
         }))
     }
 
-    pub fn ssh_keys(&self, operator: &station::Callsign) -> Result<String, Error> {
+    pub(crate) fn ssh_keys(&self, operator: &station::Callsign) -> Result<String, Error> {
         Ok(self.store.get(operator)?.map(|r| r.ssh_keys).unwrap_or_default())
     }
 
@@ -178,7 +181,7 @@ impl Local {
         Ok(self.store.update(operator, move |r| r.ssh_keys = keys)?)
     }
 
-    pub fn flags(&self, operator: &station::Callsign) -> Result<Flags, Error> {
+    pub(crate) fn flags(&self, operator: &station::Callsign) -> Result<Flags, Error> {
         Ok(self.store.get(operator)?.map(|r| r.flags).unwrap_or_default())
     }
 
@@ -190,11 +193,11 @@ impl Local {
         Ok(self.store.roles(operator)?)
     }
 
-    pub fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), Error> {
+    pub(crate) fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), Error> {
         Ok(self.store.grant(operator, role)?)
     }
 
-    pub fn revoke(&self, operator: &station::Callsign, role: Role) -> Result<(), Error> {
+    pub(crate) fn revoke(&self, operator: &station::Callsign, role: Role) -> Result<(), Error> {
         Ok(self.store.revoke(operator, role)?)
     }
 }

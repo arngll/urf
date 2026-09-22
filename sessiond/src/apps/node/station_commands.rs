@@ -38,21 +38,21 @@ pub(crate) fn definitions() -> &'static Definitions {
 }
 
 /// What the station's commands run against.
-pub struct StationHandles {
+pub(crate) struct StationHandles {
     pub connector: Arc<dyn Connector>,
     pub mheard: crate::store::mheard::Handle,
 }
 
 /// Whose clock a heard list shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Clock {
+pub(crate) enum Clock {
     Utc,
     Local,
 }
 
 /// What the station's commands do, one variant per operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StationCommands {
+pub(crate) enum StationCommands {
     Ports,
     Heard,
     HeardSince { clock: Clock, verbose: bool, port: Option<port::Num> },

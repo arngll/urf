@@ -18,7 +18,7 @@ const SESSION_TIMEOUT_SECS: u64 = 30 * 60;
 
 /// An authenticated WebMail session.
 #[derive(Debug)]
-pub struct WebMailSession {
+pub(crate) struct WebMailSession {
     /// Callsign of the authenticated user.
     pub call: station::Callsign,
     pub proven: Proven,
@@ -27,21 +27,21 @@ pub struct WebMailSession {
 }
 
 /// In-memory session store.
-pub struct SessionStore {
+pub(crate) struct SessionStore {
     sessions: HashMap<String, WebMailSession>,
     rng: StdRng,
 }
 
 impl SessionStore {
     /// Create a new empty session store.
-    pub fn new(rng: StdRng) -> Self {
+    pub(crate) fn new(rng: StdRng) -> Self {
         Self { sessions: HashMap::new(), rng }
     }
 
     /// Create a new session for an authenticated user.
     ///
     /// Returns the generated session key.
-    pub fn create(&mut self, operator: &station::Callsign, proven: Proven) -> String {
+    pub(crate) fn create(&mut self, operator: &station::Callsign, proven: Proven) -> String {
         let key = self.generate_session_key();
         let session =
             WebMailSession { call: operator.clone(), proven, last_access: Instant::now() };
@@ -49,7 +49,7 @@ impl SessionStore {
         key
     }
 
-    pub fn authenticate(&mut self, key: &str) -> Option<(station::Callsign, Proven)> {
+    pub(crate) fn authenticate(&mut self, key: &str) -> Option<(station::Callsign, Proven)> {
         let session = self.sessions.get_mut(key)?;
         if session.last_access.elapsed().as_secs() > SESSION_TIMEOUT_SECS {
             return None;
@@ -59,12 +59,12 @@ impl SessionStore {
     }
 
     /// Remove all sessions that have exceeded the timeout.
-    pub fn expire(&mut self) {
+    pub(crate) fn expire(&mut self) {
         self.sessions.retain(|_, s| s.last_access.elapsed().as_secs() <= SESSION_TIMEOUT_SECS);
     }
 
     /// Explicitly remove a session (logout).
-    pub fn remove(&mut self, key: &str) {
+    pub(crate) fn remove(&mut self, key: &str) {
         self.sessions.remove(key);
     }
 }

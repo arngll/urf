@@ -45,46 +45,50 @@ impl AuthService {
         &self.identity
     }
 
-    pub async fn verify_password(&self, operator: &station::Callsign, password: &str) -> Verified {
+    pub(crate) async fn verify_password(
+        &self,
+        operator: &station::Callsign,
+        password: &str,
+    ) -> Verified {
         self.identity.verify(operator, password).await.unwrap_or_else(|e| {
             log::warn!("verifying {operator}: {e}");
             Verified::Failed
         })
     }
 
-    pub fn is_disabled(&self, operator: &station::Callsign) -> bool {
+    pub(crate) fn is_disabled(&self, operator: &station::Callsign) -> bool {
         self.flags(operator).contains(Flags::DISABLED)
     }
 
-    pub fn has_password(&self, operator: &station::Callsign) -> bool {
+    pub(crate) fn has_password(&self, operator: &station::Callsign) -> bool {
         self.identity.has_password(operator).unwrap_or_else(|e| {
             log::warn!("asking whether {operator} has a password: {e}");
             false
         })
     }
 
-    pub fn is_sysop(&self, operator: &station::Callsign) -> bool {
+    pub(crate) fn is_sysop(&self, operator: &station::Callsign) -> bool {
         self.identity.is_sysop(operator).unwrap_or_else(|e| {
             log::warn!("asking whether {operator} is sysop: {e}");
             false
         })
     }
 
-    pub fn srp_challenge(&self, operator: &station::Callsign) -> Option<Challenge> {
+    pub(crate) fn srp_challenge(&self, operator: &station::Callsign) -> Option<Challenge> {
         self.identity.srp_challenge(operator).unwrap_or_else(|e| {
             log::warn!("SRP challenge for {operator}: {e}");
             None
         })
     }
 
-    pub fn finish_srp(&self, token: Token, a_pub: &[u8], m1: &[u8]) -> Option<Proven> {
+    pub(crate) fn finish_srp(&self, token: Token, a_pub: &[u8], m1: &[u8]) -> Option<Proven> {
         self.identity.srp_prove(token, a_pub, m1).unwrap_or_else(|e| {
             log::warn!("SRP proof: {e}");
             None
         })
     }
 
-    pub async fn set_password(
+    pub(crate) async fn set_password(
         &self,
         operator: &station::Callsign,
         plain: &str,
@@ -92,7 +96,7 @@ impl AuthService {
         self.identity.set_password(operator, plain).await
     }
 
-    pub fn ssh_keys(&self, operator: &station::Callsign) -> String {
+    pub(crate) fn ssh_keys(&self, operator: &station::Callsign) -> String {
         self.identity.ssh_keys(operator).unwrap_or_else(|e| {
             log::warn!("SSH keys for {operator}: {e}");
             String::new()
@@ -107,7 +111,7 @@ impl AuthService {
         self.identity.set_ssh_keys(operator, keys)
     }
 
-    pub fn flags(&self, operator: &station::Callsign) -> Flags {
+    pub(crate) fn flags(&self, operator: &station::Callsign) -> Flags {
         self.identity.flags(operator).unwrap_or_else(|e| {
             log::warn!("flags for {operator}: {e}");
             Flags::empty()
@@ -122,14 +126,22 @@ impl AuthService {
         self.identity.set_flags(operator, flags)
     }
 
-    pub fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), identity::Error> {
+    pub(crate) fn grant(
+        &self,
+        operator: &station::Callsign,
+        role: Role,
+    ) -> Result<(), identity::Error> {
         self.identity.grant(operator, role)
     }
 
-    pub fn revoke(&self, operator: &station::Callsign, role: Role) -> Result<(), identity::Error> {
+    pub(crate) fn revoke(
+        &self,
+        operator: &station::Callsign,
+        role: Role,
+    ) -> Result<(), identity::Error> {
         self.identity.revoke(operator, role)
     }
-    pub fn node_id(&self) -> &station::Id {
+    pub(crate) fn node_id(&self) -> &station::Id {
         &self.config.node_id
     }
 }

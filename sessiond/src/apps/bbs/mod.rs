@@ -19,7 +19,7 @@ pub(crate) mod controller;
 mod format;
 pub(crate) mod mode;
 
-pub use controller::{Bbs, Composition, KillResult, MessageContent, Outgoing, Read, SendResult};
+pub(crate) use controller::{Bbs, Composition, KillResult, Outgoing, Read, SendResult};
 
 use std::sync::LazyLock;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -81,7 +81,7 @@ impl Bound for BbsUiCommands {
     }
 }
 
-pub struct Composer {
+pub(crate) struct Composer {
     composition: Composition,
     subject: Option<String>,
     lines: Vec<String>,
@@ -108,7 +108,7 @@ enum Stage {
 ///
 /// Owns a [`Bbs`] controller, shared with the operations on its
 /// command stack.  Reads its own commands first, then the stack.
-pub struct TextUi {
+pub(crate) struct TextUi {
     bbs: Arc<Mutex<Bbs>>,
     own: Definitions,
     stack: CommandStack,
@@ -118,13 +118,13 @@ pub struct TextUi {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Caller {
+pub(crate) enum Caller {
     ForwardingPartner(Offer),
     User,
 }
 
 impl Caller {
-    pub fn offer(self) -> Offer {
+    pub(crate) fn offer(self) -> Offer {
         match self {
             Caller::ForwardingPartner(offer) => offer,
             Caller::User => Offer::to(None),
@@ -133,7 +133,7 @@ impl Caller {
 }
 
 impl TextUi {
-    pub fn new(bbs: Bbs, identity: crate::identity::Local, caller: Caller) -> Self {
+    pub(crate) fn new(bbs: Bbs, identity: crate::identity::Local, caller: Caller) -> Self {
         let bbs = Arc::new(Mutex::new(bbs));
         let context = BbsContext::new(bbs.clone(), identity);
         let parser = DefinitionsParser::<BbsCommands>::new(bbs_definitions().clone(), context)
@@ -153,19 +153,14 @@ impl TextUi {
         self.bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn offer(&self) -> Offer {
+    pub(crate) fn offer(&self) -> Offer {
         self.caller.offer()
-    }
-
-    /// The callsign of the logged-in user.
-    pub fn call(&self) -> String {
-        self.bbs().call().to_owned()
     }
 
     /// Generate the BBS prompt string: for a forwarding partner a line
     /// ending in `>`, which a LinBPQ forwarding partner waits for
     /// before proposing.
-    pub fn prompt(&self) -> String {
+    pub(crate) fn prompt(&self) -> String {
         match self.caller {
             Caller::ForwardingPartner(_) => format!("{} BBS>\n", self.bbs().call()),
             Caller::User => format!("{} BBS> ", self.bbs().call()),
@@ -177,7 +172,7 @@ impl TextUi {
     /// Includes our SID line first, so the remote can detect that we
     /// support FBB forwarding and optionally respond with its own SID
     /// to trigger forwarding mode.
-    pub fn welcome(&self) -> String {
+    pub(crate) fn welcome(&self) -> String {
         let sid = self.caller.offer().sid.line();
         let bbs = self.bbs();
         let total = bbs.message_count().unwrap_or(0);
@@ -190,7 +185,7 @@ impl TextUi {
         )
     }
 
-    pub async fn process_line(
+    pub(crate) async fn process_line(
         &mut self,
         line: &str,
         session: &mut crate::apps::session::State,
@@ -238,7 +233,7 @@ impl TextUi {
         vec![Response::Output(crate::apps::node::command::format_help(&entries))]
     }
 
-    pub async fn store_message(
+    pub(crate) async fn store_message(
         &mut self,
         composition: &Composition,
         subject: &str,

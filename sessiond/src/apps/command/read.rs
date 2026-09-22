@@ -17,20 +17,13 @@ use super::definitions::{Check, Command, Diagnostic, Value, ValueType};
 /// Where a word is looked up: one definitions file, or every one on
 /// a stack.  A word is a command, by its truncation rule, or an
 /// abbreviation, matched whole.
-pub trait Defined {
+pub(crate) trait Defined {
     fn named(&self, word: &str) -> Option<Named>;
-
-    fn command(&self, word: &str) -> Option<Command> {
-        match self.named(word) {
-            Some(Named::Command(command)) => Some(command),
-            _ => None,
-        }
-    }
 }
 
 /// What a word names.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Named {
+pub(crate) enum Named {
     Command(Command),
     Abbrev(String),
 }
@@ -39,20 +32,20 @@ pub enum Named {
 /// piece is a call that must evaluate to a command, its other pieces
 /// bound once it has.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Form {
+pub(crate) enum Form {
     Call(Box<Call>),
     Computed(Computed),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Computed {
+pub(crate) struct Computed {
     pub operator: Box<Form>,
     pub pieces: String,
 }
 
 impl Form {
     /// What the form is called by, for a diagnostic.
-    pub fn name(&self) -> String {
+    pub(crate) fn name(&self) -> String {
         match self {
             Self::Call(call) => call.verb.name.clone(),
             Self::Computed(computed) => {
@@ -63,7 +56,7 @@ impl Form {
 
     /// The type a bound call gives; a computed form's is not known
     /// until it is evaluated.
-    pub fn returns(&self) -> Option<ValueType> {
+    pub(crate) fn returns(&self) -> Option<ValueType> {
         match self {
             Self::Call(call) => call.verb.returns,
             Self::Computed(_) => None,
@@ -75,7 +68,7 @@ impl Form {
 /// its qualifiers, each a value the definition already typed or a
 /// nested call whose value is for Eval to get.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Call {
+pub(crate) struct Call {
     pub verb: Command,
     pub params: Vec<Arg>,
     pub quals: BTreeMap<String, Arg>,
@@ -83,7 +76,7 @@ pub struct Call {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Arg {
+pub(crate) enum Arg {
     Value(Value),
     Call(Box<Form>),
     /// A call whose value the place widens: an int to the
@@ -131,7 +124,7 @@ fn unbracket(word: &str) -> String {
 }
 
 /// `line` as a form, its nested calls read the same way.
-pub fn read(line: &str, defined: &dyn Defined) -> Result<Form, Diagnostic> {
+pub(crate) fn read(line: &str, defined: &dyn Defined) -> Result<Form, Diagnostic> {
     let mut lex = Piece::lexer(line);
     read_form(&mut lex, defined, false, None)
 }

@@ -29,7 +29,7 @@ pub enum Type {
 
 impl Type {
     /// Single-character representation for protocol use.
-    pub fn as_char(&self) -> char {
+    pub(crate) fn as_char(&self) -> char {
         match self {
             Type::Guessed => 'G',
             Type::Inferred => 'I',
@@ -38,7 +38,7 @@ impl Type {
     }
 
     /// Parse from a single character.
-    pub fn from_char(c: char) -> Option<Self> {
+    pub(crate) fn from_char(c: char) -> Option<Self> {
         match c.to_ascii_uppercase() {
             'G' => Some(Type::Guessed),
             'I' => Some(Type::Inferred),
@@ -59,7 +59,7 @@ const RESERVED: &[&str] = &[
     "SYSOP", "SYSTEM", "WINLINK",
 ];
 
-pub fn callsign(text: &str) -> Option<station::Callsign> {
+pub(crate) fn callsign(text: &str) -> Option<station::Callsign> {
     let call = station::Callsign::of(text).ok()?;
     let a_station = call.len() >= 3
         && call.chars().any(|ch| ch.is_ascii_alphabetic())
@@ -102,7 +102,7 @@ pub struct Record {
 
 impl Record {
     /// Create a new empty record for a callsign.
-    pub fn new(callsign: station::Callsign) -> Self {
+    pub(crate) fn new(callsign: station::Callsign) -> Self {
         Self {
             callsign,
             name: String::new(),
@@ -123,7 +123,7 @@ impl Record {
 
 /// Information in a WP update (partial — only non-None fields applied).
 #[derive(Debug, Clone, Default)]
-pub struct UpdateInfo {
+pub(crate) struct UpdateInfo {
     pub name: Option<String>,
     pub homebbs: Option<String>,
     pub qth: Option<String>,

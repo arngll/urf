@@ -18,7 +18,7 @@ use std::sync::{Arc, LazyLock};
 use async_trait::async_trait;
 use tokio::sync::broadcast;
 
-pub use crate::apps::session::mode::line::Response;
+pub(crate) use crate::apps::session::mode::line::Response;
 use crate::apps::session::mode::line::{Aside, Collected, LineUi};
 use crate::apps::session::{Proven, State};
 use crate::core::monitor::MonitorFrame;
@@ -83,7 +83,7 @@ impl crate::apps::command::eval::Bound for UiCommands {
 ///
 /// PASSWORD is handled directly (it modifies `UiState`).  All other
 /// commands dispatch through the stack.
-pub struct TextUi {
+pub(crate) struct TextUi {
     auth: crate::apps::auth::AuthService,
     sysop: super::sysop_commands::SysopHandles,
     stack: super::command::CommandStack,
@@ -125,40 +125,20 @@ impl TextUi {
     /// Returns a vec of responses for the mode to send to IO.
     /// Session-local commands (LISTEN, PACLEN, IDLETIME) modify
     /// `session` state directly.
-    pub async fn process_line(&mut self, line: &str, session: &mut State) -> Vec<Response> {
+    pub(crate) async fn process_line(&mut self, line: &str, session: &mut State) -> Vec<Response> {
         if self.stack.defining() {
             return self.stack.dispatch(line, session).await;
         }
         self.dispatch_normal(line, session).await
     }
 
-    pub async fn proving(
+    pub(crate) async fn proving(
         &mut self,
         line: &str,
         session: &mut State,
         token: crate::identity::Token,
     ) -> Vec<Response> {
         self.verify_proof(line, session, token).await
-    }
-
-    pub fn defining(
-        &mut self,
-        definition: &mut crate::apps::command::macros::Definition,
-        line: &str,
-    ) -> Collected {
-        use crate::apps::command::macros::Step;
-        match definition.line(line, &self.stack) {
-            Ok(Step::More) => Collected::More,
-            Ok(Step::Done(defined)) => {
-                let name = defined.verb.name.clone();
-                let said = match self.stack.define(*defined) {
-                    Ok(()) => format!("{name} defined\n"),
-                    Err(e) => format!("*** {e}\n"),
-                };
-                Collected::Done(vec![Response::Output(said)])
-            }
-            Err(e) => Collected::Said(vec![Response::Output(format!("{e}\n"))]),
-        }
     }
 
     /// Dispatch a line in normal mode.

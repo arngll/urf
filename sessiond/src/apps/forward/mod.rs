@@ -11,5 +11,5 @@ mod abtp;
 pub(crate) mod session;
 pub mod task;
 
-pub use abtp::run_abtp_session;
-pub use session::run_forward_session;
+pub(crate) use abtp::run_abtp_session;
+pub(crate) use session::run_forward_session;

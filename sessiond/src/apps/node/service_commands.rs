@@ -53,12 +53,12 @@ const WP_SIGNATURES: &[Signature] = &[Signature {
 }];
 
 /// What WP runs against: the store.
-pub struct WpHandles {
+pub(crate) struct WpHandles {
     pub wp: crate::store::wp::Handle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WpCommands {
+pub(crate) enum WpCommands {
     Lookup { query: Option<String> },
 }
 
@@ -97,7 +97,7 @@ impl Commands for WpCommands {
 // ── CMS and FLMSG ───────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CmsCommands {
+pub(crate) enum CmsCommands {
     Cms,
     Flmsg,
 }
@@ -140,7 +140,7 @@ impl Commands for CmsCommands {
 // ── BBS ─────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MailCommands {
+pub(crate) enum MailCommands {
     Enter,
 }
 
@@ -175,7 +175,7 @@ impl Commands for MailCommands {
 // ── CHAT ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ChatCommands {
+pub(crate) enum ChatCommands {
     Enter,
 }
 
@@ -210,7 +210,7 @@ impl Commands for ChatCommands {
 // ── CONVERS ─────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConversCommands {
+pub(crate) enum ConversCommands {
     Enter,
 }
 
@@ -245,7 +245,7 @@ impl Commands for ConversCommands {
 // ── APRS ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AprsCommands {
+pub(crate) enum AprsCommands {
     Status,
     Send { call: station::Id, text: String },
 }
@@ -304,7 +304,7 @@ impl Commands for AprsCommands {
 }
 
 #[derive(Clone)]
-pub struct AprsHandles {
+pub(crate) struct AprsHandles {
     pub aprs: uaprsd::client::Client,
     pub position: Option<uaprsd::types::Position>,
 }

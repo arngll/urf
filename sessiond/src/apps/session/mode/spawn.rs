@@ -28,13 +28,13 @@ const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 /// Session mode that runs an external command.
 ///
 /// Ephemeral: created fresh for each invocation, never cached.
-pub struct SpawnMode {
+pub(crate) struct SpawnMode {
     service: Arc<SpawnServiceConfig>,
 }
 
 impl SpawnMode {
     /// Create a new spawn mode for the given service.
-    pub fn new(service: Arc<SpawnServiceConfig>) -> Self {
+    pub(crate) fn new(service: Arc<SpawnServiceConfig>) -> Self {
         Self { service }
     }
 }

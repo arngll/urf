@@ -25,7 +25,7 @@ use async_trait::async_trait;
 /// Bytes, not text, both ways: a circuit carrying another conference
 /// host sends lines marked with `0xFF 0x80`, which is no UTF-8, and
 /// the conference is the one that tells a host from a person.
-pub struct ConversMode {
+pub(crate) struct ConversMode {
     /// What the conference wants this circuit told.
     said_rx: mpsc::Receiver<Bytes>,
     /// Lines off this circuit, for the conference.
@@ -34,7 +34,7 @@ pub struct ConversMode {
 
 impl ConversMode {
     /// Relay between a circuit and the conference.
-    pub fn new(said_rx: mpsc::Receiver<Bytes>, typed_tx: mpsc::Sender<Vec<u8>>) -> Self {
+    pub(crate) fn new(said_rx: mpsc::Receiver<Bytes>, typed_tx: mpsc::Sender<Vec<u8>>) -> Self {
         Self { said_rx, typed_tx }
     }
 

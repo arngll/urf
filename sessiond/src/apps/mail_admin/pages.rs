@@ -56,7 +56,7 @@ fn mail_page(title: &str, bbs_id: &str, body: Markup) -> Markup {
 }
 
 /// Mail admin index page.
-pub fn page_index(bbs_id: &str, msg_count: usize, user_count: usize) -> Markup {
+pub(crate) fn page_index(bbs_id: &str, msg_count: usize, user_count: usize) -> Markup {
     let body = html! {
         h2 { "Mail Administration" }
         table {
@@ -79,7 +79,7 @@ pub fn page_index(bbs_id: &str, msg_count: usize, user_count: usize) -> Markup {
 }
 
 /// Status page.
-pub fn page_status(
+pub(crate) fn page_status(
     bbs_id: &str,
     msg_count: usize,
     fwd_partner_count: usize,
@@ -109,7 +109,7 @@ pub fn page_status(
 }
 
 /// Message list entry.
-pub struct MsgListEntry {
+pub(crate) struct MsgListEntry {
     pub id: u32,
     pub msg_type: String,
     pub status: String,
@@ -140,7 +140,7 @@ fn pager(page_num: usize, total_pages: usize, filter: &str) -> Markup {
 }
 
 /// Message list page.
-pub fn page_msg_list(
+pub(crate) fn page_msg_list(
     bbs_id: &str,
     messages: &[MsgListEntry],
     total: usize,
@@ -184,7 +184,7 @@ pub fn page_msg_list(
 }
 
 /// Message detail.
-pub struct MsgDetail {
+pub(crate) struct MsgDetail {
     pub id: u32,
     pub msg_type: String,
     pub status: String,
@@ -200,7 +200,7 @@ pub struct MsgDetail {
 }
 
 /// Message detail page.
-pub fn page_msg_detail(bbs_id: &str, msg: &MsgDetail) -> Markup {
+pub(crate) fn page_msg_detail(bbs_id: &str, msg: &MsgDetail) -> Markup {
     let body = html! {
         h2 { "Message " (msg.id) }
         table {
@@ -252,7 +252,7 @@ pub fn page_msg_detail(bbs_id: &str, msg: &MsgDetail) -> Markup {
 }
 
 /// User list entry.
-pub struct UserListEntry {
+pub(crate) struct UserListEntry {
     pub call: String,
     pub name: String,
     pub homebbs: String,
@@ -260,7 +260,7 @@ pub struct UserListEntry {
 }
 
 /// User list page.
-pub fn page_user_list(bbs_id: &str, users: &[UserListEntry]) -> Markup {
+pub(crate) fn page_user_list(bbs_id: &str, users: &[UserListEntry]) -> Markup {
     let body = html! {
         h2 { "Users (" (users.len()) ")" }
         table {
@@ -283,7 +283,7 @@ pub fn page_user_list(bbs_id: &str, users: &[UserListEntry]) -> Markup {
 }
 
 /// User detail.
-pub struct UserDetail {
+pub(crate) struct UserDetail {
     pub call: String,
     pub name: String,
     pub homebbs: String,
@@ -297,7 +297,7 @@ pub struct UserDetail {
 }
 
 /// User detail/edit page.
-pub fn page_user_detail(bbs_id: &str, user: &UserDetail) -> Markup {
+pub(crate) fn page_user_detail(bbs_id: &str, user: &UserDetail) -> Markup {
     let body = html! {
         h2 { "User: " (user.call) }
         form method="post" action=(format!("/mail-admin/user/{}", user.call)) {
@@ -330,7 +330,7 @@ pub fn page_user_detail(bbs_id: &str, user: &UserDetail) -> Markup {
 }
 
 /// Forwarding partner list entry.
-pub struct FwdPartnerEntry {
+pub(crate) struct FwdPartnerEntry {
     pub id: String,
     pub queue_len: usize,
     pub interval: Option<Duration>,
@@ -338,7 +338,7 @@ pub struct FwdPartnerEntry {
 }
 
 /// Forwarding overview page.
-pub fn page_fwd_list(bbs_id: &str, partners: &[FwdPartnerEntry]) -> Markup {
+pub(crate) fn page_fwd_list(bbs_id: &str, partners: &[FwdPartnerEntry]) -> Markup {
     let body = html! {
         h2 { "Forwarding Partners (" (partners.len()) ")" }
         table {
@@ -368,7 +368,7 @@ fn timer(interval: Option<Duration>) -> String {
 }
 
 /// Forwarding partner detail.
-pub struct FwdPartnerDetail {
+pub(crate) struct FwdPartnerDetail {
     pub id: String,
     pub to_calls: String,
     pub at_calls: String,
@@ -383,7 +383,7 @@ pub struct FwdPartnerDetail {
 }
 
 /// Forwarding partner detail page.
-pub fn page_fwd_detail(bbs_id: &str, p: &FwdPartnerDetail) -> Markup {
+pub(crate) fn page_fwd_detail(bbs_id: &str, p: &FwdPartnerDetail) -> Markup {
     let body = html! {
         h2 { "Forward Partner: " (p.id) }
         div.section {
@@ -411,7 +411,7 @@ pub fn page_fwd_detail(bbs_id: &str, p: &FwdPartnerDetail) -> Markup {
 }
 
 /// White Pages list entry.
-pub struct WpListEntry {
+pub(crate) struct WpListEntry {
     pub call: String,
     pub wp_type: String,
     pub homebbs: String,
@@ -421,7 +421,7 @@ pub struct WpListEntry {
 }
 
 /// White Pages management page.
-pub fn page_wp_list(bbs_id: &str, records: &[WpListEntry]) -> Markup {
+pub(crate) fn page_wp_list(bbs_id: &str, records: &[WpListEntry]) -> Markup {
     let body = html! {
         h2 { "White Pages (" (records.len()) ")" }
         table {
@@ -446,7 +446,7 @@ pub fn page_wp_list(bbs_id: &str, records: &[WpListEntry]) -> Markup {
 }
 
 /// WP detail.
-pub struct WpDetail {
+pub(crate) struct WpDetail {
     pub call: String,
     pub wp_type: String,
     pub first_homebbs: String,
@@ -462,7 +462,7 @@ pub struct WpDetail {
 }
 
 /// WP detail page.
-pub fn page_wp_detail(bbs_id: &str, wp: &WpDetail) -> Markup {
+pub(crate) fn page_wp_detail(bbs_id: &str, wp: &WpDetail) -> Markup {
     let body = html! {
         h2 { "WP: " (wp.call) }
         table {
@@ -485,7 +485,7 @@ pub fn page_wp_detail(bbs_id: &str, wp: &WpDetail) -> Markup {
 }
 
 /// Housekeeping config.
-pub struct HkConfig {
+pub(crate) struct HkConfig {
     pub personal_read: u64,
     pub personal_unread: u64,
     pub personal_fwd: u64,
@@ -500,7 +500,7 @@ pub struct HkConfig {
 }
 
 /// Housekeeping config page.
-pub fn page_housekeeping(bbs_id: &str, hk: &HkConfig) -> Markup {
+pub(crate) fn page_housekeeping(bbs_id: &str, hk: &HkConfig) -> Markup {
     let body = html! {
         h2 { "Housekeeping Configuration" }
         div.section {
@@ -537,7 +537,7 @@ pub fn page_housekeeping(bbs_id: &str, hk: &HkConfig) -> Markup {
 }
 
 /// Welcome message editor page.
-pub fn page_welcome(bbs_id: &str, welcome_text: &str) -> Markup {
+pub(crate) fn page_welcome(bbs_id: &str, welcome_text: &str) -> Markup {
     let body = html! {
         h2 { "Welcome Message" }
         form method="post" action="/mail-admin/welcome" {
@@ -550,7 +550,7 @@ pub fn page_welcome(bbs_id: &str, welcome_text: &str) -> Markup {
 }
 
 /// Confirmation page after saving.
-pub fn page_saved(section: &str, bbs_id: &str) -> Markup {
+pub(crate) fn page_saved(section: &str, bbs_id: &str) -> Markup {
     let body = html! {
         h2 { "Saved" }
         p { (section) " has been saved." }

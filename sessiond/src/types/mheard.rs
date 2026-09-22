@@ -33,7 +33,7 @@ pub enum Mode {
 
 impl Mode {
     /// Single-character code matching LinBPQ's display format.
-    pub fn as_char(self) -> char {
+    pub(crate) fn as_char(self) -> char {
         match self {
             Self::Connected => '+',
             Self::Heard => '!',
@@ -42,7 +42,7 @@ impl Mode {
         }
     }
 
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Connected => "conn",
             Self::Heard => "freq",
@@ -52,7 +52,7 @@ impl Mode {
     }
 
     /// Parse from LinBPQ's single-character code.
-    pub fn from_char(ch: char) -> Option<Self> {
+    pub(crate) fn from_char(ch: char) -> Option<Self> {
         match ch {
             '+' => Some(Self::Connected),
             '!' => Some(Self::Heard),
@@ -79,7 +79,7 @@ impl std::fmt::Display for Mode {
 /// Bundles the parameters for [`Handle::update`](crate::store::mheard::Handle::update) into
 /// a single value, avoiding 8-argument function signatures.
 #[derive(Debug, Clone)]
-pub struct Heard {
+pub(crate) struct Heard {
     /// Source station identifier.
     pub id: station::Id,
     /// The port the station was heard on, by name, if there was one.
@@ -118,7 +118,7 @@ pub struct Entry {
 }
 
 impl Entry {
-    pub fn port(&self) -> &str {
+    pub(crate) fn port(&self) -> &str {
         self.port.as_deref().unwrap_or("-")
     }
 }

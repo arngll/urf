@@ -33,7 +33,7 @@ pub(crate) fn time_of_day(unix: u64) -> String {
 }
 
 /// Generate the APRS station detail page.
-pub fn page_aprs_station(station: &Station, now: u64, node_id: &str) -> Markup {
+pub(crate) fn page_aprs_station(station: &Station, now: u64, node_id: &str) -> Markup {
     let body = html! {
         h2 { "APRS Station: " (station.id) }
         table {
@@ -80,7 +80,7 @@ const ICON_SIZE: u32 = 21;
 /// The icon sheet arranges symbols in a grid of 16 columns. The primary
 /// table (`/`) occupies rows 0-5, the alternate table (`\`) occupies
 /// rows 6-11.
-pub fn icon_css_position(table: char, code: char) -> (i32, i32) {
+pub(crate) fn icon_css_position(table: char, code: char) -> (i32, i32) {
     let code_offset = (code as u32).saturating_sub(0x20);
     let col = code_offset % 16;
     let row = code_offset / 16;
@@ -91,7 +91,7 @@ pub fn icon_css_position(table: char, code: char) -> (i32, i32) {
 }
 
 /// Generate the APRS station list page.
-pub fn page_aprs_stations(
+pub(crate) fn page_aprs_stations(
     stations: &[&Station],
     here: Option<Position>,
     now: u64,
@@ -149,7 +149,7 @@ pub fn page_aprs_stations(
 }
 
 /// Generate the APRS station position track page.
-pub fn page_aprs_track(station: &Station, node_id: &str) -> Markup {
+pub(crate) fn page_aprs_track(station: &Station, node_id: &str) -> Markup {
     let call = &station.id;
     let track = &station.position_history;
     let body = html! {

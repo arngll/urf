@@ -10,7 +10,7 @@ use mail_parser::{Address, MessageParser, MimeHeaders};
 
 /// POP3 client states.
 #[derive(Debug, PartialEq)]
-pub enum State {
+pub(crate) enum State {
     WaitGreeting,
     WaitStls,
     WaitUser,
@@ -25,7 +25,7 @@ pub enum State {
 
 /// Actions produced by the POP3 client for the caller to execute.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Action {
+pub(crate) enum Action {
     Send(String),
     StartTls,
     MessageReceived(ReceivedEmail),
@@ -34,7 +34,7 @@ pub enum Action {
 
 /// A received email parsed from POP3.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReceivedEmail {
+pub(crate) struct ReceivedEmail {
     pub from: String,
     pub to: String,
     pub subject: String,
@@ -76,7 +76,7 @@ impl ReceivedEmail {
 }
 
 /// POP3 client state machine.
-pub struct Client {
+pub(crate) struct Client {
     state: State,
     username: String,
     password: String,
@@ -87,7 +87,7 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new(username: &str, password: &str, starttls: bool) -> Self {
+    pub(crate) fn new(username: &str, password: &str, starttls: bool) -> Self {
         Self {
             state: State::WaitGreeting,
             username: username.to_string(),
@@ -99,14 +99,14 @@ impl Client {
         }
     }
 
-    pub fn state(&self) -> &State {
+    pub(crate) fn state(&self) -> &State {
         &self.state
     }
 
     /// Process a response line from the server.
     ///
     /// Returns actions for the caller to execute.
-    pub fn process_line(&mut self, line: &str) -> Vec<Action> {
+    pub(crate) fn process_line(&mut self, line: &str) -> Vec<Action> {
         if self.state == State::CollectingBody {
             return self.collect_body_line(line);
         }

@@ -21,16 +21,16 @@ use sha2::Sha256;
 use crate::types::abtp::Key;
 
 /// ABTP protocol version.
-pub const PROTOCOL_VERSION: u8 = 0x01;
+pub(crate) const PROTOCOL_VERSION: u8 = 0x01;
 
 /// Size of the truncated HMAC tag appended to each frame.
-pub const HMAC_TAG_LEN: usize = 16;
+pub(crate) const HMAC_TAG_LEN: usize = 16;
 
 /// Size of the fixed frame header (before payload).
-pub const HEADER_LEN: usize = 10;
+pub(crate) const HEADER_LEN: usize = 10;
 
 /// Maximum payload size per frame.
-pub const MAX_PAYLOAD_LEN: usize = 65535;
+pub(crate) const MAX_PAYLOAD_LEN: usize = 65535;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -327,7 +327,7 @@ impl Frame {
 /// Encode a list of missing sequence numbers into a retransmit request payload.
 ///
 /// Each sequence number is encoded as a 2-byte big-endian value.
-pub fn encode_retransmit_request(missing_seqs: &[u16]) -> Vec<u8> {
+pub(crate) fn encode_retransmit_request(missing_seqs: &[u16]) -> Vec<u8> {
     let mut payload = Vec::with_capacity(missing_seqs.len() * 2);
     for &seq in missing_seqs {
         payload.extend_from_slice(&seq.to_be_bytes());
@@ -338,7 +338,7 @@ pub fn encode_retransmit_request(missing_seqs: &[u16]) -> Vec<u8> {
 /// Decode a retransmit request payload into a list of missing sequence numbers.
 ///
 /// Each sequence number is a big-endian `u16`.
-pub fn decode_retransmit_request(payload: &[u8]) -> Result<Vec<u16>, FrameError> {
+pub(crate) fn decode_retransmit_request(payload: &[u8]) -> Result<Vec<u16>, FrameError> {
     if !payload.len().is_multiple_of(2) {
         return Err(FrameError::OddRetransmitRequest(payload.len()));
     }

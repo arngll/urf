@@ -111,7 +111,7 @@ pub struct Block {
 
 impl Block {
     /// Serialize this block to wire format (header + MD5 placeholder + payload).
-    pub fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let crc = crc16_thp(&self.payload);
         let len = self.payload.len() as u16;
 
@@ -133,7 +133,7 @@ impl Block {
     /// Parse a block from wire bytes.
     ///
     /// Validates the CRC-16 against the payload.
-    pub fn decode(data: &[u8]) -> Result<Self, BlockError> {
+    pub(crate) fn decode(data: &[u8]) -> Result<Self, BlockError> {
         let mut input = data;
 
         // Parse 8-byte header + 16-byte MD5 placeholder.
@@ -170,7 +170,7 @@ impl Block {
 
 /// Metadata exchanged in the INFO block.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InfoFields {
+pub(crate) struct InfoFields {
     /// Name of the file being transferred.
     pub filename: String,
     /// Total file size in bytes.
@@ -185,7 +185,7 @@ pub struct InfoFields {
 
 /// Resume parameters exchanged in the START block.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StartFields {
+pub(crate) struct StartFields {
     /// Byte offset to resume from (0 for a new transfer).
     pub offset: u64,
     /// MD5 of the partial file up to `offset` (for resume validation).
@@ -195,7 +195,7 @@ pub struct StartFields {
 /// Build an INFO block from metadata fields.
 ///
 /// The payload uses `TAG=VALUE\r` text format.
-pub fn encode_info(fields: &InfoFields) -> Block {
+pub(crate) fn encode_info(fields: &InfoFields) -> Block {
     let mut payload = String::new();
     let _ = write!(payload, "FILENAME={}\r", fields.filename);
     let _ = write!(payload, "FILESIZE={}\r", fields.file_size);
@@ -208,7 +208,7 @@ pub fn encode_info(fields: &InfoFields) -> Block {
 }
 
 /// Parse an INFO block payload into metadata fields.
-pub fn decode_info(payload: &[u8]) -> Result<InfoFields, BlockError> {
+pub(crate) fn decode_info(payload: &[u8]) -> Result<InfoFields, BlockError> {
     let text = std::str::from_utf8(payload).map_err(|_| BlockError::InvalidText)?;
     let mut filename = None;
     let mut file_size = None;
@@ -254,7 +254,7 @@ pub fn decode_info(payload: &[u8]) -> Result<InfoFields, BlockError> {
 }
 
 /// Build a START block from resume parameters.
-pub fn encode_start(fields: &StartFields) -> Block {
+pub(crate) fn encode_start(fields: &StartFields) -> Block {
     let mut payload = String::new();
     let _ = write!(payload, "OFFSET={}\r", fields.offset);
     if let Some(ref md5) = fields.part_md5 {
@@ -264,7 +264,7 @@ pub fn encode_start(fields: &StartFields) -> Block {
 }
 
 /// Parse a START block payload into resume parameters.
-pub fn decode_start(payload: &[u8]) -> Result<StartFields, BlockError> {
+pub(crate) fn decode_start(payload: &[u8]) -> Result<StartFields, BlockError> {
     let text = std::str::from_utf8(payload).map_err(|_| BlockError::InvalidText)?;
     let mut offset = None;
     let mut part_md5 = None;
@@ -293,7 +293,7 @@ pub fn decode_start(payload: &[u8]) -> Result<StartFields, BlockError> {
 ///
 /// The first 4 bytes of the payload encode the offset as a little-endian
 /// `u32`, followed by the file data.
-pub fn encode_data(offset: u32, data: &[u8]) -> Block {
+pub(crate) fn encode_data(offset: u32, data: &[u8]) -> Block {
     let mut payload = Vec::with_capacity(4 + data.len());
     payload.extend_from_slice(&offset.to_le_bytes());
     payload.extend_from_slice(data);
@@ -301,7 +301,7 @@ pub fn encode_data(offset: u32, data: &[u8]) -> Block {
 }
 
 /// Parse a DATA block payload into (offset, file_data).
-pub fn decode_data(payload: &[u8]) -> Result<(u32, Vec<u8>), BlockError> {
+pub(crate) fn decode_data(payload: &[u8]) -> Result<(u32, Vec<u8>), BlockError> {
     let mut input = payload;
     let offset = winnow::binary::le_u32::<_, ContextError>
         .parse_next(&mut input)
@@ -313,7 +313,7 @@ pub fn decode_data(payload: &[u8]) -> Result<(u32, Vec<u8>), BlockError> {
 /// Build a REQ (retransmit request) block.
 ///
 /// Each entry is an (offset, length) pair encoded as two little-endian `u32`s.
-pub fn encode_req(entries: &[(u32, u32)]) -> Block {
+pub(crate) fn encode_req(entries: &[(u32, u32)]) -> Block {
     let mut payload = Vec::with_capacity(entries.len() * 8);
     for &(offset, length) in entries {
         payload.extend_from_slice(&offset.to_le_bytes());
@@ -323,7 +323,7 @@ pub fn encode_req(entries: &[(u32, u32)]) -> Block {
 }
 
 /// Parse a REQ block payload into (offset, length) pairs.
-pub fn decode_req(payload: &[u8]) -> Result<Vec<(u32, u32)>, BlockError> {
+pub(crate) fn decode_req(payload: &[u8]) -> Result<Vec<(u32, u32)>, BlockError> {
     if !payload.len().is_multiple_of(8) {
         return Err(BlockError::InvalidReqLength(payload.len()));
     }
@@ -337,22 +337,22 @@ pub fn decode_req(payload: &[u8]) -> Result<Vec<(u32, u32)>, BlockError> {
 }
 
 /// Build a FIN block (sender signals all data sent).
-pub fn encode_fin() -> Block {
+pub(crate) fn encode_fin() -> Block {
     Block { block_type: BlockType::Fin, payload: Vec::new() }
 }
 
 /// Build a FINACK block (receiver confirms transfer complete).
-pub fn encode_fin_ack() -> Block {
+pub(crate) fn encode_fin_ack() -> Block {
     Block { block_type: BlockType::FinAck, payload: Vec::new() }
 }
 
 /// Build an ERR block with a human-readable message.
-pub fn encode_err(msg: &str) -> Block {
+pub(crate) fn encode_err(msg: &str) -> Block {
     Block { block_type: BlockType::Err, payload: msg.as_bytes().to_vec() }
 }
 
 /// Extract the error message from an ERR block payload.
-pub fn decode_err(payload: &[u8]) -> String {
+pub(crate) fn decode_err(payload: &[u8]) -> String {
     String::from_utf8_lossy(payload).into_owned()
 }
 
@@ -421,7 +421,7 @@ const fn ccitt_step(high: u8) -> u16 {
 ///
 /// Uses the CCITT polynomial (0x1021) with update equation:
 /// `crc = step(crc >> 8) ^ ((crc << 8) | byte)`.
-pub fn crc16_thp(data: &[u8]) -> u16 {
+pub(crate) fn crc16_thp(data: &[u8]) -> u16 {
     let mut crc: u16 = 0;
     for &byte in data {
         crc = ccitt_step((crc >> 8) as u8) ^ ((crc << 8) | u16::from(byte));

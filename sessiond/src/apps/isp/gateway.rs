@@ -111,7 +111,7 @@ fn lines(io: Box<dyn Wire>) -> Lines {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum Error {
+pub(crate) enum Error {
     #[error("{what} connect {addr}: {source}")]
     Connect { what: &'static str, addr: String, source: std::io::Error },
     #[error("{what} {host}: bytes arrived before the TLS handshake")]
@@ -534,7 +534,7 @@ fn guess_content_type(name: &str) -> String {
 
 /// Parsed routing information from an email address.
 #[derive(Debug, Clone)]
-pub struct EmailRouting {
+pub(crate) struct EmailRouting {
     /// Destination callsign or BBS address.
     pub dst: String,
     pub msg_type: message::Type,
@@ -546,7 +546,7 @@ pub struct EmailRouting {
 /// - `bull/` prefix → bulletin
 /// - `nts/` prefix → NTS traffic
 /// - Default → personal
-pub fn parse_email_routing(to: &str, gmail_mode: bool) -> EmailRouting {
+pub(crate) fn parse_email_routing(to: &str, gmail_mode: bool) -> EmailRouting {
     // Extract local part (before @)
     let local = to.split('@').next().unwrap_or(to);
 

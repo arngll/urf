@@ -37,7 +37,7 @@ const FEED_CHANNEL_CAP: usize = 64;
 
 /// Result of a TTY read operation.
 #[derive(Debug, Clone)]
-pub enum Read {
+pub(crate) enum Read {
     /// Complete line extracted in cooked mode (without terminator).
     Line(Bytes),
     /// Raw bytes returned in raw mode.
@@ -46,7 +46,7 @@ pub enum Read {
 
 /// Errors from TTY read operations.
 #[derive(Debug)]
-pub enum ReadError {
+pub(crate) enum ReadError {
     /// The underlying transport disconnected.
     Disconnected,
     /// Input line exceeded the maximum length given to `read`.
@@ -66,14 +66,14 @@ impl std::error::Error for ReadError {}
 
 /// Errors from TTY write operations.
 #[derive(Debug)]
-pub enum WriteError {
+pub(crate) enum WriteError {
     /// The underlying transport disconnected.
     Disconnected,
 }
 
 /// Why a [`Tty`] read or write did not complete.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Error {
+pub(crate) enum Error {
     #[error("disconnected")]
     Disconnected,
     #[error("line exceeds maximum length")]
@@ -92,7 +92,7 @@ impl std::error::Error for WriteError {}
 
 /// Terminal mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
+pub(crate) enum Mode {
     /// Line editing active, output conversion applied.
     Cooked,
     /// Pass-through, no processing, no echo.
@@ -101,7 +101,7 @@ pub enum Mode {
 
 /// Echo policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EchoPolicy {
+pub(crate) enum EchoPolicy {
     /// Echo each character as processed.
     Character,
     /// Echo the complete line when CR is received.
@@ -110,7 +110,7 @@ pub enum EchoPolicy {
 
 /// Output line ending convention (fixed per transport).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LineEnding {
+pub(crate) enum LineEnding {
     /// CR + LF (SSH, telnet).
     CrLf,
     /// Bare CR (AX.25 / radio).
@@ -135,7 +135,7 @@ impl LineEnding {
 ///
 /// Unique owner — only one read may be outstanding at a time,
 /// enforced by `&mut self`.
-pub struct TtyReader {
+pub(crate) struct TtyReader {
     cmd_tx: mpsc::Sender<Cmd>,
 }
 
@@ -145,7 +145,7 @@ pub struct TtyReader {
 /// pending on the reader, enabling inline writes (prompts,
 /// mode changes) during input.
 #[derive(Clone)]
-pub struct TtyWriter {
+pub(crate) struct TtyWriter {
     cmd_tx: mpsc::Sender<Cmd>,
 }
 
@@ -173,7 +173,7 @@ impl TtyReader {
     ///
     /// In raw mode: pends until at least one byte is available;
     /// returns `Read::Raw` with up to `max_size` bytes.
-    pub async fn read(&mut self, max_size: usize) -> Result<Read, ReadError> {
+    pub(crate) async fn read(&mut self, max_size: usize) -> Result<Read, ReadError> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
             .send(Cmd::Read { max_size, reply: tx })
@@ -188,21 +188,21 @@ impl TtyReader {
     /// the session reads bytes, decides they belong to a different
     /// handler, and needs to return them.  The bytes are prepended
     /// to the line buffer, so the next `read` sees them first.
-    pub async fn unread(&mut self, bytes: Bytes) -> Result<(), WriteError> {
+    pub(crate) async fn unread(&mut self, bytes: Bytes) -> Result<(), WriteError> {
         self.cmd_tx.send(Cmd::Unread(bytes)).await.map_err(|_| WriteError::Disconnected)
     }
 }
 
 impl TtyWriter {
     /// Write text with mode-appropriate line ending conversion.
-    pub async fn write_str(&self, text: &str) -> Result<(), WriteError> {
+    pub(crate) async fn write_str(&self, text: &str) -> Result<(), WriteError> {
         self.cmd_tx
             .send(Cmd::Write { data: Bytes::copy_from_slice(text.as_bytes()), convert: true })
             .await
             .map_err(|_| WriteError::Disconnected)
     }
 
-    pub async fn write_text(&self, data: Bytes) -> Result<(), WriteError> {
+    pub(crate) async fn write_text(&self, data: Bytes) -> Result<(), WriteError> {
         self.cmd_tx
             .send(Cmd::Write { data, convert: true })
             .await
@@ -210,7 +210,7 @@ impl TtyWriter {
     }
 
     /// Write raw bytes without conversion.
-    pub async fn write(&self, data: Bytes) -> Result<(), WriteError> {
+    pub(crate) async fn write(&self, data: Bytes) -> Result<(), WriteError> {
         self.cmd_tx
             .send(Cmd::Write { data, convert: false })
             .await
@@ -218,17 +218,17 @@ impl TtyWriter {
     }
 
     /// Switch terminal mode.
-    pub async fn set_mode(&self, mode: Mode) -> Result<(), WriteError> {
+    pub(crate) async fn set_mode(&self, mode: Mode) -> Result<(), WriteError> {
         self.cmd_tx.send(Cmd::SetMode(mode)).await.map_err(|_| WriteError::Disconnected)
     }
 
     /// Change echo policy.
-    pub async fn set_echo(&self, echo: Option<EchoPolicy>) -> Result<(), WriteError> {
+    pub(crate) async fn set_echo(&self, echo: Option<EchoPolicy>) -> Result<(), WriteError> {
         self.cmd_tx.send(Cmd::SetEcho(echo)).await.map_err(|_| WriteError::Disconnected)
     }
 
     /// Flush buffered output.
-    pub async fn flush(&self) -> Result<(), WriteError> {
+    pub(crate) async fn flush(&self) -> Result<(), WriteError> {
         let (reply, done) = oneshot::channel();
         self.cmd_tx.send(Cmd::Flush(reply)).await.map_err(|_| WriteError::Disconnected)?;
         done.await.map_err(|_| WriteError::Disconnected)
@@ -252,7 +252,7 @@ impl crate::core::sessions::Tell for TtyWriter {
 /// The TTY calls `write` for echo and output.  Implementations
 /// handle transport-specific concerns (buffering, framing, traffic
 /// shaping).
-pub trait NetworkHandle: Send + 'static {
+pub(crate) trait NetworkHandle: Send + 'static {
     /// Write bytes to the network (echo, output).
     fn write(&mut self, data: &[u8]) -> impl std::future::Future<Output = ()> + Send;
 
@@ -266,7 +266,7 @@ pub trait NetworkHandle: Send + 'static {
 // ── Configuration ────────────────────────────────────────────────
 
 /// Configuration for constructing a TTY.
-pub struct Config {
+pub(crate) struct Config {
     /// Initial echo policy.  `None` = no echo.
     pub echo: Option<EchoPolicy>,
     /// Output line ending convention.
@@ -283,7 +283,7 @@ pub struct Config {
 /// sending half of the input channel.  The transport pushes
 /// received bytes into `feed_tx`; the TTY pulls from the
 /// receiving half internally.
-pub fn spawn(
+pub(crate) fn spawn(
     config: Config,
     network: impl NetworkHandle,
 ) -> (TtyReader, TtyWriter, mpsc::Sender<Bytes>) {
@@ -800,7 +800,7 @@ const MAX_LINE: usize = 4096;
 ///
 /// [`writer`](Tty::writer) is what the split is for: a clone reaches
 /// the session while it is blocked in [`read_line`](Tty::read_line).
-pub struct Tty {
+pub(crate) struct Tty {
     reader: TtyReader,
     writer: TtyWriter,
     /// Whether the session considers itself in raw mode.
@@ -814,13 +814,14 @@ pub struct Tty {
 }
 
 impl Tty {
-    pub async fn flush(&self) -> Result<(), Error> {
+    pub(crate) async fn flush(&self) -> Result<(), Error> {
         self.writer.flush().await.map_err(map_write_err)
     }
 
     /// A clone of the write half, which reaches this session while
     /// it is blocked reading.
-    pub fn writer(&self) -> TtyWriter {
+    #[cfg(test)]
+    pub(crate) fn writer(&self) -> TtyWriter {
         self.writer.clone()
     }
 
@@ -828,7 +829,7 @@ impl Tty {
     ///
     /// `echo` is the echo policy used in cooked mode; it is saved
     /// and restored across raw/cooked transitions.
-    pub fn new(reader: TtyReader, writer: TtyWriter, echo: Option<EchoPolicy>) -> Self {
+    pub(crate) fn new(reader: TtyReader, writer: TtyWriter, echo: Option<EchoPolicy>) -> Self {
         Self {
             reader,
             writer,
@@ -856,7 +857,7 @@ impl Tty {
 }
 
 impl Tty {
-    pub async fn read_line(&mut self) -> Result<Bytes, Error> {
+    pub(crate) async fn read_line(&mut self) -> Result<Bytes, Error> {
         self.raw = false;
         self.sync_mode().await?;
 
@@ -875,22 +876,22 @@ impl Tty {
         }
     }
 
-    pub async fn send(&mut self, text: &str) -> Result<(), Error> {
+    pub(crate) async fn send(&mut self, text: &str) -> Result<(), Error> {
         self.sync_mode().await?;
         self.writer.write_str(text).await.map_err(map_write_err)
     }
 
-    pub async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+    pub(crate) async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.sync_mode().await?;
         self.writer.write_text(Bytes::copy_from_slice(bytes)).await.map_err(map_write_err)
     }
 
-    pub async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), Error> {
+    pub(crate) async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.sync_mode().await?;
         self.writer.write(Bytes::copy_from_slice(bytes)).await.map_err(map_write_err)
     }
 
-    pub async fn read_raw_bytes(&mut self, buf: &mut [u8]) -> Result<usize, Error> {
+    pub(crate) async fn read_raw_bytes(&mut self, buf: &mut [u8]) -> Result<usize, Error> {
         self.raw = true;
         self.sync_mode().await?;
 
@@ -913,11 +914,11 @@ impl Tty {
         }
     }
 
-    pub fn set_raw(&mut self, raw: bool) {
+    pub(crate) fn set_raw(&mut self, raw: bool) {
         self.raw = raw;
     }
 
-    pub fn unread(&mut self, bytes: &[u8]) {
+    pub(crate) fn unread(&mut self, bytes: &[u8]) {
         let mut combined = bytes.to_vec();
         combined.append(&mut self.unread_buf);
         self.unread_buf = combined;

@@ -27,7 +27,7 @@ use crate::store::schema;
 
 /// How many stations to remember, and to show, when the station's
 /// configuration says nothing.
-pub const KEEP: usize = 500;
+pub(crate) const KEEP: usize = 500;
 
 /// Cloneable handle to the SQLite MHeard store.
 ///
@@ -42,7 +42,7 @@ pub struct Handle {
 impl Handle {
     /// Open an MHeard store backed by SQLite at `path`, remembering
     /// `keep` stations.
-    pub fn open(path: &Path, keep: usize) -> Result<Self, StoreError> {
+    pub(crate) fn open(path: &Path, keep: usize) -> Result<Self, StoreError> {
         let db = DbActor::open(path, schema::MHEARD_SCHEMA, "mheard-store")?;
         Ok(Self { db, keep })
     }
@@ -54,7 +54,7 @@ impl Handle {
     /// locator.  Otherwise, inserts a new entry.  Nothing is deleted
     /// here: a read shows the newest `keep` of them, and
     /// [`trim`](Handle::trim) deletes the rest in its own time.
-    pub fn update(&self, heard: &mheard::Heard) -> Result<(), StoreError> {
+    pub(crate) fn update(&self, heard: &mheard::Heard) -> Result<(), StoreError> {
         let heard = heard.clone();
         self.db.call(move |conn| do_update(conn, &heard))
     }
@@ -67,12 +67,12 @@ impl Handle {
     }
 
     /// Load all entries across all ports, most recently heard first.
-    pub fn all_entries(&self) -> Result<Vec<mheard::Entry>, StoreError> {
+    pub(crate) fn all_entries(&self) -> Result<Vec<mheard::Entry>, StoreError> {
         let keep = self.keep;
         self.db.call(move |conn| do_all_entries(conn, keep))
     }
 
-    pub fn trim(&self) -> Result<usize, StoreError> {
+    pub(crate) fn trim(&self) -> Result<usize, StoreError> {
         let keep = self.keep;
         self.db.call(move |conn| {
             conn.execute(
@@ -85,7 +85,7 @@ impl Handle {
     }
 
     /// Return the total number of stored entries.
-    pub fn count(&self) -> Result<usize, StoreError> {
+    pub(crate) fn count(&self) -> Result<usize, StoreError> {
         self.db.call(|conn| {
             conn.query_row("SELECT COUNT(*) FROM mheard", [], |row| row.get::<_, i64>(0))
                 .map(|n| n as usize)

@@ -12,7 +12,7 @@
 
 /// SMTP session states.
 #[derive(Debug, PartialEq)]
-pub enum State {
+pub(crate) enum State {
     /// Waiting for connection (send greeting).
     Init,
     /// Ready for commands (post-EHLO).
@@ -31,7 +31,7 @@ pub enum State {
 
 /// Actions produced by the SMTP session for the caller to handle.
 #[derive(Debug, PartialEq)]
-pub enum Response {
+pub(crate) enum Response {
     /// Send a reply line to the client.
     Reply(String),
     /// Verify credentials with the server wiring layer.
@@ -43,7 +43,7 @@ pub enum Response {
 }
 
 /// An SMTP session state machine.
-pub struct Session {
+pub(crate) struct Session {
     state: State,
     /// Node callsign (used in greeting).
     node_id: String,
@@ -56,7 +56,7 @@ pub struct Session {
 /// `"<N7LEM@bbs.ampr.org>"` → `"N7LEM"`
 /// `"N7LEM"` → `"N7LEM"`
 /// `"n7lem@example.com"` → `"N7LEM"`
-pub fn extract_callsign(addr: &str) -> String {
+pub(crate) fn extract_callsign(addr: &str) -> String {
     let s = addr.trim();
     // Strip angle brackets
     let s = s.strip_prefix('<').unwrap_or(s);
@@ -67,28 +67,30 @@ pub fn extract_callsign(addr: &str) -> String {
 }
 
 impl Session {
-    pub fn new(node_id: &str) -> Self {
+    pub(crate) fn new(node_id: &str) -> Self {
         Self { state: State::Init, node_id: node_id.to_string(), authenticated_call: None }
     }
 
     /// Get the current state.
-    pub fn state(&self) -> &State {
+    #[cfg(test)]
+    pub(crate) fn state(&self) -> &State {
         &self.state
     }
 
     /// Get the authenticated callsign (if any).
-    pub fn authenticated_call(&self) -> Option<&str> {
+    #[cfg(test)]
+    pub(crate) fn authenticated_call(&self) -> Option<&str> {
         self.authenticated_call.as_ref().map(station::Callsign::as_str)
     }
 
     /// Called when a client connects. Returns the greeting.
-    pub fn on_connect(&mut self) -> Vec<Response> {
+    pub(crate) fn on_connect(&mut self) -> Vec<Response> {
         self.state = State::Init;
         vec![Response::Reply(format!("220 {} noded SMTP Service Ready", self.node_id))]
     }
 
     /// Process one line of input from the client.
-    pub fn process_line(&mut self, line: &str) -> Vec<Response> {
+    pub(crate) fn process_line(&mut self, line: &str) -> Vec<Response> {
         match &self.state {
             State::Init | State::Ready | State::MailFrom(_) | State::RcptTo { .. } => {
                 self.command(line)
@@ -247,7 +249,7 @@ impl Session {
     /// Confirm or reject authentication after VerifyAuth.
     ///
     /// Called by the server wiring layer after checking credentials.
-    pub fn confirm_auth(&mut self, proved: Option<&station::Callsign>) -> Vec<Response> {
+    pub(crate) fn confirm_auth(&mut self, proved: Option<&station::Callsign>) -> Vec<Response> {
         match proved {
             Some(operator) => {
                 self.authenticated_call = Some(operator.clone());

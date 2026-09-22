@@ -5,5 +5,5 @@
 //! Complete BBS admin web UI with session management,
 //! message administration, user management, forwarding config, and housekeeping.
 
-pub mod pages;
-pub mod routes;
+pub(crate) mod pages;
+pub(crate) mod routes;

@@ -8,4 +8,4 @@
 //! Data types live in `crate::types::wp`.
 
 pub mod logic;
-pub mod message;
+pub(crate) mod message;

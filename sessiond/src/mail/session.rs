@@ -75,7 +75,7 @@ pub(crate) enum Error {
 
 /// An outgoing message queued for forwarding.
 #[derive(Debug)]
-pub struct TxEntry {
+pub(crate) struct TxEntry {
     pub proposal: proposal::Message,
     pub msg_id: message::Id,
     pub body: Vec<u8>,

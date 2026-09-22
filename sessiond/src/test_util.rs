@@ -16,11 +16,11 @@ use crate::types::station;
 const TEST_CALL: &str = "N7LEM";
 
 /// Return the default test callsign as a parsed [`station::Id`].
-pub fn test_call() -> station::Id {
+pub(crate) fn test_call() -> station::Id {
     station::Id::parse(TEST_CALL).unwrap()
 }
 
-pub fn who(text: &str) -> station::Callsign {
+pub(crate) fn who(text: &str) -> station::Callsign {
     station::Callsign::of(text).unwrap()
 }
 
@@ -31,21 +31,21 @@ pub fn who(text: &str) -> station::Callsign {
 /// writes there when mail is disabled (the default).  Tests that
 /// exercise mail file I/O should set `mail_data_dir` to a
 /// `TempDir`-backed path.
-pub fn test_config() -> station::Config {
+pub(crate) fn test_config() -> station::Config {
     let mut sc = station::Config::new(crate::types::config::StationConfig::new(test_call()));
     sc.storage.sqlite_data_dir = ":memory:".into();
     sc
 }
 
 /// Build a [`station::Config`] with mail (BBS) enabled.
-pub fn test_config_with_bbs() -> station::Config {
+pub(crate) fn test_config_with_bbs() -> station::Config {
     let mut config = test_config();
     config.services.get_or_insert_with(Default::default).bbs =
         Some(crate::types::config::MailConfig::default());
     config
 }
 
-pub fn header(
+pub(crate) fn header(
     id: u32,
     msg_type: crate::types::message::Type,
     from: &str,

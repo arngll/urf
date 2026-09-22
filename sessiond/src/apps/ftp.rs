@@ -41,12 +41,12 @@ use crate::apps::auth;
 
 /// Authenticated FTP user.  Holds the callsign for personal mail access.
 #[derive(Debug, Clone)]
-pub struct User {
+pub(crate) struct User {
     call: station::Callsign,
 }
 
 impl User {
-    pub fn call(&self) -> &station::Callsign {
+    pub(crate) fn call(&self) -> &station::Callsign {
         &self.call
     }
 }
@@ -62,7 +62,7 @@ impl UserDetail for User {}
 // ── Authenticator ────────────────────────────────────────────────
 
 /// Authenticates FTP users against the station's auth service.
-pub struct Auth {
+pub(crate) struct Auth {
     auth: auth::AuthService,
 }
 
@@ -115,7 +115,7 @@ impl UserDetailProvider for UserProvider {
 
 /// Metadata for a virtual file or directory in the BBS store.
 #[derive(Debug, Clone)]
-pub struct Meta {
+pub(crate) struct Meta {
     is_dir: bool,
     size: u64,
     modified: SystemTime,
@@ -172,7 +172,7 @@ impl Metadata for Meta {
 
 /// Virtual filesystem backed by the BBS message store.
 #[derive(Clone)]
-pub struct Storage {
+pub(crate) struct Storage {
     messages: message::Handle,
     node_id: station::Id,
     /// Set after `enter()` — the authenticated user's callsign.

@@ -21,7 +21,7 @@ use super::types::*;
 const RHP_PACLEN: usize = 236;
 
 /// Handle a single RHP WebSocket connection.
-pub async fn handle_rhp_connection(
+pub(crate) async fn handle_rhp_connection(
     mut ws: WebSocket,
     connector: Arc<dyn Connector>,
     node_id: station::Id,

@@ -2,7 +2,7 @@
 
 //! KDL configuration support for the noded packet node.
 //!
-//! [`parse_kdl_station_config`] is the primary entry point, parsing a KDL
+//! [`parse_kdl_station_config_for`] is the primary entry point, parsing a KDL
 //! string directly into a [`station::Config`] without a JSON intermediary.
 //!
 
@@ -91,7 +91,8 @@ impl Invocation {
 /// Parses KDL directly without a `serde_json::Value` intermediary.
 /// Call [`ParsedConfig::finalize`] to inject runtime-derived paths
 /// and produce the immutable [`station::Config`].
-pub fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError> {
+#[cfg(test)]
+pub(crate) fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError> {
     parse_kdl_station_config_for(input, schema::Owner::Either)
 }
 
@@ -99,7 +100,7 @@ pub fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError
 /// section a binary does not consume is a configuration error, not a
 /// warning, since ignoring it would leave the operator believing a
 /// service is running.
-pub fn parse_kdl_station_config_for(
+pub(crate) fn parse_kdl_station_config_for(
     input: &str,
     reader: schema::Owner,
 ) -> Result<ParsedConfig, ConfigError> {
@@ -140,12 +141,12 @@ pub fn parse_kdl_ttylinkd_config(
 /// Produced by [`parse_kdl_station_config`].  Call [`finalize`](Self::finalize)
 /// with the config file path to inject `config_file_path`, derive `data_dir`,
 /// and propagate it to port configs — then get back a `Box<station::Config>`.
-pub struct ParsedConfig(station::Config);
+pub(crate) struct ParsedConfig(station::Config);
 
 impl ParsedConfig {
     /// Finalize the config: inject the config file path, derive `data_dir`
     /// from it, propagate to port configs, and return an immutable boxed config.
-    pub fn finalize(mut self, config_path: &std::path::Path) -> Box<station::Config> {
+    pub(crate) fn finalize(mut self, config_path: &std::path::Path) -> Box<station::Config> {
         let abs = config_path.canonicalize().unwrap_or_else(|_| config_path.to_path_buf());
         self.0.storage.config_file_path = Some(abs.clone());
         let dir = abs.parent().map_or_else(|| ".".into(), std::path::Path::to_path_buf);
@@ -155,7 +156,8 @@ impl ParsedConfig {
 
     /// Access the inner config without finalization (for tests and tools
     /// that don't need path injection).
-    pub fn into_config(self) -> station::Config {
+    #[cfg(test)]
+    pub(crate) fn into_config(self) -> station::Config {
         self.0
     }
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 /// Format a `std::time::Duration` as a friendly human-readable string (e.g. `1d`, `2h 30m`).
-pub fn friendly(d: std::time::Duration) -> String {
+pub(crate) fn friendly(d: std::time::Duration) -> String {
     let dur = jiff::SignedDuration::try_from(d).unwrap_or(jiff::SignedDuration::ZERO);
     jiff::Span::try_from(dur)
         .and_then(|s| {

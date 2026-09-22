@@ -34,7 +34,7 @@ use crate::types::{message, port, station};
 /// ```
 ///
 /// Returns the formatted payload bytes (suitable for a UI frame body).
-pub fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
+pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
     let mut out = String::new();
 
     for hdr in headers {
@@ -63,7 +63,7 @@ pub fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
 /// ```
 ///
 /// Returns the formatted payload bytes (suitable for a UI frame body).
-pub fn format_mail_for_beacon(callsigns: &[String]) -> Vec<u8> {
+pub(crate) fn format_mail_for_beacon(callsigns: &[String]) -> Vec<u8> {
     if callsigns.is_empty() {
         return Vec::new();
     }

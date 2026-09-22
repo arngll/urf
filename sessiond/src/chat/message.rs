@@ -19,21 +19,18 @@ use crate::types::station;
 pub struct Topic(String);
 
 impl Topic {
-    /// The default (empty) topic — the lobby.
-    pub const DEFAULT: Topic = Topic(String::new());
-
     /// Create a new topic from a string.
-    pub fn new(s: impl Into<String>) -> Self {
+    pub(crate) fn new(s: impl Into<String>) -> Self {
         Self(s.into())
     }
 
     /// Whether this is the default (empty) topic.
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self.0.is_empty()
     }
 
     /// The topic as a string slice.
-    pub fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 }
@@ -68,7 +65,7 @@ impl PartialEq<&str> for Topic {
 /// Consumed by local user output formatting and by the bridge task
 /// for wire encoding.
 #[derive(Debug, Clone)]
-pub struct Message {
+pub(crate) struct Message {
     /// The station that originated this message.
     pub origin: station::Id,
     /// The node the originator resides on.
@@ -81,7 +78,7 @@ pub struct Message {
 
 /// The payload of a chat [`Message`].
 #[derive(Debug, Clone)]
-pub enum MessageBody {
+pub(crate) enum MessageBody {
     /// A regular chat message broadcast to the topic.
     Text(String),
     /// A private message directed at a specific user.
@@ -116,7 +113,7 @@ impl Message {
     /// Format this message for display to a local user.
     ///
     /// The output includes a trailing newline.
-    pub fn format_display(&self) -> String {
+    pub(crate) fn format_display(&self) -> String {
         match &self.body {
             MessageBody::Text(text) => format!("{}: {text}\n", self.origin),
             MessageBody::Private { text, .. } => {
@@ -146,7 +143,7 @@ impl Message {
     ///
     /// Returns `None` for frame types that don't map to user-visible
     /// messages (keepalive, poll, node-link, etc.).
-    pub fn parse(frame: &crate::chat::protocol::Frame) -> Option<Self> {
+    pub(crate) fn parse(frame: &crate::chat::protocol::Frame) -> Option<Self> {
         use crate::chat::protocol::FrameType;
 
         let node = station::Id::parse(&frame.node).ok()?;

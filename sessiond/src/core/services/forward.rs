@@ -22,7 +22,7 @@ pub(crate) const FORWARD_CMD_CAPACITY: usize = 64;
 
 /// Commands sent to the forward task.
 #[derive(Debug)]
-pub enum ForwardCommand {
+pub(crate) enum ForwardCommand {
     /// Receive a message from a forward partner and store it.
     ReceiveMessage {
         delivery: Delivery,
@@ -84,7 +84,7 @@ pub struct ForwardHandle {
 
 impl ForwardHandle {
     /// Create a handle from a command channel sender.
-    pub fn new(tx: mpsc::Sender<ForwardCommand>) -> Self {
+    pub(crate) fn new(tx: mpsc::Sender<ForwardCommand>) -> Self {
         Self { tx }
     }
 
@@ -98,7 +98,7 @@ impl ForwardHandle {
     /// the task scans on its own timer too, and a message records
     /// whether it has been considered, so one stored while the daemon
     /// was down or dying is picked up when it comes back (usrv-3gx).
-    pub async fn route_pending(&self) -> Result<usize, ForwardError> {
+    pub(crate) async fn route_pending(&self) -> Result<usize, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::RoutePending { reply: reply_tx })
@@ -108,7 +108,10 @@ impl ForwardHandle {
     }
 
     /// Receive a forwarded message from a remote station.
-    pub async fn receive_message(&self, delivery: Delivery) -> Result<message::Id, ForwardError> {
+    pub(crate) async fn receive_message(
+        &self,
+        delivery: Delivery,
+    ) -> Result<message::Id, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::ReceiveMessage { delivery, reply: reply_tx })
@@ -119,7 +122,7 @@ impl ForwardHandle {
 
     /// Decide which of a partner's proposals to accept: a known BID
     /// is declined.
-    pub async fn dispositions(
+    pub(crate) async fn dispositions(
         &self,
         proposals: Vec<Proposal>,
     ) -> Result<Vec<Disposition>, ForwardError> {
@@ -132,7 +135,7 @@ impl ForwardHandle {
     }
 
     /// Confirm successful delivery of a message to a remote.
-    pub async fn confirm_sent(
+    pub(crate) async fn confirm_sent(
         &self,
         msg_id: message::Id,
         remote: station::Id,
@@ -144,7 +147,7 @@ impl ForwardHandle {
     }
 
     /// Run housekeeping and return result string.
-    pub async fn run_housekeeping(&self) -> Result<HousekeepingResult, ForwardError> {
+    pub(crate) async fn run_housekeeping(&self) -> Result<HousekeepingResult, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::RunHousekeeping { reply: reply_tx })
@@ -153,7 +156,7 @@ impl ForwardHandle {
         reply_rx.await.map_err(|_| ForwardError::Gone)
     }
 
-    pub async fn partners(&self) -> Result<Vec<(station::Id, Partner)>, ForwardError> {
+    pub(crate) async fn partners(&self) -> Result<Vec<(station::Id, Partner)>, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::Partners { reply: reply_tx })
@@ -162,7 +165,10 @@ impl ForwardHandle {
         Ok(reply_rx.await.map_err(|_| ForwardError::Gone)??)
     }
 
-    pub async fn partner(&self, remote: &station::Id) -> Result<Option<Partner>, ForwardError> {
+    pub(crate) async fn partner(
+        &self,
+        remote: &station::Id,
+    ) -> Result<Option<Partner>, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::Partner { remote: remote.clone(), reply: reply_tx })
@@ -171,7 +177,10 @@ impl ForwardHandle {
         Ok(reply_rx.await.map_err(|_| ForwardError::Gone)??)
     }
 
-    pub async fn tx_queue(&self, remote: &station::Id) -> Result<Vec<TxEntry>, ForwardError> {
+    pub(crate) async fn tx_queue(
+        &self,
+        remote: &station::Id,
+    ) -> Result<Vec<TxEntry>, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::TxQueue { remote: remote.clone(), reply: reply_tx })
@@ -180,14 +189,14 @@ impl ForwardHandle {
         Ok(reply_rx.await.map_err(|_| ForwardError::Gone)??)
     }
 
-    pub async fn reached(&self, remote: &station::Id) -> Result<(), ForwardError> {
+    pub(crate) async fn reached(&self, remote: &station::Id) -> Result<(), ForwardError> {
         self.tx
             .send(ForwardCommand::Reached { remote: remote.clone() })
             .await
             .map_err(|_| ForwardError::Gone)
     }
 
-    pub async fn session_ended(
+    pub(crate) async fn session_ended(
         &self,
         remote: &station::Id,
         destinations: Vec<String>,
@@ -199,7 +208,7 @@ impl ForwardHandle {
             .map_err(|_| ForwardError::Gone)
     }
 
-    pub async fn offer(&self, remote: &station::Id) -> Result<Option<Offer>, ForwardError> {
+    pub(crate) async fn offer(&self, remote: &station::Id) -> Result<Option<Offer>, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::Offer { remote: remote.clone(), reply: reply_tx })
@@ -208,7 +217,7 @@ impl ForwardHandle {
         reply_rx.await.map_err(|_| ForwardError::Gone)
     }
 
-    pub async fn is_partner(&self, remote: &station::Id) -> Result<bool, ForwardError> {
+    pub(crate) async fn is_partner(&self, remote: &station::Id) -> Result<bool, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::IsPartner { remote: remote.clone(), reply: reply_tx })
@@ -225,7 +234,7 @@ impl ForwardHandle {
 /// [`ForwardHandle::receive_message`], the [`Rejected`](ForwardError::Rejected)
 /// variant holds the application-level reason from the task.
 #[derive(Debug)]
-pub enum ForwardError {
+pub(crate) enum ForwardError {
     /// The forward task has shut down and is unreachable.
     Gone,
     /// The task rejected the operation (e.g. duplicate BID).

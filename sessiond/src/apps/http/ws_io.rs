@@ -26,7 +26,7 @@ pub(crate) struct WsNetworkHandle {
 }
 
 impl WsNetworkHandle {
-    pub fn new(write_tx: mpsc::Sender<Bytes>) -> Self {
+    pub(crate) fn new(write_tx: mpsc::Sender<Bytes>) -> Self {
         Self { write_tx }
     }
 }

@@ -12,7 +12,7 @@ use crate::types::config::{Credentials, Security, SmtpAccount};
 
 /// SMTP client states.
 #[derive(Debug, PartialEq)]
-pub enum State {
+pub(crate) enum State {
     WaitGreeting,
     WaitEhlo,
     WaitStartTls,
@@ -28,7 +28,7 @@ pub enum State {
 
 /// Actions produced by the SMTP client for the caller to execute.
 #[derive(Debug, PartialEq)]
-pub enum Action {
+pub(crate) enum Action {
     Send(String),
     StartTls,
     Close,
@@ -36,7 +36,7 @@ pub enum Action {
 
 /// An outbound email to send.
 #[derive(Debug, Clone)]
-pub struct OutboundEmail {
+pub(crate) struct OutboundEmail {
     pub from: String,
     pub to: String,
     pub subject: String,
@@ -47,7 +47,7 @@ pub struct OutboundEmail {
 }
 
 /// SMTP client state machine.
-pub struct Client {
+pub(crate) struct Client {
     state: State,
     smtp: SmtpAccount,
     account: Credentials,
@@ -56,18 +56,18 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new(smtp: SmtpAccount, account: Credentials, email: OutboundEmail) -> Self {
+    pub(crate) fn new(smtp: SmtpAccount, account: Credentials, email: OutboundEmail) -> Self {
         Self { state: State::WaitGreeting, smtp, account, email, secured: false }
     }
 
-    pub fn state(&self) -> &State {
+    pub(crate) fn state(&self) -> &State {
         &self.state
     }
 
     /// Process a response line from the server.
     ///
     /// Returns actions for the caller to execute (send data or close).
-    pub fn process_line(&mut self, line: &str) -> Vec<Action> {
+    pub(crate) fn process_line(&mut self, line: &str) -> Vec<Action> {
         let code_num = parse_reply_code(line);
 
         match &self.state {

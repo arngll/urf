@@ -24,7 +24,7 @@ use crate::types::config::{FilterResult, ForwardRemoteConfig, MailFilterConfig};
 use crate::types::{message, station};
 
 #[derive(Debug, thiserror::Error)]
-pub enum Rejection {
+pub(crate) enum Rejection {
     #[error("rejected by filter")]
     Filtered,
     #[error("duplicate BID: {0}")]
@@ -34,7 +34,7 @@ pub enum Rejection {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Partner {
+pub(crate) struct Partner {
     pub config: Arc<ForwardRemoteConfig>,
     pub queued: usize,
 }

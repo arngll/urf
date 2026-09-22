@@ -15,7 +15,7 @@ use crate::test_util::test_config;
 use crate::types::station;
 
 /// Create an in-memory MHeard store handle for tests.
-pub fn make_mheard() -> crate::store::mheard::Handle {
+pub(crate) fn make_mheard() -> crate::store::mheard::Handle {
     crate::store::mheard::Handle::open(std::path::Path::new(":memory:"), crate::store::mheard::KEEP)
         .expect("open test mheard")
 }
@@ -30,7 +30,7 @@ fn leak_config(config: station::Config) -> &'static station::Config {
 /// Plain public fields for direct access in tests.  The connector is
 /// [`Unattached`] — engine-backed operations fail honestly, exactly
 /// as a backendless server behaves in production.
-pub struct TestStation {
+pub(crate) struct TestStation {
     /// Node's own callsign.
     pub my_id: station::Id,
     /// Node alias.
@@ -60,12 +60,14 @@ pub struct TestStation {
 /// The returned [`CancellationToken`] is for symmetry with service
 /// tasks tests spawn themselves; no background tasks are started
 /// here.
-pub fn spawn_station() -> (TestStation, CancellationToken) {
+pub(crate) fn spawn_station() -> (TestStation, CancellationToken) {
     spawn_station_with_config(test_config())
 }
 
 /// Create a [`TestStation`] from a custom configuration.
-pub fn spawn_station_with_config(config: station::Config) -> (TestStation, CancellationToken) {
+pub(crate) fn spawn_station_with_config(
+    config: station::Config,
+) -> (TestStation, CancellationToken) {
     let config = leak_config(config);
     let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
         crate::store::open_stores(config).expect("open test stores");
@@ -105,7 +107,7 @@ pub fn spawn_station_with_config(config: station::Config) -> (TestStation, Cance
 impl TestStation {
     /// Build a [`StationView`](crate::apps::session::mode::StationView)
     /// from this test station.
-    pub fn station_view(&self) -> crate::apps::session::mode::StationView {
+    pub(crate) fn station_view(&self) -> crate::apps::session::mode::StationView {
         crate::apps::session::mode::StationView {
             my_id: self.my_id.clone(),
             my_alias: self.my_alias.clone(),
@@ -117,7 +119,7 @@ impl TestStation {
 
     /// Build [`EngineHandles`](crate::apps::session::mode::EngineHandles)
     /// from this test station.
-    pub fn engine_handles(&self) -> crate::apps::session::mode::EngineHandles {
+    pub(crate) fn engine_handles(&self) -> crate::apps::session::mode::EngineHandles {
         crate::apps::session::mode::EngineHandles {
             connector: self.connector.clone(),
             sessions: self.sessions.clone(),
@@ -128,7 +130,7 @@ impl TestStation {
 
     /// Build [`StoreHandles`](crate::apps::StoreHandles) from this
     /// test station.
-    pub fn store_handles(&self) -> crate::apps::StoreHandles {
+    pub(crate) fn store_handles(&self) -> crate::apps::StoreHandles {
         crate::apps::StoreHandles {
             messages: self.messages.clone(),
             profiles: self.profiles.clone(),
@@ -140,14 +142,14 @@ impl TestStation {
 
     /// Build a [`Maker`](crate::apps::session::mode::Maker) from this
     /// test station.
-    pub fn maker(&self) -> crate::apps::session::mode::Maker {
+    pub(crate) fn maker(&self) -> crate::apps::session::mode::Maker {
         crate::apps::session::mode::Maker::new(self.station_view(), self.engine_handles())
     }
 
     /// Assemble an [`AppModes`](crate::apps::session::mode::AppModes)
     /// registry with no optional services configured — Node only,
     /// with no forward/chat/APRS handles and no BBS.
-    pub fn app_modes(&self) -> Arc<crate::apps::session::mode::AppModes> {
+    pub(crate) fn app_modes(&self) -> Arc<crate::apps::session::mode::AppModes> {
         let services = crate::apps::ServiceHandles::default();
         Arc::new(crate::apps::app_modes(
             &self.station_view(),
@@ -159,7 +161,7 @@ impl TestStation {
     }
 }
 
-pub struct Offering;
+pub(crate) struct Offering;
 
 #[async_trait::async_trait]
 impl Connector for Offering {
@@ -232,7 +234,7 @@ impl Connector for Offering {
     }
 }
 
-pub struct Answering(
+pub(crate) struct Answering(
     pub  tokio::sync::mpsc::Sender<(
         crate::core::transport::Endpoint,
         crate::protocol::transport::Circuit,

@@ -137,7 +137,7 @@ pub enum Protocol {
 }
 
 impl Protocol {
-    pub fn word(self) -> &'static str {
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Ax25 => "AX25",
             Self::Netrom => "NETROM",
@@ -293,11 +293,11 @@ pub struct Port {
     pub channel: String,
 }
 
-pub fn numbered(ports: &BTreeMap<port::Num, Port>, name: &str) -> Option<port::Num> {
+pub(crate) fn numbered(ports: &BTreeMap<port::Num, Port>, name: &str) -> Option<port::Num> {
     ports.values().find(|port| port.name == name).map(|port| port.num)
 }
 
-pub fn named(ports: &BTreeMap<port::Num, Port>, num: port::Num) -> Option<&str> {
+pub(crate) fn named(ports: &BTreeMap<port::Num, Port>, num: port::Num) -> Option<&str> {
     ports.get(&num).map(|port| port.name.as_str())
 }
 
@@ -366,7 +366,7 @@ impl Connector for Unattached {
 /// conversation ends.  A transitional shim for the two consumers
 /// still structured around event polling, RHP (usrv-6so.28) and
 /// the TNC emulator (usrv-6so.4); it goes with them.
-pub fn spawn_event_shim(
+pub(crate) fn spawn_event_shim(
     mut reader: Box<dyn Reader>,
 ) -> tokio::sync::mpsc::Receiver<crate::core::sessions::SessionEvent> {
     use crate::core::sessions::SessionEvent;

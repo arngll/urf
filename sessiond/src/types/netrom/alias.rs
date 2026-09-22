@@ -56,12 +56,13 @@ impl Alias {
     }
 
     /// The alias as text, unpadded.
-    pub fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 
     /// The alias space-padded to its wire width.
-    pub fn to_padded(&self) -> String {
+    #[cfg(test)]
+    pub(crate) fn to_padded(&self) -> String {
         format!("{:<WIDTH$}", self.0)
     }
 }

@@ -13,7 +13,7 @@ use crate::types::station;
 
 /// A user profile stored in the profile database.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Profile {
+pub(crate) struct Profile {
     /// Callsign of the user.
     pub call: station::Callsign,
     /// User's real name.
@@ -41,7 +41,7 @@ pub struct Profile {
 }
 
 impl Profile {
-    pub fn is_blank(&self) -> bool {
+    pub(crate) fn is_blank(&self) -> bool {
         self.name.is_empty()
             && self.homebbs.is_empty()
             && self.qth.is_empty()
@@ -49,7 +49,7 @@ impl Profile {
     }
 
     /// Create a new profile with defaults.
-    pub fn new(operator: &station::Callsign, now: Timestamp) -> Self {
+    pub(crate) fn new(operator: &station::Callsign, now: Timestamp) -> Self {
         Self {
             call: operator.clone(),
             name: String::new(),

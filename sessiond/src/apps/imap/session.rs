@@ -56,50 +56,50 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { operator: None, mailbox: None, messages: Vec::new() }
     }
 
     /// Whether the user is authenticated.
-    pub fn is_authenticated(&self) -> bool {
+    pub(crate) fn is_authenticated(&self) -> bool {
         self.operator.is_some()
     }
 
     /// Whether a mailbox is selected.
-    pub fn is_selected(&self) -> bool {
+    pub(crate) fn is_selected(&self) -> bool {
         self.mailbox.is_some()
     }
 
     /// Get the authenticated user's callsign.
-    pub fn operator(&self) -> Option<&station::Callsign> {
+    pub(crate) fn operator(&self) -> Option<&station::Callsign> {
         self.operator.as_ref()
     }
 
     /// Set the authenticated user.
-    pub fn authenticate(&mut self, operator: station::Callsign) {
+    pub(crate) fn authenticate(&mut self, operator: station::Callsign) {
         self.operator = Some(operator);
     }
 
     /// Select a mailbox, replacing any current selection.
-    pub fn select(&mut self, mailbox: String, messages: Vec<MailboxMessage>) {
+    pub(crate) fn select(&mut self, mailbox: String, messages: Vec<MailboxMessage>) {
         self.mailbox = Some(mailbox);
         self.messages = messages;
     }
 
     /// Get the current mailbox messages.
-    pub fn messages(&self) -> &[MailboxMessage] {
+    pub(crate) fn messages(&self) -> &[MailboxMessage] {
         &self.messages
     }
 
     /// Set deleted flag by index.
-    pub fn set_deleted_at(&mut self, idx: usize, deleted: bool) {
+    pub(crate) fn set_deleted_at(&mut self, idx: usize, deleted: bool) {
         if let Some(msg) = self.messages.get_mut(idx) {
             msg.deleted = deleted;
         }
     }
 
     /// Remove deleted messages, returning (sequence_number, message_id) pairs.
-    pub fn expunge(&mut self) -> Vec<(NonZeroU32, message::Id)> {
+    pub(crate) fn expunge(&mut self) -> Vec<(NonZeroU32, message::Id)> {
         let mut expunged = Vec::new();
         let mut kept = 0;
         self.messages.retain(|m| {
@@ -115,7 +115,7 @@ impl Session {
 
     /// Close the mailbox: expunge deleted messages and deselect.
     /// Returns the message IDs that were killed.
-    pub fn close(&mut self) -> Vec<message::Id> {
+    pub(crate) fn close(&mut self) -> Vec<message::Id> {
         let expunged = self.expunge();
         self.mailbox = None;
         self.messages.clear();
@@ -124,7 +124,7 @@ impl Session {
 
     /// Resolve an IMAP sequence set against loaded messages.
     /// Returns indices into the messages vec.
-    pub fn resolve_set(&self, ranges: &[(u32, u32)], uid_mode: bool) -> Vec<usize> {
+    pub(crate) fn resolve_set(&self, ranges: &[(u32, u32)], uid_mode: bool) -> Vec<usize> {
         if self.messages.is_empty() {
             return Vec::new();
         }
@@ -143,7 +143,7 @@ impl Session {
     }
 
     /// Get the max UID or max sequence number.
-    pub fn max_value(&self, uid_mode: bool) -> u32 {
+    pub(crate) fn max_value(&self, uid_mode: bool) -> u32 {
         if uid_mode {
             self.messages.last().map_or(0, |m| m.uid.get())
         } else {

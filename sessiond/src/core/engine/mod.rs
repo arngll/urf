@@ -89,7 +89,7 @@ const OUTSTANDING_ACCEPTS: usize = 4;
 // ── Where the station answers ────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Telnet {
+pub(crate) struct Telnet {
     pub service: String,
     pub address: std::net::SocketAddr,
     pub tls: Option<Tls>,
@@ -97,13 +97,13 @@ pub struct Telnet {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Tls {
+pub(crate) enum Tls {
     Files { cert: std::path::PathBuf, key: std::path::PathBuf },
     SelfSigned,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ssh {
+pub(crate) struct Ssh {
     pub service: String,
     pub address: std::net::SocketAddr,
     pub host_key: Option<std::path::PathBuf>,

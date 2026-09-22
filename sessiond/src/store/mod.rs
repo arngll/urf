@@ -7,22 +7,22 @@
 //!
 //! All stores own a [`rusqlite::Connection`] on a dedicated OS thread.
 
-pub mod actor;
-pub mod error;
+pub(crate) mod actor;
+pub(crate) mod error;
 pub mod hadr;
-pub mod message;
+pub(crate) mod message;
 pub mod mheard;
 pub mod profile;
-pub mod schema;
+pub(crate) mod schema;
 pub mod wp;
 
-pub use error::StoreError;
+pub(crate) use error::StoreError;
 
 use crate::types::station;
 use jiff::Timestamp;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Query {
+pub(crate) enum Query {
     HomeBbs(String),
     Area(String),
     Zip(String),

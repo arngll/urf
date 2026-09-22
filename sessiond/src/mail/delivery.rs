@@ -5,7 +5,7 @@ use bytes::Bytes;
 use crate::types::message;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Attachment {
+pub(crate) struct Attachment {
     pub name: String,
     pub content_type: String,
     pub data: Bytes,
@@ -30,7 +30,7 @@ impl Attachment {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Delivery {
+pub(crate) struct Delivery {
     pub msg_type: message::Type,
     pub from: String,
     pub to: String,

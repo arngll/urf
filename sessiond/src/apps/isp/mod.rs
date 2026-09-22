@@ -3,5 +3,5 @@
 //! ISP email gateway — SMTP/POP3 client for internet mail relay.
 
 pub mod gateway;
-pub mod pop3_client;
-pub mod smtp_client;
+pub(crate) mod pop3_client;
+pub(crate) mod smtp_client;

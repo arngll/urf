@@ -32,7 +32,7 @@ use super::pages;
 use super::terminal;
 
 /// Build the axum Router with all status page routes.
-pub fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>) -> Router {
+pub(crate) fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>) -> Router {
     let webmail = crate::apps::webmail::routes::router(state.clone());
     let webconfig = crate::apps::webconfig::routes::router(state.clone());
     let mail_admin = crate::apps::mail_admin::routes::mail_admin_router(state.clone());

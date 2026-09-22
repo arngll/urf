@@ -11,7 +11,7 @@ use crate::mail::{Attachment, Delivery};
 const LIMIT: usize = 10 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Error {
+pub(crate) enum Error {
     #[error("{0}")]
     Lzhuf(#[from] lzhuf::Error),
     #[error("B2 message: {0}")]

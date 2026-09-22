@@ -242,7 +242,7 @@ impl ClientSession {
 
 impl Proved {
     /// Verify the server's proof (M2).
-    pub fn verify_server(&self, server_proof: &[u8]) -> Result<(), AuthError> {
+    pub(crate) fn verify_server(&self, server_proof: &[u8]) -> Result<(), AuthError> {
         if self.expected_m2 != server_proof {
             return Err(AuthError::BadServerProof);
         }

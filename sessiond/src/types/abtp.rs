@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub struct Key([u8; 32]);
 
 impl Key {
-    pub fn as_bytes(&self) -> &[u8; 32] {
+    pub(crate) fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
 }
@@ -30,17 +30,17 @@ pub struct Password(String);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("an ABTP password is not empty")]
-pub struct EmptyPassword;
+pub(crate) struct EmptyPassword;
 
 impl Password {
-    pub fn new(password: &str) -> Result<Self, EmptyPassword> {
+    pub(crate) fn new(password: &str) -> Result<Self, EmptyPassword> {
         if password.is_empty() {
             return Err(EmptyPassword);
         }
         Ok(Self(password.to_owned()))
     }
 
-    pub fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 }

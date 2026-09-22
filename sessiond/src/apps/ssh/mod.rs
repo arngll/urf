@@ -1,3 +1,3 @@
 // SPDX-License-Identifier: MIT
 
-pub mod sftp;
+pub(crate) mod sftp;

@@ -16,7 +16,7 @@ use crate::types::{message, station};
 
 /// NNTP session states.
 #[derive(Debug, PartialEq)]
-pub enum State {
+pub(crate) enum State {
     /// Connected, not yet authenticated.
     Connected,
     /// Authenticated with a callsign.
@@ -25,7 +25,7 @@ pub enum State {
 
 /// Which parts of an article to fetch.
 #[derive(Debug, Clone, PartialEq)]
-pub enum ArticleParts {
+pub(crate) enum ArticleParts {
     /// Full article (HEAD + BODY).
     Full,
     /// Headers only.
@@ -36,7 +36,7 @@ pub enum ArticleParts {
 
 /// Actions produced by the NNTP session for the caller to handle.
 #[derive(Debug, PartialEq)]
-pub enum Response {
+pub(crate) enum Response {
     /// Send a reply line to the client.
     Reply(String),
     /// Send a multi-line response (caller adds "." terminator).
@@ -62,7 +62,7 @@ pub enum Response {
 }
 
 /// An NNTP session state machine.
-pub struct Session {
+pub(crate) struct Session {
     state: State,
     /// Node callsign (used in greeting).
     node_id: String,
@@ -79,7 +79,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(node_id: &str) -> Self {
+    pub(crate) fn new(node_id: &str) -> Self {
         Self {
             state: State::Connected,
             node_id: node_id.to_string(),
@@ -92,17 +92,18 @@ impl Session {
     }
 
     /// Get the current state.
-    pub fn state(&self) -> &State {
+    #[cfg(test)]
+    pub(crate) fn state(&self) -> &State {
         &self.state
     }
 
     /// Get the currently selected group.
-    pub fn current_group(&self) -> Option<&str> {
+    pub(crate) fn current_group(&self) -> Option<&str> {
         self.current_group.as_deref()
     }
 
     /// Set the article IDs for the current group (called after FetchGroup).
-    pub fn set_article_ids(&mut self, ids: Vec<message::Id>) {
+    pub(crate) fn set_article_ids(&mut self, ids: Vec<message::Id>) {
         self.article_ids = ids;
         if !self.article_ids.is_empty() {
             self.current_article = Some(1);
@@ -110,12 +111,12 @@ impl Session {
     }
 
     /// Called when a client connects. Returns the greeting.
-    pub fn on_connect(&mut self) -> Vec<Response> {
+    pub(crate) fn on_connect(&mut self) -> Vec<Response> {
         vec![Response::Reply(format!("200 {} noded NNTP Service Ready (posting ok)", self.node_id))]
     }
 
     /// Process one line of input from the client.
-    pub fn process_line(&mut self, line: &str, now: Timestamp) -> Vec<Response> {
+    pub(crate) fn process_line(&mut self, line: &str, now: Timestamp) -> Vec<Response> {
         // Handle POST data collection
         if let Some(ref mut lines) = self.post_lines {
             if line.trim() == "." {
@@ -190,7 +191,7 @@ impl Session {
     }
 
     /// Confirm or reject authentication after VerifyAuth.
-    pub fn confirm_auth(&mut self, proved: Option<&station::Callsign>) -> Vec<Response> {
+    pub(crate) fn confirm_auth(&mut self, proved: Option<&station::Callsign>) -> Vec<Response> {
         match proved {
             Some(operator) => {
                 self.state = State::Authenticated { operator: operator.clone() };

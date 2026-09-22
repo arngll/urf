@@ -41,9 +41,6 @@ pub enum Type {
     /// present: the serde spelling of a setting — `interval "24h"`
     /// written as `interval { secs 86400 }`.
     ValueOrBlock(&'static Section),
-    /// The same, repeating: `address tcp "127.0.0.1" 9000 { tls { … } }`
-    /// `tcp "::1" 9000`.
-    ValuesOrBlocks(&'static Section),
     /// A block, which may appear once: `station { … }`.
     Block(&'static Section),
     /// A block that may repeat: `spawn "A" { … }` `spawn "B" { … }`.
@@ -95,11 +92,9 @@ pub struct Key {
     pub owner: Owner,
 }
 
-pub const fn key(name: &'static str, ty: Type) -> Key {
+pub(crate) const fn key(name: &'static str, ty: Type) -> Key {
     let positional = match ty {
-        Type::Value | Type::Values | Type::ValueOrBlock(_) | Type::ValuesOrBlocks(_) => {
-            Positional::Exactly(1)
-        }
+        Type::Value | Type::Values | Type::ValueOrBlock(_) => Positional::Exactly(1),
         Type::Block(_) | Type::Blocks(_) | Type::ValueItems | Type::BlockItems(_) => {
             Positional::Exactly(0)
         }
@@ -108,11 +103,11 @@ pub const fn key(name: &'static str, ty: Type) -> Key {
     Key { name, ty, args: Args { positional, properties: &[] }, owner: Owner::Either }
 }
 
-pub const fn with(name: &'static str, ty: Type, args: Args) -> Key {
+pub(crate) const fn with(name: &'static str, ty: Type, args: Args) -> Key {
     Key { name, ty, args, owner: Owner::Either }
 }
 
-pub const fn owned(key: Key, owner: Owner) -> Key {
+pub(crate) const fn owned(key: Key, owner: Owner) -> Key {
     Key { owner, ..key }
 }
 
@@ -273,7 +268,7 @@ static TALK: Section = Section {
     ],
 };
 
-pub static TTYLINKD: Section = Section {
+pub(crate) static TTYLINKD: Section = Section {
     name: "the top level",
     keys: &[key("daemon", Type::Block(&DAEMON)), key("talk", Type::Block(&TALK))],
 };
@@ -534,7 +529,7 @@ const SERVICE_KEYS: [Key; 15] = [
 static SERVICES: Section = Section { name: "services", keys: &SERVICE_KEYS };
 
 /// The whole configuration file.
-pub static STATION: Section = Section {
+pub(crate) static STATION: Section = Section {
     name: "the top level",
     keys: &[
         key("station", Type::Block(&STATION_STANZA)),
@@ -551,11 +546,7 @@ pub static STATION: Section = Section {
 
 fn block(ty: Type) -> Option<&'static Section> {
     match ty {
-        Type::ValueOrBlock(s)
-        | Type::ValuesOrBlocks(s)
-        | Type::Block(s)
-        | Type::Blocks(s)
-        | Type::BlockItems(s) => Some(s),
+        Type::ValueOrBlock(s) | Type::Block(s) | Type::Blocks(s) | Type::BlockItems(s) => Some(s),
         Type::Addresses(kinds) => kinds.iter().find_map(|k| k.block),
         Type::Value | Type::Values | Type::ValueItems => None,
     }
@@ -563,7 +554,7 @@ fn block(ty: Type) -> Option<&'static Section> {
 
 /// The keys in `root` that the binary `here` does not read, each
 /// with its line and the config it belongs in.
-pub fn misplaced(source: &str, root: &KdlDocument, here: Owner) -> Vec<String> {
+pub(crate) fn misplaced(source: &str, root: &KdlDocument, here: Owner) -> Vec<String> {
     fn place(
         source: &str,
         doc: &KdlDocument,
@@ -606,11 +597,13 @@ pub fn misplaced(source: &str, root: &KdlDocument, here: Owner) -> Vec<String> {
 
 /// Every key the schema accepts, as `section.path.key`, each section
 /// named by the path it is first reached on.
-pub fn inventory() -> Vec<String> {
+#[cfg(test)]
+pub(crate) fn inventory() -> Vec<String> {
     inventory_of(&STATION)
 }
 
-pub fn inventory_of(root: &'static Section) -> Vec<String> {
+#[cfg(test)]
+pub(crate) fn inventory_of(root: &'static Section) -> Vec<String> {
     fn walk(
         section: &'static Section,
         path: &str,
@@ -636,7 +629,7 @@ pub fn inventory_of(root: &'static Section) -> Vec<String> {
 
 /// Whether `key` names a service, so one written at the top level
 /// can be reported as misplaced rather than unknown.
-pub fn is_service_key(key: &str) -> bool {
+pub(crate) fn is_service_key(key: &str) -> bool {
     SERVICE_KEYS.iter().any(|k| k.name == key)
 }
 
@@ -646,11 +639,11 @@ pub fn is_service_key(key: &str) -> bool {
 ///
 /// `source` is the file the document was parsed from, used to turn
 /// node spans into line numbers.
-pub fn validate(source: &str, root: &KdlDocument) -> Result<(), ConfigError> {
+pub(crate) fn validate(source: &str, root: &KdlDocument) -> Result<(), ConfigError> {
     validate_against(source, root, &STATION)
 }
 
-pub fn validate_against(
+pub(crate) fn validate_against(
     source: &str,
     root: &KdlDocument,
     schema: &'static Section,
@@ -693,10 +686,7 @@ fn walk(
             audit_entries(line, node, What::Key(name), &place, &key.args, block_instead, errors);
         }
 
-        let once = !matches!(
-            ty,
-            Type::Values | Type::ValuesOrBlocks(_) | Type::Blocks(_) | Type::Addresses(_)
-        );
+        let once = !matches!(ty, Type::Values | Type::Blocks(_) | Type::Addresses(_));
         if once {
             if seen.contains(&name) {
                 let what = match ty {
@@ -720,7 +710,7 @@ fn walk(
                     ));
                 }
             }
-            Type::ValueOrBlock(sub) | Type::ValuesOrBlocks(sub) => {
+            Type::ValueOrBlock(sub) => {
                 if let Some(children) = node.children() {
                     descend(source, children, sub, declared, path, errors);
                 }

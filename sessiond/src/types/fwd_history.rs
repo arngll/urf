@@ -14,13 +14,13 @@ use jiff::Timestamp;
 use crate::types::station;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
+pub(crate) enum Outcome {
     Delivered { rtt: Duration, bytes: u64 },
     Failed { rtt: Duration },
 }
 
 impl Outcome {
-    pub fn rtt(self) -> Duration {
+    pub(crate) fn rtt(self) -> Duration {
         match self {
             Self::Delivered { rtt, .. } | Self::Failed { rtt } => rtt,
         }

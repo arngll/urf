@@ -12,7 +12,7 @@ use crate::apps::auth::AuthService;
 use crate::identity::Verified;
 use crate::types::station;
 
-pub trait HasAuthContext {
+pub(crate) trait HasAuthContext {
     fn node_id(&self) -> &station::Id;
     fn auth(&self) -> &AuthService;
 }
@@ -27,7 +27,7 @@ impl HasAuthContext for super::HttpState {
     }
 }
 
-pub fn extract_basic_auth(headers: &HeaderMap) -> Option<(String, String)> {
+pub(crate) fn extract_basic_auth(headers: &HeaderMap) -> Option<(String, String)> {
     let auth = headers.get("authorization")?.to_str().ok()?;
     let encoded = auth.strip_prefix("Basic ")?;
     let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
@@ -36,7 +36,7 @@ pub fn extract_basic_auth(headers: &HeaderMap) -> Option<(String, String)> {
     Some((user.to_string(), password.to_string()))
 }
 
-pub fn unauthorized_response(realm: &str, node_id: &str) -> Response {
+pub(crate) fn unauthorized_response(realm: &str, node_id: &str) -> Response {
     let mut headers = HeaderMap::new();
     let value = format!("Basic realm=\"{realm}\"");
     headers.insert("www-authenticate", value.parse().unwrap());
@@ -53,7 +53,7 @@ pub fn unauthorized_response(realm: &str, node_id: &str) -> Response {
     (StatusCode::UNAUTHORIZED, headers, body).into_response()
 }
 
-pub struct SysopAuth {
+pub(crate) struct SysopAuth {
     pub node_id: String,
     /// Who proved the sysop password.
     pub operator: crate::types::station::Callsign,

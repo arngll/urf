@@ -100,7 +100,7 @@ impl Ledger {
 /// Connects to `endpoint` through the protocol engine, optionally runs
 /// a connect script for multi-hop routing, then exchanges FBB protocol
 /// and disconnects.  Store mutations go through the `ForwardHandle`.
-pub async fn run_forward_session(
+pub(crate) async fn run_forward_session(
     connector: Arc<dyn Connector>,
     fwd: ForwardHandle,
     remote: station::Id,

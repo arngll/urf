@@ -16,13 +16,13 @@ use crate::apps::tty;
 use crate::protocol::transport::{Reader, Received, Sender};
 
 /// TTY network handle for radio (AX.25 / NET/ROM) connections.
-pub struct RadioNetworkHandle {
+pub(crate) struct RadioNetworkHandle {
     sender: Sender,
     paclen: Paclen,
 }
 
 impl RadioNetworkHandle {
-    pub fn new(sender: Sender, paclen: Paclen) -> Self {
+    pub(crate) fn new(sender: Sender, paclen: Paclen) -> Self {
         Self { sender, paclen }
     }
 }

@@ -43,7 +43,7 @@ const MAX_LINE_LEN: usize = 512;
 
 /// What a relay login asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Mode {
+pub(crate) enum Mode {
     /// Normal relay mode — connect to the configured BBS application.
     Relay,
     /// PAT gateway mode — `password$port$call` directing a connect to
@@ -54,12 +54,12 @@ pub enum Mode {
 
 /// The text after the second `$` was not a callsign.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NotACallsign(pub String);
+pub(crate) struct NotACallsign(pub String);
 
 /// Read a relay password for PAT gateway mode: `password$port$call`
 /// with both fields present is a gateway login, anything else is a
 /// relay login.
-pub fn login_mode(password: &str) -> Result<Mode, NotACallsign> {
+pub(crate) fn login_mode(password: &str) -> Result<Mode, NotACallsign> {
     let mut parts = password.splitn(3, '$');
     let (Some(_), Some(port), Some(call)) = (parts.next(), parts.next(), parts.next()) else {
         return Ok(Mode::Relay);

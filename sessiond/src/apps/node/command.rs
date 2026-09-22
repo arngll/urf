@@ -24,7 +24,7 @@ use crate::apps::session;
 /// execute them.  Parsers are composed into a [`CommandStack`] at session
 /// construction time, based on node configuration and authentication state.
 #[async_trait]
-pub trait CommandParser: Send {
+pub(crate) trait CommandParser: Send {
     /// Help entries contributed by this parser.
     fn help_entries(&self) -> Vec<HelpEntry>;
 
@@ -59,7 +59,7 @@ pub trait CommandParser: Send {
 /// Help is assembled dynamically from the stack: each parser contributes
 /// entries for the commands it handles, grouped by category.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HelpEntry {
+pub(crate) struct HelpEntry {
     /// The command keyword (e.g., `"NODES"`).
     pub command: String,
     /// Short description (e.g., `"NET/ROM routing table"`).
@@ -73,7 +73,7 @@ pub struct HelpEntry {
 /// Dispatch walks top-to-bottom: the first parser that returns
 /// `Some(responses)` wins.  The last parser (typically `BaseParser`)
 /// should handle all remaining input as a fallback.
-pub struct CommandStack {
+pub(crate) struct CommandStack {
     parsers: Vec<Box<dyn CommandParser>>,
     macros: Macros,
     defining: Option<Definition>,
@@ -87,28 +87,35 @@ const STEP_LIMIT: usize = 64;
 
 impl CommandStack {
     /// Create a new command stack from an ordered list of parsers.
-    pub fn new(parsers: Vec<Box<dyn CommandParser>>) -> Self {
+    pub(crate) fn new(parsers: Vec<Box<dyn CommandParser>>) -> Self {
         Self { parsers, macros: Macros::default(), defining: None, scopes: Vec::new(), steps: 0 }
     }
 
     /// Push a parser to the front of the stack (highest priority).
     ///
     /// Used to add the sysop parser on authentication success.
-    pub fn push_front(&mut self, parser: Box<dyn CommandParser>) {
+    pub(crate) fn push_front(&mut self, parser: Box<dyn CommandParser>) {
         self.parsers.insert(0, parser);
     }
 
-    pub fn define(&mut self, macro_: Macro) -> Result<(), crate::apps::command::macros::Error> {
+    pub(crate) fn define(
+        &mut self,
+        macro_: Macro,
+    ) -> Result<(), crate::apps::command::macros::Error> {
         self.macros.define(macro_)
     }
 
-    pub fn defining(&self) -> bool {
+    pub(crate) fn defining(&self) -> bool {
         self.defining.is_some()
     }
 
     /// Read, eval, print: `line` through the stack, to what the
     /// session sends and does.
-    pub async fn dispatch(&mut self, line: &str, state: &mut session::State) -> Vec<Response> {
+    pub(crate) async fn dispatch(
+        &mut self,
+        line: &str,
+        state: &mut session::State,
+    ) -> Vec<Response> {
         if let Some(mut definition) = self.defining.take() {
             return match definition.line(line, &*self) {
                 Ok(Step::More) => {
@@ -331,14 +338,14 @@ impl CommandStack {
         })
     }
 
-    pub fn names(&self) -> Vec<String> {
+    pub(crate) fn names(&self) -> Vec<String> {
         let mut names = self.macros.names();
         names.extend(self.parsers.iter().flat_map(|p| p.names()));
         names
     }
 
     /// Collect help entries from all parsers in the stack.
-    pub fn help_entries(&self) -> Vec<HelpEntry> {
+    pub(crate) fn help_entries(&self) -> Vec<HelpEntry> {
         let mut entries = self.macros.help();
         entries.extend(self.parsers.iter().flat_map(|p| p.help_entries()));
         entries
@@ -434,7 +441,7 @@ fn printed(value: &Value) -> String {
 /// Groups entries by category, sorts alphabetically within each
 /// category, and formats with category headers.  Categories appear
 /// in a defined order (session/info first, sysop last).
-pub fn format_help(entries: &[HelpEntry]) -> String {
+pub(crate) fn format_help(entries: &[HelpEntry]) -> String {
     use std::collections::BTreeMap;
 
     // Group entries by category.
@@ -472,7 +479,7 @@ pub fn format_help(entries: &[HelpEntry]) -> String {
     output
 }
 
-pub fn format_names(mut names: Vec<String>) -> String {
+pub(crate) fn format_names(mut names: Vec<String>) -> String {
     names.sort();
     names.dedup();
     let mut lines: Vec<String> = Vec::new();

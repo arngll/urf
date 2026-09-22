@@ -21,7 +21,8 @@ pub struct Quality(std::num::NonZeroU8);
 
 impl Quality {
     /// Maximum route quality.
-    pub const MAX: Self = Self(std::num::NonZeroU8::new(255).unwrap());
+    #[cfg(test)]
+    pub(crate) const MAX: Self = Self(std::num::NonZeroU8::new(255).unwrap());
 
     /// Create a quality value.  Returns `None` for zero (withdrawal).
     pub const fn new(value: u8) -> Option<Self> {
@@ -32,7 +33,7 @@ impl Quality {
     }
 
     /// Get the raw `u8` value (always 1–255).
-    pub const fn get(self) -> u8 {
+    pub(crate) const fn get(self) -> u8 {
         self.0.get()
     }
 }

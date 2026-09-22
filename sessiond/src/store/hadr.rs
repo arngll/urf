@@ -31,7 +31,7 @@ const MIN_SUCCESS_RATE: f64 = 0.5;
 const EWMA_ALPHA_NEW: f64 = 0.1;
 
 /// Default staleness threshold for discarding old HADR entries.
-pub const STALE_AFTER: SignedDuration = SignedDuration::from_hours(30 * 24);
+pub(crate) const STALE_AFTER: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 /// Handle to the SQLite HADR store.
 #[derive(Clone)]
@@ -41,7 +41,7 @@ pub struct Handle {
 
 impl Handle {
     /// Open a HADR store backed by SQLite at `path`.
-    pub fn open(path: &Path) -> Result<Self, StoreError> {
+    pub(crate) fn open(path: &Path) -> Result<Self, StoreError> {
         let db = DbActor::open(path, schema::HADR_SCHEMA, "hadr-store")?;
         Ok(Self { db })
     }
@@ -49,7 +49,7 @@ impl Handle {
 
 impl Handle {
     /// Record a forwarding attempt result.
-    pub fn record_fwd(
+    pub(crate) fn record_fwd(
         &self,
         dst: &str,
         partner: &station::Id,
@@ -63,7 +63,7 @@ impl Handle {
     }
 
     /// Update the hop count for a destination/partner pair.
-    pub fn update_hops(
+    pub(crate) fn update_hops(
         &self,
         dst: &str,
         partner: &station::Id,
@@ -93,14 +93,18 @@ impl Handle {
     }
 
     /// Discard entries older than `now - stale`.
-    pub fn discard_stale(&self, now: Timestamp, stale: SignedDuration) -> Result<(), StoreError> {
+    pub(crate) fn discard_stale(
+        &self,
+        now: Timestamp,
+        stale: SignedDuration,
+    ) -> Result<(), StoreError> {
         let now_ts = now.as_second();
         let stale_secs = stale.as_secs();
         self.db.call(move |conn| do_discard_stale(conn, now_ts, stale_secs))
     }
 
     /// Select the best forwarding partner for a destination.
-    pub fn select_partner(
+    pub(crate) fn select_partner(
         &self,
         dst: &str,
         now: Timestamp,
@@ -123,7 +127,7 @@ impl Handle {
     }
 
     /// Return all tracked destination histories.
-    pub fn destinations(&self) -> Result<Vec<DestinationHistory>, StoreError> {
+    pub(crate) fn destinations(&self) -> Result<Vec<DestinationHistory>, StoreError> {
         self.db.call(do_destinations)
     }
 }

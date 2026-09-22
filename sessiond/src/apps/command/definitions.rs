@@ -20,11 +20,11 @@ use crate::types::{message, station};
 
 /// The special forms: reserved words the reader evaluates by its own
 /// rules, which no definition and no macro may take as a name.
-pub const SPECIAL_FORMS: &[&str] = &["def", "end", "if", "else", "for", "while", "until"];
+pub(crate) const SPECIAL_FORMS: &[&str] = &["def", "end", "if", "else", "for", "while", "until"];
 
 /// What a parameter or qualifier takes from the line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ValueType {
+pub(crate) enum ValueType {
     Int,
     Word,
     Text,
@@ -37,7 +37,7 @@ pub enum ValueType {
 
 /// A month and day as the user wrote them, and the year when given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DateSpec {
+pub(crate) struct DateSpec {
     pub year: Option<i16>,
     pub month: u8,
     pub day: u8,
@@ -45,7 +45,7 @@ pub struct DateSpec {
 
 /// A value taken from the line, typed by its definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Value {
+pub(crate) enum Value {
     Int(i64),
     Word(String),
     Text(String),
@@ -58,7 +58,7 @@ pub enum Value {
 
 /// What a value must satisfy beyond its type.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Check {
+pub(crate) struct Check {
     /// An int within these bounds.
     pub range: Option<(i64, i64)>,
     /// A word among these.
@@ -67,7 +67,7 @@ pub struct Check {
 
 /// A positional parameter: `min` to `max` pieces of the line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Param {
+pub(crate) struct Param {
     pub name: String,
     pub ty: ValueType,
     pub default: Option<String>,
@@ -80,7 +80,7 @@ pub struct Param {
 /// A `/qualifier`, with its own least truncation; a `bool` one is
 /// given, denied with `=no`, or negated with a `no` prefix.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Qual {
+pub(crate) struct Qual {
     pub name: String,
     pub least: usize,
     pub ty: ValueType,
@@ -93,7 +93,7 @@ pub struct Qual {
 /// One command: its name, what it returns, its arguments and the
 /// constraints over them.  Who may use it is the stack's business.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Command {
+pub(crate) struct Command {
     pub name: String,
     pub least: usize,
     pub category: String,
@@ -113,7 +113,7 @@ pub struct Command {
 
 /// The commands of one definitions file, and its abbreviations.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Definitions {
+pub(crate) struct Definitions {
     commands: Vec<Command>,
     abbrevs: Vec<Abbrev>,
     /// The command set the file binds, `binds "BbsCommands"`.
@@ -123,7 +123,7 @@ pub struct Definitions {
 /// An abbreviation: a word that stands for the start of a line,
 /// `SP` for `send /personal`, matched whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Abbrev {
+pub(crate) struct Abbrev {
     pub name: String,
     pub expansion: String,
 }
@@ -131,7 +131,7 @@ pub struct Abbrev {
 /// A line bound to its command: the typed values, defaults filled
 /// in, qualifiers by their full names.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Invocation<'t> {
+pub(crate) struct Invocation<'t> {
     pub verb: &'t Command,
     pub params: Vec<Value>,
     pub quals: BTreeMap<String, Value>,
@@ -142,7 +142,7 @@ impl Invocation<'_> {
     /// The positional value declared as `name`, when the call gave
     /// one; reading a name the command does not declare is the
     /// operation's mistake, and says so.
-    pub fn param(&self, name: &str) -> Result<Option<&Value>, Diagnostic> {
+    pub(crate) fn param(&self, name: &str) -> Result<Option<&Value>, Diagnostic> {
         let at = self
             .verb
             .params
@@ -154,7 +154,7 @@ impl Invocation<'_> {
 
     /// Every value from the positional `name` on: the repeating
     /// parameter at the end of a call.
-    pub fn params_from(&self, name: &str) -> Result<&[Value], Diagnostic> {
+    pub(crate) fn params_from(&self, name: &str) -> Result<&[Value], Diagnostic> {
         let at = self
             .verb
             .params
@@ -165,14 +165,14 @@ impl Invocation<'_> {
     }
 
     /// The qualifier declared as `name`, when the call gave one.
-    pub fn qual(&self, name: &str) -> Result<Option<&Value>, Diagnostic> {
+    pub(crate) fn qual(&self, name: &str) -> Result<Option<&Value>, Diagnostic> {
         if !self.verb.quals.iter().any(|q| q.name.eq_ignore_ascii_case(name)) {
             return Err(self.undeclared(&format!("/{name}")));
         }
         Ok(self.quals.get(&name.to_ascii_uppercase()))
     }
 
-    pub fn was_given(&self, name: &str) -> Result<bool, Diagnostic> {
+    pub(crate) fn was_given(&self, name: &str) -> Result<bool, Diagnostic> {
         if !self.verb.quals.iter().any(|q| q.name.eq_ignore_ascii_case(name)) {
             return Err(self.undeclared(&format!("/{name}")));
         }
@@ -180,23 +180,23 @@ impl Invocation<'_> {
     }
 
     /// Whether the boolean qualifier `name` was given as yes.
-    pub fn flag(&self, name: &str) -> Result<bool, Diagnostic> {
+    pub(crate) fn flag(&self, name: &str) -> Result<bool, Diagnostic> {
         Ok(matches!(self.qual(name)?, Some(Value::Bool(true))))
     }
 
     /// The positional `name`, which the definition requires.
-    pub fn required(&self, name: &str) -> Result<&Value, Diagnostic> {
+    pub(crate) fn required(&self, name: &str) -> Result<&Value, Diagnostic> {
         self.param(name)?.ok_or_else(|| Diagnostic::Usage(self.verb.usage()))
     }
 
-    pub fn int(&self, name: &str) -> Result<i64, Diagnostic> {
+    pub(crate) fn int(&self, name: &str) -> Result<i64, Diagnostic> {
         match self.required(name)? {
             Value::Int(n) => Ok(*n),
             other => Err(self.mistyped(name, ValueType::Int, other)),
         }
     }
 
-    pub fn int_opt(&self, name: &str) -> Result<Option<i64>, Diagnostic> {
+    pub(crate) fn int_opt(&self, name: &str) -> Result<Option<i64>, Diagnostic> {
         match self.param(name)? {
             None => Ok(None),
             Some(Value::Int(n)) => Ok(Some(*n)),
@@ -204,14 +204,14 @@ impl Invocation<'_> {
         }
     }
 
-    pub fn word(&self, name: &str) -> Result<String, Diagnostic> {
+    pub(crate) fn word(&self, name: &str) -> Result<String, Diagnostic> {
         match self.required(name)? {
             Value::Word(w) => Ok(w.clone()),
             other => Err(self.mistyped(name, ValueType::Word, other)),
         }
     }
 
-    pub fn word_opt(&self, name: &str) -> Result<Option<String>, Diagnostic> {
+    pub(crate) fn word_opt(&self, name: &str) -> Result<Option<String>, Diagnostic> {
         match self.param(name)? {
             None => Ok(None),
             Some(Value::Word(w)) => Ok(Some(w.clone())),
@@ -219,14 +219,14 @@ impl Invocation<'_> {
         }
     }
 
-    pub fn text(&self, name: &str) -> Result<String, Diagnostic> {
+    pub(crate) fn text(&self, name: &str) -> Result<String, Diagnostic> {
         match self.required(name)? {
             Value::Text(t) => Ok(t.clone()),
             other => Err(self.mistyped(name, ValueType::Text, other)),
         }
     }
 
-    pub fn text_opt(&self, name: &str) -> Result<Option<String>, Diagnostic> {
+    pub(crate) fn text_opt(&self, name: &str) -> Result<Option<String>, Diagnostic> {
         match self.param(name)? {
             None => Ok(None),
             Some(Value::Text(t)) => Ok(Some(t.clone())),
@@ -234,7 +234,7 @@ impl Invocation<'_> {
         }
     }
 
-    pub fn station(&self, name: &str) -> Result<station::Id, Diagnostic> {
+    pub(crate) fn station(&self, name: &str) -> Result<station::Id, Diagnostic> {
         match self.required(name)? {
             Value::Station(id) => Ok(id.clone()),
             other => Err(self.mistyped(name, ValueType::Station, other)),
@@ -260,14 +260,14 @@ impl Invocation<'_> {
 
 /// Why a definitions file is not one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Error {
+pub(crate) enum Error {
     Kdl(String),
     Command(String),
 }
 
 /// What the user is shown for a line that evaluates to nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Diagnostic {
+pub(crate) enum Diagnostic {
     Unknown(String),
     Usage(String),
     BadValue { verb: String, place: String, expected: String, got: String },
@@ -288,7 +288,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Diagnostic {
-    pub fn unknown(operation: &str) -> Self {
+    pub(crate) fn unknown(operation: &str) -> Self {
         Self::Unknown(operation.to_owned())
     }
 }
@@ -334,7 +334,7 @@ impl fmt::Display for Value {
 
 impl Value {
     /// The type this value is.
-    pub fn ty(&self) -> ValueType {
+    pub(crate) fn ty(&self) -> ValueType {
         match self {
             Self::Int(_) => ValueType::Int,
             Self::Word(_) => ValueType::Word,
@@ -349,7 +349,7 @@ impl Value {
 
     /// This value as `ty` takes it: itself, an int as the one-message
     /// list, a word as text, or nothing.
-    pub fn widen(self, ty: ValueType) -> Option<Self> {
+    pub(crate) fn widen(self, ty: ValueType) -> Option<Self> {
         match (self, ty) {
             (Self::Int(n), ValueType::MsgList) => Some(Self::MsgList(message::Selection::Ids(
                 vec![message::Id(u32::try_from(n).ok()?)],
@@ -362,7 +362,7 @@ impl Value {
 }
 
 impl ValueType {
-    pub fn named(name: &str) -> Option<Self> {
+    pub(crate) fn named(name: &str) -> Option<Self> {
         Some(match name {
             "int" => Self::Int,
             "word" => Self::Word,
@@ -376,7 +376,7 @@ impl ValueType {
         })
     }
 
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Int => "int",
             Self::Word => "word",
@@ -389,7 +389,7 @@ impl ValueType {
         }
     }
 
-    pub fn expected(self) -> &'static str {
+    pub(crate) fn expected(self) -> &'static str {
         match self {
             Self::Int => "an integer",
             Self::Word => "a word",
@@ -402,7 +402,7 @@ impl ValueType {
         }
     }
 
-    pub fn parse(self, text: &str) -> Option<Value> {
+    pub(crate) fn parse(self, text: &str) -> Option<Value> {
         Some(match self {
             Self::Int => Value::Int(text.parse().ok()?),
             Self::Word => Value::Word(text.to_owned()),
@@ -423,7 +423,7 @@ impl ValueType {
 impl Check {
     /// What this check wants, in the words of a diagnostic, when it
     /// wants anything beyond the type.
-    pub fn expected(&self) -> Option<String> {
+    pub(crate) fn expected(&self) -> Option<String> {
         if let Some((lo, hi)) = self.range {
             return Some(format!("{lo}..{hi}"));
         }
@@ -434,7 +434,7 @@ impl Check {
     }
 
     /// Whether `value` satisfies this check.
-    pub fn holds(&self, value: &Value) -> bool {
+    pub(crate) fn holds(&self, value: &Value) -> bool {
         match value {
             Value::Int(n) => self.range.is_none_or(|(lo, hi)| (lo..=hi).contains(n)),
             Value::Word(w) => {
@@ -461,7 +461,7 @@ fn date(text: &str) -> Option<DateSpec> {
 }
 
 /// A name with its least truncation marked: `l*ist` is `LIST`, 1.
-pub fn truncated(name: &str) -> Option<(String, usize)> {
+pub(crate) fn truncated(name: &str) -> Option<(String, usize)> {
     let star = name.find('*')?;
     if star == 0 || name[star + 1..].contains('*') {
         return None;
@@ -486,7 +486,7 @@ fn bracketed(name: &str, least: usize) -> String {
 }
 
 /// Whether `name` (already uppercased) is a special form.
-pub fn is_special_form(name: &str) -> bool {
+pub(crate) fn is_special_form(name: &str) -> bool {
     SPECIAL_FORMS.iter().any(|s| s.eq_ignore_ascii_case(name))
 }
 
@@ -559,18 +559,18 @@ fn check_of(node: &KdlNode, command: &str, what: &str) -> Result<Check, Error> {
 
 impl Command {
     /// Whether `word` is this command by its truncation rule.
-    pub fn answers_to(&self, word: &str) -> bool {
+    pub(crate) fn answers_to(&self, word: &str) -> bool {
         answers(&self.name, self.least, word)
     }
 
     /// The name with what may be left off bracketed: `L[IST]`.
-    pub fn short(&self) -> String {
+    pub(crate) fn short(&self) -> String {
         bracketed(&self.name, self.least)
     }
 
     /// The usage line: the short name, then each parameter and
     /// qualifier as it is written.
-    pub fn usage(&self) -> String {
+    pub(crate) fn usage(&self) -> String {
         let mut out = self.short();
         for p in &self.params {
             out.push(' ');
@@ -743,11 +743,11 @@ impl Command {
 }
 
 impl Qual {
-    pub fn short(&self) -> String {
+    pub(crate) fn short(&self) -> String {
         bracketed(&self.name, self.least)
     }
 
-    pub fn answers_to(&self, word: &str) -> bool {
+    pub(crate) fn answers_to(&self, word: &str) -> bool {
         answers(&self.name, self.least, word)
     }
 }
@@ -756,7 +756,7 @@ impl Definitions {
     /// The commands in `kdl`, checked: one `*` in a name, no special
     /// form as a name, no two commands answering to one word, a
     /// repeating parameter last.
-    pub fn parse(kdl: &str) -> Result<Self, Error> {
+    pub(crate) fn parse(kdl: &str) -> Result<Self, Error> {
         let doc: KdlDocument = kdl.parse().map_err(|e: kdl::KdlError| Error::Kdl(e.to_string()))?;
         let mut commands = Vec::new();
         let mut abbrevs = Vec::new();
@@ -785,13 +785,13 @@ impl Definitions {
 
     /// These commands, checked against each other: no two answer to
     /// one word.
-    pub fn from_commands(commands: Vec<Command>) -> Result<Self, Error> {
+    pub(crate) fn from_commands(commands: Vec<Command>) -> Result<Self, Error> {
         Self::from_parts(commands, Vec::new())
     }
 
     /// These commands and abbreviations, checked against each other:
     /// no two answer to one word.
-    pub fn from_parts(commands: Vec<Command>, abbrevs: Vec<Abbrev>) -> Result<Self, Error> {
+    pub(crate) fn from_parts(commands: Vec<Command>, abbrevs: Vec<Abbrev>) -> Result<Self, Error> {
         for (i, abbrev) in abbrevs.iter().enumerate() {
             if abbrevs[..i].iter().any(|a| a.name == abbrev.name) {
                 return Err(Error::Command(format!(
@@ -829,7 +829,7 @@ impl Definitions {
     }
 
     /// The command set this file says it binds.
-    pub fn binds(&self) -> Option<&str> {
+    pub(crate) fn binds(&self) -> Option<&str> {
         self.binds.as_deref()
     }
 
@@ -837,7 +837,7 @@ impl Definitions {
     /// names an operation the set has, every parameter and qualifier
     /// an operation reads is declared with that type and optionality,
     /// everything declared is read, and every operation is named.
-    pub fn aligned_with(&self, signatures: &[super::eval::Signature]) -> Result<(), String> {
+    pub(crate) fn aligned_with(&self, signatures: &[super::eval::Signature]) -> Result<(), String> {
         use super::eval::Reads;
         struct Declared {
             name: String,
@@ -909,25 +909,25 @@ impl Definitions {
     }
 
     /// What `word` abbreviates, when it is an abbreviation.
-    pub fn abbrev(&self, word: &str) -> Option<&str> {
+    pub(crate) fn abbrev(&self, word: &str) -> Option<&str> {
         self.abbrevs
             .iter()
             .find(|a| a.name.eq_ignore_ascii_case(word))
             .map(|a| a.expansion.as_str())
     }
 
-    pub fn commands(&self) -> &[Command] {
+    pub(crate) fn commands(&self) -> &[Command] {
         &self.commands
     }
 
     /// The command `word` names, by its truncation rule.
-    pub fn command(&self, word: &str) -> Option<&Command> {
+    pub(crate) fn command(&self, word: &str) -> Option<&Command> {
         self.commands.iter().find(|c| c.answers_to(word))
     }
 
     /// `line` against the commands, read for its literal values
     /// alone: a nested call needs the stack to be worth anything.
-    pub fn resolve(&self, line: &str) -> Result<Invocation<'_>, Diagnostic> {
+    pub(crate) fn resolve(&self, line: &str) -> Result<Invocation<'_>, Diagnostic> {
         use super::read::{Arg, Form, read};
         let call = match read(line, self)? {
             Form::Call(call) => call,
@@ -959,7 +959,7 @@ impl Definitions {
     }
 
     /// The commands as help entries.
-    pub fn help(&self) -> Vec<HelpEntry> {
+    pub(crate) fn help(&self) -> Vec<HelpEntry> {
         self.commands
             .iter()
             .map(|c| HelpEntry {

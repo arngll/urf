@@ -8,7 +8,7 @@
 //! transport provides a [`RadioNetworkHandle`](io::RadioNetworkHandle)
 //! for output and a bridging task for input.
 
-pub mod io;
+pub(crate) mod io;
 
 use std::sync::Arc;
 
@@ -27,7 +27,7 @@ use crate::apps::tty;
 /// the node, the BBS, chat, or an external program, as the
 /// destination callsign decided.
 #[allow(clippy::too_many_arguments)]
-pub async fn handle_radio_session(
+pub(crate) async fn handle_radio_session(
     maker: session::mode::Maker,
     app_modes: Arc<session::mode::AppModes>,
     sessions: Sessions,

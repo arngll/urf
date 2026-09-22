@@ -9,7 +9,7 @@ use crate::apps::tty::Tty;
 
 /// Responses produced by a text UI for the caller to handle.
 #[derive(Debug, PartialEq)]
-pub enum Response {
+pub(crate) enum Response {
     /// Text to send to the user.
     Output(String),
     /// End the session (BYE / QUIT).
@@ -18,19 +18,19 @@ pub enum Response {
     Transition(Next),
 }
 
-pub enum Collected {
+pub(crate) enum Collected {
     More,
     Said(Vec<Response>),
     Done(Vec<Response>),
 }
 
-pub enum Aside {
+pub(crate) enum Aside {
     Say(String),
     Hangup,
 }
 
 #[async_trait]
-pub trait LineUi: Send {
+pub(crate) trait LineUi: Send {
     type Collect: Send;
 
     fn stack(&self) -> &CommandStack;
@@ -55,7 +55,7 @@ pub trait LineUi: Send {
     async fn aside(&mut self, state: &State) -> Aside;
 }
 
-pub struct LineMode<U> {
+pub(crate) struct LineMode<U> {
     ui: U,
 }
 
@@ -67,7 +67,7 @@ enum Got {
 }
 
 impl<U: LineUi> LineMode<U> {
-    pub fn new(ui: U) -> Self {
+    pub(crate) fn new(ui: U) -> Self {
         Self { ui }
     }
 

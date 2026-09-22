@@ -70,7 +70,7 @@ pub(crate) fn calling_as(
 ///
 /// Transports provide a [`Tty`] and call [`Session::run`] to
 /// enter the lifecycle loop.
-pub struct Session {
+pub(crate) struct Session {
     /// Transport IO adapter.
     pub tty: Tty,
     /// Per-connection session state.
@@ -90,7 +90,7 @@ impl Session {
     /// binary-assembled registry of application modes; `initial`
     /// selects the starting mode (typically
     /// [`Next::Node`](mode::Next::Node) for interactive sessions).
-    pub fn new(
+    pub(crate) fn new(
         tty: Tty,
         state: State,
         maker: mode::Maker,
@@ -107,7 +107,7 @@ impl Session {
     /// (`None`).  On transition, the current mode is suspended and the
     /// next mode is fetched from the cache (or created via the
     /// [`AppModes`](mode::AppModes) registry or [`Maker`](mode::Maker)).
-    pub async fn run(&mut self) {
+    pub(crate) async fn run(&mut self) {
         let mut cache = mode::Cache::new();
         let mut next = self.initial.clone();
         loop {
@@ -137,7 +137,7 @@ impl Session {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Proven {
+pub(crate) enum Proven {
     #[default]
     Nothing,
     ListeningOnly,
@@ -146,32 +146,32 @@ pub enum Proven {
 }
 
 impl Proven {
-    pub fn authenticated(self) -> bool {
+    pub(crate) fn authenticated(self) -> bool {
         matches!(self, Self::Callsign | Self::Sysop)
     }
 
-    pub fn sysop(self) -> bool {
+    pub(crate) fn sysop(self) -> bool {
         self == Self::Sysop
     }
 
-    pub fn may_transmit(self) -> bool {
+    pub(crate) fn may_transmit(self) -> bool {
         self != Self::ListeningOnly
     }
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct Paclen(Arc<std::sync::atomic::AtomicU16>);
+pub(crate) struct Paclen(Arc<std::sync::atomic::AtomicU16>);
 
 impl Paclen {
-    pub fn get(&self) -> Option<NonZeroU16> {
+    pub(crate) fn get(&self) -> Option<NonZeroU16> {
         NonZeroU16::new(self.0.load(std::sync::atomic::Ordering::Relaxed))
     }
 
-    pub fn set(&self, length: NonZeroU16) {
+    pub(crate) fn set(&self, length: NonZeroU16) {
         self.0.store(length.get(), std::sync::atomic::Ordering::Relaxed);
     }
 
-    pub fn pieces<'a>(&self, data: &'a [u8]) -> impl Iterator<Item = Bytes> + 'a {
+    pub(crate) fn pieces<'a>(&self, data: &'a [u8]) -> impl Iterator<Item = Bytes> + 'a {
         let size = self.get().map_or(data.len().max(1), |length| usize::from(length.get()));
         data.chunks(size).map(Bytes::copy_from_slice)
     }
@@ -183,28 +183,28 @@ impl PartialEq for Paclen {
     }
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PortSet(u16);
+pub(crate) struct PortSet(u16);
 
 impl PortSet {
-    pub fn with(self, port: u8) -> Option<Self> {
+    pub(crate) fn with(self, port: u8) -> Option<Self> {
         (1..=16).contains(&port).then(|| Self(self.0 | 1 << (port - 1)))
     }
 
-    pub fn is_empty(self) -> bool {
+    pub(crate) fn is_empty(self) -> bool {
         self.0 == 0
     }
 
-    pub fn contains(self, port: u8) -> bool {
+    pub(crate) fn contains(self, port: u8) -> bool {
         (1..=16).contains(&port) && self.0 & (1 << (port - 1)) != 0
     }
 
-    pub fn ports(self) -> impl Iterator<Item = u8> {
+    pub(crate) fn ports(self) -> impl Iterator<Item = u8> {
         (1..=16).filter(move |port| self.0 & (1 << (port - 1)) != 0)
     }
 }
 
 /// Per-connection session state tied to an authenticated user.
-pub struct State {
+pub(crate) struct State {
     /// Authenticated station identity.
     pub id: station::Id,
     pub proven: Proven,
@@ -239,7 +239,8 @@ impl State {
     ///
     /// Suitable for unit tests or contexts where node registration is
     /// unnecessary.
-    pub fn new(id: station::Id, proven: Proven, node_id: station::Id) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(id: station::Id, proven: Proven, node_id: station::Id) -> Self {
         Self {
             id,
             proven,
@@ -256,7 +257,7 @@ impl State {
     ///
     /// Suitable for radio sessions where the L2 layer has already
     /// registered the session in the node's table.
-    pub fn from_key(
+    pub(crate) fn from_key(
         id: station::Id,
         proven: Proven,
         node_id: station::Id,
@@ -282,7 +283,7 @@ impl State {
     /// Create a session and register it in the session registry.
     ///
     /// The session appears in `USERS` output as `{id} (HTTP terminal)`.
-    pub fn open(
+    pub(crate) fn open(
         id: station::Id,
         proven: Proven,
         node_id: station::Id,
@@ -295,21 +296,21 @@ impl State {
     }
 
     /// Return the session key, if this session is registered.
-    pub fn session_key(&self) -> Option<SessionKey> {
+    pub(crate) fn session_key(&self) -> Option<SessionKey> {
         self.registered.as_ref().map(|r| r.key)
     }
 
-    pub fn sessions(&self) -> Option<crate::core::sessions::SessionsView> {
+    pub(crate) fn sessions(&self) -> Option<crate::core::sessions::SessionsView> {
         self.registered.as_ref().map(|r| r.sessions.view())
     }
 
-    pub fn doing(&self, doing: crate::core::sessions::Doing) {
+    pub(crate) fn doing(&self, doing: crate::core::sessions::Doing) {
         if let Some(registered) = &self.registered {
             registered.sessions.doing(registered.key, doing);
         }
     }
 
-    pub fn environment(&self) -> Vec<(&'static str, String)> {
+    pub(crate) fn environment(&self) -> Vec<(&'static str, String)> {
         let roles: &str =
             if self.proven.sysop() { crate::identity::Role::Sysop.into() } else { "" };
         let mut env = vec![
@@ -342,18 +343,18 @@ impl State {
     }
 
     /// Generate the command prompt string.
-    pub fn prompt(&self) -> String {
+    pub(crate) fn prompt(&self) -> String {
         format!("{} > ", self.node_id)
     }
 
     /// The station this session reached, which is what a call it
     /// places on the caller's behalf is placed from.
-    pub fn node_id(&self) -> &station::Id {
+    pub(crate) fn node_id(&self) -> &station::Id {
         &self.node_id
     }
 
     /// Record activity (resets idle timeout).
-    pub fn touch(&mut self) {
+    pub(crate) fn touch(&mut self) {
         self.last_activity = Instant::now();
     }
 
@@ -361,30 +362,31 @@ impl State {
     const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
     /// Return the configured idle timeout as a [`Duration`].
-    pub fn idle_limit(&self) -> Duration {
+    pub(crate) fn idle_limit(&self) -> Duration {
         self.idle_timeout.unwrap_or(Self::DEFAULT_IDLE_TIMEOUT)
     }
 
     /// Return the remaining time before the idle timeout expires.
     ///
     /// Returns [`Duration::ZERO`] if the session has already timed out.
-    pub fn remaining_idle_time(&self) -> Duration {
+    pub(crate) fn remaining_idle_time(&self) -> Duration {
         self.idle_limit().saturating_sub(self.last_activity.elapsed())
     }
 
     /// Check if the session has exceeded its idle timeout.
-    pub fn idle_timeout(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn idle_timeout(&self) -> bool {
         self.remaining_idle_time().is_zero()
     }
 
     /// Apply a listen mask update and return a formatted confirmation.
-    pub fn apply_listen(&mut self, ports: PortSet) -> String {
+    pub(crate) fn apply_listen(&mut self, ports: PortSet) -> String {
         self.listen = ports;
         self.listen_status()
     }
 
     /// The listen mask as the LISTEN command shows it.
-    pub fn listen_status(&self) -> String {
+    pub(crate) fn listen_status(&self) -> String {
         if self.listen.is_empty() {
             "Listen mode OFF\n".to_string()
         } else {
@@ -394,13 +396,13 @@ impl State {
     }
 
     /// Apply a paclen update and return a formatted confirmation.
-    pub fn apply_paclen(&mut self, val: NonZeroU16) -> String {
+    pub(crate) fn apply_paclen(&mut self, val: NonZeroU16) -> String {
         self.paclen.set(val);
         format!("Paclen: {val}\n")
     }
 
     /// Apply an idle timeout update and return a formatted confirmation.
-    pub fn apply_idletime(&mut self, val: u16) -> String {
+    pub(crate) fn apply_idletime(&mut self, val: u16) -> String {
         self.idle_timeout = NonZeroU16::new(val).map(|secs| Duration::from_secs(secs.get().into()));
         if val == 0 {
             "Idle timeout: default (300s)\n".to_string()
@@ -440,7 +442,7 @@ pub(crate) mod mock_io {
     }
 
     /// A TTY and the ends of it a test holds.
-    pub struct MockIo {
+    pub(crate) struct MockIo {
         tty: Option<Tty>,
         feed: Option<mpsc::Sender<Bytes>>,
         written: Written,
@@ -449,13 +451,13 @@ pub(crate) mod mock_io {
 
     impl MockIo {
         /// A TTY with nothing fed to it yet.
-        pub fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self::shaped(Config { echo: None, line_ending: LineEnding::Lf, mode: Mode::Cooked })
         }
 
         /// A TTY set up as a given transport's is: a terminal echoes
         /// and ends lines CRLF, a radio circuit does neither.
-        pub fn shaped(config: Config) -> Self {
+        pub(crate) fn shaped(config: Config) -> Self {
             let echo = config.echo;
             let written: Written = Arc::new(Mutex::new(Vec::new()));
             let (reader, writer, feed) = tty::spawn(config, Loopback(Arc::clone(&written)));
@@ -468,7 +470,7 @@ pub(crate) mod mock_io {
         }
 
         /// A TTY fed exactly these bytes, then closed.
-        pub fn with_bytes(chunks: Vec<&[u8]>) -> Self {
+        pub(crate) fn with_bytes(chunks: Vec<&[u8]>) -> Self {
             let mut this = Self::new();
             for chunk in chunks {
                 this.push_bytes(chunk);
@@ -479,7 +481,7 @@ pub(crate) mod mock_io {
 
         /// A TTY fed these lines, and closed after them: a read past
         /// the last one is a disconnect, as a caller hanging up is.
-        pub fn with_input(lines: Vec<&str>) -> Self {
+        pub(crate) fn with_input(lines: Vec<&str>) -> Self {
             let mut this = Self::new();
             for line in lines {
                 this.push_input(line);
@@ -490,13 +492,13 @@ pub(crate) mod mock_io {
 
         /// A TTY nothing is ever fed and which is never closed, so a
         /// read on it waits forever.
-        pub fn stalling() -> Self {
+        pub(crate) fn stalling() -> Self {
             Self::new()
         }
 
         /// Feed exactly these bytes, as a transport delivering them
         /// would.  What a raw read sees is what was sent.
-        pub fn push_bytes(&self, bytes: &[u8]) {
+        pub(crate) fn push_bytes(&self, bytes: &[u8]) {
             self.feed
                 .as_ref()
                 .expect("the feed is open")
@@ -505,7 +507,7 @@ pub(crate) mod mock_io {
         }
 
         /// Feed a typed line, terminator and all.
-        pub fn push_input(&self, line: &str) {
+        pub(crate) fn push_input(&self, line: &str) {
             let mut bytes = line.as_bytes().to_vec();
             bytes.push(b'\r');
             self.feed
@@ -520,22 +522,22 @@ pub(crate) mod mock_io {
         ///
         /// The harness keeps no sender of its own afterwards, so
         /// dropping this one is the caller hanging up.
-        pub fn feed(&mut self) -> mpsc::Sender<Bytes> {
+        pub(crate) fn feed(&mut self) -> mpsc::Sender<Bytes> {
             self.feed.take().expect("the feed is taken once")
         }
 
         /// Close the input, so the next read disconnects.
-        pub fn hang_up(&mut self) {
+        pub(crate) fn hang_up(&mut self) {
             self.feed = None;
         }
 
         /// The TTY the session runs on.
-        pub fn tty(&mut self) -> &mut Tty {
+        pub(crate) fn tty(&mut self) -> &mut Tty {
             self.tty.as_mut().expect("the TTY is still here")
         }
 
         /// Give the TTY to a session, keeping the ends a test reads.
-        pub fn take_tty(&mut self) -> Tty {
+        pub(crate) fn take_tty(&mut self) -> Tty {
             self.tty.take().expect("the TTY is taken once")
         }
 
@@ -543,13 +545,13 @@ pub(crate) mod mock_io {
         ///
         /// A real TTY writes on its own task, so a test that reads
         /// the wire without flushing races the last write.
-        pub async fn take_output(&self) -> Vec<String> {
+        pub(crate) async fn take_output(&self) -> Vec<String> {
             let _ = self.writer.flush().await;
             self.written()
         }
 
         /// What was written, without waiting.
-        pub fn written(&self) -> Vec<String> {
+        pub(crate) fn written(&self) -> Vec<String> {
             let mut held = self.written.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             std::mem::take(&mut *held)
                 .into_iter()
@@ -559,7 +561,7 @@ pub(crate) mod mock_io {
 
         /// A handle on the written bytes, for a test watching from
         /// outside the session.
-        pub fn output_handle(&self) -> Written {
+        pub(crate) fn output_handle(&self) -> Written {
             Arc::clone(&self.written)
         }
     }

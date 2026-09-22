@@ -27,7 +27,7 @@ pub enum Error {
 pub struct Address(String);
 
 impl Address {
-    pub fn parse(s: &str) -> Result<Self, Error> {
+    pub(crate) fn parse(s: &str) -> Result<Self, Error> {
         let folded = s.to_ascii_uppercase();
         if folded.is_empty() {
             return Err(Error::Empty);
@@ -43,7 +43,7 @@ impl Address {
         Ok(Self(folded))
     }
 
-    pub fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 }

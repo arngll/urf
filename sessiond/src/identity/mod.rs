@@ -44,17 +44,17 @@ pub fn add_sysop(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Token(pub u64);
+pub(crate) struct Token(pub u64);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Challenge {
+pub(crate) struct Challenge {
     pub salt: Vec<u8>,
     pub b_pub: Vec<u8>,
     pub token: Token,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Proven {
+pub(crate) struct Proven {
     pub server_proof: Vec<u8>,
     pub session_key: Vec<u8>,
 }

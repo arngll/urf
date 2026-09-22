@@ -10,7 +10,7 @@ use std::fmt;
 
 /// White Pages subsystem is not configured.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WpDisabled;
+pub(crate) struct WpDisabled;
 
 impl fmt::Display for WpDisabled {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -22,7 +22,7 @@ impl std::error::Error for WpDisabled {}
 
 /// Mail/BBS application is not enabled.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MailDisabled;
+pub(crate) struct MailDisabled;
 
 impl fmt::Display for MailDisabled {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

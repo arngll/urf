@@ -27,7 +27,7 @@ pub struct MonitorFrame {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DecodedFrame {
+pub(crate) struct DecodedFrame {
     pub src: station::Id,
     pub dst: station::Id,
     pub digis: Vec<Hop>,
@@ -40,7 +40,7 @@ pub struct DecodedFrame {
 
 /// A digipeater on a frame's path, and whether it has repeated it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Hop {
+pub(crate) struct Hop {
     pub id: station::Id,
     pub repeated: bool,
 }
@@ -343,7 +343,7 @@ fn said_lines(parsed: &Parsed) -> Vec<String> {
     }
 }
 
-pub fn decode_frame(
+pub(crate) fn decode_frame(
     raw: &[u8],
     port: &str,
     direction: Direction,
@@ -409,17 +409,13 @@ impl MonitorLog {
     }
 
     /// The newest `n` frames, newest first.
-    pub fn recent(&self, n: usize) -> Vec<DecodedFrame> {
+    pub(crate) fn recent(&self, n: usize) -> Vec<DecodedFrame> {
         let frames = self.frames.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         frames.iter().rev().take(n).cloned().collect()
     }
 
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.frames.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
     }
 }
 
@@ -544,7 +540,7 @@ fn heard(frame: &MonitorFrame) -> Option<crate::types::mheard::Heard> {
 pub struct Capture(std::sync::Arc<std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>>);
 
 impl Capture {
-    pub fn toggle(
+    pub(crate) fn toggle(
         &self,
         monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
         log_dir: std::path::PathBuf,
@@ -561,7 +557,7 @@ impl Capture {
     }
 }
 
-pub fn spawn_monitor_to_file(
+pub(crate) fn spawn_monitor_to_file(
     monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
     log_dir: std::path::PathBuf,
     cancel: tokio_util::sync::CancellationToken,

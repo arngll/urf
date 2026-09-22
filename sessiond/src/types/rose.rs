@@ -41,7 +41,7 @@ pub struct Address(String);
 
 impl Address {
     /// Parse an X.121 address.
-    pub fn parse(s: &str) -> Result<Self, Error> {
+    pub(crate) fn parse(s: &str) -> Result<Self, Error> {
         if let Some(bad) = s.chars().find(|c| !c.is_ascii_digit()) {
             return Err(Error::NotNumeric(bad));
         }
@@ -52,17 +52,19 @@ impl Address {
     }
 
     /// The network this address belongs to.
-    pub fn dnic(&self) -> &str {
+    #[cfg(test)]
+    pub(crate) fn dnic(&self) -> &str {
         &self.0[..DNIC_DIGITS]
     }
 
     /// The station within its network.
-    pub fn station(&self) -> &str {
+    #[cfg(test)]
+    pub(crate) fn station(&self) -> &str {
         &self.0[DNIC_DIGITS..]
     }
 
     /// The address as digits.
-    pub fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 }

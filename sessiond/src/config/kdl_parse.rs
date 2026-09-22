@@ -1178,7 +1178,7 @@ fn parse_services(doc: &KdlDocument) -> Result<config::services::ServicesConfig,
 ///
 /// This is the main entry point for the direct KDL parser, eliminating the
 /// `serde_json::Value` intermediary used by the legacy parser.
-pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, ConfigError> {
+pub(crate) fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, ConfigError> {
     let Some(station_doc) = kdl_children(doc, "station") else {
         return Err(ConfigError::Missing("station.id".to_string()));
     };

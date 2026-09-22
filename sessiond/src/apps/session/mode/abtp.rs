@@ -85,7 +85,7 @@ impl Frames {
 }
 
 impl AbtpMode {
-    pub fn new(mail: MailHandles) -> Self {
+    pub(crate) fn new(mail: MailHandles) -> Self {
         Self { mail }
     }
 

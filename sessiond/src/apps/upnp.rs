@@ -20,21 +20,25 @@ use crate::types::station;
 /// Default lease duration in seconds (1 hour). An infinite lease (0) would
 /// be rejected by many consumer gateways, so 3600 is safer.  Callers
 /// must re-add mappings via [`Mapped::renew`] before this elapses.
-pub const DEFAULT_LEASE_SECS: u32 = 3600;
+pub(crate) const DEFAULT_LEASE_SECS: u32 = 3600;
 
 /// Discovery timeout for SSDP search.
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A UPnP port mapping request.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Mapping {
+pub(crate) struct Mapping {
     pub port: u16,
     pub protocol: PortMappingProtocol,
     /// Description for the mapping.
     pub description: String,
 }
 
-pub fn mappings(services: &ServicesConfig, node: &station::Id, local: IpAddr) -> Vec<Mapping> {
+pub(crate) fn mappings(
+    services: &ServicesConfig,
+    node: &station::Id,
+    local: IpAddr,
+) -> Vec<Mapping> {
     let listeners = [
         ("HTTP", services.http.as_ref().map(|http| &http.tcp)),
         ("Telnet", services.telnet.as_ref().map(|telnet| &telnet.tcp)),
@@ -105,14 +109,18 @@ async fn local_ip_toward(gateway: SocketAddr) -> std::io::Result<IpAddr> {
     Ok(socket.local_addr()?.ip())
 }
 
-pub struct Mapped {
+pub(crate) struct Mapped {
     gateway: Gateway<Tokio>,
     local: IpAddr,
     mappings: Vec<Mapping>,
 }
 
 impl Mapped {
-    pub async fn add(gateway: Gateway<Tokio>, local: IpAddr, requested: Vec<Mapping>) -> Self {
+    pub(crate) async fn add(
+        gateway: Gateway<Tokio>,
+        local: IpAddr,
+        requested: Vec<Mapping>,
+    ) -> Self {
         let mut mapped = Self { gateway, local, mappings: Vec::new() };
         for mapping in requested {
             log::info!(
@@ -163,7 +171,7 @@ impl Mapped {
     /// Renew UPnP port mappings (call periodically, e.g. every 30 minutes).
     ///
     /// Simply re-adds the mappings with a fresh lease duration.
-    pub async fn renew(&self) {
+    pub(crate) async fn renew(&self) {
         for mapping in &self.mappings {
             if let Err(e) = self.add_port(mapping).await {
                 log::warn!(
@@ -178,7 +186,7 @@ impl Mapped {
     /// Remove UPnP port mappings (cleanup on shutdown).
     ///
     /// Best-effort: logs errors but does not propagate them.
-    pub async fn release(self) {
+    pub(crate) async fn release(self) {
         for mapping in &self.mappings {
             log::info!(
                 "UPnP: removing {:?} {} ext:{}",

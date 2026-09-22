@@ -1,3 +1,3 @@
 // SPDX-License-Identifier: MIT
 
-pub mod codec;
+pub(crate) mod codec;

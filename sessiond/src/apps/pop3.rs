@@ -13,7 +13,7 @@ use crate::types::message;
 
 /// POP3 session states.
 #[derive(Debug, PartialEq)]
-pub enum State {
+pub(crate) enum State {
     /// Waiting for USER command.
     Authorization,
     /// USER given, waiting for PASS.
@@ -24,7 +24,7 @@ pub enum State {
 
 /// A mailbox entry: (sequence number, message ID, size in bytes).
 #[derive(Debug, Clone)]
-pub struct MailboxEntry {
+pub(crate) struct MailboxEntry {
     pub seq: usize,
     pub msg_id: message::Id,
     pub size: usize,
@@ -32,7 +32,7 @@ pub struct MailboxEntry {
 
 /// Actions produced by the POP3 session for the caller to handle.
 #[derive(Debug, PartialEq)]
-pub enum Response {
+pub(crate) enum Response {
     /// Send a reply line to the client.
     Reply(String),
     /// Send multiple lines (multi-line response ending with ".").
@@ -51,7 +51,7 @@ pub enum Response {
 }
 
 /// A POP3 session state machine.
-pub struct Session {
+pub(crate) struct Session {
     state: State,
     /// Node callsign (for greeting).
     node_id: String,
@@ -62,7 +62,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(node_id: &str) -> Self {
+    pub(crate) fn new(node_id: &str) -> Self {
         Self {
             state: State::Authorization,
             node_id: node_id.to_string(),
@@ -72,22 +72,23 @@ impl Session {
     }
 
     /// Get the current state.
-    pub fn state(&self) -> &State {
+    #[cfg(test)]
+    pub(crate) fn state(&self) -> &State {
         &self.state
     }
 
     /// Get deleted message IDs (for commit on QUIT).
-    pub fn deleted(&self) -> &[message::Id] {
+    pub(crate) fn deleted(&self) -> &[message::Id] {
         &self.deleted
     }
 
     /// Called when a client connects. Returns the greeting.
-    pub fn on_connect(&mut self) -> Vec<Response> {
+    pub(crate) fn on_connect(&mut self) -> Vec<Response> {
         vec![Response::Reply(format!("+OK {} noded POP3 server ready", self.node_id))]
     }
 
     /// Process one line of input from the client.
-    pub fn process_line(&mut self, line: &str) -> Vec<Response> {
+    pub(crate) fn process_line(&mut self, line: &str) -> Vec<Response> {
         let line = line.trim();
         let parts: Vec<&str> = line.splitn(2, ' ').collect();
         let cmd = parts[0].to_ascii_uppercase();
@@ -142,7 +143,7 @@ impl Session {
 
     /// Confirm or reject authentication after FetchMailbox: the
     /// operator's maildrop, or nothing.
-    pub fn confirm_auth(&mut self, mailbox: Option<Vec<MailboxEntry>>) -> Vec<Response> {
+    pub(crate) fn confirm_auth(&mut self, mailbox: Option<Vec<MailboxEntry>>) -> Vec<Response> {
         let State::UserGiven(call) = &self.state else {
             return Vec::new();
         };

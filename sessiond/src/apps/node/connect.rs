@@ -9,10 +9,11 @@ use crate::apps::command::definitions::Diagnostic;
 use crate::types::{port, rose, station};
 
 /// The one line of usage CONNECT answers a line it cannot read with.
-pub const USAGE: &str = "C[ONNECT] callsign | port callsign [VIA digi,...] | x121 [callsign]";
+pub(crate) const USAGE: &str =
+    "C[ONNECT] callsign | port callsign [VIA digi,...] | x121 [callsign]";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Target {
+pub(crate) enum Target {
     Netrom { dst: station::Id },
     Ax25 { port: port::Num, dst: station::Id, via: Vec<station::Id> },
     Rose { dst: rose::Address, called: Option<station::Id> },
@@ -35,7 +36,7 @@ fn station_id(raw: &str) -> Result<station::Id, Diagnostic> {
 
 impl Target {
     /// The text after CONNECT, as typed.
-    pub fn parse(text: &str) -> Result<Self, Diagnostic> {
+    pub(crate) fn parse(text: &str) -> Result<Self, Diagnostic> {
         let mut words = text.split_whitespace();
         let first = words.next().ok_or_else(usage)?;
         if first.bytes().all(|b| b.is_ascii_digit()) {

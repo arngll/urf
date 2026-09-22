@@ -7,7 +7,11 @@ use crate::types::message;
 use crate::types::station;
 
 /// Format article headers only.
-pub fn format_headers(header: &message::Header, group_name: &str, node_id: &station::Id) -> String {
+pub(crate) fn format_headers(
+    header: &message::Header,
+    group_name: &str,
+    node_id: &station::Id,
+) -> String {
     format!(
         "From: {}\r\n\
          Newsgroups: {}\r\n\
@@ -27,7 +31,7 @@ pub fn format_headers(header: &message::Header, group_name: &str, node_id: &stat
 /// Format an XOVER line for a message.
 ///
 /// TAB-separated: article_num, subject, from, date, message-id, references, bytes, lines.
-pub fn format_xover_line(
+pub(crate) fn format_xover_line(
     header: &message::Header,
     article_num: usize,
     node_id: &station::Id,

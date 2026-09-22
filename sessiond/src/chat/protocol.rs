@@ -7,7 +7,7 @@
 //! Uses the `^A` + type byte wire format.
 
 /// Format marker byte (SOH / ^A).
-pub const FORMAT: u8 = 0x01;
+pub(crate) const FORMAT: u8 = 0x01;
 
 /// Chat wire protocol frame types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::FromRepr, num_enum::IntoPrimitive)]
@@ -50,7 +50,7 @@ impl Frame {
     ///
     /// Expected format: `\x01` + type byte + ` NODE FIELD1 FIELD2...`
     /// The trailing `\r` should already be stripped.
-    pub fn parse(data: &[u8]) -> Option<Self> {
+    pub(crate) fn parse(data: &[u8]) -> Option<Self> {
         if data.len() < 3 {
             return None;
         }
@@ -84,7 +84,7 @@ impl Frame {
     }
 
     /// Encode this frame to wire format (without trailing \r).
-    pub fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.push(FORMAT);
         out.push(u8::from(self.frame_type));
@@ -127,7 +127,7 @@ impl From<&str> for LinkMessage {
 
 impl LinkMessage {
     /// Encode this message to wire format (with trailing `\r`).
-    pub fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         match self {
             LinkMessage::Frame(frame) => frame.encode(),
             LinkMessage::Handshake(text) => {
@@ -142,7 +142,7 @@ impl LinkMessage {
     /// Parse a single `\r`-delimited line (with trailing `\r` already stripped).
     ///
     /// Returns `None` for empty lines.
-    pub fn parse(data: &[u8]) -> Option<Self> {
+    pub(crate) fn parse(data: &[u8]) -> Option<Self> {
         if data.is_empty() {
             return None;
         }
@@ -164,7 +164,7 @@ impl LinkMessage {
 }
 
 /// Build a Join frame.
-pub fn frame_join(node: &str, user: &str, name: &str, qth: &str) -> Frame {
+pub(crate) fn frame_join(node: &str, user: &str, name: &str, qth: &str) -> Frame {
     Frame {
         frame_type: FrameType::Join,
         node: node.to_string(),
@@ -173,7 +173,7 @@ pub fn frame_join(node: &str, user: &str, name: &str, qth: &str) -> Frame {
 }
 
 /// Build a Leave frame.
-pub fn frame_leave(node: &str, user: &str, name: &str, qth: &str) -> Frame {
+pub(crate) fn frame_leave(node: &str, user: &str, name: &str, qth: &str) -> Frame {
     Frame {
         frame_type: FrameType::Leave,
         node: node.to_string(),
@@ -182,7 +182,7 @@ pub fn frame_leave(node: &str, user: &str, name: &str, qth: &str) -> Frame {
 }
 
 /// Build a Data (chat message) frame.
-pub fn frame_data(node: &str, user: &str, text: &str) -> Frame {
+pub(crate) fn frame_data(node: &str, user: &str, text: &str) -> Frame {
     Frame {
         frame_type: FrameType::Data,
         node: node.to_string(),
@@ -191,7 +191,7 @@ pub fn frame_data(node: &str, user: &str, text: &str) -> Frame {
 }
 
 /// Build a Send (private message) frame.
-pub fn frame_send(node: &str, from: &str, to: &str, text: &str) -> Frame {
+pub(crate) fn frame_send(node: &str, from: &str, to: &str, text: &str) -> Frame {
     Frame {
         frame_type: FrameType::Send,
         node: node.to_string(),
@@ -200,7 +200,7 @@ pub fn frame_send(node: &str, from: &str, to: &str, text: &str) -> Frame {
 }
 
 /// Build a Topic change frame.
-pub fn frame_topic(node: &str, user: &str, topic: &str) -> Frame {
+pub(crate) fn frame_topic(node: &str, user: &str, topic: &str) -> Frame {
     Frame {
         frame_type: FrameType::Topic,
         node: node.to_string(),
@@ -209,7 +209,7 @@ pub fn frame_topic(node: &str, user: &str, topic: &str) -> Frame {
 }
 
 /// Build a NodeLink frame.
-pub fn frame_node_link(node: &str, remote: &str, alias: &str, version: &str) -> Frame {
+pub(crate) fn frame_node_link(node: &str, remote: &str, alias: &str, version: &str) -> Frame {
     let mut fields = vec![remote.to_string(), alias.to_string()];
     if !version.is_empty() {
         fields.push(version.to_string());
@@ -218,7 +218,7 @@ pub fn frame_node_link(node: &str, remote: &str, alias: &str, version: &str) -> 
 }
 
 /// Build a NodeUnlink frame.
-pub fn frame_node_unlink(node: &str, remote: &str) -> Frame {
+pub(crate) fn frame_node_unlink(node: &str, remote: &str) -> Frame {
     Frame {
         frame_type: FrameType::NodeUnlink,
         node: node.to_string(),
@@ -227,7 +227,7 @@ pub fn frame_node_unlink(node: &str, remote: &str) -> Frame {
 }
 
 /// Build a Keepalive frame.
-pub fn frame_keepalive(node: &str, remote: &str, version: &str) -> Frame {
+pub(crate) fn frame_keepalive(node: &str, remote: &str, version: &str) -> Frame {
     Frame {
         frame_type: FrameType::Keepalive,
         node: node.to_string(),
@@ -241,7 +241,7 @@ pub fn frame_poll(node: &str, remote: &str) -> Frame {
 }
 
 /// Build a PollResp frame.
-pub fn frame_poll_resp(node: &str, remote: &str) -> Frame {
+pub(crate) fn frame_poll_resp(node: &str, remote: &str) -> Frame {
     Frame {
         frame_type: FrameType::PollResp,
         node: node.to_string(),

@@ -6,5 +6,5 @@
 //! All routes require sysop authentication (Basic auth checked against
 //! the node's sysop password).
 
-pub mod pages;
-pub mod routes;
+pub(crate) mod pages;
+pub(crate) mod routes;

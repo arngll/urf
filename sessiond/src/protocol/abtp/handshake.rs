@@ -4,14 +4,14 @@ use crate::types::abtp::Key;
 use crate::types::crypto::srp::{ClientSession, Proved};
 use crate::types::station;
 
-pub const HELLO: u8 = 0x01;
-pub const CHALLENGE: u8 = 0x02;
-pub const PROOF: u8 = 0x03;
-pub const CONFIRMATION: u8 = 0x04;
-pub const REFUSAL: u8 = 0x05;
+pub(crate) const HELLO: u8 = 0x01;
+pub(crate) const CHALLENGE: u8 = 0x02;
+pub(crate) const PROOF: u8 = 0x03;
+pub(crate) const CONFIRMATION: u8 = 0x04;
+pub(crate) const REFUSAL: u8 = 0x05;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Error {
+pub(crate) enum Error {
     #[error("malformed handshake frame: {0}")]
     Malformed(String),
     #[error("refused: {0}")]
@@ -24,17 +24,17 @@ pub enum Error {
     KeyLength(usize),
 }
 
-pub struct Caller {
+pub(crate) struct Caller {
     id: station::Id,
     session: ClientSession,
 }
 
-pub struct Proving {
+pub(crate) struct Proving {
     proved: Proved,
 }
 
 impl Caller {
-    pub fn new(
+    pub(crate) fn new(
         rng: &mut (impl rand::CryptoRng + rand::RngCore),
         id: &station::Id,
         password: &str,
@@ -43,13 +43,13 @@ impl Caller {
         Self { id: id.clone(), session }
     }
 
-    pub fn hello(&self) -> Vec<u8> {
+    pub(crate) fn hello(&self) -> Vec<u8> {
         let mut frame = vec![HELLO];
         frame.extend_from_slice(self.id.to_string().as_bytes());
         frame
     }
 
-    pub fn on_challenge(self, frame: &[u8]) -> Result<(Vec<u8>, Proving), Error> {
+    pub(crate) fn on_challenge(self, frame: &[u8]) -> Result<(Vec<u8>, Proving), Error> {
         let rest = expect(frame, CHALLENGE)?;
         let (&salt_len, rest) = rest
             .split_first()
@@ -76,7 +76,7 @@ impl Caller {
 }
 
 impl Proving {
-    pub fn on_confirmation(&self, frame: &[u8]) -> Result<Key, Error> {
+    pub(crate) fn on_confirmation(&self, frame: &[u8]) -> Result<Key, Error> {
         let m2 = expect(frame, CONFIRMATION)?;
         self.proved.verify_server(m2).map_err(|_| Error::BadConfirmation)?;
         key_of(self.proved.session_key())
@@ -104,11 +104,11 @@ fn key_of(premaster: &[u8]) -> Result<Key, Error> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Hello {
+pub(crate) struct Hello {
     id: station::Id,
 }
 
-pub fn hello(frame: &[u8]) -> Result<Hello, Error> {
+pub(crate) fn hello(frame: &[u8]) -> Result<Hello, Error> {
     let (kind, rest) =
         frame.split_first().ok_or_else(|| Error::Malformed("an empty frame".into()))?;
     if *kind != HELLO {
@@ -120,18 +120,18 @@ pub fn hello(frame: &[u8]) -> Result<Hello, Error> {
     Ok(Hello { id })
 }
 
-pub fn refusal(reason: &str) -> Vec<u8> {
+pub(crate) fn refusal(reason: &str) -> Vec<u8> {
     let mut frame = vec![REFUSAL];
     frame.extend_from_slice(reason.as_bytes());
     frame
 }
 
 impl Hello {
-    pub fn id(&self) -> &station::Id {
+    pub(crate) fn id(&self) -> &station::Id {
         &self.id
     }
 
-    pub fn challenge(self, salt: &[u8], b_pub: &[u8]) -> Vec<u8> {
+    pub(crate) fn challenge(self, salt: &[u8], b_pub: &[u8]) -> Vec<u8> {
         let mut frame = vec![CHALLENGE, salt.len() as u8];
         frame.extend_from_slice(salt);
         frame.extend_from_slice(b_pub);
@@ -139,7 +139,7 @@ impl Hello {
     }
 }
 
-pub fn proof(frame: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Error> {
+pub(crate) fn proof(frame: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Error> {
     let rest = expect(frame, PROOF)?;
     if rest.len() < 2 {
         return Err(Error::Malformed("a proof without A".into()));
@@ -156,13 +156,13 @@ pub fn proof(frame: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Error> {
     Ok((a_pub.to_vec(), m1.to_vec()))
 }
 
-pub fn confirmation(server_proof: &[u8]) -> Vec<u8> {
+pub(crate) fn confirmation(server_proof: &[u8]) -> Vec<u8> {
     let mut frame = vec![CONFIRMATION];
     frame.extend_from_slice(server_proof);
     frame
 }
 
-pub fn key(session_key: &[u8]) -> Result<Key, Error> {
+pub(crate) fn key(session_key: &[u8]) -> Result<Key, Error> {
     key_of(session_key)
 }
 

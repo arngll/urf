@@ -35,7 +35,7 @@ pub struct Handle {
 impl Handle {
     /// Open (or create) a SQLite message store at `path` and spawn the
     /// actor thread that owns the connection.
-    pub fn open(path: &Path) -> Result<Self, StoreError> {
+    pub(crate) fn open(path: &Path) -> Result<Self, StoreError> {
         let db = DbActor::open(path, MESSAGE_SCHEMA, "msg-store")?;
         let handle = Self { db };
         handle.add_routed_at()?;
@@ -92,7 +92,7 @@ impl Handle {
 
     // -- Routing -------------------------------------------------------------
 
-    pub fn queued(&self) -> Result<std::collections::HashSet<message::Id>, StoreError> {
+    pub(crate) fn queued(&self) -> Result<std::collections::HashSet<message::Id>, StoreError> {
         self.db.call(|conn| {
             let mut stmt = conn.prepare("SELECT DISTINCT msg_id FROM send_queue")?;
             let ids =
@@ -102,7 +102,7 @@ impl Handle {
     }
 
     /// Messages the forward engine has not yet considered, oldest first.
-    pub fn unrouted(&self) -> Result<Vec<message::Id>, StoreError> {
+    pub(crate) fn unrouted(&self) -> Result<Vec<message::Id>, StoreError> {
         self.db.call(|conn| {
             let mut stmt =
                 conn.prepare("SELECT id FROM message_headers WHERE routed_at IS NULL ORDER BY id")?;
@@ -118,7 +118,7 @@ impl Handle {
     /// The two together or neither: a message queued but not marked
     /// would be queued again on the next scan, and one marked but not
     /// queued would never be sent (usrv-3gx).
-    pub fn enqueue_and_mark_routed(
+    pub(crate) fn enqueue_and_mark_routed(
         &self,
         msg_id: message::Id,
         remotes: Vec<station::Id>,
@@ -145,7 +145,7 @@ impl Handle {
     /// in one transaction.
     ///
     /// Returns the purged messages and the number of expired BIDs.
-    pub fn run_housekeeping(
+    pub(crate) fn run_housekeeping(
         &self,
         bid_max_age: SignedDuration,
         now: Timestamp,
@@ -158,7 +158,7 @@ impl Handle {
     /// Create a new message with the given header and body text.
     ///
     /// The store assigns a [`message::Id`] and returns it.
-    pub fn create_message(
+    pub(crate) fn create_message(
         &self,
         header: message::Header,
         body: &str,
@@ -168,7 +168,7 @@ impl Handle {
     }
 
     /// Create a new message with attachments.
-    pub fn create_message_with_attachments(
+    pub(crate) fn create_message_with_attachments(
         &self,
         header: message::Header,
         body: &str,
@@ -180,22 +180,22 @@ impl Handle {
     }
 
     /// Mark a message as killed.
-    pub fn kill_message(&self, id: message::Id) -> Result<(), StoreError> {
+    pub(crate) fn kill_message(&self, id: message::Id) -> Result<(), StoreError> {
         self.db.call(move |conn| do_kill_message(conn, id))
     }
 
     /// Place a message on hold (sysop action).
-    pub fn hold_message(&self, id: message::Id) -> Result<(), StoreError> {
+    pub(crate) fn hold_message(&self, id: message::Id) -> Result<(), StoreError> {
         self.db.call(move |conn| do_hold(conn, id))
     }
 
     /// Release a held message.
-    pub fn unhold_message(&self, id: message::Id) -> Result<(), StoreError> {
+    pub(crate) fn unhold_message(&self, id: message::Id) -> Result<(), StoreError> {
         self.db.call(move |conn| do_unhold(conn, id))
     }
 
     /// Mark a message as read by its recipient.
-    pub fn mark_read(&self, id: message::Id) -> Result<(), StoreError> {
+    pub(crate) fn mark_read(&self, id: message::Id) -> Result<(), StoreError> {
         self.db.call(move |conn| {
             let now = now_iso8601();
             conn.execute(
@@ -223,7 +223,7 @@ impl Handle {
     }
 
     /// Kill multiple messages by ID.
-    pub fn kill_by_ids(&self, ids: &[message::Id]) -> Result<(), StoreError> {
+    pub(crate) fn kill_by_ids(&self, ids: &[message::Id]) -> Result<(), StoreError> {
         let ids = ids.to_vec();
         self.db.call(move |conn| do_kill_by_ids(conn, &ids))
     }
@@ -263,17 +263,20 @@ impl Handle {
     // -- Read ----------------------------------------------------------------
 
     /// Retrieve a single message header by ID.
-    pub fn get_header(&self, id: message::Id) -> Result<Option<message::Header>, StoreError> {
+    pub(crate) fn get_header(
+        &self,
+        id: message::Id,
+    ) -> Result<Option<message::Header>, StoreError> {
         self.db.call(move |conn| do_get_header(conn, id))
     }
 
     /// Read the body text of a message.
-    pub fn read_body(&self, id: message::Id) -> Result<String, StoreError> {
+    pub(crate) fn read_body(&self, id: message::Id) -> Result<String, StoreError> {
         self.db.call(move |conn| do_read_body(conn, id))
     }
 
     /// Read raw attachment data.
-    pub fn read_attachment(
+    pub(crate) fn read_attachment(
         &self,
         msg_id: message::Id,
         index: usize,
@@ -282,7 +285,7 @@ impl Handle {
     }
 
     /// List personal messages for a user, starting after `since_id`, up to `limit`.
-    pub fn list_for_user(
+    pub(crate) fn list_for_user(
         &self,
         operator: &station::Callsign,
         since_id: message::Id,
@@ -293,7 +296,7 @@ impl Handle {
     }
 
     /// List bulletins in a category, starting after `since_id`, up to `limit`.
-    pub fn list_bulletins(
+    pub(crate) fn list_bulletins(
         &self,
         category: &str,
         since_id: message::Id,
@@ -304,7 +307,7 @@ impl Handle {
     }
 
     /// List all messages starting after `since_id`, up to `limit`.
-    pub fn list_all(
+    pub(crate) fn list_all(
         &self,
         since_id: message::Id,
         limit: usize,
@@ -313,7 +316,7 @@ impl Handle {
     }
 
     /// Count unread personal messages for a user.
-    pub fn count_new_for(&self, call: &str) -> Result<usize, StoreError> {
+    pub(crate) fn count_new_for(&self, call: &str) -> Result<usize, StoreError> {
         let call = call.to_string();
         self.db.call(move |conn| do_count_new_for(conn, &call))
     }
@@ -324,18 +327,21 @@ impl Handle {
     }
 
     /// Check whether a BID already exists.
-    pub fn has_bid(&self, bid: &str) -> Result<bool, StoreError> {
+    pub(crate) fn has_bid(&self, bid: &str) -> Result<bool, StoreError> {
         let bid = bid.to_string();
         self.db.call(move |conn| do_has_bid(conn, &bid))
     }
 
     /// Return the total number of live (non-killed) messages.
-    pub fn message_count(&self) -> Result<usize, StoreError> {
+    pub(crate) fn message_count(&self) -> Result<usize, StoreError> {
         self.db.call(do_message_count)
     }
 
     /// Return all message headers (owned).
-    pub fn bulletins_since(&self, id: message::Id) -> Result<Vec<message::Header>, StoreError> {
+    pub(crate) fn bulletins_since(
+        &self,
+        id: message::Id,
+    ) -> Result<Vec<message::Header>, StoreError> {
         self.db.call(move |conn| {
             let mut stmt = conn.prepare(
                 "SELECT * FROM message_headers \
@@ -346,7 +352,7 @@ impl Handle {
         })
     }
 
-    pub fn who_has_unread(&self) -> Result<Vec<String>, StoreError> {
+    pub(crate) fn who_has_unread(&self) -> Result<Vec<String>, StoreError> {
         self.db.call(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT DISTINCT to_call FROM message_headers \
@@ -357,7 +363,7 @@ impl Handle {
         })
     }
 
-    pub fn all_headers(&self) -> Result<Vec<message::Header>, StoreError> {
+    pub(crate) fn all_headers(&self) -> Result<Vec<message::Header>, StoreError> {
         self.db.call(do_all_headers)
     }
 
@@ -369,7 +375,7 @@ impl Handle {
     // -- Send queue ----------------------------------------------------------
 
     /// Add a message to the send queue for the given remotes.
-    pub fn enqueue_for_remotes(
+    pub(crate) fn enqueue_for_remotes(
         &self,
         msg_id: message::Id,
         remotes: Vec<station::Id>,
@@ -381,7 +387,7 @@ impl Handle {
     ///
     /// Deletes the queue entry.  If no queue entries remain for this message,
     /// atomically sets `forwarded_at` (unless killed or delivered).
-    pub fn confirm_sent(
+    pub(crate) fn confirm_sent(
         &self,
         msg_id: message::Id,
         remote: &station::Id,
@@ -393,7 +399,10 @@ impl Handle {
     /// Return message IDs pending delivery for a remote.
     ///
     /// Excludes killed, held, and delivered messages.
-    pub fn pending_for_remote(&self, remote: &station::Id) -> Result<Vec<message::Id>, StoreError> {
+    pub(crate) fn pending_for_remote(
+        &self,
+        remote: &station::Id,
+    ) -> Result<Vec<message::Id>, StoreError> {
         let remote = remote.clone();
         self.db.call(move |conn| do_pending_for_remote(conn, &remote))
     }

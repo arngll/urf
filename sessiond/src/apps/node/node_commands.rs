@@ -35,7 +35,7 @@ pub(crate) fn definitions() -> &'static Definitions {
 }
 
 /// What the session's commands run against.
-pub struct NodeHandles {
+pub(crate) struct NodeHandles {
     pub connector: std::sync::Arc<dyn crate::core::transport::Connector>,
     pub my_id: station::Id,
     pub my_alias: Option<crate::types::netrom::Alias>,
@@ -48,7 +48,7 @@ pub struct NodeHandles {
 
 /// What the session does, one variant per operation its definitions bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NodeCommands {
+pub(crate) enum NodeCommands {
     Bye,
     /// LISTEN: show the ports, or set them; OFF is no ports.
     Listen {

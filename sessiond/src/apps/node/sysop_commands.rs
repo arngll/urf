@@ -40,7 +40,7 @@ pub(crate) fn definitions() -> &'static Definitions {
 
 /// What the sysop's commands run against.
 #[derive(Clone)]
-pub struct SysopHandles {
+pub(crate) struct SysopHandles {
     pub config: &'static station::Config,
     pub sessions: crate::core::sessions::SessionsView,
     pub hadr: crate::store::hadr::Handle,
@@ -50,7 +50,7 @@ pub struct SysopHandles {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SysopCommands {
+pub(crate) enum SysopCommands {
     ConnectText,
     /// Say something to a session, as USERS numbers them.
     Say {

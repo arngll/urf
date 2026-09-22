@@ -15,7 +15,7 @@ use crate::apps::command::eval::{Commands, Evaluated};
 use crate::apps::session::State;
 
 /// Definitions and the command set their operations are bound to.
-pub struct DefinitionsParser<C: Commands> {
+pub(crate) struct DefinitionsParser<C: Commands> {
     definitions: Definitions,
     context: C::Context,
 }
@@ -24,7 +24,7 @@ impl<C: Commands> DefinitionsParser<C> {
     /// A parser over `definitions`, whose operations run against
     /// `context`; the definitions must bind `C` and are held to its
     /// signatures.
-    pub fn new(definitions: Definitions, context: C::Context) -> Result<Self, String> {
+    pub(crate) fn new(definitions: Definitions, context: C::Context) -> Result<Self, String> {
         match definitions.binds() {
             Some(set) if set == C::NAME => {}
             Some(set) => return Err(format!("the definitions bind {set}, not {}", C::NAME)),

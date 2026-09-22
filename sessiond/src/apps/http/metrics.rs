@@ -39,7 +39,7 @@ impl Metrics {
     }
 
     /// Encode the registry in OpenMetrics text format.
-    pub fn encode(&self) -> String {
+    pub(crate) fn encode(&self) -> String {
         let mut buf = String::new();
         text::encode(&mut buf, &self.registry).expect("encoding to String never fails");
         buf
@@ -53,7 +53,7 @@ impl Default for Metrics {
 }
 
 /// Axum handler for `GET /metrics`.
-pub async fn handle_metrics(
+pub(crate) async fn handle_metrics(
     State(state): State<super::HttpState>,
     Extension(metrics): Extension<Arc<Metrics>>,
 ) -> impl IntoResponse {

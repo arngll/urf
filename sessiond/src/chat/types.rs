@@ -77,37 +77,37 @@ pub struct Greeting;
 pub struct Linked;
 
 impl Idle {
-    pub fn connect(self) -> Connecting {
+    pub(crate) fn connect(self) -> Connecting {
         Connecting
     }
 }
 
 impl Connecting {
-    pub fn session_up(self) -> Greeting {
+    pub(crate) fn session_up(self) -> Greeting {
         Greeting
     }
 
-    pub fn failed(self) -> Idle {
+    pub(crate) fn failed(self) -> Idle {
         Idle
     }
 
-    pub fn answered(self) -> Linked {
+    pub(crate) fn answered(self) -> Linked {
         Linked
     }
 }
 
 impl Greeting {
-    pub fn answered(self) -> Linked {
+    pub(crate) fn answered(self) -> Linked {
         Linked
     }
 
-    pub fn lost(self) -> Idle {
+    pub(crate) fn lost(self) -> Idle {
         Idle
     }
 }
 
 impl Linked {
-    pub fn lost(self) -> Idle {
+    pub(crate) fn lost(self) -> Idle {
         Idle
     }
 }
@@ -121,23 +121,23 @@ pub enum Life {
 }
 
 impl Life {
-    pub fn idle() -> Self {
+    pub(crate) fn idle() -> Self {
         Self::Idle(Idle)
     }
 
-    pub fn is_linked(self) -> bool {
+    pub(crate) fn is_linked(self) -> bool {
         matches!(self, Self::Linked(_))
     }
 
-    pub fn is_idle(self) -> bool {
+    pub(crate) fn is_idle(self) -> bool {
         matches!(self, Self::Idle(_))
     }
 
-    pub fn has_greeted(self) -> bool {
+    pub(crate) fn has_greeted(self) -> bool {
         matches!(self, Self::Greeting(_) | Self::Linked(_))
     }
 
-    pub fn connecting(self) -> Self {
+    pub(crate) fn connecting(self) -> Self {
         match self {
             Self::Idle(idle) => Self::Connecting(idle.connect()),
             other => other,
@@ -147,7 +147,7 @@ impl Life {
     /// The link task's session is up, whatever the engine thought:
     /// a task that reconnected after a drop the engine saw is
     /// greeting again.
-    pub fn session_up(self) -> Self {
+    pub(crate) fn session_up(self) -> Self {
         match self {
             Self::Connecting(connecting) => Self::Greeting(connecting.session_up()),
             Self::Idle(idle) => Self::Greeting(idle.connect().session_up()),
@@ -156,7 +156,7 @@ impl Life {
         }
     }
 
-    pub fn answered(self) -> Self {
+    pub(crate) fn answered(self) -> Self {
         match self {
             Self::Connecting(connecting) => Self::Linked(connecting.answered()),
             Self::Greeting(greeting) => Self::Linked(greeting.answered()),
@@ -164,7 +164,7 @@ impl Life {
         }
     }
 
-    pub fn lost(self) -> Self {
+    pub(crate) fn lost(self) -> Self {
         match self {
             Self::Connecting(connecting) => Self::Idle(connecting.failed()),
             Self::Greeting(greeting) => Self::Idle(greeting.lost()),
@@ -173,7 +173,7 @@ impl Life {
         }
     }
 
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Idle(_) => "Idle",
             Self::Connecting(_) => "Connecting",

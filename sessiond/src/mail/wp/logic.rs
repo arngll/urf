@@ -8,7 +8,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::types::wp;
 
-pub const PROMOTE_THRESHOLD: SignedDuration = SignedDuration::from_hours(30 * 24);
+pub(crate) const PROMOTE_THRESHOLD: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 const BROADCAST_LIMIT: usize = 100_000;
 
@@ -46,7 +46,7 @@ impl Copies<'_> {
     }
 }
 
-pub fn apply_update(
+pub(crate) fn apply_update(
     record: &mut wp::Record,
     wp_type: wp::Type,
     info: &wp::UpdateInfo,
@@ -84,14 +84,14 @@ pub fn apply_update(
     true
 }
 
-pub fn resolve_homebbs(record: &wp::Record) -> Option<&str> {
+pub(crate) fn resolve_homebbs(record: &wp::Record) -> Option<&str> {
     [&record.first_homebbs, &record.second_homebbs]
         .into_iter()
         .map(String::as_str)
         .find(|homebbs| !homebbs.is_empty())
 }
 
-pub fn promote_if_stable(record: &mut wp::Record, now: Timestamp) -> bool {
+pub(crate) fn promote_if_stable(record: &mut wp::Record, now: Timestamp) -> bool {
     let waited = record
         .last_modified
         .is_none_or(|modified| now.duration_since(modified) >= PROMOTE_THRESHOLD);

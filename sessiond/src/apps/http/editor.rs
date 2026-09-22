@@ -41,7 +41,7 @@ fn editor_nav(node_id: &str) -> Markup {
 }
 
 /// Generate the editor page markup.
-pub fn page_editor(
+pub(crate) fn page_editor(
     node_id: &str,
     config_path: &str,
     content: &str,
@@ -75,7 +75,7 @@ pub fn page_editor(
 // ---------------------------------------------------------------------------
 
 /// GET /config/editor — show the config file in a textarea.
-pub async fn handle_editor_get(
+pub(crate) async fn handle_editor_get(
     auth: SysopAuth,
     State(state): State<HttpState>,
 ) -> Result<impl IntoResponse, StatusCode> {
@@ -112,12 +112,12 @@ pub async fn handle_editor_get(
 
 /// Form data for the config editor POST.
 #[derive(serde::Deserialize)]
-pub struct EditorForm {
+pub(crate) struct EditorForm {
     pub content: String,
 }
 
 /// POST /config/editor — save the edited config file.
-pub async fn handle_editor_post(
+pub(crate) async fn handle_editor_post(
     auth: SysopAuth,
     State(state): State<HttpState>,
     axum::Form(form): axum::Form<EditorForm>,

@@ -10,7 +10,7 @@
 //! Design: [services-config](/docs/design/services-config.md)
 
 pub mod services;
-pub mod sessions;
+pub(crate) mod sessions;
 pub mod tnc;
 pub mod ttylinkd;
 
@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use crate::types::message;
 use crate::types::station;
-pub use uaprsd::types::{Position, Symbol};
+pub(crate) use uaprsd::types::Position;
 
 /// Per-sender/recipient/BBS lifetime override for bulletin housekeeping.
 ///
@@ -41,7 +41,7 @@ pub enum Security {
 }
 
 impl Security {
-    pub fn for_port(port: u16) -> Self {
+    pub(crate) fn for_port(port: u16) -> Self {
         match port {
             465 | 995 => Self::Tls,
             _ => Self::StartTls,
@@ -170,7 +170,7 @@ pub struct AbtpPartner {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("a band is HHMM-HHMM, UTC")]
-pub struct NotATimeBand;
+pub(crate) struct NotATimeBand;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeBand {
@@ -179,7 +179,7 @@ pub struct TimeBand {
 }
 
 impl TimeBand {
-    pub fn contains(&self, at: jiff::civil::Time) -> bool {
+    pub(crate) fn contains(&self, at: jiff::civil::Time) -> bool {
         let minute = jiff::civil::time(at.hour(), at.minute(), 0, 0);
         if self.start <= self.end {
             self.start <= minute && minute <= self.end
@@ -188,16 +188,16 @@ impl TimeBand {
         }
     }
 
-    pub fn admits(&self, now: jiff::Timestamp) -> bool {
+    pub(crate) fn admits(&self, now: jiff::Timestamp) -> bool {
         self.contains(now.to_zoned(jiff::tz::TimeZone::UTC).time())
     }
 
-    pub fn parse(band: &str) -> Result<TimeBand, NotATimeBand> {
+    pub(crate) fn parse(band: &str) -> Result<TimeBand, NotATimeBand> {
         let (start, end) = band.split_once('-').ok_or(NotATimeBand)?;
         Self::hhmm(start, end)
     }
 
-    pub fn hhmm(start: &str, end: &str) -> Result<TimeBand, NotATimeBand> {
+    pub(crate) fn hhmm(start: &str, end: &str) -> Result<TimeBand, NotATimeBand> {
         let hhmm = |s: &str| {
             if s.len() != 4 || !s.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
@@ -211,7 +211,7 @@ impl TimeBand {
     }
 }
 
-pub const DEFAULT_MAX_FBB_BLOCK_SIZE: usize = 10_000;
+pub(crate) const DEFAULT_MAX_FBB_BLOCK_SIZE: usize = 10_000;
 
 /// Configuration for a mail forwarding remote.
 #[derive(Debug, Clone, PartialEq)]
@@ -260,7 +260,7 @@ pub struct ForwardRemoteConfig {
 }
 
 impl ForwardRemoteConfig {
-    pub fn new(id: station::Id) -> Self {
+    pub(crate) fn new(id: station::Id) -> Self {
         Self {
             id,
             via: ForwardVia::default(),
@@ -311,7 +311,7 @@ pub struct StationConfig {
 }
 
 impl StationConfig {
-    pub fn new(id: station::Id) -> Self {
+    pub(crate) fn new(id: station::Id) -> Self {
         Self {
             id,
             ctext: String::new(),
@@ -665,7 +665,7 @@ pub enum Transmit {
 }
 
 impl Transmit {
-    pub fn allows(self, listener: &std::net::SocketAddr) -> bool {
+    pub(crate) fn allows(self, listener: &std::net::SocketAddr) -> bool {
         match self {
             Self::Anyone => true,
             Self::Local => listener.ip().is_loopback(),
@@ -751,7 +751,7 @@ pub struct FtpConfig {
 
 impl FtpConfig {
     /// Default passive port range for FTP data connections.
-    pub fn default_passive_ports() -> (u16, u16) {
+    pub(crate) fn default_passive_ports() -> (u16, u16) {
         (49152, 65535)
     }
 }

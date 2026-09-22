@@ -33,7 +33,7 @@ struct Greeting {
 const REVISION: &str = "1.0";
 
 /// The conference this host holds.
-pub struct Conference {
+pub(crate) struct Conference {
     /// This host's name, as it goes on the wire.
     host: String,
     /// Callers attached here, by the name the conference knows.
@@ -47,7 +47,7 @@ pub struct Conference {
 }
 
 impl Conference {
-    pub fn new(host: &str, names: BTreeMap<String, Channel>) -> Self {
+    pub(crate) fn new(host: &str, names: BTreeMap<String, Channel>) -> Self {
         Self {
             host: named(host),
             local: BTreeMap::new(),
@@ -58,7 +58,7 @@ impl Conference {
     }
 
     /// A caller arrived, with no name yet.
-    pub fn arrived(&mut self, id: Id) -> Vec<Say> {
+    pub(crate) fn arrived(&mut self, id: Id) -> Vec<Say> {
         self.local.insert(
             id,
             Member {
@@ -75,7 +75,7 @@ impl Conference {
     }
 
     /// A caller went away.
-    pub fn left(&mut self, id: Id) -> Vec<Say> {
+    pub(crate) fn left(&mut self, id: Id) -> Vec<Say> {
         let Some(gone) = self.local.remove(&id) else {
             return Vec::new();
         };
@@ -104,7 +104,7 @@ impl Conference {
     /// A line carrying the mark is another host's, and a circuit that
     /// sends one is a host from then on, wherever it stood before: no
     /// terminal sends those two bytes, so nothing else can claim it.
-    pub fn arrived_on(&mut self, id: Id, line: &[u8]) -> Vec<Say> {
+    pub(crate) fn arrived_on(&mut self, id: Id, line: &[u8]) -> Vec<Say> {
         match super::protocol::host(line) {
             Some(message) => {
                 self.local.remove(&id);
@@ -127,7 +127,7 @@ impl Conference {
 
     /// Which circuits are hosts, which is everyone the conference
     /// tells what happens here.
-    pub fn hosts(&self) -> Vec<Id> {
+    pub(crate) fn hosts(&self) -> Vec<Id> {
         self.linked.iter().filter(|(_, known)| !known.mute).map(|(id, _)| *id).collect()
     }
 
@@ -136,7 +136,7 @@ impl Conference {
     /// The greeting is what says we are a host and not a person, so
     /// it goes first; the far end learns our name from it, and we
     /// learn theirs from the one they send back.
-    pub fn linked(&mut self, link: Id) -> Vec<Say> {
+    pub(crate) fn linked(&mut self, link: Id) -> Vec<Say> {
         self.linked.insert(link, Greeting { name: String::new(), ours: true, mute: false });
         vec![Say::ToHost(link, self.greeting())]
     }
@@ -161,7 +161,7 @@ impl Conference {
     }
 
     /// What a caller typed.
-    pub fn typed(&mut self, id: Id, line: &str) -> Vec<Say> {
+    pub(crate) fn typed(&mut self, id: Id, line: &str) -> Vec<Say> {
         let command = super::protocol::user(line);
         let named_yet = self.local.get(&id).is_some_and(|m| !m.name.is_empty());
 
@@ -318,7 +318,7 @@ impl Conference {
     }
 
     /// What another host told us.
-    pub fn told(&mut self, link: Id, message: Host) -> Vec<Say> {
+    pub(crate) fn told(&mut self, link: Id, message: Host) -> Vec<Say> {
         match message {
             Host::Hello { name, .. } if named(&name) == self.host => {
                 // Our own name coming back is a cycle.
@@ -406,7 +406,7 @@ impl Conference {
     ///
     /// A member whose host we can no longer reach is not in the
     /// conference, whatever they are doing on their own node.
-    pub fn unlinked(&mut self, link: Id) -> Vec<Say> {
+    pub(crate) fn unlinked(&mut self, link: Id) -> Vec<Say> {
         let Some(host) =
             self.linked.remove(&link).map(|known| known.name).filter(|n| !n.is_empty())
         else {
@@ -430,7 +430,7 @@ impl Conference {
     }
 
     /// Who is on a channel, of the callers we hold.
-    pub fn on(&self, channel: Channel) -> Vec<Id> {
+    pub(crate) fn on(&self, channel: Channel) -> Vec<Id> {
         self.local
             .iter()
             .filter(|(_, m)| m.channel == channel && !m.name.is_empty())

@@ -88,7 +88,7 @@ impl Kind {
 /// - **Defer**:  `=`, `L` (later)
 /// - **Restart**: `!<offset>`, `A<offset>` — accept with resume from byte offset
 #[derive(Debug, Clone, PartialEq)]
-pub enum Disposition {
+pub(crate) enum Disposition {
     /// `+`, `Y`, `H` — accept the proposed message.
     Accept,
     /// `-`, `N`, `R`, `E` — reject (do not send).
@@ -152,7 +152,7 @@ impl std::fmt::Display for ProposalError {
 /// `F> XX`, the negation of the sum, so that adding the trailer to the
 /// sum gives zero (FBBRoutines.c:1037-1049, 795-820).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Checksum(u8);
+pub(crate) struct Checksum(u8);
 
 impl Checksum {
     /// Add one proposal line, as written on the wire without its CR.

@@ -20,7 +20,7 @@ use std::time::Duration;
 use crate::types::config::{ForwardRemoteConfig, Forwarding};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Offer {
+pub(crate) struct Offer {
     pub sid: SidFlags,
     pub open_for: Duration,
 }
@@ -36,7 +36,7 @@ impl Offer {
 
 /// SID capability flags parsed from the SID string.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SidFlags {
+pub(crate) struct SidFlags {
     /// `F` — FBB blocked forwarding: proposals in batches.
     pub blocked: bool,
     /// `H` — hierarchical addresses supported.
