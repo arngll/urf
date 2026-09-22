@@ -101,10 +101,6 @@ impl Bbs {
         forward: ForwardHandle,
         config: BbsConfig,
     ) -> Self {
-        // Record login in profile store.
-        let now = Timestamp::now();
-        let _ = profiles.record_login(&operator, now);
-
         Self {
             operator,
             is_sysop,
@@ -152,13 +148,13 @@ impl Bbs {
             Read::NotFound => return Ok(Taken::NotFound),
             Read::NotYours => return Ok(Taken::NotYours),
         };
-        let sent = self.store(
+        let sent = self.store(Outgoing::text(
             message::Type::Personal,
             &to.to_ascii_uppercase(),
             "",
             &content.header.subject,
             &content.body,
-        )?;
+        ))?;
         Ok(Taken::Got(sent))
     }
 
@@ -301,6 +297,20 @@ impl Bbs {
         Ok(Read::Message(Box::new(MessageContent { header, body })))
     }
 
+    pub fn attachment(&self, id: message::Id, index: usize) -> Result<Attached, StoreError> {
+        let Some(header) = self.messages.get_header(id)? else {
+            return Ok(Attached::NotFound);
+        };
+        if !header.readable_by(&self.operator, self.is_sysop) {
+            return Ok(Attached::NotYours);
+        }
+        let Some(descriptor) = header.attachments.get(index).cloned() else {
+            return Ok(Attached::NotFound);
+        };
+        let bytes = self.messages.read_attachment(id, index)?;
+        Ok(Attached::Data { descriptor, bytes })
+    }
+
     /// Kill (delete) a message by ID: the sysop may kill any, an
     /// operator their own.
     pub fn kill(&mut self, id: message::Id) -> Result<KillResult, StoreError> {
@@ -366,20 +376,15 @@ impl Bbs {
     /// doorbell with [`forward`](Self::forward) afterwards, and if
     /// that never happens the task's own timer finds the message
     /// anyway (usrv-3gx).
-    pub fn store(
-        &mut self,
-        msg_type: message::Type,
-        to: &str,
-        at: &str,
-        subject: &str,
-        body: &str,
-    ) -> Result<SendResult, SendError> {
+    pub fn store(&mut self, outgoing: Outgoing) -> Result<SendResult, SendError> {
+        let Outgoing { kind: msg_type, to, at, bid, subject, body, attachments } = outgoing;
+        let (to, at, bid, subject, body) = (&*to, &*at, &*bid, &*subject, &*body);
         let filter_result = self.config.filters.what_to_do(&filters::Message {
             kind: msg_type,
             from: self.operator.as_str(),
             to,
             at,
-            bid: "",
+            bid,
             subject,
             body,
             length: body.len(),
@@ -398,19 +403,24 @@ impl Bbs {
             from: self.operator.to_string(),
             to: to.to_string(),
             at: at.to_string(),
-            bid: String::new(),
+            bid: bid.to_string(),
             subject: subject.to_string(),
             body_length: body.len(),
             created: now,
             read_at: None,
             forwarded_at: None,
-            attachments: Vec::new(),
+            attachments: attachments.iter().map(crate::mail::Attachment::descriptor).collect(),
             killed: false,
             held,
             delivered: false,
         };
 
-        let id = self.messages.create_message(header.clone(), body)?;
+        let id = if attachments.is_empty() {
+            self.messages.create_message(header.clone(), body)?
+        } else {
+            let data: Vec<Vec<u8>> = attachments.iter().map(|a| a.data.to_vec()).collect();
+            self.messages.create_message_with_attachments(header.clone(), body, &data)?
+        };
         if held {
             let (notice, text) = self.config.sysop.held(id, &header, now);
             self.messages.create_message(notice, &text)?;
@@ -565,6 +575,38 @@ pub enum Read {
     NotYours,
 }
 
+#[derive(Debug, Clone)]
+pub enum Attached {
+    Data { descriptor: message::Attachment, bytes: Vec<u8> },
+    NotFound,
+    NotYours,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outgoing {
+    pub kind: message::Type,
+    pub to: String,
+    pub at: String,
+    pub bid: String,
+    pub subject: String,
+    pub body: String,
+    pub attachments: Vec<crate::mail::Attachment>,
+}
+
+impl Outgoing {
+    pub fn text(kind: message::Type, to: &str, at: &str, subject: &str, body: &str) -> Self {
+        Self {
+            kind,
+            to: to.to_owned(),
+            at: at.to_owned(),
+            bid: String::new(),
+            subject: subject.to_owned(),
+            body: body.to_owned(),
+            attachments: Vec::new(),
+        }
+    }
+}
+
 /// Result of a kill operation.
 #[derive(Debug, Clone)]
 pub enum KillResult {
@@ -621,6 +663,17 @@ pub(crate) mod tests_support {
         TestBbs { bbs, messages, identity }
     }
 
+    pub(crate) fn bbs_config() -> BbsConfig {
+        BbsConfig {
+            operator: None,
+            data_dir: std::path::PathBuf::new(),
+            otp_keyphrase: None,
+            filters: Default::default(),
+            session_timeout: std::time::Duration::from_secs(300),
+            sysop: Default::default(),
+        }
+    }
+
     pub(crate) fn hadr() -> crate::store::hadr::Handle {
         crate::store::hadr::Handle::open(std::path::Path::new(":memory:")).unwrap()
     }
@@ -666,14 +719,7 @@ mod tests {
     }
 
     fn test_config() -> BbsConfig {
-        BbsConfig {
-            operator: None,
-            data_dir: std::path::PathBuf::new(),
-            otp_keyphrase: None,
-            filters: Default::default(),
-            session_timeout: std::time::Duration::from_secs(300),
-            sysop: Default::default(),
-        }
+        tests_support::bbs_config()
     }
 
     /// A BBS with a live forward task behind it, one partner
@@ -711,8 +757,9 @@ mod tests {
             );
             let mut bbs = t.bbs;
 
-            let held =
-                bbs.store(message::Type::Personal, "VK2DOT", "", "Offer", "cheap spam").unwrap();
+            let held = bbs
+                .store(Outgoing::text(message::Type::Personal, "VK2DOT", "", "Offer", "cheap spam"))
+                .unwrap();
 
             assert!(matches!(held, SendResult::Held(message::Id(1))), "{held:?}");
             let notice = t.messages.get_header(message::Id(2)).unwrap().expect("a notice");
@@ -951,7 +998,9 @@ mod tests {
     #[tokio::test]
     async fn send_personal_accepted() {
         let (mut bbs, _) = test_bbs("N7LEM");
-        let result = bbs.store(message::Type::Personal, "W1AW", "", "Hello", "body text").unwrap();
+        let result = bbs
+            .store(Outgoing::text(message::Type::Personal, "W1AW", "", "Hello", "body text"))
+            .unwrap();
         assert!(matches!(result, SendResult::Saved(_)));
     }
 
@@ -961,7 +1010,9 @@ mod tests {
         config.filters.rej_to = vec!["BANNED".to_string()];
         let mut bbs = tests_support::bbs("N7LEM", false, config).bbs;
 
-        let result = bbs.store(message::Type::Personal, "BANNED", "", "Hello", "body").unwrap();
+        let result = bbs
+            .store(Outgoing::text(message::Type::Personal, "BANNED", "", "Hello", "body"))
+            .unwrap();
         assert!(matches!(result, SendResult::Rejected));
     }
 
@@ -971,7 +1022,9 @@ mod tests {
         config.filters.hold_to = vec!["SUSPECT".to_string()];
         let mut bbs = tests_support::bbs("N7LEM", false, config).bbs;
 
-        let result = bbs.store(message::Type::Personal, "SUSPECT", "", "Hello", "body").unwrap();
+        let result = bbs
+            .store(Outgoing::text(message::Type::Personal, "SUSPECT", "", "Hello", "body"))
+            .unwrap();
         assert!(matches!(result, SendResult::Held(_)));
     }
 
@@ -990,7 +1043,9 @@ mod tests {
             "nothing is queued before the send"
         );
 
-        let result = bbs.store(message::Type::Personal, "W1AW", "", "Hello", "body text").unwrap();
+        let result = bbs
+            .store(Outgoing::text(message::Type::Personal, "W1AW", "", "Hello", "body text"))
+            .unwrap();
         let SendResult::Saved(id) = result else {
             panic!("expected the message to be saved, got {result:?}");
         };
@@ -1049,7 +1104,9 @@ mod tests {
         let (mut bbs, store) = test_bbs("N7LEM");
         let partner = crate::types::station::Id::try_from("W1AW").unwrap();
 
-        let result = bbs.store(message::Type::Personal, "N7LEM", "", "To myself", "body").unwrap();
+        let result = bbs
+            .store(Outgoing::text(message::Type::Personal, "N7LEM", "", "To myself", "body"))
+            .unwrap();
         assert!(matches!(result, SendResult::Saved(_)));
         assert!(
             store.pending_for_remote(&partner).unwrap().is_empty(),
@@ -1178,9 +1235,9 @@ mod tests {
         for (to, subject) in
             [("ALL", "a notice"), ("ALL", "another notice"), ("SALE", "a radio"), ("NOAM", "a net")]
         {
-            bbs.store(message::Type::Bulletin, to, "", subject, "body").unwrap();
+            bbs.store(Outgoing::text(message::Type::Bulletin, to, "", subject, "body")).unwrap();
         }
-        bbs.store(message::Type::Personal, "K1ABC", "", "hello", "body").unwrap();
+        bbs.store(Outgoing::text(message::Type::Personal, "K1ABC", "", "hello", "body")).unwrap();
 
         assert_eq!(
             bbs.categories().unwrap(),
@@ -1193,7 +1250,8 @@ mod tests {
     async fn a_reversed_listing_shows_the_newest_first() {
         let (mut bbs, _messages) = test_bbs("K1ABC");
         for subject in ["first", "second", "third"] {
-            bbs.store(message::Type::Personal, "K1ABC", "", subject, "body").unwrap();
+            bbs.store(Outgoing::text(message::Type::Personal, "K1ABC", "", subject, "body"))
+                .unwrap();
         }
         let forwards: Vec<String> =
             bbs.list(&message::Selection::All).unwrap().into_iter().map(|h| h.subject).collect();
@@ -1211,7 +1269,8 @@ mod tests {
     #[tokio::test]
     async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
         let (mut bbs, _messages) = test_bbs("K1ABC");
-        bbs.store(message::Type::Personal, "K1ABC", "", "a question", "body").unwrap();
+        bbs.store(Outgoing::text(message::Type::Personal, "K1ABC", "", "a question", "body"))
+            .unwrap();
         let sent = bbs.select(&message::Selection::All).unwrap();
         let id = sent[0].id;
 
@@ -1228,7 +1287,8 @@ mod tests {
             }
         );
 
-        bbs.store(message::Type::Personal, "K1ABC", "", "Re: a question", "body").unwrap();
+        bbs.store(Outgoing::text(message::Type::Personal, "K1ABC", "", "Re: a question", "body"))
+            .unwrap();
         let again = bbs.select(&message::Selection::All).unwrap();
         let Taken::Got(replied) = bbs.reply_to(again[1].id).unwrap() else { panic!("there too") };
         assert_eq!(
@@ -1241,7 +1301,14 @@ mod tests {
     #[tokio::test]
     async fn a_copy_goes_to_another_station_word_for_word() {
         let (mut bbs, _messages) = test_bbs("K1ABC");
-        bbs.store(message::Type::Personal, "K1ABC", "", "a notice", "the body\nof it").unwrap();
+        bbs.store(Outgoing::text(
+            message::Type::Personal,
+            "K1ABC",
+            "",
+            "a notice",
+            "the body\nof it",
+        ))
+        .unwrap();
         let id = bbs.select(&message::Selection::All).unwrap()[0].id;
 
         bbs.copy_to(id, "VK2DOT").unwrap();

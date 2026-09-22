@@ -19,7 +19,7 @@ pub(crate) mod controller;
 mod format;
 pub(crate) mod mode;
 
-pub use controller::{Bbs, Composition, KillResult, MessageContent, Read, SendResult};
+pub use controller::{Bbs, Composition, KillResult, MessageContent, Outgoing, Read, SendResult};
 
 use std::sync::LazyLock;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -247,7 +247,13 @@ impl TextUi {
         let (stored, forward) = {
             let mut bbs = self.bbs();
             (
-                bbs.store(composition.kind, &composition.to, &composition.at, subject, body),
+                bbs.store(Outgoing::text(
+                    composition.kind,
+                    &composition.to,
+                    &composition.at,
+                    subject,
+                    body,
+                )),
                 bbs.forward(),
             )
         };

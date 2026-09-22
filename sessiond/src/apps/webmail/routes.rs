@@ -22,6 +22,7 @@ use rand::rngs::StdRng;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
+use crate::apps::bbs::controller::{Attached, Bbs, KillResult, Outgoing, Read, SendResult};
 use crate::store::StoreError;
 use crate::types::{message, station};
 
@@ -48,10 +49,31 @@ struct WebMailState {
     node_id: String,
     data_dir: std::path::PathBuf,
     messages: crate::store::message::Handle,
+    profiles: crate::store::profile::Handle,
+    wp: crate::store::wp::Handle,
     auth: crate::apps::auth::AuthService,
-    forward: Option<crate::core::services::forward::ForwardHandle>,
+    bbs: Option<(crate::core::services::forward::ForwardHandle, crate::mail::BbsConfig)>,
     sessions: Arc<Mutex<SessionStore>>,
     secure: bool,
+}
+
+impl WebMailState {
+    fn bbs(&self, operator: &station::Callsign, sysop: bool) -> Option<Bbs> {
+        let (forward, config) = self.bbs.as_ref()?;
+        Some(Bbs::new(
+            operator.clone(),
+            sysop,
+            self.messages.clone(),
+            self.profiles.clone(),
+            self.wp.clone(),
+            forward.clone(),
+            config.clone(),
+        ))
+    }
+}
+
+fn no_bbs(call: &str) -> Markup {
+    pages::page_error(call, "This station runs no BBS")
 }
 
 /// Messages per page in the list view.
@@ -66,8 +88,10 @@ pub fn router(http_state: crate::apps::http::HttpState) -> Router {
         node_id: http_state.station.my_id.to_string(),
         data_dir: http_state.station.config.storage.data_dir.clone(),
         messages: http_state.stores.messages,
+        profiles: http_state.stores.profiles,
+        wp: http_state.stores.wp,
         auth: http_state.auth,
-        forward: http_state.services.forward,
+        bbs: http_state.services.forward.zip(http_state.services.bbs_config),
         secure: http_state.secure,
         sessions: Arc::new(Mutex::new(SessionStore::new(StdRng::from_entropy()))),
     })
@@ -188,6 +212,7 @@ async fn handle_login_submit(
             let proven = if sysop { Proven::Sysop } else { Proven::Callsign };
             let session_key = if let Ok(mut store) = state.sessions.lock() {
                 store.expire();
+                let _ = state.profiles.record_login(&operator, jiff::Timestamp::now());
                 store.create(&operator, proven)
             } else {
                 return pages::page_login(&node_id, Some("Internal server error")).into_response();
@@ -273,6 +298,10 @@ async fn handle_list(
             return Ok(pages::page_login(&state.node_id, Some("Session expired")));
         }
     };
+    let call = state.node_id.clone();
+    let Some(bbs) = state.bbs(&caller, sysop) else {
+        return Ok(no_bbs(&call));
+    };
 
     let page = if params.page == 0 { 1 } else { params.page };
     let filter = params.filter.clone();
@@ -281,17 +310,14 @@ async fn handle_list(
     let htmx = is_htmx(&headers);
 
     let result: Result<String, StoreError> = (|| {
-        let all = state.messages.all_headers()?;
+        let all = bbs.select(&message::Selection::All)?;
         let caller_upper = caller.to_string();
 
-        // Filter: show messages visible to the caller, optionally filtered
         let visible: Vec<&message::Header> = all
             .iter()
             .rev()
-            .filter(|h| !h.killed && h.readable_by(&caller, sysop))
             .filter(|h| type_filter.admits(h, &caller_upper))
             .filter(|h| {
-                // Text filter (search from/to)
                 if filter.is_empty() {
                     true
                 } else {
@@ -311,7 +337,6 @@ async fn handle_list(
             visible.iter().skip(skip).take(PAGE_SIZE).map(|h| to_mail_header(h)).collect();
 
         if htmx {
-            // htmx partial: just the list content fragment.
             Ok(pages::list_content(
                 &page_headers,
                 page,
@@ -321,7 +346,6 @@ async fn handle_list(
             )
             .into_string())
         } else {
-            let call = state.node_id.clone();
             Ok(pages::page_list(
                 &call,
                 &page_headers,
@@ -350,39 +374,29 @@ async fn handle_read(
     };
 
     let call = state.node_id.clone();
-    let header = match unwrap_store_result(state.messages.get_header(id))? {
-        Some(h) => h,
-        None => return Ok(pages::page_error(&call, "Message not found")),
+    let Some(mut bbs) = state.bbs(&caller, sysop) else {
+        return Ok(no_bbs(&call));
     };
-    if !header.readable_by(&caller, sysop) {
-        return Ok(pages::page_error(&call, "Not authorized to read this message"));
-    }
+    let content = match unwrap_store_result(bbs.read(id))? {
+        Read::Message(content) => content,
+        Read::NotFound => return Ok(pages::page_error(&call, "Message not found")),
+        Read::NotYours => {
+            return Ok(pages::page_error(&call, "Not authorized to read this message"));
+        }
+    };
     let result: Result<String, StoreError> = (|| {
-        let body = state.messages.read_body(id)?;
+        let att_names: Vec<String> =
+            content.header.attachments.iter().map(|a| a.name.clone()).collect();
 
-        let att_names: Vec<String> = header.attachments.iter().map(|a| a.name.clone()).collect();
-
-        // Find prev/next message IDs for navigation
-        let all = state.messages.all_headers()?;
-        let visible_ids: Vec<message::Id> = all
-            .iter()
-            .rev()
-            .filter(|h| !h.killed && h.readable_by(&caller, sysop))
-            .map(|h| h.id)
-            .collect();
-
+        let visible_ids: Vec<message::Id> =
+            bbs.select(&message::Selection::All)?.iter().rev().map(|h| h.id).collect();
         let pos = visible_ids.iter().position(|&mid| mid == id);
         let prev_id = pos.and_then(|p| if p > 0 { Some(visible_ids[p - 1].into()) } else { None });
         let next_id = pos.and_then(|p| visible_ids.get(p + 1).map(|&id| id.into()));
 
-        let mh = to_mail_header(&header);
-        Ok(pages::page_read(&call, &mh, &body, &att_names, prev_id, next_id).into_string())
+        let mh = to_mail_header(&content.header);
+        Ok(pages::page_read(&call, &mh, &content.body, &att_names, prev_id, next_id).into_string())
     })();
-
-    // Mark message as read (fire-and-forget)
-    if let Err(e) = state.messages.mark_read(id) {
-        log::error!("webmail mark_read({id}): {e}");
-    }
 
     Ok(PreEscaped(unwrap_store_result(result)?))
 }
@@ -396,22 +410,16 @@ async fn handle_attachment(
     let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
         return Err(StatusCode::UNAUTHORIZED);
     };
-
-    let header = match unwrap_store_result(state.messages.get_header(id))? {
-        Some(h) => h,
-        None => return Err(StatusCode::NOT_FOUND),
+    let Some(bbs) = state.bbs(&caller, sysop) else {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
     };
-    if !header.readable_by(&caller, sysop) {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    if idx >= header.attachments.len() {
-        return Err(StatusCode::NOT_FOUND);
-    }
-    let att = &header.attachments[idx];
-    let content_type = att.content_type.clone();
-    let name = att.name.clone();
-
-    let data = unwrap_store_result(state.messages.read_attachment(id, idx))?;
+    let (descriptor, data) = match unwrap_store_result(bbs.attachment(id, idx))? {
+        Attached::Data { descriptor, bytes } => (descriptor, bytes),
+        Attached::NotFound => return Err(StatusCode::NOT_FOUND),
+        Attached::NotYours => return Err(StatusCode::FORBIDDEN),
+    };
+    let content_type = descriptor.content_type;
+    let name = descriptor.name;
 
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(
@@ -584,7 +592,7 @@ async fn handle_compose_submit(
     jar: CookieJar,
     multipart: Multipart,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let (caller, _sysop) = match check_session(&state.sessions, &jar) {
+    let (caller, sysop) = match check_session(&state.sessions, &jar) {
         Some(s) => s,
         None => return Ok(Redirect::to("/webmail/login").into_response()),
     };
@@ -620,29 +628,30 @@ async fn handle_compose_submit(
         }
     });
 
-    let Some(ref fwd) = state.forward else {
-        let call = state.node_id.clone();
-        return Ok(pages::page_error(&call, "forwarding disabled").into_response());
+    let call = state.node_id.clone();
+    let Some(mut bbs) = state.bbs(&caller, sysop) else {
+        return Ok(no_bbs(&call).into_response());
     };
-
-    let delivery = crate::mail::Delivery {
-        msg_type,
-        from: caller.to_string(),
+    let outgoing = Outgoing {
+        kind: msg_type,
         to,
-        at_bbs,
+        at: at_bbs,
         bid,
         subject,
-        body: bytes::Bytes::from(body),
+        body,
         attachments: fields.attachments,
     };
-    let store_result = fwd.receive_message(delivery).await;
-
-    match store_result {
-        Ok(_id) => Ok(Redirect::to("/webmail/list").into_response()),
-        Err(e) => {
-            let call = state.node_id.clone();
-            Ok(pages::page_error(&call, &e.to_string()).into_response())
+    match bbs.store(outgoing) {
+        Ok(SendResult::Saved(_) | SendResult::Held(_)) => {
+            if let Err(e) = bbs.forward().route_pending().await {
+                log::warn!("webmail: message stored but the forward task did not answer: {e}");
+            }
+            Ok(Redirect::to("/webmail/list").into_response())
         }
+        Ok(SendResult::Rejected) => {
+            Ok(pages::page_error(&call, "The message was rejected by a filter").into_response())
+        }
+        Err(e) => Ok(pages::page_error(&call, &e.to_string()).into_response()),
     }
 }
 
@@ -659,41 +668,33 @@ async fn handle_reply(
     };
 
     let call = state.node_id.clone();
-    let result: Result<String, StoreError> = (|| {
-        let header = match state.messages.get_header(id)? {
-            Some(h) => h.clone(),
-            None => return Ok(pages::page_error(&call, "Message not found").into_string()),
-        };
-        if !header.readable_by(&caller, sysop) {
-            return Ok(
-                pages::page_error(&call, "Not authorized to read this message").into_string()
-            );
+    let Some(mut bbs) = state.bbs(&caller, sysop) else {
+        return Ok(no_bbs(&call));
+    };
+    let content = match unwrap_store_result(bbs.read(id))? {
+        Read::Message(content) => content,
+        Read::NotFound => return Ok(pages::page_error(&call, "Message not found")),
+        Read::NotYours => {
+            return Ok(pages::page_error(&call, "Not authorized to read this message"));
         }
+    };
+    let header = content.header;
+    let quoted: String =
+        content.body.lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n");
 
-        let body = state.messages.read_body(id)?;
+    let reply_to = if header.from.eq_ignore_ascii_case(&caller) {
+        header.to.clone()
+    } else {
+        header.from.clone()
+    };
 
-        // Quote the original body
-        let quoted: String =
-            body.lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n");
+    let subject = if header.subject.to_ascii_uppercase().starts_with("RE:") {
+        header.subject.clone()
+    } else {
+        format!("Re: {}", header.subject)
+    };
 
-        let reply_to = if header.from.eq_ignore_ascii_case(&caller) {
-            header.to.clone()
-        } else {
-            header.from.clone()
-        };
-
-        let subject = if header.subject.to_ascii_uppercase().starts_with("RE:") {
-            header.subject.clone()
-        } else {
-            format!("Re: {}", header.subject)
-        };
-
-        // Reply is always personal
-        Ok(pages::page_compose(&call, &reply_to, &subject, &quoted, Some(id.into()), "P", "")
-            .into_string())
-    })();
-
-    Ok(PreEscaped(unwrap_store_result(result)?))
+    Ok(pages::page_compose(&call, &reply_to, &subject, &quoted, Some(id.into()), "P", ""))
 }
 
 /// Forward a message — pre-fills compose with original body and "FW:" subject.
@@ -710,35 +711,30 @@ async fn handle_forward(
     };
 
     let call = state.node_id.clone();
-    let result: Result<String, StoreError> = (|| {
-        let header = match state.messages.get_header(id)? {
-            Some(h) => h.clone(),
-            None => return Ok(pages::page_error(&call, "Message not found").into_string()),
-        };
-        if !header.readable_by(&caller, sysop) {
-            return Ok(
-                pages::page_error(&call, "Not authorized to read this message").into_string()
-            );
+    let Some(mut bbs) = state.bbs(&caller, sysop) else {
+        return Ok(no_bbs(&call));
+    };
+    let content = match unwrap_store_result(bbs.read(id))? {
+        Read::Message(content) => content,
+        Read::NotFound => return Ok(pages::page_error(&call, "Message not found")),
+        Read::NotYours => {
+            return Ok(pages::page_error(&call, "Not authorized to read this message"));
         }
+    };
+    let header = content.header;
+    let fwd_body = format!(
+        "---- Forwarded message from {} ----\n{}\n---- End forwarded message ----",
+        header.from, content.body,
+    );
 
-        let body = state.messages.read_body(id)?;
+    let subject = if header.subject.to_ascii_uppercase().starts_with("FW:") {
+        header.subject.clone()
+    } else {
+        format!("FW: {}", header.subject)
+    };
 
-        let fwd_body = format!(
-            "---- Forwarded message from {} ----\n{}\n---- End forwarded message ----",
-            header.from, body,
-        );
-
-        let subject = if header.subject.to_ascii_uppercase().starts_with("FW:") {
-            header.subject.clone()
-        } else {
-            format!("FW: {}", header.subject)
-        };
-
-        let msg_type = header.msg_type.to_string();
-        Ok(pages::page_compose(&call, "", &subject, &fwd_body, None, &msg_type, "").into_string())
-    })();
-
-    Ok(PreEscaped(unwrap_store_result(result)?))
+    let msg_type = header.msg_type.to_string();
+    Ok(pages::page_compose(&call, "", &subject, &fwd_body, None, &msg_type, ""))
 }
 
 /// Display a message as raw text (no HTML formatting).
@@ -751,33 +747,28 @@ async fn handle_display_text(
         Some(s) => s,
         None => return Err(StatusCode::UNAUTHORIZED),
     };
-
-    let header = match unwrap_store_result(state.messages.get_header(id))? {
-        Some(h) => h,
-        None => return Err(StatusCode::NOT_FOUND),
+    let Some(mut bbs) = state.bbs(&caller, sysop) else {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
     };
-    if !header.readable_by(&caller, sysop) {
-        return Err(StatusCode::FORBIDDEN);
-    }
+    let content = match unwrap_store_result(bbs.read(id))? {
+        Read::Message(content) => content,
+        Read::NotFound => return Err(StatusCode::NOT_FOUND),
+        Read::NotYours => return Err(StatusCode::FORBIDDEN),
+    };
+    let header = content.header;
+    let text = format!(
+        "From: {}\r\nTo: {}\r\nSubject: {}\r\nType: {}\r\nDate: {}\r\n\r\n{}",
+        header.from,
+        header.to,
+        header.subject,
+        header.msg_type,
+        format_timestamp(header.created),
+        content.body,
+    );
 
-    let result: Result<String, StoreError> = (|| {
-        let body = state.messages.read_body(id)?;
-
-        Ok(format!(
-            "From: {}\r\nTo: {}\r\nSubject: {}\r\nType: {}\r\nDate: {}\r\n\r\n{}",
-            header.from,
-            header.to,
-            header.subject,
-            header.msg_type,
-            format_timestamp(header.created),
-            body,
-        ))
-    })();
-
-    let result = unwrap_store_result(result)?;
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(header::CONTENT_TYPE, "text/plain; charset=utf-8".parse().unwrap());
-    Ok((resp_headers, result))
+    Ok((resp_headers, text))
 }
 
 async fn handle_delete(
@@ -792,30 +783,27 @@ async fn handle_delete(
     };
 
     let htmx = is_htmx(&headers);
-
-    // Check authorization: sender, recipient, or sysop
-    let header = unwrap_store_result(state.messages.get_header(id))?;
-    match header {
-        Some(h) => {
-            if h.readable_by(&caller, sysop) {
-                if let Err(e) = state.messages.kill_by_ids(&[id]) {
-                    log::error!("webmail kill_by_ids: {e}");
-                }
-                if htmx {
-                    // htmx: return empty body — row is removed via outerHTML swap.
-                    Ok("".into_response())
-                } else {
-                    Ok(Redirect::to("/webmail/list").into_response())
-                }
+    let call = state.node_id.clone();
+    let Some(mut bbs) = state.bbs(&caller, sysop) else {
+        return Ok(no_bbs(&call).into_response());
+    };
+    match bbs.kill(id) {
+        Ok(KillResult::Killed(_)) => {
+            if htmx {
+                Ok("".into_response())
             } else {
-                let call = state.node_id.clone();
-                Ok(pages::page_error(&call, "Not authorized to delete this message")
-                    .into_response())
+                Ok(Redirect::to("/webmail/list").into_response())
             }
         }
-        None => {
-            let call = state.node_id.clone();
+        Ok(KillResult::NotYours) => {
+            Ok(pages::page_error(&call, "Not authorized to delete this message").into_response())
+        }
+        Err(StoreError::NotFound(_)) => {
             Ok(pages::page_error(&call, "Message not found").into_response())
+        }
+        Err(e) => {
+            log::error!("webmail kill {id}: {e}");
+            Err(StatusCode::INTERNAL_SERVER_ERROR)
         }
     }
 }
@@ -892,6 +880,14 @@ mod tests {
     }
 
     fn webmail_as(caller: &str, sysop: bool) -> (Router, String) {
+        let (_ts, router, cookie) = webmail_station(caller, sysop);
+        (router, cookie)
+    }
+
+    fn webmail_station(
+        caller: &str,
+        sysop: bool,
+    ) -> (crate::apps::test_helpers::TestStation, Router, String) {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let header = |msg_type, to: &str, subject: &str| {
             let mut header = crate::test_util::header(
@@ -936,12 +932,22 @@ mod tests {
             node_id: "N7LEM".into(),
             data_dir: std::path::PathBuf::new(),
             messages: ts.messages.clone(),
+            profiles: ts.profiles.clone(),
+            wp: ts.wp.clone(),
             auth,
-            forward: None,
+            bbs: Some((
+                crate::apps::bbs::controller::tests_support::forward_for(
+                    &ts.messages,
+                    &ts.profiles,
+                    &ts.wp,
+                    &ts.hadr,
+                ),
+                crate::apps::bbs::controller::tests_support::bbs_config(),
+            )),
             sessions,
             secure: false,
         });
-        (router, format!("webmail_session={key}"))
+        (ts, router, format!("webmail_session={key}"))
     }
 
     async fn request(
@@ -974,8 +980,10 @@ mod tests {
                 node_id: "N7LEM".into(),
                 data_dir: std::path::PathBuf::new(),
                 messages: ts.messages.clone(),
+                profiles: ts.profiles.clone(),
+                wp: ts.wp.clone(),
                 auth: ts.auth.clone(),
-                forward: None,
+                bbs: None,
                 sessions: Arc::new(Mutex::new(SessionStore::new(StdRng::from_entropy()))),
                 secure,
             });
@@ -1050,6 +1058,24 @@ mod tests {
         assert!(body.contains("the public body"), "{body}");
         let (status, _) = request(&webmail, "GET", "/attachment/2/0", &cookie).await;
         assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_user_may_not_delete_a_bulletin_they_did_not_send() {
+        let (ts, webmail, cookie) = webmail_station("VK2DOT", false);
+        let (status, body) = request(&webmail, "POST", "/delete/2", &cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("Not authorized to delete this message"), "{body}");
+        assert!(!ts.messages.get_header(message::Id(2)).unwrap().unwrap().killed);
+    }
+
+    #[tokio::test]
+    async fn reading_a_bulletin_does_not_mark_it_read() {
+        let (ts, webmail, cookie) = webmail_station("VK2DOT", false);
+        let (status, body) = request(&webmail, "GET", "/read/2", &cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("the public body"), "{body}");
+        assert_eq!(ts.messages.get_header(message::Id(2)).unwrap().unwrap().read_at, None);
     }
 
     #[test]

@@ -56,6 +56,7 @@ pub(crate) fn factory(
                     Caller::User
                 }
             };
+            let _ = profiles.record_login(id.operator(), jiff::Timestamp::now());
             let bbs =
                 Bbs::new(id.operator().clone(), sysop, messages, profiles, wp, forward, config);
             let identity = auth.identity().clone();
