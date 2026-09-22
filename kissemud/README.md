@@ -1,0 +1,49 @@
+# utncemud
+
+A TNC where there is none.  utncemud presents a TNC2 command-mode
+interface on a pseudo-terminal, for software that expects a hardware
+TNC on a serial port, and places and answers its calls through
+[ukza](../ukza)'s session interface: `C W1AW` at the TNC is an AX.25
+call from the TNC's `MYCALL`, and a station calling `MYCALL` sees
+`*** CONNECTED to` on the PTY.
+
+It speaks the `usession` protocol directly; it needs nothing of usrv.
+
+## Running
+
+```sh
+utncemud utncemud.kdl
+```
+
+```kdl
+daemon {
+    address unix "/run/ukza/sessions.sock"
+}
+tnc_emu_port {
+    id "N7LEM-7"
+    pty_path "/run/utncemud/tnc0"
+    streams 4
+}
+```
+
+`daemon.address` is ukza's `sessions.address`: `unix "/path"`, or
+`url "http://host:port"`.  One `tnc_emu_port` per TNC: `id` is the
+station it identifies as and answers calls to, `pty_path` where the
+PTY is presented (a symlink to the slave device), `streams` how many
+channels it offers (1 to 26, default 1), and `enabled #false` keeps a
+block without starting it.
+
+## Building and testing
+
+The tools emit JSON and exit 0 when clean, 2 when blocked.
+
+```sh
+tools/check.sh          # compile
+tools/test.sh           # build and test
+tools/verify-build.sh   # format, clippy, doc, test: run before every commit
+tools/interop.sh        # build ukza and run the live test against it
+```
+
+## License
+
+MIT.  See `LICENSE`.
