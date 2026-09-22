@@ -118,11 +118,11 @@ impl Local {
         })
     }
 
-    pub async fn is_sysop(&self, operator: &station::Callsign) -> Result<bool, Error> {
+    pub fn is_sysop(&self, operator: &station::Callsign) -> Result<bool, Error> {
         Ok(self.store.roles(operator)?.contains(&Role::Sysop))
     }
 
-    pub async fn has_password(&self, operator: &station::Callsign) -> Result<bool, Error> {
+    pub fn has_password(&self, operator: &station::Callsign) -> Result<bool, Error> {
         Ok(self.store.get(operator)?.is_some_and(|r| r.password_hash.is_some() || r.srp.is_some()))
     }
 
@@ -143,10 +143,7 @@ impl Local {
         Ok(self.store.update(operator, move |r| r.set(credentials))?)
     }
 
-    pub async fn srp_challenge(
-        &self,
-        operator: &station::Callsign,
-    ) -> Result<Option<Challenge>, Error> {
+    pub fn srp_challenge(&self, operator: &station::Callsign) -> Result<Option<Challenge>, Error> {
         let Some(registration) = self.store.get(operator)?.and_then(|r| r.srp) else {
             return Ok(None);
         };
@@ -159,7 +156,7 @@ impl Local {
         Ok(Some(Challenge { salt: registration.salt, b_pub, token }))
     }
 
-    pub async fn srp_prove(
+    pub fn srp_prove(
         &self,
         token: Token,
         a_pub: &[u8],
@@ -172,36 +169,32 @@ impl Local {
         }))
     }
 
-    pub async fn ssh_keys(&self, operator: &station::Callsign) -> Result<String, Error> {
+    pub fn ssh_keys(&self, operator: &station::Callsign) -> Result<String, Error> {
         Ok(self.store.get(operator)?.map(|r| r.ssh_keys).unwrap_or_default())
     }
 
-    pub async fn set_ssh_keys(
-        &self,
-        operator: &station::Callsign,
-        keys: &str,
-    ) -> Result<(), Error> {
+    pub fn set_ssh_keys(&self, operator: &station::Callsign, keys: &str) -> Result<(), Error> {
         let keys = keys.to_string();
         Ok(self.store.update(operator, move |r| r.ssh_keys = keys)?)
     }
 
-    pub async fn flags(&self, operator: &station::Callsign) -> Result<Flags, Error> {
+    pub fn flags(&self, operator: &station::Callsign) -> Result<Flags, Error> {
         Ok(self.store.get(operator)?.map(|r| r.flags).unwrap_or_default())
     }
 
-    pub async fn set_flags(&self, operator: &station::Callsign, flags: Flags) -> Result<(), Error> {
+    pub fn set_flags(&self, operator: &station::Callsign, flags: Flags) -> Result<(), Error> {
         Ok(self.store.update(operator, move |r| r.flags = flags)?)
     }
 
-    pub async fn roles(&self, operator: &station::Callsign) -> Result<Vec<Role>, Error> {
+    pub fn roles(&self, operator: &station::Callsign) -> Result<Vec<Role>, Error> {
         Ok(self.store.roles(operator)?)
     }
 
-    pub async fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), Error> {
+    pub fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), Error> {
         Ok(self.store.grant(operator, role)?)
     }
 
-    pub async fn revoke(&self, operator: &station::Callsign, role: Role) -> Result<(), Error> {
+    pub fn revoke(&self, operator: &station::Callsign, role: Role) -> Result<(), Error> {
         Ok(self.store.revoke(operator, role)?)
     }
 }
@@ -221,17 +214,17 @@ mod tests {
     #[tokio::test]
     async fn a_callsign_the_database_does_not_know_is_nobody() {
         let local = local();
-        assert!(!local.is_sysop(&who("N7LEM")).await.unwrap());
-        assert!(!local.has_password(&who("N7LEM")).await.unwrap());
+        assert!(!local.is_sysop(&who("N7LEM")).unwrap());
+        assert!(!local.has_password(&who("N7LEM")).unwrap());
         assert_eq!(local.verify(&who("N7LEM"), "anything").await.unwrap(), Verified::Failed);
-        assert!(local.srp_challenge(&who("N7LEM")).await.unwrap().is_none());
+        assert!(local.srp_challenge(&who("N7LEM")).unwrap().is_none());
     }
 
     #[tokio::test]
     async fn a_set_password_verifies_and_an_empty_one_clears_it() {
         let local = local();
         local.set_password(&who("K1ABC"), "hunter2").await.unwrap();
-        assert!(local.has_password(&who("K1ABC")).await.unwrap());
+        assert!(local.has_password(&who("K1ABC")).unwrap());
         assert_eq!(
             local.verify(&who("K1ABC"), "hunter2").await.unwrap(),
             Verified::Authenticated { sysop: false }
@@ -242,28 +235,28 @@ mod tests {
         );
         assert_eq!(local.verify(&who("K1ABC"), "hunter3").await.unwrap(), Verified::Failed);
         assert_eq!(local.verify(&who("K1ABC"), "").await.unwrap(), Verified::Failed);
-        assert_eq!(local.flags(&who("K1ABC")).await.unwrap(), Flags::empty());
+        assert_eq!(local.flags(&who("K1ABC")).unwrap(), Flags::empty());
         local.set_password(&who("K1ABC"), "").await.unwrap();
-        assert!(!local.has_password(&who("K1ABC")).await.unwrap());
+        assert!(!local.has_password(&who("K1ABC")).unwrap());
         assert_eq!(local.verify(&who("K1ABC"), "hunter2").await.unwrap(), Verified::Failed);
-        assert!(local.srp_challenge(&who("K1ABC")).await.unwrap().is_none());
+        assert!(local.srp_challenge(&who("K1ABC")).unwrap().is_none());
     }
 
     #[tokio::test]
     async fn a_callsign_with_the_sysop_role_is_one_and_a_disabled_account_is_told_so() {
         let local = local();
         local.set_password(&who("K1ABC"), "hunter2").await.unwrap();
-        assert_eq!(local.roles(&who("K1ABC")).await.unwrap(), vec![]);
-        local.grant(&who("K1ABC"), Role::Sysop).await.unwrap();
-        assert_eq!(local.roles(&who("k1abc")).await.unwrap(), vec![Role::Sysop]);
-        assert!(local.is_sysop(&who("K1ABC")).await.unwrap());
+        assert_eq!(local.roles(&who("K1ABC")).unwrap(), vec![]);
+        local.grant(&who("K1ABC"), Role::Sysop).unwrap();
+        assert_eq!(local.roles(&who("k1abc")).unwrap(), vec![Role::Sysop]);
+        assert!(local.is_sysop(&who("K1ABC")).unwrap());
         assert_eq!(
             local.verify(&who("K1ABC"), "hunter2").await.unwrap(),
             Verified::Authenticated { sysop: true }
         );
-        local.revoke(&who("K1ABC"), Role::Sysop).await.unwrap();
-        assert!(!local.is_sysop(&who("K1ABC")).await.unwrap());
-        local.set_flags(&who("K1ABC"), Flags::DISABLED).await.unwrap();
+        local.revoke(&who("K1ABC"), Role::Sysop).unwrap();
+        assert!(!local.is_sysop(&who("K1ABC")).unwrap());
+        local.set_flags(&who("K1ABC"), Flags::DISABLED).unwrap();
         assert_eq!(local.verify(&who("K1ABC"), "hunter2").await.unwrap(), Verified::Disabled);
     }
 
@@ -273,14 +266,14 @@ mod tests {
         crate::identity::add_sysop(&store, &who("kz2x"), "hunter2").unwrap();
 
         let node = Local::new(store.clone());
-        assert!(node.is_sysop(&who("KZ2X")).await.unwrap());
+        assert!(node.is_sysop(&who("KZ2X")).unwrap());
         assert_eq!(
             node.verify(&who("KZ2X"), "hunter2").await.unwrap(),
             Verified::Authenticated { sysop: true }
         );
-        assert!(node.has_password(&who("KZ2X")).await.unwrap());
+        assert!(node.has_password(&who("KZ2X")).unwrap());
         assert!(
-            node.srp_challenge(&who("KZ2X")).await.unwrap().is_some(),
+            node.srp_challenge(&who("KZ2X")).unwrap().is_some(),
             "PASSWORD at the node proves by SRP, so the row needs a verifier (usrv-pvl)"
         );
         assert!(matches!(
@@ -294,7 +287,7 @@ mod tests {
         let store = store::Handle::in_memory();
         let noded = Local::new(store.clone());
         noded.set_password(&who("N7LEM"), "s3cret").await.unwrap();
-        noded.grant(&who("N7LEM"), Role::Sysop).await.unwrap();
+        noded.grant(&who("N7LEM"), Role::Sysop).unwrap();
 
         let usrv = Local::new(store.clone());
         assert_eq!(
@@ -302,44 +295,44 @@ mod tests {
             Verified::Authenticated { sysop: true }
         );
         assert_eq!(usrv.verify(&who("N7LEM"), "wrong").await.unwrap(), Verified::Failed);
-        assert!(usrv.srp_challenge(&who("N7LEM")).await.unwrap().is_some());
+        assert!(usrv.srp_challenge(&who("N7LEM")).unwrap().is_some());
     }
 
     #[tokio::test]
     async fn srp_proves_a_user_and_refuses_a_wrong_proof() {
         let local = local();
         local.set_password(&who("K1ABC"), "hunter2").await.unwrap();
-        let challenge = local.srp_challenge(&who("K1ABC")).await.unwrap().unwrap();
+        let challenge = local.srp_challenge(&who("K1ABC")).unwrap().unwrap();
         let client = srp::ClientSession::new(&mut StdRng::seed_from_u64(2), b"K1ABC", b"hunter2");
         let a_pub = client.public_ephemeral().to_vec();
         let (m1, proved) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
-        let proven = local.srp_prove(challenge.token, &a_pub, &m1).await.unwrap().unwrap();
+        let proven = local.srp_prove(challenge.token, &a_pub, &m1).unwrap().unwrap();
         proved.verify_server(&proven.server_proof).unwrap();
         assert_eq!(proved.session_key(), proven.session_key.as_slice());
         assert!(
-            local.srp_prove(challenge.token, &a_pub, &m1).await.unwrap().is_none(),
+            local.srp_prove(challenge.token, &a_pub, &m1).unwrap().is_none(),
             "a challenge is answered once"
         );
 
-        let challenge = local.srp_challenge(&who("K1ABC")).await.unwrap().unwrap();
+        let challenge = local.srp_challenge(&who("K1ABC")).unwrap().unwrap();
         let client = srp::ClientSession::new(&mut StdRng::seed_from_u64(3), b"K1ABC", b"wrong");
         let a_pub = client.public_ephemeral().to_vec();
         let (m1, _) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
-        assert!(local.srp_prove(challenge.token, &a_pub, &m1).await.unwrap().is_none());
-        assert!(local.srp_challenge(&who("W1AW")).await.unwrap().is_none());
+        assert!(local.srp_prove(challenge.token, &a_pub, &m1).unwrap().is_none());
+        assert!(local.srp_challenge(&who("W1AW")).unwrap().is_none());
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_challenge_not_answered_within_its_ttl_is_forgotten() {
         let local = local();
         local.set_password(&who("K1ABC"), "hunter2").await.unwrap();
-        let challenge = local.srp_challenge(&who("K1ABC")).await.unwrap().unwrap();
+        let challenge = local.srp_challenge(&who("K1ABC")).unwrap().unwrap();
         let client = srp::ClientSession::new(&mut StdRng::seed_from_u64(4), b"K1ABC", b"hunter2");
         let a_pub = client.public_ephemeral().to_vec();
         let (m1, _) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
 
         tokio::time::advance(CHALLENGE_TTL).await;
-        assert!(local.srp_prove(challenge.token, &a_pub, &m1).await.unwrap().is_none());
+        assert!(local.srp_prove(challenge.token, &a_pub, &m1).unwrap().is_none());
     }
 
     #[test]

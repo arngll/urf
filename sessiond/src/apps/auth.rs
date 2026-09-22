@@ -52,33 +52,33 @@ impl AuthService {
         })
     }
 
-    pub async fn is_disabled(&self, operator: &station::Callsign) -> bool {
-        self.flags(operator).await.contains(Flags::DISABLED)
+    pub fn is_disabled(&self, operator: &station::Callsign) -> bool {
+        self.flags(operator).contains(Flags::DISABLED)
     }
 
-    pub async fn has_password(&self, operator: &station::Callsign) -> bool {
-        self.identity.has_password(operator).await.unwrap_or_else(|e| {
+    pub fn has_password(&self, operator: &station::Callsign) -> bool {
+        self.identity.has_password(operator).unwrap_or_else(|e| {
             log::warn!("asking whether {operator} has a password: {e}");
             false
         })
     }
 
-    pub async fn is_sysop(&self, operator: &station::Callsign) -> bool {
-        self.identity.is_sysop(operator).await.unwrap_or_else(|e| {
+    pub fn is_sysop(&self, operator: &station::Callsign) -> bool {
+        self.identity.is_sysop(operator).unwrap_or_else(|e| {
             log::warn!("asking whether {operator} is sysop: {e}");
             false
         })
     }
 
-    pub async fn srp_challenge(&self, operator: &station::Callsign) -> Option<Challenge> {
-        self.identity.srp_challenge(operator).await.unwrap_or_else(|e| {
+    pub fn srp_challenge(&self, operator: &station::Callsign) -> Option<Challenge> {
+        self.identity.srp_challenge(operator).unwrap_or_else(|e| {
             log::warn!("SRP challenge for {operator}: {e}");
             None
         })
     }
 
-    pub async fn finish_srp(&self, token: Token, a_pub: &[u8], m1: &[u8]) -> Option<Proven> {
-        self.identity.srp_prove(token, a_pub, m1).await.unwrap_or_else(|e| {
+    pub fn finish_srp(&self, token: Token, a_pub: &[u8], m1: &[u8]) -> Option<Proven> {
+        self.identity.srp_prove(token, a_pub, m1).unwrap_or_else(|e| {
             log::warn!("SRP proof: {e}");
             None
         })
@@ -92,50 +92,42 @@ impl AuthService {
         self.identity.set_password(operator, plain).await
     }
 
-    pub async fn ssh_keys(&self, operator: &station::Callsign) -> String {
-        self.identity.ssh_keys(operator).await.unwrap_or_else(|e| {
+    pub fn ssh_keys(&self, operator: &station::Callsign) -> String {
+        self.identity.ssh_keys(operator).unwrap_or_else(|e| {
             log::warn!("SSH keys for {operator}: {e}");
             String::new()
         })
     }
 
-    pub async fn set_ssh_keys(
+    pub fn set_ssh_keys(
         &self,
         operator: &station::Callsign,
         keys: &str,
     ) -> Result<(), identity::Error> {
-        self.identity.set_ssh_keys(operator, keys).await
+        self.identity.set_ssh_keys(operator, keys)
     }
 
-    pub async fn flags(&self, operator: &station::Callsign) -> Flags {
-        self.identity.flags(operator).await.unwrap_or_else(|e| {
+    pub fn flags(&self, operator: &station::Callsign) -> Flags {
+        self.identity.flags(operator).unwrap_or_else(|e| {
             log::warn!("flags for {operator}: {e}");
             Flags::empty()
         })
     }
 
-    pub async fn set_flags(
+    pub fn set_flags(
         &self,
         operator: &station::Callsign,
         flags: Flags,
     ) -> Result<(), identity::Error> {
-        self.identity.set_flags(operator, flags).await
+        self.identity.set_flags(operator, flags)
     }
 
-    pub async fn grant(
-        &self,
-        operator: &station::Callsign,
-        role: Role,
-    ) -> Result<(), identity::Error> {
-        self.identity.grant(operator, role).await
+    pub fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), identity::Error> {
+        self.identity.grant(operator, role)
     }
 
-    pub async fn revoke(
-        &self,
-        operator: &station::Callsign,
-        role: Role,
-    ) -> Result<(), identity::Error> {
-        self.identity.revoke(operator, role).await
+    pub fn revoke(&self, operator: &station::Callsign, role: Role) -> Result<(), identity::Error> {
+        self.identity.revoke(operator, role)
     }
     pub fn node_id(&self) -> &station::Id {
         &self.config.node_id
@@ -156,7 +148,7 @@ mod tests {
         let local = Local::new(store::Handle::in_memory());
         let auth = AuthService::new(Config::from(&station_named("N7LEM")), local);
         auth.set_password(&who("N7LEM"), "s3cret").await.unwrap();
-        auth.grant(&who("N7LEM"), Role::Sysop).await.unwrap();
+        auth.grant(&who("N7LEM"), Role::Sysop).unwrap();
         auth
     }
 
@@ -168,14 +160,14 @@ mod tests {
             Verified::Authenticated { sysop: true }
         );
         assert_eq!(auth.verify_password(&who("N7LEM"), "nope").await, Verified::Failed);
-        assert!(auth.is_sysop(&who("N7LEM")).await);
+        assert!(auth.is_sysop(&who("N7LEM")));
         auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         assert_eq!(
             auth.verify_password(&who("K1ABC"), "hunter2").await,
             Verified::Authenticated { sysop: false }
         );
-        assert!(auth.srp_challenge(&who("K1ABC")).await.is_some());
-        assert!(auth.srp_challenge(&who("W1AW")).await.is_none());
+        assert!(auth.srp_challenge(&who("K1ABC")).is_some());
+        assert!(auth.srp_challenge(&who("W1AW")).is_none());
     }
 
     #[tokio::test]
@@ -183,9 +175,9 @@ mod tests {
         let local = Local::new(store::Handle::in_memory());
         let auth = AuthService::new(Config::for_tests(), local);
         assert_eq!(auth.verify_password(&who("N7LEM"), "s3cret").await, Verified::Failed);
-        assert!(!auth.is_sysop(&who("N7LEM")).await);
-        auth.grant(&who("KZ2X"), Role::Sysop).await.unwrap();
-        assert!(auth.is_sysop(&who("kz2x")).await);
+        assert!(!auth.is_sysop(&who("N7LEM")));
+        auth.grant(&who("KZ2X"), Role::Sysop).unwrap();
+        assert!(auth.is_sysop(&who("kz2x")));
     }
 
     fn station_named(id: &str) -> crate::types::station::Config {

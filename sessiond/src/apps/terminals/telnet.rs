@@ -113,7 +113,7 @@ where
         if srp && srp_login(telnet, auth, &operator).await? {
             return Ok((user, true));
         }
-        let known = auth.is_sysop(&operator).await || auth.has_password(&operator).await;
+        let known = auth.is_sysop(&operator) || auth.has_password(&operator);
         if !known {
             return Ok((user, false));
         }
@@ -140,7 +140,7 @@ async fn srp_login<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let Some(challenge) = auth.srp_challenge(operator).await else {
+    let Some(challenge) = auth.srp_challenge(operator) else {
         return Ok(false);
     };
     let line =
@@ -155,7 +155,7 @@ where
         .split_once(' ')
         .and_then(|(a, m1)| Some((hex::decode(a).ok()?, hex::decode(m1).ok()?)));
     let proven = match proof {
-        Some((a_pub, m1)) => auth.finish_srp(challenge.token, &a_pub, &m1).await,
+        Some((a_pub, m1)) => auth.finish_srp(challenge.token, &a_pub, &m1),
         None => None,
     };
     match proven {

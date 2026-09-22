@@ -153,7 +153,7 @@ impl russh::server::Handler for Caller {
         let Ok(operator) = crate::types::station::Callsign::new(user) else {
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         };
-        let registered = self.auth.ssh_keys(&operator).await;
+        let registered = self.auth.ssh_keys(&operator);
         let known = registered
             .lines()
             .map(str::trim)

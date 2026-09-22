@@ -208,7 +208,7 @@ impl TextUi {
 
     /// Handle the PASSWORD command (the caller proves who they are).
     async fn handle_password(&mut self, session: &State) -> Vec<Response> {
-        match self.auth.srp_challenge(session.id.operator()).await {
+        match self.auth.srp_challenge(session.id.operator()) {
             Some(challenge) => {
                 let line = format!(
                     "SRP {} {}\n",
@@ -243,7 +243,7 @@ impl TextUi {
             .split_once(' ')
             .and_then(|(a_pub, m1)| Some((hex::decode(a_pub).ok()?, hex::decode(m1).ok()?)));
         let proven = match offered {
-            Some((a_pub, m1)) => self.auth.finish_srp(token, &a_pub, &m1).await,
+            Some((a_pub, m1)) => self.auth.finish_srp(token, &a_pub, &m1),
             None => None,
         };
         let Some(proven) = proven else {
@@ -251,7 +251,7 @@ impl TextUi {
         };
         let mut said =
             vec![Response::Output(format!("SRP OK {}\n", hex::encode(&proven.server_proof)))];
-        let sysop = self.auth.is_sysop(session.id.operator()).await;
+        let sysop = self.auth.is_sysop(session.id.operator());
         session.proven = if sysop { Proven::Sysop } else { Proven::Callsign };
         if sysop {
             let sysop = super::definitions_parser::DefinitionsParser::<
@@ -629,7 +629,7 @@ mod tests {
     async fn a_proven_station_holding_the_role_becomes_sysop() {
         let (mut ui, auth) = make_ui_with_auth();
         auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
-        auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).await.unwrap();
+        auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).unwrap();
         let mut state = test_state();
 
         let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
@@ -658,7 +658,7 @@ mod tests {
     async fn a_wrong_password_proves_nothing() {
         let (mut ui, auth) = make_ui_with_auth();
         auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
-        auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).await.unwrap();
+        auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).unwrap();
         let mut state = test_state();
 
         let challenge = said(&ui.process_line("PASSWORD", &mut state).await);

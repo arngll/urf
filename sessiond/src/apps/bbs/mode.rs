@@ -47,7 +47,7 @@ pub(crate) fn factory(
         let forward = forward.clone();
         let config = config.clone();
         Box::pin(async move {
-            let sysop = authenticated_sysop || auth.is_sysop(id.operator()).await;
+            let sysop = authenticated_sysop || auth.is_sysop(id.operator());
             let caller = match forward.offer(&id).await {
                 Ok(Some(offer)) => Caller::ForwardingPartner(offer),
                 Ok(None) => Caller::User,

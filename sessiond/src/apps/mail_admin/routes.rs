@@ -329,7 +329,7 @@ async fn handle_user_detail(
     State(state): State<HttpState>,
     Path(operator): Path<station::Callsign>,
 ) -> Page {
-    let sysop = state.auth.is_sysop(&operator).await;
+    let sysop = state.auth.is_sysop(&operator);
     let p = state
         .stores
         .profiles
@@ -383,9 +383,9 @@ async fn handle_user_save(
     p.expert = form.expert.is_some();
     state.stores.profiles.put(p)?;
     if form.sysop.is_some() {
-        state.auth.grant(&operator, identity::Role::Sysop).await?;
+        state.auth.grant(&operator, identity::Role::Sysop)?;
     } else {
-        state.auth.revoke(&operator, identity::Role::Sysop).await?;
+        state.auth.revoke(&operator, identity::Role::Sysop)?;
     }
     if !form.password.is_empty() {
         state.auth.set_password(&operator, &form.password).await?;

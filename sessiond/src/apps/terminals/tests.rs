@@ -472,7 +472,6 @@ async fn an_ssh_caller_may_authenticate_with_a_registered_public_key() {
             .unwrap();
     local
         .set_ssh_keys(&crate::test_util::who("K1ABC"), &key.public_key().to_openssh().unwrap())
-        .await
         .unwrap();
     let serving = Serving::start(AuthService::new(Config::for_tests(), local)).await;
     let mut client = serving.client();

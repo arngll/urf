@@ -107,7 +107,7 @@ impl Router for ServiceRouter {
             Address::X121(_) | Address::Socket(_) => self.node_id.clone(),
         };
         let inet = matches!(info.protocol, Protocol::Telnet | Protocol::Ssh);
-        if self.auth.is_disabled(user.operator()).await {
+        if self.auth.is_disabled(user.operator()) {
             log::info!("{user} called {}: refused, the station is barred", info.local);
             if info.protocol != Protocol::Sftp {
                 let ending: &[u8] = if inet { b".\r\n" } else { b".\r" };
@@ -147,7 +147,7 @@ impl Router for ServiceRouter {
         };
         let session_key = self.sessions.insert(record);
         let proven = if info.authenticated {
-            if self.auth.is_sysop(user.operator()).await {
+            if self.auth.is_sysop(user.operator()) {
                 crate::apps::session::Proven::Sysop
             } else {
                 crate::apps::session::Proven::Callsign
@@ -449,7 +449,7 @@ mod tests {
     #[tokio::test]
     async fn a_disabled_station_is_refused_over_the_air() {
         let (ts, _cancel) = spawn_station();
-        ts.auth.set_flags(&who("VK2DOT"), crate::identity::Flags::DISABLED).await.unwrap();
+        ts.auth.set_flags(&who("VK2DOT"), crate::identity::Flags::DISABLED).unwrap();
         let (near, mut far) = crate::protocol::transport::pair(16);
         let answered =
             router(&ts, Destinations::default()).route(incoming(Protocol::Ax25), near).await;
@@ -472,7 +472,6 @@ mod tests {
                 &who("VK2DOT"),
                 crate::identity::Flags::KEY_ONLY | crate::identity::Flags::DISABLED,
             )
-            .await
             .unwrap();
         let (near, mut far) = crate::protocol::transport::pair(16);
         let answered =
@@ -485,7 +484,7 @@ mod tests {
     #[tokio::test]
     async fn a_station_that_is_not_disabled_is_let_in() {
         let (ts, _cancel) = spawn_station();
-        ts.auth.set_flags(&who("VK2DOT"), crate::identity::Flags::KEY_ONLY).await.unwrap();
+        ts.auth.set_flags(&who("VK2DOT"), crate::identity::Flags::KEY_ONLY).unwrap();
         let (near, mut far) = crate::protocol::transport::pair(16);
         let answered =
             router(&ts, Destinations::default()).route(incoming(Protocol::Ax25), near).await;
@@ -614,7 +613,7 @@ mod terminal_tests {
     #[tokio::test]
     async fn a_disabled_station_is_refused_on_a_terminal() {
         let (ts, _cancel) = spawn_station();
-        ts.auth.set_flags(&who("K1ABC"), crate::identity::Flags::DISABLED).await.unwrap();
+        ts.auth.set_flags(&who("K1ABC"), crate::identity::Flags::DISABLED).unwrap();
         let (near, mut far) = pair(16);
         let answered = router(&ts, Destinations::default(), ts.app_modes())
             .route(terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8010"), near)
@@ -628,7 +627,7 @@ mod terminal_tests {
     #[tokio::test]
     async fn a_callsign_holding_the_sysop_role_is_sysop_on_a_terminal_circuit_and_nowhere_else() {
         let (ts, _cancel) = spawn_station_with_config(crate::test_util::test_config_with_bbs());
-        ts.auth.grant(&who("K1ABC"), crate::identity::Role::Sysop).await.unwrap();
+        ts.auth.grant(&who("K1ABC"), crate::identity::Role::Sysop).unwrap();
         let stores = ts.store_handles();
         let services = crate::apps::ServiceHandles {
             forward: Some(crate::apps::bbs::controller::tests_support::forward_for(

@@ -111,7 +111,7 @@ mod tests {
         let auth = AuthService::new(crate::apps::auth::Config::for_tests(), local);
         if !password.is_empty() {
             auth.set_password(&who("N7LEM"), password).await.unwrap();
-            auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).await.unwrap();
+            auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).unwrap();
         }
         Configured { auth, id: crate::test_util::test_call() }
     }
