@@ -1,0 +1,104 @@
+# ukza
+
+A packet radio protocol engine.  ukza speaks AX.25 (v2.0 and v2.2),
+NET/ROM with INP3, ROSE and ARNGLL over one or more radio ports,
+digipeats and bridges between them, and serves circuits and datagrams
+to applications over a gRPC session interface.  It does no modulation
+of its own: each port is a channel of a modem it reaches over gRPC,
+such as [timberwolf](../timberwolf) or the two modem-shaped
+transports in this repository.
+
+The live tests stand a LinBPQ up and talk to it; `docs/interop-gaps.md`
+compares the implementation with JNOS, the Linux kernel AX.25 stack,
+Direwolf and others, and records what remains.
+
+## Layout
+
+| Crate | What it is |
+|-------|------------|
+| `protocol/` | The protocols as pure state machines: frames, windows, timers, digipeating.  No I/O.  Property-tested and modeled in TLA+ (`docs/formal/`). |
+| `ukza` (`src/`) | The daemon: ports, links, the switch, the router, the session interface.  One OS thread per port and per link; one tokio runtime for the modem client and the gRPC server. |
+| `testkit/` | Stands a ukza, a modem and a caller up for live tests, here and in usrv. |
+
+Binaries:
+
+* `ukza <config.kdl>`: the node.
+* `ether`: a modem with no radio in it, for tests: channels with
+  loss and delay decided by a seed.
+* `axudp`: a frame transport over UDP or TCP, shaped like a modem,
+  for reaching other software on a network.
+* `call`: places a call, sends a datagram or prints what the node
+  hears, through a node's session interface.
+
+## Building and testing
+
+The tools emit JSON and exit 0 when clean, 2 when blocked.
+
+```sh
+tools/check.sh          # compile
+tools/test.sh           # build and test the workspace
+tools/verify-build.sh   # format, clippy, doc, test: run before every commit
+tools/interop.sh        # build LinBPQ and run the live tests against it
+```
+
+`tools/verify-build.sh` names the test binaries it did not run; those
+are the live ones, and only `tools/interop.sh` runs them.
+
+## Configuration
+
+A node is a KDL document: its callsign and hamaddr, where the session
+interface listens, the modems it reaches, and a port per channel.
+
+```kdl
+node {
+    callsign "N7LEM"
+    hamaddr "N7LEM"
+}
+
+sessions {
+    address tcp "127.0.0.1" 60052
+}
+
+modem "tw" {
+    address url "http://127.0.0.1:50051"
+}
+
+port "vhf" {
+    number 1
+    modem "tw"
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+
+netrom {
+    quality 200
+}
+```
+
+## Design
+
+The design documents say why the code is the way it is; read them
+before changing what they govern.
+
+* `docs/design/ax25-netrom-architecture.md`: the node's architecture,
+  its decisions and the timer model.
+* `docs/design/sequence-windows.md` and `transmit-window.md`: the one
+  sequence-number type and send window the three connected protocols
+  share.
+* `docs/design/arngll-security.md`: the ARNGLL frame security.
+* `docs/design/flexnet.md` and `protocol-lore.md`: what the reference
+  implementations do, and why it matters here.
+* `docs/formal/`: TLA+ models of the AX.25 link, its collisions,
+  frame lifetime and compression, with the configurations that check
+  them.
+* `docs/`: the AX.25 and NET/ROM specifications; `docs/specs/`: the
+  FlexNet, INP3 and XNet papers.
+
+The session interface is the `usession` protocol, defined in its own
+repository beside this one; [usrv](../usrv) is the session daemon that
+speaks it to applications.
+
+## License
+
+MIT.  See `LICENSE`.
