@@ -17,6 +17,8 @@ use axum::routing::get;
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use maud::{Markup, PreEscaped};
+use rand::SeedableRng;
+use rand::rngs::StdRng;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
@@ -67,7 +69,7 @@ pub fn router(http_state: crate::apps::http::HttpState) -> Router {
         auth: http_state.auth,
         forward: http_state.services.forward,
         secure: http_state.secure,
-        sessions: Arc::new(Mutex::new(SessionStore::new())),
+        sessions: Arc::new(Mutex::new(SessionStore::new(StdRng::from_entropy()))),
     })
 }
 
@@ -932,7 +934,7 @@ mod tests {
             .unwrap();
         assert_eq!(bulletin, message::Id(2));
 
-        let sessions = Arc::new(Mutex::new(SessionStore::new()));
+        let sessions = Arc::new(Mutex::new(SessionStore::new(StdRng::from_entropy())));
         let proven = if sysop { Proven::Sysop } else { Proven::Callsign };
         let key = sessions.lock().unwrap().create(&who(caller), proven);
         let auth = ts.auth.clone();
@@ -980,7 +982,7 @@ mod tests {
                 messages: ts.messages.clone(),
                 auth: ts.auth.clone(),
                 forward: None,
-                sessions: Arc::new(Mutex::new(SessionStore::new())),
+                sessions: Arc::new(Mutex::new(SessionStore::new(StdRng::from_entropy()))),
                 secure,
             });
             let request = axum::http::Request::builder()

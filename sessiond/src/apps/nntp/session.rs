@@ -10,6 +10,8 @@
 //! GROUP, LISTGROUP, ARTICLE, HEAD, BODY, STAT, LIST, XOVER, XHDR,
 //! NEWGROUPS, DATE, POST, AUTHINFO USER/PASS, MODE READER, QUIT.
 
+use jiff::Timestamp;
+
 use crate::types::{message, station};
 
 /// NNTP session states.
@@ -115,7 +117,7 @@ impl Session {
     }
 
     /// Process one line of input from the client.
-    pub fn process_line(&mut self, line: &str) -> Vec<Response> {
+    pub fn process_line(&mut self, line: &str, now: Timestamp) -> Vec<Response> {
         // Handle POST data collection
         if let Some(ref mut lines) = self.post_lines {
             if line.trim() == "." {
@@ -163,7 +165,7 @@ impl Session {
                 vec![Response::ListActive]
             }
             "DATE" => {
-                let timestamp = format_nntp_date(unix_now());
+                let timestamp = format_nntp_date(now);
                 vec![Response::Reply(format!("111 {timestamp}"))]
             }
             "POST" => self.handle_post(),
@@ -362,17 +364,9 @@ impl Session {
     }
 }
 
-/// Get the current Unix timestamp in seconds.
-fn unix_now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
-}
-
-/// Convert a Unix timestamp to NNTP DATE format: YYYYMMDDHHMMSS.
-fn format_nntp_date(unix_secs: u64) -> String {
-    match jiff::Timestamp::from_second(unix_secs as i64) {
-        Ok(ts) => ts.to_zoned(jiff::tz::TimeZone::UTC).strftime("%Y%m%d%H%M%S").to_string(),
-        Err(_) => "19700101000000".to_string(),
-    }
+/// Convert a timestamp to NNTP DATE format: YYYYMMDDHHMMSS.
+fn format_nntp_date(at: Timestamp) -> String {
+    at.to_zoned(jiff::tz::TimeZone::UTC).strftime("%Y%m%d%H%M%S").to_string()
 }
 
 /// Parse NNTP date/time arguments into Unix timestamp.
@@ -424,6 +418,8 @@ mod tests {
         vec![Response::Reply(text.to_owned())]
     }
 
+    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
     fn make_session() -> Session {
         let mut s = Session::new("N7LEM");
         s.on_connect();
@@ -432,9 +428,9 @@ mod tests {
 
     fn make_auth_session() -> Session {
         let mut s = make_session();
-        assert_eq!(s.process_line("AUTHINFO USER sysop"), reply("381 Password required"));
+        assert_eq!(s.process_line("AUTHINFO USER sysop", NOW), reply("381 Password required"));
         assert_eq!(
-            s.process_line("AUTHINFO PASS secret"),
+            s.process_line("AUTHINFO PASS secret", NOW),
             vec![Response::VerifyAuth { call: "SYSOP".into(), password: "secret".into() }]
         );
         assert_eq!(s.confirm_auth(Some(&who("SYSOP"))), reply("281 Authentication accepted"));
@@ -443,7 +439,10 @@ mod tests {
 
     fn make_group_session() -> Session {
         let mut s = make_session();
-        assert_eq!(s.process_line("GROUP bbs.wx"), vec![Response::FetchGroup("bbs.wx".into())]);
+        assert_eq!(
+            s.process_line("GROUP bbs.wx", NOW),
+            vec![Response::FetchGroup("bbs.wx".into())]
+        );
         s.set_article_ids(vec![message::Id(10), message::Id(20), message::Id(30)]);
         s
     }
@@ -452,26 +451,26 @@ mod tests {
     fn the_greeting_names_the_node_and_mode_reader_answers_200() {
         let mut session = Session::new("N7LEM");
         assert_eq!(session.on_connect(), reply("200 N7LEM noded NNTP Service Ready (posting ok)"));
-        assert_eq!(session.process_line("MODE READER"), reply("200 N7LEM reader mode"));
-        assert_eq!(session.process_line("MODE STREAM"), reply("501 Unknown MODE"));
+        assert_eq!(session.process_line("MODE READER", NOW), reply("200 N7LEM reader mode"));
+        assert_eq!(session.process_line("MODE STREAM", NOW), reply("501 Unknown MODE"));
     }
 
     #[test]
     fn group_selects_a_group_by_its_lowercased_name() {
         let mut session = make_session();
         assert_eq!(
-            session.process_line("GROUP BBS.WX"),
+            session.process_line("GROUP BBS.WX", NOW),
             vec![Response::FetchGroup("bbs.wx".into())]
         );
         assert_eq!(session.current_group(), Some("bbs.wx"));
-        assert_eq!(session.process_line("GROUP"), reply("501 Group name required"));
+        assert_eq!(session.process_line("GROUP", NOW), reply("501 Group name required"));
     }
 
     #[test]
     fn article_head_and_body_name_the_message_by_its_number_in_the_group() {
         let mut session = make_group_session();
         assert_eq!(
-            session.process_line("ARTICLE 2"),
+            session.process_line("ARTICLE 2", NOW),
             vec![Response::FetchArticle {
                 msg_id: message::Id(20),
                 parts: ArticleParts::Full,
@@ -479,7 +478,7 @@ mod tests {
             }]
         );
         assert_eq!(
-            session.process_line("HEAD 1"),
+            session.process_line("HEAD 1", NOW),
             vec![Response::FetchArticle {
                 msg_id: message::Id(10),
                 parts: ArticleParts::Head,
@@ -487,14 +486,14 @@ mod tests {
             }]
         );
         assert_eq!(
-            session.process_line("BODY 3"),
+            session.process_line("BODY 3", NOW),
             vec![Response::FetchArticle {
                 msg_id: message::Id(30),
                 parts: ArticleParts::Body,
                 article_num: 3
             }]
         );
-        assert_eq!(session.process_line("ARTICLE 99"), reply("423 No such article number"));
+        assert_eq!(session.process_line("ARTICLE 99", NOW), reply("423 No such article number"));
     }
 
     #[test]
@@ -502,7 +501,7 @@ mod tests {
         let mut session = make_session();
         for command in ["ARTICLE 1", "STAT 1", "LISTGROUP", "XHDR subject 1-10"] {
             assert_eq!(
-                session.process_line(command),
+                session.process_line(command, NOW),
                 reply("412 No newsgroup selected"),
                 "{command}"
             );
@@ -512,25 +511,28 @@ mod tests {
     #[test]
     fn stat_says_the_article_exists_with_its_message_id() {
         let mut session = make_group_session();
-        assert_eq!(session.process_line("STAT 2"), reply("223 2 <20@n7lem> article exists"));
+        assert_eq!(session.process_line("STAT 2", NOW), reply("223 2 <20@n7lem> article exists"));
     }
 
     #[test]
     fn list_and_newgroups_list_every_active_group() {
         let mut session = make_session();
-        assert_eq!(session.process_line("LIST"), vec![Response::ListActive]);
-        assert_eq!(session.process_line("NEWGROUPS 20240101 000000"), vec![Response::ListActive]);
+        assert_eq!(session.process_line("LIST", NOW), vec![Response::ListActive]);
+        assert_eq!(
+            session.process_line("NEWGROUPS 20240101 000000", NOW),
+            vec![Response::ListActive]
+        );
     }
 
     #[test]
     fn xover_asks_for_the_range_the_client_named() {
         let mut session = make_group_session();
         assert_eq!(
-            session.process_line("XOVER 1-10"),
+            session.process_line("XOVER 1-10", NOW),
             vec![Response::FetchXover { category: "WX".into(), low: 1, high: 10 }]
         );
         assert_eq!(
-            session.process_line("XOVER 5-"),
+            session.process_line("XOVER 5-", NOW),
             vec![Response::FetchXover { category: "WX".into(), low: 5, high: usize::MAX }]
         );
     }
@@ -538,15 +540,15 @@ mod tests {
     #[test]
     fn post_needs_a_login_and_then_collects_the_article_up_to_the_dot() {
         let mut session = make_session();
-        assert_eq!(session.process_line("POST"), reply("480 Authentication required"));
+        assert_eq!(session.process_line("POST", NOW), reply("480 Authentication required"));
 
         let mut session = make_auth_session();
-        assert_eq!(session.process_line("POST"), reply("340 Send article to be posted"));
+        assert_eq!(session.process_line("POST", NOW), reply("340 Send article to be posted"));
         for line in ["Newsgroups: bbs.wx", "Subject: Weather Report", "", "Sunny skies today"] {
-            assert_eq!(session.process_line(line), Vec::new(), "{line:?}");
+            assert_eq!(session.process_line(line, NOW), Vec::new(), "{line:?}");
         }
         assert_eq!(
-            session.process_line("."),
+            session.process_line(".", NOW),
             vec![Response::PostMessage {
                 category: "WX".into(),
                 subject: "Weather Report".into(),
@@ -559,9 +561,12 @@ mod tests {
     #[test]
     fn authinfo_asks_for_the_password_and_has_the_pair_verified() {
         let mut session = make_session();
-        assert_eq!(session.process_line("AUTHINFO USER myuser"), reply("381 Password required"));
         assert_eq!(
-            session.process_line("AUTHINFO PASS mypass"),
+            session.process_line("AUTHINFO USER myuser", NOW),
+            reply("381 Password required")
+        );
+        assert_eq!(
+            session.process_line("AUTHINFO PASS mypass", NOW),
             vec![Response::VerifyAuth { call: "MYUSER".into(), password: "mypass".into() }]
         );
         assert_eq!(
@@ -569,15 +574,18 @@ mod tests {
             reply("281 Authentication accepted")
         );
         assert_eq!(*session.state(), State::Authenticated { operator: who("MYUSER") });
-        assert_eq!(session.process_line("AUTHINFO FROB x"), reply("501 Unknown AUTHINFO command"));
+        assert_eq!(
+            session.process_line("AUTHINFO FROB x", NOW),
+            reply("501 Unknown AUTHINFO command")
+        );
     }
 
     #[test]
     fn a_login_the_station_refuses_is_481() {
         let mut session = make_session();
-        session.process_line("AUTHINFO USER myuser");
+        session.process_line("AUTHINFO USER myuser", NOW);
         assert_eq!(
-            session.process_line("AUTHINFO PASS badpass"),
+            session.process_line("AUTHINFO PASS badpass", NOW),
             vec![Response::VerifyAuth { call: "MYUSER".into(), password: "badpass".into() }]
         );
         assert_eq!(session.confirm_auth(None), reply("481 Authentication rejected"));
@@ -587,33 +595,29 @@ mod tests {
     #[test]
     fn quit_closes_and_an_unknown_command_is_500() {
         let mut session = make_session();
-        assert_eq!(session.process_line("BOGUS"), reply("500 Unknown command"));
+        assert_eq!(session.process_line("BOGUS", NOW), reply("500 Unknown command"));
         assert_eq!(
-            session.process_line("QUIT"),
+            session.process_line("QUIT", NOW),
             vec![Response::Reply("205 Goodbye".into()), Response::Close]
         );
     }
 
     #[test]
-    fn date_answers_the_clock_as_fourteen_digits() {
+    fn date_answers_the_clock_it_is_given() {
         let mut session = make_session();
-        let answered = session.process_line("DATE");
-        let [Response::Reply(answer)] = answered.as_slice() else {
-            panic!("DATE answers one reply");
-        };
-        let (code, stamp) = answer.split_at(4);
-        assert_eq!(code, "111 ");
-        assert_eq!(stamp.len(), 14);
-        assert!(stamp.chars().all(|c| c.is_ascii_digit()), "{stamp}");
+        assert_eq!(session.process_line("DATE", NOW), reply("111 20231114221320"));
     }
 
     #[test]
     fn listgroup_names_the_selected_group_or_selects_the_one_given() {
         let mut session = make_group_session();
-        assert_eq!(session.process_line("LISTGROUP"), vec![Response::FetchGroup("bbs.wx".into())]);
+        assert_eq!(
+            session.process_line("LISTGROUP", NOW),
+            vec![Response::FetchGroup("bbs.wx".into())]
+        );
         let mut session = make_session();
         assert_eq!(
-            session.process_line("LISTGROUP bbs.dx"),
+            session.process_line("LISTGROUP bbs.dx", NOW),
             vec![Response::FetchGroup("bbs.dx".into())]
         );
         assert_eq!(session.current_group(), Some("bbs.dx"));
@@ -623,7 +627,7 @@ mod tests {
     fn xhdr_answers_an_empty_header_list() {
         let mut session = make_group_session();
         assert_eq!(
-            session.process_line("XHDR subject 1-10"),
+            session.process_line("XHDR subject 1-10", NOW),
             vec![
                 Response::Reply("221 Header follows for subject".into()),
                 Response::MultiLine(Vec::new()),
@@ -633,7 +637,7 @@ mod tests {
 
     #[test]
     fn format_nntp_date_epoch() {
-        assert_eq!(format_nntp_date(0), "19700101000000");
+        assert_eq!(format_nntp_date(Timestamp::UNIX_EPOCH), "19700101000000");
     }
 
     fn ymd_hms_to_unix(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> u64 {
@@ -665,12 +669,15 @@ mod tests {
     fn newnews_asks_for_what_is_newer_than_the_date_given() {
         let mut session = make_session();
         assert_eq!(
-            session.process_line("NEWNEWS bbs.* 20240101 000000"),
+            session.process_line("NEWNEWS bbs.* 20240101 000000", NOW),
             vec![Response::FetchNewNews {
                 wildmat: "bbs.*".into(),
                 since_unix: ymd_hms_to_unix(2024, 1, 1, 0, 0, 0)
             }]
         );
-        assert_eq!(session.process_line("NEWNEWS"), reply("501 Syntax: NEWNEWS wildmat date time"));
+        assert_eq!(
+            session.process_line("NEWNEWS", NOW),
+            reply("501 Syntax: NEWNEWS wildmat date time")
+        );
     }
 }

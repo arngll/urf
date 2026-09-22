@@ -74,7 +74,7 @@ where
     while let Some(result) = framed.next().await {
         let line = result?;
 
-        let actions = session.process_line(&line);
+        let actions = session.process_line(&line, jiff::Timestamp::now());
 
         for action in &actions {
             match action {
@@ -201,12 +201,7 @@ where
                             .await?;
                         continue;
                     };
-                    let node_id_str = node_id.to_string();
-                    let timestamp = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis();
-                    let bid = format!("{node_id_str}_NNTP_{timestamp}");
+                    let bid = bid(node_id, jiff::Timestamp::now());
                     let delivery = crate::mail::Delivery {
                         msg_type: message::Type::Bulletin,
                         from: from.clone(),
@@ -327,9 +322,22 @@ where
     Ok(())
 }
 
+fn bid(node: &station::Id, at: jiff::Timestamp) -> String {
+    format!("{node}_NNTP_{}", at.as_millisecond())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_posted_bulletins_bid_names_the_station_and_the_millisecond() {
+        let node = station::Id::parse("N7LEM").unwrap();
+        assert_eq!(
+            bid(&node, jiff::Timestamp::constant(1_700_000_000, 500_000_000)),
+            "N7LEM_NNTP_1700000000500"
+        );
+    }
 
     #[test]
     fn wildmat_star_matches_all() {

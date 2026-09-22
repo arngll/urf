@@ -449,16 +449,12 @@ where
                     stream.write_all(b"451 Forwarding not configured\r\n").await?;
                     continue;
                 };
-                let node_id_str = node_id.to_string();
-                let timestamp = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis();
+                let received_at = jiff::Timestamp::now();
                 let body = bytes::Bytes::copy_from_slice(body.as_bytes());
                 let mut succeeded = 0u32;
                 let mut failed_recipients = Vec::new();
                 for (idx, recipient) in to.iter().enumerate() {
-                    let bid = format!("{node_id_str}_SMTP_{timestamp}_{idx}");
+                    let bid = bid(node_id, received_at, idx);
                     let delivery = crate::mail::Delivery {
                         msg_type: message::Type::Personal,
                         from: from.clone(),
@@ -503,10 +499,23 @@ where
     Ok(())
 }
 
+fn bid(node: &station::Id, at: jiff::Timestamp, idx: usize) -> String {
+    format!("{node}_SMTP_{}_{idx}", at.as_millisecond())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use base64::Engine;
+
+    #[test]
+    fn a_received_messages_bid_names_the_station_the_millisecond_and_the_recipient() {
+        let node = station::Id::parse("N7LEM").unwrap();
+        assert_eq!(
+            bid(&node, jiff::Timestamp::constant(1_700_000_000, 500_000_000), 2),
+            "N7LEM_SMTP_1700000000500_2"
+        );
+    }
 
     fn b64(input: &[u8]) -> String {
         base64::engine::general_purpose::STANDARD.encode(input)

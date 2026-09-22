@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use rand::Rng;
+use rand::rngs::StdRng;
 
 use crate::apps::session::Proven;
 use crate::types::station;
@@ -28,19 +29,20 @@ pub struct WebMailSession {
 /// In-memory session store.
 pub struct SessionStore {
     sessions: HashMap<String, WebMailSession>,
+    rng: StdRng,
 }
 
 impl SessionStore {
     /// Create a new empty session store.
-    pub fn new() -> Self {
-        Self { sessions: HashMap::new() }
+    pub fn new(rng: StdRng) -> Self {
+        Self { sessions: HashMap::new(), rng }
     }
 
     /// Create a new session for an authenticated user.
     ///
     /// Returns the generated session key.
     pub fn create(&mut self, operator: &station::Callsign, proven: Proven) -> String {
-        let key = generate_session_key();
+        let key = self.generate_session_key();
         let session =
             WebMailSession { call: operator.clone(), proven, last_access: Instant::now() };
         self.sessions.insert(key.clone(), session);
@@ -67,37 +69,37 @@ impl SessionStore {
     }
 }
 
-impl Default for SessionStore {
-    fn default() -> Self {
-        Self::new()
+impl SessionStore {
+    /// Generate a random 32-character hex session key.
+    fn generate_session_key(&mut self) -> String {
+        let bytes: [u8; 16] = self.rng.r#gen();
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
-}
-
-/// Generate a random 32-character hex session key.
-fn generate_session_key() -> String {
-    let mut rng = rand::thread_rng();
-    let bytes: [u8; 16] = rng.r#gen();
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_util::who;
+    use rand::SeedableRng;
     use std::time::Duration;
+
+    fn seeded() -> SessionStore {
+        SessionStore::new(StdRng::seed_from_u64(1))
+    }
 
     #[test]
     fn a_session_authenticates_its_key_as_who_logged_in() {
-        let mut store = SessionStore::new();
+        let mut store = seeded();
         let key = store.create(&who("n7lem"), Proven::Sysop);
-        assert_eq!(key.len(), 32);
+        assert_eq!(key, "61644a25da5ad31754e23bc1eca8c766");
         assert_eq!(store.authenticate(&key), Some((who("N7LEM"), Proven::Sysop)));
         assert_eq!(store.authenticate("nonexistent_key"), None);
     }
 
     #[test]
     fn authenticating_keeps_a_session_alive() {
-        let mut store = SessionStore::new();
+        let mut store = seeded();
         let key = store.create(&who("N7LEM"), Proven::Callsign);
         let before = store.sessions[&key].last_access;
         std::thread::sleep(Duration::from_millis(10));
@@ -107,7 +109,7 @@ mod tests {
 
     #[test]
     fn remove_session() {
-        let mut store = SessionStore::new();
+        let mut store = seeded();
         let key = store.create(&who("N7LEM"), Proven::Callsign);
         assert!(store.authenticate(&key).is_some());
         store.remove(&key);
@@ -116,7 +118,7 @@ mod tests {
 
     #[test]
     fn an_expired_session_is_refused_and_then_forgotten() {
-        let mut store = SessionStore::new();
+        let mut store = seeded();
         let key = store.create(&who("N7LEM"), Proven::Callsign);
         store.sessions.get_mut(&key).unwrap().last_access =
             Instant::now() - Duration::from_secs(SESSION_TIMEOUT_SECS + 1);
@@ -127,7 +129,7 @@ mod tests {
 
     #[test]
     fn unique_keys() {
-        let mut store = SessionStore::new();
+        let mut store = seeded();
         let key1 = store.create(&who("N7LEM"), Proven::Callsign);
         let key2 = store.create(&who("VK2DOT"), Proven::Callsign);
         assert_ne!(key1, key2);

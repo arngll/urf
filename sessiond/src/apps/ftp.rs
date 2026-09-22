@@ -122,8 +122,8 @@ pub struct Meta {
 }
 
 impl Meta {
-    fn dir() -> Self {
-        Self { is_dir: true, size: 0, modified: SystemTime::now() }
+    fn dir(at: SystemTime) -> Self {
+        Self { is_dir: true, size: 0, modified: at }
     }
 
     fn file(size: u64, created: jiff::Timestamp) -> Self {
@@ -177,6 +177,7 @@ pub struct Storage {
     node_id: station::Id,
     /// Set after `enter()` — the authenticated user's callsign.
     operator: Option<station::Callsign>,
+    opened: SystemTime,
 }
 
 impl Debug for Storage {
@@ -189,8 +190,8 @@ impl Debug for Storage {
 }
 
 impl Storage {
-    fn new(messages: message::Handle, node_id: station::Id) -> Self {
-        Self { messages, node_id, operator: None }
+    fn new(messages: message::Handle, node_id: station::Id, opened: SystemTime) -> Self {
+        Self { messages, node_id, operator: None, opened }
     }
 
     fn served(&self, path: &VPath<'_>, hdr: &crate::types::message::Header) -> bool {
@@ -333,7 +334,7 @@ impl StorageBackend<User> for Storage {
     ) -> storage::Result<Self::Metadata> {
         match classify_path(path.as_ref()) {
             VPath::Root | VPath::Bulletins | VPath::BulletinCategory(_) | VPath::Personal => {
-                Ok(Meta::dir())
+                Ok(Meta::dir(self.opened))
             }
             path @ (VPath::BulletinMessage(_, file) | VPath::PersonalMessage(file)) => {
                 let hdr = self.header_at(&path, file)?;
@@ -352,11 +353,15 @@ impl StorageBackend<User> for Storage {
     ) -> storage::Result<Vec<Fileinfo<PathBuf, Self::Metadata>>> {
         match classify_path(path.as_ref()) {
             VPath::Root => {
-                let mut entries =
-                    vec![Fileinfo { path: PathBuf::from("bulletins"), metadata: Meta::dir() }];
+                let mut entries = vec![Fileinfo {
+                    path: PathBuf::from("bulletins"),
+                    metadata: Meta::dir(self.opened),
+                }];
                 if self.operator.is_some() {
-                    entries
-                        .push(Fileinfo { path: PathBuf::from("personal"), metadata: Meta::dir() });
+                    entries.push(Fileinfo {
+                        path: PathBuf::from("personal"),
+                        metadata: Meta::dir(self.opened),
+                    });
                 }
                 Ok(entries)
             }
@@ -364,7 +369,10 @@ impl StorageBackend<User> for Storage {
                 let cats = list_categories(&self.messages)?;
                 Ok(cats
                     .into_iter()
-                    .map(|cat| Fileinfo { path: PathBuf::from(cat), metadata: Meta::dir() })
+                    .map(|cat| Fileinfo {
+                        path: PathBuf::from(cat),
+                        metadata: Meta::dir(self.opened),
+                    })
                     .collect())
             }
             VPath::BulletinCategory(cat) => {
@@ -512,7 +520,7 @@ pub async fn start_ftp_server(
     let authenticator = Arc::new(Auth { auth });
 
     let server = ServerBuilder::with_user_detail_provider(
-        Box::new(move || Storage::new(messages_clone.clone(), node_id.clone())),
+        Box::new(move || Storage::new(messages_clone.clone(), node_id.clone(), SystemTime::now())),
         Arc::new(UserProvider),
     )
     .authenticator(authenticator)
@@ -570,7 +578,8 @@ mod tests {
             store.create_message(header(Type::Personal, "W1AW", "K1ABC"), "their secret").unwrap();
         let bulletin =
             store.create_message(header(Type::Bulletin, "W1AW", "WX"), "weather").unwrap();
-        let mut storage = Storage::new(store, station::Id::parse("N7LEM").unwrap());
+        let opened = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let mut storage = Storage::new(store, station::Id::parse("N7LEM").unwrap(), opened);
         StorageBackend::<User>::enter(
             &mut storage,
             &User { call: station::Callsign::new("N7LEM").unwrap() },
