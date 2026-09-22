@@ -298,6 +298,19 @@ impl LinkThread {
 // Event loop
 // ---------------------------------------------------------------------------
 
+/// What woke the link thread's loop, with what came.
+enum Woke {
+    Control(Result<switch::Control, crossbeam_channel::RecvError>),
+    Attach(Result<switch::Served, crossbeam_channel::RecvError>),
+    Frame(Result<Addressed, crossbeam_channel::RecvError>),
+    Session(Result<session::Request, crossbeam_channel::RecvError>),
+    Owner(
+        Owner,
+        Result<session::Request, crossbeam_channel::RecvError>,
+    ),
+    Timeout,
+}
+
 impl LinkThread {
     /// Main event loop — blocks until the frame channel disconnects.
     ///
@@ -324,80 +337,58 @@ impl LinkThread {
             // in the session's channel until the peer acknowledges.
             // Nor after the session's goodbye, which was the last
             // thing it had to say.
-            let frame_rx = self.frame_rx.clone();
+            let never = crossbeam_channel::never();
             let session_rx = match &self.session {
                 Some(attached) if self.held.is_empty() && !self.disconnect_when_sent => {
-                    attached.requests().clone()
+                    attached.requests()
                 }
-                _ => crossbeam_channel::never(),
+                _ => &never,
             };
-            let router_rx = self.owner_requests(Owner::Netrom);
-            let rose_rx = self.owner_requests(Owner::Rose);
-            let attach_rx = self.attach_rx.clone();
-            let control_rx = self.control_rx.clone();
-            crossbeam_channel::select! {
-                recv(control_rx) -> result => {
-                    match result {
-                        Ok(switch::Control::Disconnect) => {
-                            info!(
-                                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                                "modem came back; disconnecting its links"
-                            );
-                            self.handle_event(Event::DisconnectRequest);
-                        }
-                        Ok(switch::Control::Polled) => self.handle_event(Event::Polled),
-                        Err(_) => {}
+            let router_rx = self.owner_requests(Owner::Netrom).unwrap_or(&never);
+            let rose_rx = self.owner_requests(Owner::Rose).unwrap_or(&never);
+            let woke = crossbeam_channel::select! {
+                recv(self.control_rx) -> result => Woke::Control(result),
+                recv(self.attach_rx) -> result => Woke::Attach(result),
+                recv(self.frame_rx) -> result => Woke::Frame(result),
+                recv(session_rx) -> result => Woke::Session(result),
+                recv(router_rx) -> result => Woke::Owner(Owner::Netrom, result),
+                recv(rose_rx) -> result => Woke::Owner(Owner::Rose, result),
+                default(timeout) => Woke::Timeout,
+            };
+            match woke {
+                Woke::Control(Ok(switch::Control::Disconnect)) => {
+                    info!(
+                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                        "modem came back; disconnecting its links"
+                    );
+                    self.handle_event(Event::DisconnectRequest);
+                }
+                Woke::Control(Ok(switch::Control::Polled)) => self.handle_event(Event::Polled),
+                Woke::Control(Err(_)) | Woke::Attach(Err(_)) => {}
+                Woke::Attach(Ok(served)) => self.serve(served),
+                Woke::Frame(Ok(frame)) => self.handle_frame(frame),
+                Woke::Frame(Err(_)) => {
+                    // Channel disconnected — graceful shutdown.
+                    self.graceful_shutdown();
+                    break;
+                }
+                Woke::Session(Ok(request)) | Woke::Owner(_, Ok(request)) => {
+                    self.handle_request(request);
+                }
+                Woke::Session(Err(_)) => {
+                    // The session let go of the link.  Take it
+                    // down rather than leave the peer talking
+                    // to nobody.
+                    self.session = None;
+                    self.graceful_shutdown();
+                    break;
+                }
+                Woke::Owner(owner, Err(_)) => {
+                    if self.owner_gone(owner) {
+                        break;
                     }
                 }
-                recv(attach_rx) -> result => {
-                    if let Ok(served) = result {
-                        self.serve(served);
-                    }
-                }
-                recv(frame_rx) -> result => {
-                    match result {
-                        Ok(frame) => self.handle_frame(frame),
-                        Err(_) => {
-                            // Channel disconnected — graceful shutdown.
-                            self.graceful_shutdown();
-                            break;
-                        }
-                    }
-                }
-                recv(session_rx) -> result => {
-                    match result {
-                        Ok(request) => self.handle_request(request),
-                        Err(_) => {
-                            // The session let go of the link.  Take it
-                            // down rather than leave the peer talking
-                            // to nobody.
-                            self.session = None;
-                            self.graceful_shutdown();
-                            break;
-                        }
-                    }
-                }
-                recv(router_rx) -> result => {
-                    match result {
-                        Ok(request) => self.handle_request(request),
-                        Err(_) => {
-                            if self.owner_gone(Owner::Netrom) {
-                                break;
-                            }
-                        }
-                    }
-                }
-                recv(rose_rx) -> result => {
-                    match result {
-                        Ok(request) => self.handle_request(request),
-                        Err(_) => {
-                            if self.owner_gone(Owner::Rose) {
-                                break;
-                            }
-                        }
-                    }
-                }
-                default(timeout) => {
+                Woke::Timeout => {
                     self.fire_expired_timers();
                     self.reap_if_idle();
                 }
@@ -916,11 +907,13 @@ impl LinkThread {
     /// What `owner` asks of the link, while it has an end and the
     /// window has taken everything before: a request would otherwise
     /// wait in its channel.
-    fn owner_requests(&self, owner: Owner) -> crossbeam_channel::Receiver<session::Request> {
-        match self.owner(owner) {
-            Some(attached) if self.held.is_empty() => attached.requests().clone(),
-            _ => crossbeam_channel::never(),
-        }
+    fn owner_requests(
+        &self,
+        owner: Owner,
+    ) -> Option<&crossbeam_channel::Receiver<session::Request>> {
+        self.owner(owner)
+            .filter(|_| self.held.is_empty())
+            .map(|attached| attached.requests())
     }
 
     /// Whether `owner`'s tap can take nothing more now.
