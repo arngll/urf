@@ -638,6 +638,7 @@ mod tests {
             maker: ts.maker(),
             app_modes: ts.app_modes(),
             auth: auth_svc,
+            secure: false,
         };
         let metrics = std::sync::Arc::new(super::metrics::Metrics::new());
         build_router(state, metrics)

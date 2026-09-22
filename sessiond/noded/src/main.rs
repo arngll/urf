@@ -342,6 +342,7 @@ async fn main() -> anyhow::Result<()> {
                     maker: maker.clone(),
                     app_modes: app_modes.clone(),
                     auth: auth.clone(),
+                    secure: tls.is_some(),
                 },
                 std::sync::Arc::new(http::metrics::Metrics::new()),
                 cancel.clone(),

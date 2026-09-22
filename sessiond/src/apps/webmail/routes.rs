@@ -13,6 +13,8 @@ use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
+use axum_extra::extract::CookieJar;
+use axum_extra::extract::cookie::{Cookie, SameSite};
 use maud::{Markup, PreEscaped};
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
@@ -22,6 +24,7 @@ use crate::types::{message, station};
 
 use super::pages::{self, MailHeader};
 use super::session::SessionStore;
+use crate::apps::session::Proven;
 
 /// Check whether the request was made by htmx (partial content expected).
 fn is_htmx(headers: &HeaderMap) -> bool {
@@ -45,6 +48,7 @@ struct WebMailState {
     auth: crate::apps::auth::AuthService,
     forward: Option<crate::core::services::forward::ForwardHandle>,
     sessions: Arc<Mutex<SessionStore>>,
+    secure: bool,
 }
 
 /// Messages per page in the list view.
@@ -61,6 +65,7 @@ pub fn router(http_state: crate::apps::http::HttpState) -> Router {
         messages: http_state.stores.messages,
         auth: http_state.auth,
         forward: http_state.services.forward,
+        secure: http_state.secure,
         sessions: Arc::new(Mutex::new(SessionStore::new())),
     })
 }
@@ -85,36 +90,26 @@ fn routes(state: WebMailState) -> Router {
         .with_state(state)
 }
 
-/// Extract the session key from the Cookie header.
-fn get_session_key(headers: &HeaderMap) -> Option<String> {
-    let cookie_header = headers.get("cookie")?.to_str().ok()?;
-    for part in cookie_header.split(';') {
-        let trimmed = part.trim();
-        if let Some(value) = trimmed.strip_prefix("webmail_session=")
-            && !value.is_empty()
-        {
-            return Some(value.to_string());
-        }
-    }
-    None
-}
+const SESSION_COOKIE: &str = "webmail_session";
 
 /// Check that the request has a valid session. Returns the caller's callsign
 /// and sysop status, or None if not authenticated.
 fn check_session(
     sessions: &Arc<Mutex<SessionStore>>,
-    headers: &HeaderMap,
+    jar: &CookieJar,
 ) -> Option<(station::Callsign, bool)> {
-    let key = get_session_key(headers)?;
-    let store = sessions.lock().ok()?;
-    let session = store.find(&key)?;
-    let result = (session.call.clone(), session.sysop);
-    drop(store);
-    // Touch the session to extend its lifetime
-    if let Ok(mut store) = sessions.lock() {
-        store.touch(&key);
-    }
-    Some(result)
+    let key = jar.get(SESSION_COOKIE)?.value();
+    let (call, proven) = sessions.lock().ok()?.authenticate(key)?;
+    Some((call, proven.sysop()))
+}
+
+fn session_cookie(state: &WebMailState, key: String) -> Cookie<'static> {
+    Cookie::build((SESSION_COOKIE, key))
+        .path("/webmail")
+        .http_only(true)
+        .same_site(SameSite::Strict)
+        .secure(state.secure)
+        .build()
 }
 
 /// Convert a `message::Header` (from the store) to a `MailHeader` (for display).
@@ -170,6 +165,7 @@ struct LoginForm {
 
 async fn handle_login_submit(
     State(state): State<WebMailState>,
+    jar: CookieJar,
     axum::Form(form): axum::Form<LoginForm>,
 ) -> impl IntoResponse {
     let node_id = state.node_id.clone();
@@ -186,18 +182,15 @@ async fn handle_login_submit(
     };
     match state.auth.verify_password(&operator, &password).await {
         crate::identity::Verified::Authenticated { sysop } => {
+            let proven = if sysop { Proven::Sysop } else { Proven::Callsign };
             let session_key = if let Ok(mut store) = state.sessions.lock() {
                 store.expire();
-                store.create(&operator, sysop)
+                store.create(&operator, proven)
             } else {
                 return pages::page_login(&node_id, Some("Internal server error")).into_response();
             };
-            let cookie = format!(
-                "webmail_session={session_key}; Path=/webmail; HttpOnly; SameSite=Strict; Secure",
-            );
-            let mut headers = HeaderMap::new();
-            headers.insert("set-cookie", cookie.parse().unwrap());
-            (headers, Redirect::to("/webmail/list")).into_response()
+            let jar = jar.add(session_cookie(&state, session_key));
+            (jar, Redirect::to("/webmail/list")).into_response()
         }
         crate::identity::Verified::Disabled => {
             pages::page_login(&node_id, Some("Account is disabled")).into_response()
@@ -226,10 +219,11 @@ fn default_page() -> u32 {
 
 async fn handle_list(
     State(state): State<WebMailState>,
+    jar: CookieJar,
     headers: HeaderMap,
     Query(params): Query<ListParams>,
 ) -> Result<Markup, StatusCode> {
-    let (caller, sysop) = match check_session(&state.sessions, &headers) {
+    let (caller, sysop) = match check_session(&state.sessions, &jar) {
         Some(s) => s,
         None => {
             return Ok(pages::page_login(&state.node_id, Some("Session expired")));
@@ -315,10 +309,10 @@ async fn handle_list(
 
 async fn handle_read(
     State(state): State<WebMailState>,
-    headers: HeaderMap,
+    jar: CookieJar,
     Path(id): Path<message::Id>,
 ) -> Result<Markup, StatusCode> {
-    let (caller, sysop) = match check_session(&state.sessions, &headers) {
+    let (caller, sysop) = match check_session(&state.sessions, &jar) {
         Some(s) => s,
         None => {
             return Ok(pages::page_login(&state.node_id, Some("Session expired")));
@@ -366,10 +360,10 @@ async fn handle_read(
 /// Serve attachment file downloads.
 async fn handle_attachment(
     State(state): State<WebMailState>,
-    headers: HeaderMap,
+    jar: CookieJar,
     Path((id, idx)): Path<(message::Id, usize)>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let Some((caller, sysop)) = check_session(&state.sessions, &headers) else {
+    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
         return Err(StatusCode::UNAUTHORIZED);
     };
 
@@ -406,9 +400,9 @@ async fn handle_attachment(
 
 async fn handle_compose_page(
     State(state): State<WebMailState>,
-    headers: HeaderMap,
+    jar: CookieJar,
 ) -> Result<Markup, StatusCode> {
-    let (_caller, _sysop) = match check_session(&state.sessions, &headers) {
+    let (_caller, _sysop) = match check_session(&state.sessions, &jar) {
         Some(s) => s,
         None => {
             return Ok(pages::page_login(&state.node_id, Some("Session expired")));
@@ -549,10 +543,10 @@ async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFiel
 
 async fn handle_compose_submit(
     State(state): State<WebMailState>,
-    headers: HeaderMap,
+    jar: CookieJar,
     multipart: Multipart,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let (caller, _sysop) = match check_session(&state.sessions, &headers) {
+    let (caller, _sysop) = match check_session(&state.sessions, &jar) {
         Some(s) => s,
         None => return Ok(Redirect::to("/webmail/login").into_response()),
     };
@@ -621,10 +615,10 @@ async fn handle_compose_submit(
 
 async fn handle_reply(
     State(state): State<WebMailState>,
-    headers: HeaderMap,
+    jar: CookieJar,
     Path(id): Path<message::Id>,
 ) -> Result<Markup, StatusCode> {
-    let (caller, sysop) = match check_session(&state.sessions, &headers) {
+    let (caller, sysop) = match check_session(&state.sessions, &jar) {
         Some(s) => s,
         None => {
             return Ok(pages::page_login(&state.node_id, Some("Session expired")));
@@ -672,10 +666,10 @@ async fn handle_reply(
 /// Forward a message — pre-fills compose with original body and "FW:" subject.
 async fn handle_forward(
     State(state): State<WebMailState>,
-    headers: HeaderMap,
+    jar: CookieJar,
     Path(id): Path<message::Id>,
 ) -> Result<Markup, StatusCode> {
-    let (caller, sysop) = match check_session(&state.sessions, &headers) {
+    let (caller, sysop) = match check_session(&state.sessions, &jar) {
         Some(s) => s,
         None => {
             return Ok(pages::page_login(&state.node_id, Some("Session expired")));
@@ -717,10 +711,10 @@ async fn handle_forward(
 /// Display a message as raw text (no HTML formatting).
 async fn handle_display_text(
     State(state): State<WebMailState>,
-    headers: HeaderMap,
+    jar: CookieJar,
     Path(id): Path<message::Id>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let (caller, sysop) = match check_session(&state.sessions, &headers) {
+    let (caller, sysop) = match check_session(&state.sessions, &jar) {
         Some(s) => s,
         None => return Err(StatusCode::UNAUTHORIZED),
     };
@@ -755,10 +749,11 @@ async fn handle_display_text(
 
 async fn handle_delete(
     State(state): State<WebMailState>,
+    jar: CookieJar,
     headers: HeaderMap,
     Path(id): Path<message::Id>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let (caller, sysop) = match check_session(&state.sessions, &headers) {
+    let (caller, sysop) = match check_session(&state.sessions, &jar) {
         Some(s) => s,
         None => return Ok(Redirect::to("/webmail/login").into_response()),
     };
@@ -792,17 +787,14 @@ async fn handle_delete(
     }
 }
 
-async fn handle_logout(State(state): State<WebMailState>, headers: HeaderMap) -> impl IntoResponse {
-    if let Some(key) = get_session_key(&headers)
+async fn handle_logout(State(state): State<WebMailState>, jar: CookieJar) -> impl IntoResponse {
+    if let Some(key) = jar.get(SESSION_COOKIE)
         && let Ok(mut store) = state.sessions.lock()
     {
-        store.remove(&key);
+        store.remove(key.value());
     }
-    // Clear the cookie
-    let cookie = "webmail_session=; Path=/webmail; HttpOnly; SameSite=Strict; Secure; Max-Age=0";
-    let mut resp_headers = HeaderMap::new();
-    resp_headers.insert("set-cookie", cookie.parse().unwrap());
-    (resp_headers, Redirect::to("/webmail/login"))
+    let jar = jar.remove(Cookie::build(SESSION_COOKIE).path("/webmail"));
+    (jar, Redirect::to("/webmail/login"))
 }
 
 /// Serve the WebMail JavaScript file (auto-refresh, window helpers).
@@ -846,11 +838,11 @@ fn template_files(state: &WebMailState) -> Router<WebMailState> {
 
 async fn require_session(
     State(state): State<WebMailState>,
-    headers: HeaderMap,
+    jar: CookieJar,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    if check_session(&state.sessions, &headers).is_none() {
+    if check_session(&state.sessions, &jar).is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     next.run(request).await
@@ -910,7 +902,8 @@ mod tests {
         assert_eq!(bulletin, message::Id(2));
 
         let sessions = Arc::new(Mutex::new(SessionStore::new()));
-        let key = sessions.lock().unwrap().create(&who(caller), sysop);
+        let proven = if sysop { Proven::Sysop } else { Proven::Callsign };
+        let key = sessions.lock().unwrap().create(&who(caller), proven);
         let auth = ts.auth.clone();
         let router = routes(WebMailState {
             node_id: "N7LEM".into(),
@@ -919,6 +912,7 @@ mod tests {
             auth,
             forward: None,
             sessions,
+            secure: false,
         });
         (router, format!("webmail_session={key}"))
     }
@@ -939,6 +933,38 @@ mod tests {
         let status = response.status();
         let body = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
         (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
+        for (secure, expected) in [
+            (false, "; HttpOnly; SameSite=Strict; Path=/webmail"),
+            (true, "; HttpOnly; SameSite=Strict; Secure; Path=/webmail"),
+        ] {
+            let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+            ts.identity.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+            let router = routes(WebMailState {
+                node_id: "N7LEM".into(),
+                data_dir: std::path::PathBuf::new(),
+                messages: ts.messages.clone(),
+                auth: ts.auth.clone(),
+                forward: None,
+                sessions: Arc::new(Mutex::new(SessionStore::new())),
+                secure,
+            });
+            let request = axum::http::Request::builder()
+                .method("POST")
+                .uri("/login")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from("call=k1abc&password=hunter2"))
+                .unwrap();
+            let response = router.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::SEE_OTHER);
+            let cookie = response.headers().get("set-cookie").unwrap().to_str().unwrap();
+            let (key, attributes) = cookie.split_once(';').unwrap();
+            assert_eq!(key.len(), "webmail_session=".len() + 32, "{cookie}");
+            assert_eq!(format!(";{attributes}"), expected, "secure={secure}");
+        }
     }
 
     #[tokio::test]
@@ -1044,33 +1070,6 @@ mod tests {
         assert_eq!(mh.from, "N7LEM");
         assert_eq!(mh.to, "VK2DOT");
         assert_eq!(mh.subject, "Test");
-    }
-
-    #[test]
-    fn get_session_key_from_cookie() {
-        let mut headers = HeaderMap::new();
-        headers.insert("cookie", "webmail_session=abc123; other=val".parse().unwrap());
-        assert_eq!(get_session_key(&headers), Some("abc123".to_string()));
-    }
-
-    #[test]
-    fn get_session_key_missing() {
-        let headers = HeaderMap::new();
-        assert!(get_session_key(&headers).is_none());
-    }
-
-    #[test]
-    fn get_session_key_empty_value() {
-        let mut headers = HeaderMap::new();
-        headers.insert("cookie", "webmail_session=".parse().unwrap());
-        assert!(get_session_key(&headers).is_none());
-    }
-
-    #[test]
-    fn get_session_key_no_match() {
-        let mut headers = HeaderMap::new();
-        headers.insert("cookie", "other_cookie=val".parse().unwrap());
-        assert!(get_session_key(&headers).is_none());
     }
 
     #[test]

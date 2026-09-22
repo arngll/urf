@@ -63,6 +63,7 @@ pub struct HttpState {
     pub services: crate::apps::ServiceHandles,
     /// Cached node ID string for auth extractors and page rendering.
     pub node_id_str: String,
+    pub secure: bool,
     /// Machinery mode factory (terminal WebSocket).
     pub maker: session::mode::Maker,
     /// Application mode registry (terminal WebSocket).
