@@ -243,6 +243,26 @@ pub enum ControlField {
     },
 }
 
+/// A control field on the wire: one byte, or two for an I or S frame
+/// at modulo 128.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlBytes {
+    /// At modulo 8, or a U frame.
+    One(u8),
+    /// An I or S frame at modulo 128.
+    Two([u8; 2]),
+}
+
+impl ControlBytes {
+    /// The bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::One(byte) => std::slice::from_ref(byte),
+            Self::Two(bytes) => bytes,
+        }
+    }
+}
+
 /// Mask that strips the P/F bit (bit 4) from a U-frame byte, leaving only
 /// the type-determining bits (bits 7–5, 3–2, 1–0).
 const U_TYPE_MASK: u8 = 0b1110_1111;
@@ -383,24 +403,52 @@ impl ControlField {
         }
     }
 
-    /// Encode as a single byte (mod-8).
-    pub fn encode_mod8(&self) -> u8 {
+    /// The bytes on the wire: two for an I or S frame at modulo 128,
+    /// whose sequence numbers are seven bits wide, and one otherwise.
+    /// A U frame has no sequence numbers and is one byte at either
+    /// modulus.
+    pub fn encode(&self) -> ControlBytes {
         match self {
-            ControlField::I { ns, nr, poll } => IControlMod8::new()
-                .with_ns(ns.value)
-                .with_poll(poll.is_set())
-                .with_nr(nr.value)
-                .into_bits(),
+            ControlField::I { ns, nr, poll } => match ns.modulus() {
+                Modulus::Mod8 => ControlBytes::One(
+                    IControlMod8::new()
+                        .with_ns(ns.value)
+                        .with_poll(poll.is_set())
+                        .with_nr(nr.value)
+                        .into_bits(),
+                ),
+                Modulus::Mod128 => ControlBytes::Two([
+                    IControlMod128B0::new().with_ns(ns.value).into_bits(),
+                    ControlMod128B1::new()
+                        .with_poll_final(poll.is_set())
+                        .with_nr(nr.value)
+                        .into_bits(),
+                ]),
+            },
             ControlField::S {
                 kind,
                 nr,
                 poll_final,
-            } => SControlMod8::new()
-                .with_s_marker(1)
-                .with_ss(ss_from_supervisory(*kind))
-                .with_poll_final(poll_final.is_set())
-                .with_nr(nr.value)
-                .into_bits(),
+            } => match nr.modulus() {
+                Modulus::Mod8 => ControlBytes::One(
+                    SControlMod8::new()
+                        .with_s_marker(1)
+                        .with_ss(ss_from_supervisory(*kind))
+                        .with_poll_final(poll_final.is_set())
+                        .with_nr(nr.value)
+                        .into_bits(),
+                ),
+                Modulus::Mod128 => ControlBytes::Two([
+                    SControlMod128B0::new()
+                        .with_s_marker(1)
+                        .with_ss(ss_from_supervisory(*kind))
+                        .into_bits(),
+                    ControlMod128B1::new()
+                        .with_poll_final(poll_final.is_set())
+                        .with_nr(nr.value)
+                        .into_bits(),
+                ]),
+            },
             ControlField::U { kind, poll_final } => {
                 let base: u8 = match kind {
                     UnnumberedKind::Sabm => 0x2F,
@@ -413,11 +461,11 @@ impl ControlField {
                     UnnumberedKind::Xid => 0xAF,
                     UnnumberedKind::Test => 0xE3,
                 };
-                if poll_final.is_set() {
+                ControlBytes::One(if poll_final.is_set() {
                     base | 0x10
                 } else {
                     base
-                }
+                })
             }
         }
     }
@@ -466,37 +514,6 @@ impl ControlField {
         } else {
             // U-frames are 1 byte — decode byte 0 for robustness.
             Self::decode_mod8(bytes[0], cr)
-        }
-    }
-
-    /// Encode as two bytes (mod-128).  Returns `None` for U-frames
-    /// (which always use 1-byte encoding).
-    pub fn encode_mod128(&self) -> Option<[u8; 2]> {
-        match self {
-            ControlField::I { ns, nr, poll } => {
-                let b0 = IControlMod128B0::new().with_ns(ns.value).into_bits();
-                let b1 = ControlMod128B1::new()
-                    .with_poll_final(poll.is_set())
-                    .with_nr(nr.value)
-                    .into_bits();
-                Some([b0, b1])
-            }
-            ControlField::S {
-                kind,
-                nr,
-                poll_final,
-            } => {
-                let b0 = SControlMod128B0::new()
-                    .with_s_marker(1)
-                    .with_ss(ss_from_supervisory(*kind))
-                    .into_bits();
-                let b1 = ControlMod128B1::new()
-                    .with_poll_final(poll_final.is_set())
-                    .with_nr(nr.value)
-                    .into_bits();
-                Some([b0, b1])
-            }
-            ControlField::U { .. } => None,
         }
     }
 }
@@ -838,15 +855,7 @@ impl Frame {
     pub fn encode(&self) -> Bytes {
         let mut out = Vec::with_capacity(self.path.encoded_len() + 2 + self.info.len());
         out.extend_from_slice(&self.path.encode());
-        match self.control {
-            ControlField::I { ns, .. } | ControlField::S { nr: ns, .. }
-                if ns.modulus() == Modulus::Mod128 =>
-            {
-                // unwrap safe: we matched I or S above, not U.
-                out.extend_from_slice(&self.control.encode_mod128().unwrap());
-            }
-            _ => out.push(self.control.encode_mod8()),
-        }
+        out.extend_from_slice(self.control.encode().as_bytes());
         if let Some(pid) = self.pid {
             out.push(pid.to_byte());
         }
@@ -1549,7 +1558,11 @@ mod tests {
     fn roundtrip(byte: u8) {
         let cf =
             ControlField::decode_mod8(byte, CommandResponse::Command).expect("valid test byte");
-        assert_eq!(cf.encode_mod8(), byte, "roundtrip failed for 0x{byte:02X}");
+        assert_eq!(
+            cf.encode(),
+            ControlBytes::One(byte),
+            "roundtrip failed for 0x{byte:02X}"
+        );
     }
 
     #[test]
@@ -2070,7 +2083,9 @@ mod tests {
             nr: s128(99),
             poll: Poll::Poll,
         };
-        let encoded = cf.encode_mod128().unwrap();
+        let ControlBytes::Two(encoded) = cf.encode() else {
+            panic!("two bytes at modulo 128");
+        };
         let decoded = ControlField::decode_mod128(encoded, CommandResponse::Command).unwrap();
         assert_eq!(decoded, cf);
     }
@@ -2082,7 +2097,9 @@ mod tests {
             nr: s128(100),
             poll_final: PollFinal::Poll(Poll::Poll),
         };
-        let encoded = cf.encode_mod128().unwrap();
+        let ControlBytes::Two(encoded) = cf.encode() else {
+            panic!("two bytes at modulo 128");
+        };
         let decoded = ControlField::decode_mod128(encoded, CommandResponse::Command).unwrap();
         assert_eq!(decoded, cf);
     }
@@ -2490,15 +2507,32 @@ mod tests {
         assert_eq!(s8(1).distance_from(s8(6)), 3);
     }
 
-    // --- encode_mod128 returns None for U-frame ---
-
     #[test]
-    fn encode_mod128_u_frame_returns_none() {
-        let cf = ControlField::U {
-            kind: UnnumberedKind::Sabm,
-            poll_final: PollFinal::Poll(Poll::NoPoll),
+    fn a_control_field_is_one_byte_at_modulo_8_two_at_modulo_128_and_a_u_frame_one_at_either() {
+        let i = |ns, nr| ControlField::I {
+            ns,
+            nr,
+            poll: Poll::Poll,
         };
-        assert!(cf.encode_mod128().is_none());
+        assert_eq!(i(s8(1), s8(2)).encode(), ControlBytes::One(0x52));
+        assert_eq!(
+            i(s128(42), s128(99)).encode(),
+            ControlBytes::Two([0x54, 0xC7])
+        );
+        let s = |nr| ControlField::S {
+            kind: SupervisoryKind::Srej,
+            nr,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        };
+        assert_eq!(s(s8(5)).encode(), ControlBytes::One(0xBD));
+        assert_eq!(s(s128(100)).encode(), ControlBytes::Two([0x0D, 0xC9]));
+        let u = ControlField::U {
+            kind: UnnumberedKind::Sabm,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        };
+        assert_eq!(u.encode(), ControlBytes::One(0x3F));
+        assert_eq!(u.encode().as_bytes(), &[0x3F]);
+        assert_eq!(s(s128(100)).encode().as_bytes(), &[0x0D, 0xC9]);
     }
 
     // --- From impls for Error ---
