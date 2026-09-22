@@ -40,7 +40,7 @@ const CCITT_SRC_NSAP: u8 = 0xCB;
 const NSAP_PREFIX: [u8; 4] = [0x47, 0x00, 0x11, 0x0A];
 
 /// The most digipeaters a side may have (Linux ROSE_MAX_DIGIS).
-pub const MAX_DIGIS: usize = 6;
+pub(crate) const MAX_DIGIS: usize = 6;
 
 /// A CALL REQUEST's facilities: the two parties, and what else the
 /// national family said.

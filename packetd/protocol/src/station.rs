@@ -194,7 +194,7 @@ pub(crate) struct SsidByte {
 /// destination/source → command/response flag, digipeater → has-been-repeated.
 /// `WireId` stores the raw bit; the frame parser interprets it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct WireId {
+pub(crate) struct WireId {
     /// The logical station identity (callsign + SSID).
     pub(crate) id: Id,
     /// Bit 7 of the SSID byte: command/response for dst/src, has-been-repeated
@@ -219,7 +219,7 @@ impl WireId {
     /// Returns `(WireId, extension_bit)`.  The extension bit (bit 0 of byte 6)
     /// is NOT stored in `WireId`; the frame-level parser uses it to determine
     /// whether more address subfields follow.
-    pub fn decode(bytes: &[u8; 7]) -> Result<(Self, bool), DecodeError> {
+    pub(crate) fn decode(bytes: &[u8; 7]) -> Result<(Self, bool), DecodeError> {
         let (call, sb) = decode_shifted_ascii(bytes)?;
 
         Ok((

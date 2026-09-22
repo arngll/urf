@@ -102,7 +102,7 @@ impl Final {
     }
 
     /// Convert a raw P/F bit (e.g. from an incoming frame) to Final.
-    pub fn from_bit(set: bool) -> Self {
+    pub(crate) fn from_bit(set: bool) -> Self {
         if set { Self::Final } else { Self::NotFinal }
     }
 }
@@ -129,7 +129,7 @@ impl PollFinal {
     }
 
     /// Build from a raw bool and command/response context.
-    pub fn from_bit(set: bool, cr: CommandResponse) -> Self {
+    pub(crate) fn from_bit(set: bool, cr: CommandResponse) -> Self {
         match cr {
             CommandResponse::Command | CommandResponse::OldVersion => {
                 Self::Poll(if set { Poll::Poll } else { Poll::NoPoll })
@@ -331,7 +331,7 @@ pub(crate) struct SControlMod128B0 {
 
 impl ControlField {
     /// Decode a single byte as a mod-8 control field.
-    pub fn decode_mod8(byte: u8, cr: CommandResponse) -> Result<Self, ControlDecodeError> {
+    pub(crate) fn decode_mod8(byte: u8, cr: CommandResponse) -> Result<Self, ControlDecodeError> {
         if byte & 0x01 == 0 {
             // I frame: bit 0 = 0.
             let ctl = IControlMod8::from_bits(byte);
@@ -425,7 +425,10 @@ impl ControlField {
     /// Decode two bytes as a mod-128 control field.
     ///
     /// U-frames are always 1 byte — use `decode_mod8` for those.
-    pub fn decode_mod128(bytes: [u8; 2], cr: CommandResponse) -> Result<Self, ControlDecodeError> {
+    pub(crate) fn decode_mod128(
+        bytes: [u8; 2],
+        cr: CommandResponse,
+    ) -> Result<Self, ControlDecodeError> {
         if bytes[0] & 0x01 == 0 {
             // I frame.
             let b0 = IControlMod128B0::from_bits(bytes[0]);

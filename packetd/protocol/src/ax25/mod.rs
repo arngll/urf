@@ -18,7 +18,7 @@ pub(crate) mod xid;
 mod proptest_connected;
 
 pub use frame::{
-    Addressed, CommandResponse, ControlDecodeError, ControlField, Error, Final, Frame, Modulus,
-    Path, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
+    Addressed, CommandResponse, ControlField, Error, Final, Frame, Modulus, Path, Pid, Poll,
+    PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };
 pub use state::Version;

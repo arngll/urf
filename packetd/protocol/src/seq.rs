@@ -36,7 +36,7 @@ impl Modulo for Mod8 {
 
 /// Modulo 256: NET/ROM's, the whole of a byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Mod256;
+pub(crate) struct Mod256;
 
 impl Modulo for Mod256 {
     fn count(self) -> u16 {

@@ -49,10 +49,10 @@ use super::header::NodeAddress;
 use super::inp3::{Rif, Rip, RipOption, TargetTime};
 
 /// Routes kept per destination, NET/ROM and INP3 each.
-pub const ROUTES_PER_DESTINATION: usize = 3;
+pub(crate) const ROUTES_PER_DESTINATION: usize = 3;
 
 /// Hops at or beyond which an INP3 route is negative (LinBPQ sends 31).
-pub const INP3_HOPS_NEGATIVE: u8 = 31;
+pub(crate) const INP3_HOPS_NEGATIVE: u8 = 31;
 
 /// A NODES broadcast entry: destination, alias, next hop, quality.
 const ENTRY_LEN: usize = 21;

@@ -144,7 +144,7 @@ pub enum KeyId {
 
 /// A secured frame's message integrity code.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Mic {
+pub(crate) struct Mic {
     len: MicLen,
     octets: [u8; 16],
 }
@@ -152,7 +152,7 @@ pub struct Mic {
 impl Mic {
     /// A MIC of `len` octets, all zero: what a frame holds until it is
     /// sealed.
-    pub fn unsealed(len: MicLen) -> Self {
+    pub(crate) fn unsealed(len: MicLen) -> Self {
         Self {
             len,
             octets: [0; 16],
@@ -160,7 +160,7 @@ impl Mic {
     }
 
     /// The MIC `octets` are, when there are 4, 8, 12 or 16 of them.
-    pub fn from_octets(octets: &[u8]) -> Option<Self> {
+    pub(crate) fn from_octets(octets: &[u8]) -> Option<Self> {
         let len = match octets.len() {
             4 => MicLen::Octets4,
             8 => MicLen::Octets8,

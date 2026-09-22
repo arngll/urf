@@ -113,7 +113,7 @@ pub enum Error {
 
 /// Parameters extracted from an XID frame's info field.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct XidParams {
+pub(crate) struct XidParams {
     /// Classes of Procedures (PI 0x02), raw 2-byte bitmap.
     pub(crate) classes: u16,
     /// HDLC Optional Functions (PI 0x03), raw 3-byte bitmap as u32.

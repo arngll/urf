@@ -43,7 +43,7 @@ pub struct TargetTime(u16);
 impl TargetTime {
     /// 600 s: nothing slower is sent, and a route this slow is
     /// negative.
-    pub const HORIZON: Self = Self(60_000);
+    pub(crate) const HORIZON: Self = Self(60_000);
 
     /// A time in 10 ms units, no further than the horizon.
     pub const fn new(ticks: u16) -> Self {
@@ -319,7 +319,7 @@ pub fn l3rtt() -> station::Id {
 pub const RTT_TTL: u8 = 2;
 
 /// The length of the text block.
-pub const RTT_LEN: usize = 236;
+pub(crate) const RTT_LEN: usize = 236;
 
 const VERSION: &[u8; 12] = b"LEVEL3_V2.1 ";
 

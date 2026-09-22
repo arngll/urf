@@ -44,7 +44,7 @@ pub fn compress(data: &[u8]) -> Option<Vec<u8>> {
 ///
 /// Returns the decompressed bytes, or an error if decompression fails,
 /// the stream is cut short, or the output exceeds `max_output` bytes.
-pub fn decompress(data: &[u8], max_output: usize) -> Result<Vec<u8>, Error> {
+pub(crate) fn decompress(data: &[u8], max_output: usize) -> Result<Vec<u8>, Error> {
     // The output grows a piece at a time and stops one byte past the
     // bound, so a stream that would inflate past it is stopped there
     // rather than held in full and measured.  Inflating by hand, with

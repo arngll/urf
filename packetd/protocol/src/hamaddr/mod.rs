@@ -6,7 +6,6 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
-pub mod ham_addr;
-pub mod ham_char;
+pub(crate) mod ham_addr;
+pub(crate) mod ham_char;
 pub use ham_addr::{HamAddr, Kind};
-pub use ham_char::{Chunk, HamChar};

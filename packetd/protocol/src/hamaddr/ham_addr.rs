@@ -76,7 +76,7 @@ impl HamAddr {
     pub const BROADCAST: Self = Self([0xFF, 0xFF, 0, 0, 0, 0, 0, 0]);
 
     /// Construct from four u16 chunks (big-endian).
-    pub fn from_chunks(chunks: [u16; 4]) -> Self {
+    pub(crate) fn from_chunks(chunks: [u16; 4]) -> Self {
         let mut bytes = [0u8; 8];
         for (i, &c) in chunks.iter().enumerate() {
             let be = c.to_be_bytes();

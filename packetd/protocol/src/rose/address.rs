@@ -29,6 +29,7 @@ pub enum ParseError {
 
 impl RoseAddress {
     /// The null address (all zeros).
+    #[cfg(test)]
     pub const NULL: Self = Self([0; 5]);
 
     /// Parse from a 10-character decimal string (with optional hyphen
@@ -58,7 +59,7 @@ impl RoseAddress {
     }
 
     /// The five BCD bytes off the wire, every nibble a digit.
-    pub fn from_bytes(bytes: [u8; 5]) -> Result<Self, ParseError> {
+    pub(crate) fn from_bytes(bytes: [u8; 5]) -> Result<Self, ParseError> {
         for byte in bytes {
             for nibble in [byte >> 4, byte & 0x0F] {
                 if nibble > 9 {

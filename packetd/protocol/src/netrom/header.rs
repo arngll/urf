@@ -201,7 +201,7 @@ impl Family {
         id: 0x00,
     };
     /// Xnet's NET/ROM record route.
-    pub const NRR: Self = Self {
+    pub(crate) const NRR: Self = Self {
         family: 0x00,
         id: 0x01,
     };
@@ -408,8 +408,6 @@ pub struct ConnectRequestInfo {
 }
 
 impl ConnectRequestInfo {
-    pub const LEN: usize = 15;
-
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         let too_short = || Error::TooShort(bytes.len());
         let (&window, rest) = bytes.split_first().ok_or_else(too_short)?;
@@ -433,7 +431,7 @@ impl ConnectRequestInfo {
 
 /// The information of a connect acknowledgment: the window accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConnectAckInfo {
+pub(crate) struct ConnectAckInfo {
     pub window: u8,
 }
 

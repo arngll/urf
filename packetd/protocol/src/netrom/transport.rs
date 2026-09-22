@@ -77,7 +77,7 @@ impl fmt::Display for CircuitId {
 /// Names circuits, each unlike the last: the index goes round, the id
 /// goes round skipping zero, which on the wire means no circuit.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Allocator {
+pub(crate) struct Allocator {
     next_index: u8,
     next_id: u8,
 }

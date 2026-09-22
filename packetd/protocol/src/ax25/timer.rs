@@ -8,7 +8,7 @@
 //! estimator was written for that and never fed a sample, and ran the
 //! configured T1 doubled (ukza-1nl.9); adapting it is ukza-1nl.10.
 //!
-//! NET/ROM transport keeps its own estimator, [`JacobsonKarels`],
+//! NET/ROM transport keeps its own estimator, `JacobsonKarels`,
 //! which is fed.
 
 use std::num::NonZeroU32;
@@ -16,7 +16,7 @@ use std::time::Duration;
 
 /// How long a link waits: T1, and a question's own time.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Timing {
+pub(crate) struct Timing {
     /// T1, floored by the channel.
     t1: Duration,
     /// The link's speed, for timing a frame that is not the longest
@@ -70,7 +70,7 @@ impl Timing {
 /// simple EWMA; the RTO is capped at `max_rto`.  The circuit backs it
 /// off on retry.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JacobsonKarels {
+pub(crate) struct JacobsonKarels {
     /// Smoothed RTT in microseconds.
     srtt_us: u64,
     /// RTT variance in microseconds.
@@ -135,6 +135,7 @@ impl JacobsonKarels {
     }
 
     /// Current smoothed RTT.
+    #[cfg(test)]
     pub fn srtt(&self) -> Duration {
         Duration::from_micros(self.srtt_us)
     }

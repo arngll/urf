@@ -16,14 +16,14 @@ const BASE_SQUARED: u16 = BASE * BASE;
 
 /// A single character from the ARNCE base-40 character set (index 0–39).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct HamChar(u8);
+pub(crate) struct HamChar(u8);
 
 impl HamChar {
     /// Null character (padding).
-    pub const NUL: Self = Self(0);
+    pub(crate) const NUL: Self = Self(0);
 
     /// Escape character (reserved for future extensions).
-    pub const ESC: Self = Self(39);
+    pub(crate) const ESC: Self = Self(39);
 
     /// Decode an ASCII byte into an ARNCE character.
     pub const fn from_ascii(b: u8) -> Option<Self> {
@@ -86,15 +86,16 @@ impl fmt::Display for HamChar {
 /// Valid values: `0x0000` (all-NUL) or `0x0640..=0xF9FF`, with NUL
 /// only at the end.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Chunk(pub(crate) [HamChar; 3]);
+pub(crate) struct Chunk(pub(crate) [HamChar; 3]);
 
 /// Error returned when a `u16` is not a valid ARNCE chunk.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid ARNCE chunk value")]
-pub struct InvalidChunk;
+pub(crate) struct InvalidChunk;
 
 impl Chunk {
     /// The number of significant (non-NUL) characters in this chunk.
+    #[cfg(test)]
     pub const fn len(&self) -> usize {
         if self.0[0].is_nul() {
             0
@@ -108,6 +109,7 @@ impl Chunk {
     }
 
     /// True if all three characters are NUL.
+    #[cfg(test)]
     pub const fn is_empty(&self) -> bool {
         self.0[0].is_nul()
     }

@@ -24,7 +24,7 @@ use bytes::Bytes;
 
 /// How a link handles out-of-sequence I-frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RejectMode {
+pub(crate) enum RejectMode {
     /// Implicit reject: REJ on sequence error (v2.0 default).
     Rej,
     /// Selective reject: SREJ for specific missing frames (v2.2 option).
@@ -420,7 +420,7 @@ impl NegotiatedParams {
     /// node it exchanges NET/ROM with (ukza-7fy.23).  A lost XID costs
     /// the capability, not the call: the connection is still made, at
     /// modulo 8.
-    pub const DEFAULT_XID_MAX_RETRIES: u8 = 1;
+    pub(crate) const DEFAULT_XID_MAX_RETRIES: u8 = 1;
 
     /// The most information one frame may hold under these
     /// parameters, which is what a UI frame on the port keeps to as
@@ -465,7 +465,7 @@ impl NegotiatedParams {
         }
     }
 
-    /// Create a fresh [`Windows`] pair matching these parameters.
+    /// Create a fresh `Windows` pair matching these parameters.
     /// The same parameters with compression agreed or not, as XID
     /// would leave them; for tests of what sits above the link.
     pub fn with_compression(mut self, compression: bool) -> Self {
@@ -539,10 +539,10 @@ pub struct Asking<M: Asked> {
 }
 
 /// SABM sent, awaiting UA or DM: modulo 8 when it comes up.
-pub type SabmSent = Asking<Sabm>;
+pub(crate) type SabmSent = Asking<Sabm>;
 
 /// SABME sent, awaiting UA or DM: modulo 128 when it comes up.
-pub type SabmeSent = Asking<Sabme>;
+pub(crate) type SabmeSent = Asking<Sabme>;
 
 /// State 2: DISC sent, awaiting UA or DM.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -556,7 +556,7 @@ pub struct AwaitingRelease {
 /// Determines frame generation behavior: which directions can
 /// send data and what supervisory responses are produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FlowState {
+pub(crate) enum FlowState {
     /// Normal operation — both directions open.
     Ready,
     /// Our receiver is full, we sent RNR.  We owe the peer an RR
@@ -623,7 +623,7 @@ impl FlowState {
 /// only states either can be non-empty in.  Boxed there, so a state
 /// that is consumed and produced moves one word.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Windows {
+pub(crate) struct Windows {
     /// Receive-side resequencing buffer for I-frames.
     pub(crate) rx: super::recv_window::ReceiveWindow,
     /// Transmit window — pending I-frame ring buffer + output queue.
@@ -1908,7 +1908,7 @@ impl Disconnected {
 /// Which of the two it is decides what a UA back from the peer means,
 /// so the caller holds one or the other and never a modulus it could
 /// mistake.
-pub enum ConnectRequestResult {
+pub(crate) enum ConnectRequestResult {
     /// XID sent: what the peer answers decides which of the other two
     /// follows, and nothing is committed to until it does.
     Xid(XidSent, Effects),
@@ -2148,7 +2148,7 @@ impl XidSent {
 }
 
 /// Result of T1 expiry with an XID out.
-pub enum XidSentT1Result {
+pub(crate) enum XidSentT1Result {
     /// Retry: the same XID again.
     Retry(XidSent, Effects),
     /// Enough asking: the connection is made with what is left.

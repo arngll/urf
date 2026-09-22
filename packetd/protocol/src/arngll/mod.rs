@@ -10,4 +10,4 @@ pub mod counter;
 pub mod frame;
 pub mod relay;
 pub mod security;
-pub use frame::{Direction, Error, FrameInfo, FrameType, KeyId, Mic, MicLen, NetworkId, Security};
+pub use frame::{Direction, Error, FrameInfo, FrameType, KeyId, MicLen, NetworkId, Security};
