@@ -109,3 +109,8 @@ of a kind this workspace has done twice, and every reason APRS was
 hard to place in noded (usrv-6so.98 on digipeating, the refused
 sections, the integrations queueing up) is a reason it is not an
 application.  The owner decides; this document records the case.
+
+## Decision
+
+On 2026-09-22 the owner ruled for the daemon; the plan is
+[service-daemons](/docs/design/service-daemons.md).

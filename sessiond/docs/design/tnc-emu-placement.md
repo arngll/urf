@@ -13,8 +13,10 @@ nix), a sans-IO TNC2 command-mode state machine (`tnc2.rs`: MYCALL,
 CONNECT, DISCONNECT, CONVERS, TRANS, STREAMSW, MONITOR, and so on) and
 a server (`server.rs`) that owns the PTY, feeds bytes to the state
 machine and dispatches its actions.  The usrv daemon spawns one per
-`tnc_emu_port` block from its config, handing it the engine
-`Connector`.
+`tnc_emu_port` block from its config, handing it the engine's
+address; each emulator attaches to the engine on its own, listening
+at its MYCALL and dialing from it, and attaches again when MYCALL
+changes.
 
 What it needs from the outside is exactly what a terminal needs: to
 place a call (`connector.connect(Endpoint)`), to send and receive on
@@ -95,3 +97,8 @@ PTYs, reading `tnc_emu_port` from the shared config with its owner set
 to it.  Build the listen half there, not in usrv.  If APRS stays in
 noded, the emulator can stay in usrv without harm; the split is worth
 making as a pattern, not for the emulator alone.  The owner decides.
+
+## Decision
+
+On 2026-09-22 the owner ruled for the daemon; the plan is
+[service-daemons](/docs/design/service-daemons.md).

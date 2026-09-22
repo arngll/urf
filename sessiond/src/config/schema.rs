@@ -296,15 +296,6 @@ static TLS_FILES: Section = Section {
     ],
 };
 
-static MQTT: Section = Section {
-    name: "mqtt",
-    keys: &[
-        key("address", Type::Addresses(&PEER_ADDRESS)),
-        key("user", Type::Value),
-        key("password", Type::Value),
-    ],
-};
-
 static ISP: Section = Section {
     name: "isp",
     keys: &[
@@ -581,7 +572,7 @@ static SPAWN: Section = Section {
 
 /// The services a station may offer, so that one written at the top
 /// level can be reported as belonging under `services`.
-const SERVICE_KEYS: [Key; 16] = [
+const SERVICE_KEYS: [Key; 15] = [
     owned(key("telnet", Type::Block(&TELNET)), Owner::Node),
     owned(key("ssh", Type::Block(&SSH)), Owner::Node),
     owned(key("http", Type::Block(&HTTP)), Owner::Node),
@@ -593,7 +584,6 @@ const SERVICE_KEYS: [Key; 16] = [
     owned(key("convers", Type::Block(&CONVERS)), Owner::Node),
     owned(key("aprs", Type::Block(&APRS)), Owner::Node),
     owned(key("upnp", Type::Block(&UPNP)), Owner::Node),
-    owned(key("mqtt", Type::Block(&MQTT)), Owner::Node),
     owned(key("bbs", Type::Block(&SERVICES_MAIL)), Owner::Node),
     owned(key("relay", Type::Block(&RELAY)), Owner::Node),
     owned(with("spawn", Type::Blocks(&SPAWN), values(1)), Owner::Node),
@@ -1390,13 +1380,6 @@ tnc {
     }
 
     #[test]
-    fn mqtt_is_a_service() {
-        let err = report("mqtt { address tcp \"x\" 1883 }").expect("mqtt is a service");
-        assert!(err.contains("unknown key \"mqtt\" at the top level"), "{err}");
-        assert_eq!(report("services { mqtt { address tcp \"x\" 1883 } }"), None);
-    }
-
-    #[test]
     fn upnp_is_a_service() {
         let err = report("upnp { enabled #true }").expect("upnp is a service");
         assert!(err.contains("unknown key \"upnp\""), "{err}");
@@ -1684,21 +1667,6 @@ services {
         assert_eq!(
             err.lines().last().unwrap().trim(),
             "line 1: unknown address kind \"unix\" in services > aprs > igate; a igate address is tcp"
-        );
-    }
-
-    #[test]
-    fn the_mqtt_broker_is_an_address_tcp() {
-        assert_eq!(
-            report("services { mqtt { address tcp \"mqtt.example.net\" 1883; user \"u\" } }"),
-            None
-        );
-        let err = report("services { mqtt { host \"x\"; port 1883 } }").expect("host and port");
-        assert!(err.contains("unknown key \"host\" in services > mqtt"), "{err}");
-        let err = report("services { mqtt { address unix \"/x\" } }").expect("not a peer");
-        assert_eq!(
-            err.lines().last().unwrap().trim(),
-            "line 1: unknown address kind \"unix\" in services > mqtt; a mqtt address is tcp"
         );
     }
 

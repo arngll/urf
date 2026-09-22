@@ -152,9 +152,6 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
         }
         out.push(format!("isp: {}", parts.join(", ")));
     }
-    if let Some(mqtt) = sc.mqtt() {
-        out.push(format!("mqtt: {}:{}", mqtt.host, mqtt.port));
-    }
     for tnc in sc.tnc_emu.iter().filter(|t| t.enabled) {
         out.push(format!(
             "tnc_emu: {} on {} (streams {})",
@@ -252,7 +249,6 @@ services {
     }
     node { address netrom "LEM" quality=200 }
     upnp {}
-    mqtt { address tcp "mqtt.example.net" 1883 }
     telnet { address tcp "127.0.0.1" 8010; address tcp "::1" 8010 }
     ssh { address tcp "*" 8022 }
     http { address tcp "*" 8080 }
@@ -317,7 +313,6 @@ isp {
                 "spawn WX: /usr/local/bin/wx --raw, answers at N7LEM-4",
                 "aprs: N7LEM-9, APRS-IS at noam.aprs2.net:14580",
                 "isp: smtp smtp.example.net:587 (starttls), pop3 pop.example.net:995 (tls)",
-                "mqtt: mqtt.example.net:1883",
                 "upnp: on",
             ]
         );

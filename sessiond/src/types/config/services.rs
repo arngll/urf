@@ -312,8 +312,6 @@ pub struct ServicesConfig {
     pub aprs: Option<super::AprsStationConfig>,
     /// Map the configured listeners through the router by UPnP.
     pub upnp: Option<super::UpnpConfig>,
-    /// The MQTT bridge, publishing what the station hears to a broker.
-    pub mqtt: Option<super::MqttConfig>,
     /// Telnet service.
     pub telnet: Option<TelnetConfig>,
     /// SSH service.
@@ -419,7 +417,6 @@ mod tests {
             heard: None,
             aprs: None,
             upnp: None,
-            mqtt: None,
             telnet: Some(TelnetConfig { tcp: Bindings::one(tcp()), transmit: Transmit::default() }),
             ssh: Some(SshConfig {
                 tcp: Bindings::one(tcp()),

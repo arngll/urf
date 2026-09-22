@@ -574,11 +574,6 @@ impl Config {
         self.services.as_ref()?.bbs.as_ref()
     }
 
-    /// The MQTT bridge, when the station runs one.
-    pub fn mqtt(&self) -> Option<&config::MqttConfig> {
-        self.services.as_ref()?.mqtt.as_ref()
-    }
-
     /// The APRS service, when the station runs one.
     pub fn aprs(&self) -> Option<&config::AprsStationConfig> {
         self.services.as_ref()?.aprs.as_ref()

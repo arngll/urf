@@ -196,7 +196,7 @@ value parsing, apply the binary's own foreign-section rejection, and
 then either print one line per thing that would run (the identity,
 the engine, each listener with its bindings, each service with the
 addresses it answers at, each forwarding partner with its protocol
-and route, APRS, ISP, MQTT, the TNC emulators, UPnP) and exit 0, or
+and route, APRS, ISP, the TNC emulators, UPnP) and exit 0, or
 print the errors and exit 1.  Nothing is bound, spawned or attached.
 The flag and the path may come in either order; the path defaults as
 it does when booting.  `config::summary::summary` renders the lines
@@ -238,8 +238,9 @@ presence is what turns it on) and mail (usrv-88x: one `services {
 mail { … } }` block holds the BBS's settings, its forwarding
 partners, where it answers and its listeners; the top-level `mail`
 section and the flat `smtp`/`pop3`/`nntp`/`imap`/`ftp` spellings
-are gone) and the MQTT bridge (usrv-36t, `host` and `port` required)
-are services.  `isp` stays at the top level: it is a gateway between
+are gone) are services.  The MQTT bridge (usrv-36t) left for ukza on
+2026-09-22 ([service-daemons](service-daemons.md)).  `isp` stays at
+the top level: it is a gateway between
 the BBS and Internet mail providers, not something the station
 offers (Dan, 2026-09-15).
 

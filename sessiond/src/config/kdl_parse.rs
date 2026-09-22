@@ -24,7 +24,7 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 use crate::types::config;
 use crate::types::config::{
     AprsPathAlias, ChatLinkConfig, FbbFilterConfig, FilterResult, ForwardRemoteConfig, ForwardVia,
-    IspConfig, LifetimeOverride, MailConfig, MqttConfig, Passcode, RelayConfig,
+    IspConfig, LifetimeOverride, MailConfig, Passcode, RelayConfig,
 };
 use crate::types::message;
 use crate::types::netrom;
@@ -1158,14 +1158,6 @@ fn parse_lifetime_override_list(
     dash_items(doc, key).filter_map(|n| n.children().map(parse_lifetime_override)).collect()
 }
 
-fn parse_mqtt_config(doc: &KdlDocument) -> Result<MqttConfig, ConfigError> {
-    let (host, port) = parse_peer(doc, "services.mqtt.address")?;
-    let mut cfg = MqttConfig { host, port, ..MqttConfig::default() };
-    set_str!(doc, cfg, user);
-    set_str!(doc, cfg, password);
-    Ok(cfg)
-}
-
 fn parse_peer(doc: &KdlDocument, missing: &str) -> Result<(String, u16), ConfigError> {
     let (_, node) = addresses(doc)
         .find(|(kind, _)| *kind == "tcp")
@@ -1331,9 +1323,6 @@ fn parse_services(
     }
     if kdl_children(doc, "upnp").is_some() {
         svc.upnp = Some(config::UpnpConfig {});
-    }
-    if let Some(d) = kdl_children(doc, "mqtt") {
-        svc.mqtt = Some(parse_mqtt_config(d)?);
     }
     Ok(svc)
 }
@@ -1645,40 +1634,6 @@ station {
             }
         );
         assert_eq!(cfg.storage.sqlite_data_dir, std::path::Path::new("/var/lib/noded"));
-    }
-
-    #[test]
-    fn the_mqtt_broker_is_an_address() {
-        let cfg = accept(
-            r#"
-station {
-    id "N7LEM"
-}
-services {
-    mqtt {
-        address tcp "mqtt.example.net" 1883
-        user "node"
-    }
-}
-"#,
-        );
-        assert_eq!(
-            cfg.mqtt(),
-            Some(&config::MqttConfig {
-                host: "mqtt.example.net".into(),
-                port: 1883,
-                user: "node".into(),
-                password: String::new(),
-            })
-        );
-        assert_eq!(
-            value_error("services { mqtt { user \"node\" } }"),
-            "missing services.mqtt.address"
-        );
-        assert_eq!(
-            value_error("services { mqtt { address tcp \"mqtt.example.net\" 70000 } }"),
-            "address tcp = \"70000\": expected an integer from 0 to 65535"
-        );
     }
 
     #[test]

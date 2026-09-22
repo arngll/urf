@@ -322,15 +322,6 @@ impl ForwardRemoteConfig {
     }
 }
 
-/// MQTT configuration.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MqttConfig {
-    pub host: String,
-    pub port: u16,
-    pub user: String,
-    pub password: String,
-}
-
 // ---------------------------------------------------------------------------
 // Identity
 // ---------------------------------------------------------------------------

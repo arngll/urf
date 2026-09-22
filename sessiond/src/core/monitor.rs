@@ -3,7 +3,7 @@
 //! AX.25 monitor frame decoder.
 //!
 //! Decodes raw AX.25 frames into human-readable text for display by
-//! the AGW monitor, MQTT, and web UI.
+//! the AGW monitor and web UI.
 
 use std::fmt::Write;
 
@@ -13,7 +13,7 @@ use jiff::Timestamp;
 
 use crate::core::events::Direction;
 
-/// A raw frame captured for monitoring (AGW raw/decoded monitor, MQTT bridge).
+/// A raw frame captured for monitoring (AGW raw/decoded monitor).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonitorFrame {
     /// The port the frame was sent or received on, by name.

@@ -27,7 +27,6 @@ pub mod http;
 pub mod imap;
 pub mod isp;
 pub mod mail_admin;
-pub mod mqtt;
 pub mod nntp;
 pub mod node;
 pub mod pop3;

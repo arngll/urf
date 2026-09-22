@@ -253,7 +253,7 @@ One block per emulated TNC.
 | `tnc_emu_port.enabled` | bool | `#true` | `#false` keeps the block but does not start it. |
 | `tnc_emu_port.pty_path` | path | required | The PTY to present the TNC on. |
 | `tnc_emu_port.streams` | integer 1–26 | `1` | How many channels the TNC offers. |
-| `tnc_emu_port.id` | station ID | required | The station ID the emulated TNC identifies as. |
+| `tnc_emu_port.id` | station ID | required | The station ID the emulated TNC identifies as, and answers calls to; `MYCALL` at the TNC changes both. |
 
 ## `services` (noded)
 
@@ -273,7 +273,6 @@ read the same way when `services` does not also have it.
 | `services.convers` | block | The CONVERS conference. |
 | `services.aprs` | block | The APRS digipeater and IGate. |
 | `services.upnp` | block | Map the configured listeners through the router by UPnP; the block is empty. |
-| `services.mqtt` | block | Publish what the station hears to an MQTT broker. |
 | `services.bbs` | block | The BBS: its settings, where it answers, and its listeners. |
 | `services.relay` | block | The FBB relay port. |
 | `services.spawn` | blocks | `spawn "NAME" { … }`, an external command offered as a service. |
@@ -479,14 +478,6 @@ The APRS digipeater and IGate; `id` is required.
 | `services.aprs.digipeat` | block | none | Digipeat these path aliases. |
 | `services.aprs.digipeat.trace` | alias, `hops=` | none | A traced alias, such as `"WIDE" hops=7`; repeats. |
 | `services.aprs.digipeat.flood` | alias, `hops=` | none | A flooded alias; repeats. |
-
-### `services.mqtt`
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `services.mqtt.address` | `tcp "host" port` | required | The broker. |
-| `services.mqtt.user` | string | `""` | The user name. |
-| `services.mqtt.password` | string | `""` | The password. |
 
 ### `services.relay`
 

@@ -83,7 +83,7 @@ what order the split happens, and which interfaces connect the two.
   the application.
 * Neither the telnet nor the SSH server touches the monitor;
   `monitor_log`/`monitor_tx` consumers are all in the application
-  (node commands, HTTP pages, MQTT).
+  (node commands, HTTP pages).
 * Auth splits bimodally: the mail-protocol servers (SMTP, POP3,
   IMAP, NNTP, FTP) call exactly `AuthService::verify_password` and
   nothing else; everything else on `AuthService` is login/identity.
@@ -101,7 +101,7 @@ what order the split happens, and which interfaces connect the two.
 | `core/transport.rs` (`Connector` → gRPC client to ukza) | SMTP/POP3/IMAP/NNTP/FTP/finger/relay servers |
 | `protocol/transport.rs` (`Adapter`) | webmail, mail_admin, webconfig, HTTP pages |
 | `apps/tty.rs` wholesale (incl. `TtyIo`) | `serve.rs` accept loops, `TlsState` for mail servers |
-| `apps/telnet/` (server, login flow, codec, IAC) | monitor distribution (node commands, HTTP, MQTT) |
+| `apps/telnet/` (server, login flow, codec, IAC) | monitor distribution (node commands, HTTP) |
 | `apps/ssh/` server (SFTP forwards to the app) | APRS, ISP gateway |
 | local session-creation interface (new) | chat engine (service task) |
 | `apps/radio/`, `apps/session_router.rs` | `apps/http/terminal.rs` + `ws_io.rs` (connect to the daemon) |
@@ -159,7 +159,8 @@ same door the web terminal uses.
 
 **Monitor stays put, then moves source** (owner: right, lower
 priority).  Distribution (`monitor_tx`, ring buffer, node MONITOR
-command, HTTP page, MQTT) stays application-side now.  When ukza's
+command, HTTP page) stays application-side now; the MQTT publisher
+left for ukza on 2026-09-22 ([service-daemons](service-daemons.md)).  When ukza's
 interface reports heard-station/monitor events (ukza-7fy), the
 daemon becomes the source and the application subscribes like any
 consumer.  Done 2026-09-06: the attachment
