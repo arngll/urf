@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT
+
+//! What the live tests share, across ukza and the stations built on
+//! it: a child process that dies with the test and keeps what it
+//! said, ports nothing else holds, a log directory that survives a
+//! failure when asked, a telnet client that shows the whole
+//! conversation, and the ukza processes a station test stands up.
+//!
+//! A test spawns processes and asks them questions; what this crate
+//! holds is the asking, so each suite says only what it is testing.
+
+pub mod logs;
+pub mod ports;
+pub mod process;
+pub mod telnet;
+pub mod ukza;
+pub mod wait;
+
+pub use logs::{LogDir, log_dir, socket_at};
+pub use ports::free_ports;
+pub use process::{ChildGuard, plain, spawn, tail, write_file};
+pub use telnet::{Telnet, strip_telnet};
+pub use wait::{connect, wait_for_port, wait_for_socket};

@@ -3,14 +3,11 @@
 //! What the integration tests share: processes on the ether, ports,
 //! logs, and a client of the session interface.
 
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream, UdpSocket};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::net::TcpStream;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use protocol::ax25::{CommandResponse, ControlField, Frame, Modulus, UnnumberedKind};
@@ -20,122 +17,10 @@ use usession::sessions_client::SessionsClient;
 #[path = "../../src/dial.rs"]
 pub mod dial;
 
-/// A spawned child that is killed on drop, so a failing assertion
-/// never leaks a live process.
-pub struct ChildGuard(Child);
-
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
-        self.0.kill().ok();
-        self.0.wait().ok();
-    }
-}
-
-/// Where a test's processes log: gone with the test, unless
-/// `UKZA_TEST_LOGS` names a directory to keep the logs under, for
-/// reading a whole run after a failure the tail did not explain.
-pub struct LogDir {
-    path: PathBuf,
-    removed_with: Option<tempfile::TempDir>,
-}
-
-impl std::ops::Deref for LogDir {
-    type Target = Path;
-
-    fn deref(&self) -> &Path {
-        &self.path
-    }
-}
-
-/// A unix socket path under `dir`, checked against what a socket
-/// address can hold.
-///
-/// `sun_path` is 108 bytes.  A test that binds a socket in its log
-/// directory works from a temporary directory and stops working the
-/// moment `UKZA_TEST_LOGS` names a deep one: the bind fails, the
-/// daemon never answers, and the test times out saying nothing about
-/// why.  Said here instead.
-pub fn socket_at(dir: &Path, name: &str) -> PathBuf {
-    const SUN_PATH: usize = 108;
-    let path = dir.join(name);
-    assert!(
-        path.as_os_str().len() < SUN_PATH,
-        "{} is {} bytes and a socket address holds {}; \
-         UKZA_TEST_LOGS names somewhere too deep",
-        path.display(),
-        path.as_os_str().len(),
-        SUN_PATH - 1
-    );
-    path
-}
-
-pub fn log_dir() -> LogDir {
-    match std::env::var_os("UKZA_TEST_LOGS") {
-        Some(under) => {
-            let path = tempfile::Builder::new()
-                .prefix("ukza-")
-                .tempdir_in(under)
-                .unwrap()
-                .keep();
-            eprintln!("logs kept under {}", path.display());
-            LogDir {
-                path,
-                removed_with: None,
-            }
-        }
-        None => {
-            let dir = tempfile::tempdir().unwrap();
-            LogDir {
-                path: dir.path().to_owned(),
-                removed_with: Some(dir),
-            }
-        }
-    }
-}
-
-/// `N` distinct ports the test's processes may bind.
-///
-/// Not from the ephemeral range.  A port the kernel gives for
-/// `127.0.0.1:0` is free again as soon as this returns, and another
-/// test asking at the same moment is readily given the same one,
-/// which is an address in use at whichever process binds second --
-/// the flake that failed two ether tests in one run and passed on
-/// its own.  Each test is its own process under nextest, so the walk
-/// starts at the slice this process's id names, a slice wider than
-/// any test asks for, since two tests running at once have
-/// neighboring ids and neighboring walks would collide as readily
-/// as the ephemeral range does.  A port something else holds is
-/// stepped over, on UDP as well as TCP, a caller wanting either.
-///
-/// A port is not reserved, only found free a moment before it is
-/// named, so two walks that meet on one at the same instant still
-/// collide; what makes that rare is the spread.
-pub fn free_ports<const N: usize>() -> [u16; N] {
-    const FIRST: u32 = 20_000;
-    const AFTER: u32 = 60_000;
-    const SLICE: u32 = 32;
-    const TRIES: usize = 400;
-    static NEXT: OnceLock<AtomicU32> = OnceLock::new();
-    let next = NEXT.get_or_init(|| {
-        let slices = (AFTER - FIRST) / SLICE;
-        AtomicU32::new(std::process::id() % slices * SLICE)
-    });
-    let mut ports = [0u16; N];
-    for port in &mut ports {
-        let mut tried = 0;
-        *port = loop {
-            let candidate = (FIRST + next.fetch_add(1, Ordering::Relaxed) % (AFTER - FIRST)) as u16;
-            let tcp = TcpListener::bind(("127.0.0.1", candidate));
-            let udp = UdpSocket::bind(("127.0.0.1", candidate));
-            if tcp.is_ok() && udp.is_ok() {
-                break candidate;
-            }
-            tried += 1;
-            assert!(tried < TRIES, "no free port in {TRIES} tries from {FIRST}");
-        };
-    }
-    ports
-}
+pub use testkit::{
+    ChildGuard, LogDir, free_ports, log_dir, plain, socket_at, spawn, tail, wait_for_port,
+    wait_for_socket, write_file,
+};
 
 /// The frames one station saw, in the order they went by.
 pub async fn watch(sessions: &str) -> tokio::sync::mpsc::Receiver<usession::MonitoredFrame> {
@@ -183,89 +68,6 @@ pub fn unnumbered(seen: &[usession::MonitoredFrame]) -> std::vec::Vec<(Unnumbere
             _ => None,
         })
         .collect()
-}
-
-/// Wait until something answers on `port`.
-pub fn wait_for_port(what: &str, port: u16, timeout: Duration) {
-    let deadline = Instant::now() + timeout;
-    loop {
-        match TcpStream::connect(("127.0.0.1", port)) {
-            Ok(_) => return,
-            Err(e) if Instant::now() >= deadline => {
-                panic!("{what} is not listening on port {port} after {timeout:?}: {e}")
-            }
-            Err(_) => std::thread::sleep(Duration::from_millis(50)),
-        }
-    }
-}
-
-/// Wait until something answers at the socket `path`.
-pub fn wait_for_socket(what: &str, path: &Path, timeout: Duration) {
-    let deadline = Instant::now() + timeout;
-    loop {
-        match std::os::unix::net::UnixStream::connect(path) {
-            Ok(_) => return,
-            Err(e) if Instant::now() >= deadline => {
-                panic!(
-                    "{what} is not listening at {} after {timeout:?}: {e}",
-                    path.display()
-                )
-            }
-            Err(_) => std::thread::sleep(Duration::from_millis(50)),
-        }
-    }
-}
-
-pub fn write_file(dir: &Path, name: &str, contents: &str) -> PathBuf {
-    let path = dir.join(name);
-    std::fs::File::create(&path)
-        .unwrap()
-        .write_all(contents.as_bytes())
-        .unwrap();
-    path
-}
-
-/// Spawn a program with what it logs kept in `log`, so a failure can
-/// say what the program saw.
-pub fn spawn(program: &Path, args: &[&str], log: &Path) -> ChildGuard {
-    let out = std::fs::File::create(log).unwrap();
-    let err = out.try_clone().unwrap();
-    ChildGuard(
-        Command::new(program)
-            .args(args)
-            .env(
-                "RUST_LOG",
-                std::env::var("UKZA_TEST_LOG").unwrap_or_else(|_| "ukza=debug,ether=debug".into()),
-            )
-            .stdout(out)
-            .stderr(err)
-            .spawn()
-            .unwrap_or_else(|e| panic!("spawn {}: {e}", program.display())),
-    )
-}
-
-/// A log's text without the color codes the daemon writes.
-pub fn plain(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("\x1b[") {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        match rest.find('m') {
-            Some(end) => rest = &rest[end + 1..],
-            None => rest = "",
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The last lines of a program's log, for a failure to show.
-pub fn tail(log: &Path) -> String {
-    let text = std::fs::read_to_string(log).unwrap_or_default();
-    let lines: Vec<&str> = text.lines().collect();
-    let from = lines.len().saturating_sub(40);
-    lines[from..].join("\n")
 }
 
 /// A client of the session interface at `sessions`.  `connect` is

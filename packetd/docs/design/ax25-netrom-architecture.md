@@ -2205,6 +2205,13 @@ ukza's own `tests/` run two or three ukza against both, one per
 protocol (`ax25.rs`, `netrom.rs`, `inp3.rs`, `arngll.rs`,
 `rose.rs`), with nothing in the environment: the binaries are
 Cargo's, and the logs are kept under `UKZA_TEST_LOGS` when asked.
+What the tests share -- the child that dies with the test and
+keeps what it said, the ports nothing else holds, the log
+directory, a telnet client, and the ether, ukza and `call`
+fixtures a station test stands up -- is the `testkit` crate in
+this workspace, which usrv's live tests use by path as well, so
+the two stations' tests ask their processes questions the same
+way (ukza-1nl.64).
 `negotiate.rs` reads what two stations settle on off the wire
 through `Monitor`, which reports every frame in and out with its
 bytes: SABME, the UA, the XID each way and what it proposes, and the

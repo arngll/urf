@@ -1,5 +1,5 @@
 [workspace]
-members = ["protocol"]
+members = ["protocol", "testkit"]
 resolver = "2"
 
 [package]
@@ -47,6 +47,7 @@ jiff = { version = "0.2", default-features = false, features = ["std"] }
 [dev-dependencies]
 h2 = "0.4"
 tempfile = "3"
+testkit = { path = "testkit" }
 
 [build-dependencies]
 tonic-build = "0.12"
