@@ -9,17 +9,9 @@ export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 
 if [ $# -eq 0 ]; then set -- --workspace; fi
 cargo nextest run "$@" --cargo-message-format json \
-  --message-format libtest-json-plus 2>/dev/null | jq -s '
-  { errors: [.[] | select(.reason == "compiler-message") | .message
-        | select(.level == "warning" or .level == "error")
-        | (.spans[] | select(.is_primary)) as $primary
-        | {level, code: .code.code, message: .message,
-           file: $primary.file_name, line: $primary.line_start,
-           col: $primary.column_start,
-           src: ($primary.text[0].text // null),
-           fix: ([.children[] | (.spans // [])[]
-                  | .suggested_replacement // empty] | .[0] // null)}]
-      | unique,
+  --message-format libtest-json-plus 2>/dev/null | jq -L tools -s '
+  include "diagnostics";
+  { errors: diagnostics,
     tests: {
       passed:   [.[] | select(.type == "test" and .event == "ok")]      | length,
       failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,

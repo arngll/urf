@@ -16,22 +16,20 @@ src=${UKZA_SRC:-/home/cross/projects/ukza}
 }
 export UKZA_BIN="$src/target/debug"
 
-cargo nextest run --workspace --run-ignored only --test-threads 1 \
-  --cargo-message-format json --message-format libtest-json-plus 2>/dev/null | jq -s '
+live='binary(ukza) | binary(talk)'
+{
+  cargo nextest run --workspace --run-ignored only --test-threads 1 -E "$live" \
+    --cargo-message-format json --message-format libtest-json-plus 2>/dev/null
+  cargo nextest list --workspace --run-ignored only -E "not ($live)" 2>/dev/null \
+    | jq -R '{reason: "not_run", test: .}'
+} | jq -L tools -s '
+  include "diagnostics";
   { ukza: env.UKZA_BIN,
-    errors: [.[] | select(.reason == "compiler-message") | .message
-        | select(.level == "warning" or .level == "error")
-        | (.spans[] | select(.is_primary)) as $primary
-        | {level, code: .code.code, message: .message,
-           file: $primary.file_name, line: $primary.line_start,
-           col: $primary.column_start,
-           src: ($primary.text[0].text // null),
-           fix: ([.children[] | (.spans // [])[]
-                  | .suggested_replacement // empty] | .[0] // null)}]
-      | unique,
+    errors: diagnostics,
     tests: {
       passed:   [.[] | select(.type == "test" and .event == "ok")]      | length,
       failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,
+      not_run:  [.[] | select(.reason == "not_run") | .test],
       failures: [.[] | select(.type == "test" and .event == "failed")
                       | {name, exec_time, stdout}]}
   } | .tests.ran = (.tests.passed + .tests.failed)

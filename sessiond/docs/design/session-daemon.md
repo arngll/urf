@@ -324,9 +324,11 @@ station is acknowledged by its engine, which is the whole of ARNGLL
 at this interface.  These tests are `#[ignore]`d, and
 `tools/interop.sh` is what runs them: it builds ukza, points
 `UKZA_BIN` at the directory holding `ukza`, `ether` and `call`, and
-runs every ignored test in the workspace.  `verify-build.sh` reports
-the rest under `not_run`, so a clean report names what it does not
-cover (usrv-861).
+runs the ignored tests in the `ukza` and `talk` test binaries, the
+ones that stand a live ukza up; any other ignored test in the
+workspace it lists under `not_run` rather than running.
+`verify-build.sh` reports the ignored tests under `not_run` too, so a
+clean report names what it does not cover (usrv-861).
 
 ## Destination routing (done, 2026-09-04)
 

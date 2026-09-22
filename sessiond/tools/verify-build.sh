@@ -1,7 +1,7 @@
 #!/bin/sh
-# verify-build.sh — format, lint, document, test, doctest; emit a
-# single JSON report.  A broken doc link is a diagnostic like a clippy
-# warning.
+# verify-build.sh — format, lint, document, test, doctest, and check
+# for unused dependencies; emit a single JSON report.  A broken doc
+# link is a diagnostic like a clippy warning.
 # Exit 0 = clean, exit 2 = blocking issues found.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
@@ -17,23 +17,18 @@ trap 'rm -f "$build_log"' EXIT
 {
   cargo clippy -q --workspace --all-targets --message-format=json 2>/dev/null
   RUSTDOCFLAGS='-D warnings' cargo doc -q --no-deps --workspace --message-format=json 2>/dev/null
+  machete=$(cargo machete 2>&1)
+  jq -n -L tools --arg status "$?" --arg output "$machete" \
+    'include "diagnostics"; machete_record | .status |= tonumber'
   cargo nextest run --workspace --message-format libtest-json-plus 2>"$build_log"
   printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
     "$(tail -n 30 "$build_log" | jq -Rs .)"
   cargo test -q --doc --workspace >"$build_log" 2>&1
   printf '{"reason":"doctest","status":%d,"output":%s}\n' "$?" \
     "$(tail -n 30 "$build_log" | jq -Rs .)"
-} | jq -s '
-  { clippy: ([.[] | select(.reason == "compiler-message") | .message
-        | select(.level == "warning" or .level == "error")
-        | (.spans[] | select(.is_primary)) as $primary
-        | {level, code: .code.code, message: .message,
-           file: $primary.file_name, line: $primary.line_start,
-           col: $primary.column_start,
-           src: ($primary.text[0].text // null),
-           fix: ([.children[] | (.spans // [])[]
-                  | .suggested_replacement // empty] | .[0] // null)}]
-      | unique),
+} | jq -L tools -s '
+  include "diagnostics";
+  { clippy: diagnostics,
     tests: {
       passed:   [.[] | select(.type == "test" and .event == "ok")]      | length,
       failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,
@@ -43,6 +38,8 @@ trap 'rm -f "$build_log"' EXIT
                  | map({binary: .[0].binary, ignored: (map(.ignored) | max)})),
       failures: [.[] | select(.type == "test" and .event == "failed")
                       | {name, exec_time, stdout}]},
+    machete: ([.[] | select(.reason == "machete")] | first
+              | if .status == 0 then {status} else . end),
     nextest: ([.[] | select(.reason == "nextest")] | first
               | if .status == 0 then {status} else . end),
     doctest: ([.[] | select(.reason == "doctest")] | first
@@ -50,6 +47,6 @@ trap 'rm -f "$build_log"' EXIT
   } | .tests.ignored = ([.tests.not_run[].ignored] | add // 0)
     | .tests.total = (.tests.passed + .tests.failed + .tests.ignored)
     | .blocked = ((.clippy | length) > 0 or .tests.failed > 0
-                  or .nextest.status != 0 or .doctest.status != 0
-                  or .tests.total == 0)
+                  or .machete.status != 0 or .nextest.status != 0
+                  or .doctest.status != 0 or .tests.total == 0)
     | ., if .blocked then "" | halt_error(2) else empty end'
