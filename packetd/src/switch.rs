@@ -619,12 +619,6 @@ impl Handle {
         table.get(key).map(|entry| entry.tx.clone())
     }
 
-    /// Whether this station holds the link `key` names.
-    fn holds_link(&self, key: &LinkKey) -> bool {
-        let table = self.shared.links.read().unwrap_or_else(|e| e.into_inner());
-        table.contains_key(key)
-    }
-
     /// Insert a link entry into the routing table.
     #[cfg(test)]
     pub(crate) fn insert_link(&self, key: LinkKey, entry: LinkEntry) {
@@ -922,14 +916,15 @@ impl Handle {
         // the port its frames come in on.  Else on whichever port does.
         // Else for a link this station holds from the address, which
         // is how the answers to a call placed for an operator arrive.
+        let key = (*frame.src_id(), *frame.dst_id());
+        let mut link = None;
         let dst_port = if self.answers_to(port_id, frame.dst_id()) {
             Some(port_id)
         } else if let Some(&owner) = self.shared.id_to_port.get(frame.dst_id()) {
             Some(owner)
-        } else if self.holds_link(&(*frame.src_id(), *frame.dst_id())) {
-            Some(port_id)
         } else {
-            None
+            link = self.lookup_link(&key);
+            link.as_ref().map(|_| port_id)
         };
         let for_us = dst_port.is_some() && path_done;
 
@@ -949,8 +944,8 @@ impl Handle {
             && path_done
         {
             let mac = &self.shared.ports[&dp];
-            let key = (*frame.src_id(), *frame.dst_id());
-            self.dispatch_to_link(dp, mac, key, frame);
+            let link = link.or_else(|| self.lookup_link(&key));
+            self.dispatch_to_link(dp, mac, key, link, frame);
         }
     }
 
@@ -1122,6 +1117,7 @@ impl Handle {
         port_id: port::Id,
         mac: &port::Mac,
         key: LinkKey,
+        link: Option<Sender<protocol::ax25::Addressed>>,
         frame: protocol::ax25::Addressed,
     ) {
         // A UI frame belongs to no link.
@@ -1130,8 +1126,8 @@ impl Handle {
             return;
         }
 
-        // Fast path: existing link — read lock only, no allocation.
-        if let Some(tx) = self.lookup_link(&key) {
+        // Fast path: existing link, looked up once by the router.
+        if let Some(tx) = link {
             if let Err(e) = tx.try_send(frame) {
                 warn!(port = %mac.name(), error = %e, "link channel full or disconnected");
             }
