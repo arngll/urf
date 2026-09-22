@@ -47,14 +47,9 @@ impl Serving {
     }
 
     fn client(&self) -> Client {
-        let socket = self.socket.clone();
-        let channel = tonic::transport::Endpoint::from_static("http://unix.socket")
-            .connect_with_connector_lazy(tower::service_fn(move |_: tonic::transport::Uri| {
-                let socket = socket.clone();
-                async move {
-                    tokio::net::UnixStream::connect(socket).await.map(hyper_util::rt::TokioIo::new)
-                }
-            }));
+        let channel = crate::core::engine::dial(&crate::types::config::tnc::Address::Unix(
+            self.socket.clone(),
+        ));
         SessionsClient::new(channel)
     }
 }

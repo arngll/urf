@@ -203,7 +203,7 @@ between them:
    than queued: the listener's backlog bounds what waits, and the
    client bounds what it takes.  JNOS's equivalent is the console
    session table running out, which is a station-wide resource
-   rather than a setting; `at-once` is a deliberate difference.
+   rather than a setting; `at_once` is a deliberate difference.
 
 ### Who can answer
 
@@ -298,13 +298,16 @@ daemon {
 talk {
     address ax25 "KZ2X-4"
     address netrom "KZTALK" quality=200
-    at-once 2
+    at_once 2
+    operator {
+        address tcp "127.0.0.1" 9030
+    }
 }
 ```
 
 The addresses are the same kinds every listener takes, which is what
 makes talk reachable over AX.25 and NET/ROM alike — `ax25 ttycall`
-and the NET/ROM listener, in one list.  `at-once` is how many
+and the NET/ROM listener, in one list.  `at_once` is how many
 conversations it will hold; past that a caller is refused rather
 than queued.  The operators who may answer, the texts a caller sees
 while a call is offered and when it is refused, and how long it is

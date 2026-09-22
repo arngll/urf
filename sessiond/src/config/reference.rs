@@ -9,22 +9,29 @@ pub fn examples(tag: &str) -> Vec<String> {
 }
 
 pub fn fenced(markdown: &str, tag: &str) -> Vec<String> {
+    tagged(markdown)
+        .into_iter()
+        .filter(|(fence, _)| tag.is_empty() || fence == tag)
+        .map(|(_, block)| block)
+        .collect()
+}
+
+pub fn tagged(markdown: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    let mut open: Option<String> = None;
+    let mut open: Option<(String, String)> = None;
     for line in markdown.lines() {
         match &mut open {
-            Some(block) if line == "```" => {
-                out.push(std::mem::take(block));
-                open = None;
+            Some(_) if line == "```" => {
+                out.extend(open.take());
             }
-            Some(block) => {
+            Some((_, block)) => {
                 block.push_str(line);
                 block.push('\n');
             }
             None => {
                 let mut info = line.strip_prefix("```").unwrap_or("").split_whitespace();
-                if info.next() == Some("kdl") && (tag.is_empty() || info.next() == Some(tag)) {
-                    open = Some(String::new());
+                if info.next() == Some("kdl") {
+                    open = Some((info.next().unwrap_or("").to_owned(), String::new()));
                 }
             }
         }
@@ -37,10 +44,15 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::config::{parse_kdl_station_config, schema};
+    use crate::config::{parse_kdl_station_config, parse_kdl_ttylinkd_config, schema};
 
     fn documented() -> BTreeSet<String> {
-        let roots: BTreeSet<&str> = schema::STATION.keys.iter().map(|k| k.name).collect();
+        let roots: BTreeSet<&str> = schema::STATION
+            .keys
+            .iter()
+            .chain(schema::TTYLINKD.keys.iter())
+            .map(|k| k.name)
+            .collect();
         let mut out = BTreeSet::new();
         let mut fenced = false;
         for line in REFERENCE.lines() {
@@ -76,26 +88,37 @@ mod tests {
 
     #[test]
     fn every_example_in_the_reference_is_accepted() {
-        let examples = examples("");
-        assert_eq!(examples.len(), 5);
-        for example in examples {
-            if let Err(e) = parse_kdl_station_config(&whole(&example)) {
+        let examples = tagged(REFERENCE);
+        assert_eq!(examples.len(), 6);
+        for (tag, example) in examples {
+            let accepted = if tag == "ttylinkd" {
+                parse_kdl_ttylinkd_config(&example).map(|_| ())
+            } else {
+                parse_kdl_station_config(&whole(&example)).map(|_| ())
+            };
+            if let Err(e) = accepted {
                 panic!("{e}\n{example}");
             }
         }
+    }
+
+    fn accepted() -> Vec<String> {
+        let mut keys = schema::inventory();
+        keys.extend(schema::inventory_of(&schema::TTYLINKD));
+        keys
     }
 
     #[test]
     fn every_key_the_schema_accepts_is_documented() {
         let documented = documented();
         let missing: Vec<String> =
-            schema::inventory().into_iter().filter(|p| !documented.contains(p)).collect();
+            accepted().into_iter().filter(|p| !documented.contains(p)).collect();
         assert_eq!(missing, Vec::<String>::new());
     }
 
     #[test]
     fn every_key_the_reference_names_is_accepted() {
-        let inventory: BTreeSet<String> = schema::inventory().into_iter().collect();
+        let inventory: BTreeSet<String> = accepted().into_iter().collect();
         let unknown: Vec<String> = documented()
             .into_iter()
             .filter(|p| p.contains('.') && !inventory.contains(p))

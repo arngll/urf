@@ -163,6 +163,34 @@ impl Listeners {
         Self { ax25, netrom, whatever_else: true, telnet: Vec::new(), ssh: Vec::new() }
     }
 
+    pub fn at(addresses: &[config::services::Address]) -> Self {
+        let mut ax25: BTreeMap<station::Id, config::services::Ports> = BTreeMap::new();
+        let mut aliases = Vec::new();
+        for address in addresses {
+            match address {
+                config::services::Address::Ax25 { id, ports } => {
+                    ax25.insert(id.clone(), ports.clone());
+                }
+                config::services::Address::Netrom { alias, quality } => {
+                    aliases.push((alias.clone(), *quality));
+                }
+                config::services::Address::Tcp(_) => {}
+            }
+        }
+        let mut netrom = BTreeMap::new();
+        match ax25.keys().next() {
+            Some(reaching) => {
+                netrom.insert(reaching.clone(), aliases);
+            }
+            None => {
+                for (alias, _) in &aliases {
+                    log::warn!("address netrom {alias}: no ax25 address for it to advertise");
+                }
+            }
+        }
+        Self { ax25, netrom, whatever_else: false, telnet: Vec::new(), ssh: Vec::new() }
+    }
+
     pub fn terminals(config: &station::Config) -> Self {
         let absolute = |path: &std::path::Path| {
             std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
@@ -333,6 +361,31 @@ impl Listeners {
 
 // ── The attachment ───────────────────────────────────────────────
 
+pub fn dial(address: &config::tnc::Address) -> tonic::transport::Channel {
+    match address {
+        config::tnc::Address::Tcp(uri) => tonic::transport::Endpoint::from(uri.clone())
+            .connect_timeout(CONNECT_TIMEOUT)
+            .initial_stream_window_size(WINDOW)
+            .connect_lazy(),
+        config::tnc::Address::Unix(path) => {
+            // The URI names nothing the connector uses; HTTP/2
+            // wants an authority all the same.
+            let path = path.clone();
+            tonic::transport::Endpoint::from_static("http://unix.socket")
+                .connect_timeout(CONNECT_TIMEOUT)
+                .initial_stream_window_size(WINDOW)
+                .connect_with_connector_lazy(tower::service_fn(move |_: tonic::transport::Uri| {
+                    let path = path.clone();
+                    async move {
+                        tokio::net::UnixStream::connect(path)
+                            .await
+                            .map(hyper_util::rt::TokioIo::new)
+                    }
+                }))
+        }
+    }
+}
+
 /// The protocol engine, reached over the session interface.
 ///
 /// Build one with [`Attached::attach`]; it is the handle to the task
@@ -361,31 +414,7 @@ impl Attached {
         monitor: broadcast::Sender<MonitorFrame>,
         datagrams: broadcast::Sender<Datagram>,
     ) -> Self {
-        let channel = match address {
-            config::tnc::Address::Tcp(uri) => tonic::transport::Endpoint::from(uri.clone())
-                .connect_timeout(CONNECT_TIMEOUT)
-                .initial_stream_window_size(WINDOW)
-                .connect_lazy(),
-            config::tnc::Address::Unix(path) => {
-                // The URI names nothing the connector uses; HTTP/2
-                // wants an authority all the same.
-                let path = path.clone();
-                tonic::transport::Endpoint::from_static("http://unix.socket")
-                    .connect_timeout(CONNECT_TIMEOUT)
-                    .initial_stream_window_size(WINDOW)
-                    .connect_with_connector_lazy(tower::service_fn(
-                        move |_: tonic::transport::Uri| {
-                            let path = path.clone();
-                            async move {
-                                tokio::net::UnixStream::connect(path)
-                                    .await
-                                    .map(hyper_util::rt::TokioIo::new)
-                            }
-                        },
-                    ))
-            }
-        };
-        let sessions = SessionsClient::new(channel);
+        let sessions = SessionsClient::new(dial(address));
         let ports = Arc::new(RwLock::new(BTreeMap::new()));
         let (router, waiting) = watch::channel(None);
         let detached = CancellationToken::new();

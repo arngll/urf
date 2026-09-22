@@ -185,7 +185,7 @@ daemon {{
 
 talk {{
     address ax25 "KZ2X-2"
-    at-once 1
+    at_once 1
     offer "*** call from"
     away "Nobody is at the keyboard.  Please leave mail."
     operator {{

@@ -103,16 +103,7 @@ pub fn parse_kdl_station_config_for(
     input: &str,
     reader: schema::Owner,
 ) -> Result<ParsedConfig, ConfigError> {
-    let doc: KdlDocument = input.parse().map_err(|e: kdl::KdlError| {
-        let first = e.diagnostics.first();
-        let line = first
-            .map_or(0, |d| input[..d.span.offset().min(input.len())].matches('\n').count() + 1);
-        let message = match first {
-            Some(d) => d.to_string(),
-            None => e.to_string(),
-        };
-        ConfigError::Parse { line, message: format!("KDL parse error: {message}") }
-    })?;
+    let doc = document(input)?;
     // The schema is the boundary: a file that does not match it is
     // rejected before anything is built from it.
     schema::validate(input, &doc)?;
@@ -121,6 +112,27 @@ pub fn parse_kdl_station_config_for(
         return Err(ConfigError::Misplaced(elsewhere));
     }
     kdl_parse::parse_station_config(&doc).map(ParsedConfig)
+}
+
+fn document(input: &str) -> Result<KdlDocument, ConfigError> {
+    input.parse().map_err(|e: kdl::KdlError| {
+        let first = e.diagnostics.first();
+        let line = first
+            .map_or(0, |d| input[..d.span.offset().min(input.len())].matches('\n').count() + 1);
+        let message = match first {
+            Some(d) => d.to_string(),
+            None => e.to_string(),
+        };
+        ConfigError::Parse { line, message: format!("KDL parse error: {message}") }
+    })
+}
+
+pub fn parse_kdl_ttylinkd_config(
+    input: &str,
+) -> Result<crate::types::config::ttylinkd::Config, ConfigError> {
+    let doc = document(input)?;
+    schema::validate_against(input, &doc, &schema::TTYLINKD)?;
+    kdl_parse::parse_ttylinkd_config(&doc)
 }
 
 /// A parsed but not yet finalized station configuration.
@@ -150,7 +162,84 @@ impl ParsedConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::Invocation;
+    use super::{Invocation, parse_kdl_ttylinkd_config};
+    use crate::types::config::{services, tnc, ttylinkd};
+    use crate::types::station;
+
+    const TTYLINKD: &str = "daemon {\n    address unix \"/run/ukza/sessions.sock\"\n}\ntalk {\n    address ax25 \"KZ2X-4\"\n    operator {\n        address tcp \"127.0.0.1\" 9030\n    }\n}\n";
+
+    #[test]
+    fn a_ttylinkd_names_the_daemon_where_it_answers_and_where_an_operator_sits() {
+        let config = parse_kdl_ttylinkd_config(TTYLINKD).unwrap();
+        assert_eq!(config.daemon, tnc::Address::Unix("/run/ukza/sessions.sock".into()));
+        assert_eq!(
+            config.talk,
+            ttylinkd::Talk {
+                addresses: vec![services::Address::Ax25 {
+                    id: station::Id::parse("KZ2X-4").unwrap(),
+                    ports: services::Ports::Every,
+                }],
+                operator: "127.0.0.1:9030".parse().unwrap(),
+                at_once: std::num::NonZeroUsize::MIN,
+                busy: "The operator is busy.  Please leave mail.".into(),
+                away: "Nobody is at the keyboard.  Please leave mail.".into(),
+                offer: "*** call from".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_ttylinkd_advertises_an_alias_and_says_its_texts() {
+        let text = TTYLINKD.replace(
+            "    address ax25 \"KZ2X-4\"\n",
+            "    address ax25 \"KZ2X-4\"\n    address netrom \"KZTALK\" quality=180\n    at_once 3\n    busy \"Try later.\"\n    away \"Out.\"\n",
+        );
+        let talk = parse_kdl_ttylinkd_config(&text).unwrap().talk;
+        assert_eq!(
+            talk.addresses[1],
+            services::Address::Netrom {
+                alias: crate::types::netrom::Alias::parse("KZTALK").unwrap(),
+                quality: crate::types::netrom::routing::Quality::new(180).unwrap(),
+            }
+        );
+        assert_eq!(talk.at_once.get(), 3);
+        assert_eq!((talk.busy.as_str(), talk.away.as_str()), ("Try later.", "Out."));
+    }
+
+    #[test]
+    fn a_ttylinkd_is_refused_what_it_cannot_answer_with() {
+        let refused = |text: &str| parse_kdl_ttylinkd_config(text).unwrap_err().to_string();
+        assert_eq!(
+            refused(&TTYLINKD.replace("    address ax25 \"KZ2X-4\"\n", "")),
+            "missing required parameter: talk.address"
+        );
+        assert_eq!(
+            refused(
+                &TTYLINKD
+                    .replace("address ax25 \"KZ2X-4\"", "address netrom \"KZTALK\" quality=200")
+            ),
+            "invalid value for talk.address: 'netrom' (an alias advertises a station, so name an ax25 address too)"
+        );
+        assert_eq!(
+            refused(&TTYLINKD.replace("talk {\n", "talk {\n    at_once 0\n")),
+            "invalid value for talk.at_once: '0' (how many conversations at once, so at least one)"
+        );
+        assert_eq!(
+            refused(&TTYLINKD.replace("talk {\n", "talk {\n    at-once 2\n")),
+            "configuration does not match the schema:\n  line 5: unknown key \"at-once\" in talk (did you mean \"at_once\"?)"
+        );
+        assert_eq!(
+            refused(&TTYLINKD.replace("address ax25 \"KZ2X-4\"", "address tcp \"0.0.0.0\" 9031")),
+            "configuration does not match the schema:\n  line 5: unknown address kind \"tcp\" in talk; a talk address is ax25 or netrom"
+        );
+        assert_eq!(
+            refused(
+                &TTYLINKD
+                    .replace("    operator {\n        address tcp \"127.0.0.1\" 9030\n    }\n", "")
+            ),
+            "missing required parameter: talk.operator"
+        );
+    }
 
     #[test]
     fn a_kdl_syntax_error_names_its_line() {

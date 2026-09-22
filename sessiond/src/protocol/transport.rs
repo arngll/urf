@@ -121,7 +121,7 @@ impl std::fmt::Display for Reason {
     }
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Sender {
     tx: mpsc::Sender<Bytes>,
     closed: CancellationToken,

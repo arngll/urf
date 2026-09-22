@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use tokio::sync::mpsc;
+use usrv::protocol::transport::Sender;
 
 /// Names one attached terminal.
 pub type Id = u64;
@@ -27,7 +28,7 @@ pub struct Attached {
     /// Whether they are already in a conversation.
     busy: bool,
     /// Where what they type goes, while they are in one.
-    to_caller: Option<mpsc::Sender<Bytes>>,
+    to_caller: Option<Sender>,
 }
 
 /// Why a call cannot be answered.
@@ -113,7 +114,7 @@ impl Operators {
     }
 
     /// Where what this operator types goes, once a call is up.
-    pub fn talking(&self, id: Id, to_caller: mpsc::Sender<Bytes>) {
+    pub fn talking(&self, id: Id, to_caller: Sender) {
         if let Some(attached) = self.held().attached.get_mut(&id) {
             attached.to_caller = Some(to_caller);
         }
@@ -123,7 +124,7 @@ impl Operators {
     ///
     /// Nowhere when no call is up: what an operator types to an
     /// empty room is theirs.
-    pub fn typed(&self, id: Id) -> Option<mpsc::Sender<Bytes>> {
+    pub fn typed(&self, id: Id) -> Option<Sender> {
         self.held().attached.get(&id).and_then(|a| a.to_caller.clone())
     }
 

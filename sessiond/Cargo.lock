@@ -5008,16 +5008,11 @@ name = "ttylinkd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "bytes",
- "hyper-util",
- "kdl",
  "log",
  "tempfile",
  "tokio",
- "tokio-stream",
- "tonic 0.12.3",
- "tower 0.5.3",
- "usession",
  "usrv",
 ]
 

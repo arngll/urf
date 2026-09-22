@@ -245,6 +245,33 @@ static DAEMON: Section =
 static TNC: Section =
     Section { name: "tnc", keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
 
+static OPERATOR_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
+
+static OPERATOR: Section =
+    Section { name: "operator", keys: &[key("address", Type::Addresses(&OPERATOR_ADDRESS))] };
+
+static TALK_ADDRESS: [Kind; 2] = [
+    Kind { name: "ax25", values: 1, properties: &["ports"], block: None },
+    Kind { name: "netrom", values: 1, properties: &["quality"], block: None },
+];
+
+static TALK: Section = Section {
+    name: "talk",
+    keys: &[
+        key("address", Type::Addresses(&TALK_ADDRESS)),
+        key("operator", Type::Block(&OPERATOR)),
+        key("at_once", Type::Value),
+        key("busy", Type::Value),
+        key("away", Type::Value),
+        key("offer", Type::Value),
+    ],
+};
+
+pub static TTYLINKD: Section = Section {
+    name: "the top level",
+    keys: &[key("daemon", Type::Block(&DAEMON)), key("talk", Type::Block(&TALK))],
+};
+
 static TELEMETRY: Section = Section {
     name: "telemetry",
     keys: &[
@@ -644,6 +671,10 @@ pub fn misplaced(source: &str, root: &KdlDocument, here: Owner) -> Vec<String> {
 /// Every key the schema accepts, as `section.path.key`, each section
 /// named by the path it is first reached on.
 pub fn inventory() -> Vec<String> {
+    inventory_of(&STATION)
+}
+
+pub fn inventory_of(root: &'static Section) -> Vec<String> {
     fn walk(
         section: &'static Section,
         path: &str,
@@ -663,7 +694,7 @@ pub fn inventory() -> Vec<String> {
         }
     }
     let mut out = Vec::new();
-    walk(&STATION, "", &mut vec![std::ptr::from_ref(&STATION)], &mut out);
+    walk(root, "", &mut vec![std::ptr::from_ref(root)], &mut out);
     out
 }
 
@@ -680,8 +711,16 @@ pub fn is_service_key(key: &str) -> bool {
 /// `source` is the file the document was parsed from, used to turn
 /// node spans into line numbers.
 pub fn validate(source: &str, root: &KdlDocument) -> Result<(), ConfigError> {
+    validate_against(source, root, &STATION)
+}
+
+pub fn validate_against(
+    source: &str,
+    root: &KdlDocument,
+    schema: &'static Section,
+) -> Result<(), ConfigError> {
     let mut errors = Vec::new();
-    walk(source, root, &STATION, &mut Vec::new(), &mut errors);
+    walk(source, root, schema, &mut Vec::new(), &mut errors);
     if errors.is_empty() { Ok(()) } else { Err(ConfigError::Schema(errors)) }
 }
 

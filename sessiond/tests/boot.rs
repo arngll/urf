@@ -338,14 +338,8 @@ sessions {{
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let path = socket.clone();
-        let channel = tonic::transport::Endpoint::from_static("http://unix.socket")
-            .connect_with_connector_lazy(tower::service_fn(move |_: tonic::transport::Uri| {
-                let path = path.clone();
-                async move {
-                    tokio::net::UnixStream::connect(path).await.map(hyper_util::rt::TokioIo::new)
-                }
-            }));
+        let channel =
+            usrv::core::engine::dial(&usrv::types::config::tnc::Address::Unix(socket.clone()));
         let mut client = usession::sessions_client::SessionsClient::new(channel);
         let listener = client
             .listen(usession::ListenRequest {

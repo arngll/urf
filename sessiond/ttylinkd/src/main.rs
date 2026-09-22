@@ -14,7 +14,6 @@
 //! because a listener is registered by address and a circuit is a
 //! circuit once it is taken.
 
-mod config;
 mod operators;
 
 use std::sync::Arc;
@@ -22,20 +21,14 @@ use std::sync::Arc;
 use anyhow::Context;
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::mpsc;
-use tokio_stream::wrappers::ReceiverStream;
+use tokio::sync::{broadcast, mpsc};
 
-use config::{Address, Config, Daemon};
 use operators::{Operators, Unanswered};
-
-use usession::sessions_client::SessionsClient;
-use usession::{
-    Ax25Listen, Inbound, ListenRequest, NetromListen, Station, Take, from_engine, inbound,
-    listen_request,
-};
-
-/// How many calls to keep waiting to be taken on each listener.
-const OUTSTANDING: usize = 2;
+use usrv::core::engine::{Attached, Listeners};
+use usrv::core::session::{Answered, Info, Router};
+use usrv::core::transport::Connector;
+use usrv::protocol::transport::{Circuit, Received};
+use usrv::types::config::ttylinkd::Config;
 
 /// How much a circuit or a terminal holds before it waits.
 const QUEUE: usize = 64;
@@ -43,7 +36,7 @@ const QUEUE: usize = 64;
 fn main() -> anyhow::Result<()> {
     let path = std::env::args().nth(1).context("usage: ttylinkd <config.kdl>")?;
     let text = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
-    let config = Arc::new(Config::parse(&text)?);
+    let config = Arc::new(usrv::config::parse_kdl_ttylinkd_config(&text)?);
 
     // The station's one way of setting up logging, so a workspace
     // that unifies features does not end up with two loggers.
@@ -55,21 +48,24 @@ fn main() -> anyhow::Result<()> {
 }
 
 async fn run(config: Arc<Config>) -> anyhow::Result<()> {
-    let operators = Operators::new(config.at_once);
+    let operators = Operators::new(config.talk.at_once.get());
 
-    let listener = tokio::net::TcpListener::bind(config.operator)
+    let listener = tokio::net::TcpListener::bind(config.talk.operator)
         .await
-        .with_context(|| format!("binding {} for operators", config.operator))?;
-    let at = listener.local_addr().unwrap_or(config.operator);
+        .with_context(|| format!("binding {} for operators", config.talk.operator))?;
+    let at = listener.local_addr().unwrap_or(config.talk.operator);
     log::info!("ttylinkd is listening for operators on {at}");
 
-    let terminals = tokio::spawn(operator_terminals(listener, operators.clone()));
-    let calls = tokio::spawn(answer_calls(Arc::clone(&config), operators));
-
-    tokio::select! {
-        ended = terminals => ended?,
-        ended = calls => ended?,
+    let (monitor, _) = broadcast::channel(usrv::core::monitor::MONITOR_BROADCAST_CAPACITY);
+    let (datagrams, _) = broadcast::channel(usrv::core::transport::DATAGRAM_BROADCAST_CAPACITY);
+    let attached =
+        Attached::attach(&config.daemon, Listeners::at(&config.talk.addresses), monitor, datagrams);
+    attached.listen(Arc::new(Talk { config: Arc::clone(&config), operators: operators.clone() }));
+    for address in &config.talk.addresses {
+        log::info!("ttylinkd answers at {address:?} through {}", config.daemon);
     }
+
+    operator_terminals(listener, operators).await
 }
 
 /// Take an operator's terminal and hold it until it goes away.
@@ -119,224 +115,56 @@ async fn operator_terminals(
     }
 }
 
-/// Register the talk addresses and answer what arrives on them.
-async fn answer_calls(config: Arc<Config>, operators: Operators) -> anyhow::Result<()> {
-    let mut sessions = attach(&config.daemon).await?;
+struct Talk {
+    config: Arc<Config>,
+    operators: Operators,
+}
 
-    // An advertised alias reaches a station, so a NET/ROM address
-    // advertises the callsign the service answers at.
-    let answering_at = config.addresses.iter().find_map(|a| match a {
-        Address::Ax25(call) => Some(call.clone()),
-        Address::Netrom { .. } => None,
-    });
-
-    let mut listeners = Vec::new();
-    for address in &config.addresses {
-        let request = ListenRequest {
-            listen: Some(match address {
-                Address::Ax25(call) => listen_request::Listen::Ax25(Ax25Listen {
-                    station: Some(station(call)?),
-                    ports: Vec::new(),
-                }),
-                Address::Netrom { alias, quality } => {
-                    let at = answering_at.as_deref().context(
-                        "a netrom alias advertises a station, so name an ax25 address too",
-                    )?;
-                    listen_request::Listen::Netrom(NetromListen {
-                        station: Some(station(at)?),
-                        advertise: vec![usession::Advertisement {
-                            alias: Some(usession::Alias { alias: alias.clone() }),
-                            quality: u32::from(*quality),
-                        }],
-                    })
-                }
-            }),
-            backlog: Some(OUTSTANDING as u32),
+#[async_trait::async_trait]
+impl Router for Talk {
+    async fn route(&self, info: Info, circuit: Circuit) -> Answered {
+        let who = match info.user {
+            Some(user) => user.to_string(),
+            None => info.remote.to_string(),
         };
-        let reply = sessions
-            .listen(request)
-            .await
-            .with_context(|| format!("the session daemon will not answer for {address:?}"))?;
-        let listener = reply.into_inner().listener;
-        log::info!("ttylinkd answers at {address:?} (listener {listener})");
-        listeners.push(listener);
-    }
-    if listeners.is_empty() {
-        anyhow::bail!("ttylinkd answers nowhere");
-    }
-
-    let mut taking = tokio::task::JoinSet::new();
-    for listener in &listeners {
-        for _ in 0..OUTSTANDING {
-            taking.spawn(take(sessions.clone(), *listener));
-        }
-    }
-
-    while let Some(joined) = taking.join_next().await {
-        let (listener, call) = joined??;
-        taking.spawn(take(sessions.clone(), listener));
-        tokio::spawn(serve(Arc::clone(&config), operators.clone(), call));
-    }
-    anyhow::bail!("the session daemon stopped answering")
-}
-
-/// A call taken from a listener: who called, and the stream each way.
-struct Call {
-    who: String,
-    to_caller: mpsc::Sender<Bytes>,
-    from_caller: tonic::Streaming<usession::FromEngine>,
-}
-
-async fn take(
-    mut sessions: SessionsClient<tonic::transport::Channel>,
-    listener: u64,
-) -> anyhow::Result<(u64, Call)> {
-    let (to_caller, rx) = mpsc::channel::<Bytes>(QUEUE);
-    let first = Inbound { message: Some(inbound::Message::Take(Take { listener })) };
-    let mut stream =
-        sessions.accept(requests(first, rx)).await.context("taking a call")?.into_inner();
-
-    let established = match stream.message().await? {
-        Some(usession::FromEngine { message: Some(from_engine::Message::Established(e)) }) => e,
-        other => anyhow::bail!("the daemon answered a take with {other:?}"),
-    };
-    let who = caller(&established);
-
-    Ok((listener, Call { who, to_caller, from_caller: stream }))
-}
-
-/// How a station is written: the callsign, with its SSID when it has
-/// one.
-fn named(s: &Station) -> String {
-    if s.ssid == 0 { s.callsign.clone() } else { format!("{}-{}", s.callsign, s.ssid) }
-}
-
-/// Who is calling, for the offer an operator answers.
-///
-/// The user is the operator behind a circuit where the protocol names
-/// one apart from its addresses, and it is unset on an AX.25 link,
-/// "whose remote is the operator" (session.proto).  Keyboard to
-/// keyboard is mostly AX.25, so reading the user alone made every
-/// caller "a caller" (usrv-vpx).
-fn caller(established: &usession::Established) -> String {
-    if let Some(user) = established.user.as_ref() {
-        return named(user);
-    }
-    match established.remote.as_ref().and_then(|a| a.address.as_ref()) {
-        Some(usession::address::Address::Station(s)) => named(s),
-        Some(usession::address::Address::X121(x)) => x.address.clone(),
-        Some(usession::address::Address::Socket(s)) => s.address.clone(),
-        None => "a caller".to_owned(),
+        tokio::spawn(serve(Arc::clone(&self.config), self.operators.clone(), who, circuit));
+        Answered::Transfer
     }
 }
 
 /// Answer one call: put an operator on it, or say why not.
-async fn serve(config: Arc<Config>, operators: Operators, mut call: Call) {
+async fn serve(config: Arc<Config>, operators: Operators, who: String, mut circuit: Circuit) {
     let (id, operator) = match operators.answer() {
         Ok(taken) => taken,
         Err(why) => {
             let said = match why {
-                Unanswered::Busy => &config.busy,
-                Unanswered::Away => &config.away,
+                Unanswered::Busy => &config.talk.busy,
+                Unanswered::Away => &config.talk.away,
             };
-            log::info!("{}: {why:?}, with {} terminal(s) attached", call.who, operators.attached());
-            let _ = call.to_caller.send(Bytes::from(format!("{said}\r\n"))).await;
+            log::info!("{who}: {why:?}, with {} terminal(s) attached", operators.attached());
+            let _ = circuit.send(Bytes::from(format!("{said}\r\n"))).await;
+            circuit.disconnect();
             return;
         }
     };
 
-    log::info!("{} is talking to operator {id}", call.who);
+    log::info!("{who} is talking to operator {id}");
     let _ =
-        operator.to_terminal.send(Bytes::from(format!("{} {}\r\n", config.offer, call.who))).await;
-    let _ = call.to_caller.send(Bytes::from("Go ahead.\r\n")).await;
+        operator.to_terminal.send(Bytes::from(format!("{} {who}\r\n", config.talk.offer))).await;
+    let _ = circuit.send(Bytes::from("Go ahead.\r\n")).await;
 
-    operators.talking(id, call.to_caller.clone());
+    operators.talking(id, circuit.sender());
 
     // From here it is a relay: what the caller sends reaches the
     // terminal, and what the terminal types reaches the caller.
-    while let Ok(Some(message)) = call.from_caller.message().await {
-        match message.message {
-            Some(from_engine::Message::Data(data)) => {
-                if operator.to_terminal.send(Bytes::from(data)).await.is_err() {
-                    break;
-                }
-            }
-            Some(from_engine::Message::Close(_) | from_engine::Message::Reset(_)) | None => break,
-            Some(_) => {}
+    while let Ok(Received::Data(data)) = circuit.recv().await {
+        if operator.to_terminal.send(data).await.is_err() {
+            break;
         }
     }
 
-    let _ = operator.to_terminal.send(Bytes::from(format!("*** {} hung up.\r\n", call.who))).await;
+    let _ = operator.to_terminal.send(Bytes::from(format!("*** {who} hung up.\r\n"))).await;
     operators.done(id);
-    log::info!("{} hung up on operator {id}", call.who);
-}
-
-/// The stream of messages a taken circuit sends the daemon.
-fn requests(
-    first: Inbound,
-    mut rx: mpsc::Receiver<Bytes>,
-) -> impl tokio_stream::Stream<Item = Inbound> + Send + 'static {
-    let (tx, out) = mpsc::channel(QUEUE);
-    tokio::spawn(async move {
-        if tx.send(first).await.is_err() {
-            return;
-        }
-        while let Some(data) = rx.recv().await {
-            let message = Inbound { message: Some(inbound::Message::Data(data.into())) };
-            if tx.send(message).await.is_err() {
-                return;
-            }
-        }
-        let _ = tx
-            .send(Inbound { message: Some(inbound::Message::Disconnect(usession::Disconnect {})) })
-            .await;
-    });
-    ReceiverStream::new(out)
-}
-
-/// Dial the session interface.
-async fn attach(daemon: &Daemon) -> anyhow::Result<SessionsClient<tonic::transport::Channel>> {
-    match daemon {
-        Daemon::Url(url) => {
-            let channel = tonic::transport::Endpoint::from_shared(url.clone())?
-                .connect()
-                .await
-                .with_context(|| format!("connecting to {url}"))?;
-            Ok(SessionsClient::new(channel))
-        }
-        Daemon::Unix(path) => {
-            let path = path.clone();
-            let channel = tonic::transport::Endpoint::try_from("http://[::]:50051")?
-                .connect_with_connector(tower::service_fn(move |_| {
-                    let path = path.clone();
-                    async move {
-                        let stream = tokio::net::UnixStream::connect(path).await?;
-                        Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(stream))
-                    }
-                }))
-                .await
-                .context("connecting to the session socket")?;
-            Ok(SessionsClient::new(channel))
-        }
-    }
-}
-
-/// A callsign as the interface names a station.
-fn station(text: &str) -> anyhow::Result<Station> {
-    let (callsign, ssid) = match text.split_once('-') {
-        Some((call, ssid)) => (call, ssid.parse::<u32>().context("the SSID is 0-15")?),
-        None => (text, 0),
-    };
-    Ok(Station { callsign: callsign.to_ascii_uppercase(), ssid })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_station_is_a_callsign_and_an_ssid() {
-        assert_eq!(station("kz2x-4").unwrap(), Station { callsign: "KZ2X".to_owned(), ssid: 4 });
-        assert_eq!(station("KZ2X").unwrap(), Station { callsign: "KZ2X".to_owned(), ssid: 0 });
-    }
+    circuit.disconnect();
+    log::info!("{who} hung up on operator {id}");
 }

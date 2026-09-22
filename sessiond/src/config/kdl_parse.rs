@@ -768,6 +768,52 @@ fn session_interface(
     }
 }
 
+pub(crate) fn parse_ttylinkd_config(
+    doc: &KdlDocument,
+) -> Result<config::ttylinkd::Config, ConfigError> {
+    let daemon =
+        kdl_children(doc, "daemon").ok_or_else(|| ConfigError::Missing("daemon".into()))?;
+    let daemon = session_interface(daemon, "daemon")?;
+    let talk = kdl_children(doc, "talk").ok_or_else(|| ConfigError::Missing("talk".into()))?;
+    let answering = parse_address_block(talk)?;
+    if answering.is_empty() {
+        return Err(ConfigError::Missing("talk.address".into()));
+    }
+    if !answering.iter().any(|a| matches!(a, config::services::Address::Ax25 { .. })) {
+        return Err(invalid(
+            "talk.address",
+            "netrom",
+            "an alias advertises a station, so name an ax25 address too",
+        ));
+    }
+    let operator = kdl_children(talk, "operator")
+        .ok_or_else(|| ConfigError::Missing("talk.operator".into()))?;
+    let (_, node) = addresses(operator)
+        .find(|(kind, _)| *kind == "tcp")
+        .ok_or_else(|| ConfigError::Missing("talk.operator.address".into()))?;
+    let operator = parse_tcp_binding_node(node)?.addr;
+    let at_once = match kdl_usize(talk, "at_once")? {
+        None => std::num::NonZeroUsize::MIN,
+        Some(n) => std::num::NonZeroUsize::new(n).ok_or_else(|| {
+            invalid("talk.at_once", n, "how many conversations at once, so at least one")
+        })?,
+    };
+    let text = |key: &str, fallback: &str| -> Result<String, ConfigError> {
+        Ok(kdl_str(talk, key)?.unwrap_or_else(|| fallback.to_owned()))
+    };
+    Ok(config::ttylinkd::Config {
+        daemon,
+        talk: config::ttylinkd::Talk {
+            addresses: answering,
+            operator,
+            at_once,
+            busy: text("busy", "The operator is busy.  Please leave mail.")?,
+            away: text("away", "Nobody is at the keyboard.  Please leave mail.")?,
+            offer: text("offer", "*** call from")?,
+        },
+    })
+}
+
 fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Address>, ConfigError> {
     let mut addrs = Vec::new();
     for (kind, node) in addresses(doc) {

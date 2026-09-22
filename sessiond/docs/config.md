@@ -2,7 +2,8 @@
 
 `usrv` reads `usrv.kdl` and `noded` reads `noded.kdl`, or the path
 given on the command line.  Both files use the same schema; each
-binary refuses the sections it does not run.  `usrv --check` and
+binary refuses the sections it does not run.  `ttylinkd` reads its
+own file, described last.  `usrv --check` and
 `noded --check` read a file, report every error in it, and otherwise
 print what would run.
 
@@ -100,6 +101,22 @@ services {
 }
 ```
 
+## A ttylinkd's config
+
+```kdl ttylinkd
+daemon {
+    address unix "/run/ukza/sessions.sock"
+}
+talk {
+    address ax25 "KZ2X-4"
+    address netrom "KZTALK" quality=200
+    at_once 2
+    operator {
+        address tcp "127.0.0.1" 9030
+    }
+}
+```
+
 ## How to read the tables
 
 Every key is listed under the section it belongs to, as
@@ -171,7 +188,7 @@ The certificate listeners present when they name none of their own.
 | `tls.key_path` | path | none | Its private key. |
 | `tls.auto_cert` | bool | `#false` | Generate a self-signed certificate instead. |
 
-## `daemon` (noded)
+## `daemon` (noded, ttylinkd)
 
 Present, noded listens on the session daemon, usrv, for what it
 answers over TCP: each `services.telnet` binding, each
@@ -183,7 +200,24 @@ telnet or SSH binding, or a spawn port on TCP, without it.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `daemon.address` | `unix "/path"` or `url "http://host:port"` | required | usrv's session interface: its `sessions.address`. |
+| `daemon.address` | `unix "/path"` or `url "http://host:port"` | required | usrv's session interface: its `sessions.address`.  For a ttylinkd, the session interface it answers calls through: ukza's `sessions.address`, or usrv's. |
+
+## `talk` (ttylinkd)
+
+Where a ttylinkd answers a person calling to talk, and where the
+operators who answer them attach their terminals.  The addresses
+are the radio kinds every listener takes; a NET/ROM alias
+advertises the first `ax25` address, so the block names one.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `talk.address` | `ax25 "CALL-N"` (with `ports="vhf,uhf"`) or `netrom "ALIAS" quality=N` | at least one `ax25` | Where callers reach the talk service; repeats. |
+| `talk.operator` | block | required | Where an operator attaches a terminal. |
+| `talk.operator.address` | `tcp "host" port` | required in the block | The port a terminal connects to. |
+| `talk.at_once` | integer, 1 or more | `1` | How many conversations the station holds at once; past that a caller is told the operator is busy. |
+| `talk.busy` | string | `"The operator is busy.  Please leave mail."` | What a caller is told when every operator is in a conversation. |
+| `talk.away` | string | `"Nobody is at the keyboard.  Please leave mail."` | What a caller is told when no operator is attached. |
+| `talk.offer` | string | `"*** call from"` | What an operator's terminal shows when a call arrives, followed by who is calling. |
 
 ## `telemetry` (both)
 
