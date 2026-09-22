@@ -2,8 +2,7 @@
 
 //! Where a service is served: a TCP address, or a Unix domain socket
 //! for a client on the same host.  The modem binaries listen for ukza
-//! this way, and ukza serves the session interface this way; the
-//! binaries have no crate of their own to share it through.
+//! this way, and ukza serves the session interface this way.
 
 use std::io;
 use std::net::SocketAddr;
@@ -106,14 +105,26 @@ impl Bound {
 /// from [`Socket`]'s connect info, and [`connection_of`] reads it
 /// back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Connection(pub(crate) u64);
+pub struct Connection(u64);
+
+impl From<u64> for Connection {
+    fn from(number: u64) -> Self {
+        Self(number)
+    }
+}
+
+impl std::fmt::Display for Connection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 /// The connection a request came in on.
 ///
 /// A request that has none is the framework's fault, not the client's,
 /// and is refused as such.
 // tonic's Status is large; it is the shape of the interface.
-#[allow(dead_code, clippy::result_large_err)]
+#[allow(clippy::result_large_err)]
 pub fn connection_of<T>(request: &tonic::Request<T>) -> Result<Connection, tonic::Status> {
     request
         .extensions()
@@ -216,13 +227,17 @@ pub async fn bind(listen: &Listen) -> io::Result<Bound> {
     }
 }
 
-/// Serve `router` on an already-bound listener.
-#[allow(dead_code)]
-pub async fn serve(
-    bound: Bound,
+/// Serve `router` on the connections `incoming` accepts: a bound
+/// listener's, or those wrapped by whoever wants to see them.
+pub async fn serve<IO>(
+    incoming: impl Stream<Item = io::Result<IO>> + Send + 'static,
     router: tonic::transport::server::Router,
-) -> Result<(), tonic::transport::Error> {
-    router.serve_with_incoming(bound.incoming()).await
+) -> Result<(), tonic::transport::Error>
+where
+    IO: AsyncRead + AsyncWrite + tonic::transport::server::Connected + Unpin + Send + 'static,
+    IO::ConnectInfo: Clone + Send + Sync + 'static,
+{
+    router.serve_with_incoming(incoming).await
 }
 
 #[cfg(test)]

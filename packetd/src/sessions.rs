@@ -57,7 +57,7 @@ use bytes::Bytes;
 use tokio_stream::{Stream, StreamExt};
 use tonic::transport::server::Connected;
 
-use crate::listen::{Connection, connection_of};
+use ukza::listen::{Connection, connection_of};
 
 /// How far ahead of the link a client may write on one circuit, in
 /// bytes.
@@ -347,7 +347,7 @@ impl Inner {
             self.switch.listeners().remove(entry.id);
             self.withdraw(&entry);
             info!(
-                connection = connection.0,
+                connection = %connection,
                 listener = entry.id.0,
                 "listener closed with its connection"
             );
@@ -861,7 +861,7 @@ impl Sessions for Service {
             },
         );
         info!(
-            connection = connection.0,
+            connection = %connection,
             listener = key,
             address = ?address,
             "listening"
@@ -1657,23 +1657,23 @@ fn server(service: Service) -> tonic::transport::server::Router {
 /// caller who asked for port 0 learns the one the kernel gave.
 pub(crate) fn serve(
     runtime: &tokio::runtime::Handle,
-    listen: &crate::listen::Listen,
+    listen: &ukza::listen::Listen,
     switch: switch::Handle,
     router: Option<router::Handle>,
     rose: Option<rose::Handle>,
     health: tonic_health::pb::health_server::HealthServer<
         impl tonic_health::pb::health_server::Health,
     >,
-) -> std::io::Result<crate::listen::Listen> {
+) -> std::io::Result<ukza::listen::Listen> {
     let service = Service::new(switch, router, rose);
     let server = server(service.clone()).add_service(health);
-    let bound = runtime.block_on(crate::listen::bind(listen))?;
+    let bound = runtime.block_on(ukza::listen::bind(listen))?;
     let at = bound.at()?;
     let incoming = service.incoming(bound.incoming());
     let serving = at.to_string();
     runtime.spawn(async move {
         info!(at = %serving, "serving sessions");
-        if let Err(e) = server.serve_with_incoming(incoming).await {
+        if let Err(e) = ukza::listen::serve(incoming, server).await {
             warn!(error = %e, "session server stopped");
         }
     });
@@ -1689,16 +1689,13 @@ mod tests {
 
     /// Serve `service` on a free port, and say where.
     async fn served(service: Service) -> String {
-        let bound =
-            crate::listen::bind(&crate::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap()))
-                .await
-                .unwrap();
+        let bound = ukza::listen::bind(&ukza::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap()))
+            .await
+            .unwrap();
         let address = format!("http://{}", bound.at().unwrap());
         let server = server(service.clone());
         tokio::spawn(async move {
-            server
-                .serve_with_incoming(service.incoming(bound.incoming()))
-                .await
+            ukza::listen::serve(service.incoming(bound.incoming()), server).await
         });
         address
     }
@@ -3007,10 +3004,10 @@ mod tests {
         std::thread::spawn(move || switch::run_management(mgmt_rx, mgmt));
         let (_reporter, health) = tonic_health::server::health_reporter();
 
-        let asked = crate::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap());
+        let asked = ukza::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap());
         let bound = serve(runtime.handle(), &asked, switch, None, None, health).unwrap();
 
-        let crate::listen::Listen::Tcp(address) = bound else {
+        let ukza::listen::Listen::Tcp(address) = bound else {
             panic!("a TCP listen binds a TCP address, not {bound}");
         };
         assert_eq!(address.ip(), std::net::Ipv4Addr::LOCALHOST);

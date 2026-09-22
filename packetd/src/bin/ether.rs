@@ -51,9 +51,8 @@ pub mod modem {
     tonic::include_proto!("modem");
 }
 
-#[path = "../listen.rs"]
-mod listen;
 use listen::{Connection, Listen, connection_of};
+use ukza::listen;
 #[path = "../modems.rs"]
 mod modems;
 use modems::{CHANNEL_DEPTH, accepted, carrier_event, every_channel, named, refused};
@@ -634,7 +633,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bound = listen::bind(&args.listen).await?;
     tracing::info!("ether is listening on {}", bound.at()?);
     listen::serve(
-        bound,
+        bound.incoming(),
         tonic::transport::Server::builder().add_service(ModemServer::new(ether)),
     )
     .await?;
@@ -686,7 +685,7 @@ mod tests {
         let mut on_70cm = channels.named("70cm").unwrap().listeners.subscribe();
         let mut on_23cm = channels.named("23cm").unwrap().listeners.subscribe();
         channels.deliver(OnAir {
-            from: Connection(1),
+            from: Connection::from(1),
             frame: modem::Frame {
                 channel: "2m".into(),
                 modulation: 0,
@@ -762,7 +761,7 @@ mod tests {
         let mut heard = channel.listeners.subscribe();
         let mut carrier = channel.carrier.subscribe();
         let frame = |byte: u8| OnAir {
-            from: Connection(1),
+            from: Connection::from(1),
             frame: modem::Frame {
                 channel: "2m".into(),
                 modulation: 0,
@@ -807,7 +806,9 @@ mod tests {
         let ether = Ether::new(channels, 1);
         let on = |connection: u64| {
             let mut request = Request::new(modem::ReceiveRequest {});
-            request.extensions_mut().insert(Connection(connection));
+            request
+                .extensions_mut()
+                .insert(Connection::from(connection));
             request
         };
         let mut one = ether.receive_frames(on(1)).await.unwrap().into_inner();
@@ -819,7 +820,7 @@ mod tests {
             framing: 0,
             payload: vec![7],
         });
-        transmit.extensions_mut().insert(Connection(1));
+        transmit.extensions_mut().insert(Connection::from(1));
         ether.transmit(transmit).await.unwrap();
 
         assert_eq!(

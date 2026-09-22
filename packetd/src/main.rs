@@ -2,11 +2,11 @@
 //!
 //! Connects to each modem over gRPC, spawns an OS thread per port and per
 //! AX.25 link, routes frames through the switch (digipeat, links,
-//! ARNGLL relay), and serves the session interface to usrv on the one
-//! runtime the process owns.  NET/ROM, INP3 and ROSE are parsed in the
-//! protocol crate and not yet routed here.  The protocol crate provides
-//! all pure logic; this crate handles I/O, configuration, and thread
-//! orchestration.
+//! ARNGLL relay), runs the NET/ROM router with INP3 and the ROSE
+//! switch over the links they own, and serves the session interface to
+//! usrv on the one runtime the process owns.  The protocol crate
+//! provides all pure logic; this crate handles I/O, configuration, and
+//! thread orchestration.
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
 
@@ -16,7 +16,6 @@ mod config;
 mod datagram;
 mod deadlines;
 mod link_thread;
-mod listen;
 mod listener;
 mod loopback;
 mod metrics;

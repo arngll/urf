@@ -579,7 +579,7 @@ impl RoseConfig {
 pub(crate) struct Config {
     pub(crate) node: NodeConfig,
     /// Where the session interface is served.
-    pub(crate) sessions: crate::listen::Listen,
+    pub(crate) sessions: ukza::listen::Listen,
     pub(crate) modems: BTreeMap<String, ModemConfig>,
     pub(crate) ports: BTreeMap<String, PortConfig>,
     pub(crate) netrom: Option<NetromConfig>,
@@ -1048,7 +1048,7 @@ fn address_value<'a>(
 
 /// `sessions { address tcp "host" port }` or `sessions { address unix
 /// "path" }`: where the session daemon reaches this node.
-fn parse_sessions(doc: &kdl::KdlDocument) -> Result<crate::listen::Listen, ConfigError> {
+fn parse_sessions(doc: &kdl::KdlDocument) -> Result<ukza::listen::Listen, ConfigError> {
     let node = require_node(doc, "sessions")?;
     let children = children(node, "sessions")?;
     let address = address_node(
@@ -1078,13 +1078,13 @@ fn parse_sessions(doc: &kdl::KdlDocument) -> Result<crate::listen::Listen, Confi
                 value: host.to_owned(),
                 reason: "expected an IP address".into(),
             })?;
-            Ok(crate::listen::Listen::Tcp(std::net::SocketAddr::new(
+            Ok(ukza::listen::Listen::Tcp(std::net::SocketAddr::new(
                 ip, port,
             )))
         }
         "unix" => {
             let path = address_value(address, "sessions", "address unix", "a path")?;
-            Ok(crate::listen::Listen::Unix(path.into()))
+            Ok(ukza::listen::Listen::Unix(path.into()))
         }
         other => Err(ConfigError::InvalidValue {
             node: "sessions".into(),
@@ -2355,7 +2355,7 @@ modem "tw" {{
         let cfg = Config::parse(&config("address tcp \"::1\" 60052", url)).unwrap();
         assert_eq!(
             cfg.sessions,
-            crate::listen::Listen::Tcp("[::1]:60052".parse().unwrap())
+            ukza::listen::Listen::Tcp("[::1]:60052".parse().unwrap())
         );
         assert_eq!(
             cfg.modems["tw"].address,
@@ -2368,7 +2368,7 @@ modem "tw" {{
         .unwrap();
         assert_eq!(
             cfg.sessions,
-            crate::listen::Listen::Unix("/run/ukza/sessions.sock".into())
+            ukza::listen::Listen::Unix("/run/ukza/sessions.sock".into())
         );
         assert_eq!(
             cfg.modems["tw"].address,

@@ -49,9 +49,8 @@ pub mod modem {
     tonic::include_proto!("modem");
 }
 
-#[path = "../listen.rs"]
-mod listen;
 use listen::Listen;
+use ukza::listen;
 #[path = "../modems.rs"]
 mod modems;
 use modems::{CHANNEL_DEPTH, accepted, carrier_event, every_channel, named, refused};
@@ -552,7 +551,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bound = listen::bind(&args.listen).await?;
     tracing::info!("axudp is listening on {}", bound.at()?);
     listen::serve(
-        bound,
+        bound.incoming(),
         tonic::transport::Server::builder().add_service(ModemServer::new(axudp)),
     )
     .await?;
