@@ -28,22 +28,6 @@ use crate::types::station;
 /// Version string sent in keepalives and link handshakes.
 const VERSION: &str = "noded";
 
-/// Base retry delay for link reconnection.
-const RETRY_BASE: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// Maximum retry delay (cap for exponential backoff).
-const RETRY_CAP: std::time::Duration = std::time::Duration::from_secs(300);
-
-/// Compute exponential backoff delay: `min(base * 2^(attempt-1), cap)`.
-pub fn backoff_delay(retry_count: u8) -> std::time::Duration {
-    if retry_count == 0 {
-        return std::time::Duration::ZERO;
-    }
-    let shift = (retry_count - 1).min(31) as u32;
-    let secs = RETRY_BASE.as_secs().saturating_mul(1u64 << shift);
-    std::time::Duration::from_secs(secs.min(RETRY_CAP.as_secs()))
-}
-
 /// Maximum number of history records to keep.
 const MAX_HISTORY: usize = 1440;
 
@@ -1686,16 +1670,6 @@ mod tests {
     // ====================================================================
     // Event-driven backoff tests (z07.5.1)
     // ====================================================================
-
-    #[test]
-    fn the_task_owns_the_wait_and_backoff_delay_doubles_to_a_cap() {
-        use std::time::Duration;
-        assert_eq!(backoff_delay(0), Duration::ZERO);
-        assert_eq!(backoff_delay(1), Duration::from_secs(5));
-        assert_eq!(backoff_delay(2), Duration::from_secs(10));
-        assert_eq!(backoff_delay(3), Duration::from_secs(20));
-        assert_eq!(backoff_delay(20), Duration::from_secs(300));
-    }
 
     #[test]
     fn a_link_that_drops_and_comes_back_is_linked_again() {

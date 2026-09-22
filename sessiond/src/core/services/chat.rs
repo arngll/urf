@@ -38,6 +38,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::chat::message::Topic;
 use crate::chat::{Config, Engine, HistoryRecord, Life, LinkId, LinkMessage, Node, User, UserId};
+use crate::core::backoff::Backoff;
 use crate::types::station;
 
 use crate::core::transport::{Connector, EngineError};
@@ -45,6 +46,12 @@ use crate::protocol::transport::{Circuit, Received, lines};
 
 /// Capacity for the chat command channel.
 const CMD_CHANNEL_CAPACITY: usize = 64;
+
+/// Base retry delay for link reconnection.
+const RETRY_BASE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Maximum retry delay (cap for exponential backoff).
+const RETRY_CAP: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Capacity for per-link outbound message channels.
 const LINK_MSG_CHANNEL_CAPACITY: usize = 64;
@@ -329,7 +336,7 @@ async fn run_link_task(
     mut msg_rx: mpsc::Receiver<LinkMessage>,
     force_reconnect: Arc<Notify>,
 ) {
-    let mut retry_count: u8 = 0;
+    let mut backoff = Backoff::new(RETRY_BASE, RETRY_CAP);
     let mut outbox: VecDeque<(Instant, LinkMessage)> = VecDeque::new();
 
     loop {
@@ -338,9 +345,14 @@ async fn run_link_task(
             Some(circuit) => circuit,
             None => {
                 let _ = ctx.cmd_tx.send(Command::LinkConnectFailed { link_id }).await;
-                retry_count = retry_count.saturating_add(1);
-                backoff_sleep(retry_count, &mut msg_rx, &mut outbox, &ctx.cancel, &force_reconnect)
-                    .await;
+                backoff_sleep(
+                    &mut backoff,
+                    &mut msg_rx,
+                    &mut outbox,
+                    &ctx.cancel,
+                    &force_reconnect,
+                )
+                .await;
                 if ctx.cancel.is_cancelled() {
                     break;
                 }
@@ -349,7 +361,7 @@ async fn run_link_task(
         };
 
         // -- Connected --
-        retry_count = 0;
+        backoff.reset();
         let _ = ctx.cmd_tx.send(Command::LinkTaskUp { link_id }).await;
 
         // Drain outbox: send non-expired messages.  A send that fails
@@ -377,8 +389,7 @@ async fn run_link_task(
             break;
         }
 
-        retry_count = retry_count.saturating_add(1);
-        backoff_sleep(retry_count, &mut msg_rx, &mut outbox, &ctx.cancel, &force_reconnect).await;
+        backoff_sleep(&mut backoff, &mut msg_rx, &mut outbox, &ctx.cancel, &force_reconnect).await;
         if ctx.cancel.is_cancelled() {
             break;
         }
@@ -469,13 +480,13 @@ async fn bridge_loop(
 /// Returns when the backoff expires, force-reconnect is signaled,
 /// or the task is canceled.
 async fn backoff_sleep(
-    retry_count: u8,
+    backoff: &mut Backoff,
     msg_rx: &mut mpsc::Receiver<LinkMessage>,
     outbox: &mut VecDeque<(Instant, LinkMessage)>,
     cancel: &tokio_util::sync::CancellationToken,
     force_reconnect: &Notify,
 ) {
-    let delay = crate::chat::backoff_delay(retry_count);
+    let delay = backoff.next();
     let deadline = tokio::time::Instant::now() + delay;
 
     loop {
@@ -916,6 +927,13 @@ mod tests {
     use crate::chat::LinkMessage;
 
     /// Helper: create a test LinkMessage.
+    fn third_try() -> Backoff {
+        let mut backoff = Backoff::new(RETRY_BASE, RETRY_CAP);
+        backoff.next();
+        backoff.next();
+        backoff
+    }
+
     fn test_link_msg(text: &str) -> LinkMessage {
         LinkMessage::Frame(crate::chat::protocol::frame_data("W1AW", "VK2DOT", text))
     }
@@ -930,12 +948,19 @@ mod tests {
         // Send a message before starting backoff.
         msg_tx.send(test_link_msg("hello")).await.unwrap();
 
-        // Start backoff with retry_count=1 (5s delay).
+        // Start backoff on the first retry (5s delay).
         let backoff = tokio::spawn({
             let cancel = cancel.clone();
             let force = Arc::clone(&force);
             async move {
-                super::backoff_sleep(1, &mut msg_rx, &mut outbox, &cancel, &force).await;
+                super::backoff_sleep(
+                    &mut Backoff::new(RETRY_BASE, RETRY_CAP),
+                    &mut msg_rx,
+                    &mut outbox,
+                    &cancel,
+                    &force,
+                )
+                .await;
                 (msg_rx, outbox)
             }
         });
@@ -961,12 +986,13 @@ mod tests {
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
 
-        // Start backoff with retry_count=3 (20s delay).
+        // Start backoff on the third retry (20s delay).
         let backoff = tokio::spawn({
             let cancel = cancel.clone();
             let force = Arc::clone(&force);
             async move {
-                super::backoff_sleep(3, &mut msg_rx, &mut outbox, &cancel, &force).await;
+                super::backoff_sleep(&mut third_try(), &mut msg_rx, &mut outbox, &cancel, &force)
+                    .await;
             }
         });
 
@@ -999,7 +1025,14 @@ mod tests {
             let cancel = cancel.clone();
             let force = Arc::clone(&force);
             async move {
-                super::backoff_sleep(1, &mut msg_rx, &mut outbox, &cancel, &force).await;
+                super::backoff_sleep(
+                    &mut Backoff::new(RETRY_BASE, RETRY_CAP),
+                    &mut msg_rx,
+                    &mut outbox,
+                    &cancel,
+                    &force,
+                )
+                .await;
                 outbox
             }
         });

@@ -15,6 +15,7 @@
 //! - [`services`] — chat, APRS, mail forwarding, mail maintenance.
 //! - [`events`] — shared event vocabulary.
 
+pub(crate) mod backoff;
 pub mod engine;
 pub mod events;
 pub mod monitor;

@@ -10,7 +10,7 @@ pub mod message;
 pub mod protocol;
 pub mod types;
 
-pub use engine::{Config, Engine, LinkCfg, backoff_delay};
+pub use engine::{Config, Engine, LinkCfg};
 pub use message::{Message, MessageBody, Topic};
 pub use protocol::LinkMessage;
 pub use types::{HistoryRecord, Life, Link, LinkId, Node, User, UserId};
