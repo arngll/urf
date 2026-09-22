@@ -1183,8 +1183,7 @@ impl LinkThread {
             );
             self.address_through_path(&mut frame);
             crate::metrics::record_frame_transmitted(&self.port_name);
-            self.switch
-                .transmit_on_port(self.port_id, frame.encode().into());
+            self.switch.transmit_on_port(self.port_id, frame.encode());
         }
         // Nothing to transmit is not nothing to send: a link under a
         // DAMA master keeps what it would send until it is polled.
@@ -2172,7 +2171,7 @@ mod tests {
             Seq::zero(Modulus::Mod8),
             Poll::NoPoll,
             Pid::NoLayer3,
-            info,
+            Bytes::copy_from_slice(info),
         )
     }
 
@@ -2649,7 +2648,7 @@ mod tests {
                     Seq::zero(modulus),
                     Poll::NoPoll,
                     *pid,
-                    data,
+                    data.clone(),
                 )
             })
             .collect()
@@ -2758,7 +2757,7 @@ mod tests {
             Seq::zero(Modulus::Mod8),
             Poll::NoPoll,
             pid,
-            info,
+            Bytes::copy_from_slice(info),
         )
     }
 

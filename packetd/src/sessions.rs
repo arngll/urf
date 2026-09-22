@@ -1204,9 +1204,7 @@ impl Sessions for Service {
                         Status::invalid_argument(format!("PID {byte} is not a byte"))
                     })?),
                 };
-                protocol::ax25::Frame::ui(dst, src, &via, pid, &request.payload)
-                    .encode()
-                    .into()
+                protocol::ax25::Frame::ui(dst, src, &via, pid, &request.payload).encode()
             }
             Some(usession::send_msg_request::Addressing::Arngll(arngll)) => {
                 let src = ham_of(arngll.src.as_ref(), "src")?;
@@ -2057,7 +2055,7 @@ mod tests {
     }
 
     /// The caller's first text frame, which is what makes its session.
-    fn first_text(dst: &str, src: &str, modulus: Modulus) -> Vec<u8> {
+    fn first_text(dst: &str, src: &str, modulus: Modulus) -> Bytes {
         protocol::ax25::Frame::command_i(
             id(dst),
             id(src),
@@ -2065,7 +2063,7 @@ mod tests {
             Seq::zero(modulus),
             Poll::NoPoll,
             Pid::NoLayer3,
-            b"hello",
+            Bytes::from_static(b"hello"),
         )
         .encode()
     }
@@ -2083,7 +2081,7 @@ mod tests {
         );
     }
 
-    fn sabm() -> Vec<u8> {
+    fn sabm() -> Bytes {
         protocol::ax25::Frame::command_u(id("NJ7P"), id("N7LEM"), UnnumberedKind::Sabm, Poll::Poll)
             .encode()
     }
@@ -2230,7 +2228,7 @@ mod tests {
             Seq::zero(Modulus::Mod8),
             Poll::NoPoll,
             Pid::NoLayer3,
-            b"HI THERE",
+            Bytes::from_static(b"HI THERE"),
         );
         engine.switch.route_frame(VHF, &reply.encode());
 
@@ -2575,7 +2573,7 @@ mod tests {
             Seq::zero(Modulus::Mod128),
             Poll::NoPoll,
             Pid::NoLayer3,
-            b"HI THERE",
+            Bytes::from_static(b"HI THERE"),
         );
         engine.switch.route_frame(VHF, &i.encode());
 
@@ -4504,14 +4502,14 @@ mod tests {
     }
 
     /// A master's SABM to us, which is a poll.
-    fn master_sabm(from: &str) -> Vec<u8> {
+    fn master_sabm(from: &str) -> Bytes {
         protocol::ax25::Frame::command_u(id("NJ7P"), id(from), UnnumberedKind::Sabm, Poll::Poll)
             .as_dama_master()
             .encode()
     }
 
     /// A master's poll: an RR command with P set, acknowledging `nr`.
-    fn master_poll(from: &str, nr: u8) -> Vec<u8> {
+    fn master_poll(from: &str, nr: u8) -> Bytes {
         protocol::ax25::Frame::command_s(
             id("NJ7P"),
             id(from),
@@ -4525,7 +4523,7 @@ mod tests {
 
     /// A master's I-frame, which asks for nothing: the turn is not
     /// given until it polls.
-    fn master_data(from: &str, ns: u8, text: &[u8]) -> Vec<u8> {
+    fn master_data(from: &str, ns: u8, text: &[u8]) -> Bytes {
         protocol::ax25::Frame::command_i(
             id("NJ7P"),
             id(from),
@@ -4533,7 +4531,7 @@ mod tests {
             Seq::new(0, Modulus::Mod8).unwrap(),
             Poll::NoPoll,
             Pid::NoLayer3,
-            &Bytes::copy_from_slice(text),
+            Bytes::copy_from_slice(text),
         )
         .as_dama_master()
         .encode()
@@ -4667,7 +4665,7 @@ mod tests {
             Pid::NoLayer3,
             b"x",
         );
-        let mut raw = heard.encode();
+        let mut raw = heard.encode().to_vec();
         raw[20] |= 0x80; // WIDE1-1 has repeated it
         engine.switch.route_frame(VHF, &raw);
         let event = tokio::time::timeout(Duration::from_secs(5), watching.message())
@@ -4682,7 +4680,7 @@ mod tests {
                 src: Some(wire_station(&id("N7LEM"))),
                 dst: Some(wire_station(&id("APRS"))),
                 via: vec![wire_station(&id("WIDE1-1"))],
-                frame: raw.clone(),
+                frame: raw.to_vec(),
                 at_unix_ms: match &event.event {
                     Some(usession::event::Event::Frame(f)) => f.at_unix_ms,
                     _ => 0,

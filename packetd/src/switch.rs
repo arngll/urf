@@ -936,7 +936,7 @@ impl Handle {
 
         // Retransmit if we digipeated but the frame isn't for us here.
         if digipeated && !for_us {
-            self.transmit_on_port(output_port, frame.encode().into());
+            self.transmit_on_port(output_port, frame.encode());
         }
 
         // Deliver if addressed to us and the path is fully traversed.
@@ -1278,7 +1278,7 @@ impl Handle {
         };
         let effects = Link::answer_disconnected(&mut ctx, frame);
         for reply in effects.transmit {
-            self.transmit_on_port(port_id, reply.encode().into());
+            self.transmit_on_port(port_id, reply.encode());
         }
         // A UI frame's data was published as a datagram when it was
         // heard; only the answer to its poll is the link's business.
@@ -2435,14 +2435,14 @@ mod tests {
             protocol::ax25::Seq::new(3, Modulus::Mod128).unwrap(),
             protocol::ax25::Poll::NoPoll,
             protocol::ax25::Pid::NoLayer3,
-            b"payload",
+            Bytes::from_static(b"payload"),
         )
         .with_digipeaters(&[test_id("RELAY")]);
         let raw = frame.encode();
         handle.route_frame(VHF, &raw);
 
         let transmitted = port_rx.try_recv().expect("expected digipeated retransmit");
-        let mut expected = raw.clone();
+        let mut expected = raw.to_vec();
         // The H bit is bit 7 of the SSID byte of the third address.
         expected[20] |= 0x80;
         assert_eq!(

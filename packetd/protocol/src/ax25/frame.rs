@@ -829,7 +829,7 @@ impl Frame {
     }
 
     /// Encode the frame back to bytes.
-    pub fn encode(&self) -> Vec<u8> {
+    pub fn encode(&self) -> Bytes {
         let mut out = Vec::with_capacity(self.path.encoded_len() + 2 + self.info.len());
         out.extend_from_slice(&self.path.encode());
         match self.control {
@@ -846,7 +846,7 @@ impl Frame {
         }
         out.extend_from_slice(&self.info);
 
-        out
+        out.into()
     }
 
     /// The command/response classification, from the addresses' C bits.
@@ -937,14 +937,14 @@ impl Frame {
         nr: Seq,
         poll: Poll,
         pid: Pid,
-        info: &[u8],
+        info: Bytes,
     ) -> Self {
         debug_assert_eq!(ns.modulus(), nr.modulus());
         Self {
             path: Path::command(dst, src),
             control: ControlField::I { ns, nr, poll },
             pid: Some(pid),
-            info: Bytes::copy_from_slice(info),
+            info,
         }
     }
 
@@ -1225,10 +1225,10 @@ impl Addressed {
 
     /// Encode back to bytes: the addresses as they now are, then the
     /// rest as it came.
-    pub fn encode(&self) -> Vec<u8> {
+    pub fn encode(&self) -> Bytes {
         let mut out = self.path.encode();
         out.extend_from_slice(&self.rest);
-        out
+        out.into()
     }
 
     /// Read the rest under the link's modulus, giving the whole frame.
@@ -1826,13 +1826,13 @@ mod tests {
     #[test]
     fn roundtrip_fig34() {
         let frame = Frame::parse(&FIG34).unwrap();
-        assert_eq!(frame.encode(), FIG34);
+        assert_eq!(frame.encode(), &FIG34[..]);
     }
 
     #[test]
     fn roundtrip_fig38() {
         let frame = Frame::parse(&FIG38).unwrap();
-        assert_eq!(frame.encode(), FIG38);
+        assert_eq!(frame.encode(), &FIG38[..]);
     }
 
     // --- SABM frame (U frame, no PID, no info, minimum 15 bytes) ---
@@ -1860,7 +1860,7 @@ mod tests {
     #[test]
     fn roundtrip_sabm() {
         let frame = Frame::parse(&SABM_FRAME).unwrap();
-        assert_eq!(frame.encode(), SABM_FRAME);
+        assert_eq!(frame.encode(), &SABM_FRAME[..]);
     }
 
     // --- UI frame with info payload ---
@@ -1890,7 +1890,7 @@ mod tests {
     #[test]
     fn roundtrip_ui_hello() {
         let frame = Frame::parse(&UI_HELLO).unwrap();
-        assert_eq!(frame.encode(), UI_HELLO);
+        assert_eq!(frame.encode(), &UI_HELLO[..]);
     }
 
     // --- CommandResponse ---
@@ -1953,7 +1953,7 @@ mod tests {
     #[test]
     fn roundtrip_rr() {
         let frame = Frame::parse(&RR_FRAME).unwrap();
-        assert_eq!(frame.encode(), RR_FRAME);
+        assert_eq!(frame.encode(), &RR_FRAME[..]);
     }
 
     // --- Seq arithmetic ---
@@ -2549,7 +2549,7 @@ mod tests {
             s8(0),
             Poll::NoPoll,
             Pid::NoLayer3,
-            b"Hello",
+            Bytes::from_static(b"Hello"),
         );
         let bytes = frame.encode();
         let parsed = Frame::parse(&bytes).unwrap();
@@ -2671,7 +2671,7 @@ mod tests {
             Seq::new(99, Modulus::Mod128).unwrap(),
             Poll::Poll,
             Pid::NoLayer3,
-            b"mod128",
+            Bytes::from_static(b"mod128"),
         )
     }
 
@@ -2708,7 +2708,7 @@ mod tests {
             )
             .encode()
         };
-        let named = |bytes: Vec<u8>| Addressed::parse(&bytes).unwrap().unnumbered();
+        let named = |bytes: Bytes| Addressed::parse(&bytes).unwrap().unnumbered();
         assert_eq!(named(u(UnnumberedKind::Sabm)), Some(UnnumberedKind::Sabm));
         assert_eq!(named(u(UnnumberedKind::Sabme)), Some(UnnumberedKind::Sabme));
         assert_eq!(named(u(UnnumberedKind::Ui)), Some(UnnumberedKind::Ui));
@@ -2722,7 +2722,7 @@ mod tests {
     #[test]
     fn addressed_rejects_what_the_whole_parse_rejected() {
         assert_eq!(Addressed::parse(&[0u8; 14]), Err(Error::TooShort(14)));
-        let mut unknown_u = v22_i_frame().encode();
+        let mut unknown_u = v22_i_frame().encode().to_vec();
         unknown_u[14] = 0xFF;
         assert!(matches!(
             Addressed::parse(&unknown_u),

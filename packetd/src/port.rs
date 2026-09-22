@@ -1074,7 +1074,7 @@ mod tests {
 
     // -- how a frame goes out --
 
-    fn sabm(dst: &str, src: &str) -> Vec<u8> {
+    fn sabm(dst: &str, src: &str) -> Bytes {
         protocol::ax25::Frame::command_u(
             test_id(dst),
             test_id(src),
@@ -1095,7 +1095,7 @@ mod tests {
                 channel: "test-ch".into(),
                 modulation,
                 framing,
-                payload: sabm("VK3XX-1", from),
+                payload: sabm("VK3XX-1", from).to_vec(),
                 ..Default::default()
             })
             .unwrap();
@@ -1125,19 +1125,19 @@ mod tests {
         port.run();
         drain(&mut ch._out_rx);
 
-        port.transmit_to_modem(Bytes::from(sabm("N7LEM", "VK3XX-1")));
+        port.transmit_to_modem(sabm("N7LEM", "VK3XX-1"));
         assert_eq!(
             sent(&mut ch._out_rx),
             (1, 3),
             "N7LEM was last heard in IL2P"
         );
-        port.transmit_to_modem(Bytes::from(sabm("VK2DOT", "VK3XX-1")));
+        port.transmit_to_modem(sabm("VK2DOT", "VK3XX-1"));
         assert_eq!(
             sent(&mut ch._out_rx),
             (2, 1),
             "VK2DOT was last heard in HDLC at 9600"
         );
-        port.transmit_to_modem(Bytes::from(sabm("W1AW", "VK3XX-1")));
+        port.transmit_to_modem(sabm("W1AW", "VK3XX-1"));
         assert_eq!(
             sent(&mut ch._out_rx),
             (1, 1),
@@ -1157,9 +1157,9 @@ mod tests {
         port.run();
         drain(&mut ch._out_rx);
 
-        port.transmit_to_modem(Bytes::from(sabm("N7LEM", "VK3XX-1")));
+        port.transmit_to_modem(sabm("N7LEM", "VK3XX-1"));
         assert_eq!(sent(&mut ch._out_rx), (1, 1));
-        port.transmit_to_modem(Bytes::from(sabm("VK2DOT", "VK3XX-1")));
+        port.transmit_to_modem(sabm("VK2DOT", "VK3XX-1"));
         assert_eq!(
             sent(&mut ch._out_rx),
             (1, 3),
@@ -1181,9 +1181,9 @@ mod tests {
         port.run();
         drain(&mut ch._out_rx);
 
-        port.transmit_to_modem(Bytes::from(sabm("N7LEM", "VK3XX-1")));
+        port.transmit_to_modem(sabm("N7LEM", "VK3XX-1"));
         assert_eq!(sent(&mut ch._out_rx), (1, 1), "the oldest was forgotten");
-        port.transmit_to_modem(Bytes::from(sabm("K00000", "VK3XX-1")));
+        port.transmit_to_modem(sabm("K00000", "VK3XX-1"));
         assert_eq!(sent(&mut ch._out_rx), (1, 2));
     }
 
@@ -1360,7 +1360,7 @@ mod tests {
         in_tx
             .send(crate::modem::Frame {
                 channel: "ch".into(),
-                payload: raw,
+                payload: raw.to_vec(),
                 ..Default::default()
             })
             .unwrap();

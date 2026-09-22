@@ -1014,7 +1014,7 @@ mod tests {
             Seq::zero(Modulus::Mod8),
             Poll::NoPoll,
             super::super::Pid::NoLayer3,
-            b"one",
+            Bytes::from_static(b"one"),
         );
         let (mut link, _effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
         let Link::Connected(ref mut connected) = link else {
@@ -1386,7 +1386,7 @@ mod tests {
             super::super::Seq::zero(super::super::Modulus::Mod8),
             Poll::NoPoll,
             super::super::Pid::NoLayer3,
-            b"data",
+            Bytes::from_static(b"data"),
         );
         let (mut link, _effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
         // Taken by the session is what makes it acknowledged.
@@ -1571,7 +1571,7 @@ mod tests {
             Seq::zero(Modulus::Mod8),
             Poll::NoPoll,
             super::super::Pid::NoLayer3,
-            b"lost",
+            Bytes::from_static(b"lost"),
         );
         let effects = stray(i_frame);
         assert_eq!(effects.transmit, dm_with(Final::NotFinal));
@@ -1609,7 +1609,7 @@ mod tests {
             super::super::Seq::zero(super::super::Modulus::Mod8),
             Poll::NoPoll,
             super::super::Pid::NoLayer3,
-            b"stray",
+            Bytes::from_static(b"stray"),
         );
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
         assert!(matches!(link, Link::SabmeSent(_)));
@@ -2164,7 +2164,7 @@ mod tests {
             super::super::Seq::zero(super::super::Modulus::Mod8),
             Poll::NoPoll,
             super::super::Pid::NoLayer3,
-            b"stray",
+            Bytes::from_static(b"stray"),
         );
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
         assert!(matches!(link, Link::AwaitingRelease(_)));
@@ -2284,7 +2284,7 @@ mod tests {
             super::super::Seq::zero(super::super::Modulus::Mod8),
             Poll::NoPoll,
             super::super::Pid::NoLayer3,
-            b"recovery-data",
+            Bytes::from_static(b"recovery-data"),
         );
         let (mut link, _effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
         assert!(matches!(link, Link::TimerRecovery(_)));
@@ -2753,7 +2753,7 @@ mod tests {
             Seq::zero(Modulus::Mod8),
             Poll::NoPoll,
             super::super::Pid::NoLayer3,
-            b"the last thing said",
+            Bytes::from_static(b"the last thing said"),
         );
         // Received, and not taken by the session.
         let (link, _) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
@@ -2797,7 +2797,7 @@ mod tests {
             Seq::zero(Modulus::Mod8),
             Poll::Poll,
             super::super::Pid::NoLayer3,
-            b"last word",
+            Bytes::from_static(b"last word"),
         ));
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(last));
         assert!(matches!(link, Link::Disconnected(_)), "{link}");

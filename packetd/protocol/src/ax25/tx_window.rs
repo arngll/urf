@@ -115,7 +115,7 @@ impl TransmitWindow {
         self.pending[slot] = Some((pid, data.clone()));
         self.high = self.high.next();
 
-        let iframe = Frame::command_i(remote, local, ns, vr, Poll::NoPoll, pid, &data);
+        let iframe = Frame::command_i(remote, local, ns, vr, Poll::NoPoll, pid, data);
         self.push(iframe);
         Ok(())
     }
@@ -182,7 +182,8 @@ impl TransmitWindow {
             let ns = nr.advance(k as u8);
             let slot = self.slot(ns);
             if let Some((pid, ref data)) = self.pending[slot] {
-                let iframe = Frame::command_i(remote, local, ns, vr, Poll::NoPoll, pid, data);
+                let iframe =
+                    Frame::command_i(remote, local, ns, vr, Poll::NoPoll, pid, data.clone());
                 self.push(iframe);
             }
         }
@@ -198,7 +199,7 @@ impl TransmitWindow {
     ) {
         let slot = self.slot(ns);
         if let Some((pid, ref data)) = self.pending[slot] {
-            let iframe = Frame::command_i(remote, local, ns, vr, Poll::NoPoll, pid, data);
+            let iframe = Frame::command_i(remote, local, ns, vr, Poll::NoPoll, pid, data.clone());
             self.push(iframe);
         }
     }
@@ -301,7 +302,8 @@ impl TransmitWindow {
             }
             let slot = self.slot(ns);
             if let Some((pid, ref data)) = self.pending[slot] {
-                let iframe = Frame::command_i(remote, local, ns, vr, Poll::NoPoll, pid, data);
+                let iframe =
+                    Frame::command_i(remote, local, ns, vr, Poll::NoPoll, pid, data.clone());
                 self.push(iframe);
                 again += 1;
             }
@@ -483,7 +485,7 @@ mod tests {
             seq(nr),
             Poll::NoPoll,
             Pid::NoLayer3,
-            b"data",
+            Bytes::from_static(b"data"),
         )
     }
 

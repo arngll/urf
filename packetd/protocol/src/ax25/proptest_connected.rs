@@ -166,7 +166,7 @@ fn apply_event(
                 Seq::zero(modulus),
                 Poll::NoPoll,
                 Pid::NoLayer3,
-                b"data",
+                Bytes::from_static(b"data"),
             );
             let _ = conn.on_i_frame(ctx, &frame);
             peer.peer_vs = peer.peer_vs.next();
@@ -652,7 +652,7 @@ fn apply_connected_event(
                 Seq::zero(modulus),
                 Poll::NoPoll,
                 Pid::NoLayer3,
-                b"data",
+                Bytes::from_static(b"data"),
             );
             let _ = conn.on_i_frame(ctx, &frame);
             peer.peer_vs = peer.peer_vs.next();
@@ -941,7 +941,7 @@ proptest! {
             let frame = Frame::command_i(
                 test_id("NJ7P"), test_id("N7LEM"),
                 Seq::zero(modulus), nr_seq,
-                Poll::NoPoll, Pid::NoLayer3, b"data",
+                Poll::NoPoll, Pid::NoLayer3, Bytes::from_static(b"data"),
             );
             let _ = conn.on_i_frame(&ctx, &frame);
 
