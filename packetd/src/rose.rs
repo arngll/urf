@@ -286,17 +286,10 @@ impl Rose {
 
     // --- inputs ---
 
-    /// A ROSE packet off a link.
-    fn on_tapped(&mut self, tapped: Tapped) {
-        let via = Via {
-            id: tapped.key.0,
-            port: tapped.port,
-        };
-        if let Some(session) = tapped.session {
-            let max_calls = self.max_calls;
-            self.links.adopt(via, session, || Neighbor::new(max_calls));
-            debug!(neighbor = %via.id, port = %via.port, "ROSE: a neighbor's link");
-        }
+    /// A ROSE packet off a link: for channel zero, for a call switched
+    /// through, for a call of ours, or for none.
+    fn on_tapped(&mut self, mut tapped: Tapped) {
+        let via = self.neighbor_of(&mut tapped);
         let packet = match Packet::parse(&tapped.data) {
             Ok(packet) => packet,
             Err(e) => {
@@ -306,69 +299,99 @@ impl Rose {
         };
         debug!(from = %via.id, lci = %packet.lci, body = ?packet.body, "ROSE packet");
         if packet.lci == Lci::ZERO {
-            let Some(neighbor) = self.links.own_mut(via) else {
-                debug!(neighbor = %via.id, "ROSE: channel zero from a neighbor with no link");
-                return;
-            };
-            let effects = neighbor.on_channel_zero(&packet);
-            self.apply_link(via, effects);
+            self.on_channel_zero(via, &packet);
             return;
         }
         let key = (via, packet.lci);
-        if let PacketBody::ClearRequest { facilities, .. } = &packet.body
-            && !facilities.is_empty()
-        {
-            match Failed::parse(facilities) {
-                Ok(Some(failed)) => {
-                    info!(neighbor = %via.id, lci = %packet.lci,
-                        at = %failed.call, address = %failed.address,
-                        "ROSE: the call failed there");
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    debug!(neighbor = %via.id, lci = %packet.lci, error = %e,
-                        "ROSE: a clear with facilities that do not parse")
-                }
-            }
+        if let PacketBody::ClearRequest { facilities, .. } = &packet.body {
+            log_where_it_failed(key, facilities);
         }
-        if let Some(transit) = self.transits.get(&key).cloned() {
-            if let PacketBody::CallRequest { .. } = packet.body {
-                // A new call on a switched channel: the old pairing is
-                // over, as Linux takes it.
-                info!(neighbor = %via.id, lci = %packet.lci, "ROSE: a call on a switched channel");
-                self.end_transit(key);
-            } else {
-                let over = matches!(packet.body, PacketBody::ClearConfirmation);
-                let (other_via, other_lci) = transit.other;
-                self.send_on(
-                    other_via,
-                    Packet {
-                        lci: other_lci,
-                        body: packet.body,
-                    },
-                );
-                if over {
-                    info!(neighbor = %via.id, lci = %packet.lci, "ROSE: switched call over");
-                    self.end_transit(key);
-                }
-                return;
-            }
+        let Some(packet) = self.through_transit(key, packet) else {
+            return;
+        };
+        let Some(packet) = self.for_call(key, packet) else {
+            return;
+        };
+        self.for_no_call(key, packet);
+    }
+
+    /// The neighbor a packet came from, whose link is adopted the
+    /// first time it is heard from.
+    fn neighbor_of(&mut self, tapped: &mut Tapped) -> Via<port::Id> {
+        let via = Via {
+            id: tapped.key.0,
+            port: tapped.port,
+        };
+        if let Some(session) = tapped.session.take() {
+            let max_calls = self.max_calls;
+            self.links.adopt(via, session, || Neighbor::new(max_calls));
+            debug!(neighbor = %via.id, port = %via.port, "ROSE: a neighbor's link");
         }
-        if self.calls.contains_key(&key) {
-            if let PacketBody::CallRequest { .. } = packet.body {
-                // A new call on a channel we had one on: the old one
-                // is over, as Linux takes it.
-                info!(neighbor = %via.id, lci = %packet.lci, "ROSE: a call on a busy channel");
-                if let Some(served) = self.calls.remove(&key) {
-                    self.timers.cancel(Timer::Call(key));
-                    self.timers.cancel(Timer::Idle(key));
-                    served.session.send_closed(session::Closed::Normal);
-                }
-            } else {
-                self.drive(key, |c| c.on_packet(&packet));
-                return;
-            }
+        via
+    }
+
+    /// Channel zero is the neighbor's own: restarts and diagnostics.
+    fn on_channel_zero(&mut self, via: Via<port::Id>, packet: &Packet) {
+        let Some(neighbor) = self.links.own_mut(via) else {
+            debug!(neighbor = %via.id, "ROSE: channel zero from a neighbor with no link");
+            return;
+        };
+        let effects = neighbor.on_channel_zero(packet);
+        self.apply_link(via, effects);
+    }
+
+    /// A packet on a channel switched through to another neighbor
+    /// goes on, and the switching ends with the clear.  A new call on
+    /// the channel ends the old pairing, as Linux takes it, and is
+    /// given back to be placed.
+    fn through_transit(&mut self, key: CallKey, packet: Packet) -> Option<Packet> {
+        let Some(transit) = self.transits.get(&key).cloned() else {
+            return Some(packet);
+        };
+        if let PacketBody::CallRequest { .. } = packet.body {
+            info!(neighbor = %key.0.id, lci = %key.1, "ROSE: a call on a switched channel");
+            self.end_transit(key);
+            return Some(packet);
         }
+        let over = matches!(packet.body, PacketBody::ClearConfirmation);
+        let (other_via, other_lci) = transit.other;
+        self.send_on(
+            other_via,
+            Packet {
+                lci: other_lci,
+                body: packet.body,
+            },
+        );
+        if over {
+            info!(neighbor = %key.0.id, lci = %key.1, "ROSE: switched call over");
+            self.end_transit(key);
+        }
+        None
+    }
+
+    /// A packet on a channel a call of ours is on drives that call.  A
+    /// new call on it ends the old one, as Linux takes it, and is
+    /// given back to be placed.
+    fn for_call(&mut self, key: CallKey, packet: Packet) -> Option<Packet> {
+        if !self.calls.contains_key(&key) {
+            return Some(packet);
+        }
+        if let PacketBody::CallRequest { .. } = packet.body {
+            info!(neighbor = %key.0.id, lci = %key.1, "ROSE: a call on a busy channel");
+            if let Some(served) = self.calls.remove(&key) {
+                self.timers.cancel(Timer::Call(key));
+                self.timers.cancel(Timer::Idle(key));
+                served.session.send_closed(session::Closed::Normal);
+            }
+            return Some(packet);
+        }
+        self.drive(key, |c| c.on_packet(&packet));
+        None
+    }
+
+    /// A packet on a channel with no call: a call request places one,
+    /// a clear is confirmed as Linux does, and the rest is noted.
+    fn for_no_call(&mut self, key: CallKey, packet: Packet) {
         match packet.body {
             PacketBody::CallRequest {
                 dest,
@@ -376,9 +399,8 @@ impl Rose {
                 facilities,
             } => self.on_call_request(key, dest, src, facilities),
             PacketBody::ClearRequest { .. } => {
-                // A clear for a call we do not have: confirmed, as Linux does.
                 self.send_on(
-                    via,
+                    key.0,
                     Packet {
                         lci: packet.lci,
                         body: PacketBody::ClearConfirmation,
@@ -386,7 +408,7 @@ impl Rose {
                 );
             }
             other => {
-                debug!(neighbor = %via.id, lci = %packet.lci, ?other, "ROSE: packet for no call")
+                debug!(neighbor = %key.0.id, lci = %key.1, ?other, "ROSE: packet for no call")
             }
         }
     }
@@ -800,6 +822,27 @@ impl Rose {
             }
         }
         self.links.clear();
+    }
+}
+
+/// A CLEAR REQUEST's facilities may say where the call failed and at
+/// what address; that is logged, and a block that does not parse is
+/// noted.
+fn log_where_it_failed(key: CallKey, facilities: &[u8]) {
+    if facilities.is_empty() {
+        return;
+    }
+    match Failed::parse(facilities) {
+        Ok(Some(failed)) => {
+            info!(neighbor = %key.0.id, lci = %key.1,
+                at = %failed.call, address = %failed.address,
+                "ROSE: the call failed there");
+        }
+        Ok(None) => {}
+        Err(e) => {
+            debug!(neighbor = %key.0.id, lci = %key.1, error = %e,
+                "ROSE: a clear with facilities that do not parse")
+        }
     }
 }
 
