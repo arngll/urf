@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::multipart::MultipartError;
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect};
@@ -210,7 +211,48 @@ struct ListParams {
     filter: String,
     /// Type filter: B=bulletins, P=personal, T=traffic, Mine=my msgs, toMe, fromMe
     #[serde(default)]
-    r#type: String,
+    r#type: ListFilter,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+enum ListFilter {
+    B,
+    P,
+    T,
+    Mine,
+    #[serde(rename = "toMe")]
+    ToMe,
+    #[serde(rename = "fromMe")]
+    FromMe,
+    #[default]
+    #[serde(other)]
+    All,
+}
+
+impl ListFilter {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "",
+            Self::B => "B",
+            Self::P => "P",
+            Self::T => "T",
+            Self::Mine => "Mine",
+            Self::ToMe => "toMe",
+            Self::FromMe => "fromMe",
+        }
+    }
+
+    fn admits(self, h: &message::Header, caller: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::B => h.msg_type == message::Type::Bulletin,
+            Self::P => h.msg_type == message::Type::Personal,
+            Self::T => h.msg_type == message::Type::Traffic,
+            Self::Mine => h.from.eq_ignore_ascii_case(caller) || h.to.eq_ignore_ascii_case(caller),
+            Self::ToMe => h.to.eq_ignore_ascii_case(caller),
+            Self::FromMe => h.from.eq_ignore_ascii_case(caller),
+        }
+    }
 }
 
 fn default_page() -> u32 {
@@ -232,7 +274,7 @@ async fn handle_list(
 
     let page = if params.page == 0 { 1 } else { params.page };
     let filter = params.filter.clone();
-    let type_filter = params.r#type.clone();
+    let type_filter = params.r#type;
 
     let htmx = is_htmx(&headers);
 
@@ -245,21 +287,7 @@ async fn handle_list(
             .iter()
             .rev()
             .filter(|h| !h.killed && h.readable_by(&caller, sysop))
-            .filter(|h| {
-                // Type filter
-                match type_filter.as_str() {
-                    "B" => h.msg_type == message::Type::Bulletin,
-                    "P" => h.msg_type == message::Type::Personal,
-                    "T" => h.msg_type == message::Type::Traffic,
-                    "Mine" => {
-                        h.from.to_ascii_uppercase() == caller_upper
-                            || h.to.to_ascii_uppercase() == caller_upper
-                    }
-                    "toMe" => h.to.to_ascii_uppercase() == caller_upper,
-                    "fromMe" => h.from.to_ascii_uppercase() == caller_upper,
-                    _ => true, // "All" or empty
-                }
-            })
+            .filter(|h| type_filter.admits(h, &caller_upper))
             .filter(|h| {
                 // Text filter (search from/to)
                 if filter.is_empty() {
@@ -287,7 +315,7 @@ async fn handle_list(
                 page,
                 total_pages,
                 &params.filter,
-                &params.r#type,
+                params.r#type.as_str(),
             )
             .into_string())
         } else {
@@ -298,7 +326,7 @@ async fn handle_list(
                 page,
                 total_pages,
                 &params.filter,
-                &params.r#type,
+                params.r#type.as_str(),
             )
             .into_string())
         }
@@ -428,21 +456,39 @@ struct ComposeFields {
     to: String,
     subject: String,
     body: String,
-    msg_type: String,
+    msg_type: Option<message::Type>,
     bid: String,
     attachments: Vec<crate::mail::Attachment>,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum ComposeError {
+    #[error("Failed to read form data: {0}")]
+    Form(MultipartError),
+    #[error("Failed to read '{name}' field: {source}")]
+    Field { name: &'static str, source: MultipartError },
+    #[error("Failed to read attachment: {0}")]
+    Attachment(MultipartError),
+    #[error("Too many attachments (maximum {})", MAX_ATTACHMENT_COUNT)]
+    TooManyAttachments,
+    #[error("Attachment '{name}' exceeds maximum size of {} bytes", MAX_ATTACHMENT_SIZE)]
+    AttachmentTooLarge { name: String },
+    #[error("Total attachment size exceeds maximum of {} bytes", MAX_TOTAL_ATTACHMENT_SIZE)]
+    AttachmentsTooLarge,
+    #[error("Message type {0:?} is not B, P or T")]
+    MessageType(String),
 }
 
 /// Parse a multipart form submission into [`ComposeFields`].
 ///
 /// Returns an error if any field cannot be read, if the multipart stream
 /// is corrupt, or if attachment limits are exceeded.
-async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFields, String> {
+async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFields, ComposeError> {
     let mut fields = ComposeFields {
         to: String::new(),
         subject: String::new(),
         body: String::new(),
-        msg_type: String::new(),
+        msg_type: None,
         bid: String::new(),
         attachments: Vec::new(),
     };
@@ -455,36 +501,29 @@ async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFiel
             Ok(None) => break,
             Err(e) => {
                 log::error!("multipart form read error: {e}");
-                return Err(format!("Failed to read form data: {e}"));
+                return Err(ComposeError::Form(e));
             }
         };
 
         let name = field.name().unwrap_or("").to_string();
         match name.as_str() {
-            "to" => {
-                fields.to =
-                    field.text().await.map_err(|e| format!("Failed to read 'to' field: {e}"))?;
-            }
-            "subject" => {
-                fields.subject = field
-                    .text()
-                    .await
-                    .map_err(|e| format!("Failed to read 'subject' field: {e}"))?;
-            }
-            "body" => {
-                fields.body =
-                    field.text().await.map_err(|e| format!("Failed to read 'body' field: {e}"))?;
-            }
+            "to" => fields.to = text_of(field, "to").await?,
+            "subject" => fields.subject = text_of(field, "subject").await?,
+            "body" => fields.body = text_of(field, "body").await?,
             "msg_type" => {
-                fields.msg_type = field
-                    .text()
-                    .await
-                    .map_err(|e| format!("Failed to read 'msg_type' field: {e}"))?;
+                let given = text_of(field, "msg_type").await?;
+                fields.msg_type = match given.trim() {
+                    "" => None,
+                    letter => {
+                        let mut chars = letter.chars();
+                        match (chars.next().and_then(message::Type::from_char), chars.next()) {
+                            (Some(kind), None) => Some(kind),
+                            _ => return Err(ComposeError::MessageType(given)),
+                        }
+                    }
+                };
             }
-            "bid" => {
-                fields.bid =
-                    field.text().await.map_err(|e| format!("Failed to read 'bid' field: {e}"))?;
-            }
+            "bid" => fields.bid = text_of(field, "bid").await?,
             "reply_id" => {
                 // Consumed but not used for compose logic.
                 let _ = field.text().await;
@@ -492,15 +531,14 @@ async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFiel
             // C uses myFile[] for multiple; we accept both "attachment" and "attachment[]"
             "attachment" | "attachment[]" => {
                 if fields.attachments.len() >= MAX_ATTACHMENT_COUNT {
-                    return Err(format!("Too many attachments (maximum {MAX_ATTACHMENT_COUNT})"));
+                    return Err(ComposeError::TooManyAttachments);
                 }
 
                 let file_name = field.file_name().unwrap_or("").to_string();
                 let content_type =
                     field.content_type().unwrap_or("application/octet-stream").to_string();
 
-                let data =
-                    field.bytes().await.map_err(|e| format!("Failed to read attachment: {e}"))?;
+                let data = field.bytes().await.map_err(ComposeError::Attachment)?;
 
                 // Skip empty attachments or those with no filename.
                 if data.is_empty() || file_name.is_empty() {
@@ -508,21 +546,12 @@ async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFiel
                 }
 
                 if data.len() > MAX_ATTACHMENT_SIZE {
-                    return Err(format!(
-                        "Attachment '{file_name}' exceeds maximum size of {} bytes",
-                        MAX_ATTACHMENT_SIZE,
-                    ));
+                    return Err(ComposeError::AttachmentTooLarge { name: file_name });
                 }
 
-                total_attachment_bytes = total_attachment_bytes
-                    .checked_add(data.len())
-                    .ok_or_else(|| "Total attachment size overflow".to_string())?;
-
+                total_attachment_bytes += data.len();
                 if total_attachment_bytes > MAX_TOTAL_ATTACHMENT_SIZE {
-                    return Err(format!(
-                        "Total attachment size exceeds maximum of {} bytes",
-                        MAX_TOTAL_ATTACHMENT_SIZE,
-                    ));
+                    return Err(ComposeError::AttachmentsTooLarge);
                 }
 
                 fields.attachments.push(crate::mail::Attachment::new(
@@ -541,6 +570,13 @@ async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFiel
     Ok(fields)
 }
 
+async fn text_of(
+    field: axum::extract::multipart::Field<'_>,
+    name: &'static str,
+) -> Result<String, ComposeError> {
+    field.text().await.map_err(|source| ComposeError::Field { name, source })
+}
+
 async fn handle_compose_submit(
     State(state): State<WebMailState>,
     jar: CookieJar,
@@ -555,7 +591,7 @@ async fn handle_compose_submit(
         Ok(f) => f,
         Err(e) => {
             let call = state.node_id.clone();
-            return Ok(pages::page_error(&call, &e).into_response());
+            return Ok(pages::page_error(&call, &e.to_string()).into_response());
         }
     };
 
@@ -570,22 +606,17 @@ async fn handle_compose_submit(
     }
 
     // Use the msg_type from the form, falling back to heuristic
-    let msg_type = match fields.msg_type.as_str() {
-        "B" => message::Type::Bulletin,
-        "T" => message::Type::Traffic,
-        "P" => message::Type::Personal,
-        _ => {
-            // Heuristic fallback: short all-alpha → bulletin
-            if to.len() <= 6
-                && to.chars().all(|c| c.is_ascii_uppercase())
-                && !to.contains(|c: char| c.is_ascii_digit() || c == '-')
-            {
-                message::Type::Bulletin
-            } else {
-                message::Type::Personal
-            }
+    let msg_type = fields.msg_type.unwrap_or_else(|| {
+        // Heuristic fallback: short all-alpha → bulletin
+        if to.len() <= 6
+            && to.chars().all(|c| c.is_ascii_uppercase())
+            && !to.contains(|c: char| c.is_ascii_digit() || c == '-')
+        {
+            message::Type::Bulletin
+        } else {
+            message::Type::Personal
         }
-    };
+    });
 
     let Some(ref fwd) = state.forward else {
         let call = state.node_id.clone();
@@ -1150,7 +1181,11 @@ mod tests {
                     // Encode fields as simple text lines for assertions.
                     let mut out = format!(
                         "OK\nto={}\nsubject={}\nbody={}\nmsg_type={}\nbid={}\n",
-                        f.to, f.subject, f.body, f.msg_type, f.bid,
+                        f.to,
+                        f.subject,
+                        f.body,
+                        f.msg_type.map_or(String::new(), |kind| kind.to_string()),
+                        f.bid,
                     );
                     for att in &f.attachments {
                         out.push_str(&format!(
@@ -1190,7 +1225,7 @@ mod tests {
                 to: String::new(),
                 subject: String::new(),
                 body: String::new(),
-                msg_type: String::new(),
+                msg_type: None,
                 bid: String::new(),
                 attachments: Vec::new(),
             };
@@ -1202,7 +1237,7 @@ mod tests {
                 } else if let Some(val) = line.strip_prefix("body=") {
                     fields.body = val.to_string();
                 } else if let Some(val) = line.strip_prefix("msg_type=") {
-                    fields.msg_type = val.to_string();
+                    fields.msg_type = val.chars().next().and_then(message::Type::from_char);
                 } else if let Some(val) = line.strip_prefix("bid=") {
                     fields.bid = val.to_string();
                 } else if let Some(val) = line.strip_prefix("att=") {
@@ -1239,9 +1274,36 @@ mod tests {
         assert_eq!(fields.to, "W1AW@BBS");
         assert_eq!(fields.subject, "Hello");
         assert_eq!(fields.body, "Message body");
-        assert_eq!(fields.msg_type, "P");
+        assert_eq!(fields.msg_type, Some(message::Type::Personal));
         assert_eq!(fields.bid, "12345_N7LEM");
         assert!(fields.attachments.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_message_type_that_is_not_a_letter_of_the_three_is_refused() {
+        let err = test_parse(&[("to", None, b"W1AW"), ("msg_type", None, b"X")]).await.unwrap_err();
+        assert_eq!(err, "Message type \"X\" is not B, P or T");
+        let fields = test_parse(&[("to", None, b"W1AW"), ("msg_type", None, b"")]).await.unwrap();
+        assert_eq!(fields.msg_type, None);
+    }
+
+    #[test]
+    fn a_list_filter_is_read_as_the_pages_spell_it_and_written_back_the_same() {
+        for (spelled, filter) in [
+            ("", ListFilter::All),
+            ("B", ListFilter::B),
+            ("P", ListFilter::P),
+            ("T", ListFilter::T),
+            ("Mine", ListFilter::Mine),
+            ("toMe", ListFilter::ToMe),
+            ("fromMe", ListFilter::FromMe),
+        ] {
+            let read: ListFilter = serde_json::from_value(serde_json::json!(spelled)).unwrap();
+            assert_eq!(read, filter, "{spelled}");
+            assert_eq!(filter.as_str(), spelled);
+        }
+        let read: ListFilter = serde_json::from_value(serde_json::json!("nonsense")).unwrap();
+        assert_eq!(read, ListFilter::All);
     }
 
     #[tokio::test]
