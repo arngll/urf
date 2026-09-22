@@ -37,7 +37,7 @@
 //!
 //! Model: docs/formal/netrom_circuit.tla.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::num::{NonZeroU8, NonZeroUsize};
 use std::time::{Duration, Instant};
@@ -293,7 +293,8 @@ enum State {
     Closed,
 }
 
-/// A frame sent and not yet acknowledged.
+/// A frame's information and whether more of its message follows:
+/// sent and not yet acknowledged, or received ahead of V(R).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Held {
     more_follows: bool,
@@ -330,7 +331,9 @@ pub struct Circuit {
     vr: Seq<Mod256>,
     /// V(R) as last told to the far end.
     last_acked: Seq<Mod256>,
-    reseq: VecDeque<(Seq<Mod256>, bool, Bytes)>,
+    /// Frames ahead of V(R), by sequence number, until the gap before
+    /// them fills.
+    reseq: HashMap<Seq<Mod256>, Held>,
     choked: bool,
     t2_running: bool,
 }
@@ -360,7 +363,7 @@ impl Circuit {
             t1_running: false,
             vr: Seq::zero(Mod256),
             last_acked: Seq::zero(Mod256),
-            reseq: VecDeque::new(),
+            reseq: HashMap::new(),
             choked: false,
             t2_running: false,
         }
@@ -894,8 +897,7 @@ impl Circuit {
         if seq == self.vr {
             self.vr = self.vr.next();
             effects.tell(Indication::Data { data, more_follows });
-            while let Some(at) = self.reseq.iter().position(|(s, _, _)| *s == self.vr) {
-                let (_, more_follows, data) = self.reseq.remove(at).expect("found");
+            while let Some(Held { more_follows, data }) = self.reseq.remove(&self.vr) {
                 self.vr = self.vr.next();
                 effects.tell(Indication::Data { data, more_follows });
             }
@@ -907,9 +909,7 @@ impl Circuit {
             }
         } else if seq.distance_from(self.vr) < self.window.get() {
             // Ahead of us: kept, and the far end told what we need.
-            if !self.reseq.iter().any(|(s, _, _)| *s == seq) {
-                self.reseq.push_back((seq, more_follows, data));
-            }
+            self.reseq.entry(seq).or_insert(Held { more_follows, data });
             self.send_ack(effects, remote, true);
         } else {
             // Behind us: our acknowledgment was lost.
@@ -2379,7 +2379,7 @@ mod tests {
                     prop_assert!(c.queued() == 0 || c.outstanding() == window || c.peer_choked());
                     prop_assert_eq!(c.t1_running, !c.unacked.is_empty());
                     prop_assert_eq!(c.vr.value(), delivered, "delivered in order, once");
-                    for (seq, _, _) in &c.reseq {
+                    for seq in c.reseq.keys() {
                         let ahead = seq.distance_from(c.vr);
                         prop_assert!(ahead >= 1 && ahead < window);
                     }
