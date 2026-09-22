@@ -46,6 +46,7 @@ use bytes::Bytes;
 
 use super::header::{ConnectAckInfo, ConnectRequestInfo, Opcode, TransportHeader};
 use crate::ax25::timer::JacobsonKarels;
+use crate::seq::{Mod256, Seq, Unacknowledged};
 use crate::station;
 use crate::timers::TimerChange;
 
@@ -121,6 +122,12 @@ impl Window {
 
     pub const fn get(self) -> u8 {
         self.0.get()
+    }
+}
+
+impl From<Window> for NonZeroU8 {
+    fn from(window: Window) -> Self {
+        window.0
     }
 }
 
@@ -267,7 +274,6 @@ enum State {
 /// A frame sent and not yet acknowledged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Held {
-    seq: u8,
     more_follows: bool,
     data: Bytes,
 }
@@ -284,14 +290,13 @@ pub struct Circuit {
     window: Window,
 
     // Sending.
-    vs: u8,
-    va: u8,
-    hold: VecDeque<Held>,
+    /// What is out: V(A) to V(S) and the frames between them.
+    unacked: Unacknowledged<Mod256, Held>,
     /// Pieces the window has not taken yet.
     outbox: VecDeque<(bool, Bytes)>,
     peer_choked: bool,
     /// The frame whose round trip is being measured, and since when.
-    measuring: Option<(u8, Instant)>,
+    measuring: Option<(Seq<Mod256>, Instant)>,
     rtt: JacobsonKarels,
     retries: u8,
     /// NAK-driven resends in a row with nothing acknowledged since,
@@ -300,26 +305,30 @@ pub struct Circuit {
     t1_running: bool,
 
     // Receiving.
-    vr: u8,
+    vr: Seq<Mod256>,
     /// V(R) as last told to the far end.
-    last_acked: u8,
-    reseq: VecDeque<(u8, bool, Bytes)>,
+    last_acked: Seq<Mod256>,
+    reseq: VecDeque<(Seq<Mod256>, bool, Bytes)>,
     choked: bool,
     t2_running: bool,
+}
+
+/// An empty send window `window` wide.
+fn sending(window: Window) -> Unacknowledged<Mod256, Held> {
+    Unacknowledged::new(Mod256, window.into()).expect("a window is one to 127")
 }
 
 impl Circuit {
     fn new(local: CircuitId, remote_node: station::Id, state: State, params: Params) -> Self {
         let rtt = JacobsonKarels::new(params.srtt, params.max_rto);
+        let unacked = sending(params.window);
         Self {
             local,
             remote_node,
             state,
             window: params.window,
             params,
-            vs: 0,
-            va: 0,
-            hold: VecDeque::new(),
+            unacked,
             outbox: VecDeque::new(),
             peer_choked: false,
             measuring: None,
@@ -327,8 +336,8 @@ impl Circuit {
             retries: 0,
             naks: 0,
             t1_running: false,
-            vr: 0,
-            last_acked: 0,
+            vr: Seq::zero(Mod256),
+            last_acked: Seq::zero(Mod256),
             reseq: VecDeque::new(),
             choked: false,
             t2_running: false,
@@ -422,7 +431,7 @@ impl Circuit {
 
     /// Frames sent and not acknowledged.
     pub fn outstanding(&self) -> u8 {
-        self.hold.len() as u8
+        self.unacked.outstanding()
     }
 
     /// The far end said stop.
@@ -446,6 +455,7 @@ impl Circuit {
             return effects;
         };
         self.window = proposed;
+        self.unacked = sending(proposed);
         self.state = State::Connected {
             remote,
             goodbye: false,
@@ -549,6 +559,7 @@ impl Circuit {
                     .and_then(|ack| Window::new(ack.window))
                     .map_or(self.params.window, |w| w.min(self.params.window));
                 self.window = window;
+                self.unacked = sending(window);
                 self.state = State::Connected {
                     remote: CircuitId::new(header.tx_seq(), header.rx_seq()),
                     goodbye: false,
@@ -641,11 +652,16 @@ impl Circuit {
                     return effects;
                 }
                 self.measuring = None;
-                for held in self.hold.clone() {
-                    self.send_information(&mut effects, remote, &held);
+                let again: Vec<(Seq<Mod256>, Held)> = self
+                    .unacked
+                    .held()
+                    .map(|(seq, held)| (seq, held.clone()))
+                    .collect();
+                for (seq, held) in again {
+                    self.send_information(&mut effects, remote, seq, &held);
                 }
                 self.pump(now, &mut effects, remote);
-                if !self.hold.is_empty() {
+                if !self.unacked.is_empty() {
                     self.start_t1(&mut effects);
                 }
             }
@@ -689,24 +705,24 @@ impl Circuit {
 
     /// Send what the window and the far end's choke allow.
     fn pump(&mut self, now: Instant, effects: &mut Effects, remote: CircuitId) {
-        let was_idle = self.hold.is_empty();
+        let was_idle = self.unacked.is_empty();
         while !self.peer_choked
-            && self.outstanding() < self.window.get()
             && let Some((more_follows, data)) = self.outbox.pop_front()
         {
-            let held = Held {
-                seq: self.vs,
-                more_follows,
-                data,
+            let held = Held { more_follows, data };
+            let seq = match self.unacked.send(held.clone()) {
+                Ok(seq) => seq,
+                Err(held) => {
+                    self.outbox.push_front((held.more_follows, held.data));
+                    break;
+                }
             };
-            self.vs = self.vs.wrapping_add(1);
             if self.measuring.is_none() {
-                self.measuring = Some((held.seq, now));
+                self.measuring = Some((seq, now));
             }
-            self.send_information(effects, remote, &held);
-            self.hold.push_back(held);
+            self.send_information(effects, remote, seq, &held);
         }
-        if was_idle && !self.hold.is_empty() {
+        if was_idle && !self.unacked.is_empty() {
             self.restart_t1(effects, self.rto());
         }
         // The last acknowledgment the session's goodbye was waiting on.
@@ -717,12 +733,18 @@ impl Circuit {
         }
     }
 
-    fn send_information(&mut self, effects: &mut Effects, remote: CircuitId, held: &Held) {
+    fn send_information(
+        &mut self,
+        effects: &mut Effects,
+        remote: CircuitId,
+        seq: Seq<Mod256>,
+        held: &Held,
+    ) {
         let header = TransportHeader::new(
             remote.index,
             remote.id,
-            held.seq,
-            self.vr,
+            seq.value(),
+            self.vr.value(),
             Opcode::Information,
         )
         .with_flags(held.more_follows, false, self.choked);
@@ -734,8 +756,8 @@ impl Circuit {
         let header = TransportHeader::new(
             remote.index,
             remote.id,
-            self.vs,
-            self.vr,
+            self.unacked.vs().value(),
+            self.vr.value(),
             Opcode::InformationAck,
         )
         .with_flags(false, nak, self.choked);
@@ -796,23 +818,21 @@ impl Circuit {
         nak: bool,
         choke: bool,
     ) {
-        let count = nr.wrapping_sub(self.va);
-        if count > self.outstanding() {
+        let va = self.unacked.va();
+        let Ok(count) = self.unacked.acknowledge(Seq::wire(nr)) else {
             // Not an acknowledgment of anything we sent.
             return;
-        }
+        };
         if count > 0 {
             if let Some((seq, since)) = self.measuring
-                && seq.wrapping_sub(self.va) < count
+                && seq.distance_from(va) < count
             {
                 self.rtt.update(now.duration_since(since));
                 self.measuring = None;
             }
-            self.hold.drain(..usize::from(count));
-            self.va = self.va.wrapping_add(count);
             self.retries = 0;
             self.naks = 0;
-            if self.hold.is_empty() {
+            if self.unacked.is_empty() {
                 self.stop_t1(effects);
             } else {
                 self.restart_t1(effects, self.rto());
@@ -821,7 +841,7 @@ impl Circuit {
         self.peer_choked = choke;
         if nak
             && self.naks < self.params.n2
-            && let Some(first) = self.hold.front().cloned()
+            && let Some((seq, first)) = self.unacked.oldest().map(|(seq, held)| (seq, held.clone()))
         {
             // The far end has a gap: the oldest unacknowledged frame
             // again, and its round trip no longer counts.  At most N2
@@ -832,7 +852,7 @@ impl Circuit {
             // class of linux-netdev/mod-orphan PR 8; ukza-1nl.26).
             self.naks += 1;
             self.measuring = None;
-            self.send_information(effects, remote, &first);
+            self.send_information(effects, remote, seq, &first);
         }
         self.pump(now, effects, remote);
     }
@@ -846,21 +866,22 @@ impl Circuit {
         more_follows: bool,
         data: Bytes,
     ) {
+        let seq = Seq::wire(seq);
         if seq == self.vr {
-            self.vr = self.vr.wrapping_add(1);
+            self.vr = self.vr.next();
             effects.tell(Indication::Data { data, more_follows });
             while let Some(at) = self.reseq.iter().position(|(s, _, _)| *s == self.vr) {
                 let (_, more_follows, data) = self.reseq.remove(at).expect("found");
-                self.vr = self.vr.wrapping_add(1);
+                self.vr = self.vr.next();
                 effects.tell(Indication::Data { data, more_follows });
             }
-            if self.vr.wrapping_sub(self.last_acked) >= self.window.get() {
+            if self.vr.distance_from(self.last_acked) >= self.window.get() {
                 self.send_ack(effects, remote, false);
             } else if !self.t2_running {
                 self.t2_running = true;
                 effects.timers.t2 = Some(TimerChange::Start(self.params.ack_delay));
             }
-        } else if seq.wrapping_sub(self.vr) < self.window.get() {
+        } else if seq.distance_from(self.vr) < self.window.get() {
             // Ahead of us: kept, and the far end told what we need.
             if !self.reseq.iter().any(|(s, _, _)| *s == seq) {
                 self.reseq.push_back((seq, more_follows, data));
@@ -918,7 +939,7 @@ impl Circuit {
         self.stop_t1(effects);
         self.stop_t2(effects);
         self.outbox.clear();
-        self.hold.clear();
+        self.unacked.restart();
         self.reseq.clear();
         effects.tell(Indication::Closed(why));
     }
@@ -1527,15 +1548,14 @@ mod tests {
     #[test]
     fn sequence_numbers_wrap() {
         let mut c = connected(windowed(2));
-        c.vs = 255;
-        c.va = 255;
+        c.unacked.skip_to(Seq::wire(255));
         let _ = c.send(t0(), Bytes::from_static(b"a"));
         let effects = c.send(t0(), Bytes::from_static(b"b"));
         assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b"b"[..])]);
         assert_eq!(c.outstanding(), 2);
         let _ = c.on_frame(t0(), &iack(1), Bytes::new());
         assert_eq!(c.outstanding(), 0);
-        assert_eq!(c.va, 1);
+        assert_eq!(c.unacked.va(), Seq::wire(1));
     }
 
     #[test]
@@ -1656,7 +1676,7 @@ mod tests {
             assert_eq!(effects.transmit[0].header.rx_seq(), 2);
             assert!(!effects.transmit[0].header.nak());
         }
-        assert_eq!(c.vr, 2);
+        assert_eq!(c.vr, Seq::wire(2));
         assert_eq!(c.reseq.len(), 0);
     }
 
@@ -2285,12 +2305,12 @@ mod tests {
                             e
                         }
                         Step::PeerAck { ahead, nak, choke } => {
-                            let nr = c.va.wrapping_add(ahead);
+                            let nr = c.unacked.va().advance(ahead).value();
                             c.on_frame(now, &iack(nr).with_flags(false, nak, choke), Bytes::new())
                         }
                         Step::PeerData { ahead, nr_ahead } => {
                             let seq = peer_vs.wrapping_add(ahead);
-                            let nr = c.va.wrapping_add(nr_ahead);
+                            let nr = c.unacked.va().advance(nr_ahead).value();
                             let h = hdr(LOCAL, seq, nr, Opcode::Information);
                             let e = c.on_frame(now, &h, Bytes::from_static(b"y"));
                             // The far end sends in order from its side; what
@@ -2307,7 +2327,7 @@ mod tests {
                             if peer_vs == 0 {
                                 Effects::default()
                             } else {
-                                let h = hdr(LOCAL, peer_vs.wrapping_sub(1), c.va, Opcode::Information);
+                                let h = hdr(LOCAL, peer_vs.wrapping_sub(1), c.unacked.va().value(), Opcode::Information);
                                 c.on_frame(now, &h, Bytes::from_static(b"y"))
                             }
                         }
@@ -2326,16 +2346,16 @@ mod tests {
                         }
                     }
                     prop_assert!(c.is_connected());
-                    prop_assert_eq!(c.vs.wrapping_sub(c.va) as usize, c.hold.len());
+                    prop_assert_eq!(c.unacked.vs().distance_from(c.unacked.va()), c.unacked.outstanding());
                     prop_assert!(c.outstanding() <= window);
                     prop_assert!(c.queued() == 0 || c.outstanding() == window || c.peer_choked());
-                    prop_assert_eq!(c.t1_running, !c.hold.is_empty());
-                    prop_assert_eq!(c.vr, delivered, "delivered in order, once");
+                    prop_assert_eq!(c.t1_running, !c.unacked.is_empty());
+                    prop_assert_eq!(c.vr.value(), delivered, "delivered in order, once");
                     for (seq, _, _) in &c.reseq {
-                        let ahead = seq.wrapping_sub(c.vr);
+                        let ahead = seq.distance_from(c.vr);
                         prop_assert!(ahead >= 1 && ahead < window);
                     }
-                    prop_assert!(c.vr.wrapping_sub(c.last_acked) < window);
+                    prop_assert!(c.vr.distance_from(c.last_acked) < window);
                     for out in &effects.transmit {
                         prop_assert_eq!(out.header.choke(), c.choked());
                         prop_assert_eq!(out.header.circuit_index(), REMOTE.index);

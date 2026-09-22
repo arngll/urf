@@ -241,6 +241,14 @@ impl<M: Modulo, T> Unacknowledged<M, T> {
         self.vs = self.va;
         self.held.clear();
     }
+
+    /// Start counting from `seq`, for a test that wants the wrap.
+    #[cfg(test)]
+    pub(crate) fn skip_to(&mut self, seq: Seq<M>) {
+        debug_assert!(self.held.is_empty());
+        self.va = seq;
+        self.vs = seq;
+    }
 }
 
 #[cfg(test)]
