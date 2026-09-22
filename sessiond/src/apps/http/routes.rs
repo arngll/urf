@@ -132,8 +132,7 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<Markup, StatusCod
 async fn handle_wp(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
     let call = state.station.my_id.to_string();
     let store_result: Result<Markup, StoreError> = (|| {
-        let enabled = state.stores.wp.enabled()?;
-        if !enabled {
+        if !state.stores.wp.enabled() {
             return Ok(pages::page_wp(&call, None));
         }
         let mut records = state.stores.wp.all_records()?;

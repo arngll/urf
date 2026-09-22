@@ -11,12 +11,7 @@ use crate::store::wp;
 use tokio_util::sync::CancellationToken;
 
 /// Run the mail maintenance timer task.
-pub async fn run_mail_timer(mail_enabled: bool, wp: wp::Handle, cancel: CancellationToken) {
-    if !mail_enabled {
-        cancel.cancelled().await;
-        return;
-    }
-
+pub async fn run_mail_timer(wp: wp::Handle, cancel: CancellationToken) {
     let mut tick = tokio::time::interval(Duration::from_secs(60));
     tick.tick().await;
     loop {
@@ -35,10 +30,9 @@ fn run_mail_maintenance(wp: &wp::Handle) {
         .unwrap_or_default()
         .as_secs();
 
-    if wp.enabled().unwrap_or_else(|e| {
-        log::error!("WP store error: {e}");
-        false
-    }) {
-        let _ = wp.housekeeping(now);
+    if wp.enabled()
+        && let Err(e) = wp.housekeeping(now)
+    {
+        log::error!("WP housekeeping: {e}");
     }
 }

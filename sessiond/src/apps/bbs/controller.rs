@@ -334,7 +334,7 @@ impl Bbs {
     }
 
     pub fn white_pages_enabled(&self) -> bool {
-        self.wp.enabled().unwrap_or(false)
+        self.wp.enabled()
     }
 
     pub fn known_by(&self, query: &crate::store::Query) -> Result<Vec<Known>, StoreError> {
@@ -486,7 +486,7 @@ impl Bbs {
 
     /// Best-effort WP update; errors are swallowed.
     fn wp_update(&self, info: &wp::UpdateInfo, now: Timestamp) {
-        if self.wp.enabled().unwrap_or(false) {
+        if self.wp.enabled() {
             let ts = now.as_second() as u64;
             if let Err(e) = self.wp.update(self.operator.as_str(), wp::Type::User, info, ts) {
                 log::warn!("WP update for {}: {e}", self.operator);

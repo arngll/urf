@@ -70,6 +70,8 @@ pub fn apply_update(
     info: &wp::UpdateInfo,
     timestamp: u64,
 ) -> bool {
+    record.seen_count = record.seen_count.saturating_add(1);
+    record.last_seen = record.last_seen.max(timestamp);
     if timestamp > 0 && record.last_modified > 0 && timestamp < record.last_modified {
         return false;
     }
@@ -97,8 +99,6 @@ pub fn apply_update(
         record.last_modified = timestamp;
         record.wp_type = record.wp_type.max(wp_type);
     }
-    record.seen_count = record.seen_count.saturating_add(1);
-    record.last_seen = record.last_seen.max(timestamp);
     true
 }
 
@@ -255,6 +255,7 @@ mod tests {
         let info2 = wp::UpdateInfo { homebbs: Some("OLDER".into()), ..Default::default() };
         assert!(!apply_update(&mut rec, wp::Type::User, &info2, 1000));
         assert_eq!(rec.first_homebbs, "HOME1");
+        assert_eq!((rec.seen_count, rec.last_seen), (2, 2000), "refused, but seen");
     }
 
     #[test]

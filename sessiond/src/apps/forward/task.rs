@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-Lic    let wp_enabled = wp.enabled();nse-Identifier: MIT
 
 //! Forward engine task — owns the ForwardEngine and runs its timer loop.
 //!
@@ -57,10 +57,7 @@ pub fn spawn_forward_task(
 ) -> ForwardHandle {
     let (tx, rx) = mpsc::channel(FORWARD_CMD_CAPACITY);
     let handle = ForwardHandle::new(tx);
-    let wp_enabled = wp.enabled().unwrap_or_else(|e| {
-        log::error!("WP store error: {e}");
-        false
-    });
+    let wp_enabled = wp.enabled();
     let task = ForwardTask {
         engine,
         hk_config,

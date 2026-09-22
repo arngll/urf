@@ -480,7 +480,9 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // Mail maintenance timer.
-    tokio::spawn(mail_timer::run_mail_timer(sc.mail().is_some(), wp.clone(), cancel.child_token()));
+    if sc.mail().is_some() {
+        tokio::spawn(mail_timer::run_mail_timer(wp.clone(), cancel.child_token()));
+    }
 
     match &sc.tnc {
         Some(engine) => log::info!("noded up: {station_label} — engine at {}", engine.address),

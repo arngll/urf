@@ -51,3 +51,16 @@ The date is when the record last changed, the letter after the callsign
 is how good the information is, and a field we do not have is `?`.  A
 broadcast stops at a hundred thousand octets.  This line is what other
 BBSs read, so its shape is fixed; everything above it is ours.
+
+## Where it runs
+
+`mail::wp::logic` is the specification in code and `store::wp` runs
+it: an update is the record looked up, `apply_update`, and the record
+written back, whatever the answer, since a refused update is still a
+sighting; housekeeping, once a minute while mail is configured, walks
+the records with `promote_if_stable`; a home BBS asked of the store is
+what we stand by, else what we last heard; and a broadcast is
+`create_broadcast` over every record.  Nothing yet addresses and sends
+the broadcast, or clears the changed flags after: that needs a
+destination and an interval the configuration does not name, and is
+usrv-6so's open bead for it.

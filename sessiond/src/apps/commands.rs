@@ -106,10 +106,7 @@ pub fn cmd_wp(
     wp: &crate::store::wp::Handle,
     query: &str,
 ) -> Result<WpResult, crate::apps::command::error::WpDisabled> {
-    if !wp.enabled().unwrap_or_else(|e| {
-        log::error!("WP store error: {e}");
-        false
-    }) {
+    if !wp.enabled() {
         return Err(crate::apps::command::error::WpDisabled);
     }
     if query.is_empty() {
