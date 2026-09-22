@@ -1484,6 +1484,7 @@ impl Service {
                 local: Some(wire_address(&local)),
                 user: user.as_ref().map(wire_station),
                 authenticated: false,
+                local_echo: false,
             })),
         };
         let live = Live {
