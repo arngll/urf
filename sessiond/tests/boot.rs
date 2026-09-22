@@ -9,117 +9,29 @@
 //! sections — those belong in noded.kdl.  The application half of
 //! the boot test lives in the noded package.
 
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::time::Duration;
 
-/// A spawned child that is killed on drop, so a failing assertion
-/// never leaks a live process.
-struct ChildGuard(Option<Child>);
+use testkit::{ChildGuard, write_file};
 
-impl ChildGuard {
-    fn id(&self) -> u32 {
-        self.0.as_ref().expect("child present").id()
-    }
-
-    fn try_wait(&mut self) -> Option<std::process::ExitStatus> {
-        self.0.as_mut().expect("child present").try_wait().expect("try_wait")
-    }
-
-    fn take_stdout(&mut self) -> std::process::ChildStdout {
-        self.0.as_mut().expect("child present").stdout.take().expect("stdout piped")
-    }
-
-    /// Wait for exit, collecting output; kills the child on timeout.
-    fn wait_exit(mut self, timeout: Duration) -> std::process::Output {
-        let mut child = self.0.take().expect("child present");
-        let deadline = Instant::now() + timeout;
-        loop {
-            match child.try_wait().expect("try_wait") {
-                Some(_) => return child.wait_with_output().expect("collect output"),
-                None if Instant::now() >= deadline => {
-                    child.kill().ok();
-                    let out = child.wait_with_output().expect("collect output");
-                    panic!(
-                        "process did not exit within {timeout:?}; stderr: {}",
-                        String::from_utf8_lossy(&out.stderr)
-                    );
-                }
-                None => std::thread::sleep(Duration::from_millis(50)),
-            }
-        }
-    }
+fn write_config(dir: &Path, contents: &str) -> std::path::PathBuf {
+    write_file(dir, "usrv.kdl", contents)
 }
 
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            child.kill().ok();
-            child.wait().ok();
-        }
-    }
-}
-
-fn write_config(dir: &std::path::Path, contents: &str) -> std::path::PathBuf {
-    let path = dir.join("usrv.kdl");
-    std::fs::File::create(&path).unwrap().write_all(contents.as_bytes()).unwrap();
-    path
-}
-
-fn spawn_usrv(config: &std::path::Path) -> ChildGuard {
+fn spawn_usrv(config: &Path) -> ChildGuard {
     spawn_usrv_with(&[], config)
 }
 
-fn spawn_usrv_with(flags: &[&str], config: &std::path::Path) -> ChildGuard {
-    ChildGuard(Some(
-        Command::new(env!("CARGO_BIN_EXE_usrv"))
-            .args(flags)
-            .arg(config)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn usrv"),
-    ))
-}
-
-fn sigterm(child: &ChildGuard) {
-    let status =
-        Command::new("kill").args(["-TERM", &child.id().to_string()]).status().expect("run kill");
-    assert!(status.success(), "kill -TERM failed");
-}
-
-/// Read the child's stdout until a line containing `needle` appears.
-///
-/// The reader runs on its own thread so the wait has a timeout.
-fn wait_for_line(stdout: std::process::ChildStdout, needle: &'static str, timeout: Duration) {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            match line {
-                Ok(line) => {
-                    let found = line.contains(needle);
-                    if tx.send(line).is_err() || found {
-                        return;
-                    }
-                }
-                Err(_) => return,
-            }
-        }
-    });
-    let deadline = Instant::now() + timeout;
-    let mut seen = Vec::new();
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        match rx.recv_timeout(remaining) {
-            Ok(line) => {
-                if line.contains(needle) {
-                    return;
-                }
-                seen.push(line);
-            }
-            Err(_) => panic!("'{needle}' not seen within {timeout:?}; stdout so far: {seen:#?}"),
-        }
-    }
+fn spawn_usrv_with(flags: &[&str], config: &Path) -> ChildGuard {
+    let mut args: Vec<&str> = flags.to_vec();
+    let path = config.to_str().expect("a path in UTF-8");
+    args.push(path);
+    testkit::process::spawn_with(
+        Path::new(env!("CARGO_BIN_EXE_usrv")),
+        &args,
+        &config.with_file_name("usrv.log"),
+        &[],
+    )
 }
 
 /// The daemon boots from a daemon-only config, reports readiness,
@@ -137,10 +49,10 @@ station {
     );
 
     let mut child = spawn_usrv(&config);
-    wait_for_line(child.take_stdout(), "usrv daemon up", Duration::from_secs(10));
+    child.says("usrv daemon up", Duration::from_secs(10));
     assert!(child.try_wait().is_none(), "daemon exited after reporting up");
 
-    sigterm(&child);
+    child.sigterm();
     let output = child.wait_exit(Duration::from_secs(5));
     assert!(
         output.status.success(),
@@ -173,14 +85,10 @@ tnc {{
     );
 
     let mut child = spawn_usrv(&config);
-    wait_for_line(
-        child.take_stdout(),
-        "usrv daemon up: N7LEM — engine at http://127.0.0.1:",
-        Duration::from_secs(10),
-    );
+    child.says("usrv daemon up: N7LEM — engine at http://127.0.0.1:", Duration::from_secs(10));
     assert!(child.try_wait().is_none(), "daemon exited after reporting up");
 
-    sigterm(&child);
+    child.sigterm();
     let output = child.wait_exit(Duration::from_secs(5));
     assert!(
         output.status.success(),
@@ -329,8 +237,8 @@ sessions {{
             socket.display()
         ),
     );
-    let mut child = spawn_usrv(&config);
-    wait_for_line(child.take_stdout(), "usrv daemon up", Duration::from_secs(10));
+    let child = spawn_usrv(&config);
+    child.says("usrv daemon up", Duration::from_secs(10));
     assert!(socket.exists(), "the daemon serves the session interface on {}", socket.display());
 
     let telnet =
@@ -395,7 +303,7 @@ sessions {{
         assert_eq!(established.user, Some(usession::Station { callsign: "W1AW".into(), ssid: 0 }));
     });
 
-    sigterm(&child);
+    child.sigterm();
     let output = child.wait_exit(Duration::from_secs(5));
     assert!(output.status.success(), "daemon exit status: {:?}", output.status);
 }

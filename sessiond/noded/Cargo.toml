@@ -16,3 +16,4 @@ rpassword = "7.5.4"
 [dev-dependencies]
 russh = "0.57"
 tempfile = "3"
+testkit = { path = "../../ukza/testkit" }

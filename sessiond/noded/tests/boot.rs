@@ -57,7 +57,7 @@ services {{
     let greeting = read_greeting(&mut smtp, Duration::from_secs(5));
     assert!(greeting.starts_with(b"220"), "expected SMTP 220, got: {greeting:?}");
 
-    sigterm(&child);
+    child.sigterm();
     let output = child.wait_exit(Duration::from_secs(10));
     assert!(
         output.status.success(),
@@ -154,7 +154,7 @@ services {{
     // and the station is up.
     http_answers(child.bound("HTTP", Duration::from_secs(10)).port());
 
-    sigterm(&child);
+    child.sigterm();
     let output = child.wait_exit(Duration::from_secs(10));
     assert!(
         output.status.success(),
@@ -229,7 +229,7 @@ services {{
     let child = spawn_noded(&config);
     http_answers(child.bound("HTTP", Duration::from_secs(10)).port());
 
-    sigterm(&child);
+    child.sigterm();
     let output = child.wait_exit(Duration::from_secs(10));
     assert!(
         output.status.success(),
