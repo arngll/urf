@@ -113,6 +113,8 @@ talk {
     at_once 2
     operator {
         address tcp "127.0.0.1" 9030
+        callsign "KZ2X"
+        identity "/var/lib/noded/identity.db"
     }
 }
 ```
@@ -214,6 +216,8 @@ advertises the first `ax25` address, so the block names one.
 | `talk.address` | `ax25 "CALL-N"` (with `ports="vhf,uhf"`) or `netrom "ALIAS" quality=N` | at least one `ax25` | Where callers reach the talk service; repeats. |
 | `talk.operator` | block | required | Where an operator attaches a terminal. |
 | `talk.operator.address` | `tcp "host" port` | required in the block | The port a terminal connects to. |
+| `talk.operator.callsign` | station callsign | at least one | Who may answer: an operator attaching a terminal logs in as one of these, with the password `identity` holds for them.  Repeats. |
+| `talk.operator.identity` | path | required in the block | The identity database (`identity.db`, the station's) whose passwords the operators prove. |
 | `talk.at_once` | integer, 1 or more | `1` | How many conversations the station holds at once; past that a caller is told the operator is busy. |
 | `talk.busy` | string | `"The operator is busy.  Please leave mail."` | What a caller is told when every operator is in a conversation. |
 | `talk.away` | string | `"Nobody is at the keyboard.  Please leave mail."` | What a caller is told when no operator is attached. |

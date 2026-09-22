@@ -166,7 +166,7 @@ mod tests {
     use crate::types::config::{services, tnc, ttylinkd};
     use crate::types::station;
 
-    const TTYLINKD: &str = "daemon {\n    address unix \"/run/ukza/sessions.sock\"\n}\ntalk {\n    address ax25 \"KZ2X-4\"\n    operator {\n        address tcp \"127.0.0.1\" 9030\n    }\n}\n";
+    const TTYLINKD: &str = "daemon {\n    address unix \"/run/ukza/sessions.sock\"\n}\ntalk {\n    address ax25 \"KZ2X-4\"\n    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"KZ2X\"\n        callsign \"n7lem\"\n        identity \"/var/lib/noded/identity.db\"\n    }\n}\n";
 
     #[test]
     fn a_ttylinkd_names_the_daemon_where_it_answers_and_where_an_operator_sits() {
@@ -179,7 +179,14 @@ mod tests {
                     id: station::Id::parse("KZ2X-4").unwrap(),
                     ports: services::Ports::Every,
                 }],
-                operator: "127.0.0.1:9030".parse().unwrap(),
+                operator: ttylinkd::Operator {
+                    address: "127.0.0.1:9030".parse().unwrap(),
+                    callsigns: vec![
+                        station::Callsign::new("KZ2X").unwrap(),
+                        station::Callsign::new("N7LEM").unwrap(),
+                    ],
+                    identity: "/var/lib/noded/identity.db".into(),
+                },
                 at_once: std::num::NonZeroUsize::MIN,
                 busy: "The operator is busy.  Please leave mail.".into(),
                 away: "Nobody is at the keyboard.  Please leave mail.".into(),
@@ -221,6 +228,22 @@ mod tests {
             "invalid value for talk.address: 'netrom' (an alias advertises a station, so name an ax25 address too)"
         );
         assert_eq!(
+            refused(
+                &TTYLINKD.replace("        callsign \"KZ2X\"\n        callsign \"n7lem\"\n", "")
+            ),
+            "missing required parameter: talk.operator.callsign"
+        );
+        assert_eq!(
+            refused(
+                &TTYLINKD.replace("        callsign \"n7lem\"\n", "        callsign \"KZ2X-2\"\n")
+            ),
+            "invalid value for talk.operator.callsign: 'KZ2X-2' (invalid character in callsign: -)"
+        );
+        assert_eq!(
+            refused(&TTYLINKD.replace("        identity \"/var/lib/noded/identity.db\"\n", "")),
+            "missing required parameter: talk.operator.identity"
+        );
+        assert_eq!(
             refused(&TTYLINKD.replace("talk {\n", "talk {\n    at_once 0\n")),
             "invalid value for talk.at_once: '0' (how many conversations at once, so at least one)"
         );
@@ -235,7 +258,7 @@ mod tests {
         assert_eq!(
             refused(
                 &TTYLINKD
-                    .replace("    operator {\n        address tcp \"127.0.0.1\" 9030\n    }\n", "")
+                    .replace("    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"KZ2X\"\n        callsign \"n7lem\"\n        identity \"/var/lib/noded/identity.db\"\n    }\n", "")
             ),
             "missing required parameter: talk.operator"
         );

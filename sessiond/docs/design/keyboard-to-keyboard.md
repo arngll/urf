@@ -215,7 +215,11 @@ station, and the operator is whoever is sitting at the console; the
 question "which of several operators" does not arise, because there
 is one console.  A station that answers over the network from
 several terminals has to name them, and the owner ruled that the
-service's own block does it.
+service's own block does it.  An operator attaching a terminal logs in
+as one of the names the block gives, with the password the identity
+database holds for them; anyone else is told they are not an
+operator here, and a wrong password that the login failed.  The
+caller is told who answered.
 
 Whether one of them *can* answer right now is the client's question
 too: it knows which terminals it holds and which are already in a
@@ -301,6 +305,8 @@ talk {
     at_once 2
     operator {
         address tcp "127.0.0.1" 9030
+        callsign "KZ2X"
+        identity "/var/lib/noded/identity.db"
     }
 }
 ```

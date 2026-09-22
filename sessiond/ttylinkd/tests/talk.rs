@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use testkit::ukza::{Bins, Ether, Station, Ukza};
 use testkit::{Telnet, log_dir, write_file};
+use usrv::types::station;
 
 #[test]
 #[ignore = "stands a live ukza up: tools/interop.sh"]
@@ -29,6 +30,15 @@ fn a_caller_reaches_an_operator_at_the_keyboard() {
     // The station that answers, and the one that calls.
     let answering = Ukza::start(&bins, &dir, &Station::new("KZ2X", &ether.url).port("vhf", "2m"));
     let calling = Ukza::start(&bins, &dir, &Station::new("W1AW", &ether.url).port("vhf", "2m"));
+
+    let identity = dir.join("identity.db");
+    let kz2x = station::Callsign::new("KZ2X").unwrap();
+    let credentials =
+        usrv::identity::Credentials::new(&mut rand::thread_rng(), &kz2x, "secret").unwrap();
+    usrv::identity::store::Handle::open(&identity)
+        .unwrap()
+        .update(&kz2x, move |record| record.set(credentials))
+        .unwrap();
 
     // ttylinkd answers at KZ2X-2 and takes operators on its own port.
     let config = write_file(
@@ -47,10 +57,13 @@ talk {{
     away "Nobody is at the keyboard.  Please leave mail."
     operator {{
         address tcp "127.0.0.1" 0
+        callsign "KZ2X"
+        identity "{}"
     }}
 }}
 "#,
-            answering.sessions.url()
+            answering.sessions.url(),
+            identity.display()
         ),
     );
     let ttylinkd = testkit::process::spawn_with(
@@ -62,9 +75,24 @@ talk {{
     ttylinkd.says("ttylinkd answers at ", Duration::from_secs(10));
     let terminals = ttylinkd.bound("ttylinkd", Duration::from_secs(10)).port();
 
-    // A person sits down at the keyboard.
+    let mut stranger = Telnet::connect(terminals, Duration::from_secs(10));
+    stranger.expect("callsign: ", Duration::from_secs(10));
+    stranger.say("W1AW");
+    stranger.expect("ttylinkd: not an operator here.", Duration::from_secs(10));
+    let mut guessing = Telnet::connect(terminals, Duration::from_secs(10));
+    guessing.expect("callsign: ", Duration::from_secs(10));
+    guessing.say("kz2x");
+    guessing.expect("password: ", Duration::from_secs(10));
+    guessing.say("wrong");
+    guessing.expect("ttylinkd: login failed.", Duration::from_secs(10));
+
     let mut operator = Telnet::connect(terminals, Duration::from_secs(10));
-    ttylinkd.says("attached a terminal from ", Duration::from_secs(10));
+    operator.expect("callsign: ", Duration::from_secs(10));
+    operator.say("kz2x");
+    operator.expect("password: ", Duration::from_secs(10));
+    operator.say("secret");
+    operator.expect("ttylinkd: KZ2X, waiting for a call.", Duration::from_secs(10));
+    ttylinkd.says("operator KZ2X (0) attached a terminal from ", Duration::from_secs(10));
 
     // W1AW calls KZ2X-2 and says something.
     let caller = Command::new(bins.call())
@@ -89,18 +117,14 @@ talk {{
         .expect("run call");
 
     // The offer names who is calling, and what they typed follows it.
-    let offered = operator.expect("*** call from", Duration::from_secs(40));
-    assert!(
-        offered.contains("*** call from W1AW"),
-        "the offer says who is calling, so the operator can decide: {offered:?}"
-    );
+    operator.expect("*** call from W1AW", Duration::from_secs(40));
     operator.say("go ahead");
     operator.expect("hello from W1AW", Duration::from_secs(40));
 
     let out = caller.wait_with_output().expect("the call ends");
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(
-        stdout.contains("go ahead"),
+        stdout.contains("KZ2X here.  Go ahead.") && stdout.contains("go ahead"),
         "what the operator typed reaches the caller: {stdout:?}\nttylinkd:\n{}",
         ttylinkd.tail()
     );

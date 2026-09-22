@@ -247,8 +247,14 @@ static TNC: Section =
 
 static OPERATOR_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
 
-static OPERATOR: Section =
-    Section { name: "operator", keys: &[key("address", Type::Addresses(&OPERATOR_ADDRESS))] };
+static OPERATOR: Section = Section {
+    name: "operator",
+    keys: &[
+        key("address", Type::Addresses(&OPERATOR_ADDRESS)),
+        key("callsign", Type::Values),
+        key("identity", Type::Value),
+    ],
+};
 
 static TALK_ADDRESS: [Kind; 2] = [
     Kind { name: "ax25", values: 1, properties: &["ports"], block: None },

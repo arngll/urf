@@ -485,9 +485,10 @@ impl Bbs {
     /// Best-effort WP update; errors are swallowed.
     fn wp_update(&self, info: &wp::UpdateInfo, now: Timestamp) {
         if self.wp.enabled()
-            && let Err(e) = self.wp.update(&self.operator, wp::Type::User, info, now) {
-                log::warn!("WP update for {}: {e}", self.operator);
-            }
+            && let Err(e) = self.wp.update(&self.operator, wp::Type::User, info, now)
+        {
+            log::warn!("WP update for {}: {e}", self.operator);
+        }
     }
 }
 

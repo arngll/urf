@@ -16,6 +16,7 @@ use std::num::NonZeroUsize;
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 use usrv::protocol::transport::Sender;
+use usrv::types::station;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Id(u64);
@@ -24,6 +25,11 @@ impl std::fmt::Display for Id {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0)
     }
+}
+
+struct Seat {
+    who: station::Callsign,
+    terminal: Terminal,
 }
 
 enum Terminal {
@@ -39,6 +45,13 @@ impl Terminal {
     }
 }
 
+#[derive(Debug)]
+pub struct Answered {
+    pub id: Id,
+    pub who: station::Callsign,
+    pub to_terminal: mpsc::Sender<Bytes>,
+}
+
 /// Why a call cannot be answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unanswered {
@@ -50,7 +63,7 @@ pub enum Unanswered {
 }
 
 struct Terminals {
-    attached: BTreeMap<Id, Terminal>,
+    attached: BTreeMap<Id, Seat>,
     next: u64,
     at_once: NonZeroUsize,
 }
@@ -60,10 +73,10 @@ impl Terminals {
         Self { attached: BTreeMap::new(), next: 0, at_once }
     }
 
-    fn attach(&mut self, to_terminal: mpsc::Sender<Bytes>) -> Id {
+    fn attach(&mut self, who: station::Callsign, to_terminal: mpsc::Sender<Bytes>) -> Id {
         let id = Id(self.next);
         self.next += 1;
-        self.attached.insert(id, Terminal::Idle(to_terminal));
+        self.attached.insert(id, Seat { who, terminal: Terminal::Idle(to_terminal) });
         id
     }
 
@@ -76,61 +89,50 @@ impl Terminals {
     }
 
     fn talking(&self) -> usize {
-        self.attached.values().filter(|t| matches!(t, Terminal::Talking { .. })).count()
+        self.attached.values().filter(|s| matches!(s.terminal, Terminal::Talking { .. })).count()
     }
 
     /// Take an idle operator for a call, or say why not.
     ///
     /// Taking marks them busy, so two calls arriving together do not
     /// both reach the same operator.
-    fn answer(&mut self, to_caller: Sender) -> Result<(Id, mpsc::Sender<Bytes>), Unanswered> {
+    fn answer(&mut self, to_caller: Sender) -> Result<Answered, Unanswered> {
         if self.attached.is_empty() {
             return Err(Unanswered::Away);
         }
         if self.talking() >= self.at_once.get() {
             return Err(Unanswered::Busy);
         }
-        let (id, terminal) = self
+        let (id, seat) = self
             .attached
             .iter_mut()
-            .find(|(_, t)| matches!(t, Terminal::Idle(_)))
+            .find(|(_, s)| matches!(s.terminal, Terminal::Idle(_)))
             .ok_or(Unanswered::Busy)?;
-        let to_terminal = terminal.to_terminal().clone();
-        *terminal = Terminal::Talking { to_terminal: to_terminal.clone(), to_caller };
-        Ok((*id, to_terminal))
+        let to_terminal = seat.terminal.to_terminal().clone();
+        seat.terminal = Terminal::Talking { to_terminal: to_terminal.clone(), to_caller };
+        Ok(Answered { id: *id, who: seat.who.clone(), to_terminal })
     }
 
     fn typed(&self, id: Id) -> Option<Sender> {
-        match self.attached.get(&id)? {
+        match &self.attached.get(&id)?.terminal {
             Terminal::Talking { to_caller, .. } => Some(to_caller.clone()),
             Terminal::Idle(_) => None,
         }
     }
 
     fn done(&mut self, id: Id) {
-        if let Some(terminal) = self.attached.get_mut(&id) {
-            *terminal = Terminal::Idle(terminal.to_terminal().clone());
+        if let Some(seat) = self.attached.get_mut(&id) {
+            seat.terminal = Terminal::Idle(seat.terminal.to_terminal().clone());
         }
     }
 }
 
 enum Command {
-    Attach {
-        to_terminal: mpsc::Sender<Bytes>,
-        reply: oneshot::Sender<Id>,
-    },
+    Attach { who: station::Callsign, to_terminal: mpsc::Sender<Bytes>, reply: oneshot::Sender<Id> },
     Detach(Id),
-    Attached {
-        reply: oneshot::Sender<usize>,
-    },
-    Answer {
-        to_caller: Sender,
-        reply: oneshot::Sender<Result<(Id, mpsc::Sender<Bytes>), Unanswered>>,
-    },
-    Typed {
-        id: Id,
-        reply: oneshot::Sender<Option<Sender>>,
-    },
+    Attached { reply: oneshot::Sender<usize> },
+    Answer { to_caller: Sender, reply: oneshot::Sender<Result<Answered, Unanswered>> },
+    Typed { id: Id, reply: oneshot::Sender<Option<Sender>> },
     Done(Id),
 }
 
@@ -148,8 +150,8 @@ impl Operators {
             let mut terminals = Terminals::new(at_once);
             while let Some(command) = rx.recv().await {
                 match command {
-                    Command::Attach { to_terminal, reply } => {
-                        let _ = reply.send(terminals.attach(to_terminal));
+                    Command::Attach { who, to_terminal, reply } => {
+                        let _ = reply.send(terminals.attach(who, to_terminal));
                     }
                     Command::Detach(id) => terminals.detach(id),
                     Command::Attached { reply } => {
@@ -177,8 +179,8 @@ impl Operators {
     }
 
     /// An operator attached a terminal; the name it is known by.
-    pub async fn attach(&self, to_terminal: mpsc::Sender<Bytes>) -> Id {
-        self.ask(|reply| Command::Attach { to_terminal, reply }, Id(u64::MAX)).await
+    pub async fn attach(&self, who: station::Callsign, to_terminal: mpsc::Sender<Bytes>) -> Id {
+        self.ask(|reply| Command::Attach { who, to_terminal, reply }, Id(u64::MAX)).await
     }
 
     /// An operator's terminal went away.
@@ -191,7 +193,7 @@ impl Operators {
         self.ask(|reply| Command::Attached { reply }, 0).await
     }
 
-    pub async fn answer(&self, to_caller: Sender) -> Result<(Id, mpsc::Sender<Bytes>), Unanswered> {
+    pub async fn answer(&self, to_caller: Sender) -> Result<Answered, Unanswered> {
         self.ask(|reply| Command::Answer { to_caller, reply }, Err(Unanswered::Away)).await
     }
 
@@ -212,6 +214,10 @@ impl Operators {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn who(call: &str) -> station::Callsign {
+        station::Callsign::new(call).unwrap()
+    }
 
     fn terminal() -> mpsc::Sender<Bytes> {
         mpsc::channel(4).0
@@ -234,9 +240,9 @@ mod tests {
     #[test]
     fn a_call_reaching_the_one_operator_who_is_talking_is_told_they_are_busy() {
         let mut operators = holding(1);
-        operators.attach(terminal());
+        operators.attach(who("KZ2X"), terminal());
 
-        let (id, _) = operators.answer(caller()).expect("the operator is idle");
+        let Answered { id, .. } = operators.answer(caller()).expect("the operator is idle");
         assert!(operators.typed(id).is_some(), "what they type reaches the caller");
         assert_eq!(
             operators.answer(caller()).unwrap_err(),
@@ -252,11 +258,11 @@ mod tests {
     #[test]
     fn a_second_operator_takes_the_second_call() {
         let mut operators = holding(2);
-        operators.attach(terminal());
-        operators.attach(terminal());
+        operators.attach(who("KZ2X"), terminal());
+        operators.attach(who("KZ2X"), terminal());
 
-        let (first, _) = operators.answer(caller()).expect("one");
-        let (second, _) = operators.answer(caller()).expect("the other");
+        let Answered { id: first, .. } = operators.answer(caller()).expect("one");
+        let Answered { id: second, .. } = operators.answer(caller()).expect("the other");
         assert_ne!(first, second, "a call does not reach an operator twice");
         assert_eq!(
             operators.answer(caller()).unwrap_err(),
@@ -268,8 +274,8 @@ mod tests {
     #[test]
     fn a_station_holds_no_more_at_once_than_it_said() {
         let mut operators = holding(1);
-        operators.attach(terminal());
-        operators.attach(terminal());
+        operators.attach(who("KZ2X"), terminal());
+        operators.attach(who("KZ2X"), terminal());
 
         operators.answer(caller()).expect("the first");
         assert_eq!(
@@ -282,7 +288,7 @@ mod tests {
     #[test]
     fn an_operator_who_goes_away_mid_conversation_frees_the_slot() {
         let mut operators = holding(1);
-        let id = operators.attach(terminal());
+        let id = operators.attach(who("KZ2X"), terminal());
         operators.answer(caller()).expect("the operator is idle");
 
         operators.detach(id);
@@ -298,10 +304,10 @@ mod tests {
     async fn the_task_answers_for_the_terminals_it_keeps() {
         let operators = Operators::spawn(NonZeroUsize::MIN);
         assert_eq!(operators.attached().await, 0);
-        let id = operators.attach(terminal()).await;
+        let id = operators.attach(who("KZ2X"), terminal()).await;
         assert_eq!(operators.attached().await, 1);
-        let (answered, _) = operators.answer(caller()).await.expect("idle");
-        assert_eq!(answered, id);
+        let answered = operators.answer(caller()).await.expect("idle");
+        assert_eq!((answered.id, answered.who.as_str()), (id, "KZ2X"));
         assert!(operators.typed(id).await.is_some());
         operators.done(id).await;
         assert!(operators.typed(id).await.is_none());

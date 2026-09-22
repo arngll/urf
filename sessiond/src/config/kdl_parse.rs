@@ -791,7 +791,24 @@ pub(crate) fn parse_ttylinkd_config(
     let (_, node) = addresses(operator)
         .find(|(kind, _)| *kind == "tcp")
         .ok_or_else(|| ConfigError::Missing("talk.operator.address".into()))?;
-    let operator = parse_tcp_binding_node(node)?.addr;
+    let address = parse_tcp_binding_node(node)?.addr;
+    let callsigns = nodes_named(operator, "callsign")
+        .map(|node| {
+            let value = node
+                .get(0)
+                .ok_or_else(|| invalid("talk.operator.callsign", "", "expected a value"))?;
+            let text = string_of("talk.operator.callsign", value)?;
+            station::Callsign::new(&text)
+                .map_err(|e| invalid("talk.operator.callsign", &text, e.to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if callsigns.is_empty() {
+        return Err(ConfigError::Missing("talk.operator.callsign".into()));
+    }
+    let identity = kdl_str(operator, "identity")?
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| ConfigError::Missing("talk.operator.identity".into()))?;
+    let operator = config::ttylinkd::Operator { address, callsigns, identity };
     let at_once = match kdl_usize(talk, "at_once")? {
         None => std::num::NonZeroUsize::MIN,
         Some(n) => std::num::NonZeroUsize::new(n).ok_or_else(|| {

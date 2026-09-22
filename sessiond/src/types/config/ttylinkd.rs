@@ -6,9 +6,11 @@
 
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
+use std::path::PathBuf;
 
 use super::services::Address;
 use super::tnc;
+use crate::types::station;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -21,7 +23,7 @@ pub struct Talk {
     /// Where callers reach the talk service.
     pub addresses: Vec<Address>,
     /// Where an operator attaches their terminal.
-    pub operator: SocketAddr,
+    pub operator: Operator,
     /// How many conversations this station holds at once.
     pub at_once: NonZeroUsize,
     /// What a caller is told when every operator is in a conversation.
@@ -30,4 +32,11 @@ pub struct Talk {
     pub away: String,
     /// What an operator is asked when a call arrives.
     pub offer: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Operator {
+    pub address: SocketAddr,
+    pub callsigns: Vec<station::Callsign>,
+    pub identity: PathBuf,
 }

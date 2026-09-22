@@ -14,21 +14,26 @@
 //! because a listener is registered by address and a circuit is a
 //! circuit once it is taken.
 
+mod login;
 mod operators;
 
 use std::sync::Arc;
 
 use anyhow::Context;
 use bytes::Bytes;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{broadcast, mpsc};
 
-use operators::{Operators, Unanswered};
+use login::Refused;
+use operators::{Answered as Taken, Operators, Unanswered};
 use usrv::core::engine::{Attached, Listeners};
 use usrv::core::session::{Answered, Info, Router};
 use usrv::core::transport::Connector;
+use usrv::identity;
 use usrv::protocol::transport::{Circuit, Received};
 use usrv::types::config::ttylinkd::Config;
+use usrv::types::station;
 
 /// How much a circuit or a terminal holds before it waits.
 const QUEUE: usize = 64;
@@ -49,11 +54,14 @@ fn main() -> anyhow::Result<()> {
 
 async fn run(config: Arc<Config>) -> anyhow::Result<()> {
     let operators = Operators::spawn(config.talk.at_once);
+    let identities = identity::store::Handle::open(&config.talk.operator.identity)
+        .with_context(|| format!("opening {}", config.talk.operator.identity.display()))?;
+    let identity = identity::Local::new(identities);
 
-    let listener = tokio::net::TcpListener::bind(config.talk.operator)
+    let listener = tokio::net::TcpListener::bind(config.talk.operator.address)
         .await
-        .with_context(|| format!("binding {} for operators", config.talk.operator))?;
-    let at = listener.local_addr().unwrap_or(config.talk.operator);
+        .with_context(|| format!("binding {} for operators", config.talk.operator.address))?;
+    let at = listener.local_addr().unwrap_or(config.talk.operator.address);
     log::info!("ttylinkd is listening for operators on {at}");
 
     let (monitor, _) = broadcast::channel(usrv::core::monitor::MONITOR_BROADCAST_CAPACITY);
@@ -65,7 +73,7 @@ async fn run(config: Arc<Config>) -> anyhow::Result<()> {
         log::info!("ttylinkd answers at {address:?} through {}", config.daemon);
     }
 
-    operator_terminals(listener, operators).await
+    operator_terminals(listener, operators, identity, config).await
 }
 
 /// Take an operator's terminal and hold it until it goes away.
@@ -75,17 +83,33 @@ async fn run(config: Arc<Config>) -> anyhow::Result<()> {
 async fn operator_terminals(
     listener: tokio::net::TcpListener,
     operators: Operators,
+    identity: identity::Local,
+    config: Arc<Config>,
 ) -> anyhow::Result<()> {
     loop {
         let (stream, from) = listener.accept().await?;
         let operators = operators.clone();
+        let identity = identity.clone();
+        let config = Arc::clone(&config);
         tokio::spawn(async move {
+            let (read, mut write) = stream.into_split();
+            let mut read = BufReader::new(read);
+            let who = match login(&mut read, &mut write, &config.talk.operator.callsigns, &identity)
+                .await
+            {
+                Ok(who) => who,
+                Err(refused) => {
+                    log::info!("a terminal from {from} was refused: {refused}");
+                    let _ = write.write_all(format!("ttylinkd: {refused}.\r\n").as_bytes()).await;
+                    return;
+                }
+            };
             let (to_terminal, mut out) = mpsc::channel::<Bytes>(QUEUE);
-            let id = operators.attach(to_terminal).await;
-            log::info!("operator {id} attached a terminal from {from}");
-
-            let (mut read, mut write) = stream.into_split();
-            let _ = write.write_all(b"ttylinkd: waiting for a call.\r\n").await;
+            let id = operators.attach(who.clone(), to_terminal).await;
+            log::info!("operator {who} ({id}) attached a terminal from {from}");
+            let _ = write
+                .write_all(format!("ttylinkd: {who}, waiting for a call.\r\n").as_bytes())
+                .await;
 
             let writing = tokio::spawn(async move {
                 while let Some(data) = out.recv().await {
@@ -110,9 +134,36 @@ async fn operator_terminals(
             }
             writing.abort();
             operators.detach(id).await;
-            log::info!("operator {id} went away");
+            log::info!("operator {who} ({id}) went away");
         });
     }
+}
+
+async fn login(
+    read: &mut BufReader<OwnedReadHalf>,
+    write: &mut OwnedWriteHalf,
+    operators: &[station::Callsign],
+    identity: &identity::Local,
+) -> Result<station::Callsign, Refused> {
+    let mut line = String::new();
+    let mut asked = async |prompt: &str, line: &mut String| -> Result<(), Refused> {
+        line.clear();
+        write.write_all(prompt.as_bytes()).await.map_err(|_| Refused::Failed)?;
+        match read.read_line(line).await {
+            Ok(n) if n > 0 => Ok(()),
+            _ => Err(Refused::Failed),
+        }
+    };
+    asked("callsign: ", &mut line).await?;
+    let who = login::operator(operators, &line)?;
+    asked("password: ", &mut line).await?;
+    let verified =
+        identity.verify(&who, line.trim_end_matches(['\r', '\n'])).await.map_err(|e| {
+            log::error!("verifying {who}: {e}");
+            Refused::Failed
+        })?;
+    login::proven(verified)?;
+    Ok(who)
 }
 
 struct Talk {
@@ -134,7 +185,7 @@ impl Router for Talk {
 
 /// Answer one call: put an operator on it, or say why not.
 async fn serve(config: Arc<Config>, operators: Operators, who: String, mut circuit: Circuit) {
-    let (id, to_terminal) = match operators.answer(circuit.sender()).await {
+    let Taken { id, who: operator, to_terminal } = match operators.answer(circuit.sender()).await {
         Ok(taken) => taken,
         Err(why) => {
             let said = match why {
@@ -148,9 +199,9 @@ async fn serve(config: Arc<Config>, operators: Operators, who: String, mut circu
         }
     };
 
-    log::info!("{who} is talking to operator {id}");
+    log::info!("{who} is talking to operator {operator} ({id})");
     let _ = to_terminal.send(Bytes::from(format!("{} {who}\r\n", config.talk.offer))).await;
-    let _ = circuit.send(Bytes::from("Go ahead.\r\n")).await;
+    let _ = circuit.send(Bytes::from(format!("{operator} here.  Go ahead.\r\n"))).await;
 
     // From here it is a relay: what the caller sends reaches the
     // terminal, and what the terminal types reaches the caller.
@@ -163,5 +214,5 @@ async fn serve(config: Arc<Config>, operators: Operators, who: String, mut circu
     let _ = to_terminal.send(Bytes::from(format!("*** {who} hung up.\r\n"))).await;
     operators.done(id).await;
     circuit.disconnect();
-    log::info!("{who} hung up on operator {id}");
+    log::info!("{who} hung up on operator {operator} ({id})");
 }
