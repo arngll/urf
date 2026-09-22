@@ -1,4 +1,4 @@
-# Service daemons: aprsd, tncemud, and the monitor's MQTT feed in ukza
+# Service daemons: uaprsd, utncemud, and the monitor's MQTT feed in ukza
 
 Ruled by the owner on 2026-09-22, deciding the questions
 [aprs-placement](/docs/design/aprs-placement.md) and
@@ -14,17 +14,22 @@ One binary per kind of service on the ports:
 |---|---|---|
 | ukza | the ports, the protocols, the monitor feed, and now its MQTT publisher | modems; clients of the `Sessions` service |
 | usrv | sessions and terminals | ukza; noded |
-| noded | the applications: node, BBS, mail, HTTP | usrv; aprsd for its APRS pages and commands |
+| noded | the applications: node, BBS, mail, HTTP | usrv; uaprsd for its APRS pages and commands |
 | ttylinkd | an operator's terminal | ukza |
-| aprsd | the APRS engine: digipeating, IGate, beacons, messaging, the station database | ukza; APRS-IS; noded as its client |
-| tncemud | TNC emulation: the PTYs, TNC2 command mode, later WA8DED hostmode | ukza |
+| uaprsd | the APRS engine: digipeating, IGate, beacons, messaging, the station database | ukza; APRS-IS; noded as its client |
+| utncemud | TNC emulation: the PTYs, TNC2 command mode, later WA8DED hostmode | ukza |
 
-aprsd and tncemud are crates in the usrv workspace beside ttylinkd,
-built the same way: a `main` over the sans-IO code that already
-exists, the shared config crate reading the same station file with the
-section's owner changed to the new binary, and the engine reached
-through the `Connector` usrv implements over the `Sessions` service.
-Neither depends on the usrv daemon, only on the usrv library.
+uaprsd and utncemud are projects of their own beside usrv, ukza and
+usession (`/home/cross/projects/utncemud`, `/home/cross/projects/uaprsd`),
+ruled so on 2026-09-22 after a first cut as crates in the usrv
+workspace: they do not use services the way noded does, and they
+need nothing of usrv.  Each speaks the `usession` protocol directly,
+as ukza's `call` tool does: a TNC needs `Connect`, `Listen` and
+`Accept` and nothing else; the `Attached` adapter is usrv's way of
+fitting the proto to its own session table and broadcasts, which
+neither daemon has.  They depend on the `usession` proto crate and on
+ukza's pure `protocol` crate for callsigns, and carry their own KDL
+config.
 
 ## MQTT in ukza
 
@@ -41,27 +46,31 @@ a `mqtt` stanza in ukza's file; usrv's `services.mqtt` goes.  usrv's
 monitor rendering (`core/monitor.rs`, [monitor](/docs/design/monitor.md))
 stays for the terminal `MONITOR` command.
 
-## tncemud
+## utncemud
 
-`usrv::apps::tnc_emu` moves whole: `pty.rs`, `tnc2.rs`, `server.rs`
-and the live test.  The listen half (usrv-6so.141) lands there: each
-emulator attaches to the engine listening at its MYCALL and answers
-`*** CONNECTED to <call>` on the PTY.  The PTY loop treats EIO from
-the master as "no program at the TNC" and waits, rather than ending.
-`tnc_emu_port` keeps its keys with its owner set to tncemud; `nix`
-leaves the usrv daemon.
+Done 2026-09-22.  `usrv::apps::tnc_emu` moved whole: `pty.rs`,
+`tnc2.rs`, `server.rs` and the live test.  The listen half
+(usrv-6so.141) landed there: each emulator listens at its MYCALL
+through `Listen`/`Accept` and answers `*** CONNECTED to <call>` on
+the PTY.  Two things the move found: the PTY loop treats EIO from the
+master as "no program at the TNC" and waits rather than ending, and
+the emulator sets its PTY raw when it opens it, since a slave opened
+in cooked mode echoes every prompt the TNC writes back to it as if
+typed, and that garbage was what the TNC read as the program's
+command line.  `tnc_emu_port` is utncemud's config, gone from
+usrv's; `nix` left usrv.
 
-## aprsd
+## uaprsd
 
 `usrv::aprs` (the engine), `core::services::aprs` (the task) and
-`apps::aprs_is` (the IGate client) move to aprsd.  The daemon serves
+`apps::aprs_is` (the IGate client) move to uaprsd.  The daemon serves
 noded a gRPC `Aprs` service shaped like `AprsHandle`: `Stations`,
 `Station`, `MessagesPending`, `SendMessage`, and a `Heard` stream; the
 HTTP APRS pages and the `APRS`/`APRSSEND` node commands become its
 clients through a client shaped like the handle, so they change only
 in what they hold.  `services.aprs` keeps its keys with its owner set
-to aprsd, and the integrations still to wire (weather, GPS, objects,
-aliases: usrv-6so.102.2 to .5) are configured there, once.  The
+to uaprsd, and the integrations still to wire (weather, GPS, objects,
+aliases: usrv-6so.102.2 to .5) are configured there, once, in uaprsd's own file.  The
 digipeating question (usrv-6so.98: a repeated hop cannot be said over
 the `Sessions` proto) moves with the engine and is not answered by the
 move.
@@ -69,8 +78,8 @@ move.
 ## Order
 
 1. MQTT to ukza: smallest, and it deletes code from usrv.
-2. tncemud: small, and the unfinished listen half is finished there.
-3. aprsd: the proto, the daemon, the client, then the deletion from
+2. utncemud: small, and the unfinished listen half is finished there.
+3. uaprsd: the proto, the daemon, the client, then the deletion from
    usrv and noded.
 
 Each step ends with the old code deleted in the same change that

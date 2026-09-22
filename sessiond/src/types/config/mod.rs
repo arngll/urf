@@ -12,7 +12,6 @@
 pub mod services;
 pub mod sessions;
 pub mod tnc;
-pub mod tnc_emu;
 pub mod ttylinkd;
 
 use std::path::PathBuf;

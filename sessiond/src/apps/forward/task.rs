@@ -1,4 +1,4 @@
-// SPDX-Lic    let wp_enabled = wp.enabled();nse-Identifier: MIT
+// SPDX-License-Identifier: MIT
 
 //! Forward engine task — owns the ForwardEngine and runs its timer loop.
 //!

@@ -1,5 +1,4 @@
 # Configuration reference
-
 `usrv` reads `usrv.kdl` and `noded` reads `noded.kdl`, or the path
 given on the command line.  Both files use the same schema; each
 binary refuses the sections it does not run.  `ttylinkd` reads its
@@ -24,11 +23,6 @@ tnc {
 }
 telemetry {
     log_filter "info"
-}
-tnc_emu_port {
-    pty_path "/dev/tnc0"
-    streams 4
-    id "N7LEM-7"
 }
 ```
 
@@ -243,17 +237,6 @@ usrv authenticates those callers against `identity.db` under
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `sessions.address` | `unix "/path"` or `tcp "host" port` | required | Where the session interface is served. |
-
-## `tnc_emu_port` (usrv, repeats)
-
-One block per emulated TNC.
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `tnc_emu_port.enabled` | bool | `#true` | `#false` keeps the block but does not start it. |
-| `tnc_emu_port.pty_path` | path | required | The PTY to present the TNC on. |
-| `tnc_emu_port.streams` | integer 1–26 | `1` | How many channels the TNC offers. |
-| `tnc_emu_port.id` | station ID | required | The station ID the emulated TNC identifies as, and answers calls to; `MYCALL` at the TNC changes both. |
 
 ## `services` (noded)
 

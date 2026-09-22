@@ -41,7 +41,6 @@ pub mod ssh;
 pub mod telnet;
 pub mod terminals;
 pub mod tls;
-pub mod tnc_emu;
 pub mod tty;
 pub mod upnp;
 pub mod webconfig;

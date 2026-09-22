@@ -57,7 +57,6 @@ mime_guess = "2"
 maud = { version = "0.27", features = ["axum"] }
 md-5 = "0.10"
 nectar = "0.4"
-nix = { version = "0.31", features = ["fs", "term", "ioctl", "net"] }
 num_enum = "0.7"
 prometheus-client = "0.24"
 rand = "0.8"

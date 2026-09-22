@@ -104,9 +104,8 @@ fn noded_rejects_daemon_config() {
 station {
     id "N7LEM"
 }
-tnc_emu_port {
-    id "N7LEM-7"
-    pty_path "/tmp/unused-tnc"
+sessions {
+    address unix "/tmp/unused-sessions"
 }
 "#,
     );
@@ -117,7 +116,7 @@ tnc_emu_port {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         stderr,
-        "Error: Failed to parse config: configuration has sections another binary reads:\n  line 5: tnc_emu_port at the top level belongs in the usrv daemon's config (usrv.kdl)\n"
+        "Error: Failed to parse config: configuration has sections another binary reads:\n  line 5: sessions at the top level belongs in the usrv daemon's config (usrv.kdl)\n"
     );
 }
 
@@ -299,7 +298,7 @@ fn check_reports_a_daemon_section_and_fails() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
-        "station {\n    id \"N7LEM\"\n}\ntnc_emu_port {\n    id \"N7LEM-7\"\n    pty_path \"/tmp/x\"\n}\n",
+        "station {\n    id \"N7LEM\"\n}\nsessions {\n    address unix \"/tmp/x\"\n}\n",
     );
 
     let output = spawn_noded_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
@@ -307,7 +306,7 @@ fn check_reports_a_daemon_section_and_fails() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         stderr,
-        "Error: Failed to parse config: configuration has sections another binary reads:\n  line 4: tnc_emu_port at the top level belongs in the usrv daemon's config (usrv.kdl)\n"
+        "Error: Failed to parse config: configuration has sections another binary reads:\n  line 4: sessions at the top level belongs in the usrv daemon's config (usrv.kdl)\n"
     );
 }
 

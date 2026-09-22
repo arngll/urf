@@ -160,10 +160,6 @@ fn ranged<T: TryFrom<i128>>(key: &str, n: i128, lo: i128, hi: i128) -> Result<T,
         .ok_or_else(|| invalid(key, n, format!("expected an integer from {lo} to {hi}")))
 }
 
-fn kdl_u8(doc: &KdlDocument, key: &str) -> Result<Option<u8>, ConfigError> {
-    kdl_integer(doc, key)?.map(|n| ranged(key, n, 0, u8::MAX.into())).transpose()
-}
-
 fn kdl_u16(doc: &KdlDocument, key: &str) -> Result<Option<u16>, ConfigError> {
     kdl_integer(doc, key)?.map(|n| ranged(key, n, 0, u16::MAX.into())).transpose()
 }
@@ -1119,30 +1115,6 @@ fn parse_fbb_filter_config(doc: &KdlDocument) -> Result<FbbFilterConfig, ConfigE
     Ok(cfg)
 }
 
-fn parse_tnc_emu_port_config(
-    doc: &KdlDocument,
-) -> Result<config::tnc_emu::PortConfig, ConfigError> {
-    use config::tnc_emu::{PortConfig, Streams};
-    Ok(PortConfig {
-        enabled: kdl_bool(doc, "enabled")?.unwrap_or(true),
-        pty_path: match kdl_str(doc, "pty_path")? {
-            None => return Err(ConfigError::Missing("tnc_emu_port pty_path".into())),
-            Some(path) if path.is_empty() => {
-                return Err(invalid("tnc_emu_port pty_path", "", "expected a path"));
-            }
-            Some(path) => path.into(),
-        },
-        streams: match kdl_u8(doc, "streams")? {
-            None => Streams::default(),
-            Some(n) => Streams::new(n).ok_or_else(|| {
-                invalid("tnc_emu_port streams", n, "expected a count from 1 to 26")
-            })?,
-        },
-        id: kdl_station_id(doc, "id")?
-            .ok_or_else(|| ConfigError::Missing("tnc_emu_port id".into()))?,
-    })
-}
-
 fn parse_lifetime_override(doc: &KdlDocument) -> Result<LifetimeOverride, ConfigError> {
     let mut cfg = LifetimeOverride::default();
     set_str!(doc, cfg, call);
@@ -1357,7 +1329,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
             .transpose()?
             .unwrap_or_default(),
         isp: kdl_children(doc, "isp").map(parse_isp_config).transpose()?,
-        tnc_emu: kdl_collect_singular(doc, "tnc_emu_port", parse_tnc_emu_port_config)?,
         sessions: None,
         tnc: None,
         daemon: None,
@@ -1954,48 +1925,6 @@ services {
         assert_eq!(
             value_error("services { bbs { forward_remote { id \"VK2DOT\"\n ax25 port=2 } } }"),
             "ax25 port = \"2\": expected a string"
-        );
-    }
-
-    #[test]
-    fn a_value_out_of_range_is_an_error() {
-        assert_eq!(
-            value_error("tnc_emu_port { id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; streams 300 }"),
-            "streams = \"300\": expected an integer from 0 to 255"
-        );
-    }
-
-    #[test]
-    fn a_tnc_emulator_offers_one_to_twenty_six_streams() {
-        let port = |streams: &str| {
-            value_error(&format!(
-                "tnc_emu_port {{ id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; streams {streams} }}"
-            ))
-        };
-        assert_eq!(port("0"), "tnc_emu_port streams = \"0\": expected a count from 1 to 26");
-        assert_eq!(port("27"), "tnc_emu_port streams = \"27\": expected a count from 1 to 26");
-        let sc = parse("tnc_emu_port { id \"N7LEM-7\"; pty_path \"/dev/tnc0\" }").unwrap();
-        assert_eq!(
-            sc.tnc_emu,
-            [config::tnc_emu::PortConfig {
-                enabled: true,
-                pty_path: "/dev/tnc0".into(),
-                streams: config::tnc_emu::Streams::new(1).unwrap(),
-                id: station::Id::parse("N7LEM-7").unwrap(),
-            }]
-        );
-    }
-
-    #[test]
-    fn a_tnc_emulator_names_its_pty_and_its_id() {
-        assert_eq!(value_error("tnc_emu_port { id \"N7LEM-7\" }"), "missing tnc_emu_port pty_path");
-        assert_eq!(
-            value_error("tnc_emu_port { pty_path \"/dev/tnc0\" }"),
-            "missing tnc_emu_port id"
-        );
-        assert_eq!(
-            value_error("tnc_emu_port { id \"N7LEM-7\"; pty_path \"\" }"),
-            "tnc_emu_port pty_path = \"\": expected a path"
         );
     }
 

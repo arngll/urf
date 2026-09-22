@@ -105,7 +105,7 @@ what order the split happens, and which interfaces connect the two.
 | `apps/ssh/` server (SFTP forwards to the app) | APRS, ISP gateway |
 | local session-creation interface (new) | chat engine (service task) |
 | `apps/radio/`, `apps/session_router.rs` | `apps/http/terminal.rs` + `ws_io.rs` (connect to the daemon) |
-| TNC emulators (connector-facing; revised 2026-09-02 with phase 2) | |
+| TNC emulators (connector-facing; revised 2026-09-02 with phase 2; moved to tncemud 2026-09-22) | |
 | `apps/session/` lifecycle, `State`, `Cache`, `mode` machinery, `gateway.rs`, `spawn.rs` | `apps/node/mode.rs`, `apps/bbs/mode.rs` adapters (moved in phase 1) |
 | auth: login flows, SRP exchange, identity store (below) | auth: password verification via daemon call |
 | `SpawnServiceConfig` consumption (done: the router) | `SpawnServiceConfig` parsing (config crate is shared) |
@@ -270,9 +270,11 @@ Every phase lands gate-green with the station fully functional.
    stays as what a station with no engine configured runs on.  noded
    holds the listening attachment to ukza and the daemon's attachment
    only dials out (`Listeners::none()`): two attachments listening
-   would answer the same callers twice, and the TNC emulators only
-   dial.  Phase 4 as ruled leaves this so: radio circuits reach noded
-   from ukza, terminal circuits reach it from usrv.
+   would answer the same callers twice.  The TNC emulators are
+   tncemud's ([service-daemons](/docs/design/service-daemons.md)),
+   each with an attachment of its own that listens at its MYCALL.
+   Phase 4 as ruled leaves this so: radio circuits reach noded from
+   ukza, terminal circuits reach it from usrv.
 
 ## Store-layer findings (2026-09-02)
 

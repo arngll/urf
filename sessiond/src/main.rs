@@ -4,12 +4,9 @@
 //!
 //! Design: [session-daemon](/docs/design/session-daemon.md)
 
-use std::sync::Arc;
-
 use usrv::config::schema::Owner;
 use usrv::config::summary::summary;
 use usrv::config::{Command, Invocation};
-use usrv::core::transport::Unattached;
 use usrv::types::station;
 
 fn engine_state(sc: &station::Config) -> String {
@@ -57,33 +54,6 @@ async fn main() -> anyhow::Result<()> {
         )
         .await
         .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", sessions.address))?;
-    }
-
-    // The protocol-engine interface.  noded answers callers and the
-    // daemon's attachment only dials out: two attachments listening
-    // would answer the same callers twice (usrv-h6i.6.9).
-    let (monitor_tx, _) =
-        tokio::sync::broadcast::channel(usrv::core::monitor::MONITOR_BROADCAST_CAPACITY);
-    let (datagram_tx, _) =
-        tokio::sync::broadcast::channel(usrv::core::transport::DATAGRAM_BROADCAST_CAPACITY);
-    let connector: Arc<dyn usrv::core::transport::Connector> = match &sc.tnc {
-        Some(engine) => {
-            let attached = usrv::core::engine::Attached::attach(
-                &engine.address,
-                usrv::core::engine::Listeners::default(),
-                monitor_tx,
-                datagram_tx,
-            );
-            log::info!("Protocol engine: {}", engine.address);
-            Arc::new(attached)
-        }
-        None => Arc::new(Unattached),
-    };
-
-    for tnc in &sc.tnc_emu {
-        if let Err(e) = usrv::apps::tnc_emu::server::start_tnc_emulator(tnc, connector.clone()) {
-            log::error!("TNC emulator failed to start: {e}");
-        }
     }
 
     // ── Main loop: shutdown coordination only ───────────────────────

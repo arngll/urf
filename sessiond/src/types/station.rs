@@ -547,9 +547,6 @@ pub struct Config {
     pub storage: StorageConfig,
     /// ISP gateway configuration.
     pub isp: Option<IspConfig>,
-
-    /// TNC emulator port configurations.
-    pub tnc_emu: Vec<config::tnc_emu::PortConfig>,
 }
 
 impl Config {
@@ -565,7 +562,6 @@ impl Config {
             telemetry: TelemetryConfig::default(),
             storage: StorageConfig::default(),
             isp: None,
-            tnc_emu: Vec::new(),
         }
     }
 

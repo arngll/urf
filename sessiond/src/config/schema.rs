@@ -325,16 +325,6 @@ static RELAY: Section = Section {
     ],
 };
 
-static TNC_EMU: Section = Section {
-    name: "tnc_emu_port",
-    keys: &[
-        key("enabled", Type::Value),
-        key("pty_path", Type::Value),
-        key("streams", Type::Value),
-        key("id", Type::Value),
-    ],
-};
-
 static UPNP: Section = Section { name: "upnp", keys: &[] };
 
 static PEER_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
@@ -605,7 +595,6 @@ pub static STATION: Section = Section {
         owned(key("tls", Type::Block(&TLS_FILES)), Owner::Node),
         key("telemetry", Type::Block(&TELEMETRY)),
         owned(key("isp", Type::Block(&ISP)), Owner::Node),
-        owned(key("tnc_emu_port", Type::Blocks(&TNC_EMU)), Owner::Daemon),
     ],
 };
 
@@ -1076,23 +1065,20 @@ mod tests {
 
     #[test]
     fn each_binary_refuses_the_keys_the_other_reads_and_says_where_they_go() {
-        let kdl = "station {\n    id \"N7LEM\"\n    ctext \"hi\"\n}\nsessions {\n    address unix \"/run/s\"\n}\ntnc_emu_port {\n    id \"N7LEM-7\"\n    pty_path \"/dev/tnc0\"\n}\nisp {\n    pop3_host \"p\"\n}\nservices {\n    telnet {\n        address tcp \"*\" 8010\n    }\n    spawn \"WX\" {\n        command \"/bin/wx\"\n    }\n}\n";
+        let kdl = "station {\n    id \"N7LEM\"\n    ctext \"hi\"\n}\nsessions {\n    address unix \"/run/s\"\n}\nisp {\n    pop3_host \"p\"\n}\nservices {\n    telnet {\n        address tcp \"*\" 8010\n    }\n    spawn \"WX\" {\n        command \"/bin/wx\"\n    }\n}\n";
         let doc: KdlDocument = kdl.parse().unwrap();
         assert_eq!(
             misplaced(kdl, &doc, Owner::Daemon),
             [
                 "line 3: ctext in station belongs in noded's config (noded.kdl)",
-                "line 12: isp at the top level belongs in noded's config (noded.kdl)",
-                "line 16: telnet in services belongs in noded's config (noded.kdl)",
-                "line 19: spawn in services belongs in noded's config (noded.kdl)",
+                "line 8: isp at the top level belongs in noded's config (noded.kdl)",
+                "line 12: telnet in services belongs in noded's config (noded.kdl)",
+                "line 15: spawn in services belongs in noded's config (noded.kdl)",
             ]
         );
         assert_eq!(
             misplaced(kdl, &doc, Owner::Node),
-            [
-                "line 5: sessions at the top level belongs in the usrv daemon's config (usrv.kdl)",
-                "line 8: tnc_emu_port at the top level belongs in the usrv daemon's config (usrv.kdl)",
-            ]
+            ["line 5: sessions at the top level belongs in the usrv daemon's config (usrv.kdl)",]
         );
         assert_eq!(misplaced(kdl, &doc, Owner::Either), Vec::<String>::new());
     }
@@ -1245,7 +1231,6 @@ services {
             ("buffers 500", "buffers"),
             ("embedded_configs { a \"1\" }", "embedded_configs"),
             ("services { upnp { upnp_mapping { protocol \"TCP\" } } }", "upnp_mapping"),
-            ("tnc_emu_port { appl_mask 1 }", "appl_mask"),
             ("station { srp_enable_internode #true }", "srp_enable_internode"),
             (
                 "services { aprs { id \"N7LEM-9\"; gps_source { Gpsd { host \"h\" } } } }",
@@ -1532,11 +1517,13 @@ station {
     fn repeated_blocks_are_allowed_where_the_schema_says_so() {
         assert_eq!(
             report(
-                r#"tnc_emu_port {
-    pty_path "/dev/ptmx"
-}
-tnc_emu_port {
-    pty_path "/dev/ptmx2"
+                r#"services {
+    spawn "WX" {
+        command "/bin/wx"
+    }
+    spawn "NEWS" {
+        command "/bin/news"
+    }
 }
 "#
             ),
