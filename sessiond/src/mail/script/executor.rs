@@ -155,14 +155,12 @@ impl Run {
             match cmd {
                 ScriptCommand::Times(_) => {
                     // Already checked in start(), skip
-                    continue;
                 }
 
                 ScriptCommand::Connect { call } => {
                     if !self.first_connect_seen {
                         // First connect = L4 target (already connected by caller)
                         self.first_connect_seen = true;
-                        continue;
                     } else {
                         // Subsequent connect = send as raw text through session
                         sends.push(self.line(&format!("C {call}")));
@@ -176,7 +174,6 @@ impl Run {
 
                 ScriptCommand::ElseDelay { .. } => {
                     // ELSE DELAY is only triggered on error, skip during normal flow
-                    continue;
                 }
 
                 ScriptCommand::Pause { seconds } => {
@@ -185,22 +182,18 @@ impl Run {
 
                 ScriptCommand::MsgType { send_b, send_p, send_t } => {
                     self.flags.msg_filter = Some(MsgTypeFilter { send_b, send_p, send_t });
-                    continue;
                 }
 
                 ScriptCommand::SkipCon => {
                     self.skip_con = true;
-                    continue;
                 }
 
                 ScriptCommand::SkipPrompt => {
                     self.skip_prompt = true;
-                    continue;
                 }
 
                 ScriptCommand::TextForwarding => {
                     self.flags.text_forwarding = true;
-                    continue;
                 }
 
                 ScriptCommand::Interlock { port } => {
@@ -209,12 +202,10 @@ impl Run {
 
                 ScriptCommand::IdleTime { seconds } => {
                     self.flags.idle_time = Some(seconds);
-                    continue;
                 }
 
                 ScriptCommand::NeedLf => {
                     self.need_lf = true;
-                    continue;
                 }
 
                 ScriptCommand::Raw { text } => {
@@ -226,7 +217,6 @@ impl Run {
                         // Wait for response after sending raw text
                         return (sends, Running::AwaitingLine(AwaitingLine(self)));
                     }
-                    continue;
                 }
             }
         }

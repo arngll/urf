@@ -1400,10 +1400,7 @@ mod tests {
         let (_, next) = step_line(rx, "FC EM BID_RX 100 50 0");
         let rx = expect_line(next);
         let next = accept_all(step_line(rx, "F>").1);
-        let binary_phase = match next {
-            Transition::Binary(bp) => bp,
-            _ => panic!("expected Binary phase"),
-        };
+        let Transition::Binary(binary_phase) = next else { panic!("expected Binary phase") };
 
         // Build a B2 EM container, compress it, then binary-frame it.
         let em_container = b2::Em {
@@ -1452,10 +1449,7 @@ mod tests {
         let (_, next) = step_line(rx, "FB P VK2DOT NOAM N7LEM BID456 100 50");
         let rx = expect_line(next);
         let next = accept_all(step_line(rx, "F>").1);
-        let binary_phase = match next {
-            Transition::Binary(bp) => bp,
-            _ => panic!("expected Binary phase"),
-        };
+        let Transition::Binary(binary_phase) = next else { panic!("expected Binary phase") };
 
         let framed = transfer::encode(
             "Fifth try",
@@ -1908,10 +1902,7 @@ mod tests {
         let (_, next) = step_line(rx, "FC EM BAD_BID 100 50 0");
         let rx = expect_line(next);
         let next = accept_all(step_line(rx, "F>").1);
-        let binary_phase = match next {
-            Transition::Binary(bp) => bp,
-            _ => panic!("expected Binary phase"),
-        };
+        let Transition::Binary(binary_phase) = next else { panic!("expected Binary phase") };
 
         let bad_data = vec![0xFF, 0xFE, 0xFD, 0xFC, 0xFB];
         let framed = transfer::encode("BAD_BID", &bad_data, 0).unwrap();
@@ -2083,10 +2074,7 @@ mod tests {
         let af = expect_line(next);
 
         let (fs_actions, next) = step_line(af, "FS +");
-        let binary_phase = match next {
-            Transition::Binary(bp) => bp,
-            _ => panic!("expected Binary phase"),
-        };
+        let Transition::Binary(binary_phase) = next else { panic!("expected Binary phase") };
 
         // Create a receiver-side DidaditSession to drive the protocol.
         let mut receiver = DidaditSession::new_receiver();
@@ -2194,10 +2182,7 @@ mod tests {
         let rx = expect_line(next);
 
         let next = accept_all(step_line(rx, "F>").1);
-        let binary_phase = match next {
-            Transition::Binary(bp) => bp,
-            _ => panic!("expected Binary phase"),
-        };
+        let Transition::Binary(binary_phase) = next else { panic!("expected Binary phase") };
 
         // Build the DIDADIT sender-side data.
         let md5_hex = format!("{:x}", <md5::Md5 as md5::Digest>::digest(body));
@@ -2279,10 +2264,7 @@ mod tests {
         let rx = expect_line(next);
 
         let next = accept_all(step_line(rx, "F>").1);
-        let binary_phase = match next {
-            Transition::Binary(bp) => bp,
-            _ => panic!("expected Binary phase"),
-        };
+        let Transition::Binary(binary_phase) = next else { panic!("expected Binary phase") };
 
         // Send the DIDADIT handshake, then an ERR block.
         let mut sender = DidaditSession::new_sender(InfoFields {
@@ -2332,10 +2314,7 @@ mod tests {
         let (_, next) = step_line(LinePhase::AwaitingSid(tx_session), DIDADIT_SID);
         let af = expect_line(next);
         let (fs_actions, next) = step_line(af, "FS +");
-        let tx_binary = match next {
-            Transition::Binary(bp) => bp,
-            _ => panic!("expected Binary phase"),
-        };
+        let Transition::Binary(tx_binary) = next else { panic!("expected Binary phase") };
 
         // Receiver side: ForwardSession receiving one proposal.
         let rx_session = AwaitingSid::new_outgoing(&partner(), vec![]);
@@ -2346,10 +2325,7 @@ mod tests {
         let (_, next) = step_line(rx, "FB P N7LEM VK2DOT NOAM E2E_BID 100 0");
         let rx = expect_line(next);
         let next = accept_all(step_line(rx, "F>").1);
-        let rx_binary = match next {
-            Transition::Binary(bp) => bp,
-            _ => panic!("expected Binary phase"),
-        };
+        let Transition::Binary(rx_binary) = next else { panic!("expected Binary phase") };
 
         let mut stored: Vec<(String, Vec<u8>)> = Vec::new();
         let mut marked: Vec<message::Id> = Vec::new();
@@ -2363,10 +2339,7 @@ mod tests {
                 break;
             }
 
-            let rx_bp = match rx_slot.take() {
-                Some(bp) => bp,
-                None => break,
-            };
+            let Some(rx_bp) = rx_slot.take() else { break };
             let (fwd, outcome) = rx_bp.process_data(&mut pending_for_rx.clone());
             pending_for_rx.clear();
             for a in &fwd {
@@ -2381,10 +2354,7 @@ mod tests {
             }
 
             if !reply_bytes.is_empty() {
-                let tx_bp = match tx_slot.take() {
-                    Some(bp) => bp,
-                    None => break,
-                };
+                let Some(tx_bp) = tx_slot.take() else { break };
                 let (fwd2, outcome2) = tx_bp.process_data(&mut reply_bytes.clone());
                 for a in &fwd2 {
                     if let FwdAction::MarkForwarded { msg_id } = a {

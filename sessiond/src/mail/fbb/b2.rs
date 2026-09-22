@@ -27,6 +27,7 @@
 //! ```
 
 use crate::types::message;
+use std::fmt::Write as _;
 
 /// A file entry in the B2 EM container.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,18 +187,18 @@ impl Em {
     /// `Content-Transfer-Encoding: 8bit` headers per the wire format.
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = String::new();
-        out.push_str(&format!("MID: {}\r\n", self.mid));
-        out.push_str(&format!("Date: {}\r\n", self.date));
-        out.push_str(&format!("Type: {}\r\n", type_string(self.msg_type)));
-        out.push_str(&format!("From: {}\r\n", self.from));
-        out.push_str(&format!("To: {}\r\n", self.to));
-        out.push_str(&format!("Subject: {}\r\n", self.subject));
-        out.push_str(&format!("Mbo: {}\r\n", self.mbo));
+        let _ = write!(out, "MID: {}\r\n", self.mid);
+        let _ = write!(out, "Date: {}\r\n", self.date);
+        let _ = write!(out, "Type: {}\r\n", type_string(self.msg_type));
+        let _ = write!(out, "From: {}\r\n", self.from);
+        let _ = write!(out, "To: {}\r\n", self.to);
+        let _ = write!(out, "Subject: {}\r\n", self.subject);
+        let _ = write!(out, "Mbo: {}\r\n", self.mbo);
         out.push_str("Content-Type: text/plain\r\n");
         out.push_str("Content-Transfer-Encoding: 8bit\r\n");
-        out.push_str(&format!("Body: {}\r\n", self.body.len()));
+        let _ = write!(out, "Body: {}\r\n", self.body.len());
         for file in &self.files {
-            out.push_str(&format!("File: {} {}\r\n", file.data.len(), file.name));
+            let _ = write!(out, "File: {} {}\r\n", file.data.len(), file.name);
         }
         out.push_str("\r\n");
 

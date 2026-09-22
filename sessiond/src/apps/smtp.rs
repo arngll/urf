@@ -208,13 +208,11 @@ impl Session {
 
     fn handle_auth_user(&mut self, line: &str) -> Vec<Response> {
         use base64::Engine;
-        let decoded = if let Some(s) = base64::engine::general_purpose::STANDARD
+        let Some(decoded) = base64::engine::general_purpose::STANDARD
             .decode(line.trim())
             .ok()
             .and_then(|b| String::from_utf8(b).ok())
-        {
-            s
-        } else {
+        else {
             self.state = State::Ready;
             return vec![Response::Reply("501 Invalid base64".into())];
         };
@@ -225,20 +223,16 @@ impl Session {
 
     fn handle_auth_pass(&mut self, line: &str) -> Vec<Response> {
         use base64::Engine;
-        let username = match std::mem::replace(&mut self.state, State::Ready) {
-            State::AuthPass(u) => u,
-            _ => unreachable!(),
+        let State::AuthPass(username) = std::mem::replace(&mut self.state, State::Ready) else {
+            unreachable!()
         };
 
-        let password = match base64::engine::general_purpose::STANDARD
+        let Some(password) = base64::engine::general_purpose::STANDARD
             .decode(line.trim())
             .ok()
             .and_then(|b| String::from_utf8(b).ok())
-        {
-            Some(s) => s,
-            None => {
-                return vec![Response::Reply("501 Invalid base64".into())];
-            }
+        else {
+            return vec![Response::Reply("501 Invalid base64".into())];
         };
 
         if username.is_empty() || password.is_empty() {

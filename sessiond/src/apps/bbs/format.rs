@@ -6,6 +6,7 @@
 //! into text suitable for an interactive terminal session.
 
 use crate::types::user;
+use std::fmt::Write as _;
 
 use super::{KillResult, Read, SendResult};
 
@@ -37,13 +38,14 @@ pub fn format_message(read: &Read) -> String {
     if !header.attachments.is_empty() {
         out.push_str("\nAttachments:\n");
         for (i, att) in header.attachments.iter().enumerate() {
-            out.push_str(&format!(
-                "  {}. {} ({}, {} bytes)\n",
+            let _ = writeln!(
+                out,
+                "  {}. {} ({}, {} bytes)",
                 i + 1,
                 att.name,
                 att.content_type,
                 att.size,
-            ));
+            );
         }
     }
 
@@ -84,14 +86,15 @@ pub fn format_known(found: &[super::controller::Known]) -> String {
     let mut out =
         String::from("Callsign   Name             Home BBS         QTH              Zip\n");
     for known in found {
-        out.push_str(&format!(
-            "{:<10} {:<16} {:<16} {:<16} {}\n",
+        let _ = writeln!(
+            out,
+            "{:<10} {:<16} {:<16} {:<16} {}",
             known.call,
             said(&known.name),
             said(&known.homebbs),
             said(&known.qth),
             said(&known.zip),
-        ));
+        );
     }
     out
 }

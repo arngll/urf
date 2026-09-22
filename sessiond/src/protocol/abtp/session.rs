@@ -1233,10 +1233,7 @@ mod tests {
         // Sender sends INIT frame.
         sender.send_init(&transfer).unwrap();
         let init_actions = sender.drain_actions();
-        let init_frame = match &init_actions[0] {
-            Action::SendFrame(data) => data,
-            _ => panic!("expected SendFrame"),
-        };
+        let Action::SendFrame(init_frame) = &init_actions[0] else { panic!("expected SendFrame") };
 
         // Receiver processes INIT frame → TransferRequested.
         receiver.receive_frame(init_frame).unwrap();

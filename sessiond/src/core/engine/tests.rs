@@ -617,7 +617,7 @@ async fn attachments(overheard: &mut mpsc::UnboundedReceiver<Heard>, count: usiz
     while seen.len() < count {
         match tokio::time::timeout_at(deadline, overheard.recv()).await {
             Ok(Some(heard @ (Heard::AskedForPorts | Heard::Registered(_)))) => seen.push(heard),
-            Ok(Some(_)) => continue,
+            Ok(Some(_)) => {}
             Ok(None) | Err(_) => {
                 panic!("the engine was asked {} thing(s), not {count}", seen.len())
             }
@@ -696,7 +696,7 @@ async fn heard(overheard: &mut mpsc::UnboundedReceiver<Heard>, expected: &Heard)
             .unwrap_or_else(|_| panic!("the engine never heard {expected:?}"));
         match next {
             Some(heard) if &heard == expected => return,
-            Some(_) => continue,
+            Some(_) => {}
             None => panic!("the engine stopped listening before it heard {expected:?}"),
         }
     }

@@ -277,10 +277,7 @@ impl Bbs {
     /// Read a message by ID.
     pub fn read(&mut self, id: message::Id) -> Result<Read, StoreError> {
         let header = self.messages.get_header(id)?;
-        let header = match header {
-            Some(h) => h,
-            None => return Ok(Read::NotFound),
-        };
+        let Some(header) = header else { return Ok(Read::NotFound) };
         if !header.readable_by(&self.operator, self.is_sysop) {
             return Ok(Read::NotYours);
         }
@@ -668,9 +665,9 @@ pub(crate) mod tests_support {
             operator: None,
             data_dir: std::path::PathBuf::new(),
             otp_keyphrase: None,
-            filters: Default::default(),
+            filters: crate::types::config::MailFilterConfig::default(),
             session_timeout: std::time::Duration::from_secs(300),
-            sysop: Default::default(),
+            sysop: crate::mail::sysop::Address::default(),
         }
     }
 

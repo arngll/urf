@@ -417,7 +417,7 @@ mod tests {
                 hadr: shared.hadr.clone(),
                 monitor_tx: monitor_tx.clone(),
                 forward: None,
-                capture: Default::default(),
+                capture: crate::core::monitor::Capture::default(),
             },
             stack,
             None,

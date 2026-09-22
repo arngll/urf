@@ -11,6 +11,7 @@
 //! templates and do not use this trait.
 
 use crate::apps::command;
+use std::fmt::Write as _;
 
 /// A list of message headers as the BBS shows it, or "No messages."
 pub fn message_list(headers: &[crate::types::message::Header]) -> String {
@@ -109,7 +110,7 @@ impl ResponseFormat for command::InfoData {
             out.push_str(&self.info_msg);
             out.push('\n');
         }
-        out.push_str(&format!("Sessions: {}\n", self.session_count));
+        let _ = writeln!(out, "Sessions: {}", self.session_count);
         out
     }
 }
@@ -124,13 +125,14 @@ impl ResponseFormat for command::UsersData {
             let doing = entry.doing.clone().unwrap_or_default();
             match &entry.placed {
                 Some(placed) => {
-                    out.push_str(&format!(
-                        "  {:<34} <--> {placed:<24} {doing:<8} {on_for}\n",
+                    let _ = writeln!(
+                        out,
+                        "  {:<34} <--> {placed:<24} {doing:<8} {on_for}",
                         entry.local
-                    ));
+                    );
                 }
                 None => {
-                    out.push_str(&format!("  {:<34} {doing:<8} {on_for}\n", entry.local));
+                    let _ = writeln!(out, "  {:<34} {doing:<8} {on_for}", entry.local);
                 }
             }
         }
@@ -145,7 +147,7 @@ impl ResponseFormat for [command::LinkedEntry] {
             out.push_str("  (none)\n");
         } else {
             for e in self {
-                out.push_str(&format!("  {} -> {}\n", e.user, e.my_id));
+                let _ = writeln!(out, "  {} -> {}", e.user, e.my_id);
             }
         }
         out
@@ -172,10 +174,10 @@ impl ResponseFormat for command::MheardDisplay {
                 via,
             );
             if let Some(locator) = &e.locator {
-                line.push_str(&format!(" Loc={locator}"));
+                let _ = write!(line, " Loc={locator}");
             }
             if let Some(frequency) = &e.frequency {
-                line.push_str(&format!(" Freq={frequency}"));
+                let _ = write!(line, " Freq={frequency}");
             }
             out.push_str(&line);
             out.push('\n');
@@ -205,15 +207,15 @@ impl ResponseFormat for command::MheardExtDisplay {
                 e.heard_at(&self.tz)
             );
             if self.verbose {
-                line.push_str(&format!(" Pkts={}", e.count));
+                let _ = write!(line, " Pkts={}", e.count);
                 if !e.digis.is_empty() {
                     line.push_str(&format_via(&e.digis));
                 }
                 if let Some(locator) = &e.locator {
-                    line.push_str(&format!(" Loc={locator}"));
+                    let _ = write!(line, " Loc={locator}");
                 }
                 if let Some(frequency) = &e.frequency {
-                    line.push_str(&format!(" Freq={frequency}"));
+                    let _ = write!(line, " Freq={frequency}");
                 }
             }
             out.push_str(&line);
@@ -227,8 +229,8 @@ impl ResponseFormat for command::StatsData {
     fn format(&self) -> String {
         let mut out = String::new();
         let sys = &self.system;
-        out.push_str(&format!("Uptime: {}\n", format_uptime(sys.uptime)));
-        out.push_str(&format!("Sessions: {}\n", sys.sessions));
+        let _ = writeln!(out, "Uptime: {}", format_uptime(sys.uptime));
+        let _ = writeln!(out, "Sessions: {}", sys.sessions);
         out.push_str("Protocol engine: not attached\n");
         out
     }
@@ -242,20 +244,20 @@ impl ResponseFormat for command::WpResult {
             }
             command::WpResult::Found(rec) => {
                 let mut out = format!("WP Record for {}:\n", rec.id);
-                out.push_str(&format!("  Type: {}\n", rec.wp_type));
+                let _ = writeln!(out, "  Type: {}", rec.wp_type);
                 if !rec.name.is_empty() {
-                    out.push_str(&format!("  Name: {}\n", rec.name));
+                    let _ = writeln!(out, "  Name: {}", rec.name);
                 }
                 if !rec.homebbs.is_empty() {
-                    out.push_str(&format!("  Home BBS: {}\n", rec.homebbs));
+                    let _ = writeln!(out, "  Home BBS: {}", rec.homebbs);
                 }
                 if !rec.qth.is_empty() {
-                    out.push_str(&format!("  QTH: {}\n", rec.qth));
+                    let _ = writeln!(out, "  QTH: {}", rec.qth);
                 }
                 if !rec.zip.is_empty() {
-                    out.push_str(&format!("  ZIP: {}\n", rec.zip));
+                    let _ = writeln!(out, "  ZIP: {}", rec.zip);
                 }
-                out.push_str(&format!("  Seen: {} times\n", rec.seen_count));
+                let _ = writeln!(out, "  Seen: {} times", rec.seen_count);
                 out
             }
             command::WpResult::NotFound { query } => {
@@ -268,7 +270,7 @@ impl ResponseFormat for command::WpResult {
 impl ResponseFormat for command::AprsData {
     fn format(&self) -> String {
         let mut out = format!("APRS: {} stations tracked\n", self.station_count);
-        out.push_str(&format!("Messages pending: {}\n", self.messages_pending));
+        let _ = writeln!(out, "Messages pending: {}", self.messages_pending);
         for st in &self.stations {
             let pos_str = match &st.pos {
                 Some((lat, lon)) => format!("{lat:.4},{lon:.4}"),
@@ -278,10 +280,11 @@ impl ResponseFormat for command::AprsData {
                 Some(range) => format!(" Range={:.1}km/{:03.0}deg", range.km, range.bearing),
                 None => String::new(),
             };
-            out.push_str(&format!(
-                "  {:<10} Pos={} Pkts={} Port={}{range}\n",
+            let _ = writeln!(
+                out,
+                "  {:<10} Pos={} Pkts={} Port={}{range}",
                 st.id, pos_str, st.packet_count, st.last_port,
-            ));
+            );
         }
         out
     }
@@ -290,15 +293,15 @@ impl ResponseFormat for command::AprsData {
 impl ResponseFormat for command::DumpData {
     fn format(&self) -> String {
         let mut out = String::from("=== Node State Dump ===\n");
-        out.push_str(&format!("Call: {}\n", station_label(&self.node_id, self.alias.as_ref())));
-        out.push_str(&format!("Sessions: {}\n", self.session_count));
-        out.push_str(&format!("MonitorLog: {}\n", self.monitor_log));
-        out.push_str(&format!("MHeard: {}\n", self.mheard_count));
+        let _ = writeln!(out, "Call: {}", station_label(&self.node_id, self.alias.as_ref()));
+        let _ = writeln!(out, "Sessions: {}", self.session_count);
+        let _ = writeln!(out, "MonitorLog: {}", self.monitor_log);
+        let _ = writeln!(out, "MHeard: {}", self.mheard_count);
         out.push_str("Protocol engine: not attached\n");
 
         out.push_str("\n--- Active Sessions ---\n");
         for s in &self.sessions {
-            out.push_str(&format!("  {} -> {}\n", s.user, s.my_id));
+            let _ = writeln!(out, "  {} -> {}", s.user, s.my_id);
         }
 
         out
@@ -334,10 +337,11 @@ impl ResponseFormat for command::NodeRoutes {
                     ("-".to_owned(), format!(" INP3 hops {hops} rtt {} ms", rtt.as_millis()))
                 }
             };
-            out.push_str(&format!(
-                "{mark} {} {count} {} {}{measured}\n",
+            let _ = writeln!(
+                out,
+                "{mark} {} {count} {} {}{measured}",
                 route.quality, route.port, route.neighbor
-            ));
+            );
         }
         out
     }
@@ -354,10 +358,11 @@ impl ResponseFormat for command::LinksData {
             let port = c.port.as_ref().map(|p| format!(" P={p}")).unwrap_or_default();
             let way = if c.inbound { "IN" } else { "OUT" };
             let age = format_elapsed(self.now.duration_since(c.opened));
-            out.push_str(&format!(
-                "{} {} {} {}{user}{port} {way} {age}\n",
+            let _ = writeln!(
+                out,
+                "{} {} {} {}{user}{port} {way} {age}",
                 c.circuit, c.remote, c.local, c.protocol
-            ));
+            );
         }
         out
     }
@@ -372,10 +377,7 @@ impl ResponseFormat for command::RoutesData {
         for entry in &self.neighbors {
             let n = &entry.neighbor;
             let locked = if n.locked { "!" } else { "" };
-            out.push_str(&format!(
-                "{} {} {} {}{locked}\n",
-                n.port, n.station, n.quality, entry.nodes
-            ));
+            let _ = writeln!(out, "{} {} {} {}{locked}", n.port, n.station, n.quality, entry.nodes);
         }
         out
     }
@@ -394,8 +396,8 @@ impl ResponseFormat for command::FwdStatData {
     fn format(&self) -> String {
         let mut out = String::new();
         let state = if self.enabled { "ON" } else { "OFF" };
-        out.push_str(&format!("AutoFWD: {state}\n"));
-        out.push_str(&format!("Tracked destinations: {}\n", self.destinations.len()));
+        let _ = writeln!(out, "AutoFWD: {state}");
+        let _ = writeln!(out, "Tracked destinations: {}", self.destinations.len());
 
         if self.destinations.is_empty() {
             return out;
@@ -403,9 +405,9 @@ impl ResponseFormat for command::FwdStatData {
 
         out.push('\n');
         for dst in &self.destinations {
-            out.push_str(&format!("Dest: {}", dst.dst));
+            let _ = write!(out, "Dest: {}", dst.dst);
             if let Some(ref sp) = dst.selected_partner {
-                out.push_str(&format!("  (selected: {sp})"));
+                let _ = write!(out, "  (selected: {sp})");
             }
             out.push('\n');
 
@@ -420,8 +422,9 @@ impl ResponseFormat for command::FwdStatData {
                     } else {
                         "-".into()
                     };
-                    out.push_str(&format!(
-                        "  {:<12} {:>5}ms  {:>5}    {:>4}  {:>4}  {:>4}  {}\n",
+                    let _ = writeln!(
+                        out,
+                        "  {:<12} {:>5}ms  {:>5}    {:>4}  {:>4}  {:>4}  {}",
                         p.id,
                         p.avg_rtt.as_millis(),
                         p.success_count,
@@ -429,7 +432,7 @@ impl ResponseFormat for command::FwdStatData {
                         rate,
                         p.hops,
                         p.total_bytes,
-                    ));
+                    );
                 }
             }
         }

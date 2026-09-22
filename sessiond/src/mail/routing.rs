@@ -345,7 +345,7 @@ mod tests {
 
         assert_eq!(routes.for_message(&msg, None, None, None), vec![id("N1AA")]);
 
-        let prefers = Prefers { partner: id("N2BB"), asked: Default::default() };
+        let prefers = Prefers { partner: id("N2BB"), asked: std::cell::RefCell::default() };
         assert_eq!(routes.for_message(&msg, None, None, Some(&prefers)), vec![id("N2BB")]);
         assert_eq!(prefers.asked.borrow().as_slice(), ["W1AW"]);
 
@@ -355,7 +355,7 @@ mod tests {
             ..make_partner(call)
         };
         let routes = Routes::new(&[keeps("N1AA"), keeps("N2BB")], Settings::default());
-        let prefers = Prefers { partner: id("N2BB"), asked: Default::default() };
+        let prefers = Prefers { partner: id("N2BB"), asked: std::cell::RefCell::default() };
         assert_eq!(routes.for_message(&at_bbs, None, None, Some(&prefers)), vec![id("N2BB")]);
         assert_eq!(prefers.asked.borrow().as_slice(), ["GB7XYZ"]);
     }

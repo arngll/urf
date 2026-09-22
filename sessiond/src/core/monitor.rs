@@ -310,7 +310,7 @@ fn ip_lines(info: &[u8]) -> Vec<String> {
         if let Some(ports) = info.get(header..header + 4) {
             let from = u16::from_be_bytes([ports[0], ports[1]]);
             let to = u16::from_be_bytes([ports[2], ports[3]]);
-            said.push_str(&format!(" port {from}>{to}"));
+            let _ = write!(said, " port {from}>{to}");
         }
     }
     vec![said]
@@ -397,7 +397,7 @@ pub struct MonitorLog {
 
 impl MonitorLog {
     pub fn new(capacity: usize) -> Self {
-        Self { frames: Default::default(), capacity }
+        Self { frames: std::sync::Arc::default(), capacity }
     }
 
     fn push(&self, frame: DecodedFrame) {

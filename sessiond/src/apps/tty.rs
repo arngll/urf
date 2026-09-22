@@ -425,7 +425,7 @@ async fn do_read(
         };
         match result {
             ReadInner::Done(r) => return ReadOutcome::Done(r),
-            ReadInner::ModeChanged => continue,
+            ReadInner::ModeChanged => {}
             ReadInner::Replaced { max_size, reply } => {
                 return ReadOutcome::Replaced { max_size, reply };
             }

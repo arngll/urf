@@ -292,11 +292,8 @@ async fn handle_list(
     headers: HeaderMap,
     Query(params): Query<ListParams>,
 ) -> Result<Markup, StatusCode> {
-    let (caller, sysop) = match check_session(&state.sessions, &jar) {
-        Some(s) => s,
-        None => {
-            return Ok(pages::page_login(&state.node_id, Some("Session expired")));
-        }
+    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
+        return Ok(pages::page_login(&state.node_id, Some("Session expired")));
     };
     let call = state.node_id.clone();
     let Some(bbs) = state.bbs(&caller, sysop) else {
@@ -366,11 +363,8 @@ async fn handle_read(
     jar: CookieJar,
     Path(id): Path<message::Id>,
 ) -> Result<Markup, StatusCode> {
-    let (caller, sysop) = match check_session(&state.sessions, &jar) {
-        Some(s) => s,
-        None => {
-            return Ok(pages::page_login(&state.node_id, Some("Session expired")));
-        }
+    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
+        return Ok(pages::page_login(&state.node_id, Some("Session expired")));
     };
 
     let call = state.node_id.clone();
@@ -440,11 +434,8 @@ async fn handle_compose_page(
     State(state): State<WebMailState>,
     jar: CookieJar,
 ) -> Result<Markup, StatusCode> {
-    let (_caller, _sysop) = match check_session(&state.sessions, &jar) {
-        Some(s) => s,
-        None => {
-            return Ok(pages::page_login(&state.node_id, Some("Session expired")));
-        }
+    let Some((_caller, _sysop)) = check_session(&state.sessions, &jar) else {
+        return Ok(pages::page_login(&state.node_id, Some("Session expired")));
     };
 
     let call = state.node_id.clone();
@@ -592,9 +583,8 @@ async fn handle_compose_submit(
     jar: CookieJar,
     multipart: Multipart,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let (caller, sysop) = match check_session(&state.sessions, &jar) {
-        Some(s) => s,
-        None => return Ok(Redirect::to("/webmail/login").into_response()),
+    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
+        return Ok(Redirect::to("/webmail/login").into_response());
     };
 
     let fields = match parse_compose_multipart(multipart).await {
@@ -660,11 +650,8 @@ async fn handle_reply(
     jar: CookieJar,
     Path(id): Path<message::Id>,
 ) -> Result<Markup, StatusCode> {
-    let (caller, sysop) = match check_session(&state.sessions, &jar) {
-        Some(s) => s,
-        None => {
-            return Ok(pages::page_login(&state.node_id, Some("Session expired")));
-        }
+    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
+        return Ok(pages::page_login(&state.node_id, Some("Session expired")));
     };
 
     let call = state.node_id.clone();
@@ -703,11 +690,8 @@ async fn handle_forward(
     jar: CookieJar,
     Path(id): Path<message::Id>,
 ) -> Result<Markup, StatusCode> {
-    let (caller, sysop) = match check_session(&state.sessions, &jar) {
-        Some(s) => s,
-        None => {
-            return Ok(pages::page_login(&state.node_id, Some("Session expired")));
-        }
+    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
+        return Ok(pages::page_login(&state.node_id, Some("Session expired")));
     };
 
     let call = state.node_id.clone();
@@ -743,9 +727,8 @@ async fn handle_display_text(
     jar: CookieJar,
     Path(id): Path<message::Id>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let (caller, sysop) = match check_session(&state.sessions, &jar) {
-        Some(s) => s,
-        None => return Err(StatusCode::UNAUTHORIZED),
+    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
+        return Err(StatusCode::UNAUTHORIZED);
     };
     let Some(mut bbs) = state.bbs(&caller, sysop) else {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
@@ -777,9 +760,8 @@ async fn handle_delete(
     headers: HeaderMap,
     Path(id): Path<message::Id>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let (caller, sysop) = match check_session(&state.sessions, &jar) {
-        Some(s) => s,
-        None => return Ok(Redirect::to("/webmail/login").into_response()),
+    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
+        return Ok(Redirect::to("/webmail/login").into_response());
     };
 
     let htmx = is_htmx(&headers);
@@ -873,6 +855,7 @@ async fn require_session(
 mod tests {
     use super::*;
     use crate::test_util::who;
+    use std::fmt::Write as _;
     use tower::ServiceExt;
 
     fn ts(secs: i64) -> jiff::Timestamp {
@@ -1201,12 +1184,13 @@ mod tests {
                         f.bid,
                     );
                     for att in &f.attachments {
-                        out.push_str(&format!(
-                            "att={}|{}|{}\n",
+                        let _ = writeln!(
+                            out,
+                            "att={}|{}|{}",
                             att.name,
                             att.content_type,
                             att.data.len()
-                        ));
+                        );
                     }
                     (StatusCode::OK, out)
                 }

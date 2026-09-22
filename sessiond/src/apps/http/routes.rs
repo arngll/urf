@@ -2,6 +2,7 @@
 
 //! Axum route definitions and handlers for the web UI.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use axum::Router;
@@ -279,10 +280,7 @@ async fn handle_aprsdata_txt(State(state): State<HttpState>) -> Result<Response,
     let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let mut out = String::new();
     for (st, pos) in stations.iter().filter_map(|st| st.pos.map(|pos| (st, pos))) {
-        out.push_str(&format!(
-            "{}|{:.6}|{:.6}|0|0|0|{}\n",
-            st.id, pos.lat, pos.lon, st.last_comment
-        ));
+        let _ = writeln!(out, "{}|{:.6}|{:.6}|0|0|0|{}", st.id, pos.lat, pos.lon, st.last_comment);
     }
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
@@ -302,10 +300,11 @@ async fn handle_aisdata_txt(State(state): State<HttpState>) -> Result<Response, 
     let mut out = String::new();
     for (st, pos) in stations.iter().filter_map(|st| st.pos.map(|pos| (st, pos))) {
         // AIS format: MMSI|name|lat|lon|course|speed|type|comment
-        out.push_str(&format!(
-            "{}|{}|{:.6}|{:.6}|0|0|AIS|{}\n",
+        let _ = writeln!(
+            out,
+            "{}|{}|{:.6}|{:.6}|0|0|AIS|{}",
             st.id, st.id, pos.lat, pos.lon, st.last_comment,
-        ));
+        );
     }
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")

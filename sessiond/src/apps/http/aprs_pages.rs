@@ -194,7 +194,7 @@ mod tests {
             last_heard: 1_000,
             packet_count: 42,
             last_port: "vhf0".to_string(),
-            position_history: Default::default(),
+            position_history: std::collections::VecDeque::default(),
         }
     }
 

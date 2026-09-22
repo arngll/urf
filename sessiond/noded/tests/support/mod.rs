@@ -5,6 +5,7 @@
 
 #![allow(dead_code, unused_imports)]
 
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -57,11 +58,12 @@ pub fn against(children: Vec<ChildGuard>, scenario: impl FnOnce() -> Result<(), 
         child.sigterm();
         let name = child.name().to_owned();
         let output = child.wait_exit(Duration::from_secs(10));
-        logs.push_str(&format!(
+        let _ = write!(
+            logs,
             "--- {name} ---\n{}{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
-        ));
+        );
         if !output.status.success() && failed.is_none() {
             failed = Some(output.status);
         }

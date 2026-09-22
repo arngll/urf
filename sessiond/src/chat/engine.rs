@@ -14,6 +14,7 @@
 //! the IO boundary handles wire encoding (`\r`-delimited) and reassembly.
 
 use std::collections::{HashMap, VecDeque};
+use std::fmt::Write as _;
 use std::time::Instant;
 
 use tokio::sync::mpsc;
@@ -320,7 +321,7 @@ impl Engine {
             welcome.push_str(&self.config.welcome_msg);
             welcome.push('\n');
         }
-        welcome.push_str(&format!("Hello {id}, welcome to {node_id} chat\n"));
+        let _ = writeln!(welcome, "Hello {id}, welcome to {node_id} chat");
         welcome.push_str("Type /H for help\n");
 
         // Show users in current topic
@@ -426,7 +427,7 @@ impl Engine {
         if args.is_empty() {
             let mut out = String::from("Topics:\n");
             for (topic, count) in self.all_topics() {
-                out.push_str(&format!("  {topic} ({count} users)\n"));
+                let _ = writeln!(out, "  {topic} ({count} users)");
             }
             return out;
         }
@@ -547,10 +548,10 @@ impl Engine {
     fn cmd_known_nodes(&self) -> String {
         let mut out = String::from("Known nodes:\n");
         // Our node
-        out.push_str(&format!("  {} ({}) *local*\n", self.config.node_id, self.config.node_alias));
+        let _ = writeln!(out, "  {} ({}) *local*", self.config.node_id, self.config.node_alias);
         for node in self.nodes.values() {
             let ver = node.version.as_deref().unwrap_or("?");
-            out.push_str(&format!("  {} ({}) v{}\n", node.id, node.alias, ver));
+            let _ = writeln!(out, "  {} ({}) v{}", node.id, node.alias, ver);
         }
         out
     }
@@ -564,7 +565,7 @@ impl Engine {
         for link in &self.links {
             let cfg = &self.config.links[link.config_index];
             let state_str = link.life.name();
-            out.push_str(&format!("  {} ({}) — {}\n", cfg.id, cfg.alias, state_str));
+            let _ = writeln!(out, "  {} ({}) — {}", cfg.id, cfg.alias, state_str);
         }
         out
     }
@@ -611,7 +612,7 @@ impl Engine {
     fn cmd_help(&self) -> String {
         let mut out = String::from("Chat commands:\n");
         for entry in definitions().help() {
-            out.push_str(&format!("  /{:<12} {}\n", entry.command, entry.description));
+            let _ = writeln!(out, "  /{:<12} {}", entry.command, entry.description);
         }
         out
     }
@@ -1134,7 +1135,7 @@ impl Engine {
                 } else {
                     format!(" @ {}", user.node)
                 };
-                out.push_str(&format!("  {}{}\n", user.id, node_info));
+                let _ = writeln!(out, "  {}{}", user.id, node_info);
             }
         }
         out
@@ -1189,7 +1190,7 @@ impl Engine {
 
     /// The topics in use, each with how many users are in it.
     pub fn all_topics(&self) -> Vec<(Topic, usize)> {
-        let mut topics: std::collections::BTreeMap<Topic, usize> = Default::default();
+        let mut topics = std::collections::BTreeMap::<Topic, usize>::new();
         for user in self.users.values() {
             *topics.entry(user.topic.clone()).or_insert(0) += 1;
         }

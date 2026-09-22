@@ -210,8 +210,10 @@ mod tests {
     fn services(http: Vec<TcpBinding>, telnet: Vec<TcpBinding>) -> ServicesConfig {
         ServicesConfig {
             http: Bindings::new(http).map(|tcp| HttpConfig { tcp, rhp_enabled: false }),
-            telnet: Bindings::new(telnet)
-                .map(|tcp| TelnetConfig { tcp, transmit: Default::default() }),
+            telnet: Bindings::new(telnet).map(|tcp| TelnetConfig {
+                tcp,
+                transmit: crate::types::config::Transmit::default(),
+            }),
             ..Default::default()
         }
     }

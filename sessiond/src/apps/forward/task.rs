@@ -540,7 +540,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let handle = spawn_forward_task(
             crate::mail::ForwardEngine::new(vec![], "N7LEM".into()),
-            Default::default(),
+            HousekeepingConfig::default(),
             messages,
             profiles,
             wp,
@@ -626,7 +626,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let forward = spawn_test_fwd(
             engine,
-            Default::default(),
+            HousekeepingConfig::default(),
             messages,
             profiles,
             wp,
@@ -663,7 +663,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let _forward = spawn_forward_task(
             engine,
-            Default::default(),
+            HousekeepingConfig::default(),
             messages,
             profiles,
             wp,
@@ -723,7 +723,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let fwd_handle = spawn_test_fwd(
             engine,
-            Default::default(),
+            HousekeepingConfig::default(),
             messages,
             profiles,
             wp,
@@ -763,7 +763,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let fwd_handle = spawn_test_fwd(
             engine,
-            Default::default(),
+            HousekeepingConfig::default(),
             messages.clone(),
             profiles,
             wp,
@@ -810,7 +810,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let fwd_handle = spawn_test_fwd(
             engine,
-            Default::default(),
+            HousekeepingConfig::default(),
             messages,
             profiles,
             wp,

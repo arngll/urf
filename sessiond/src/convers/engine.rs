@@ -8,6 +8,7 @@
 //! say and to whom; delivering them is the caller's business.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use super::protocol::{Channel, Host, User, named};
 use super::types::{DEFAULT, Id, Member, Say};
@@ -307,10 +308,11 @@ impl Conference {
         all.extend(self.remote.values());
         all.sort_by_key(|m| (m.channel, m.name.clone()));
         for member in all {
-            lines.push_str(&format!(
-                "{:<8} {:<11} {:<11} {}\n",
+            let _ = writeln!(
+                lines,
+                "{:<8} {:<11} {:<11} {}",
                 member.channel, member.name, member.host, member.personal
-            ));
+            );
         }
         vec![Say::To(id, lines)]
     }

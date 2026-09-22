@@ -438,9 +438,7 @@ pub fn offered(reply: &PortsReply) -> BTreeMap<port::Num, transport::Port> {
         .iter()
         .enumerate()
         .filter_map(|(at, p)| {
-            let num = if let Some(num) = u16::try_from(at + 1).ok().and_then(port::Num::new) {
-                num
-            } else {
+            let Some(num) = u16::try_from(at + 1).ok().and_then(port::Num::new) else {
                 log::warn!("{:?} is past the last port usrv can number", p.name);
                 return None;
             };

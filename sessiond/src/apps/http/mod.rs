@@ -148,7 +148,6 @@ impl axum::serve::Listener for TlsListener {
                 Ok(secured) => return (secured, addr),
                 Err(e) => {
                     log::debug!("HTTPS: {addr}: {e}");
-                    continue;
                 }
             }
         }

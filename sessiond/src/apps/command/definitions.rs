@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::fmt::Write as _;
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
@@ -575,7 +576,7 @@ impl Command {
             out.push(' ');
             let name = if p.max > 1 { format!("{}...", p.name) } else { p.name.clone() };
             if p.min == 0 || p.default.is_some() {
-                out.push_str(&format!("[{name}]"));
+                let _ = write!(out, "[{name}]");
             } else {
                 out.push_str(&name);
             }
@@ -583,8 +584,12 @@ impl Command {
         for q in &self.quals {
             out.push(' ');
             match q.ty {
-                ValueType::Bool => out.push_str(&format!("[/{}]", q.short())),
-                ty => out.push_str(&format!("[/{}={}]", q.short(), ty.name())),
+                ValueType::Bool => {
+                    let _ = write!(out, "[/{}]", q.short());
+                }
+                ty => {
+                    let _ = write!(out, "[/{}={}]", q.short(), ty.name());
+                }
             }
         }
         out

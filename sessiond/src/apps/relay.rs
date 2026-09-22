@@ -168,10 +168,7 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
     let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
 
     // Read callsign.
-    let callsign_str = match read_line(&mut framed).await {
-        Some(line) => line,
-        None => return Ok(()),
-    };
+    let Some(callsign_str) = read_line(&mut framed).await else { return Ok(()) };
     let callsign_str = callsign_str.trim().to_string();
     if callsign_str.is_empty() {
         return Ok(());
@@ -187,10 +184,7 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
     // the password — this matches the original C implementation
     // (DataSocket_ReadRelay in TelnetV6.c).  Authentication happens at the
     // BBS forwarding-protocol layer, not the transport layer.
-    let password_line = match read_line(&mut framed).await {
-        Some(line) => line,
-        None => return Ok(()),
-    };
+    let Some(password_line) = read_line(&mut framed).await else { return Ok(()) };
     let password = password_line.trim();
 
     if let Login::Checked(auth) = login {

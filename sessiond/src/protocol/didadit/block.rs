@@ -23,6 +23,7 @@
 //! standard CRC-16/XMODEM in how the byte is incorporated.
 
 use std::fmt;
+use std::fmt::Write as _;
 
 use winnow::Parser;
 use winnow::binary::{be_u8, le_u16};
@@ -196,13 +197,13 @@ pub struct StartFields {
 /// The payload uses `TAG=VALUE\r` text format.
 pub fn encode_info(fields: &InfoFields) -> Block {
     let mut payload = String::new();
-    payload.push_str(&format!("FILENAME={}\r", fields.filename));
-    payload.push_str(&format!("FILESIZE={}\r", fields.file_size));
-    payload.push_str(&format!("FILEMD5={}\r", fields.file_md5));
+    let _ = write!(payload, "FILENAME={}\r", fields.filename);
+    let _ = write!(payload, "FILESIZE={}\r", fields.file_size);
+    let _ = write!(payload, "FILEMD5={}\r", fields.file_md5);
     if let Some(date) = fields.file_date {
-        payload.push_str(&format!("FILEDATE={date}\r"));
+        let _ = write!(payload, "FILEDATE={date}\r");
     }
-    payload.push_str(&format!("VERSION={}\r", fields.protocol_version));
+    let _ = write!(payload, "VERSION={}\r", fields.protocol_version);
     Block { block_type: BlockType::Info, payload: payload.into_bytes() }
 }
 
@@ -255,9 +256,9 @@ pub fn decode_info(payload: &[u8]) -> Result<InfoFields, BlockError> {
 /// Build a START block from resume parameters.
 pub fn encode_start(fields: &StartFields) -> Block {
     let mut payload = String::new();
-    payload.push_str(&format!("OFFSET={}\r", fields.offset));
+    let _ = write!(payload, "OFFSET={}\r", fields.offset);
     if let Some(ref md5) = fields.part_md5 {
-        payload.push_str(&format!("PARTMD5={md5}\r"));
+        let _ = write!(payload, "PARTMD5={md5}\r");
     }
     Block { block_type: BlockType::Start, payload: payload.into_bytes() }
 }

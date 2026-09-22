@@ -194,7 +194,7 @@ mod tests {
             hadr,
             monitor_tx,
             forward: None,
-            capture: Default::default(),
+            capture: crate::core::monitor::Capture::default(),
         };
         let parser = DefinitionsParser::<SysopCommands>::new(
             Definitions::parse(DEFINITIONS).unwrap(),

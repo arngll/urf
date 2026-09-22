@@ -8,6 +8,7 @@
 //!
 //! Design: [command-definitions](/docs/design/command-definitions.md)
 
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 use super::controller::{Bbs, Taken};
@@ -427,7 +428,7 @@ impl BbsCommands {
                 }
                 let mut out = String::new();
                 for (category, count) in categories {
-                    out.push_str(&format!("{category:<10} {count:>5}\n"));
+                    let _ = writeln!(out, "{category:<10} {count:>5}");
                 }
                 Evaluated::text(out)
             }

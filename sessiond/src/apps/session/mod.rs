@@ -937,9 +937,9 @@ mod tests {
             operator: None,
             data_dir: std::path::PathBuf::from(":memory:"),
             otp_keyphrase: None,
-            filters: Default::default(),
+            filters: crate::types::config::MailFilterConfig::default(),
             session_timeout: std::time::Duration::from_secs(1800),
-            sysop: Default::default(),
+            sysop: crate::mail::sysop::Address::default(),
         }
     }
 

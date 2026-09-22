@@ -211,11 +211,8 @@ pub async fn handle_log_view(
 ) -> Result<impl IntoResponse, StatusCode> {
     let node_id = auth.node_id;
 
-    let safe_name = match sanitize_log_name(&name) {
-        Some(n) => n,
-        None => {
-            return Ok(page_log_error(&node_id, "Invalid log file name.").into_response());
-        }
+    let Some(safe_name) = sanitize_log_name(&name) else {
+        return Ok(page_log_error(&node_id, "Invalid log file name.").into_response());
     };
 
     let data_dir = &state.station.config.storage.data_dir;
@@ -225,12 +222,10 @@ pub async fn handle_log_view(
         Ok(p) => p,
         Err(_) => PathBuf::from(&data_dir),
     };
-    let canonical_log = match tokio::fs::canonicalize(&log_path).await {
-        Ok(p) => p,
-        Err(_) => {
-            return Ok(page_log_error(&node_id, &format!("Log file '{safe_name}' not found."))
-                .into_response());
-        }
+    let Ok(canonical_log) = tokio::fs::canonicalize(&log_path).await else {
+        return Ok(
+            page_log_error(&node_id, &format!("Log file '{safe_name}' not found.")).into_response()
+        );
     };
 
     if !canonical_log.starts_with(&canonical_data) {

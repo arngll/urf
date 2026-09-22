@@ -437,7 +437,7 @@ mod tests {
             last_heard: 1_700_000_000,
             packet_count: 15,
             last_port: "udp0".to_string(),
-            position_history: Default::default(),
+            position_history: std::collections::VecDeque::default(),
         }
     }
 

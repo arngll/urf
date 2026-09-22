@@ -185,10 +185,7 @@ impl ForwardEngine {
         let mut queue = Vec::new();
 
         for msg_id in pending {
-            let header = match store.get_header(msg_id)? {
-                Some(h) => h,
-                None => continue,
-            };
+            let Some(header) = store.get_header(msg_id)? else { continue };
 
             // Skip killed/held messages
             if header.killed || header.held {

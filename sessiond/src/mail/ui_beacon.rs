@@ -10,6 +10,7 @@
 //!   unread personal mail waiting.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -40,15 +41,16 @@ pub fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
         let status_char = hdr.status().as_char();
         let ts = hdr.created.to_zoned(jiff::tz::TimeZone::UTC).strftime("%d%m%y");
 
-        out.push_str(&format!(
+        let _ = write!(
+            out,
             "{:<6} {} {:>6} {:<6}{:<7} {:<6} {} {}\r",
             hdr.id.0, status_char, hdr.body_length, hdr.to, hdr.at, hdr.from, ts, hdr.subject,
-        ));
+        );
     }
 
     // Sentinel line
     let last_id = headers.last().map_or(0, |h| h.id.0);
-    out.push_str(&format!("{:<6} !!\r", last_id));
+    let _ = write!(out, "{:<6} !!\r", last_id);
 
     out.into_bytes()
 }

@@ -13,6 +13,7 @@
 
 use crate::apps::command::definitions::Definitions;
 use async_trait::async_trait;
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::LazyLock;
 
@@ -97,7 +98,7 @@ fn ports_listing(
         } else {
             format!("{}:{}", p.modem, p.channel)
         };
-        out.push_str(&format!("{:>3} {:<8} {:<9} {where_at}\n", p.num, p.name, station));
+        let _ = writeln!(out, "{:>3} {:<8} {:<9} {where_at}", p.num, p.name, station);
     }
     out
 }

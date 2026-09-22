@@ -341,11 +341,8 @@ async fn run_link_task(
 
     loop {
         // -- Connect phase --
-        let mut circuit = if let Some(circuit) =
-            connect_link(ctx.connector.as_ref(), link_id, &dst, &local).await
-        {
-            circuit
-        } else {
+        let Some(mut circuit) = connect_link(ctx.connector.as_ref(), link_id, &dst, &local).await
+        else {
             let _ = ctx.cmd_tx.send(Command::LinkConnectFailed { link_id }).await;
             backoff_sleep(&mut backoff, &mut msg_rx, &mut outbox, &ctx.cancel, &force_reconnect)
                 .await;
