@@ -1434,15 +1434,7 @@ mod tests {
             vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
             vec![],
             None,
-            NegotiatedParams::from_config(
-                WindowSize::new(4, Modulus::Mod8).unwrap(),
-                256,
-                Duration::from_millis(3000),
-                Duration::from_millis(500),
-                Duration::from_secs(180),
-                10,
-                NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
-            ),
+            NegotiatedParams::v2_0_defaults(),
             NonZeroU32::new(1200).unwrap(),
             Some(Duration::from_secs(600)),
             BTreeMap::new(),
@@ -1451,17 +1443,8 @@ mod tests {
     }
 
     fn test_link_params() -> LinkParams {
-        use protocol::ax25::state::WindowSize;
         LinkParams {
-            params: NegotiatedParams::from_config(
-                WindowSize::new(4, Modulus::Mod8).unwrap(),
-                256,
-                Duration::from_millis(3000),
-                Duration::from_millis(500),
-                Duration::from_secs(180),
-                10,
-                NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
-            ),
+            params: NegotiatedParams::v2_0_defaults(),
             baud_rate: NonZeroU32::new(1200).unwrap(),
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
@@ -2530,15 +2513,10 @@ mod tests {
 
     fn params_at(modulus: Modulus, compression: bool) -> LinkParams {
         let mut params = test_link_params();
-        params.params = NegotiatedParams::from_config(
-            WindowSize::new(4, modulus).unwrap(),
-            256,
-            Duration::from_millis(3000),
-            Duration::from_millis(500),
-            Duration::from_secs(180),
-            10,
-            NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
-        )
+        params.params = NegotiatedParams::from(protocol::ax25::state::Configured {
+            window_size: WindowSize::new(4, modulus).unwrap(),
+            ..Default::default()
+        })
         .with_compression(compression);
         params
     }

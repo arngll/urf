@@ -8,7 +8,7 @@
 
 use std::fmt;
 use std::marker::PhantomData;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use super::{
@@ -322,6 +322,61 @@ impl WindowSize {
     }
 }
 
+/// The parameters a port's links start from, as the operator set
+/// them: what [`NegotiatedParams`] is before any XID exchange moves
+/// it.  The defaults are AX.25 v2.0's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Configured {
+    /// k: the window a link starts at, within modulo 8.
+    pub window_size: WindowSize,
+    /// N1: maximum I-field length in octets.
+    pub max_info_len: NonZeroU16,
+    /// T1: outstanding I-frame or P-bit timeout.
+    pub t1: Duration,
+    /// T2: response delay timer.
+    pub t2: Duration,
+    /// T3: inactive link timer.
+    pub t3: Duration,
+    /// N2: maximum retransmission count.
+    pub n2: NonZeroU8,
+    /// How many times an unanswered XID command goes again before the
+    /// station is taken for v2.0 and the connection made with SABM.
+    pub xid_retries: u8,
+}
+
+impl Default for Configured {
+    fn default() -> Self {
+        Self {
+            window_size: WindowSize::new(4, Modulus::Mod8).expect("four is a window at modulo 8"),
+            max_info_len: NonZeroU16::new(256).expect("two hundred and fifty-six"),
+            t1: Duration::from_millis(3000),
+            t2: Duration::from_millis(500),
+            t3: Duration::from_secs(180),
+            n2: NonZeroU8::new(10).expect("ten"),
+            xid_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
+        }
+    }
+}
+
+impl From<Configured> for NegotiatedParams {
+    /// A link starts at modulo 8 with REJ recovery and no compression;
+    /// version negotiation and XID move it from there.
+    fn from(configured: Configured) -> Self {
+        Self {
+            modulus: Modulus::Mod8,
+            window_size: configured.window_size,
+            max_info_len: configured.max_info_len.get(),
+            ack_timeout: configured.t1,
+            resp_delay: configured.t2,
+            idle_timeout: configured.t3,
+            max_retries: configured.n2.get(),
+            xid_max_retries: configured.xid_retries,
+            reject_mode: RejectMode::Rej,
+            compression: false,
+        }
+    }
+}
+
 /// Parameters governing a data-link connection.
 ///
 /// Begin at v2.0 defaults; updated by XID negotiation in v2.2 mode.
@@ -388,19 +443,8 @@ impl NegotiatedParams {
     }
 
     /// Default parameters for AX.25 v2.0 operation.
-    pub(crate) fn v2_0_defaults() -> Self {
-        Self {
-            modulus: Modulus::Mod8,
-            window_size: WindowSize::new(4, Modulus::Mod8).unwrap(),
-            max_info_len: 256,
-            ack_timeout: Duration::from_millis(3000),
-            resp_delay: Duration::from_millis(500),
-            idle_timeout: Duration::from_secs(180),
-            max_retries: 10,
-            xid_max_retries: Self::DEFAULT_XID_MAX_RETRIES,
-            reject_mode: RejectMode::Rej,
-            compression: false,
-        }
+    pub fn v2_0_defaults() -> Self {
+        Self::from(Configured::default())
     }
 
     /// The default parameters of a link at `modulus`: the v2.0 values,
@@ -427,34 +471,6 @@ impl NegotiatedParams {
     pub fn with_compression(mut self, compression: bool) -> Self {
         self.compression = compression;
         self
-    }
-
-    /// Construct negotiated parameters from explicit values.
-    ///
-    /// Used by the daemon to build params from configuration.
-    /// Starts with modulus=Mod8 (upgraded by version negotiation)
-    /// and reject_mode=Rej.
-    pub fn from_config(
-        window_size: WindowSize,
-        max_info_len: u16,
-        ack_timeout: Duration,
-        resp_delay: Duration,
-        idle_timeout: Duration,
-        max_retries: u8,
-        xid_max_retries: u8,
-    ) -> Self {
-        Self {
-            modulus: Modulus::Mod8,
-            window_size,
-            max_info_len,
-            ack_timeout,
-            resp_delay,
-            idle_timeout,
-            max_retries,
-            xid_max_retries,
-            reject_mode: RejectMode::Rej,
-            compression: false,
-        }
     }
 }
 
@@ -2468,6 +2484,39 @@ mod tests {
             let ws = WindowSize::new(k, Modulus::Mod8).unwrap();
             assert_eq!(ws.get(), k);
         }
+    }
+
+    #[test]
+    fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() {
+        let configured = Configured {
+            window_size: WindowSize::new(2, Modulus::Mod8).unwrap(),
+            max_info_len: NonZeroU16::new(128).unwrap(),
+            t1: Duration::from_secs(7),
+            t2: Duration::from_millis(250),
+            t3: Duration::from_secs(60),
+            n2: NonZeroU8::new(3).unwrap(),
+            xid_retries: 2,
+        };
+        assert_eq!(
+            NegotiatedParams::from(configured),
+            NegotiatedParams {
+                modulus: Modulus::Mod8,
+                window_size: WindowSize::new(2, Modulus::Mod8).unwrap(),
+                max_info_len: 128,
+                ack_timeout: Duration::from_secs(7),
+                resp_delay: Duration::from_millis(250),
+                idle_timeout: Duration::from_secs(60),
+                max_retries: 3,
+                xid_max_retries: 2,
+                reject_mode: RejectMode::Rej,
+                compression: false,
+            }
+        );
+        assert_eq!(
+            NegotiatedParams::from(Configured::default()),
+            NegotiatedParams::v2_0_defaults(),
+            "the defaults are the v2.0 defaults"
+        );
     }
 
     #[test]
@@ -5071,15 +5120,11 @@ mod tests {
             std::num::NonZeroU32::new(1200).unwrap(),
         );
         let mut conn = Connected::initial(Modulus::Mod128, RejectMode::Rej, ctx.params.window_size);
-        let mut proposed = NegotiatedParams::from_config(
-            WindowSize::new(2, Modulus::Mod128).unwrap(),
-            128,
-            Duration::from_millis(3000),
-            Duration::from_millis(500),
-            Duration::from_secs(180),
-            10,
-            NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
-        );
+        let mut proposed = NegotiatedParams::from(Configured {
+            window_size: WindowSize::new(2, Modulus::Mod128).unwrap(),
+            max_info_len: NonZeroU16::new(128).unwrap(),
+            ..Configured::default()
+        });
         proposed.modulus = Modulus::Mod128;
         let mut xid = Frame::command_u(
             station::Id::try_from("NJ7P").unwrap(),

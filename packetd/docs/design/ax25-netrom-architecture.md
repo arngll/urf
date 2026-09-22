@@ -2535,6 +2535,10 @@ struct Mac {
 
 **Construction:** `Mac::from_config(&PortConfig, node_id, hamaddrs,
 peer_overrides, tx)` derives identity and link params from config.
+The link params are `NegotiatedParams::from(config.ax25.link)`, the
+`Configured` value the file was parsed into, so a port hands every
+link the same value the operator wrote rather than a list of its
+fields.
 Port callsign overrides node_id when present.
 
 **Methods:** `transmit(Bytes)`, `name()`, `local_id()`,

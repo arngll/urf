@@ -1203,15 +1203,11 @@ mod tests {
             std::vec![],
             std::vec![],
             None,
-            protocol::ax25::state::NegotiatedParams::from_config(
-                protocol::ax25::state::WindowSize::new(4, protocol::ax25::Modulus::Mod8).unwrap(),
-                max_info_len,
-                Duration::from_millis(3000),
-                Duration::from_millis(500),
-                Duration::from_secs(180),
-                10,
-                protocol::ax25::state::NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
-            ),
+            protocol::ax25::state::NegotiatedParams::from(protocol::ax25::state::Configured {
+                max_info_len: std::num::NonZeroU16::new(max_info_len)
+                    .expect("a frame holds something"),
+                ..Default::default()
+            }),
             std::num::NonZeroU32::new(1200).unwrap(),
             Some(Duration::from_secs(600)),
             BTreeMap::new(),

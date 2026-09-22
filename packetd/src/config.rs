@@ -169,24 +169,9 @@ impl fmt::Display for Framing {
 /// AX.25 v2.0 link-layer parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ax25Params {
-    /// T1: outstanding I-frame or P-bit timeout.
-    pub(crate) t1: Duration,
-    /// T2: response delay timer.
-    pub(crate) t2: Duration,
-    /// T3: inactive link timer.
-    pub(crate) t3: Duration,
-    /// N2: maximum retransmission count.
-    pub(crate) n2: NonZeroU8,
-    /// How many times an unanswered XID command goes again before the
-    /// station is taken for v2.0 and the connection made with SABM.
-    /// Section 6.3.2 gives the negotiation no retry count of its own;
-    /// this is what a station that answers none costs.  Default 1.
-    pub(crate) xid_retries: u8,
-    /// Maximum frame information-field size in octets.
-    pub(crate) max_frame_size: NonZeroU16,
-    /// Maximum outstanding I-frames (k), within modulo 8: what a link
-    /// starts at before negotiation.
-    pub(crate) window_size: WindowSize,
+    /// The link parameters proper: timers, counts, window and frame
+    /// size, as the port hands them to every link it starts.
+    pub(crate) link: protocol::ax25::state::Configured,
     /// Kill timer: a link idle this long with no user data is
     /// disconnected; none, never.
     pub(crate) kill_timeout: Option<Duration>,
@@ -210,15 +195,16 @@ const DEFAULT_WINDOW_SIZE: WindowSize = match WindowSize::new(7, Modulus::Mod8) 
 };
 
 impl Default for Ax25Params {
+    /// What a port runs its links with when the file says nothing: the
+    /// v2.0 values, but a full window and LinBPQ's T2 and T3.
     fn default() -> Self {
         Self {
-            t1: Duration::from_millis(3000),
-            t2: Duration::from_millis(1000),
-            t3: Duration::from_secs(30),
-            n2: NonZeroU8::new(10).expect("ten"),
-            xid_retries: 1,
-            max_frame_size: NonZeroU16::new(256).expect("two hundred and fifty-six"),
-            window_size: DEFAULT_WINDOW_SIZE,
+            link: protocol::ax25::state::Configured {
+                window_size: DEFAULT_WINDOW_SIZE,
+                t2: Duration::from_millis(1000),
+                t3: Duration::from_secs(30),
+                ..Default::default()
+            },
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
             dama_slave: false,
@@ -1529,16 +1515,16 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
     let mut params = Ax25Params::default();
 
     if let Some(d) = opt_duration(doc, parent, "t1", Bare::Milliseconds)? {
-        params.t1 = d;
+        params.link.t1 = d;
     }
     if let Some(d) = opt_duration(doc, parent, "t2", Bare::Milliseconds)? {
-        params.t2 = d;
+        params.link.t2 = d;
     }
     if let Some(d) = opt_duration(doc, parent, "t3", Bare::Milliseconds)? {
-        params.t3 = d;
+        params.link.t3 = d;
     }
     if let Some(v) = opt_int(doc, "n2") {
-        params.n2 =
+        params.link.n2 =
             NonZeroU8::new(to_u8(v, parent, "n2")?).ok_or_else(|| ConfigError::InvalidValue {
                 node: parent.to_owned(),
                 field: "n2",
@@ -1547,21 +1533,19 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
             })?;
     }
     if let Some(v) = opt_int(doc, "xid-retries") {
-        params.xid_retries = to_u8(v, parent, "xid-retries")?;
+        params.link.xid_retries = to_u8(v, parent, "xid-retries")?;
     }
     if let Some(v) = opt_int(doc, "max-frame-size") {
-        params.max_frame_size =
-            NonZeroU16::new(to_u16(v, parent, "max-frame-size")?).ok_or_else(|| {
-                ConfigError::InvalidValue {
-                    node: parent.to_owned(),
-                    field: "max-frame-size",
-                    value: "0".into(),
-                    reason: "must be greater than zero".into(),
-                }
+        params.link.max_info_len = NonZeroU16::new(to_u16(v, parent, "max-frame-size")?)
+            .ok_or_else(|| ConfigError::InvalidValue {
+                node: parent.to_owned(),
+                field: "max-frame-size",
+                value: "0".into(),
+                reason: "must be greater than zero".into(),
             })?;
     }
     if let Some(v) = opt_int(doc, "window-size") {
-        params.window_size = WindowSize::new(to_u8(v, parent, "window-size")?, Modulus::Mod8)
+        params.link.window_size = WindowSize::new(to_u8(v, parent, "window-size")?, Modulus::Mod8)
             .ok_or_else(|| ConfigError::InvalidValue {
                 node: parent.to_owned(),
                 field: "window-size",
@@ -1592,14 +1576,14 @@ fn validate_ax25_params(params: &Ax25Params, parent: &str) -> Result<(), ConfigE
         reason,
     };
 
-    if params.t1.is_zero() {
+    if params.link.t1.is_zero() {
         return Err(reject("t1", "0".into(), "must be greater than zero".into()));
     }
-    if params.t2 >= params.t1 {
+    if params.link.t2 >= params.link.t1 {
         return Err(reject(
             "t2",
-            params.t2.as_millis().to_string(),
-            format!("must be less than t1 ({}ms)", params.t1.as_millis(),),
+            params.link.t2.as_millis().to_string(),
+            format!("must be less than t1 ({}ms)", params.link.t1.as_millis(),),
         ));
     }
     if params
@@ -2557,12 +2541,12 @@ port \"vhf-il2p\" {{
             Some(station::Id::try_from("VK3XX-1").unwrap())
         );
         assert_eq!(defaults(vhf), (Modulation::Afsk1200, Framing::Hdlc));
-        assert_eq!(vhf.ax25.t1, Duration::from_millis(3000));
-        assert_eq!(vhf.ax25.t2, Duration::from_millis(1000));
-        assert_eq!(vhf.ax25.t3, Duration::from_millis(30000));
-        assert_eq!(vhf.ax25.n2.get(), 10);
-        assert_eq!(vhf.ax25.max_frame_size.get(), 256);
-        assert_eq!(vhf.ax25.window_size.get(), 7);
+        assert_eq!(vhf.ax25.link.t1, Duration::from_millis(3000));
+        assert_eq!(vhf.ax25.link.t2, Duration::from_millis(1000));
+        assert_eq!(vhf.ax25.link.t3, Duration::from_millis(30000));
+        assert_eq!(vhf.ax25.link.n2.get(), 10);
+        assert_eq!(vhf.ax25.link.max_info_len.get(), 256);
+        assert_eq!(vhf.ax25.link.window_size.get(), 7);
         assert_eq!(
             vhf.digipeat_aliases,
             vec![
@@ -2653,12 +2637,12 @@ port \"vhf-il2p\" {{
         let rose = cfg.rose.as_ref().unwrap();
         assert_eq!(rose.address, RoseAddress::parse_str("2080931214").unwrap());
         assert_eq!(defaults(vhf), (Modulation::Afsk1200, Framing::Hdlc));
-        assert_eq!(vhf.ax25.t1, Duration::from_millis(3000));
-        assert_eq!(vhf.ax25.t2, Duration::from_millis(1000));
-        assert_eq!(vhf.ax25.t3, Duration::from_millis(30000));
-        assert_eq!(vhf.ax25.n2.get(), 10);
-        assert_eq!(vhf.ax25.max_frame_size.get(), 256);
-        assert_eq!(vhf.ax25.window_size.get(), 7);
+        assert_eq!(vhf.ax25.link.t1, Duration::from_millis(3000));
+        assert_eq!(vhf.ax25.link.t2, Duration::from_millis(1000));
+        assert_eq!(vhf.ax25.link.t3, Duration::from_millis(30000));
+        assert_eq!(vhf.ax25.link.n2.get(), 10);
+        assert_eq!(vhf.ax25.link.max_info_len.get(), 256);
+        assert_eq!(vhf.ax25.link.window_size.get(), 7);
         assert_eq!(
             vhf.digipeat_aliases,
             vec![
@@ -2876,12 +2860,12 @@ port "vhf" {
     #[test]
     fn ax25_params_default_values() {
         let params = Ax25Params::default();
-        assert_eq!(params.t1, Duration::from_millis(3000));
-        assert_eq!(params.t2, Duration::from_millis(1000));
-        assert_eq!(params.t3, Duration::from_secs(30));
-        assert_eq!(params.n2.get(), 10);
-        assert_eq!(params.max_frame_size.get(), 256);
-        assert_eq!(params.window_size.get(), 7);
+        assert_eq!(params.link.t1, Duration::from_millis(3000));
+        assert_eq!(params.link.t2, Duration::from_millis(1000));
+        assert_eq!(params.link.t3, Duration::from_secs(30));
+        assert_eq!(params.link.n2.get(), 10);
+        assert_eq!(params.link.max_info_len.get(), 256);
+        assert_eq!(params.link.window_size.get(), 7);
     }
 
     // --- Modulation FromStr ---
@@ -3305,16 +3289,16 @@ netrom {
         // window-size=1, n2=1, max-frame-size=1, t1=1, t2 < t1 (defaults)
         let cfg =
             Config::parse(&config_with_ax25("window-size 1\nn2 1\nmax-frame-size 1")).unwrap();
-        assert_eq!(cfg.ports["vhf"].ax25.window_size.get(), 1);
-        assert_eq!(cfg.ports["vhf"].ax25.n2.get(), 1);
-        assert_eq!(cfg.ports["vhf"].ax25.max_frame_size.get(), 1);
+        assert_eq!(cfg.ports["vhf"].ax25.link.window_size.get(), 1);
+        assert_eq!(cfg.ports["vhf"].ax25.link.n2.get(), 1);
+        assert_eq!(cfg.ports["vhf"].ax25.link.max_info_len.get(), 1);
     }
 
     #[test]
     fn valid_ax25_max_window() {
         // window-size=7 is the Mod8 maximum.
         let cfg = Config::parse(&config_with_ax25("window-size 7")).unwrap();
-        assert_eq!(cfg.ports["vhf"].ax25.window_size.get(), 7);
+        assert_eq!(cfg.ports["vhf"].ax25.link.window_size.get(), 7);
     }
 
     #[test]
@@ -3684,9 +3668,9 @@ peers {
         let ax25 = &cfg.ports["vhf"].ax25;
         assert_eq!(
             (
-                ax25.t1,
-                ax25.t2,
-                ax25.t3,
+                ax25.link.t1,
+                ax25.link.t2,
+                ax25.link.t3,
                 ax25.kill_timeout,
                 ax25.frame_lifetime
             ),

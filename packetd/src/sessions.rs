@@ -1708,7 +1708,7 @@ mod tests {
     use protocol::ax25::frame::{
         ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
     };
-    use protocol::ax25::state::{NegotiatedParams, WindowSize};
+    use protocol::ax25::state::NegotiatedParams;
     use protocol::hamaddr::HamAddr;
 
     use usession::sessions_client::SessionsClient;
@@ -1804,15 +1804,7 @@ mod tests {
             vec![HamAddr::try_from_callsign(call).unwrap()],
             vec![id("RELAY")],
             None,
-            NegotiatedParams::from_config(
-                WindowSize::new(4, Modulus::Mod8).unwrap(),
-                256,
-                Duration::from_millis(3000),
-                Duration::from_millis(500),
-                Duration::from_secs(180),
-                10,
-                NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
-            ),
+            NegotiatedParams::v2_0_defaults(),
             std::num::NonZeroU32::new(1200).unwrap(),
             Some(Duration::from_secs(600)),
             Map::new(),

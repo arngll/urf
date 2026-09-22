@@ -1647,7 +1647,7 @@ mod tests {
     use protocol::ax25::Final;
     use protocol::ax25::Frame;
     use protocol::ax25::Modulus;
-    use protocol::ax25::state::{NegotiatedParams, WindowSize};
+    use protocol::ax25::state::NegotiatedParams;
     use protocol::hamaddr::HamAddr;
     use std::time::Duration;
 
@@ -1668,15 +1668,7 @@ mod tests {
             vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
             vec![],
             None,
-            NegotiatedParams::from_config(
-                WindowSize::new(4, Modulus::Mod8).unwrap(),
-                256,
-                Duration::from_millis(3000),
-                Duration::from_millis(500),
-                Duration::from_secs(180),
-                10,
-                NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
-            ),
+            NegotiatedParams::v2_0_defaults(),
             NonZeroU32::new(1200).unwrap(),
             Some(Duration::from_secs(600)),
             BTreeMap::new(),
@@ -1785,15 +1777,7 @@ mod tests {
         use std::time::Duration;
 
         LinkParams {
-            params: NegotiatedParams::from_config(
-                WindowSize::new(4, Modulus::Mod8).unwrap(),
-                256,
-                Duration::from_millis(3000),
-                Duration::from_millis(500),
-                Duration::from_secs(180),
-                10,
-                NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
-            ),
+            params: NegotiatedParams::v2_0_defaults(),
             baud_rate: NonZeroU32::new(1200).unwrap(),
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
@@ -2264,15 +2248,7 @@ mod tests {
             vec![HamAddr::try_from_callsign(local).unwrap()],
             aliases.iter().map(|a| test_id(a)).collect(),
             digipeat_to,
-            NegotiatedParams::from_config(
-                WindowSize::new(4, Modulus::Mod8).unwrap(),
-                256,
-                Duration::from_millis(3000),
-                Duration::from_millis(500),
-                Duration::from_secs(180),
-                10,
-                NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
-            ),
+            NegotiatedParams::v2_0_defaults(),
             NonZeroU32::new(1200).unwrap(),
             Some(Duration::from_secs(600)),
             BTreeMap::new(),
@@ -2318,15 +2294,7 @@ mod tests {
             vec![HamAddr::try_from_callsign(local).unwrap()],
             vec![],
             None,
-            NegotiatedParams::from_config(
-                WindowSize::new(4, Modulus::Mod8).unwrap(),
-                256,
-                Duration::from_millis(3000),
-                Duration::from_millis(500),
-                Duration::from_secs(180),
-                10,
-                NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
-            ),
+            NegotiatedParams::v2_0_defaults(),
             NonZeroU32::new(1200).unwrap(),
             Some(Duration::from_secs(600)),
             overrides,
