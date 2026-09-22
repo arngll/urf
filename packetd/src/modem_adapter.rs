@@ -433,13 +433,13 @@ async fn transmit_loop(
     let mut backoff = retrying(Duration::from_secs(5));
 
     while let Some(req) = rx.recv().await {
-        // Build the gRPC request once; clone on retry to avoid
-        // repeated payload.to_vec() allocations.
+        // Build the gRPC request once; a retry clones it, and the
+        // payload it shares is a reference count.
         let grpc_req = modem::TransmitRequest {
             channel: channel_name.clone(),
             modulation: req.modulation,
             framing: req.framing,
-            payload: req.payload.to_vec(),
+            payload: req.payload,
         };
 
         let mut attempts = 0u32;
@@ -496,6 +496,8 @@ async fn transmit_loop(
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use bytes::Bytes;
 
     use super::*;
 
@@ -559,7 +561,7 @@ mod tests {
         // This should be dropped (channel full), not panic.
         let frame2 = modem::Frame {
             channel: "2m".into(),
-            payload: vec![0xff],
+            payload: Bytes::from_static(&[0xff]),
             ..Default::default()
         };
         demux_frame(&senders, frame2);
@@ -596,7 +598,7 @@ mod tests {
 
         let frame = modem::Frame {
             channel: "2m".into(),
-            payload: vec![0u8; super::MAX_RAW_FRAME_SIZE + 1],
+            payload: Bytes::from(vec![0u8; super::MAX_RAW_FRAME_SIZE + 1]),
             ..Default::default()
         };
         demux_frame(&senders, frame);
@@ -612,7 +614,7 @@ mod tests {
 
         let frame = modem::Frame {
             channel: "2m".into(),
-            payload: vec![0u8; super::MAX_RAW_FRAME_SIZE],
+            payload: Bytes::from(vec![0u8; super::MAX_RAW_FRAME_SIZE]),
             ..Default::default()
         };
         demux_frame(&senders, frame);

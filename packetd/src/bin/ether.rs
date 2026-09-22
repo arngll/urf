@@ -643,6 +643,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytes::Bytes;
     use std::time::Instant;
 
     #[test]
@@ -690,7 +691,7 @@ mod tests {
                 channel: "2m".into(),
                 modulation: 0,
                 framing: 0,
-                payload: vec![1, 2, 3],
+                payload: Bytes::from_static(&[1, 2, 3]),
                 signal: None,
                 timestamp_ns: 0,
             },
@@ -766,7 +767,7 @@ mod tests {
                 channel: "2m".into(),
                 modulation: 0,
                 framing: 0,
-                payload: vec![byte],
+                payload: Bytes::from(vec![byte]),
                 signal: None,
                 timestamp_ns: 0,
             },
@@ -818,7 +819,7 @@ mod tests {
             channel: "2m".into(),
             modulation: 0,
             framing: 0,
-            payload: vec![7],
+            payload: Bytes::from_static(&[7]),
         });
         transmit.extensions_mut().insert(Connection::from(1));
         ether.transmit(transmit).await.unwrap();

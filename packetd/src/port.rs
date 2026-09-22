@@ -841,7 +841,7 @@ mod tests {
             .heard
             .send(crate::modem::Frame {
                 channel: "ch".into(),
-                payload: request,
+                payload: request.into(),
                 ..Default::default()
             })
             .unwrap();
@@ -1139,7 +1139,7 @@ mod tests {
                 channel: "test-ch".into(),
                 modulation,
                 framing,
-                payload: sabm("VK3XX-1", from).to_vec(),
+                payload: sabm("VK3XX-1", from),
                 ..Default::default()
             })
             .unwrap();
@@ -1404,7 +1404,7 @@ mod tests {
         in_tx
             .send(crate::modem::Frame {
                 channel: "ch".into(),
-                payload: raw.to_vec(),
+                payload: raw,
                 ..Default::default()
             })
             .unwrap();

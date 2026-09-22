@@ -31,6 +31,7 @@
 // That is tonic's shape, not ours, and every handler here returns one.
 #![allow(clippy::result_large_err)]
 
+use bytes::Bytes;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -229,7 +230,7 @@ fn heard(channel: &str, frame: &[u8]) -> modem::Frame {
         channel: channel.to_owned(),
         modulation: 0,
         framing: 0,
-        payload: frame.to_vec(),
+        payload: Bytes::copy_from_slice(frame),
         signal: None,
         timestamp_ns: 0,
     }
@@ -636,7 +637,7 @@ mod tests {
             channel: "link".into(),
             modulation: 0,
             framing: 0,
-            payload: text.to_vec(),
+            payload: Bytes::copy_from_slice(text),
         };
         let early = slave
             .transmit(Request::new(payload(b"too soon")))
@@ -704,7 +705,7 @@ mod tests {
         let heard = next(&mut at_slave).await;
         assert_eq!(
             (heard.channel.as_str(), heard.payload),
-            ("link", frame.to_vec())
+            ("link", Bytes::copy_from_slice(frame))
         );
         let heard = next(&mut at_master).await;
         assert_eq!(heard.payload, b"and back".to_vec());
@@ -737,7 +738,7 @@ mod tests {
                 channel: "link".into(),
                 modulation: 0,
                 framing: 0,
-                payload: b"an AX.25 or ARNGLL frame".to_vec(),
+                payload: Bytes::from_static(b"an AX.25 or ARNGLL frame"),
             }))
             .await
             .unwrap()
@@ -757,7 +758,7 @@ mod tests {
                 channel: "link".into(),
                 modulation: 0,
                 framing: 0,
-                payload: vec![0; 499],
+                payload: Bytes::from(vec![0; 499]),
             }))
             .await
             .unwrap()

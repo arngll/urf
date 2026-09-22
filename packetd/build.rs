@@ -1,4 +1,6 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tonic_build::compile_protos("proto/modem.proto")?;
+    tonic_build::configure()
+        .bytes(["."])
+        .compile_protos(&["proto/modem.proto"], &["proto"])?;
     Ok(())
 }
