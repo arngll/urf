@@ -8,8 +8,6 @@
 //! The mode handles exit commands (`/B`, `/BYE`) locally; all other
 //! input is forwarded as data with a trailing CR.
 
-use bytes::Bytes;
-
 use crate::core::sessions::Sessions;
 use crate::core::transport::CircuitId;
 use crate::protocol::transport::{self, Circuit, Close, Reason, Received, Reset};
@@ -80,7 +78,14 @@ impl GatewayMode {
                             }
                             let mut data = line.to_vec();
                             data.push(b'\r');
-                            if self.circuit.send(Bytes::from(data)).await.is_err() {
+                            let mut gone = false;
+                            for piece in state.paclen.pieces(&data) {
+                                if self.circuit.send(piece).await.is_err() {
+                                    gone = true;
+                                    break;
+                                }
+                            }
+                            if gone {
                                 let _ = tty.send("Station gone\n").await;
                                 log::debug!("gateway relay: the circuit is gone → Node");
                                 return Some(Next::Node);
@@ -245,6 +250,28 @@ mod tests {
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
         assert_eq!(io.take_output().await, ["Connected\n", "Hello from remote\n"]);
         assert_eq!(collected.recv().await.as_deref(), Some(&b"Hello from user\r"[..]));
+    }
+
+    #[tokio::test]
+    async fn a_line_goes_out_to_the_called_station_in_paclen_sized_pieces() {
+        let (mut mode, _far, _script, mut collected) = scripted();
+        let mut io = MockIo::new();
+        let user = io.feed();
+        tokio::spawn(async move {
+            after(10).await;
+            user.send(Bytes::from("Hello from user\r")).await.unwrap();
+            after(10).await;
+            user.send(Bytes::from("/B\r")).await.unwrap();
+        });
+        let mut state = test_state();
+        state.paclen.set(std::num::NonZeroU16::new(4).unwrap());
+
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        let mut pieces = Vec::new();
+        for _ in 0..4 {
+            pieces.push(collected.recv().await.unwrap());
+        }
+        assert_eq!(pieces, [&b"Hell"[..], b"o fr", b"om u", b"ser\r"]);
     }
 
     #[tokio::test]

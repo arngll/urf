@@ -707,7 +707,7 @@ mod tests {
         let responses = ui.process_line("PACLEN 128", &mut state).await;
         assert_eq!(responses.len(), 1);
         assert!(matches!(&responses[0], Response::Output(_)));
-        assert_eq!(state.paclen, std::num::NonZeroU16::new(128));
+        assert_eq!(state.paclen.get(), std::num::NonZeroU16::new(128));
     }
 
     #[tokio::test]

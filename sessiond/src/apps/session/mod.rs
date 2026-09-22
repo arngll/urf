@@ -23,6 +23,8 @@ pub mod mode;
 
 use std::num::NonZeroU16;
 use std::sync::Arc;
+
+use bytes::Bytes;
 use std::time::{Duration, Instant};
 
 use crate::core::sessions::{Origin, SessionRecord, Sessions};
@@ -160,6 +162,29 @@ impl Proven {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Paclen(Arc<std::sync::atomic::AtomicU16>);
+
+impl Paclen {
+    pub fn get(&self) -> Option<NonZeroU16> {
+        NonZeroU16::new(self.0.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    pub fn set(&self, length: NonZeroU16) {
+        self.0.store(length.get(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn pieces<'a>(&self, data: &'a [u8]) -> impl Iterator<Item = Bytes> + 'a {
+        let size = self.get().map_or(data.len().max(1), |length| usize::from(length.get()));
+        data.chunks(size).map(Bytes::copy_from_slice)
+    }
+}
+
+impl PartialEq for Paclen {
+    fn eq(&self, other: &Self) -> bool {
+        self.get() == other.get()
+    }
+}
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PortSet(u16);
 
@@ -194,7 +219,7 @@ pub struct State {
     /// Per-session listen mask (bitmask of ports to monitor).
     pub listen: PortSet,
     /// Per-session packet length override.
-    pub paclen: Option<NonZeroU16>,
+    pub paclen: Paclen,
     pub idle_timeout: Option<Duration>,
 }
 
@@ -225,7 +250,7 @@ impl State {
             node_id,
             registered: None,
             listen: PortSet::default(),
-            paclen: None,
+            paclen: Paclen::default(),
             idle_timeout: None,
         }
     }
@@ -252,7 +277,7 @@ impl State {
             last_activity: Instant::now(),
             node_id,
             listen: PortSet::default(),
-            paclen: None,
+            paclen: Paclen::default(),
             idle_timeout: None,
         }
     }
@@ -296,7 +321,7 @@ impl State {
             ("AUTHENTICATED", self.proven.authenticated().to_string()),
             ("ROLES", roles.to_owned()),
         ];
-        if let Some(paclen) = self.paclen {
+        if let Some(paclen) = self.paclen.get() {
             env.push(("PACLEN", paclen.to_string()));
         }
         if let Some(registered) = &self.registered
@@ -373,7 +398,7 @@ impl State {
 
     /// Apply a paclen update and return a formatted confirmation.
     pub fn apply_paclen(&mut self, val: NonZeroU16) -> String {
-        self.paclen = Some(val);
+        self.paclen.set(val);
         format!("Paclen: {val}\n")
     }
 
@@ -660,7 +685,7 @@ mod tests {
     fn apply_paclen_sets_field() {
         let mut session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
         let text = session.apply_paclen(NonZeroU16::new(236).unwrap());
-        assert_eq!(session.paclen, NonZeroU16::new(236));
+        assert_eq!(session.paclen.get(), NonZeroU16::new(236));
         assert_eq!(text, "Paclen: 236\n");
     }
 
@@ -685,7 +710,7 @@ mod tests {
     fn defaults_are_zero() {
         let session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
         assert!(session.listen.is_empty());
-        assert_eq!(session.paclen, None);
+        assert_eq!(session.paclen.get(), None);
         assert_eq!(session.idle_timeout, None);
     }
 
@@ -883,7 +908,7 @@ mod tests {
         let mut io = MockIo::with_input(vec!["PACLEN 236"]);
         let mut session = make_session_parts(&mut io);
         let _ = session.run().await;
-        assert_eq!(session.state.paclen, NonZeroU16::new(236));
+        assert_eq!(session.state.paclen.get(), NonZeroU16::new(236));
     }
 
     #[tokio::test]

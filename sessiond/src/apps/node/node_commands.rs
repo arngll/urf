@@ -185,7 +185,7 @@ impl NodeCommands {
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Listen { ports: None } => Evaluated::text(state.listen_status()),
             Self::Listen { ports: Some(ports) } => Evaluated::text(state.apply_listen(ports)),
-            Self::Paclen { length: None } => Evaluated::text(match state.paclen {
+            Self::Paclen { length: None } => Evaluated::text(match state.paclen.get() {
                 Some(length) => format!("Paclen: {length}\n"),
                 None => "Paclen: default\n".to_owned(),
             }),
@@ -483,7 +483,7 @@ mod tests {
             say(&mut stack, &mut state, "pac 128").await,
             vec![Response::Output("Paclen: 128\n".into())]
         );
-        assert_eq!(state.paclen, NonZeroU16::new(128));
+        assert_eq!(state.paclen.get(), NonZeroU16::new(128));
         assert_eq!(
             say(&mut stack, &mut state, "paclen x").await,
             vec![Response::Output("*** PACLEN: length takes an integer, not \"x\"\n".into())]
