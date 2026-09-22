@@ -129,7 +129,10 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
         expert: row.get("expert")?,
         page_len: row.get::<_, i64>("page_len")? as u16,
         last_listed: row.get::<_, i64>("last_listed")? as u32,
-        last_connected: parse_db_timestamp(&row.get::<_, String>("last_connected")?)?,
+        last_connected: match row.get::<_, String>("last_connected")?.as_str() {
+            "" => None,
+            at => Some(parse_db_timestamp(at)?),
+        },
         created: parse_db_timestamp(&row.get::<_, String>("created")?)?,
         msgs_received: [
             row.get::<_, i64>("msgs_received_p")? as u32,
@@ -229,7 +232,7 @@ fn upsert_profile(conn: &Connection, p: &user::Profile) -> Result<(), StoreError
             p.expert,
             p.page_len as i64,
             p.last_listed as i64,
-            p.last_connected.to_string(),
+            p.last_connected.map_or_else(String::new, |at| at.to_string()),
             p.created.to_string(),
             p.msgs_received[0] as i64,
             p.msgs_received[1] as i64,
@@ -319,7 +322,7 @@ mod tests {
         let store = open_memory();
         let profile = store.get_or_create(&who("n7lem"), now()).unwrap();
         assert_eq!(profile.call.as_str(), "N7LEM"); // Uppercased.
-        assert_eq!(profile.last_connected, now());
+        assert_eq!(profile.last_connected, None, "a profile created is not one connected");
         assert_eq!(profile.created, now());
     }
 
@@ -393,7 +396,7 @@ mod tests {
 
         let profile = store.get(&who("N7LEM")).unwrap().unwrap();
         assert_eq!(profile.connects_in, 1);
-        assert_eq!(profile.last_connected, now());
+        assert_eq!(profile.last_connected, Some(now()));
     }
 
     #[test]
@@ -405,7 +408,7 @@ mod tests {
 
         let profile = store.get(&who("N7LEM")).unwrap().unwrap();
         assert_eq!(profile.connects_in, 2);
-        assert_eq!(profile.last_connected, later);
+        assert_eq!(profile.last_connected, Some(later));
     }
 
     // ── lookup_homebbs ───────────────────────────────────────

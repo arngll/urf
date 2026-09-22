@@ -317,7 +317,7 @@ async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> P
             call: p.call.to_string(),
             name: p.name,
             homebbs: p.homebbs,
-            last_connected: format_datetime(p.last_connected),
+            last_connected: last_connected(p.last_connected),
         })
         .collect();
     users.sort_by(|a, b| a.call.cmp(&b.call));
@@ -344,7 +344,7 @@ async fn handle_user_detail(
         page_len: p.page_len,
         is_sysop: sysop,
         is_expert: p.expert,
-        last_connected: format_datetime(p.last_connected),
+        last_connected: last_connected(p.last_connected),
         last_listed: p.last_listed,
     };
     Ok(pages::page_user_detail(&bbs_id(&state), &user))
@@ -535,10 +535,11 @@ async fn handle_welcome_save(
 
 /// Format a `Timestamp` into a human-readable date string.
 fn format_datetime(dt: jiff::Timestamp) -> String {
-    if dt == jiff::Timestamp::UNIX_EPOCH {
-        return "(never)".into();
-    }
     dt.to_zoned(jiff::tz::TimeZone::UTC).strftime("%Y-%m-%d %H:%M").to_string()
+}
+
+fn last_connected(at: Option<jiff::Timestamp>) -> String {
+    at.map_or_else(|| "(never)".to_owned(), format_datetime)
 }
 
 /// Format a Unix timestamp into a human-readable date string.
@@ -572,10 +573,10 @@ mod tests {
     }
 
     #[test]
-    fn format_datetime_never_and_known() {
-        assert_eq!(format_datetime(jiff::Timestamp::UNIX_EPOCH), "(never)");
+    fn a_last_connection_is_a_date_or_never() {
+        assert_eq!(last_connected(None), "(never)");
         assert_eq!(
-            format_datetime(jiff::Timestamp::from_second(1_705_318_200).unwrap()),
+            last_connected(Some(jiff::Timestamp::from_second(1_705_318_200).unwrap())),
             "2024-01-15 11:30"
         );
     }

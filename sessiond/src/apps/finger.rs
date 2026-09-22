@@ -63,14 +63,9 @@ pub fn format_user_response(node_id: &str, found: Option<(&user::Profile, bool)>
         return "User not found.\r\n".to_string();
     };
 
-    let last_on = if profile.last_connected == jiff::Timestamp::UNIX_EPOCH {
-        "Never".into()
-    } else {
-        profile
-            .last_connected
-            .to_zoned(jiff::tz::TimeZone::UTC)
-            .strftime("%Y-%m-%d %H:%M UTC")
-            .to_string()
+    let last_on = match profile.last_connected {
+        None => "Never".to_owned(),
+        Some(at) => at.to_zoned(jiff::tz::TimeZone::UTC).strftime("%Y-%m-%d %H:%M UTC").to_string(),
     };
 
     let status = if online { "Online" } else { "Offline" };
@@ -241,7 +236,7 @@ mod tests {
         profile.name = "John Wiseman".into();
         profile.qth = "Northampton".into();
         profile.homebbs = "G8BPQ".into();
-        profile.last_connected = at;
+        profile.last_connected = Some(at);
         assert_eq!(
             format_user_response("W1AW", Some((&profile, true))),
             "[G8BPQ] at W1AW\r\nName:     John Wiseman\r\nQTH:      Northampton\r\n\
@@ -256,8 +251,7 @@ mod tests {
 
     #[test]
     fn format_user_never_connected() {
-        let mut profile = user::Profile::new(&who("NEW"), jiff::Timestamp::UNIX_EPOCH);
-        profile.last_connected = jiff::Timestamp::UNIX_EPOCH;
+        let profile = user::Profile::new(&who("NEW"), jiff::Timestamp::UNIX_EPOCH);
         assert_eq!(
             format_user_response("W1AW", Some((&profile, false))),
             "[NEW] at W1AW\r\nLast on:  Never\r\nStatus:   Offline\r\n"

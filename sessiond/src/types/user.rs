@@ -32,7 +32,7 @@ pub struct Profile {
     /// Message ID watermark — last message listed.
     pub last_listed: u32,
     /// Last login time.
-    pub last_connected: Timestamp,
+    pub last_connected: Option<Timestamp>,
     /// Account creation time.
     pub created: Timestamp,
     /// Messages received counts indexed by message type ordinal (P=0, B=1, T=2, All=3).
@@ -80,7 +80,7 @@ impl Profile {
             expert: false,
             page_len: 20,
             last_listed: 0,
-            last_connected: now,
+            last_connected: None,
             created: now,
             msgs_received: [0; 4],
             msgs_sent: [0; 4],
@@ -139,7 +139,7 @@ mod tests {
         assert_eq!(p.page_len, 20);
         assert_eq!(p.last_listed, 0);
         assert_eq!(p.created, now);
-        assert_eq!(p.last_connected, now);
+        assert_eq!(p.last_connected, None);
         assert!(p.name.is_empty());
         assert!(p.homebbs.is_empty());
         assert!(!p.expert);
