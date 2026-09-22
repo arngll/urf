@@ -1327,7 +1327,6 @@ fn radio(children: &kdl::KdlDocument, port_label: &str) -> Result<Medium, Config
 
 fn parse_arngll_security(node: &kdl::KdlNode, parent: &str) -> Result<ArngllSecurity, ConfigError> {
     use protocol::arngll::MicLen;
-    use protocol::arngll::security::Key;
     let label = format!("{parent} security");
     let empty = kdl::KdlDocument::new();
     let children = node.children().unwrap_or(&empty);
@@ -1351,65 +1350,7 @@ fn parse_arngll_security(node: &kdl::KdlNode, parent: &str) -> Result<ArngllSecu
             field: "counter-file",
         })?
         .into();
-    let key = |node: &kdl::KdlNode| -> Result<Key, ConfigError> {
-        let text = node.get(0).and_then(|v| v.as_string()).unwrap_or_default();
-        let invalid = || ConfigError::InvalidValue {
-            node: label.clone(),
-            field: "key",
-            value: text.to_owned(),
-            reason: "an AES-128 key is 32 hexadecimal digits".into(),
-        };
-        let mut octets = [0u8; 16];
-        if text.len() != 32 || !text.is_ascii() {
-            return Err(invalid());
-        }
-        for (octet, pair) in octets.iter_mut().zip(text.as_bytes().chunks(2)) {
-            let pair = std::str::from_utf8(pair).map_err(|_| invalid())?;
-            *octet = u8::from_str_radix(pair, 16).map_err(|_| invalid())?;
-        }
-        Ok(Key::new(octets))
-    };
-    let mut pair_keys = std::collections::HashMap::new();
-    let mut index_keys = BTreeMap::new();
-    for node in children
-        .nodes()
-        .iter()
-        .filter(|n| n.name().value() == "key")
-    {
-        match (node.get("peer"), node.get("index")) {
-            (Some(peer), None) => {
-                let peer = peer.as_string().unwrap_or_default();
-                let addr =
-                    HamAddr::try_from_callsign(peer).map_err(|e| ConfigError::InvalidValue {
-                        node: label.clone(),
-                        field: "key peer",
-                        value: peer.to_owned(),
-                        reason: e.to_string(),
-                    })?;
-                pair_keys.insert(addr, key(node)?);
-            }
-            (None, Some(index)) => {
-                let index = index
-                    .as_integer()
-                    .and_then(|i| u8::try_from(i).ok())
-                    .ok_or_else(|| ConfigError::InvalidValue {
-                        node: label.clone(),
-                        field: "key index",
-                        value: index.to_string(),
-                        reason: "an index is 0-255".into(),
-                    })?;
-                index_keys.insert(index, key(node)?);
-            }
-            _ => {
-                return Err(ConfigError::InvalidValue {
-                    node: label.clone(),
-                    field: "key",
-                    value: node.to_string(),
-                    reason: "a key names a peer= or an index=, and not both".into(),
-                });
-            }
-        }
-    }
+    let (pair_keys, index_keys) = parse_arngll_keys(children, &label)?;
     let send_key = match opt_int(children, "send-index") {
         None => None,
         Some(v) => {
@@ -1431,6 +1372,87 @@ fn parse_arngll_security(node: &kdl::KdlNode, parent: &str) -> Result<ArngllSecu
         index_keys,
         send_key,
     })
+}
+
+/// A `key` node's first argument: an AES-128 key as 32 hexadecimal
+/// digits.
+fn parse_aes_key(
+    label: &str,
+    node: &kdl::KdlNode,
+) -> Result<protocol::arngll::security::Key, ConfigError> {
+    let text = node.get(0).and_then(|v| v.as_string()).unwrap_or_default();
+    let invalid = || ConfigError::InvalidValue {
+        node: label.to_owned(),
+        field: "key",
+        value: text.to_owned(),
+        reason: "an AES-128 key is 32 hexadecimal digits".into(),
+    };
+    let mut octets = [0u8; 16];
+    if text.len() != 32 || !text.is_ascii() {
+        return Err(invalid());
+    }
+    for (octet, pair) in octets.iter_mut().zip(text.as_bytes().chunks(2)) {
+        let pair = std::str::from_utf8(pair).map_err(|_| invalid())?;
+        *octet = u8::from_str_radix(pair, 16).map_err(|_| invalid())?;
+    }
+    Ok(protocol::arngll::security::Key::new(octets))
+}
+
+/// The keys under a port's `security`: each names the peer it is
+/// shared with, or the index it is known by, and not both.
+#[allow(clippy::type_complexity)]
+fn parse_arngll_keys(
+    children: &kdl::KdlDocument,
+    label: &str,
+) -> Result<
+    (
+        std::collections::HashMap<HamAddr, protocol::arngll::security::Key>,
+        BTreeMap<u8, protocol::arngll::security::Key>,
+    ),
+    ConfigError,
+> {
+    let mut pair_keys = std::collections::HashMap::new();
+    let mut index_keys = BTreeMap::new();
+    for node in children
+        .nodes()
+        .iter()
+        .filter(|n| n.name().value() == "key")
+    {
+        match (node.get("peer"), node.get("index")) {
+            (Some(peer), None) => {
+                let peer = peer.as_string().unwrap_or_default();
+                let addr =
+                    HamAddr::try_from_callsign(peer).map_err(|e| ConfigError::InvalidValue {
+                        node: label.to_owned(),
+                        field: "key peer",
+                        value: peer.to_owned(),
+                        reason: e.to_string(),
+                    })?;
+                pair_keys.insert(addr, parse_aes_key(label, node)?);
+            }
+            (None, Some(index)) => {
+                let index = index
+                    .as_integer()
+                    .and_then(|i| u8::try_from(i).ok())
+                    .ok_or_else(|| ConfigError::InvalidValue {
+                        node: label.to_owned(),
+                        field: "key index",
+                        value: index.to_string(),
+                        reason: "an index is 0-255".into(),
+                    })?;
+                index_keys.insert(index, parse_aes_key(label, node)?);
+            }
+            _ => {
+                return Err(ConfigError::InvalidValue {
+                    node: label.to_owned(),
+                    field: "key",
+                    value: node.to_string(),
+                    reason: "a key names a peer= or an index=, and not both".into(),
+                });
+            }
+        }
+    }
+    Ok((pair_keys, index_keys))
 }
 
 fn parse_port_arngll(doc: &kdl::KdlDocument, parent: &str) -> Result<PortArngll, ConfigError> {
@@ -1744,65 +1766,98 @@ fn parse_rose(
         value: address_str.to_owned(),
         reason: e.to_string(),
     })?;
-    let mut routes = Vec::new();
-    for route in children
+    let routes = children
         .nodes()
         .iter()
         .filter(|n| n.name().value() == "route")
-    {
-        let prefix_str = first_str(route, "rose route", "prefix (first argument)")?;
-        let digits = u8::try_from(prefix_str.len())
+        .map(|route| parse_rose_route(route, ports))
+        .collect::<Result<Vec<_>, _>>()?;
+    let params = parse_rose_params(children)?;
+    let max_calls = match opt_int(children, "max-calls") {
+        None => MaxCalls::default(),
+        Some(v) => u16::try_from(v)
             .ok()
-            .and_then(Mask::new)
-            .filter(|mask| mask.digits() > 0 && prefix_str.bytes().all(|b| b.is_ascii_digit()));
-        let Some(digits) = digits else {
-            return Err(ConfigError::InvalidValue {
-                node: "rose route".into(),
-                field: "prefix",
-                value: prefix_str.to_owned(),
-                reason: "1 to 10 digits".into(),
-            });
-        };
-        let padded = format!("{prefix_str:0<10}");
-        let prefix = RoseAddress::parse_str(&padded).map_err(|e| ConfigError::InvalidValue {
+            .and_then(|n| MaxCalls::try_from(n).ok())
+            .ok_or(ConfigError::OutOfRange {
+                node: "rose".into(),
+                field: "max-calls",
+                value: v,
+                range: "1..=4095",
+            })?,
+    };
+    Ok(Some(RoseConfig {
+        address,
+        routes,
+        params,
+        max_calls,
+    }))
+}
+
+/// A `route` under `rose`: the prefix of the addresses it reaches, as
+/// many digits of it as the mask says count, through a neighbor on a
+/// port.
+fn parse_rose_route(
+    route: &kdl::KdlNode,
+    ports: &BTreeMap<String, PortConfig>,
+) -> Result<RoseRoute, ConfigError> {
+    let prefix_str = first_str(route, "rose route", "prefix (first argument)")?;
+    let digits = u8::try_from(prefix_str.len())
+        .ok()
+        .and_then(Mask::new)
+        .filter(|mask| mask.digits() > 0 && prefix_str.bytes().all(|b| b.is_ascii_digit()));
+    let Some(digits) = digits else {
+        return Err(ConfigError::InvalidValue {
             node: "rose route".into(),
             field: "prefix",
             value: prefix_str.to_owned(),
-            reason: e.to_string(),
-        })?;
-        let mask = match route.get("mask").and_then(|v| v.as_integer()) {
-            Some(m) => Mask::new(to_u8(m, "rose route", "mask")?).ok_or_else(|| {
-                ConfigError::InvalidValue {
-                    node: "rose route".into(),
-                    field: "mask",
-                    value: m.to_string(),
-                    reason: "0 to 10 digits".into(),
-                }
-            })?,
-            None => digits,
-        };
-        let via =
-            route
-                .get("via")
-                .and_then(|v| v.as_string())
-                .ok_or(ConfigError::MissingField {
-                    node: "rose route".into(),
-                    field: "via",
-                })?;
-        let neighbor = station::Id::try_from(via).map_err(|e| ConfigError::InvalidValue {
+            reason: "1 to 10 digits".into(),
+        });
+    };
+    let padded = format!("{prefix_str:0<10}");
+    let prefix = RoseAddress::parse_str(&padded).map_err(|e| ConfigError::InvalidValue {
+        node: "rose route".into(),
+        field: "prefix",
+        value: prefix_str.to_owned(),
+        reason: e.to_string(),
+    })?;
+    let mask = match route.get("mask").and_then(|v| v.as_integer()) {
+        Some(m) => {
+            Mask::new(to_u8(m, "rose route", "mask")?).ok_or_else(|| ConfigError::InvalidValue {
+                node: "rose route".into(),
+                field: "mask",
+                value: m.to_string(),
+                reason: "0 to 10 digits".into(),
+            })?
+        }
+        None => digits,
+    };
+    let via = route
+        .get("via")
+        .and_then(|v| v.as_string())
+        .ok_or(ConfigError::MissingField {
             node: "rose route".into(),
             field: "via",
-            value: via.to_owned(),
-            reason: e.to_string(),
         })?;
-        let port = named_port(route, "rose route", ports)?;
-        routes.push(RoseRoute {
-            prefix,
-            mask,
-            neighbor,
-            port,
-        });
-    }
+    let neighbor = station::Id::try_from(via).map_err(|e| ConfigError::InvalidValue {
+        node: "rose route".into(),
+        field: "via",
+        value: via.to_owned(),
+        reason: e.to_string(),
+    })?;
+    let port = named_port(route, "rose route", ports)?;
+    Ok(RoseRoute {
+        prefix,
+        mask,
+        neighbor,
+        port,
+    })
+}
+
+/// The ROSE timers and window: the defaults, with whatever the
+/// operator set.
+fn parse_rose_params(
+    children: &kdl::KdlDocument,
+) -> Result<protocol::rose::state::Params, ConfigError> {
     let mut params = protocol::rose::state::Params::default();
     let secs = |field: &'static str, into: &mut Duration| -> Result<(), ConfigError> {
         if let Some(d) = opt_duration(children, "rose", field, Bare::Seconds)? {
@@ -1827,24 +1882,7 @@ fn parse_rose(
             },
         )?;
     }
-    let max_calls = match opt_int(children, "max-calls") {
-        None => MaxCalls::default(),
-        Some(v) => u16::try_from(v)
-            .ok()
-            .and_then(|n| MaxCalls::try_from(n).ok())
-            .ok_or(ConfigError::OutOfRange {
-                node: "rose".into(),
-                field: "max-calls",
-                value: v,
-                range: "1..=4095",
-            })?,
-    };
-    Ok(Some(RoseConfig {
-        address,
-        routes,
-        params,
-        max_calls,
-    }))
+    Ok(params)
 }
 
 fn parse_netrom(
@@ -1910,73 +1948,14 @@ fn parse_netrom(
     let ack_delay = opt_duration(children, "netrom", "ack-delay", Bare::Milliseconds)?
         .unwrap_or(Duration::from_millis(1000));
 
-    let mut routes = Vec::new();
-    for route in children
+    let routes = children
         .nodes()
         .iter()
         .filter(|n| n.name().value() == "route")
-    {
-        let call = first_str(route, "netrom route", "callsign (first argument)")?;
-        let neighbor = station::Id::try_from(call).map_err(|e| ConfigError::InvalidValue {
-            node: "netrom route".into(),
-            field: "callsign",
-            value: call.to_owned(),
-            reason: e.to_string(),
-        })?;
-        let label = format!("netrom route \"{call}\"");
-        let port = named_port(route, &label, ports)?;
-        let quality_val = route
-            .get("quality")
-            .and_then(|v| v.as_integer())
-            .ok_or_else(|| ConfigError::MissingField {
-                node: label.clone(),
-                field: "quality",
-            })?;
-        let quality = to_quality(quality_val, &label, "quality")?;
-        let inp3 = match route.get("inp3") {
-            Some(v) => v.as_bool().ok_or_else(|| ConfigError::InvalidValue {
-                node: label.clone(),
-                field: "inp3",
-                value: v.to_string(),
-                reason: "expected #true or #false".into(),
-            })?,
-            None => false,
-        };
-        routes.push(StaticRoute {
-            neighbor,
-            port,
-            quality,
-            inp3,
-        });
-    }
+        .map(|route| parse_netrom_route(route, ports))
+        .collect::<Result<Vec<_>, _>>()?;
 
-    let inp3 = match children.get("inp3") {
-        None => None,
-        Some(node) => {
-            let mut inp3 = Inp3Config::default();
-            if let Some(block) = node.children() {
-                let secs = |field: &'static str, into: &mut Duration| -> Result<(), ConfigError> {
-                    if let Some(d) = opt_duration(block, "netrom inp3", field, Bare::Seconds)? {
-                        *into = d;
-                    }
-                    Ok(())
-                };
-                if let Some(v) = opt_int(block, "max-hops") {
-                    inp3.max_hops = to_u8(v, "netrom inp3", "max-hops")?;
-                }
-                secs("max-rtt", &mut inp3.max_rtt)?;
-                secs("rtt-interval", &mut inp3.rtt_interval)?;
-                secs("rtt-timeout", &mut inp3.rtt_timeout)?;
-                if let Some(v) = opt_int(block, "rtt-retries") {
-                    inp3.rtt_retries = to_u8(v, "netrom inp3", "rtt-retries")?;
-                }
-                secs("negative-delay", &mut inp3.negative_delay)?;
-                secs("positive-delay", &mut inp3.positive_delay)?;
-                secs("rif-interval", &mut inp3.rif_interval)?;
-            }
-            Some(inp3)
-        }
-    };
+    let inp3 = children.get("inp3").map(parse_inp3).transpose()?;
 
     Ok(Some(NetromConfig {
         callsign,
@@ -1993,6 +1972,74 @@ fn parse_netrom(
         routes,
         inp3,
     }))
+}
+
+/// A `route` under `netrom`: a neighbor, the port it is on, the
+/// quality the operator gives the link, and whether it speaks INP3.
+fn parse_netrom_route(
+    route: &kdl::KdlNode,
+    ports: &BTreeMap<String, PortConfig>,
+) -> Result<StaticRoute, ConfigError> {
+    let call = first_str(route, "netrom route", "callsign (first argument)")?;
+    let neighbor = station::Id::try_from(call).map_err(|e| ConfigError::InvalidValue {
+        node: "netrom route".into(),
+        field: "callsign",
+        value: call.to_owned(),
+        reason: e.to_string(),
+    })?;
+    let label = format!("netrom route \"{call}\"");
+    let port = named_port(route, &label, ports)?;
+    let quality_val = route
+        .get("quality")
+        .and_then(|v| v.as_integer())
+        .ok_or_else(|| ConfigError::MissingField {
+            node: label.clone(),
+            field: "quality",
+        })?;
+    let quality = to_quality(quality_val, &label, "quality")?;
+    let inp3 = match route.get("inp3") {
+        Some(v) => v.as_bool().ok_or_else(|| ConfigError::InvalidValue {
+            node: label.clone(),
+            field: "inp3",
+            value: v.to_string(),
+            reason: "expected #true or #false".into(),
+        })?,
+        None => false,
+    };
+    Ok(StaticRoute {
+        neighbor,
+        port,
+        quality,
+        inp3,
+    })
+}
+
+/// The `inp3` block under `netrom`: the defaults, with whatever the
+/// operator set.
+fn parse_inp3(node: &kdl::KdlNode) -> Result<Inp3Config, ConfigError> {
+    let mut inp3 = Inp3Config::default();
+    let Some(block) = node.children() else {
+        return Ok(inp3);
+    };
+    let secs = |field: &'static str, into: &mut Duration| -> Result<(), ConfigError> {
+        if let Some(d) = opt_duration(block, "netrom inp3", field, Bare::Seconds)? {
+            *into = d;
+        }
+        Ok(())
+    };
+    if let Some(v) = opt_int(block, "max-hops") {
+        inp3.max_hops = to_u8(v, "netrom inp3", "max-hops")?;
+    }
+    secs("max-rtt", &mut inp3.max_rtt)?;
+    secs("rtt-interval", &mut inp3.rtt_interval)?;
+    secs("rtt-timeout", &mut inp3.rtt_timeout)?;
+    if let Some(v) = opt_int(block, "rtt-retries") {
+        inp3.rtt_retries = to_u8(v, "netrom inp3", "rtt-retries")?;
+    }
+    secs("negative-delay", &mut inp3.negative_delay)?;
+    secs("positive-delay", &mut inp3.positive_delay)?;
+    secs("rif-interval", &mut inp3.rif_interval)?;
+    Ok(inp3)
 }
 
 // ---------------------------------------------------------------------------
