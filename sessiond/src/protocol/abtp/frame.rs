@@ -342,7 +342,12 @@ pub fn decode_retransmit_request(payload: &[u8]) -> Result<Vec<u16>, FrameError>
     if !payload.len().is_multiple_of(2) {
         return Err(FrameError::OddRetransmitRequest(payload.len()));
     }
-    Ok(payload.as_chunks::<2>().0.iter().map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect())
+    Ok(payload
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+        .collect())
 }
 
 // ---------------------------------------------------------------------------

@@ -23,14 +23,29 @@ use crate::types::{message, station};
 /// A message in the selected mailbox snapshot.
 #[derive(Debug, Clone)]
 pub(crate) struct MailboxMessage {
-    /// 1-based sequence number.
-    pub seq: NonZeroU32,
     /// Message UID (= message::Id).
     pub uid: NonZeroU32,
     /// Message header from the store.
     pub header: message::Header,
     /// Whether this message is marked \Deleted in this session.
     pub deleted: bool,
+}
+
+pub(crate) fn seq(index: usize) -> NonZeroU32 {
+    NonZeroU32::MIN.saturating_add(u32::try_from(index).unwrap_or(u32::MAX))
+}
+
+pub(crate) fn uid_next(messages: &[MailboxMessage]) -> NonZeroU32 {
+    messages.last().map_or(NonZeroU32::MIN, |m| m.uid.saturating_add(1))
+}
+
+pub(crate) fn first_unseen(messages: &[MailboxMessage]) -> Option<NonZeroU32> {
+    messages.iter().position(|m| m.header.read_at.is_none()).map(seq)
+}
+
+pub(crate) fn unseen(messages: &[MailboxMessage]) -> u32 {
+    u32::try_from(messages.iter().filter(|m| m.header.read_at.is_none()).count())
+        .unwrap_or(u32::MAX)
 }
 
 /// IMAP session — tracks authenticated user, selected mailbox, messages.
@@ -86,19 +101,15 @@ impl Session {
     /// Remove deleted messages, returning (sequence_number, message_id) pairs.
     pub fn expunge(&mut self) -> Vec<(NonZeroU32, message::Id)> {
         let mut expunged = Vec::new();
-        let mut i = 0;
-        while i < self.messages.len() {
-            if self.messages[i].deleted {
-                expunged.push((self.messages[i].seq, self.messages[i].header.id));
-                self.messages.remove(i);
-                // Renumber remaining messages.
-                for j in i..self.messages.len() {
-                    self.messages[j].seq = NonZeroU32::new((j + 1) as u32).unwrap();
-                }
+        let mut kept = 0;
+        self.messages.retain(|m| {
+            if m.deleted {
+                expunged.push((seq(kept), m.header.id));
             } else {
-                i += 1;
+                kept += 1;
             }
-        }
+            !m.deleted
+        });
         expunged
     }
 
@@ -122,7 +133,7 @@ impl Session {
         for &(lo, hi) in ranges {
             let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
             for (i, msg) in self.messages.iter().enumerate() {
-                let val = if uid_mode { msg.uid.get() } else { msg.seq.get() };
+                let val = if uid_mode { msg.uid.get() } else { seq(i).get() };
                 if val >= lo && val <= hi && !indices.contains(&i) {
                     indices.push(i);
                 }
@@ -133,10 +144,11 @@ impl Session {
 
     /// Get the max UID or max sequence number.
     pub fn max_value(&self, uid_mode: bool) -> u32 {
-        if self.messages.is_empty() {
-            return 0;
+        if uid_mode {
+            self.messages.last().map_or(0, |m| m.uid.get())
+        } else {
+            self.messages.len().checked_sub(1).map_or(0, |last| seq(last).get())
         }
-        if uid_mode { self.messages.last().unwrap().uid.get() } else { self.messages.len() as u32 }
     }
 }
 
@@ -156,15 +168,9 @@ pub(crate) fn load_mailbox(
 
     Ok(headers
         .into_iter()
-        .enumerate()
-        .map(|(i, header)| {
+        .map(|header| {
             let uid = NonZeroU32::new(header.id.0).unwrap_or(NonZeroU32::MIN);
-            MailboxMessage {
-                seq: NonZeroU32::new((i + 1) as u32).unwrap(),
-                uid,
-                header,
-                deleted: false,
-            }
+            MailboxMessage { uid, header, deleted: false }
         })
         .collect())
 }
@@ -198,13 +204,38 @@ mod tests {
         )
     }
 
-    fn test_msg(id: u32, seq: u32) -> MailboxMessage {
+    fn test_msg(id: u32) -> MailboxMessage {
         MailboxMessage {
-            seq: NonZeroU32::new(seq).unwrap(),
             uid: NonZeroU32::new(id).unwrap(),
             header: test_header(id, "N7LEM", "W1AW", &format!("msg {id}")),
             deleted: false,
         }
+    }
+
+    fn read(mut msg: MailboxMessage) -> MailboxMessage {
+        msg.header.read_at = Some(jiff::Timestamp::constant(1_700_000_001, 0));
+        msg
+    }
+
+    #[test]
+    fn a_sequence_number_is_its_position_from_one() {
+        assert_eq!(seq(0), NonZeroU32::MIN);
+        assert_eq!(seq(2).get(), 3);
+    }
+
+    #[test]
+    fn the_next_uid_follows_the_last_message() {
+        assert_eq!(uid_next(&[]), NonZeroU32::MIN);
+        assert_eq!(uid_next(&[test_msg(10), test_msg(30)]).get(), 31);
+    }
+
+    #[test]
+    fn the_first_unseen_message_is_named_by_sequence_number() {
+        assert_eq!(first_unseen(&[]), None);
+        assert_eq!(first_unseen(&[read(test_msg(10)), read(test_msg(20))]), None);
+        let msgs = [read(test_msg(10)), read(test_msg(20)), test_msg(30), test_msg(40)];
+        assert_eq!(first_unseen(&msgs).map(NonZeroU32::get), Some(3));
+        assert_eq!(unseen(&msgs), 2);
     }
 
     // ── Session state ────────────────────────────────────────
@@ -229,7 +260,7 @@ mod tests {
     fn select_sets_mailbox() {
         let mut s = Session::new();
         s.authenticate(who("N7LEM"));
-        s.select("INBOX".into(), vec![test_msg(10, 1), test_msg(20, 2)]);
+        s.select("INBOX".into(), vec![test_msg(10), test_msg(20)]);
         assert!(s.is_selected());
         assert_eq!(s.messages().len(), 2);
     }
@@ -239,7 +270,7 @@ mod tests {
     #[test]
     fn resolve_set_seq_mode() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10, 1), test_msg(20, 2), test_msg(30, 3)]);
+        s.select("INBOX".into(), vec![test_msg(10), test_msg(20), test_msg(30)]);
         let indices = s.resolve_set(&[(1, 2)], false);
         assert_eq!(indices, vec![0, 1]);
     }
@@ -247,7 +278,7 @@ mod tests {
     #[test]
     fn resolve_set_uid_mode() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10, 1), test_msg(20, 2), test_msg(30, 3)]);
+        s.select("INBOX".into(), vec![test_msg(10), test_msg(20), test_msg(30)]);
         let indices = s.resolve_set(&[(20, 30)], true);
         assert_eq!(indices, vec![1, 2]);
     }
@@ -255,7 +286,7 @@ mod tests {
     #[test]
     fn resolve_set_reversed_range() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10, 1), test_msg(20, 2)]);
+        s.select("INBOX".into(), vec![test_msg(10), test_msg(20)]);
         let indices = s.resolve_set(&[(2, 1)], false);
         assert_eq!(indices, vec![0, 1]);
     }
@@ -270,7 +301,7 @@ mod tests {
     #[test]
     fn resolve_set_no_duplicates() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10, 1), test_msg(20, 2)]);
+        s.select("INBOX".into(), vec![test_msg(10), test_msg(20)]);
         // Overlapping ranges should not produce duplicate indices.
         let indices = s.resolve_set(&[(1, 2), (1, 1)], false);
         assert_eq!(indices, vec![0, 1]);
@@ -281,14 +312,14 @@ mod tests {
     #[test]
     fn max_value_seq_mode() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10, 1), test_msg(20, 2), test_msg(30, 3)]);
+        s.select("INBOX".into(), vec![test_msg(10), test_msg(20), test_msg(30)]);
         assert_eq!(s.max_value(false), 3);
     }
 
     #[test]
     fn max_value_uid_mode() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10, 1), test_msg(20, 2), test_msg(30, 3)]);
+        s.select("INBOX".into(), vec![test_msg(10), test_msg(20), test_msg(30)]);
         assert_eq!(s.max_value(true), 30);
     }
 
@@ -304,7 +335,7 @@ mod tests {
     #[test]
     fn expunge_removes_deleted_and_renumbers() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10, 1), test_msg(20, 2), test_msg(30, 3)]);
+        s.select("INBOX".into(), vec![test_msg(10), test_msg(20), test_msg(30)]);
         s.set_deleted_at(1, true); // msg 20
 
         let expunged = s.expunge();
@@ -314,16 +345,14 @@ mod tests {
 
         // Remaining messages should be renumbered.
         assert_eq!(s.messages().len(), 2);
-        assert_eq!(s.messages()[0].seq.get(), 1);
         assert_eq!(s.messages()[0].uid.get(), 10);
-        assert_eq!(s.messages()[1].seq.get(), 2);
         assert_eq!(s.messages()[1].uid.get(), 30);
     }
 
     #[test]
     fn expunge_no_deleted_is_noop() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10, 1), test_msg(20, 2)]);
+        s.select("INBOX".into(), vec![test_msg(10), test_msg(20)]);
         let expunged = s.expunge();
         assert!(expunged.is_empty());
         assert_eq!(s.messages().len(), 2);
@@ -332,7 +361,7 @@ mod tests {
     #[test]
     fn expunge_all_deleted() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10, 1), test_msg(20, 2)]);
+        s.select("INBOX".into(), vec![test_msg(10), test_msg(20)]);
         s.set_deleted_at(0, true);
         s.set_deleted_at(1, true);
         let expunged = s.expunge();
@@ -346,7 +375,7 @@ mod tests {
     fn close_expunges_and_deselects() {
         let mut s = Session::new();
         s.authenticate(who("N7LEM"));
-        s.select("INBOX".into(), vec![test_msg(10, 1), test_msg(20, 2)]);
+        s.select("INBOX".into(), vec![test_msg(10), test_msg(20)]);
         s.set_deleted_at(0, true);
 
         let killed = s.close();
@@ -362,7 +391,7 @@ mod tests {
     #[test]
     fn set_deleted_at_out_of_range_is_noop() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10, 1)]);
+        s.select("INBOX".into(), vec![test_msg(10)]);
         s.set_deleted_at(99, true); // out of range
         assert!(!s.messages()[0].deleted);
     }
@@ -380,7 +409,6 @@ mod tests {
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].header.from, "W1AW");
         assert_eq!(msgs[0].header.to, "N7LEM");
-        assert_eq!(msgs[0].seq.get(), 1);
     }
 
     #[test]

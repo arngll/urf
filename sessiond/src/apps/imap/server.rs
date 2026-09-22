@@ -193,10 +193,8 @@ async fn run_imap_session(
                         match session::load_mailbox(messages, &operator, &name) {
                             Ok(msgs) => {
                                 let count = msgs.len() as u32;
-                                let uid_next = msgs.last().map_or(1, |m| m.uid.get() + 1);
-                                let unseen =
-                                    msgs.iter().filter(|m| m.header.read_at.is_none()).count()
-                                        as u32;
+                                let uid_next = session::uid_next(&msgs);
+                                let unseen = session::first_unseen(&msgs);
 
                                 session.select(name, msgs);
 
@@ -206,7 +204,7 @@ async fn run_imap_session(
                                 server.enqueue_status(
                                     Status::ok(
                                         None,
-                                        Some(Code::UidValidity(NonZeroU32::new(1).unwrap())),
+                                        Some(Code::UidValidity(NonZeroU32::MIN)),
                                         "UIDs valid",
                                     )
                                     .unwrap(),
@@ -214,16 +212,16 @@ async fn run_imap_session(
                                 server.enqueue_status(
                                     Status::ok(
                                         None,
-                                        Some(Code::UidNext(NonZeroU32::new(uid_next).unwrap())),
+                                        Some(Code::UidNext(uid_next)),
                                         "Predicted next UID",
                                     )
                                     .unwrap(),
                                 );
-                                if unseen > 0 {
+                                if let Some(unseen) = unseen {
                                     server.enqueue_status(
                                         Status::ok(
                                             None,
-                                            Some(Code::Unseen(NonZeroU32::new(unseen).unwrap())),
+                                            Some(Code::Unseen(unseen)),
                                             "Unseen messages",
                                         )
                                         .unwrap(),
@@ -275,7 +273,7 @@ async fn run_imap_session(
                                         );
                                         if let Ok(v) = Vec1::try_from(items) {
                                             server.enqueue_data(Data::Fetch {
-                                                seq: msg.seq,
+                                                seq: session::seq(idx),
                                                 items: v,
                                             });
                                         }
@@ -291,7 +289,10 @@ async fn run_imap_session(
                                 let items =
                                     build_fetch_response(msg, None, &item_names, uid, node_id);
                                 if let Ok(v) = Vec1::try_from(items) {
-                                    server.enqueue_data(Data::Fetch { seq: msg.seq, items: v });
+                                    server.enqueue_data(Data::Fetch {
+                                        seq: session::seq(idx),
+                                        items: v,
+                                    });
                                 }
                             }
                         }
@@ -307,8 +308,9 @@ async fn run_imap_session(
                         let ids: Vec<NonZeroU32> = session
                             .messages()
                             .iter()
-                            .filter(|m| !m.deleted)
-                            .map(|m| if uid { m.uid } else { m.seq })
+                            .enumerate()
+                            .filter(|(_, m)| !m.deleted)
+                            .map(|(i, m)| if uid { m.uid } else { session::seq(i) })
                             .collect();
 
                         server.enqueue_data(Data::Search(ids));
@@ -360,7 +362,10 @@ async fn run_imap_session(
                                 let msg = &session.messages()[idx];
                                 let flags = current_flags(msg);
                                 if let Ok(v) = Vec1::try_from(vec![MessageDataItem::Flags(flags)]) {
-                                    server.enqueue_data(Data::Fetch { seq: msg.seq, items: v });
+                                    server.enqueue_data(Data::Fetch {
+                                        seq: session::seq(idx),
+                                        items: v,
+                                    });
                                 }
                             }
                         }
@@ -408,9 +413,8 @@ async fn run_imap_session(
                             }
                         };
                         let count = msgs.len() as u32;
-                        let uid_next = msgs.last().map_or(1, |m| m.uid.get() + 1);
-                        let unseen =
-                            msgs.iter().filter(|m| m.header.read_at.is_none()).count() as u32;
+                        let uid_next = session::uid_next(&msgs);
+                        let unseen = session::unseen(&msgs);
                         let items: Vec<StatusDataItem> = item_names
                             .iter()
                             .filter_map(|name| match name {
@@ -419,11 +423,11 @@ async fn run_imap_session(
                                 }
                                 StatusDataItemName::Recent => Some(StatusDataItem::Recent(0)),
                                 StatusDataItemName::Unseen => Some(StatusDataItem::Unseen(unseen)),
-                                StatusDataItemName::UidNext => Some(StatusDataItem::UidNext(
-                                    NonZeroU32::new(uid_next).unwrap(),
-                                )),
+                                StatusDataItemName::UidNext => {
+                                    Some(StatusDataItem::UidNext(uid_next))
+                                }
                                 StatusDataItemName::UidValidity => {
-                                    Some(StatusDataItem::UidValidity(NonZeroU32::new(1).unwrap()))
+                                    Some(StatusDataItem::UidValidity(NonZeroU32::MIN))
                                 }
                                 StatusDataItemName::Deleted
                                 | StatusDataItemName::DeletedStorage => None,
@@ -455,15 +459,27 @@ async fn run_imap_session(
 
 // ── Response helpers ────────────────────────────────────────────
 
-fn enqueue_ok(server: &mut Server, tag: imap_next::imap_types::core::Tag<'static>, text: &str) {
+fn enqueue_ok(
+    server: &mut Server,
+    tag: imap_next::imap_types::core::Tag<'static>,
+    text: &'static str,
+) {
     server.enqueue_status(Status::ok(Some(tag), None, text).unwrap().into_static());
 }
 
-fn enqueue_no(server: &mut Server, tag: imap_next::imap_types::core::Tag<'static>, text: &str) {
+fn enqueue_no(
+    server: &mut Server,
+    tag: imap_next::imap_types::core::Tag<'static>,
+    text: &'static str,
+) {
     server.enqueue_status(Status::no(Some(tag), None, text).unwrap().into_static());
 }
 
-fn enqueue_bad(server: &mut Server, tag: imap_next::imap_types::core::Tag<'static>, text: &str) {
+fn enqueue_bad(
+    server: &mut Server,
+    tag: imap_next::imap_types::core::Tag<'static>,
+    text: &'static str,
+) {
     server.enqueue_status(Status::bad(Some(tag), None, text).unwrap().into_static());
 }
 
@@ -698,9 +714,8 @@ mod tests {
         station::Id::parse("N7LEM").unwrap()
     }
 
-    fn test_msg(id: u32, seq: u32) -> MailboxMessage {
+    fn test_msg(id: u32) -> MailboxMessage {
         MailboxMessage {
-            seq: NonZeroU32::new(seq).unwrap(),
             uid: NonZeroU32::new(id).unwrap(),
             header: test_header(id, "N7LEM", "W1AW", "Test subject"),
             deleted: false,
@@ -741,7 +756,7 @@ mod tests {
     #[test]
     fn sequence_set_asterisk() {
         use imap_next::imap_types::sequence::{SeqOrUid, Sequence, SequenceSet};
-        let seq = Sequence::Range(SeqOrUid::Value(NonZeroU32::new(1).unwrap()), SeqOrUid::Asterisk);
+        let seq = Sequence::Range(SeqOrUid::Value(NonZeroU32::MIN), SeqOrUid::Asterisk);
         let set = SequenceSet::from(seq);
         assert_eq!(sequence_set_to_ranges(&set, 7), vec![(1, 7)]);
     }
@@ -794,14 +809,14 @@ mod tests {
 
     #[test]
     fn current_flags_unread_undeleted() {
-        let msg = test_msg(10, 1);
+        let msg = test_msg(10);
         let flags = current_flags(&msg);
         assert!(flags.is_empty());
     }
 
     #[test]
     fn current_flags_read() {
-        let mut msg = test_msg(10, 1);
+        let mut msg = test_msg(10);
         msg.header.read_at = Some(jiff::Timestamp::UNIX_EPOCH);
         let flags = current_flags(&msg);
         assert_eq!(flags, vec![FlagFetch::Flag(Flag::Seen)]);
@@ -809,7 +824,7 @@ mod tests {
 
     #[test]
     fn current_flags_deleted() {
-        let mut msg = test_msg(10, 1);
+        let mut msg = test_msg(10);
         msg.deleted = true;
         let flags = current_flags(&msg);
         assert_eq!(flags, vec![FlagFetch::Flag(Flag::Deleted)]);
@@ -817,7 +832,7 @@ mod tests {
 
     #[test]
     fn current_flags_read_and_deleted() {
-        let mut msg = test_msg(10, 1);
+        let mut msg = test_msg(10);
         msg.header.read_at = Some(jiff::Timestamp::UNIX_EPOCH);
         msg.deleted = true;
         let flags = current_flags(&msg);
@@ -843,7 +858,7 @@ mod tests {
 
     #[test]
     fn build_fetch_uid_only() {
-        let msg = test_msg(42, 1);
+        let msg = test_msg(42);
         let items = build_fetch_response(&msg, None, &[FetchItem::Uid], false, &node());
         assert_eq!(items.len(), 1);
         assert!(matches!(items[0], MessageDataItem::Uid(uid) if uid.get() == 42));
@@ -851,7 +866,7 @@ mod tests {
 
     #[test]
     fn build_fetch_flags() {
-        let msg = test_msg(10, 1);
+        let msg = test_msg(10);
         let items = build_fetch_response(&msg, None, &[FetchItem::Flags], false, &node());
         assert_eq!(items.len(), 1);
         assert!(matches!(&items[0], MessageDataItem::Flags(f) if f.is_empty()));
@@ -859,7 +874,7 @@ mod tests {
 
     #[test]
     fn build_fetch_uid_mode_always_includes_uid() {
-        let msg = test_msg(42, 1);
+        let msg = test_msg(42);
         // Request only flags, but uid_mode=true should append UID.
         let items = build_fetch_response(&msg, None, &[FetchItem::Flags], true, &node());
         assert_eq!(items.len(), 2);
@@ -868,7 +883,7 @@ mod tests {
 
     #[test]
     fn build_fetch_rfc822_size_without_body() {
-        let msg = test_msg(10, 1);
+        let msg = test_msg(10);
         // Without body, should fall back to header.body_length.
         let items = build_fetch_response(&msg, None, &[FetchItem::Rfc822Size], false, &node());
         assert_eq!(items.len(), 1);
@@ -877,7 +892,7 @@ mod tests {
 
     #[test]
     fn build_fetch_envelope_fields() {
-        let msg = test_msg(10, 1);
+        let msg = test_msg(10);
         let items = build_fetch_response(&msg, None, &[FetchItem::Envelope], false, &node());
         assert_eq!(items.len(), 1);
         match &items[0] {
