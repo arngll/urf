@@ -206,11 +206,34 @@ impl ForwardTask {
             }
             ForwardCommand::SessionEnded { remote, destinations, outcome } => {
                 let now = Timestamp::now();
-                for dst in destinations {
-                    if let Err(e) = self.hadr.record_fwd(&dst, &remote, outcome, now) {
+                for dst in &destinations {
+                    if let Err(e) = self.hadr.record_fwd(dst, &remote, outcome, now) {
                         log::error!("Forward[{remote}]: recording the session for {dst}: {e}");
                     }
                 }
+                let (connector, hadr) = (self.connector.clone(), self.hadr.clone());
+                tokio::spawn(async move {
+                    let hops = match connector.routes().await {
+                        Ok(tables) => {
+                            tables.destinations.into_iter().find(|d| d.station == remote).and_then(
+                                |d| match d.word {
+                                    crate::types::netrom::routing::Word::Inp3 { hops, .. } => {
+                                        Some(hops)
+                                    }
+                                    crate::types::netrom::routing::Word::Netrom { .. } => None,
+                                },
+                            )
+                        }
+                        Err(_) => None,
+                    };
+                    if let Some(hops) = hops {
+                        for dst in &destinations {
+                            if let Err(e) = hadr.update_hops(dst, &remote, hops) {
+                                log::error!("Forward[{remote}]: recording the hops to {dst}: {e}");
+                            }
+                        }
+                    }
+                });
             }
             ForwardCommand::Offer { remote, reply } => {
                 let _ = reply
@@ -418,6 +441,145 @@ mod tests {
     use crate::types::message;
     use tokio_util::sync::CancellationToken;
 
+    use crate::core::transport::Unattached;
+
+    struct KnowsTheRoutes(crate::types::netrom::routing::Tables);
+
+    #[async_trait::async_trait]
+    impl Connector for KnowsTheRoutes {
+        async fn connect(
+            &self,
+            endpoint: crate::core::transport::Endpoint,
+        ) -> Result<crate::core::transport::Established, crate::core::transport::EngineError>
+        {
+            Unattached.connect(endpoint).await
+        }
+
+        async fn send_ui(
+            &self,
+            port: &str,
+            src: station::Id,
+            dst: station::Id,
+            path: &[station::Id],
+            payload: bytes::Bytes,
+        ) -> Result<(), crate::core::transport::EngineError> {
+            Unattached.send_ui(port, src, dst, path, payload).await
+        }
+
+        async fn send_arngll(
+            &self,
+            port: &str,
+            src: crate::types::arngll::Address,
+            dst: crate::types::arngll::Address,
+            relay: Option<crate::types::arngll::Address>,
+            ack: Option<bool>,
+            payload: bytes::Bytes,
+        ) -> Result<crate::core::transport::Sent, crate::core::transport::EngineError> {
+            Unattached.send_arngll(port, src, dst, relay, ack, payload).await
+        }
+
+        fn ports(
+            &self,
+        ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port>
+        {
+            ["vhf0", "vhf1", "udp0"]
+                .into_iter()
+                .enumerate()
+                .map(|(at, name)| {
+                    let num = crate::types::port::Num::new(u16::try_from(at + 1).unwrap()).unwrap();
+                    (
+                        num,
+                        crate::core::transport::Port {
+                            name: name.to_owned(),
+                            num,
+                            station: None,
+                            modem: "test".to_owned(),
+                            channel: name.to_owned(),
+                        },
+                    )
+                })
+                .collect()
+        }
+
+        async fn routes(
+            &self,
+        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::EngineError>
+        {
+            Ok(self.0.clone())
+        }
+
+        async fn status(
+            &self,
+        ) -> Result<crate::core::transport::Status, crate::core::transport::EngineError> {
+            Unattached.status().await
+        }
+
+        fn listen(&self, router: Arc<dyn crate::core::session::Router>) {
+            Unattached.listen(router);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_partners_hops_are_learned_from_the_route_table_when_a_session_ends() {
+        use crate::types::netrom::routing::{Destination, Quality, Tables, Word};
+
+        let crate::store::Stores { profiles, wp, hadr, mheard: _mheard, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let w1aw = station::Id::parse("W1AW").unwrap();
+        let tables = Tables {
+            destinations: vec![Destination {
+                station: w1aw.clone(),
+                alias: None,
+                neighbor: w1aw.clone(),
+                quality: Quality::MAX,
+                word: Word::Inp3 { hops: 3, rtt: Duration::from_millis(400) },
+                port: "vhf0".into(),
+            }],
+            neighbors: Vec::new(),
+        };
+        let cancel = CancellationToken::new();
+        let handle = spawn_forward_task(
+            crate::mail::ForwardEngine::new(vec![], "N7LEM".into()),
+            Default::default(),
+            messages,
+            profiles,
+            wp,
+            hadr.clone(),
+            AutofwdConfig::default(),
+            None,
+            Arc::new(KnowsTheRoutes(tables)),
+            station::Id::parse("N7LEM").unwrap(),
+            cancel.clone(),
+        );
+        handle
+            .session_ended(
+                &w1aw,
+                vec!["VK2DOT".into()],
+                crate::types::fwd_history::Outcome::Delivered {
+                    rtt: Duration::from_millis(500),
+                    bytes: 10,
+                },
+            )
+            .await
+            .unwrap();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let hops = loop {
+            let learned = hadr
+                .destinations()
+                .unwrap()
+                .into_iter()
+                .find(|d| d.dst == "VK2DOT")
+                .and_then(|d| d.partners.into_iter().find(|p| p.id == w1aw))
+                .map(|p| p.hops);
+            if learned == Some(3) || tokio::time::Instant::now() > deadline {
+                break learned;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        assert_eq!(hops, Some(3), "the hops to W1AW, as INP3 measured them");
+        cancel.cancel();
+    }
     /// Spawn a forward task for tests.
     fn spawn_test_fwd(
         engine: crate::mail::ForwardEngine,
