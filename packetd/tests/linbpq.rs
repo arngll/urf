@@ -83,8 +83,8 @@ struct Pair {
     dir: support::LogDir,
     sessions: String,
     telnet: u16,
-    #[allow(dead_code)]
-    children: Vec<support::ChildGuard>,
+    /// The processes, held so they die with the pair.
+    _children: Vec<support::ChildGuard>,
 }
 
 fn pair(bin: &Path, ukza_call: &str, nodecall: &str, netrom: Option<&str>) -> Pair {
@@ -200,7 +200,7 @@ fn pair_over(
         dir,
         sessions: format!("http://127.0.0.1:{sessions}"),
         telnet,
-        children,
+        _children: children,
     }
 }
 
@@ -869,8 +869,8 @@ struct Trio {
     dir: support::LogDir,
     caller: String,
     answerer: String,
-    #[allow(dead_code)]
-    children: Vec<support::ChildGuard>,
+    /// The processes, held so they die with the trio.
+    _children: Vec<support::ChildGuard>,
 }
 
 fn trio(bin: &Path, digi: &str) -> Trio {
@@ -950,7 +950,7 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
         dir,
         caller: format!("http://127.0.0.1:{a_sessions}"),
         answerer: format!("http://127.0.0.1:{b_sessions}"),
-        children,
+        _children: children,
     }
 }
 
