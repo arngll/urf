@@ -14,9 +14,7 @@ use anyhow::Context;
 use config::Config;
 
 fn main() -> anyhow::Result<()> {
-    let path = std::env::args()
-        .nth(1)
-        .context("usage: utncemud <config.kdl>")?;
+    let path = std::env::args().nth(1).context("usage: utncemud <config.kdl>")?;
     let text = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
     let config = Config::parse(&text).with_context(|| format!("parsing {path}"))?;
 
@@ -31,17 +29,10 @@ fn main() -> anyhow::Result<()> {
 async fn run(config: Config) -> anyhow::Result<()> {
     for port in &config.ports {
         if let Err(e) = server::start_tnc_emulator(port, &config.daemon) {
-            tracing::error!(
-                "TNC emulator on {} failed to start: {e}",
-                port.pty_path.display()
-            );
+            tracing::error!("TNC emulator on {} failed to start: {e}", port.pty_path.display());
         }
     }
-    tracing::info!(
-        "utncemud up: {} emulated TNC(s) through {}",
-        config.ports.len(),
-        config.daemon
-    );
+    tracing::info!("utncemud up: {} emulated TNC(s) through {}", config.ports.len(), config.daemon);
 
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .context("installing the SIGTERM handler")?;

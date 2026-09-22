@@ -39,9 +39,7 @@ pub(crate) fn start_tnc_emulator(config: &Port, engine: &str) -> Result<(), std:
         return Ok(());
     }
 
-    let pty_config = PtyConfig {
-        symlink_path: config.pty_path.clone(),
-    };
+    let pty_config = PtyConfig { symlink_path: config.pty_path.clone() };
     let master = open_pty(&pty_config)?;
 
     info!(

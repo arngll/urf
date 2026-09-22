@@ -48,11 +48,7 @@ pub(crate) async fn dial(
                 }))
                 .await?
         }
-        None => {
-            tonic::transport::Endpoint::from_shared(address.to_owned())?
-                .connect()
-                .await?
-        }
+        None => tonic::transport::Endpoint::from_shared(address.to_owned())?.connect().await?,
     };
     Ok(SessionsClient::new(channel))
 }
@@ -76,18 +72,12 @@ pub(crate) enum Uplink {
 impl Uplink {
     pub(crate) async fn send(&self, data: Vec<u8>) {
         let _ = match self {
-            Self::Placed(up) => up
-                .send(Outbound {
-                    message: Some(outbound::Message::Data(data)),
-                })
-                .await
-                .is_ok(),
-            Self::Taken(up) => up
-                .send(Inbound {
-                    message: Some(inbound::Message::Data(data)),
-                })
-                .await
-                .is_ok(),
+            Self::Placed(up) => {
+                up.send(Outbound { message: Some(outbound::Message::Data(data)) }).await.is_ok()
+            }
+            Self::Taken(up) => {
+                up.send(Inbound { message: Some(inbound::Message::Data(data)) }).await.is_ok()
+            }
         };
     }
 
@@ -133,16 +123,11 @@ pub(crate) async fn call(
     });
     to_engine
         .send(Outbound {
-            message: Some(outbound::Message::Endpoint(Endpoint {
-                endpoint: Some(endpoint),
-            })),
+            message: Some(outbound::Message::Endpoint(Endpoint { endpoint: Some(endpoint) })),
         })
         .await
         .map_err(|_| Error::Unanswered)?;
-    let stream = client
-        .connect(ReceiverStream::new(from_us))
-        .await?
-        .into_inner();
+    let stream = client.connect(ReceiverStream::new(from_us)).await?.into_inner();
     established(stream, Uplink::Placed(to_engine)).await
 }
 
@@ -153,12 +138,10 @@ pub(crate) async fn listen(
 ) -> Result<u64, Error> {
     let reply = client
         .listen(usession::ListenRequest {
-            listen: Some(usession::listen_request::Listen::Ax25(
-                usession::Ax25Listen {
-                    station: Some(wire(id)),
-                    ports: Vec::new(),
-                },
-            )),
+            listen: Some(usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+                station: Some(wire(id)),
+                ports: Vec::new(),
+            })),
             backlog: None,
         })
         .await?;
@@ -166,9 +149,7 @@ pub(crate) async fn listen(
 }
 
 pub(crate) async fn close_listener(client: &mut SessionsClient<Channel>, listener: u64) {
-    let _ = client
-        .close_listener(usession::CloseListenerRequest { listener })
-        .await;
+    let _ = client.close_listener(usession::CloseListenerRequest { listener }).await;
 }
 
 /// Take the next call waiting at `listener`, which waits for one.
@@ -178,15 +159,10 @@ pub(crate) async fn accept(
 ) -> Result<Circuit, Error> {
     let (to_engine, from_us) = mpsc::channel(QUEUE);
     to_engine
-        .send(Inbound {
-            message: Some(inbound::Message::Take(usession::Take { listener })),
-        })
+        .send(Inbound { message: Some(inbound::Message::Take(usession::Take { listener })) })
         .await
         .map_err(|_| Error::Unanswered)?;
-    let stream = client
-        .accept(ReceiverStream::new(from_us))
-        .await?
-        .into_inner();
+    let stream = client.accept(ReceiverStream::new(from_us)).await?.into_inner();
     established(stream, Uplink::Taken(to_engine)).await
 }
 
@@ -200,19 +176,13 @@ async fn established(
         Some(from_engine::Message::Established(e)) => match e.remote.and_then(|a| a.address) {
             Some(usession::address::Address::Station(station)) => id_of(&station)?,
             other => {
-                return Err(Error::Failed(format!(
-                    "the far end is not a station: {other:?}"
-                )));
+                return Err(Error::Failed(format!("the far end is not a station: {other:?}")));
             }
         },
         Some(from_engine::Message::Failed(f)) => {
-            let reason = usession::FailureReason::try_from(f.reason).map_or_else(
-                |_| format!("reason {}", f.reason),
-                |r| r.as_str_name().to_owned(),
-            );
-            return Err(Error::Failed(
-                format!("{reason} {}", f.detail).trim().to_owned(),
-            ));
+            let reason = usession::FailureReason::try_from(f.reason)
+                .map_or_else(|_| format!("reason {}", f.reason), |r| r.as_str_name().to_owned());
+            return Err(Error::Failed(format!("{reason} {}", f.detail).trim().to_owned()));
         }
         Some(other) => return Err(Error::Failed(format!("the engine said {other:?} first"))),
         None => return Err(Error::Unanswered),
@@ -221,15 +191,13 @@ async fn established(
     tokio::spawn(async move {
         loop {
             let event = match stream.message().await {
-                Ok(Some(FromEngine {
-                    message: Some(from_engine::Message::Data(data)),
-                })) => Event::Data(data),
-                Ok(Some(FromEngine {
-                    message: Some(from_engine::Message::Reset(r)),
-                })) => Event::Reset(r.detail),
-                Ok(Some(FromEngine {
-                    message: Some(from_engine::Message::Close(c)),
-                })) => {
+                Ok(Some(FromEngine { message: Some(from_engine::Message::Data(data)) })) => {
+                    Event::Data(data)
+                }
+                Ok(Some(FromEngine { message: Some(from_engine::Message::Reset(r)) })) => {
+                    Event::Reset(r.detail)
+                }
+                Ok(Some(FromEngine { message: Some(from_engine::Message::Close(c)) })) => {
                     let reason = usession::CloseReason::try_from(c.reason).map_or_else(
                         |_| format!("reason {}", c.reason),
                         |r| r.as_str_name().to_owned(),
@@ -246,18 +214,11 @@ async fn established(
             }
         }
     });
-    Ok(Circuit {
-        remote,
-        up,
-        events: ReceiverStream::new(events),
-    })
+    Ok(Circuit { remote, up, events: ReceiverStream::new(events) })
 }
 
 fn wire(id: &station::Id) -> Station {
-    Station {
-        callsign: id.callsign().to_string(),
-        ssid: u32::from(id.ssid().get()),
-    }
+    Station { callsign: id.callsign().to_string(), ssid: u32::from(id.ssid().get()) }
 }
 
 impl From<tonic::Status> for Error {

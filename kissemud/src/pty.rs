@@ -41,11 +41,7 @@ pub fn open_pty(config: &PtyConfig) -> std::io::Result<nix::pty::PtyMaster> {
 
     let _ = std::fs::remove_file(&config.symlink_path);
     std::os::unix::fs::symlink(&slave_path, &config.symlink_path)?;
-    tracing::info!(
-        "TNC PTY: {} -> {}",
-        config.symlink_path.display(),
-        slave_path
-    );
+    tracing::info!("TNC PTY: {} -> {}", config.symlink_path.display(), slave_path);
 
     Ok(master)
 }
@@ -83,17 +79,11 @@ mod tests {
     #[test]
     fn what_the_tnc_says_is_not_read_back_as_if_the_program_typed_it() {
         let link = std::env::temp_dir().join(format!("utncemud-pty-{}", std::process::id()));
-        let master = open_pty(&PtyConfig {
-            symlink_path: link.clone(),
-        })
-        .unwrap();
+        let master = open_pty(&PtyConfig { symlink_path: link.clone() }).unwrap();
         nix::unistd::write(&master, b"cmd: ").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(100));
         let mut buf = [0u8; 16];
-        assert_eq!(
-            nix::unistd::read(&master, &mut buf),
-            Err(nix::errno::Errno::EAGAIN)
-        );
+        assert_eq!(nix::unistd::read(&master, &mut buf), Err(nix::errno::Errno::EAGAIN));
         let _ = std::fs::remove_file(link);
     }
 }

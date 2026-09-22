@@ -39,16 +39,8 @@ fn a_caller_reaches_the_program_at_the_emulated_tnc() {
     let bins = Bins::from_env();
     let dir = log_dir();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let answering = Ukza::start(
-        &bins,
-        &dir,
-        &Station::new("N7LEM", &ether.url).port("vhf", "2m"),
-    );
-    let calling = Ukza::start(
-        &bins,
-        &dir,
-        &Station::new("W1AW", &ether.url).port("vhf", "2m"),
-    );
+    let answering = Ukza::start(&bins, &dir, &Station::new("N7LEM", &ether.url).port("vhf", "2m"));
+    let calling = Ukza::start(&bins, &dir, &Station::new("W1AW", &ether.url).port("vhf", "2m"));
 
     let pty = dir.join("tnc0");
     let config = write_file(
@@ -74,16 +66,9 @@ tnc_emu_port {{
         &dir.join("utncemud.log"),
         &[("RUST_LOG", "debug")],
     );
-    utncemud.says(
-        "TNC emulator answers calls to N7LEM-7",
-        Duration::from_secs(10),
-    );
+    utncemud.says("TNC emulator answers calls to N7LEM-7", Duration::from_secs(10));
 
-    let mut terminal = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&pty)
-        .unwrap();
+    let mut terminal = OpenOptions::new().read(true).write(true).open(&pty).unwrap();
     raw(&terminal);
     let mut seen = String::new();
     expect(&mut terminal, &mut seen, "cmd: ", Duration::from_secs(10));
@@ -109,18 +94,8 @@ tnc_emu_port {{
         .spawn()
         .expect("run call");
 
-    expect(
-        &mut terminal,
-        &mut seen,
-        "*** CONNECTED to W1AW\r\n",
-        Duration::from_secs(40),
-    );
-    expect(
-        &mut terminal,
-        &mut seen,
-        "hello from W1AW",
-        Duration::from_secs(40),
-    );
+    expect(&mut terminal, &mut seen, "*** CONNECTED to W1AW\r\n", Duration::from_secs(40));
+    expect(&mut terminal, &mut seen, "hello from W1AW", Duration::from_secs(40));
 
     terminal.write_all(b"K\r").unwrap();
     terminal.write_all(b"go ahead\r").unwrap();

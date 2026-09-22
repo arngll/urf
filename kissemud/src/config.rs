@@ -73,49 +73,30 @@ pub(crate) enum Error {
     #[error("missing {0}")]
     Missing(String),
     #[error("{key} = {value:?}: {reason}")]
-    Invalid {
-        key: String,
-        value: String,
-        reason: String,
-    },
+    Invalid { key: String, value: String, reason: String },
 }
 
 fn invalid(key: &str, value: impl fmt::Display, reason: &str) -> Error {
-    Error::Invalid {
-        key: key.to_owned(),
-        value: value.to_string(),
-        reason: reason.to_owned(),
-    }
+    Error::Invalid { key: key.to_owned(), value: value.to_string(), reason: reason.to_owned() }
 }
 
 /// The first argument of the child `key` of `block`, as text.
 fn text<'a>(block: &'a kdl::KdlDocument, key: &str) -> Option<&'a str> {
-    block
-        .get(key)
-        .and_then(|n| n.get(0))
-        .and_then(|v| v.as_string())
+    block.get(key).and_then(|n| n.get(0)).and_then(|v| v.as_string())
 }
 
 impl Config {
     pub(crate) fn parse(input: &str) -> Result<Self, Error> {
-        let doc: kdl::KdlDocument = input
-            .parse()
-            .map_err(|e: kdl::KdlError| Error::Kdl(e.to_string()))?;
+        let doc: kdl::KdlDocument =
+            input.parse().map_err(|e: kdl::KdlError| Error::Kdl(e.to_string()))?;
         let daemon = doc
             .get("daemon")
             .and_then(|n| n.children())
             .ok_or_else(|| Error::Missing("daemon".into()))?;
-        let address = daemon
-            .get("address")
-            .ok_or_else(|| Error::Missing("daemon.address".into()))?;
-        let kind = address
-            .get(0)
-            .and_then(|v| v.as_string())
-            .unwrap_or_default();
-        let value = address
-            .get(1)
-            .and_then(|v| v.as_string())
-            .unwrap_or_default();
+        let address =
+            daemon.get("address").ok_or_else(|| Error::Missing("daemon.address".into()))?;
+        let kind = address.get(0).and_then(|v| v.as_string()).unwrap_or_default();
+        let value = address.get(1).and_then(|v| v.as_string()).unwrap_or_default();
         let daemon = match kind {
             "unix" if !value.is_empty() => format!("unix:{value}"),
             "url" if !value.is_empty() => value.to_owned(),
@@ -166,12 +147,7 @@ impl Port {
             Some(id) => station::Id::try_from(id)
                 .map_err(|e| invalid("tnc_emu_port id", id, &e.to_string()))?,
         };
-        Ok(Self {
-            enabled,
-            pty_path,
-            streams,
-            id,
-        })
+        Ok(Self { enabled, pty_path, streams, id })
     }
 }
 
@@ -229,10 +205,7 @@ mod tests {
                 .to_string(),
             "daemon.address = \"tcp\": expected unix \"/path\" or url \"http://host:port\""
         );
-        assert_eq!(
-            Config::parse("tnc_emu_port {}\n").unwrap_err().to_string(),
-            "missing daemon"
-        );
+        assert_eq!(Config::parse("tnc_emu_port {}\n").unwrap_err().to_string(), "missing daemon");
     }
 
     #[test]
@@ -247,30 +220,15 @@ mod tests {
                 "tnc_emu_port {{ id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; streams {streams} }}"
             ))
         };
-        assert_eq!(
-            port("0"),
-            "tnc_emu_port streams = \"0\": expected a count from 1 to 26"
-        );
-        assert_eq!(
-            port("27"),
-            "tnc_emu_port streams = \"27\": expected a count from 1 to 26"
-        );
-        assert_eq!(
-            port("300"),
-            "tnc_emu_port streams = \"300\": expected a count from 1 to 26"
-        );
+        assert_eq!(port("0"), "tnc_emu_port streams = \"0\": expected a count from 1 to 26");
+        assert_eq!(port("27"), "tnc_emu_port streams = \"27\": expected a count from 1 to 26");
+        assert_eq!(port("300"), "tnc_emu_port streams = \"300\": expected a count from 1 to 26");
     }
 
     #[test]
     fn a_tnc_names_its_pty_and_its_id() {
-        assert_eq!(
-            error("tnc_emu_port { id \"N7LEM-7\" }"),
-            "missing tnc_emu_port pty_path"
-        );
-        assert_eq!(
-            error("tnc_emu_port { pty_path \"/dev/tnc0\" }"),
-            "missing tnc_emu_port id"
-        );
+        assert_eq!(error("tnc_emu_port { id \"N7LEM-7\" }"), "missing tnc_emu_port pty_path");
+        assert_eq!(error("tnc_emu_port { pty_path \"/dev/tnc0\" }"), "missing tnc_emu_port id");
         assert_eq!(
             error("tnc_emu_port { id \"N7LEM-7\"; pty_path \"\" }"),
             "tnc_emu_port pty_path = \"\": expected a path"

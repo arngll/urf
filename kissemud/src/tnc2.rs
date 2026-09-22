@@ -104,10 +104,7 @@ impl Session {
 
         if self.mode == Mode::Transparent {
             if !data.is_empty() {
-                actions.push(Action::SendData {
-                    stream: self.current_stream,
-                    data: data.to_vec(),
-                });
+                actions.push(Action::SendData { stream: self.current_stream, data: data.to_vec() });
             }
             return actions;
         }
@@ -132,10 +129,7 @@ impl Session {
                     if !line.is_empty() {
                         let mut data = line.into_bytes();
                         data.push(b'\r');
-                        actions.push(Action::SendData {
-                            stream: self.current_stream,
-                            data,
-                        });
+                        actions.push(Action::SendData { stream: self.current_stream, data });
                     }
                 }
             } else if byte == 0x03 {
@@ -227,11 +221,7 @@ impl Session {
         self.stream_calls[self.current_stream as usize] = Some(dst);
         vec![
             Action::Output(format!("*** CONNECTING to {dst}\r\n").into_bytes()),
-            Action::Connect {
-                stream: self.current_stream,
-                dst,
-                user: self.my_id,
-            },
+            Action::Connect { stream: self.current_stream, dst, user: self.my_id },
         ]
     }
 
@@ -347,17 +337,8 @@ impl Session {
         let mut out = String::new();
         for i in 0..self.num_streams as usize {
             let ch = (b'A' + i as u8) as char;
-            let state = if self.stream_connected[i] {
-                "CONNECTED"
-            } else {
-                "DISCONNECTED"
-            };
-            out.push_str(&format!(
-                "{}: {} {}\r\n",
-                ch,
-                state,
-                shown(&self.stream_calls[i])
-            ));
+            let state = if self.stream_connected[i] { "CONNECTED" } else { "DISCONNECTED" };
+            out.push_str(&format!("{}: {} {}\r\n", ch, state, shown(&self.stream_calls[i])));
         }
         out
     }
@@ -375,13 +356,8 @@ impl Session {
         if (stream as usize) < self.stream_connected.len() {
             self.stream_connected[stream as usize] = true;
         }
-        let call = self
-            .stream_calls
-            .get(stream as usize)
-            .map_or_else(String::new, shown);
-        vec![Action::Output(
-            format!("*** CONNECTED to {call}\r\n").into_bytes(),
-        )]
+        let call = self.stream_calls.get(stream as usize).map_or_else(String::new, shown);
+        vec![Action::Output(format!("*** CONNECTED to {call}\r\n").into_bytes())]
     }
 
     /// Notify the session that a connection was disconnected.
@@ -423,13 +399,7 @@ mod tests {
     fn collect_output(actions: &[Action]) -> Vec<u8> {
         actions
             .iter()
-            .filter_map(|a| {
-                if let Action::Output(d) = a {
-                    Some(d.clone())
-                } else {
-                    None
-                }
-            })
+            .filter_map(|a| if let Action::Output(d) = a { Some(d.clone()) } else { None })
             .flatten()
             .collect()
     }
@@ -455,10 +425,7 @@ mod tests {
         s.process_input(b"ECHO OFF\r");
         assert_eq!(
             s.process_input(b"MYCALL w1aw-7\r"),
-            vec![
-                Action::AnswerAs(id("W1AW-7")),
-                Action::Output(b"cmd: ".to_vec())
-            ]
+            vec![Action::AnswerAs(id("W1AW-7")), Action::Output(b"cmd: ".to_vec())]
         );
         let actions = s.process_input(b"MYCALL\r");
         assert_eq!(collect_output(&actions), b"MYCALL W1AW-7\r\ncmd: ");
@@ -492,11 +459,7 @@ mod tests {
             actions,
             [
                 Action::Output(b"*** CONNECTING to VK2DOT\r\n".to_vec()),
-                Action::Connect {
-                    stream: 0,
-                    dst: id("VK2DOT"),
-                    user: id("N7LEM")
-                },
+                Action::Connect { stream: 0, dst: id("VK2DOT"), user: id("N7LEM") },
             ]
         );
     }
@@ -509,9 +472,7 @@ mod tests {
         let reason = station::Id::try_from("1234567890").unwrap_err();
         assert_eq!(
             actions,
-            [Action::Output(
-                format!("*** BAD DEST CALL: {reason}\r\ncmd: ").into_bytes()
-            )]
+            [Action::Output(format!("*** BAD DEST CALL: {reason}\r\ncmd: ").into_bytes())]
         );
     }
 
@@ -546,10 +507,7 @@ mod tests {
 
         assert_eq!(
             s.process_input(b"hello world\r"),
-            vec![Action::SendData {
-                stream: 0,
-                data: b"hello world\r".to_vec()
-            }],
+            vec![Action::SendData { stream: 0, data: b"hello world\r".to_vec() }],
             "a line goes as a packet ending in the carriage return, as a TNC2 sends it"
         );
     }
@@ -623,11 +581,7 @@ mod tests {
         assert!(!s.echo);
         // In echo-off mode, typed chars should not be echoed
         let actions = s.process_input(b"a");
-        assert!(
-            actions
-                .iter()
-                .all(|a| !matches!(a, Action::Output(d) if d == b"a"))
-        );
+        assert!(actions.iter().all(|a| !matches!(a, Action::Output(d) if d == b"a")));
     }
 
     #[test]
