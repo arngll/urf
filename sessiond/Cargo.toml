@@ -59,7 +59,7 @@ tonic = "0.12"
 tokio-stream = { version = "0.1", features = ["net"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["compression-gzip", "compression-deflate", "trace"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
 usession = { path = "../usession" }
 unftp-core = "0.1"
 unicode-width = "0.2"

@@ -12,6 +12,8 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use maud::{Markup, html};
 use tower_http::compression::CompressionLayer;
+use tower_http::services::ServeDir;
+use tower_http::set_status::SetStatus;
 use tower_http::trace::TraceLayer;
 
 use serde::{Deserialize, Serialize};
@@ -68,7 +70,7 @@ pub fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>) -> Ro
         .nest_service("/mail-admin", mail_admin)
         .nest_service("/config", webconfig)
         .route("/metrics", get(metrics::handle_metrics))
-        .fallback(handle_fallback)
+        .fallback_service(static_files(&state))
         .layer(Extension(prom_metrics))
         .layer(TraceLayer::new_for_http())
         .layer(CompressionLayer::new())
@@ -593,31 +595,13 @@ async fn handle_api_mheard(
     Ok(Json(serde_json::json!({ "mheard": all_entries })))
 }
 
-/// Fallback handler — serves static files from `HTML/` directory, or returns 404 if not found.
-async fn handle_fallback(State(state): State<HttpState>, req: axum::extract::Request) -> Response {
-    let path = req.uri().path().trim_start_matches('/');
+/// Static files from `{data_dir}/HTML`, or the 404 page.
+fn static_files(state: &HttpState) -> ServeDir<SetStatus<axum::routing::MethodRouter>> {
+    let html = state.station.config.storage.data_dir.join("HTML");
+    ServeDir::new(html).not_found_service(get(handle_404).with_state(state.clone()))
+}
 
-    // Try to serve from {data_dir}/HTML/{path}
-    let data_dir = &state.station.config.storage.data_dir;
-    if !data_dir.as_os_str().is_empty() && !path.is_empty() {
-        let file_path = data_dir.join("HTML").join(path);
-        // Sanitize: ensure resolved path is still under HTML/
-        if let Ok(canonical) = file_path.canonicalize() {
-            let html_dir = std::path::Path::new(&data_dir).join("HTML");
-            if let Ok(html_canonical) = html_dir.canonicalize()
-                && canonical.starts_with(&html_canonical)
-                && let Ok(contents) = tokio::fs::read(&canonical).await
-            {
-                let content_type = super::content_type(&canonical);
-                return Response::builder()
-                    .header(header::CONTENT_TYPE, content_type)
-                    .body(axum::body::Body::from(contents))
-                    .unwrap();
-            }
-        }
-    }
-
-    // 404
+async fn handle_404(State(state): State<HttpState>) -> Response {
     let call = state.station.my_id.to_string();
     (StatusCode::NOT_FOUND, pages::page_404(&call)).into_response()
 }
@@ -638,6 +622,11 @@ mod tests {
     /// that background tasks (node handler, mock netrom) remain alive.
     async fn get(path: &str) -> (StatusCode, String) {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let (status, body, _) = get_from(&app_for(&ts), path).await;
+        (status, body)
+    }
+
+    fn app_for(ts: &crate::apps::test_helpers::TestStation) -> Router {
         let auth_svc = ts.auth.clone();
         let services = crate::apps::ServiceHandles::default();
         let state = HttpState {
@@ -651,13 +640,20 @@ mod tests {
             auth: auth_svc,
         };
         let metrics = std::sync::Arc::new(super::metrics::Metrics::new());
-        let app = build_router(state, metrics);
+        build_router(state, metrics)
+    }
+
+    async fn get_from(app: &Router, path: &str) -> (StatusCode, String, String) {
         let req = Request::builder().uri(path).body(axum::body::Body::empty()).unwrap();
-        let response = app.oneshot(req).await.unwrap();
+        let response = app.clone().oneshot(req).await.unwrap();
         let status = response.status();
+        let content_type = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .map(|v| v.to_str().unwrap().to_owned())
+            .unwrap_or_default();
         let body = response.into_body().collect().await.unwrap().to_bytes();
-        let text = String::from_utf8_lossy(&body).to_string();
-        (status, text)
+        (status, String::from_utf8_lossy(&body).to_string(), content_type)
     }
 
     #[tokio::test]
@@ -707,6 +703,28 @@ mod tests {
         let (status, body) = get("/this-does-not-exist").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert!(body.contains("404"), "fallback should render a 404 page");
+    }
+
+    #[tokio::test]
+    async fn a_file_under_html_is_served_and_nothing_above_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("HTML")).unwrap();
+        std::fs::write(dir.path().join("HTML/hello.txt"), "hello").unwrap();
+        std::fs::write(dir.path().join("secret.txt"), "no").unwrap();
+        let mut config = crate::test_util::test_config();
+        config.storage.data_dir = dir.path().to_path_buf();
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
+        let app = app_for(&ts);
+
+        assert_eq!(
+            get_from(&app, "/hello.txt").await,
+            (StatusCode::OK, "hello".to_owned(), "text/plain".to_owned())
+        );
+        let (status, body, _) = get_from(&app, "/missing.txt").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(body.contains("404"), "{body}");
+        let (status, body, _) = get_from(&app, "/../secret.txt").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     }
 
     #[tokio::test]

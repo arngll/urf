@@ -159,14 +159,3 @@ impl axum::serve::Listener for TlsListener {
         self.inner.local_addr()
     }
 }
-
-/// The Content-Type for a file, by its extension; text gets a
-/// charset, since the pages this serves are UTF-8.
-pub(crate) fn content_type(path: &std::path::Path) -> String {
-    let mime = mime_guess::from_path(path).first_or_octet_stream();
-    if mime.type_() == mime_guess::mime::TEXT {
-        format!("{mime}; charset=utf-8")
-    } else {
-        mime.to_string()
-    }
-}

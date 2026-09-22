@@ -10,10 +10,12 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Multipart, Path, Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
 use maud::{Markup, PreEscaped};
+use tower_http::services::ServeDir;
+use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::store::StoreError;
 use crate::types::{message, station};
@@ -64,6 +66,7 @@ pub fn router(http_state: crate::apps::http::HttpState) -> Router {
 }
 
 fn routes(state: WebMailState) -> Router {
+    let templates = template_files(&state);
     Router::new()
         .route("/", get(handle_root))
         .route("/login", get(handle_login_page).post(handle_login_submit))
@@ -77,7 +80,7 @@ fn routes(state: WebMailState) -> Router {
         .route("/logout", axum::routing::post(handle_logout).get(handle_logout))
         .route("/attachment/{id}/{idx}", get(handle_attachment))
         .route("/webscript.js", get(handle_webscript_js))
-        .route("/WMFile/{*path}", get(handle_template_file))
+        .nest("/WMFile", templates)
         .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
         .with_state(state)
 }
@@ -828,44 +831,29 @@ function replyMsg(id) {
     (headers, js)
 }
 
-/// Serve template resource files from the data directory.
+/// Template resource files under `{data_dir}/HTML`, for a session.
 ///
 /// URL pattern: `/webmail/WMFile/{FormSet}/{DirName}/{filename}`
-async fn handle_template_file(
+fn template_files(state: &WebMailState) -> Router<WebMailState> {
+    Router::new()
+        .fallback_service(ServeDir::new(state.data_dir.join("HTML")))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=60"),
+        ))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), require_session))
+}
+
+async fn require_session(
     State(state): State<WebMailState>,
     headers: HeaderMap,
-    Path(path): Path<String>,
-) -> Result<impl IntoResponse, StatusCode> {
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
     if check_session(&state.sessions, &headers).is_none() {
-        return Err(StatusCode::UNAUTHORIZED);
+        return StatusCode::UNAUTHORIZED.into_response();
     }
-
-    // Sanitize path: reject obvious traversal attempts.
-    if path.contains("..") || path.starts_with('/') {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-
-    // Look up the data directory from the node config.
-    let base_dir = state.data_dir.join("HTML");
-    let file_path = base_dir.join(&path);
-
-    // Defense-in-depth: canonicalize and verify the resolved path is
-    // still within the base directory.  Catches symlink traversal and
-    // encoding tricks that bypass the string-based check above.
-    let canonical = file_path.canonicalize().map_err(|_| StatusCode::NOT_FOUND)?;
-    let canonical_base = base_dir.canonicalize().map_err(|_| StatusCode::NOT_FOUND)?;
-    if !canonical.starts_with(&canonical_base) {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-
-    let data = tokio::fs::read(&canonical).await.map_err(|_| StatusCode::NOT_FOUND)?;
-
-    let content_type = crate::apps::http::content_type(&file_path);
-
-    let mut resp_headers = HeaderMap::new();
-    resp_headers.insert(header::CONTENT_TYPE, content_type.parse().unwrap());
-    resp_headers.insert(header::CACHE_CONTROL, "public, max-age=60".parse().unwrap());
-    Ok((resp_headers, Body::from(data)))
+    next.run(request).await
 }
 
 #[cfg(test)]
@@ -951,6 +939,20 @@ mod tests {
         let status = response.status();
         let body = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
         (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn template_files_are_for_a_session_only() {
+        let (webmail, cookie) = webmail_as("VK2DOT", false);
+        assert_eq!(
+            request(&webmail, "GET", "/WMFile/Std/style.css", "").await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            request(&webmail, "GET", "/WMFile/Std/style.css", &cookie).await.0,
+            StatusCode::NOT_FOUND,
+            "a session is let in, and nothing is there to find"
+        );
     }
 
     #[tokio::test]
