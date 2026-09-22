@@ -2229,14 +2229,31 @@ async fn next_message(heard: &mut tonic::Streaming<Message>) -> Message {
         .expect("a datagram")
 }
 
+/// The engine's status once `ready` says so, asked for every few
+/// milliseconds; a status that never satisfies it is the failure.
+async fn status_when(
+    client: &mut SessionsClient<tonic::transport::Channel>,
+    ready: impl Fn(&StatusReply) -> bool,
+) -> StatusReply {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let status = client.status(StatusRequest {}).await.unwrap().into_inner();
+        if ready(&status) {
+            return status;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the engine never reached the status waited for: {status:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_ui_frame_heard_reaches_a_subscriber_whoever_it_is_for() {
     let engine = engine().await;
     let mut client = client(&engine).await;
     let mut heard = hearing(&mut client, vec![]).await;
-    // A subscription takes effect when the server has it; a frame
-    // routed before then is missed, as one on the air would be.
-    tokio::time::sleep(Duration::from_millis(50)).await;
 
     // APRS: a UI frame for nobody here, by way of a digipeater.
     let ui = protocol::ax25::Frame::ui(
@@ -2413,7 +2430,6 @@ async fn an_arngll_message_for_this_station_reaches_a_subscriber_and_one_is_sent
     let engine = engine().await;
     let mut client = client(&engine).await;
     let mut heard = hearing(&mut client, vec![usession::Datagram::Arngll as i32]).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
 
     // A UI frame is not what this subscriber asked for.
     let ui = protocol::ax25::Frame::ui(id("APRS"), id("N7LEM"), &[], Pid::NoLayer3, b"x");
@@ -2471,7 +2487,6 @@ async fn an_arngll_message_names_its_relay_and_a_send_may_ask_for_no_acknowledgm
     let engine = engine().await;
     let mut client = client(&engine).await;
     let mut heard = hearing(&mut client, vec![usession::Datagram::Arngll as i32]).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
     let us = HamAddr::try_from_callsign("NJ7P").unwrap();
     let them = HamAddr::try_from_callsign("N7LEM").unwrap();
     let relay = HamAddr::try_from_callsign("W1AW").unwrap();
@@ -2631,7 +2646,6 @@ async fn a_secured_port_hears_and_acknowledges_what_opens_once_and_nothing_unsec
     .unwrap();
     let mut client = client(&engine).await;
     let mut heard = hearing(&mut client, vec![usession::Datagram::Arngll as i32]).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
     let us = HamAddr::try_from_callsign("NJ7P").unwrap();
     let them = HamAddr::try_from_callsign("N7LEM").unwrap();
     let to_us = protocol::arngll::FrameInfo::data(us, them, None).with_ack_requested(true);
@@ -2959,7 +2973,6 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
         .await
         .unwrap()
         .into_inner();
-    tokio::time::sleep(Duration::from_millis(50)).await;
 
     // A frame received: the monitor has it as it appeared, and
     // the station that sent it was heard, through a digipeater.
@@ -3055,7 +3068,6 @@ async fn a_watcher_filtered_to_a_station_sees_only_that_stations_frames() {
         .await
         .unwrap()
         .into_inner();
-    tokio::time::sleep(Duration::from_millis(50)).await;
 
     let other = protocol::ax25::Frame::ui(id("APRS"), id("N7LEM"), &[], Pid::NoLayer3, b"not");
     engine.switch.route_frame(VHF, &other.encode());
@@ -3164,8 +3176,10 @@ async fn an_accept_that_is_given_up_leaves_the_next_call_for_the_next_accept() {
     engine
         .switch
         .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let status = client.status(StatusRequest {}).await.unwrap().into_inner();
+    let status = status_when(&mut client, |status| {
+        status.listeners.first().is_some_and(|l| l.pending == 1)
+    })
+    .await;
     assert_eq!(status.listeners.len(), 1);
     assert_eq!(
         status.listeners[0].pending, 1,
