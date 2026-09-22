@@ -1327,11 +1327,9 @@ dependencies = [
  "once_cell",
  "regex-automata",
  "sharded-slab",
- "smallvec",
  "thread_local",
  "tracing",
  "tracing-core",
- "tracing-log",
 ]
 
 [[package]]
@@ -1361,6 +1359,7 @@ dependencies = [
  "tonic-build",
  "tower 0.5.3",
  "tracing",
+ "tracing-log",
  "tracing-subscriber",
  "usession",
 ]

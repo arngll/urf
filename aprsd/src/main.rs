@@ -18,6 +18,7 @@ fn main() -> anyhow::Result<()> {
     let text = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
     let config = Daemon::parse(&text).with_context(|| format!("parsing {path}"))?;
 
+    let _ = tracing_log::LogTracer::init();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
