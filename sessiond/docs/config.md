@@ -329,6 +329,11 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.maint.interval.secs` | integer | `0` | The block spelling of a duration: seconds. |
 | `services.bbs.maint.interval.nanos` | integer | `0` | The block spelling of a duration: nanoseconds. |
 | `services.bbs.maint.packet_log_days` | integer | none | Each maintenance run deletes the packet logs (`PacketLog_YYYY-MM-DD.log` in `storage.data_dir`, written by the sysop's monitor-to-file command) older than this many days.  Absent, they are kept.  Zero is refused. |
+| `services.bbs.beacon` | block | none | Send the FBB mail beacons on UI frames; below. |
+| `services.bbs.beacon.every` | duration | required | How often.  Zero is refused: to send none, leave the `beacon` block out. |
+| `services.bbs.beacon.port` | strings | every port | The ports to send on, by the names ukza gives them. |
+| `services.bbs.beacon.headers` | bool | `#true` | Send the header beacon, addressed to `FBB`: one line per bulletin stored since the last beacon, ended by a line naming the last message number and `!!`.  Nothing is sent while no bulletin has arrived. |
+| `services.bbs.beacon.mail_for` | bool | `#true` | Send the mail-for beacon, addressed to `MAIL`: `Mail for:` and the callsigns with unread personal mail here.  Nothing is sent while nobody has any. |
 | `services.bbs.lifetime_from` | list of blocks | none | Lifetime overrides by sender. |
 | `services.bbs.lifetime_from.call` | string | `""` | The sender. |
 | `services.bbs.lifetime_from.days` | integer | `0` | The lifetime. |

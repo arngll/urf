@@ -224,6 +224,18 @@ async fn main() -> anyhow::Result<()> {
         );
         log::info!("{running} beacon(s) running");
     }
+    if let Some(beacon) = sc.mail().and_then(|mail| mail.beacon.as_ref())
+        && usrv::mail::ui_beacon::spawn(
+            beacon,
+            connector.clone(),
+            my_id.clone(),
+            &offered,
+            messages.clone(),
+            cancel.child_token(),
+        )
+    {
+        log::info!("mail beacons every {:?}", beacon.every);
+    }
 
     // The shared session wiring: the Maker (machinery modes) and the
     // application mode registry — every server that runs sessions

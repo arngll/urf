@@ -582,6 +582,14 @@ pub struct AprsDigipeat {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct MailBeaconConfig {
+    pub every: Duration,
+    pub ports: Vec<String>,
+    pub headers: bool,
+    pub mail_for: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct MaintConfig {
     /// Housekeeping interval.
     pub interval: Duration,
@@ -616,6 +624,7 @@ pub struct MailConfig {
     /// Lifetime for BID entries (days).
     pub bid_lifetime_days: u32,
     pub maint: Option<MaintConfig>,
+    pub beacon: Option<MailBeaconConfig>,
     /// Per-sender lifetime overrides.
     pub lifetime_from: Vec<LifetimeOverride>,
     /// Per-recipient lifetime overrides.
@@ -666,6 +675,7 @@ impl Default for MailConfig {
             traffic_lifetime_days: 30,
             bid_lifetime_days: 60,
             maint: None,
+            beacon: None,
             lifetime_from: Vec::new(),
             lifetime_to: Vec::new(),
             lifetime_at: Vec::new(),

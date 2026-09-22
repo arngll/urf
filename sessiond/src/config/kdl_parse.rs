@@ -592,6 +592,27 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
         }
         cfg.maint = Some(maint);
     }
+    if let Some(d) = kdl_children(doc, "beacon") {
+        let every = kdl_duration(d, "every")?
+            .ok_or_else(|| ConfigError::Missing("services.bbs.beacon.every".to_string()))?;
+        if every.is_zero() {
+            return Err(invalid(
+                "beacon every",
+                "0",
+                "an interval of zero never comes round: leave the beacon block out \
+                 to send no beacon",
+            ));
+        }
+        cfg.beacon = Some(config::MailBeaconConfig {
+            every,
+            ports: match kdl_node(d, "port") {
+                Some(_) => positional_strings(d, "port")?,
+                None => Vec::new(),
+            },
+            headers: kdl_bool(d, "headers")?.unwrap_or(true),
+            mail_for: kdl_bool(d, "mail_for")?.unwrap_or(true),
+        });
+    }
     set_str!(doc, cfg, hierarchical_address);
     set_bool!(doc, cfg, four_char_continents);
     set_bool!(doc, cfg, forward_personal_to_many);
@@ -2124,6 +2145,32 @@ station { id "N7LEM" }
         );
         assert!(mail.autofwd.enabled);
         assert_eq!(mail.autofwd.reselect_interval, Duration::from_secs(7200));
+    }
+
+    #[test]
+    fn mail_beacons_need_an_interval_and_send_both_kinds_unless_told_otherwise() {
+        let parse = |mail: &str| {
+            let doc: KdlDocument =
+                format!("station {{ id \"N7LEM\" }}\nservices {{ bbs {{\n{mail}\n}} }}")
+                    .parse()
+                    .unwrap();
+            parse_station_config(&doc).map(|cfg| cfg.mail().unwrap().beacon.clone())
+        };
+        assert_eq!(parse("").unwrap(), None);
+        assert_eq!(
+            parse("beacon { every \"30m\"; port \"2m\" \"70cm\"; mail_for #false }").unwrap(),
+            Some(config::MailBeaconConfig {
+                every: Duration::from_secs(1800),
+                ports: vec!["2m".into(), "70cm".into()],
+                headers: true,
+                mail_for: false,
+            })
+        );
+        assert!(matches!(
+            parse("beacon { }").unwrap_err(),
+            ConfigError::Missing(key) if key == "services.bbs.beacon.every"
+        ));
+        assert!(parse("beacon { every 0 }").is_err());
     }
 
     #[test]

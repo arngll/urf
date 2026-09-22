@@ -152,6 +152,16 @@ static DURATION: Section =
 static TLS_INLINE: Section =
     Section { name: "tls", keys: &[key("cert", Type::Value), key("key", Type::Value)] };
 
+static MAIL_BEACON: Section = Section {
+    name: "beacon",
+    keys: &[
+        key("every", Type::ValueOrBlock(&DURATION)),
+        with("port", Type::Values, some_values()),
+        key("headers", Type::Value),
+        key("mail_for", Type::Value),
+    ],
+};
+
 static MAINT: Section = Section {
     name: "maint",
     keys: &[key("interval", Type::ValueOrBlock(&DURATION)), key("packet_log_days", Type::Value)],
@@ -458,6 +468,7 @@ static SERVICES_MAIL: Section = Section {
         key("traffic_lifetime_days", Type::Value),
         key("bid_lifetime_days", Type::Value),
         key("maint", Type::Block(&MAINT)),
+        key("beacon", Type::Block(&MAIL_BEACON)),
         key("lifetime_from", Type::BlockItems(&LIFETIME)),
         key("lifetime_to", Type::BlockItems(&LIFETIME)),
         key("lifetime_at", Type::BlockItems(&LIFETIME)),

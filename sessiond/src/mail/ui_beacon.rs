@@ -9,7 +9,16 @@
 //! - **Mail-for beacons** (destination `MAIL`): Lists callsigns that have
 //!   unread personal mail waiting.
 
-use crate::types::message;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use bytes::Bytes;
+use tokio_util::sync::CancellationToken;
+
+use crate::core::transport::{Connector, Port, numbered};
+use crate::store::message as message_store;
+use crate::types::config::MailBeaconConfig;
+use crate::types::{message, port, station};
 
 /// Format a header beacon payload from recent message headers.
 ///
@@ -66,13 +75,91 @@ pub fn format_mail_for_beacon(callsigns: &[String]) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// Per-port UI beacon timer state.
-#[derive(Debug, Clone, Default)]
-pub struct UiBeaconState {
-    /// Tick counter for this port's beacon interval.
-    pub counter: u32,
-    /// Last message ID included in a header beacon (to send only new messages).
-    pub last_header_id: u32,
+pub fn spawn(
+    config: &MailBeaconConfig,
+    connector: Arc<dyn Connector>,
+    station: station::Id,
+    offered: &BTreeMap<port::Num, Port>,
+    messages: message_store::Handle,
+    cancel: CancellationToken,
+) -> bool {
+    let on: Vec<String> = if config.ports.is_empty() {
+        offered.values().map(|port| port.name.clone()).collect()
+    } else {
+        config
+            .ports
+            .iter()
+            .filter(|name| match numbered(offered, name) {
+                Some(_) => true,
+                None => {
+                    log::warn!("mail beacon: this engine offers no port named {name:?}");
+                    false
+                }
+            })
+            .cloned()
+            .collect()
+    };
+    if on.is_empty() {
+        log::warn!("mail beacon: no port to send on");
+        return false;
+    }
+    tokio::spawn(run(config.clone(), station, on, connector, messages, cancel));
+    true
+}
+
+async fn run(
+    config: MailBeaconConfig,
+    src: station::Id,
+    ports: Vec<String>,
+    connector: Arc<dyn Connector>,
+    messages: message_store::Handle,
+    cancel: CancellationToken,
+) {
+    let fbb = station::Id::parse("FBB").expect("FBB is a callsign");
+    let mail = station::Id::parse("MAIL").expect("MAIL is a callsign");
+    let mut tick = tokio::time::interval(config.every);
+    tick.tick().await;
+    let mut last = message::Id(0);
+    loop {
+        tokio::select! {
+            () = cancel.cancelled() => return,
+            _ = tick.tick() => {}
+        }
+        let mut beacons: Vec<(&station::Id, Vec<u8>)> = Vec::new();
+        if config.headers {
+            match messages.bulletins_since(last) {
+                Ok(headers) => {
+                    if let Some(newest) = headers.last() {
+                        last = newest.id;
+                        beacons.push((&fbb, format_header_beacon(&headers)));
+                    }
+                }
+                Err(e) => log::warn!("mail beacon: reading the bulletins: {e}"),
+            }
+        }
+        if config.mail_for {
+            match messages.who_has_unread() {
+                Ok(calls) => {
+                    let payload = format_mail_for_beacon(&calls);
+                    if !payload.is_empty() {
+                        beacons.push((&mail, payload));
+                    }
+                }
+                Err(e) => log::warn!("mail beacon: reading who has mail: {e}"),
+            }
+        }
+        for (dst, payload) in beacons {
+            for port in &ports {
+                let sent = connector
+                    .send_ui(port, src.clone(), dst.clone(), &[], Bytes::from(payload.clone()))
+                    .await;
+                match sent {
+                    Ok(()) => log::debug!("mail beacon to {dst} sent on port {port}"),
+                    Err(e) => log::debug!("mail beacon to {dst} on port {port}: {e}"),
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -156,13 +243,6 @@ mod tests {
     }
 
     #[test]
-    fn beacon_state_defaults() {
-        let state = UiBeaconState::default();
-        assert_eq!(state.counter, 0);
-        assert_eq!(state.last_header_id, 0);
-    }
-
-    #[test]
     fn header_beacon_shows_status_char() {
         let mut hdr = make_header(5, Type::Personal, "A", "B", "Subject");
         hdr.killed = true;
@@ -170,5 +250,113 @@ mod tests {
             String::from_utf8(format_header_beacon(&[hdr])).unwrap(),
             "5      K    100 B             A      040324 Subject\r5      !!\r"
         );
+    }
+    struct Recording(tokio::sync::mpsc::UnboundedSender<(String, station::Id, Vec<u8>)>);
+
+    #[async_trait::async_trait]
+    impl Connector for Recording {
+        async fn connect(
+            &self,
+            endpoint: crate::core::transport::Endpoint,
+        ) -> Result<crate::core::transport::Established, crate::core::transport::EngineError>
+        {
+            panic!("a beacon places no call, yet {endpoint} was dialled")
+        }
+
+        async fn send_ui(
+            &self,
+            port: &str,
+            _src: station::Id,
+            dst: station::Id,
+            _path: &[station::Id],
+            payload: Bytes,
+        ) -> Result<(), crate::core::transport::EngineError> {
+            let _ = self.0.send((port.to_owned(), dst, payload.to_vec()));
+            Ok(())
+        }
+
+        async fn send_arngll(
+            &self,
+            _port: &str,
+            _src: crate::types::arngll::Address,
+            _dst: crate::types::arngll::Address,
+            _relay: Option<crate::types::arngll::Address>,
+            _ack: Option<bool>,
+            _payload: Bytes,
+        ) -> Result<crate::core::transport::Sent, crate::core::transport::EngineError> {
+            Err(crate::core::transport::EngineError::NoBackend)
+        }
+
+        fn ports(&self) -> BTreeMap<port::Num, Port> {
+            BTreeMap::new()
+        }
+
+        async fn routes(
+            &self,
+        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::EngineError>
+        {
+            Err(crate::core::transport::EngineError::NoBackend)
+        }
+
+        async fn status(
+            &self,
+        ) -> Result<crate::core::transport::Status, crate::core::transport::EngineError> {
+            Err(crate::core::transport::EngineError::NoBackend)
+        }
+
+        fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_beacons_say_what_arrived_and_who_has_mail_and_only_that() {
+        let store = message_store::Handle::open(std::path::Path::new(":memory:")).unwrap();
+        store
+            .create_message(make_header(0, Type::Bulletin, "N7LEM", "WX", "Storm"), "rain")
+            .unwrap();
+        store
+            .create_message(make_header(0, Type::Personal, "N7LEM", "K1ABC", "Hi"), "hello")
+            .unwrap();
+        let (sent, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let num = port::Num::new(1).unwrap();
+        let offered = BTreeMap::from([(
+            num,
+            Port {
+                num,
+                name: "2m".to_owned(),
+                station: None,
+                modem: "tw".to_owned(),
+                channel: "2m".to_owned(),
+            },
+        )]);
+        let config = MailBeaconConfig {
+            every: std::time::Duration::from_secs(600),
+            ports: vec!["2m".into()],
+            headers: true,
+            mail_for: true,
+        };
+        let cancel = CancellationToken::new();
+        assert!(spawn(
+            &config,
+            Arc::new(Recording(sent)),
+            station::Id::parse("N7LEM").unwrap(),
+            &offered,
+            store,
+            cancel.clone()
+        ));
+
+        let fbb = station::Id::parse("FBB").unwrap();
+        let mail = station::Id::parse("MAIL").unwrap();
+        let header = "1      N    100 WX            N7LEM  040324 Storm\r1      !!\r";
+        assert_eq!(heard.recv().await.unwrap(), ("2m".to_owned(), fbb, header.as_bytes().to_vec()));
+        assert_eq!(
+            heard.recv().await.unwrap(),
+            ("2m".to_owned(), mail.clone(), b"Mail for: K1ABC\r".to_vec())
+        );
+        assert_eq!(
+            heard.recv().await.unwrap(),
+            ("2m".to_owned(), mail, b"Mail for: K1ABC\r".to_vec()),
+            "the next beacon repeats who has mail and says nothing of the bulletin already announced"
+        );
+        cancel.cancel();
     }
 }

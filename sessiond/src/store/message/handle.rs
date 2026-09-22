@@ -319,6 +319,28 @@ impl Handle {
     }
 
     /// Return all message headers (owned).
+    pub fn bulletins_since(&self, id: message::Id) -> Result<Vec<message::Header>, StoreError> {
+        self.db.call(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT * FROM message_headers \
+                 WHERE id > ?1 AND msg_type = 'B' AND killed = 0 AND held = 0 ORDER BY id ASC",
+            )?;
+            let rows = stmt.query_map(params![i64::from(id.0)], row_to_header)?;
+            rows.collect::<Result<Vec<_>, _>>()
+        })
+    }
+
+    pub fn who_has_unread(&self) -> Result<Vec<String>, StoreError> {
+        self.db.call(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT DISTINCT to_call FROM message_headers \
+                 WHERE msg_type = 'P' AND read = 0 AND killed = 0 AND held = 0 ORDER BY to_call",
+            )?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()
+        })
+    }
+
     pub fn all_headers(&self) -> Result<Vec<message::Header>, StoreError> {
         self.db.call(do_all_headers)
     }
