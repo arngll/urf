@@ -5150,7 +5150,6 @@ dependencies = [
  "cobs",
  "crc",
  "crc32fast",
- "crossbeam-channel",
  "futures-util",
  "hex",
  "hmac",

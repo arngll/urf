@@ -3,8 +3,8 @@
 //! Generic closure-dispatch SQLite actor.
 //!
 //! [`DbActor`] owns a [`rusqlite::Connection`] on a dedicated OS thread and
-//! accepts boxed closures via a bounded crossbeam channel.  This eliminates
-//! the per-store `Request` enum and dispatch loop boilerplate while keeping
+//! accepts boxed closures via a bounded channel.  This eliminates the
+//! per-store `Request` enum and dispatch loop boilerplate while keeping
 //! all store interactions synchronous.
 //!
 //! # Design
@@ -15,8 +15,8 @@
 //! propagating errors structurally.
 
 use std::path::Path;
+use std::sync::mpsc::{SyncSender, sync_channel};
 
-use crossbeam_channel::Sender;
 use rusqlite::Connection;
 
 use crate::store::error::StoreError;
@@ -36,14 +36,14 @@ type Job = Box<dyn FnOnce(&Connection) + Send>;
 /// A closure-based SQLite actor that owns a `Connection` on a dedicated
 /// OS thread.
 ///
-/// Callers send boxed closures via a bounded crossbeam channel and receive
+/// Callers send boxed closures via a bounded channel and receive
 /// results through a bounded(1) reply channel.
 ///
 /// Dropping every clone of a `DbActor` closes the channel and causes the
 /// actor thread to exit.
 #[derive(Clone)]
 pub struct DbActor {
-    tx: Sender<Job>,
+    tx: SyncSender<Job>,
 }
 
 impl DbActor {
@@ -54,7 +54,7 @@ impl DbActor {
         conn.execute_batch(PRAGMAS)?;
         conn.execute_batch(schema)?;
 
-        let (tx, rx): (Sender<Job>, _) = crossbeam_channel::bounded(CHANNEL_CAPACITY);
+        let (tx, rx) = sync_channel::<Job>(CHANNEL_CAPACITY);
 
         std::thread::Builder::new().name(thread_name.to_string()).spawn(move || {
             while let Ok(f) = rx.recv() {
@@ -77,16 +77,23 @@ impl DbActor {
         T: Send + 'static,
         E: Into<StoreError> + Send + 'static,
     {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        let (reply_tx, reply_rx) = sync_channel(1);
         self.tx
             .send(Box::new(move |conn| {
                 let _ = reply_tx.send(f(conn));
             }))
             .map_err(|_| StoreError::Gone)?;
-        reply_rx.recv().map_err(|_| StoreError::Gone)?.map_err(Into::into)
+        let reply = match tokio::runtime::Handle::try_current() {
+            Ok(runtime)
+                if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread =>
+            {
+                tokio::task::block_in_place(|| reply_rx.recv())
+            }
+            _ => reply_rx.recv(),
+        };
+        reply.map_err(|_| StoreError::Gone)?.map_err(Into::into)
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,6 +160,37 @@ mod tests {
         assert!(
             matches!(&err, StoreError::Database(rusqlite::Error::SqliteFailure(_, Some(text))) if text == "no such table: no_such_table"),
             "{err:?}"
+        );
+    }
+
+    #[test]
+    fn a_call_from_a_runtime_worker_does_not_stop_the_other_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = DbActor::open(&dir.path().join("test.db"), "", "test-worker").unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_time()
+            .build()
+            .unwrap();
+        let woke_after = runtime.block_on(async move {
+            let started = std::time::Instant::now();
+            let timer = tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                started.elapsed()
+            });
+            let slow = tokio::spawn(async move {
+                db.call(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                    Ok::<_, rusqlite::Error>(())
+                })
+            });
+            tokio::task::yield_now().await;
+            slow.await.unwrap().unwrap();
+            timer.await.unwrap()
+        });
+        assert!(
+            woke_after < std::time::Duration::from_millis(300),
+            "the timer task waited {woke_after:?} behind a database call"
         );
     }
 }

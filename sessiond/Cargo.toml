@@ -39,7 +39,6 @@ chrono = { version = "0.4", default-features = false }
 cobs = "0.5"
 crc = "3"
 crc32fast = "1"
-crossbeam-channel = "0.5"
 futures-util = "0.3"
 hex = "0.4"
 http = "1"
