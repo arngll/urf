@@ -54,6 +54,11 @@ impl Bins {
         self.dir.join("call")
     }
 
+    /// Another binary built beside them, `axudp` say.
+    pub fn bin(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
     /// Run `call` with these arguments: whether it succeeded, and its
     /// stdout and stderr.
     pub fn place_call(&self, args: &[&str]) -> (bool, String, String) {
@@ -191,24 +196,39 @@ impl Ukza {
     /// Start `station`, its config and log under `dir` named by its
     /// callsign; ready when its session interface answers.
     pub fn start(bins: &Bins, dir: &Path, station: &Station) -> Self {
-        let name = station.callsign().to_lowercase();
-        let config = write_file(dir, &format!("{name}.kdl"), &station.to_kdl());
+        Self::start_kdl(
+            bins,
+            dir,
+            &station.callsign().to_lowercase(),
+            &station.to_kdl(),
+        )
+    }
+
+    /// Start a ukza from `kdl` written as `name.kdl` under `dir`,
+    /// logging beside it; ready when the session interface the file
+    /// names answers.
+    pub fn start_kdl(bins: &Bins, dir: &Path, name: &str, kdl: &str) -> Self {
+        let config = write_file(dir, &format!("{name}.kdl"), kdl);
         let child = spawn(
             &bins.ukza(),
             &[config.to_str().expect("a path in UTF-8")],
             &dir.join(format!("{name}.log")),
         );
-        let sessions = if station.sessions.starts_with("address unix") {
-            let path = PathBuf::from(
-                station
-                    .sessions
-                    .trim_start_matches("address unix \"")
-                    .trim_end_matches('"'),
-            );
-            crate::wait::wait_for_socket(&format!("ukza {name}"), &path, Duration::from_secs(10));
-            Sessions::Unix(path)
-        } else {
-            Sessions::Tcp(child.bound("sessions", Duration::from_secs(10)))
+        let socket = kdl
+            .split("address unix \"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next());
+        let sessions = match socket {
+            Some(path) => {
+                let path = PathBuf::from(path);
+                crate::wait::wait_for_socket(
+                    &format!("ukza {name}"),
+                    &path,
+                    Duration::from_secs(10),
+                );
+                Sessions::Unix(path)
+            }
+            None => Sessions::Tcp(child.bound("sessions", Duration::from_secs(10))),
         };
         Self { child, sessions }
     }
