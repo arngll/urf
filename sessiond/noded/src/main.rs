@@ -452,10 +452,9 @@ async fn main() -> anyhow::Result<()> {
         let h = usrv::apps::mqtt::bridge::start_mqtt_bridge(
             mqtt.clone(),
             monitor_tx.clone(),
-            node_id_str.clone(),
+            my_id.clone(),
             cancel.clone(),
-        )
-        .await;
+        );
         server_handles.push(h);
         log::info!("MQTT bridge started ({}:{})", mqtt.host, mqtt.port);
     }

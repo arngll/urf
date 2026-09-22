@@ -81,6 +81,7 @@ lexopt = "0.3.2"
 async-channel = "2"
 sync_wrapper = "1"
 axum-extra = { version = "0.12.6", features = ["cookie"] }
+rumqttc = { version = "0.25.1", default-features = false }
 
 [dev-dependencies]
 http-body-util = "0.1"
