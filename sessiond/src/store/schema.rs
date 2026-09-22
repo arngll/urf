@@ -82,26 +82,7 @@ CREATE TABLE IF NOT EXISTS profiles (
     last_listed         INTEGER NOT NULL DEFAULT 0,
     last_connected      TEXT    NOT NULL DEFAULT '',
     created             TEXT    NOT NULL DEFAULT '',
-    msgs_received_p     INTEGER NOT NULL DEFAULT 0,
-    msgs_received_b     INTEGER NOT NULL DEFAULT 0,
-    msgs_received_t     INTEGER NOT NULL DEFAULT 0,
-    msgs_received_all   INTEGER NOT NULL DEFAULT 0,
-    msgs_sent_p         INTEGER NOT NULL DEFAULT 0,
-    msgs_sent_b         INTEGER NOT NULL DEFAULT 0,
-    msgs_sent_t         INTEGER NOT NULL DEFAULT 0,
-    msgs_sent_all       INTEGER NOT NULL DEFAULT 0,
-    msgs_rejected_in_p  INTEGER NOT NULL DEFAULT 0,
-    msgs_rejected_in_b  INTEGER NOT NULL DEFAULT 0,
-    msgs_rejected_in_t  INTEGER NOT NULL DEFAULT 0,
-    msgs_rejected_in_all INTEGER NOT NULL DEFAULT 0,
-    msgs_rejected_out_p INTEGER NOT NULL DEFAULT 0,
-    msgs_rejected_out_b INTEGER NOT NULL DEFAULT 0,
-    msgs_rejected_out_t INTEGER NOT NULL DEFAULT 0,
-    msgs_rejected_out_all INTEGER NOT NULL DEFAULT 0,
-    bytes_forwarded_in  INTEGER NOT NULL DEFAULT 0,
-    bytes_forwarded_out INTEGER NOT NULL DEFAULT 0,
-    connects_in         INTEGER NOT NULL DEFAULT 0,
-    connects_out        INTEGER NOT NULL DEFAULT 0
+    connects_in         INTEGER NOT NULL DEFAULT 0
 );
 ";
 

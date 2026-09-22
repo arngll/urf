@@ -134,34 +134,7 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
             at => Some(parse_db_timestamp(at)?),
         },
         created: parse_db_timestamp(&row.get::<_, String>("created")?)?,
-        msgs_received: [
-            row.get::<_, i64>("msgs_received_p")? as u32,
-            row.get::<_, i64>("msgs_received_b")? as u32,
-            row.get::<_, i64>("msgs_received_t")? as u32,
-            row.get::<_, i64>("msgs_received_all")? as u32,
-        ],
-        msgs_sent: [
-            row.get::<_, i64>("msgs_sent_p")? as u32,
-            row.get::<_, i64>("msgs_sent_b")? as u32,
-            row.get::<_, i64>("msgs_sent_t")? as u32,
-            row.get::<_, i64>("msgs_sent_all")? as u32,
-        ],
-        msgs_rejected_in: [
-            row.get::<_, i64>("msgs_rejected_in_p")? as u32,
-            row.get::<_, i64>("msgs_rejected_in_b")? as u32,
-            row.get::<_, i64>("msgs_rejected_in_t")? as u32,
-            row.get::<_, i64>("msgs_rejected_in_all")? as u32,
-        ],
-        msgs_rejected_out: [
-            row.get::<_, i64>("msgs_rejected_out_p")? as u32,
-            row.get::<_, i64>("msgs_rejected_out_b")? as u32,
-            row.get::<_, i64>("msgs_rejected_out_t")? as u32,
-            row.get::<_, i64>("msgs_rejected_out_all")? as u32,
-        ],
-        bytes_forwarded_in: row.get::<_, i64>("bytes_forwarded_in")? as u64,
-        bytes_forwarded_out: row.get::<_, i64>("bytes_forwarded_out")? as u64,
         connects_in: row.get::<_, i64>("connects_in")? as u32,
-        connects_out: row.get::<_, i64>("connects_out")? as u32,
     })
 }
 
@@ -189,40 +162,15 @@ fn upsert_profile(conn: &Connection, p: &user::Profile) -> Result<(), StoreError
     conn.execute(
         "INSERT INTO profiles (\
             call, name, homebbs, qth, zip, expert, page_len, \
-            last_listed, last_connected, created, \
-            msgs_received_p, msgs_received_b, msgs_received_t, msgs_received_all, \
-            msgs_sent_p, msgs_sent_b, msgs_sent_t, msgs_sent_all, \
-            msgs_rejected_in_p, msgs_rejected_in_b, msgs_rejected_in_t, msgs_rejected_in_all, \
-            msgs_rejected_out_p, msgs_rejected_out_b, msgs_rejected_out_t, msgs_rejected_out_all, \
-            bytes_forwarded_in, bytes_forwarded_out, connects_in, connects_out\
+            last_listed, last_connected, created, connects_in\
         ) VALUES (\
-            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
-            ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, \
-            ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, \
-            ?28, ?29, ?30\
+            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11\
         ) ON CONFLICT(call) DO UPDATE SET \
             name = excluded.name, homebbs = excluded.homebbs, qth = excluded.qth, \
             zip = excluded.zip, \
             expert = excluded.expert, page_len = excluded.page_len, \
             last_listed = excluded.last_listed, last_connected = excluded.last_connected, \
-            created = excluded.created, \
-            msgs_received_p = excluded.msgs_received_p, \
-            msgs_received_b = excluded.msgs_received_b, \
-            msgs_received_t = excluded.msgs_received_t, \
-            msgs_received_all = excluded.msgs_received_all, \
-            msgs_sent_p = excluded.msgs_sent_p, msgs_sent_b = excluded.msgs_sent_b, \
-            msgs_sent_t = excluded.msgs_sent_t, msgs_sent_all = excluded.msgs_sent_all, \
-            msgs_rejected_in_p = excluded.msgs_rejected_in_p, \
-            msgs_rejected_in_b = excluded.msgs_rejected_in_b, \
-            msgs_rejected_in_t = excluded.msgs_rejected_in_t, \
-            msgs_rejected_in_all = excluded.msgs_rejected_in_all, \
-            msgs_rejected_out_p = excluded.msgs_rejected_out_p, \
-            msgs_rejected_out_b = excluded.msgs_rejected_out_b, \
-            msgs_rejected_out_t = excluded.msgs_rejected_out_t, \
-            msgs_rejected_out_all = excluded.msgs_rejected_out_all, \
-            bytes_forwarded_in = excluded.bytes_forwarded_in, \
-            bytes_forwarded_out = excluded.bytes_forwarded_out, \
-            connects_in = excluded.connects_in, connects_out = excluded.connects_out",
+            created = excluded.created, connects_in = excluded.connects_in",
         params![
             p.call.as_str(),
             p.name,
@@ -234,26 +182,7 @@ fn upsert_profile(conn: &Connection, p: &user::Profile) -> Result<(), StoreError
             p.last_listed as i64,
             p.last_connected.map_or_else(String::new, |at| at.to_string()),
             p.created.to_string(),
-            p.msgs_received[0] as i64,
-            p.msgs_received[1] as i64,
-            p.msgs_received[2] as i64,
-            p.msgs_received[3] as i64,
-            p.msgs_sent[0] as i64,
-            p.msgs_sent[1] as i64,
-            p.msgs_sent[2] as i64,
-            p.msgs_sent[3] as i64,
-            p.msgs_rejected_in[0] as i64,
-            p.msgs_rejected_in[1] as i64,
-            p.msgs_rejected_in[2] as i64,
-            p.msgs_rejected_in[3] as i64,
-            p.msgs_rejected_out[0] as i64,
-            p.msgs_rejected_out[1] as i64,
-            p.msgs_rejected_out[2] as i64,
-            p.msgs_rejected_out[3] as i64,
-            p.bytes_forwarded_in as i64,
-            p.bytes_forwarded_out as i64,
             p.connects_in as i64,
-            p.connects_out as i64,
         ],
     )?;
     Ok(())
@@ -437,21 +366,4 @@ mod tests {
     }
 
     // ── put preserves counters ───────────────────────────────
-
-    #[test]
-    fn put_preserves_msg_counters() {
-        let store = open_memory();
-        let mut profile = store.get_or_create(&who("N7LEM"), now()).unwrap();
-        profile.msgs_received = [10, 20, 30, 60];
-        profile.msgs_sent = [5, 10, 15, 30];
-        profile.bytes_forwarded_in = 1024;
-        profile.bytes_forwarded_out = 2048;
-        store.put(profile).unwrap();
-
-        let loaded = store.get(&who("N7LEM")).unwrap().unwrap();
-        assert_eq!(loaded.msgs_received, [10, 20, 30, 60]);
-        assert_eq!(loaded.msgs_sent, [5, 10, 15, 30]);
-        assert_eq!(loaded.bytes_forwarded_in, 1024);
-        assert_eq!(loaded.bytes_forwarded_out, 2048);
-    }
 }

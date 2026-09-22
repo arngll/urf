@@ -9,7 +9,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::types::{message, station};
+use crate::types::station;
 
 /// A user profile stored in the profile database.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,30 +35,9 @@ pub struct Profile {
     pub last_connected: Option<Timestamp>,
     /// Account creation time.
     pub created: Timestamp,
-    /// Messages received counts indexed by message type ordinal (P=0, B=1, T=2, All=3).
-    #[serde(default)]
-    pub msgs_received: [u32; 4],
-    /// Messages sent counts indexed by message type ordinal.
-    #[serde(default)]
-    pub msgs_sent: [u32; 4],
-    /// Messages rejected inbound counts.
-    #[serde(default)]
-    pub msgs_rejected_in: [u32; 4],
-    /// Messages rejected outbound counts.
-    #[serde(default)]
-    pub msgs_rejected_out: [u32; 4],
-    /// Bytes forwarded inbound.
-    #[serde(default)]
-    pub bytes_forwarded_in: u64,
-    /// Bytes forwarded outbound.
-    #[serde(default)]
-    pub bytes_forwarded_out: u64,
     /// Inbound connection count.
     #[serde(default)]
     pub connects_in: u32,
-    /// Outbound connection count.
-    #[serde(default)]
-    pub connects_out: u32,
 }
 
 impl Profile {
@@ -82,42 +61,7 @@ impl Profile {
             last_listed: 0,
             last_connected: None,
             created: now,
-            msgs_received: [0; 4],
-            msgs_sent: [0; 4],
-            msgs_rejected_in: [0; 4],
-            msgs_rejected_out: [0; 4],
-            bytes_forwarded_in: 0,
-            bytes_forwarded_out: 0,
             connects_in: 0,
-            connects_out: 0,
-        }
-    }
-
-    /// Increment a message statistic counter.
-    pub fn increment_stat(&mut self, counter: &str, msg_type: message::Type) {
-        let idx = match msg_type {
-            message::Type::Personal => 0,
-            message::Type::Bulletin => 1,
-            message::Type::Traffic => 2,
-        };
-        match counter {
-            "received" => {
-                self.msgs_received[idx] = self.msgs_received[idx].saturating_add(1);
-                self.msgs_received[3] = self.msgs_received[3].saturating_add(1);
-            }
-            "sent" => {
-                self.msgs_sent[idx] = self.msgs_sent[idx].saturating_add(1);
-                self.msgs_sent[3] = self.msgs_sent[3].saturating_add(1);
-            }
-            "rejected_in" => {
-                self.msgs_rejected_in[idx] = self.msgs_rejected_in[idx].saturating_add(1);
-                self.msgs_rejected_in[3] = self.msgs_rejected_in[3].saturating_add(1);
-            }
-            "rejected_out" => {
-                self.msgs_rejected_out[idx] = self.msgs_rejected_out[idx].saturating_add(1);
-                self.msgs_rejected_out[3] = self.msgs_rejected_out[3].saturating_add(1);
-            }
-            _ => {}
         }
     }
 }
@@ -165,14 +109,5 @@ mod tests {
         assert_eq!(p2.name, "Test User");
         assert_eq!(p2.homebbs, "VK2RZA.NSW.AUS.OC");
         assert!(p2.expert);
-    }
-
-    #[test]
-    fn increment_stat_counts_the_type_and_the_total() {
-        let mut p = Profile::new(&who("N7LEM"), Timestamp::UNIX_EPOCH);
-        p.increment_stat("received", message::Type::Bulletin);
-        p.increment_stat("received", message::Type::Personal);
-        assert_eq!(p.msgs_received, [1, 1, 0, 2]);
-        assert_eq!(p.msgs_sent, [0; 4]);
     }
 }
