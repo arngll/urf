@@ -13,7 +13,8 @@ pub const ERR_INVALID_HANDLE: u32 = 3;
 pub const ERR_NO_RESOURCE: u32 = 5;
 pub const ERR_BAD_PARAMETER: u32 = 6;
 pub const ERR_ALREADY_OPEN: u32 = 9;
-pub const ERR_UNAUTHORISED: u32 = 14;
+
+pub const CONNECTED: u32 = 2;
 
 // --- Requests ---
 
@@ -23,17 +24,11 @@ pub enum RhpRequest {
     Open {
         id: u32,
         #[serde(default)]
-        pfam: u32,
-        #[serde(default)]
-        mode: u32,
-        #[serde(default)]
         port: u32,
         #[serde(default)]
         local: String,
         #[serde(default)]
         remote: String,
-        #[serde(default)]
-        flags: u32,
     },
     Send {
         id: u32,
@@ -211,7 +206,7 @@ mod tests {
 
     #[test]
     fn serialize_status() {
-        let resp = RhpResponse::Status { seqno: 1, handle: 42, flags: 2 };
+        let resp = RhpResponse::Status { seqno: 1, handle: 42, flags: CONNECTED };
         let json = serde_json::to_string(&resp).unwrap();
         assert!(json.contains("\"status\""));
         assert!(json.contains("\"flags\":2"));
@@ -248,10 +243,10 @@ mod tests {
         let json = r#"{"type":"open","id":5,"remote":"TEST"}"#;
         let req: RhpRequest = serde_json::from_str(json).unwrap();
         match req {
-            RhpRequest::Open { id, remote, pfam, .. } => {
+            RhpRequest::Open { id, remote, port, .. } => {
                 assert_eq!(id, 5);
                 assert_eq!(remote, "TEST");
-                assert_eq!(pfam, 0); // default
+                assert_eq!(port, 0); // default
             }
             _ => panic!("wrong variant"),
         }

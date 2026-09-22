@@ -5,13 +5,14 @@
 //! Runs on the existing axum HTTP server at `/rhp`.
 
 use axum::extract::ws::{Message, WebSocket};
-use tokio::time::{Duration, interval};
+use tokio_stream::wrappers::ReceiverStream;
+use tokio_stream::{StreamExt, StreamMap};
 
 use crate::core::sessions::SessionEvent;
 use std::sync::Arc;
 
-use crate::core::transport::Connector;
-use crate::types::station;
+use crate::core::transport::{Connector, Endpoint, spawn_event_shim};
+use crate::types::{port, station};
 
 use super::session::RhpConnection;
 use super::types::*;
@@ -26,102 +27,39 @@ pub async fn handle_rhp_connection(
     node_id: station::Id,
 ) {
     let mut conn = RhpConnection::new();
-    let mut poll_interval = interval(Duration::from_millis(100));
+    let mut events: StreamMap<u32, ReceiverStream<SessionEvent>> = StreamMap::new();
 
     loop {
-        tokio::select! {
-            // Incoming WebSocket messages
-            msg = ws.recv() => {
-                match msg {
-                    Some(Ok(Message::Text(text))) => {
-                        let responses = process_ws_message(&text, &mut conn, connector.as_ref(), &node_id).await;
-                        for resp in responses {
-                            let json = match serde_json::to_string(&resp) {
-                                Ok(j) => j,
-                                Err(e) => {
-                                    log::warn!("RHP: serialize error: {e}");
-                                    continue;
-                                }
-                            };
-                            if ws.send(Message::Text(json.into())).await.is_err() {
-                                return;
-                            }
-                        }
-                    }
-                    Some(Ok(Message::Close(_))) | None => {
-                        // Disconnect all active sessions
-                        conn.disconnect_all();
-                        return;
-                    }
-                    Some(Ok(_)) => {} // Ping/Pong/Binary ignored
-                    Some(Err(e)) => {
-                        log::debug!("RHP: ws error: {e}");
-                        return;
-                    }
+        let responses = tokio::select! {
+            msg = ws.recv() => match msg {
+                Some(Ok(Message::Text(text))) => {
+                    process_ws_message(&text, &mut conn, &mut events, connector.as_ref(), &node_id)
+                        .await
                 }
+                Some(Ok(Message::Close(_))) | None => {
+                    conn.disconnect_all();
+                    return;
+                }
+                Some(Ok(Message::Binary(_) | Message::Ping(_) | Message::Pong(_))) => Vec::new(),
+                Some(Err(e)) => {
+                    log::debug!("RHP: ws error: {e}");
+                    return;
+                }
+            },
+            Some((handle, event)) = events.next(), if !events.is_empty() => {
+                conn.event(handle, event)
             }
-
-            // Poll active session events
-            _ = poll_interval.tick() => {
-                let mut responses = Vec::new();
-                let handles: Vec<u32> = conn.handles();
-
-                for h in handles {
-                    if let Some(session) = conn.get_session_mut(h) {
-                        loop {
-                            match session.event_rx.try_recv() {
-                                Ok(SessionEvent::Connected) => {
-                                    session.connected = true;
-                                    session.seqno += 1;
-                                    responses.push(RhpResponse::Status {
-                                        seqno: session.seqno,
-                                        handle: h,
-                                        flags: 2, // connected
-                                    });
-                                }
-                                Ok(SessionEvent::Data(data)) => {
-                                    session.seqno += 1;
-                                    // Base64 is not used — raw text
-                                    let text = String::from_utf8_lossy(&data).to_string();
-                                    responses.push(RhpResponse::Recv {
-                                        seqno: session.seqno,
-                                        handle: h,
-                                        data: text,
-                                    });
-                                }
-                                Ok(SessionEvent::Reset(reset)) => {
-                                    log::info!("RHP handle {h}: link reset {reset}");
-                                }
-                                Ok(SessionEvent::Disconnected(_)) => {
-                                    session.seqno += 1;
-                                    responses.push(RhpResponse::Close {
-                                        seqno: session.seqno,
-                                        handle: h,
-                                    });
-                                }
-                                Err(_) => break,
-                            }
-                        }
-                    }
+        };
+        for resp in responses {
+            let json = match serde_json::to_string(&resp) {
+                Ok(j) => j,
+                Err(e) => {
+                    log::warn!("RHP: serialize error: {e}");
+                    continue;
                 }
-
-                // Remove disconnected sessions
-                let to_remove: Vec<u32> = conn.handles().into_iter().filter(|h| {
-                    responses.iter().any(|r| matches!(r, RhpResponse::Close { handle, .. } if handle == h))
-                }).collect();
-                for h in to_remove {
-                    conn.remove_session(h);
-                }
-
-                for resp in responses {
-                    let json = match serde_json::to_string(&resp) {
-                        Ok(j) => j,
-                        Err(_) => continue,
-                    };
-                    if ws.send(Message::Text(json.into())).await.is_err() {
-                        return;
-                    }
-                }
+            };
+            if ws.send(Message::Text(json.into())).await.is_err() {
+                return;
             }
         }
     }
@@ -131,6 +69,7 @@ pub async fn handle_rhp_connection(
 async fn process_ws_message(
     text: &str,
     conn: &mut RhpConnection,
+    events: &mut StreamMap<u32, ReceiverStream<SessionEvent>>,
     connector: &dyn Connector,
     node_id: &station::Id,
 ) -> Vec<RhpResponse> {
@@ -143,35 +82,54 @@ async fn process_ws_message(
     };
 
     match req {
-        RhpRequest::Open { id, local, remote, .. } => {
+        RhpRequest::Open { id, port, local, remote } => {
             let local = if local.is_empty() {
                 node_id.clone()
             } else {
                 match station::Id::parse(&local) {
                     Ok(id) => id,
                     Err(e) => {
-                        return vec![RhpResponse::open_err(id, ERR_NO_RESOURCE, &e.to_string())];
+                        return vec![RhpResponse::open_err(id, ERR_BAD_PARAMETER, &e.to_string())];
                     }
                 }
             };
-            let remote_id = match station::Id::parse(&remote) {
+            let remote = match station::Id::parse(&remote) {
                 Ok(id) => id,
                 Err(e) => {
-                    return vec![RhpResponse::open_err(id, ERR_NO_RESOURCE, &e.to_string())];
+                    return vec![RhpResponse::open_err(id, ERR_BAD_PARAMETER, &e.to_string())];
                 }
             };
+            if conn.is_open(&local, &remote) {
+                return vec![RhpResponse::open_err(
+                    id,
+                    ERR_ALREADY_OPEN,
+                    &format!("{local} to {remote} is already open"),
+                )];
+            }
+            let endpoint = match u16::try_from(port).ok().and_then(port::Num::new) {
+                None => Endpoint::Netrom { dst: remote.clone(), user: local.clone() },
+                Some(num) => match connector.ports().get(&num) {
+                    Some(offered) => Endpoint::Ax25 {
+                        port: Some(offered.name.clone()),
+                        dst: remote.clone(),
+                        via: Vec::new(),
+                        src: local.clone(),
+                    },
+                    None => {
+                        return vec![RhpResponse::open_err(
+                            id,
+                            ERR_BAD_PARAMETER,
+                            &format!("no port {port}"),
+                        )];
+                    }
+                },
+            };
 
-            match connector
-                .connect(crate::core::transport::Endpoint::Netrom {
-                    dst: remote_id.clone(),
-                    user: local.clone(),
-                })
-                .await
-            {
+            match connector.connect(endpoint).await {
                 Ok(established) => {
                     let (sender, reader) = established.circuit.split();
-                    let event_rx = crate::core::transport::spawn_event_shim(reader);
-                    let h = conn.open_session(sender, event_rx, local, remote_id);
+                    let h = conn.open_session(sender, local, remote);
+                    events.insert(h, ReceiverStream::new(spawn_event_shim(reader)));
                     vec![RhpResponse::open_ok(id, h)]
                 }
                 Err(e) => {
@@ -201,6 +159,7 @@ async fn process_ws_message(
         }
 
         RhpRequest::Close { id, handle: h } => {
+            events.remove(&h);
             if let Some(session) = conn.remove_session(h) {
                 session.sender.disconnect();
                 vec![RhpResponse::close_ok(id, h)]
@@ -214,7 +173,7 @@ async fn process_ws_message(
                 vec![RhpResponse::Status {
                     seqno: session.seqno,
                     handle: h,
-                    flags: if session.connected { 2 } else { 0 },
+                    flags: if session.connected { CONNECTED } else { 0 },
                 }]
             } else {
                 vec![RhpResponse::Status { seqno: 0, handle: h, flags: 0 }]

@@ -4,17 +4,15 @@
 
 use std::collections::HashMap;
 
-use tokio::sync::mpsc;
-
 use crate::core::sessions::SessionEvent;
 use crate::protocol::transport::Sender;
 use crate::types::station;
 
+use super::types::{CONNECTED, RhpResponse};
+
 /// State of an individual RHP session.
 pub struct RhpSession {
-    pub handle: u32,
     pub sender: Sender,
-    pub event_rx: mpsc::Receiver<SessionEvent>,
     pub local: station::Id,
     pub remote: station::Id,
     pub connected: bool,
@@ -33,31 +31,22 @@ impl RhpConnection {
     }
 
     /// Allocate a new session handle and register the session.
-    pub fn open_session(
-        &mut self,
-        sender: Sender,
-        event_rx: mpsc::Receiver<SessionEvent>,
-        local: station::Id,
-        remote: station::Id,
-    ) -> u32 {
+    pub fn open_session(&mut self, sender: Sender, local: station::Id, remote: station::Id) -> u32 {
         let handle = self.next_handle;
         self.next_handle += 1;
 
-        self.sessions.insert(
-            handle,
-            RhpSession { handle, sender, event_rx, local, remote, connected: false, seqno: 0 },
-        );
+        self.sessions
+            .insert(handle, RhpSession { sender, local, remote, connected: false, seqno: 0 });
         handle
+    }
+
+    pub fn is_open(&self, local: &station::Id, remote: &station::Id) -> bool {
+        self.sessions.values().any(|s| s.local == *local && s.remote == *remote)
     }
 
     /// Look up a session by handle.
     pub fn get_session(&self, handle: u32) -> Option<&RhpSession> {
         self.sessions.get(&handle)
-    }
-
-    /// Look up a session by handle (mutable).
-    pub fn get_session_mut(&mut self, handle: u32) -> Option<&mut RhpSession> {
-        self.sessions.get_mut(&handle)
     }
 
     /// Remove a session by handle.
@@ -70,7 +59,33 @@ impl RhpConnection {
         self.sessions.keys().copied().collect()
     }
 
-    /// Get all session keys (for disconnect-all on WS close).
+    pub fn event(&mut self, handle: u32, event: SessionEvent) -> Vec<RhpResponse> {
+        let Some(session) = self.sessions.get_mut(&handle) else {
+            return Vec::new();
+        };
+        match event {
+            SessionEvent::Connected => {
+                session.connected = true;
+                session.seqno += 1;
+                vec![RhpResponse::Status { seqno: session.seqno, handle, flags: CONNECTED }]
+            }
+            SessionEvent::Data(data) => {
+                session.seqno += 1;
+                let data = String::from_utf8_lossy(&data).into_owned();
+                vec![RhpResponse::Recv { seqno: session.seqno, handle, data }]
+            }
+            SessionEvent::Reset(reset) => {
+                log::info!("RHP handle {handle}: link reset {reset}");
+                Vec::new()
+            }
+            SessionEvent::Disconnected(_) => {
+                let seqno = session.seqno + 1;
+                self.sessions.remove(&handle);
+                vec![RhpResponse::Close { seqno, handle }]
+            }
+        }
+    }
+
     /// Disconnect every active session's circuit.
     pub fn disconnect_all(&self) {
         for s in self.sessions.values() {
@@ -88,10 +103,7 @@ impl Default for RhpConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn make_event_rx() -> (mpsc::Sender<SessionEvent>, mpsc::Receiver<SessionEvent>) {
-        mpsc::channel(8)
-    }
+    use crate::protocol::transport::Close;
 
     fn dummy_sender() -> Sender {
         let (near, _far) = crate::protocol::transport::pair(1);
@@ -105,35 +117,34 @@ mod tests {
     #[test]
     fn open_session_allocates_handles() {
         let mut conn = RhpConnection::new();
-        let (_, rx1) = make_event_rx();
-        let (_, rx2) = make_event_rx();
 
-        let h1 = conn.open_session(dummy_sender(), rx1, id("N7LEM"), id("W1AW"));
-        let h2 = conn.open_session(dummy_sender(), rx2, id("N7LEM"), id("VK2DOT"));
+        let h1 = conn.open_session(dummy_sender(), id("N7LEM"), id("W1AW"));
+        let h2 = conn.open_session(dummy_sender(), id("N7LEM"), id("VK2DOT"));
 
         assert_eq!(h1, 1);
         assert_eq!(h2, 2);
         let mut handles = conn.handles();
         handles.sort_unstable();
         assert_eq!(handles, [1, 2]);
+        assert!(conn.is_open(&id("N7LEM"), &id("W1AW")));
+        assert!(!conn.is_open(&id("N7LEM"), &id("K1ABC")));
     }
 
     #[test]
     fn get_session() {
         let mut conn = RhpConnection::new();
-        let (_, rx) = make_event_rx();
-        let h = conn.open_session(dummy_sender(), rx, id("N7LEM"), id("W1AW"));
+        let h = conn.open_session(dummy_sender(), id("N7LEM"), id("W1AW"));
 
         let session = conn.get_session(h).unwrap();
-        assert!(session.remote.to_string() == "W1AW");
+        assert_eq!(session.remote, id("W1AW"));
         assert!(!session.connected);
+        assert_eq!(session.seqno, 0);
     }
 
     #[test]
     fn remove_session() {
         let mut conn = RhpConnection::new();
-        let (_, rx) = make_event_rx();
-        let h = conn.open_session(dummy_sender(), rx, id("N7LEM"), id("W1AW"));
+        let h = conn.open_session(dummy_sender(), id("N7LEM"), id("W1AW"));
 
         assert!(conn.remove_session(h).is_some());
         assert!(conn.get_session(h).is_none());
@@ -144,44 +155,31 @@ mod tests {
     fn unknown_handle_returns_none() {
         let conn = RhpConnection::new();
         assert!(conn.get_session(999).is_none());
+        assert_eq!(conn.handles(), Vec::<u32>::new());
     }
 
     #[test]
-    fn all_session_keys() {
+    fn the_sessions_events_become_numbered_replies_and_a_disconnect_ends_it() {
         let mut conn = RhpConnection::new();
-        let (_, rx1) = make_event_rx();
-        let (_, rx2) = make_event_rx();
+        let h = conn.open_session(dummy_sender(), id("N7LEM"), id("W1AW"));
 
-        conn.open_session(dummy_sender(), rx1, id("A"), id("B"));
-        conn.open_session(dummy_sender(), rx2, id("C"), id("D"));
-
-        assert_eq!(conn.handles().len(), 2);
-    }
-
-    #[test]
-    fn handles_list() {
-        let mut conn = RhpConnection::new();
-        let (_, rx) = make_event_rx();
-        conn.open_session(dummy_sender(), rx, id("A"), id("B"));
-
-        let handles = conn.handles();
-        assert_eq!(handles, vec![1]);
-    }
-
-    #[test]
-    fn seqno_starts_zero() {
-        let mut conn = RhpConnection::new();
-        let (_, rx) = make_event_rx();
-        let h = conn.open_session(dummy_sender(), rx, id("A"), id("B"));
-        assert_eq!(conn.get_session(h).unwrap().seqno, 0);
-    }
-
-    #[test]
-    fn mark_connected() {
-        let mut conn = RhpConnection::new();
-        let (_, rx) = make_event_rx();
-        let h = conn.open_session(dummy_sender(), rx, id("A"), id("B"));
-        conn.get_session_mut(h).unwrap().connected = true;
+        assert!(matches!(
+            conn.event(h, SessionEvent::Connected).as_slice(),
+            [RhpResponse::Status { seqno: 1, handle, flags: CONNECTED }] if *handle == h
+        ));
         assert!(conn.get_session(h).unwrap().connected);
+        assert!(matches!(
+            conn.event(h, SessionEvent::Data(bytes::Bytes::from_static(b"hi\r"))).as_slice(),
+            [RhpResponse::Recv { seqno: 2, handle, data }] if *handle == h && data == "hi\r"
+        ));
+        assert!(matches!(
+            conn.event(h, SessionEvent::Disconnected(Close::normal())).as_slice(),
+            [RhpResponse::Close { seqno: 3, handle }] if *handle == h
+        ));
+        assert!(conn.get_session(h).is_none());
+        assert!(
+            conn.event(h, SessionEvent::Connected).is_empty(),
+            "an event for a handle no longer open says nothing"
+        );
     }
 }
