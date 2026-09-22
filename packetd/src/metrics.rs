@@ -6,11 +6,14 @@
 //!
 //! Mirrors the pattern used by timberwolf's metrics module.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result};
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Meter, UpDownCounter};
+use protocol::ax25::state::TimerId;
+
+use crate::port::Name;
 
 /// Global metrics handle, initialized once at startup.
 static METRICS: OnceLock<Metrics> = OnceLock::new();
@@ -111,23 +114,23 @@ fn count(counter: &Counter<u64>, attrs: &[KeyValue]) {
     counter.add(1, attrs);
 }
 
+/// The port a frame or a link is counted under: a reference to the
+/// name, not a copy of it.
+fn labeled(port: &Name) -> KeyValue {
+    KeyValue::new("port", port.shared())
+}
+
 /// Record a received frame.
-pub(crate) fn record_frame_received(port: &str) {
+pub(crate) fn record_frame_received(port: &Name) {
     if let Some(m) = METRICS.get() {
-        count(
-            &m.frames_received,
-            &[KeyValue::new("port", port.to_string())],
-        );
+        count(&m.frames_received, &[labeled(port)]);
     }
 }
 
 /// Record a transmitted frame.
-pub(crate) fn record_frame_transmitted(port: &str) {
+pub(crate) fn record_frame_transmitted(port: &Name) {
     if let Some(m) = METRICS.get() {
-        count(
-            &m.frames_transmitted,
-            &[KeyValue::new("port", port.to_string())],
-        );
+        count(&m.frames_transmitted, &[labeled(port)]);
     }
 }
 
@@ -139,18 +142,18 @@ pub(crate) fn record_frame_dropped(reason: &'static str) {
 }
 
 /// Record a new link creation.
-pub(crate) fn record_link_created(port: &str) {
+pub(crate) fn record_link_created(port: &Name) {
     if let Some(m) = METRICS.get() {
-        let attrs = [KeyValue::new("port", port.to_string())];
+        let attrs = [labeled(port)];
         count(&m.links_created, &attrs);
         m.links_active.add(1, &attrs);
     }
 }
 
 /// Record a link teardown.
-pub(crate) fn record_link_torn_down(port: &str) {
+pub(crate) fn record_link_torn_down(port: &Name) {
     if let Some(m) = METRICS.get() {
-        let attrs = [KeyValue::new("port", port.to_string())];
+        let attrs = [labeled(port)];
         count(&m.links_torn_down, &attrs);
         m.links_active.add(-1, &attrs);
     }
@@ -166,24 +169,21 @@ pub(crate) fn record_modem_connected(modem: &str, up: bool) {
 }
 
 /// Record how many frames wait for a port's thread on `channel`.
-pub(crate) fn record_port_queue_depth(channel: &str, depth: usize) {
+pub(crate) fn record_port_queue_depth(channel: &Arc<str>, depth: usize) {
     if let Some(m) = METRICS.get() {
         m.port_queue_depth.record(
             depth as u64,
-            &[KeyValue::new("channel", channel.to_string())],
+            &[KeyValue::new("channel", Arc::clone(channel))],
         );
     }
 }
 
 /// Record a timer fire.
-pub(crate) fn record_timer_fire(port: &str, timer: &str) {
+pub(crate) fn record_timer_fire(port: &Name, timer: TimerId) {
     if let Some(m) = METRICS.get() {
         count(
             &m.timer_fires,
-            &[
-                KeyValue::new("port", port.to_string()),
-                KeyValue::new("timer", timer.to_string()),
-            ],
+            &[labeled(port), KeyValue::new("timer", timer.name())],
         );
     }
 }

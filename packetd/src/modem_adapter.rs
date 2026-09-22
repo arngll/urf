@@ -6,6 +6,7 @@
 //! cancels them.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use backoff::backoff::Backoff as _;
@@ -137,7 +138,7 @@ pub(crate) fn specs(config: &crate::config::Config) -> Vec<ModemSpec> {
 /// Looks up `frame.channel` in `senders`. If no port matches, logs a
 /// warning and drops the frame. If the channel is full, logs a warning
 /// and drops the frame (backpressure).
-pub(crate) fn demux_frame(senders: &HashMap<String, Sender<modem::Frame>>, frame: modem::Frame) {
+pub(crate) fn demux_frame(senders: &HashMap<Arc<str>, Sender<modem::Frame>>, frame: modem::Frame) {
     if frame.payload.len() > MAX_RAW_FRAME_SIZE {
         crate::metrics::record_frame_dropped("oversized");
         warn!(
@@ -148,14 +149,13 @@ pub(crate) fn demux_frame(senders: &HashMap<String, Sender<modem::Frame>>, frame
         );
         return;
     }
-    match senders.get(&frame.channel) {
-        Some(tx) => {
-            let channel = frame.channel.clone();
+    match senders.get_key_value(frame.channel.as_str()) {
+        Some((channel, tx)) => {
             if let Err(e) = tx.try_send(frame) {
                 crate::metrics::record_frame_dropped("backpressure");
                 warn!(error = %e, "demux: port channel full or disconnected, dropping frame");
             }
-            crate::metrics::record_port_queue_depth(&channel, tx.len());
+            crate::metrics::record_port_queue_depth(channel, tx.len());
         }
         None => {
             crate::metrics::record_frame_dropped("unknown_channel");
@@ -246,14 +246,14 @@ fn connect(
     // inbound: modem → port (receive path)
     // outbound: port → modem (transmit path)
     let mut port_handles = HashMap::new();
-    let mut demux_senders: HashMap<String, Sender<modem::Frame>> = HashMap::new();
+    let mut demux_senders: HashMap<Arc<str>, Sender<modem::Frame>> = HashMap::new();
 
     for spec in &modem.ports {
         let (in_tx, in_rx) = crossbeam_channel::bounded(CHANNEL_CAPACITY);
         let (out_tx, out_rx) = tokio::sync::mpsc::channel::<TransmitRequest>(CHANNEL_CAPACITY);
         let (dcd_tx, dcd_rx) = crossbeam_channel::bounded(16);
 
-        demux_senders.insert(spec.channel.clone(), in_tx);
+        demux_senders.insert(Arc::from(spec.channel.as_str()), in_tx);
 
         // Spawn a transmit task for this port.
         let channel_name = spec.channel.clone();
@@ -300,7 +300,7 @@ fn connect(
 async fn receive_loop(
     modem: &str,
     mut client: modem::modem_client::ModemClient<tonic::transport::Channel>,
-    senders: HashMap<String, Sender<modem::Frame>>,
+    senders: HashMap<Arc<str>, Sender<modem::Frame>>,
     up: tokio::sync::watch::Sender<bool>,
 ) {
     let mut backoff = retrying(Duration::from_secs(30));
@@ -517,8 +517,8 @@ mod tests {
         let (tx_a, rx_a) = crossbeam_channel::bounded(4);
         let (tx_b, rx_b) = crossbeam_channel::bounded(4);
         let mut senders = HashMap::new();
-        senders.insert("2m".to_owned(), tx_a);
-        senders.insert("70cm".to_owned(), tx_b);
+        senders.insert(Arc::from("2m"), tx_a);
+        senders.insert(Arc::from("70cm"), tx_b);
 
         let frame_a = modem::Frame {
             channel: "2m".into(),
@@ -547,7 +547,7 @@ mod tests {
     fn demux_drops_frame_when_channel_full() {
         let (tx, rx) = crossbeam_channel::bounded(1);
         let mut senders = HashMap::new();
-        senders.insert("2m".to_owned(), tx);
+        senders.insert(Arc::from("2m"), tx);
 
         // Fill the channel.
         let frame1 = modem::Frame {
@@ -573,7 +573,7 @@ mod tests {
     fn demux_drops_frame_when_receiver_disconnected() {
         let (tx, rx) = crossbeam_channel::bounded(4);
         let mut senders = HashMap::new();
-        senders.insert("2m".to_owned(), tx);
+        senders.insert(Arc::from("2m"), tx);
 
         // Drop the receiver to simulate disconnect.
         drop(rx);
@@ -592,7 +592,7 @@ mod tests {
     fn demux_drops_oversized_frame() {
         let (tx, rx) = crossbeam_channel::bounded(4);
         let mut senders = HashMap::new();
-        senders.insert("2m".to_owned(), tx);
+        senders.insert(Arc::from("2m"), tx);
 
         let frame = modem::Frame {
             channel: "2m".into(),
@@ -608,7 +608,7 @@ mod tests {
     fn demux_accepts_max_size_frame() {
         let (tx, rx) = crossbeam_channel::bounded(4);
         let mut senders = HashMap::new();
-        senders.insert("2m".to_owned(), tx);
+        senders.insert(Arc::from("2m"), tx);
 
         let frame = modem::Frame {
             channel: "2m".into(),

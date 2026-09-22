@@ -702,7 +702,7 @@ impl Handle {
         self.shared
             .ports
             .get(&id)
-            .map_or_else(String::new, |mac| mac.name().to_owned())
+            .map_or_else(String::new, |mac| mac.name().to_string())
     }
 
     /// The port a name stands for, of those this engine offers.
@@ -1492,7 +1492,8 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
     // get full Handles built from the sender.  After Shutdown the
     // sender is dropped so the channel closes once link threads exit.
     let (mgmt, tx) = handle.into_management();
-    let mut threads: BTreeMap<LinkKey, (String, std::thread::JoinHandle<()>)> = BTreeMap::new();
+    let mut threads: BTreeMap<LinkKey, (crate::port::Name, std::thread::JoinHandle<()>)> =
+        BTreeMap::new();
 
     while let Ok(cmd) = rx.recv() {
         match cmd {
@@ -1507,8 +1508,8 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
                 let port_name = mgmt
                     .ports
                     .get(&port_id)
-                    .map(|m| m.name().to_owned())
-                    .unwrap_or_else(|| format!("port-{port_id}"));
+                    .map(|m| m.name().clone())
+                    .unwrap_or_else(|| crate::port::Name::from(format!("port-{port_id}")));
                 let switch = mgmt.link_handle(&tx);
                 let thread_name = format!("link-{}-{}", key.0, key.1);
                 let spawn_name = port_name.clone();
@@ -1566,7 +1567,7 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
             Command::ModemReconnected { modem, ports } => {
                 let affected: Vec<LinkKey> = threads
                     .iter()
-                    .filter(|(_, (port_name, _))| ports.contains(port_name))
+                    .filter(|(_, (port_name, _))| ports.iter().any(|p| p == &**port_name))
                     .map(|(key, _)| *key)
                     .collect();
                 tracing::info!(

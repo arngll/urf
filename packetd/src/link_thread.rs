@@ -43,7 +43,7 @@ pub(crate) struct LinkThread {
     /// Port identifier for transmit routing through the switch.
     port_id: crate::port::Id,
     /// Port name cached at construction to avoid Arc lookup on every log.
-    port_name: String,
+    port_name: crate::port::Name,
     /// AX.25 link state machine.
     link: Link,
     /// Link context (params, RTT estimator, version override).
@@ -136,7 +136,7 @@ impl LinkThread {
     pub(crate) fn new(
         key: LinkKey,
         port_id: crate::port::Id,
-        port_name: String,
+        port_name: crate::port::Name,
         inbox: switch::Inbox,
         link_params: LinkParams,
         switch: switch::Handle,
@@ -283,7 +283,7 @@ impl LinkThread {
 
     /// The port this link is associated with.
     #[cfg(test)]
-    pub(crate) fn port_name(&self) -> &str {
+    pub(crate) fn port_name(&self) -> &crate::port::Name {
         &self.port_name
     }
 
@@ -1389,7 +1389,7 @@ impl LinkThread {
             &[]
         };
         for timer_id in self.timers.expired(now, held) {
-            crate::metrics::record_timer_fire(&self.port_name, &timer_id.to_string());
+            crate::metrics::record_timer_fire(&self.port_name, timer_id);
             debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                 timer = %timer_id, "timer fired"

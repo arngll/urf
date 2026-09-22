@@ -49,14 +49,21 @@ pub enum TimerId {
     Lifetime,
 }
 
+impl TimerId {
+    /// The timer's name, as logs and metrics say it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::T1 => "T1",
+            Self::T2 => "T2",
+            Self::T3 => "T3",
+            Self::Lifetime => "lifetime",
+        }
+    }
+}
+
 impl fmt::Display for TimerId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::T1 => f.write_str("T1"),
-            Self::T2 => f.write_str("T2"),
-            Self::T3 => f.write_str("T3"),
-            Self::Lifetime => f.write_str("lifetime"),
-        }
+        f.write_str(self.name())
     }
 }
 

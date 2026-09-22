@@ -102,14 +102,58 @@ pub(crate) struct Description {
     pub(crate) channel: String,
 }
 
+/// A port's name, as the operator gave it and as its log lines and
+/// metrics say it.  Shared by reference count: a frame's metrics
+/// label is a clone of it, not a copy of the text.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct Name(Arc<str>);
+
+impl Name {
+    /// The name as a metrics label carries it.
+    pub(crate) fn shared(&self) -> Arc<str> {
+        Arc::clone(&self.0)
+    }
+}
+
+impl From<&str> for Name {
+    fn from(name: &str) -> Self {
+        Self(Arc::from(name))
+    }
+}
+
+impl From<String> for Name {
+    fn from(name: String) -> Self {
+        Self(Arc::from(name))
+    }
+}
+
+impl std::ops::Deref for Name {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl PartialEq<str> for Name {
+    fn eq(&self, other: &str) -> bool {
+        &*self.0 == other
+    }
+}
+
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// The port's typed face to upper layers.
 ///
 /// Holds immutable port identity, configuration, and a hidden transmit
 /// channel.  The switch holds `Arc<Mac>` per port — upper layers call
 /// methods on Mac rather than sending on channels directly.
 pub(crate) struct Mac {
-    /// Human-readable port name (from config, for logging).
-    name: String,
+    name: Name,
     /// The modem the port is on, by its name in the modem table.
     modem: String,
     /// The channel of that modem.
@@ -166,7 +210,7 @@ impl Mac {
         tx: crossbeam_channel::Sender<Bytes>,
     ) -> std::io::Result<Self> {
         Ok(Self {
-            name: config.name.clone(),
+            name: Name::from(config.name.as_str()),
             modem: config.modem.clone(),
             channel: config.channel.clone(),
             local_id: config.callsign.unwrap_or(node_id),
@@ -210,7 +254,7 @@ impl Mac {
         tx: crossbeam_channel::Sender<Bytes>,
     ) -> Self {
         Self {
-            name,
+            name: name.into(),
             modem,
             channel,
             local_id,
@@ -334,8 +378,8 @@ impl Mac {
         self.dcd.store(active, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Human-readable port name.
-    pub(crate) fn name(&self) -> &str {
+    /// The port's name.
+    pub(crate) fn name(&self) -> &Name {
         &self.name
     }
 
@@ -343,7 +387,7 @@ impl Mac {
     pub(crate) fn description(&self, id: Id) -> Description {
         Description {
             id,
-            name: self.name.clone(),
+            name: self.name.to_string(),
             station: self.local_id,
             modem: self.modem.clone(),
             channel: self.channel.clone(),
