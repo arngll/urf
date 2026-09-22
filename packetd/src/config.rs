@@ -713,13 +713,8 @@ fn kill_timeout(node: &kdl::KdlNode, parent: &str) -> Result<Option<Duration>, C
     if value.is_null() {
         return Ok(None);
     }
-    let secs = value.as_integer().ok_or_else(|| ConfigError::WrongType {
-        node: parent.to_owned(),
-        field: "kill-timeout",
-        expected: "seconds, or #null, or nothing for no timer",
-    })?;
-    let secs = to_u16(secs, parent, "kill-timeout")?;
-    Ok((secs > 0).then(|| Duration::from_secs(secs.into())))
+    let timeout = duration(value, parent, "kill-timeout", Bare::Seconds)?;
+    Ok((!timeout.is_zero()).then_some(timeout))
 }
 
 /// Get an optional integer from a child node of `doc`.
@@ -789,15 +784,85 @@ fn to_usize(value: i128, parent: &str, field: &'static str) -> Result<usize, Con
     })
 }
 
-/// Convert an i128 to a non-negative millisecond Duration.
-fn to_duration_ms(value: i128, parent: &str, field: &'static str) -> Result<Duration, ConfigError> {
-    let ms = u64::try_from(value).map_err(|_| ConfigError::OutOfRange {
+/// What a bare integer counts, for a key that has always been one.
+#[derive(Debug, Clone, Copy)]
+enum Bare {
+    Seconds,
+    Milliseconds,
+}
+
+/// A duration a key names: a bare integer in the unit the key has
+/// always counted in, or a string with units as jiff reads them,
+/// `"10m"`, `"1h30m"`, `"90s"`, `"250ms"`.
+fn duration(
+    value: &kdl::KdlValue,
+    parent: &str,
+    field: &'static str,
+    bare: Bare,
+) -> Result<Duration, ConfigError> {
+    if let Some(n) = value.as_integer() {
+        let (range, count): (&'static str, fn(u64) -> Duration) = match bare {
+            Bare::Seconds => ("0..=2^64-1 (seconds)", Duration::from_secs),
+            Bare::Milliseconds => ("0..=2^64-1 (milliseconds)", Duration::from_millis),
+        };
+        return u64::try_from(n)
+            .map(count)
+            .map_err(|_| ConfigError::OutOfRange {
+                node: parent.to_owned(),
+                field,
+                value: n,
+                range,
+            });
+    }
+    let Some(text) = value.as_string() else {
+        return Err(ConfigError::WrongType {
+            node: parent.to_owned(),
+            field,
+            expected: "an integer, or a duration with units such as \"10m\"",
+        });
+    };
+    let invalid = |reason: String| ConfigError::InvalidValue {
         node: parent.to_owned(),
         field,
-        value,
-        range: "0..=2^64-1 (milliseconds)",
+        value: text.to_owned(),
+        reason,
+    };
+    let signed: jiff::SignedDuration = text
+        .parse()
+        .map_err(|e: jiff::Error| invalid(e.to_string()))?;
+    Duration::try_from(signed).map_err(|_| invalid("must not be negative".into()))
+}
+
+/// The duration a child node names, when the child is there.
+fn opt_duration(
+    doc: &kdl::KdlDocument,
+    parent: &str,
+    field: &'static str,
+    bare: Bare,
+) -> Result<Option<Duration>, ConfigError> {
+    doc.get(field)
+        .and_then(|node| node.get(0))
+        .map(|value| duration(value, parent, field, bare))
+        .transpose()
+}
+
+/// The duration a child node names; the child must be there.
+fn require_duration(
+    doc: &kdl::KdlDocument,
+    parent: &str,
+    field: &'static str,
+    bare: Bare,
+) -> Result<Duration, ConfigError> {
+    let node = doc.get(field).ok_or_else(|| ConfigError::MissingField {
+        node: parent.to_owned(),
+        field,
     })?;
-    Ok(Duration::from_millis(ms))
+    let value = node.get(0).ok_or_else(|| ConfigError::WrongType {
+        node: parent.to_owned(),
+        field,
+        expected: "an integer, or a duration with units such as \"10m\"",
+    })?;
+    duration(value, parent, field, bare)
 }
 
 /// The one enum value a `field` node of `parent` names as its
@@ -1389,8 +1454,8 @@ fn parse_port_arngll(doc: &kdl::KdlDocument, parent: &str) -> Result<PortArngll,
     let label = format!("{parent} arngll");
     let mut policy = PortArngll::default();
     if let Some(children) = node.children() {
-        if let Some(v) = opt_int(children, "ack-timeout") {
-            policy.ack_timeout = to_duration_ms(v, &label, "ack-timeout")?;
+        if let Some(d) = opt_duration(children, &label, "ack-timeout", Bare::Milliseconds)? {
+            policy.ack_timeout = d;
         }
         if let Some(v) = opt_int(children, "retries") {
             policy.retries = to_u8(v, &label, "retries")?;
@@ -1463,14 +1528,14 @@ fn parse_port_netrom(doc: &kdl::KdlDocument, parent: &str) -> Result<PortNetrom,
 fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params, ConfigError> {
     let mut params = Ax25Params::default();
 
-    if let Some(v) = opt_int(doc, "t1") {
-        params.t1 = to_duration_ms(v, parent, "t1")?;
+    if let Some(d) = opt_duration(doc, parent, "t1", Bare::Milliseconds)? {
+        params.t1 = d;
     }
-    if let Some(v) = opt_int(doc, "t2") {
-        params.t2 = to_duration_ms(v, parent, "t2")?;
+    if let Some(d) = opt_duration(doc, parent, "t2", Bare::Milliseconds)? {
+        params.t2 = d;
     }
-    if let Some(v) = opt_int(doc, "t3") {
-        params.t3 = to_duration_ms(v, parent, "t3")?;
+    if let Some(d) = opt_duration(doc, parent, "t3", Bare::Milliseconds)? {
+        params.t3 = d;
     }
     if let Some(v) = opt_int(doc, "n2") {
         params.n2 =
@@ -1507,8 +1572,8 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
     if let Some(node) = doc.get("kill-timeout") {
         params.kill_timeout = kill_timeout(node, parent)?;
     }
-    if let Some(v) = opt_int(doc, "frame-lifetime") {
-        params.frame_lifetime = Some(to_duration_ms(v, parent, "frame-lifetime")?);
+    if let Some(d) = opt_duration(doc, parent, "frame-lifetime", Bare::Milliseconds)? {
+        params.frame_lifetime = Some(d);
     }
     if let Some(dama_slave) = opt_bool(doc, parent, "dama-slave")? {
         params.dama_slave = dama_slave;
@@ -1756,13 +1821,8 @@ fn parse_rose(
     }
     let mut params = protocol::rose::state::Params::default();
     let secs = |field: &'static str, into: &mut Duration| -> Result<(), ConfigError> {
-        if let Some(v) = opt_int(children, field) {
-            *into = Duration::from_secs(u64::try_from(v).map_err(|_| ConfigError::OutOfRange {
-                node: "rose".into(),
-                field,
-                value: v,
-                range: "0.. (seconds)",
-            })?);
+        if let Some(d) = opt_duration(children, "rose", field, Bare::Seconds)? {
+            *into = d;
         }
         Ok(())
     };
@@ -1770,14 +1830,8 @@ fn parse_rose(
     secs("t2", &mut params.t2)?;
     secs("t3", &mut params.t3)?;
     secs("hold-back", &mut params.hold_back)?;
-    if let Some(v) = opt_int(children, "idle") {
-        let idle = u64::try_from(v).map_err(|_| ConfigError::OutOfRange {
-            node: "rose".into(),
-            field: "idle",
-            value: v,
-            range: "0.. (seconds)",
-        })?;
-        params.idle = (idle > 0).then(|| Duration::from_secs(idle));
+    if let Some(idle) = opt_duration(children, "rose", "idle", Bare::Seconds)? {
+        params.idle = (!idle.is_zero()).then_some(idle);
     }
     if let Some(v) = opt_int(children, "window") {
         params.window = protocol::rose::state::Window::new(to_u8(v, "rose", "window")?).ok_or(
@@ -1834,16 +1888,8 @@ fn parse_netrom(
     let quality_val = require_int(children, "netrom", "quality")?;
     let quality = to_quality(quality_val, "netrom", "quality")?;
 
-    let interval_val = require_int(children, "netrom", "broadcast-interval")?;
     let broadcast_interval =
-        Duration::from_secs(
-            u64::try_from(interval_val).map_err(|_| ConfigError::OutOfRange {
-                node: "netrom".into(),
-                field: "broadcast-interval",
-                value: interval_val,
-                range: "0..=2^64-1 (seconds)",
-            })?,
-        );
+        require_duration(children, "netrom", "broadcast-interval", Bare::Seconds)?;
 
     let ttl_val = require_int(children, "netrom", "ttl")?;
     let ttl = to_u8(ttl_val, "netrom", "ttl")?;
@@ -1877,10 +1923,8 @@ fn parse_netrom(
         Some(v) => to_u8(v, "netrom", "n2")?,
         None => 5,
     };
-    let ack_delay = match opt_int(children, "ack-delay") {
-        Some(v) => to_duration_ms(v, "netrom", "ack-delay")?,
-        None => Duration::from_millis(1000),
-    };
+    let ack_delay = opt_duration(children, "netrom", "ack-delay", Bare::Milliseconds)?
+        .unwrap_or(Duration::from_millis(1000));
 
     let mut routes = Vec::new();
     for route in children
@@ -1928,14 +1972,8 @@ fn parse_netrom(
             let mut inp3 = Inp3Config::default();
             if let Some(block) = node.children() {
                 let secs = |field: &'static str, into: &mut Duration| -> Result<(), ConfigError> {
-                    if let Some(v) = opt_int(block, field) {
-                        let n = u64::try_from(v).map_err(|_| ConfigError::OutOfRange {
-                            node: "netrom inp3".into(),
-                            field,
-                            value: v,
-                            range: "0..=2^64-1 (seconds)",
-                        })?;
-                        *into = Duration::from_secs(n);
+                    if let Some(d) = opt_duration(block, "netrom inp3", field, Bare::Seconds)? {
+                        *into = d;
                     }
                     Ok(())
                 };
@@ -3299,22 +3337,27 @@ netrom {
 
     #[test]
     fn a_kill_timer_that_is_not_seconds_is_refused() {
-        for bad in [
-            "kill-timeout \"soon\"",
-            "kill-timeout #true",
-            "kill-timeout 1.5",
-        ] {
-            let err = Config::parse(&config_with_ax25(bad)).unwrap_err();
+        let refused = |bad: &str| {
+            Config::parse(&config_with_ax25(bad))
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            refused("kill-timeout \"soon\""),
+            "invalid value \"soon\" for 'kill-timeout' in node 'port \"vhf\"': failed to parse input in the \"friendly\" duration format: expected duration to start with a unit value (a decimal integer) after an optional sign, but no integer was found"
+        );
+        for bad in ["kill-timeout #true", "kill-timeout 1.5"] {
             assert_eq!(
-                err.to_string(),
-                "field 'kill-timeout' in node 'port \"vhf\"' must be seconds, or #null, or nothing for no timer",
+                refused(bad),
+                "field 'kill-timeout' in node 'port \"vhf\"' must be an integer, or a duration with units such as \"10m\"",
                 "{bad}"
             );
         }
-        let err = Config::parse(&config_with_ax25("kill-timeout 65536")).unwrap_err();
+        let cfg = Config::parse(&config_with_ax25("kill-timeout 65536")).unwrap();
         assert_eq!(
-            err.to_string(),
-            "value 65536 for 'kill-timeout' in node 'port \"vhf\"' out of range (0..=65535)"
+            cfg.ports["vhf"].ax25.kill_timeout,
+            Some(Duration::from_secs(65536)),
+            "a kill timer is no longer bounded to a u16 of seconds"
         );
     }
     #[test]
@@ -3633,7 +3676,6 @@ peers {
     }
 
     #[test]
-    #[ignore = "ukza-1nl.60: durations with units"]
     fn a_timer_takes_a_bare_integer_in_its_unit_or_a_duration_with_units() {
         let cfg = Config::parse(&config_with_ax25(
             "t1 \"2s\"\nt2 \"250ms\"\nt3 \"1m\"\nkill-timeout \"10m\"\nframe-lifetime \"1500ms\"",
@@ -3659,7 +3701,6 @@ peers {
     }
 
     #[test]
-    #[ignore = "ukza-1nl.60: durations with units"]
     fn the_netrom_rose_and_inp3_timers_take_units_too() {
         let text = FULL_CONFIG
             .replace(
@@ -3690,16 +3731,25 @@ peers {
     }
 
     #[test]
-    #[ignore = "ukza-1nl.60: durations with units"]
     fn a_duration_that_is_not_one_is_refused_by_name() {
         let refused = |overrides: &str| {
             Config::parse(&config_with_ax25(overrides))
                 .unwrap_err()
                 .to_string()
         };
-        assert_eq!(refused("t1 \"soon\""), "SOON");
-        assert_eq!(refused("t1 \"-2s\""), "NEGATIVE");
-        assert_eq!(refused("t1 #true"), "BOOL");
-        assert_eq!(refused("kill-timeout \"10 fortnights\""), "FORTNIGHTS");
+        assert_eq!(
+            [
+                refused("t1 \"soon\""),
+                refused("t1 \"-2s\""),
+                refused("t1 #true"),
+                refused("kill-timeout \"10 fortnights\""),
+            ],
+            [
+                "invalid value \"soon\" for 't1' in node 'port \"vhf\"': failed to parse input in the \"friendly\" duration format: expected duration to start with a unit value (a decimal integer) after an optional sign, but no integer was found",
+                "invalid value \"-2s\" for 't1' in node 'port \"vhf\"': must not be negative",
+                "field 't1' in node 'port \"vhf\"' must be an integer, or a duration with units such as \"10m\"",
+                "invalid value \"10 fortnights\" for 'kill-timeout' in node 'port \"vhf\"': failed to parse input in the \"friendly\" duration format: expected to find unit designator suffix (e.g., `years` or `secs`) after parsing integer"
+            ]
+        );
     }
 }

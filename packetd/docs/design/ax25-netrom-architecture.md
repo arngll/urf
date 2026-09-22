@@ -1946,7 +1946,11 @@ optional `paclen` (236), `n2` (5), `ack-delay` (1000 ms), and `route
 neighbors, which are locked.  Its `inp3` block: `max-hops` (4),
 `max-rtt` (90 s), `rtt-interval` (240 s), `rtt-timeout` (60 s),
 `rtt-retries` (2), `negative-delay` (10 s), `positive-delay` (300 s)
-and `rif-interval` (3600 s), the seconds as LinBPQ counts them.  A
+and `rif-interval` (3600 s), the seconds as LinBPQ counts them.
+Every timer key, here and on a port, takes either a bare integer in
+the unit named with it or a string with units as jiff reads them:
+`kill-timeout "10m"`, `t1 "2s"`, `ack-delay "250ms"`,
+`broadcast-interval "1h30m"`.  A
 port block's `netrom { enabled; quality; normalize }` is the port's
 policy.
 
