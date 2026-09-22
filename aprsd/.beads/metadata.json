@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "uaprsd",
+  "project_id": "aff80136-989e-4218-8747-5d23f4eee519"
+}
