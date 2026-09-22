@@ -9,13 +9,13 @@
 
 use std::collections::HashMap;
 #[cfg(unix)]
-use std::os::fd::{AsRawFd, BorrowedFd};
-
-#[cfg(unix)]
 use tokio::io::Interest;
 #[cfg(unix)]
 use tokio::io::unix::AsyncFd;
-use tokio::sync::mpsc;
+#[cfg(unix)]
+use tokio_stream::wrappers::ReceiverStream;
+#[cfg(unix)]
+use tokio_stream::{StreamExt, StreamMap};
 
 use crate::core::sessions::SessionEvent;
 use std::sync::Arc;
@@ -87,31 +87,22 @@ async fn tnc_emu_loop(
     config: PortConfig,
     connector: Arc<dyn Connector>,
 ) -> Result<(), Error> {
-    let fd = master.as_raw_fd();
-    let async_fd = AsyncFd::with_interest(master, Interest::READABLE)?;
+    let pty = AsyncFd::with_interest(master, Interest::READABLE | Interest::WRITABLE)?;
 
     let mut session = Session::new(config.id, config.streams);
+    let mut senders: HashMap<u8, Sender> = HashMap::new();
+    let mut events: StreamMap<u8, ReceiverStream<SessionEvent>> = StreamMap::new();
 
-    // Stream index → (SessionKey, event_rx)
-    let mut active_sessions: HashMap<u8, (Sender, mpsc::Receiver<SessionEvent>)> = HashMap::new();
-
-    // Send initial prompt
-    // Safety: fd is valid for the lifetime of the async task (owned by async_fd).
-    pty_write(unsafe { BorrowedFd::borrow_raw(fd) }, b"cmd: ");
+    pty_write(&pty, b"cmd: ").await?;
 
     let mut read_buf = [0u8; 512];
 
     loop {
         tokio::select! {
-            // Poll PTY for input from external software
-            readable = async_fd.readable() => {
+            readable = pty.readable() => {
                 let mut guard = readable?;
-
-                match guard.try_io(|_| {
-                    // Safety: fd is valid for the lifetime of the async task.
-                    let bfd = unsafe { BorrowedFd::borrow_raw(fd) };
-                    nix::unistd::read(bfd, &mut read_buf)
-                        .map_err(std::io::Error::from)
+                match guard.try_io(|inner| {
+                    nix::unistd::read(inner.get_ref(), &mut read_buf).map_err(std::io::Error::from)
                 }) {
                     Ok(Ok(0)) => {
                         log::info!("TNC emulator: PTY closed");
@@ -119,20 +110,33 @@ async fn tnc_emu_loop(
                     }
                     Ok(Ok(n)) => {
                         let actions = session.process_input(&read_buf[..n]);
-                        dispatch_tnc_actions(fd, &connector, &mut active_sessions, actions).await;
+                        dispatch_tnc_actions(&pty, &connector, &mut senders, &mut events, actions)
+                            .await?;
                     }
                     Ok(Err(e)) => {
                         log::debug!("TNC emulator: read error: {e}");
                         break;
                     }
-                    Err(_would_block) => {
-                        // Not ready yet — continue
-                    }
+                    Err(_would_block) => {}
                 }
             }
 
-            // Poll active session events
-            _ = poll_tnc_sessions(fd, &mut session, &mut active_sessions) => {}
+            Some((stream, event)) = events.next(), if !events.is_empty() => {
+                let actions = match event {
+                    SessionEvent::Connected => session.on_connected(stream),
+                    SessionEvent::Data(data) => session.on_data_received(stream, &data),
+                    SessionEvent::Reset(reset) => {
+                        log::info!("TNC stream {stream}: link reset {reset}");
+                        Vec::new()
+                    }
+                    SessionEvent::Disconnected(_) => {
+                        senders.remove(&stream);
+                        events.remove(&stream);
+                        session.on_disconnected(stream)
+                    }
+                };
+                dispatch_tnc_actions(&pty, &connector, &mut senders, &mut events, actions).await?;
+            }
         }
     }
 
@@ -142,17 +146,16 @@ async fn tnc_emu_loop(
 /// Dispatch TNC actions produced by the state machine.
 #[cfg(unix)]
 async fn dispatch_tnc_actions(
-    fd: std::os::unix::io::RawFd,
+    pty: &AsyncFd<nix::pty::PtyMaster>,
     connector: &Arc<dyn Connector>,
-    sessions: &mut HashMap<u8, (Sender, mpsc::Receiver<SessionEvent>)>,
+    senders: &mut HashMap<u8, Sender>,
+    events: &mut StreamMap<u8, ReceiverStream<SessionEvent>>,
     actions: Vec<Action>,
-) {
+) -> Result<(), Error> {
     for action in actions {
-        // Safety: fd is valid for the lifetime of the enclosing async task.
-        let bfd = unsafe { BorrowedFd::borrow_raw(fd) };
         match action {
             Action::Output(data) => {
-                pty_write(bfd, &data);
+                pty_write(pty, &data).await?;
             }
             Action::Connect { stream, dst, user } => {
                 // A TNC2 `C <call>` names no port, so the engine
@@ -162,22 +165,23 @@ async fn dispatch_tnc_actions(
                 match connector.connect(endpoint).await {
                     Ok(established) => {
                         let (sender, reader) = established.circuit.split();
-                        let event_rx = spawn_event_shim(reader);
-                        sessions.insert(stream, (sender, event_rx));
+                        senders.insert(stream, sender);
+                        events.insert(stream, ReceiverStream::new(spawn_event_shim(reader)));
                     }
                     Err(e) => {
                         let msg = format!("*** CONNECT FAILED: {e}\r\ncmd: ");
-                        pty_write(bfd, msg.as_bytes());
+                        pty_write(pty, msg.as_bytes()).await?;
                     }
                 }
             }
             Action::Disconnect { stream } => {
-                if let Some((sender, _rx)) = sessions.remove(&stream) {
+                events.remove(&stream);
+                if let Some(sender) = senders.remove(&stream) {
                     sender.disconnect();
                 }
             }
             Action::SendData { stream, data } => {
-                if let Some((sender, _)) = sessions.get(&stream) {
+                if let Some(sender) = senders.get(&stream) {
                     let _ = sender.send(bytes::Bytes::from(data)).await;
                 }
             }
@@ -188,72 +192,20 @@ async fn dispatch_tnc_actions(
             }
         }
     }
+    Ok(())
 }
 
-/// Poll all active TNC sessions for events and feed results back to the PTY.
 #[cfg(unix)]
-async fn poll_tnc_sessions(
-    fd: std::os::unix::io::RawFd,
-    session: &mut Session,
-    active: &mut HashMap<u8, (Sender, mpsc::Receiver<SessionEvent>)>,
-) {
-    if active.is_empty() {
-        // No sessions — park forever so tokio::select! picks PTY branch
-        std::future::pending::<()>().await;
-        return;
-    }
-
-    // Poll each session receiver
-    let mut disconnected_streams = Vec::new();
-    for (&stream, (_sk, rx)) in active.iter_mut() {
-        // Safety: fd is valid for the lifetime of the enclosing async task.
-        let bfd = unsafe { BorrowedFd::borrow_raw(fd) };
-        match rx.try_recv() {
-            Ok(SessionEvent::Connected) => {
-                let actions = session.on_connected(stream);
-                for a in actions {
-                    if let Action::Output(data) = a {
-                        pty_write(bfd, &data);
-                    }
-                }
-            }
-            Ok(SessionEvent::Data(data)) => {
-                let actions = session.on_data_received(stream, &data);
-                for a in actions {
-                    if let Action::Output(d) = a {
-                        pty_write(bfd, &d);
-                    }
-                }
-            }
-            Ok(SessionEvent::Reset(reset)) => {
-                log::info!("TNC stream {stream}: link reset {reset}");
-            }
-            Ok(SessionEvent::Disconnected(_)) => {
-                let actions = session.on_disconnected(stream);
-                for a in actions {
-                    if let Action::Output(d) = a {
-                        pty_write(bfd, &d);
-                    }
-                }
-                disconnected_streams.push(stream);
-            }
-            Err(_) => {}
+async fn pty_write(pty: &AsyncFd<nix::pty::PtyMaster>, data: &[u8]) -> Result<(), Error> {
+    let mut written = 0;
+    while written < data.len() {
+        let mut guard = pty.writable().await?;
+        match guard.try_io(|inner| {
+            nix::unistd::write(inner.get_ref(), &data[written..]).map_err(std::io::Error::from)
+        }) {
+            Ok(wrote) => written += wrote?,
+            Err(_would_block) => {}
         }
     }
-
-    for s in disconnected_streams {
-        active.remove(&s);
-    }
-
-    // Small yield to avoid busy-spinning
-    tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
-}
-
-/// Synchronous write to PTY master fd.
-#[cfg(unix)]
-fn pty_write(fd: BorrowedFd<'_>, data: &[u8]) {
-    if data.is_empty() {
-        return;
-    }
-    let _ = nix::unistd::write(fd, data);
+    Ok(())
 }
