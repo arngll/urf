@@ -341,7 +341,7 @@ fn the_reference_config_passes_check() {
             "chat: answers at N7LEM-2, LEMCHT (quality 255)",
             "relay: 127.0.0.1:8772",
             "spawn WX: /usr/local/bin/wx --raw, answers at N7LEM-4",
-            "aprs: N7LEM-9, beacon every 30m, APRS-IS at rotate.aprs2.net:14580",
+            "aprs: at http://127.0.0.1:60053",
             "",
         ]
         .join("\n")

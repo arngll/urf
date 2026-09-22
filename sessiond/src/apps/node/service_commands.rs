@@ -16,7 +16,6 @@ use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
-use crate::core::services::aprs::AprsHandle;
 use crate::types::station;
 use async_trait::async_trait;
 use std::sync::LazyLock;
@@ -306,8 +305,8 @@ impl Commands for AprsCommands {
 
 #[derive(Clone)]
 pub struct AprsHandles {
-    pub aprs: AprsHandle,
-    pub position: Option<crate::aprs::types::Position>,
+    pub aprs: uaprsd::client::Client,
+    pub position: Option<uaprsd::types::Position>,
 }
 
 /// What the APRS service knows, as the command shows it.
@@ -327,9 +326,7 @@ async fn status(handles: &AprsHandles) -> command::AprsData {
             Some(command::AprsStation {
                 id,
                 pos: st.pos.map(|p| (p.lat, p.lon)),
-                range: position
-                    .zip(st.pos)
-                    .map(|(here, there)| crate::aprs::geo::range(&here, &there)),
+                range: position.zip(st.pos).map(|(here, there)| uaprsd::geo::range(&here, &there)),
                 packet_count: st.packet_count,
                 last_port: st.last_port,
             })

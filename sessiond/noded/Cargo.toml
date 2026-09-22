@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 usrv = { path = ".." }
+uaprsd = { path = "../../uaprsd" }
 anyhow = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }

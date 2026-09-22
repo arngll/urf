@@ -17,7 +17,6 @@
 //! - [`store`] — SQLite-backed stores.
 //! - [`mail`] — FBB forwarding engine and codecs.
 //! - [`chat`] — chat engine.
-//! - [`aprs`] — APRS engine and parsers.
 //! - [`core`] — session registry, monitor, service tasks, and the
 //!   engine interface.
 //! - [`apps`] — the applications: session modes, TTY, node
@@ -26,7 +25,6 @@
 //!   usrv and noded binaries.
 
 pub mod apps;
-pub mod aprs;
 pub mod chat;
 pub mod config;
 pub mod convers;

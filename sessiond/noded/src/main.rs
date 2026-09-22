@@ -18,7 +18,6 @@
 
 use std::sync::Arc;
 
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use usrv::apps::auth;
@@ -180,32 +179,18 @@ async fn main() -> anyhow::Result<()> {
         cancel.child_token(),
     );
 
-    // APRS engine task, with the optional APRS-IS uplink.
     let offered = connector.ports();
-    let aprs_handle = sc.aprs().map(|aprs| {
-        let engine = usrv::aprs::engine::Engine::for_service(aprs, &offered);
-        let uplink = aprs.igate.as_ref().map(|igate| {
-            let config = usrv::apps::aprs_is::IsClientConfig {
-                host: igate.host.clone(),
-                port: igate.port,
-                id: aprs.id.to_string(),
-                passcode: igate.passcode,
-                filter: igate.filter.clone(),
-            };
-            (config, mpsc::channel(64))
-        });
-        let handle = usrv::core::services::aprs::spawn(
-            engine,
-            connector.clone(),
-            uplink.as_ref().map(|(_, (tx, _))| tx.clone()),
-            datagram_tx.subscribe(),
-            cancel.child_token(),
-        );
-        if let Some((cfg, (_, rx))) = uplink {
-            log::info!("APRS-IS: client connecting to {}:{}", cfg.host, cfg.port);
-            usrv::apps::aprs_is::spawn_is_client(cfg, handle.clone(), rx, cancel.child_token());
+    let aprs_handle = sc.aprs().and_then(|aprs| {
+        match uaprsd::client::Client::connect(&aprs.address.to_string()) {
+            Ok(client) => {
+                log::info!("APRS daemon: {}", aprs.address);
+                Some(client)
+            }
+            Err(e) => {
+                log::error!("APRS daemon at {} is unreachable: {e}", aprs.address);
+                None
+            }
         }
-        handle
     });
 
     let trimming =

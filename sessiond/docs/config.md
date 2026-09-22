@@ -47,14 +47,7 @@ tnc {
 }
 services {
     aprs {
-        id "N7LEM-9"
-        beacon {
-            status "N7LEM packet node"
-        }
-        igate {
-            address tcp "rotate.aprs2.net" 14580
-            passcode 15504
-        }
+        address url "http://127.0.0.1:60053"
     }
     node {
         address netrom "LEM" quality=200
@@ -254,7 +247,7 @@ read the same way when `services` does not also have it.
 | `services.finger.address` | `tcp "host" port`, repeats | As `services.telnet.address`.  Every service that only listens takes it. |
 | `services.chat` | block | The chat server. |
 | `services.convers` | block | The CONVERS conference. |
-| `services.aprs` | block | The APRS digipeater and IGate. |
+| `services.aprs` | block | The APRS daemon, uaprsd, that the node's APRS pages and commands read. |
 | `services.upnp` | block | Map the configured listeners through the router by UPnP; the block is empty. |
 | `services.bbs` | block | The BBS: its settings, where it answers, and its listeners. |
 | `services.relay` | block | The FBB relay port. |
@@ -437,30 +430,14 @@ and its listeners.  Present, the BBS runs.
 
 ### `services.aprs`
 
-The APRS digipeater and IGate; `id` is required.
+APRS itself, the digipeater, the IGate, the beacon and the station
+database, is uaprsd's, configured in its own file; noded reads the
+database for its `APRS` command and its web pages.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.aprs.id` | station ID | required | The station ID APRS transmits as. |
-| `services.aprs.dest` | string | `"APBPQR"` | The destination (tocall). |
-| `services.aprs.ports` | port names | none | The ports APRS hears and transmits on, named as ukza names them; none listed means every port the engine offers. |
-| `services.aprs.rx_only` | bool | `#false` | Receive only: no beacon, nothing gated to RF. |
-| `services.aprs.max_stations` | integer | `5000` | How many heard stations to remember. |
+| `services.aprs.address` | `unix "/path"` or `url "http://host:port"` | required | Where uaprsd serves noded: its `serve.address`. |
 | `services.aprs.icon_file` | path | none | The symbol icon sheet the web map uses. |
-| `services.aprs.beacon` | block | none | Send a position beacon; needs `station.position`. |
-| `services.aprs.beacon.interval` | duration | `"30m"` | How often.  Zero is refused: to send none, leave the `beacon` block out. |
-| `services.aprs.beacon.path` | strings | `"WIDE1-1" "WIDE2-1"` | The beacon's digipeater path. |
-| `services.aprs.beacon.symbol` | two one-character strings | `"/" "#"` | The symbol table and the symbol. |
-| `services.aprs.beacon.phg` | string | `""` | Power, height, gain. |
-| `services.aprs.beacon.status` | string | `""` | The status text. |
-| `services.aprs.igate` | block | none | Gate to APRS-IS. |
-| `services.aprs.igate.address` | `tcp "host" port` | required | The APRS-IS server. |
-| `services.aprs.igate.passcode` | integer | none | The APRS-IS passcode for `services.aprs.id`; another id's is refused; without one the uplink is receive-only. |
-| `services.aprs.igate.filter` | string | `""` | The APRS-IS filter. |
-| `services.aprs.igate.path` | strings | none | The path for packets gated to RF. |
-| `services.aprs.digipeat` | block | none | Digipeat these path aliases. |
-| `services.aprs.digipeat.trace` | alias, `hops=` | none | A traced alias, such as `"WIDE" hops=7`; repeats. |
-| `services.aprs.digipeat.flood` | alias, `hops=` | none | A flooded alias; repeats. |
 
 ### `services.relay`
 

@@ -14,7 +14,6 @@
 //! the session daemon will eventually spawn.
 //! Design: [session-daemon](/docs/design/session-daemon.md)
 
-pub mod aprs_is;
 pub mod auth;
 pub mod bbs;
 pub mod command;
@@ -49,7 +48,6 @@ pub mod webmail;
 #[cfg(test)]
 pub(crate) mod test_helpers;
 
-use crate::core::services::aprs::AprsHandle;
 use crate::core::services::chat as chat_service;
 use crate::core::services::convers as convers_service;
 use crate::core::services::forward::ForwardHandle;
@@ -81,7 +79,7 @@ pub struct ServiceHandles {
     pub forward: Option<ForwardHandle>,
     pub chat: Option<chat_service::Handle>,
     pub convers: Option<convers_service::Handle>,
-    pub aprs: Option<AprsHandle>,
+    pub aprs: Option<uaprsd::client::Client>,
     pub bbs_config: Option<BbsConfig>,
 }
 

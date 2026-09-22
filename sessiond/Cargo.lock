@@ -2698,6 +2698,7 @@ dependencies = [
  "testkit",
  "tokio",
  "tokio-util",
+ "uaprsd",
  "usrv",
 ]
 
@@ -2716,6 +2717,15 @@ name = "normalize-line-endings"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61807f77802ff30975e01f4f071c8ba10c022052f98b3294119f3e615d13e5be"
+
+[[package]]
+name = "nu-ansi-term"
+version = "0.50.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
+dependencies = [
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "num"
@@ -4658,6 +4668,7 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -4944,6 +4955,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
 dependencies = [
  "matchers",
+ "nu-ansi-term",
  "once_cell",
  "regex-automata",
  "sharded-slab",
@@ -4994,6 +5006,31 @@ name = "typenum"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "562d481066bde0658276a35467c4af00bdc6ee726305698a55b86e61d7ad82bb"
+
+[[package]]
+name = "uaprsd"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "backoff",
+ "hyper-util",
+ "jiff",
+ "kdl",
+ "log",
+ "maidenhead",
+ "prost 0.13.5",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tonic 0.12.3",
+ "tonic-build",
+ "tower 0.5.3",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
+ "usession",
+]
 
 [[package]]
 name = "unarray"
@@ -5106,7 +5143,6 @@ dependencies = [
  "async-trait",
  "axum 0.8.9",
  "axum-extra",
- "backoff",
  "base64",
  "bitflags",
  "bytes",
@@ -5130,7 +5166,6 @@ dependencies = [
  "libunftp",
  "log",
  "logos",
- "maidenhead",
  "mail-builder",
  "mail-parser",
  "maud",
@@ -5174,6 +5209,7 @@ dependencies = [
  "tracing-log",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "uaprsd",
  "unftp-core",
  "unicode-width 0.2.2",
  "usession",

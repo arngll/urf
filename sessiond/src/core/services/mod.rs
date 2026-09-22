@@ -2,7 +2,6 @@
 
 //! Service tasks: chat, APRS, mail forwarding, mail maintenance.
 
-pub mod aprs;
 pub mod beacon;
 pub mod chat;
 pub mod convers;

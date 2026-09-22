@@ -17,9 +17,9 @@ pub mod ttylinkd;
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub use crate::aprs::types::{Position, Symbol};
 use crate::types::message;
 use crate::types::station;
+pub use uaprsd::types::{Position, Symbol};
 
 /// Per-sender/recipient/BBS lifetime override for bulletin housekeeping.
 ///
@@ -30,40 +30,6 @@ pub struct LifetimeOverride {
     pub call: String,
     /// Lifetime in days.
     pub days: u32,
-}
-
-/// APRS digipeater path alias entry (e.g., WIDE with max hops 7).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AprsPathAlias {
-    /// Callsign alias (e.g., "WIDE").
-    pub call: String,
-    /// Maximum hop count.
-    pub hops: u8,
-}
-
-/// APRS-IS authentication passcode (a 15-bit hash, 0-32767).
-///
-/// `None` in `Option<Passcode>` represents receive-only mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Passcode(u16);
-
-impl Passcode {
-    /// Create a passcode from a raw u16 value.
-    pub fn new(value: u16) -> Self {
-        Self(value & 0x7FFF)
-    }
-}
-
-impl From<Passcode> for u16 {
-    fn from(p: Passcode) -> u16 {
-        p.0
-    }
-}
-
-impl std::fmt::Display for Passcode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::VariantNames)]
@@ -512,60 +478,11 @@ impl Default for StorageConfig {
 // APRS
 // ---------------------------------------------------------------------------
 
-/// APRS (Automatic Packet Reporting System) configuration.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AprsStationConfig {
-    pub id: station::Id,
-    /// Destination address for APRS packets (e.g. "APBPQR").
-    pub dest: String,
-    pub ports: Vec<String>,
-    /// Receive-only mode (do not transmit beacons).
-    pub rx_only: bool,
-    /// Maximum tracked stations in the APRS database.
-    pub max_stations: usize,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AprsConfig {
+    pub address: tnc::Address,
     /// Filesystem path to an APRS symbol icon sheet (PNG).
     pub icon_file: Option<String>,
-    pub beacon: Option<AprsBeacon>,
-    pub igate: Option<AprsIgate>,
-    pub digipeat: AprsDigipeat,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct AprsBeacon {
-    pub interval: Duration,
-    pub path: Vec<String>,
-    pub symbol: Symbol,
-    pub position: Position,
-    pub phg: String,
-    pub status: String,
-}
-
-impl AprsBeacon {
-    pub fn new(position: Position) -> Self {
-        Self {
-            interval: Duration::from_secs(1800),
-            path: vec!["WIDE1-1".to_string(), "WIDE2-1".to_string()],
-            symbol: Symbol::new(b'/', b'#'),
-            position,
-            phg: String::new(),
-            status: String::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AprsIgate {
-    pub host: String,
-    pub port: u16,
-    pub passcode: Option<Passcode>,
-    pub filter: String,
-    pub path: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AprsDigipeat {
-    pub trace: Vec<AprsPathAlias>,
-    pub flood: Vec<AprsPathAlias>,
 }
 
 // ---------------------------------------------------------------------------
@@ -878,44 +795,6 @@ mod tests {
         assert_eq!(mail.bid_lifetime_days, 60);
         assert_eq!(mail.maint, None, "no maint stanza, so no maintenance");
         assert_eq!(mail.data_dir, std::path::Path::new("./mail"));
-    }
-
-    // ── Passcode ────────────────────────────────────────────────
-
-    #[test]
-    fn passcode_new_masks_to_15_bits() {
-        let p = Passcode::new(0xFFFF);
-        assert_eq!(u16::from(p), 0x7FFF);
-    }
-
-    #[test]
-    fn passcode_new_preserves_valid_value() {
-        let p = Passcode::new(12345);
-        assert_eq!(u16::from(p), 12345);
-    }
-
-    #[test]
-    fn passcode_new_zero() {
-        let p = Passcode::new(0);
-        assert_eq!(u16::from(p), 0);
-    }
-
-    #[test]
-    fn passcode_new_max_valid() {
-        let p = Passcode::new(0x7FFF);
-        assert_eq!(u16::from(p), 0x7FFF);
-    }
-
-    #[test]
-    fn passcode_display() {
-        let p = Passcode::new(12345);
-        assert_eq!(p.to_string(), "12345");
-    }
-
-    #[test]
-    fn passcode_display_zero() {
-        let p = Passcode::new(0);
-        assert_eq!(p.to_string(), "0");
     }
 
     // ── FtpConfig::default_passive_ports ─────────────────────────

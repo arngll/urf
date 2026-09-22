@@ -571,7 +571,7 @@ impl Config {
     }
 
     /// The APRS service, when the station runs one.
-    pub fn aprs(&self) -> Option<&config::AprsStationConfig> {
+    pub fn aprs(&self) -> Option<&config::AprsConfig> {
         self.services.as_ref()?.aprs.as_ref()
     }
 

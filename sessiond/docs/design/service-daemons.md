@@ -62,7 +62,7 @@ usrv's; `nix` left usrv.
 
 ## uaprsd
 
-`usrv::aprs` (the engine), `core::services::aprs` (the task) and
+Done 2026-09-22 as its own project.  `usrv::aprs` (the engine), `core::services::aprs` (the task) and
 `apps::aprs_is` (the IGate client) move to uaprsd.  The daemon serves
 noded a gRPC `Aprs` service shaped like `AprsHandle`: `Stations`,
 `Station`, `MessagesPending`, `SendMessage`, and a `Heard` stream; the

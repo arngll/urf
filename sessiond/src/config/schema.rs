@@ -327,58 +327,9 @@ static RELAY: Section = Section {
 
 static UPNP: Section = Section { name: "upnp", keys: &[] };
 
-static PEER_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
-
-static APRS_BEACON: Section = Section {
-    name: "beacon",
-    keys: &[
-        key("interval", Type::Value),
-        with("path", Type::Values, some_values()),
-        with("symbol", Type::Value, values(2)),
-        key("phg", Type::Value),
-        key("status", Type::Value),
-    ],
-};
-
-static APRS_IGATE: Section = Section {
-    name: "igate",
-    keys: &[
-        key("address", Type::Addresses(&PEER_ADDRESS)),
-        key("passcode", Type::Value),
-        key("filter", Type::Value),
-        with("path", Type::Values, some_values()),
-    ],
-};
-
-static APRS_DIGIPEAT: Section = Section {
-    name: "digipeat",
-    keys: &[
-        with(
-            "trace",
-            Type::Values,
-            Args { positional: Positional::Exactly(1), properties: &["hops"] },
-        ),
-        with(
-            "flood",
-            Type::Values,
-            Args { positional: Positional::Exactly(1), properties: &["hops"] },
-        ),
-    ],
-};
-
 static APRS: Section = Section {
     name: "aprs",
-    keys: &[
-        key("id", Type::Value),
-        key("dest", Type::Value),
-        with("ports", Type::Values, some_values()),
-        key("rx_only", Type::Value),
-        key("max_stations", Type::Value),
-        key("icon_file", Type::Value),
-        key("beacon", Type::Block(&APRS_BEACON)),
-        key("igate", Type::Block(&APRS_IGATE)),
-        key("digipeat", Type::Block(&APRS_DIGIPEAT)),
-    ],
+    keys: &[key("address", Type::Addresses(&TNC_ADDRESS)), key("icon_file", Type::Value)],
 };
 
 static LIFETIME: Section = Section {
@@ -1232,18 +1183,13 @@ services {
             ("embedded_configs { a \"1\" }", "embedded_configs"),
             ("services { upnp { upnp_mapping { protocol \"TCP\" } } }", "upnp_mapping"),
             ("station { srp_enable_internode #true }", "srp_enable_internode"),
-            (
-                "services { aprs { id \"N7LEM-9\"; gps_source { Gpsd { host \"h\" } } } }",
-                "gps_source",
-            ),
-            ("services { aprs { id \"N7LEM-9\"; save_msgs #true } }", "save_msgs"),
         ] {
             let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
             assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
         }
         assert_eq!(
             report(
-                "netrom { id \"N7LEM-2\" }\nservices { aprs { id \"N7LEM-9\"; icon_file \"x\" } }"
+                "netrom { id \"N7LEM-2\" }\nservices { aprs { address url \"http://127.0.0.1:60053\"; icon_file \"x\" } }"
             ),
             None
         );
@@ -1580,80 +1526,19 @@ chat {
     }
 
     #[test]
-    fn the_aprs_service_is_a_beacon_an_igate_and_a_digipeater() {
+    fn the_aprs_service_is_the_daemon_and_the_icon_sheet() {
         assert_eq!(
             report(
-                r#"
-station {
-    id "N7LEM"
-    position 47.6 -122.3
-}
-services {
-    aprs {
-        id "N7LEM-9"
-        dest "APBPQR"
-        ports "vhf0" "vhf1"
-        rx_only #false
-        max_stations 5000
-        icon_file "/srv/aprs/symbols.png"
-        beacon {
-            interval 600
-            path "WIDE1-1" "WIDE2-1"
-            symbol "/" "-"
-            phg "5130"
-            status "N7LEM packet node"
-        }
-        igate {
-            address tcp "noam.aprs2.net" 14580
-            passcode 12345
-            filter "m/50"
-            path "WIDE2-1"
-        }
-        digipeat {
-            trace "WIDE" hops=7
-            flood "TEMP" hops=2
-        }
-    }
-}
-"#
+                "services { aprs { address url \"http://127.0.0.1:60053\"; icon_file \"/srv/aprs/symbols.png\" } }"
             ),
             None
         );
-        for (kdl, key) in [
-            ("services { aprs { id \"N7LEM-9\"; is_host \"h\" } }", "is_host"),
-            ("services { aprs { id \"N7LEM-9\"; is_passcode 1 } }", "is_passcode"),
-            ("services { aprs { id \"N7LEM-9\"; beacon_interval 600 } }", "beacon_interval"),
-            ("services { aprs { id \"N7LEM-9\"; gated_path { - \"WIDE2-1\" } } }", "gated_path"),
-            ("services { aprs { id \"N7LEM-9\"; symbol_table 47 } }", "symbol_table"),
-            ("services { aprs { id \"N7LEM-9\"; lat 47.6 } }", "lat"),
-            ("services { aprs { id \"N7LEM-9\"; status_msg \"x\" } }", "status_msg"),
-            ("services { aprs { id \"N7LEM-9\"; port_mask 2 } }", "port_mask"),
-            ("services { aprs { id \"N7LEM-9\"; trace_call { call \"WIDE\" } } }", "trace_call"),
-            (
-                "services { aprs { id \"N7LEM-9\"; flood_calls { - { call \"X\" } } } }",
-                "flood_calls",
-            ),
-        ] {
-            let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
-            assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
-        }
-        let err = report("services { aprs { id \"N7LEM-9\"; digipeat { trace \"WIDE\" hop=7 } } }")
-            .expect("bad property");
-        assert_eq!(
-            err.lines().last().unwrap().trim(),
-            "line 1: unknown property \"hop\" on \"trace\" in services > aprs > digipeat \
-             (did you mean \"hops\"?)"
-        );
+        let err = report("services { aprs { id \"N7LEM-9\" } }").expect("APRS itself is uaprsd's");
+        assert!(err.contains("unknown key \"id\" in services > aprs"), "{err}");
         let err = report("station { position 47.6 }").expect("half a position");
         assert_eq!(
             err.lines().last().unwrap().trim(),
             "line 1: \"position\" in station takes 2 values, got 1"
-        );
-        let err = report("services { aprs { id \"N7LEM-9\"; igate { address unix \"/x\" } } }")
-            .expect("not a peer");
-        assert_eq!(
-            err.lines().last().unwrap().trim(),
-            "line 1: unknown address kind \"unix\" in services > aprs > igate; a igate address is tcp"
         );
     }
 

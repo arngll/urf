@@ -31,7 +31,6 @@ rust-version.workspace = true
 [dependencies]
 argon2 = { version = "0.5", features = ["std"] }
 async-trait = { workspace = true }
-backoff = { version = "0.4", default-features = false }
 axum = { version = "0.8", features = ["ws", "multipart"] }
 base64 = "0.22"
 bitflags = "2"
@@ -52,7 +51,6 @@ kdl = "6"
 libunftp = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 log = { workspace = true }
 logos = "0.16"
-maidenhead = "0.2"
 mime_guess = "2"
 maud = { version = "0.27", features = ["axum"] }
 md-5 = "0.10"
@@ -84,6 +82,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
 usession = { workspace = true }
+uaprsd = { path = "../uaprsd" }
 unftp-core = "0.1"
 unicode-width = "0.2"
 webpki-roots = "1"

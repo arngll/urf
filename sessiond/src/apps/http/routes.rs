@@ -18,10 +18,10 @@ use tower_http::trace::TraceLayer;
 
 use serde::{Deserialize, Serialize};
 
-use crate::aprs::station::Station;
 use crate::chat::message::Topic;
 use crate::store::StoreError;
 use crate::types::message;
+use uaprsd::station::Station;
 
 use super::HttpState;
 use super::aprs_pages;
@@ -369,7 +369,7 @@ async fn handle_aprs_stations(
     let here = state.station.config.station.position;
     let in_grid = |st: &&Station| match (&filter, st.pos) {
         (Some(grid), Some(pos)) => {
-            crate::aprs::geo::to_maidenhead(pos.lat, pos.lon).is_some_and(|g| g.starts_with(grid))
+            uaprsd::geo::to_maidenhead(pos.lat, pos.lon).is_some_and(|g| g.starts_with(grid))
         }
         (Some(_), None) => false,
         (None, _) => true,

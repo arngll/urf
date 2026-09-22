@@ -9,7 +9,6 @@
 use jiff::Timestamp;
 use maud::{Markup, PreEscaped, html};
 
-use crate::aprs::station::Station;
 use crate::chat::message::Topic;
 use crate::chat::types::HistoryRecord;
 use crate::core::events::Direction;
@@ -17,6 +16,7 @@ use crate::core::monitor::DecodedFrame;
 use crate::core::sessions::{SessionDisplayEntry, SessionRecord};
 use crate::core::transport::{EngineError, Status};
 use crate::types::{message, mheard, user, wp};
+use uaprsd::station::Station;
 
 use super::layout;
 
@@ -395,10 +395,10 @@ pub fn page_404(call: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aprs::types::Position;
     use crate::core::monitor::Hop;
     use crate::test_util::who;
     use crate::types::station::Id;
+    use uaprsd::types::Position;
 
     fn n7lem() -> crate::types::station::Id {
         crate::types::station::Id::parse("N7LEM").unwrap()

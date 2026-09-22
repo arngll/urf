@@ -113,34 +113,7 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
         }
     }
     if let Some(aprs) = sc.aprs() {
-        let mut line = format!("aprs: {}", aprs.id);
-        if !aprs.ports.is_empty() {
-            let ports: Vec<String> = aprs.ports.iter().map(ToString::to_string).collect();
-            line.push_str(&format!(" on ports {}", ports.join(" ")));
-        }
-        if let Some(beacon) = &aprs.beacon {
-            line.push_str(&format!(
-                ", beacon every {}",
-                crate::types::duration::friendly(beacon.interval)
-            ));
-        }
-        if let Some(igate) = &aprs.igate {
-            line.push_str(&format!(", APRS-IS at {}:{}", igate.host, igate.port));
-        }
-        let aliases: Vec<&str> = aprs
-            .digipeat
-            .trace
-            .iter()
-            .chain(&aprs.digipeat.flood)
-            .map(|alias| alias.call.as_str())
-            .collect();
-        if !aliases.is_empty() {
-            line.push_str(&format!(", digipeats {}", aliases.join(" ")));
-        }
-        if aprs.rx_only {
-            line.push_str(", receive only");
-        }
-        out.push(line);
+        out.push(format!("aprs: at {}", aprs.address));
     }
     if let Some(isp) = &sc.isp {
         let mut parts = Vec::new();
@@ -235,10 +208,7 @@ tnc {
     address url "http://127.0.0.1:9100"
 }
 services {
-    aprs {
-        id "N7LEM-9"
-        igate { address tcp "noam.aprs2.net" 14580 }
-    }
+    aprs { address url "http://127.0.0.1:60053" }
     node { address netrom "LEM" quality=200 }
     upnp {}
     telnet { address tcp "127.0.0.1" 8010; address tcp "::1" 8010 }
@@ -303,66 +273,10 @@ isp {
                 "convers: answers at the node prompt",
                 "relay: 127.0.0.1:8772",
                 "spawn WX: /usr/local/bin/wx --raw, answers at N7LEM-4",
-                "aprs: N7LEM-9, APRS-IS at noam.aprs2.net:14580",
+                "aprs: at http://127.0.0.1:60053",
                 "isp: smtp smtp.example.net:587 (starttls), pop3 pop.example.net:995 (tls)",
                 "upnp: on",
             ]
-        );
-    }
-
-    #[test]
-    fn the_aprs_line_says_what_the_service_does() {
-        let got = lines(
-            r#"
-station {
-    id "N7LEM"
-    position 47.6 -122.3
-}
-services {
-    aprs {
-        id "N7LEM-9"
-        ports "vhf0" "vhf1"
-        beacon {
-            interval 600
-            path "WIDE1-1"
-            symbol "/" "-"
-            phg "5130"
-            status "N7LEM packet node"
-        }
-        igate {
-            address tcp "noam.aprs2.net" 14580
-            passcode 15504
-            filter "m/50"
-            path "WIDE2-1"
-        }
-        digipeat {
-            trace "WIDE" hops=7
-            flood "TEMP" hops=2
-        }
-    }
-}
-"#,
-        );
-        assert_eq!(
-            got.iter().find(|line| line.starts_with("aprs:")).unwrap(),
-            "aprs: N7LEM-9 on ports vhf0 vhf1, beacon every 10m, APRS-IS at noam.aprs2.net:14580, digipeats WIDE TEMP"
-        );
-        let got = lines(
-            r#"
-station {
-    id "N7LEM"
-}
-services {
-    aprs {
-        id "N7LEM-9"
-        rx_only #true
-    }
-}
-"#,
-        );
-        assert_eq!(
-            got.iter().find(|line| line.starts_with("aprs:")).unwrap(),
-            "aprs: N7LEM-9, receive only"
         );
     }
 

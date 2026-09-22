@@ -309,7 +309,7 @@ pub struct ServicesConfig {
     pub beacons: Vec<BeaconConfig>,
     pub heard: Option<HeardConfig>,
     /// The APRS digipeater and IGate.
-    pub aprs: Option<super::AprsStationConfig>,
+    pub aprs: Option<super::AprsConfig>,
     /// Map the configured listeners through the router by UPnP.
     pub upnp: Option<super::UpnpConfig>,
     /// Telnet service.
