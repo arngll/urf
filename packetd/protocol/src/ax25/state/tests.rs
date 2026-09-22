@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
 
+//! The state machine's specification as worked examples: each state's
+//! answer to each frame, poll and timer; the receive window's filing,
+//! acknowledging and SREJ recovery; the XID exchange that settles the
+//! modulus; and the TLA+ model's traces replayed against the code.
+
 use super::super::{ControlField, Path, PollFinal, SupervisoryKind, UnnumberedKind};
 use super::*;
 use bytes::Bytes;

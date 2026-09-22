@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: MIT
 
+//! The session interface exercised end to end: engines wired together
+//! over in-memory ports, a gRPC client on each, and what a client
+//! hears when it listens, calls, is called, is stopped or goes away,
+//! over AX.25, NET/ROM, ROSE and ARNGLL, secured or not, as a DAMA
+//! slave, and as a watcher of the traffic.
+
 use super::*;
 use std::collections::BTreeMap as Map;
 use std::time::Duration;
