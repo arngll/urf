@@ -82,6 +82,12 @@ impl Quality {
     /// The best there is.
     pub const MAX: Self = Self(NonZeroU8::new(255).unwrap());
 
+    /// The most a route learned from a neighbor is worth: a route
+    /// told as the best there is came through that neighbor, so it
+    /// is taken one under, and a minimum quality of 255 admits only
+    /// a node's own.
+    pub const RELAYED_MAX: Self = Self(NonZeroU8::new(254).unwrap());
+
     /// A quality, or `None` for zero.
     pub const fn new(value: u8) -> Option<Self> {
         match NonZeroU8::new(value) {
@@ -972,11 +978,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         }
         let neighbor = self.neighbors.get_mut(&from)?;
         neighbor.other_end.raise(advertised);
-        let advertised = if advertised == Quality::MAX {
-            Quality::new(254).unwrap()
-        } else {
-            advertised
-        };
+        let advertised = advertised.min(Quality::RELAYED_MAX);
         let quality = neighbor_quality.through(advertised)?;
         match neighbor.other_end.quality() {
             Some(other_end) if port.normalize => {
