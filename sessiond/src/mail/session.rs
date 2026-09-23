@@ -308,11 +308,7 @@ impl SendingMbl {
         let Some(entry) = self.tx_queue.pop_front() else {
             return (vec![FwdAction::Send(b"B\r".to_vec())], Transition::Done(End::Disconnect));
         };
-        let mut said = match entry.proposal.msg_type {
-            message::Type::Personal => "SP".to_owned(),
-            message::Type::Bulletin => "SB".to_owned(),
-            message::Type::Traffic => "ST".to_owned(),
-        };
+        let mut said = format!("S{}", entry.proposal.msg_type);
         said.push(' ');
         said.push_str(&entry.proposal.to);
         if let Some(at) = &entry.proposal.at_bbs {
