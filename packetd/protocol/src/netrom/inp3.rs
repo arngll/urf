@@ -27,9 +27,16 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use crate::station;
+use winnow::combinator::{preceded, repeat, seq, terminated};
+use winnow::error::{EmptyError, FromExternalError, ParserError};
+use winnow::prelude::*;
+use winnow::stream::Stream;
+use winnow::{binary, token};
 
-use super::header::NodeAddress;
+use crate::station;
+use crate::wire::{self, Input};
+
+use super::header::{self, NodeAddress};
 use super::routing::Alias;
 
 // ---------------------------------------------------------------------------
@@ -118,7 +125,10 @@ impl RipOption {
     const ALIAS: u8 = 0x00;
     const IP: u8 = 0x01;
 
-    fn parse(kind: u8, data: &[u8]) -> Self {
+    /// The option of type `kind` with `data`: as the tables define
+    /// it when the value has the shape they say, and as it came
+    /// otherwise.
+    fn of(kind: u8, data: &[u8]) -> Self {
         match (kind, data) {
             (Self::ALIAS, text) if !text.is_empty() && text.len() <= 6 => {
                 let mut alias = [b' '; 6];
@@ -238,51 +248,77 @@ impl fmt::Display for Error {
     }
 }
 
+impl<'a> ParserError<Input<'a>> for Error {
+    type Inner = Self;
+
+    /// Reached only when a byte of a RIF is wanted and none is left:
+    /// this is where.
+    fn from_input(input: &Input<'a>) -> Self {
+        Self::Truncated(wire::at(input))
+    }
+
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
+    }
+}
+
+/// One RIP: the node, the hops, the target time, then its options to
+/// the zero byte.  A RIP cut short in its fixed part is named by
+/// where it starts, and so is a node that is not a callsign.
+fn rip(input: &mut Input<'_>) -> Result<Rip, Error> {
+    let at = wire::at(input);
+    let (node, hops, ticks) = (token::take(7usize), binary::u8, binary::be_u16)
+        .parse_next(input)
+        .map_err(|_: Error| Error::Truncated(at))?;
+    let node = NodeAddress::parser::<header::DecodeError>(&mut Input::new(node))
+        .map_err(|_| Error::Callsign(at))?
+        .id();
+    let mut options = Vec::new();
+    while let Some(option) = option(input)? {
+        options.push(option);
+    }
+    Ok(Rip {
+        node,
+        hops,
+        time: TargetTime::new(ticks),
+        options,
+    })
+}
+
+/// One option of a RIP: a length that counts itself and the type,
+/// the type, and the value; `None` at the zero byte that ends them.
+/// A length under two, or past the end, is a bad option, named by
+/// where it is.
+fn option(input: &mut Input<'_>) -> Result<Option<RipOption>, Error> {
+    let at = wire::at(input);
+    let len = binary::u8.parse_next(input)?;
+    if len == 0 {
+        return Ok(None);
+    }
+    let Some(value_len) = len.checked_sub(2) else {
+        return Err(Error::Option(at));
+    };
+    let (kind, data) = (binary::u8, token::take(usize::from(value_len)))
+        .parse_next(input)
+        .map_err(|_: Error| Error::Option(at))?;
+    Ok(Some(RipOption::of(kind, data)))
+}
+
 impl Rif {
     /// An I-frame's information field as a RIF.
     pub fn parse(payload: &[u8]) -> Result<Self, Error> {
-        match payload.first() {
-            None => return Err(Error::Truncated(0)),
-            Some(&RIF_SIGNATURE) => {}
-            Some(&other) => return Err(Error::NotRif(other)),
+        Self::parser(&mut Input::new(payload))
+    }
+
+    /// The signature, then RIPs to the end.
+    fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
+        let signature = binary::u8.parse_next(input)?;
+        if signature != RIF_SIGNATURE {
+            return Err(Error::NotRif(signature));
         }
         let mut rips = Vec::new();
-        let mut at = 1;
-        while at < payload.len() {
-            let Some(&[node @ .., hops, time_hi, time_lo]) = payload[at..].first_chunk::<10>()
-            else {
-                return Err(Error::Truncated(at));
-            };
-            let node = NodeAddress::parse(&node)
-                .map_err(|_| Error::Callsign(at))?
-                .id();
-            let time = TargetTime::new(u16::from_be_bytes([time_hi, time_lo]));
-            at += 10;
-            let mut options = Vec::new();
-            loop {
-                let Some(&len) = payload.get(at) else {
-                    return Err(Error::Truncated(at));
-                };
-                if len == 0 {
-                    at += 1;
-                    break;
-                }
-                let len = usize::from(len);
-                if len < 2 || at + len > payload.len() {
-                    return Err(Error::Option(at));
-                }
-                options.push(RipOption::parse(
-                    payload[at + 1],
-                    &payload[at + 2..at + len],
-                ));
-                at += len;
-            }
-            rips.push(Rip {
-                node,
-                hops,
-                time,
-                options,
-            });
+        while !input.is_empty() {
+            rips.push(rip(input)?);
         }
         Ok(Self { rips })
     }
@@ -325,6 +361,59 @@ impl Rif {
 // The RTT message
 // ---------------------------------------------------------------------------
 
+/// Not an RTT message: the one way its parser fails, whatever did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NotRtt;
+
+impl<I: Stream> ParserError<I> for NotRtt {
+    type Inner = Self;
+
+    fn from_input(_: &I) -> Self {
+        NotRtt
+    }
+
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
+    }
+}
+
+impl<I, X> FromExternalError<I, X> for NotRtt {
+    fn from_external_error(_: &I, _: X) -> Self {
+        NotRtt
+    }
+}
+
+/// Ten bytes of a stamp: a number, aligned either way.
+fn stamp(input: &mut Input<'_>) -> Result<u32, NotRtt> {
+    token::take(10usize)
+        .try_map(|bytes: &[u8]| {
+            std::str::from_utf8(bytes)
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+                .ok_or(NotRtt)
+        })
+        .parse_next(input)
+}
+
+/// The text block as LinBPQ lays it out: the signature and four
+/// stamps, each ten wide and followed by a space; six bytes of alias;
+/// a seventh alias byte and the twelve of the version, which say
+/// nothing this reads; nine of software; twenty of flags.
+fn message(input: &mut Input<'_>) -> Result<RttMessage, NotRtt> {
+    seq! {RttMessage {
+        _: (b"L3RTT:", b' '),
+        sent: terminated(stamp, b' '),
+        srtt: terminated(stamp, b' '),
+        last: terminated(stamp, b' '),
+        id: terminated(stamp, b' '),
+        alias: wire::array::<6, _>.map(Alias::from),
+        _: token::take(13usize),
+        software: wire::array::<9, _>,
+        flags: token::take(20usize).and_then(Flags::parser),
+    }}
+    .parse_next(input)
+}
+
 /// The node an RTT message is addressed to.
 pub fn l3rtt() -> station::Id {
     station::Id::try_from("L3RTT").expect("a callsign")
@@ -352,23 +441,37 @@ pub struct Flags {
 }
 
 impl Flags {
-    fn parse(text: &[u8]) -> Self {
-        let mut flags = Self::default();
-        for word in text
-            .split(|b| *b == b' ')
-            .filter(|w| w.first() == Some(&b'$'))
-        {
-            let (kind, rest) = (word[1], &word[2..]);
-            let rest = String::from_utf8_lossy(rest);
-            match kind {
-                b'N' => flags.inp = true,
-                b'M' => flags.max_rtt = rest.parse().ok(),
-                b'H' => flags.max_hops = rest.parse().ok(),
-                b'I' => flags.ip = Some(rest.into_owned()),
-                _ => {}
-            }
+    /// The flags in `input`: words, those beginning `$` read, to the
+    /// end.
+    fn parser<'a, E: ParserError<&'a [u8]>>(input: &mut &'a [u8]) -> Result<Self, E> {
+        let word = preceded(
+            token::take_while(0.., b' '),
+            token::take_while(1.., |b: u8| b != b' '),
+        );
+        repeat(0.., word)
+            .fold(Self::default, |mut flags, word: &[u8]| {
+                flags.set(word);
+                flags
+            })
+            .parse_next(input)
+    }
+
+    /// One word: `$` and a letter say what, the rest how much.  Any
+    /// other word says nothing.
+    fn set(&mut self, word: &[u8]) {
+        let flag: Result<(u8, &[u8]), EmptyError> =
+            preceded(b'$', (token::any, token::rest)).parse_next(&mut { word });
+        let Ok((kind, rest)) = flag else {
+            return;
+        };
+        let rest = String::from_utf8_lossy(rest);
+        match kind {
+            b'N' => self.inp = true,
+            b'M' => self.max_rtt = rest.parse().ok(),
+            b'H' => self.max_hops = rest.parse().ok(),
+            b'I' => self.ip = Some(rest.into_owned()),
+            _ => {}
         }
-        flags
     }
 
     fn encode(&self) -> String {
@@ -433,37 +536,7 @@ impl RttMessage {
     /// reads them, by `sscanf`, so a stamp aligned either way is
     /// taken.
     pub fn parse(text: &[u8]) -> Result<Self, Error> {
-        // The layout: the signature and four stamps, each ten wide and
-        // followed by a space; six bytes of alias; a seventh alias
-        // byte and the twelve of the version, which say nothing this
-        // reads; nine of software; twenty of flags.
-        let (stamps, rest) = text.split_first_chunk::<51>().ok_or(Error::NotRtt)?;
-        let (alias, rest) = rest.split_first_chunk::<6>().ok_or(Error::NotRtt)?;
-        let (_, rest) = rest.split_first_chunk::<13>().ok_or(Error::NotRtt)?;
-        let (software, rest) = rest.split_first_chunk::<9>().ok_or(Error::NotRtt)?;
-        let flags = rest.first_chunk::<20>().ok_or(Error::NotRtt)?;
-        if &stamps[..6] != b"L3RTT:" {
-            return Err(Error::NotRtt);
-        }
-        if [stamps[6], stamps[17], stamps[28], stamps[39], stamps[50]] != [b' '; 5] {
-            return Err(Error::NotRtt);
-        }
-        let stamp = |from: usize| -> Result<u32, Error> {
-            std::str::from_utf8(&stamps[from..from + 10])
-                .map_err(|_| Error::NotRtt)?
-                .trim()
-                .parse()
-                .map_err(|_| Error::NotRtt)
-        };
-        Ok(Self {
-            sent: stamp(7)?,
-            srtt: stamp(18)?,
-            last: stamp(29)?,
-            id: stamp(40)?,
-            alias: Alias::from(*alias),
-            software: *software,
-            flags: Flags::parse(flags),
-        })
+        message(&mut Input::new(text)).map_err(|NotRtt| Error::NotRtt)
     }
 }
 
@@ -1096,21 +1169,21 @@ mod tests {
     #[test]
     fn an_ip_option_is_four_address_bytes_and_a_mask_and_any_other_length_is_kept_as_it_came() {
         assert_eq!(
-            RipOption::parse(0x01, &[44, 1, 2, 3, 24]),
+            RipOption::of(0x01, &[44, 1, 2, 3, 24]),
             RipOption::Ip {
                 address: [44, 1, 2, 3],
                 mask: 24,
             }
         );
         assert_eq!(
-            RipOption::parse(0x01, &[44, 1, 2, 3]),
+            RipOption::of(0x01, &[44, 1, 2, 3]),
             RipOption::Other {
                 kind: 0x01,
                 data: vec![44, 1, 2, 3],
             }
         );
         assert_eq!(
-            RipOption::parse(0x01, &[44, 1, 2, 3, 24, 0]),
+            RipOption::of(0x01, &[44, 1, 2, 3, 24, 0]),
             RipOption::Other {
                 kind: 0x01,
                 data: vec![44, 1, 2, 3, 24, 0],
@@ -1150,5 +1223,22 @@ mod tests {
         assert_eq!(message.alias, alias("RAZOR"));
         assert_eq!(&message.software, b"BPQ32004 ");
         assert_eq!(RttMessage::parse(&text[..98]), Err(Error::NotRtt));
+    }
+
+    #[test]
+    fn a_lone_dollar_among_the_flags_is_no_flag() {
+        let mut text = format!(
+            "L3RTT: {:<10} {:<10} {:<10} {:<10} {:<7}{}{}{}",
+            1, 2, 3, 4, "RAZOR", "LEVEL3_V2.1 ", "BPQ32004 ", "$ $N $"
+        )
+        .into_bytes();
+        text.resize(RTT_LEN, b' ');
+        assert_eq!(
+            RttMessage::parse(&text).unwrap().flags,
+            Flags {
+                inp: true,
+                ..Flags::default()
+            }
+        );
     }
 }
