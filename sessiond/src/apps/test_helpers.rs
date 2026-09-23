@@ -234,6 +234,27 @@ impl Connector for Offering {
     }
 }
 
+pub(crate) fn ports_named(
+    ports: &[(u16, &str)],
+) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port> {
+    ports
+        .iter()
+        .map(|&(num, name)| {
+            let num = crate::types::port::Num::new(num).expect("a port number");
+            (
+                num,
+                crate::core::transport::Port {
+                    num,
+                    name: name.to_owned(),
+                    station: None,
+                    modem: "test".to_owned(),
+                    channel: name.to_owned(),
+                },
+            )
+        })
+        .collect()
+}
+
 pub(crate) struct Answering(
     pub  tokio::sync::mpsc::Sender<(
         crate::core::transport::Endpoint,
@@ -283,22 +304,7 @@ impl Connector for Answering {
     fn ports(
         &self,
     ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port> {
-        [(1, "vhf0"), (7, "hf0")]
-            .into_iter()
-            .map(|(num, name)| {
-                let num = crate::types::port::Num::new(num).expect("a port number");
-                (
-                    num,
-                    crate::core::transport::Port {
-                        num,
-                        name: name.to_owned(),
-                        station: None,
-                        modem: "test".to_owned(),
-                        channel: name.to_owned(),
-                    },
-                )
-            })
-            .collect()
+        ports_named(&[(1, "vhf0"), (7, "hf0")])
     }
 
     async fn routes(
@@ -315,5 +321,62 @@ impl Connector for Answering {
 
     fn listen(&self, router: Arc<dyn crate::core::session::Router>) {
         Unattached.listen(router)
+    }
+}
+
+pub(crate) struct Routing(pub crate::types::netrom::routing::Tables);
+
+#[async_trait::async_trait]
+impl Connector for Routing {
+    async fn connect(
+        &self,
+        endpoint: crate::core::transport::Endpoint,
+    ) -> Result<crate::core::transport::Established, crate::core::transport::EngineError> {
+        Unattached.connect(endpoint).await
+    }
+
+    async fn send_ui(
+        &self,
+        port: &str,
+        src: station::Id,
+        dst: station::Id,
+        path: &[station::Id],
+        payload: bytes::Bytes,
+    ) -> Result<(), crate::core::transport::EngineError> {
+        Unattached.send_ui(port, src, dst, path, payload).await
+    }
+
+    async fn send_arngll(
+        &self,
+        port: &str,
+        src: crate::types::arngll::Address,
+        dst: crate::types::arngll::Address,
+        relay: Option<crate::types::arngll::Address>,
+        ack: Option<bool>,
+        payload: bytes::Bytes,
+    ) -> Result<crate::core::transport::Sent, crate::core::transport::EngineError> {
+        Unattached.send_arngll(port, src, dst, relay, ack, payload).await
+    }
+
+    fn ports(
+        &self,
+    ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port> {
+        ports_named(&[(1, "vhf0"), (2, "vhf1"), (3, "udp0")])
+    }
+
+    async fn routes(
+        &self,
+    ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::EngineError> {
+        Ok(self.0.clone())
+    }
+
+    async fn status(
+        &self,
+    ) -> Result<crate::core::transport::Status, crate::core::transport::EngineError> {
+        Unattached.status().await
+    }
+
+    fn listen(&self, router: Arc<dyn crate::core::session::Router>) {
+        Unattached.listen(router);
     }
 }

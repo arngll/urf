@@ -461,84 +461,6 @@ mod tests {
     use crate::types::message;
     use tokio_util::sync::CancellationToken;
 
-    use crate::core::transport::Unattached;
-
-    struct KnowsTheRoutes(crate::types::netrom::routing::Tables);
-
-    #[async_trait::async_trait]
-    impl Connector for KnowsTheRoutes {
-        async fn connect(
-            &self,
-            endpoint: crate::core::transport::Endpoint,
-        ) -> Result<crate::core::transport::Established, crate::core::transport::EngineError>
-        {
-            Unattached.connect(endpoint).await
-        }
-
-        async fn send_ui(
-            &self,
-            port: &str,
-            src: station::Id,
-            dst: station::Id,
-            path: &[station::Id],
-            payload: bytes::Bytes,
-        ) -> Result<(), crate::core::transport::EngineError> {
-            Unattached.send_ui(port, src, dst, path, payload).await
-        }
-
-        async fn send_arngll(
-            &self,
-            port: &str,
-            src: crate::types::arngll::Address,
-            dst: crate::types::arngll::Address,
-            relay: Option<crate::types::arngll::Address>,
-            ack: Option<bool>,
-            payload: bytes::Bytes,
-        ) -> Result<crate::core::transport::Sent, crate::core::transport::EngineError> {
-            Unattached.send_arngll(port, src, dst, relay, ack, payload).await
-        }
-
-        fn ports(
-            &self,
-        ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port>
-        {
-            ["vhf0", "vhf1", "udp0"]
-                .into_iter()
-                .enumerate()
-                .map(|(at, name)| {
-                    let num = crate::types::port::Num::new(u16::try_from(at + 1).unwrap()).unwrap();
-                    (
-                        num,
-                        crate::core::transport::Port {
-                            name: name.to_owned(),
-                            num,
-                            station: None,
-                            modem: "test".to_owned(),
-                            channel: name.to_owned(),
-                        },
-                    )
-                })
-                .collect()
-        }
-
-        async fn routes(
-            &self,
-        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::EngineError>
-        {
-            Ok(self.0.clone())
-        }
-
-        async fn status(
-            &self,
-        ) -> Result<crate::core::transport::Status, crate::core::transport::EngineError> {
-            Unattached.status().await
-        }
-
-        fn listen(&self, router: Arc<dyn crate::core::session::Router>) {
-            Unattached.listen(router);
-        }
-    }
-
     #[tokio::test]
     async fn a_partners_hops_are_learned_from_the_route_table_when_a_session_ends() {
         use crate::types::netrom::routing::{Destination, Quality, Tables, Word};
@@ -571,7 +493,7 @@ mod tests {
                 },
                 autofwd: AutofwdConfig::default(),
                 maint_interval: None,
-                connector: Arc::new(KnowsTheRoutes(tables)),
+                connector: Arc::new(crate::apps::test_helpers::Routing(tables)),
                 my_id: station::Id::parse("N7LEM").unwrap(),
             },
             cancel.clone(),
