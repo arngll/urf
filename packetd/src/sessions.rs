@@ -120,17 +120,9 @@ struct Ends {
 }
 
 /// A circuit that is up, as `Status` reports it.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Live {
-    protocol: Kind,
-    remote: Address,
-    local: Address,
-    /// The operator behind the circuit, where the protocol names one
-    /// apart from its addresses.
-    user: Option<station::Id>,
-    /// The port a link is on, or a circuit's frames arrived on; a
-    /// circuit this node placed has none.
-    port: Option<port::Id>,
+    ends: Ends,
     opened_unix_ms: i64,
     inbound: bool,
 }
@@ -1172,13 +1164,13 @@ impl Sessions for Service {
             .iter()
             .map(|(id, live)| CircuitStatus {
                 circuit_id: *id,
-                protocol: wire_protocol(live.protocol) as i32,
-                remote: Some(wire_address(live.remote)),
-                local: Some(wire_address(live.local)),
-                port: live.port.map(|p| self.switch.port_name(p)),
+                protocol: wire_protocol(live.ends.protocol) as i32,
+                remote: Some(wire_address(live.ends.remote)),
+                local: Some(wire_address(live.ends.local)),
+                port: live.ends.port.map(|p| self.switch.port_name(p)),
                 opened_unix_ms: live.opened_unix_ms,
                 inbound: live.inbound,
-                user: live.user.map(wire_station),
+                user: live.ends.user.map(wire_station),
             })
             .collect();
         Ok(Response::new(StatusReply {
@@ -1524,11 +1516,7 @@ impl Service {
             })),
         };
         let live = Live {
-            protocol,
-            remote,
-            local,
-            user,
-            port,
+            ends,
             opened_unix_ms: crate::now_unix_ms(),
             inbound,
         };
