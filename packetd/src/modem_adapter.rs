@@ -62,9 +62,9 @@ pub(crate) struct PortHandle {
 /// Request to transmit a frame on a specific port.
 pub(crate) struct TransmitRequest {
     /// Modulation to use.
-    pub(crate) modulation: i32,
+    pub(crate) modulation: modem::Modulation,
     /// Framing to use.
-    pub(crate) framing: i32,
+    pub(crate) framing: modem::Framing,
     /// Raw frame bytes.
     pub(crate) payload: bytes::Bytes,
 }
@@ -431,8 +431,8 @@ async fn transmit_loop(
         // payload it shares is a reference count.
         let grpc_req = modem::TransmitRequest {
             channel: channel_name.clone(),
-            modulation: req.modulation,
-            framing: req.framing,
+            modulation: req.modulation as i32,
+            framing: req.framing as i32,
             payload: req.payload,
         };
 
@@ -649,12 +649,12 @@ mod tests {
     #[test]
     fn transmit_request_fields() {
         let req = TransmitRequest {
-            modulation: 1,
-            framing: 2,
+            modulation: modem::Modulation::Afsk1200,
+            framing: modem::Framing::Fx25,
             payload: bytes::Bytes::from_static(&[0xDE, 0xAD]),
         };
-        assert_eq!(req.modulation, 1);
-        assert_eq!(req.framing, 2);
+        assert_eq!(req.modulation, modem::Modulation::Afsk1200);
+        assert_eq!(req.framing, modem::Framing::Fx25);
         assert_eq!(&req.payload[..], &[0xDE, 0xAD]);
     }
 

@@ -536,10 +536,10 @@ pub(crate) struct Port {
 }
 
 /// How a station was last heard: the modulation and framing the
-/// modem reported (proto i32 values, zero where it did not say).
+/// modem reported, unknown where it did not say.
 struct Heard {
-    modulation: i32,
-    framing: i32,
+    modulation: crate::modem::Modulation,
+    framing: crate::modem::Framing,
 }
 
 /// How often to check the shutdown flag when the select loop is idle.
@@ -552,18 +552,27 @@ const HEARD_STATIONS: NonZeroUsize = NonZeroUsize::new(256).unwrap();
 // Construction
 // ---------------------------------------------------------------------------
 
-/// Map a `Modulation` enum to the proto i32 value.
-fn modulation_to_proto(m: Modulation) -> i32 {
-    match m {
-        Modulation::Afsk1200 => 1,
-        Modulation::G3ruh9600 => 2,
-        Modulation::Qpsk => 3,
-        Modulation::Oqpsk => 4,
+impl From<Modulation> for crate::modem::Modulation {
+    fn from(m: Modulation) -> Self {
+        match m {
+            Modulation::Afsk1200 => Self::Afsk1200,
+            Modulation::G3ruh9600 => Self::G3ruh9600,
+            Modulation::Qpsk => Self::Qpsk,
+            Modulation::Oqpsk => Self::Oqpsk,
+        }
     }
 }
 
-/// The proto's zero for a modulation or a framing: none said.
-const UNSPECIFIED: i32 = 0;
+impl From<Framing> for crate::modem::Framing {
+    fn from(f: Framing) -> Self {
+        match f {
+            Framing::Hdlc => Self::Hdlc,
+            Framing::Fx25 => Self::Fx25,
+            Framing::Il2p => Self::Il2p,
+            Framing::Ieee802154 => Self::Ieee802154,
+        }
+    }
+}
 
 /// What a transmission on `medium` asks its modem for: the radio's
 /// modulation and framing, or neither on a wire, which has none.
@@ -574,16 +583,6 @@ fn transmission(medium: &Medium) -> Option<(Modulation, Framing)> {
             framing,
         } => Some((*modulation, *framing)),
         Medium::Wire { .. } => None,
-    }
-}
-
-/// Map a `Framing` enum to the proto i32 value.
-fn framing_to_proto(f: Framing) -> i32 {
-    match f {
-        Framing::Hdlc => 1,
-        Framing::Fx25 => 2,
-        Framing::Il2p => 3,
-        Framing::Ieee802154 => 4,
     }
 }
 
@@ -620,7 +619,10 @@ impl Port {
     /// remember.  The oldest station is forgotten when the memory is
     /// full.
     fn note_heard(&mut self, frame: &crate::modem::Frame) {
-        if frame.modulation == 0 && frame.framing == 0 {
+        let (modulation, framing) = (frame.modulation(), frame.framing());
+        if modulation == crate::modem::Modulation::Unknown
+            && framing == crate::modem::Framing::Unknown
+        {
             return;
         }
         let Ok(addressed) = protocol::ax25::Addressed::parse(&frame.payload) else {
@@ -629,8 +631,8 @@ impl Port {
         self.heard.put(
             *addressed.src_id(),
             Heard {
-                modulation: frame.modulation,
-                framing: frame.framing,
+                modulation,
+                framing,
             },
         );
     }
@@ -638,23 +640,24 @@ impl Port {
     /// How to send `bytes`: the way the station it is addressed to
     /// was last heard, and the port's own choice for whatever that
     /// left unsaid or for a station never heard.
-    fn how_to_send(&self, bytes: &[u8]) -> (i32, i32) {
+    fn how_to_send(&self, bytes: &[u8]) -> (crate::modem::Modulation, crate::modem::Framing) {
+        use crate::modem::{Framing as Wire, Modulation as Mod};
         let heard = protocol::ax25::Addressed::parse(bytes)
             .ok()
             .and_then(|addressed| self.heard.peek(addressed.dst_id()));
         let (modulation, framing) = self
             .transmission
-            .map_or((UNSPECIFIED, UNSPECIFIED), |(modulation, framing)| {
-                (modulation_to_proto(modulation), framing_to_proto(framing))
+            .map_or((Mod::Unknown, Wire::Unknown), |(modulation, framing)| {
+                (modulation.into(), framing.into())
             });
         match heard {
             Some(h) => (
-                if h.modulation == UNSPECIFIED {
+                if h.modulation == Mod::Unknown {
                     modulation
                 } else {
                     h.modulation
                 },
-                if h.framing == UNSPECIFIED {
+                if h.framing == Wire::Unknown {
                     framing
                 } else {
                     h.framing
@@ -1175,7 +1178,7 @@ mod tests {
 
     fn sent(out_rx: &mut tokio::sync::mpsc::Receiver<TransmitRequest>) -> (i32, i32) {
         let req = out_rx.try_recv().expect("a frame was given to the modem");
-        (req.modulation, req.framing)
+        (req.modulation as i32, req.framing as i32)
     }
 
     #[test]
@@ -1256,19 +1259,21 @@ mod tests {
     // -- modulation/framing mapping --
 
     #[test]
-    fn modulation_proto_mapping() {
-        assert_eq!(modulation_to_proto(Modulation::Afsk1200), 1);
-        assert_eq!(modulation_to_proto(Modulation::G3ruh9600), 2);
-        assert_eq!(modulation_to_proto(Modulation::Qpsk), 3);
-        assert_eq!(modulation_to_proto(Modulation::Oqpsk), 4);
+    fn a_configured_modulation_is_the_proto_value_of_the_same_name() {
+        use crate::modem::Modulation as Wire;
+        assert_eq!(Wire::from(Modulation::Afsk1200) as i32, 1);
+        assert_eq!(Wire::from(Modulation::G3ruh9600) as i32, 2);
+        assert_eq!(Wire::from(Modulation::Qpsk) as i32, 3);
+        assert_eq!(Wire::from(Modulation::Oqpsk) as i32, 4);
     }
 
     #[test]
-    fn framing_proto_mapping() {
-        assert_eq!(framing_to_proto(Framing::Hdlc), 1);
-        assert_eq!(framing_to_proto(Framing::Fx25), 2);
-        assert_eq!(framing_to_proto(Framing::Il2p), 3);
-        assert_eq!(framing_to_proto(Framing::Ieee802154), 4);
+    fn a_configured_framing_is_the_proto_value_of_the_same_name() {
+        use crate::modem::Framing as Wire;
+        assert_eq!(Wire::from(Framing::Hdlc) as i32, 1);
+        assert_eq!(Wire::from(Framing::Fx25) as i32, 2);
+        assert_eq!(Wire::from(Framing::Il2p) as i32, 3);
+        assert_eq!(Wire::from(Framing::Ieee802154) as i32, 4);
     }
 
     // -- Port::new --
