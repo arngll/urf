@@ -126,6 +126,16 @@ impl Three {
         plain(&std::fs::read_to_string(self.dir.join(format!("{name}.log"))).unwrap_or_default())
     }
 
+    /// Whether `name`'s log says `line`, waiting for the daemon to
+    /// write it: a line that follows an event is not on disk the
+    /// instant the event is.
+    fn log_says(&self, name: &str, line: &str) -> bool {
+        testkit::wait::polled(Duration::from_secs(5), || {
+            self.log(name).contains(line).then_some(())
+        })
+        .is_some()
+    }
+
     fn logs(&self) -> String {
         format!(
             "A:\n{}\nB:\n{}\nC:\n{}",
@@ -707,15 +717,13 @@ fn a_call_that_loops_back_to_a_transit_node_is_refused() {
         three.logs()
     );
     assert!(
-        three
-            .log("b")
-            .contains("ROSE: a call looping back; not obtainable"),
+        three.log_says("b", "ROSE: a call looping back; not obtainable"),
         "B did not see its call come back:\n{}",
         three.logs()
     );
     assert!(
-        three.log("a").contains("ROSE: the call failed there")
-            && three.log("a").contains("at=VK2DOT address=2080-000002"),
+        three.log_says("a", "ROSE: the call failed there")
+            && three.log_says("a", "at=VK2DOT address=2080-000002"),
         "A was not told the call failed at B:\n{}",
         three.logs()
     );
@@ -775,15 +783,13 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
         three.logs()
     );
     assert!(
-        three
-            .log("b")
-            .contains("ROSE: no free channel to switch a call onto"),
+        three.log_says("b", "ROSE: no free channel to switch a call onto"),
         "B did not run out of channels:\n{}",
         three.logs()
     );
     assert!(
-        three.log("a").contains("ROSE: the call failed there")
-            && three.log("a").contains("at=VK2DOT address=2080-000002"),
+        three.log_says("a", "ROSE: the call failed there")
+            && three.log_says("a", "at=VK2DOT address=2080-000002"),
         "A was not told the call failed at B:\n{}",
         three.logs()
     );
