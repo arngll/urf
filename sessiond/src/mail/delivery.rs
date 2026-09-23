@@ -32,7 +32,7 @@ impl Attachment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Delivery {
     pub msg_type: message::Type,
-    pub from: String,
+    pub from: message::Sender,
     pub to: message::Recipient,
     pub at_bbs: Option<message::At>,
     pub bid: Option<message::Bid>,

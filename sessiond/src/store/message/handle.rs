@@ -438,7 +438,7 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
     Ok(message::Header {
         id: message::Id(id),
         msg_type,
-        from: row.get("from_call")?,
+        from: row.get::<_, String>("from_call")?.into(),
         to: row.get::<_, String>("to_call")?.into(),
         at: message::At::new(&row.get::<_, String>("at_bbs")?),
         bid: message::Bid::new(&row.get::<_, String>("bid")?),
@@ -534,7 +534,7 @@ fn do_create_message(
         params![
             id_val,
             msg_type,
-            header.from,
+            header.from.as_str(),
             header.to.as_str(),
             header.at.as_ref().map_or("", message::At::as_str),
             header.bid.as_ref().map_or("", message::Bid::as_str),

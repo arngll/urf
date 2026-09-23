@@ -124,7 +124,7 @@ mod tests {
                     ForwardCommand::ReceiveMessage { delivery, reply } => {
                         let _ = reply.send(outcome());
                         got.push((
-                            delivery.from,
+                            delivery.from.to_string(),
                             delivery.to.to_string(),
                             delivery.bid.map_or_else(String::new, |bid| bid.to_string()),
                             delivery.body.to_vec(),

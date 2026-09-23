@@ -78,7 +78,7 @@ fn seed_message(
     let hdr = message::Header {
         id: message::Id(0),
         msg_type,
-        from: from.to_string(),
+        from: from.into(),
         to: to.into(),
         at: crate::types::message::At::new(at),
         bid: None,

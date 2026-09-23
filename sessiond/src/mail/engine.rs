@@ -302,7 +302,7 @@ impl ForwardEngine {
         let header = message::Header {
             id: message::Id(0),
             msg_type,
-            from: from.to_ascii_uppercase(),
+            from: from.to_ascii_uppercase().into(),
             to: to.to_ascii_uppercase().into(),
             at: at_bbs.as_deref().and_then(|at| message::At::new(&at.to_ascii_uppercase())),
             bid,

@@ -168,7 +168,7 @@ fn to_mail_header(h: &message::Header) -> MailHeader {
     MailHeader {
         id: h.id.into(),
         msg_type: h.msg_type.to_string(),
-        from: h.from.clone(),
+        from: h.from.to_string(),
         to: h.to.to_string(),
         subject: h.subject.clone(),
         status: h.status().to_string(),
@@ -691,7 +691,7 @@ async fn handle_reply(
     let reply_to = if header.from.eq_ignore_ascii_case(&caller) {
         header.to.to_string()
     } else {
-        header.from.clone()
+        header.from.to_string()
     };
 
     let subject = if header.subject.to_ascii_uppercase().starts_with("RE:") {

@@ -49,7 +49,7 @@ impl Bodies {
                     mid: proposal.bid.as_ref().map_or_else(String::new, ToString::to_string),
                     date: b2_date(created),
                     msg_type: proposal.msg_type,
-                    from: proposal.from.clone(),
+                    from: proposal.from.to_string(),
                     to: proposal.to.to_string(),
                     subject: title.to_owned(),
                     mbo: String::new(),
@@ -80,7 +80,7 @@ impl Bodies {
                 let em = b2::Em::parse(&em)?;
                 Ok(Delivery {
                     msg_type: em.msg_type,
-                    from: em.from,
+                    from: em.from.into(),
                     to: em.to.into(),
                     at_bbs: None,
                     bid: crate::types::message::Bid::new(&em.mid),

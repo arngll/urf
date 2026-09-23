@@ -135,7 +135,7 @@ impl Bbs {
         };
         let composition = Composition {
             kind: message::Type::Personal,
-            to: content.header.from.clone(),
+            to: content.header.from.to_string(),
             at: String::new(),
             subject: Some(subject),
         };
@@ -431,7 +431,7 @@ impl Bbs {
         let header = message::Header {
             id: message::Id(0),
             msg_type,
-            from: self.operator.to_string(),
+            from: self.operator.as_str().into(),
             to: to.into(),
             at: message::At::new(at),
             bid: message::Bid::new(bid),

@@ -70,7 +70,7 @@ impl DidaditMode {
                 let operator = state.id.operator().to_string();
                 let delivery = Delivery {
                     msg_type: message::Type::Personal,
-                    from: operator.clone(),
+                    from: operator.as_str().into(),
                     to: operator.into(),
                     at_bbs: None,
                     bid: crate::types::message::Bid::new(&format!(

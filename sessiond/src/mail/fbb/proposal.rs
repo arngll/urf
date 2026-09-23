@@ -53,7 +53,7 @@ pub struct Message {
     /// Message type: Personal, Bulletin, or Traffic.
     pub msg_type: message::Type,
     /// Originating callsign.
-    pub from: String,
+    pub from: message::Sender,
     /// Destination callsign or bulletin category.
     pub to: message::Recipient,
     /// Destination BBS hierarchical address (e.g. `NOAM`).
@@ -228,7 +228,7 @@ fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, Proposal
     Ok(Proposal::Message(Message {
         format,
         msg_type,
-        from: from.to_owned(),
+        from: from.into(),
         at_bbs: message::At::new(at_bbs),
         to: to.into(),
         bid: Bid::new(bid),

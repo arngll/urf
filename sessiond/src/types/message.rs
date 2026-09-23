@@ -182,6 +182,7 @@ macro_rules! written_word {
 }
 
 written_word!(Recipient);
+written_word!(Sender);
 
 pub trait Word: Sized {
     fn new(text: &str) -> Option<Self>;
@@ -350,7 +351,7 @@ pub(crate) struct Header {
     pub id: Id,
     pub msg_type: Type,
     /// Sender callsign.
-    pub from: String,
+    pub from: Sender,
     /// Recipient callsign or bulletin category.
     pub to: Recipient,
     /// Destination BBS (hierarchical, e.g. "NOAM").
@@ -890,5 +891,11 @@ mod selection_tests {
     fn a_written_word_keeps_the_width_a_column_gives_it() {
         assert_eq!(format!("{:<6}|", Recipient::from("WX")), "WX    |");
         assert_eq!(format!("{:<6}|", At::new("WW").unwrap()), "WW    |");
+    }
+    #[test]
+    fn a_sender_is_the_word_written_and_answers_to_any_case() {
+        let from = Sender::from("n7lem");
+        assert!(from.is("N7LEM"));
+        assert_eq!(format!("{from:<6}|"), "n7lem |");
     }
 }
