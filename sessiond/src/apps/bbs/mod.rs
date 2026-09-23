@@ -435,6 +435,8 @@ mod tests {
                 "COPY",
                 "READ",
                 "KILL",
+                "UNKILL",
+                "DELIVERED",
                 "LIST",
                 "LC",
                 "ALL",

@@ -11,7 +11,7 @@
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
-use super::controller::{Bbs, Taken};
+use super::controller::{Bbs, DeliverResult, Taken, UnkillResult};
 use super::format;
 use crate::apps::command::definitions::{DateSpec, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
@@ -36,6 +36,12 @@ pub(crate) enum BbsCommands {
         which: Selection,
     },
     Kill {
+        which: Selection,
+    },
+    Unkill {
+        which: Selection,
+    },
+    Delivered {
         which: Selection,
     },
     List {
@@ -113,6 +119,8 @@ const SIGNATURES: &[Signature] = &[
     },
     Signature { operation: "read", params: WHICH, quals: &[] },
     Signature { operation: "kill", params: WHICH, quals: &[] },
+    Signature { operation: "unkill", params: WHICH, quals: &[] },
+    Signature { operation: "delivered", params: WHICH, quals: &[] },
     Signature {
         operation: "list",
         params: &[Reads::optional("which", ValueType::MsgList)],
@@ -417,6 +425,45 @@ impl BbsCommands {
                 }
                 Evaluated::text(out)
             }
+            Self::Unkill { which } => {
+                let ids = chosen(bbs, &which)?;
+                if ids.is_empty() {
+                    return Evaluated::text("No messages.\n".to_owned());
+                }
+                let mut out = String::new();
+                for id in ids {
+                    match bbs.unkill(id).map_err(store_error)? {
+                        UnkillResult::Unkilled(id) => {
+                            let _ = writeln!(out, "Message {id} restored.");
+                        }
+                        UnkillResult::NotYours => {
+                            out.push_str("Not authorized to restore this message.\n")
+                        }
+                    }
+                }
+                Evaluated::text(out)
+            }
+            Self::Delivered { which } => {
+                let ids = chosen(bbs, &which)?;
+                if ids.is_empty() {
+                    return Evaluated::text("No messages.\n".to_owned());
+                }
+                let mut out = String::new();
+                for id in ids {
+                    match bbs.deliver(id).map_err(store_error)? {
+                        DeliverResult::Delivered(id) => {
+                            let _ = writeln!(out, "Message {id} delivered.");
+                        }
+                        DeliverResult::NotYours => {
+                            out.push_str("Not authorized to deliver this message.\n")
+                        }
+                        DeliverResult::NotTraffic => {
+                            let _ = writeln!(out, "Message {id} is not traffic.");
+                        }
+                    }
+                }
+                Evaluated::text(out)
+            }
             Self::List { which } => {
                 let headers = bbs.list(&which).map_err(store_error)?;
                 Ok(Evaluated::value(Value::MsgList(Selection::Listed(headers))))
@@ -573,6 +620,8 @@ impl Bound for BbsCommands {
             },
             "read" => Self::Read { which: selection(bound, "which")? },
             "kill" => Self::Kill { which: selection(bound, "which")? },
+            "unkill" => Self::Unkill { which: selection(bound, "which")? },
+            "delivered" => Self::Delivered { which: selection(bound, "which")? },
             "list" => Self::List { which: listed(bound)? },
             "categories" => Self::Categories,
             "info" => Self::Info(lookup(bound)?),
@@ -736,6 +785,8 @@ mod tests {
     fn a_call_binds_to_its_typed_command() {
         assert_eq!(bound("r 42"), BbsCommands::Read { which: ids(&[42]) });
         assert_eq!(bound("k 1-3,7"), BbsCommands::Kill { which: ids(&[1, 2, 3, 7]) });
+        assert_eq!(bound("unk 4"), BbsCommands::Unkill { which: ids(&[4]) });
+        assert_eq!(bound("deliv 5"), BbsCommands::Delivered { which: ids(&[5]) });
         assert_eq!(bound("quit"), BbsCommands::Bye);
         assert_eq!(bound("o"), BbsCommands::Operator, "O asks for a person, as JNOS has it");
         assert_eq!(bound("node"), BbsCommands::Node);

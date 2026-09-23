@@ -331,6 +331,29 @@ impl Bbs {
         Ok(KillResult::Killed(id))
     }
 
+    pub(crate) fn unkill(&mut self, id: message::Id) -> Result<UnkillResult, StoreError> {
+        let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
+        let own = header.from.eq_ignore_ascii_case(self.operator.as_str())
+            || header.to.eq_ignore_ascii_case(self.operator.as_str());
+        if !(self.is_sysop || own) {
+            return Ok(UnkillResult::NotYours);
+        }
+        self.messages.unkill_message(id)?;
+        Ok(UnkillResult::Unkilled(id))
+    }
+
+    pub(crate) fn deliver(&mut self, id: message::Id) -> Result<DeliverResult, StoreError> {
+        let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
+        if header.msg_type != message::Type::Traffic {
+            return Ok(DeliverResult::NotTraffic);
+        }
+        if !(self.is_sysop || header.to.eq_ignore_ascii_case(self.operator.as_str())) {
+            return Ok(DeliverResult::NotYours);
+        }
+        self.messages.mark_delivered(id)?;
+        Ok(DeliverResult::Delivered(id))
+    }
+
     /// Count new (unread) personal messages for the current user.
     pub(crate) fn count_new(&self) -> Result<usize, StoreError> {
         self.messages.count_new_for(self.operator.as_str())
@@ -620,6 +643,19 @@ pub(crate) enum KillResult {
     /// Message was successfully killed.
     Killed(message::Id),
     NotYours,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UnkillResult {
+    Unkilled(message::Id),
+    NotYours,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DeliverResult {
+    Delivered(message::Id),
+    NotYours,
+    NotTraffic,
 }
 
 /// Result of a send (create message) operation.
@@ -1000,6 +1036,41 @@ mod tests {
         assert!(store.get_header(id).unwrap().unwrap().killed);
     }
 
+    #[tokio::test]
+    async fn a_killed_message_is_restored_by_its_owner_and_not_by_another() {
+        let (mut bbs, store) = test_bbs("N7LEM");
+        let mine =
+            seed_message(&store, message::Type::Personal, "N7LEM", "W1AW", "", "Mine", "body");
+        store.kill_message(mine).unwrap();
+        assert!(matches!(bbs.unkill(mine).unwrap(), UnkillResult::Unkilled(k) if k == mine));
+        assert!(!store.get_header(mine).unwrap().unwrap().killed);
+
+        let theirs =
+            seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Theirs", "body");
+        store.kill_message(theirs).unwrap();
+        assert!(matches!(bbs.unkill(theirs).unwrap(), UnkillResult::NotYours));
+        assert!(store.get_header(theirs).unwrap().unwrap().killed);
+    }
+
+    #[tokio::test]
+    async fn traffic_is_delivered_by_its_addressee_and_nothing_else_is() {
+        let (mut bbs, store) = test_bbs("N7LEM");
+        let traffic =
+            seed_message(&store, message::Type::Traffic, "W1AW", "N7LEM", "", "QTC 1", "body");
+        assert!(
+            matches!(bbs.deliver(traffic).unwrap(), DeliverResult::Delivered(d) if d == traffic)
+        );
+        assert!(store.get_header(traffic).unwrap().unwrap().delivered);
+
+        let personal =
+            seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hi", "body");
+        assert!(matches!(bbs.deliver(personal).unwrap(), DeliverResult::NotTraffic));
+
+        let others =
+            seed_message(&store, message::Type::Traffic, "W1AW", "VK2DOT", "", "QTC 2", "body");
+        assert!(matches!(bbs.deliver(others).unwrap(), DeliverResult::NotYours));
+        assert!(!store.get_header(others).unwrap().unwrap().delivered);
+    }
     // ── send ─────────────────────────────────────────────────
 
     #[tokio::test]

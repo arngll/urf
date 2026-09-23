@@ -45,6 +45,16 @@ command "k*ill" category="Mail" help="Kill messages" returns="text" {
         param "which" type="msglist" help="Which messages: numbers, or a selection"
     }
 }
+command "unk*ill" category="Mail" help="Restore killed messages" returns="text" {
+    args {
+        param "which" type="msglist" help="Which messages: numbers, or a selection"
+    }
+}
+command "deliv*ered" category="Mail" help="Mark traffic delivered" returns="text" {
+    args {
+        param "which" type="msglist" help="Which messages: numbers, or a selection"
+    }
+}
 command "l*ist" category="Mail" help="List messages" returns="msglist" {
     args {
         param "which" type="msglist" min=0 help="Which messages; those since your last listing when not given"

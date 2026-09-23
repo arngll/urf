@@ -228,36 +228,11 @@ impl Handle {
         self.db.call(move |conn| do_kill_by_ids(conn, &ids))
     }
 
-    /// Permanently remove all killed messages from the store.
-    pub fn purge_killed(&self) -> Result<Vec<message::Id>, StoreError> {
-        self.db.call(do_purge_killed)
-    }
-
-    /// Remove BIDs older than `max_age` relative to `now`.
-    pub fn expire_bids(
-        &self,
-        max_age: SignedDuration,
-        now: Timestamp,
-    ) -> Result<usize, StoreError> {
-        self.db.call(move |conn| do_expire_bids(conn, max_age, now))
-    }
-
     /// Override the next message ID counter.
     ///
     /// Rejects values that would collide with existing IDs.
     pub fn set_next_id(&self, id: message::Id) -> Result<(), StoreError> {
         self.db.call(move |conn| do_set_next_id(conn, id))
-    }
-
-    /// Store raw attachment data for the given message and attachment index.
-    pub fn store_attachment(
-        &self,
-        msg_id: message::Id,
-        index: usize,
-        data: &[u8],
-    ) -> Result<(), StoreError> {
-        let data = data.to_vec();
-        self.db.call(move |conn| do_store_attachment(conn, msg_id, index, &data))
     }
 
     // -- Read ----------------------------------------------------------------
@@ -644,13 +619,6 @@ fn do_kill_by_ids(conn: &Connection, ids: &[message::Id]) -> Result<(), StoreErr
     Ok(())
 }
 
-fn do_purge_killed(conn: &Connection) -> Result<Vec<message::Id>, StoreError> {
-    let tx = conn.unchecked_transaction()?;
-    let ids = purge_killed_within(&tx)?;
-    tx.commit()?;
-    Ok(ids)
-}
-
 fn purge_killed_within(tx: &Connection) -> Result<Vec<message::Id>, StoreError> {
     let ids: Vec<message::Id> = {
         let mut stmt = tx.prepare("SELECT id FROM message_headers WHERE killed = 1")?;
@@ -708,19 +676,6 @@ fn do_set_next_id(conn: &Connection, id: message::Id) -> Result<(), StoreError> 
         params![id.0.to_string()],
     )?;
 
-    Ok(())
-}
-
-fn do_store_attachment(
-    conn: &Connection,
-    msg_id: message::Id,
-    index: usize,
-    data: &[u8],
-) -> Result<(), StoreError> {
-    conn.execute(
-        "INSERT OR REPLACE INTO attachment_data (msg_id, idx, data) VALUES (?1, ?2, ?3)",
-        params![i64::from(msg_id.0), index as i64, data],
-    )?;
     Ok(())
 }
 
@@ -1151,7 +1106,8 @@ mod tests {
         let id =
             store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
         store.kill_message(id).unwrap();
-        let purged = store.purge_killed().unwrap();
+        let (purged, _) =
+            store.run_housekeeping(SignedDuration::from_hours(24), Timestamp::now()).unwrap();
         assert_eq!(purged, vec![id]);
         // Message is gone entirely.
         assert!(store.get_header(id).unwrap().is_none());
@@ -1359,7 +1315,8 @@ mod tests {
         store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
 
         store.kill_message(id).unwrap();
-        let purged = store.purge_killed().unwrap();
+        let (purged, _) =
+            store.run_housekeeping(SignedDuration::from_hours(24), Timestamp::now()).unwrap();
         assert_eq!(purged, vec![id]);
 
         // Message is gone entirely — no pending entries either.

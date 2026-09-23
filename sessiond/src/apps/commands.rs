@@ -95,11 +95,11 @@ pub(crate) fn cmd_mheard_ext(
     mheard: &mheard_store::Handle,
     port_filter: Option<&str>,
 ) -> Vec<MheardEntry> {
-    let all = mheard.all_entries().unwrap_or_default();
-    all.into_iter()
-        .filter(|entry| port_filter.is_none_or(|name| entry.port.as_deref() == Some(name)))
-        .map(store_to_mheard_entry)
-        .collect()
+    let entries = match port_filter {
+        Some(port) => mheard.entries_for_port(port),
+        None => mheard.all_entries(),
+    };
+    entries.unwrap_or_default().into_iter().map(store_to_mheard_entry).collect()
 }
 
 pub(crate) fn cmd_wp(
