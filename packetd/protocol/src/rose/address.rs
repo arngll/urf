@@ -52,37 +52,48 @@ impl RoseAddress {
         if let Some(c) = input.chars().next() {
             return Err(ParseError::BadDigit(c));
         }
-        let [d0, d1, d2, d3, d4, d5, d6, d7, d8, d9] = digits[..] else {
-            return Err(ParseError::BadLength(digits.len()));
-        };
-        Ok(Self([
-            (d0 << 4) | d1,
-            (d2 << 4) | d3,
-            (d4 << 4) | d5,
-            (d6 << 4) | d7,
-            (d8 << 4) | d9,
-        ]))
+        let digits: [u8; 10] = digits
+            .as_slice()
+            .try_into()
+            .map_err(|_| ParseError::BadLength(digits.len()))?;
+        Ok(Self::from_nibbles(digits))
+    }
+
+    /// Five bytes from ten digits, two to a byte, the first in the
+    /// high nibble.
+    fn from_nibbles(digits: [u8; 10]) -> Self {
+        let mut bytes = [0u8; 5];
+        for (byte, pair) in bytes.iter_mut().zip(digits.chunks(2)) {
+            *byte = (pair[0] << 4) | pair[1];
+        }
+        Self(bytes)
+    }
+
+    /// The ten digits, high nibble first.
+    fn nibbles(&self) -> [u8; 10] {
+        let mut digits = [0u8; 10];
+        for (pair, byte) in digits.chunks_mut(2).zip(self.0) {
+            pair[0] = byte >> 4;
+            pair[1] = byte & 0x0F;
+        }
+        digits
     }
 
     /// The ten digits, with nothing between DNIC and node address:
     /// the form the session interface uses.
     pub fn digits(&self) -> String {
-        self.0
+        self.nibbles()
             .iter()
-            .map(|b| format!("{}{}", b >> 4, b & 0x0F))
+            .map(|d| char::from(b'0' + d))
             .collect()
     }
 
     /// The five BCD bytes off the wire, every nibble a digit.
     pub(crate) fn from_bytes(bytes: [u8; 5]) -> Result<Self, ParseError> {
-        for byte in bytes {
-            for nibble in [byte >> 4, byte & 0x0F] {
-                if nibble > 9 {
-                    return Err(ParseError::BadNibble(nibble));
-                }
-            }
+        match Self(bytes).nibbles().into_iter().find(|nibble| *nibble > 9) {
+            Some(nibble) => Err(ParseError::BadNibble(nibble)),
+            None => Ok(Self(bytes)),
         }
-        Ok(Self(bytes))
     }
 
     /// The raw 5-byte BCD representation.
@@ -92,11 +103,9 @@ impl RoseAddress {
 
     /// The 4-digit DNIC (Data Network Identification Code).
     pub fn dnic(&self) -> u16 {
-        let d0 = (self.0[0] >> 4) as u16;
-        let d1 = (self.0[0] & 0x0F) as u16;
-        let d2 = (self.0[1] >> 4) as u16;
-        let d3 = (self.0[1] & 0x0F) as u16;
-        d0 * 1000 + d1 * 100 + d2 * 10 + d3
+        self.nibbles()[..4]
+            .iter()
+            .fold(0, |dnic, digit| dnic * 10 + u16::from(*digit))
     }
 }
 
@@ -119,14 +128,8 @@ impl<'a> ParserError<&'a str> for ParseError {
 
 impl fmt::Display for RoseAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (i, &byte) in self.0.iter().enumerate() {
-            if i == 2 {
-                // Hyphen after DNIC (4 digits = 2 bytes).
-                f.write_str("-")?;
-            }
-            write!(f, "{}{}", byte >> 4, byte & 0x0F)?;
-        }
-        Ok(())
+        let digits = self.digits();
+        write!(f, "{}-{}", &digits[..4], &digits[4..])
     }
 }
 
@@ -226,6 +229,18 @@ mod tests {
         assert_eq!(
             RoseAddress::from_bytes([0xF0, 0x80, 0x93, 0x12, 0x14]),
             Err(ParseError::BadNibble(0xF))
+        );
+    }
+    #[test]
+    fn the_ten_digits_pack_into_five_bytes_and_back() {
+        let digits = [2, 0, 8, 0, 9, 3, 1, 2, 1, 4];
+        let addr = RoseAddress::from_nibbles(digits);
+        assert_eq!(addr.0, [0x20, 0x80, 0x93, 0x12, 0x14]);
+        assert_eq!(addr.nibbles(), digits);
+        assert_eq!(addr.dnic(), 2080);
+        assert_eq!(
+            RoseAddress::from_bytes([0x20, 0x8A, 0, 0, 0]),
+            Err(ParseError::BadNibble(0xA))
         );
     }
 }
