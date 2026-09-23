@@ -182,8 +182,8 @@ fn do_record_fwd(
                 partner,
                 rtt_ms,
                 now,
-                if success { 1_i64 } else { 0 },
-                if success { 0_i64 } else { 1 },
+                i64::from(success),
+                i64::from(!success),
                 param_u64(bytes),
             ],
         )?;

@@ -538,7 +538,7 @@ pub(crate) fn process_byte(
 fn extract_line(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
     let pos = buf.iter().position(|&b| b == b'\n')?;
     let line = buf[..pos].to_vec();
-    buf.drain(..pos + 1);
+    buf.drain(..=pos);
     Some(line)
 }
 
@@ -686,7 +686,7 @@ async fn handle_inline_cmd(
             if was == Mode::Raw && m != Mode::Raw {
                 state.raw_pending.clear();
             }
-            if m != was { InlineResult::ModeChanged } else { InlineResult::Continue }
+            if m == was { InlineResult::Continue } else { InlineResult::ModeChanged }
         }
         Cmd::SetEcho(e) => {
             state.echo = e;
@@ -711,7 +711,7 @@ async fn handle_inline_cmd(
 ///
 /// Raw mode bypasses all conversion (binary passthrough).  If `data`
 /// contains no CR or LF, returns a zero-copy borrow.
-fn convert_line_endings<'a>(data: &'a [u8], mode: Mode, ending: LineEnding) -> Cow<'a, [u8]> {
+fn convert_line_endings(data: &[u8], mode: Mode, ending: LineEnding) -> Cow<'_, [u8]> {
     if mode == Mode::Raw {
         return Cow::Borrowed(data);
     }

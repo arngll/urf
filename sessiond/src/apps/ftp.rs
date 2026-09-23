@@ -329,7 +329,7 @@ impl StorageBackend<User> for Storage {
         Ok(())
     }
 
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "BBS message store"
     }
 

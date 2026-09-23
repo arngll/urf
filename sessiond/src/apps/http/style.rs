@@ -6,7 +6,7 @@
 //! Each module concatenates its own `EXTRA_CSS` for module-specific rules.
 
 /// Base CSS rules shared across all page modules.
-pub(crate) const BASE_CSS: &str = r#"
+pub(crate) const BASE_CSS: &str = r"
 body { font-family: monospace; margin: 20px; background: #f5f5f5; }
 h1 { color: #333; }
 h2 { color: #555; }
@@ -18,4 +18,4 @@ th { background: #e0e0e0; }
 tr:nth-child(even) { background: #f0f0f0; }
 .nav { margin-bottom: 20px; padding: 10px; background: #ddd; }
 .nav a { margin-right: 15px; font-weight: bold; }
-"#;
+";

@@ -47,9 +47,10 @@ impl Partner {
         let four = settings.four_char_continents;
         let route = |text: &String| Address::of_route(text, four);
         let bulletin_routes: Vec<Address> = config.ha_patterns.iter().filter_map(route).collect();
-        let directed_routes: Vec<Address> = match config.ha_patterns_personal.is_empty() {
-            true => bulletin_routes.clone(),
-            false => config.ha_patterns_personal.iter().filter_map(route).collect(),
+        let directed_routes: Vec<Address> = if config.ha_patterns_personal.is_empty() {
+            bulletin_routes.clone()
+        } else {
+            config.ha_patterns_personal.iter().filter_map(route).collect()
         };
         Some(Self {
             id,
@@ -173,9 +174,10 @@ impl Routes {
             bbs: area.map_or("", Address::at_bbs),
             personal: msg.msg_type != message::Type::Bulletin,
         };
-        match self.floods(&message) {
-            true => self.everyone_in_the_area(&message),
-            false => self.one_partner(&message, history),
+        if self.floods(&message) {
+            self.everyone_in_the_area(&message)
+        } else {
+            self.one_partner(&message, history)
         }
     }
 
@@ -196,10 +198,7 @@ impl Routes {
             })
             .map(|partner| partner.id.clone())
             .collect();
-        match taken.is_empty() {
-            true => self.by_the_start_of_the_bbs(message),
-            false => taken,
-        }
+        if taken.is_empty() { self.by_the_start_of_the_bbs(message) } else { taken }
     }
 
     fn one_partner(

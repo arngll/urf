@@ -158,10 +158,7 @@ impl Run {
                 }
 
                 ScriptCommand::Connect { call } => {
-                    if !self.first_connect_seen {
-                        // First connect = L4 target (already connected by caller)
-                        self.first_connect_seen = true;
-                    } else {
+                    if self.first_connect_seen {
                         // Subsequent connect = send as raw text through session
                         sends.push(self.line(&format!("C {call}")));
                         if self.skip_con {
@@ -169,6 +166,9 @@ impl Run {
                             continue;
                         }
                         return (sends, Running::AwaitingLine(AwaitingLine(self)));
+                    } else {
+                        // First connect = L4 target (already connected by caller)
+                        self.first_connect_seen = true;
                     }
                 }
 

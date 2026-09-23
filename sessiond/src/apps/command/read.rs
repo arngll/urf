@@ -517,7 +517,7 @@ fn settled(
     for param in &verb.params[next.min(verb.params.len())..] {
         match &param.default {
             Some(d) => {
-                params.push(default(d, param.ty, &param.check, &verb, &param.name, defined)?)
+                params.push(default(d, param.ty, &param.check, &verb, &param.name, defined)?);
             }
             None if param.min == 0 => {}
             None => return Err(usage()),

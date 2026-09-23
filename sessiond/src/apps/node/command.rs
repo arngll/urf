@@ -492,7 +492,7 @@ pub(crate) fn format_names(mut names: Vec<String>) -> String {
             _ => lines.push(name),
         }
     }
-    lines.iter().map(|line| format!("{line}\n")).collect()
+    lines.iter().flat_map(|line| [line.as_str(), "\n"]).collect()
 }
 
 /// Format a single category section.

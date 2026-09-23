@@ -23,9 +23,9 @@ use super::layout;
 // ---------------------------------------------------------------------------
 
 /// Extra CSS for the log viewer (beyond shared base).
-const EXTRA_CSS: &str = r#"
+const EXTRA_CSS: &str = r"
 pre { background: #fff; border: 1px solid #ccc; padding: 10px; overflow-x: auto; font-size: 13px; max-height: 80vh; overflow-y: auto; }
-"#;
+";
 
 // ---------------------------------------------------------------------------
 // Log file discovery

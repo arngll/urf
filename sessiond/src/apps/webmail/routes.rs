@@ -818,7 +818,7 @@ async fn handle_logout(State(state): State<WebMailState>, jar: CookieJar) -> imp
 
 /// Serve the WebMail JavaScript file (auto-refresh, window helpers).
 async fn handle_webscript_js() -> impl IntoResponse {
-    let js = r#"// WebMail client-side helpers
+    let js = r"// WebMail client-side helpers
 // Auto-refresh the message list every 300 seconds.
 (function() {
     if (window.location.pathname.indexOf('/webmail/list') >= 0) {
@@ -835,7 +835,7 @@ function newmsg() {
 function replyMsg(id) {
     window.location.href = '/webmail/reply/' + id;
 }
-"#;
+";
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, "application/javascript".parse().unwrap());
     headers.insert(header::CACHE_CONTROL, "public, max-age=60".parse().unwrap());

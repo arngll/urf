@@ -73,7 +73,7 @@ impl SessionStore {
     /// Generate a random 32-character hex session key.
     fn generate_session_key(&mut self) -> String {
         let bytes: [u8; 16] = self.rng.r#gen();
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
+        hex::encode(bytes)
     }
 }
 

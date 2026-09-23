@@ -77,7 +77,7 @@ impl Frames {
                     warn!("ABTP: nothing heard for {idle:?}");
                     return None;
                 }
-                Ok(Ok(0)) | Ok(Err(_)) => return None,
+                Ok(Ok(0) | Err(_)) => return None,
                 Ok(Ok(n)) => self.buf.extend_from_slice(&self.chunk[..n]),
             }
         }

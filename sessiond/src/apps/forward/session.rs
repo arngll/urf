@@ -60,7 +60,7 @@ impl Ledger {
                 let proposal = &entry.proposal;
                 proposal.at_bbs.as_deref().unwrap_or(&proposal.to)
             })
-            .map(|dst| dst.to_ascii_uppercase())
+            .map(str::to_ascii_uppercase)
             .collect();
         destinations.sort();
         destinations.dedup();

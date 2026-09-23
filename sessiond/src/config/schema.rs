@@ -659,7 +659,7 @@ fn walk(
 
         match ty {
             Type::Addresses(kinds) => {
-                audit_address(source, node, line, &place, path, kinds, errors)
+                audit_address(source, node, line, &place, path, kinds, errors);
             }
             Type::Value | Type::Values => {
                 if node.children().is_some() {

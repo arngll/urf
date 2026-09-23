@@ -376,13 +376,13 @@ impl DidaditSession {
                             <md5::Md5 as md5::Digest>::finalize(self.md5_ctx.clone())
                         );
                         self.state = State::Complete;
-                        if md5_digest != expected_md5 {
+                        if md5_digest == expected_md5 {
+                            self.actions
+                                .push(Action::TransferComplete { filename, md5: md5_digest });
+                        } else {
                             self.actions.push(Action::Error(format!(
                                 "MD5 mismatch: expected {expected_md5}, got {md5_digest}"
                             )));
-                        } else {
-                            self.actions
-                                .push(Action::TransferComplete { filename, md5: md5_digest });
                         }
                     } else {
                         let missing_start = u32::try_from(self.bytes_received).unwrap_or(u32::MAX);

@@ -142,7 +142,7 @@ fn client_html(node_id: &str) -> maud::Markup {
 /// command history (up/down), auto-scroll with pause-on-scroll-up,
 /// multi-line paste splitting, and disconnect indication.
 fn client_js() -> String {
-    r#"(function() {
+    r"(function() {
     const output = document.getElementById('output');
     const input = document.getElementById('cmd');
     const status = document.getElementById('status');
@@ -235,7 +235,7 @@ fn client_js() -> String {
             }
         }
     });
-})();"#
+})();"
         .to_string()
 }
 
