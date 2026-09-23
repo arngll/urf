@@ -39,7 +39,7 @@ impl fmt::Debug for Key {
 pub enum Error {
     /// The bytes are not an ARNGLL frame.
     #[error(transparent)]
-    Frame(frame::Error),
+    Frame(#[from] frame::Error),
     /// The frame has no security header to seal or open it by.
     #[error("the ARNGLL frame is not secured")]
     NotSecured,
@@ -69,7 +69,7 @@ struct Layout {
 impl Layout {
     /// The layout of `wire`, and the frame it is.
     fn of(wire: &[u8]) -> Result<(Self, FrameInfo), Error> {
-        let (info, _) = FrameInfo::parse(wire).map_err(Error::Frame)?;
+        let (info, _) = FrameInfo::parse(wire)?;
         let security = info.security().ok_or(Error::NotSecured)?;
         let msb = FcfMsb::from_bits(wire[0]);
         let lsb = FcfLsb::from_bits(wire[1]);
