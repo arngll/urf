@@ -8,4 +8,4 @@
 
 pub(crate) mod ham_addr;
 pub(crate) mod ham_char;
-pub use ham_addr::{HamAddr, Kind};
+pub use ham_addr::{Error, HamAddr, Kind};

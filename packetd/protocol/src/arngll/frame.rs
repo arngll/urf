@@ -13,7 +13,13 @@ use std::fmt;
 
 use bitfield_struct::bitfield;
 
-use crate::hamaddr::HamAddr;
+use winnow::combinator::cond;
+use winnow::error::{FromExternalError, ParserError};
+use winnow::prelude::*;
+use winnow::{binary, token};
+
+use crate::hamaddr::{self, HamAddr};
+use crate::wire::{self, Input};
 
 // ---------------------------------------------------------------------------
 // FCF bitfield types
@@ -167,6 +173,7 @@ impl Mic {
         }
     }
 
+    #[cfg(test)]
     /// The MIC `octets` are, when there are 4, 8, 12 or 16 of them.
     pub(crate) fn from_octets(octets: &[u8]) -> Option<Self> {
         let len = match octets.len() {
@@ -409,9 +416,64 @@ impl FrameInfo {
 
     /// Parse raw bytes into a `FrameInfo` and a payload slice.
     pub fn parse(bytes: &[u8]) -> Result<(Self, &[u8]), Error> {
-        let mut input = bytes;
-        let info = parse_arngll(&mut input, bytes.len())?;
-        Ok((info, input))
+        Self::parser(&mut Input::new(bytes))
+    }
+
+    /// The header, and for a secured frame the MIC off the end of what
+    /// follows: the frame, and its payload.
+    fn parser<'a>(input: &mut Input<'a>) -> Result<(Self, &'a [u8]), Error> {
+        let msb = binary::u8.map(FcfMsb::from_bits).parse_next(input)?;
+        let version = msb.version();
+        if version != VERSION_EXPERIMENTAL && version != VERSION_1 {
+            return Err(Error::UnsupportedVersion(version));
+        }
+        let frame_type = FrameType::from_bits(msb.frame_type());
+        let ack = frame_type == FrameType::Ack;
+        // Spec: an Ack has no destination, and says so with dst_len 0.
+        if ack && msb.dst_len() != 0 {
+            return Err(Error::AckWithDst);
+        }
+        let dst_len = (msb.dst_len() as usize + 1) * 2;
+        let src_len = (msb.src_len() as usize + 1) * 2;
+        // The LSB, with the flags, is every frame's but an Ack's.
+        let lsb = cond(!ack, binary::u8.map(FcfLsb::from_bits))
+            .parse_next(input)?
+            .unwrap_or_else(|| FcfLsb::from_bits(0));
+        let relay_len = (lsb.relay_len() as usize + 1) * 2;
+        let network_id = cond(lsb.netid(), binary::be_u16.map(NetworkId)).parse_next(input)?;
+        let dst = cond(!ack, address(dst_len))
+            .parse_next(input)?
+            .unwrap_or(HamAddr::EMPTY);
+        let src = address(src_len).parse_next(input)?;
+        let relay = cond(lsb.relay(), address(relay_len))
+            .parse_next(input)?
+            .map(|relay| {
+                let direction = if lsb.direction() {
+                    Direction::Outbound
+                } else {
+                    Direction::Inbound
+                };
+                (relay, direction)
+            });
+        let ack_crc = cond(ack, binary::be_u16).parse_next(input)?.unwrap_or(0);
+        let (security, payload) = if lsb.security() {
+            let (security, payload) = security(input)?;
+            (Some(security), payload)
+        } else {
+            (None, token::rest.parse_next(input)?)
+        };
+        let info = FrameInfo {
+            version,
+            frame_type,
+            ack_requested: lsb.ack_requested(),
+            network_id,
+            dst,
+            src,
+            relay,
+            ack_crc,
+            security,
+        };
+        Ok((info, payload))
     }
 
     /// Encode this frame with the given payload into a byte vector.
@@ -482,147 +544,66 @@ impl FrameInfo {
 // Winnow parser
 // ---------------------------------------------------------------------------
 
-/// The next `n` bytes of `input`, taken from it; `whole` is the
-/// length of the frame that turned out too short.
-fn take<'a>(input: &mut &'a [u8], n: usize, whole: usize) -> Result<&'a [u8], Error> {
-    let (head, rest) = input.split_at_checked(n).ok_or(Error::TooShort(whole))?;
-    *input = rest;
-    Ok(head)
-}
+impl<'a> ParserError<Input<'a>> for Error {
+    type Inner = Self;
 
-fn next_byte(input: &mut &[u8], whole: usize) -> Result<u8, Error> {
-    let (&byte, rest) = input.split_first().ok_or(Error::TooShort(whole))?;
-    *input = rest;
-    Ok(byte)
-}
-
-fn be_u16(input: &mut &[u8], whole: usize) -> Result<u16, Error> {
-    let (bytes, rest) = input
-        .split_first_chunk::<2>()
-        .ok_or(Error::TooShort(whole))?;
-    *input = rest;
-    Ok(u16::from_be_bytes(*bytes))
-}
-
-fn be_u32(input: &mut &[u8], whole: usize) -> Result<u32, Error> {
-    let (bytes, rest) = input
-        .split_first_chunk::<4>()
-        .ok_or(Error::TooShort(whole))?;
-    *input = rest;
-    Ok(u32::from_be_bytes(*bytes))
-}
-
-/// Parse an ARNGLL frame header from `input`, advancing it past the
-/// header; what is left is the payload.  A frame that ends inside the
-/// header is too short at `whole`, its length.
-fn parse_arngll(input: &mut &[u8], whole: usize) -> Result<FrameInfo, Error> {
-    let msb = FcfMsb::from_bits(next_byte(input, whole)?);
-
-    let ver = msb.version();
-    if ver != VERSION_EXPERIMENTAL && ver != VERSION_1 {
-        return Err(Error::UnsupportedVersion(ver));
+    /// Reached only when a byte of the frame is wanted and none is
+    /// left: the frame is this long.
+    fn from_input(input: &Input<'a>) -> Self {
+        Self::TooShort(wire::whole(input))
     }
 
-    let frame_type = FrameType::from_bits(msb.frame_type());
-    let src_len = (msb.src_len() as usize + 1) * 2;
-
-    // Spec: Ack frames MUST have dst_len=0; reject otherwise.
-    if frame_type == FrameType::Ack && msb.dst_len() != 0 {
-        return Err(Error::AckWithDst);
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
     }
-    let dst_len = (msb.dst_len() as usize + 1) * 2;
+}
 
-    // LSB — present for non-Ack frames.
-    let (has_security, has_netid, ack_requested, has_relay, is_from_relay, relay_len) =
-        if frame_type != FrameType::Ack {
-            let lsb = FcfLsb::from_bits(next_byte(input, whole)?);
-            (
-                lsb.security(),
-                lsb.netid(),
-                lsb.ack_requested(),
-                lsb.relay(),
-                lsb.direction(),
-                (lsb.relay_len() as usize + 1) * 2,
-            )
-        } else {
-            (false, false, false, false, false, 0)
-        };
+impl<'a> FromExternalError<Input<'a>, hamaddr::Error> for Error {
+    fn from_external_error(_: &Input<'a>, _: hamaddr::Error) -> Self {
+        Self::InvalidAddress
+    }
+}
 
-    let network_id = if has_netid {
-        Some(NetworkId(be_u16(input, whole)?))
-    } else {
-        None
-    };
+/// `len` bytes as an address.
+fn address<'a>(len: usize) -> impl Parser<Input<'a>, HamAddr, Error> {
+    token::take(len).try_map(HamAddr::parse)
+}
 
-    let dst = if frame_type != FrameType::Ack {
-        HamAddr::parse(take(input, dst_len, whole)?).map_err(|_| Error::InvalidAddress)?
-    } else {
-        HamAddr::EMPTY
-    };
-
-    let src = HamAddr::parse(take(input, src_len, whole)?).map_err(|_| Error::InvalidAddress)?;
-
-    let relay = if has_relay {
-        let a =
-            HamAddr::parse(take(input, relay_len, whole)?).map_err(|_| Error::InvalidAddress)?;
-        let dir = if is_from_relay {
-            Direction::Outbound
-        } else {
-            Direction::Inbound
-        };
-        Some((a, dir))
-    } else {
-        None
-    };
-
-    let ack_crc = if frame_type == FrameType::Ack {
-        be_u16(input, whole)?
-    } else {
-        0
-    };
-
-    let security = if has_security {
-        Some(parse_security(input, whole)?)
-    } else {
-        None
-    };
-
-    Ok(FrameInfo {
-        version: ver,
-        frame_type,
-        ack_requested,
-        network_id,
-        dst,
-        src,
-        relay,
-        ack_crc,
-        security,
-    })
+impl Mic {
+    /// The MIC of `len` octets off the wire.
+    fn parser<'a>(len: MicLen) -> impl Parser<Input<'a>, Self, Error> {
+        move |input: &mut Input<'a>| {
+            let mut mic = Self::unsealed(len);
+            for slot in &mut mic.octets[..len.octets()] {
+                *slot = binary::u8.parse_next(input)?;
+            }
+            Ok(mic)
+        }
+    }
 }
 
 /// A secured frame's `SECINFO`, and its MIC off the end of what
-/// follows, which leaves the payload.
-fn parse_security(input: &mut &[u8], whole: usize) -> Result<Security, Error> {
-    let scf = next_byte(input, whole)?;
-    let counter = be_u32(input, whole)?;
+/// follows: the security, and the payload between.
+fn security<'a>(input: &mut Input<'a>) -> Result<(Security, &'a [u8]), Error> {
+    let (scf, counter) = (binary::u8, binary::be_u32).parse_next(input)?;
     let key = match (scf >> 3) & 0b11 {
         0 => KeyId::Pair,
-        1 => KeyId::Index(next_byte(input, whole)?),
+        1 => KeyId::Index(binary::u8.parse_next(input)?),
         kim => return Err(Error::ReservedKeyMode(kim)),
     };
     let len = MicLen::from_bits(scf >> 5);
-    let Some(split) = input.len().checked_sub(len.octets()) else {
-        return Err(Error::TooShort(whole));
+    let remaining = token::rest_len.parse_next(input)?;
+    let Some(payload_len) = remaining.checked_sub(len.octets()) else {
+        return Err(Error::TooShort(wire::whole(input)));
     };
-    let (payload, trailer) = input.split_at(split);
-    let mic = Mic::from_octets(trailer).expect("a MIC as long as its length says");
-    *input = payload;
-    Ok(Security {
+    let (payload, mic) = (token::take(payload_len), Mic::parser(len)).parse_next(input)?;
+    let security = Security {
         encrypted: scf & 0x80 != 0,
         key,
         counter,
         mic,
-    })
+    };
+    Ok((security, payload))
 }
 
 // ---------------------------------------------------------------------------
@@ -917,15 +898,9 @@ mod tests {
 
     #[test]
     fn parse_data_frame() {
-        // Build a known data frame, parse it,
-        // verify it produces the same result as the existing parser.
         let frame = FrameInfo::data(addr("X1X"), addr("HUXLEY"), None);
         let bytes = frame.to_vec(b"payload");
-        let mut input = bytes.as_slice();
-        let whole = input.len();
-        let parsed = parse_arngll(&mut input, whole).unwrap();
-        assert_eq!(parsed, frame);
-        assert_eq!(input, b"payload");
+        assert_eq!(FrameInfo::parse(&bytes), Ok((frame, &b"payload"[..])));
     }
 
     #[test]
@@ -936,26 +911,21 @@ mod tests {
             Some((addr("VK3XX"), Direction::Inbound)),
         );
         let bytes = frame.to_vec(b"test");
-        let mut input = bytes.as_slice();
-        let whole = input.len();
-        let parsed = parse_arngll(&mut input, whole).unwrap();
-        assert_eq!(parsed, frame);
-        assert_eq!(input, b"test");
+        assert_eq!(FrameInfo::parse(&bytes), Ok((frame, &b"test"[..])));
     }
 
     #[test]
     fn a_header_cut_short_is_too_short() {
-        let mut input: &[u8] = &[0x05];
-        let whole = input.len();
-        assert!(parse_arngll(&mut input, whole).is_err());
+        assert_eq!(FrameInfo::parse(&[0x05]), Err(Error::TooShort(1)));
     }
 
     #[test]
     fn a_header_of_an_unknown_version_is_refused() {
         // Version 2 (bits 7-6 = 0b10) → unsupported.
-        let mut input: &[u8] = &[0x80, 0x00, 0x00, 0x00, 0x00];
-        let whole = input.len();
-        assert!(parse_arngll(&mut input, whole).is_err());
+        assert_eq!(
+            FrameInfo::parse(&[0x80, 0x00, 0x00, 0x00, 0x00]),
+            Err(Error::UnsupportedVersion(2))
+        );
     }
 
     // --- FCF bitfield layout verification ---
