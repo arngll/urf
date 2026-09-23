@@ -117,7 +117,8 @@ impl Kind {
 // ---------------------------------------------------------------------------
 
 /// Transfer direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::TryFromPrimitive)]
+#[num_enum(error_type(name = FrameError, constructor = FrameError::InvalidDirection))]
 #[repr(u8)]
 pub enum Direction {
     /// Sender → Receiver (push).
@@ -128,21 +129,9 @@ pub enum Direction {
     Bidirectional = 0x02,
 }
 
-impl TryFrom<u8> for Direction {
-    type Error = FrameError;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x00 => Ok(Self::Push),
-            0x01 => Ok(Self::Pull),
-            0x02 => Ok(Self::Bidirectional),
-            _ => Err(FrameError::InvalidDirection(value)),
-        }
-    }
-}
-
 /// Transfer type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::TryFromPrimitive)]
+#[num_enum(error_type(name = FrameError, constructor = FrameError::InvalidTransferType))]
 #[repr(u8)]
 pub enum TransferType {
     /// Binary file transfer (resume-capable).
@@ -153,20 +142,6 @@ pub enum TransferType {
     Stream = 2,
     /// Mail message (RFC 5322 format).
     Mail = 3,
-}
-
-impl TryFrom<u8> for TransferType {
-    type Error = FrameError;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::File),
-            1 => Ok(Self::Text),
-            2 => Ok(Self::Stream),
-            3 => Ok(Self::Mail),
-            _ => Err(FrameError::InvalidTransferType(value)),
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------

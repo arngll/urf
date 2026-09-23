@@ -33,8 +33,9 @@ use winnow::token::take;
 const WIRE_HEADER_SIZE: usize = 24;
 
 /// DIDADIT block types.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, num_enum::TryFromPrimitive)]
 #[strum(serialize_all = "UPPERCASE")]
+#[num_enum(error_type(name = BlockError, constructor = BlockError::UnknownBlockType))]
 #[repr(u8)]
 pub enum BlockType {
     /// Metadata about the file being transferred.
@@ -59,27 +60,6 @@ pub enum BlockType {
     Abort = 11,
     /// Interactive chat message.
     Chat = 12,
-}
-
-impl TryFrom<u8> for BlockType {
-    type Error = BlockError;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            1 => Ok(Self::Info),
-            2 => Ok(Self::Start),
-            3 => Ok(Self::Err),
-            4 => Ok(Self::Data),
-            5 => Ok(Self::Fin),
-            6 => Ok(Self::Req),
-            7 => Ok(Self::FinAck),
-            9 => Ok(Self::EchoReq),
-            10 => Ok(Self::EchoRep),
-            11 => Ok(Self::Abort),
-            12 => Ok(Self::Chat),
-            _ => Err(BlockError::UnknownBlockType(value)),
-        }
-    }
 }
 
 /// A decoded DIDADIT block.
