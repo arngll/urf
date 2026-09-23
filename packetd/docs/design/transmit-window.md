@@ -41,31 +41,32 @@ side delivers data to the session one frame at a time (take_rx_data),
 while the transmit side batches frames with suppression before
 draining to the wire.
 
-## Ring Buffer Indexing
+## The Unacknowledged Pieces
 
-Same scheme as ReceiveWindow:
+The pieces between V(A) and V(S) are a `seq::Unacknowledged<Modulus,
+(Pid, Bytes)>`, the store NET/ROM's circuit and ROSE's call already
+keep theirs in (ukza-ctw.4.1).  It holds the pieces oldest first in a
+deque and the two numbers beside them; a piece's N(S) is V(A) plus
+its place, so there is no ring, no head and no slot arithmetic to
+keep right.  The ring this replaced could only ever have been full
+from `low` to `high` with no holes, since acknowledgment advances
+`low` alone, which is exactly the deque.
 
-```
-slot_index(ns) = (head + distance_from(ns, low)) % capacity
-```
-
-Where `head` tracks the physical buffer position of `low`.  When
-`acknowledge_up_to(nr)` advances `low`, `head` advances by the same
-amount (modulo capacity), and the vacated slots are cleared.
-
-O(1) operations:
-- `send` — insert at `slot_index(high)`, advance high
-- `acknowledge_up_to` — clear slots from head, advance low and head
-- `retransmit_one` — read `slot_index(ns)` (SREJ)
-- `retransmit_from` — iterate slots from `slot_index(nr)` to high (REJ)
+- `send` — `Unacknowledged::send`: the piece goes on the back with
+  V(S), which advances; a full window hands the data back
+- `acknowledge_up_to` — `Unacknowledged::acknowledge`: the pieces
+  before N(R) go, V(A) is N(R)
+- `retransmit_one` — the piece whose number is N(S), by `held()`
+- `retransmit_from` — the pieces from N(R) on, by `held()` (REJ)
+- `resend_unacknowledged` — every piece not already in the outbox
 
 ## Fields That Move from Connected to TransmitWindow
 
 | Field | Currently | After |
 |-------|-----------|-------|
-| `vs` | `Connected.vs` | `TransmitWindow.high` |
-| `va` | `Connected.va` | `TransmitWindow.low` |
-| `pending_iframes` | `Connected.pending_iframes` | `TransmitWindow.pending` ring buffer |
+| `vs` | `Connected.vs` | `TransmitWindow.unacked.vs()` |
+| `va` | `Connected.va` | `TransmitWindow.unacked.va()` |
+| `pending_iframes` | `Connected.pending_iframes` | `TransmitWindow.unacked`, an `Unacknowledged` |
 | `tx_window` | `Connected.tx_window` | Subsumed — `TransmitWindow` IS this |
 
 Connected retains: `vr`, `flow`, `ack_pending`, `reject_exception`,

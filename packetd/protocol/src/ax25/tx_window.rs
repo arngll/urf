@@ -1,12 +1,8 @@
 //! Transmit window — the output-side analogue of [`recv_window`].
 //!
-//! Combines a ring buffer of pending (unacknowledged) I-frame data
-//! with an output queue that applies S-frame suppression rules.
-//!
-//! The ring buffer mirrors [`ReceiveWindow`](super::recv_window::ReceiveWindow):
-//! `low` (V(A)) and `high` (V(S)) form a half-open range of
-//! unacknowledged sequence numbers.  `head` tracks the physical
-//! buffer position.
+//! Combines the pieces sent and not yet acknowledged, held by
+//! [`Unacknowledged`] between V(A) and V(S) as NET/ROM's and ROSE's
+//! are, with an output queue that applies S-frame suppression rules.
 //!
 //! Suppression rules on the output queue:
 //! - I-frame with N(R) supersedes any queued RR with N(R) ≤ that value
@@ -17,9 +13,12 @@
 //!
 //! Design: [`docs/design/transmit-window.md`], TLA+ model: `ax25_tx_window.tla`
 
+use std::num::NonZeroU8;
+
 use bytes::Bytes;
 
 use super::frame::{Frame, Modulus, Pid, Poll, Seq, SupervisoryKind};
+use crate::seq::Unacknowledged;
 use crate::station;
 
 /// What the frame lifetime guard counts: frames acknowledged in this
@@ -41,17 +40,12 @@ impl Recent {
     }
 }
 
-/// Unified transmit window: pending I-frame ring buffer + output queue.
+/// Unified transmit window: the unacknowledged pieces + output queue.
 #[derive(Debug, Clone)]
 pub(crate) struct TransmitWindow {
-    /// Ring buffer: pending I-frame payloads (with PID) awaiting acknowledgment.
-    pending: Box<[Option<(Pid, Bytes)>]>,
-    /// Physical index of `low` in the ring buffer.
-    head: usize,
-    /// V(A): oldest unacknowledged sequence number.
-    low: Seq,
-    /// V(S): next sequence number to assign.
-    high: Seq,
+    /// What is out: V(A) to V(S) and each piece's PID and data, for
+    /// sending again.
+    unacked: Unacknowledged<Modulus, (Pid, Bytes)>,
     /// On a port whose medium may hold a copy of a frame for a while,
     /// what the lifetime guard counts; `None` elsewhere.
     recent: Option<Recent>,
@@ -63,35 +57,38 @@ pub(crate) struct TransmitWindow {
 // (outbox is transient output, drained between events).
 impl PartialEq for TransmitWindow {
     fn eq(&self, other: &Self) -> bool {
-        self.pending == other.pending
-            && self.head == other.head
-            && self.low == other.low
-            && self.high == other.high
-            && self.recent == other.recent
+        self.unacked == other.unacked && self.recent == other.recent
     }
 }
 impl Eq for TransmitWindow {}
 
 impl TransmitWindow {
-    /// Create an empty transmit window.
-    pub(crate) fn new(capacity: u8, modulus: Modulus) -> Self {
+    /// An empty window holding at most `at_once` pieces, which a
+    /// [`WindowSize`](super::state::WindowSize) keeps below the
+    /// modulus.
+    pub(crate) fn new(at_once: NonZeroU8, modulus: Modulus) -> Self {
         Self {
-            pending: vec![None; capacity as usize].into_boxed_slice(),
-            head: 0,
-            low: Seq::zero(modulus),
-            high: Seq::zero(modulus),
+            unacked: Unacknowledged::new(modulus, at_once)
+                .expect("a window size is smaller than its modulus"),
             recent: None,
             outbox: Vec::new(),
         }
     }
 
     // ---------------------------------------------------------------
-    // Ring buffer: send / ack / retransmit
+    // The unacknowledged: send / ack / retransmit
     // ---------------------------------------------------------------
 
-    /// Buffer index for a sequence number.
-    fn slot(&self, ns: Seq) -> usize {
-        (self.head + ns.distance_from(self.low) as usize) % self.pending.len()
+    /// The I-frame that sends piece `ns` again, or first.
+    fn iframe(
+        local: station::Id,
+        remote: station::Id,
+        vr: Seq,
+        ns: Seq,
+        piece: &(Pid, Bytes),
+    ) -> Frame {
+        let (pid, data) = piece;
+        Frame::command_i(remote, local, ns, vr, Poll::NoPoll, *pid, data.clone())
     }
 
     /// Queue an I-frame for transmission.
@@ -110,13 +107,19 @@ impl TransmitWindow {
         if self.is_full() {
             return Err(data);
         }
-        let ns = self.high;
-        let slot = self.slot(ns);
-        self.pending[slot] = Some((pid, data.clone()));
-        self.high = self.high.next();
-
-        let iframe = Frame::command_i(remote, local, ns, vr, Poll::NoPoll, pid, data);
-        self.push(iframe);
+        let ns = self
+            .unacked
+            .send((pid, data.clone()))
+            .map_err(|(_, data)| data)?;
+        self.push(Frame::command_i(
+            remote,
+            local,
+            ns,
+            vr,
+            Poll::NoPoll,
+            pid,
+            data,
+        ));
         Ok(())
     }
 
@@ -151,19 +154,14 @@ impl TransmitWindow {
         recent.running
     }
 
-    /// Acknowledge frames up to `nr`.  Clears pending slots and
-    /// advances V(A).
+    /// Acknowledge frames up to `nr`, which the caller has checked
+    /// lies between V(A) and V(S): those pieces are dropped and V(A)
+    /// is `nr`.
     pub(crate) fn acknowledge_up_to(&mut self, nr: Seq) {
-        let count = nr.distance_from(self.low) as usize;
+        let count = self.unacked.acknowledge(nr).unwrap_or(0);
         if let Some(recent) = &mut self.recent {
-            recent.epochs[0] += u16::from(nr.distance_from(self.low));
+            recent.epochs[0] += u16::from(count);
         }
-        for k in 0..count {
-            let idx = (self.head + k) % self.pending.len();
-            self.pending[idx] = None;
-        }
-        self.head = (self.head + count) % self.pending.len();
-        self.low = nr;
     }
 
     /// Retransmit all pending frames from `nr` to V(S) (REJ recovery).
@@ -177,15 +175,14 @@ impl TransmitWindow {
         vr: Seq,
         nr: Seq,
     ) {
-        let count = self.high.distance_from(nr) as usize;
-        for k in 0..count {
-            let ns = nr.advance(u8::try_from(k).unwrap_or(u8::MAX));
-            let slot = self.slot(ns);
-            if let Some((pid, ref data)) = self.pending[slot] {
-                let iframe =
-                    Frame::command_i(remote, local, ns, vr, Poll::NoPoll, pid, data.clone());
-                self.push(iframe);
-            }
+        let again: Vec<Frame> = self
+            .unacked
+            .held()
+            .skip_while(|(ns, _)| *ns != nr)
+            .map(|(ns, piece)| Self::iframe(local, remote, vr, ns, piece))
+            .collect();
+        for iframe in again {
+            self.push(iframe);
         }
     }
 
@@ -197,9 +194,12 @@ impl TransmitWindow {
         vr: Seq,
         ns: Seq,
     ) {
-        let slot = self.slot(ns);
-        if let Some((pid, ref data)) = self.pending[slot] {
-            let iframe = Frame::command_i(remote, local, ns, vr, Poll::NoPoll, pid, data.clone());
+        let again = self
+            .unacked
+            .held()
+            .find(|(held, _)| *held == ns)
+            .map(|(ns, piece)| Self::iframe(local, remote, vr, ns, piece));
+        if let Some(iframe) = again {
             self.push(iframe);
         }
     }
@@ -210,24 +210,25 @@ impl TransmitWindow {
 
     /// V(S): next sequence number to assign.
     pub(crate) fn vs(&self) -> Seq {
-        self.high
+        self.unacked.vs()
     }
 
     /// V(A): oldest unacknowledged sequence number.
     pub(crate) fn va(&self) -> Seq {
-        self.low
+        self.unacked.va()
     }
 
     /// Number of outstanding (unacknowledged) frames.
     pub(crate) fn outstanding(&self) -> u8 {
-        self.high.distance_from(self.low)
+        self.unacked.outstanding()
     }
 
     /// True while nothing has been sent and nothing waits to go out:
     /// the window is as [`TransmitWindow::new`] made it, so a new one
     /// loses nothing.
     pub(crate) fn untouched(&self) -> bool {
-        self.low == Seq::zero(self.low.modulus()) && self.high == self.low && self.outbox.is_empty()
+        let va = self.unacked.va();
+        va == Seq::zero(va.modulus()) && self.unacked.is_empty() && self.outbox.is_empty()
     }
 
     /// True if the send window will take no new frame: k frames are
@@ -238,29 +239,29 @@ impl TransmitWindow {
     /// an I-frame could be taken for the new frame with its number.
     pub(crate) fn is_full(&self) -> bool {
         let outstanding = usize::from(self.outstanding());
-        outstanding >= self.pending.len()
+        self.unacked.is_full()
             || self.recent.is_some_and(|recent| {
-                outstanding + 1 + recent.acknowledged() >= usize::from(self.low.modulus().value())
+                outstanding + 1 + recent.acknowledged()
+                    >= usize::from(self.unacked.va().modulus().value())
             })
     }
 
     /// N(S) for the pending frame at the given index from V(A).
     #[cfg(test)]
     pub(crate) fn pending_ns(&self, index: usize) -> Seq {
-        self.low.advance(index as u8)
+        self.unacked.va().advance(index as u8)
     }
 
     /// Read the pending data at the given index from V(A).
     #[cfg(test)]
     pub(crate) fn pending_data(&self, index: usize) -> Option<&Bytes> {
-        let ns = self.low.advance(index as u8);
-        self.pending[self.slot(ns)].as_ref().map(|(_, data)| data)
+        self.unacked.held().nth(index).map(|(_, (_, data))| data)
     }
 
     /// Window capacity.
     #[cfg(test)]
     pub(crate) fn capacity(&self) -> usize {
-        self.pending.len()
+        usize::from(self.unacked.at_once().get())
     }
 
     // ---------------------------------------------------------------
@@ -294,21 +295,17 @@ impl TransmitWindow {
         remote: station::Id,
         vr: Seq,
     ) -> usize {
-        let mut again = 0;
-        for k in 0..self.outstanding() {
-            let ns = self.low.advance(k);
-            if self.outbox.iter().any(|f| iframe_ns(f) == Some(ns)) {
-                continue;
-            }
-            let slot = self.slot(ns);
-            if let Some((pid, ref data)) = self.pending[slot] {
-                let iframe =
-                    Frame::command_i(remote, local, ns, vr, Poll::NoPoll, pid, data.clone());
-                self.push(iframe);
-                again += 1;
-            }
+        let again: Vec<Frame> = self
+            .unacked
+            .held()
+            .filter(|(ns, _)| !self.outbox.iter().any(|f| iframe_ns(f) == Some(*ns)))
+            .map(|(ns, piece)| Self::iframe(local, remote, vr, ns, piece))
+            .collect();
+        let count = again.len();
+        for iframe in again {
+            self.push(iframe);
         }
-        again
+        count
     }
 
     /// Put what answers a poll before what uses the turn: a DAMA
@@ -495,7 +492,7 @@ mod tests {
 
     #[test]
     fn send_advances_vs() {
-        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
         assert_eq!(tw.vs(), seq(0));
         tw.send(
             local(),
@@ -512,7 +509,7 @@ mod tests {
 
     #[test]
     fn send_full_window_rejected() {
-        let mut tw = TransmitWindow::new(2, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(2).unwrap(), Modulus::Mod8);
         tw.send(
             local(),
             remote(),
@@ -543,7 +540,7 @@ mod tests {
 
     #[test]
     fn acknowledge_advances_va() {
-        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
         tw.send(
             local(),
             remote(),
@@ -567,7 +564,7 @@ mod tests {
 
     #[test]
     fn acknowledge_all_clears_window() {
-        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
         tw.send(
             local(),
             remote(),
@@ -591,7 +588,7 @@ mod tests {
 
     #[test]
     fn send_after_ack_reuses_slots() {
-        let mut tw = TransmitWindow::new(2, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(2).unwrap(), Modulus::Mod8);
         tw.send(
             local(),
             remote(),
@@ -626,7 +623,7 @@ mod tests {
 
     #[test]
     fn retransmit_from_re_queues_to_outbox() {
-        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
         tw.send(
             local(),
             remote(),
@@ -670,7 +667,7 @@ mod tests {
         // frame: were the retransmission to write 0xF0 over 0xCF, a
         // neighbor's circuit traffic would arrive at the far end's
         // text service instead of its router.
-        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
         tw.send(
             local(),
             remote(),
@@ -713,7 +710,7 @@ mod tests {
 
     #[test]
     fn retransmit_one_re_queues_single_frame() {
-        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
         tw.send(
             local(),
             remote(),
@@ -739,7 +736,7 @@ mod tests {
 
     #[test]
     fn wrapping_send_and_ack() {
-        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
         // Fill to seq 7, ack to 6.
         for _ in 0..4 {
             tw.send(
@@ -774,7 +771,7 @@ mod tests {
 
     #[test]
     fn push_rr_replaces_earlier_rr() {
-        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
         tw.push(make_rr(1));
         tw.push(make_rr(3));
         assert_eq!(tw.rr_count(), 1);
@@ -783,7 +780,7 @@ mod tests {
 
     #[test]
     fn push_iframe_removes_subsumed_rr() {
-        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
         tw.push(make_rr(2));
         tw.push(make_iframe(0, 3));
         assert_eq!(tw.rr_count(), 0);
@@ -792,7 +789,7 @@ mod tests {
 
     #[test]
     fn push_rej_removes_rr() {
-        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
         tw.push(make_rr(2));
         tw.push(make_rej(0));
         assert_eq!(tw.rr_count(), 0);
@@ -800,7 +797,7 @@ mod tests {
 
     #[test]
     fn rnr_not_suppressed() {
-        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
         tw.push(make_rnr(2));
         tw.push(make_rr(3));
         assert_eq!(tw.outbox_len(), 2);
@@ -810,7 +807,7 @@ mod tests {
     fn send_iframe_suppresses_queued_rr() {
         // Integration: send() pushes an I-frame with piggybacked N(R).
         // If an RR is already queued with lower N(R), it should be suppressed.
-        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
         tw.push(make_rr(1));
         tw.send(
             local(),
@@ -828,7 +825,7 @@ mod tests {
     fn retransmit_suppresses_subsumed_rr() {
         // REJ retransmit re-queues I-frames.  If the I-frame's piggybacked
         // N(R) subsumes a queued RR's N(R), the RR is suppressed.
-        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
         tw.send(
             local(),
             remote(),
@@ -848,7 +845,7 @@ mod tests {
 
     #[test]
     fn drain_empties_outbox() {
-        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
         tw.push(make_rr(1));
         let frames = tw.take_frames();
         assert_eq!(frames.len(), 1);
@@ -925,7 +922,7 @@ mod tests {
         fn tx_window_random_events(
             events in prop::collection::vec(tx_event_strategy(), 1..30)
         ) {
-            let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+            let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
             check_tx_invariants(&tw);
             for event in &events {
                 apply_tx_event(&mut tw, event);
@@ -938,7 +935,7 @@ mod tests {
             send_count in 1u8..5,
             ack_count in 0u8..5,
         ) {
-            let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+            let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
             for _ in 0..send_count {
                 let _ = tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"x"));
             }

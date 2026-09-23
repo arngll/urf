@@ -360,27 +360,31 @@ impl Effects {
 ///
 /// Guarantees non-zero and within the modulus limit at construction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WindowSize(u8);
+pub struct WindowSize(NonZeroU8);
 
 impl WindowSize {
     /// Create a validated window size.  Returns `None` if `value` is
     /// 0 or exceeds the modulus limit.
     pub const fn new(value: u8, modulus: Modulus) -> Option<Self> {
-        if value == 0 || value > modulus.max_window() {
-            None
-        } else {
-            Some(Self(value))
+        match NonZeroU8::new(value) {
+            Some(at_once) if value <= modulus.max_window() => Some(Self(at_once)),
+            _ => None,
         }
     }
 
     /// The minimum valid window size (1) for any modulus.
     pub fn one() -> Self {
-        Self(1)
+        Self(NonZeroU8::MIN)
+    }
+
+    /// How many frames the window holds at once, never zero.
+    pub fn at_once(self) -> NonZeroU8 {
+        self.0
     }
 
     /// The raw window size value.
     pub fn get(self) -> u8 {
-        self.0
+        self.0.get()
     }
 }
 
@@ -689,7 +693,7 @@ impl FlowState {
 pub(crate) struct Windows {
     /// Receive-side resequencing buffer for I-frames.
     pub(crate) rx: super::recv_window::ReceiveWindow,
-    /// Transmit window — pending I-frame ring buffer + output queue.
+    /// Transmit window: the unacknowledged pieces and the output queue.
     pub(crate) tx: super::tx_window::TransmitWindow,
 }
 
@@ -698,7 +702,7 @@ impl Windows {
     pub fn new(window_size: WindowSize, modulus: Modulus) -> Self {
         Self {
             rx: super::recv_window::ReceiveWindow::new(window_size.get(), Seq::zero(modulus)),
-            tx: super::tx_window::TransmitWindow::new(window_size.get(), modulus),
+            tx: super::tx_window::TransmitWindow::new(window_size.at_once(), modulus),
         }
     }
 

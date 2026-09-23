@@ -6,6 +6,11 @@
 \* RR N(R), not a full sequence — this avoids the combinatorial
 \* explosion from sequence manipulation operators.
 \*
+\* The code keeps the pending pieces as seq::Unacknowledged, a deque
+\* from low with V(S) beside it (ukza-ctw.4.1): the ring's pending
+\* and head below are the same set in the form the model was written
+\* in, and pending[i] is TRUE exactly for i in [low, high).
+\*
 \* Actions:
 \*   Send       — insert at high, advance V(S), I-frame to outbox
 \*   PeerAcks   — advance V(A), clear acknowledged slots
