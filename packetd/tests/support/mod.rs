@@ -14,8 +14,7 @@ use protocol::ax25::{CommandResponse, ControlField, Frame, Modulus, UnnumberedKi
 use tokio_stream::StreamExt;
 use usession::sessions_client::SessionsClient;
 
-#[path = "../../src/dial.rs"]
-pub mod dial;
+pub use ukza::dial;
 
 pub use testkit::{
     ChildGuard, LogDir, free_ports, log_dir, plain, socket_at, spawn, tail, wait_for_port,

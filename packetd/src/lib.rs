@@ -17,6 +17,7 @@
     clippy::needless_pass_by_value
 )]
 
+pub mod dial;
 pub mod listen;
 
 /// A station as the session interface carries it: the callsign as

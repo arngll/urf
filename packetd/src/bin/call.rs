@@ -32,8 +32,7 @@ use tokio_stream::StreamExt;
 
 use usession::sessions_client::SessionsClient;
 
-#[path = "../dial.rs"]
-mod dial;
+use ukza::dial;
 use usession::{
     Ax25Endpoint, Endpoint, Inp3Endpoint, NetromEndpoint, Outbound, RoseEndpoint, Station,
     endpoint, from_engine, outbound,
