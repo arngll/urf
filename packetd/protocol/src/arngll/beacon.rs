@@ -16,6 +16,13 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
+use winnow::combinator::{dispatch, empty};
+use winnow::error::{FromExternalError, ParserError};
+use winnow::prelude::*;
+use winnow::{binary, token};
+
+use crate::wire::Input;
+
 /// A beacon's payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Beacon {
@@ -133,6 +140,25 @@ pub enum Error {
     NoCommand,
 }
 
+impl<'a> ParserError<Input<'a>> for Error {
+    type Inner = Self;
+
+    /// Reached only when a byte of a field is wanted and none is left.
+    fn from_input(_: &Input<'a>) -> Self {
+        Self::Truncated
+    }
+
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
+    }
+}
+
+impl<'a> FromExternalError<Input<'a>, Error> for Error {
+    fn from_external_error(_: &Input<'a>, error: Error) -> Self {
+        error
+    }
+}
+
 /// The most a protocol number can be: three bytes of seven bits.
 pub const MAX_PROTOCOL: u32 = (1 << 21) - 1;
 
@@ -144,27 +170,28 @@ const PHY_MTU: u16 = 8;
 impl Beacon {
     /// The bytes of a beacon frame's payload.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
-        let mut input = bytes;
-        let protocol = varint(&mut input)?;
+        Self::parser(&mut Input::new(bytes))
+    }
+
+    /// The protocol number, then parameters while bytes remain, each
+    /// a header nibble pair with its extensions and a value of the
+    /// length said; a zero header is the nonce marker, and the rest
+    /// is the nonce.
+    fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
+        let protocol = varint(input)?;
         let mut params = Vec::new();
         let mut number: u16 = 0;
         let mut nonce = None;
-        while let Some((&head, rest)) = input.split_first() {
+        while !input.is_empty() {
+            let head = binary::u8.parse_next(input)?;
             if head == 0 {
-                // The nonce marker: what follows is the nonce.
-                nonce = Some(Nonce::new(rest)?);
+                nonce = Some(Nonce::new(token::rest.parse_next(input)?)?);
                 break;
             }
-            input = rest;
-            let delta = extended(u16::from(head >> 4), &mut input)?;
-            let length = extended(u16::from(head & 0x0F), &mut input)?;
+            let delta = extended(u16::from(head >> 4), input)?;
+            let length = extended(u16::from(head & 0x0F), input)?;
             number = number.wrapping_add(delta);
-            let length = usize::from(length);
-            if input.len() < length {
-                return Err(Error::Truncated);
-            }
-            let (value, rest) = input.split_at(length);
-            input = rest;
+            let value = token::take(usize::from(length)).parse_next(input)?;
             params.push(Param::of(number, value));
         }
         Ok(Self {
@@ -243,29 +270,39 @@ impl Param {
 impl MacCommand {
     /// The bytes of a MAC command frame's payload.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
-        let Some((&command, payload)) = bytes.split_first() else {
-            return Err(Error::NoCommand);
-        };
-        Ok(match (command, payload) {
-            (1, []) => Self::BeaconRequest { nonce: None },
-            (1, nonce) => Self::BeaconRequest {
-                nonce: Some(Nonce::new(nonce)?),
-            },
-            (2, _) => Self::SignalReportRequest,
-            (3, [rssi, noise_floor, lqi, tx_power, ..]) => {
-                Self::SignalReportResponse(SignalReport {
-                    rssi: *rssi as i8,
-                    noise_floor: *noise_floor as i8,
-                    lqi: *lqi,
-                    tx_power: *tx_power as i8,
-                })
-            }
-            (3, _) => return Err(Error::Truncated),
-            (number, payload) => Self::Other {
+        Self::parser(&mut Input::new(bytes))
+    }
+
+    /// The command byte, then what the command carries: a beacon
+    /// request its nonce if any, a signal report its four bytes, an
+    /// unknown command its payload as it came.
+    fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
+        dispatch! {binary::u8.map_err(|_: Error| Error::NoCommand);
+            1 => token::rest.try_map(|nonce: &[u8]| {
+                let nonce = if nonce.is_empty() {
+                    None
+                } else {
+                    Some(Nonce::new(nonce)?)
+                };
+                Ok::<_, Error>(Self::BeaconRequest { nonce })
+            }),
+            2 => empty.value(Self::SignalReportRequest),
+            3 => (binary::i8, binary::i8, binary::u8, binary::i8).map(
+                |(rssi, noise_floor, lqi, tx_power)| {
+                    Self::SignalReportResponse(SignalReport {
+                        rssi,
+                        noise_floor,
+                        lqi,
+                        tx_power,
+                    })
+                },
+            ),
+            number => token::rest.map(|payload: &[u8]| Self::Other {
                 number,
                 payload: payload.to_vec(),
-            },
-        })
+            }),
+        }
+        .parse_next(input)
     }
 
     /// The payload bytes of this command.
@@ -297,14 +334,11 @@ impl MacCommand {
 
 /// An EXI unsigned integer: seven bits a byte, low bits first, the
 /// high bit saying another byte follows; at most three bytes here.
-fn varint(input: &mut &[u8]) -> Result<u32, Error> {
+fn varint(input: &mut Input<'_>) -> Result<u32, Error> {
     let mut value: u32 = 0;
-    for i in 0..3 {
-        let Some((&byte, rest)) = input.split_first() else {
-            return Err(Error::Truncated);
-        };
-        *input = rest;
-        value |= u32::from(byte & 0x7F) << (7 * i);
+    for shift in [0, 7, 14] {
+        let byte = binary::u8.parse_next(input)?;
+        value |= u32::from(byte & 0x7F) << shift;
         if byte & 0x80 == 0 {
             return Ok(value);
         }
@@ -326,24 +360,11 @@ fn put_varint(out: &mut Vec<u8>, mut value: u32) {
 
 /// A CoAP option nibble and its extension: 13 means one more byte
 /// (the value less 13), 14 two more (less 269), 15 is reserved.
-fn extended(nibble: u16, input: &mut &[u8]) -> Result<u16, Error> {
+fn extended(nibble: u16, input: &mut Input<'_>) -> Result<u16, Error> {
     match nibble {
         0..=12 => Ok(nibble),
-        13 => {
-            let Some((&byte, rest)) = input.split_first() else {
-                return Err(Error::Truncated);
-            };
-            *input = rest;
-            Ok(u16::from(byte) + 13)
-        }
-        14 => {
-            if input.len() < 2 {
-                return Err(Error::Truncated);
-            }
-            let value = u16::from_be_bytes([input[0], input[1]]);
-            *input = &input[2..];
-            Ok(value.wrapping_add(269))
-        }
+        13 => Ok(u16::from(binary::u8.parse_next(input)?) + 13),
+        14 => Ok(binary::be_u16.parse_next(input)?.wrapping_add(269)),
         _ => Err(Error::BadOption),
     }
 }
@@ -502,6 +523,23 @@ mod tests {
         assert_eq!(
             MacCommand::parse(&[1, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
             Err(Error::NonceLength(9))
+        );
+    }
+
+    #[test]
+    fn a_signal_report_reads_its_four_bytes_and_a_request_ignores_what_follows() {
+        assert_eq!(
+            MacCommand::parse(&[3, 0xC4, 0x9C, 200, 30, 0xFF]),
+            Ok(MacCommand::SignalReportResponse(SignalReport {
+                rssi: -60,
+                noise_floor: -100,
+                lqi: 200,
+                tx_power: 30,
+            }))
+        );
+        assert_eq!(
+            MacCommand::parse(&[2, 9, 9]),
+            Ok(MacCommand::SignalReportRequest)
         );
     }
 }
