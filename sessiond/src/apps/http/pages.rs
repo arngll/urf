@@ -530,7 +530,7 @@ mod tests {
     fn mail_page_escapes_html() {
         let hostile = header(1, message::Type::Personal, "<script>", "W1AW", "Normal");
         let body = page_mail("N7LEM", &[&hostile]).into_string();
-        assert!(body.contains("&lt;script&gt;"));
+        assert!(body.contains("<td>&lt;SCRIPT&gt;</td>"), "{body}");
         assert!(!body.contains("<script>"));
     }
 

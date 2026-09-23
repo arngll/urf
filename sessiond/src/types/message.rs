@@ -89,7 +89,8 @@ pub struct At(String);
 impl At {
     pub fn new(text: &str) -> Option<Self> {
         let text = text.trim();
-        (!text.is_empty() && !text.contains(char::is_whitespace)).then(|| Self(text.to_owned()))
+        (!text.is_empty() && !text.contains(char::is_whitespace))
+            .then(|| Self(text.to_ascii_uppercase()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -143,7 +144,7 @@ macro_rules! written_word {
 
         impl From<&str> for $name {
             fn from(text: &str) -> Self {
-                Self(text.trim().to_owned())
+                Self(text.trim().to_ascii_uppercase())
             }
         }
 
@@ -877,15 +878,16 @@ mod selection_tests {
         assert_eq!(At::new(" VK2RZA.#SYD.NSW.AUS.OC ").as_deref(), Some("VK2RZA.#SYD.NSW.AUS.OC"));
         assert_eq!(At::new(""), None);
         assert_eq!(At::new("a b"), None);
+        assert_eq!(At::new("vk2rza").as_deref(), Some("VK2RZA"), "upper case, as the wire has it");
         assert!(At::new("vk2rza").unwrap().is_named("VK2RZA"));
     }
     #[test]
-    fn a_recipient_is_the_word_written_and_answers_to_any_case() {
+    fn a_recipient_is_the_word_written_in_upper_case_and_answers_to_any_case() {
         let to = Recipient::from(" vk2dot ");
-        assert_eq!(to, "vk2dot");
-        assert!(to.is("VK2DOT"));
+        assert_eq!(to, "VK2DOT");
+        assert!(to.is("vk2dot"));
         assert!(!to.is("VK2DO"));
-        assert_eq!(to.to_string(), "vk2dot");
+        assert_eq!(to.to_string(), "VK2DOT");
     }
     #[test]
     fn a_written_word_keeps_the_width_a_column_gives_it() {
@@ -893,9 +895,9 @@ mod selection_tests {
         assert_eq!(format!("{:<6}|", At::new("WW").unwrap()), "WW    |");
     }
     #[test]
-    fn a_sender_is_the_word_written_and_answers_to_any_case() {
+    fn a_sender_is_the_word_written_in_upper_case_and_answers_to_any_case() {
         let from = Sender::from("n7lem");
-        assert!(from.is("N7LEM"));
-        assert_eq!(format!("{from:<6}|"), "n7lem |");
+        assert!(from.is("n7lem"));
+        assert_eq!(format!("{from:<6}|"), "N7LEM |");
     }
 }
