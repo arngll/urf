@@ -9,6 +9,7 @@
 //! destination/partner pair and uses EWMA-smoothed RTT, success rate, and hop
 //! count to auto-select the best forwarding partner.
 
+use crate::store::{column_u64, column_usize, param_u64};
 use std::path::Path;
 use std::time::Duration;
 
@@ -120,9 +121,8 @@ impl Handle {
     pub fn destination_count(&self) -> Result<usize, StoreError> {
         self.db.call(|conn| {
             conn.query_row("SELECT COUNT(DISTINCT dst) FROM partner_stats", [], |row| {
-                row.get::<_, i64>(0)
+                row.get::<_, i64>(0).and_then(column_usize)
             })
-            .map(|n| n as usize)
         })
     }
 
@@ -143,18 +143,18 @@ fn do_record_fwd(
     outcome: Outcome,
     now: i64,
 ) -> Result<(), StoreError> {
-    let rtt_ms = outcome.rtt().as_millis() as i64;
+    let rtt_ms = i64::try_from(outcome.rtt().as_millis()).unwrap_or(i64::MAX);
     let (success, bytes) = match outcome {
         Outcome::Delivered { bytes, .. } => (true, bytes),
         Outcome::Failed { .. } => (false, 0),
     };
 
-    let existing: Option<(i64, i64, i64, i64)> = conn
+    let existing: Option<(i64, u32, u32, u64)> = conn
         .query_row(
             "SELECT avg_rtt_ms, success_count, fail_count, total_bytes \
              FROM partner_stats WHERE dst = ?1 AND partner_call = ?2",
             params![dst, partner],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, column_u64(row.get(3)?)?)),
         )
         .optional()?;
 
@@ -163,14 +163,14 @@ fn do_record_fwd(
             ((old_avg as f64) * (1.0 - EWMA_ALPHA_NEW) + (rtt_ms as f64) * EWMA_ALPHA_NEW) as i64;
         let new_succ = if success { succ + 1 } else { succ };
         let new_fail = if success { fail } else { fail + 1 };
-        let new_total = total + bytes as i64;
+        let new_total = total + bytes;
 
         conn.execute(
             "UPDATE partner_stats SET \
              last_rtt_ms = ?1, avg_rtt_ms = ?2, last_attempt = ?3, \
              success_count = ?4, fail_count = ?5, total_bytes = ?6, last_updated = ?3 \
              WHERE dst = ?7 AND partner_call = ?8",
-            params![rtt_ms, new_avg, now, new_succ, new_fail, new_total, dst, partner],
+            params![rtt_ms, new_avg, now, new_succ, new_fail, param_u64(new_total), dst, partner],
         )?;
     } else {
         conn.execute(
@@ -184,7 +184,7 @@ fn do_record_fwd(
                 now,
                 if success { 1_i64 } else { 0 },
                 if success { 0_i64 } else { 1 },
-                bytes as i64,
+                param_u64(bytes),
             ],
         )?;
     }
@@ -239,7 +239,7 @@ fn do_select_partner(
              FROM partner_stats WHERE dst = ?1",
     )?;
 
-    let partners: Vec<(String, i64, i64, i64, i64, i64)> = stmt
+    let partners: Vec<(String, i64, u32, u32, i64, i64)> = stmt
         .query_map(params![dst], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
         })?
@@ -248,7 +248,7 @@ fn do_select_partner(
     let mut best: Option<(String, f64, i64)> = None;
 
     for (call, avg_rtt, succ, fail, hops, total_bytes) in &partners {
-        if (*succ as u32) < MIN_SUCCESSES {
+        if *succ < MIN_SUCCESSES {
             continue;
         }
         let total = succ + fail;
@@ -305,13 +305,13 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
         selected_partner: String,
         last_auto_select: i64,
         partner_call: Option<String>,
-        last_rtt: Option<i64>,
-        avg_rtt: Option<i64>,
+        last_rtt: Option<u64>,
+        avg_rtt: Option<u64>,
         last_attempt: Option<i64>,
-        succ: Option<i64>,
-        fail: Option<i64>,
-        bytes: Option<i64>,
-        hops: Option<i64>,
+        succ: Option<u32>,
+        fail: Option<u32>,
+        bytes: Option<u64>,
+        hops: Option<u8>,
         updated: Option<i64>,
     }
 
@@ -322,12 +322,12 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
                 selected_partner: row.get(1)?,
                 last_auto_select: row.get(2)?,
                 partner_call: row.get(3)?,
-                last_rtt: row.get(4)?,
-                avg_rtt: row.get(5)?,
+                last_rtt: row.get::<_, Option<i64>>(4)?.map(column_u64).transpose()?,
+                avg_rtt: row.get::<_, Option<i64>>(5)?.map(column_u64).transpose()?,
                 last_attempt: row.get(6)?,
                 succ: row.get(7)?,
                 fail: row.get(8)?,
-                bytes: row.get(9)?,
+                bytes: row.get::<_, Option<i64>>(9)?.map(column_u64).transpose()?,
                 hops: row.get(10)?,
                 updated: row.get(11)?,
             })
@@ -378,14 +378,14 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
                 Ok(id) => {
                     result.last_mut().unwrap().partners.push(PartnerStats {
                         id,
-                        last_rtt: Duration::from_millis(last_rtt.unwrap_or(0) as u64),
-                        avg_rtt: Duration::from_millis(avg_rtt.unwrap_or(0) as u64),
+                        last_rtt: Duration::from_millis(last_rtt.unwrap_or(0)),
+                        avg_rtt: Duration::from_millis(avg_rtt.unwrap_or(0)),
                         last_attempt: Timestamp::from_second(last_attempt.unwrap_or(0))
                             .unwrap_or(Timestamp::UNIX_EPOCH),
-                        success_count: succ.unwrap_or(0) as u32,
-                        fail_count: fail.unwrap_or(0) as u32,
-                        total_bytes: bytes.unwrap_or(0) as u64,
-                        hops: hops.unwrap_or(0) as u8,
+                        success_count: succ.unwrap_or(0),
+                        fail_count: fail.unwrap_or(0),
+                        total_bytes: bytes.unwrap_or(0),
+                        hops: hops.unwrap_or(0),
                         last_updated: Timestamp::from_second(updated.unwrap_or(0))
                             .unwrap_or(Timestamp::UNIX_EPOCH),
                     });

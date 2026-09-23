@@ -107,3 +107,19 @@ pub(crate) fn parse_db_timestamp(s: &str) -> rusqlite::Result<Timestamp> {
             )
         })
 }
+
+pub(crate) fn column_usize(n: i64) -> rusqlite::Result<usize> {
+    usize::try_from(n).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, n))
+}
+
+pub(crate) fn column_u64(n: i64) -> rusqlite::Result<u64> {
+    u64::try_from(n).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, n))
+}
+
+pub(crate) fn param_usize(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+pub(crate) fn param_u64(n: u64) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}

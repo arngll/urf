@@ -14,6 +14,7 @@
 //! Timestamps are stored as RFC 3339 strings (e.g. `2026-03-04T14:30:00+00:00`),
 //! which are naturally orderable by SQLite's text comparison.
 
+use crate::store::{column_usize, param_usize};
 use std::path::Path;
 use winnow::ascii::{multispace0, multispace1};
 use winnow::combinator::{delimited, separated};
@@ -84,7 +85,7 @@ impl Handle {
                 "DELETE FROM mheard WHERE rowid NOT IN (\
                     SELECT rowid FROM mheard ORDER BY last_heard DESC LIMIT ?1\
                  )",
-                params![keep as i64],
+                params![param_usize(keep)],
             )
         })
     }
@@ -92,8 +93,9 @@ impl Handle {
     /// Return the total number of stored entries.
     pub(crate) fn count(&self) -> Result<usize, StoreError> {
         self.db.call(|conn| {
-            conn.query_row("SELECT COUNT(*) FROM mheard", [], |row| row.get::<_, i64>(0))
-                .map(|n| n as usize)
+            conn.query_row("SELECT COUNT(*) FROM mheard", [], |row| {
+                row.get::<_, i64>(0).and_then(column_usize)
+            })
         })
     }
 }
@@ -150,7 +152,7 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<mheard::Entry> {
         id: station::Id::parse(&station)
             .map_err(|_| corrupt(format!("bad station ID: {station}")))?,
         port: (!port.is_empty()).then_some(port),
-        count: row.get::<_, i64>("count")? as u32,
+        count: row.get("count")?,
         last_heard: last_heard
             .parse::<Timestamp>()
             .map_err(|e| corrupt(format!("bad timestamp {last_heard:?}: {e}")))?,
@@ -180,7 +182,7 @@ fn do_entries_for_port(
         "SELECT port, station, mode, count, last_heard, digis, frequency, locator \
              FROM mheard WHERE port = ?1 ORDER BY last_heard DESC LIMIT ?2",
     )?;
-    entries(&mut stmt, params![port, keep as i64])
+    entries(&mut stmt, params![port, param_usize(keep)])
 }
 
 fn do_all_entries(conn: &Connection, keep: usize) -> rusqlite::Result<Vec<mheard::Entry>> {
@@ -188,7 +190,7 @@ fn do_all_entries(conn: &Connection, keep: usize) -> rusqlite::Result<Vec<mheard
         "SELECT port, station, mode, count, last_heard, digis, frequency, locator \
              FROM mheard ORDER BY last_heard DESC LIMIT ?1",
     )?;
-    entries(&mut stmt, params![keep as i64])
+    entries(&mut stmt, params![param_usize(keep)])
 }
 
 /// Parse a space-separated digi path string into station IDs.

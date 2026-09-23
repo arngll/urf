@@ -7,6 +7,7 @@
 //! which dispatches closures to the actor via `call()` (request-reply),
 //! propagating errors structurally.
 
+use crate::store::{column_usize, param_usize};
 use std::path::Path;
 
 use jiff::{SignedDuration, Timestamp};
@@ -96,8 +97,8 @@ impl Handle {
         self.db.call(|conn| {
             let mut stmt = conn.prepare("SELECT DISTINCT msg_id FROM send_queue")?;
             let ids =
-                stmt.query_map([], |row| row.get::<_, i64>(0))?.collect::<Result<Vec<i64>, _>>()?;
-            Ok::<_, rusqlite::Error>(ids.into_iter().map(|id| message::Id(id as u32)).collect())
+                stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?;
+            Ok::<_, rusqlite::Error>(ids.into_iter().map(message::Id).collect())
         })
     }
 
@@ -107,8 +108,8 @@ impl Handle {
             let mut stmt =
                 conn.prepare("SELECT id FROM message_headers WHERE routed_at IS NULL ORDER BY id")?;
             let ids =
-                stmt.query_map([], |row| row.get::<_, i64>(0))?.collect::<Result<Vec<i64>, _>>()?;
-            Ok::<_, rusqlite::Error>(ids.into_iter().map(|id| message::Id(id as u32)).collect())
+                stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?;
+            Ok::<_, rusqlite::Error>(ids.into_iter().map(message::Id).collect())
         })
     }
 
@@ -415,9 +416,9 @@ use crate::store::parse_db_timestamp;
 /// Attachment metadata is _not_ loaded here; callers must populate it
 /// separately via [`load_attachments`].
 fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
-    let id: i64 = row.get("id")?;
+    let id: u32 = row.get("id")?;
     let msg_type_str: String = row.get("msg_type")?;
-    let body_length: i64 = row.get("body_length")?;
+    let body_length = column_usize(row.get("body_length")?)?;
     let created_str: String = row.get("created")?;
     let read_at_str: Option<String> = row.get("read_at")?;
     let forwarded_at_str: Option<String> = row.get("forwarded_at")?;
@@ -435,14 +436,14 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
         })?;
 
     Ok(message::Header {
-        id: message::Id(id as u32),
+        id: message::Id(id),
         msg_type,
         from: row.get("from_call")?,
         to: row.get("to_call")?,
         at: row.get("at_bbs")?,
         bid: row.get("bid")?,
         subject: row.get("subject")?,
-        body_length: body_length as usize,
+        body_length,
         created: parse_db_timestamp(&created_str)?,
         read_at: read_at_str.as_deref().map(parse_db_timestamp).transpose()?,
         forwarded_at: forwarded_at_str.as_deref().map(parse_db_timestamp).transpose()?,
@@ -463,11 +464,10 @@ fn load_attachments(
     )?;
 
     let rows = stmt.query_map(params![i64::from(msg_id.0)], |row| {
-        let size: i64 = row.get(2)?;
         Ok(message::Attachment {
             name: row.get(0)?,
             content_type: row.get(1)?,
-            size: size as usize,
+            size: column_usize(row.get(2)?)?,
         })
     })?;
 
@@ -487,10 +487,10 @@ fn do_next_id(conn: &Connection) -> Result<message::Id, StoreError> {
     }
 
     // Fall back to max(id) + 1.
-    let max_id: i64 =
+    let max_id: u32 =
         conn.query_row("SELECT COALESCE(MAX(id), 0) FROM message_headers", [], |row| row.get(0))?;
 
-    Ok(message::Id(max_id as u32 + 1))
+    Ok(message::Id(max_id + 1))
 }
 
 // -- Transactional write operations -----------------------------------------
@@ -539,7 +539,7 @@ fn do_create_message(
             header.at,
             header.bid,
             header.subject,
-            header.body_length as i64,
+            param_usize(header.body_length),
             header.created.to_string(),
             header.read_at.map(|dt| dt.to_string()),
             header.forwarded_at.map(|dt| dt.to_string()),
@@ -560,12 +560,12 @@ fn do_create_message(
         tx.execute(
             "INSERT INTO attachments (msg_id, idx, name, content_type, size) \
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id_val, idx as i64, att.name, att.content_type, att.size as i64],
+            params![id_val, param_usize(idx), att.name, att.content_type, param_usize(att.size)],
         )?;
 
         tx.execute(
             "INSERT INTO attachment_data (msg_id, idx, data) VALUES (?1, ?2, ?3)",
-            params![id_val, idx as i64, data.as_slice()],
+            params![id_val, param_usize(idx), data.as_slice()],
         )?;
     }
 
@@ -622,11 +622,7 @@ fn do_kill_by_ids(conn: &Connection, ids: &[message::Id]) -> Result<(), StoreErr
 fn purge_killed_within(tx: &Connection) -> Result<Vec<message::Id>, StoreError> {
     let ids: Vec<message::Id> = {
         let mut stmt = tx.prepare("SELECT id FROM message_headers WHERE killed = 1")?;
-        stmt.query_map([], |row| {
-            let id: i64 = row.get(0)?;
-            Ok(message::Id(id as u32))
-        })?
-        .collect::<Result<Vec<_>, _>>()?
+        stmt.query_map([], |row| Ok(message::Id(row.get(0)?)))?.collect::<Result<Vec<_>, _>>()?
     };
 
     for &id in &ids {
@@ -664,11 +660,11 @@ fn do_run_housekeeping(
 
 fn do_set_next_id(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
     // Reject if the requested ID would collide with existing messages.
-    let max_id: i64 =
+    let max_id: u32 =
         conn.query_row("SELECT COALESCE(MAX(id), 0) FROM message_headers", [], |row| row.get(0))?;
 
-    if i64::from(id.0) <= max_id {
-        return Err(StoreError::NextIdTaken { wanted: id, max: message::Id(max_id as u32) });
+    if id.0 <= max_id {
+        return Err(StoreError::NextIdTaken { wanted: id, max: message::Id(max_id) });
     }
 
     conn.execute(
@@ -719,7 +715,7 @@ fn do_read_attachment(
 ) -> Result<Vec<u8>, StoreError> {
     conn.query_row(
         "SELECT data FROM attachment_data WHERE msg_id = ?1 AND idx = ?2",
-        params![i64::from(msg_id.0), index as i64],
+        params![msg_id.0, param_usize(index)],
         |row| row.get(0),
     )
     .optional()?
@@ -738,7 +734,8 @@ fn do_list_for_user(
              ORDER BY id ASC LIMIT ?3",
     )?;
 
-    let rows = stmt.query_map(params![call, i64::from(since_id.0), limit as i64], row_to_header)?;
+    let rows =
+        stmt.query_map(params![call, i64::from(since_id.0), param_usize(limit)], row_to_header)?;
 
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
@@ -755,8 +752,8 @@ fn do_list_bulletins(
              ORDER BY id ASC LIMIT ?3",
     )?;
 
-    let rows =
-        stmt.query_map(params![category, i64::from(since_id.0), limit as i64], row_to_header)?;
+    let rows = stmt
+        .query_map(params![category, i64::from(since_id.0), param_usize(limit)], row_to_header)?;
 
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
@@ -771,7 +768,7 @@ fn do_list_all(
              WHERE killed = 0 AND id > ?1 ORDER BY id ASC LIMIT ?2",
     )?;
 
-    let rows = stmt.query_map(params![i64::from(since_id.0), limit as i64], row_to_header)?;
+    let rows = stmt.query_map(params![i64::from(since_id.0), param_usize(limit)], row_to_header)?;
 
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
@@ -781,9 +778,8 @@ fn do_count_new_for(conn: &Connection, call: &str) -> rusqlite::Result<usize> {
         "SELECT COUNT(*) FROM message_headers \
          WHERE to_call = ?1 AND msg_type = 'P' AND read_at IS NULL AND killed = 0",
         params![call],
-        |row| row.get::<_, i64>(0),
+        |row| row.get::<_, i64>(0).and_then(column_usize),
     )
-    .map(|n| n as usize)
 }
 
 fn do_has_bid(conn: &Connection, bid: &str) -> rusqlite::Result<bool> {
@@ -794,9 +790,8 @@ fn do_has_bid(conn: &Connection, bid: &str) -> rusqlite::Result<bool> {
 
 fn do_message_count(conn: &Connection) -> rusqlite::Result<usize> {
     conn.query_row("SELECT COUNT(*) FROM message_headers WHERE killed = 0", [], |row| {
-        row.get::<_, i64>(0)
+        row.get::<_, i64>(0).and_then(column_usize)
     })
-    .map(|n| n as usize)
 }
 
 // -- Send queue operations ---------------------------------------------------
@@ -863,10 +858,7 @@ fn do_pending_for_remote(
                AND mh.delivered = 0",
     )?;
 
-    let rows = stmt.query_map(params![remote.to_string()], |row| {
-        let id: i64 = row.get(0)?;
-        Ok(message::Id(id as u32))
-    })?;
+    let rows = stmt.query_map(params![remote.to_string()], |row| Ok(message::Id(row.get(0)?)))?;
 
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }

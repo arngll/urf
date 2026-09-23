@@ -5,6 +5,7 @@
 //! Uses [`DbActor`] to dispatch SQL operations on a
 //! dedicated thread.  The `do_*` helper functions contain the actual SQL logic.
 
+use crate::store::column_usize;
 use std::path::Path;
 
 use crate::types::{netrom, station, user};
@@ -79,8 +80,9 @@ impl Handle {
     /// Return the total number of stored profiles.
     pub(crate) fn profile_count(&self) -> Result<usize, StoreError> {
         self.db.call(|conn| {
-            conn.query_row("SELECT COUNT(*) FROM profiles", [], |row| row.get::<_, i64>(0))
-                .map(|n| n as usize)
+            conn.query_row("SELECT COUNT(*) FROM profiles", [], |row| {
+                row.get::<_, i64>(0).and_then(column_usize)
+            })
         })
     }
 
@@ -130,14 +132,14 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
         qth: row.get("qth")?,
         zip: row.get("zip")?,
         expert: row.get("expert")?,
-        page_len: row.get::<_, i64>("page_len")? as u16,
-        last_listed: row.get::<_, i64>("last_listed")? as u32,
+        page_len: row.get("page_len")?,
+        last_listed: row.get("last_listed")?,
         last_connected: match row.get::<_, String>("last_connected")?.as_str() {
             "" => None,
             at => Some(parse_db_timestamp(at)?),
         },
         created: parse_db_timestamp(&row.get::<_, String>("created")?)?,
-        connects_in: row.get::<_, i64>("connects_in")? as u32,
+        connects_in: row.get("connects_in")?,
     })
 }
 

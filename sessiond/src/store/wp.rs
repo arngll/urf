@@ -5,6 +5,7 @@
 //! Uses [`DbActor`] to dispatch SQL operations on a
 //! dedicated thread.  The `do_*` helper functions contain the actual SQL logic.
 
+use crate::store::column_usize;
 use std::path::Path;
 
 use jiff::{SignedDuration, Timestamp};
@@ -91,8 +92,9 @@ impl Handle {
     /// Return the total number of stored records.
     pub(crate) fn record_count(&self) -> Result<usize, StoreError> {
         self.db.call(|conn| {
-            conn.query_row("SELECT COUNT(*) FROM wp_records", [], |row| row.get::<_, i64>(0))
-                .map(|n| n as usize)
+            conn.query_row("SELECT COUNT(*) FROM wp_records", [], |row| {
+                row.get::<_, i64>(0).and_then(column_usize)
+            })
         })
     }
 
