@@ -100,10 +100,7 @@ pub(crate) fn page_mheard(call: &station::Id, all: &[mheard::Entry], now: Timest
                 tr { td colspan="8" { "(none)" } }
             } @else {
                 @for entry in all {
-                    @let secs = u64::try_from(now.as_second() - entry.last_heard.as_second()).unwrap_or(0);
-                    @let hrs = secs / 3600;
-                    @let mins = (secs % 3600) / 60;
-                    @let s = secs % 60;
+                    @let age = crate::apps::format::format_elapsed(now.duration_since(entry.last_heard));
                     @let via = if entry.digis.is_empty() {
                         "direct".into()
                     } else {
@@ -112,7 +109,7 @@ pub(crate) fn page_mheard(call: &station::Id, all: &[mheard::Entry], now: Timest
                     tr {
                         td { (entry.id) }
                         td { (entry.port()) }
-                        td { (format!("{:02}:{:02}:{:02}", hrs, mins, s)) }
+                        td { (age) }
                         td { (entry.count) }
                         td { (entry.mode.as_char()) }
                         td { (via) }
@@ -133,15 +130,16 @@ pub(crate) fn page_stats(
     session_count: usize,
     engine: Result<&Status, &EngineError>,
 ) -> Markup {
-    let uptime_hrs = uptime_secs / 3600;
-    let uptime_mins = (uptime_secs % 3600) / 60;
+    let uptime = crate::types::duration::friendly(std::time::Duration::from_secs(
+        u64::try_from(uptime_secs).unwrap_or(0),
+    ));
 
     let body = html! {
         h2 { "Statistics" }
         table {
             tr { td { "Station" } td { (crate::apps::format::station_label(id, alias)) } }
             tr { td { "Version" } td { (concat!("usrv ", env!("CARGO_PKG_VERSION"))) } }
-            tr { td { "Uptime" } td { (uptime_hrs) "h " (uptime_mins) "m" } }
+            tr { td { "Uptime" } td { (uptime) } }
             tr { td { "Sessions" } td { (session_count) } }
             tr { td { "Protocol engine" } td { (engine_summary(engine)) } }
         }
@@ -603,7 +601,7 @@ mod tests {
             .into_string();
         assert!(body.contains("<tr><td>Station</td><td>N7LEM (TEST)</td></tr>"), "{body}");
         assert!(body.contains("<tr><td>Version</td><td>usrv 0.1.0</td></tr>"), "{body}");
-        assert!(body.contains("<tr><td>Uptime</td><td>1h 0m</td></tr>"), "{body}");
+        assert!(body.contains("<tr><td>Uptime</td><td>1h</td></tr>"), "{body}");
         assert!(body.contains("<tr><td>Sessions</td><td>6</td></tr>"), "{body}");
         assert!(
             body.contains(

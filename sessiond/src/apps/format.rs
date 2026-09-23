@@ -71,7 +71,7 @@ pub(crate) trait ResponseFormat {
 // ── Helpers ───────────────────────────────────────────────────────────
 
 /// Format a non-negative duration as `HH:MM:SS`.  Negative durations display as `00:00:00`.
-fn format_elapsed(td: jiff::SignedDuration) -> String {
+pub(crate) fn format_elapsed(td: jiff::SignedDuration) -> String {
     let secs = td.as_secs().max(0);
     format!("{:02}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60)
 }

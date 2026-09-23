@@ -17,20 +17,16 @@ use uaprsd::types::{Position, Symbol};
 
 /// How long ago `then` was, as the pages say it.
 pub(crate) fn elapsed(now: u64, then: u64) -> String {
-    let diff = now.saturating_sub(then);
-    if diff < 60 {
-        format!("{diff}s ago")
-    } else if diff < 3600 {
-        format!("{}m ago", diff / 60)
-    } else {
-        format!("{}h {}m ago", diff / 3600, (diff % 3600) / 60)
-    }
+    let since = std::time::Duration::from_secs(now.saturating_sub(then));
+    format!("{} ago", crate::types::duration::friendly(since))
 }
 
 /// The time of day of a Unix timestamp, as the track page says it.
 pub(crate) fn time_of_day(unix: u64) -> String {
-    let seconds = unix % 86400;
-    format!("{:02}:{:02} UTC", seconds / 3600, (seconds % 3600) / 60)
+    i64::try_from(unix)
+        .ok()
+        .and_then(|secs| jiff::Timestamp::from_second(secs).ok())
+        .map_or_else(|| "--:-- UTC".to_owned(), |at| crate::types::time::utc(at, "%H:%M UTC"))
 }
 
 /// Generate the APRS station detail page.
@@ -238,7 +234,7 @@ mod tests {
             html.contains("<tr><td><strong>Position</strong></td><td>Unknown</td></tr>"),
             "{html}"
         );
-        assert!(html.contains("<td>1h 0m ago</td>"), "{html}");
+        assert!(html.contains("<td>1h ago</td>"), "{html}");
         assert!(!html.contains("openstreetmap"));
         assert!(!html.contains("Comment"), "{html}");
         assert!(!html.contains("Position History"), "{html}");
@@ -270,7 +266,7 @@ mod tests {
             "{html}"
         );
         assert!(
-            html.contains("<td><a href=\"/aprs/station/N0POS\">N0POS</a></td><td><span class=\"aprs-icon\" style=\"background-position: 0px 0px\" title=\"Unknown\"></span>Unknown</td><td>n/a</td><td>n/a</td><td>21m ago</td><td>1</td><td></td>"),
+            html.contains("<td><a href=\"/aprs/station/N0POS\">N0POS</a></td><td><span class=\"aprs-icon\" style=\"background-position: 0px 0px\" title=\"Unknown\"></span>Unknown</td><td>n/a</td><td>n/a</td><td>21m 40s ago</td><td>1</td><td></td>"),
             "{html}"
         );
     }
