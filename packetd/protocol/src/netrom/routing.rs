@@ -887,44 +887,16 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// a sender is always a destination reachable through itself.  Our
     /// own broadcast, heard again through a digipeater, is nothing.
     pub fn heard_nodes(&mut self, from: Via<P>, port: Port, nodes: &Nodes) {
-        let Params {
-            node,
-            obsolescence_init,
-            min_quality,
-            max_destinations,
-            ..
-        } = self.params;
+        let node = self.params.node;
         if from.id == node {
             return;
         }
-        let neighbor = self
+        let neighbor_quality = self
             .neighbors
             .entry(from)
-            .or_insert_with(|| Neighbor::new(from, port.quality));
-        let neighbor_quality = neighbor.quality;
-
-        if let Some(sender) = reach(
-            &mut self.destinations,
-            from.id,
-            nodes.alias,
-            max_destinations,
-        ) {
-            if !sender.locked {
-                sender.offer(Route {
-                    via: from,
-                    quality: neighbor_quality,
-                    obsolescence: obsolescence_init,
-                    locked: false,
-                });
-            }
-            if !nodes.alias.is_blank() && sender.alias != nodes.alias {
-                sender.alias = nodes.alias;
-                // An alias learned here is learned nowhere else: a
-                // RIF that repeats it would find it set and tell no
-                // neighbor of it (ukza-33l).
-                sender.new = true;
-            }
-        }
+            .or_insert_with(|| Neighbor::new(from, port.quality))
+            .quality;
+        self.sender_reachable(from, nodes.alias, neighbor_quality);
 
         for entry in &nodes.entries {
             if self.applications.contains_key(&entry.destination) {
@@ -933,77 +905,129 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 continue;
             }
             if entry.destination == node {
-                // The other end's entry for us says what it thinks of
-                // its link to us, when its next hop to us is us: taken
-                // once, so a reload learns the current value.
-                if entry.best_neighbor == node {
-                    neighbor.other_end.learn(entry.quality);
-                }
+                self.heard_of_ourselves(from, entry);
                 continue;
             }
-
-            let quality = if entry.best_neighbor == node {
-                // A route whose next hop is us is a loop.
-                None
-            } else {
-                entry.quality.and_then(|advertised| {
-                    if entry.best_neighbor == from.id {
-                        // The sender's own application: its quality
-                        // is whatever it chose, taken as is.
-                        return neighbor_quality.through(advertised);
-                    }
-                    neighbor.other_end.raise(advertised);
-                    let advertised = if advertised == Quality::MAX {
-                        Quality::new(254).unwrap()
-                    } else {
-                        advertised
-                    };
-                    let quality = neighbor_quality.through(advertised)?;
-                    match neighbor.other_end.quality() {
-                        Some(other_end) if port.normalize => {
-                            let scaled = u16::from(quality.get())
-                                * u16::from(neighbor_quality.get())
-                                / u16::from(other_end.get());
-                            Quality::new(scaled.min(u16::from(neighbor_quality.get())) as u8)
-                        }
-                        _ => Some(quality),
-                    }
-                })
-            };
-
+            let quality = self.quality_through(from, port, entry, neighbor_quality);
             if let Some(q) = quality
-                && q.get() < min_quality
+                && q.get() < self.params.min_quality
             {
                 continue;
             }
+            self.offer_or_withdraw(from, entry, quality);
+        }
+    }
 
-            let destination = match quality {
-                Some(_) => reach(
-                    &mut self.destinations,
-                    entry.destination,
-                    entry.alias,
-                    max_destinations,
-                ),
-                // A withdrawal of what we never had is nothing.
-                None => self.destinations.get_mut(&entry.destination),
-            };
-            let Some(destination) = destination else {
-                continue;
-            };
-            if !entry.alias.is_blank() && destination.alias != entry.alias {
-                destination.alias = entry.alias;
-                destination.new = true;
+    /// The sender of a broadcast is a destination reachable through
+    /// itself, at the neighbor's quality, under the alias it gives.
+    fn sender_reachable(&mut self, from: Via<P>, alias: Alias, neighbor_quality: Quality) {
+        let Params {
+            obsolescence_init,
+            max_destinations,
+            ..
+        } = self.params;
+        let Some(sender) = reach(&mut self.destinations, from.id, alias, max_destinations) else {
+            return;
+        };
+        if !sender.locked {
+            sender.offer(Route {
+                via: from,
+                quality: neighbor_quality,
+                obsolescence: obsolescence_init,
+                locked: false,
+            });
+        }
+        if !alias.is_blank() && sender.alias != alias {
+            sender.alias = alias;
+            // An alias learned here is learned nowhere else: a
+            // RIF that repeats it would find it set and tell no
+            // neighbor of it (ukza-33l).
+            sender.new = true;
+        }
+    }
+
+    /// The other end's entry for us says what it thinks of its link
+    /// to us, when its next hop to us is us: taken once, so a reload
+    /// learns the current value.
+    fn heard_of_ourselves(&mut self, from: Via<P>, entry: &NodesEntry) {
+        if entry.best_neighbor == self.params.node
+            && let Some(neighbor) = self.neighbors.get_mut(&from)
+        {
+            neighbor.other_end.learn(entry.quality);
+        }
+    }
+
+    /// The quality of the route an entry offers through the sender,
+    /// or `None` for a withdrawal: a route whose next hop is us is a
+    /// loop, and one with no quality is a withdrawal.
+    fn quality_through(
+        &mut self,
+        from: Via<P>,
+        port: Port,
+        entry: &NodesEntry,
+        neighbor_quality: Quality,
+    ) -> Option<Quality> {
+        if entry.best_neighbor == self.params.node {
+            return None;
+        }
+        let advertised = entry.quality?;
+        if entry.best_neighbor == from.id {
+            // The sender's own application: its quality is whatever
+            // it chose, taken as is.
+            return neighbor_quality.through(advertised);
+        }
+        let neighbor = self.neighbors.get_mut(&from)?;
+        neighbor.other_end.raise(advertised);
+        let advertised = if advertised == Quality::MAX {
+            Quality::new(254).unwrap()
+        } else {
+            advertised
+        };
+        let quality = neighbor_quality.through(advertised)?;
+        match neighbor.other_end.quality() {
+            Some(other_end) if port.normalize => {
+                let scaled = u16::from(quality.get()) * u16::from(neighbor_quality.get())
+                    / u16::from(other_end.get());
+                Quality::new(scaled.min(u16::from(neighbor_quality.get())) as u8)
             }
-            match quality {
-                Some(quality) if !destination.locked => destination.offer(Route {
-                    via: from,
-                    quality,
-                    obsolescence: obsolescence_init,
-                    locked: false,
-                }),
-                Some(_) => {}
-                None => destination.withdraw(from),
-            }
+            _ => Some(quality),
+        }
+    }
+
+    /// Offer the route an entry gives through the sender, or withdraw
+    /// the sender's route when the entry withdraws it.  A withdrawal
+    /// of what we never had is nothing.
+    fn offer_or_withdraw(&mut self, from: Via<P>, entry: &NodesEntry, quality: Option<Quality>) {
+        let Params {
+            obsolescence_init,
+            max_destinations,
+            ..
+        } = self.params;
+        let destination = match quality {
+            Some(_) => reach(
+                &mut self.destinations,
+                entry.destination,
+                entry.alias,
+                max_destinations,
+            ),
+            None => self.destinations.get_mut(&entry.destination),
+        };
+        let Some(destination) = destination else {
+            return;
+        };
+        if !entry.alias.is_blank() && destination.alias != entry.alias {
+            destination.alias = entry.alias;
+            destination.new = true;
+        }
+        match quality {
+            Some(quality) if !destination.locked => destination.offer(Route {
+                via: from,
+                quality,
+                obsolescence: obsolescence_init,
+                locked: false,
+            }),
+            Some(_) => {}
+            None => destination.withdraw(from),
         }
     }
 
@@ -1216,23 +1240,12 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         let Some(peer) = self.neighbors.get(&to).and_then(|n| n.inp3) else {
             return Vec::new();
         };
-        let mut rips = Vec::new();
-        if telling == Telling::Everything || (telling == Telling::New && self.own_new) {
-            rips.push(Rip {
-                node: self.params.node,
-                hops: 1,
-                time: TargetTime::new(1),
-                options: alias_option(self.params.alias),
-            });
-            for (&node, &(alias, _)) in &self.applications {
-                rips.push(Rip {
-                    node,
-                    hops: 1,
-                    time: TargetTime::new(1),
-                    options: alias_option(alias),
-                });
-            }
-        }
+        let mut rips =
+            if telling == Telling::Everything || (telling == Telling::New && self.own_new) {
+                self.own_rips()
+            } else {
+                Vec::new()
+            };
         for d in self.destinations.values_mut() {
             if d.id == to.id {
                 continue;
@@ -1249,57 +1262,31 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             } else {
                 (best.hops + 1, best.time)
             };
-            let wanted = match telling {
-                Telling::Everything => true,
-                Telling::New => d.new,
-                Telling::Negative { always } => match d.told {
-                    None => true,
-                    Some(told) => {
-                        let told = told.ticks();
-                        time.ticks() > told
-                            && (always
-                                || (time.ticks() - told >= 3
-                                    && u32::from(time.ticks()) * 100
-                                        >= u32::from(told) * u32::from(inp3.negative_percent)))
-                    }
-                },
-                Telling::Positive => match d.told {
-                    None => true,
-                    Some(told) => {
-                        let told = told.ticks();
-                        time.ticks() < told
-                            && told - time.ticks() >= 3
-                            && u32::from(time.ticks()) * 100
-                                <= u32::from(told) * u32::from(inp3.positive_percent)
-                    }
-                },
-            };
-            if !wanted {
-                continue;
-            }
-            let within = peer.max_hops.is_none_or(|max| negative || hops <= max)
-                && peer.max_time.is_none_or(|max| negative || time <= max);
-            if !within {
+            if !wanted(d.new, d.told, telling, time, inp3) || !within(peer, hops, time, negative) {
                 continue;
             }
             d.told = Some(time);
-            let mut options = alias_option(d.alias);
-            if telling == Telling::Everything || telling == Telling::New {
-                options.extend(
-                    d.options
-                        .iter()
-                        .filter(|o| !matches!(o, RipOption::Alias(_)))
-                        .cloned(),
-                );
-            }
-            rips.push(Rip {
-                node: d.id,
-                hops,
-                time,
-                options,
-            });
+            rips.push(rip_for(d, telling, hops, time));
         }
         Rif::framed(rips, paclen)
+    }
+
+    /// This node and its applications, each one hop away.
+    fn own_rips(&self) -> Vec<Rip> {
+        let own = Rip {
+            node: self.params.node,
+            hops: 1,
+            time: TargetTime::new(1),
+            options: alias_option(self.params.alias),
+        };
+        std::iter::once(own)
+            .chain(self.applications.iter().map(|(&node, &(alias, _))| Rip {
+                node,
+                hops: 1,
+                time: TargetTime::new(1),
+                options: alias_option(alias),
+            }))
+            .collect()
     }
 
     /// The negative routes have been told: they go, the next best
@@ -1395,6 +1382,70 @@ fn reach<P: Copy + Ord + fmt::Debug>(
         destinations.insert(id, Destination::new(id, alias));
     }
     destinations.get_mut(&id)
+}
+
+/// Whether a destination is told now: everything, only what is new,
+/// or a route that got worse or better by the thresholds since it
+/// was last told.
+fn wanted(
+    new: bool,
+    told: Option<TargetTime>,
+    telling: Telling,
+    time: TargetTime,
+    inp3: Inp3Params,
+) -> bool {
+    match telling {
+        Telling::Everything => true,
+        Telling::New => new,
+        Telling::Negative { always } => match told {
+            None => true,
+            Some(told) => {
+                let told = told.ticks();
+                time.ticks() > told
+                    && (always
+                        || (time.ticks() - told >= 3
+                            && u32::from(time.ticks()) * 100
+                                >= u32::from(told) * u32::from(inp3.negative_percent)))
+            }
+        },
+        Telling::Positive => match told {
+            None => true,
+            Some(told) => {
+                let told = told.ticks();
+                time.ticks() < told
+                    && told - time.ticks() >= 3
+                    && u32::from(time.ticks()) * 100
+                        <= u32::from(told) * u32::from(inp3.positive_percent)
+            }
+        },
+    }
+}
+
+/// Whether a route is within the neighbor's limits; a negative route
+/// always is, since it withdraws rather than offers.
+fn within(peer: Peer, hops: u8, time: TargetTime, negative: bool) -> bool {
+    peer.max_hops.is_none_or(|max| negative || hops <= max)
+        && peer.max_time.is_none_or(|max| negative || time <= max)
+}
+
+/// The RIP for a destination: its alias, and when everything or what
+/// is new is told, the options learned with it.
+fn rip_for<P>(d: &Destination<P>, telling: Telling, hops: u8, time: TargetTime) -> Rip {
+    let mut options = alias_option(d.alias);
+    if telling == Telling::Everything || telling == Telling::New {
+        options.extend(
+            d.options
+                .iter()
+                .filter(|o| !matches!(o, RipOption::Alias(_)))
+                .cloned(),
+        );
+    }
+    Rip {
+        node: d.id,
+        hops,
+        time,
+        options,
+    }
 }
 
 #[cfg(test)]
