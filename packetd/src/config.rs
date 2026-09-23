@@ -655,7 +655,7 @@ fn opt_bool(
         return Ok(None);
     };
     node.get(0)
-        .and_then(|v| v.as_bool())
+        .and_then(kdl::KdlValue::as_bool)
         .map(Some)
         .ok_or_else(|| ConfigError::InvalidValue {
             node: label.to_owned(),
@@ -683,7 +683,7 @@ fn require_int(
         field,
     })?;
     node.get(0)
-        .and_then(|v| v.as_integer())
+        .and_then(kdl::KdlValue::as_integer)
         .ok_or_else(|| ConfigError::WrongType {
             node: parent.to_owned(),
             field,
@@ -709,7 +709,7 @@ fn kill_timeout(node: &kdl::KdlNode, parent: &str) -> Result<Option<Duration>, C
 fn opt_int(doc: &kdl::KdlDocument, field: &str) -> Option<i128> {
     doc.get(field)
         .and_then(|n| n.get(0))
-        .and_then(|v| v.as_integer())
+        .and_then(kdl::KdlValue::as_integer)
 }
 
 /// Convert an i128 to a bounded u8.
@@ -1063,13 +1063,14 @@ fn parse_sessions(doc: &kdl::KdlDocument) -> Result<ukza::listen::Listen, Config
     match address_kind(address) {
         "tcp" => {
             let host = address_value(address, "sessions", "address tcp", "a host")?;
-            let port = address.get(2).and_then(|v| v.as_integer()).ok_or_else(|| {
-                ConfigError::WrongType {
+            let port = address
+                .get(2)
+                .and_then(kdl::KdlValue::as_integer)
+                .ok_or_else(|| ConfigError::WrongType {
                     node: "sessions".into(),
                     field: "address tcp",
                     expected: "a port",
-                }
-            })?;
+                })?;
             let port = u16::try_from(port).map_err(|_| ConfigError::OutOfRange {
                 node: "sessions".into(),
                 field: "address tcp",
@@ -1123,15 +1124,14 @@ fn parse_mqtt(doc: &kdl::KdlDocument) -> Result<Option<MqttConfig>, ConfigError>
         });
     }
     let host = address_value(address, "mqtt", "address tcp", "a host")?.to_owned();
-    let port =
-        address
-            .get(2)
-            .and_then(|v| v.as_integer())
-            .ok_or_else(|| ConfigError::WrongType {
-                node: "mqtt".into(),
-                field: "address tcp",
-                expected: "a port",
-            })?;
+    let port = address
+        .get(2)
+        .and_then(kdl::KdlValue::as_integer)
+        .ok_or_else(|| ConfigError::WrongType {
+            node: "mqtt".into(),
+            field: "address tcp",
+            expected: "a port",
+        })?;
     let port = u16::try_from(port).map_err(|_| ConfigError::OutOfRange {
         node: "mqtt".into(),
         field: "address tcp",
@@ -1873,7 +1873,7 @@ fn parse_rose_route(
         value: prefix_str.to_owned(),
         reason: e.to_string(),
     })?;
-    let mask = match route.get("mask").and_then(|v| v.as_integer()) {
+    let mask = match route.get("mask").and_then(kdl::KdlValue::as_integer) {
         Some(m) => {
             Mask::new(to_u8(m, "rose route", "mask")?).ok_or_else(|| ConfigError::InvalidValue {
                 node: "rose route".into(),
@@ -2044,7 +2044,7 @@ fn parse_netrom_route(
     let port = named_port(route, &label, ports)?;
     let quality_val = route
         .get("quality")
-        .and_then(|v| v.as_integer())
+        .and_then(kdl::KdlValue::as_integer)
         .ok_or_else(|| ConfigError::MissingField {
             node: label.clone(),
             field: "quality",

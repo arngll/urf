@@ -814,7 +814,7 @@ impl Router {
                 if self.table.is_local(node)
                     || self
                         .switch
-                        .answers_at(&crate::listener::Address::Station(node))
+                        .answers_at(crate::listener::Address::Station(node))
                 {
                     let _ = routing.send(Ok(Routing::Netrom));
                     let me = self.node;

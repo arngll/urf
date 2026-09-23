@@ -95,7 +95,7 @@ async fn publish_monitor(config: MqttConfig, switch: switch::Handle, node: stati
             event = connection.poll() => match event {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
                     info!(host = %config.host, port = config.port, "MQTT: connected to the broker");
-                    publish_beacon(&client, &node, started_at.elapsed());
+                    publish_beacon(&client, node, started_at.elapsed());
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -104,7 +104,7 @@ async fn publish_monitor(config: MqttConfig, switch: switch::Handle, node: stati
                 }
             },
             event = frames.recv() => match event {
-                Some(monitor::Event::Frame(frame)) => publish_frame(&client, &switch, &node, &frame),
+                Some(monitor::Event::Frame(frame)) => publish_frame(&client, &switch, node, &frame),
                 Some(monitor::Event::Heard(_)) => {}
                 None => {
                     info!("MQTT: the monitor is closed");
@@ -112,7 +112,7 @@ async fn publish_monitor(config: MqttConfig, switch: switch::Handle, node: stati
                     break;
                 }
             },
-            _ = beacon.tick() => publish_beacon(&client, &node, started_at.elapsed()),
+            _ = beacon.tick() => publish_beacon(&client, node, started_at.elapsed()),
         }
     }
 }
@@ -126,7 +126,7 @@ fn publish(client: &AsyncClient, topic: String, payload: Vec<u8>) {
 fn publish_frame(
     client: &AsyncClient,
     switch: &switch::Handle,
-    node: &station::Id,
+    node: station::Id,
     frame: &monitor::Frame,
 ) {
     let direction = if frame.transmitted { "sent" } else { "rcvd" };
@@ -252,15 +252,15 @@ fn text_lines(info: &[u8]) -> Vec<String> {
         .collect()
 }
 
-fn trace_topic(node: &station::Id, direction: &str, port: &str) -> String {
+fn trace_topic(node: station::Id, direction: &str, port: &str) -> String {
     format!("PACKETNODE/ax25/trace/bpqformat/{node}/{direction}/{port}")
 }
 
-fn kiss_topic(node: &station::Id, direction: &str, port: &str) -> String {
+fn kiss_topic(node: station::Id, direction: &str, port: &str) -> String {
     format!("PACKETNODE/kiss/{node}/{direction}/{port}")
 }
 
-fn publish_beacon(client: &AsyncClient, node: &station::Id, uptime: Duration) {
+fn publish_beacon(client: &AsyncClient, node: station::Id, uptime: Duration) {
     let beacon = Beacon {
         call: node.to_string(),
         uptime_secs: uptime.as_secs(),
@@ -324,11 +324,11 @@ mod tests {
     #[test]
     fn topics_name_the_station_the_direction_and_the_port() {
         assert_eq!(
-            trace_topic(&id("N7LEM"), "sent", "vhf0"),
+            trace_topic(id("N7LEM"), "sent", "vhf0"),
             "PACKETNODE/ax25/trace/bpqformat/N7LEM/sent/vhf0"
         );
         assert_eq!(
-            kiss_topic(&id("N7LEM"), "rcvd", "vhf0"),
+            kiss_topic(id("N7LEM"), "rcvd", "vhf0"),
             "PACKETNODE/kiss/N7LEM/rcvd/vhf0"
         );
     }

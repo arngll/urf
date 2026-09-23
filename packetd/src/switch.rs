@@ -579,7 +579,7 @@ impl Handle {
         self.shared
             .neighbors
             .write()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .rose
             .extend(neighbors);
         self
@@ -591,7 +591,7 @@ impl Handle {
         self.shared
             .neighbors
             .write()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .netrom = neighbors;
     }
 
@@ -601,7 +601,7 @@ impl Handle {
             .shared
             .neighbors
             .read()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         known.netrom.contains(via) || known.rose.contains(via)
     }
 
@@ -615,14 +615,22 @@ impl Handle {
     /// Acquires a read lock, clones the sender, and releases the lock
     /// before returning -- callers never hold the lock while sending.
     pub(crate) fn lookup_link(&self, key: &LinkKey) -> Option<Sender<protocol::ax25::Addressed>> {
-        let table = self.shared.links.read().unwrap_or_else(|e| e.into_inner());
+        let table = self
+            .shared
+            .links
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         table.get(key).map(|entry| entry.tx.clone())
     }
 
     /// Insert a link entry into the routing table.
     #[cfg(test)]
     pub(crate) fn insert_link(&self, key: LinkKey, entry: LinkEntry) {
-        let mut table = self.shared.links.write().unwrap_or_else(|e| e.into_inner());
+        let mut table = self
+            .shared
+            .links
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         table.insert(key, entry);
     }
 
@@ -631,7 +639,11 @@ impl Handle {
     /// Holds a single write lock across lookup, capacity check, and insert
     /// — no TOCTOU between count and insertion.
     pub(crate) fn get_or_insert_link(&self, key: LinkKey, entry: LinkEntry) -> InsertOutcome {
-        let mut table = self.shared.links.write().unwrap_or_else(|e| e.into_inner());
+        let mut table = self
+            .shared
+            .links
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if table.contains_key(&key) {
             return InsertOutcome::Existing(table[&key].clone());
         }
@@ -645,7 +657,11 @@ impl Handle {
     #[cfg(test)]
     /// Remove a link entry from the routing table.
     pub(crate) fn remove_link(&self, key: &LinkKey) {
-        let mut table = self.shared.links.write().unwrap_or_else(|e| e.into_inner());
+        let mut table = self
+            .shared
+            .links
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         table.remove(key);
     }
 
@@ -653,7 +669,11 @@ impl Handle {
     /// have their turn too, the master polling the station and not the
     /// link (ukza-aqi.23).
     pub(crate) fn polled(&self, port: port::Id, key: &LinkKey) {
-        let table = self.shared.links.read().unwrap_or_else(|e| e.into_inner());
+        let table = self
+            .shared
+            .links
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (other, entry) in table.iter() {
             if other != key && entry.port == port {
                 entry.polled();
@@ -744,12 +764,12 @@ impl Handle {
     /// there for as long as the listener is registered.  Ports are
     /// frozen at startup and listeners come and go, so the registry
     /// is asked rather than copied into each port.
-    pub(crate) fn answers_to(&self, port: port::Id, id: &station::Id) -> bool {
+    pub(crate) fn answers_to(&self, port: port::Id, id: station::Id) -> bool {
         let named = self
             .shared
             .ports
             .get(&port)
-            .is_some_and(|mac| mac.local_id() == *id || mac.digipeat_ids().contains(id));
+            .is_some_and(|mac| mac.local_id() == id || mac.digipeat_ids().contains(&id));
         named || self.shared.listeners.answers(id, port)
     }
 
@@ -761,14 +781,15 @@ impl Handle {
     /// path asks it of its destination before it asks a route, because
     /// a call to an address we answer at belongs on the loopback:
     /// putting it on the air would be calling ourselves.
-    pub(crate) fn answers_at(&self, dialled: &crate::listener::Address) -> bool {
+    pub(crate) fn answers_at(&self, dialled: crate::listener::Address) -> bool {
         use crate::listener::Address;
         match dialled {
             // A port answers as the station, and to what it digipeats
             // as; anything else the station is called, whatever the
             // protocol, is a listener.
             Address::Station(id) => {
-                self.shared.id_to_port.contains_key(id) || self.shared.listeners.answers_at(dialled)
+                self.shared.id_to_port.contains_key(&id)
+                    || self.shared.listeners.answers_at(dialled)
             }
             Address::X121(_) => self.shared.listeners.answers_at(dialled),
             // Answering whatever is dialled is not being called it.
@@ -791,7 +812,7 @@ impl Handle {
     pub(crate) fn identity(&self, id: station::Id, named: Option<port::Id>) -> Option<Identity> {
         let port = match named {
             Some(n) => {
-                if !self.answers_to(n, &id) {
+                if !self.answers_to(n, id) {
                     return None;
                 }
                 n
@@ -815,7 +836,11 @@ impl Handle {
     /// Number of active links in the routing table.
     #[cfg(test)]
     pub(crate) fn link_count(&self) -> usize {
-        let table = self.shared.links.read().unwrap_or_else(|e| e.into_inner());
+        let table = self
+            .shared
+            .links
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         table.len()
     }
 
@@ -918,7 +943,7 @@ impl Handle {
         // is how the answers to a call placed for an operator arrive.
         let key = (*frame.src_id(), *frame.dst_id());
         let mut link = None;
-        let dst_port = if self.answers_to(port_id, frame.dst_id()) {
+        let dst_port = if self.answers_to(port_id, *frame.dst_id()) {
             Some(port_id)
         } else if let Some(&owner) = self.shared.id_to_port.get(frame.dst_id()) {
             Some(owner)
@@ -1208,7 +1233,7 @@ impl Handle {
         // take a session, disconnects it then.
         let dialled = key.1;
         let network = self.shared.taps.any() && dialled == mac.local_id();
-        let text = self.shared.listeners.answers(&dialled, port_id);
+        let text = self.shared.listeners.answers(dialled, port_id);
         if !network && !text {
             tracing::debug!(
                 port = %mac.name(), remote = %key.0, local = %dialled,
@@ -1341,7 +1366,7 @@ impl Handle {
         local: Identity,
         via: Vec<station::Id>,
     ) -> Result<session::Session, CallRefused> {
-        if self.answers_at(&crate::listener::Address::Station(remote)) {
+        if self.answers_at(crate::listener::Address::Station(remote)) {
             return Ok(crate::loopback::serve(self, (local.id(), remote)));
         }
         self.place(remote, local, via, Served::Session)
@@ -1426,7 +1451,11 @@ impl Handle {
     /// link costs nothing, since each knows whether it has a session
     /// already and the listeners decide whose an offer is.
     pub(crate) fn offer_links_again(&self) {
-        let links = self.shared.links.read().unwrap_or_else(|e| e.into_inner());
+        let links = self
+            .shared
+            .links
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for entry in links.values() {
             entry.attach(Served::Offer);
         }
@@ -1468,7 +1497,10 @@ impl Handle {
 impl Shared {
     /// Tell the link at `key` to come down; nothing if it is gone.
     fn disconnect_link(&self, key: &LinkKey) {
-        let table = self.links.read().unwrap_or_else(|e| e.into_inner());
+        let table = self
+            .links
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(entry) = table.get(key) {
             entry.disconnect();
         }
@@ -1476,7 +1508,10 @@ impl Shared {
 
     /// Remove a link entry from the routing table.
     fn remove_link(&self, key: &LinkKey) {
-        let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
+        let mut table = self
+            .links
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         table.remove(key);
     }
 
@@ -1486,7 +1521,10 @@ impl Shared {
     /// `frame_rx` channels so they can exit gracefully.  Returns the
     /// number of entries cleared.
     fn clear_links(&self) -> usize {
-        let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
+        let mut table = self
+            .links
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let count = table.len();
         table.clear();
         count
@@ -3107,7 +3145,7 @@ mod tests {
             .identity(test_id("NJ7P-4"), Some(VHF))
             .expect("the BBS answers on the port it listens on");
         assert_eq!((bbs.id(), bbs.port()), (test_id("NJ7P-4"), VHF));
-        assert!(handle.answers_to(VHF, &test_id("NJ7P-4")));
+        assert!(handle.answers_to(VHF, test_id("NJ7P-4")));
     }
 
     #[test]

@@ -213,7 +213,7 @@ impl HamAddr {
     }
 
     /// A single chunk by index (0–3).
-    fn chunk(&self, i: usize) -> u16 {
+    fn chunk(self, i: usize) -> u16 {
         u16::from_be_bytes([self.0[i * 2], self.0[i * 2 + 1]])
     }
 

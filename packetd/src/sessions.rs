@@ -296,7 +296,7 @@ impl Inner {
     /// alias at its quality, reaching the station listened on.
     fn advertisements(
         &self,
-        address: &Address,
+        address: Address,
         wanted: &[usession::Advertisement],
     ) -> Result<Vec<(station::Id, Alias, Quality)>, Status> {
         if wanted.is_empty() {
@@ -322,7 +322,7 @@ impl Inner {
                     .ok_or_else(|| {
                         Status::invalid_argument(format!("{} is not a quality (1-255)", a.quality))
                     })?;
-                Ok((*callsign, alias, quality))
+                Ok((callsign, alias, quality))
             })
             .collect()
     }
@@ -330,7 +330,9 @@ impl Inner {
     fn lock_listeners(
         &self,
     ) -> std::sync::MutexGuard<'_, BTreeMap<(Connection, u64), ListenerEntry>> {
-        self.listeners.lock().unwrap_or_else(|e| e.into_inner())
+        self.listeners
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// A client's connection has ended: what it owned goes with it.
@@ -355,7 +357,9 @@ impl Inner {
     }
 
     fn lock_circuits(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, Live>> {
-        self.circuits.lock().unwrap_or_else(|e| e.into_inner())
+        self.circuits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// A listener's advertisements go with it.
@@ -401,7 +405,7 @@ fn station_of(s: &usession::Station, field: &str) -> Result<station::Id, Status>
     Ok(station::Id::new(call, ssid))
 }
 
-fn wire_station(id: &station::Id) -> usession::Station {
+fn wire_station(id: station::Id) -> usession::Station {
     usession::Station {
         callsign: id.callsign().to_string(),
         ssid: u32::from(id.ssid().get()),
@@ -410,7 +414,7 @@ fn wire_station(id: &station::Id) -> usession::Station {
 
 /// An address on the wire.  `Any` names nothing and is not sent as
 /// an address; a listener's `Any` is an unset field.
-fn wire_address(address: &Address) -> usession::Address {
+fn wire_address(address: Address) -> usession::Address {
     usession::Address {
         address: match address {
             Address::Station(id) => Some(usession::address::Address::Station(wire_station(id))),
@@ -423,7 +427,7 @@ fn wire_address(address: &Address) -> usession::Address {
 }
 
 /// A listener's address as `Status` reports it: unset for `Any`.
-fn wire_listen_address(address: &Address) -> Option<usession::Address> {
+fn wire_listen_address(address: Address) -> Option<usession::Address> {
     match address {
         Address::Any => None,
         named => Some(wire_address(named)),
@@ -442,9 +446,9 @@ fn wire_message(switch: &switch::Handle, d: crate::datagram::Datagram) -> Messag
     let addressing = match d.addressing {
         crate::datagram::Addressing::Ax25 { src, dst, via, pid } => {
             usession::message::Addressing::Ax25(usession::Ax25Datagram {
-                src: Some(wire_station(&src)),
-                dst: Some(wire_station(&dst)),
-                via: via.iter().map(wire_station).collect(),
+                src: Some(wire_station(src)),
+                dst: Some(wire_station(dst)),
+                via: via.iter().copied().map(wire_station).collect(),
                 pid: Some(u32::from(pid.to_byte())),
             })
         }
@@ -482,9 +486,9 @@ fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> usession
         crate::monitor::Event::Frame(f) => {
             usession::event::Event::Frame(usession::MonitoredFrame {
                 port: switch.port_name(f.port),
-                src: f.src.as_ref().map(wire_station),
-                dst: f.dst.as_ref().map(wire_station),
-                via: f.via.iter().map(wire_station).collect(),
+                src: f.src.map(wire_station),
+                dst: f.dst.map(wire_station),
+                via: f.via.iter().copied().map(wire_station).collect(),
                 frame: f.raw.to_vec(),
                 at_unix_ms: f.at_unix_ms,
                 transmitted: f.transmitted,
@@ -492,7 +496,7 @@ fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> usession
             })
         }
         crate::monitor::Event::Heard(h) => usession::event::Event::Heard(usession::Heard {
-            station: Some(wire_station(&h.station)),
+            station: Some(wire_station(h.station)),
             port: switch.port_name(h.port),
             at_unix_ms: h.at_unix_ms,
             digipeated: h.digipeated,
@@ -571,12 +575,12 @@ impl Service {
             }
             usession::listen_request::Listen::Netrom(netrom) => {
                 let address = station_or_any(netrom.station.as_ref())?;
-                advertise = self.advertisements(&address, &netrom.advertise)?;
+                advertise = self.advertisements(address, &netrom.advertise)?;
                 (Kind::Netrom, address, Ports::Every)
             }
             usession::listen_request::Listen::Inp3(inp3) => {
                 let address = station_or_any(inp3.station.as_ref())?;
-                advertise = self.advertisements(&address, &inp3.advertise)?;
+                advertise = self.advertisements(address, &inp3.advertise)?;
                 (Kind::Inp3, address, Ports::Every)
             }
             usession::listen_request::Listen::Rose(rose) => {
@@ -705,7 +709,7 @@ impl Service {
             (None, None)
                 if self
                     .switch
-                    .answers_at(&crate::listener::Address::Station(dst)) =>
+                    .answers_at(crate::listener::Address::Station(dst)) =>
             {
                 Ok(crate::switch::Identity::on_loopback(src))
             }
@@ -1147,7 +1151,7 @@ impl Sessions for Service {
                 .into_iter()
                 .map(|p| Port {
                     name: p.name,
-                    station: Some(wire_station(&p.station)),
+                    station: Some(wire_station(p.station)),
                     modem: p.modem,
                     channel: p.channel,
                 })
@@ -1165,7 +1169,7 @@ impl Sessions for Service {
                 Some(ListenerStatus {
                     listener: e.id.0,
                     protocol: wire_protocol(described.kind) as i32,
-                    address: wire_listen_address(&described.address),
+                    address: wire_listen_address(described.address),
                     ports: described
                         .ports
                         .iter()
@@ -1182,12 +1186,12 @@ impl Sessions for Service {
             .map(|(id, live)| CircuitStatus {
                 circuit_id: *id,
                 protocol: wire_protocol(live.protocol) as i32,
-                remote: Some(wire_address(&live.remote)),
-                local: Some(wire_address(&live.local)),
+                remote: Some(wire_address(live.remote)),
+                local: Some(wire_address(live.local)),
                 port: live.port.map(|p| self.switch.port_name(p)),
                 opened_unix_ms: live.opened_unix_ms,
                 inbound: live.inbound,
-                user: live.user.as_ref().map(wire_station),
+                user: live.user.map(wire_station),
             })
             .collect();
         Ok(Response::new(StatusReply {
@@ -1375,11 +1379,11 @@ impl Sessions for Service {
                         }
                     };
                     usession::Destination {
-                        station: Some(wire_station(&d.station)),
+                        station: Some(wire_station(d.station)),
                         alias: Some(usession::Alias {
                             alias: d.alias.to_string(),
                         }),
-                        neighbor: Some(wire_station(&d.neighbor)),
+                        neighbor: Some(wire_station(d.neighbor)),
                         quality: u32::from(d.quality.get()),
                         obsolescence: u32::from(obsolescence),
                         port: self.switch.port_name(d.port),
@@ -1392,7 +1396,7 @@ impl Sessions for Service {
                 .neighbors
                 .into_iter()
                 .map(|n| usession::Neighbor {
-                    station: Some(wire_station(&n.station)),
+                    station: Some(wire_station(n.station)),
                     port: self.switch.port_name(n.port),
                     quality: u32::from(n.quality.get()),
                     locked: n.locked,
@@ -1517,11 +1521,11 @@ impl Service {
                 circuit_id,
                 protocol: wire_protocol(protocol) as i32,
                 port: port.map(|id| self.switch.port_name(id)),
-                remote: Some(wire_address(&remote)),
+                remote: Some(wire_address(remote)),
                 // What they called, which is what the daemon resolves
                 // the service from.
-                local: Some(wire_address(&local)),
-                user: user.as_ref().map(wire_station),
+                local: Some(wire_address(local)),
+                user: user.map(wire_station),
                 authenticated: false,
                 local_echo: false,
             })),

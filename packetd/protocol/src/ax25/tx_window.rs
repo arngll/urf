@@ -36,7 +36,7 @@ struct Recent {
 }
 
 impl Recent {
-    fn acknowledged(&self) -> usize {
+    fn acknowledged(self) -> usize {
         usize::from(self.epochs[0]) + usize::from(self.epochs[1])
     }
 }

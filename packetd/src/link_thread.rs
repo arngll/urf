@@ -978,12 +978,14 @@ impl LinkThread {
     ) -> Option<&crossbeam_channel::Receiver<session::Request>> {
         self.owner(owner)
             .filter(|_| self.queued.held.is_empty())
-            .map(|attached| attached.requests())
+            .map(super::session::Attachment::requests)
     }
 
     /// Whether `owner`'s tap can take nothing more now.
     fn tap_is_full(&self, owner: Owner) -> bool {
-        self.taps.get(owner).is_some_and(|tap| tap.is_full())
+        self.taps
+            .get(owner)
+            .is_some_and(crossbeam_channel::Sender::is_full)
     }
 
     /// A slot in the session's channel, if the session has room.

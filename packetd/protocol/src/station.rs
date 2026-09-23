@@ -295,7 +295,7 @@ impl WireId {
 
     #[cfg(test)]
     /// Seven bytes as a subfield and its extension bit.
-    pub(crate) fn decode(bytes: &[u8; 7]) -> Result<(Self, bool), DecodeError> {
+    pub(crate) fn decode(bytes: [u8; 7]) -> Result<(Self, bool), DecodeError> {
         Self::parser(&mut Input::new(bytes.as_slice()))
     }
 
@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn wireid_decode_destination() {
-        let (wire, ext) = WireId::decode(&DST_BYTES).unwrap();
+        let (wire, ext) = WireId::decode(DST_BYTES).unwrap();
         assert_eq!(wire.id, Id::try_from("NJ7P-0").unwrap());
         assert!(wire.c_or_h);
         assert_eq!(wire.reserved, 3);
@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn wireid_decode_source() {
-        let (wire, ext) = WireId::decode(&SRC_BYTES).unwrap();
+        let (wire, ext) = WireId::decode(SRC_BYTES).unwrap();
         assert_eq!(wire.id, Id::try_from("N7LEM-0").unwrap());
         assert!(!wire.c_or_h);
         assert_eq!(wire.reserved, 3);
@@ -446,7 +446,7 @@ mod tests {
 
     #[test]
     fn wireid_decode_destination_with_ssid_7() {
-        let (wire, ext) = WireId::decode(&DST7_BYTES).unwrap();
+        let (wire, ext) = WireId::decode(DST7_BYTES).unwrap();
         assert_eq!(wire.id, Id::try_from("NJ7P-7").unwrap());
         assert!(wire.c_or_h);
         assert_eq!(wire.reserved, 3);
@@ -467,19 +467,19 @@ mod tests {
 
     #[test]
     fn wireid_roundtrip_destination() {
-        let (wire, ext) = WireId::decode(&DST_BYTES).unwrap();
+        let (wire, ext) = WireId::decode(DST_BYTES).unwrap();
         assert_eq!(wire.encode(ext), DST_BYTES);
     }
 
     #[test]
     fn wireid_roundtrip_source() {
-        let (wire, ext) = WireId::decode(&SRC_BYTES).unwrap();
+        let (wire, ext) = WireId::decode(SRC_BYTES).unwrap();
         assert_eq!(wire.encode(ext), SRC_BYTES);
     }
 
     #[test]
     fn wireid_roundtrip_ssid7() {
-        let (wire, ext) = WireId::decode(&DST7_BYTES).unwrap();
+        let (wire, ext) = WireId::decode(DST7_BYTES).unwrap();
         assert_eq!(wire.encode(ext), DST7_BYTES);
     }
 
@@ -549,7 +549,7 @@ mod tests {
         let wire = WireId::new(Id::try_from("NJ7P-15").unwrap(), true);
         let bytes = wire.encode(true);
         assert_eq!(bytes[6], 0x80 | 0x60 | 0x1E | 0x01);
-        let (back, ext) = WireId::decode(&bytes).unwrap();
+        let (back, ext) = WireId::decode(bytes).unwrap();
         assert!(ext);
         assert_eq!(back.encode(true), bytes);
         assert_eq!(back.id.to_string(), "NJ7P-15");
@@ -611,7 +611,7 @@ mod tests {
         );
         let blank = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x60];
         assert_eq!(
-            WireId::decode(&blank),
+            WireId::decode(blank),
             Err(DecodeError::Callsign(callsign::Error::Empty))
         );
     }

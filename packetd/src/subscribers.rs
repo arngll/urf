@@ -49,7 +49,10 @@ impl<F: Wants<T>, T: Clone> Subscribers<F, T> {
     /// Receive what `filter` admits, until the receiver is dropped.
     pub(crate) fn subscribe(&self, filter: F) -> tokio::sync::mpsc::Receiver<T> {
         let (tx, rx) = tokio::sync::mpsc::channel(QUEUE);
-        let mut table = self.0.write().unwrap_or_else(|e| e.into_inner());
+        let mut table = self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         table.push(Subscriber { filter, tx });
         rx
     }
@@ -57,13 +60,20 @@ impl<F: Wants<T>, T: Clone> Subscribers<F, T> {
     /// Whether anyone is subscribed at all, so a publisher can skip
     /// the work of describing what nobody wants.
     pub(crate) fn any(&self) -> bool {
-        !self.0.read().unwrap_or_else(|e| e.into_inner()).is_empty()
+        !self
+            .0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
     }
 
     /// Hand `item` to every subscriber that wants it, waiting on none.
     /// Subscribers that have gone are forgotten here.
     pub(crate) fn publish(&self, item: &T, dropped: &'static str) {
-        let mut table = self.0.write().unwrap_or_else(|e| e.into_inner());
+        let mut table = self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         table.retain(|Subscriber { filter, tx }| {
             if tx.is_closed() {
                 return false;

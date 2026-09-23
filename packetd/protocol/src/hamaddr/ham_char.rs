@@ -96,7 +96,7 @@ pub(crate) struct InvalidChunk;
 impl Chunk {
     /// The number of significant (non-NUL) characters in this chunk.
     #[cfg(test)]
-    pub const fn len(&self) -> usize {
+    pub const fn len(self) -> usize {
         if self.0[0].is_nul() {
             0
         } else if self.0[1].is_nul() {
@@ -110,7 +110,7 @@ impl Chunk {
 
     /// True if all three characters are NUL.
     #[cfg(test)]
-    pub const fn is_empty(&self) -> bool {
+    pub const fn is_empty(self) -> bool {
         self.0[0].is_nul()
     }
 }
@@ -264,11 +264,11 @@ mod tests {
         // Display, and a station by HamAddr::parse (ukza-1nl.12).
         assert_eq!(Chunk::try_from(1605), Err(InvalidChunk));
         assert_eq!(
-            Chunk::try_from(1600).map(|c| c.len()),
+            Chunk::try_from(1600).map(Chunk::len),
             Ok(1),
             "'A' padded with two NULs"
         );
-        assert_eq!(Chunk::try_from(1640 + 5).map(|c| c.len()), Ok(3), "'ABE'");
+        assert_eq!(Chunk::try_from(1640 + 5).map(Chunk::len), Ok(3), "'ABE'");
     }
 
     // All-NUL chunk → 0x0000.

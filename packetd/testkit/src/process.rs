@@ -88,7 +88,7 @@ fn collect(
             }
             let _ = log.write_all(&chunk[..n]);
             into.lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push_str(&String::from_utf8_lossy(&chunk[..n]));
         }
     })
@@ -112,12 +112,18 @@ impl ChildGuard {
 
     /// What it has written to stdout so far.
     pub fn told(&self) -> String {
-        self.told.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.told
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// What it has written to stderr so far.
     pub fn said(&self) -> String {
-        self.said.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.said
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Everything it has written so far, stdout then stderr.

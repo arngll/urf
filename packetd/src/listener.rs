@@ -255,7 +255,7 @@ pub(crate) enum Address {
 
 impl Address {
     /// Whether a listener with this address answers `dialled`.
-    fn answers(&self, dialled: &Address) -> bool {
+    fn answers(self, dialled: Address) -> bool {
         match self {
             Self::Any => true,
             own => own == dialled,
@@ -350,7 +350,10 @@ impl Listeners {
     ) -> (Id, Calls) {
         let id = Id(self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let (waiting, calls) = tokio::sync::mpsc::channel(backlog.get());
-        let mut table = self.registered.write().unwrap_or_else(|e| e.into_inner());
+        let mut table = self
+            .registered
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         table.insert(
             id,
             Registered {
@@ -366,7 +369,10 @@ impl Listeners {
 
     /// What a listener answers, for `Status`; `None` once it is gone.
     pub(crate) fn describe(&self, id: Id) -> Option<Description> {
-        let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
+        let table = self
+            .registered
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         table.get(&id).map(|l| Description {
             kind: l.kind,
             address: l.address,
@@ -378,14 +384,20 @@ impl Listeners {
     /// Drop a listener.  Calls already taken are unaffected; calls
     /// still waiting are refused when their queue is dropped.
     pub(crate) fn remove(&self, id: Id) -> bool {
-        let mut table = self.registered.write().unwrap_or_else(|e| e.into_inner());
+        let mut table = self
+            .registered
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         table.remove(&id).is_some()
     }
 
     /// How many listeners are registered.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
+        let table = self
+            .registered
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         table.len()
     }
 
@@ -394,11 +406,14 @@ impl Listeners {
     ///
     /// Asked before a link is built, so that a call nobody serves is
     /// refused while refusing still costs nothing.
-    pub(crate) fn answers(&self, dialled: &station::Id, port: port::Id) -> bool {
-        let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
+    pub(crate) fn answers(&self, dialled: station::Id, port: port::Id) -> bool {
+        let table = self
+            .registered
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         table
             .values()
-            .any(|l| l.matches(Kind::Ax25, &Address::Station(*dialled), Some(port)))
+            .any(|l| l.matches(Kind::Ax25, Address::Station(dialled), Some(port)))
     }
 
     /// Whether any listener, of any kind, holds `dialled` as an
@@ -413,9 +428,12 @@ impl Listeners {
     /// a listener that answers whatever is dialled does not make every
     /// address ours: it says what the station serves, not what it is
     /// called.  Only a listener naming the address counts.
-    pub(crate) fn answers_at(&self, dialled: &Address) -> bool {
-        let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
-        table.values().any(|l| l.address == *dialled)
+    pub(crate) fn answers_at(&self, dialled: Address) -> bool {
+        let table = self
+            .registered
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.values().any(|l| l.address == dialled)
     }
 
     /// Hand a connected call to whoever is listening for it.
@@ -430,12 +448,15 @@ impl Listeners {
     /// backlog, so the caller can refuse it rather than leave the peer
     /// connected to nothing.
     pub(crate) fn offer(&self, call: Incoming) -> Result<(), Incoming> {
-        let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
+        let table = self
+            .registered
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (first, then) = call.kinds();
         let answering_of = |kind: Kind| {
             let mut answering: Vec<&Registered> = table
                 .values()
-                .filter(|l| l.matches(kind, &call.dialled(), call.matched_on()))
+                .filter(|l| l.matches(kind, call.dialled(), call.matched_on()))
                 .collect();
             answering.sort_by_key(|l| std::cmp::Reverse(l.specificity()));
             answering
@@ -463,7 +484,7 @@ impl Listeners {
 impl Registered {
     /// Whether this listener answers a call of `kind` to `dialled` on
     /// `port`.
-    fn matches(&self, kind: Kind, dialled: &Address, port: Option<port::Id>) -> bool {
+    fn matches(&self, kind: Kind, dialled: Address, port: Option<port::Id>) -> bool {
         self.kind == kind
             && self.address.answers(dialled)
             && port.is_none_or(|port| self.ports.answer_on(port))
@@ -529,7 +550,7 @@ mod tests {
             Ports::Every,
             backlog(4),
         );
-        assert!(!listeners.answers(&id("W1AW"), port::num(1)));
+        assert!(!listeners.answers(id("W1AW"), port::num(1)));
         assert!(listeners.offer(call_to("W1AW", port::num(1))).is_err());
     }
 
@@ -542,7 +563,7 @@ mod tests {
             Ports::Every,
             backlog(4),
         );
-        assert!(listeners.answers(&id("NJ7P"), port::num(1)));
+        assert!(listeners.answers(id("NJ7P"), port::num(1)));
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
         assert_eq!(calls.try_take().map(|c| key_of(c).1), Some(id("NJ7P")));
     }
@@ -614,7 +635,7 @@ mod tests {
     fn a_wildcard_listener_answers_whatever_is_dialled() {
         let listeners = Listeners::new();
         let (_id, calls) = listeners.register(Kind::Ax25, Address::Any, Ports::Every, backlog(4));
-        assert!(listeners.answers(&id("W1AW"), port::num(4)));
+        assert!(listeners.answers(id("W1AW"), port::num(4)));
         assert!(listeners.offer(call_to("W1AW", port::num(4))).is_ok());
         assert_eq!(calls.try_take().map(|c| key_of(c).1), Some(id("W1AW")));
     }
@@ -628,8 +649,8 @@ mod tests {
             Ports::named([port::num(2)]),
             backlog(4),
         );
-        assert!(listeners.answers(&id("NJ7P"), port::num(2)));
-        assert!(!listeners.answers(&id("NJ7P"), port::num(1)));
+        assert!(listeners.answers(id("NJ7P"), port::num(2)));
+        assert!(!listeners.answers(id("NJ7P"), port::num(1)));
     }
 
     #[test]
@@ -709,9 +730,9 @@ mod tests {
             Ports::Every,
             backlog(4),
         );
-        assert!(listeners.answers(&id("NJ7P"), port::num(1)));
+        assert!(listeners.answers(id("NJ7P"), port::num(1)));
         assert!(listeners.remove(listener));
-        assert!(!listeners.answers(&id("NJ7P"), port::num(1)));
+        assert!(!listeners.answers(id("NJ7P"), port::num(1)));
         assert_eq!(listeners.len(), 0);
         // Removing it twice is not an error the caller can act on.
         assert!(!listeners.remove(listener));

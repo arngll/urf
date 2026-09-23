@@ -516,7 +516,7 @@ impl ConnectAckInfo {
     }
 
     /// The one byte of the acknowledgment's information.
-    pub fn encode(&self) -> [u8; 1] {
+    pub fn encode(self) -> [u8; 1] {
         [self.window]
     }
 }
