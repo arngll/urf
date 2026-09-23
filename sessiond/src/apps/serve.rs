@@ -7,10 +7,13 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use futures_util::StreamExt;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tokio_rustls::server::TlsStream;
+use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::either::Either;
 use tokio_util::sync::CancellationToken;
 
@@ -107,4 +110,68 @@ where
             }
         }
     })
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Error {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Line(#[from] tokio_util::codec::LinesCodecError),
+}
+
+pub(crate) struct Lines<S>(Framed<S, LinesCodec>);
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Lines<S> {
+    pub(crate) fn new(stream: S) -> Self {
+        Self(Framed::new(stream, LinesCodec::new_with_max_length(4096)))
+    }
+
+    pub(crate) async fn next(&mut self) -> Option<Result<String, Error>> {
+        self.0.next().await.map(|line| line.map_err(Error::from))
+    }
+
+    pub(crate) async fn line(&mut self, text: &str) -> Result<(), std::io::Error> {
+        self.0.get_mut().write_all(format!("{text}\r\n").as_bytes()).await
+    }
+
+    pub(crate) async fn dot(&mut self) -> Result<(), std::io::Error> {
+        self.0.get_mut().write_all(b".\r\n").await
+    }
+
+    pub(crate) fn stream(&mut self) -> &mut S {
+        self.0.get_mut()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn lines_are_read_without_their_ending_and_written_with_it() {
+        let (near, mut far) = tokio::io::duplex(64);
+        let mut lines = Lines::new(near);
+        far.write_all(b"HELO x\r\nQUIT\r\n").await.unwrap();
+        assert_eq!(lines.next().await.unwrap().unwrap(), "HELO x");
+        lines.line("250 ok").await.unwrap();
+        lines.dot().await.unwrap();
+        let mut heard = [0u8; 11];
+        far.read_exact(&mut heard).await.unwrap();
+        assert_eq!(&heard, b"250 ok\r\n.\r\n");
+        assert_eq!(lines.next().await.unwrap().unwrap(), "QUIT");
+        drop(far);
+        assert!(lines.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_line_longer_than_the_limit_is_refused() {
+        let (near, mut far) = tokio::io::duplex(8192);
+        let mut lines = Lines::new(near);
+        far.write_all(&[b'a'; 4100]).await.unwrap();
+        far.write_all(b"\r\n").await.unwrap();
+        assert!(matches!(lines.next().await, Some(Err(Error::Line(_)))));
+    }
 }

@@ -320,17 +320,15 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{rest, take_till};
 
-use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
-use tokio_util::codec::{Framed, LinesCodec};
 
 use crate::core::services::forward::ForwardHandle;
 use crate::types::{message, station};
 
 use crate::apps::auth;
-use crate::apps::serve;
+use crate::apps::serve::{self, Error, Lines};
 
 /// Start the SMTP server as a background tokio task.
 pub async fn start_smtp_server(
@@ -352,14 +350,6 @@ pub async fn start_smtp_server(
     }))
 }
 
-#[derive(Debug, thiserror::Error)]
-enum Error {
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-    #[error(transparent)]
-    Line(#[from] tokio_util::codec::LinesCodecError),
-}
-
 async fn handle_smtp_connection<S>(
     stream: S,
     auth: &auth::AuthService,
@@ -372,14 +362,14 @@ where
     let mut session = Session::new(&node_id.to_string());
 
     // Send greeting
-    let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(4096));
+    let mut lines = Lines::new(stream);
     let actions = session.on_connect();
-    send_smtp_responses(framed.get_mut(), &actions).await?;
+    send_smtp_responses(lines.stream(), &actions).await?;
 
-    while let Some(result) = framed.next().await {
+    while let Some(result) = lines.next().await {
         let line = result?;
         let actions = session.process_line(&line);
-        execute_smtp_actions(framed.get_mut(), &mut session, &actions, auth, node_id, forward)
+        execute_smtp_actions(lines.stream(), &mut session, &actions, auth, node_id, forward)
             .await?;
     }
 

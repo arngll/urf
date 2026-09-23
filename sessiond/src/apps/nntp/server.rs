@@ -2,11 +2,9 @@
 
 //! NNTP TCP server — async wiring for the NNTP state machine.
 
-use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
-use tokio_util::codec::{Framed, LinesCodec};
 
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::wire;
@@ -14,7 +12,7 @@ use crate::store::StoreError;
 use crate::types::{message, station};
 
 use crate::apps::auth;
-use crate::apps::serve;
+use crate::apps::serve::{self, Error, Lines};
 
 use super::article;
 use super::groups;
@@ -42,14 +40,6 @@ pub async fn start_nntp_server(
     }))
 }
 
-#[derive(Debug, thiserror::Error)]
-enum Error {
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-    #[error(transparent)]
-    Line(#[from] tokio_util::codec::LinesCodecError),
-}
-
 async fn handle_nntp_connection<S>(
     stream: S,
     auth: &auth::AuthService,
@@ -61,7 +51,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut conn = Connection {
-        framed: Framed::new(stream, LinesCodec::new_with_max_length(4096)),
+        lines: Lines::new(stream),
         session: Session::new(&node_id.to_string()),
         auth,
         node_id,
@@ -69,9 +59,9 @@ where
         forward,
     };
     let greeting = conn.session.on_connect();
-    send_nntp_replies(conn.framed.get_mut(), &greeting).await?;
+    send_nntp_replies(conn.lines.stream(), &greeting).await?;
 
-    while let Some(result) = conn.framed.next().await {
+    while let Some(result) = conn.lines.next().await {
         let line = result?;
         for action in conn.session.process_line(&line, jiff::Timestamp::now()) {
             match action {
@@ -107,7 +97,7 @@ where
 }
 
 struct Connection<'a, S> {
-    framed: Framed<S, LinesCodec>,
+    lines: Lines<S>,
     session: Session,
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
@@ -117,18 +107,18 @@ struct Connection<'a, S> {
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn line(&mut self, text: &str) -> Result<(), std::io::Error> {
-        self.framed.get_mut().write_all(format!("{text}\r\n").as_bytes()).await
+        self.lines.line(text).await
     }
 
     async fn dot(&mut self) -> Result<(), std::io::Error> {
-        self.framed.get_mut().write_all(b".\r\n").await
+        self.lines.dot().await
     }
 
     async fn loaded<T>(&mut self, result: Result<T, StoreError>) -> Result<Option<T>, Error> {
         match result {
             Ok(value) => Ok(Some(value)),
             Err(e) => {
-                fault(self.framed.get_mut(), e).await?;
+                fault(self.lines.stream(), e).await?;
                 Ok(None)
             }
         }
@@ -149,7 +139,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             log::info!("NNTP: auth failed for {call}");
         }
         let confirmed = self.session.confirm_auth(operator.as_ref().filter(|_| accepted));
-        Ok(send_nntp_replies(self.framed.get_mut(), &confirmed).await?)
+        Ok(send_nntp_replies(self.lines.stream(), &confirmed).await?)
     }
 
     async fn fetch_group(&mut self, group: &str) -> Result<(), Error> {
@@ -190,15 +180,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let msg_id_str = crate::mail::rfc822::message_id(id, self.node_id);
         self.line(&format!("{status_code} {article_num} {msg_id_str} article")).await?;
         if !matches!(parts, ArticleParts::Body) {
-            self.framed.get_mut().write_all(hdrs.as_bytes()).await?;
+            self.lines.stream().write_all(hdrs.as_bytes()).await?;
         }
         match parts {
             ArticleParts::Full => {
                 self.line("").await?;
-                wire::write_dot_stuffed(self.framed.get_mut(), &body).await?;
+                wire::write_dot_stuffed(self.lines.stream(), &body).await?;
             }
             ArticleParts::Head => self.dot().await?,
-            ArticleParts::Body => wire::write_dot_stuffed(self.framed.get_mut(), &body).await?,
+            ArticleParts::Body => wire::write_dot_stuffed(self.lines.stream(), &body).await?,
         }
         Ok(())
     }

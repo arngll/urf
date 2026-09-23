@@ -284,16 +284,14 @@ impl Session {
 
 // --- Server wiring ---
 
-use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
-use tokio_util::codec::{Framed, LinesCodec};
 
 use crate::types::station;
 
 use crate::apps::auth;
-use crate::apps::serve;
+use crate::apps::serve::{self, Error, Lines};
 
 /// Start the POP3 server as a background tokio task.
 pub async fn start_pop3_server(
@@ -315,14 +313,6 @@ pub async fn start_pop3_server(
     }))
 }
 
-#[derive(Debug, thiserror::Error)]
-enum Error {
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-    #[error(transparent)]
-    Line(#[from] tokio_util::codec::LinesCodecError),
-}
-
 async fn handle_pop3_connection<S>(
     stream: S,
     auth: &auth::AuthService,
@@ -333,7 +323,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut conn = Connection {
-        framed: Framed::new(stream, LinesCodec::new_with_max_length(4096)),
+        lines: Lines::new(stream),
         session: Session::new(&node_id.to_string()),
         auth,
         node_id,
@@ -342,7 +332,7 @@ where
     let greeting = conn.session.on_connect();
     conn.line(&greeting).await?;
 
-    while let Some(result) = conn.framed.next().await {
+    while let Some(result) = conn.lines.next().await {
         let line = result?;
         for action in conn.session.process_line(&line) {
             match action {
@@ -368,7 +358,7 @@ where
 }
 
 struct Connection<'a, S> {
-    framed: Framed<S, LinesCodec>,
+    lines: Lines<S>,
     session: Session,
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
@@ -377,7 +367,7 @@ struct Connection<'a, S> {
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn line(&mut self, text: &str) -> Result<(), std::io::Error> {
-        self.framed.get_mut().write_all(format!("{text}\r\n").as_bytes()).await
+        self.lines.line(text).await
     }
 
     async fn login(&mut self, call: &str, password: &str) -> Result<(), Error> {
@@ -418,7 +408,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         top: Option<usize>,
     ) -> Result<(), std::io::Error> {
         let messages = self.messages;
-        let stream = self.framed.get_mut();
+        let stream = self.lines.stream();
         let found = messages.get_header(id).and_then(|header| match header {
             Some(header) => Ok(Some((header, messages.read_body(id)?))),
             None => Ok(None),
