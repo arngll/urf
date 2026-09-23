@@ -6,6 +6,7 @@
 //! cancels them.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -293,58 +294,104 @@ fn connect(
 // Background tasks
 // ---------------------------------------------------------------------------
 
-/// Read from the modem's frame stream and demux to per-port senders.
-///
-/// Reconnects with exponential backoff when the stream dies.  Runs
-/// until the tokio runtime is dropped (ModemHandle dropped).
-async fn receive_loop(
-    modem: &str,
-    mut client: modem::modem_client::ModemClient<tonic::transport::Channel>,
-    senders: HashMap<Arc<str>, Sender<modem::Frame>>,
-    up: tokio::sync::watch::Sender<bool>,
-) {
+/// What a modem stream is called in the log and the metrics.
+struct Kind {
+    what: &'static str,
+    failed: &'static str,
+    unopened: &'static str,
+}
+
+const RECEIVE: Kind = Kind {
+    what: "receive",
+    failed: "receive_stream",
+    unopened: "receive_stream_open",
+};
+const DCD: Kind = Kind {
+    what: "DCD watch",
+    failed: "dcd_watch_stream",
+    unopened: "dcd_watch_stream_open",
+};
+
+/// Open a stream to the modem and hand `each` what comes on it,
+/// reopening it with exponential backoff whenever it ends or fails,
+/// for as long as the runtime lives; `state` hears the stream come
+/// and go.
+async fn streaming<T, Fut>(
+    kind: Kind,
+    name: &str,
+    mut open: impl FnMut() -> Fut,
+    mut state: impl FnMut(bool),
+    mut each: impl FnMut(T),
+) where
+    Fut: Future<Output = Result<tonic::Response<tonic::Streaming<T>>, tonic::Status>>,
+{
     let mut backoff = retrying(Duration::from_secs(30));
 
     loop {
-        match client.receive_frames(modem::ReceiveRequest {}).await {
+        match open().await {
             Ok(resp) => {
-                info!(modem, "receive stream connected");
-                let _ = up.send(true);
-                crate::metrics::record_modem_connected(modem, true);
+                info!(name, "{} stream connected", kind.what);
+                state(true);
                 backoff.reset();
                 let mut stream = resp.into_inner();
 
                 loop {
                     match stream.message().await {
-                        Ok(Some(frame)) => demux_frame(&senders, frame),
+                        Ok(Some(item)) => each(item),
                         Ok(None) => {
-                            warn!(modem, "receive stream ended by server");
+                            warn!(name, "{} stream ended by server", kind.what);
                             break;
                         }
                         Err(e) => {
-                            crate::metrics::record_grpc_error("receive_stream");
-                            error!(modem, error = %e, "receive stream error");
+                            crate::metrics::record_grpc_error(kind.failed);
+                            error!(name, error = %e, "{} stream error", kind.what);
                             break;
                         }
                     }
                 }
             }
             Err(e) => {
-                crate::metrics::record_grpc_error("receive_stream_open");
-                error!(modem, error = %e, "failed to open receive stream");
+                crate::metrics::record_grpc_error(kind.unopened);
+                error!(name, error = %e, "failed to open {} stream", kind.what);
             }
         }
 
-        let _ = up.send(false);
-        crate::metrics::record_modem_connected(modem, false);
+        state(false);
         let delay = wait_of(&mut backoff);
         warn!(
-            modem,
+            name,
             delay_ms = delay.as_millis(),
-            "reconnecting receive stream"
+            "reconnecting {} stream",
+            kind.what
         );
         tokio::time::sleep(delay).await;
     }
+}
+
+/// Read from the modem's frame stream and demux to per-port senders.
+///
+/// Reconnects with exponential backoff when the stream dies.  Runs
+/// until the tokio runtime is dropped (ModemHandle dropped).
+async fn receive_loop(
+    modem: &str,
+    client: modem::modem_client::ModemClient<tonic::transport::Channel>,
+    senders: HashMap<Arc<str>, Sender<modem::Frame>>,
+    up: tokio::sync::watch::Sender<bool>,
+) {
+    streaming(
+        RECEIVE,
+        modem,
+        || {
+            let mut client = client.clone();
+            async move { client.receive_frames(modem::ReceiveRequest {}).await }
+        },
+        |connected| {
+            let _ = up.send(connected);
+            crate::metrics::record_modem_connected(modem, connected);
+        },
+        |frame| demux_frame(&senders, frame),
+    )
+    .await;
 }
 
 /// Watch DCD state changes on a channel and forward to a crossbeam sender.
@@ -353,67 +400,26 @@ async fn receive_loop(
 /// current state; subsequent messages are edges.  Reconnects with
 /// exponential backoff when the stream dies.
 async fn dcd_watch_loop(
-    mut client: modem::modem_client::ModemClient<tonic::transport::Channel>,
+    client: modem::modem_client::ModemClient<tonic::transport::Channel>,
     channel_name: String,
     tx: Sender<bool>,
 ) {
-    let mut backoff = retrying(Duration::from_secs(30));
-
-    loop {
-        let req = modem::DcdRequest {
-            channel: channel_name.clone(),
-        };
-        match client.watch_dcd(req).await {
-            Ok(resp) => {
-                info!(channel = %channel_name, "DCD watch stream connected");
-                backoff.reset();
-                let mut stream = resp.into_inner();
-
-                loop {
-                    match stream.message().await {
-                        Ok(Some(event)) => {
-                            if let Err(e) = tx.try_send(event.carrier_detected) {
-                                warn!(
-                                    channel = %channel_name,
-                                    error = %e,
-                                    "DCD channel full or disconnected"
-                                );
-                            }
-                        }
-                        Ok(None) => {
-                            warn!(channel = %channel_name, "DCD watch stream ended");
-                            break;
-                        }
-                        Err(e) => {
-                            crate::metrics::record_grpc_error("dcd_watch_stream");
-                            error!(
-                                channel = %channel_name,
-                                error = %e,
-                                "DCD watch stream error"
-                            );
-                            break;
-                        }
-                    }
-                }
+    streaming(
+        DCD,
+        &channel_name,
+        || {
+            let mut client = client.clone();
+            let channel = channel_name.clone();
+            async move { client.watch_dcd(modem::DcdRequest { channel }).await }
+        },
+        |_| {},
+        |event| {
+            if let Err(e) = tx.try_send(event.carrier_detected) {
+                warn!(channel = %channel_name, error = %e, "DCD channel full or disconnected");
             }
-            Err(e) => {
-                crate::metrics::record_grpc_error("dcd_watch_stream_open");
-                error!(
-                    channel = %channel_name,
-                    error = %e,
-                    "failed to open DCD watch stream"
-                );
-            }
-        }
-
-        let delay = wait_of(&mut backoff);
-        warn!(
-            channel = %channel_name,
-            delay_ms = delay.as_millis(),
-            "reconnecting DCD watch stream"
-        );
-        tokio::time::sleep(delay).await;
-    }
+        },
+    )
+    .await;
 }
 
 /// Maximum attempts to transmit a single frame before dropping it.
