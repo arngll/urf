@@ -15,9 +15,12 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
+use std::num::NonZeroUsize;
 use std::time::Instant;
 
 use tokio::sync::mpsc;
+
+use lru::LruCache;
 
 use crate::apps::command::definitions::{Definitions, Diagnostic, Invocation, ValueType};
 use crate::apps::command::eval::{Bound, Reads, Signature};
@@ -33,7 +36,7 @@ const VERSION: &str = "noded";
 const MAX_HISTORY: usize = 1440;
 
 /// Maximum number of duplicate cache entries.
-const MAX_DUP_CACHE: usize = 10;
+const MAX_DUP_CACHE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 
 /// Duplicate cache TTL in seconds.
 const DUP_TTL_SECS: u64 = 5;
@@ -75,13 +78,6 @@ impl Config {
 pub struct LinkCfg {
     pub id: station::Id,
     pub alias: String,
-}
-
-/// Entry in the duplicate suppression cache.
-struct DupEntry {
-    id: station::Id,
-    text_prefix: String,
-    time: Instant,
 }
 
 /// The chat engine. Owns all chat state.
@@ -202,7 +198,7 @@ pub struct Engine {
     next_user_id: u32,
 
     /// Duplicate suppression cache.
-    dup_cache: VecDeque<DupEntry>,
+    dup_cache: LruCache<(station::Id, String), Instant>,
     /// Message history.
     history: VecDeque<HistoryRecord>,
 
@@ -234,7 +230,7 @@ impl Engine {
             wake_links: false,
             local_users: HashMap::new(),
             next_user_id: 1,
-            dup_cache: VecDeque::new(),
+            dup_cache: LruCache::new(MAX_DUP_CACHE),
             history: VecDeque::new(),
             link_txs: HashMap::new(),
         }
@@ -1011,32 +1007,15 @@ impl Engine {
 
     fn is_duplicate(&mut self, id: &station::Id, text: &str) -> bool {
         let now = Instant::now();
-
-        // Evict old entries
-        while let Some(front) = self.dup_cache.front() {
-            if now.duration_since(front.time).as_secs() > DUP_TTL_SECS {
-                self.dup_cache.pop_front();
-            } else {
-                break;
-            }
+        let key = (id.clone(), text.chars().take(99).collect::<String>());
+        let fresh = self
+            .dup_cache
+            .get(&key)
+            .is_some_and(|seen| now.duration_since(*seen).as_secs() <= DUP_TTL_SECS);
+        if !fresh {
+            self.dup_cache.put(key, now);
         }
-
-        let prefix: String = text.chars().take(99).collect();
-
-        // Check for match
-        for entry in &self.dup_cache {
-            if entry.id == *id && entry.text_prefix == prefix {
-                return true;
-            }
-        }
-
-        // Insert
-        if self.dup_cache.len() >= MAX_DUP_CACHE {
-            self.dup_cache.pop_front();
-        }
-        self.dup_cache.push_back(DupEntry { id: id.clone(), text_prefix: prefix, time: now });
-
-        false
+        fresh
     }
 
     // ========================================================================
