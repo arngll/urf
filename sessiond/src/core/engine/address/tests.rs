@@ -616,18 +616,6 @@ fn an_arngll_message_names_its_relay_and_which_way_it_was_going() {
 }
 
 #[test]
-fn a_send_reports_whether_it_was_acknowledged_and_on_which_try() {
-    assert_eq!(
-        transport::Sent::try_from(&SendMsgReply { acknowledged: true, tries: 2 }).unwrap(),
-        transport::Sent { acknowledged: true, tries: NonZeroU32::new(2).unwrap() }
-    );
-    assert_eq!(
-        transport::Sent::try_from(&SendMsgReply { acknowledged: false, tries: 0 }).unwrap_err(),
-        Error::Tries(0)
-    );
-}
-
-#[test]
 fn a_monitored_frame_is_the_bytes_the_port_the_direction_and_the_time() {
     let heard = MonitoredFrame {
         port: "vhf1".to_owned(),

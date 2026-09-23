@@ -257,18 +257,6 @@ mod tests {
             Err(EngineError::NoBackend)
         }
 
-        async fn send_arngll(
-            &self,
-            _: &str,
-            _: crate::types::arngll::Address,
-            _: crate::types::arngll::Address,
-            _: Option<crate::types::arngll::Address>,
-            _: Option<bool>,
-            _: Bytes,
-        ) -> Result<crate::core::transport::Sent, EngineError> {
-            Err(EngineError::NoBackend)
-        }
-
         fn ports(&self) -> std::collections::BTreeMap<port::Num, crate::core::transport::Port> {
             std::collections::BTreeMap::new()
         }

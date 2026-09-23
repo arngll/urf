@@ -17,7 +17,6 @@
 //! show it as absent — never as fabricated zeros.
 
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use crate::core::session;
@@ -117,12 +116,6 @@ pub enum Datagram {
         payload: Bytes,
         at: jiff::Timestamp,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Sent {
-    pub acknowledged: bool,
-    pub tries: NonZeroU32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
@@ -247,16 +240,6 @@ pub trait Connector: Send + Sync {
         payload: Bytes,
     ) -> Result<(), EngineError>;
 
-    async fn send_arngll(
-        &self,
-        port: &str,
-        src: arngll::Address,
-        dst: arngll::Address,
-        relay: Option<arngll::Address>,
-        ack: Option<bool>,
-        payload: Bytes,
-    ) -> Result<Sent, EngineError>;
-
     /// The ports the engine offers, by number (none when unattached).
     fn ports(&self) -> BTreeMap<port::Num, Port>;
 
@@ -317,19 +300,6 @@ impl Connector for Unattached {
         _payload: Bytes,
     ) -> Result<(), EngineError> {
         log::debug!("UI frame to {dst} dropped: no protocol backend attached");
-        Err(EngineError::NoBackend)
-    }
-
-    async fn send_arngll(
-        &self,
-        _port: &str,
-        _src: arngll::Address,
-        dst: arngll::Address,
-        _relay: Option<arngll::Address>,
-        _ack: Option<bool>,
-        _payload: Bytes,
-    ) -> Result<Sent, EngineError> {
-        log::debug!("ARNGLL datagram to {dst} dropped: no protocol backend attached");
         Err(EngineError::NoBackend)
     }
 
@@ -409,17 +379,6 @@ mod tests {
         let dst = station::Id::parse("BEACON").unwrap();
         let src = station::Id::parse("N0CALL").unwrap();
         let err = c.send_ui("vhf0", src, dst, &[], Bytes::from_static(b"hi")).await.unwrap_err();
-        assert_eq!(err, EngineError::NoBackend);
-    }
-
-    #[tokio::test]
-    async fn unattached_send_arngll_fails_with_no_backend() {
-        let src = arngll::Address::parse("N0CALL").unwrap();
-        let dst = arngll::Address::parse("VK2DOT").unwrap();
-        let err = Unattached
-            .send_arngll("vhf0", src, dst, None, None, Bytes::from_static(b"hi"))
-            .await
-            .unwrap_err();
         assert_eq!(err, EngineError::NoBackend);
     }
 

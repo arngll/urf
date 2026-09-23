@@ -929,45 +929,6 @@ async fn a_datagram_goes_out_as_an_unnumbered_frame() {
 }
 
 #[tokio::test]
-async fn an_arngll_datagram_goes_out_as_a_data_frame() {
-    let (double, mut overheard) =
-        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some("port1"))), &[1]);
-    let engine = attach(double).await;
-
-    let sent = engine
-        .send_arngll(
-            "port2",
-            crate::types::arngll::Address::parse("N7LEM/1").unwrap(),
-            crate::types::arngll::Address::parse("VK2DOT").unwrap(),
-            Some(crate::types::arngll::Address::parse("VK3XX").unwrap()),
-            None,
-            Bytes::from_static(b"hello VK2DOT"),
-        )
-        .await
-        .expect("the engine took it");
-    assert_eq!(
-        sent,
-        engine_seam::Sent { acknowledged: true, tries: std::num::NonZeroU32::new(2).unwrap() }
-    );
-
-    heard(
-        &mut overheard,
-        &Heard::Datagram(Box::new(SendMsgRequest {
-            port: "port2".to_owned(),
-            addressing: Some(send_msg_request::Addressing::Arngll(usession::ArngllDatagram {
-                src: Some(usession::HamAddress { address: "N7LEM/1".into() }),
-                dst: Some(usession::HamAddress { address: "VK2DOT".into() }),
-                relay: Some(usession::HamAddress { address: "VK3XX".into() }),
-                direction: usession::Direction::Unspecified as i32,
-            })),
-            payload: b"hello VK2DOT".to_vec(),
-            ack: None,
-        })),
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn the_routing_tables_are_read_from_the_engine() {
     let (double, _overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);

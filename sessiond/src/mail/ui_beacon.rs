@@ -265,18 +265,6 @@ mod tests {
             Ok(())
         }
 
-        async fn send_arngll(
-            &self,
-            _port: &str,
-            _src: crate::types::arngll::Address,
-            _dst: crate::types::arngll::Address,
-            _relay: Option<crate::types::arngll::Address>,
-            _ack: Option<bool>,
-            _payload: Bytes,
-        ) -> Result<crate::core::transport::Sent, crate::core::transport::EngineError> {
-            Err(crate::core::transport::EngineError::NoBackend)
-        }
-
         fn ports(&self) -> BTreeMap<port::Num, Port> {
             BTreeMap::new()
         }

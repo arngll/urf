@@ -16,14 +16,13 @@
 //! number where a session vocabulary has only callsigns.
 
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
 
 use thiserror::Error;
 use usession::{
     Address, Ax25Endpoint, CircuitStatus, Destination, Endpoint, Established, Failed,
     FailureReason, HamAddress, ListenerStatus, MonitoredFrame, Neighbor, NetromEndpoint,
-    PortsReply, Protocol, RoseEndpoint, RoutesReply, SendMsgReply, Station, StatusReply, X121,
-    address, endpoint, message,
+    PortsReply, Protocol, RoseEndpoint, RoutesReply, Station, StatusReply, X121, address, endpoint,
+    message,
 };
 
 use crate::core::events::Direction;
@@ -55,8 +54,6 @@ pub enum Error {
     Pid(u32),
     #[error("the engine named direction {0}, which is neither inbound nor outbound")]
     Direction(i32),
-    #[error("the engine says the frame went on the air {0} times")]
-    Tries(u32),
     #[error("the engine named reset reason {0}, which is not one")]
     ResetReason(i32),
     /// The engine did not say which protocol the circuit is on.
@@ -217,17 +214,6 @@ impl TryFrom<&usession::Reset> for crate::protocol::transport::Reset {
             Err(_) => return Err(Error::ResetReason(reset.reason)),
         };
         Ok(Self { reason, detail: reset.detail.clone() })
-    }
-}
-
-impl TryFrom<&SendMsgReply> for transport::Sent {
-    type Error = Error;
-
-    fn try_from(reply: &SendMsgReply) -> Result<Self, Error> {
-        Ok(Self {
-            acknowledged: reply.acknowledged,
-            tries: NonZeroU32::new(reply.tries).ok_or(Error::Tries(reply.tries))?,
-        })
     }
 }
 

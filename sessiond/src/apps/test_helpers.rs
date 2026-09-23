@@ -183,18 +183,6 @@ impl Connector for Offering {
         Unattached.send_ui(port, src, dst, path, payload).await
     }
 
-    async fn send_arngll(
-        &self,
-        port: &str,
-        src: crate::types::arngll::Address,
-        dst: crate::types::arngll::Address,
-        relay: Option<crate::types::arngll::Address>,
-        ack: Option<bool>,
-        payload: bytes::Bytes,
-    ) -> Result<crate::core::transport::Sent, crate::core::transport::EngineError> {
-        Unattached.send_arngll(port, src, dst, relay, ack, payload).await
-    }
-
     fn ports(
         &self,
     ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port> {
@@ -289,18 +277,6 @@ impl Connector for Answering {
         Unattached.send_ui(port, src, dst, path, payload).await
     }
 
-    async fn send_arngll(
-        &self,
-        port: &str,
-        src: crate::types::arngll::Address,
-        dst: crate::types::arngll::Address,
-        relay: Option<crate::types::arngll::Address>,
-        ack: Option<bool>,
-        payload: bytes::Bytes,
-    ) -> Result<crate::core::transport::Sent, crate::core::transport::EngineError> {
-        Unattached.send_arngll(port, src, dst, relay, ack, payload).await
-    }
-
     fn ports(
         &self,
     ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port> {
@@ -344,18 +320,6 @@ impl Connector for Routing {
         payload: bytes::Bytes,
     ) -> Result<(), crate::core::transport::EngineError> {
         Unattached.send_ui(port, src, dst, path, payload).await
-    }
-
-    async fn send_arngll(
-        &self,
-        port: &str,
-        src: crate::types::arngll::Address,
-        dst: crate::types::arngll::Address,
-        relay: Option<crate::types::arngll::Address>,
-        ack: Option<bool>,
-        payload: bytes::Bytes,
-    ) -> Result<crate::core::transport::Sent, crate::core::transport::EngineError> {
-        Unattached.send_arngll(port, src, dst, relay, ack, payload).await
     }
 
     fn ports(

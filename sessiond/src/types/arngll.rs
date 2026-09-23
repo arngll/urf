@@ -48,10 +48,6 @@ impl Address {
         }
         Ok(Self(folded))
     }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -73,7 +69,7 @@ mod tests {
     #[test]
     fn the_alphabet_is_arnce_less_its_padding_and_escape() {
         for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-".chars() {
-            assert_eq!(Address::parse(&c.to_string()).unwrap().as_str(), c.to_string());
+            assert_eq!(Address::parse(&c.to_string()).unwrap().to_string(), c.to_string());
         }
         assert_eq!(Address::parse("^"), Err(Error::BadChar('^')));
         assert_eq!(Address::parse("N7LEM^"), Err(Error::BadChar('^')));
@@ -84,9 +80,9 @@ mod tests {
 
     #[test]
     fn lowercase_folds_to_uppercase() {
-        assert_eq!(Address::parse("n7lem/1").unwrap().as_str(), "N7LEM/1");
+        assert_eq!(Address::parse("n7lem/1").unwrap().to_string(), "N7LEM/1");
         assert_eq!(Address::parse("vk2dot-7").unwrap().to_string(), "VK2DOT-7");
-        assert_eq!(Address::parse("0123456789/-").unwrap().as_str(), "0123456789/-");
+        assert_eq!(Address::parse("0123456789/-").unwrap().to_string(), "0123456789/-");
     }
 
     #[test]
@@ -103,7 +99,7 @@ mod tests {
 
     #[test]
     fn twelve_characters_fit_and_thirteen_do_not() {
-        assert_eq!(Address::parse("ABCDEFGHIJKL").unwrap().as_str(), "ABCDEFGHIJKL");
+        assert_eq!(Address::parse("ABCDEFGHIJKL").unwrap().to_string(), "ABCDEFGHIJKL");
         assert_eq!(
             Address::parse("ABCDEFGHIJKLM"),
             Err(Error::TooLong("ABCDEFGHIJKLM".to_owned()))
@@ -127,7 +123,7 @@ mod tests {
                 long in "[A-Za-z0-9/-]{13,24}",
             ) {
                 let address = Address::parse(&short).unwrap();
-                prop_assert_eq!(address.as_str(), short.to_ascii_uppercase());
+                prop_assert_eq!(address.to_string(), short.to_ascii_uppercase());
                 prop_assert_eq!(Address::parse(&long), Err(Error::TooLong(long.to_ascii_uppercase())));
             }
         }

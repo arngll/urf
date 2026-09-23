@@ -34,10 +34,10 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use usession::sessions_client::SessionsClient;
 use usession::{
-    Advertisement, Alias, ArngllDatagram, Ax25Datagram, Ax25Listen, CloseListenerRequest,
-    Established, HamAddress, Inbound, Inp3Listen, ListenRequest, MonitorRequest, NetromListen,
-    Outbound, PortsRequest, RecvMsgRequest, RoseListen, RoutesRequest, SendMsgRequest,
-    StatusRequest, Take, event, inbound, listen_request, outbound, send_msg_request,
+    Advertisement, Alias, Ax25Datagram, Ax25Listen, CloseListenerRequest, Established, Inbound,
+    Inp3Listen, ListenRequest, MonitorRequest, NetromListen, Outbound, PortsRequest,
+    RecvMsgRequest, RoseListen, RoutesRequest, SendMsgRequest, StatusRequest, Take, event, inbound,
+    listen_request, outbound, send_msg_request,
 };
 
 use crate::core::backoff::Backoff;
@@ -45,7 +45,7 @@ use crate::core::monitor::MonitorFrame;
 use crate::core::session::{self, Destinations};
 use crate::core::transport::{self, CircuitId, Connector, Datagram, Endpoint, EngineError};
 use crate::protocol::transport::{Circuit, Sender};
-use crate::types::{arngll, config, netrom, port, station};
+use crate::types::{config, netrom, port, station};
 
 /// How long to wait before the first attempt to attach again.
 const FIRST_RETRY: Duration = Duration::from_millis(100);
@@ -503,35 +503,6 @@ impl Connector for Attached {
             .await
             .map(|_| ())
             .map_err(|status| EngineError::Failed(status.message().to_owned()))
-    }
-
-    async fn send_arngll(
-        &self,
-        port: &str,
-        src: arngll::Address,
-        dst: arngll::Address,
-        relay: Option<arngll::Address>,
-        ack: Option<bool>,
-        payload: Bytes,
-    ) -> Result<transport::Sent, EngineError> {
-        let request = SendMsgRequest {
-            port: port.to_owned(),
-            addressing: Some(send_msg_request::Addressing::Arngll(ArngllDatagram {
-                src: Some(HamAddress { address: src.as_str().to_owned() }),
-                dst: Some(HamAddress { address: dst.as_str().to_owned() }),
-                relay: relay.map(|relay| HamAddress { address: relay.as_str().to_owned() }),
-                direction: usession::Direction::Unspecified as i32,
-            })),
-            payload: payload.into(),
-            ack,
-        };
-        let reply = self
-            .sessions
-            .clone()
-            .send_msg(request)
-            .await
-            .map_err(|status| EngineError::Failed(status.message().to_owned()))?;
-        transport::Sent::try_from(reply.get_ref()).map_err(|e| EngineError::Failed(e.to_string()))
     }
 
     fn ports(&self) -> BTreeMap<port::Num, transport::Port> {
