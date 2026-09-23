@@ -3,8 +3,8 @@
 //! White Pages (WP) — distributed callsign → home BBS directory.
 //!
 //! Domain logic (dual-copy update, promotion, broadcast generation) is
-//! in [`logic`] as free functions.  The [`wp::Handle`](crate::store::wp::Handle)
-//! trait and its SQLite implementation live in `usrv-store`.
+//! in [`logic`] as free functions.  The SQLite store is
+//! [`wp::Handle`](crate::store::wp::Handle) in `crate::store`.
 //! Data types live in `crate::types::wp`.
 
 pub mod logic;

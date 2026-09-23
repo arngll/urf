@@ -3,7 +3,7 @@
 //! Mail system for noded.
 //!
 //! Provides the BBS engine (session tracking, command dispatch) and mail
-//! commands. The message store itself lives in `usrv-store`.
+//! commands. The message store itself lives in `crate::store`.
 //! The BBS interactive UI lives in `crate::apps::bbs`.
 
 pub(crate) mod abtp;
