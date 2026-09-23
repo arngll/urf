@@ -5,6 +5,6 @@
 pub mod beacon;
 pub mod chat;
 pub mod convers;
-pub(crate) mod forward;
+pub mod forward;
 pub mod heard;
 pub mod mail_timer;

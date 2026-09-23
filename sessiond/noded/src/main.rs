@@ -40,7 +40,56 @@ async fn main() -> anyhow::Result<()> {
     if let Command::AddSysop(operator) = &invocation.command {
         return add_sysop(sc, operator);
     }
+    if let Preflight::Done = preflight(&invocation, sc)? {
+        return Ok(());
+    }
 
+    let _telemetry = usrv::telemetry::init("noded", &sc.telemetry)?;
+    log::info!("noded starting");
+
+    let cancel = CancellationToken::new();
+    let wiring = wire(sc, &cancel)?;
+    let mut server_handles = start_servers(sc, &wiring).await?;
+
+    if let Some(isp) = &sc.isp {
+        server_handles.push(usrv::apps::isp::gateway::start_isp_gateway(
+            isp.clone(),
+            wiring.stores.messages.clone(),
+            Some(wiring.forward.clone()),
+            cancel.clone(),
+        ));
+        log::info!("ISP gateway started");
+    }
+
+    // Mail maintenance timer.
+    if sc.mail().is_some() {
+        tokio::spawn(mail_timer::run_mail_timer(wiring.stores.wp.clone(), cancel.child_token()));
+    }
+
+    let station_label = &wiring.station_label;
+    match &sc.tnc {
+        Some(engine) => log::info!("noded up: {station_label} — engine at {}", engine.address),
+        None => log::info!("noded up: {station_label} — protocol engine not attached"),
+    }
+
+    wait_for_shutdown().await?;
+    log::info!("Shutdown signal received");
+
+    cancel.cancel();
+    for handle in server_handles {
+        let _ = handle.await;
+    }
+
+    log::info!("Shutdown complete.");
+    Ok(())
+}
+
+enum Preflight {
+    Run,
+    Done,
+}
+
+fn preflight(invocation: &Invocation, sc: &station::Config) -> anyhow::Result<Preflight> {
     let answers_on_tcp = sc.services.as_ref().is_some_and(|svc| {
         svc.telnet.is_some()
             || svc.ssh.is_some()
@@ -61,16 +110,33 @@ async fn main() -> anyhow::Result<()> {
         for line in summary(sc) {
             println!("{line}");
         }
-        return Ok(());
+        return Ok(Preflight::Done);
     }
+    Ok(Preflight::Run)
+}
 
-    let _telemetry = usrv::telemetry::init("noded", &sc.telemetry)?;
+struct Wiring {
+    my_id: station::Id,
+    station_label: String,
+    station: usrv::apps::session::mode::StationView,
+    engine: usrv::apps::session::mode::EngineHandles,
+    stores: usrv::apps::StoreHandles,
+    services: usrv::apps::ServiceHandles,
+    maker: usrv::apps::session::mode::Maker,
+    app_modes: Arc<usrv::apps::session::mode::AppModes>,
+    auth: auth::AuthService,
+    forward: usrv::core::services::forward::ForwardHandle,
+    sessions: usrv::core::sessions::Sessions,
+    connector: Arc<dyn usrv::core::transport::Connector>,
+    tls_state: Option<tls::TlsState>,
+    cancel: CancellationToken,
+    _daemon: Option<usrv::core::engine::Attached>,
+}
 
+fn wire(sc: &'static station::Config, cancel: &CancellationToken) -> anyhow::Result<Wiring> {
     let my_id = sc.station.id.clone();
     let my_alias = sc.node_alias().cloned();
     let node_id_str = my_id.to_string();
-
-    log::info!("noded starting");
     let station_label = usrv::apps::format::station_label(&my_id, my_alias.as_ref());
     log::info!("Station: {station_label}");
 
@@ -95,7 +161,6 @@ async fn main() -> anyhow::Result<()> {
         log::warn!("recording our own station: {e}");
     }
     let sessions = usrv::core::sessions::Sessions::new();
-    let cancel = CancellationToken::new();
 
     // Monitor broadcast channel — created here, cloned to all consumers.
     let (monitor_tx, _) =
@@ -103,26 +168,7 @@ async fn main() -> anyhow::Result<()> {
     let (datagram_tx, _) =
         tokio::sync::broadcast::channel(usrv::core::transport::DATAGRAM_BROADCAST_CAPACITY);
 
-    // The protocol-engine interface: attached where the operator says
-    // the engine is, and honestly unattached when they name none.
-    let connector: Arc<dyn usrv::core::transport::Connector> = match &sc.tnc {
-        Some(engine) => {
-            let listeners = usrv::core::engine::Listeners::new(
-                &my_id,
-                sc.netrom.as_ref().map(|netrom| &netrom.id),
-                &destinations,
-            );
-            let attached = usrv::core::engine::Attached::attach(
-                &engine.address,
-                listeners,
-                monitor_tx.clone(),
-                datagram_tx.clone(),
-            );
-            log::info!("Protocol engine: {}", engine.address);
-            Arc::new(attached)
-        }
-        None => Arc::new(Unattached),
-    };
+    let connector = attach_engine(sc, &my_id, &destinations, &monitor_tx, &datagram_tx);
 
     // Monitor log ring buffer + subscriber task.
     let monitor_log =
@@ -142,16 +188,141 @@ async fn main() -> anyhow::Result<()> {
         log::info!("TLS enabled for all internet-facing servers");
     }
 
-    // Chat engine task.
-    let chat_config = usrv::chat::Config::from_station_config(sc, &my_id);
-    let chat_handle = if chat_config.enabled {
-        Some(chat::spawn_chat_task(chat_config, connector.clone(), cancel.child_token()))
-    } else {
-        None
+    let stores = usrv::apps::StoreHandles { messages, profiles, wp, hadr, mheard };
+    let Engines { chat, convers, forward } = spawn_engines(sc, &my_id, &connector, &stores, cancel);
+    let aprs = connect_aprs(sc);
+    spawn_beacons(sc, &connector, &my_id, &stores, cancel);
+
+    // The shared session wiring: the Maker (machinery modes) and the
+    // application mode registry — every server that runs sessions
+    // shares them.
+    let station = usrv::apps::session::mode::StationView {
+        my_id: my_id.clone(),
+        my_alias,
+        config: sc,
+        monitor_log,
+        started_at: jiff::Timestamp::now(),
     };
+    let engine = usrv::apps::session::mode::EngineHandles {
+        connector: connector.clone(),
+        sessions: sessions.clone(),
+        monitor_tx: monitor_tx.clone(),
+        capture: usrv::core::monitor::Capture::default(),
+    };
+    let services = usrv::apps::ServiceHandles {
+        forward: Some(forward.clone()),
+        chat,
+        convers,
+        aprs,
+        bbs_config: usrv::mail::BbsConfig::from_station_config(sc),
+    };
+    let maker = usrv::apps::session::mode::Maker::with_mail(
+        station.clone(),
+        engine.clone(),
+        usrv::apps::session::mode::MailHandles {
+            messages: stores.messages.clone(),
+            profiles: stores.profiles.clone(),
+            forward: forward.clone(),
+            identity: auth.identity().clone(),
+        },
+    );
+    let app_modes: Arc<usrv::apps::session::mode::AppModes> =
+        Arc::new(usrv::apps::app_modes(&station, &engine, &stores, &services, &auth));
+
+    // The router that hands each incoming session to its service.
+    let router: Arc<dyn usrv::core::session::Router> =
+        Arc::new(usrv::apps::session_router::ServiceRouter::new(
+            destinations,
+            maker.clone(),
+            app_modes.clone(),
+            sessions.clone(),
+            my_id.clone(),
+            auth.clone(),
+            stores.messages.clone(),
+            stores.mheard.clone(),
+        ));
+    connector.listen(router.clone());
+    let _daemon = sc.daemon.as_ref().map(|daemon| {
+        let attached = usrv::core::engine::Attached::attach(
+            &daemon.address,
+            usrv::core::engine::Listeners::terminals(sc),
+            monitor_tx.clone(),
+            datagram_tx.clone(),
+        );
+        usrv::core::transport::Connector::listen(&attached, router.clone());
+        log::info!("Session daemon: {}", daemon.address);
+        attached
+    });
+
+    Ok(Wiring {
+        my_id,
+        station_label,
+        station,
+        engine,
+        stores,
+        services,
+        maker,
+        app_modes,
+        auth,
+        forward,
+        sessions,
+        connector,
+        tls_state,
+        cancel: cancel.clone(),
+        _daemon,
+    })
+}
+
+// The protocol-engine interface: attached where the operator says
+// the engine is, and honestly unattached when they name none.
+fn attach_engine(
+    sc: &station::Config,
+    my_id: &station::Id,
+    destinations: &usrv::core::session::Destinations,
+    monitor_tx: &tokio::sync::broadcast::Sender<usrv::core::monitor::MonitorFrame>,
+    datagram_tx: &tokio::sync::broadcast::Sender<usrv::core::transport::Datagram>,
+) -> Arc<dyn usrv::core::transport::Connector> {
+    match &sc.tnc {
+        Some(engine) => {
+            let listeners = usrv::core::engine::Listeners::new(
+                my_id,
+                sc.netrom.as_ref().map(|netrom| &netrom.id),
+                destinations,
+            );
+            let attached = usrv::core::engine::Attached::attach(
+                &engine.address,
+                listeners,
+                monitor_tx.clone(),
+                datagram_tx.clone(),
+            );
+            log::info!("Protocol engine: {}", engine.address);
+            Arc::new(attached)
+        }
+        None => Arc::new(Unattached),
+    }
+}
+
+struct Engines {
+    chat: Option<chat::Handle>,
+    convers: Option<usrv::core::services::convers::Handle>,
+    forward: usrv::core::services::forward::ForwardHandle,
+}
+
+fn spawn_engines(
+    sc: &'static station::Config,
+    my_id: &station::Id,
+    connector: &Arc<dyn usrv::core::transport::Connector>,
+    stores: &usrv::apps::StoreHandles,
+    cancel: &CancellationToken,
+) -> Engines {
+    // Chat engine task.
+    let chat_config = usrv::chat::Config::from_station_config(sc, my_id);
+    let chat = chat_config
+        .enabled
+        .then(|| chat::spawn_chat_task(chat_config, connector.clone(), cancel.child_token()));
 
     // The CONVERS conference, and the links to other hosts it keeps up.
-    let convers_handle = sc.services.as_ref().and_then(|s| s.convers.as_ref()).map(|convers| {
+    let convers = sc.services.as_ref().and_then(|s| s.convers.as_ref()).map(|convers| {
         usrv::core::services::convers::spawn(
             convers,
             my_id.clone(),
@@ -162,40 +333,49 @@ async fn main() -> anyhow::Result<()> {
 
     // Forward engine task — spawned before the Maker so its handle is
     // available to SMTP, NNTP, the ISP gateway, and session modes.
-    let forward_engine = usrv::mail::ForwardEngine::from_station_config(sc, node_id_str.clone());
+    let forward_engine = usrv::mail::ForwardEngine::from_station_config(sc, my_id.to_string());
     let hk_config = usrv::mail::HousekeepingConfig::from_station_config(sc);
     let maint_interval = sc.mail().and_then(|m| m.maint.as_ref()).map(|maint| maint.interval);
-    let forward_handle = usrv::apps::forward::task::spawn_forward_task(
+    let forward = usrv::apps::forward::task::spawn_forward_task(
         forward_engine,
         hk_config.unwrap_or_default(),
-        messages.clone(),
-        profiles.clone(),
-        wp.clone(),
-        hadr.clone(),
+        stores.messages.clone(),
+        stores.profiles.clone(),
+        stores.wp.clone(),
+        stores.hadr.clone(),
         sc.mail().map(|mail| mail.autofwd.clone()).unwrap_or_default(),
         maint_interval,
         connector.clone(),
         my_id.clone(),
         cancel.child_token(),
     );
+    Engines { chat, convers, forward }
+}
 
-    let offered = connector.ports();
-    let aprs_handle = sc.aprs().and_then(|aprs| {
-        match uaprsd::client::Client::connect(&aprs.address.to_string()) {
-            Ok(client) => {
-                log::info!("APRS daemon: {}", aprs.address);
-                Some(client)
-            }
-            Err(e) => {
-                log::error!("APRS daemon at {} is unreachable: {e}", aprs.address);
-                None
-            }
+fn connect_aprs(sc: &station::Config) -> Option<uaprsd::client::Client> {
+    sc.aprs().and_then(|aprs| match uaprsd::client::Client::connect(&aprs.address.to_string()) {
+        Ok(client) => {
+            log::info!("APRS daemon: {}", aprs.address);
+            Some(client)
         }
-    });
+        Err(e) => {
+            log::error!("APRS daemon at {} is unreachable: {e}", aprs.address);
+            None
+        }
+    })
+}
 
+fn spawn_beacons(
+    sc: &station::Config,
+    connector: &Arc<dyn usrv::core::transport::Connector>,
+    my_id: &station::Id,
+    stores: &usrv::apps::StoreHandles,
+    cancel: &CancellationToken,
+) {
+    let offered = connector.ports();
     let trimming =
         sc.services.as_ref().and_then(|svc| svc.heard.as_ref()).cloned().unwrap_or_default();
-    usrv::core::services::heard::spawn(&trimming, mheard.clone(), cancel.child_token());
+    usrv::core::services::heard::spawn(&trimming, stores.mheard.clone(), cancel.child_token());
 
     if let Some(beacons) = sc.services.as_ref().map(|svc| svc.beacons.as_slice())
         && !beacons.is_empty()
@@ -215,84 +395,18 @@ async fn main() -> anyhow::Result<()> {
             connector.clone(),
             my_id.clone(),
             &offered,
-            messages.clone(),
+            stores.messages.clone(),
             cancel.child_token(),
         )
     {
         log::info!("mail beacons every {:?}", beacon.every);
     }
+}
 
-    // The shared session wiring: the Maker (machinery modes) and the
-    // application mode registry — every server that runs sessions
-    // shares them.
-    let started_at = jiff::Timestamp::now();
-    let station = usrv::apps::session::mode::StationView {
-        my_id: my_id.clone(),
-        my_alias: my_alias.clone(),
-        config: sc,
-        monitor_log: monitor_log.clone(),
-        started_at,
-    };
-    let engine = usrv::apps::session::mode::EngineHandles {
-        connector: connector.clone(),
-        sessions: sessions.clone(),
-        monitor_tx: monitor_tx.clone(),
-        capture: usrv::core::monitor::Capture::default(),
-    };
-    let stores = usrv::apps::StoreHandles {
-        messages: messages.clone(),
-        profiles: profiles.clone(),
-        wp: wp.clone(),
-        hadr: hadr.clone(),
-        mheard: mheard.clone(),
-    };
-    let services = usrv::apps::ServiceHandles {
-        forward: Some(forward_handle.clone()),
-        chat: chat_handle.clone(),
-        convers: convers_handle.clone(),
-        aprs: aprs_handle.clone(),
-        bbs_config: usrv::mail::BbsConfig::from_station_config(sc),
-    };
-    let maker = usrv::apps::session::mode::Maker::with_mail(
-        station.clone(),
-        engine.clone(),
-        usrv::apps::session::mode::MailHandles {
-            messages: messages.clone(),
-            profiles: profiles.clone(),
-            forward: forward_handle.clone(),
-            identity: auth.identity().clone(),
-        },
-    );
-    let app_modes: Arc<usrv::apps::session::mode::AppModes> =
-        Arc::new(usrv::apps::app_modes(&station, &engine, &stores, &services, &auth));
-
-    // The router that hands each incoming session to its service.
-    let router: Arc<dyn usrv::core::session::Router> =
-        Arc::new(usrv::apps::session_router::ServiceRouter::new(
-            destinations,
-            maker.clone(),
-            app_modes.clone(),
-            sessions.clone(),
-            my_id.clone(),
-            auth.clone(),
-            messages.clone(),
-            mheard.clone(),
-        ));
-    connector.listen(router.clone());
-    let _daemon = sc.daemon.as_ref().map(|daemon| {
-        let attached = usrv::core::engine::Attached::attach(
-            &daemon.address,
-            usrv::core::engine::Listeners::terminals(sc),
-            monitor_tx.clone(),
-            datagram_tx.clone(),
-        );
-        usrv::core::transport::Connector::listen(&attached, router.clone());
-        log::info!("Session daemon: {}", daemon.address);
-        attached
-    });
-
-    // ---- Servers ----
-
+async fn start_servers(
+    sc: &station::Config,
+    w: &Wiring,
+) -> anyhow::Result<Vec<tokio::task::JoinHandle<()>>> {
     let mut server_handles: Vec<tokio::task::JoinHandle<()>> = Vec::new();
 
     // A config that names no services gets the station defaults
@@ -309,7 +423,7 @@ async fn main() -> anyhow::Result<()> {
             Some(own) => Ok(Some(tls::load_from_pem(&own.cert, &own.key).map_err(|e| {
                 anyhow::anyhow!("TLS configuration error on {}: {e}", binding.addr)
             })?)),
-            None => Ok(tls_state.clone()),
+            None => Ok(w.tls_state.clone()),
         }
     };
 
@@ -319,17 +433,17 @@ async fn main() -> anyhow::Result<()> {
             http::start_http_server(
                 http::Config { addr },
                 http::HttpState {
-                    station: station.clone(),
-                    engine: engine.clone(),
-                    stores: stores.clone(),
-                    services: services.clone(),
-                    maker: maker.clone(),
-                    app_modes: app_modes.clone(),
-                    auth: auth.clone(),
+                    station: w.station.clone(),
+                    engine: w.engine.clone(),
+                    stores: w.stores.clone(),
+                    services: w.services.clone(),
+                    maker: w.maker.clone(),
+                    app_modes: w.app_modes.clone(),
+                    auth: w.auth.clone(),
                     secure: tls.is_some(),
                 },
                 std::sync::Arc::new(http::metrics::Metrics::new()),
-                cancel.clone(),
+                w.cancel.clone(),
                 tls,
             )
         })
@@ -339,10 +453,10 @@ async fn main() -> anyhow::Result<()> {
         serve("SMTP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
             usrv::apps::smtp::start_smtp_server(
                 addr,
-                auth.clone(),
-                my_id.clone(),
-                Some(forward_handle.clone()),
-                cancel.clone(),
+                w.auth.clone(),
+                w.my_id.clone(),
+                Some(w.forward.clone()),
+                w.cancel.clone(),
                 tls,
             )
         })
@@ -352,10 +466,10 @@ async fn main() -> anyhow::Result<()> {
         serve("POP3", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
             usrv::apps::pop3::start_pop3_server(
                 addr,
-                auth.clone(),
-                my_id.clone(),
-                messages.clone(),
-                cancel.clone(),
+                w.auth.clone(),
+                w.my_id.clone(),
+                w.stores.messages.clone(),
+                w.cancel.clone(),
                 tls,
             )
         })
@@ -365,11 +479,11 @@ async fn main() -> anyhow::Result<()> {
         serve("NNTP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
             usrv::apps::nntp::server::start_nntp_server(
                 addr,
-                auth.clone(),
-                my_id.clone(),
-                messages.clone(),
-                Some(forward_handle.clone()),
-                cancel.clone(),
+                w.auth.clone(),
+                w.my_id.clone(),
+                w.stores.messages.clone(),
+                Some(w.forward.clone()),
+                w.cancel.clone(),
                 tls,
             )
         })
@@ -379,10 +493,10 @@ async fn main() -> anyhow::Result<()> {
         serve("IMAP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
             usrv::apps::imap::server::start_imap_server(
                 addr,
-                auth.clone(),
-                my_id.clone(),
-                messages.clone(),
-                cancel.clone(),
+                w.auth.clone(),
+                w.my_id.clone(),
+                w.stores.messages.clone(),
+                w.cancel.clone(),
                 tls,
             )
         })
@@ -393,10 +507,10 @@ async fn main() -> anyhow::Result<()> {
             usrv::apps::ftp::start_ftp_server(
                 addr,
                 cfg.passive_ports,
-                auth.clone(),
-                my_id.clone(),
-                messages.clone(),
-                cancel.clone(),
+                w.auth.clone(),
+                w.my_id.clone(),
+                w.stores.messages.clone(),
+                w.cancel.clone(),
             )
         })
         .await?;
@@ -406,11 +520,11 @@ async fn main() -> anyhow::Result<()> {
             usrv::apps::finger::start_finger_server(
                 addr,
                 usrv::apps::finger::FingerState {
-                    node_id: my_id.clone(),
-                    sessions: sessions.view(),
-                    profiles: profiles.clone(),
+                    node_id: w.my_id.clone(),
+                    sessions: w.sessions.view(),
+                    profiles: w.stores.profiles.clone(),
                 },
-                cancel.clone(),
+                w.cancel.clone(),
             )
         })
         .await?;
@@ -421,26 +535,16 @@ async fn main() -> anyhow::Result<()> {
                 addr,
                 cfg.fallback_to_relay,
                 if cfg.authenticate {
-                    usrv::apps::relay::Login::Checked(auth.clone())
+                    usrv::apps::relay::Login::Checked(w.auth.clone())
                 } else {
                     usrv::apps::relay::Login::Open
                 },
-                connector.clone(),
-                Some(forward_handle.clone()),
-                cancel.clone(),
+                w.connector.clone(),
+                Some(w.forward.clone()),
+                w.cancel.clone(),
             )
         })
         .await?;
-    }
-
-    if let Some(isp) = &sc.isp {
-        server_handles.push(usrv::apps::isp::gateway::start_isp_gateway(
-            isp.clone(),
-            messages.clone(),
-            Some(forward_handle.clone()),
-            cancel.clone(),
-        ));
-        log::info!("ISP gateway started");
     }
 
     // UPnP port mappings: add, then re-add at half-lease so the
@@ -448,26 +552,17 @@ async fn main() -> anyhow::Result<()> {
     if svc.upnp.is_some() {
         server_handles.push(tokio::spawn(usrv::apps::upnp::run(
             svc.clone(),
-            my_id.clone(),
-            cancel.child_token(),
+            w.my_id.clone(),
+            w.cancel.child_token(),
         )));
     }
+    Ok(server_handles)
+}
 
-    // Mail maintenance timer.
-    if sc.mail().is_some() {
-        tokio::spawn(mail_timer::run_mail_timer(wp.clone(), cancel.child_token()));
-    }
-
-    match &sc.tnc {
-        Some(engine) => log::info!("noded up: {station_label} — engine at {}", engine.address),
-        None => log::info!("noded up: {station_label} — protocol engine not attached"),
-    }
-
-    // ── Main loop: shutdown coordination only ───────────────────────
-
-    // SIGTERM is how service managers stop a daemon; both it and
-    // Ctrl-C must reach the graceful path so telemetry flushes and
-    // UPnP mappings are released.
+// SIGTERM is how service managers stop a daemon; both it and
+// Ctrl-C must reach the graceful path so telemetry flushes and
+// UPnP mappings are released.
+async fn wait_for_shutdown() -> anyhow::Result<()> {
     #[cfg(unix)]
     {
         let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -479,14 +574,6 @@ async fn main() -> anyhow::Result<()> {
     }
     #[cfg(not(unix))]
     tokio::signal::ctrl_c().await.ok();
-    log::info!("Shutdown signal received");
-
-    cancel.cancel();
-    for handle in server_handles {
-        let _ = handle.await;
-    }
-
-    log::info!("Shutdown complete.");
     Ok(())
 }
 
