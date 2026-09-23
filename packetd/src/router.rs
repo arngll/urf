@@ -1388,15 +1388,8 @@ mod tests {
         assert_eq!(dialled, call("NJ7P-2"));
 
         // And the caller is connected, not refused.
-        let mut waited = std::time::Duration::ZERO;
-        let connected = loop {
-            if let Some(received) = caller.try_recv() {
-                break received;
-            }
-            assert!(waited < std::time::Duration::from_secs(5), "nothing said");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            waited += std::time::Duration::from_millis(5);
-        };
+        let connected = testkit::polled(std::time::Duration::from_secs(5), || caller.try_recv())
+            .expect("nothing said");
         assert_eq!(connected, session::Received::Connected);
     }
 

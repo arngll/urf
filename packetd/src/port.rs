@@ -814,16 +814,7 @@ mod tests {
 
         /// What the modem is given next, waited for a while.
         fn next_given(&mut self) -> Option<TransmitRequest> {
-            let deadline = Instant::now() + Duration::from_secs(2);
-            loop {
-                if let Ok(sent) = self.given.try_recv() {
-                    return Some(sent);
-                }
-                if Instant::now() > deadline {
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            testkit::polled(Duration::from_secs(2), || self.given.try_recv().ok())
         }
 
         fn stop(self) {

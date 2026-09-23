@@ -23,6 +23,20 @@ pub fn until<T>(
     }
 }
 
+/// Ask `next` every 5ms until it gives something or `timeout` passes.
+pub fn polled<T>(timeout: Duration, mut next: impl FnMut() -> Option<T>) -> Option<T> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(value) = next() {
+            return Some(value);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Wait until something answers on `port`.
 pub fn wait_for_port(what: &str, port: u16, timeout: Duration) {
     until(
@@ -85,5 +99,15 @@ mod tests {
             |e| format!("the thing is not up after 60ms: {e}"),
             || Err::<(), _>(std::io::Error::other("refused")),
         );
+    }
+    #[test]
+    fn polled_gives_what_arrives_within_the_time_and_nothing_after_it() {
+        let mut asked = 0;
+        let got = polled(Duration::from_secs(1), || {
+            asked += 1;
+            (asked == 4).then_some("here")
+        });
+        assert_eq!(got, Some("here"));
+        assert_eq!(polled(Duration::from_millis(20), || None::<()>), None);
     }
 }

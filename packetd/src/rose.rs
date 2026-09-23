@@ -954,14 +954,8 @@ mod tests {
         assert_eq!(called, RoseAddress::parse_str(here).expect("an address"));
 
         // And the caller is connected, not refused.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let connected = loop {
-            if let Some(received) = caller.try_recv() {
-                break received;
-            }
-            assert!(std::time::Instant::now() < deadline, "nothing was said");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        };
+        let connected = testkit::polled(std::time::Duration::from_secs(5), || caller.try_recv())
+            .expect("nothing was said");
         assert_eq!(connected, crate::session::Received::Connected);
     }
 

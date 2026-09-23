@@ -128,7 +128,7 @@ fn tell(to: &Attachment, what: Received) -> bool {
 mod tests {
     use std::collections::BTreeMap;
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use bytes::Bytes;
     use protocol::ax25::Pid;
@@ -143,14 +143,8 @@ mod tests {
 
     /// Wait for the next thing a session is told, off the runtime.
     fn next(session: &mut session::Session) -> Received {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Some(received) = session.try_recv() {
-                return received;
-            }
-            assert!(Instant::now() < deadline, "the loopback said nothing");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        testkit::polled(Duration::from_secs(5), || session.try_recv())
+            .expect("the loopback said nothing")
     }
 
     /// A switch with no ports at all: a loopback needs none.
