@@ -452,13 +452,13 @@ impl Maker {
         };
         let connecting = self.engine.connector.connect(endpoint);
         let mut typed = Vec::new();
-        tty.set_raw(true);
+        tty.set_mode(crate::apps::tty::Mode::Raw);
         let answered = tokio::select! {
             biased;
             answer = connecting => Some(answer),
             () = wait_for_interrupt(tty, &mut typed) => None,
         };
-        tty.set_raw(false);
+        tty.set_mode(crate::apps::tty::Mode::Cooked);
         tty.unread(&typed);
         let Some(answered) = answered else {
             return Box::new(ErrorStub::new("Connect canceled\n".into(), Some(Next::Node)));

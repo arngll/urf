@@ -40,7 +40,7 @@ impl tty::NetworkHandle for RadioNetworkHandle {
         // The engine owns radio-side buffering and pacing.
     }
 
-    fn set_raw(&mut self, _raw: bool) {
+    fn set_mode(&mut self, _mode: crate::apps::tty::Mode) {
         // Radio links are inherently raw at the transport level.
     }
 }

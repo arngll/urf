@@ -178,9 +178,9 @@ fn framed(frame: &[u8]) -> Bytes {
 #[async_trait]
 impl Mode for AbtpMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
-        tty.set_raw(true);
+        tty.set_mode(crate::apps::tty::Mode::Raw);
         let result = self.run_inner(tty, state).await;
-        tty.set_raw(false);
+        tty.set_mode(crate::apps::tty::Mode::Cooked);
         result
     }
 

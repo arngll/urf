@@ -219,7 +219,7 @@ pub(crate) trait NetworkHandle: Send + 'static {
     fn flush(&mut self) -> impl std::future::Future<Output = ()> + Send;
 
     /// Notify the transport of a raw/cooked mode change.
-    fn set_raw(&mut self, raw: bool);
+    fn set_mode(&mut self, mode: Mode);
 }
 
 // ── Configuration ────────────────────────────────────────────────
@@ -661,7 +661,7 @@ async fn handle_inline_cmd(
         Cmd::SetMode(m) => {
             let was = state.mode;
             state.mode = m;
-            network.set_raw(m == Mode::Raw);
+            network.set_mode(m);
             // Clear raw overflow when leaving raw mode — the
             // session is done with raw data.
             if was == Mode::Raw && m != Mode::Raw {
@@ -743,10 +743,10 @@ const MAX_LINE: usize = 4096;
 pub(crate) struct Tty {
     reader: TtyReader,
     writer: TtyWriter,
-    /// Whether the session considers itself in raw mode.
-    raw: bool,
-    /// Whether the TTY is actually in raw mode.
-    tty_raw: bool,
+    /// The mode the session wants.
+    wanted: Mode,
+    /// The mode the TTY is actually in.
+    actual: Mode,
     /// Echo policy to restore when leaving raw mode.
     cooked_echo: Option<EchoPolicy>,
     /// Bytes pushed back via [`Tty::unread`].
@@ -773,24 +773,27 @@ impl Tty {
         Self {
             reader,
             writer,
-            raw: false,
-            tty_raw: false,
+            wanted: Mode::Cooked,
+            actual: Mode::Cooked,
             cooked_echo: echo,
             unread_buf: Vec::new(),
         }
     }
 
-    /// Sync TTY mode and echo to match `self.raw`.
+    /// Sync TTY mode and echo to match the mode the session wants.
     async fn sync_mode(&mut self) -> Result<(), Error> {
-        if self.raw != self.tty_raw {
-            if self.raw {
-                self.writer.set_echo(None).await?;
-                self.writer.set_mode(Mode::Raw).await?;
-            } else {
-                self.writer.set_mode(Mode::Cooked).await?;
-                self.writer.set_echo(self.cooked_echo).await?;
+        if self.wanted != self.actual {
+            match self.wanted {
+                Mode::Raw => {
+                    self.writer.set_echo(None).await?;
+                    self.writer.set_mode(Mode::Raw).await?;
+                }
+                Mode::Cooked => {
+                    self.writer.set_mode(Mode::Cooked).await?;
+                    self.writer.set_echo(self.cooked_echo).await?;
+                }
             }
-            self.tty_raw = self.raw;
+            self.actual = self.wanted;
         }
         Ok(())
     }
@@ -798,7 +801,7 @@ impl Tty {
 
 impl Tty {
     pub(crate) async fn read_line(&mut self) -> Result<Bytes, Error> {
-        self.raw = false;
+        self.wanted = Mode::Cooked;
         self.sync_mode().await?;
 
         // Push unread bytes into the TTY so they go through cooked
@@ -838,7 +841,7 @@ impl Tty {
     }
 
     pub(crate) async fn read_raw_bytes(&mut self, buf: &mut [u8]) -> Result<usize, Error> {
-        self.raw = true;
+        self.wanted = Mode::Raw;
         self.sync_mode().await?;
 
         // Drain local unread buffer first — these are raw bytes
@@ -860,8 +863,8 @@ impl Tty {
         }
     }
 
-    pub(crate) fn set_raw(&mut self, raw: bool) {
-        self.raw = raw;
+    pub(crate) fn set_mode(&mut self, mode: Mode) {
+        self.wanted = mode;
     }
 
     pub(crate) fn unread(&mut self, bytes: &[u8]) {

@@ -40,7 +40,7 @@ impl tty::NetworkHandle for WsNetworkHandle {
         // Writes are relayed immediately by the bridging task.
     }
 
-    fn set_raw(&mut self, _raw: bool) {
+    fn set_mode(&mut self, _mode: crate::apps::tty::Mode) {
         // Browser handles terminal mode.
     }
 }

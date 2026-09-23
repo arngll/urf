@@ -168,9 +168,9 @@ async fn receive(
 #[async_trait]
 impl Mode for DidaditMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
-        tty.set_raw(true);
+        tty.set_mode(crate::apps::tty::Mode::Raw);
         let outcome = self.run_inner(tty, state).await;
-        tty.set_raw(false);
+        tty.set_mode(crate::apps::tty::Mode::Cooked);
         let said = match outcome {
             Ok(done) => {
                 info!("DIDADIT {}: {done}", state.id);
@@ -207,7 +207,7 @@ mod tests {
             let _ = self.0.send(data.to_vec());
         }
         async fn flush(&mut self) {}
-        fn set_raw(&mut self, _raw: bool) {}
+        fn set_mode(&mut self, _mode: crate::apps::tty::Mode) {}
     }
 
     fn id(s: &str) -> station::Id {
