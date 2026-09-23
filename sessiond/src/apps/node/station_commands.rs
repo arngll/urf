@@ -162,21 +162,23 @@ impl Commands for StationCommands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         match self {
-            Self::Ports => Evaluated::text(ports_listing(&context.connector.ports())),
-            Self::Heard => Evaluated::text(
+            Self::Ports => Ok(Evaluated::text(ports_listing(&context.connector.ports()))),
+            Self::Heard => Ok(Evaluated::text(
                 command::MheardDisplay {
                     entries: commands::cmd_mheard(&context.mheard),
                     now: jiff::Timestamp::now(),
                 }
                 .format(),
-            ),
+            )),
             Self::HeardSince { clock, verbose, port } => {
                 let ports = context.connector.ports();
                 let named = match port {
                     None => None,
                     Some(num) => match crate::core::transport::named(&ports, num) {
                         Some(name) => Some(name),
-                        None => return Evaluated::text(format!("*** there is no port {num}\n")),
+                        None => {
+                            return Ok(Evaluated::text(format!("*** there is no port {num}\n")));
+                        }
                     },
                 };
                 let entries = commands::cmd_mheard_ext(&context.mheard, named);
@@ -184,26 +186,28 @@ impl Commands for StationCommands {
                     Clock::Utc => jiff::tz::TimeZone::UTC,
                     Clock::Local => jiff::tz::TimeZone::system(),
                 };
-                Evaluated::text(command::MheardExtDisplay { entries, tz, verbose }.format())
+                Ok(Evaluated::text(command::MheardExtDisplay { entries, tz, verbose }.format()))
             }
             Self::Nodes { node } => {
-                Evaluated::text(match tables(&*context.connector, "nodes").await {
+                Ok(Evaluated::text(match tables(&*context.connector, "nodes").await {
                     Err(why) => why,
                     Ok(tables) => match node {
                         None => commands::cmd_nodes(&tables).format(),
                         Some(name) => commands::cmd_node(&tables, &name)
                             .map_or_else(|| "Not found\n".to_owned(), |routes| routes.format()),
                     },
-                })
+                }))
             }
-            Self::Links => Evaluated::text(match context.connector.status().await {
+            Self::Links => Ok(Evaluated::text(match context.connector.status().await {
                 Ok(status) => commands::cmd_links(&status, jiff::Timestamp::now()).format(),
                 Err(why) => absent("links", &why),
-            }),
-            Self::Routes => Evaluated::text(match tables(&*context.connector, "routes").await {
-                Ok(tables) => commands::cmd_routes(&tables).format(),
-                Err(why) => why,
-            }),
+            })),
+            Self::Routes => {
+                Ok(Evaluated::text(match tables(&*context.connector, "routes").await {
+                    Ok(tables) => commands::cmd_routes(&tables).format(),
+                    Err(why) => why,
+                }))
+            }
         }
     }
 }

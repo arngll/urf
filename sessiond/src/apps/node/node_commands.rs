@@ -102,7 +102,7 @@ const SIGNATURES: &[Signature] = &[
 ];
 
 fn shown<T: ResponseFormat>(data: &T) -> Result<Evaluated, Diagnostic> {
-    Evaluated::text(data.format())
+    Ok(Evaluated::text(data.format()))
 }
 
 /// LISTEN's words: OFF, or the ports to listen on, as a mask.
@@ -183,23 +183,23 @@ impl NodeCommands {
     fn perform(self, handles: &NodeHandles, state: &mut State) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
-            Self::Listen { ports: None } => Evaluated::text(state.listen_status()),
-            Self::Listen { ports: Some(ports) } => Evaluated::text(state.apply_listen(ports)),
-            Self::Paclen { length: None } => Evaluated::text(match state.paclen.get() {
+            Self::Listen { ports: None } => Ok(Evaluated::text(state.listen_status())),
+            Self::Listen { ports: Some(ports) } => Ok(Evaluated::text(state.apply_listen(ports))),
+            Self::Paclen { length: None } => Ok(Evaluated::text(match state.paclen.get() {
                 Some(length) => format!("Paclen: {length}\n"),
                 None => "Paclen: default\n".to_owned(),
-            }),
-            Self::Paclen { length: Some(n) } => Evaluated::text(state.apply_paclen(n)),
-            Self::IdleTime { seconds: None } => Evaluated::text(match state.idle_timeout {
+            })),
+            Self::Paclen { length: Some(n) } => Ok(Evaluated::text(state.apply_paclen(n))),
+            Self::IdleTime { seconds: None } => Ok(Evaluated::text(match state.idle_timeout {
                 Some(timeout) => format!("Idle timeout: {} seconds\n", timeout.as_secs()),
                 None => "Idle timeout: default (300s)\n".to_owned(),
-            }),
-            Self::IdleTime { seconds: Some(n) } => Evaluated::text(state.apply_idletime(n)),
+            })),
+            Self::IdleTime { seconds: Some(n) } => Ok(Evaluated::text(state.apply_idletime(n))),
             Self::Connect(target) => {
                 if !state.proven.may_transmit() {
-                    return Evaluated::text(
+                    return Ok(Evaluated::text(
                         "*** CONNECT: prove your callsign here before transmitting\n".to_owned(),
-                    );
+                    ));
                 }
                 let endpoint = match target {
                     // An address this station answers at is reached
@@ -220,9 +220,9 @@ impl NodeCommands {
                     Target::Ax25 { port, dst, via } => {
                         let ports = handles.connector.ports();
                         let Some(port) = crate::core::transport::named(&ports, port) else {
-                            return Evaluated::text(format!(
+                            return Ok(Evaluated::text(format!(
                                 "*** CONNECT: there is no port {port}\n"
-                            ));
+                            )));
                         };
                         Endpoint::Ax25 {
                             port: Some(port.to_owned()),
@@ -240,8 +240,8 @@ impl NodeCommands {
                     control: Control::Transition(Next::Call(endpoint)),
                 })
             }
-            Self::Version => Evaluated::text(commands::cmd_version()),
-            Self::Date => Evaluated::text(format!("{}\n", commands::cmd_date())),
+            Self::Version => Ok(Evaluated::text(commands::cmd_version())),
+            Self::Date => Ok(Evaluated::text(format!("{}\n", commands::cmd_date()))),
             Self::Users => shown(&commands::query_users(&handles.sessions)),
             Self::Info => shown(&commands::cmd_info(
                 &handles.my_id,

@@ -87,10 +87,10 @@ impl Commands for WpCommands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         let Self::Lookup { query } = self;
-        Evaluated::text(match commands::cmd_wp(&context.wp, query.as_deref().unwrap_or("")) {
+        Ok(Evaluated::text(match commands::cmd_wp(&context.wp, query.as_deref().unwrap_or("")) {
             Ok(data) => data.format(),
             Err(e) => format!("{e}\n"),
-        })
+        }))
     }
 }
 
@@ -130,10 +130,10 @@ impl Commands for CmsCommands {
         _context: &mut Self::Context,
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
-        Evaluated::text(match self {
+        Ok(Evaluated::text(match self {
             Self::Cms => "CMS status: not running\n".to_owned(),
             Self::Flmsg => "FLMSG: not configured\n".to_owned(),
-        })
+        }))
     }
 }
 
@@ -290,13 +290,13 @@ impl Commands for AprsCommands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         match self {
-            Self::Status => Evaluated::text(status(context).await.format()),
+            Self::Status => Ok(Evaluated::text(status(context).await.format())),
             Self::Send { call, text: message } => {
                 match context.aprs.send_message(call.to_string(), message).await {
                     Ok(msg_no) => {
-                        Evaluated::text(format!("APRS message {msg_no} to {call} queued\n"))
+                        Ok(Evaluated::text(format!("APRS message {msg_no} to {call} queued\n")))
                     }
-                    Err(e) => Evaluated::text(format!("*** APRSSEND: {e}\n")),
+                    Err(e) => Ok(Evaluated::text(format!("*** APRSSEND: {e}\n"))),
                 }
             }
         }

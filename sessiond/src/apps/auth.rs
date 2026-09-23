@@ -82,10 +82,7 @@ impl AuthService {
     }
 
     pub(crate) fn finish_srp(&self, token: Token, a_pub: &[u8], m1: &[u8]) -> Option<Proven> {
-        self.identity.srp_prove(token, a_pub, m1).unwrap_or_else(|e| {
-            log::warn!("SRP proof: {e}");
-            None
-        })
+        self.identity.srp_prove(token, a_pub, m1)
     }
 
     pub(crate) async fn set_password(

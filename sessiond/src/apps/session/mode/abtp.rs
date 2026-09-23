@@ -161,7 +161,7 @@ impl AbtpMode {
         let proven = self
             .mail
             .identity
-            .srp_prove(challenge.token, &a_pub, &m1)?
+            .srp_prove(challenge.token, &a_pub, &m1)
             .ok_or(handshake::Error::BadProof)?;
         let confirmation = handshake::confirmation(&proven.server_proof);
         tty.send_raw(&framing::encode(&confirmation)).await?;

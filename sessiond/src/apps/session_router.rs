@@ -120,16 +120,12 @@ impl Router for ServiceRouter {
             return Answered::Transfer;
         }
 
-        let Some(initial) = mode_for(
+        let initial = mode_for(
             self.destinations.service_for(&info.local, info.service.as_deref()),
             &user,
             info.protocol,
             self.machinery.maker.station(),
-        ) else {
-            log::warn!("{user} called {}: the service has no port to call on", info.local);
-            circuit.disconnect();
-            return Answered::Refused;
-        };
+        );
 
         let record = SessionRecord {
             remote: Some(info.remote.clone()),
@@ -175,17 +171,17 @@ fn mode_for(
     user: &station::Id,
     protocol: Protocol,
     station: &crate::apps::session::mode::StationView,
-) -> Option<Next> {
+) -> Next {
     use crate::core::transport::Endpoint;
     use crate::types::config::services::GatewayCall;
     match service {
-        Service::Node => Some(Next::Node),
-        Service::Bbs => Some(Next::Bbs),
-        Service::Chat => Some(Next::Chat),
-        Service::Convers => Some(Next::Convers),
-        Service::Abtp => Some(Next::Abtp),
-        Service::Spawn(cfg) => Some(Next::Spawn(cfg.clone())),
-        Service::Gateway(cfg) => Some(Next::Call(match &cfg.call {
+        Service::Node => Next::Node,
+        Service::Bbs => Next::Bbs,
+        Service::Chat => Next::Chat,
+        Service::Convers => Next::Convers,
+        Service::Abtp => Next::Abtp,
+        Service::Spawn(cfg) => Next::Spawn(cfg.clone()),
+        Service::Gateway(cfg) => Next::Call(match &cfg.call {
             GatewayCall::Ax25 { port, dst, via } => Endpoint::Ax25 {
                 port: Some(port.clone()),
                 dst: dst.clone(),
@@ -205,7 +201,7 @@ fn mode_for(
             GatewayCall::Netrom { dst } => {
                 Endpoint::Netrom { dst: dst.clone(), user: user.clone() }
             }
-        })),
+        }),
     }
 }
 

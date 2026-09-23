@@ -73,7 +73,7 @@ pub fn start_isp_gateway(
 
             if let Some(smtp) = &config.smtp {
                 let isp_id = isp_remote_id();
-                enqueue_isp_messages(&messages, &config, &isp_id).await;
+                enqueue_isp_messages(&messages, &config, &isp_id);
                 let emails = collect_queued_outbound(&messages, &config, &isp_id);
                 for email in &emails {
                     if let Err(e) = send_smtp(smtp, &config.account, email, &tls).await {
@@ -289,7 +289,7 @@ fn isp_remote_id() -> station::Id {
 ///
 /// This runs once per poll cycle to discover new messages that need SMTP
 /// delivery. Messages already in the queue are skipped (INSERT OR IGNORE).
-async fn enqueue_isp_messages(
+fn enqueue_isp_messages(
     messages: &crate::store::message::Handle,
     config: &IspConfig,
     isp_id: &station::Id,

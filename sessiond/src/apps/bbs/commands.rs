@@ -209,9 +209,9 @@ const SIGNATURES: &[Signature] = &[
 
 fn current(what: &str, value: &str) -> Result<Evaluated, Diagnostic> {
     if value.is_empty() {
-        Evaluated::text(format!("{what} is not set\n"))
+        Ok(Evaluated::text(format!("{what} is not set\n")))
     } else {
-        Evaluated::text(format!("{what} is {value}\n"))
+        Ok(Evaluated::text(format!("{what} is {value}\n")))
     }
 }
 
@@ -381,18 +381,20 @@ fn each_chosen(
 ) -> Result<Evaluated, Diagnostic> {
     let ids = chosen(bbs, which)?;
     if ids.is_empty() {
-        return Evaluated::text("No messages.\n".to_owned());
+        return Ok(Evaluated::text("No messages.\n".to_owned()));
     }
     let mut out = String::new();
     for id in ids {
         out.push_str(&one(bbs, id)?);
     }
-    Evaluated::text(out)
+    Ok(Evaluated::text(out))
 }
 
 fn ask_operator(bbs: &Bbs, state: &State) -> Result<Evaluated, Diagnostic> {
     let Some(dst) = bbs.talks_at().cloned() else {
-        return Evaluated::text("*** Nobody to talk to here.  Leave mail instead.\n".to_owned());
+        return Ok(Evaluated::text(
+            "*** Nobody to talk to here.  Leave mail instead.\n".to_owned(),
+        ));
     };
     // The BBS reaches the talk service as a client, over
     // the loopback, rather than keeping a second copy of
@@ -415,7 +417,7 @@ fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
     use crate::store::Query;
     let by = |query: Query| bbs.known_by(&query).map_err(|e| store_error(&e));
     let (found, nobody) = match lookup {
-        Lookup::Nobody => return Evaluated::text("Who?\n".to_owned()),
+        Lookup::Nobody => return Ok(Evaluated::text("Who?\n".to_owned())),
         Lookup::Operator(operator) => (
             bbs.known(&operator)
                 .map_err(|e| store_error(&e))?
@@ -429,13 +431,13 @@ fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
         Lookup::Home(area) => (by(Query::Area(area))?, "Nobody here in that area"),
     };
     if found.is_empty() {
-        return Evaluated::text(if bbs.white_pages_enabled() {
+        return Ok(Evaluated::text(if bbs.white_pages_enabled() {
             format!("{nobody}.\n")
         } else {
             format!("{nobody}, and the White Pages is not enabled.\n")
-        });
+        }));
     }
-    Evaluated::text(format::format_known(&found))
+    Ok(Evaluated::text(format::format_known(&found)))
 }
 
 fn today_plus(days: i64) -> Result<Evaluated, Diagnostic> {
@@ -452,7 +454,7 @@ fn today_plus(days: i64) -> Result<Evaluated, Diagnostic> {
 
 fn download(bbs: &mut Bbs, file: &str) -> Result<Evaluated, Diagnostic> {
     let Some(id) = crate::apps::ftp::parse_msg_id(file) else {
-        return Evaluated::text("No such message.\n".to_owned());
+        return Ok(Evaluated::text("No such message.\n".to_owned()));
     };
     match bbs.read(id).map_err(|e| store_error(&e))? {
         Read::Message(content) => {
@@ -462,15 +464,15 @@ fn download(bbs: &mut Bbs, file: &str) -> Result<Evaluated, Diagnostic> {
                 control: Control::Transition(Next::Didadit(Transfer::Download { id, name })),
             })
         }
-        Read::NotFound => Evaluated::text("No such message.\n".to_owned()),
-        Read::NotYours => Evaluated::text("That message is not yours.\n".to_owned()),
+        Read::NotFound => Ok(Evaluated::text("No such message.\n".to_owned())),
+        Read::NotYours => Ok(Evaluated::text("That message is not yours.\n".to_owned())),
     }
 }
 
 impl BbsCommands {
     fn perform(self, bbs: &mut Bbs, state: &State) -> Result<Evaluated, Diagnostic> {
         match self {
-            Self::SetPassword(_) => Evaluated::text("Password updated.\n".to_owned()),
+            Self::SetPassword(_) => Ok(Evaluated::text("Password updated.\n".to_owned())),
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Operator => ask_operator(bbs, state),
             Self::Send { kind, to, at } => {
@@ -507,26 +509,28 @@ impl BbsCommands {
             Self::Categories => {
                 let categories = bbs.categories().map_err(|e| store_error(&e))?;
                 if categories.is_empty() {
-                    return Evaluated::text("No bulletins.\n".to_owned());
+                    return Ok(Evaluated::text("No bulletins.\n".to_owned()));
                 }
                 let mut out = String::new();
                 for (category, count) in categories {
                     let _ = writeln!(out, "{category:<10} {count:>5}");
                 }
-                Evaluated::text(out)
+                Ok(Evaluated::text(out))
             }
             Self::Reply { which } => {
                 let Some(id) = chosen(bbs, &which)?.into_iter().next() else {
-                    return Evaluated::text("No messages.\n".to_owned());
+                    return Ok(Evaluated::text("No messages.\n".to_owned()));
                 };
                 match bbs.reply_to(id).map_err(|e| store_error(&e))? {
-                    Taken::Got(composing) => Evaluated::text(format!(
+                    Taken::Got(composing) => Ok(Evaluated::text(format!(
                         "Reply to {} -- Subject: {}\n",
                         composing.to,
                         composing.subject.unwrap_or_default()
-                    )),
-                    Taken::NotFound => Evaluated::text("No such message.\n".to_owned()),
-                    Taken::NotYours => Evaluated::text("That message is not yours.\n".to_owned()),
+                    ))),
+                    Taken::NotFound => Ok(Evaluated::text("No such message.\n".to_owned())),
+                    Taken::NotYours => {
+                        Ok(Evaluated::text("That message is not yours.\n".to_owned()))
+                    }
                 }
             }
             Self::Copy { which, to } => each_chosen(bbs, &which, |bbs, id| {
@@ -545,46 +549,46 @@ impl BbsCommands {
             Self::Date { days } => today_plus(days),
             Self::Node => Ok(Evaluated::then(Control::Transition(Next::Node))),
             Self::Chat => Ok(Evaluated::then(Control::Transition(Next::Chat))),
-            Self::Version => Evaluated::text(crate::apps::commands::cmd_version()),
+            Self::Version => Ok(Evaluated::text(crate::apps::commands::cmd_version())),
             Self::Users => {
                 let Some(sessions) = state.sessions() else {
-                    return Evaluated::text("No sessions.\n".to_owned());
+                    return Ok(Evaluated::text("No sessions.\n".to_owned()));
                 };
-                Evaluated::text(crate::apps::format::ResponseFormat::format(
+                Ok(Evaluated::text(crate::apps::format::ResponseFormat::format(
                     &crate::apps::commands::query_users(&sessions),
-                ))
+                )))
             }
             Self::Name(Some(name)) => {
                 bbs.set_name(&name).map_err(|e| store_error(&e))?;
-                Evaluated::text("Name updated.\n".to_owned())
+                Ok(Evaluated::text("Name updated.\n".to_owned()))
             }
             Self::Name(None) => {
                 current("Name", &bbs.view_profile().map_err(|e| store_error(&e))?.name)
             }
             Self::HomeBbs(Some(home)) => {
                 bbs.set_homebbs(&home).map_err(|e| store_error(&e))?;
-                Evaluated::text("HomeBBS updated.\n".to_owned())
+                Ok(Evaluated::text("HomeBBS updated.\n".to_owned()))
             }
             Self::HomeBbs(None) => {
                 current("HomeBBS", &bbs.view_profile().map_err(|e| store_error(&e))?.homebbs)
             }
             Self::Qth(Some(qth)) => {
                 bbs.set_qth(&qth).map_err(|e| store_error(&e))?;
-                Evaluated::text("QTH updated.\n".to_owned())
+                Ok(Evaluated::text("QTH updated.\n".to_owned()))
             }
             Self::Qth(None) => {
                 current("QTH", &bbs.view_profile().map_err(|e| store_error(&e))?.qth)
             }
             Self::Zip(Some(zip)) => {
                 bbs.set_zip(&zip).map_err(|e| store_error(&e))?;
-                Evaluated::text("ZIP updated.\n".to_owned())
+                Ok(Evaluated::text("ZIP updated.\n".to_owned()))
             }
             Self::Zip(None) => {
                 current("ZIP", &bbs.view_profile().map_err(|e| store_error(&e))?.zip)
             }
-            Self::Profile => Evaluated::text(format::format_profile(
+            Self::Profile => Ok(Evaluated::text(format::format_profile(
                 &bbs.view_profile().map_err(|e| store_error(&e))?,
-            )),
+            ))),
             Self::Download { file } => download(bbs, &file),
             Self::Upload => Ok(Evaluated {
                 value: Some(Value::Text("Send your file over DIDADIT.\n".to_owned())),

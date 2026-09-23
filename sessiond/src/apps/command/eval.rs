@@ -52,8 +52,8 @@ impl Evaluated {
         Self { value: None, control: Control::Stay }
     }
 
-    pub(crate) fn text(text: impl Into<String>) -> Result<Self, super::definitions::Diagnostic> {
-        Ok(Self::value(Value::Text(text.into())))
+    pub(crate) fn text(text: impl Into<String>) -> Self {
+        Self::value(Value::Text(text.into()))
     }
 
     pub(crate) fn then(control: Control) -> Self {

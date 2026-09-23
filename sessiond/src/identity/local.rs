@@ -159,17 +159,12 @@ impl Local {
         Ok(Some(Challenge { salt: registration.salt, b_pub, token }))
     }
 
-    pub(crate) fn srp_prove(
-        &self,
-        token: Token,
-        a_pub: &[u8],
-        m1: &[u8],
-    ) -> Result<Option<Proven>, Error> {
-        let Some((session, _)) = self.pending().remove(&token) else { return Ok(None) };
-        Ok(session.verify(a_pub, m1).ok().map(|verified| Proven {
+    pub(crate) fn srp_prove(&self, token: Token, a_pub: &[u8], m1: &[u8]) -> Option<Proven> {
+        let (session, _) = self.pending().remove(&token)?;
+        session.verify(a_pub, m1).ok().map(|verified| Proven {
             server_proof: verified.server_proof,
             session_key: verified.session_key,
-        }))
+        })
     }
 
     pub(crate) fn ssh_keys(&self, operator: &station::Callsign) -> Result<String, Error> {
@@ -304,11 +299,11 @@ mod tests {
         let client = srp::ClientSession::new(&mut StdRng::seed_from_u64(2), b"K1ABC", b"hunter2");
         let a_pub = client.public_ephemeral().to_vec();
         let (m1, proved) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
-        let proven = local.srp_prove(challenge.token, &a_pub, &m1).unwrap().unwrap();
+        let proven = local.srp_prove(challenge.token, &a_pub, &m1).unwrap();
         proved.verify_server(&proven.server_proof).unwrap();
         assert_eq!(proved.session_key(), proven.session_key.as_slice());
         assert!(
-            local.srp_prove(challenge.token, &a_pub, &m1).unwrap().is_none(),
+            local.srp_prove(challenge.token, &a_pub, &m1).is_none(),
             "a challenge is answered once"
         );
 
@@ -316,7 +311,7 @@ mod tests {
         let client = srp::ClientSession::new(&mut StdRng::seed_from_u64(3), b"K1ABC", b"wrong");
         let a_pub = client.public_ephemeral().to_vec();
         let (m1, _) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
-        assert!(local.srp_prove(challenge.token, &a_pub, &m1).unwrap().is_none());
+        assert!(local.srp_prove(challenge.token, &a_pub, &m1).is_none());
         assert!(local.srp_challenge(&who("W1AW")).unwrap().is_none());
     }
 
@@ -330,7 +325,7 @@ mod tests {
         let (m1, _) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
 
         tokio::time::advance(CHALLENGE_TTL).await;
-        assert!(local.srp_prove(challenge.token, &a_pub, &m1).unwrap().is_none());
+        assert!(local.srp_prove(challenge.token, &a_pub, &m1).is_none());
     }
 
     #[test]
