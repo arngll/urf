@@ -10,10 +10,7 @@ use std::marker::PhantomData;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
-use super::{
-    CommandResponse, ControlField, Final, Frame, Modulus, Poll, Seq, SupervisoryKind,
-    UnnumberedKind,
-};
+use super::{ControlField, Final, Frame, Modulus, Poll, Seq, SupervisoryKind, UnnumberedKind};
 use crate::station;
 use bytes::Bytes;
 
@@ -1089,7 +1086,7 @@ impl Connected {
             round_trip: ended.or(out.round_trip),
             ..out
         };
-        if is_poll(frame) {
+        if frame.is_poll() {
             // An enquiry: answered at once with F set, whatever else
             // the frame did.
             self.answer_poll(ctx);
@@ -1191,7 +1188,7 @@ impl Connected {
     /// `Effects` — the session pulls via `recv_window.take_next()`.
     pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
         let out = self.on_i_content(ctx, frame);
-        if is_poll(frame) {
+        if frame.is_poll() {
             self.answer_poll(ctx);
             return Effects {
                 transmit: Vec::new(),
@@ -1927,11 +1924,6 @@ fn command_u(ctx: &LinkContext, kind: UnnumberedKind) -> Frame {
 }
 
 /// Build a response U-frame with F copied from incoming frame's P bit.
-/// A command with P set: an enquiry, to be answered with F set.
-fn is_poll(frame: &Frame) -> bool {
-    frame.command_response() == CommandResponse::Command && frame.poll_final()
-}
-
 fn response_u_echoing(ctx: &LinkContext, kind: UnnumberedKind, frame: &Frame) -> Frame {
     Frame::response_u(
         ctx.remote_id,
