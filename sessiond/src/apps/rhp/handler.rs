@@ -80,108 +80,104 @@ async fn process_ws_message(
             return Vec::new();
         }
     };
-
-    match req {
+    let response = match req {
         RhpRequest::Open { id, port, local, remote } => {
-            let local = if local.is_empty() {
-                node_id.clone()
-            } else {
-                match station::Id::parse(&local) {
-                    Ok(id) => id,
-                    Err(e) => {
-                        return vec![RhpResponse::open_err(id, ERR_BAD_PARAMETER, &e.to_string())];
-                    }
+            open(id, port, &local, &remote, conn, events, connector, node_id).await
+        }
+        RhpRequest::Send { id, handle, data } => send(id, handle, data.as_bytes(), conn).await,
+        RhpRequest::Close { id, handle } => {
+            events.remove(&handle);
+            match conn.remove_session(handle) {
+                Some(session) => {
+                    session.sender.disconnect();
+                    RhpResponse::close_ok(id, handle)
                 }
-            };
-            let remote = match station::Id::parse(&remote) {
-                Ok(id) => id,
-                Err(e) => {
-                    return vec![RhpResponse::open_err(id, ERR_BAD_PARAMETER, &e.to_string())];
-                }
-            };
-            if conn.is_open(&local, &remote) {
-                return vec![RhpResponse::open_err(
-                    id,
-                    ERR_ALREADY_OPEN,
-                    &format!("{local} to {remote} is already open"),
-                )];
-            }
-            let endpoint = match u16::try_from(port).ok().and_then(port::Num::new) {
-                None => Endpoint::Netrom { dst: remote.clone(), user: local.clone() },
-                Some(num) => match connector.ports().get(&num) {
-                    Some(offered) => Endpoint::Ax25 {
-                        port: Some(offered.name.clone()),
-                        dst: remote.clone(),
-                        via: Vec::new(),
-                        src: local.clone(),
-                    },
-                    None => {
-                        return vec![RhpResponse::open_err(
-                            id,
-                            ERR_BAD_PARAMETER,
-                            &format!("no port {port}"),
-                        )];
-                    }
-                },
-            };
-
-            match connector.connect(endpoint).await {
-                Ok(established) => {
-                    let (sender, reader) = established.circuit.split();
-                    let h = conn.open_session(sender, local, remote);
-                    events.insert(h, ReceiverStream::new(spawn_event_shim(reader)));
-                    vec![RhpResponse::open_ok(id, h)]
-                }
-                Err(e) => {
-                    vec![RhpResponse::open_err(id, ERR_NO_RESOURCE, &e.to_string())]
-                }
+                None => RhpResponse::close_err(id, handle, ERR_INVALID_HANDLE, "invalid handle"),
             }
         }
+        RhpRequest::Status { handle } => match conn.get_session(handle) {
+            Some(session) => RhpResponse::Status {
+                seqno: session.seqno,
+                handle,
+                flags: if session.connected { CONNECTED } else { 0 },
+            },
+            None => RhpResponse::Status { seqno: 0, handle, flags: 0 },
+        },
+        RhpRequest::Keepalive => RhpResponse::KeepaliveReply,
+    };
+    vec![response]
+}
 
-        RhpRequest::Send { id, handle: h, data } => {
-            if let Some(session) = conn.get_session(h) {
-                // Split data into paclen chunks
-                let bytes = data.as_bytes();
-                let mut ok = true;
-                for chunk in bytes.chunks(RHP_PACLEN) {
-                    if session.sender.send(bytes::Bytes::from(chunk.to_vec())).await.is_err() {
-                        ok = false;
-                        break;
-                    }
-                }
-                if !ok {
-                    return vec![RhpResponse::send_err(id, h, ERR_NO_RESOURCE, "send failed")];
-                }
-                vec![RhpResponse::send_ok(id, h)]
-            } else {
-                vec![RhpResponse::send_err(id, h, ERR_INVALID_HANDLE, "invalid handle")]
-            }
+fn endpoint_for(
+    port: u32,
+    local: &station::Id,
+    remote: &station::Id,
+    connector: &dyn Connector,
+) -> Result<Endpoint, String> {
+    let Some(num) = u16::try_from(port).ok().and_then(port::Num::new) else {
+        return Ok(Endpoint::Netrom { dst: remote.clone(), user: local.clone() });
+    };
+    let name = connector
+        .ports()
+        .get(&num)
+        .map(|offered| offered.name.clone())
+        .ok_or_else(|| format!("no port {port}"))?;
+    Ok(Endpoint::Ax25 {
+        port: Some(name),
+        dst: remote.clone(),
+        via: Vec::new(),
+        src: local.clone(),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn open(
+    id: u32,
+    port: u32,
+    local: &str,
+    remote: &str,
+    conn: &mut RhpConnection,
+    events: &mut StreamMap<u32, ReceiverStream<SessionEvent>>,
+    connector: &dyn Connector,
+    node_id: &station::Id,
+) -> RhpResponse {
+    let bad = |what: String| RhpResponse::open_err(id, ERR_BAD_PARAMETER, &what);
+    let parsed = |text: &str| station::Id::parse(text).map_err(|e| e.to_string());
+    let local = if local.is_empty() { Ok(node_id.clone()) } else { parsed(local) };
+    let (local, remote) = match (local, parsed(remote)) {
+        (Ok(local), Ok(remote)) => (local, remote),
+        (Err(e), _) | (_, Err(e)) => return bad(e),
+    };
+    if conn.is_open(&local, &remote) {
+        return RhpResponse::open_err(
+            id,
+            ERR_ALREADY_OPEN,
+            &format!("{local} to {remote} is already open"),
+        );
+    }
+    let endpoint = match endpoint_for(port, &local, &remote, connector) {
+        Ok(endpoint) => endpoint,
+        Err(what) => return bad(what),
+    };
+    match connector.connect(endpoint).await {
+        Ok(established) => {
+            let (sender, reader) = established.circuit.split();
+            let h = conn.open_session(sender, local, remote);
+            events.insert(h, ReceiverStream::new(spawn_event_shim(reader)));
+            RhpResponse::open_ok(id, h)
         }
+        Err(e) => RhpResponse::open_err(id, ERR_NO_RESOURCE, &e.to_string()),
+    }
+}
 
-        RhpRequest::Close { id, handle: h } => {
-            events.remove(&h);
-            if let Some(session) = conn.remove_session(h) {
-                session.sender.disconnect();
-                vec![RhpResponse::close_ok(id, h)]
-            } else {
-                vec![RhpResponse::close_err(id, h, ERR_INVALID_HANDLE, "invalid handle")]
-            }
-        }
-
-        RhpRequest::Status { handle: h } => {
-            if let Some(session) = conn.get_session(h) {
-                vec![RhpResponse::Status {
-                    seqno: session.seqno,
-                    handle: h,
-                    flags: if session.connected { CONNECTED } else { 0 },
-                }]
-            } else {
-                vec![RhpResponse::Status { seqno: 0, handle: h, flags: 0 }]
-            }
-        }
-
-        RhpRequest::Keepalive => {
-            vec![RhpResponse::KeepaliveReply]
+async fn send(id: u32, handle: u32, data: &[u8], conn: &mut RhpConnection) -> RhpResponse {
+    let Some(session) = conn.get_session(handle) else {
+        return RhpResponse::send_err(id, handle, ERR_INVALID_HANDLE, "invalid handle");
+    };
+    for chunk in data.chunks(RHP_PACLEN) {
+        if session.sender.send(bytes::Bytes::copy_from_slice(chunk)).await.is_err() {
+            return RhpResponse::send_err(id, handle, ERR_NO_RESOURCE, "send failed");
         }
     }
+    RhpResponse::send_ok(id, handle)
 }
