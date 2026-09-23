@@ -92,16 +92,9 @@ impl From<Bindings> for Vec<TcpBinding> {
 }
 
 /// A service with nothing to listen on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a service needs at least one tcp binding")]
 pub struct NoBindings;
-
-impl std::fmt::Display for NoBindings {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("a service needs at least one tcp binding")
-    }
-}
-
-impl std::error::Error for NoBindings {}
 
 /// Per-binding TLS configuration.
 ///

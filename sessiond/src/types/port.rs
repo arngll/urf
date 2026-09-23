@@ -132,24 +132,15 @@ impl<'de> Deserialize<'de> for Num {
 }
 
 /// Error type for invalid port numbers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NumError {
     /// The numeric value is outside the range 1..=65535.
+    #[error("port number {0} out of range 1..=65535")]
     Range(u32),
     /// The input string could not be parsed as a number.
+    #[error("invalid port number: {0:?}")]
     Parse(String),
 }
-
-impl fmt::Display for NumError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Range(n) => write!(f, "port number {n} out of range 1..=65535"),
-            Self::Parse(s) => write!(f, "invalid port number: {s:?}"),
-        }
-    }
-}
-
-impl std::error::Error for NumError {}
 
 #[cfg(test)]
 mod tests {

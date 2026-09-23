@@ -9,7 +9,6 @@
 //! Design: [command-definitions](/docs/design/command-definitions.md)
 
 use std::collections::BTreeMap;
-use std::fmt;
 
 use super::definitions::{
     Check, Command, Definitions, Diagnostic, Invocation, Param, Qual, ValueType, is_special_form,
@@ -42,16 +41,9 @@ pub(crate) enum Step {
 }
 
 /// Why a definition line, or a definition, is refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
 pub(crate) struct Error(pub String);
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Error {}
 
 /// The macros a session has, as definitions and their bodies.
 #[derive(Debug, Clone, Default)]

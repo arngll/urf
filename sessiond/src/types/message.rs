@@ -286,16 +286,9 @@ pub(crate) enum Selection {
 }
 
 /// Why a message list literal is not one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0} is not a message list")]
 pub(crate) struct NotAList(pub String);
-
-impl fmt::Display for NotAList {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} is not a message list", self.0)
-    }
-}
-
-impl std::error::Error for NotAList {}
 
 impl std::str::FromStr for Selection {
     type Err = NotAList;

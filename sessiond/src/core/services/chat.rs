@@ -195,21 +195,12 @@ impl Handle {
 /// The chat task is no longer running.
 ///
 /// Returned when the command channel to the chat task is closed.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub(crate) enum ChatError {
     /// The chat task has shut down and is unreachable.
+    #[error("chat task gone")]
     Gone,
 }
-
-impl std::fmt::Display for ChatError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Gone => f.write_str("chat task gone"),
-        }
-    }
-}
-
-impl std::error::Error for ChatError {}
 
 /// Spawn the chat task.
 ///

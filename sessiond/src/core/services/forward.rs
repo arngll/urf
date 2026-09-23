@@ -233,32 +233,17 @@ impl ForwardHandle {
 /// either because the task panicked or was shut down. For
 /// [`ForwardHandle::receive_message`], the [`Rejected`](ForwardError::Rejected)
 /// variant holds the application-level reason from the task.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub(crate) enum ForwardError {
     /// The forward task has shut down and is unreachable.
+    #[error("forward task gone")]
     Gone,
     /// The task rejected the operation (e.g. duplicate BID).
+    #[error("forward: {0}")]
     Rejected(Rejection),
-    Store(StoreError),
+    #[error("forward: {0}")]
+    Store(#[from] StoreError),
 }
-
-impl From<StoreError> for ForwardError {
-    fn from(e: StoreError) -> Self {
-        Self::Store(e)
-    }
-}
-
-impl std::fmt::Display for ForwardError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Gone => f.write_str("forward task gone"),
-            Self::Rejected(reason) => write!(f, "forward: {reason}"),
-            Self::Store(e) => write!(f, "forward: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for ForwardError {}
 
 #[cfg(test)]
 mod tests {

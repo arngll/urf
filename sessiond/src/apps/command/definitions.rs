@@ -259,9 +259,11 @@ impl Invocation<'_> {
 }
 
 /// Why a definitions file is not one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum Error {
+    #[error("not a definitions file: {0}")]
     Kdl(String),
+    #[error("{0}")]
     Command(String),
 }
 
@@ -275,17 +277,6 @@ pub(crate) enum Diagnostic {
     Malformed { verb: String, what: String },
     Stopped { verb: String, lines: usize },
 }
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Kdl(e) => write!(f, "not a definitions file: {e}"),
-            Self::Command(e) => f.write_str(e),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 impl Diagnostic {
     pub(crate) fn unknown(operation: &str) -> Self {

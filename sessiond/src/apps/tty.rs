@@ -44,33 +44,6 @@ pub(crate) enum Read {
     Raw(Bytes),
 }
 
-/// Errors from TTY read operations.
-#[derive(Debug)]
-pub(crate) enum ReadError {
-    /// The underlying transport disconnected.
-    Disconnected,
-    /// Input line exceeded the maximum length given to `read`.
-    LineTooLong,
-}
-
-impl std::fmt::Display for ReadError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Disconnected => f.write_str("disconnected"),
-            Self::LineTooLong => f.write_str("line too long"),
-        }
-    }
-}
-
-impl std::error::Error for ReadError {}
-
-/// Errors from TTY write operations.
-#[derive(Debug)]
-pub(crate) enum WriteError {
-    /// The underlying transport disconnected.
-    Disconnected,
-}
-
 /// Why a [`Tty`] read or write did not complete.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum Error {
@@ -81,14 +54,6 @@ pub(crate) enum Error {
     #[error("the TTY answered {answered:?} when asked for {asked:?}")]
     WrongMode { asked: Mode, answered: Mode },
 }
-
-impl std::fmt::Display for WriteError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("disconnected")
-    }
-}
-
-impl std::error::Error for WriteError {}
 
 /// Terminal mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +117,7 @@ pub(crate) struct TtyWriter {
 enum Cmd {
     Read {
         max_size: usize,
-        reply: oneshot::Sender<Result<Read, ReadError>>,
+        reply: oneshot::Sender<Result<Read, Error>>,
     },
     Write {
         data: Bytes,
@@ -173,13 +138,13 @@ impl TtyReader {
     ///
     /// In raw mode: pends until at least one byte is available;
     /// returns `Read::Raw` with up to `max_size` bytes.
-    pub(crate) async fn read(&mut self, max_size: usize) -> Result<Read, ReadError> {
+    pub(crate) async fn read(&mut self, max_size: usize) -> Result<Read, Error> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
             .send(Cmd::Read { max_size, reply: tx })
             .await
-            .map_err(|_| ReadError::Disconnected)?;
-        rx.await.map_err(|_| ReadError::Disconnected)?
+            .map_err(|_| Error::Disconnected)?;
+        rx.await.map_err(|_| Error::Disconnected)?
     }
 
     /// Push bytes back into the TTY for the next read.
@@ -188,50 +153,44 @@ impl TtyReader {
     /// the session reads bytes, decides they belong to a different
     /// handler, and needs to return them.  The bytes are prepended
     /// to the line buffer, so the next `read` sees them first.
-    pub(crate) async fn unread(&mut self, bytes: Bytes) -> Result<(), WriteError> {
-        self.cmd_tx.send(Cmd::Unread(bytes)).await.map_err(|_| WriteError::Disconnected)
+    pub(crate) async fn unread(&mut self, bytes: Bytes) -> Result<(), Error> {
+        self.cmd_tx.send(Cmd::Unread(bytes)).await.map_err(|_| Error::Disconnected)
     }
 }
 
 impl TtyWriter {
     /// Write text with mode-appropriate line ending conversion.
-    pub(crate) async fn write_str(&self, text: &str) -> Result<(), WriteError> {
+    pub(crate) async fn write_str(&self, text: &str) -> Result<(), Error> {
         self.cmd_tx
             .send(Cmd::Write { data: Bytes::copy_from_slice(text.as_bytes()), convert: true })
             .await
-            .map_err(|_| WriteError::Disconnected)
+            .map_err(|_| Error::Disconnected)
     }
 
-    pub(crate) async fn write_text(&self, data: Bytes) -> Result<(), WriteError> {
-        self.cmd_tx
-            .send(Cmd::Write { data, convert: true })
-            .await
-            .map_err(|_| WriteError::Disconnected)
+    pub(crate) async fn write_text(&self, data: Bytes) -> Result<(), Error> {
+        self.cmd_tx.send(Cmd::Write { data, convert: true }).await.map_err(|_| Error::Disconnected)
     }
 
     /// Write raw bytes without conversion.
-    pub(crate) async fn write(&self, data: Bytes) -> Result<(), WriteError> {
-        self.cmd_tx
-            .send(Cmd::Write { data, convert: false })
-            .await
-            .map_err(|_| WriteError::Disconnected)
+    pub(crate) async fn write(&self, data: Bytes) -> Result<(), Error> {
+        self.cmd_tx.send(Cmd::Write { data, convert: false }).await.map_err(|_| Error::Disconnected)
     }
 
     /// Switch terminal mode.
-    pub(crate) async fn set_mode(&self, mode: Mode) -> Result<(), WriteError> {
-        self.cmd_tx.send(Cmd::SetMode(mode)).await.map_err(|_| WriteError::Disconnected)
+    pub(crate) async fn set_mode(&self, mode: Mode) -> Result<(), Error> {
+        self.cmd_tx.send(Cmd::SetMode(mode)).await.map_err(|_| Error::Disconnected)
     }
 
     /// Change echo policy.
-    pub(crate) async fn set_echo(&self, echo: Option<EchoPolicy>) -> Result<(), WriteError> {
-        self.cmd_tx.send(Cmd::SetEcho(echo)).await.map_err(|_| WriteError::Disconnected)
+    pub(crate) async fn set_echo(&self, echo: Option<EchoPolicy>) -> Result<(), Error> {
+        self.cmd_tx.send(Cmd::SetEcho(echo)).await.map_err(|_| Error::Disconnected)
     }
 
     /// Flush buffered output.
-    pub(crate) async fn flush(&self) -> Result<(), WriteError> {
+    pub(crate) async fn flush(&self) -> Result<(), Error> {
         let (reply, done) = oneshot::channel();
-        self.cmd_tx.send(Cmd::Flush(reply)).await.map_err(|_| WriteError::Disconnected)?;
-        done.await.map_err(|_| WriteError::Disconnected)
+        self.cmd_tx.send(Cmd::Flush(reply)).await.map_err(|_| Error::Disconnected)?;
+        done.await.map_err(|_| Error::Disconnected)
     }
 }
 
@@ -401,10 +360,10 @@ struct TtyState {
 /// Outcome of a top-level read dispatched by [`run`].
 enum ReadOutcome {
     /// The read completed (success or error).
-    Done(Result<Read, ReadError>),
+    Done(Result<Read, Error>),
     /// The caller canceled the read (dropped the future in a
     /// `tokio::select!`) and a replacement `Cmd::Read` arrived.
-    Replaced { max_size: usize, reply: oneshot::Sender<Result<Read, ReadError>> },
+    Replaced { max_size: usize, reply: oneshot::Sender<Result<Read, Error>> },
 }
 
 /// Dispatch a read based on current mode.
@@ -437,9 +396,9 @@ async fn do_read(
 /// re-dispatch due to an inline mode switch, or a replacement read
 /// (previous caller canceled via `tokio::select!`).
 enum ReadInner {
-    Done(Result<Read, ReadError>),
+    Done(Result<Read, Error>),
     ModeChanged,
-    Replaced { max_size: usize, reply: oneshot::Sender<Result<Read, ReadError>> },
+    Replaced { max_size: usize, reply: oneshot::Sender<Result<Read, Error>> },
 }
 
 // ── Cooked read ──────────────────────────────────────────────────
@@ -466,7 +425,7 @@ async fn read_cooked(
         // Line too long?
         if state.line_buf.len() > max_size {
             state.line_buf.clear();
-            return ReadInner::Done(Err(ReadError::LineTooLong));
+            return ReadInner::Done(Err(Error::LineTooLong));
         }
 
         // Pull more data or handle an interleaved command.
@@ -477,7 +436,7 @@ async fn read_cooked(
 
             cmd = cmd_rx.recv() => {
                 let Some(cmd) = cmd else {
-                    return ReadInner::Done(Err(ReadError::Disconnected));
+                    return ReadInner::Done(Err(Error::Disconnected));
                 };
                 match handle_inline_cmd(state, network, cmd).await {
                     InlineResult::Continue => {}
@@ -490,7 +449,7 @@ async fn read_cooked(
 
             data = feed_rx.recv() => {
                 let Some(data) = data else {
-                    return ReadInner::Done(Err(ReadError::Disconnected));
+                    return ReadInner::Done(Err(Error::Disconnected));
                 };
                 let echo = process_cooked_chunk(
                     &mut state.line_buf, &data, state.line_ending,
@@ -652,7 +611,7 @@ async fn read_raw(
 
             cmd = cmd_rx.recv() => {
                 let Some(cmd) = cmd else {
-                    return ReadInner::Done(Err(ReadError::Disconnected));
+                    return ReadInner::Done(Err(Error::Disconnected));
                 };
                 match handle_inline_cmd(state, network, cmd).await {
                     InlineResult::Continue => {}
@@ -665,7 +624,7 @@ async fn read_raw(
 
             data = feed_rx.recv() => {
                 let Some(data) = data else {
-                    return ReadInner::Done(Err(ReadError::Disconnected));
+                    return ReadInner::Done(Err(Error::Disconnected));
                 };
                 let n = data.len().min(max_size);
                 if n == data.len() {
@@ -689,7 +648,7 @@ enum InlineResult {
     /// The previous read was canceled and a new one should replace it.
     NewRead {
         max_size: usize,
-        reply: oneshot::Sender<Result<Read, ReadError>>,
+        reply: oneshot::Sender<Result<Read, Error>>,
     },
 }
 
@@ -815,7 +774,7 @@ pub(crate) struct Tty {
 
 impl Tty {
     pub(crate) async fn flush(&self) -> Result<(), Error> {
-        self.writer.flush().await.map_err(map_write_err)
+        self.writer.flush().await
     }
 
     /// A clone of the write half, which reaches this session while
@@ -844,11 +803,11 @@ impl Tty {
     async fn sync_mode(&mut self) -> Result<(), Error> {
         if self.raw != self.tty_raw {
             if self.raw {
-                self.writer.set_echo(None).await.map_err(map_write_err)?;
-                self.writer.set_mode(Mode::Raw).await.map_err(map_write_err)?;
+                self.writer.set_echo(None).await?;
+                self.writer.set_mode(Mode::Raw).await?;
             } else {
-                self.writer.set_mode(Mode::Cooked).await.map_err(map_write_err)?;
-                self.writer.set_echo(self.cooked_echo).await.map_err(map_write_err)?;
+                self.writer.set_mode(Mode::Cooked).await?;
+                self.writer.set_echo(self.cooked_echo).await?;
             }
             self.tty_raw = self.raw;
         }
@@ -866,10 +825,10 @@ impl Tty {
         // partial user input).
         if !self.unread_buf.is_empty() {
             let bytes = Bytes::from(std::mem::take(&mut self.unread_buf));
-            self.reader.unread(bytes).await.map_err(map_write_err)?;
+            self.reader.unread(bytes).await?;
         }
 
-        let result = self.reader.read(MAX_LINE).await.map_err(map_read_err)?;
+        let result = self.reader.read(MAX_LINE).await?;
         match result {
             Read::Line(bytes) => Ok(bytes),
             Read::Raw(_) => Err(Error::WrongMode { asked: Mode::Cooked, answered: Mode::Raw }),
@@ -878,17 +837,17 @@ impl Tty {
 
     pub(crate) async fn send(&mut self, text: &str) -> Result<(), Error> {
         self.sync_mode().await?;
-        self.writer.write_str(text).await.map_err(map_write_err)
+        self.writer.write_str(text).await
     }
 
     pub(crate) async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.sync_mode().await?;
-        self.writer.write_text(Bytes::copy_from_slice(bytes)).await.map_err(map_write_err)
+        self.writer.write_text(Bytes::copy_from_slice(bytes)).await
     }
 
     pub(crate) async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.sync_mode().await?;
-        self.writer.write(Bytes::copy_from_slice(bytes)).await.map_err(map_write_err)
+        self.writer.write(Bytes::copy_from_slice(bytes)).await
     }
 
     pub(crate) async fn read_raw_bytes(&mut self, buf: &mut [u8]) -> Result<usize, Error> {
@@ -904,7 +863,7 @@ impl Tty {
             return Ok(n);
         }
 
-        let result = self.reader.read(buf.len()).await.map_err(map_read_err)?;
+        let result = self.reader.read(buf.len()).await?;
         match result {
             Read::Raw(bytes) => {
                 buf[..bytes.len()].copy_from_slice(&bytes);
@@ -922,19 +881,6 @@ impl Tty {
         let mut combined = bytes.to_vec();
         combined.append(&mut self.unread_buf);
         self.unread_buf = combined;
-    }
-}
-
-fn map_read_err(e: ReadError) -> Error {
-    match e {
-        ReadError::Disconnected => Error::Disconnected,
-        ReadError::LineTooLong => Error::LineTooLong,
-    }
-}
-
-fn map_write_err(e: WriteError) -> Error {
-    match e {
-        WriteError::Disconnected => Error::Disconnected,
     }
 }
 

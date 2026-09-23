@@ -121,35 +121,23 @@ impl Disposition {
 }
 
 /// Errors that can occur while parsing a proposal line.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum ProposalError {
     /// The format prefix is not `FA` or `FB`.
+    #[error("invalid proposal format: {0}")]
     InvalidFormat(String),
     /// A required field is missing or cannot be parsed.
+    #[error("missing field: {0}")]
     MissingField(String),
     /// The message type character is not `P`, `B`, or `T`.
+    #[error("invalid message type: {0}")]
     InvalidType(char),
     /// The `F>` trailer does not cancel the sum of the proposal lines.
+    #[error("proposal checksum mismatch: lines sum to {sum:02X}, trailer {trailer:02X}")]
     ChecksumMismatch { sum: u8, trailer: u8 },
     /// The `F>` trailer is not a hex byte.
+    #[error("unreadable proposal checksum: {0}")]
     BadChecksum(String),
-}
-
-impl std::fmt::Display for ProposalError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ProposalError::InvalidFormat(s) => write!(f, "invalid proposal format: {s}"),
-            ProposalError::MissingField(s) => write!(f, "missing field: {s}"),
-            ProposalError::InvalidType(c) => write!(f, "invalid message type: {c}"),
-            ProposalError::ChecksumMismatch { sum, trailer } => {
-                write!(
-                    f,
-                    "proposal checksum mismatch: lines sum to {sum:02X}, trailer {trailer:02X}"
-                )
-            }
-            ProposalError::BadChecksum(s) => write!(f, "unreadable proposal checksum: {s}"),
-        }
-    }
 }
 
 /// The running sum over a proposal batch, as LinBPQ keeps it: every
@@ -185,8 +173,6 @@ impl Checksum {
         }
     }
 }
-
-impl std::error::Error for ProposalError {}
 
 /// Parse a proposal line into a [`Proposal`].
 ///

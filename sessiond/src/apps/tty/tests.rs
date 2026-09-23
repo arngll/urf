@@ -236,7 +236,7 @@ async fn line_too_long() {
     feed_tx.send(Bytes::from_static(b"this line is way too long")).await.unwrap();
     let result = reader.read(10).await;
 
-    assert!(matches!(result, Err(ReadError::LineTooLong)));
+    assert!(matches!(result, Err(Error::LineTooLong)));
 }
 
 #[tokio::test]
