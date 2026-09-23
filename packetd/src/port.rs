@@ -168,6 +168,12 @@ impl Name {
     pub(crate) fn shared(&self) -> Arc<str> {
         Arc::clone(&self.0)
     }
+
+    /// The name a port not in the table goes by: its number is all
+    /// that is known of it.
+    pub(crate) fn of_unknown(id: Id) -> Self {
+        Self::from(format!("port-{id}"))
+    }
 }
 
 /// The port's typed face to upper layers.

@@ -141,8 +141,11 @@ fn publish_frame(
     } else {
         Direction::Rcvd
     };
-    let port = switch.port_name(frame.port);
-    if let Some(trace) = trace_of(&frame.raw, port.clone(), direction, frame.at_unix_ms) {
+    let Some(port) = switch.port_name(frame.port) else {
+        tracing::debug!(port = %frame.port, "a frame on a port that is gone is not published");
+        return;
+    };
+    if let Some(trace) = trace_of(&frame.raw, port.to_string(), direction, frame.at_unix_ms) {
         let json = serde_json::to_vec(&trace).unwrap_or_default();
         publish(client, &trace_topic(node, direction, &port), json);
     }

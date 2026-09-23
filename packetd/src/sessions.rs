@@ -427,6 +427,15 @@ fn ham_of(address: Option<&usession::HamAddress>, field: &str) -> Result<HamAddr
 }
 
 /// A datagram heard, as the wire has it.
+/// The port `id` names on the wire: its name, or its number for one
+/// the switch no longer offers.
+fn wire_port(switch: &switch::Handle, id: port::Id) -> String {
+    switch
+        .port_name(id)
+        .unwrap_or_else(|| port::Name::of_unknown(id))
+        .to_string()
+}
+
 fn wire_message(switch: &switch::Handle, d: crate::datagram::Datagram) -> Message {
     let addressing = match d.addressing {
         crate::datagram::Addressing::Ax25 { src, dst, via, pid } => {
@@ -458,7 +467,7 @@ fn wire_message(switch: &switch::Handle, d: crate::datagram::Datagram) -> Messag
         }
     };
     Message {
-        port: switch.port_name(d.port),
+        port: wire_port(switch, d.port),
         addressing: Some(addressing),
         payload: d.payload.to_vec(),
         at_unix_ms: d.at_unix_ms,
@@ -470,7 +479,7 @@ fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> usession
     let event = match event {
         crate::monitor::Event::Frame(f) => {
             usession::event::Event::Frame(usession::MonitoredFrame {
-                port: switch.port_name(f.port),
+                port: wire_port(switch, f.port),
                 src: f.src.map(wire_station),
                 dst: f.dst.map(wire_station),
                 via: f.via.iter().copied().map(wire_station).collect(),
@@ -482,7 +491,7 @@ fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> usession
         }
         crate::monitor::Event::Heard(h) => usession::event::Event::Heard(usession::Heard {
             station: Some(wire_station(h.station)),
-            port: switch.port_name(h.port),
+            port: wire_port(switch, h.port),
             at_unix_ms: h.at_unix_ms,
             digipeated: h.digipeated,
         }),
@@ -1152,7 +1161,7 @@ impl Sessions for Service {
                     ports: described
                         .ports
                         .iter()
-                        .map(|p| self.switch.port_name(p))
+                        .map(|p| wire_port(&self.switch, p))
                         .collect(),
                     backlog: u32::try_from(described.backlog.get()).unwrap_or(u32::MAX),
                     pending: u32::try_from(e.calls.waiting()).unwrap_or(u32::MAX),
@@ -1167,7 +1176,7 @@ impl Sessions for Service {
                 protocol: wire_protocol(live.ends.protocol) as i32,
                 remote: Some(wire_address(live.ends.remote)),
                 local: Some(wire_address(live.ends.local)),
-                port: live.ends.port.map(|p| self.switch.port_name(p)),
+                port: live.ends.port.map(|p| wire_port(&self.switch, p)),
                 opened_unix_ms: live.opened_unix_ms,
                 inbound: live.inbound,
                 user: live.ends.user.map(wire_station),
@@ -1365,7 +1374,7 @@ impl Sessions for Service {
                         neighbor: Some(wire_station(d.neighbor)),
                         quality: u32::from(d.quality.get()),
                         obsolescence: u32::from(obsolescence),
-                        port: self.switch.port_name(d.port),
+                        port: wire_port(&self.switch, d.port),
                         hops,
                         rtt_ms,
                     }
@@ -1376,7 +1385,7 @@ impl Sessions for Service {
                 .into_iter()
                 .map(|n| usession::Neighbor {
                     station: Some(wire_station(n.station)),
-                    port: self.switch.port_name(n.port),
+                    port: wire_port(&self.switch, n.port),
                     quality: u32::from(n.quality.get()),
                     locked: n.locked,
                 })
@@ -1505,7 +1514,7 @@ impl Service {
             message: Some(usession::from_engine::Message::Established(Established {
                 circuit_id,
                 protocol: wire_protocol(protocol) as i32,
-                port: port.map(|id| self.switch.port_name(id)),
+                port: port.map(|id| wire_port(&self.switch, id)),
                 remote: Some(wire_address(remote)),
                 // What they called, which is what the daemon resolves
                 // the service from.

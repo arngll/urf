@@ -713,14 +713,11 @@ impl Handle {
     ///
     /// The loopback has no `Mac` and is named here, so a session that
     /// arrived over it reports `LOCAL` rather than a port with no name.
-    pub(crate) fn port_name(&self, id: port::Id) -> String {
+    pub(crate) fn port_name(&self, id: port::Id) -> Option<port::Name> {
         if id == port::LOCAL {
-            return port::LOCAL_NAME.to_owned();
+            return Some(port::Name::from(port::LOCAL_NAME));
         }
-        self.shared
-            .ports
-            .get(&id)
-            .map_or_else(String::new, |mac| mac.name().to_string())
+        self.shared.ports.get(&id).map(|mac| mac.name().clone())
     }
 
     /// The port a name stands for, of those this engine offers.
@@ -1648,7 +1645,7 @@ impl LinkThreads {
             served,
         } = born;
         let port_name = mgmt.ports.get(&port_id).map_or_else(
-            || crate::port::Name::from(format!("port-{port_id}")),
+            || crate::port::Name::of_unknown(port_id),
             |m| m.name().clone(),
         );
         let switch = mgmt.link_handle(tx);
