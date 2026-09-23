@@ -23,6 +23,7 @@ protocol = { path = "protocol" }
 usession = { path = "../usession" }
 async-stream = "0.3"
 tokio-stream = { version = "0.1", features = ["sync", "net"] }
+tokio-util = { version = "0.7", features = ["codec"] }
 tonic = { version = "0.12", features = ["tls"] }
 tonic-health = "0.12"
 hyper-util = { version = "0.1", features = ["tokio"] }

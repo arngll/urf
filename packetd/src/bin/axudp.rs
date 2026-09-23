@@ -41,7 +41,7 @@
 // That is tonic's shape, not ours, and every handler here returns one.
 #![allow(clippy::result_large_err)]
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -50,10 +50,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use clap::Parser;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{broadcast, mpsc};
 use tokio_stream::{Stream, StreamExt};
+use tokio_util::codec::{Decoder, Encoder, FramedRead};
 use tonic::{Request, Response, Status};
 
 pub mod modem {
@@ -125,25 +126,34 @@ fn on_stream(frame: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Frames read off a TCP stream, which arrives in pieces.
-#[derive(Default)]
-struct Unstream {
-    pending: Vec<u8>,
-}
+/// LinBPQ's AX/TCP framing: a datagram, KISS-escaped, between FENDs.
+/// Decoding takes each FEND-delimited piece as it completes and hands
+/// on the frames whose trailer agrees; a keepalive or a corrupt frame
+/// between FENDs is skipped, and what follows the last FEND waits
+/// for more.
+struct Kiss;
 
-impl Unstream {
-    /// The frames `bytes` completes, each whose trailer agrees; what
-    /// follows the last FEND waits for more.
-    fn frames(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
-        self.pending.extend_from_slice(bytes);
-        let mut frames = Vec::new();
-        while let Some(end) = self.pending.iter().position(|&b| b == FEND) {
-            let between: Vec<u8> = self.pending.drain(..=end).collect();
+impl Decoder for Kiss {
+    type Item = Vec<u8>;
+    type Error = std::io::Error;
+
+    fn decode(&mut self, src: &mut BytesMut) -> Result<Option<Vec<u8>>, std::io::Error> {
+        while let Some(end) = src.iter().position(|&b| b == FEND) {
+            let between = src.split_to(end + 1);
             if let Some(frame) = frame_in(&unescaped(&between[..end])) {
-                frames.push(frame.to_vec());
+                return Ok(Some(frame.to_vec()));
             }
         }
-        frames
+        Ok(None)
+    }
+}
+
+impl Encoder<&[u8]> for Kiss {
+    type Error = std::io::Error;
+
+    fn encode(&mut self, frame: &[u8], dst: &mut BytesMut) -> Result<(), std::io::Error> {
+        dst.extend_from_slice(&on_stream(frame));
+        Ok(())
     }
 }
 
@@ -389,18 +399,15 @@ async fn stream(
         while outbox.try_recv().is_ok() {}
         tracing::info!(channel = %name, "connected");
         connected.store(true, Ordering::SeqCst);
-        let (mut reader, mut writer) = stream.into_split();
-        let mut unstream = Unstream::default();
-        let mut buf = vec![0u8; 4096];
+        let (reader, mut writer) = stream.into_split();
+        let mut frames = FramedRead::new(reader, Kiss);
         loop {
             tokio::select! {
-                read = reader.read(&mut buf) => match read {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        for frame in unstream.frames(&buf[..n]) {
-                            let _ = received.send(heard(&name, &frame));
-                        }
+                frame = frames.next() => match frame {
+                    Some(Ok(frame)) => {
+                        let _ = received.send(heard(&name, &frame));
                     }
+                    Some(Err(_)) | None => break,
                 },
                 out = outbox.recv() => match out {
                     Some(bytes) => {
@@ -620,17 +627,31 @@ mod tests {
         let corrupt = b"\xc0123456780\x6e\x90\xc0";
         let stream: Vec<u8> = [&good[..], &corrupt[..], &good[..]].concat();
         for piece in [1, 2, 5, stream.len()] {
-            let mut unstream = Unstream::default();
-            let frames: Vec<Vec<u8>> = stream
-                .chunks(piece)
-                .flat_map(|chunk| unstream.frames(chunk))
-                .collect();
+            let mut kiss = Kiss;
+            let mut buf = BytesMut::new();
+            let mut frames = Vec::new();
+            for chunk in stream.chunks(piece) {
+                buf.extend_from_slice(chunk);
+                while let Some(frame) = kiss.decode(&mut buf).unwrap() {
+                    frames.push(frame);
+                }
+            }
             assert_eq!(
                 frames,
                 vec![b"123456789".to_vec(), b"123456789".to_vec()],
                 "in pieces of {piece}; the corrupt one is dropped"
             );
+            assert!(buf.is_empty(), "nothing waits after the last FEND");
         }
+    }
+
+    #[test]
+    fn the_codec_writes_what_it_reads() {
+        let mut out = BytesMut::new();
+        Kiss.encode(b"123456789", &mut out).unwrap();
+        assert_eq!(&out[..], b"\xc0123456789\x6e\x90\xc0");
+        assert_eq!(Kiss.decode(&mut out).unwrap(), Some(b"123456789".to_vec()));
+        assert_eq!(Kiss.decode(&mut out).unwrap(), None);
     }
 
     #[tokio::test]
