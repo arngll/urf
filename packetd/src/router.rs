@@ -1194,24 +1194,20 @@ mod tests {
         crossbeam_channel::Receiver<Bytes>,
     ) {
         let (tx, rx) = crossbeam_channel::unbounded();
-        let mac = std::sync::Arc::new(port::Mac::new(
-            name.into(),
-            "tw".into(),
-            "2m".into(),
-            station::Id::try_from("NJ7P-1").expect("a station"),
-            std::vec![],
-            std::vec![],
-            None,
-            protocol::ax25::state::NegotiatedParams::from(protocol::ax25::state::Configured {
-                max_info_len: std::num::NonZeroU16::new(max_info_len)
-                    .expect("a frame holds something"),
-                ..Default::default()
-            }),
-            std::num::NonZeroU32::new(1200).unwrap(),
-            Some(Duration::from_secs(600)),
-            BTreeMap::new(),
-            tx,
-        ));
+        let mac = std::sync::Arc::new(
+            port::Mac::for_tests(
+                name,
+                station::Id::try_from("NJ7P-1").expect("a station"),
+                tx,
+            )
+            .with_params(protocol::ax25::state::NegotiatedParams::from(
+                protocol::ax25::state::Configured {
+                    max_info_len: std::num::NonZeroU16::new(max_info_len)
+                        .expect("a frame holds something"),
+                    ..Default::default()
+                },
+            )),
+        );
         (mac, rx)
     }
 

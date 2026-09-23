@@ -26,7 +26,6 @@ async fn served(service: Service) -> String {
 use protocol::ax25::frame::{
     ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };
-use protocol::ax25::state::NegotiatedParams;
 use protocol::hamaddr::HamAddr;
 
 use usession::sessions_client::SessionsClient;
@@ -114,20 +113,9 @@ fn test_mac_of(call: &str, tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Ma
 }
 
 fn bare_mac_of(call: &str, tx: crossbeam_channel::Sender<Bytes>) -> port::Mac {
-    port::Mac::new(
-        "vhf".into(),
-        "tw".into(),
-        "2m".into(),
-        id(call),
-        vec![HamAddr::try_from_callsign(call).unwrap()],
-        vec![id("RELAY")],
-        None,
-        NegotiatedParams::v2_0_defaults(),
-        std::num::NonZeroU32::new(1200).unwrap(),
-        Some(Duration::from_secs(600)),
-        Map::new(),
-        tx,
-    )
+    port::Mac::for_tests("vhf", id(call), tx)
+        .with_hamaddrs(vec![HamAddr::try_from_callsign(call).unwrap()])
+        .with_digipeat(vec![id("RELAY")], None)
 }
 
 /// A running engine: a switch with one port, its management thread,

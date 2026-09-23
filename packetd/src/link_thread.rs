@@ -1497,20 +1497,10 @@ mod tests {
 
     /// Build a test Mac with a "vhf" port and its transmit channel.
     fn test_mac(tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
-        Arc::new(port::Mac::new(
-            "vhf".into(),
-            "tw".into(),
-            "2m".into(),
-            test_id("NJ7P"),
-            vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
-            vec![],
-            None,
-            NegotiatedParams::v2_0_defaults(),
-            NonZeroU32::new(1200).unwrap(),
-            Some(Duration::from_secs(600)),
-            BTreeMap::new(),
-            tx,
-        ))
+        Arc::new(
+            port::Mac::for_tests("vhf", test_id("NJ7P"), tx)
+                .with_hamaddrs(vec![HamAddr::try_from_callsign("NJ7P").unwrap()]),
+        )
     }
 
     fn test_link_params() -> LinkParams {

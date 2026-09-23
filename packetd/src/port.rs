@@ -236,36 +236,28 @@ impl Mac {
         })
     }
 
-    /// Construct a Mac with explicit fields (for tests).
+    /// A Mac on modem `tw`, channel `2m`, at 1200 baud with a 600 s
+    /// kill timeout and v2.0 defaults, for tests; what a test varies
+    /// it sets with the `with_` methods.
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(
-        name: String,
-        modem: String,
-        channel: String,
+    pub(crate) fn for_tests(
+        name: &str,
         local_id: station::Id,
-        hamaddrs: Vec<HamAddr>,
-        digipeat_ids: Vec<station::Id>,
-        digipeat_to: Option<Id>,
-        default_params: NegotiatedParams,
-        baud_rate: NonZeroU32,
-        kill_timeout: Option<Duration>,
-        peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
         tx: crossbeam_channel::Sender<Bytes>,
     ) -> Self {
         Self {
             name: name.into(),
-            modem,
-            channel,
+            modem: "tw".into(),
+            channel: "2m".into(),
             local_id,
-            hamaddrs,
-            digipeat_ids,
-            digipeat_to,
-            default_params,
-            baud_rate,
-            kill_timeout,
+            hamaddrs: Vec::new(),
+            digipeat_ids: Vec::new(),
+            digipeat_to: None,
+            default_params: NegotiatedParams::v2_0_defaults(),
+            baud_rate: NonZeroU32::new(1200).unwrap(),
+            kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
-            peer_versions,
+            peer_versions: BTreeMap::new(),
             tx,
             dcd: std::sync::atomic::AtomicBool::new(false),
             beacons: crate::beacon::Beacons::new(&PortArngll::default(), Instant::now()),
@@ -273,6 +265,40 @@ impl Mac {
             dama_slave: false,
             security: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_hamaddrs(mut self, hamaddrs: Vec<HamAddr>) -> Self {
+        self.hamaddrs = hamaddrs;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_digipeat(mut self, ids: Vec<station::Id>, to: Option<Id>) -> Self {
+        self.digipeat_ids = ids;
+        self.digipeat_to = to;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_params(mut self, params: NegotiatedParams) -> Self {
+        self.default_params = params;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_kill_timeout(mut self, kill_timeout: Option<Duration>) -> Self {
+        self.kill_timeout = kill_timeout;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_peer_versions(
+        mut self,
+        peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
+    ) -> Self {
+        self.peer_versions = peer_versions;
+        self
     }
 
     /// The same Mac, doing ARNGLL as `arngll` says (for tests).
@@ -953,23 +979,13 @@ mod tests {
 
     fn test_mac() -> (Mac, crossbeam_channel::Receiver<Bytes>) {
         let (tx, rx) = crossbeam_channel::unbounded();
-        let mac = Mac::new(
-            "vhf".into(),
-            "tw".into(),
-            "2m".into(),
-            test_id("VK3XX-1"),
-            vec![ham("VK3XX")],
-            vec![test_id("RELAY")],
-            None,
-            NegotiatedParams::from(protocol::ax25::state::Configured {
+        let mac = Mac::for_tests("vhf", test_id("VK3XX-1"), tx)
+            .with_hamaddrs(vec![ham("VK3XX")])
+            .with_digipeat(vec![test_id("RELAY")], None)
+            .with_params(NegotiatedParams::from(protocol::ax25::state::Configured {
                 window_size: WindowSize::new(7, Modulus::Mod8).unwrap(),
                 ..Default::default()
-            }),
-            NonZeroU32::new(1200).unwrap(),
-            Some(Duration::from_secs(600)),
-            BTreeMap::new(),
-            tx,
-        );
+            }));
         (mac, rx)
     }
 
@@ -1018,23 +1034,12 @@ mod tests {
     #[test]
     fn mac_transmit_full_channel_does_not_panic() {
         let (tx, _rx) = crossbeam_channel::bounded(0); // zero-capacity
-        let mac = Mac::new(
-            "full".into(),
-            "tw".into(),
-            "2m".into(),
-            test_id("VK3XX"),
-            vec![],
-            vec![],
-            None,
-            NegotiatedParams::from(protocol::ax25::state::Configured {
+        let mac = Mac::for_tests("full", test_id("VK3XX"), tx)
+            .with_params(NegotiatedParams::from(protocol::ax25::state::Configured {
                 window_size: WindowSize::new(7, Modulus::Mod8).unwrap(),
                 ..Default::default()
-            }),
-            NonZeroU32::new(1200).unwrap(),
-            None,
-            BTreeMap::new(),
-            tx,
-        );
+            }))
+            .with_kill_timeout(None);
         // Should log a warning, not panic.
         mac.transmit(Bytes::from_static(b"dropped"));
     }

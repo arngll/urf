@@ -1546,7 +1546,18 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
                 origin,
                 served,
             } => {
-                threads.spawn(&mgmt, &tx, key, port, inbox, link_params, origin, served);
+                threads.spawn(
+                    &mgmt,
+                    &tx,
+                    Born {
+                        key,
+                        port,
+                        inbox,
+                        link_params,
+                        origin,
+                        served,
+                    },
+                );
             }
             Command::LinkDown { key } => {
                 mgmt.remove_link(&key);
@@ -1572,6 +1583,17 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
     threads.drain(&rx);
 }
 
+/// A link as management is told to build it: what [`Command::NewLink`]
+/// names.
+struct Born {
+    key: LinkKey,
+    port: port::Id,
+    inbox: Inbox,
+    link_params: LinkParams,
+    origin: Origin,
+    served: Served,
+}
+
 /// The link threads management has spawned, by link, with the port
 /// each serves.
 #[derive(Default)]
@@ -1580,18 +1602,15 @@ struct LinkThreads(BTreeMap<LinkKey, (crate::port::Name, std::thread::JoinHandle
 impl LinkThreads {
     /// Spawn the thread for a new link, or take the link back out of
     /// the table when the thread cannot be built.
-    #[allow(clippy::too_many_arguments)]
-    fn spawn(
-        &mut self,
-        mgmt: &Arc<Shared>,
-        tx: &Sender<Command>,
-        key: LinkKey,
-        port_id: port::Id,
-        inbox: Inbox,
-        link_params: LinkParams,
-        origin: Origin,
-        served: Served,
-    ) {
+    fn spawn(&mut self, mgmt: &Arc<Shared>, tx: &Sender<Command>, born: Born) {
+        let Born {
+            key,
+            port: port_id,
+            inbox,
+            link_params,
+            origin,
+            served,
+        } = born;
         let port_name = mgmt
             .ports
             .get(&port_id)
@@ -1711,7 +1730,6 @@ mod tests {
     use protocol::ax25::Final;
     use protocol::ax25::Frame;
     use protocol::ax25::Modulus;
-    use protocol::ax25::state::NegotiatedParams;
     use protocol::hamaddr::HamAddr;
     use std::time::Duration;
 
@@ -1749,20 +1767,10 @@ mod tests {
 
     /// Build a Mac for test use with a port name and its transmit channel.
     fn test_mac(name: &str, tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
-        Arc::new(port::Mac::new(
-            name.into(),
-            "tw".into(),
-            "2m".into(),
-            test_id("NJ7P"),
-            vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
-            vec![],
-            None,
-            NegotiatedParams::v2_0_defaults(),
-            NonZeroU32::new(1200).unwrap(),
-            Some(Duration::from_secs(600)),
-            BTreeMap::new(),
-            tx,
-        ))
+        Arc::new(
+            port::Mac::for_tests(name, test_id("NJ7P"), tx)
+                .with_hamaddrs(vec![HamAddr::try_from_callsign("NJ7P").unwrap()]),
+        )
     }
 
     /// Helper: build a Handle with the given port names and a
@@ -2329,20 +2337,11 @@ mod tests {
         digipeat_to: Option<port::Id>,
         tx: crossbeam_channel::Sender<Bytes>,
     ) -> Arc<port::Mac> {
-        Arc::new(port::Mac::new(
-            name.into(),
-            "tw".into(),
-            "2m".into(),
-            test_id(local),
-            vec![HamAddr::try_from_callsign(local).unwrap()],
-            aliases.iter().map(|a| test_id(a)).collect(),
-            digipeat_to,
-            NegotiatedParams::v2_0_defaults(),
-            NonZeroU32::new(1200).unwrap(),
-            Some(Duration::from_secs(600)),
-            BTreeMap::new(),
-            tx,
-        ))
+        Arc::new(
+            port::Mac::for_tests(name, test_id(local), tx)
+                .with_hamaddrs(vec![HamAddr::try_from_callsign(local).unwrap()])
+                .with_digipeat(aliases.iter().map(|a| test_id(a)).collect(), digipeat_to),
+        )
     }
 
     fn test_handle_with_digipeat(
@@ -2375,20 +2374,11 @@ mod tests {
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let mut overrides = BTreeMap::new();
         overrides.insert(test_id(peer), protocol::ax25::Version::V20);
-        let mac = Arc::new(port::Mac::new(
-            "vhf".into(),
-            "tw".into(),
-            "2m".into(),
-            test_id(local),
-            vec![HamAddr::try_from_callsign(local).unwrap()],
-            vec![],
-            None,
-            NegotiatedParams::v2_0_defaults(),
-            NonZeroU32::new(1200).unwrap(),
-            Some(Duration::from_secs(600)),
-            overrides,
-            port_tx,
-        ));
+        let mac = Arc::new(
+            port::Mac::for_tests("vhf", test_id(local), port_tx)
+                .with_hamaddrs(vec![HamAddr::try_from_callsign(local).unwrap()])
+                .with_peer_versions(overrides),
+        );
         let mut ports = BTreeMap::new();
         ports.insert(VHF, mac);
         let handle = Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
