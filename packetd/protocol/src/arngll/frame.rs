@@ -118,6 +118,21 @@ impl FrameType {
 // Security header
 // ---------------------------------------------------------------------------
 
+/// The security control field `SCF`: bits 0-2 reserved, the key
+/// identifier mode in bits 3-4, the MIC length in bits 5-6, and
+/// whether the payload is encrypted in bit 7.
+#[bitfield(u8)]
+#[derive(PartialEq, Eq)]
+pub(crate) struct Scf {
+    #[bits(3)]
+    __: u8,
+    #[bits(2)]
+    pub kim: u8,
+    #[bits(2)]
+    pub mic_len: u8,
+    pub encrypted: bool,
+}
+
 /// How long a secured frame's message integrity code is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -248,7 +263,11 @@ impl Security {
             KeyId::Pair => 0,
             KeyId::Index(_) => 1,
         };
-        u8::from(self.encrypted) << 7 | (self.mic.len as u8) << 5 | kim << 3
+        Scf::new()
+            .with_encrypted(self.encrypted)
+            .with_mic_len(self.mic.len as u8)
+            .with_kim(kim)
+            .into_bits()
     }
 }
 
@@ -592,20 +611,20 @@ impl Mic {
 /// A secured frame's `SECINFO`, and its MIC off the end of what
 /// follows: the security, and the payload between.
 fn security<'a>(input: &mut Input<'a>) -> Result<(Security, &'a [u8]), Error> {
-    let (scf, counter) = (binary::u8, binary::be_u32).parse_next(input)?;
-    let key = match (scf >> 3) & 0b11 {
+    let (scf, counter) = (binary::u8.map(Scf::from_bits), binary::be_u32).parse_next(input)?;
+    let key = match scf.kim() {
         0 => KeyId::Pair,
         1 => KeyId::Index(binary::u8.parse_next(input)?),
         kim => return Err(Error::ReservedKeyMode(kim)),
     };
-    let len = MicLen::from_bits(scf >> 5);
+    let len = MicLen::from_bits(scf.mic_len());
     let remaining = token::rest_len.parse_next(input)?;
     let Some(payload_len) = remaining.checked_sub(len.octets()) else {
         return Err(Error::TooShort(wire::whole(input)));
     };
     let (payload, mic) = (token::take(payload_len), Mic::parser(len)).parse_next(input)?;
     let security = Security {
-        encrypted: scf & 0x80 != 0,
+        encrypted: scf.encrypted(),
         key,
         counter,
         mic,
