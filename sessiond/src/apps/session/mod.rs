@@ -373,6 +373,11 @@ impl State {
         self.idle_limit().saturating_sub(self.last_activity.elapsed())
     }
 
+    /// When the idle timeout falls due, as a mode's select waits for it.
+    pub(crate) fn idle_deadline(&self) -> tokio::time::Instant {
+        tokio::time::Instant::now() + self.remaining_idle_time()
+    }
+
     /// Check if the session has exceeded its idle timeout.
     #[cfg(test)]
     pub(crate) fn idle_timeout(&self) -> bool {

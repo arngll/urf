@@ -840,6 +840,12 @@ impl Tty {
         self.writer.write_str(text).await
     }
 
+    /// Tell the caller the session timed out; a caller already gone is
+    /// not told twice.
+    pub(crate) async fn timed_out(&mut self) {
+        let _ = self.send("Timeout\n").await;
+    }
+
     pub(crate) async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.sync_mode().await?;
         self.writer.write_text(Bytes::copy_from_slice(bytes)).await

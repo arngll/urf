@@ -61,7 +61,7 @@ impl GatewayMode {
     /// timeout.  Returns the mode transition when the relay ends.
     async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
         loop {
-            let idle_deadline = tokio::time::Instant::now() + state.remaining_idle_time();
+            let idle_deadline = state.idle_deadline();
             tokio::select! {
                 line = tty.read_line() => {
                     match line {
@@ -128,7 +128,7 @@ impl GatewayMode {
 
                 () = tokio::time::sleep_until(idle_deadline) => {
                     self.circuit.disconnect();
-                    let _ = tty.send("Timeout\n").await;
+                    tty.timed_out().await;
                     log::debug!("gateway relay: idle timeout → Node");
                     return Some(Next::Node);
                 }

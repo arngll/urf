@@ -40,7 +40,7 @@ impl ConversMode {
 
     async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
         loop {
-            let idle_deadline = tokio::time::Instant::now() + state.remaining_idle_time();
+            let idle_deadline = state.idle_deadline();
             tokio::select! {
                 line = tty.read_line() => {
                     let Ok(line) = line else { return None };
@@ -63,7 +63,7 @@ impl ConversMode {
                 }
 
                 () = tokio::time::sleep_until(idle_deadline) => {
-                    let _ = tty.send("Timeout\n").await;
+                    tty.timed_out().await;
                     return Some(Next::Node);
                 }
             }

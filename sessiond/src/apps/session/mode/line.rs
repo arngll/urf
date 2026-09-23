@@ -94,7 +94,7 @@ impl<U: LineUi> LineMode<U> {
         tty: &mut Tty,
         state: &mut State,
     ) -> Result<String, Option<Next>> {
-        let deadline = tokio::time::Instant::now() + state.remaining_idle_time();
+        let deadline = state.idle_deadline();
         loop {
             let got = tokio::select! {
                 line = tty.read_line() => match line {
@@ -119,7 +119,7 @@ impl<U: LineUi> LineMode<U> {
                     }
                 }
                 Got::Idle => {
-                    let _ = tty.send("Timeout\n").await;
+                    tty.timed_out().await;
                     log::debug!("line mode: idle timeout");
                     return Err(None);
                 }
