@@ -44,8 +44,6 @@ pub(crate) enum Response {
     /// Request the caller to retrieve a message's headers and the
     /// first `lines` lines of its body (RFC 1939 section 7, TOP).
     RetrieveTop { id: message::Id, lines: usize },
-    /// Mark a message for deletion.
-    DeleteMessage(message::Id),
     /// Close the connection.
     Close,
 }
@@ -83,8 +81,8 @@ impl Session {
     }
 
     /// Called when a client connects. Returns the greeting.
-    pub(crate) fn on_connect(&mut self) -> Vec<Response> {
-        vec![Response::Reply(format!("+OK {} noded POP3 server ready", self.node_id))]
+    pub(crate) fn on_connect(&mut self) -> String {
+        format!("+OK {} noded POP3 server ready", self.node_id)
     }
 
     /// Process one line of input from the client.
@@ -143,19 +141,19 @@ impl Session {
 
     /// Confirm or reject authentication after FetchMailbox: the
     /// operator's maildrop, or nothing.
-    pub(crate) fn confirm_auth(&mut self, mailbox: Option<Vec<MailboxEntry>>) -> Vec<Response> {
+    pub(crate) fn confirm_auth(&mut self, mailbox: Option<Vec<MailboxEntry>>) -> String {
         let State::UserGiven(call) = &self.state else {
-            return Vec::new();
+            return String::new();
         };
         if let Some(entries) = mailbox {
             self.state = State::Transaction { call: call.clone() };
             self.mailbox = entries;
             let count = self.active_count();
             let size = self.active_size();
-            vec![Response::Reply(format!("+OK Maildrop has {count} messages ({size} octets)"))]
+            format!("+OK Maildrop has {count} messages ({size} octets)")
         } else {
             self.state = State::Authorization;
-            vec![Response::Reply("-ERR Authentication failed".into())]
+            "-ERR Authentication failed".into()
         }
     }
 
@@ -245,10 +243,7 @@ impl Session {
                 return vec![Response::Reply("-ERR Message already deleted".into())];
             }
             self.deleted.push(msg_id);
-            return vec![
-                Response::Reply(format!("+OK Message {seq} deleted")),
-                Response::DeleteMessage(msg_id),
-            ];
+            return vec![Response::Reply(format!("+OK Message {seq} deleted"))];
         }
         vec![Response::Reply("-ERR No such message".into())]
     }
@@ -337,154 +332,128 @@ async fn handle_pop3_connection<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut session = Session::new(&node_id.to_string());
+    let mut conn = Connection {
+        framed: Framed::new(stream, LinesCodec::new_with_max_length(4096)),
+        session: Session::new(&node_id.to_string()),
+        auth,
+        node_id,
+        messages,
+    };
+    let greeting = conn.session.on_connect();
+    conn.line(&greeting).await?;
 
-    // Send greeting
-    let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(4096));
-    let actions = session.on_connect();
-    send_pop3_replies(framed.get_mut(), &actions).await?;
-
-    while let Some(result) = framed.next().await {
+    while let Some(result) = conn.framed.next().await {
         let line = result?;
-
-        let actions = session.process_line(&line);
-
-        for action in &actions {
+        for action in conn.session.process_line(&line) {
             match action {
-                Response::Reply(text) => {
-                    framed.get_mut().write_all(format!("{text}\r\n").as_bytes()).await?;
-                }
+                Response::Reply(text) => conn.line(&text).await?,
                 Response::MultiLine(lines) => {
-                    for ml in lines {
-                        framed.get_mut().write_all(format!("{ml}\r\n").as_bytes()).await?;
+                    for ml in &lines {
+                        conn.line(ml).await?;
                     }
                 }
                 Response::FetchMailbox { call, password } => {
-                    let operator = crate::types::station::Callsign::new(call).ok();
-                    let authenticated = match &operator {
-                        None => false,
-                        Some(operator) => matches!(
-                            auth.verify_password(operator, password).await,
-                            crate::identity::Verified::Authenticated { .. }
-                        ),
-                    };
-
-                    let Some(operator) = operator.filter(|_| authenticated) else {
-                        log::info!("POP3: auth failed for {call}");
-                        let fail_actions = session.confirm_auth(None);
-                        send_pop3_replies(framed.get_mut(), &fail_actions).await?;
-                        continue;
-                    };
-
-                    log::info!("POP3: auth success for {call}");
-                    let entries = match messages.list_for_user(&operator, message::Id(0), 1000) {
-                        Ok(headers) => headers
-                            .iter()
-                            .zip(1..)
-                            .map(|(h, seq)| MailboxEntry { seq, msg_id: h.id, size: h.body_length })
-                            .collect(),
-                        Err(e) => {
-                            log::error!("POP3 store error: {e}");
-                            framed.get_mut().write_all(b"-ERR [SYS/TEMP] Server error\r\n").await?;
-                            continue;
-                        }
-                    };
-                    let auth_actions = session.confirm_auth(Some(entries));
-                    send_pop3_replies(framed.get_mut(), &auth_actions).await?;
+                    conn.login(&call, &password).await?;
                 }
-                Response::RetrieveMessage(msg_id) => {
-                    log::debug!("POP3: RETR message {msg_id}");
-                    retrieve(framed.get_mut(), messages, node_id, *msg_id, None).await?;
-                }
-                Response::RetrieveTop { id, lines } => {
-                    log::debug!("POP3: TOP message {id} {lines}");
-                    retrieve(framed.get_mut(), messages, node_id, *id, Some(*lines)).await?;
-                }
-                Response::DeleteMessage(msg_id) => {
-                    log::debug!("POP3: DELE message {msg_id}");
-                    // Deletion is tracked internally by the session;
-                    // actual kill happens on QUIT via MailKillMessages.
-                }
+                Response::RetrieveMessage(id) => conn.retrieve(id, None).await?,
+                Response::RetrieveTop { id, lines } => conn.retrieve(id, Some(lines)).await?,
                 Response::Close => {
-                    // Commit deletions
-                    if !session.deleted().is_empty()
-                        && let Err(e) = messages.kill_by_ids(session.deleted())
-                    {
-                        log::error!("POP3 kill_by_ids: {e}");
-                    }
+                    conn.update();
                     return Ok(());
                 }
             }
         }
     }
-
-    // Client disconnected — commit deletions
-    if !session.deleted().is_empty()
-        && let Err(e) = messages.kill_by_ids(session.deleted())
-    {
-        log::error!("POP3 kill_by_ids: {e}");
-    }
     Ok(())
 }
 
-async fn send_pop3_replies<S>(stream: &mut S, actions: &[Response]) -> Result<(), std::io::Error>
-where
-    S: AsyncWrite + Unpin,
-{
-    for action in actions {
-        match action {
-            Response::Reply(text) => {
-                stream.write_all(format!("{text}\r\n").as_bytes()).await?;
-            }
-            Response::MultiLine(lines) => {
-                for line in lines {
-                    stream.write_all(format!("{line}\r\n").as_bytes()).await?;
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
+struct Connection<'a, S> {
+    framed: Framed<S, LinesCodec>,
+    session: Session,
+    auth: &'a auth::AuthService,
+    node_id: &'a station::Id,
+    messages: &'a crate::store::message::Handle,
 }
 
-/// Write a message as RFC 822 text: all of it, or its headers and the
-/// first `top` lines of its body.
-async fn retrieve<S>(
-    stream: &mut S,
-    messages: &crate::store::message::Handle,
-    node_id: &station::Id,
-    id: message::Id,
-    top: Option<usize>,
-) -> Result<(), std::io::Error>
-where
-    S: AsyncWrite + Unpin,
-{
-    let found = messages.get_header(id).and_then(|header| match header {
-        Some(header) => Ok(Some((header, messages.read_body(id)?))),
-        None => Ok(None),
-    });
-    let (header, body) = match found {
-        Ok(Some(found)) => found,
-        Ok(None) => return stream.write_all(b"-ERR Message not found\r\n").await,
-        Err(e) => {
-            log::error!("POP3 store error: {e}");
-            return stream.write_all(b"-ERR [SYS/TEMP] Server error\r\n").await;
+impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
+    async fn line(&mut self, text: &str) -> Result<(), std::io::Error> {
+        self.framed.get_mut().write_all(format!("{text}\r\n").as_bytes()).await
+    }
+
+    async fn login(&mut self, call: &str, password: &str) -> Result<(), Error> {
+        let operator = station::Callsign::new(call).ok();
+        let accepted = match &operator {
+            None => false,
+            Some(operator) => matches!(
+                self.auth.verify_password(operator, password).await,
+                crate::identity::Verified::Authenticated { .. }
+            ),
+        };
+        let Some(operator) = operator.filter(|_| accepted) else {
+            log::info!("POP3: auth failed for {call}");
+            let refused = self.session.confirm_auth(None);
+            return Ok(self.line(&refused).await?);
+        };
+        log::info!("POP3: auth success for {call}");
+        let entries = match self.messages.list_for_user(&operator, message::Id(0), 1000) {
+            Ok(headers) => headers
+                .iter()
+                .zip(1..)
+                .map(|(h, seq)| MailboxEntry { seq, msg_id: h.id, size: h.body_length })
+                .collect(),
+            Err(e) => {
+                log::error!("POP3 store error: {e}");
+                return Ok(self.line("-ERR [SYS/TEMP] Server error").await?);
+            }
+        };
+        let answer = self.session.confirm_auth(Some(entries));
+        Ok(self.line(&answer).await?)
+    }
+
+    /// Write a message as RFC 822 text: all of it, or its headers and the
+    /// first `top` lines of its body.
+    async fn retrieve(
+        &mut self,
+        id: message::Id,
+        top: Option<usize>,
+    ) -> Result<(), std::io::Error> {
+        let messages = self.messages;
+        let stream = self.framed.get_mut();
+        let found = messages.get_header(id).and_then(|header| match header {
+            Some(header) => Ok(Some((header, messages.read_body(id)?))),
+            None => Ok(None),
+        });
+        let (header, body) = match found {
+            Ok(Some(found)) => found,
+            Ok(None) => return stream.write_all(b"-ERR Message not found\r\n").await,
+            Err(e) => {
+                log::error!("POP3 store error: {e}");
+                return stream.write_all(b"-ERR [SYS/TEMP] Server error\r\n").await;
+            }
+        };
+        let headers = crate::mail::rfc822::headers(&header, self.node_id);
+        let full = format!("{headers}\r\n{body}");
+        let text: String = match top {
+            None => {
+                stream.write_all(format!("+OK {} octets\r\n", full.len()).as_bytes()).await?;
+                full
+            }
+            Some(lines) => {
+                stream.write_all(b"+OK\r\n").await?;
+                let body: Vec<&str> = body.lines().take(lines).collect();
+                format!("{headers}\r\n{}", body.join("\r\n"))
+            }
+        };
+        crate::mail::wire::write_dot_stuffed(stream, &text).await
+    }
+
+    fn update(&self) {
+        if !self.session.deleted().is_empty()
+            && let Err(e) = self.messages.kill_by_ids(self.session.deleted())
+        {
+            log::error!("POP3 kill_by_ids: {e}");
         }
-    };
-    let headers = crate::mail::rfc822::headers(&header, node_id);
-    let full = format!("{headers}\r\n{body}");
-    let text: String = match top {
-        None => {
-            stream.write_all(format!("+OK {} octets\r\n", full.len()).as_bytes()).await?;
-            full
-        }
-        Some(lines) => {
-            stream.write_all(b"+OK\r\n").await?;
-            let body: Vec<&str> = body.lines().take(lines).collect();
-            format!("{headers}\r\n{}", body.join("\r\n"))
-        }
-    };
-    crate::mail::wire::write_dot_stuffed(stream, &text).await
+    }
 }
 
 #[cfg(test)]
@@ -518,7 +487,7 @@ mod tests {
         );
         assert_eq!(
             session.confirm_auth(Some(make_mailbox())),
-            reply("+OK Maildrop has 3 messages (950 octets)")
+            "+OK Maildrop has 3 messages (950 octets)"
         );
         session
     }
@@ -526,7 +495,7 @@ mod tests {
     #[test]
     fn the_greeting_names_the_node() {
         let mut session = Session::new("N7LEM");
-        assert_eq!(session.on_connect(), reply("+OK N7LEM noded POP3 server ready"));
+        assert_eq!(session.on_connect(), "+OK N7LEM noded POP3 server ready");
     }
 
     #[test]
@@ -539,14 +508,14 @@ mod tests {
         );
         assert_eq!(*session.state(), State::UserGiven("N7LEM".into()), "not proved yet");
 
-        assert_eq!(session.confirm_auth(None), reply("-ERR Authentication failed"));
+        assert_eq!(session.confirm_auth(None), "-ERR Authentication failed");
         assert_eq!(*session.state(), State::Authorization);
 
         session.process_line("USER n7lem");
         session.process_line("PASS mypassword");
         assert_eq!(
             session.confirm_auth(Some(Vec::new())),
-            reply("+OK Maildrop has 0 messages (0 octets)")
+            "+OK Maildrop has 0 messages (0 octets)"
         );
         assert_eq!(*session.state(), State::Transaction { call: "N7LEM".into() });
     }
@@ -617,13 +586,7 @@ mod tests {
     #[test]
     fn dele_marks_once_and_quit_commits() {
         let mut session = auth_session();
-        assert_eq!(
-            session.process_line("DELE 2"),
-            vec![
-                Response::Reply("+OK Message 2 deleted".into()),
-                Response::DeleteMessage(message::Id(200)),
-            ]
-        );
+        assert_eq!(session.process_line("DELE 2"), reply("+OK Message 2 deleted"));
         assert_eq!(session.process_line("DELE 2"), reply("-ERR Message already deleted"));
         assert_eq!(session.process_line("DELE 9"), reply("-ERR No such message"));
         session.process_line("DELE 3");
@@ -675,5 +638,63 @@ mod tests {
     fn a_transaction_command_before_a_login_is_unknown() {
         let mut session = connected();
         assert_eq!(session.process_line("STAT"), reply("-ERR Unknown command"));
+    }
+    fn a_station_with_one_message_for_k1abc()
+    -> (crate::apps::test_helpers::TestStation, message::Id) {
+        let (station, _cancel) = crate::apps::test_helpers::spawn_station();
+        let header = crate::test_util::header(
+            0,
+            message::Type::Personal,
+            "N7LEM",
+            "K1ABC",
+            "Test",
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        let id = station.messages.create_message(header, "hello").unwrap();
+        (station, id)
+    }
+
+    #[tokio::test]
+    async fn the_transcript_of_a_login_a_deletion_and_a_quit_and_the_message_is_killed() {
+        let (station, id) = a_station_with_one_message_for_k1abc();
+        station.identity.set_password(&crate::test_util::who("K1ABC"), "hunter2").await.unwrap();
+        let (near, mut far) = tokio::io::duplex(4096);
+        let server = handle_pop3_connection(near, &station.auth, &station.my_id, &station.messages);
+        let client = async move {
+            far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nDELE 1\r\nQUIT\r\n").await.unwrap();
+            let mut heard = Vec::new();
+            tokio::io::AsyncReadExt::read_to_end(&mut far, &mut heard).await.unwrap();
+            String::from_utf8(heard).unwrap()
+        };
+        let (served, heard) = tokio::join!(server, client);
+        served.unwrap();
+        assert_eq!(
+            heard,
+            "+OK N7LEM noded POP3 server ready\r\n\
+             +OK User K1ABC accepted\r\n\
+             +OK Maildrop has 1 messages (5 octets)\r\n\
+             +OK Message 1 deleted\r\n\
+             +OK Goodbye\r\n"
+        );
+        assert!(station.messages.get_header(id).unwrap().unwrap().killed);
+    }
+
+    #[tokio::test]
+    async fn a_deletion_is_forgotten_when_the_client_hangs_up_without_a_quit() {
+        let (station, id) = a_station_with_one_message_for_k1abc();
+        station.identity.set_password(&crate::test_util::who("K1ABC"), "hunter2").await.unwrap();
+        let (near, mut far) = tokio::io::duplex(4096);
+        let server = handle_pop3_connection(near, &station.auth, &station.my_id, &station.messages);
+        let client = async move {
+            far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nDELE 1\r\n").await.unwrap();
+            let mut heard = Vec::new();
+            while !heard.ends_with(b"+OK Message 1 deleted\r\n") {
+                tokio::io::AsyncReadExt::read_buf(&mut far, &mut heard).await.unwrap();
+            }
+            drop(far);
+        };
+        let (served, ()) = tokio::join!(server, client);
+        served.unwrap();
+        assert!(!station.messages.get_header(id).unwrap().unwrap().killed);
     }
 }
