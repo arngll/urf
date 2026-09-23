@@ -5,12 +5,11 @@
 //! tables, and a call goes between them as it does over TCP.
 
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 mod support;
 use support::{
-    ChildGuard, client_at, free_ports, listening, log_dir, serve_circuit, socket_at, spawn,
+    ChildGuard, bins, client_at, free_ports, listening, log_dir, serve_circuit, socket_at, spawn,
     station, tail, wait_for_port, wait_for_socket, write_file,
 };
 
@@ -89,26 +88,21 @@ fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
         None,
     ));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM",
-            "--from",
-            "VK2DOT",
-            "--protocol",
-            "ax25",
-            "--port",
-            "vhf",
-            "--sessions",
-            &b_sessions,
-            "--send",
-            "hello from the caller",
-            "--seconds",
-            "10",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "N7LEM",
+        "--from",
+        "VK2DOT",
+        "--protocol",
+        "ax25",
+        "--port",
+        "vhf",
+        "--sessions",
+        &b_sessions,
+        "--send",
+        "hello from the caller",
+        "--seconds",
+        "10",
+    ]);
     assert!(
         stdout.contains("hello over the socket"),
         "the greeting did not reach the caller:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nA:\n{}\nB:\n{}",

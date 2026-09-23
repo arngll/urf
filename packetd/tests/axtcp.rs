@@ -11,12 +11,11 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 mod support;
 use support::{
-    free_ports, listening, log_dir, say_and_hang_up, spawn, station, tail, wait_for_port,
+    bins, free_ports, listening, log_dir, say_and_hang_up, spawn, station, tail, wait_for_port,
     write_file,
 };
 
@@ -86,24 +85,19 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
     ));
     let server = runtime.spawn(say_and_hang_up(listener, "N7LEM over TCP"));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM",
-            "--from",
-            "VK2DOT",
-            "--protocol",
-            "ax25",
-            "--port",
-            "tcp",
-            "--sessions",
-            &format!("http://127.0.0.1:{b_sessions}"),
-            "--seconds",
-            "30",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "N7LEM",
+        "--from",
+        "VK2DOT",
+        "--protocol",
+        "ax25",
+        "--port",
+        "tcp",
+        "--sessions",
+        &format!("http://127.0.0.1:{b_sessions}"),
+        "--seconds",
+        "30",
+    ]);
     let logs = || {
         format!(
             "axudp A:\n{}\naxudp B:\n{}\nA:\n{}\nB:\n{}",

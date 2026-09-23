@@ -9,11 +9,10 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), datagrams.
 
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 mod support;
-use support::{free_ports, log_dir, plain, spawn, tail, wait_for_port, write_file};
+use support::{bins, free_ports, log_dir, plain, spawn, tail, wait_for_port, write_file};
 
 /// A ukza station on the ether's 2m channel that answers ARNGLL within
 /// a second and gives up after two more tries.
@@ -110,7 +109,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
     // A listens for ARNGLL datagrams, and says so before B sends.
     let recv_log = dir.join("a-recv.log");
     let _recv = spawn(
-        Path::new(env!("CARGO_BIN_EXE_call")),
+        &bins().call(),
         &[
             "--recv",
             "--protocol",
@@ -131,25 +130,21 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
     );
 
     // B sends one message to A.
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM",
-            "--from",
-            "VK2DOT",
-            "--protocol",
-            "arngll",
-            "--port",
-            "vhf",
-            "--msg",
-            "hello from B",
-            "--sessions",
-            &b_sessions,
-        ])
-        .output()
-        .expect("run call");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (ok, _, stderr) = bins().place_call(&[
+        "N7LEM",
+        "--from",
+        "VK2DOT",
+        "--protocol",
+        "arngll",
+        "--port",
+        "vhf",
+        "--msg",
+        "hello from B",
+        "--sessions",
+        &b_sessions,
+    ]);
     assert!(
-        output.status.success() && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
+        ok && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
         "B's message was not acknowledged:\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
@@ -177,27 +172,23 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
     // B sends another through C as relay: C acknowledges it in A's
     // name on the first try, and sends it on, so A hears it sent on
     // by C.
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM",
-            "--from",
-            "VK2DOT",
-            "--protocol",
-            "arngll",
-            "--port",
-            "vhf",
-            "--relay",
-            "VK3XX",
-            "--msg",
-            "hello via C",
-            "--sessions",
-            &b_sessions,
-        ])
-        .output()
-        .expect("run call");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (ok, _, stderr) = bins().place_call(&[
+        "N7LEM",
+        "--from",
+        "VK2DOT",
+        "--protocol",
+        "arngll",
+        "--port",
+        "vhf",
+        "--relay",
+        "VK3XX",
+        "--msg",
+        "hello via C",
+        "--sessions",
+        &b_sessions,
+    ]);
     assert!(
-        output.status.success() && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
+        ok && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
         "B's message through C was not acknowledged:\nstderr: {stderr}\nB:\n{}\nC:\n{}",
         tail(&dir.join("b.log")),
         tail(&dir.join("c.log"))
@@ -265,7 +256,7 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
 
     let recv_log = dir.join("a-recv.log");
     let _recv = spawn(
-        Path::new(env!("CARGO_BIN_EXE_call")),
+        &bins().call(),
         &[
             "--recv",
             "--protocol",
@@ -286,29 +277,25 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
     );
 
     let send = |from: &str, sessions: u16, text: &str| {
-        Command::new(env!("CARGO_BIN_EXE_call"))
-            .args([
-                "N7LEM",
-                "--from",
-                from,
-                "--protocol",
-                "arngll",
-                "--port",
-                "vhf",
-                "--msg",
-                text,
-                "--sessions",
-                &format!("http://127.0.0.1:{sessions}"),
-            ])
-            .output()
-            .expect("run call")
+        bins().place_call(&[
+            "N7LEM",
+            "--from",
+            from,
+            "--protocol",
+            "arngll",
+            "--port",
+            "vhf",
+            "--msg",
+            text,
+            "--sessions",
+            &format!("http://127.0.0.1:{sessions}"),
+        ])
     };
 
     // B shares a key with A: its message is heard and acknowledged.
-    let output = send("VK2DOT", b_port, "sealed by B");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (ok, _, stderr) = send("VK2DOT", b_port, "sealed by B");
     assert!(
-        output.status.success() && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
+        ok && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
         "B's message was not acknowledged:\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
@@ -325,10 +312,9 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
     );
 
     // D sends unsecured: A neither hears nor acknowledges it.
-    let output = send("W1AW", d_port, "plain from D");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (ok, _, stderr) = send("W1AW", d_port, "plain from D");
     assert!(
-        !output.status.success() && stderr.contains("no acknowledgment from N7LEM after 3 tries"),
+        !ok && stderr.contains("no acknowledgment from N7LEM after 3 tries"),
         "D's message was acknowledged:\nstderr: {stderr}\nA:\n{}",
         tail(&dir.join("a.log"))
     );

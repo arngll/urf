@@ -20,13 +20,12 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), router.
 
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 mod support;
 use support::{
-    ChildGuard, LogDir, client_at, free_ports, listening, log_dir, netrom_listen, say_and_hang_up,
-    serve_netrom, spawn, station, tail, wait_for_port, write_file,
+    ChildGuard, LogDir, bins, client_at, free_ports, listening, log_dir, netrom_listen,
+    say_and_hang_up, serve_netrom, spawn, station, tail, wait_for_port, write_file,
 };
 
 /// A ukza station that does NET/ROM on the given ports, with NODES
@@ -194,24 +193,19 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
     ));
 
     // The call from B, over NET/ROM.
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM",
-            "--from",
-            "VK2DOT-5",
-            "--protocol",
-            "netrom",
-            "--sessions",
-            b_sessions,
-            "--send",
-            "hello from the caller",
-            "--seconds",
-            "10",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "N7LEM",
+        "--from",
+        "VK2DOT-5",
+        "--protocol",
+        "netrom",
+        "--sessions",
+        b_sessions,
+        "--send",
+        "hello from the caller",
+        "--seconds",
+        "10",
+    ]);
     assert!(
         stderr.contains("connected to N7LEM"),
         "the call was not placed:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
@@ -234,22 +228,17 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
     // A plain AX.25 call on the same link is refused: NET/ROM is on it,
     // LinBPQ drops text on such a link, and nothing on the link
     // would tell the far end a session had joined.
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM",
-            "--from",
-            "VK2DOT",
-            "--sessions",
-            b_sessions,
-            "--send",
-            "over ax25",
-            "--seconds",
-            "5",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "N7LEM",
+        "--from",
+        "VK2DOT",
+        "--sessions",
+        b_sessions,
+        "--send",
+        "over ax25",
+        "--seconds",
+        "5",
+    ]);
     assert!(
         stderr.contains(
             "FAILURE_REASON_ALREADY_LINKED: the link to that station is an internode link"
@@ -278,24 +267,19 @@ fn a_link_to_the_node_from_a_station_that_is_not_a_neighbor_is_greeted_before_it
     ));
     let server = runtime.spawn(say_and_hang_up(listener, "hello from N7LEM"));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM",
-            "--from",
-            "KZ2X",
-            "--protocol",
-            "ax25",
-            "--port",
-            "vhf",
-            "--sessions",
-            &nodes.b_sessions,
-            "--seconds",
-            "5",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "N7LEM",
+        "--from",
+        "KZ2X",
+        "--protocol",
+        "ax25",
+        "--port",
+        "vhf",
+        "--sessions",
+        &nodes.b_sessions,
+        "--seconds",
+        "5",
+    ]);
     assert!(
         stdout.contains("hello from N7LEM"),
         "the caller was not greeted before it spoke:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
@@ -420,24 +404,19 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
     });
 
     // The call from C, which only VK2DOT can forward.
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM",
-            "--from",
-            "VK3XX-5",
-            "--protocol",
-            "netrom",
-            "--sessions",
-            &c_sessions,
-            "--send",
-            "hello from the caller",
-            "--seconds",
-            "10",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "N7LEM",
+        "--from",
+        "VK3XX-5",
+        "--protocol",
+        "netrom",
+        "--sessions",
+        &c_sessions,
+        "--send",
+        "hello from the caller",
+        "--seconds",
+        "10",
+    ]);
     assert!(
         stderr.contains("connected to N7LEM"),
         "the two-hop call was not placed:\nstdout: {stdout}\nstderr: {stderr}\n{}",

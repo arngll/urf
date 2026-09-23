@@ -13,7 +13,7 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    client_at, free_ports, greet_and_wait, listening, listening_backlog, log_dir, plain,
+    bins, client_at, free_ports, greet_and_wait, listening, listening_backlog, log_dir, plain,
     serve_circuit, spawn, station, tail, wait_for_port, write_file,
 };
 
@@ -161,28 +161,22 @@ impl Three {
     /// `call` from A over ROSE to `dst`, calling VK3XX-9 there for
     /// N7LEM-5: its stdout and stderr once it is done.
     fn call_from_a(&self, dst: &str, seconds: &str) -> (String, String) {
-        let output = Command::new(env!("CARGO_BIN_EXE_call"))
-            .args([
-                dst,
-                "--from",
-                "N7LEM-5",
-                "--protocol",
-                "rose",
-                "--to-call",
-                "VK3XX-9",
-                "--sessions",
-                &self.a_sessions,
-                "--send",
-                "hello from the caller",
-                "--seconds",
-                seconds,
-            ])
-            .output()
-            .expect("run call");
-        (
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        )
+        let (_, stdout, stderr) = bins().place_call(&[
+            dst,
+            "--from",
+            "N7LEM-5",
+            "--protocol",
+            "rose",
+            "--to-call",
+            "VK3XX-9",
+            "--sessions",
+            &self.a_sessions,
+            "--send",
+            "hello from the caller",
+            "--seconds",
+            seconds,
+        ]);
+        (stdout, stderr)
     }
 }
 
@@ -323,26 +317,21 @@ fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
     ));
 
     // The call from B, over ROSE.
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "2080000001",
-            "--from",
-            "VK2DOT-5",
-            "--protocol",
-            "rose",
-            "--to-call",
-            "N7LEM-9",
-            "--sessions",
-            &b_sessions,
-            "--send",
-            "hello from the caller",
-            "--seconds",
-            "10",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "2080000001",
+        "--from",
+        "VK2DOT-5",
+        "--protocol",
+        "rose",
+        "--to-call",
+        "N7LEM-9",
+        "--sessions",
+        &b_sessions,
+        "--send",
+        "hello from the caller",
+        "--seconds",
+        "10",
+    ]);
     assert!(
         stderr.contains("connected to 2080000001") && stderr.contains("over PROTOCOL_ROSE"),
         "the call was not placed over ROSE:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
@@ -469,26 +458,21 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
     ));
 
     // The call from A, through B, over ROSE.
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "2080000003",
-            "--from",
-            "N7LEM-5",
-            "--protocol",
-            "rose",
-            "--to-call",
-            "VK3XX-9",
-            "--sessions",
-            &a_sessions,
-            "--send",
-            "hello from the caller",
-            "--seconds",
-            "10",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "2080000003",
+        "--from",
+        "N7LEM-5",
+        "--protocol",
+        "rose",
+        "--to-call",
+        "VK3XX-9",
+        "--sessions",
+        &a_sessions,
+        "--send",
+        "hello from the caller",
+        "--seconds",
+        "10",
+    ]);
     assert!(
         stderr.contains("connected to 2080000003") && stderr.contains("over PROTOCOL_ROSE"),
         "the call was not placed over ROSE:\nstdout: {stdout}\nstderr: {stderr}\n{}",
@@ -631,7 +615,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
     let _server = runtime.spawn(greet_and_wait(listener, "hello from NODEC"));
 
     // The call from A, through B, kept up for as long as it lasts.
-    let mut caller = Command::new(env!("CARGO_BIN_EXE_call"))
+    let mut caller = Command::new(bins().call())
         .args([
             "2080000003",
             "--from",

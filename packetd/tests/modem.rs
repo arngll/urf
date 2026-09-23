@@ -16,7 +16,6 @@
 //! "Modem state".
 
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use tokio_stream::StreamExt as _;
@@ -26,8 +25,8 @@ use tonic_health::pb::health_client::HealthClient;
 
 mod support;
 use support::{
-    ChildGuard, LogDir, dial, free_ports, listening, log_dir, spawn, station, tail, wait_for_port,
-    write_file,
+    ChildGuard, LogDir, bins, dial, free_ports, listening, log_dir, spawn, station, tail,
+    wait_for_port, write_file,
 };
 
 fn ukza_config(modem: &str, sessions: u16, callsign: &str) -> String {
@@ -171,24 +170,21 @@ fn a_link_comes_down_when_its_modem_comes_back() {
         }),
     ));
     let caller = std::thread::spawn(move || {
-        Command::new(env!("CARGO_BIN_EXE_call"))
-            .args([
-                "N7LEM",
-                "--from",
-                "VK2DOT",
-                "--protocol",
-                "ax25",
-                "--port",
-                "vhf",
-                "--sessions",
-                &b_sessions,
-                "--send",
-                "hello from the caller",
-                "--seconds",
-                "90",
-            ])
-            .output()
-            .expect("run call")
+        bins().place_call(&[
+            "N7LEM",
+            "--from",
+            "VK2DOT",
+            "--protocol",
+            "ax25",
+            "--port",
+            "vhf",
+            "--sessions",
+            &b_sessions,
+            "--send",
+            "hello from the caller",
+            "--seconds",
+            "90",
+        ])
     });
 
     let closed_by = runtime.block_on(async {
@@ -230,8 +226,7 @@ fn a_link_comes_down_when_its_modem_comes_back() {
         after < Duration::from_secs(45),
         "the link came down only after {after:?}"
     );
-    let output = caller.join().unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let (_, _, stderr) = caller.join().unwrap();
     assert!(
         stderr.contains("connected to N7LEM"),
         "the call was not placed: {stderr}"

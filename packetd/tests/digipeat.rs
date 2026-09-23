@@ -16,13 +16,12 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 mod support;
 use support::{
-    Node, bpq_config, free_ports, linbpq_bin, listening, log_dir, say_and_hang_up, spawn, station,
-    tail, wait_for_port, write_file,
+    Node, bins, bpq_config, free_ports, linbpq_bin, listening, log_dir, say_and_hang_up, spawn,
+    station, tail, wait_for_port, write_file,
 };
 
 /// A ukza with one port per neighbor, each repeating to the other.
@@ -174,26 +173,21 @@ fn a_call_ukza_digipeats_between_two_ukza_reaches_the_far_end() {
     ));
     let server = runtime.spawn(say_and_hang_up(listener, "VK2DOT behind the relay"));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "VK2DOT",
-            "--from",
-            "N7LEM",
-            "--protocol",
-            "ax25",
-            "--port",
-            "p1",
-            "--via",
-            "RELAY",
-            "--sessions",
-            &format!("http://127.0.0.1:{a_sessions}"),
-            "--seconds",
-            "30",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "VK2DOT",
+        "--from",
+        "N7LEM",
+        "--protocol",
+        "ax25",
+        "--port",
+        "p1",
+        "--via",
+        "RELAY",
+        "--sessions",
+        &format!("http://127.0.0.1:{a_sessions}"),
+        "--seconds",
+        "30",
+    ]);
     let logs = || {
         format!(
             "A:\n{}\ndigi:\n{}\nB:\n{}",
@@ -351,28 +345,23 @@ fn a_call_from_ukza_through_ukza_reaches_linbpq() {
 
     // ukza calls LinBPQ through the ukza in the middle, and asks its
     // node something only it can answer.
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "G8BPQ-7",
-            "--from",
-            "N7LEM",
-            "--protocol",
-            "ax25",
-            "--port",
-            "p1",
-            "--via",
-            "RELAY",
-            "--sessions",
-            &format!("http://127.0.0.1:{a_sessions}"),
-            "--send",
-            "PORTS",
-            "--seconds",
-            "30",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "G8BPQ-7",
+        "--from",
+        "N7LEM",
+        "--protocol",
+        "ax25",
+        "--port",
+        "p1",
+        "--via",
+        "RELAY",
+        "--sessions",
+        &format!("http://127.0.0.1:{a_sessions}"),
+        "--send",
+        "PORTS",
+        "--seconds",
+        "30",
+    ]);
     let logs = || {
         format!(
             "A:\n{}\ndigi:\n{}\nbpq:\n{}",

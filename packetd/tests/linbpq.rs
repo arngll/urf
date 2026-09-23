@@ -18,14 +18,13 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 mod support;
 use support::{
-    Node, bpq_config, free_ports, greet_and_wait, linbpq_bin, listening, log_dir, netrom_listen,
-    plain, say_and_hang_up, serve_netrom, spawn, station, tail, unnumbered, wait_for_port, watch,
-    write_file,
+    Node, bins, bpq_config, free_ports, greet_and_wait, linbpq_bin, listening, log_dir,
+    netrom_listen, plain, say_and_hang_up, serve_netrom, spawn, station, tail, unnumbered,
+    wait_for_port, watch, write_file,
 };
 
 /// A ukza station whose radio is UDP.
@@ -212,26 +211,21 @@ fn a_call_from_ukza_reaches_linbpqs_node_and_its_answer_comes_back() {
 
     // ukza calls LinBPQ's node and asks it something only LinBPQ can
     // answer: the ports it was configured with.
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "G8BPQ-1",
-            "--from",
-            "N7LEM",
-            "--protocol",
-            "ax25",
-            "--port",
-            "udp",
-            "--sessions",
-            &pair.sessions,
-            "--send",
-            "PORTS",
-            "--seconds",
-            "20",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "G8BPQ-1",
+        "--from",
+        "N7LEM",
+        "--protocol",
+        "ax25",
+        "--port",
+        "udp",
+        "--sessions",
+        &pair.sessions,
+        "--send",
+        "PORTS",
+        "--seconds",
+        "20",
+    ]);
     assert!(
         stderr.contains("connected to G8BPQ-1") && stderr.contains("over PROTOCOL_AX25"),
         "no AX.25 link to LinBPQ:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
@@ -267,25 +261,22 @@ fn a_second_call_to_linbpq_lands_and_asks_at_most_twice() {
     // B is the node's bye: LinBPQ acts on the frame and disconnects,
     // so each call ends when its exchange does rather than on a timer.
     let ask = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_call"))
-            .args([
-                "G8BPQ-1",
-                "--from",
-                "N7LEM",
-                "--protocol",
-                "ax25",
-                "--port",
-                "udp",
-                "--sessions",
-                &pair.sessions,
-                "--send",
-                "B",
-                "--seconds",
-                "60",
-            ])
-            .output()
-            .expect("run call");
-        String::from_utf8_lossy(&output.stderr).into_owned()
+        let (_, _, stderr) = bins().place_call(&[
+            "G8BPQ-1",
+            "--from",
+            "N7LEM",
+            "--protocol",
+            "ax25",
+            "--port",
+            "udp",
+            "--sessions",
+            &pair.sessions,
+            "--send",
+            "B",
+            "--seconds",
+            "60",
+        ]);
+        stderr
     };
 
     let first = ask();
@@ -353,25 +344,21 @@ fn linbpq_frmrs_our_xid_and_the_call_is_made_with_sabm() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&pair.sessions));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "G8BPQ-1",
-            "--from",
-            "N7LEM",
-            "--protocol",
-            "ax25",
-            "--port",
-            "udp",
-            "--sessions",
-            &pair.sessions,
-            "--send",
-            "PORTS",
-            "--seconds",
-            "20",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let (_, stdout, _) = bins().place_call(&[
+        "G8BPQ-1",
+        "--from",
+        "N7LEM",
+        "--protocol",
+        "ax25",
+        "--port",
+        "udp",
+        "--sessions",
+        &pair.sessions,
+        "--send",
+        "PORTS",
+        "--seconds",
+        "20",
+    ]);
     assert!(
         stdout.contains("Ports"),
         "LinBPQ did not answer PORTS:\nstdout: {stdout}\nlinbpq:\n{}\nukza:\n{}",
@@ -428,26 +415,21 @@ fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
     // that proves is the whole of it -- the link came up, an I-frame
     // crossed and was acted on, and the disconnect came back -- over a
     // channel losing a fifth of it.
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "G8BPQ-1",
-            "--from",
-            "N7LEM",
-            "--protocol",
-            "ax25",
-            "--port",
-            "udp",
-            "--sessions",
-            &pair.sessions,
-            "--send",
-            "B",
-            "--seconds",
-            "120",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "G8BPQ-1",
+        "--from",
+        "N7LEM",
+        "--protocol",
+        "ax25",
+        "--port",
+        "udp",
+        "--sessions",
+        &pair.sessions,
+        "--send",
+        "B",
+        "--seconds",
+        "120",
+    ]);
     assert!(
         stderr.contains("connected to G8BPQ-1"),
         "the link never came up over the lossy channel:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nlinbpq:\n{}\nukza:\n{}",
@@ -614,26 +596,21 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     );
 
     // With that one up, ukza calls out on the same port.
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "G8BPQ-1",
-            "--from",
-            "N7LEM",
-            "--protocol",
-            "ax25",
-            "--port",
-            "udp",
-            "--sessions",
-            &pair.sessions,
-            "--send",
-            "PORTS",
-            "--seconds",
-            "30",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "G8BPQ-1",
+        "--from",
+        "N7LEM",
+        "--protocol",
+        "ax25",
+        "--port",
+        "udp",
+        "--sessions",
+        &pair.sessions,
+        "--send",
+        "PORTS",
+        "--seconds",
+        "30",
+    ]);
     assert!(
         stderr.contains("connected to G8BPQ-1"),
         "the outbound link did not come up beside the inbound one:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
@@ -822,24 +799,19 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
 
     // A NET/ROM circuit from ukza to LinBPQ's node, which greets it
     // and answers what is asked down it.
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "G8BPQ-3",
-            "--from",
-            "N7LEM",
-            "--protocol",
-            "netrom",
-            "--sessions",
-            &pair.sessions,
-            "--send",
-            "PORTS",
-            "--seconds",
-            "30",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "G8BPQ-3",
+        "--from",
+        "N7LEM",
+        "--protocol",
+        "netrom",
+        "--sessions",
+        &pair.sessions,
+        "--send",
+        "PORTS",
+        "--seconds",
+        "30",
+    ]);
     assert!(
         stderr.contains("connected to G8BPQ-3") && stderr.contains("over PROTOCOL_NETROM"),
         "no NET/ROM circuit to LinBPQ:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
@@ -982,28 +954,23 @@ fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
     ));
     let server = runtime.spawn(say_and_hang_up(listener, "the node behind the digi"));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "VK2DOT",
-            "--from",
-            "N7LEM",
-            "--protocol",
-            "ax25",
-            "--port",
-            "udp",
-            "--via",
-            "G8BPQ-4",
-            "--sessions",
-            &trio.caller,
-            "--send",
-            "hello through the digi",
-            "--seconds",
-            "30",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "VK2DOT",
+        "--from",
+        "N7LEM",
+        "--protocol",
+        "ax25",
+        "--port",
+        "udp",
+        "--via",
+        "G8BPQ-4",
+        "--sessions",
+        &trio.caller,
+        "--send",
+        "hello through the digi",
+        "--seconds",
+        "30",
+    ]);
     let logs = || {
         format!(
             "linbpq:\n{}\nA:\n{}\nB:\n{}",
@@ -1117,28 +1084,23 @@ fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
 
     // The caller names LinBPQ as the digipeater, and speaks first so
     // that a session is offered on the other side (ukza-7fy.14).
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "VK2DOT",
-            "--from",
-            "N7LEM",
-            "--protocol",
-            "ax25",
-            "--port",
-            "udp",
-            "--via",
-            "G8BPQ-4",
-            "--sessions",
-            &trio.caller,
-            "--send",
-            "hello through the digi",
-            "--seconds",
-            "30",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "VK2DOT",
+        "--from",
+        "N7LEM",
+        "--protocol",
+        "ax25",
+        "--port",
+        "udp",
+        "--via",
+        "G8BPQ-4",
+        "--sessions",
+        &trio.caller,
+        "--send",
+        "hello through the digi",
+        "--seconds",
+        "30",
+    ]);
     let logs = || {
         format!(
             "linbpq:\n{}\nA:\n{}\nB:\n{}",

@@ -15,13 +15,12 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 mod support;
 use support::{
-    free_ports, hear_then_say_and_hang_up, listening, log_dir, serve_circuit, spawn, station, tail,
-    wait_for_port, write_file,
+    bins, free_ports, hear_then_say_and_hang_up, listening, log_dir, serve_circuit, spawn, station,
+    tail, wait_for_port, write_file,
 };
 
 fn ukza_config(modem: &str, sessions: u16, callsign: &str) -> String {
@@ -111,26 +110,21 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
         None,
     ));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM",
-            "--from",
-            "VK2DOT",
-            "--protocol",
-            "ax25",
-            "--port",
-            "vhf",
-            "--sessions",
-            &b_sessions,
-            "--send",
-            "hello from the caller",
-            "--seconds",
-            "60",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "N7LEM",
+        "--from",
+        "VK2DOT",
+        "--protocol",
+        "ax25",
+        "--port",
+        "vhf",
+        "--sessions",
+        &b_sessions,
+        "--send",
+        "hello from the caller",
+        "--seconds",
+        "60",
+    ]);
     assert!(
         stderr.contains("connected to N7LEM"),
         "the call was not placed:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nA:\n{}\nB:\n{}",
@@ -212,28 +206,23 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
     ));
     let server = runtime.spawn(hear_then_say_and_hang_up(listener, "hello and goodbye"));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM",
-            "--from",
-            "VK2DOT",
-            "--protocol",
-            "ax25",
-            "--port",
-            "vhf",
-            "--sessions",
-            &b_sessions,
-            // A session on an AX.25 link is offered on its first text
-            // frame, so the caller speaks first here.
-            "--send",
-            "hello from the caller",
-            "--seconds",
-            "60",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "N7LEM",
+        "--from",
+        "VK2DOT",
+        "--protocol",
+        "ax25",
+        "--port",
+        "vhf",
+        "--sessions",
+        &b_sessions,
+        // A session on an AX.25 link is offered on its first text
+        // frame, so the caller speaks first here.
+        "--send",
+        "hello from the caller",
+        "--seconds",
+        "60",
+    ]);
     assert!(
         stdout.contains("hello and goodbye"),
         "a greeting the listener hung up after did not reach the caller:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nA:\n{}\nB:\n{}",

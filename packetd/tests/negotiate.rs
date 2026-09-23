@@ -10,14 +10,13 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 use protocol::ax25::{ControlField, Modulus, UnnumberedKind};
 
 mod support;
 use support::{
-    free_ports, listening, log_dir, parsed, serve_circuit, spawn, station, tail, unnumbered,
+    bins, free_ports, listening, log_dir, parsed, serve_circuit, spawn, station, tail, unnumbered,
     wait_for_port, watch, write_file,
 };
 
@@ -144,26 +143,21 @@ fn call_between(
     // Watching before the call, so the whole setup goes by.
     let mut frames = runtime.block_on(watch(&b_sessions));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM",
-            "--from",
-            "VK2DOT",
-            "--protocol",
-            "ax25",
-            "--port",
-            "vhf",
-            "--sessions",
-            &b_sessions,
-            "--send",
-            "hello from the caller",
-            "--seconds",
-            "10",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "N7LEM",
+        "--from",
+        "VK2DOT",
+        "--protocol",
+        "ax25",
+        "--port",
+        "vhf",
+        "--sessions",
+        &b_sessions,
+        "--send",
+        "hello from the caller",
+        "--seconds",
+        "10",
+    ]);
     assert!(
         stderr.contains("connected to N7LEM"),
         "the call was not placed:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",

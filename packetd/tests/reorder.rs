@@ -21,12 +21,11 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 mod support;
 use support::{
-    ChildGuard, LogDir, client_at, free_ports, listening, log_dir, netrom_listen,
+    ChildGuard, LogDir, bins, client_at, free_ports, listening, log_dir, netrom_listen,
     say_lines_and_hang_up, spawn, station, tail, wait_for_port, write_file,
 };
 
@@ -148,17 +147,6 @@ fn logs(dir: &LogDir, names: &[&str]) -> String {
         .concat()
 }
 
-fn call(args: &[&str]) -> (String, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args(args)
-        .output()
-        .expect("run call");
-    (
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
-}
-
 fn ax25_lines(peers: &str) {
     let [ether_port, a_port, b_port] = free_ports::<3>();
     let dir = log_dir();
@@ -192,7 +180,7 @@ fn ax25_lines(peers: &str) {
         }),
     ));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
-    let (stdout, stderr) = call(&[
+    let (_, stdout, stderr) = bins().place_call(&[
         "N7LEM",
         "--from",
         "VK2DOT",
@@ -295,7 +283,7 @@ fn a_netrom_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_cha
         "B never learned NODEA",
     ));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
-    let (stdout, stderr) = call(&[
+    let (_, stdout, stderr) = bins().place_call(&[
         "N7LEM",
         "--from",
         "VK2DOT-5",
@@ -423,7 +411,7 @@ netrom {{
         "C never learned NODEA over INP3",
     ));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
-    let (stdout, stderr) = call(&[
+    let (_, stdout, stderr) = bins().place_call(&[
         "N7LEM",
         "--from",
         "VK3XX-5",
@@ -502,7 +490,7 @@ fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_chann
         usession::listen_request::Listen::Rose(usession::RoseListen { address: None }),
     ));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
-    let (stdout, stderr) = call(&[
+    let (_, stdout, stderr) = bins().place_call(&[
         "2080000001",
         "--from",
         "VK2DOT-5",

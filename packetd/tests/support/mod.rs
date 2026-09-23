@@ -75,6 +75,13 @@ pub async fn client_at(sessions: &str) -> SessionsClient<tonic::transport::Chann
     SessionsClient::new(dial::dial(sessions).await.unwrap())
 }
 
+/// The binaries cargo built for these tests: `ukza`, `ether` and
+/// `call`, beside each other.
+pub fn bins() -> testkit::ukza::Bins {
+    let ukza = std::path::Path::new(env!("CARGO_BIN_EXE_ukza"));
+    testkit::ukza::Bins::at(ukza.parent().expect("a directory").to_path_buf())
+}
+
 /// The station `call` names, as the session interface carries it.
 pub fn station(call: &str) -> usession::Station {
     ukza::wire_station(protocol::station::Id::try_from(call).unwrap())

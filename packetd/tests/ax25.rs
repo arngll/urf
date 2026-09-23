@@ -9,12 +9,11 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 mod support;
 use support::{
-    ChildGuard, LogDir, free_ports, listening, log_dir, serve_circuit, spawn, station, tail,
+    ChildGuard, LogDir, bins, free_ports, listening, log_dir, serve_circuit, spawn, station, tail,
     wait_for_port, write_file,
 };
 
@@ -124,26 +123,21 @@ fn an_ax25_call_between_two_ukza_reaches_the_listener_and_answers() {
     ));
 
     // The call from B, over AX.25 on port 1.
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM",
-            "--from",
-            "VK2DOT",
-            "--protocol",
-            "ax25",
-            "--port",
-            "vhf",
-            "--sessions",
-            b_sessions,
-            "--send",
-            "hello from the caller",
-            "--seconds",
-            "10",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "N7LEM",
+        "--from",
+        "VK2DOT",
+        "--protocol",
+        "ax25",
+        "--port",
+        "vhf",
+        "--sessions",
+        b_sessions,
+        "--send",
+        "hello from the caller",
+        "--seconds",
+        "10",
+    ]);
     assert!(
         stderr.contains("connected to N7LEM") && stderr.contains("over PROTOCOL_AX25"),
         "the call was not placed over AX.25:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
@@ -192,26 +186,21 @@ fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
         None,
     ));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM-4",
-            "--from",
-            "VK2DOT",
-            "--protocol",
-            "ax25",
-            "--port",
-            "vhf",
-            "--sessions",
-            b_sessions,
-            "--send",
-            "hello from the caller",
-            "--seconds",
-            "10",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "N7LEM-4",
+        "--from",
+        "VK2DOT",
+        "--protocol",
+        "ax25",
+        "--port",
+        "vhf",
+        "--sessions",
+        b_sessions,
+        "--send",
+        "hello from the caller",
+        "--seconds",
+        "10",
+    ]);
     assert!(
         stderr.contains("connected to N7LEM-4") && stderr.contains("over PROTOCOL_AX25"),
         "the call to the service callsign was not answered:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
@@ -263,26 +252,21 @@ fn an_ax25_call_from_an_operators_callsign_is_heard_as_the_operator_and_answered
         (heard, String::from_utf8_lossy(&said).into_owned())
     });
 
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM",
-            "--from",
-            "KZ2X",
-            "--protocol",
-            "ax25",
-            "--port",
-            "vhf",
-            "--sessions",
-            b_sessions,
-            "--send",
-            "hello from the caller",
-            "--seconds",
-            "10",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "N7LEM",
+        "--from",
+        "KZ2X",
+        "--protocol",
+        "ax25",
+        "--port",
+        "vhf",
+        "--sessions",
+        b_sessions,
+        "--send",
+        "hello from the caller",
+        "--seconds",
+        "10",
+    ]);
     assert!(
         stdout.contains("hello from N7LEM"),
         "the answer to the operator did not reach the caller:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",

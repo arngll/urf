@@ -11,15 +11,14 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), router.
 
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use tokio_stream::StreamExt;
 
 mod support;
 use support::{
-    client_at, free_ports, listening, log_dir, netrom_listen, spawn, station, tail, wait_for_port,
-    write_file,
+    bins, client_at, free_ports, listening, log_dir, netrom_listen, spawn, station, tail,
+    wait_for_port, write_file,
 };
 
 /// A station on the ether that does INP3, with timers a test can wait
@@ -288,24 +287,19 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         while let Some(Ok(_)) = taken.circuit.next().await {}
         taken.established.protocol
     });
-    let output = Command::new(env!("CARGO_BIN_EXE_call"))
-        .args([
-            "N7LEM",
-            "--from",
-            "VK3XX-5",
-            "--protocol",
-            "netrom",
-            "--sessions",
-            &c_sessions,
-            "--send",
-            "hello from C",
-            "--seconds",
-            "8",
-        ])
-        .output()
-        .expect("run call");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, stdout, stderr) = bins().place_call(&[
+        "N7LEM",
+        "--from",
+        "VK3XX-5",
+        "--protocol",
+        "netrom",
+        "--sessions",
+        &c_sessions,
+        "--send",
+        "hello from C",
+        "--seconds",
+        "8",
+    ]);
     assert!(
         stderr.contains("connected to N7LEM") && stderr.contains("over PROTOCOL_INP3"),
         "the call was not placed over INP3:\nstdout: {stdout}\nstderr: {stderr}\n{}",
