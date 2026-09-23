@@ -6,7 +6,7 @@ use bytes::{Bytes, BytesMut};
 use tokio::time::Duration;
 use tokio_util::codec::Decoder;
 
-use super::session::Ledger;
+use super::session::{Ledger, Link};
 use crate::core::services::forward::ForwardHandle;
 use crate::core::transport::{Connector, Endpoint};
 use crate::mail::abtp::Outbound;
@@ -76,10 +76,10 @@ async fn session(
 
 async fn identify(caller: Caller, frames: &mut Frames, l4: &mut Circuit) -> Result<Key, Error> {
     send(l4, caller.hello()).await?;
-    let challenge = frames.next(l4).await.map_err(Error::NoHandshake)?;
+    let challenge = frames.next(l4, ANSWER_WAIT).await.map_err(Error::NoHandshake)?;
     let (proof, caller) = caller.on_challenge(&challenge).map_err(Error::Handshake)?;
     send(l4, proof).await?;
-    let confirmation = frames.next(l4).await.map_err(Error::NoHandshake)?;
+    let confirmation = frames.next(l4, ANSWER_WAIT).await.map_err(Error::NoHandshake)?;
     caller.on_confirmation(&confirmation).map_err(Error::Handshake)
 }
 
@@ -96,9 +96,9 @@ async fn exchange(
         return Ok(());
     }
     loop {
-        let frame = match frames.next(l4).await {
+        let frame = match frames.next(l4, ANSWER_WAIT).await {
             Ok(frame) => frame,
-            Err(Gone::Silent) => return Err(Error::Gone(Gone::Silent)),
+            Err(gone @ Gone::Silent(_)) => return Err(Error::Gone(gone)),
             Err(gone) => {
                 return Err(Error::Unanswered { gone, unanswered: outbound.unanswered() });
             }
@@ -157,9 +157,9 @@ enum Error {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-enum Gone {
-    #[error("no answer from the partner in {}s", ANSWER_WAIT.as_secs())]
-    Silent,
+pub(crate) enum Gone {
+    #[error("no answer in {}s", .0.as_secs())]
+    Silent(Duration),
     #[error("link reset {0}")]
     Reset(String),
     #[error("the partner hung up")]
@@ -168,7 +168,7 @@ enum Gone {
     Malformed(String),
 }
 
-struct Frames {
+pub(crate) struct Frames {
     decoder: Delimited<framing::DecodeError>,
     buf: BytesMut,
 }
@@ -180,7 +180,11 @@ impl Default for Frames {
 }
 
 impl Frames {
-    async fn next(&mut self, l4: &mut Circuit) -> Result<Vec<u8>, Gone> {
+    pub(crate) async fn next(
+        &mut self,
+        link: &mut impl Link,
+        wait: Duration,
+    ) -> Result<Vec<u8>, Gone> {
         loop {
             if let Some(frame) =
                 self.decoder.decode(&mut self.buf).map_err(|e| Gone::Malformed(e.to_string()))?
@@ -188,7 +192,7 @@ impl Frames {
                 return Ok(frame);
             }
             let received =
-                tokio::time::timeout(ANSWER_WAIT, l4.recv()).await.map_err(|_| Gone::Silent)?;
+                tokio::time::timeout(wait, link.recv()).await.map_err(|_| Gone::Silent(wait))?;
             match received {
                 Ok(Received::Data(data)) => self.buf.extend_from_slice(&data),
                 Ok(Received::Reset(reset)) => return Err(Gone::Reset(reset.to_string())),
@@ -267,11 +271,12 @@ mod tests {
         let reg = srp::register(&mut rand::thread_rng(), b"N7LEM", password.as_bytes());
         tokio::spawn(async move {
             let mut frames = Frames::default();
-            let hello = handshake::hello(&frames.next(&mut far).await.unwrap()).unwrap();
+            let hello =
+                handshake::hello(&frames.next(&mut far, ANSWER_WAIT).await.unwrap()).unwrap();
             let session = srp::ServerSession::new(&mut rand::thread_rng(), &reg.verifier);
             let challenge = hello.challenge(&reg.salt, session.public_ephemeral());
             answer(&far, challenge).await;
-            let proof = frames.next(&mut far).await.unwrap();
+            let proof = frames.next(&mut far, ANSWER_WAIT).await.unwrap();
             let verified = handshake::proof(&proof).and_then(|(a_pub, m1)| {
                 session.verify(&a_pub, &m1).map_err(|_| handshake::Error::BadProof)
             });
@@ -290,7 +295,7 @@ mod tests {
             let mut inbound = Inbound::new(&key);
             let mut bodies = Vec::new();
             loop {
-                let frame = match frames.next(&mut far).await {
+                let frame = match frames.next(&mut far, ANSWER_WAIT).await {
                     Ok(frame) => frame,
                     Err(Gone::HungUp) => return bodies,
                     Err(other) => panic!("unexpected {other:?}"),
@@ -418,11 +423,13 @@ mod tests {
         let reg = srp::register(&mut rand::thread_rng(), b"N7LEM", b"s3cret");
         let hangup = tokio::spawn(async move {
             let mut frames = Frames::default();
-            let hello = handshake::hello(&frames.next(&mut far).await.unwrap()).unwrap();
+            let hello =
+                handshake::hello(&frames.next(&mut far, ANSWER_WAIT).await.unwrap()).unwrap();
             let session = srp::ServerSession::new(&mut rand::thread_rng(), &reg.verifier);
             let challenge = hello.challenge(&reg.salt, session.public_ephemeral());
             answer(&far, challenge).await;
-            let (a_pub, m1) = handshake::proof(&frames.next(&mut far).await.unwrap()).unwrap();
+            let (a_pub, m1) =
+                handshake::proof(&frames.next(&mut far, ANSWER_WAIT).await.unwrap()).unwrap();
             let verified = session.verify(&a_pub, &m1).unwrap();
             let confirmation = handshake::confirmation(&verified.server_proof);
             answer(&far, confirmation).await;
@@ -464,7 +471,7 @@ mod tests {
         .await
         .unwrap_err();
 
-        assert_eq!(err.to_string(), "the handshake failed: no answer from the partner in 300s");
+        assert_eq!(err.to_string(), "the handshake failed: no answer in 300s");
         assert_eq!(t0.elapsed(), ANSWER_WAIT);
         drop(far);
     }

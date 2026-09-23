@@ -16,54 +16,13 @@
 //! The same protocol over TCP is [`relay`](crate::apps::relay), which
 //! authenticates a caller first.  A session already knows who called.
 
-use bytes::Bytes;
-
-use crate::apps::forward::session::{self as forward, Link};
+use crate::apps::forward::session::{self as forward};
 use crate::apps::session::State;
-use crate::apps::tty::{self, Tty};
+use crate::apps::tty::Tty;
 use crate::mail::fbb::sid::SidFlags;
-use crate::protocol::transport::{self, Close, Received};
 
-use super::{MailHandles, Mode, Next};
+use super::{Bridge, MailHandles, Mode, Next};
 use async_trait::async_trait;
-
-/// A session's [`Tty`] seen as a [`Link`].
-///
-/// Reads raw; the state machine frames lines itself.  A forwarding
-/// partner is not a terminal: its bytes must not be echoed, and a
-/// 0x15 or 0x17 inside a binary block is data, not a line kill, so
-/// none of the TTY's cooked discipline may touch them (usrv-uug).
-/// `read_raw_bytes` puts the TTY in raw mode on its first call and
-/// hands over whatever the line codec still held.
-struct Bridge<'a> {
-    tty: &'a mut Tty,
-}
-
-impl<'a> Bridge<'a> {
-    fn new(tty: &'a mut Tty) -> Self {
-        Self { tty }
-    }
-}
-
-impl Link for Bridge<'_> {
-    async fn recv(&mut self) -> Result<Received, transport::Error> {
-        let mut chunk = [0u8; 4096];
-        match self.tty.read_raw_bytes(&mut chunk).await {
-            Ok(0) | Err(tty::Error::Disconnected) => Ok(Received::Closed(Close::normal())),
-            Ok(n) => Ok(Received::Data(Bytes::copy_from_slice(&chunk[..n]))),
-            Err(e) => {
-                log::warn!("FBB relay: reading the session: {e}");
-                Err(transport::Error::Disconnected)
-            }
-        }
-    }
-
-    async fn send(&mut self, data: Bytes) -> Result<(), transport::Error> {
-        self.tty.send_raw(&data).await.map_err(|_| transport::Error::Disconnected)
-    }
-
-    async fn close(&mut self) {}
-}
 
 /// Inbound FBB relay mode.
 ///
@@ -111,7 +70,10 @@ impl Mode for FbbRelayMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apps::forward::session::Link;
     use crate::apps::session::mock_io::MockIo;
+    use crate::protocol::transport::Received;
+    use bytes::Bytes;
 
     #[tokio::test]
     async fn a_kill_character_in_a_block_is_data() {

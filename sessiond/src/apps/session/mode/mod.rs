@@ -49,8 +49,49 @@ use jiff::Timestamp;
 use tokio::sync::broadcast;
 
 use super::State;
-use crate::apps::tty::Tty;
+use crate::apps::forward::session::Link;
+use crate::apps::tty::{self, Tty};
+use crate::protocol::transport::{self, Close, Received};
 use async_trait::async_trait;
+use bytes::Bytes;
+
+/// A session's [`Tty`] seen as a [`Link`].
+///
+/// Reads raw; the state machine frames lines itself.  A forwarding
+/// partner is not a terminal: its bytes must not be echoed, and a
+/// 0x15 or 0x17 inside a binary block is data, not a line kill, so
+/// none of the TTY's cooked discipline may touch them (usrv-uug).
+/// `read_raw_bytes` puts the TTY in raw mode on its first call and
+/// hands over whatever the line codec still held.
+pub(super) struct Bridge<'a> {
+    tty: &'a mut Tty,
+}
+
+impl<'a> Bridge<'a> {
+    pub(super) fn new(tty: &'a mut Tty) -> Self {
+        Self { tty }
+    }
+}
+
+impl Link for Bridge<'_> {
+    async fn recv(&mut self) -> Result<Received, transport::Error> {
+        let mut chunk = [0u8; 4096];
+        match self.tty.read_raw_bytes(&mut chunk).await {
+            Ok(0) | Err(tty::Error::Disconnected) => Ok(Received::Closed(Close::normal())),
+            Ok(n) => Ok(Received::Data(Bytes::copy_from_slice(&chunk[..n]))),
+            Err(e) => {
+                log::warn!("reading the session: {e}");
+                Err(transport::Error::Disconnected)
+            }
+        }
+    }
+
+    async fn send(&mut self, data: Bytes) -> Result<(), transport::Error> {
+        self.tty.send_raw(&data).await.map_err(|_| transport::Error::Disconnected)
+    }
+
+    async fn close(&mut self) {}
+}
 
 // ── Next ─────────────────────────────────────────────────────────
 

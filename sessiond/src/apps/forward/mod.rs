@@ -7,7 +7,7 @@
 //! - [`task`]: the long-lived forward engine task (timer loop, command
 //!   processing, session spawning, housekeeping).
 
-mod abtp;
+pub(crate) mod abtp;
 pub(crate) mod session;
 pub mod task;
 
