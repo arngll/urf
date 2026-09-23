@@ -207,11 +207,13 @@ pub struct Nodes {
 }
 
 /// Why bytes are not a NODES broadcast.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NodesError {
     /// Too short even for the signature and the alias.
+    #[error("NODES broadcast too short: {0} bytes")]
     TooShort(usize),
     /// The first byte is not 0xFF.
+    #[error("not a NODES broadcast: first byte 0x{0:02X}")]
     NotNodes(u8),
 }
 
@@ -238,15 +240,6 @@ fn node(input: &mut Input<'_>) -> Result<Option<station::Id>, NodesError> {
                 .map(|node| node.id())
         })
         .parse_next(input)
-}
-
-impl fmt::Display for NodesError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooShort(n) => write!(f, "NODES broadcast too short: {n} bytes"),
-            Self::NotNodes(b) => write!(f, "not a NODES broadcast: first byte 0x{b:02X}"),
-        }
-    }
 }
 
 impl Nodes {
