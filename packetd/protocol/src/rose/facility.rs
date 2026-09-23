@@ -19,8 +19,14 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
-use super::address::RoseAddress;
+use winnow::combinator::preceded;
+use winnow::error::{FromExternalError, ParserError};
+use winnow::prelude::*;
+use winnow::{binary, token};
+
+use super::address::{self, RoseAddress};
 use crate::station::{self, WireId};
+use crate::wire::{self, Input};
 
 const NATIONAL: u8 = 0x00;
 const CCITT: u8 = 0x0F;
@@ -105,6 +111,31 @@ pub enum Error {
     NoParty,
 }
 
+impl<'a> ParserError<Input<'a>> for Error {
+    type Inner = Self;
+
+    /// Reached only when a byte of an item is wanted and none is left.
+    fn from_input(_: &Input<'a>) -> Self {
+        Self::Truncated
+    }
+
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
+    }
+}
+
+impl<'a> FromExternalError<Input<'a>, station::DecodeError> for Error {
+    fn from_external_error(_: &Input<'a>, _: station::DecodeError) -> Self {
+        Self::BadDigis
+    }
+}
+
+impl<'a> FromExternalError<Input<'a>, address::ParseError> for Error {
+    fn from_external_error(_: &Input<'a>, _: address::ParseError) -> Self {
+        Self::BadAddress
+    }
+}
+
 /// What the national family said, before the parties are whole.
 #[derive(Default)]
 struct National {
@@ -120,7 +151,9 @@ impl Facilities {
     /// The facilities at the front of `bytes`, and what follows them:
     /// the call user data.
     pub fn parse(bytes: &[u8]) -> Result<(Self, &[u8]), Error> {
-        let (block, after) = block(bytes)?;
+        let mut input = Input::new(bytes);
+        let block = block(&mut input)?;
+        let after: &[u8] = *input;
         let mut national = National::default();
         let mut called: Option<(RoseAddress, station::Id)> = None;
         let mut calling: Option<(RoseAddress, station::Id)> = None;
@@ -216,7 +249,7 @@ impl Failed {
     /// having got no further than the node that says this, so
     /// [`Facilities::parse`] would refuse it and does not read it.
     pub fn parse(bytes: &[u8]) -> Result<Option<Self>, Error> {
-        let (block, _) = block(bytes)?;
+        let block = block(&mut Input::new(bytes))?;
         let mut national = National::default();
         items(block, |family, code, value| {
             if family == NATIONAL {
@@ -253,32 +286,33 @@ impl Failed {
     }
 }
 
-/// The facility block at the front of `bytes`, by its length byte,
-/// and what follows it.
-fn block(bytes: &[u8]) -> Result<(&[u8], &[u8]), Error> {
-    let Some((&length, rest)) = bytes.split_first() else {
+/// The facility block at the front of `input`, by its length byte:
+/// one that says nothing, or more than the packet has, is refused.
+fn block<'a>(input: &mut Input<'a>) -> Result<&'a [u8], Error> {
+    let length = binary::u8
+        .parse_next(input)
+        .map_err(|_: Error| Error::BadLength(0))?;
+    if length == 0 {
         return Err(Error::BadLength(0));
-    };
-    let length = usize::from(length);
-    if length == 0 || length > rest.len() {
-        return Err(Error::BadLength(length));
     }
-    Ok(rest.split_at(length))
+    token::take(usize::from(length))
+        .parse_next(input)
+        .map_err(|_: Error| Error::BadLength(usize::from(length)))
 }
 
 /// Every item of every family in `block`, to `each` as (family,
-/// code, value).
+/// code, value).  A family is a zero byte and its number, then items
+/// to the next zero byte; anything else ends the reading, as Linux
+/// stops there.
 fn items(
     block: &[u8],
     mut each: impl FnMut(u8, u8, &[u8]) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let mut input = block;
-    while input.len() >= 2 && input[0] == 0 {
-        let family = input[1];
-        input = &input[2..];
-        while !input.is_empty() && input[0] != 0 {
-            let (code, value, rest) = item(input, family)?;
-            input = rest;
+    let mut input = Input::new(block);
+    while input.len() >= 2 && input.first() == Some(&0) {
+        let family = preceded(binary::u8, binary::u8).parse_next(&mut input)?;
+        while input.first().is_some_and(|&b| b != 0) {
+            let (code, value) = item(family).parse_next(&mut input)?;
             each(family, code, value)?;
         }
     }
@@ -307,8 +341,9 @@ impl National {
                 self.listed = true;
                 self.calling_digis.clear();
                 self.called_digis.clear();
-                for address in value.as_chunks::<7>().0 {
-                    let (wire, _) = WireId::decode(address).map_err(|_| Error::BadDigis)?;
+                let mut input = Input::new(value);
+                while !input.is_empty() {
+                    let (wire, _) = WireId::parser::<Error>(&mut input)?;
                     let side = if wire.c_or_h {
                         &mut self.calling_digis
                     } else {
@@ -322,10 +357,8 @@ impl National {
             }
             NATIONAL_FAIL_CALL => self.fail_call = Some(digi(value)?),
             NATIONAL_FAIL_ADD => {
-                if value.len() < 1 + 5 {
-                    return Err(Error::Truncated);
-                }
-                self.fail_address = Some(address(&value[1..6])?);
+                self.fail_address =
+                    Some(preceded(binary::u8, address).parse_next(&mut Input::new(value))?);
             }
             _ => {}
         }
@@ -333,43 +366,35 @@ impl National {
     }
 }
 
-/// One item of `family` at the front of `input`: its code, its
-/// parameter bytes, and what follows.
-fn item(input: &[u8], family: u8) -> Result<(u8, &[u8], &[u8]), Error> {
-    let code = input[0];
-    let (value_len, from) = match code & 0xC0 {
-        0x00 => (1, 1),
-        0x40 => (2, 1),
-        0x80 => (3, 1),
-        _ => {
-            let Some(&length) = input.get(1) else {
-                return Err(Error::Truncated);
-            };
-            if family == CCITT && !(10..=20).contains(&length) {
-                return Err(Error::BadNsapLength(length));
+/// One item of `family`: its code, and its parameter bytes by the
+/// code's class: one, two or three of them, or a length and that
+/// many, which for an NSAP is 10 to 20.
+fn item<'a>(family: u8) -> impl Parser<Input<'a>, (u8, &'a [u8]), Error> {
+    move |input: &mut Input<'a>| {
+        let code = binary::u8.parse_next(input)?;
+        let value = match code & 0xC0 {
+            0x00 => token::take(1usize).parse_next(input)?,
+            0x40 => token::take(2usize).parse_next(input)?,
+            0x80 => token::take(3usize).parse_next(input)?,
+            _ => {
+                let length = binary::u8.parse_next(input)?;
+                if family == CCITT && !(10..=20).contains(&length) {
+                    return Err(Error::BadNsapLength(length));
+                }
+                token::take(usize::from(length)).parse_next(input)?
             }
-            (usize::from(length), 2)
-        }
-    };
-    if input.len() < from + value_len {
-        return Err(Error::Truncated);
+        };
+        Ok((code, value))
     }
-    Ok((
-        code,
-        &input[from..from + value_len],
-        &input[from + value_len..],
-    ))
 }
 
 /// A NSAP item's value: one byte Linux writes and does not read, the
 /// four-byte wrapper, the BCD address, then the callsign.
 fn nsap(value: &[u8]) -> Result<(RoseAddress, station::Id), Error> {
-    if value.len() < 10 {
-        return Err(Error::Truncated);
-    }
-    let address = address(&value[5..10])?;
-    let text = std::str::from_utf8(&value[10..])
-        .map_err(|_| Error::BadCallsign(String::from_utf8_lossy(&value[10..]).into_owned()))?;
+    let (address, text) =
+        preceded(token::take(5usize), (address, token::rest)).parse_next(&mut Input::new(value))?;
+    let text = std::str::from_utf8(text)
+        .map_err(|_| Error::BadCallsign(String::from_utf8_lossy(text).into_owned()))?;
     let call = station::Id::try_from(text).map_err(|_| Error::BadCallsign(text.to_owned()))?;
     Ok((address, call))
 }
@@ -384,17 +409,17 @@ fn put_nsap(out: &mut Vec<u8>, code: u8, party: &Party) {
     out.extend(call.as_bytes());
 }
 
-fn address(bytes: &[u8]) -> Result<RoseAddress, Error> {
-    let bytes: [u8; 5] = bytes.try_into().map_err(|_| Error::Truncated)?;
-    RoseAddress::from_bytes(bytes).map_err(|_| Error::BadAddress)
+/// Five BCD bytes as an address.
+fn address(input: &mut Input<'_>) -> Result<RoseAddress, Error> {
+    wire::array::<5, _>
+        .try_map(RoseAddress::from_bytes)
+        .parse_next(input)
 }
 
+/// A digipeater item's value: an address subfield, whatever follows
+/// it.
 fn digi(value: &[u8]) -> Result<station::Id, Error> {
-    let bytes: &[u8; 7] = value
-        .get(..7)
-        .and_then(|v| v.try_into().ok())
-        .ok_or(Error::Truncated)?;
-    let (wire, _) = WireId::decode(bytes).map_err(|_| Error::BadDigis)?;
+    let (wire, _) = WireId::parser::<Error>(&mut Input::new(value))?;
     Ok(wire.id)
 }
 
@@ -569,5 +594,20 @@ mod tests {
         odd.extend(&linux_plain()[1..]);
         odd.insert(0, odd.len() as u8);
         assert_eq!(Facilities::parse(&odd).map(|(f, _)| f), Ok(plain()));
+    }
+
+    #[test]
+    fn a_digipeater_list_that_is_not_whole_addresses_or_has_too_many_is_refused() {
+        let mut ragged = vec![0x00, 0x00, NATIONAL, NATIONAL_DIGIS, 8];
+        ragged.extend_from_slice(&WireId::new(id("N7LEM"), true).encode(false));
+        ragged.push(0);
+        ragged[0] = (ragged.len() - 1) as u8;
+        assert_eq!(Failed::parse(&ragged), Err(Error::BadDigis));
+        let mut crowded = vec![0x00, 0x00, NATIONAL, NATIONAL_DIGIS, 7 * 7];
+        for _ in 0..7 {
+            crowded.extend_from_slice(&WireId::new(id("N7LEM"), true).encode(false));
+        }
+        crowded[0] = (crowded.len() - 1) as u8;
+        assert_eq!(Failed::parse(&crowded), Err(Error::BadDigis));
     }
 }

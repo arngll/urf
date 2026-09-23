@@ -293,6 +293,7 @@ impl WireId {
         ))
     }
 
+    #[cfg(test)]
     /// Seven bytes as a subfield and its extension bit.
     pub(crate) fn decode(bytes: &[u8; 7]) -> Result<(Self, bool), DecodeError> {
         Self::parser(&mut Input::new(bytes.as_slice()))
