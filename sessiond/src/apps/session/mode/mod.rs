@@ -143,15 +143,17 @@ impl From<&Next> for crate::core::sessions::Doing {
 /// Derived from [`Next`] by discarding parameters.  Only resumable
 /// modes (Node, BBS, Chat) have a `Kind`; ephemeral modes
 /// (Gateway, FBB) are never cached.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
 pub(crate) enum Kind {
     /// Node command mode.
     Node,
     /// BBS mode.
+    #[strum(serialize = "BBS")]
     Bbs,
     /// Chat mode.
     Chat,
     /// The CONVERS conference.
+    #[strum(serialize = "CONVERS")]
     Convers,
 }
 
@@ -609,8 +611,7 @@ impl Cache {
         // Can't use or_insert_with because the factory is async.
         if let std::collections::hash_map::Entry::Vacant(e) = self.cached.entry(kind) {
             let mode = app_modes.create(kind, state).await.unwrap_or_else(|| {
-                let name = format!("{kind:?}");
-                Box::new(ErrorStub::new(format!("{name} is not available.\n"), fallback))
+                Box::new(ErrorStub::new(format!("{kind} is not available.\n"), fallback))
             });
             e.insert(mode);
         }
@@ -921,7 +922,7 @@ mod tests {
         // Error stub writes message and returns the fallback.
         assert_eq!(result, Some(Next::Node));
         let output = io.take_output().await;
-        assert_eq!(output, vec!["Bbs is not available.\n"]);
+        assert_eq!(output, vec!["BBS is not available.\n"]);
     }
 
     #[tokio::test]

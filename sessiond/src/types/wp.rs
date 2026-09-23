@@ -17,7 +17,9 @@ use crate::types::station;
 ///
 /// Type hierarchy: User > Inferred > Guessed.
 /// Derived order matters: Guessed < Inferred < User.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, strum::IntoStaticStr,
+)]
 pub enum Type {
     /// Guessed from context (lowest authority).
     Guessed,

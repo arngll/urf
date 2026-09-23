@@ -406,7 +406,7 @@ async fn handle_wp_list(_auth: SysopAuth, State(state): State<HttpState>) -> Pag
         .into_iter()
         .map(|r| pages::WpListEntry {
             call: r.callsign.into(),
-            wp_type: format!("{:?}", r.wp_type),
+            wp_type: <&str>::from(r.wp_type).to_owned(),
             homebbs: r.first_homebbs,
             name: r.name,
             qth: r.first_qth,
@@ -430,7 +430,7 @@ async fn handle_wp_detail(
         .ok_or_else(|| Error::not_found(format!("WP record {call}"), "/mail-admin/wp"))?;
     let wp = pages::WpDetail {
         call: r.callsign.into(),
-        wp_type: format!("{:?}", r.wp_type),
+        wp_type: <&str>::from(r.wp_type).to_owned(),
         first_homebbs: r.first_homebbs,
         second_homebbs: r.second_homebbs,
         name: r.name,
