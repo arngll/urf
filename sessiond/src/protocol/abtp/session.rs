@@ -37,7 +37,7 @@ pub(crate) enum State {
 
 /// Transfer metadata for file or stream transfers.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Transfer {
+pub(crate) struct Transfer {
     /// Transfer type.
     pub transfer_type: TransferType,
     /// Transfer direction from our perspective.
@@ -181,7 +181,7 @@ pub(crate) enum Action {
 /// frame bytes, and call [`AbtpSession::send_data`] to enqueue outgoing
 /// data.  The session produces [`Action`] values that the caller must
 /// execute.
-pub struct AbtpSession {
+pub(crate) struct AbtpSession {
     stage: Stage,
     /// HMAC-SHA256 session key derived from SRP-6a.
     session_key: Key,
