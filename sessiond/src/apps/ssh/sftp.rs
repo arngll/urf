@@ -27,9 +27,6 @@ use crate::types::station;
 
 use crate::apps::ftp;
 
-/// Maximum number of messages to list per directory.
-const DIR_LIST_LIMIT: usize = 10_000;
-
 /// State for an open SFTP handle.
 enum OpenHandle {
     /// An open directory with cached file entries and read position.
@@ -127,7 +124,7 @@ impl SftpSession {
             ftp::VPath::Bulletins => {
                 let headers = self
                     .messages
-                    .list_all(MsgId(0), DIR_LIST_LIMIT)
+                    .list_all(MsgId(0), crate::store::message::LIST_LIMIT)
                     .map_err(|_| StatusCode::Failure)?;
                 let cats = ftp::bulletin_categories(&headers);
                 let mut entries =
@@ -140,7 +137,7 @@ impl SftpSession {
             ftp::VPath::BulletinCategory(cat) => {
                 let headers = self
                     .messages
-                    .list_bulletins(cat, MsgId(0), DIR_LIST_LIMIT)
+                    .list_bulletins(cat, MsgId(0), crate::store::message::LIST_LIMIT)
                     .map_err(|_| StatusCode::Failure)?;
                 let mut entries =
                     vec![File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
@@ -158,7 +155,7 @@ impl SftpSession {
                 };
                 let headers = self
                     .messages
-                    .list_for_user(operator, MsgId(0), DIR_LIST_LIMIT)
+                    .list_for_user(operator, MsgId(0), crate::store::message::LIST_LIMIT)
                     .map_err(|_| StatusCode::Failure)?;
                 let mut entries =
                     vec![File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];

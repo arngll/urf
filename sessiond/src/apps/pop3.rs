@@ -376,7 +376,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             return Ok(self.line(&refused).await?);
         }
         log::info!("POP3: auth success for {operator}");
-        let entries = match self.messages.list_for_user(operator, message::Id(0), 1000) {
+        let entries = match self.messages.list_for_user(
+            operator,
+            message::Id(0),
+            crate::store::message::LIST_LIMIT,
+        ) {
             Ok(headers) => headers
                 .iter()
                 .zip(1..)

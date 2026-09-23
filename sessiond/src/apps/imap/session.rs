@@ -159,9 +159,9 @@ pub(crate) fn load_mailbox(
     mailbox: &str,
 ) -> Result<Vec<MailboxMessage>, StoreError> {
     let headers = if mailbox.eq_ignore_ascii_case("INBOX") {
-        messages.list_for_user(operator, message::Id(0), 10_000)?
+        messages.list_for_user(operator, message::Id(0), crate::store::message::LIST_LIMIT)?
     } else if let Some(category) = mailbox.strip_prefix("Bulletins/") {
-        messages.list_bulletins(category, message::Id(0), 10_000)?
+        messages.list_bulletins(category, message::Id(0), crate::store::message::LIST_LIMIT)?
     } else {
         Vec::new()
     };

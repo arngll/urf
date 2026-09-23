@@ -146,7 +146,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         log::debug!("NNTP: GROUP {group}");
         let category =
             groups::group_to_category(group).unwrap_or_else(|| group.to_ascii_uppercase());
-        let listed = self.messages.list_bulletins(&category, message::Id(0), 10000);
+        let listed = self.messages.list_bulletins(
+            &category,
+            message::Id(0),
+            crate::store::message::LIST_LIMIT,
+        );
         let Some(headers) = self.loaded(listed).await? else { return Ok(()) };
         let article_ids: Vec<message::Id> = headers.iter().map(|h| h.id).collect();
         let count = article_ids.len();
@@ -198,7 +202,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         category: &str,
         range: std::ops::RangeInclusive<usize>,
     ) -> Result<(), Error> {
-        let listed = self.messages.list_bulletins(category, message::Id(0), 10000);
+        let listed = self.messages.list_bulletins(
+            category,
+            message::Id(0),
+            crate::store::message::LIST_LIMIT,
+        );
         let Some(headers) = self.loaded(listed).await? else { return Ok(()) };
         self.line("224 Overview information follows").await?;
         for (article_num, h) in (1usize..).zip(headers.iter()) {

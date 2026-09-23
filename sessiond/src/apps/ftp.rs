@@ -327,7 +327,7 @@ pub(crate) fn bulletin_categories(headers: &[crate::types::message::Header]) -> 
 /// List known bulletin categories by scanning message headers.
 fn list_categories(messages: &message::Handle) -> Result<Vec<String>, storage::Error> {
     let headers = messages
-        .list_all(crate::types::message::Id(0), 10000)
+        .list_all(crate::types::message::Id(0), message::LIST_LIMIT)
         .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
     Ok(bulletin_categories(&headers))
 }
@@ -396,7 +396,7 @@ impl StorageBackend<User> for Storage {
             VPath::BulletinCategory(cat) => {
                 let headers = self
                     .messages
-                    .list_bulletins(cat, crate::types::message::Id(0), 1000)
+                    .list_bulletins(cat, crate::types::message::Id(0), message::LIST_LIMIT)
                     .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
                 Ok(headers
                     .iter()
@@ -415,7 +415,7 @@ impl StorageBackend<User> for Storage {
                 };
                 let headers = self
                     .messages
-                    .list_for_user(operator, crate::types::message::Id(0), 1000)
+                    .list_for_user(operator, crate::types::message::Id(0), message::LIST_LIMIT)
                     .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
                 Ok(headers
                     .iter()
