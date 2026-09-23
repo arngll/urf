@@ -6,6 +6,10 @@
 //! Session authentication is cookie-based via `SessionStore`.
 
 use std::sync::{Arc, Mutex};
+use winnow::combinator::{opt, preceded};
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::{rest, take_till};
 
 use axum::Router;
 use axum::body::Body;
@@ -163,13 +167,14 @@ fn format_timestamp(dt: jiff::Timestamp) -> String {
 /// Parse the `@bbs` part from a "CALL@BBS" To field.
 /// Returns (call, at_bbs).
 fn parse_to_at(to: &str) -> (String, String) {
-    if let Some(at_pos) = to.find('@') {
-        let call = to[..at_pos].trim().to_ascii_uppercase();
-        let at = to[at_pos + 1..].trim().to_ascii_uppercase();
-        (call, at)
-    } else {
-        (to.trim().to_ascii_uppercase(), String::new())
-    }
+    let mut input = to;
+    let (call, at) = (take_till::<_, _, ContextError>(0.., '@'), opt(preceded('@', rest)))
+        .parse_next(&mut input)
+        .unwrap_or((to, None));
+    (
+        call.trim().to_ascii_uppercase(),
+        at.map(|at| at.trim().to_ascii_uppercase()).unwrap_or_default(),
+    )
 }
 
 // -- Route handlers --

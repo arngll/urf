@@ -4,6 +4,11 @@
 
 use crate::mail::script::types::ScriptCommand;
 use crate::types::config::TimeBand;
+use winnow::ascii::{Caseless, dec_uint, space1};
+use winnow::combinator::{eof, opt, preceded};
+use winnow::error::{ContextError, ErrMode};
+use winnow::prelude::*;
+use winnow::token::{rest, take_while};
 
 /// Parse a list of raw script lines into typed commands.
 pub(crate) fn parse_script(lines: &[String]) -> Vec<ScriptCommand> {
@@ -13,97 +18,49 @@ pub(crate) fn parse_script(lines: &[String]) -> Vec<ScriptCommand> {
 /// Parse a single script line into a command.
 fn parse_line(line: &str) -> ScriptCommand {
     let line = line.trim();
-    let upper = line.to_ascii_uppercase();
-    let parts: Vec<&str> = line.split_whitespace().collect();
+    let mut input = line;
+    command.parse_next(&mut input).unwrap_or_else(|_| ScriptCommand::Raw { text: line.to_owned() })
+}
 
-    if parts.is_empty() {
-        return ScriptCommand::Raw { text: String::new() };
+fn word<'a>(input: &mut &'a str) -> ModalResult<&'a str> {
+    take_while(1.., |c: char| !c.is_whitespace()).parse_next(input)
+}
+
+fn command(input: &mut &str) -> ModalResult<ScriptCommand> {
+    let keyword = word.parse_next(input)?.to_ascii_uppercase();
+    let seconds = |input: &mut &str| preceded(space1, dec_uint::<_, u32, _>).parse_next(input);
+    match keyword.as_str() {
+        "TIMES" => (preceded(space1, word), preceded(space1, word))
+            .verify_map(|(start, end)| TimeBand::hhmm(start, end).ok())
+            .map(ScriptCommand::Times)
+            .parse_next(input),
+        "C" | "CONNECT" => preceded(space1, word)
+            .map(|call| ScriptCommand::Connect { call: call.to_ascii_uppercase() })
+            .parse_next(input),
+        "ELSE" => preceded((space1, opt((Caseless("DELAY"), space1))), dec_uint)
+            .map(|seconds| ScriptCommand::ElseDelay { seconds })
+            .parse_next(input),
+        "PAUSE" => seconds(input).map(|seconds| ScriptCommand::Pause { seconds }),
+        "MSGTYPE" => rest
+            .map(|flags: &str| {
+                let flags = flags.to_ascii_uppercase();
+                ScriptCommand::MsgType {
+                    send_b: flags.contains('B'),
+                    send_p: flags.contains('P'),
+                    send_t: flags.contains('T'),
+                }
+            })
+            .parse_next(input),
+        "INTERLOCK" => preceded(space1, dec_uint)
+            .map(|port| ScriptCommand::Interlock { port })
+            .parse_next(input),
+        "IDLETIME" => seconds(input).map(|seconds| ScriptCommand::IdleTime { seconds }),
+        "SKIPCON" => eof.value(ScriptCommand::SkipCon).parse_next(input),
+        "SKIPPROMPT" => eof.value(ScriptCommand::SkipPrompt).parse_next(input),
+        "TEXTFORWARDING" => eof.value(ScriptCommand::TextForwarding).parse_next(input),
+        "NEEDLF" => eof.value(ScriptCommand::NeedLf).parse_next(input),
+        _ => Err(ErrMode::Backtrack(ContextError::new())),
     }
-
-    let cmd = parts[0].to_ascii_uppercase();
-
-    // TIMES start end (HHMM format)
-    if cmd == "TIMES"
-        && parts.len() >= 3
-        && let Ok(band) = TimeBand::hhmm(parts[1], parts[2])
-    {
-        return ScriptCommand::Times(band);
-    }
-
-    // C or CONNECT call
-    if (cmd == "C" || cmd == "CONNECT") && parts.len() >= 2 {
-        return ScriptCommand::Connect { call: parts[1].to_ascii_uppercase() };
-    }
-
-    // ELSE DELAY seconds (or just ELSE n)
-    if cmd == "ELSE" && parts.len() >= 2 {
-        let delay_str = if parts[1].eq_ignore_ascii_case("DELAY") && parts.len() >= 3 {
-            parts[2]
-        } else {
-            parts[1]
-        };
-        if let Ok(seconds) = delay_str.parse::<u32>() {
-            return ScriptCommand::ElseDelay { seconds };
-        }
-    }
-
-    // PAUSE seconds
-    if cmd == "PAUSE"
-        && parts.len() >= 2
-        && let Ok(seconds) = parts[1].parse::<u32>()
-    {
-        return ScriptCommand::Pause { seconds };
-    }
-
-    // MSGTYPE B P T R (any combination of flags)
-    if cmd == "MSGTYPE" {
-        let flags =
-            if parts.len() >= 2 { parts[1..].join("").to_ascii_uppercase() } else { String::new() };
-        return ScriptCommand::MsgType {
-            send_b: flags.contains('B'),
-            send_p: flags.contains('P'),
-            send_t: flags.contains('T'),
-        };
-    }
-
-    // SKIPCON
-    if upper == "SKIPCON" {
-        return ScriptCommand::SkipCon;
-    }
-
-    // SKIPPROMPT
-    if upper == "SKIPPROMPT" {
-        return ScriptCommand::SkipPrompt;
-    }
-
-    // TEXTFORWARDING
-    if upper == "TEXTFORWARDING" {
-        return ScriptCommand::TextForwarding;
-    }
-
-    // INTERLOCK port
-    if cmd == "INTERLOCK"
-        && parts.len() >= 2
-        && let Ok(port) = parts[1].parse::<u16>()
-    {
-        return ScriptCommand::Interlock { port };
-    }
-
-    // IDLETIME seconds
-    if cmd == "IDLETIME"
-        && parts.len() >= 2
-        && let Ok(seconds) = parts[1].parse::<u32>()
-    {
-        return ScriptCommand::IdleTime { seconds };
-    }
-
-    // NEEDLF
-    if upper == "NEEDLF" {
-        return ScriptCommand::NeedLf;
-    }
-
-    // Anything else is raw text passthrough
-    ScriptCommand::Raw { text: line.to_string() }
 }
 
 #[cfg(test)]

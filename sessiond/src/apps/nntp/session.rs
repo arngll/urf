@@ -11,6 +11,10 @@
 //! NEWGROUPS, DATE, POST, AUTHINFO USER/PASS, MODE READER, QUIT.
 
 use jiff::Timestamp;
+use winnow::combinator::alt;
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::take_while;
 
 use crate::types::{message, station};
 
@@ -375,34 +379,34 @@ fn format_nntp_date(at: Timestamp) -> String {
 /// and `time_str` is "HHMMSS". Actually NEWNEWS puts wildmat as arg1 and
 /// "date time" as arg2, so we need to handle the combined string.
 fn parse_nntp_datetime(date_str: &str, time_str: &str) -> Option<u64> {
-    // date_str might be "YYYYMMDD HHMMSS" combined, or split across args
-    let (date, time) = if date_str.len() >= 14 {
-        // Combined YYYYMMDDHHMMSS
-        (&date_str[..8], &date_str[8..14])
-    } else if date_str.len() == 8 && time_str.len() >= 6 {
-        // Split: YYYYMMDD HHMMSS
-        (date_str, &time_str[..6])
-    } else if date_str.len() == 6 && time_str.len() >= 6 {
-        // Legacy: YYMMDD HHMMSS
-        (date_str, &time_str[..6])
-    } else {
-        return None;
-    };
-
-    let year: u64 = if date.len() == 8 {
-        date[..4].parse().ok()?
-    } else {
-        let yy: u64 = date[..2].parse().ok()?;
-        if yy >= 70 { 1900 + yy } else { 2000 + yy }
-    };
-    let month: u32 = date[date.len() - 4..date.len() - 2].parse().ok()?;
-    let day: u32 = date[date.len() - 2..].parse().ok()?;
-    let hours: u32 = time[..2].parse().ok()?;
-    let minutes: u32 = time[2..4].parse().ok()?;
-    let seconds: u32 = time[4..6].parse().ok()?;
-
-    let dt = jiff::civil::date(year as i16, month as i8, day as i8)
-        .at(hours as i8, minutes as i8, seconds as i8, 0)
+    let digits = |n: usize| take_while::<_, _, ContextError>(n..=n, |c: char| c.is_ascii_digit());
+    let mut input = date_str;
+    let (year, month, day) = alt((
+        (
+            digits(4).try_map(str::parse::<i16>),
+            digits(2).try_map(str::parse::<i8>),
+            digits(2).try_map(str::parse::<i8>),
+        ),
+        (
+            digits(2)
+                .try_map(str::parse::<i16>)
+                .map(|yy| if yy >= 70 { 1900 + yy } else { 2000 + yy }),
+            digits(2).try_map(str::parse::<i8>),
+            digits(2).try_map(str::parse::<i8>),
+        ),
+    ))
+    .parse_next(&mut input)
+    .ok()?;
+    let mut time = if input.is_empty() { time_str } else { input };
+    let (hours, minutes, seconds) = (
+        digits(2).try_map(str::parse::<i8>),
+        digits(2).try_map(str::parse::<i8>),
+        digits(2).try_map(str::parse::<i8>),
+    )
+        .parse_next(&mut time)
+        .ok()?;
+    let dt = jiff::civil::date(year, month, day)
+        .at(hours, minutes, seconds, 0)
         .to_zoned(jiff::tz::TimeZone::UTC)
         .ok()?;
     Some(dt.timestamp().as_second() as u64)

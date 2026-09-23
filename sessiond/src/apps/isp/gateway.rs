@@ -6,6 +6,11 @@
 //! between internet email and the BBS message store.
 
 use std::sync::Arc;
+use winnow::ascii::Caseless;
+use winnow::combinator::{alt, preceded};
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::{rest, take_till};
 
 use crate::core::services::forward::ForwardHandle;
 use crate::store::StoreError;
@@ -547,32 +552,25 @@ pub(crate) struct EmailRouting {
 /// - `nts/` prefix → NTS traffic
 /// - Default → personal
 pub(crate) fn parse_email_routing(to: &str, gmail_mode: bool) -> EmailRouting {
-    // Extract local part (before @)
-    let local = to.split('@').next().unwrap_or(to);
-
-    if gmail_mode {
-        // Gmail mode: user+target|via → target is the dst
-        if let Some(plus_pos) = local.find('+') {
-            let after_plus = &local[plus_pos + 1..];
-            // Replace | with @ for hierarchical addressing
-            let dst = after_plus.replace('|', "@");
-            return EmailRouting {
-                dst: dst.to_ascii_uppercase(),
-                msg_type: message::Type::Personal,
-            };
-        }
+    let mut input = to;
+    let local = take_till::<_, _, ContextError>(0.., '@').parse_next(&mut input).unwrap_or(to);
+    let routed = |dst: &str, msg_type| EmailRouting { dst: dst.to_ascii_uppercase(), msg_type };
+    let mut input = local;
+    if gmail_mode
+        && let Ok(target) =
+            preceded((take_till::<_, _, ContextError>(0.., '+'), '+'), rest).parse_next(&mut input)
+    {
+        return routed(&target.replace('|', "@"), message::Type::Personal);
     }
-
-    // Check for type prefixes
-    let lower = local.to_ascii_lowercase();
-    if let Some(rest) = lower.strip_prefix("bull/") {
-        return EmailRouting { dst: rest.to_ascii_uppercase(), msg_type: message::Type::Bulletin };
-    }
-    if let Some(rest) = lower.strip_prefix("nts/") {
-        return EmailRouting { dst: rest.to_ascii_uppercase(), msg_type: message::Type::Traffic };
-    }
-
-    EmailRouting { dst: local.to_ascii_uppercase(), msg_type: message::Type::Personal }
+    let mut input = local;
+    let (dst, msg_type) = alt((
+        preceded(Caseless("bull/"), rest).map(|dst| (dst, message::Type::Bulletin)),
+        preceded(Caseless("nts/"), rest).map(|dst| (dst, message::Type::Traffic)),
+        rest::<_, ContextError>.map(|dst| (dst, message::Type::Personal)),
+    ))
+    .parse_next(&mut input)
+    .unwrap_or((local, message::Type::Personal));
+    routed(dst, msg_type)
 }
 
 #[cfg(test)]

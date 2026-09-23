@@ -13,6 +13,11 @@
 use std::fmt::Write as _;
 use std::io;
 use std::net::SocketAddr;
+use winnow::ascii::space1;
+use winnow::combinator::{opt, preceded};
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::rest;
 
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
@@ -40,12 +45,13 @@ pub(crate) enum Query {
 
 /// Parse a Finger query line (the part before `\r\n`).
 pub(crate) fn parse_query(line: &str) -> Result<Query, station::Error> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
+    let mut input = line.trim();
+    let call = preceded(opt(("/W", space1)), rest::<_, ContextError>)
+        .parse_next(&mut input)
+        .unwrap_or_default();
+    if call.is_empty() {
         Ok(Query::ListUsers)
     } else {
-        // Strip optional `/W` verbose flag (RFC 1288 §3.2.1).
-        let call = trimmed.strip_prefix("/W ").unwrap_or(trimmed);
         station::Callsign::of(call.trim()).map(Query::User)
     }
 }

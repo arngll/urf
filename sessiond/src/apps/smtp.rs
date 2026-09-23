@@ -289,39 +289,36 @@ impl Session {
 /// Extracts `Subject:` from email headers. Body starts after the first
 /// blank line.
 fn parse_email_data(lines: &[String]) -> (String, String) {
-    let mut subject = String::new();
-    let mut in_headers = true;
-    let mut body_lines = Vec::new();
-
-    for line in lines {
-        if in_headers {
-            if line.is_empty() {
-                in_headers = false;
-                continue;
-            }
-            let upper = line.to_ascii_uppercase();
-            if upper.starts_with("SUBJECT:") {
-                subject = line[8..].trim().to_string();
-            }
-        } else {
-            body_lines.push(line.as_str());
-        }
+    let text = lines.join("\n");
+    let mut input = text.as_str();
+    let headers: Vec<&str> = repeat(
+        0..,
+        terminated(take_till::<_, _, ContextError>(1.., '\n'), alt(('\n'.void(), eof.void()))),
+    )
+    .parse_next(&mut input)
+    .unwrap_or_default();
+    let blank = opt::<_, _, ContextError, _>('\n').parse_next(&mut input).unwrap_or(None);
+    let subject = headers
+        .iter()
+        .find_map(|header| {
+            preceded(Caseless("Subject:"), rest::<_, ContextError>).parse(*header).ok()
+        })
+        .map(|subject| subject.trim().to_owned())
+        .unwrap_or_default();
+    if blank.is_none() && subject.is_empty() {
+        return (String::new(), text);
     }
-
-    // If there were no headers (no blank line), treat everything as body
-    if in_headers && subject.is_empty() {
-        return (
-            String::new(),
-            lines.iter().map(std::string::String::as_str).collect::<Vec<_>>().join("\n"),
-        );
-    }
-
-    (subject, body_lines.join("\n"))
+    (subject, input.to_owned())
 }
 
 // --- Server wiring ---
 
 use std::borrow::Cow;
+use winnow::ascii::Caseless;
+use winnow::combinator::{alt, eof, opt, preceded, repeat, terminated};
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::{rest, take_till};
 
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};

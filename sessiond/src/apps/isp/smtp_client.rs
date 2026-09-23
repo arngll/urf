@@ -7,6 +7,10 @@
 
 use jiff::Timestamp;
 use mail_builder::MessageBuilder;
+use winnow::ascii::dec_uint;
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::take;
 
 use crate::types::config::{Credentials, Security, SmtpAccount};
 
@@ -226,7 +230,8 @@ impl Client {
 
 /// Parse the 3-digit reply code from an SMTP response line.
 fn parse_reply_code(line: &str) -> u16 {
-    if line.len() >= 3 { line[..3].parse().unwrap_or(0) } else { 0 }
+    let mut input = line;
+    take(3usize).and_then(dec_uint::<_, u16, ContextError>).parse_next(&mut input).unwrap_or(0)
 }
 
 #[cfg(test)]

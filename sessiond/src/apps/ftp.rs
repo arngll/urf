@@ -20,6 +20,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
+use winnow::ascii::dec_uint;
+use winnow::combinator::{alt, eof, terminated};
+use winnow::error::ContextError;
+use winnow::prelude::*;
 
 use async_trait::async_trait;
 use libunftp::ServerBuilder;
@@ -253,8 +257,11 @@ pub(crate) fn msg_filename(hdr: &crate::types::message::Header) -> String {
 
 /// Parse a message ID from a virtual filename like "42_subject.txt".
 pub(crate) fn parse_msg_id(filename: &str) -> Option<crate::types::message::Id> {
-    let id_str = filename.split('_').next()?;
-    id_str.parse::<u32>().ok().map(crate::types::message::Id)
+    let mut input = filename;
+    terminated(dec_uint::<_, u32, ContextError>, alt(('_'.void(), eof.void())))
+        .parse_next(&mut input)
+        .ok()
+        .map(crate::types::message::Id)
 }
 
 /// Decompose a virtual path into its logical parts.

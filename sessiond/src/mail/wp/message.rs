@@ -9,6 +9,10 @@
 //! Fields set to "?" mean unknown (mapped to empty string).
 
 use jiff::Timestamp;
+use winnow::ascii::Caseless;
+use winnow::combinator::{opt, preceded};
+use winnow::prelude::*;
+use winnow::token::{rest, take_while};
 
 use crate::types::{station, wp};
 
@@ -42,26 +46,37 @@ pub(crate) fn parse_wp_message(body: &str) -> Vec<WpUpdateEntry> {
     body.lines().filter_map(|line| parse_line(line.trim())).collect()
 }
 
+fn word<'a>(input: &mut &'a str) -> ModalResult<&'a str> {
+    take_while(1.., |c: char| c != ' ').parse_next(input)
+}
+
+fn spaces<'a>(input: &mut &'a str) -> ModalResult<&'a str> {
+    take_while(1.., ' ').parse_next(input)
+}
+
 fn parse_line(line: &str) -> Option<WpUpdateEntry> {
-    let mut said = line.splitn(9, ' ');
-    if said.next()? != "On" {
-        return None;
-    }
-    let timestamp = parse_date_yymmdd(said.next()?);
-    let (callsign, wp_type) = station(said.next()?)?;
-    if said.next()? != "@" {
-        return None;
-    }
-    let homebbs = stated(said.next()?);
-    let zip = match said.next() {
-        Some(word) if word.eq_ignore_ascii_case("zip") => {
-            said.next().map(stated).unwrap_or_default()
-        }
-        _ => return None,
-    };
-    let name = said.next().map(stated).unwrap_or_default();
-    let qth = said.next().map(stated).unwrap_or_default();
-    Some(WpUpdateEntry { callsign, wp_type, homebbs, zip, name, qth, timestamp })
+    let mut input = line;
+    let (date, said, homebbs, zip, name, qth) = (
+        preceded(("On", spaces), word),
+        preceded(spaces, word),
+        preceded((spaces, "@", spaces), word),
+        preceded((spaces, Caseless("zip")), opt(preceded(spaces, word))),
+        opt(preceded(spaces, word)),
+        opt(preceded(spaces, rest)),
+    )
+        .parse_next(&mut input)
+        .ok()?;
+    let timestamp = parse_date_yymmdd(date);
+    let (callsign, wp_type) = station(said)?;
+    Some(WpUpdateEntry {
+        callsign,
+        wp_type,
+        homebbs: stated(homebbs),
+        zip: zip.map(stated).unwrap_or_default(),
+        name: name.map(stated).unwrap_or_default(),
+        qth: qth.map(stated).unwrap_or_default(),
+        timestamp,
+    })
 }
 
 fn station(said: &str) -> Option<(station::Callsign, wp::Type)> {
