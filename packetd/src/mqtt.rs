@@ -54,20 +54,12 @@ struct Trace {
 }
 
 /// Which way a frame went on the port: the words the topics use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, strum::Display)]
 #[serde(rename_all = "lowercase")]
+#[strum(serialize_all = "lowercase")]
 enum Direction {
     Sent,
     Rcvd,
-}
-
-impl std::fmt::Display for Direction {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Sent => "sent",
-            Self::Rcvd => "rcvd",
-        })
-    }
 }
 
 /// The beacon on `PACKETNODE/<node>`.
