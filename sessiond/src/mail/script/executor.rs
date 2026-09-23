@@ -35,7 +35,7 @@ pub(crate) struct Script {
 pub(crate) enum Running {
     AwaitingLine(AwaitingLine),
     Paused { seconds: u32, then: Ready },
-    Interlocked { port: u16, then: Ready },
+    Interlocked { port: crate::types::port::Num, then: Ready },
     Done(ScriptFlags),
     Retry { seconds: u32, script: Script },
     Failed(String),
@@ -468,7 +468,9 @@ mod tests {
     fn an_interlock_goes_on_when_the_port_is_free_and_fails_when_busy() {
         let (sends, running) = started(&["C RELAY", "INTERLOCK 2", "C W1AW"]);
         assert_eq!(sends, Vec::<Vec<u8>>::new());
-        assert!(matches!(running, Running::Interlocked { port: 2, .. }));
+        assert!(
+            matches!(running, Running::Interlocked { port, .. } if port == crate::types::port::Num::new(2).unwrap())
+        );
         let (sends, running) = ready(running).free();
         assert_eq!(sends, [b"C W1AW\r".to_vec()]);
         assert!(matches!(running, Running::AwaitingLine(_)));

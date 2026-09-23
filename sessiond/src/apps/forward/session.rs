@@ -418,7 +418,7 @@ async fn wait(l4: &mut Circuit, seconds: u32, line_buf: &mut Vec<u8>) -> Result<
     }
 }
 
-async fn port_busy(connector: &dyn Connector, port: u16) -> bool {
+async fn port_busy(connector: &dyn Connector, port: crate::types::port::Num) -> bool {
     let ports = connector.ports();
     match connector.status().await {
         Ok(status) => status.circuits.iter().any(|circuit| {
@@ -426,7 +426,7 @@ async fn port_busy(connector: &dyn Connector, port: u16) -> bool {
                 .port
                 .as_deref()
                 .and_then(|name| crate::core::transport::numbered(&ports, name))
-                .is_some_and(|num| num.get() == port)
+                .is_some_and(|num| num == port)
         }),
         Err(e) => {
             log::warn!("interlock on port {port}: the engine did not answer: {e}");

@@ -24,7 +24,7 @@ pub(crate) enum ScriptCommand {
     /// Use text-mode forwarding instead of FBB binary.
     TextForwarding,
     /// Interlock: only connect if the specified port is free.
-    Interlock { port: u16 },
+    Interlock { port: crate::types::port::Num },
     /// Set idle timeout for this session.
     IdleTime { seconds: u32 },
     /// Remote system needs LF line endings.

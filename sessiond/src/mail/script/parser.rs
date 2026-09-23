@@ -51,9 +51,11 @@ fn command(input: &mut &str) -> ModalResult<ScriptCommand> {
                 }
             })
             .parse_next(input),
-        "INTERLOCK" => preceded(space1, dec_uint)
-            .map(|port| ScriptCommand::Interlock { port })
-            .parse_next(input),
+        "INTERLOCK" => {
+            preceded(space1, dec_uint::<_, u16, _>.try_map(crate::types::port::Num::try_from))
+                .map(|port| ScriptCommand::Interlock { port })
+                .parse_next(input)
+        }
         "IDLETIME" => seconds(input).map(|seconds| ScriptCommand::IdleTime { seconds }),
         "SKIPCON" => eof.value(ScriptCommand::SkipCon).parse_next(input),
         "SKIPPROMPT" => eof.value(ScriptCommand::SkipPrompt).parse_next(input),
@@ -133,7 +135,15 @@ mod tests {
     #[test]
     fn parse_interlock() {
         let cmds = parse_script(&["INTERLOCK 2".into()]);
-        assert_eq!(cmds, vec![ScriptCommand::Interlock { port: 2 }]);
+        assert_eq!(
+            cmds,
+            vec![ScriptCommand::Interlock { port: crate::types::port::Num::new(2).unwrap() }]
+        );
+        assert_eq!(
+            parse_script(&["INTERLOCK 0".into()]),
+            vec![ScriptCommand::Raw { text: "INTERLOCK 0".into() }],
+            "port 0 is no port to interlock on"
+        );
     }
 
     #[test]
