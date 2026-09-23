@@ -71,9 +71,7 @@ struct Args {
 /// The wall clock, in milliseconds since the epoch, as the session
 /// interface reports time.
 pub(crate) fn now_unix_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    jiff::Timestamp::now().as_millisecond()
 }
 
 /// Follow every modem's receive stream: the daemon serves only while
