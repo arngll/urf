@@ -11,7 +11,7 @@ use crate::types::{message, station};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Settings {
-    pub local: String,
+    pub local: Option<station::Id>,
     pub hierarchical_address: String,
     pub four_char_continents: bool,
     pub forward_personal_to_many: bool,
@@ -41,7 +41,7 @@ impl Partner {
             return None;
         }
         let id = config.id.clone();
-        if id.to_string().eq_ignore_ascii_case(&settings.local) {
+        if settings.local.as_ref() == Some(&id) {
             return None;
         }
         let four = settings.four_char_continents;

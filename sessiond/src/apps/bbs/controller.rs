@@ -738,7 +738,10 @@ pub(crate) mod tests_support {
         };
         crate::apps::forward::task::spawn_forward_task(
             crate::apps::forward::task::Setup {
-                engine: crate::mail::ForwardEngine::new(vec![remote], "N7LEM".to_string()),
+                engine: crate::mail::ForwardEngine::new(
+                    vec![remote],
+                    crate::types::station::Id::try_from("N7LEM").unwrap(),
+                ),
                 housekeeping: crate::mail::HousekeepingConfig::default(),
                 stores: crate::apps::StoreHandles {
                     messages: messages.clone(),

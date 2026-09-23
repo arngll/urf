@@ -66,8 +66,11 @@ pub struct ForwardEngine {
 }
 
 impl ForwardEngine {
-    pub(crate) fn new(partners: Vec<ForwardRemoteConfig>, local: String) -> Self {
-        Self::with_routing(partners, &routing::Settings { local, ..Default::default() })
+    pub(crate) fn new(partners: Vec<ForwardRemoteConfig>, local: station::Id) -> Self {
+        Self::with_routing(
+            partners,
+            &routing::Settings { local: Some(local), ..Default::default() },
+        )
     }
 
     pub(crate) fn with_routing(
@@ -91,7 +94,7 @@ impl ForwardEngine {
         }
     }
 
-    pub fn from_station_config(config: &crate::types::station::Config, local: String) -> Self {
+    pub fn from_station_config(config: &crate::types::station::Config, local: station::Id) -> Self {
         match config.mail() {
             Some(mail) => Self {
                 filters: mail.filters.clone(),
@@ -99,7 +102,7 @@ impl ForwardEngine {
                 ..Self::with_routing(
                     mail.forward_remotes.clone(),
                     &routing::Settings {
-                        local,
+                        local: Some(local),
                         hierarchical_address: mail.hierarchical_address.clone(),
                         four_char_continents: mail.four_char_continents,
                         forward_personal_to_many: mail.forward_personal_to_many,

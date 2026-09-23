@@ -518,7 +518,10 @@ mod tests {
         let cancel = CancellationToken::new();
         let handle = spawn_forward_task(
             Setup {
-                engine: crate::mail::ForwardEngine::new(vec![], "N7LEM".into()),
+                engine: crate::mail::ForwardEngine::new(
+                    vec![],
+                    station::Id::parse("N7LEM").unwrap(),
+                ),
                 housekeeping: HousekeepingConfig::default(),
                 stores: crate::apps::StoreHandles {
                     messages,
@@ -611,7 +614,7 @@ mod tests {
                 allow_b2: true,
                 ..ForwardRemoteConfig::new(station::Id::parse("W1AW").unwrap())
             }],
-            "N7LEM".into(),
+            station::Id::parse("N7LEM").unwrap(),
         );
         let cancel = CancellationToken::new();
         let forward = spawn_test_fwd(
@@ -647,7 +650,7 @@ mod tests {
                 reverse_flag,
                 ..ForwardRemoteConfig::new(station::Id::parse("W1AW").unwrap())
             }],
-            "N7LEM".into(),
+            station::Id::parse("N7LEM").unwrap(),
         );
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(4);
         let cancel = CancellationToken::new();
@@ -709,7 +712,7 @@ mod tests {
     async fn fwd_receive_message_via_forward_handle() {
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
-        let engine = crate::mail::ForwardEngine::new(vec![], String::new());
+        let engine = crate::mail::ForwardEngine::new(vec![], station::Id::parse("N7LEM").unwrap());
         let cancel = CancellationToken::new();
         let fwd_handle = spawn_test_fwd(
             engine,
@@ -748,7 +751,7 @@ mod tests {
                 fwd_interval: Some(Duration::from_secs(60)),
                 ..ForwardRemoteConfig::new(station::Id::parse("W1AW").unwrap())
             }],
-            "N7LEM".into(),
+            station::Id::parse("N7LEM").unwrap(),
         );
         let cancel = CancellationToken::new();
         let fwd_handle = spawn_test_fwd(
@@ -791,7 +794,7 @@ mod tests {
     async fn fwd_receive_duplicate_bid_rejected() {
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
-        let engine = crate::mail::ForwardEngine::new(vec![], String::new());
+        let engine = crate::mail::ForwardEngine::new(vec![], station::Id::parse("N7LEM").unwrap());
         let cancel = CancellationToken::new();
         let fwd_handle = spawn_test_fwd(
             engine,
@@ -834,7 +837,7 @@ mod tests {
     async fn forward_handle_run_housekeeping() {
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
-        let engine = crate::mail::ForwardEngine::new(vec![], String::new());
+        let engine = crate::mail::ForwardEngine::new(vec![], station::Id::parse("N7LEM").unwrap());
         let hk_config = crate::mail::HousekeepingConfig::default();
         let cancel = CancellationToken::new();
         let handle =
@@ -870,7 +873,10 @@ mod tests {
         let cancel = CancellationToken::new();
         let handle = spawn_forward_task(
             Setup {
-                engine: crate::mail::ForwardEngine::new(vec![], "N7LEM".into()),
+                engine: crate::mail::ForwardEngine::new(
+                    vec![],
+                    station::Id::parse("N7LEM").unwrap(),
+                ),
                 housekeeping: HousekeepingConfig::default(),
                 stores: crate::apps::StoreHandles {
                     messages: messages.clone(),

@@ -340,7 +340,7 @@ fn spawn_engines(
 
     // Forward engine task — spawned before the Maker so its handle is
     // available to SMTP, NNTP, the ISP gateway, and session modes.
-    let forward_engine = usrv::mail::ForwardEngine::from_station_config(sc, my_id.to_string());
+    let forward_engine = usrv::mail::ForwardEngine::from_station_config(sc, my_id.clone());
     let hk_config = usrv::mail::HousekeepingConfig::from_station_config(sc);
     let maint_interval = sc.mail().and_then(|m| m.maint.as_ref()).map(|maint| maint.interval);
     let forward = usrv::apps::forward::task::spawn_forward_task(
