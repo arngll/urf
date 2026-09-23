@@ -78,11 +78,7 @@ pub async fn client_at(sessions: &str) -> SessionsClient<tonic::transport::Chann
 
 /// The station `call` names, as the session interface carries it.
 pub fn station(call: &str) -> usession::Station {
-    let id = protocol::station::Id::try_from(call).unwrap();
-    usession::Station {
-        callsign: id.callsign().to_string(),
-        ssid: u32::from(id.ssid().get()),
-    }
+    ukza::wire_station(protocol::station::Id::try_from(call).unwrap())
 }
 
 /// A listener the node at `sessions` has taken, its first circuit

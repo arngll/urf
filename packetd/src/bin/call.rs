@@ -132,11 +132,7 @@ struct Args {
 /// A station as the operator typed it, checked before it goes on
 /// the wire.
 fn station(text: &str) -> Result<Station, protocol::station::ParseError> {
-    let id = protocol::station::Id::try_from(text)?;
-    Ok(Station {
-        callsign: id.callsign().to_string(),
-        ssid: u32::from(id.ssid().get()),
-    })
+    Ok(ukza::wire_station(protocol::station::Id::try_from(text)?))
 }
 
 /// The digipeaters as the operator typed them, in the order a frame

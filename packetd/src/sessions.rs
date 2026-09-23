@@ -58,6 +58,7 @@ use tokio_stream::{Stream, StreamExt};
 use tonic::transport::server::Connected;
 
 use ukza::listen::{Connection, connection_of};
+use ukza::wire_station;
 
 /// How far ahead of the link a client may write on one circuit, in
 /// bytes.
@@ -402,13 +403,6 @@ fn station_of(s: &usession::Station, field: &str) -> Result<station::Id, Status>
         .and_then(|n| Ssid::try_from(n).ok())
         .ok_or_else(|| Status::invalid_argument(format!("{field}: SSID {} is not 0-15", s.ssid)))?;
     Ok(station::Id::new(call, ssid))
-}
-
-fn wire_station(id: station::Id) -> usession::Station {
-    usession::Station {
-        callsign: id.callsign().to_string(),
-        ssid: u32::from(id.ssid().get()),
-    }
 }
 
 /// An address on the wire.  `Any` names nothing and is not sent as

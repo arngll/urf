@@ -18,3 +18,12 @@
 )]
 
 pub mod listen;
+
+/// A station as the session interface carries it: the callsign as
+/// text and the SSID as a number.
+pub fn wire_station(id: protocol::station::Id) -> usession::Station {
+    usession::Station {
+        callsign: id.callsign().to_string(),
+        ssid: u32::from(id.ssid().get()),
+    }
+}
