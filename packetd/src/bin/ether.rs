@@ -577,7 +577,7 @@ impl Modem for Ether {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
@@ -593,7 +593,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect();
     for channel in named {
         if !args.channels.contains(channel) {
-            return Err(format!("no channel '{channel}' to impair or link").into());
+            anyhow::bail!("no channel '{channel}' to impair or link");
         }
     }
     let delay = Duration::from_millis(args.delay);
@@ -605,7 +605,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &args.links,
         delay,
     ) else {
-        return Err("no channel to serve".into());
+        anyhow::bail!("no channel to serve");
     };
 
     tracing::info!(
@@ -621,7 +621,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     for wanted in &args.udp {
         if !args.channels.contains(&wanted.channel) {
-            return Err(format!("no channel '{}' to relay on", wanted.channel).into());
+            anyhow::bail!("no channel '{}' to relay on", wanted.channel);
         }
         let channel = channels
             .named(&wanted.channel)

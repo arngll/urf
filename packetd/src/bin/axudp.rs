@@ -515,7 +515,7 @@ impl Modem for Arc<Axudp> {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
@@ -536,7 +536,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .collect();
     if channels.is_empty() {
-        return Err("a channel is needed: --peer, --tcp-connect or --tcp-listen".into());
+        anyhow::bail!("a channel is needed: --peer, --tcp-connect or --tcp-listen");
     }
     let axudp = Axudp::start(args.bind, &channels, args.mtu).await?;
     tracing::info!(

@@ -136,7 +136,7 @@ fn digipeaters(texts: &[String]) -> Result<Vec<Station>, protocol::station::Pars
 }
 
 /// An X.121 address as the operator typed it, ten digits.
-fn x121(text: &str) -> Result<usession::X121, Box<dyn std::error::Error>> {
+fn x121(text: &str) -> Result<usession::X121, protocol::rose::address::ParseError> {
     let address = protocol::rose::address::RoseAddress::parse_str(text)?;
     Ok(usession::X121 {
         address: address.digits(),
@@ -144,7 +144,7 @@ fn x121(text: &str) -> Result<usession::X121, Box<dyn std::error::Error>> {
 }
 
 /// A HAM-64 address as the operator typed it, checked the same way.
-fn ham(text: &str) -> Result<usession::HamAddress, Box<dyn std::error::Error>> {
+fn ham(text: &str) -> Result<usession::HamAddress, protocol::hamaddr::Error> {
     let address = protocol::hamaddr::HamAddr::try_from_callsign(text)?;
     Ok(usession::HamAddress {
         address: address.to_callsign(),
@@ -238,19 +238,11 @@ enum Refused {
     #[error("ARNGLL has no connected mode: use --msg or --recv")]
     ArngllNotConnected,
     #[error("{0}")]
-    Address(Box<dyn std::error::Error>),
-}
-
-impl From<protocol::station::ParseError> for Refused {
-    fn from(e: protocol::station::ParseError) -> Self {
-        Self::Address(Box::new(e))
-    }
-}
-
-impl From<Box<dyn std::error::Error>> for Refused {
-    fn from(e: Box<dyn std::error::Error>) -> Self {
-        Self::Address(e)
-    }
+    Station(#[from] protocol::station::ParseError),
+    #[error("{0}")]
+    X121(#[from] protocol::rose::address::ParseError),
+    #[error("{0}")]
+    Ham(#[from] protocol::hamaddr::Error),
 }
 
 impl Args {
@@ -348,7 +340,7 @@ async fn send_msg(
     text: &str,
     ack: Option<bool>,
     arngll: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> anyhow::Result<()> {
     match sessions
         .send_msg(usession::SendMsgRequest {
             port: port.clone(),
@@ -385,7 +377,7 @@ async fn recv_msg(
     protocols: Vec<i32>,
     ports: Vec<String>,
     seconds: u64,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> anyhow::Result<()> {
     let mut heard = sessions
         .recv_msg(usession::RecvMsgRequest { protocols, ports })
         .await?
@@ -418,7 +410,7 @@ async fn recv_msg(
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let sessions_at = args.sessions.clone();
     let command = match args.command() {
