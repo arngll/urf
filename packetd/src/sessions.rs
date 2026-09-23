@@ -537,6 +537,183 @@ fn refused(
     ))
 }
 
+/// What a listen asks for, read from its protocol.
+struct Listened {
+    kind: Kind,
+    address: Address,
+    ports: Ports,
+    advertise: Vec<(station::Id, Alias, Quality)>,
+}
+
+impl Service {
+    /// The protocol, address and ports a listen names, and what it
+    /// asks the router to advertise.
+    fn listened(&self, what: usession::listen_request::Listen) -> Result<Listened, Status> {
+        let station_or_any = |station: Option<&usession::Station>| -> Result<Address, Status> {
+            Ok(match station {
+                Some(s) => Address::Station(station_of(s, "station")?),
+                None => Address::Any,
+            })
+        };
+        let mut advertise = Vec::new();
+        let (kind, address, ports) = match what {
+            usession::listen_request::Listen::Ax25(ax25) => {
+                let ports = ax25
+                    .ports
+                    .iter()
+                    .map(|p| port_named(&self.switch, p))
+                    .collect::<Result<Vec<_>, _>>()?;
+                (
+                    Kind::Ax25,
+                    station_or_any(ax25.station.as_ref())?,
+                    Ports::named(ports),
+                )
+            }
+            usession::listen_request::Listen::Netrom(netrom) => {
+                let address = station_or_any(netrom.station.as_ref())?;
+                advertise = self.advertisements(&address, &netrom.advertise)?;
+                (Kind::Netrom, address, Ports::Every)
+            }
+            usession::listen_request::Listen::Inp3(inp3) => {
+                let address = station_or_any(inp3.station.as_ref())?;
+                advertise = self.advertisements(&address, &inp3.advertise)?;
+                (Kind::Inp3, address, Ports::Every)
+            }
+            usession::listen_request::Listen::Rose(rose) => {
+                let address = match rose.address.as_ref() {
+                    Some(x) => Address::X121(x121_of(x, "address")?),
+                    None => Address::Any,
+                };
+                (Kind::Rose, address, Ports::Every)
+            }
+            usession::listen_request::Listen::Telnet(_)
+            | usession::listen_request::Listen::Ssh(_) => {
+                return Err(Status::unimplemented(
+                    "ukza speaks the radio protocols; telnet and SSH are usrv's to serve",
+                ));
+            }
+        };
+        Ok(Listened {
+            kind,
+            address,
+            ports,
+            advertise,
+        })
+    }
+
+    /// A listen is a client saying what it serves, so it is answered
+    /// against what this engine runs: a protocol the node does not do
+    /// cannot be served.
+    fn served_here(&self, kind: Kind) -> Result<(), Status> {
+        match kind {
+            Kind::Netrom | Kind::Inp3 if self.router.is_none() => Err(Status::unimplemented(
+                "this engine does not do NET/ROM: no router is configured",
+            )),
+            Kind::Rose if self.rose.is_none() => Err(Status::unimplemented(
+                "this engine does not do ROSE: no ROSE is configured",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Place an AX.25 call as a client asks: on the port it names or
+    /// wherever the source is one of ours, or over the loopback to an
+    /// address this station answers at.
+    async fn connect_ax25(
+        &self,
+        ax25: usession::Ax25Endpoint,
+        requests: Streaming<Outbound>,
+    ) -> Result<Response<CircuitStream>, Status> {
+        let dst = station_of(
+            ax25.dst
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("no station called"))?,
+            "dst",
+        )?;
+        let src = station_of(
+            ax25.src
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("no source address"))?,
+            "src",
+        )?;
+        let named = match ax25.port.as_deref() {
+            None => None,
+            Some(name) => match self.switch.port_named(name) {
+                Some(id) => Some(id),
+                None => {
+                    return refused(FailureReason::NoSuchPort, format!("no port named {name:?}"));
+                }
+            },
+        };
+        let local = match self.local_for(src, dst, named) {
+            Ok(local) => local,
+            Err(detail) => return refused(FailureReason::NoSuchPort, detail),
+        };
+        let port_id = local.port();
+
+        let via = ax25
+            .via
+            .iter()
+            .map(|v| station_of(v, "via"))
+            .collect::<Result<std::vec::Vec<_>, _>>()?;
+        let session = match self.switch.call(dst, local, via) {
+            Ok(session) => session,
+            Err(why) => {
+                let detail = match why {
+                    switch::CallRefused::AtCapacity => "no room for another link".to_string(),
+                };
+                return refused(FailureReason::EngineFull, detail);
+            }
+        };
+
+        self.placed(
+            Placed {
+                ends: Ends {
+                    protocol: Kind::Ax25,
+                    remote: Address::Station(dst),
+                    local: Address::Station(src),
+                    user: None,
+                    port: Some(port_id),
+                },
+                session,
+            },
+            requests,
+        )
+        .await
+    }
+
+    /// The identity a call is placed under, or why no port answers
+    /// for it.  The source is an address of this station, or, on a
+    /// port the call names, an operator's callsign the call is placed
+    /// for.
+    fn local_for(
+        &self,
+        src: station::Id,
+        dst: station::Id,
+        named: Option<port::Id>,
+    ) -> Result<crate::switch::Identity, String> {
+        match (self.switch.identity(src, named), named) {
+            (Some(ours), _) => Ok(ours),
+            (None, Some(port)) => self
+                .switch
+                .operator(src, port)
+                .ok_or_else(|| format!("no port {port}")),
+            // A call to an address we answer at is served over the
+            // loopback, where there is no port for a source to belong
+            // to.  It is placed for whoever asked, under their own
+            // callsign, which is what the far end wants to know.
+            (None, None)
+                if self
+                    .switch
+                    .answers_at(&crate::listener::Address::Station(dst)) =>
+            {
+                Ok(crate::switch::Identity::on_loopback(src))
+            }
+            (None, None) => Err(format!("no port answers to {src}")),
+        }
+    }
+}
+
 fn failed(reason: FailureReason, detail: impl Into<String>) -> FromEngine {
     FromEngine {
         message: Some(usession::from_engine::Message::Failed(Failed {
@@ -773,70 +950,13 @@ impl Sessions for Service {
         let Some(what) = request.listen else {
             return Err(Status::invalid_argument("listen names no protocol"));
         };
-
-        let station_or_any = |station: Option<&usession::Station>| -> Result<Address, Status> {
-            Ok(match station {
-                Some(s) => Address::Station(station_of(s, "station")?),
-                None => Address::Any,
-            })
-        };
-        let mut advertise = Vec::new();
-        let (kind, address, ports) = match what {
-            usession::listen_request::Listen::Ax25(ax25) => {
-                let ports = ax25
-                    .ports
-                    .iter()
-                    .map(|p| port_named(&self.switch, p))
-                    .collect::<Result<Vec<_>, _>>()?;
-                (
-                    Kind::Ax25,
-                    station_or_any(ax25.station.as_ref())?,
-                    Ports::named(ports),
-                )
-            }
-            usession::listen_request::Listen::Netrom(netrom) => {
-                let address = station_or_any(netrom.station.as_ref())?;
-                advertise = self.advertisements(&address, &netrom.advertise)?;
-                (Kind::Netrom, address, Ports::Every)
-            }
-            usession::listen_request::Listen::Inp3(inp3) => {
-                let address = station_or_any(inp3.station.as_ref())?;
-                advertise = self.advertisements(&address, &inp3.advertise)?;
-                (Kind::Inp3, address, Ports::Every)
-            }
-            usession::listen_request::Listen::Rose(rose) => {
-                let address = match rose.address.as_ref() {
-                    Some(x) => Address::X121(x121_of(x, "address")?),
-                    None => Address::Any,
-                };
-                (Kind::Rose, address, Ports::Every)
-            }
-            usession::listen_request::Listen::Telnet(_)
-            | usession::listen_request::Listen::Ssh(_) => {
-                return Err(Status::unimplemented(
-                    "ukza speaks the radio protocols; telnet and SSH are usrv's to serve",
-                ));
-            }
-        };
-
-        // A listen is a client saying what it serves, so it is
-        // answered against what this engine runs and what it already
-        // has: a protocol the node does not do cannot be served, and
-        // a link that is up and waiting for such a service is offered
-        // it now rather than at whatever it says next.
-        match kind {
-            Kind::Netrom | Kind::Inp3 if self.router.is_none() => {
-                return Err(Status::unimplemented(
-                    "this engine does not do NET/ROM: no router is configured",
-                ));
-            }
-            Kind::Rose if self.rose.is_none() => {
-                return Err(Status::unimplemented(
-                    "this engine does not do ROSE: no ROSE is configured",
-                ));
-            }
-            _ => {}
-        }
+        let Listened {
+            kind,
+            address,
+            ports,
+            advertise,
+        } = self.listened(what)?;
+        self.served_here(kind)?;
 
         let (id, calls) = self
             .switch
@@ -997,107 +1117,26 @@ impl Sessions for Service {
                 "connect must begin with an address",
             ));
         };
-        let ax25 = match endpoint.endpoint {
-            Some(usession::endpoint::Endpoint::Ax25(ax25)) => ax25,
+        match endpoint.endpoint {
+            Some(usession::endpoint::Endpoint::Ax25(ax25)) => {
+                self.connect_ax25(ax25, requests).await
+            }
             Some(usession::endpoint::Endpoint::Netrom(netrom)) => {
-                return self.connect_netrom(netrom, requests).await;
+                self.connect_netrom(netrom, requests).await
             }
             Some(usession::endpoint::Endpoint::Rose(rose)) => {
-                return self.connect_rose(rose, requests).await;
+                self.connect_rose(rose, requests).await
             }
             // The same circuit; whose word the route is, the router says.
             Some(usession::endpoint::Endpoint::Inp3(inp3)) => {
-                return self
-                    .connect_netrom(
-                        usession::NetromEndpoint {
-                            dst: inp3.dst,
-                            user: inp3.user,
-                        },
-                        requests,
-                    )
-                    .await;
-            }
-            None => return Err(Status::invalid_argument("address names no protocol")),
-        };
-
-        let dst = station_of(
-            ax25.dst
-                .as_ref()
-                .ok_or_else(|| Status::invalid_argument("no station called"))?,
-            "dst",
-        )?;
-        let src = station_of(
-            ax25.src
-                .as_ref()
-                .ok_or_else(|| Status::invalid_argument("no source address"))?,
-            "src",
-        )?;
-        let named = match ax25.port.as_deref() {
-            None => None,
-            Some(name) => match self.switch.port_named(name) {
-                Some(id) => Some(id),
-                None => {
-                    return refused(FailureReason::NoSuchPort, format!("no port named {name:?}"));
-                }
-            },
-        };
-        // The source is an address of this station, or, on a port the
-        // call names, an operator's callsign the call is placed for.
-        let local = match (self.switch.identity(src, named), named) {
-            (Some(ours), _) => ours,
-            (None, Some(port)) => match self.switch.operator(src, port) {
-                Some(operator) => operator,
-                None => return refused(FailureReason::NoSuchPort, format!("no port {port}")),
-            },
-            // A call to an address we answer at is served over the
-            // loopback, where there is no port for a source to belong
-            // to.  It is placed for whoever asked, under their own
-            // callsign, which is what the far end wants to know.
-            (None, None)
-                if self
-                    .switch
-                    .answers_at(&crate::listener::Address::Station(dst)) =>
-            {
-                crate::switch::Identity::on_loopback(src)
-            }
-            (None, None) => {
-                return refused(
-                    FailureReason::NoSuchPort,
-                    format!("no port answers to {src}"),
-                );
-            }
-        };
-        let port_id = local.port();
-
-        let via = ax25
-            .via
-            .iter()
-            .map(|v| station_of(v, "via"))
-            .collect::<Result<std::vec::Vec<_>, _>>()?;
-        let session = match self.switch.call(dst, local, via) {
-            Ok(session) => session,
-            Err(why) => {
-                let detail = match why {
-                    switch::CallRefused::AtCapacity => "no room for another link".to_string(),
+                let netrom = usession::NetromEndpoint {
+                    dst: inp3.dst,
+                    user: inp3.user,
                 };
-                return refused(FailureReason::EngineFull, detail);
+                self.connect_netrom(netrom, requests).await
             }
-        };
-
-        self.placed(
-            Placed {
-                ends: Ends {
-                    protocol: Kind::Ax25,
-                    remote: Address::Station(dst),
-                    local: Address::Station(src),
-                    user: None,
-                    port: Some(port_id),
-                },
-                session,
-            },
-            requests,
-        )
-        .await
+            None => Err(Status::invalid_argument("address names no protocol")),
+        }
     }
 
     async fn ports(&self, _: Request<PortsRequest>) -> Result<Response<PortsReply>, Status> {
