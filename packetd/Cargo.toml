@@ -2,13 +2,26 @@
 members = ["protocol", "testkit"]
 resolver = "2"
 
-[package]
-name = "ukza"
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 # Let chains, which the sources use, came in 1.88.
 rust-version = "1.88"
 license = "MIT"
+
+# Versions the crates share are spelled here once.
+[workspace.dependencies]
+thiserror = "2"
+bytes = "1.11.1"
+strum = { version = "0.28", features = ["derive"] }
+tempfile = "3"
+
+[package]
+name = "ukza"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 description = "A packet radio protocol engine: AX.25, NET/ROM, ROSE and ARNGLL over gRPC modems, serving sessions to applications over gRPC"
 
 # prost is used by the modem service tonic_build generates into
@@ -17,7 +30,7 @@ description = "A packet radio protocol engine: AX.25, NET/ROM, ROSE and ARNGLL o
 ignored = ["prost"]
 
 [dependencies]
-thiserror = "2"
+thiserror.workspace = true
 hex = "0.4"
 protocol = { path = "protocol" }
 usession = { path = "../usession" }
@@ -38,9 +51,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
 backoff = { version = "0.4", default-features = false }
 clap = { version = "4", features = ["derive"] }
-bytes = "1"
+bytes.workspace = true
 getrandom = "0.3"
-strum = { version = "0.28", features = ["derive"] }
+strum.workspace = true
 async-channel = "2"
 signal-hook = "0.3"
 opentelemetry = { version = "0.31", features = ["metrics"] }
@@ -53,7 +66,7 @@ serde_json = "1"
 
 [dev-dependencies]
 h2 = "0.4"
-tempfile = "3"
+tempfile.workspace = true
 testkit = { path = "testkit" }
 
 [build-dependencies]

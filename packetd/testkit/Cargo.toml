@@ -1,11 +1,12 @@
 [package]
 name = "testkit"
-version = "0.1.0"
-edition = "2024"
-license = "MIT"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 publish = false
 description = "What the live tests of ukza, usrv and noded share: guarded processes, ports, logs, a telnet client, and the ukza fixtures"
 
 [dependencies]
-tempfile = "3"
+tempfile.workspace = true
 rustix = { version = "1", features = ["fs"] }
