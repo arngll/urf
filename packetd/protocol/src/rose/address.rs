@@ -6,6 +6,11 @@
 
 use std::fmt;
 
+use winnow::combinator::{preceded, repeat};
+use winnow::error::ParserError;
+use winnow::prelude::*;
+use winnow::token::{one_of, take_while};
+
 /// A ROSE network address: 10-digit BCD in 5 bytes.
 ///
 /// First 4 digits are the DNIC (Data Network Identification Code),
@@ -35,18 +40,28 @@ impl RoseAddress {
     /// Parse from a 10-character decimal string (with optional hyphen
     /// after the 4th digit for readability).
     pub fn parse_str(s: &str) -> Result<Self, ParseError> {
-        // Strip optional hyphen between DNIC and node address.
-        let digits: String = s.chars().filter(|c| *c != '-').collect();
-        if digits.len() != 10 {
+        Self::parser(&mut { s })
+    }
+
+    /// Ten digits, hyphens between them dropped, to the end of the
+    /// text.
+    fn parser(input: &mut &str) -> Result<Self, ParseError> {
+        let digit = preceded(take_while(0.., '-'), one_of('0'..='9'));
+        let digits: Vec<u8> = repeat(0.., digit.map(|c: char| c as u8 - b'0')).parse_next(input)?;
+        take_while::<_, _, ParseError>(0.., '-').parse_next(input)?;
+        if let Some(c) = input.chars().next() {
+            return Err(ParseError::BadDigit(c));
+        }
+        let [d0, d1, d2, d3, d4, d5, d6, d7, d8, d9] = digits[..] else {
             return Err(ParseError::BadLength(digits.len()));
-        }
-        let mut bytes = [0u8; 5];
-        for (i, chunk) in digits.as_bytes().chunks(2).enumerate() {
-            let hi = bcd_digit(chunk[0] as char)?;
-            let lo = bcd_digit(chunk[1] as char)?;
-            bytes[i] = (hi << 4) | lo;
-        }
-        Ok(Self(bytes))
+        };
+        Ok(Self([
+            (d0 << 4) | d1,
+            (d2 << 4) | d3,
+            (d4 << 4) | d5,
+            (d6 << 4) | d7,
+            (d8 << 4) | d9,
+        ]))
     }
 
     /// The ten digits, with nothing between DNIC and node address:
@@ -85,10 +100,20 @@ impl RoseAddress {
     }
 }
 
-fn bcd_digit(c: char) -> Result<u8, ParseError> {
-    match c {
-        '0'..='9' => Ok(c as u8 - b'0'),
-        _ => Err(ParseError::BadDigit(c)),
+impl<'a> ParserError<&'a str> for ParseError {
+    type Inner = Self;
+
+    /// Reached where a digit is wanted and the character there is not
+    /// one, or there is none: the text is over.
+    fn from_input(input: &&'a str) -> Self {
+        match input.chars().next() {
+            Some(c) => Self::BadDigit(c),
+            None => Self::BadLength(0),
+        }
+    }
+
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
     }
 }
 

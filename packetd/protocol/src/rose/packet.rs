@@ -11,11 +11,16 @@ use bytes::Bytes;
 use std::fmt;
 
 use super::address::RoseAddress;
+use winnow::combinator::preceded;
+use winnow::error::ParserError;
+use winnow::prelude::*;
+use winnow::{binary, token};
+
 use crate::seq::{Mod8, Seq};
+use crate::wire::{self, Input};
 
 // Wire constants (from Linux kernel include/net/rose.h).
 const GFI: u8 = 0x10;
-const MIN_LEN: usize = 3;
 const ADDR_LEN: usize = 5;
 /// The address-lengths byte of a CALL REQUEST: two ten-digit addresses.
 const ADDR_LENGTHS: u8 = 0xAA;
@@ -279,17 +284,84 @@ pub enum Error {
     UnknownType(u8),
 }
 
+impl<'a> ParserError<Input<'a>> for Error {
+    type Inner = Self;
+
+    /// Reached only when a byte of the header is wanted and none is
+    /// left.
+    fn from_input(_: &Input<'a>) -> Self {
+        Self::TooShort
+    }
+
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
+    }
+}
+
+/// The next byte, or `default` where the packet ends: what X.25 lets
+/// a sender leave off the end.
+fn byte_or<'a>(default: u8) -> impl Parser<Input<'a>, u8, Error> {
+    move |input: &mut Input<'a>| {
+        if input.is_empty() {
+            Ok(default)
+        } else {
+            binary::u8.parse_next(input)
+        }
+    }
+}
+
+/// A clearing cause and its diagnostic, each absent as zero.
+fn cause_and_diagnostic(input: &mut Input<'_>) -> Result<(Cause, u8), Error> {
+    (byte_or(0).map(Cause::from_byte), byte_or(0)).parse_next(input)
+}
+
+/// A CALL REQUEST's body: the address lengths, which must say two of
+/// ten digits, the called and the calling address, and the
+/// facilities.  One that ends inside the addresses is truncated.
+fn call_request(input: &mut Input<'_>) -> Result<PacketBody, Error> {
+    let (lengths, dest, src, facilities) = (
+        binary::u8,
+        wire::array::<ADDR_LEN, _>,
+        wire::array::<ADDR_LEN, _>,
+        token::rest,
+    )
+        .parse_next(input)
+        .map_err(|_: Error| Error::CallRequestTruncated)?;
+    if lengths != ADDR_LENGTHS {
+        return Err(Error::AddressLengths(lengths));
+    }
+    Ok(PacketBody::CallRequest {
+        dest: RoseAddress::from_bytes(dest).map_err(|_| Error::BadAddress)?,
+        src: RoseAddress::from_bytes(src).map_err(|_| Error::BadAddress)?,
+        facilities: Bytes::copy_from_slice(facilities),
+    })
+}
+
+/// A CLEAR REQUEST's body: the cause and diagnostic, then, after the
+/// address lengths byte, zero, the facilities a call request has
+/// after its addresses.  Empty for a call an end simply hangs up.
+fn clear_request(input: &mut Input<'_>) -> Result<PacketBody, Error> {
+    let ((cause, diagnostic), facilities) =
+        (cause_and_diagnostic, preceded(byte_or(0), token::rest)).parse_next(input)?;
+    Ok(PacketBody::ClearRequest {
+        cause,
+        diagnostic,
+        facilities: Bytes::copy_from_slice(facilities),
+    })
+}
+
 impl Packet {
     /// Parse a ROSE packet from the info field of a PID 0x01 frame.
     pub fn parse(data: &[u8]) -> Result<Self, Error> {
-        if data.len() < MIN_LEN {
-            return Err(Error::TooShort);
-        }
+        Self::parser(&mut Input::new(data))
+    }
 
-        let gfi_lci_hi = data[0];
+    /// The three-byte header, then the body the type byte says.
+    fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
+        let (gfi_lci_hi, lci_lo, type_byte) =
+            (binary::u8, binary::u8, binary::u8).parse_next(input)?;
         let gfi = gfi_lci_hi & 0xF0;
         let q = gfi & Q_BIT != 0;
-
         // GFI must be 0x10 (mod-8, no D bit) or 0x90 (mod-8 with Q
         // bit); what else it could ask for is refused by name.
         if gfi & D_BIT != 0 {
@@ -301,130 +373,40 @@ impl Packet {
         if gfi != GFI && gfi != (GFI | Q_BIT) {
             return Err(Error::BadGfi(gfi));
         }
-
-        let lci = Lci::from_wire(gfi_lci_hi, data[1]);
-        let type_byte = data[2];
-
+        let lci = Lci::from_wire(gfi_lci_hi, lci_lo);
+        let nr = || three_bits((type_byte & NR_MASK) >> NR_SHIFT);
         let body = match type_byte {
-            CALL_REQUEST => {
-                // Byte 3: address lengths (must be 0xAA = 10+10 digits).
-                // Bytes 4-8: destination address (5 bytes BCD).
-                // Bytes 9-13: source address (5 bytes BCD).
-                // Bytes 14+: facilities.
-                let ([_, _, _, lengths], rest) = data
-                    .split_first_chunk::<4>()
-                    .ok_or(Error::CallRequestTruncated)?;
-                let (dest, rest) = rest
-                    .split_first_chunk::<ADDR_LEN>()
-                    .ok_or(Error::CallRequestTruncated)?;
-                let (src, facilities) = rest
-                    .split_first_chunk::<ADDR_LEN>()
-                    .ok_or(Error::CallRequestTruncated)?;
-                if *lengths != ADDR_LENGTHS {
-                    return Err(Error::AddressLengths(*lengths));
-                }
-                let dest = RoseAddress::from_bytes(*dest).map_err(|_| Error::BadAddress)?;
-                let src = RoseAddress::from_bytes(*src).map_err(|_| Error::BadAddress)?;
-                let facilities = Bytes::copy_from_slice(facilities);
-                PacketBody::CallRequest {
-                    dest,
-                    src,
-                    facilities,
-                }
-            }
-
+            CALL_REQUEST => call_request.parse_next(input)?,
             CALL_ACCEPTED => PacketBody::CallAccepted,
-
-            CLEAR_REQUEST => {
-                let cause = if data.len() > 3 {
-                    Cause::from_byte(data[3])
-                } else {
-                    Cause::DteOriginated
-                };
-                let diagnostic = if data.len() > 4 { data[4] } else { 0 };
-                // Byte 5 is the address lengths, zero, and the
-                // facilities follow it, as a call request has them
-                // after the addresses.
-                let facilities = if data.len() > 6 {
-                    Bytes::copy_from_slice(&data[6..])
-                } else {
-                    Bytes::new()
-                };
-                PacketBody::ClearRequest {
-                    cause,
-                    diagnostic,
-                    facilities,
-                }
-            }
-
+            CLEAR_REQUEST => clear_request.parse_next(input)?,
             CLEAR_CONFIRMATION => PacketBody::ClearConfirmation,
-
-            RESET_REQUEST => {
-                let cause = if data.len() > 3 {
-                    Cause::from_byte(data[3])
-                } else {
-                    Cause::DteOriginated
-                };
-                let diagnostic = if data.len() > 4 { data[4] } else { 0 };
-                PacketBody::ResetRequest { cause, diagnostic }
-            }
-
+            RESET_REQUEST => cause_and_diagnostic
+                .map(|(cause, diagnostic)| PacketBody::ResetRequest { cause, diagnostic })
+                .parse_next(input)?,
             RESET_CONFIRMATION => PacketBody::ResetConfirmation,
-
-            RESTART_REQUEST => {
-                let cause = if data.len() > 3 {
-                    Cause::from_byte(data[3])
-                } else {
-                    Cause::DteOriginated
-                };
-                let diagnostic = if data.len() > 4 { data[4] } else { 0 };
-                PacketBody::RestartRequest { cause, diagnostic }
-            }
-
+            RESTART_REQUEST => cause_and_diagnostic
+                .map(|(cause, diagnostic)| PacketBody::RestartRequest { cause, diagnostic })
+                .parse_next(input)?,
             RESTART_CONFIRMATION => PacketBody::RestartConfirmation,
-
-            DIAGNOSTIC => {
-                let code = if data.len() > 3 { data[3] } else { 0 };
-                PacketBody::Diagnostic { code }
-            }
-
-            b if b & 0x01 == 0 => {
-                // Data packet: bit 0 = 0.
-                let nr = three_bits((b & NR_MASK) >> NR_SHIFT);
-                let ns = three_bits((b & NS_MASK) >> NS_SHIFT);
-                let more = b & M_BIT != 0;
-                let payload = if data.len() > 3 {
-                    Bytes::copy_from_slice(&data[3..])
-                } else {
-                    Bytes::new()
-                };
-                PacketBody::Data {
-                    ns,
-                    nr,
+            DIAGNOSTIC => byte_or(0)
+                .map(|code| PacketBody::Diagnostic { code })
+                .parse_next(input)?,
+            // A data packet: bit 0 clear, the sequence numbers in the
+            // rest of the byte.
+            b if b & 0x01 == 0 => token::rest
+                .map(|data: &[u8]| PacketBody::Data {
+                    ns: three_bits((b & NS_MASK) >> NS_SHIFT),
+                    nr: nr(),
                     q,
-                    more,
-                    data: payload,
-                }
-            }
-
-            b if b & 0x1F == RR => {
-                let nr = three_bits((b & NR_MASK) >> NR_SHIFT);
-                PacketBody::Rr { nr }
-            }
-
-            b if b & 0x1F == RNR => {
-                let nr = three_bits((b & NR_MASK) >> NR_SHIFT);
-                PacketBody::Rnr { nr }
-            }
-
-            b if b & 0x1F == REJ => {
-                let nr = three_bits((b & NR_MASK) >> NR_SHIFT);
-                PacketBody::Rej { nr }
-            }
-
+                    more: b & M_BIT != 0,
+                    data: Bytes::copy_from_slice(data),
+                })
+                .parse_next(input)?,
+            b if b & 0x1F == RR => PacketBody::Rr { nr: nr() },
+            b if b & 0x1F == RNR => PacketBody::Rnr { nr: nr() },
+            b if b & 0x1F == REJ => PacketBody::Rej { nr: nr() },
             b => return Err(Error::UnknownType(b)),
         };
-
         Ok(Packet { lci, body })
     }
 
