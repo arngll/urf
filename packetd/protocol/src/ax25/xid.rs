@@ -11,8 +11,13 @@
 
 use std::time::Duration;
 
+use winnow::error::{EmptyError, ParserError};
+use winnow::prelude::*;
+use winnow::{binary, token};
+
 use super::Modulus;
 use super::state::{NegotiatedParams, RejectMode, WindowSize};
+use crate::wire::Input;
 
 // Wire format constants.
 const FORMAT_IDENTIFIER: u8 = 0x82; // ISO 8885
@@ -130,6 +135,26 @@ pub(crate) struct XidParams {
     pub(crate) can_compress: bool,
 }
 
+impl<'a> ParserError<Input<'a>> for Error {
+    type Inner = Self;
+
+    /// Reached only when a byte of the header is wanted and none is
+    /// left.
+    fn from_input(_: &Input<'a>) -> Self {
+        Self::TooShort
+    }
+
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
+    }
+}
+
+/// One item of the group: its parameter identifier and its value, by
+/// the length between them.  None where one does not fit.
+fn item<'a>(input: &mut &'a [u8]) -> Result<(u8, &'a [u8]), EmptyError> {
+    (binary::u8, binary::length_take(binary::u8)).parse_next(input)
+}
+
 impl XidParams {
     /// Build XID parameters from our negotiated params.
     pub(crate) fn from_params(params: &NegotiatedParams) -> Self {
@@ -183,20 +208,23 @@ impl XidParams {
 
     /// Parse XID parameters from the info field of an XID frame.
     pub(crate) fn parse(info: &[u8]) -> Result<Self, Error> {
-        if info.len() < 4 {
-            return Err(Error::TooShort);
-        }
-        if info[0] != FORMAT_IDENTIFIER {
-            return Err(Error::BadFormatIdentifier(info[0]));
-        }
-        if info[1] != GROUP_IDENTIFIER {
-            return Err(Error::BadGroupIdentifier(info[1]));
-        }
-        let group_len = u16::from_be_bytes([info[2], info[3]]) as usize;
-        if info.len() < 4 + group_len {
-            return Err(Error::Truncated);
-        }
+        Self::parser(&mut Input::new(info))
+    }
 
+    /// The format and group identifiers, the group's length, then
+    /// its items while they fit: one that runs past the group ends
+    /// the reading, and an unknown one is skipped.
+    fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
+        let (fi, gi, group_len) = (binary::u8, binary::u8, binary::be_u16).parse_next(input)?;
+        if fi != FORMAT_IDENTIFIER {
+            return Err(Error::BadFormatIdentifier(fi));
+        }
+        if gi != GROUP_IDENTIFIER {
+            return Err(Error::BadGroupIdentifier(gi));
+        }
+        let mut group = token::take(usize::from(group_len))
+            .parse_next(input)
+            .map_err(|_: Error| Error::Truncated)?;
         let mut params = Self {
             classes: CLASS_ABM | CLASS_HALF_DUPLEX,
             hdlc_options: HDLC_ALWAYS | HDLC_REJ | HDLC_MOD8,
@@ -206,47 +234,30 @@ impl XidParams {
             retries: 10,
             can_compress: false,
         };
-
-        let mut pos = 4;
-        let end = 4 + group_len;
-        while pos + 2 <= end {
-            let pi = info[pos];
-            let pl = info[pos + 1] as usize;
-            pos += 2;
-            if pos + pl > end {
-                break;
-            }
-            let pv = &info[pos..pos + pl];
-            pos += pl;
-
-            match pi {
-                PI_CLASSES if pl >= 2 => {
-                    params.classes = u16::from_le_bytes([pv[0], pv[1]]);
-                }
-                PI_HDLC_OPTIONS if pl >= 3 => {
-                    params.hdlc_options = octets_to_bits(&pv[..3]);
-                }
-                PI_I_FIELD_LENGTH_RX if pl >= 4 => {
-                    let bits = u32::from_be_bytes([pv[0], pv[1], pv[2], pv[3]]);
-                    params.i_field_length_rx = (bits / 8) as u16;
-                }
-                PI_WINDOW_SIZE_RX if pl >= 1 => {
-                    params.window_size_rx = pv[0];
-                }
-                PI_ACK_TIMER if pl >= 4 => {
-                    params.ack_timer_ms = u32::from_be_bytes([pv[0], pv[1], pv[2], pv[3]]);
-                }
-                PI_RETRIES if pl >= 1 => {
-                    params.retries = pv[0];
-                }
-                PI_CAN_COMPRESS | PI_COMPRESS_OK => {
-                    params.can_compress = true;
-                }
-                _ => {} // Unknown parameter — skip.
-            }
+        while let Ok((pi, pv)) = item(&mut group) {
+            params.set(pi, pv);
         }
-
         Ok(params)
+    }
+
+    /// One item's parameter, by its identifier and the shape of its
+    /// value; the wrong shape, or an unknown identifier, says nothing.
+    fn set(&mut self, pi: u8, pv: &[u8]) {
+        match (pi, pv) {
+            (PI_CLASSES, &[lo, hi, ..]) => self.classes = u16::from_le_bytes([lo, hi]),
+            (PI_HDLC_OPTIONS, &[a, b, c, ..]) => self.hdlc_options = octets_to_bits(&[a, b, c]),
+            (PI_I_FIELD_LENGTH_RX, &[a, b, c, d, ..]) => {
+                let bits = u32::from_be_bytes([a, b, c, d]);
+                self.i_field_length_rx = (bits / 8) as u16;
+            }
+            (PI_WINDOW_SIZE_RX, &[window, ..]) => self.window_size_rx = window,
+            (PI_ACK_TIMER, &[a, b, c, d, ..]) => {
+                self.ack_timer_ms = u32::from_be_bytes([a, b, c, d]);
+            }
+            (PI_RETRIES, &[retries, ..]) => self.retries = retries,
+            (PI_CAN_COMPRESS | PI_COMPRESS_OK, _) => self.can_compress = true,
+            _ => {}
+        }
     }
 
     /// Encode to XID info field bytes.
@@ -396,6 +407,18 @@ mod tests {
 
         let parsed = XidParams::parse(&data).unwrap();
         assert_eq!(parsed.window_size_rx, 5);
+    }
+
+    #[test]
+    fn an_item_that_runs_past_the_group_ends_the_reading_and_what_came_before_counts() {
+        let mut data = vec![0x82, 0x80, 0x00, 0x00];
+        data.extend_from_slice(&[PI_WINDOW_SIZE_RX, 0x01, 0x05]);
+        // Retries claims five bytes; one follows.
+        data.extend_from_slice(&[PI_RETRIES, 0x05, 0x09]);
+        let gl = (data.len() - 4) as u16;
+        data[2..4].copy_from_slice(&gl.to_be_bytes());
+        let parsed = XidParams::parse(&data).unwrap();
+        assert_eq!((parsed.window_size_rx, parsed.retries), (5, 10));
     }
 
     #[test]
