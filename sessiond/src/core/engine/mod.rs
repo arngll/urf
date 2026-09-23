@@ -437,8 +437,9 @@ impl Attached {
         let (tx, rx) = mpsc::channel(circuit::QUEUE);
         let closed = CancellationToken::new();
         let requests = circuit::requests(first, rx, closed.clone());
-        let mut sessions = self.sessions.clone();
-        let mut stream = sessions
+        let mut stream = self
+            .sessions
+            .clone()
             .connect(requests)
             .await
             .map_err(|status| EngineError::Failed(status.message().to_owned()))?
@@ -703,7 +704,8 @@ async fn wanted(
     router: &mut watch::Receiver<Option<Arc<dyn session::Router>>>,
 ) -> Option<Arc<dyn session::Router>> {
     loop {
-        if let Some(router) = router.borrow_and_update().clone() {
+        let current = router.borrow_and_update().clone();
+        if let Some(router) = current {
             return Some(router);
         }
         router.changed().await.ok()?;
