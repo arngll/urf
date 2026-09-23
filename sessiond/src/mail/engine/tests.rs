@@ -133,7 +133,7 @@ fn route_new_message_sets_needed() {
     let hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
+    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
     assert!(store.pending_for_remote(&id("W1AW")).unwrap().contains(&msg_id));
     assert!(store.pending_for_remote(&id("VK2DOT")).unwrap().contains(&msg_id));
@@ -156,7 +156,8 @@ fn a_disabled_partner_is_neither_called_nor_routed_to_but_still_answered() {
     let hdr = make_header(message::Id(0), "VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap();
-    let queued = engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
+    let queued =
+        engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
     assert_eq!(queued, Vec::<station::Id>::new());
     assert!(
         engine.remote_config(&id("W1AW")).is_some(),
@@ -175,7 +176,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
     let hdr = make_header(message::Id(0), "VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
+    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
     let queue = ForwardEngine::build_tx_queue(&id("W1AW"), &store).unwrap();
     assert_eq!(queue.len(), 1);
@@ -201,7 +202,7 @@ fn build_tx_queue_reads_bodies() {
 
     // Route it
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
+    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
     // Build TX queue
     let w1aw = id("W1AW");
@@ -223,7 +224,7 @@ fn build_tx_queue_skips_killed() {
     let msg_id = store.create_message(hdr, "wx data").unwrap();
 
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
+    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
     // Kill the message
     store.kill_message(msg_id).unwrap();
@@ -244,12 +245,12 @@ fn confirm_sent_clears_pending() {
     let msg_id = store.create_message(hdr, "wx data").unwrap();
 
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
+    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
     let w1aw = id("W1AW");
     assert!(!store.pending_for_remote(&w1aw).unwrap().is_empty());
 
-    store.confirm_sent(msg_id, &w1aw).unwrap();
+    store.confirm_sent(msg_id, &w1aw, ts(0)).unwrap();
     assert!(store.pending_for_remote(&w1aw).unwrap().is_empty());
 }
 
@@ -437,7 +438,7 @@ fn routing_names_the_partners_a_message_was_queued_for() {
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
     let queued: Vec<station::Id> =
-        engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
+        engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
     assert_eq!(queued, vec![id("W1AW")]);
     assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![msg_id]);
@@ -493,7 +494,7 @@ fn route_new_message_with_wp_fallback() {
     let msg_id = store.create_message(hdr, "test").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
-    engine.route_new_message_with_profiles(&msg, Some(&wp), None, None, &store).unwrap();
+    engine.route_new_message_with_profiles(&msg, Some(&wp), None, None, &store, ts(0)).unwrap();
     assert!(store.pending_for_remote(&id("W1AW")).unwrap().contains(&msg_id));
 }
 
@@ -513,7 +514,7 @@ fn route_new_message_without_wp_no_match() {
     let msg_id = store.create_message(hdr, "test").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
-    engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
+    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
     assert!(!store.pending_for_remote(&id("W1AW")).unwrap().contains(&msg_id));
 }
 
@@ -530,7 +531,7 @@ fn run_housekeeping_expires_old_messages() {
     let msg_id = store.create_message(hdr, "old msg").unwrap();
 
     // Enqueue it for a remote
-    store.enqueue_for_remotes(msg_id, vec![id("W1AW")]).unwrap();
+    store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
 
     let config = HousekeepingConfig {
         personal: SignedDuration::from_secs(5000),
@@ -592,7 +593,7 @@ fn expired_personal_messages_nobody_read_are_reported_undelivered() {
     let mut hdr = make_header(message::Id(0), "VK2DOT", "NOAM", message::Type::Personal);
     hdr.created = ts(1000);
     let queued = store.create_message(hdr.clone(), "queued").unwrap();
-    store.enqueue_for_remotes(queued, vec![id("W1AW")]).unwrap();
+    store.enqueue_for_remotes(queued, vec![id("W1AW")], ts(0)).unwrap();
     let unread = store.create_message(hdr, "unread").unwrap();
     let config =
         HousekeepingConfig { personal: SignedDuration::from_secs(500), ..Default::default() };
@@ -731,7 +732,7 @@ fn auto_generate_bid() {
     let msg_id = store.create_message(hdr, "hello").unwrap();
 
     // Enqueue via the store
-    store.enqueue_for_remotes(msg_id, vec![id("W1AW")]).unwrap();
+    store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
 
     let w1aw = id("W1AW");
     let queue = ForwardEngine::build_tx_queue(&w1aw, &store).unwrap();

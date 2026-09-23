@@ -299,7 +299,7 @@ impl Bbs {
         if header.msg_type == message::Type::Personal
             && header.to.eq_ignore_ascii_case(self.operator.as_str())
         {
-            let _ = self.messages.mark_read(id);
+            let _ = self.messages.mark_read(id, Timestamp::now());
         }
 
         Ok(Read::Message(Box::new(MessageContent { header, body })))

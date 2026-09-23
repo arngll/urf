@@ -2,6 +2,11 @@
 
 use super::*;
 use crate::types::message;
+use jiff::Timestamp;
+
+fn at(secs: i64) -> Timestamp {
+    Timestamp::from_second(secs).unwrap()
+}
 
 fn test_store() -> Handle {
     Handle::open(Path::new(":memory:")).unwrap()
@@ -45,10 +50,10 @@ fn a_second_message_with_the_same_bid_is_refused_and_nothing_is_written() {
 fn mark_read_sets_read() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
-    store.mark_read(id).unwrap();
+    store.mark_read(id, at(1000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
     assert!(h.read());
-    assert!(h.read_at.is_some());
+    assert_eq!(h.read_at, Some(at(1000)));
     assert_eq!(h.status(), message::Status::Read);
 }
 
@@ -100,7 +105,7 @@ fn hold_and_unhold() {
 fn unhold_preserves_read() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
-    store.mark_read(id).unwrap();
+    store.mark_read(id, at(1000)).unwrap();
     store.hold_message(id).unwrap();
     store.unhold_message(id).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
@@ -113,10 +118,10 @@ fn confirm_sent_sets_forwarded_at() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r.clone()]).unwrap();
-    store.confirm_sent(id, &r).unwrap();
+    store.enqueue_for_remotes(id, vec![r.clone()], at(500)).unwrap();
+    store.confirm_sent(id, &r, at(2000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
-    assert!(h.forwarded_at.is_some());
+    assert_eq!(h.forwarded_at, Some(at(2000)));
     assert_eq!(h.status(), message::Status::Forwarded);
 }
 
@@ -125,9 +130,9 @@ fn read_and_forwarded_both_tracked() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r.clone()]).unwrap();
-    store.mark_read(id).unwrap();
-    store.confirm_sent(id, &r).unwrap();
+    store.enqueue_for_remotes(id, vec![r.clone()], at(500)).unwrap();
+    store.mark_read(id, at(1000)).unwrap();
+    store.confirm_sent(id, &r, at(2000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
     assert!(h.read());
     assert!(h.forwarded_at.is_some());
@@ -181,7 +186,7 @@ fn count_new_for_counts_the_unread() {
     let id1 = store.create_message(make_header("VK2DOT", message::Type::Personal), "a").unwrap();
     let _id2 = store.create_message(make_header("VK2DOT", message::Type::Personal), "b").unwrap();
     assert_eq!(store.count_new_for("VK2DOT").unwrap(), 2);
-    store.mark_read(id1).unwrap();
+    store.mark_read(id1, at(1000)).unwrap();
     assert_eq!(store.count_new_for("VK2DOT").unwrap(), 1);
 }
 
@@ -229,7 +234,7 @@ fn enqueue_and_pending() {
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     let r2 = remote("VK2DOT");
-    store.enqueue_for_remotes(id, vec![r1.clone(), r2.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone(), r2.clone()], at(500)).unwrap();
     let p1 = store.pending_for_remote(&r1).unwrap();
     let p2 = store.pending_for_remote(&r2).unwrap();
     assert_eq!(p1, vec![id]);
@@ -242,15 +247,15 @@ fn confirm_sent_last_sets_forwarded_at() {
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     let r2 = remote("VK2DOT");
-    store.enqueue_for_remotes(id, vec![r1.clone(), r2.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone(), r2.clone()], at(500)).unwrap();
 
-    store.confirm_sent(id, &r1).unwrap();
+    store.confirm_sent(id, &r1, at(2000)).unwrap();
     // Still has one pending — forwarded_at should be NULL.
     assert!(store.get_header(id).unwrap().unwrap().forwarded_at.is_none());
 
-    store.confirm_sent(id, &r2).unwrap();
+    store.confirm_sent(id, &r2, at(2000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
-    assert!(h.forwarded_at.is_some(), "forwarded_at should be set after all confirmed");
+    assert_eq!(h.forwarded_at, Some(at(2000)), "set once the last remote has it");
 }
 
 #[test]
@@ -259,9 +264,9 @@ fn confirm_sent_not_last_keeps_null() {
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     let r2 = remote("VK2DOT");
-    store.enqueue_for_remotes(id, vec![r1.clone(), r2.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone(), r2.clone()], at(500)).unwrap();
 
-    store.confirm_sent(id, &r1).unwrap();
+    store.confirm_sent(id, &r1, at(2000)).unwrap();
     assert!(store.get_header(id).unwrap().unwrap().forwarded_at.is_none());
 }
 
@@ -270,10 +275,10 @@ fn confirm_sent_killed_no_forwarded_at() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
     store.kill_message(id).unwrap();
-    store.confirm_sent(id, &r1).unwrap();
+    store.confirm_sent(id, &r1, at(2000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
     assert!(h.forwarded_at.is_none(), "killed messages should not get forwarded_at");
 }
@@ -283,10 +288,10 @@ fn confirm_sent_delivered_no_forwarded_at() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Traffic), "nts").unwrap();
     let r1 = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
     store.mark_delivered(id).unwrap();
-    store.confirm_sent(id, &r1).unwrap();
+    store.confirm_sent(id, &r1, at(2000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
     assert!(h.forwarded_at.is_none(), "delivered messages should not get forwarded_at");
 }
@@ -296,7 +301,7 @@ fn pending_excludes_killed() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
     assert_eq!(store.pending_for_remote(&r1).unwrap().len(), 1);
 
     store.kill_message(id).unwrap();
@@ -308,7 +313,7 @@ fn pending_excludes_held() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
     assert_eq!(store.pending_for_remote(&r1).unwrap().len(), 1);
 
     store.hold_message(id).unwrap();
@@ -320,7 +325,7 @@ fn pending_excludes_delivered() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Traffic), "nts").unwrap();
     let r1 = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
     assert_eq!(store.pending_for_remote(&r1).unwrap().len(), 1);
 
     store.mark_delivered(id).unwrap();
@@ -332,7 +337,7 @@ fn unkill_restores_pending() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
     store.kill_message(id).unwrap();
     assert!(store.pending_for_remote(&r1).unwrap().is_empty());
@@ -346,7 +351,7 @@ fn unhold_restores_pending() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
     store.hold_message(id).unwrap();
     assert!(store.pending_for_remote(&r1).unwrap().is_empty());
@@ -360,11 +365,11 @@ fn confirm_sent_idempotent() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
-    store.confirm_sent(id, &r1).unwrap();
+    store.confirm_sent(id, &r1, at(2000)).unwrap();
     // Second confirm should not panic or error.
-    store.confirm_sent(id, &r1).unwrap();
+    store.confirm_sent(id, &r1, at(2000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
     assert!(h.forwarded_at.is_some());
 }
@@ -375,9 +380,9 @@ fn read_does_not_affect_queue() {
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     let r2 = remote("VK2DOT");
-    store.enqueue_for_remotes(id, vec![r1.clone(), r2.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone(), r2.clone()], at(500)).unwrap();
 
-    store.mark_read(id).unwrap();
+    store.mark_read(id, at(1000)).unwrap();
 
     assert_eq!(store.pending_for_remote(&r1).unwrap(), vec![id]);
     assert_eq!(store.pending_for_remote(&r2).unwrap(), vec![id]);
@@ -388,9 +393,9 @@ fn record_delivery_attempt_sets_timestamp() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
-    store.record_delivery_attempt(id, &r1).unwrap();
+    store.record_delivery_attempt(id, &r1, at(3000)).unwrap();
 
     // Verify via a file-backed store and second connection to inspect
     // the raw column value, or just confirm the entry is still pending.
@@ -402,7 +407,7 @@ fn purge_deletes_queue_entries() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
     store.kill_message(id).unwrap();
     let (purged, _) =
@@ -443,23 +448,23 @@ fn full_lifecycle() {
     let r2 = remote("VK3XYZ");
 
     // Enqueue for two remotes.
-    store.enqueue_for_remotes(id, vec![r1.clone(), r2.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone(), r2.clone()], at(500)).unwrap();
     assert_eq!(store.pending_for_remote(&r1).unwrap(), vec![id]);
     assert_eq!(store.pending_for_remote(&r2).unwrap(), vec![id]);
 
     // Mark read (independent of queue).
-    store.mark_read(id).unwrap();
+    store.mark_read(id, at(1000)).unwrap();
     assert!(store.get_header(id).unwrap().unwrap().read());
     assert_eq!(store.pending_for_remote(&r1).unwrap(), vec![id], "read should not affect queue");
 
     // Confirm first remote — forwarded_at still NULL.
-    store.confirm_sent(id, &r1).unwrap();
+    store.confirm_sent(id, &r1, at(2000)).unwrap();
     assert!(store.get_header(id).unwrap().unwrap().forwarded_at.is_none());
     assert!(store.pending_for_remote(&r1).unwrap().is_empty());
     assert_eq!(store.pending_for_remote(&r2).unwrap(), vec![id]);
 
     // Confirm second remote — forwarded_at now set.
-    store.confirm_sent(id, &r2).unwrap();
+    store.confirm_sent(id, &r2, at(2000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
     assert!(h.forwarded_at.is_some());
     assert!(h.read(), "read should still be true");
@@ -477,7 +482,7 @@ fn record_delivery_attempt_with_file_db() {
     let store = Handle::open(&db_path).unwrap();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r1.clone()]).unwrap();
+    store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
     // Verify created is ISO8601.
     let conn = Connection::open(&db_path).unwrap();
@@ -502,7 +507,7 @@ fn record_delivery_attempt_with_file_db() {
     assert!(attempt.is_none());
 
     // Record attempt and verify timestamp is set.
-    store.record_delivery_attempt(id, &r1).unwrap();
+    store.record_delivery_attempt(id, &r1, at(3000)).unwrap();
     let attempt: Option<String> = conn
         .query_row(
             "SELECT last_delivery_attempt FROM send_queue \

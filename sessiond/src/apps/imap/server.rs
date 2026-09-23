@@ -336,7 +336,7 @@ impl Connection<'_> {
             let msg = &self.session.messages()[idx];
             if has_seen
                 && !matches!(kind, StoreType::Remove)
-                && let Err(e) = self.messages.mark_read(msg.header.id)
+                && let Err(e) = self.messages.mark_read(msg.header.id, jiff::Timestamp::now())
             {
                 log::error!("IMAP mark read error: {e}");
             }

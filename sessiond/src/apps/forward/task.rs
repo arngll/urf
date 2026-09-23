@@ -216,7 +216,7 @@ impl ForwardTask {
                 let _ = reply.send(self.route_pending());
             }
             ForwardCommand::ConfirmSent { msg_id, remote } => {
-                if let Err(e) = self.messages.confirm_sent(msg_id, &remote) {
+                if let Err(e) = self.messages.confirm_sent(msg_id, &remote, Timestamp::now()) {
                     log::error!("confirm_sent({msg_id}, {remote}): {e}");
                 }
             }
@@ -415,11 +415,8 @@ impl ForwardTask {
         };
         let wp_ref: Option<&crate::store::wp::Handle> =
             if self.wp_enabled { Some(&self.wp) } else { None };
-        let history = Learned {
-            hadr: &self.hadr,
-            reselect: self.autofwd.reselect_interval,
-            now: Timestamp::now(),
-        };
+        let now = Timestamp::now();
+        let history = Learned { hadr: &self.hadr, reselect: self.autofwd.reselect_interval, now };
         let history: Option<&dyn crate::mail::routing::History> =
             self.autofwd.enabled.then_some(&history);
         let queued = match self.engine.route_new_message_with_profiles(
@@ -428,6 +425,7 @@ impl ForwardTask {
             Some(&self.profiles),
             history,
             &self.messages,
+            now,
         ) {
             Ok(queued) => queued,
             Err(e) => {
@@ -779,7 +777,7 @@ mod tests {
         };
         let msg_id = messages.create_message(hdr, "test").unwrap();
         let w1aw = station::Id::parse("W1AW").unwrap();
-        messages.enqueue_for_remotes(msg_id, vec![w1aw.clone()]).unwrap();
+        messages.enqueue_for_remotes(msg_id, vec![w1aw.clone()], Timestamp::UNIX_EPOCH).unwrap();
         assert!(!messages.pending_for_remote(&w1aw).unwrap().is_empty());
 
         fwd_handle.confirm_sent(msg_id, w1aw.clone()).await.unwrap();

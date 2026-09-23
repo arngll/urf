@@ -169,12 +169,13 @@ impl ForwardEngine {
         profiles: Option<&profile::Handle>,
         history: Option<&dyn routing::History>,
         store: &message_store::Handle,
+        now: Timestamp,
     ) -> Result<Vec<station::Id>, StoreError> {
         let remote_ids = self.routes.for_message(msg, wp, profiles, history);
         // Queued and marked together, even where it is for nobody: a
         // message considered and found local is as done as one queued,
         // and either way the scan must not weigh it again.
-        store.enqueue_and_mark_routed(msg.id, remote_ids.clone())?;
+        store.enqueue_and_mark_routed(msg.id, remote_ids.clone(), now)?;
         Ok(remote_ids)
     }
 

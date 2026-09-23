@@ -123,10 +123,11 @@ impl Handle {
         &self,
         msg_id: message::Id,
         remotes: Vec<station::Id>,
+        now: Timestamp,
     ) -> Result<(), StoreError> {
         self.db.call(move |conn| {
             let tx = conn.unchecked_transaction()?;
-            let now = now_iso8601();
+            let now = now.to_string();
             for remote in &remotes {
                 tx.execute(
                     "INSERT OR IGNORE INTO send_queue (remote_id, msg_id, created) \
@@ -196,9 +197,9 @@ impl Handle {
     }
 
     /// Mark a message as read by its recipient.
-    pub(crate) fn mark_read(&self, id: message::Id) -> Result<(), StoreError> {
+    pub(crate) fn mark_read(&self, id: message::Id, now: Timestamp) -> Result<(), StoreError> {
         self.db.call(move |conn| {
-            let now = now_iso8601();
+            let now = now.to_string();
             conn.execute(
                 "UPDATE message_headers SET read_at = ?1 WHERE id = ?2",
                 params![now, i64::from(id.0)],
@@ -355,8 +356,9 @@ impl Handle {
         &self,
         msg_id: message::Id,
         remotes: Vec<station::Id>,
+        now: Timestamp,
     ) -> Result<(), StoreError> {
-        self.db.call(move |conn| do_enqueue_for_remotes(conn, msg_id, &remotes))
+        self.db.call(move |conn| do_enqueue_for_remotes(conn, msg_id, &remotes, now))
     }
 
     /// Confirm successful delivery of a message to a remote.
@@ -367,9 +369,10 @@ impl Handle {
         &self,
         msg_id: message::Id,
         remote: &station::Id,
+        now: Timestamp,
     ) -> Result<(), StoreError> {
         let remote = remote.clone();
-        self.db.call(move |conn| do_confirm_sent(conn, msg_id, &remote))
+        self.db.call(move |conn| do_confirm_sent(conn, msg_id, &remote, now))
     }
 
     /// Return message IDs pending delivery for a remote.
@@ -388,13 +391,14 @@ impl Handle {
         &self,
         msg_id: message::Id,
         remote: &station::Id,
+        now: Timestamp,
     ) -> Result<(), StoreError> {
         let remote = remote.clone();
         self.db.call(move |conn| {
             conn.execute(
                 "UPDATE send_queue SET last_delivery_attempt = ?1 \
                  WHERE remote_id = ?2 AND msg_id = ?3",
-                params![now_iso8601(), remote.to_string(), i64::from(msg_id.0)],
+                params![now.to_string(), remote.to_string(), i64::from(msg_id.0)],
             )
             .map(|_| ())
         })
@@ -404,10 +408,6 @@ impl Handle {
 // ---------------------------------------------------------------------------
 // SQL helpers
 // ---------------------------------------------------------------------------
-
-fn now_iso8601() -> String {
-    Timestamp::now().to_string()
-}
 
 use crate::store::parse_db_timestamp;
 
@@ -800,9 +800,10 @@ fn do_enqueue_for_remotes(
     conn: &Connection,
     msg_id: message::Id,
     remotes: &[station::Id],
+    now: Timestamp,
 ) -> Result<(), StoreError> {
     let tx = conn.unchecked_transaction()?;
-    let now = now_iso8601();
+    let now = now.to_string();
     for remote in remotes {
         tx.execute(
             "INSERT OR IGNORE INTO send_queue (remote_id, msg_id, created) \
@@ -818,6 +819,7 @@ fn do_confirm_sent(
     conn: &Connection,
     msg_id: message::Id,
     remote: &station::Id,
+    now: Timestamp,
 ) -> Result<(), StoreError> {
     let tx = conn.unchecked_transaction()?;
 
@@ -833,7 +835,7 @@ fn do_confirm_sent(
     )?;
 
     if remaining == 0 {
-        let now = now_iso8601();
+        let now = now.to_string();
         tx.execute(
             "UPDATE message_headers SET forwarded_at = ?1 \
              WHERE id = ?2 AND forwarded_at IS NULL AND killed = 0 AND delivered = 0",
