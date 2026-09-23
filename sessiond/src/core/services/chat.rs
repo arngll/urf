@@ -90,7 +90,7 @@ pub enum Command {
     /// Query active rooms.
     QueryTopics { reply: oneshot::Sender<Vec<(Topic, usize)>> },
     /// Query recent history, optionally filtered by topic.
-    QueryHistory { topic: Option<String>, limit: usize, reply: oneshot::Sender<Vec<HistoryRecord>> },
+    QueryHistory { topic: Option<Topic>, limit: usize, reply: oneshot::Sender<Vec<HistoryRecord>> },
     /// Query local user count.
     QueryLocalUserCount { reply: oneshot::Sender<usize> },
 }
@@ -180,7 +180,7 @@ impl Handle {
     /// Query recent history, optionally filtered by topic.
     pub(crate) async fn query_history(
         &self,
-        topic: Option<String>,
+        topic: Option<Topic>,
         limit: usize,
     ) -> Vec<HistoryRecord> {
         let (reply_tx, reply_rx) = oneshot::channel();
@@ -541,7 +541,7 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
 
         Command::QueryHistory { topic, limit, reply } => {
             let records: Vec<HistoryRecord> =
-                engine.recent_history(topic.as_deref(), limit).into_iter().cloned().collect();
+                engine.recent_history(topic.as_ref(), limit).into_iter().cloned().collect();
             let _ = reply.send(records);
         }
 

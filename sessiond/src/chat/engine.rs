@@ -1159,14 +1159,14 @@ impl Engine {
     /// Get recent history records, optionally filtered by topic.
     pub(crate) fn recent_history(
         &self,
-        topic_filter: Option<&str>,
+        topic_filter: Option<&Topic>,
         limit: usize,
     ) -> Vec<&HistoryRecord> {
         self.history
             .iter()
             .rev()
             .filter(|h| match topic_filter {
-                Some(topic) => h.topic == topic,
+                Some(topic) => &h.topic == topic,
                 None => true,
             })
             .take(limit)

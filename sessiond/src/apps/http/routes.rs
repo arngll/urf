@@ -217,7 +217,7 @@ async fn handle_chat_messages(
         return pages::page_chat_messages(call, &topic, None);
     };
 
-    let messages = chat.query_history(Some(topic.as_str().to_owned()), 50).await;
+    let messages = chat.query_history(Some(topic.clone()), 50).await;
     pages::page_chat_messages(call, &topic, Some(&messages))
 }
 
