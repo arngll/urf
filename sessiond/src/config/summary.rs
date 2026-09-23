@@ -1,12 +1,37 @@
 // SPDX-License-Identifier: MIT
 
-use crate::types::config::services::{Address, TcpBinding};
-use crate::types::config::{ForwardRemoteConfig, ForwardVia, Security};
+use crate::types::config::services::{Address, ServicesConfig, TcpBinding};
+use crate::types::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security};
 use crate::types::station;
 
 pub fn summary(sc: &station::Config) -> Vec<String> {
-    let mut out = Vec::new();
-    out.push(format!("station: {}", sc.station.id));
+    let mut out = station_lines(sc);
+    if let Some(svc) = &sc.services {
+        out.extend(listener_lines(svc));
+        if let Some(mail) = &svc.bbs {
+            out.extend(bbs_lines(mail));
+        }
+    }
+    if let Some(mail) = sc.mail() {
+        out.extend(mail.forward_remotes.iter().filter(|p| p.enabled).map(partner));
+    }
+    if let Some(svc) = &sc.services {
+        out.extend(program_lines(svc));
+    }
+    if let Some(aprs) = sc.aprs() {
+        out.push(format!("aprs: at {}", aprs.address));
+    }
+    if let Some(isp) = &sc.isp {
+        out.push(isp_line(isp));
+    }
+    if sc.services.as_ref().is_some_and(|s| s.upnp.is_some()) {
+        out.push("upnp: on".to_string());
+    }
+    out
+}
+
+fn station_lines(sc: &station::Config) -> Vec<String> {
+    let mut out = vec![format!("station: {}", sc.station.id)];
     out.push(match &sc.tnc {
         Some(tnc) => format!("tnc: {}", tnc.address),
         None => "tnc: not attached".to_string(),
@@ -19,116 +44,114 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
     }
     match &sc.tls {
         Some(crate::types::config::Tls::SelfSigned) => {
-            out.push("tls: self-signed certificate".to_string())
+            out.push("tls: self-signed certificate".to_string());
         }
         Some(crate::types::config::Tls::Pem { cert, key }) => {
             out.push(format!("tls: {} with key {}", cert.display(), key.display()));
         }
         None => {}
     }
-    if let Some(svc) = &sc.services {
-        if let Some(node) = &svc.node {
-            out.push(format!("node: answers at {}", addresses(&node.address)));
-        }
-        if let Some(telnet) = &svc.telnet {
-            out.push(format!("telnet: {}", bindings(&telnet.tcp)));
-        }
-        if let Some(ssh) = &svc.ssh {
-            out.push(format!("ssh: {}", bindings(&ssh.tcp)));
-        }
-        if let Some(http) = &svc.http {
-            out.push(format!("http: {}", bindings(&http.tcp)));
-        }
-        if let Some(finger) = &svc.finger {
-            out.push(format!("finger: {}", bindings(&finger.tcp)));
-        }
-        if let Some(mail) = &svc.bbs {
-            if !mail.address.is_empty() {
-                out.push(format!("bbs: answers at {}", addresses(&mail.address)));
-            }
-            if let Some(smtp) = &mail.smtp {
-                out.push(format!("smtp: {}", bindings(&smtp.tcp)));
-            }
-            if let Some(pop3) = &mail.pop3 {
-                out.push(format!("pop3: {}", bindings(&pop3.tcp)));
-            }
-            if let Some(nntp) = &mail.nntp {
-                out.push(format!("nntp: {}", bindings(&nntp.tcp)));
-            }
-            if let Some(imap) = &mail.imap {
-                out.push(format!("imap: {}", bindings(&imap.tcp)));
-            }
-            if let Some(ftp) = &mail.ftp {
-                let (lo, hi) = ftp.passive_ports;
-                out.push(format!("ftp: {} (passive {lo}-{hi})", bindings(&ftp.tcp)));
-            }
-            if let Some(abtp) = &mail.abtp {
-                out.push(format!("abtp: answers at {}", addresses(&abtp.address)));
-            }
-        }
+    out
+}
+
+fn bound(name: &str, tcp: Option<&[TcpBinding]>) -> Option<String> {
+    tcp.map(|tcp| format!("{name}: {}", bindings(tcp)))
+}
+
+fn listener_lines(svc: &ServicesConfig) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(node) = &svc.node {
+        out.push(format!("node: answers at {}", addresses(&node.address)));
     }
-    if let Some(mail) = sc.mail() {
-        out.extend(mail.forward_remotes.iter().filter(|p| p.enabled).map(partner));
+    out.extend(
+        [
+            bound("telnet", svc.telnet.as_ref().map(|s| &*s.tcp)),
+            bound("ssh", svc.ssh.as_ref().map(|s| &*s.tcp)),
+            bound("http", svc.http.as_ref().map(|s| &*s.tcp)),
+            bound("finger", svc.finger.as_ref().map(|s| &*s.tcp)),
+        ]
+        .into_iter()
+        .flatten(),
+    );
+    out
+}
+
+fn bbs_lines(mail: &MailConfig) -> Vec<String> {
+    let mut out = Vec::new();
+    if !mail.address.is_empty() {
+        out.push(format!("bbs: answers at {}", addresses(&mail.address)));
     }
-    if let Some(svc) = &sc.services {
-        if let Some(chat) = &svc.chat {
-            out.push(format!("chat: answers at {}", addresses(&chat.address)));
-        }
-        if let Some(convers) = &svc.convers {
-            let where_at = if convers.address.is_empty() {
-                "the node prompt".to_owned()
-            } else {
-                addresses(&convers.address)
-            };
-            out.push(format!("convers: answers at {where_at}"));
-        }
-        if let Some(relay) = &svc.relay {
-            out.push(format!("relay: {}", bindings(&relay.tcp)));
-        }
-        for spawn in &svc.spawn {
-            let mut command = spawn.program.to_string();
-            for arg in &spawn.args {
-                command.push(' ');
-                command.push_str(&arg.to_string_lossy());
-            }
-            out.push(format!(
-                "spawn {}: {command}, answers at {}",
-                spawn.name,
-                addresses(&spawn.address)
-            ));
-        }
-        for beacon in &svc.beacons {
-            let from = beacon.from.as_ref().map_or_else(String::new, |call| format!(" as {call}"));
-            let on = if beacon.ports.is_empty() {
-                "every port".to_owned()
-            } else {
-                format!("port {}", beacon.ports.join(", "))
-            };
-            out.push(format!(
-                "beacon {}: to {}{from} on {on} every {}",
-                beacon.name,
-                beacon.to,
-                crate::types::duration::friendly(beacon.every)
-            ));
-        }
+    out.extend(
+        [
+            bound("smtp", mail.smtp.as_ref().map(|s| &*s.tcp)),
+            bound("pop3", mail.pop3.as_ref().map(|s| &*s.tcp)),
+            bound("nntp", mail.nntp.as_ref().map(|s| &*s.tcp)),
+            bound("imap", mail.imap.as_ref().map(|s| &*s.tcp)),
+        ]
+        .into_iter()
+        .flatten(),
+    );
+    if let Some(ftp) = &mail.ftp {
+        let (lo, hi) = ftp.passive_ports;
+        out.push(format!("ftp: {} (passive {lo}-{hi})", bindings(&ftp.tcp)));
     }
-    if let Some(aprs) = sc.aprs() {
-        out.push(format!("aprs: at {}", aprs.address));
-    }
-    if let Some(isp) = &sc.isp {
-        let mut parts = Vec::new();
-        if let Some(smtp) = &isp.smtp {
-            parts.push(format!("smtp {}:{} ({})", smtp.host, smtp.port, security(smtp.security)));
-        }
-        if let Some(pop3) = &isp.pop3 {
-            parts.push(format!("pop3 {}:{} ({})", pop3.host, pop3.port, security(pop3.security)));
-        }
-        out.push(format!("isp: {}", parts.join(", ")));
-    }
-    if sc.services.as_ref().is_some_and(|s| s.upnp.is_some()) {
-        out.push("upnp: on".to_string());
+    if let Some(abtp) = &mail.abtp {
+        out.push(format!("abtp: answers at {}", addresses(&abtp.address)));
     }
     out
+}
+
+fn program_lines(svc: &ServicesConfig) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(chat) = &svc.chat {
+        out.push(format!("chat: answers at {}", addresses(&chat.address)));
+    }
+    if let Some(convers) = &svc.convers {
+        let where_at = if convers.address.is_empty() {
+            "the node prompt".to_owned()
+        } else {
+            addresses(&convers.address)
+        };
+        out.push(format!("convers: answers at {where_at}"));
+    }
+    out.extend(bound("relay", svc.relay.as_ref().map(|s| &*s.tcp)));
+    for spawn in &svc.spawn {
+        let command = std::iter::once(spawn.program.to_string())
+            .chain(spawn.args.iter().map(|arg| arg.to_string_lossy().into_owned()))
+            .collect::<Vec<_>>()
+            .join(" ");
+        out.push(format!(
+            "spawn {}: {command}, answers at {}",
+            spawn.name,
+            addresses(&spawn.address)
+        ));
+    }
+    for beacon in &svc.beacons {
+        let from = beacon.from.as_ref().map_or_else(String::new, |call| format!(" as {call}"));
+        let on = if beacon.ports.is_empty() {
+            "every port".to_owned()
+        } else {
+            format!("port {}", beacon.ports.join(", "))
+        };
+        out.push(format!(
+            "beacon {}: to {}{from} on {on} every {}",
+            beacon.name,
+            beacon.to,
+            crate::types::duration::friendly(beacon.every)
+        ));
+    }
+    out
+}
+
+fn isp_line(isp: &crate::types::config::IspConfig) -> String {
+    let mut parts = Vec::new();
+    if let Some(smtp) = &isp.smtp {
+        parts.push(format!("smtp {}:{} ({})", smtp.host, smtp.port, security(smtp.security)));
+    }
+    if let Some(pop3) = &isp.pop3 {
+        parts.push(format!("pop3 {}:{} ({})", pop3.host, pop3.port, security(pop3.security)));
+    }
+    format!("isp: {}", parts.join(", "))
 }
 
 fn bindings(tcp: &[TcpBinding]) -> String {
