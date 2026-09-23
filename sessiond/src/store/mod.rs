@@ -20,6 +20,9 @@ pub(crate) use error::StoreError;
 
 use crate::types::station;
 use jiff::Timestamp;
+use winnow::ascii::dec_int;
+use winnow::error::ContextError;
+use winnow::prelude::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Query {
@@ -92,11 +95,15 @@ pub(crate) fn parse_db_timestamp(s: &str) -> rusqlite::Result<Timestamp> {
     if let Ok(ts) = s.parse::<Timestamp>() {
         return Ok(ts);
     }
-    s.parse::<i64>().ok().and_then(|secs| Timestamp::from_second(secs).ok()).ok_or_else(|| {
-        rusqlite::Error::FromSqlConversionFailure(
-            0,
-            rusqlite::types::Type::Text,
-            format!("malformed timestamp in database: {s:?}").into(),
-        )
-    })
+    dec_int::<_, i64, ContextError>
+        .parse(s)
+        .ok()
+        .and_then(|secs| Timestamp::from_second(secs).ok())
+        .ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                format!("malformed timestamp in database: {s:?}").into(),
+            )
+        })
 }

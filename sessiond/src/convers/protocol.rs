@@ -9,6 +9,11 @@
 //! command from a user typing `/who`: no terminal sends them.
 
 /// The two bytes that mark a line as a host's, not a user's.
+use winnow::ascii::multispace0;
+use winnow::combinator::{opt, preceded};
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::{one_of, rest, take_till};
 pub(crate) const MARK: [u8; 2] = [0xFF, 0x80];
 
 /// How long a name or a host may be on the wire.
@@ -126,10 +131,16 @@ fn parse_message(rest: Option<&str>) -> User {
 }
 
 fn split_first(text: &str) -> (&str, Option<&str>) {
-    match text.trim_start().split_once(char::is_whitespace) {
-        Some((first, rest)) => (first, Some(rest)),
-        None => (text.trim(), None),
-    }
+    let mut input = text;
+    preceded(
+        multispace0,
+        (
+            take_till::<_, _, ContextError>(0.., |c: char| c.is_whitespace()),
+            opt(preceded(one_of(|c: char| c.is_whitespace()), rest)),
+        ),
+    )
+    .parse_next(&mut input)
+    .unwrap_or((text.trim(), None))
 }
 
 /// Read a line a caller sent.

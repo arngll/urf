@@ -15,6 +15,11 @@
 //! which are naturally orderable by SQLite's text comparison.
 
 use std::path::Path;
+use winnow::ascii::{multispace0, multispace1};
+use winnow::combinator::{delimited, separated};
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::{any, take_while};
 
 use crate::types::mheard;
 use crate::types::station;
@@ -129,10 +134,11 @@ fn do_update(conn: &Connection, heard: &mheard::Heard) -> Result<(), StoreError>
 /// A column that does not hold what its name says.
 /// Parse a mode character into an `mheard::Mode`.
 fn parse_mode(s: &str) -> rusqlite::Result<mheard::Mode> {
-    s.chars()
-        .next()
-        .and_then(mheard::Mode::from_char)
-        .ok_or_else(|| corrupt(format!("bad mheard mode: {s:?}")))
+    let mut input = s;
+    any::<_, ContextError>
+        .verify_map(mheard::Mode::from_char)
+        .parse_next(&mut input)
+        .map_err(|_| corrupt(format!("bad mheard mode: {s:?}")))
 }
 
 /// A row of the mheard table, as an entry: every column by name.
@@ -187,9 +193,13 @@ fn do_all_entries(conn: &Connection, keep: usize) -> rusqlite::Result<Vec<mheard
 
 /// Parse a space-separated digi path string into station IDs.
 fn parse_digi_path(s: &str) -> rusqlite::Result<Vec<station::Id>> {
-    s.split_whitespace()
-        .map(|d| station::Id::parse(d).map_err(|_| corrupt(format!("bad digi: {d:?}"))))
-        .collect()
+    digis.parse(s).map_err(|_| corrupt(format!("bad digi path: {s:?}")))
+}
+
+fn digis(input: &mut &str) -> ModalResult<Vec<station::Id>> {
+    let digi =
+        take_while(1.., |c: char| !c.is_whitespace()).verify_map(|d| station::Id::parse(d).ok());
+    delimited(multispace0, separated(0.., digi, multispace1), multispace0).parse_next(input)
 }
 
 #[cfg(test)]

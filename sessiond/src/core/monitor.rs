@@ -6,6 +6,10 @@
 //! the AGW monitor and web UI.
 
 use std::fmt::Write;
+use winnow::binary::u8 as byte;
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::take;
 
 use crate::types::station;
 use bytes::Bytes;
@@ -84,22 +88,27 @@ const NODES_BROADCAST: u8 = 0xFF;
 const NODES_POLL: u8 = 0xFE;
 
 fn address(data: &[u8]) -> Option<(station::Id, u8)> {
-    let bytes: [u8; 7] = data.try_into().ok()?;
-    let mut call = String::with_capacity(6);
-    for byte in &bytes[..6] {
-        let ch = char::from(byte >> 1);
-        if ch != ' ' {
-            call.push(ch);
-        }
-    }
-    let ssid = (bytes[6] >> 1) & 0x0F;
-    let id = station::Id::parse(&if ssid == 0 { call } else { format!("{call}-{ssid}") }).ok()?;
-    Some((id, bytes[6]))
+    let mut input = data;
+    address_field(&mut input).ok()
+}
+
+fn address_field(input: &mut &[u8]) -> ModalResult<(station::Id, u8)> {
+    take(7usize)
+        .verify_map(|bytes: &[u8]| {
+            let call: String =
+                bytes[..6].iter().map(|byte| char::from(byte >> 1)).filter(|c| *c != ' ').collect();
+            let ssid = (bytes[6] >> 1) & 0x0F;
+            let id = station::Id::parse(&if ssid == 0 { call } else { format!("{call}-{ssid}") })
+                .ok()?;
+            Some((id, bytes[6]))
+        })
+        .parse_next(input)
 }
 
 fn parse(raw: &[u8]) -> Option<Parsed> {
-    let (dst, dst_byte) = address(raw.get(0..7)?)?;
-    let (src, src_byte) = address(raw.get(7..14)?)?;
+    let mut input = raw;
+    let (dst, dst_byte) = address_field(&mut input).ok()?;
+    let (src, src_byte) = address_field(&mut input).ok()?;
     let sent = match (dst_byte & 0x80 != 0, src_byte & 0x80 != 0) {
         (true, false) => Sent::Command { poll: false },
         (false, true) => Sent::Response { final_: false },
@@ -107,20 +116,17 @@ fn parse(raw: &[u8]) -> Option<Parsed> {
     };
 
     let mut via = Vec::new();
-    let mut at = 14;
     let mut last = src_byte & 0x01 != 0;
     while !last && via.len() < 8 {
-        let (id, byte) = address(raw.get(at..at + 7)?)?;
+        let (id, byte) = address_field(&mut input).ok()?;
         via.push(Hop { id, repeated: byte & 0x80 != 0 });
         last = byte & 0x01 != 0;
-        at += 7;
     }
     if !last {
         return None;
     }
 
-    let byte = *raw.get(at)?;
-    at += 1;
+    let byte = byte::<_, ContextError>.parse_next(&mut input).ok()?;
     let set = byte & 0x10 != 0;
     let sent = match sent {
         Sent::Command { .. } => Sent::Command { poll: set },
@@ -156,12 +162,12 @@ fn parse(raw: &[u8]) -> Option<Parsed> {
     let carries_info = matches!(control, Control::Information { .. })
         || matches!(control, Control::Unnumbered { kind: "UI" });
     let (pid, info) = if carries_info {
-        match raw.get(at) {
-            Some(pid) => (Some(*pid), raw.get(at + 1..).unwrap_or_default().to_vec()),
+        match self::byte::<_, ContextError>.parse_next(&mut input).ok() {
+            Some(pid) => (Some(pid), input.to_vec()),
             None => (None, Vec::new()),
         }
     } else {
-        (None, raw.get(at..).unwrap_or_default().to_vec())
+        (None, input.to_vec())
     };
 
     Some(Parsed { src, dst, via, sent, control, pid, info })

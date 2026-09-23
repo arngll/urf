@@ -7,6 +7,12 @@
 //! Uses the `^A` + type byte wire format.
 
 /// Format marker byte (SOH / ^A).
+use winnow::ascii::multispace0;
+use winnow::binary::u8 as byte;
+use winnow::combinator::{alt, opt, preceded};
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::{rest, take_till};
 pub(crate) const FORMAT: u8 = 0x01;
 
 /// Chat wire protocol frame types.
@@ -51,36 +57,20 @@ impl Frame {
     /// Expected format: `\x01` + type byte + ` NODE FIELD1 FIELD2...`
     /// The trailing `\r` should already be stripped.
     pub(crate) fn parse(data: &[u8]) -> Option<Self> {
-        if data.len() < 3 {
-            return None;
-        }
-        if data[0] != FORMAT {
-            return None;
-        }
-        let frame_type = FrameType::from_repr(data[1])?;
-
-        // Rest is space-delimited fields (skip the leading space if present)
-        let rest = &data[2..];
-        let text = std::str::from_utf8(rest).ok()?;
-        let text = text.trim_end_matches('\r').trim_start();
-
-        let mut parts = text.splitn(2, ' ');
-        let node = parts.next()?.to_string();
-        if node.is_empty() {
-            return None;
-        }
-
-        let fields = match parts.next() {
-            Some(rest) => {
-                // For Data/Send frames, we only split on the first few spaces
-                // to preserve message text. But for the wire format, we store
-                // all remaining fields as-is and let the caller split further.
-                rest.split(' ').map(std::string::ToString::to_string).collect()
-            }
-            None => Vec::new(),
-        };
-
-        Some(Frame { frame_type, node, fields })
+        let mut input = data;
+        let frame_type = preceded(FORMAT, byte::<_, ContextError>.verify_map(FrameType::from_repr))
+            .parse_next(&mut input)
+            .ok()?;
+        let text = std::str::from_utf8(input).ok()?.trim_end_matches('\r');
+        let mut input = text;
+        let (node, fields): (&str, Option<&str>) = preceded(
+            multispace0,
+            (take_till::<_, _, ContextError>(1.., ' '), opt(preceded(' ', rest))),
+        )
+        .parse_next(&mut input)
+        .ok()?;
+        let fields = fields.map(|fields| fields.split(' ').map(str::to_owned).collect());
+        Some(Frame { frame_type, node: node.to_owned(), fields: fields.unwrap_or_default() })
     }
 
     /// Encode this frame to wire format (without trailing \r).
@@ -146,20 +136,18 @@ impl LinkMessage {
         if data.is_empty() {
             return None;
         }
-        // Handshake lines: *RTL, OK
-        if data.starts_with(b"*RTL") {
-            return Some(LinkMessage::Handshake("*RTL".to_string()));
-        }
-        if data.starts_with(b"OK") {
-            return Some(LinkMessage::Handshake("OK".to_string()));
-        }
-        // Control frame (^A prefix)
-        if let Some(frame) = Frame::parse(data) {
-            return Some(LinkMessage::Frame(frame));
-        }
-        // Unknown — treat as handshake text
-        let text = String::from_utf8_lossy(data).into_owned();
-        Some(LinkMessage::Handshake(text))
+        let mut input = data;
+        let handshake = alt::<_, _, ContextError, _>((
+            b"*RTL".value(LinkMessage::Handshake("*RTL".to_owned())),
+            b"OK".value(LinkMessage::Handshake("OK".to_owned())),
+        ))
+        .parse_next(&mut input)
+        .ok();
+        Some(
+            handshake.or_else(|| Frame::parse(data).map(LinkMessage::Frame)).unwrap_or_else(|| {
+                LinkMessage::Handshake(String::from_utf8_lossy(data).into_owned())
+            }),
+        )
     }
 }
 
