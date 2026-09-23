@@ -18,7 +18,6 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::num::NonZeroU32;
@@ -39,61 +38,41 @@ use crate::config::ArngllSecurity;
 const BLOCK: NonZeroU32 = NonZeroU32::new(1000).unwrap();
 
 /// Why a frame was not sent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum NotSent {
     /// The port shares no key with the station, and names no index key
     /// to send with.
+    #[error("no key is shared with {}, and none is named to send with", .0.to_callsign())]
     NoKey(HamAddr),
     /// The frame does not seal.
+    #[error(transparent)]
     Seal(security::Error),
     /// The port's frame counter is used up.
+    #[error("the frame counter is used up")]
     Exhausted,
     /// The counter could not be reserved in its file.
+    #[error("the frame counter could not be reserved: {0}")]
     Storage(io::ErrorKind),
 }
 
-impl fmt::Display for NotSent {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoKey(station) => write!(
-                f,
-                "no key is shared with {}, and none is named to send with",
-                station.to_callsign()
-            ),
-            Self::Seal(e) => e.fmt(f),
-            Self::Exhausted => f.write_str("the frame counter is used up"),
-            Self::Storage(kind) => write!(f, "the frame counter could not be reserved: {kind}"),
-        }
-    }
-}
-
 /// Why a frame was not heard.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum NotHeard {
     /// The port holds no key the frame is sealed with.
+    #[error("no key it is sealed with")]
     NoKey,
     /// The frame does not open with the key it names.
+    #[error(transparent)]
     Open(security::Error),
     /// The frame's counter is below the one its sender may use.
+    #[error("its counter was used")]
     Replay,
     /// The frame is not secured, and is not one a station may send so.
+    #[error("it is not secured")]
     Unsecured,
     /// The frame's MIC is shorter than the port asks its own to be.
+    #[error("its MIC is {} octets, shorter than ours", .0.octets())]
     ShortMic(protocol::arngll::MicLen),
-}
-
-impl fmt::Display for NotHeard {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoKey => f.write_str("no key it is sealed with"),
-            Self::Open(e) => e.fmt(f),
-            Self::Replay => f.write_str("its counter was used"),
-            Self::Unsecured => f.write_str("it is not secured"),
-            Self::ShortMic(len) => {
-                write!(f, "its MIC is {} octets, shorter than ours", len.octets())
-            }
-        }
-    }
 }
 
 /// A port's keys and frame counters.
