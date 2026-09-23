@@ -68,14 +68,8 @@ fn named(name: &str) -> Result<(String, usize), Error> {
     if is_special_form(&name.replace('*', "")) {
         return Err(Error(format!("{name} is a special form")));
     }
-    let (head, tail) = name
-        .split_once('*')
-        .ok_or_else(|| Error(format!("{name} needs a * at its least truncation")))?;
-    let star = head.len();
-    if star == 0 || tail.contains('*') {
-        return Err(Error(format!("{name} needs a * at its least truncation")));
-    }
-    Ok((name.replace('*', "").to_ascii_uppercase(), star))
+    crate::apps::command::definitions::truncated(name)
+        .ok_or_else(|| Error(format!("{name} needs a * at its least truncation")))
 }
 
 impl Definition {
