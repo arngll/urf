@@ -5136,6 +5136,7 @@ dependencies = [
  "cobs",
  "crc",
  "crc32fast",
+ "form_urlencoded",
  "futures-util",
  "hex",
  "hmac",

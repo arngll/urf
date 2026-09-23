@@ -7,7 +7,7 @@
 
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
-use crate::apps::http::style;
+use crate::apps::http::{link, style};
 
 /// A mail message header for display in the WebMail UI.
 ///
@@ -166,6 +166,13 @@ pub(crate) fn list_content(
         ("fromMe", "From Me"),
     ];
 
+    let tab = |kind: &str| link("/webmail/list", &[("type", kind), ("filter", filter)]);
+    let page = |n: u32| {
+        link(
+            "/webmail/list",
+            &[("page", &n.to_string()), ("filter", filter), ("type", type_filter)],
+        )
+    };
     html! {
         div.type-tabs style="margin:8px 0;" {
             @for (val, label) in type_tabs {
@@ -173,8 +180,8 @@ pub(crate) fn list_content(
                     strong { "[" (label) "]" }
                     " "
                 } @else {
-                    a href=(format!("/webmail/list?type={}&filter={}", val, filter))
-                        hx-get=(format!("/webmail/list?type={}&filter={}", val, filter))
+                    a href=(tab(val))
+                        hx-get=(tab(val))
                         hx-target="#message-list"
                         hx-push-url="true" { (label) }
                     " "
@@ -220,8 +227,8 @@ pub(crate) fn list_content(
         @if total > 1 {
             div.pager {
                 @if page_num > 1 {
-                    a href=(format!("/webmail/list?page={}&filter={}&type={}", page_num - 1, filter, type_filter))
-                        hx-get=(format!("/webmail/list?page={}&filter={}&type={}", page_num - 1, filter, type_filter))
+                    a href=(page(page_num - 1))
+                        hx-get=(page(page_num - 1))
                         hx-target="#message-list"
                         hx-push-url="true" {
                         "Previous"
@@ -229,8 +236,8 @@ pub(crate) fn list_content(
                 }
                 (format!(" Page {} of {} ", page_num, total))
                 @if page_num < total {
-                    a href=(format!("/webmail/list?page={}&filter={}&type={}", page_num + 1, filter, type_filter))
-                        hx-get=(format!("/webmail/list?page={}&filter={}&type={}", page_num + 1, filter, type_filter))
+                    a href=(page(page_num + 1))
+                        hx-get=(page(page_num + 1))
                         hx-target="#message-list"
                         hx-push-url="true" {
                         "Next"
@@ -697,5 +704,16 @@ mod tests {
         assert!(html.contains("hx-post=\"/webmail/delete/7\""));
         assert!(html.contains("hx-confirm="));
         assert!(html.contains("id=\"msg-7\""));
+    }
+    #[test]
+    fn the_pager_and_the_tabs_keep_a_filter_that_looks_like_a_query() {
+        let html = list_content(&[], 2, 3, "a&type=B", "P").into_string();
+        for expected in [
+            "href=\"/webmail/list?page=1&amp;filter=a%26type%3DB&amp;type=P\"",
+            "hx-get=\"/webmail/list?page=3&amp;filter=a%26type%3DB&amp;type=P\"",
+            "href=\"/webmail/list?type=B&amp;filter=a%26type%3DB\"",
+        ] {
+            assert!(html.contains(expected), "{expected}\n{html}");
+        }
     }
 }

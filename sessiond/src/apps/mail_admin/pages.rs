@@ -138,16 +138,19 @@ pub(crate) struct MsgListEntry {
 }
 
 fn pager(page_num: usize, total_pages: usize, filter: &str) -> Markup {
+    let page = |n: usize| {
+        crate::apps::http::link("/mail-admin/msgs", &[("page", &n.to_string()), ("filter", filter)])
+    };
     html! {
         @if total_pages > 1 {
             p {
                 @if page_num > 1 {
-                    a href=(format!("/mail-admin/msgs?page={}&filter={}", page_num - 1, filter)) { "Prev" }
+                    a href=(page(page_num - 1)) { "Prev" }
                     " "
                 }
                 "Page " (page_num) " of " (total_pages) " "
                 @if page_num < total_pages {
-                    a href=(format!("/mail-admin/msgs?page={}&filter={}", page_num + 1, filter)) { "Next" }
+                    a href=(page(page_num + 1)) { "Next" }
                 }
             }
         }
@@ -833,5 +836,14 @@ mod tests {
         let html = page_welcome("N7LEM<script>", "alert(1)").into_string();
         assert!(html.contains("N7LEM&lt;script&gt;"));
         assert!(!html.contains("<script>"));
+    }
+    #[test]
+    fn the_pager_keeps_a_filter_that_looks_like_a_query() {
+        let html = pager(2, 3, "a&page=9").into_string();
+        assert_eq!(
+            html,
+            "<p><a href=\"/mail-admin/msgs?page=1&amp;filter=a%26page%3D9\">Prev</a> Page 2 of 3 \
+             <a href=\"/mail-admin/msgs?page=3&amp;filter=a%26page%3D9\">Next</a></p>"
+        );
     }
 }

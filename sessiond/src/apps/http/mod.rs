@@ -158,6 +158,18 @@ impl axum::serve::Listener for TlsListener {
     }
 }
 
+/// A path with a query string, each value encoded so it cannot read as
+/// another parameter.
+pub(crate) fn link(path: &str, query: &[(&str, &str)]) -> String {
+    if query.is_empty() {
+        return path.to_owned();
+    }
+    let query = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(query.iter().copied())
+        .finish();
+    format!("{path}?{query}")
+}
+
 pub(crate) fn attachment_disposition(name: &str) -> axum::http::HeaderValue {
     const ATTR_CHAR: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
         .remove(b'!')
@@ -201,5 +213,13 @@ mod tests {
             "attachment; filename=\"we \\\"ird\\\"\\\\ bung.txt\"; \
              filename*=UTF-8''we%20%22ird%22%0D%0A%5C%20%C3%BCbung.txt"
         );
+    }
+    #[test]
+    fn a_link_encodes_each_query_value() {
+        assert_eq!(
+            link("/webmail/list", &[("page", "1"), ("filter", "a&type=B #x"), ("type", "P")]),
+            "/webmail/list?page=1&filter=a%26type%3DB+%23x&type=P"
+        );
+        assert_eq!(link("/mail-admin/msgs", &[]), "/mail-admin/msgs");
     }
 }
