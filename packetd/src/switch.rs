@@ -399,7 +399,10 @@ pub(crate) enum Command {
     /// A modem's receive stream is back after going away: every link
     /// on its ports comes down, since the modem shares none of their
     /// state any more.
-    ModemReconnected { modem: String, ports: Vec<String> },
+    ModemReconnected {
+        modem: crate::config::ModemName,
+        ports: Vec<port::Name>,
+    },
     /// Shut down the management loop.  The management thread drops its
     /// internal sender so the channel closes once all link threads exit.
     Shutdown,
@@ -1463,9 +1466,9 @@ impl Handle {
 
     /// Say that `modem`'s receive stream is back after going away, so
     /// the links on `ports` (its ports, by name) come down.
-    pub(crate) fn modem_reconnected(&self, modem: &str, ports: &[String]) {
+    pub(crate) fn modem_reconnected(&self, modem: &crate::config::ModemName, ports: &[port::Name]) {
         let _ = self.mgmt.try_send(Command::ModemReconnected {
-            modem: modem.to_owned(),
+            modem: modem.clone(),
             ports: ports.to_vec(),
         });
     }
@@ -1704,11 +1707,16 @@ impl LinkThreads {
 
     /// A modem came back: every link on its ports is stale and is
     /// disconnected.
-    fn modem_back(&self, mgmt: &Arc<Shared>, modem: &str, ports: &[String]) {
+    fn modem_back(
+        &self,
+        mgmt: &Arc<Shared>,
+        modem: &crate::config::ModemName,
+        ports: &[port::Name],
+    ) {
         let affected: Vec<LinkKey> = self
             .0
             .iter()
-            .filter(|(_, (port_name, _))| ports.iter().any(|p| p == &**port_name))
+            .filter(|(_, (port_name, _))| ports.contains(port_name))
             .map(|(key, _)| *key)
             .collect();
         tracing::info!(

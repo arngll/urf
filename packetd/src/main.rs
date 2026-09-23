@@ -90,7 +90,7 @@ fn watch_modems(
         let Some(mut up) = modem.connected.get(&*spec.name).cloned() else {
             continue;
         };
-        let ports: Vec<String> = spec.ports.iter().map(|p| p.name.to_string()).collect();
+        let ports: Vec<port::Name> = spec.ports.iter().map(|p| p.name.clone()).collect();
         let name = spec.name.clone();
         let switch = switch.clone();
         let every = every.clone();
