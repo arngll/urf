@@ -332,7 +332,7 @@ pub(crate) fn encode_retransmit_request(missing_seqs: &[u16]) -> Vec<u8> {
 /// Decode a retransmit request payload into a list of missing sequence numbers.
 ///
 /// Each sequence number is a big-endian `u16`.
-pub fn decode_retransmit_request(payload: &[u8]) -> Result<Vec<u16>, FrameError> {
+pub(crate) fn decode_retransmit_request(payload: &[u8]) -> Result<Vec<u16>, FrameError> {
     repeat(0.., be_u16::<_, ContextError>)
         .parse(payload)
         .map_err(|_| FrameError::OddRetransmitRequest(payload.len()))
