@@ -116,14 +116,10 @@ fn said_or_unknown(text: &str) -> &str {
 fn broadcast_line(record: &wp::Record) -> String {
     let date =
         crate::types::time::utc(record.last_modified.unwrap_or(Timestamp::UNIX_EPOCH), "%y%m%d");
-    let kind = match record.wp_type {
-        wp::Type::User => 'U',
-        wp::Type::Inferred => 'I',
-        wp::Type::Guessed => 'G',
-    };
     format!(
-        "On {date} {}/{kind} @ {} zip {} {} {}\r\n",
+        "On {date} {}/{} @ {} zip {} {} {}\r\n",
         record.callsign,
+        record.wp_type,
         record.first_homebbs,
         said_or_unknown(&record.first_zip),
         said_or_unknown(&record.name),
