@@ -19,6 +19,8 @@
 
 use std::fmt;
 
+use bitfield_struct::bitfield;
+
 use winnow::binary;
 use winnow::combinator::seq;
 use winnow::error::{FromExternalError, ParserError};
@@ -273,14 +275,18 @@ impl fmt::Display for Family {
     }
 }
 
-impl Opcode {
-    fn from_byte(b: u8) -> Option<Self> {
-        Self::from_repr(b & 0x0F)
-    }
-
-    fn to_byte(self) -> u8 {
-        self as u8
-    }
+/// The transport header's fifth byte: the opcode in the low nibble,
+/// bit 4 unused, then the more-follows, NAK and choke flags.
+#[bitfield(u8)]
+#[derive(PartialEq, Eq)]
+struct OpcodeByte {
+    #[bits(4)]
+    opcode: u8,
+    #[bits(1)]
+    __: u8,
+    more_follows: bool,
+    nak: bool,
+    choke: bool,
 }
 
 /// NET/ROM transport header (5 bytes).
@@ -385,8 +391,14 @@ impl TransportHeader {
 
     /// The five bytes of a transport header.
     pub(crate) fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
-        let (circuit_index, circuit_id, tx_seq, rx_seq, opcode_byte) =
-            (binary::u8, binary::u8, binary::u8, binary::u8, binary::u8).parse_next(input)?;
+        let (circuit_index, circuit_id, tx_seq, rx_seq, byte) = (
+            binary::u8,
+            binary::u8,
+            binary::u8,
+            binary::u8,
+            binary::u8.map(OpcodeByte::from_bits),
+        )
+            .parse_next(input)?;
         // A neighbor asking for a service by number, under an opcode
         // of LinBPQ's own (L4CREQX, asmstrucs.h:45), with the number
         // in the sequence bytes a connect request has no use for:
@@ -395,21 +407,20 @@ impl TransportHeader {
         // by the callsign it answers at, so there is nothing to look
         // a number up in.  Naming it is what lets the refusal say so
         // (usrv-vpx.5).
-        if opcode_byte & 0x0F == SERVICE_BY_NUMBER {
+        if byte.opcode() == SERVICE_BY_NUMBER {
             let service = u16::from(rx_seq) << 8 | u16::from(tx_seq);
             return Err(Error::ServiceByNumber { service });
         }
-        let opcode =
-            Opcode::from_byte(opcode_byte).ok_or(Error::UnknownOpcode(opcode_byte & 0x0F))?;
+        let opcode = Opcode::from_repr(byte.opcode()).ok_or(Error::UnknownOpcode(byte.opcode()))?;
         Ok(TransportHeader {
             circuit_index,
             circuit_id,
             tx_seq,
             rx_seq,
             opcode,
-            more_follows: opcode_byte & 0x20 != 0,
-            nak: opcode_byte & 0x40 != 0,
-            choke: opcode_byte & 0x80 != 0,
+            more_follows: byte.more_follows(),
+            nak: byte.nak(),
+            choke: byte.choke(),
         })
     }
 
@@ -420,10 +431,12 @@ impl TransportHeader {
 
     /// Encode to 5 bytes.
     pub fn encode(&self) -> [u8; 5] {
-        let opcode_byte = self.opcode.to_byte()
-            | (u8::from(self.more_follows) << 5)
-            | (u8::from(self.nak) << 6)
-            | (u8::from(self.choke) << 7);
+        let opcode_byte = OpcodeByte::new()
+            .with_opcode(self.opcode as u8)
+            .with_more_follows(self.more_follows)
+            .with_nak(self.nak)
+            .with_choke(self.choke)
+            .into_bits();
         [
             self.circuit_index,
             self.circuit_id,
