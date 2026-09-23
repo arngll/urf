@@ -834,11 +834,7 @@ fn describe(request: &ListenRequest) -> String {
 
 /// A station as it would be written down.
 fn called(station: &usession::Station) -> String {
-    if station.ssid == 0 {
-        station.callsign.clone()
-    } else {
-        format!("{}-{}", station.callsign, station.ssid)
-    }
+    station::Id::try_from(station).map_or_else(|_| station.callsign.clone(), |id| id.to_string())
 }
 
 /// Take the next circuit a listener answers.
