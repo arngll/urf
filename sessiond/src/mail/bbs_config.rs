@@ -27,6 +27,19 @@ pub struct BbsConfig {
     pub operator: Option<crate::types::station::Id>,
 }
 
+impl Default for BbsConfig {
+    fn default() -> Self {
+        Self {
+            data_dir: "./mail".into(),
+            otp_keyphrase: None,
+            filters: MailFilterConfig::default(),
+            session_timeout: Duration::from_secs(30 * 60),
+            sysop: crate::mail::sysop::Address::default(),
+            operator: None,
+        }
+    }
+}
+
 impl BbsConfig {
     /// Build BBS configuration from station config.
     ///
@@ -37,9 +50,23 @@ impl BbsConfig {
             data_dir: mail.data_dir.clone(),
             otp_keyphrase: mail.otp_keyphrase.clone(),
             filters: mail.filters.clone(),
-            session_timeout: Duration::from_secs(30 * 60),
             sysop: crate::mail::sysop::Address::from_station_config(config),
             operator: mail.operator.clone(),
+            ..Self::default()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_default_bbs_config_keeps_mail_where_the_station_does_and_times_out_in_half_an_hour() {
+        let config = BbsConfig::default();
+        assert_eq!(config.data_dir, PathBuf::from("./mail"));
+        assert_eq!(config.session_timeout, Duration::from_secs(30 * 60));
+        assert_eq!(config.otp_keyphrase, None);
+        assert_eq!(config.operator, None);
     }
 }

@@ -85,14 +85,7 @@ mod tests {
     }
 
     fn make_bbs_config() -> BbsConfig {
-        BbsConfig {
-            operator: None,
-            data_dir: std::path::PathBuf::from(":memory:"),
-            otp_keyphrase: None,
-            filters: crate::types::config::MailFilterConfig::default(),
-            session_timeout: std::time::Duration::from_secs(1800),
-            sysop: crate::mail::sysop::Address::default(),
-        }
+        BbsConfig { data_dir: std::path::PathBuf::from(":memory:"), ..Default::default() }
     }
 
     fn make_text_ui() -> TextUi {
