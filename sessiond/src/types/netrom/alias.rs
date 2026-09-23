@@ -9,6 +9,9 @@
 //! re-checks the length or the character set.
 
 use std::fmt;
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::take_while;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -49,7 +52,10 @@ impl Alias {
         if trimmed.chars().count() > WIDTH {
             return Err(Error::TooLong(trimmed.to_string()));
         }
-        if let Some(bad) = trimmed.chars().find(|c| !c.is_ascii_alphanumeric()) {
+        let mut input = trimmed;
+        let _ = take_while::<_, _, ContextError>(0.., |c: char| c.is_ascii_alphanumeric())
+            .parse_next(&mut input);
+        if let Some(bad) = input.chars().next() {
             return Err(Error::InvalidCharacter(bad));
         }
         Ok(Self(trimmed.to_ascii_uppercase()))

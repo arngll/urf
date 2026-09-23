@@ -8,6 +8,10 @@
 //! URI names a scheme and a host, so attaching cannot fail on it.
 
 use std::fmt;
+use winnow::combinator::preceded;
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::rest;
 
 use thiserror::Error;
 
@@ -30,7 +34,7 @@ pub enum Address {
 impl Address {
     pub(crate) fn parse(s: &str) -> Result<Self, Error> {
         let s = s.trim();
-        if let Some(path) = s.strip_prefix("unix:") {
+        if let Ok(path) = preceded("unix:", rest::<_, ContextError>).parse(s) {
             if path.is_empty() {
                 return Err(Error::Incomplete);
             }

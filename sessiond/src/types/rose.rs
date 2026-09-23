@@ -13,6 +13,9 @@
 //! never re-checks its length or that it is all digits.
 
 use std::fmt;
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::take_while;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -42,13 +45,17 @@ pub struct Address(String);
 impl Address {
     /// Parse an X.121 address.
     pub(crate) fn parse(s: &str) -> Result<Self, Error> {
-        if let Some(bad) = s.chars().find(|c| !c.is_ascii_digit()) {
+        let mut input = s;
+        let digits = take_while::<_, _, ContextError>(0.., |c: char| c.is_ascii_digit())
+            .parse_next(&mut input)
+            .unwrap_or_default();
+        if let Some(bad) = input.chars().next() {
             return Err(Error::NotNumeric(bad));
         }
-        if s.len() != DIGITS {
-            return Err(Error::Length(s.len()));
+        if digits.len() != DIGITS {
+            return Err(Error::Length(digits.len()));
         }
-        Ok(Self(s.to_string()))
+        Ok(Self(digits.to_string()))
     }
 
     /// The network this address belongs to.

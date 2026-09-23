@@ -8,6 +8,10 @@
 
 use std::fmt;
 use std::ops::Deref;
+use winnow::combinator::{opt, preceded};
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::{rest, take_till, take_while};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -75,10 +79,11 @@ impl Callsign {
         if s.len() > 6 {
             return Err(Error::TooLong(s.to_string()));
         }
-        for ch in s.chars() {
-            if !ch.is_ascii_alphanumeric() {
-                return Err(Error::InvalidChar(ch));
-            }
+        let mut input = s;
+        let _ = take_while::<_, _, ContextError>(0.., |c: char| c.is_ascii_alphanumeric())
+            .parse_next(&mut input);
+        if let Some(bad) = input.chars().next() {
+            return Err(Error::InvalidChar(bad));
         }
         Ok(Self(s.to_ascii_uppercase()))
     }
@@ -226,16 +231,19 @@ impl Id {
         if s.is_empty() {
             return Err(Error::Empty);
         }
-        let (base, ssid_val) = if let Some(pos) = s.find('-') {
-            let base = &s[..pos];
-            let ssid_str = &s[pos + 1..];
-            let n: u8 = ssid_str.parse().map_err(|_| Error::InvalidSsid(ssid_str.to_string()))?;
-            (base, Ssid::from_repr(n).ok_or(Error::SsidOutOfRange(n))?)
-        } else {
-            (s, Ssid::default())
+        let mut input = s;
+        let (base, ssid): (&str, Option<&str>) =
+            (take_till::<_, _, ContextError>(0.., '-'), opt(preceded('-', rest)))
+                .parse_next(&mut input)
+                .map_err(|_| Error::Empty)?;
+        let ssid = match ssid {
+            Some(digits) => {
+                let n: u8 = digits.parse().map_err(|_| Error::InvalidSsid(digits.to_string()))?;
+                Ssid::from_repr(n).ok_or(Error::SsidOutOfRange(n))?
+            }
+            None => Ssid::default(),
         };
-        let call = Callsign::new(base)?;
-        Ok(Self { call, ssid: ssid_val })
+        Ok(Self { call: Callsign::new(base)?, ssid })
     }
 
     /// The base callsign (without SSID).

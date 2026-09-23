@@ -7,6 +7,10 @@
 
 use crate::apps::command::definitions::Diagnostic;
 use crate::types::{port, rose, station};
+use winnow::ascii::multispace1;
+use winnow::combinator::{delimited, preceded, separated};
+use winnow::prelude::*;
+use winnow::token::{take_till, take_while};
 
 /// The one line of usage CONNECT answers a line it cannot read with.
 pub(crate) const USAGE: &str =
@@ -37,12 +41,12 @@ fn station_id(raw: &str) -> Result<station::Id, Diagnostic> {
 impl Target {
     /// The text after CONNECT, as typed.
     pub(crate) fn parse(text: &str) -> Result<Self, Diagnostic> {
-        let mut words = text.split_whitespace();
-        let first = words.next().ok_or_else(usage)?;
+        let mut input = text.trim();
+        let first = word.parse_next(&mut input).map_err(|_| usage())?;
         if first.bytes().all(|b| b.is_ascii_digit()) {
             if let Ok(dst) = rose::Address::parse(first) {
-                let called = words.next().map(station_id).transpose()?;
-                if words.next().is_some() {
+                let called = next_word(&mut input).map(station_id).transpose()?;
+                if !input.trim().is_empty() {
                     return Err(usage());
                 }
                 return Ok(Self::Rose { dst, called });
@@ -54,13 +58,14 @@ impl Target {
                     "{first} is not a port (1-65535) or an X.121 address (10 digits)"
                 ))
             })?;
-            let dst = station_id(words.next().ok_or_else(usage)?)?;
-            let via = match words.next() {
+            let dst = station_id(next_word(&mut input).ok_or_else(usage)?)?;
+            let via = match next_word(&mut input) {
                 None => Vec::new(),
                 Some(word) if word.eq_ignore_ascii_case("via") => {
-                    let via: Vec<station::Id> = words
-                        .flat_map(|w| w.split(','))
-                        .filter(|w| !w.is_empty())
+                    let via: Vec<station::Id> = digis
+                        .parse_next(&mut input)
+                        .map_err(|_| usage())?
+                        .into_iter()
                         .map(station_id)
                         .collect::<Result<_, _>>()?;
                     if via.is_empty() {
@@ -73,7 +78,7 @@ impl Target {
             return Ok(Self::Ax25 { port, dst, via });
         }
         let dst = station_id(first)?;
-        match words.next() {
+        match next_word(&mut input) {
             None => Ok(Self::Netrom { dst }),
             Some(word) if word.eq_ignore_ascii_case("via") => Err(malformed(
                 "digipeaters need a port: CONNECT port callsign VIA digi,...".to_owned(),
@@ -81,6 +86,24 @@ impl Target {
             Some(_) => Err(usage()),
         }
     }
+}
+
+fn word<'a>(input: &mut &'a str) -> ModalResult<&'a str> {
+    take_while(1.., |c: char| !c.is_whitespace()).parse_next(input)
+}
+
+fn next_word<'a>(input: &mut &'a str) -> Option<&'a str> {
+    preceded(multispace1, word).parse_next(input).ok()
+}
+
+fn digis<'a>(input: &mut &'a str) -> ModalResult<Vec<&'a str>> {
+    let apart = |c: char| c == ',' || c.is_whitespace();
+    delimited(
+        take_while(0.., apart),
+        separated(0.., take_till(1.., apart), take_while(1.., apart)),
+        take_while(0.., apart),
+    )
+    .parse_next(input)
 }
 
 #[cfg(test)]

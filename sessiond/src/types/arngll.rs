@@ -8,6 +8,9 @@
 //! the parsed form.
 
 use std::fmt;
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::take_while;
 
 use thiserror::Error;
 
@@ -32,9 +35,12 @@ impl Address {
         if folded.is_empty() {
             return Err(Error::Empty);
         }
-        if let Some(bad) =
-            folded.chars().find(|c| !(c.is_ascii_alphanumeric() || *c == '/' || *c == '-'))
-        {
+        let mut input = folded.as_str();
+        let _ = take_while::<_, _, ContextError>(0.., |c: char| {
+            c.is_ascii_alphanumeric() || c == '/' || c == '-'
+        })
+        .parse_next(&mut input);
+        if let Some(bad) = input.chars().next() {
             return Err(Error::BadChar(bad));
         }
         if folded.len() > MAX_CHARS {
