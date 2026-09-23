@@ -42,10 +42,16 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::num::{NonZeroU8, NonZeroUsize};
 
+use winnow::combinator::repeat;
+use winnow::error::ParserError;
+use winnow::prelude::*;
+use winnow::{binary, token};
+
 use crate::station;
+use crate::wire::{self, Input};
 
 use super::frame::Frame;
-use super::header::NodeAddress;
+use super::header::{self, NodeAddress};
 use super::inp3::{Rif, Rip, RipOption, TargetTime};
 
 /// Routes kept per destination, NET/ROM and INP3 each.
@@ -208,6 +214,31 @@ pub enum NodesError {
     NotNodes(u8),
 }
 
+impl<'a> ParserError<Input<'a>> for NodesError {
+    type Inner = Self;
+
+    /// Reached only when a byte of the broadcast is wanted and none is
+    /// left: it is this long.
+    fn from_input(input: &Input<'a>) -> Self {
+        Self::TooShort(wire::whole(input))
+    }
+
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
+    }
+}
+
+/// Seven bytes as a node, if they decode as one.
+fn node(input: &mut Input<'_>) -> Result<Option<station::Id>, NodesError> {
+    token::take(7usize)
+        .map(|bytes| {
+            NodeAddress::parser::<header::DecodeError>(&mut Input::new(bytes))
+                .ok()
+                .map(|node| node.id())
+        })
+        .parse_next(input)
+}
+
 impl fmt::Display for NodesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -222,22 +253,23 @@ impl Nodes {
     /// entry whose callsigns do not decode is skipped, and bytes that
     /// are not a whole entry are ignored, as LinBPQ does.
     pub fn parse(payload: &[u8]) -> Result<Self, NodesError> {
-        let Some(([signature, alias @ ..], entries)) =
-            payload.split_first_chunk::<NODES_PREFIX_LEN>()
-        else {
-            return Err(NodesError::TooShort(payload.len()));
-        };
-        if *signature != NODES_SIGNATURE {
-            return Err(NodesError::NotNodes(*signature));
+        Self::parser(&mut Input::new(payload))
+    }
+
+    /// The signature, the alias, then whole entries while they last.
+    fn parser(input: &mut Input<'_>) -> Result<Self, NodesError> {
+        let (signature, alias) = (binary::u8, wire::array::<6, _>).parse_next(input)?;
+        if signature != NODES_SIGNATURE {
+            return Err(NodesError::NotNodes(signature));
         }
-        let entries = entries
-            .as_chunks::<ENTRY_LEN>()
-            .0
-            .iter()
-            .filter_map(NodesEntry::parse)
-            .collect();
+        let entries = repeat(0.., NodesEntry::parser)
+            .fold(Vec::new, |mut entries, entry| {
+                entries.extend(entry);
+                entries
+            })
+            .parse_next(input)?;
         Ok(Self {
-            alias: Alias(*alias),
+            alias: Alias(alias),
             entries,
         })
     }
@@ -275,18 +307,21 @@ impl Nodes {
 }
 
 impl NodesEntry {
-    fn parse(bytes: &[u8; ENTRY_LEN]) -> Option<Self> {
-        let (destination, rest) = bytes.split_first_chunk::<7>()?;
-        let (alias, rest) = rest.split_first_chunk::<6>()?;
-        let Some((best_neighbor, &[quality])) = rest.split_first_chunk::<7>() else {
-            return None;
+    /// One entry: the node, its alias, the best neighbor to it, and
+    /// the quality; `None`, the bytes read, for one whose callsigns do
+    /// not decode.
+    fn parser(input: &mut Input<'_>) -> Result<Option<Self>, NodesError> {
+        let (destination, alias, best_neighbor, quality) =
+            (node, wire::array::<6, _>, node, binary::u8).parse_next(input)?;
+        let (Some(destination), Some(best_neighbor)) = (destination, best_neighbor) else {
+            return Ok(None);
         };
-        Some(Self {
-            destination: NodeAddress::parse(destination).ok()?.id(),
-            alias: Alias(*alias),
-            best_neighbor: NodeAddress::parse(best_neighbor).ok()?.id(),
+        Ok(Some(Self {
+            destination,
+            alias: Alias(alias),
+            best_neighbor,
             quality: Quality::new(quality),
-        })
+        }))
     }
 
     fn encode(&self) -> [u8; ENTRY_LEN] {
@@ -1539,6 +1574,16 @@ mod tests {
         let empty = nodes(vec![]).encode();
         assert_eq!(empty.len(), 7);
         assert_eq!(Nodes::parse(&empty).unwrap().entries, vec![]);
+    }
+
+    #[test]
+    fn an_entry_whose_callsign_does_not_decode_is_skipped_and_the_next_is_read() {
+        let mut bytes = nodes(vec![entry("W1AW", "W1AW", 5), entry("K1AA", "W1AW", 6)]).encode();
+        bytes[7..14].fill(0x40);
+        assert_eq!(
+            Nodes::parse(&bytes).unwrap().entries,
+            vec![entry("K1AA", "W1AW", 6)]
+        );
     }
 
     #[test]

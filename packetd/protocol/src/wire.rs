@@ -25,7 +25,9 @@
 //!
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
 
+use winnow::binary;
 use winnow::error::{FromExternalError, ParserError};
+use winnow::prelude::*;
 use winnow::stream::{LocatingSlice, Location, Stream};
 
 /// The bytes a parser reads, knowing how far it has read.
@@ -54,4 +56,16 @@ pub(crate) fn at(input: &Input<'_>) -> usize {
 /// a shortness error names when its module reports the frame's length.
 pub(crate) fn whole(input: &Input<'_>) -> usize {
     input.current_token_start() + input.eof_offset()
+}
+
+/// The next `N` bytes as an array: `N` reads, so the length is the
+/// type's and a stream that ends first says so through `E`.
+pub(crate) fn array<'a, const N: usize, E: ParserError<Input<'a>>>(
+    input: &mut Input<'a>,
+) -> Result<[u8; N], E> {
+    let mut out = [0u8; N];
+    for slot in &mut out {
+        *slot = binary::u8.parse_next(input)?;
+    }
+    Ok(out)
 }
