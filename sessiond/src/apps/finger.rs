@@ -64,7 +64,10 @@ pub(crate) struct OnlineUser {
 
 /// Format a Finger response for a specific user: their profile and
 /// whether they are on the node now, or nothing.
-pub(crate) fn format_user_response(node_id: &str, found: Option<(&user::Profile, bool)>) -> String {
+pub(crate) fn format_user_response(
+    node_id: &station::Id,
+    found: Option<(&user::Profile, bool)>,
+) -> String {
     let Some((profile, online)) = found else {
         return "User not found.\r\n".to_string();
     };
@@ -95,7 +98,7 @@ pub(crate) fn format_user_response(node_id: &str, found: Option<(&user::Profile,
 }
 
 /// Format a Finger response listing all online users.
-pub(crate) fn format_users_response(node_id: &str, users: &[OnlineUser]) -> String {
+pub(crate) fn format_users_response(node_id: &station::Id, users: &[OnlineUser]) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "Online users at {node_id}:");
 
@@ -169,7 +172,6 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
 
     let response = match query {
         Query::ListUsers => {
-            let node_id = state.node_id.to_string();
             let users_data = crate::apps::commands::query_users(&state.sessions);
 
             let users: Vec<OnlineUser> = users_data
@@ -184,10 +186,9 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
                 })
                 .collect();
 
-            format_users_response(&node_id, &users)
+            format_users_response(&state.node_id, &users)
         }
         Query::User(ref operator) => {
-            let node_id = state.node_id.to_string();
             let profile = match state.profiles.get(operator) {
                 Ok(profile) => profile,
                 Err(e) => {
@@ -201,7 +202,7 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
                 .snapshot()
                 .iter()
                 .any(|e| e.record.user.callsign() == operator.as_str());
-            format_user_response(&node_id, profile.as_ref().map(|p| (p, online)))
+            format_user_response(&state.node_id, profile.as_ref().map(|p| (p, online)))
         }
     };
 
@@ -244,7 +245,7 @@ mod tests {
         profile.homebbs = "G8BPQ".into();
         profile.last_connected = Some(at);
         assert_eq!(
-            format_user_response("W1AW", Some((&profile, true))),
+            format_user_response(&station::Id::parse("W1AW").unwrap(), Some((&profile, true))),
             "[G8BPQ] at W1AW\r\nName:     John Wiseman\r\nQTH:      Northampton\r\n\
              Home BBS: G8BPQ\r\nLast on:  2024-03-04 16:00 UTC\r\nStatus:   Online\r\n"
         );
@@ -252,21 +253,24 @@ mod tests {
 
     #[test]
     fn format_user_not_found() {
-        assert_eq!(format_user_response("W1AW", None), "User not found.\r\n");
+        assert_eq!(
+            format_user_response(&station::Id::parse("W1AW").unwrap(), None),
+            "User not found.\r\n"
+        );
     }
 
     #[test]
     fn format_user_never_connected() {
         let profile = user::Profile::new(&who("NEW"), jiff::Timestamp::UNIX_EPOCH);
         assert_eq!(
-            format_user_response("W1AW", Some((&profile, false))),
+            format_user_response(&station::Id::parse("W1AW").unwrap(), Some((&profile, false))),
             "[NEW] at W1AW\r\nLast on:  Never\r\nStatus:   Offline\r\n"
         );
     }
 
     #[test]
     fn format_users_empty() {
-        let resp = format_users_response("W1AW", &[]);
+        let resp = format_users_response(&station::Id::parse("W1AW").unwrap(), &[]);
         assert!(resp.contains("Online users at W1AW"));
         assert!(resp.contains("(none)"));
     }
@@ -277,7 +281,7 @@ mod tests {
             OnlineUser { description: "G8BPQ-2 Telnet".into() },
             OnlineUser { description: "M0ABC-1 RF Port 1".into() },
         ];
-        let resp = format_users_response("W1AW", &users);
+        let resp = format_users_response(&station::Id::parse("W1AW").unwrap(), &users);
         assert!(resp.contains("G8BPQ-2 Telnet"));
         assert!(resp.contains("M0ABC-1 RF Port 1"));
     }
