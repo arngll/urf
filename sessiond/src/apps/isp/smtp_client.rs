@@ -7,10 +7,6 @@
 
 use jiff::Timestamp;
 use mail_builder::MessageBuilder;
-use winnow::ascii::dec_uint;
-use winnow::error::ContextError;
-use winnow::prelude::*;
-use winnow::token::take;
 
 use crate::mail::Attachment;
 use crate::types::config::{Credentials, Security, SmtpAccount};
@@ -177,8 +173,7 @@ fn base64(text: &str) -> String {
 }
 
 fn parse_reply_code(line: &str) -> u16 {
-    let mut input = line;
-    take(3usize).and_then(dec_uint::<_, u16, ContextError>).parse_next(&mut input).unwrap_or(0)
+    line.get(..3).and_then(|code| code.parse().ok()).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -408,6 +403,14 @@ mod tests {
             })
             .collect();
         assert_eq!(attachments, [Attachment::octet_stream("file.bin".into(), vec![1, 2, 3])]);
+    }
+
+    #[test]
+    fn a_reply_code_is_the_first_three_digits_or_nothing() {
+        assert_eq!(parse_reply_code("250 ok"), 250);
+        assert_eq!(parse_reply_code("354"), 354);
+        assert_eq!(parse_reply_code("25"), 0);
+        assert_eq!(parse_reply_code("ok 250"), 0);
     }
 
     #[test]
