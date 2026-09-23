@@ -9,4 +9,4 @@ description = "What the live tests of ukza, usrv and noded share: guarded proces
 
 [dependencies]
 tempfile.workspace = true
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }

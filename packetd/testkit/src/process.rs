@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use rustix::process::{Pid, Signal, kill_process};
+
 /// What one of the child's streams has said so far.
 type Said = Arc<Mutex<String>>;
 
@@ -204,11 +206,9 @@ impl ChildGuard {
 
     /// Ask it to stop, as a service manager does.
     pub fn sigterm(&self) {
-        let status = Command::new("kill")
-            .args(["-TERM", &self.id().to_string()])
-            .status()
-            .expect("run kill");
-        assert!(status.success(), "kill -TERM {} failed", self.name);
+        let child = self.child.as_ref().expect("child present");
+        kill_process(Pid::from_child(child), Signal::TERM)
+            .unwrap_or_else(|e| panic!("SIGTERM to {}: {e}", self.name));
     }
 
     /// Wait for exit, joining the readers so the output is whole;
