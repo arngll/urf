@@ -11,10 +11,6 @@
 //! NEWGROUPS, DATE, POST, AUTHINFO USER/PASS, MODE READER, QUIT.
 
 use jiff::Timestamp;
-use winnow::combinator::alt;
-use winnow::error::ContextError;
-use winnow::prelude::*;
-use winnow::token::take_while;
 
 use crate::types::{message, station};
 
@@ -161,7 +157,7 @@ impl Session {
             "LIST" => vec![Response::ListActive],
             "XOVER" => self.handle_xover(arg1),
             "XHDR" => self.handle_xhdr(arg1, arg2),
-            "NEWNEWS" => self.handle_newnews(arg1, arg2),
+            "NEWNEWS" => self.handle_newnews(arg1, arg2, now),
             "NEWGROUPS" => {
                 // Always return the full list — groups are created dynamically from
                 // message categories, so date filtering isn't applicable.
@@ -354,7 +350,7 @@ impl Session {
     }
 
     /// NEWNEWS wildmat date time — list article IDs newer than date/time.
-    fn handle_newnews(&self, wildmat: &str, date_time: &str) -> Vec<Response> {
+    fn handle_newnews(&self, wildmat: &str, date_time: &str, now: Timestamp) -> Vec<Response> {
         if wildmat.is_empty() || date_time.is_empty() {
             return vec![Response::Reply("501 Syntax: NEWNEWS wildmat date time".into())];
         }
@@ -362,7 +358,7 @@ impl Session {
         let dt_parts: Vec<&str> = date_time.splitn(2, ' ').collect();
         let date_str = dt_parts[0];
         let time_str = if dt_parts.len() > 1 { dt_parts[1] } else { "000000" };
-        let since_unix = parse_nntp_datetime(date_str, time_str).unwrap_or(0);
+        let since_unix = parse_nntp_datetime(date_str, time_str, now).unwrap_or(0);
         vec![Response::FetchNewNews { wildmat: wildmat.to_string(), since_unix }]
     }
 }
@@ -378,38 +374,23 @@ fn format_nntp_date(at: Timestamp) -> String {
 /// The `date_str` is combined from the two args: "YYMMDD" or "YYYYMMDD"
 /// and `time_str` is "HHMMSS". Actually NEWNEWS puts wildmat as arg1 and
 /// "date time" as arg2, so we need to handle the combined string.
-fn parse_nntp_datetime(date_str: &str, time_str: &str) -> Option<i64> {
-    let digits = |n: usize| take_while::<_, _, ContextError>(n..=n, |c: char| c.is_ascii_digit());
-    let mut input = date_str;
-    let (year, month, day) = alt((
-        (
-            digits(4).try_map(str::parse::<i16>),
-            digits(2).try_map(str::parse::<i8>),
-            digits(2).try_map(str::parse::<i8>),
-        ),
-        (
-            digits(2)
-                .try_map(str::parse::<i16>)
-                .map(|yy| if yy >= 70 { 1900 + yy } else { 2000 + yy }),
-            digits(2).try_map(str::parse::<i8>),
-            digits(2).try_map(str::parse::<i8>),
-        ),
-    ))
-    .parse_next(&mut input)
-    .ok()?;
-    let mut time = if input.is_empty() { time_str } else { input };
-    let (hours, minutes, seconds) = (
-        digits(2).try_map(str::parse::<i8>),
-        digits(2).try_map(str::parse::<i8>),
-        digits(2).try_map(str::parse::<i8>),
-    )
-        .parse_next(&mut time)
-        .ok()?;
-    let dt = jiff::civil::date(year, month, day)
-        .at(hours, minutes, seconds, 0)
-        .to_zoned(jiff::tz::TimeZone::UTC)
-        .ok()?;
-    Some(dt.timestamp().as_second())
+fn parse_nntp_datetime(date_str: &str, time_str: &str, now: Timestamp) -> Option<i64> {
+    let date = match date_str.len() {
+        8 => date_str.to_owned(),
+        6 => {
+            let this_year = now.to_zoned(jiff::tz::TimeZone::UTC).year();
+            let yy = date_str.get(..2)?.parse::<i16>().ok()?;
+            let century = this_year / 100 * 100;
+            let year = if yy <= this_year % 100 { century + yy } else { century - 100 + yy };
+            format!("{year:04}{}", date_str.get(2..)?)
+        }
+        _ => return None,
+    };
+    if time_str.len() != 6 {
+        return None;
+    }
+    let at = jiff::civil::DateTime::strptime("%Y%m%d%H%M%S", format!("{date}{time_str}")).ok()?;
+    Some(at.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp().as_second())
 }
 
 #[cfg(test)]
@@ -654,18 +635,31 @@ mod tests {
 
     #[test]
     fn parse_nntp_datetime_reads_four_and_two_digit_years() {
+        let now = Timestamp::from_second(ymd_hms_to_unix(2026, 9, 23, 0, 0, 0)).unwrap();
         assert_eq!(
-            parse_nntp_datetime("20240615", "123000").unwrap(),
+            parse_nntp_datetime("20240615", "123000", now).unwrap(),
             ymd_hms_to_unix(2024, 6, 15, 12, 30, 0)
         );
         assert_eq!(
-            parse_nntp_datetime("240615", "000000").unwrap(),
+            parse_nntp_datetime("240615", "000000", now).unwrap(),
             ymd_hms_to_unix(2024, 6, 15, 0, 0, 0)
         );
         assert_eq!(
-            parse_nntp_datetime("990101", "000000").unwrap(),
+            parse_nntp_datetime("990101", "000000", now).unwrap(),
             ymd_hms_to_unix(1999, 1, 1, 0, 0, 0)
         );
+        assert_eq!(
+            parse_nntp_datetime("260101", "000000", now).unwrap(),
+            ymd_hms_to_unix(2026, 1, 1, 0, 0, 0),
+            "a two digit year up to this one is this century (RFC 3977 section 7.3.2)"
+        );
+        assert_eq!(
+            parse_nntp_datetime("270101", "000000", now).unwrap(),
+            ymd_hms_to_unix(1927, 1, 1, 0, 0, 0),
+            "and one past it is the century before"
+        );
+        assert_eq!(parse_nntp_datetime("2024061", "123000", now), None);
+        assert_eq!(parse_nntp_datetime("20240615", "1230", now), None);
     }
 
     #[test]
