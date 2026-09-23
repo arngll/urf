@@ -501,16 +501,16 @@ async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -
     let bbs_id = bbs_id(&state);
     if let Some(m) = state.station.config.mail() {
         let view = pages::HkConfig {
-            personal_read: u64::from(m.personal_lifetime_days),
-            personal_unread: u64::from(m.personal_lifetime_days),
-            personal_fwd: u64::from(m.personal_lifetime_days),
-            personal_not_fwd: u64::from(m.personal_lifetime_days),
-            bulletin_fwd: u64::from(m.bulletin_lifetime_days),
-            bulletin_not_fwd: u64::from(m.bulletin_lifetime_days),
-            traffic_delivered: u64::from(m.traffic_lifetime_days),
-            traffic_fwd: u64::from(m.traffic_lifetime_days),
-            traffic_unfwd: u64::from(m.traffic_lifetime_days),
-            bid_lifetime: u64::from(m.bid_lifetime_days),
+            personal_read: u64::from(m.lifetimes.personal),
+            personal_unread: u64::from(m.lifetimes.personal),
+            personal_fwd: u64::from(m.lifetimes.personal),
+            personal_not_fwd: u64::from(m.lifetimes.personal),
+            bulletin_fwd: u64::from(m.lifetimes.bulletin),
+            bulletin_not_fwd: u64::from(m.lifetimes.bulletin),
+            traffic_delivered: u64::from(m.lifetimes.traffic),
+            traffic_fwd: u64::from(m.lifetimes.traffic),
+            traffic_unfwd: u64::from(m.lifetimes.traffic),
+            bid_lifetime: u64::from(m.lifetimes.bid),
             maint_interval: m.maint.as_ref().map(|maint| maint.interval),
         };
         pages::page_housekeeping(&bbs_id, &view)

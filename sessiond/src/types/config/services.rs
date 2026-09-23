@@ -421,7 +421,10 @@ mod tests {
             http: Some(HttpConfig { tcp: Bindings::one(tcp()), rhp_enabled: true }),
             finger: Some(FingerConfig { tcp: Bindings::one(tcp()) }),
             bbs: Some(crate::types::config::MailConfig {
-                smtp: Some(crate::types::config::SmtpConfig { tcp: Bindings::one(tcp()) }),
+                listeners: crate::types::config::Listeners {
+                    smtp: Some(crate::types::config::SmtpConfig { tcp: Bindings::one(tcp()) }),
+                    ..Default::default()
+                },
                 ..Default::default()
             }),
             chat: Some(ChatConfig { address: Vec::new(), welcome: "Hello".into(), links: vec![] }),
@@ -438,7 +441,7 @@ mod tests {
         assert!(cfg.telnet.is_some());
         assert!(cfg.ssh.is_some());
         assert!(cfg.http.as_ref().unwrap().rhp_enabled);
-        assert_eq!(cfg.bbs.as_ref().unwrap().smtp.as_ref().unwrap().tcp.len(), 1);
+        assert_eq!(cfg.bbs.as_ref().unwrap().listeners.smtp.as_ref().unwrap().tcp.len(), 1);
         assert!(cfg.chat.is_some());
         assert_eq!(cfg.spawn.len(), 1);
     }

@@ -348,7 +348,7 @@ services {
         let svc = sc.services.as_ref().unwrap();
         assert_eq!(svc.telnet.as_ref().unwrap().tcp[0].addr.port(), 9000);
         assert_eq!(svc.http.as_ref().unwrap().tcp[0].addr.port(), 9080);
-        assert_eq!(svc.bbs.as_ref().unwrap().personal_lifetime_days, 60);
+        assert_eq!(svc.bbs.as_ref().unwrap().lifetimes.personal, 60);
 
         // Beacons
         assert_eq!(sc.station.ctext, "Welcome to N7LEM!\r\n");
@@ -368,7 +368,7 @@ services {
 
         // Mail with nested autofwd
         let mail = sc.mail().expect("mail section should be Some");
-        assert_eq!(mail.personal_lifetime_days, 60);
+        assert_eq!(mail.lifetimes.personal, 60);
         assert!(mail.autofwd.enabled);
         assert_eq!(mail.autofwd.reselect_interval, std::time::Duration::from_secs(7200));
     }

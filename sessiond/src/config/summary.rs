@@ -83,15 +83,15 @@ fn bbs_lines(mail: &MailConfig) -> Vec<String> {
     }
     out.extend(
         [
-            bound("smtp", mail.smtp.as_ref().map(|s| &*s.tcp)),
-            bound("pop3", mail.pop3.as_ref().map(|s| &*s.tcp)),
-            bound("nntp", mail.nntp.as_ref().map(|s| &*s.tcp)),
-            bound("imap", mail.imap.as_ref().map(|s| &*s.tcp)),
+            bound("smtp", mail.listeners.smtp.as_ref().map(|s| &*s.tcp)),
+            bound("pop3", mail.listeners.pop3.as_ref().map(|s| &*s.tcp)),
+            bound("nntp", mail.listeners.nntp.as_ref().map(|s| &*s.tcp)),
+            bound("imap", mail.listeners.imap.as_ref().map(|s| &*s.tcp)),
         ]
         .into_iter()
         .flatten(),
     );
-    if let Some(ftp) = &mail.ftp {
+    if let Some(ftp) = &mail.listeners.ftp {
         let (lo, hi) = ftp.passive_ports;
         out.push(format!("ftp: {} (passive {lo}-{hi})", bindings(&ftp.tcp)));
     }

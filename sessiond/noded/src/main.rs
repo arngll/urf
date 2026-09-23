@@ -460,7 +460,7 @@ async fn start_servers(
         })
         .await?;
     }
-    if let Some(cfg) = mail.and_then(|m| m.smtp.as_ref()) {
+    if let Some(cfg) = mail.and_then(|m| m.listeners.smtp.as_ref()) {
         serve("SMTP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
             usrv::apps::smtp::start_smtp_server(
                 w.binding(addr, tls),
@@ -471,7 +471,7 @@ async fn start_servers(
         })
         .await?;
     }
-    if let Some(cfg) = mail.and_then(|m| m.pop3.as_ref()) {
+    if let Some(cfg) = mail.and_then(|m| m.listeners.pop3.as_ref()) {
         serve("POP3", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
             usrv::apps::pop3::start_pop3_server(
                 w.binding(addr, tls),
@@ -482,7 +482,7 @@ async fn start_servers(
         })
         .await?;
     }
-    if let Some(cfg) = mail.and_then(|m| m.nntp.as_ref()) {
+    if let Some(cfg) = mail.and_then(|m| m.listeners.nntp.as_ref()) {
         serve("NNTP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
             usrv::apps::nntp::server::start_nntp_server(
                 w.binding(addr, tls),
@@ -494,7 +494,7 @@ async fn start_servers(
         })
         .await?;
     }
-    if let Some(cfg) = mail.and_then(|m| m.imap.as_ref()) {
+    if let Some(cfg) = mail.and_then(|m| m.listeners.imap.as_ref()) {
         serve("IMAP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
             usrv::apps::imap::server::start_imap_server(
                 w.binding(addr, tls),
@@ -505,7 +505,7 @@ async fn start_servers(
         })
         .await?;
     }
-    if let Some(cfg) = mail.and_then(|m| m.ftp.as_ref()) {
+    if let Some(cfg) = mail.and_then(|m| m.listeners.ftp.as_ref()) {
         serve("FTP", &cfg.tcp, &tls_for, &mut server_handles, |addr, _tls| {
             usrv::apps::ftp::start_ftp_server(
                 addr,

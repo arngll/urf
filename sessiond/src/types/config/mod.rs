@@ -510,6 +510,40 @@ impl Default for MaintConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lifetimes {
+    pub personal: u32,
+    pub bulletin: u32,
+    pub traffic: u32,
+    pub bid: u32,
+    pub from: Vec<LifetimeOverride>,
+    pub to: Vec<LifetimeOverride>,
+    pub at: Vec<LifetimeOverride>,
+}
+
+impl Default for Lifetimes {
+    fn default() -> Self {
+        Self {
+            personal: 30,
+            bulletin: 30,
+            traffic: 30,
+            bid: 60,
+            from: Vec::new(),
+            to: Vec::new(),
+            at: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Listeners {
+    pub smtp: Option<SmtpConfig>,
+    pub pop3: Option<Pop3Config>,
+    pub nntp: Option<NntpConfig>,
+    pub imap: Option<ImapConfig>,
+    pub ftp: Option<FtpConfig>,
+}
+
 /// BBS and mail subsystem configuration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MailConfig {
@@ -523,22 +557,9 @@ pub struct MailConfig {
     pub otp_keyphrase: Option<String>,
     /// Enable White Pages directory.
     pub wp_enabled: bool,
-    /// Lifetime for personal messages (days).
-    pub personal_lifetime_days: u32,
-    /// Lifetime for bulletin messages (days).
-    pub bulletin_lifetime_days: u32,
-    /// Lifetime for traffic messages (days).
-    pub traffic_lifetime_days: u32,
-    /// Lifetime for BID entries (days).
-    pub bid_lifetime_days: u32,
+    pub lifetimes: Lifetimes,
     pub maint: Option<MaintConfig>,
     pub beacon: Option<MailBeaconConfig>,
-    /// Per-sender lifetime overrides.
-    pub lifetime_from: Vec<LifetimeOverride>,
-    /// Per-recipient lifetime overrides.
-    pub lifetime_to: Vec<LifetimeOverride>,
-    /// Per-BBS (via/@) lifetime overrides.
-    pub lifetime_at: Vec<LifetimeOverride>,
     /// This station's own hierarchical address, which says what area a
     /// bulletin has reached.
     pub hierarchical_address: String,
@@ -556,16 +577,7 @@ pub struct MailConfig {
     pub autofwd: AutofwdConfig,
     /// Where the BBS answers callers.
     pub address: Vec<services::Address>,
-    /// The SMTP listener.
-    pub smtp: Option<SmtpConfig>,
-    /// The POP3 listener.
-    pub pop3: Option<Pop3Config>,
-    /// The NNTP listener.
-    pub nntp: Option<NntpConfig>,
-    /// The IMAP listener.
-    pub imap: Option<ImapConfig>,
-    /// The FTP listener.
-    pub ftp: Option<FtpConfig>,
+    pub listeners: Listeners,
     /// Where ABTP forwarding partners are answered.
     pub abtp: Option<services::AbtpService>,
 }
@@ -578,15 +590,9 @@ impl Default for MailConfig {
             operator: None,
             otp_keyphrase: None,
             wp_enabled: false,
-            personal_lifetime_days: 30,
-            bulletin_lifetime_days: 30,
-            traffic_lifetime_days: 30,
-            bid_lifetime_days: 60,
+            lifetimes: Lifetimes::default(),
             maint: None,
             beacon: None,
-            lifetime_from: Vec::new(),
-            lifetime_to: Vec::new(),
-            lifetime_at: Vec::new(),
             hierarchical_address: String::new(),
             four_char_continents: false,
             forward_personal_to_many: false,
@@ -595,11 +601,7 @@ impl Default for MailConfig {
             filters: MailFilterConfig::default(),
             autofwd: AutofwdConfig::default(),
             address: Vec::new(),
-            smtp: None,
-            pop3: None,
-            nntp: None,
-            imap: None,
-            ftp: None,
+            listeners: Listeners::default(),
             abtp: None,
         }
     }
@@ -789,10 +791,10 @@ mod tests {
     #[test]
     fn mail_config_defaults() {
         let mail = MailConfig::default();
-        assert_eq!(mail.personal_lifetime_days, 30);
-        assert_eq!(mail.bulletin_lifetime_days, 30);
-        assert_eq!(mail.traffic_lifetime_days, 30);
-        assert_eq!(mail.bid_lifetime_days, 60);
+        assert_eq!(mail.lifetimes.personal, 30);
+        assert_eq!(mail.lifetimes.bulletin, 30);
+        assert_eq!(mail.lifetimes.traffic, 30);
+        assert_eq!(mail.lifetimes.bid, 60);
         assert_eq!(mail.maint, None, "no maint stanza, so no maintenance");
         assert_eq!(mail.data_dir, std::path::Path::new("./mail"));
     }

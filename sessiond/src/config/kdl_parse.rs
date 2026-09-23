@@ -424,9 +424,15 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     let mut cfg = MailConfig {
         otp_keyphrase: kdl_str(doc, "otp_keyphrase")?,
         operator: kdl_station_id(doc, "operator")?,
-        lifetime_from: parse_lifetime_override_list(doc, "lifetime_from")?,
-        lifetime_to: parse_lifetime_override_list(doc, "lifetime_to")?,
-        lifetime_at: parse_lifetime_override_list(doc, "lifetime_at")?,
+        lifetimes: config::Lifetimes {
+            personal: kdl_u32(doc, "personal_lifetime_days")?.unwrap_or(30),
+            bulletin: kdl_u32(doc, "bulletin_lifetime_days")?.unwrap_or(30),
+            traffic: kdl_u32(doc, "traffic_lifetime_days")?.unwrap_or(30),
+            bid: kdl_u32(doc, "bid_lifetime_days")?.unwrap_or(60),
+            from: parse_lifetime_override_list(doc, "lifetime_from")?,
+            to: parse_lifetime_override_list(doc, "lifetime_to")?,
+            at: parse_lifetime_override_list(doc, "lifetime_at")?,
+        },
         forward_remotes: kdl_collect_singular(doc, "forward_remote", parse_forward_remote_config)?,
         filters: kdl_children(doc, "filters")
             .map(parse_mail_filter_config)
@@ -437,10 +443,13 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
             .transpose()?
             .unwrap_or_default(),
         address: parse_address_block(doc)?,
-        smtp: listener("smtp")?.map(|tcp| config::SmtpConfig { tcp }),
-        pop3: listener("pop3")?.map(|tcp| config::Pop3Config { tcp }),
-        nntp: listener("nntp")?.map(|tcp| config::NntpConfig { tcp }),
-        imap: listener("imap")?.map(|tcp| config::ImapConfig { tcp }),
+        listeners: config::Listeners {
+            smtp: listener("smtp")?.map(|tcp| config::SmtpConfig { tcp }),
+            pop3: listener("pop3")?.map(|tcp| config::Pop3Config { tcp }),
+            nntp: listener("nntp")?.map(|tcp| config::NntpConfig { tcp }),
+            imap: listener("imap")?.map(|tcp| config::ImapConfig { tcp }),
+            ftp: None,
+        },
         ..Default::default()
     };
     if let Some(dir) = kdl_str(doc, "data_dir")? {
@@ -448,10 +457,6 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     }
     set_bool!(doc, cfg, wp_enabled);
     set_bool!(doc, cfg, srp);
-    set_u32!(doc, cfg, personal_lifetime_days);
-    set_u32!(doc, cfg, bulletin_lifetime_days);
-    set_u32!(doc, cfg, traffic_lifetime_days);
-    set_u32!(doc, cfg, bid_lifetime_days);
     if let Some(node) = kdl_node(doc, "maint") {
         let mut maint = config::MaintConfig::default();
         if let Some(children) = node.children() {
@@ -515,7 +520,7 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
             },
             None => config::FtpConfig::default_passive_ports(),
         };
-        cfg.ftp = Some(config::FtpConfig { tcp, passive_ports });
+        cfg.listeners.ftp = Some(config::FtpConfig { tcp, passive_ports });
     }
     if let Some(d) = kdl_children(doc, "abtp") {
         cfg.abtp = Some(config::services::AbtpService { address: parse_address_block(d)? });
@@ -1340,7 +1345,7 @@ station { id "N7LEM" }
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.mail().unwrap().ftp, None);
+        assert_eq!(cfg.mail().unwrap().listeners.ftp, None);
     }
 
     /// A well-formed `ftp` block parses to the exact address and
@@ -1361,7 +1366,7 @@ station { id "N7LEM" }
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        let ftp = cfg.services.unwrap().bbs.unwrap().ftp.unwrap();
+        let ftp = cfg.services.unwrap().bbs.unwrap().listeners.ftp.unwrap();
         assert_eq!(ftp.tcp[0].addr, "127.0.0.1:8021".parse().unwrap());
         assert_eq!(ftp.passive_ports, (60000, 60100));
     }
@@ -1530,7 +1535,7 @@ services {
 "#,
         );
         let mail = cfg.mail().unwrap();
-        assert_eq!(mail.personal_lifetime_days, 60);
+        assert_eq!(mail.lifetimes.personal, 60);
         assert_eq!(mail.forward_remotes[0].id.to_string(), "VK2DOT");
         assert_eq!(
             mail.address,
@@ -1539,7 +1544,7 @@ services {
                 ports: crate::types::config::services::Ports::Every
             }]
         );
-        assert_eq!(mail.smtp.as_ref().unwrap().tcp[0].addr.port(), 2525);
+        assert_eq!(mail.listeners.smtp.as_ref().unwrap().tcp[0].addr.port(), 2525);
         assert_eq!(parse("services { telnet { address tcp \"*\" 8010 } }").unwrap().mail(), None);
     }
 
@@ -1854,7 +1859,7 @@ station { id "N7LEM" }
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         let mail = cfg.mail().expect("mail should be Some");
-        assert_eq!(mail.personal_lifetime_days, 60);
+        assert_eq!(mail.lifetimes.personal, 60);
         assert_eq!(
             mail.maint.as_ref().unwrap().interval,
             std::time::Duration::from_secs(12 * 3600)
@@ -2128,7 +2133,7 @@ services {
         assert_eq!(sc.telemetry.log_filter, "usrv=debug,tower=warn");
         assert_eq!(sc.storage.sqlite_data_dir, std::path::Path::new("./data/db"));
         let mail = sc.mail().expect("mail should be Some");
-        assert_eq!(mail.personal_lifetime_days, 60);
+        assert_eq!(mail.lifetimes.personal, 60);
         assert!(mail.autofwd.enabled);
         assert_eq!(mail.autofwd.reselect_interval, Duration::from_secs(7200));
     }
@@ -2520,7 +2525,7 @@ services {
 }
 "#,
         );
-        let lifetime_from = &sc.mail().unwrap().lifetime_from;
+        let lifetime_from = &sc.mail().unwrap().lifetimes.from;
         assert_eq!(lifetime_from.len(), 1);
         assert_eq!(lifetime_from[0].call, "VK2DOT");
         assert_eq!(lifetime_from[0].days, 45);
