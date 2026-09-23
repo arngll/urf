@@ -213,10 +213,9 @@ fn text_lines(info: &[u8]) -> Vec<String> {
         0x20..=0x7E => char::from(*byte),
         _ => '.',
     };
-    String::from_utf8_lossy(info)
-        .split(['\r', '\n'])
+    info.split(|byte| matches!(byte, b'\r' | b'\n'))
         .filter(|line| !line.is_empty())
-        .map(|line| line.bytes().collect::<Vec<u8>>().iter().map(printable).collect())
+        .map(|line| line.iter().map(printable).collect())
         .collect()
 }
 
@@ -830,6 +829,12 @@ mod tests {
     fn text_that_is_not_printable_is_shown_as_dots() {
         let raw = frame("N7LEM", "W1AW", &[], 0x03, &[0xF0, b'a', 0x00, 0x07, b'b']);
         assert_eq!(heard(&raw).body, "a..b");
+    }
+
+    #[test]
+    fn every_byte_outside_ascii_is_one_dot() {
+        let raw = frame("N7LEM", "W1AW", &[], 0x03, &[0xF0, b'a', 0xC3, 0xA9, 0xFF, b'b']);
+        assert_eq!(heard(&raw).body, "a...b", "an accented e is two octets and a stray byte one");
     }
 
     #[test]
