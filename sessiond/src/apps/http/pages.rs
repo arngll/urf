@@ -40,7 +40,7 @@ pub(crate) fn page_index(
             tr { td { "Protocol engine" } td { (engine) } }
         }
     };
-    layout::page("Home", &call, body)
+    layout::page("Home", &call, &body)
 }
 
 fn engine_summary(engine: Result<&Status, &EngineError>) -> String {
@@ -81,7 +81,7 @@ pub(crate) fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup
             }
         }
     };
-    layout::page("Users", call, body)
+    layout::page("Users", call, &body)
 }
 
 fn engine_circuit(session: &SessionRecord) -> String {
@@ -124,7 +124,7 @@ pub(crate) fn page_mheard(call: &str, all: &[mheard::Entry], now: Timestamp) -> 
             }
         }
     };
-    layout::page("MHeard", call, body)
+    layout::page("MHeard", call, &body)
 }
 
 pub(crate) fn page_stats(
@@ -148,7 +148,7 @@ pub(crate) fn page_stats(
             tr { td { "Protocol engine" } td { (engine_summary(engine)) } }
         }
     };
-    layout::page("Stats", &call, body)
+    layout::page("Stats", &call, &body)
 }
 
 pub(crate) fn page_streams(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
@@ -183,7 +183,7 @@ pub(crate) fn page_streams(call: &str, sessions: &[SessionDisplayEntry]) -> Mark
             }
         }
     };
-    layout::page("Streams", call, body)
+    layout::page("Streams", call, &body)
 }
 
 // ---------------------------------------------------------------------------
@@ -211,7 +211,7 @@ pub(crate) fn page_mail(node_id: &str, messages: &[&message::Header]) -> Markup 
             }
         }
     };
-    layout::page("Mail", node_id, body)
+    layout::page("Mail", node_id, &body)
 }
 
 pub(crate) fn page_wp(node_id: &str, records: Option<&[wp::Record]>) -> Markup {
@@ -241,7 +241,7 @@ pub(crate) fn page_wp(node_id: &str, records: Option<&[wp::Record]>) -> Markup {
             }
         }
     };
-    layout::page("WP", node_id, body)
+    layout::page("WP", node_id, &body)
 }
 
 pub(crate) fn page_profiles(node_id: &str, profiles: &[user::Profile]) -> Markup {
@@ -265,11 +265,11 @@ pub(crate) fn page_profiles(node_id: &str, profiles: &[user::Profile]) -> Markup
             }
         }
     };
-    layout::page("Profiles", node_id, body)
+    layout::page("Profiles", node_id, &body)
 }
 
 /// APRS page wrapper used by `aprs_pages` and route handlers.
-pub(crate) fn page_aprs(node_id: &str, body: Markup) -> Markup {
+pub(crate) fn page_aprs(node_id: &str, body: &Markup) -> Markup {
     layout::page("APRS", node_id, body)
 }
 
@@ -296,7 +296,7 @@ pub(crate) fn page_aprs_overview(node_id: &str, stations: &[Station]) -> Markup 
             }
         }
     };
-    page_aprs(node_id, body)
+    page_aprs(node_id, &body)
 }
 
 pub(crate) fn page_monitor(node_id: &str, entries: &[DecodedFrame]) -> Markup {
@@ -319,7 +319,7 @@ pub(crate) fn page_monitor(node_id: &str, entries: &[DecodedFrame]) -> Markup {
             }
         }
     };
-    layout::page("Monitor", node_id, body)
+    layout::page("Monitor", node_id, &body)
 }
 
 pub(crate) fn page_chat_topics(node_id: &str, topics: Option<&[(Topic, usize)]>) -> Markup {
@@ -346,7 +346,7 @@ pub(crate) fn page_chat_topics(node_id: &str, topics: Option<&[(Topic, usize)]>)
             }
         }
     };
-    layout::page("Chat", node_id, body)
+    layout::page("Chat", node_id, &body)
 }
 
 pub(crate) fn page_chat_messages(
@@ -381,7 +381,7 @@ pub(crate) fn page_chat_messages(
             }
         }
     };
-    layout::page("Chat", node_id, body)
+    layout::page("Chat", node_id, &body)
 }
 
 pub(crate) fn page_404(call: &str) -> Markup {
@@ -389,7 +389,7 @@ pub(crate) fn page_404(call: &str) -> Markup {
         h2 { "404 Not Found" }
         p { "Page not found." }
     };
-    layout::page("Not Found", call, body)
+    layout::page("Not Found", call, &body)
 }
 
 #[cfg(test)]

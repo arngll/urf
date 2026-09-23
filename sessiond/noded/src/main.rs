@@ -335,12 +335,7 @@ fn spawn_engines(
 
     // The CONVERS conference, and the links to other hosts it keeps up.
     let convers = sc.services.as_ref().and_then(|s| s.convers.as_ref()).map(|convers| {
-        usrv::core::services::convers::spawn(
-            convers,
-            my_id.clone(),
-            connector.clone(),
-            cancel.child_token(),
-        )
+        usrv::core::services::convers::spawn(convers, my_id, connector, cancel.child_token())
     });
 
     // Forward engine task — spawned before the Maker so its handle is
@@ -393,10 +388,10 @@ fn spawn_beacons(
     {
         let running = usrv::core::services::beacon::spawn(
             beacons,
-            connector.clone(),
-            my_id.clone(),
+            connector,
+            my_id,
             &offered,
-            cancel.child_token(),
+            &cancel.child_token(),
         );
         log::info!("{running} beacon(s) running");
     }

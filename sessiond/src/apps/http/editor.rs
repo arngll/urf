@@ -67,7 +67,7 @@ pub(crate) fn page_editor(
         }
     };
 
-    layout::base_page("Config Editor", node_id, editor_nav(node_id), EXTRA_CSS, body)
+    layout::base_page("Config Editor", node_id, &editor_nav(node_id), EXTRA_CSS, &body)
 }
 
 // ---------------------------------------------------------------------------

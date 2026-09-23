@@ -52,8 +52,8 @@ fn mail_nav(bbs_id: &str) -> Markup {
 }
 
 /// Wrap body content in a mail admin HTML page.
-fn mail_page(title: &str, bbs_id: &str, body: Markup) -> Markup {
-    layout::base_page(&format!("Mail Admin: {title}"), bbs_id, mail_nav(bbs_id), EXTRA_CSS, body)
+fn mail_page(title: &str, bbs_id: &str, body: &Markup) -> Markup {
+    layout::base_page(&format!("Mail Admin: {title}"), bbs_id, &mail_nav(bbs_id), EXTRA_CSS, body)
 }
 
 /// Mail admin index page.
@@ -90,7 +90,7 @@ pub(crate) fn page_index(
             li { a href="/mail-admin/welcome" { "Welcome Message" } " — Edit BBS welcome text" }
         }
     };
-    mail_page("Index", bbs_id, body)
+    mail_page("Index", bbs_id, &body)
 }
 
 /// Status page.
@@ -120,7 +120,7 @@ pub(crate) fn page_status(
             }
         }
     };
-    mail_page("Status", bbs_id, body)
+    mail_page("Status", bbs_id, &body)
 }
 
 /// Message list entry.
@@ -195,7 +195,7 @@ pub(crate) fn page_msg_list(
         }
         (pager(page_num, total_pages, filter))
     };
-    mail_page("Messages", bbs_id, body)
+    mail_page("Messages", bbs_id, &body)
 }
 
 /// Message detail.
@@ -263,7 +263,7 @@ pub(crate) fn page_msg_detail(bbs_id: &str, msg: &MsgDetail) -> Markup {
         a href=(format!("/mail-admin/msg/{}/download", msg.id)) { "Download as Text" }
         p { a href="/mail-admin/msgs" { "Back to Messages" } }
     };
-    mail_page("Message Detail", bbs_id, body)
+    mail_page("Message Detail", bbs_id, &body)
 }
 
 /// User list entry.
@@ -294,7 +294,7 @@ pub(crate) fn page_user_list(bbs_id: &str, users: &[UserListEntry]) -> Markup {
             }
         }
     };
-    mail_page("Users", bbs_id, body)
+    mail_page("Users", bbs_id, &body)
 }
 
 /// User detail.
@@ -350,7 +350,7 @@ pub(crate) fn page_user_detail(bbs_id: &str, user: &UserDetail) -> Markup {
         p { "Last Connected: " (user.last_connected) }
         p { a href="/mail-admin/users" { "Back to Users" } }
     };
-    mail_page("User Detail", bbs_id, body)
+    mail_page("User Detail", bbs_id, &body)
 }
 
 /// Forwarding partner list entry.
@@ -381,7 +381,7 @@ pub(crate) fn page_fwd_list(bbs_id: &str, partners: &[FwdPartnerEntry]) -> Marku
             }
         }
     };
-    mail_page("Forwarding", bbs_id, body)
+    mail_page("Forwarding", bbs_id, &body)
 }
 
 fn timer(interval: Option<Duration>) -> String {
@@ -431,7 +431,7 @@ pub(crate) fn page_fwd_detail(bbs_id: &str, p: &FwdPartnerDetail) -> Markup {
         p { "Queue Length: " (p.queue_len) }
         p { a href="/mail-admin/fwd" { "Back to Forwarding" } }
     };
-    mail_page("Forward Detail", bbs_id, body)
+    mail_page("Forward Detail", bbs_id, &body)
 }
 
 /// White Pages list entry.
@@ -466,7 +466,7 @@ pub(crate) fn page_wp_list(bbs_id: &str, records: &[WpListEntry]) -> Markup {
             }
         }
     };
-    mail_page("White Pages", bbs_id, body)
+    mail_page("White Pages", bbs_id, &body)
 }
 
 /// WP detail.
@@ -505,7 +505,7 @@ pub(crate) fn page_wp_detail(bbs_id: &str, wp: &WpDetail) -> Markup {
         }
         p { a href="/mail-admin/wp" { "Back to White Pages" } }
     };
-    mail_page("WP Detail", bbs_id, body)
+    mail_page("WP Detail", bbs_id, &body)
 }
 
 /// Housekeeping config.
@@ -557,7 +557,7 @@ pub(crate) fn page_housekeeping(bbs_id: &str, hk: &HkConfig) -> Markup {
             }
         }
     };
-    mail_page("Housekeeping", bbs_id, body)
+    mail_page("Housekeeping", bbs_id, &body)
 }
 
 /// Welcome message editor page.
@@ -570,7 +570,7 @@ pub(crate) fn page_welcome(bbs_id: &str, welcome_text: &str) -> Markup {
             input type="submit" value="Save Welcome Message";
         }
     };
-    mail_page("Welcome", bbs_id, body)
+    mail_page("Welcome", bbs_id, &body)
 }
 
 /// Confirmation page after saving.
@@ -580,7 +580,7 @@ pub(crate) fn page_saved(section: &str, bbs_id: &str) -> Markup {
         p { (section) " has been saved." }
         p { a href="/mail-admin/" { "Back to Mail Admin" } }
     };
-    mail_page("Saved", bbs_id, body)
+    mail_page("Saved", bbs_id, &body)
 }
 
 pub(crate) fn page_refused(bbs_id: &str, why: &str) -> Markup {
@@ -589,7 +589,7 @@ pub(crate) fn page_refused(bbs_id: &str, why: &str) -> Markup {
         p { (why) }
         p { a href="/mail-admin/" { "Back to Mail Admin" } }
     };
-    mail_page("Not changed", bbs_id, body)
+    mail_page("Not changed", bbs_id, &body)
 }
 
 #[cfg(test)]

@@ -132,31 +132,31 @@ impl Destinations {
         let Some(services) = &config.services else { return Ok(table) };
 
         if let Some(mail) = &services.bbs {
-            table.add("the BBS", &mail.address, Service::Bbs, None)?;
+            table.add("the BBS", &mail.address, &Service::Bbs, None)?;
             if let Some(abtp) = &mail.abtp {
-                table.add("ABTP", &abtp.address, Service::Abtp, None)?;
+                table.add("ABTP", &abtp.address, &Service::Abtp, None)?;
             }
         }
         if let Some(chat) = &services.chat {
-            table.add("chat", &chat.address, Service::Chat, None)?;
+            table.add("chat", &chat.address, &Service::Chat, None)?;
         }
         if let Some(convers) = &services.convers {
-            table.add("the conference", &convers.address, Service::Convers, None)?;
+            table.add("the conference", &convers.address, &Service::Convers, None)?;
         }
         for spawn in &services.spawn {
             let service = Service::Spawn(Arc::new(spawn.clone()));
-            table.add(spawn.name.as_str(), &spawn.address, service, None)?;
+            table.add(spawn.name.as_str(), &spawn.address, &service, None)?;
         }
         for gateway in &services.gateway {
             let service = Service::Gateway(Arc::new(gateway.clone()));
-            table.add(gateway.name.as_str(), &gateway.address, service, None)?;
+            table.add(gateway.name.as_str(), &gateway.address, &service, None)?;
         }
         // The node's aliases reach the station ID NET/ROM circuits are
         // addressed to, which no address block need name.
         if let Some(node) = &services.node {
             let circuits =
                 config.netrom.as_ref().map_or(&config.station.id, |netrom| &netrom.id).clone();
-            table.add("the node", &node.address, Service::Node, Some(circuits))?;
+            table.add("the node", &node.address, &Service::Node, Some(circuits))?;
         }
         Ok(table)
     }
@@ -168,7 +168,7 @@ impl Destinations {
         &mut self,
         name: &str,
         addresses: &[config::services::Address],
-        service: Service,
+        service: &Service,
         reaching: Option<station::Id>,
     ) -> Result<(), Error> {
         let mut reaching = reaching;
@@ -193,7 +193,7 @@ impl Destinations {
                         return Err(Error::NameConflict {
                             name: name.to_string(),
                             first: describe(existing),
-                            second: describe(&service),
+                            second: describe(service),
                         });
                     }
                     self.by_name.insert(name.to_string(), service.clone());

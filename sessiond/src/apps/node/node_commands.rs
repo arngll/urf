@@ -101,7 +101,7 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "linked", params: &[], quals: &[] },
 ];
 
-fn shown<T: ResponseFormat>(data: T) -> Result<Evaluated, Diagnostic> {
+fn shown<T: ResponseFormat>(data: &T) -> Result<Evaluated, Diagnostic> {
     Evaluated::text(data.format())
 }
 
@@ -242,8 +242,8 @@ impl NodeCommands {
             }
             Self::Version => Evaluated::text(commands::cmd_version()),
             Self::Date => Evaluated::text(format!("{}\n", commands::cmd_date())),
-            Self::Users => shown(commands::query_users(&handles.sessions)),
-            Self::Info => shown(commands::cmd_info(
+            Self::Users => shown(&commands::query_users(&handles.sessions)),
+            Self::Info => shown(&commands::cmd_info(
                 &handles.my_id,
                 handles.my_alias.as_ref(),
                 &handles.config.station.info,
@@ -251,19 +251,19 @@ impl NodeCommands {
             )),
             Self::Stats => {
                 let secs = Timestamp::now().as_second() - handles.started_at.as_second();
-                shown(commands::cmd_stats(
+                shown(&commands::cmd_stats(
                     jiff::SignedDuration::from_secs(secs.max(0)),
                     &handles.sessions,
                 ))
             }
-            Self::Dump => shown(commands::cmd_dump(
+            Self::Dump => shown(&commands::cmd_dump(
                 &handles.my_id,
                 handles.my_alias.as_ref(),
                 &handles.monitor_log,
                 &handles.sessions,
                 &handles.mheard,
             )),
-            Self::Linked => shown(commands::cmd_linked(&handles.sessions)),
+            Self::Linked => shown(&commands::cmd_linked(&handles.sessions)),
         }
     }
 }

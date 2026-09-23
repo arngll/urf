@@ -121,9 +121,9 @@ pub(crate) struct Routes {
 }
 
 impl Routes {
-    pub(crate) fn new(partners: &[ForwardRemoteConfig], settings: Settings) -> Self {
+    pub(crate) fn new(partners: &[ForwardRemoteConfig], settings: &Settings) -> Self {
         Self {
-            partners: partners.iter().filter_map(|p| Partner::of(p, &settings)).collect(),
+            partners: partners.iter().filter_map(|p| Partner::of(p, settings)).collect(),
             here: Address::of_route(&settings.hierarchical_address, settings.four_char_continents)
                 .unwrap_or_else(Address::world),
             four_char_continents: settings.four_char_continents,
@@ -336,7 +336,7 @@ mod tests {
     fn the_history_chooses_among_equally_good_partners() {
         let first = ForwardRemoteConfig { to_calls: vec!["W1AW".into()], ..make_partner("N1AA") };
         let second = ForwardRemoteConfig { to_calls: vec!["W1AW".into()], ..make_partner("N2BB") };
-        let routes = Routes::new(&[first, second], Settings::default());
+        let routes = Routes::new(&[first, second], &Settings::default());
         let msg = make_header(message::Type::Personal, "N7LEM", "W1AW", "");
 
         assert_eq!(routes.for_message(&msg, None, None, None), vec![id("N1AA")]);
@@ -350,7 +350,7 @@ mod tests {
             at_calls: vec!["GB7XYZ".into()],
             ..make_partner(call)
         };
-        let routes = Routes::new(&[keeps("N1AA"), keeps("N2BB")], Settings::default());
+        let routes = Routes::new(&[keeps("N1AA"), keeps("N2BB")], &Settings::default());
         let prefers = Prefers { partner: id("N2BB"), asked: std::cell::RefCell::default() };
         assert_eq!(routes.for_message(&at_bbs, None, None, Some(&prefers)), vec![id("N2BB")]);
         assert_eq!(prefers.asked.borrow().as_slice(), ["GB7XYZ"]);
@@ -386,7 +386,7 @@ mod tests {
         // Message to N7LEM with no AT — should find W1AW via WP
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result =
-            Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None, None);
+            Routes::new(&[p], &Settings::default()).for_message(&msg, Some(&wp), None, None);
         assert_eq!(result, vec![id("RELAY")]);
     }
 
@@ -411,7 +411,7 @@ mod tests {
         // Message with AT already set — WP not consulted
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "VK2RZ");
         let result =
-            Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None, None);
+            Routes::new(&[p], &Settings::default()).for_message(&msg, Some(&wp), None, None);
         assert_eq!(result, vec![id("RELAY")]);
     }
 
@@ -428,7 +428,7 @@ mod tests {
         // Message to unknown call — WP has no record
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
         let result =
-            Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None, None);
+            Routes::new(&[p], &Settings::default()).for_message(&msg, Some(&wp), None, None);
         assert!(result.is_empty());
     }
 
@@ -453,7 +453,7 @@ mod tests {
         // Message to N7LEM with no AT — WP gives "W1AW.NOAM.USA", matches HA pattern "USA"
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result =
-            Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None, None);
+            Routes::new(&[p], &Settings::default()).for_message(&msg, Some(&wp), None, None);
         assert_eq!(result, vec![id("RELAY")]);
     }
 
@@ -477,7 +477,7 @@ mod tests {
 
         let msg = make_header(message::Type::Traffic, "VK2DOT", "N7LEM", "");
         let result =
-            Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None, None);
+            Routes::new(&[p], &Settings::default()).for_message(&msg, Some(&wp), None, None);
         assert_eq!(result, vec![id("RELAY")]);
     }
 
@@ -488,7 +488,7 @@ mod tests {
 
         // No WP, no AT — can't route
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[p], Settings::default()).for_message(&msg, None, None, None);
+        let result = Routes::new(&[p], &Settings::default()).for_message(&msg, None, None, None);
         assert!(result.is_empty());
     }
 
@@ -513,7 +513,7 @@ mod tests {
         partner.at_calls = vec!["W1AW".into()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[partner], Settings::default()).for_message(
+        let result = Routes::new(&[partner], &Settings::default()).for_message(
             &msg,
             None,
             Some(&profiles),
@@ -551,7 +551,7 @@ mod tests {
         partner.at_calls = vec!["PROFILE_BBS".into()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[partner], Settings::default()).for_message(
+        let result = Routes::new(&[partner], &Settings::default()).for_message(
             &msg,
             Some(&wp),
             Some(&profiles),
@@ -585,7 +585,7 @@ mod tests {
         partner.at_calls = vec!["WP_BBS".into()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = Routes::new(&[partner], Settings::default()).for_message(
+        let result = Routes::new(&[partner], &Settings::default()).for_message(
             &msg,
             Some(&wp),
             Some(&profiles),
@@ -606,7 +606,7 @@ mod tests {
 
         // No profile, no WP — can't route
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
-        let result = Routes::new(&[partner], Settings::default()).for_message(
+        let result = Routes::new(&[partner], &Settings::default()).for_message(
             &msg,
             None,
             Some(&profiles),
@@ -651,7 +651,7 @@ mod tests {
 
         // We are in Britain.  A bulletin to Europe has arrived, and
         // goes to everyone in Europe.
-        let routes = Routes::new(&partners, here("W1AW.GBR.EU"));
+        let routes = Routes::new(&partners, &here("W1AW.GBR.EU"));
         assert_eq!(sent(&routes, &bulletin("EU")), ["G8BPQ", "DB0FOO"]);
 
         // One to Germany has not arrived: it is directed by the routes
@@ -661,7 +661,7 @@ mod tests {
         // The same bulletin at a station in Germany has arrived, and
         // goes to every partner in Germany, routes for a personal
         // message or none.
-        let routes = Routes::new(&partners, here("DB0BAR.DEU.EU"));
+        let routes = Routes::new(&partners, &here("DB0BAR.DEU.EU"));
         assert_eq!(sent(&routes, &bulletin("DEU.EU")), ["DB0FOO", "DB0BAZ"]);
     }
 
@@ -674,7 +674,7 @@ mod tests {
         let mut nowhere = make_partner("VK2DOT");
         nowhere.ha_patterns = vec!["WW".into()];
         let partners = vec![in_britain, in_america, nowhere];
-        let routes = Routes::new(&partners, here("GB7XXX.GBR.EU"));
+        let routes = Routes::new(&partners, &here("GB7XXX.GBR.EU"));
 
         assert_eq!(
             sent(&routes, &bulletin("EU")),
@@ -696,7 +696,7 @@ mod tests {
         let mut wide = at_home("GB7XXX", "GB7XXX.GBR.EU");
         wide.ha_patterns = vec!["EU".into()];
         let partners = vec![narrow, wide];
-        let routes = Routes::new(&partners, here("GB7YYY.GBR.EU"));
+        let routes = Routes::new(&partners, &here("GB7YYY.GBR.EU"));
 
         assert_eq!(
             sent(&routes, &bulletin("EU")),
@@ -717,7 +717,7 @@ mod tests {
         let mut deep = make_partner("VK3XX");
         deep.ha_patterns_personal = vec!["AUS.OC".into()];
         let partners = vec![by_call, by_bbs, shallow, deep];
-        let routes = Routes::new(&partners, here("W1AW.CT.USA.NA"));
+        let routes = Routes::new(&partners, &here("W1AW.CT.USA.NA"));
 
         assert_eq!(
             sent(&routes, &personal("N7LEM", "VK2DOT.NSW.AUS")),
@@ -751,12 +751,12 @@ mod tests {
         let partners = vec![one, two];
         let msg = personal("VK2ABC", "VK2DOT.NSW.AUS");
 
-        let routes = Routes::new(&partners, here("W1AW.CT.USA.NA"));
+        let routes = Routes::new(&partners, &here("W1AW.CT.USA.NA"));
         assert_eq!(sent(&routes, &msg), ["VK3XX"], "the first of them");
 
         let routes = Routes::new(
             &partners,
-            Settings { forward_personal_to_many: true, ..here("W1AW.CT.USA.NA") },
+            &Settings { forward_personal_to_many: true, ..here("W1AW.CT.USA.NA") },
         );
         assert_eq!(sent(&routes, &msg), ["VK3XX", "VK5YY"]);
     }
@@ -768,7 +768,7 @@ mod tests {
         let mut long = make_partner("VK3XX");
         long.at_calls = vec!["VK2*".into()];
         let partners = vec![short, long];
-        let routes = Routes::new(&partners, here("W1AW.CT.USA.NA"));
+        let routes = Routes::new(&partners, &here("W1AW.CT.USA.NA"));
 
         assert_eq!(sent(&routes, &personal("VK2ABC", "VK2DOT.NSW.AUS")), ["VK3XX"]);
         assert_eq!(sent(&routes, &personal("VK5ABC", "VK5ZZZ.SA.AUS")), ["G8BPQ"]);
@@ -787,7 +787,7 @@ mod tests {
         let mut in_europe = at_home("DB0FOO", "DB0FOO.DEU.EU");
         in_europe.ha_patterns = vec!["WW".into()];
         let partners = vec![named, in_europe];
-        let routes = Routes::new(&partners, here("GB7XXX.GBR.EU"));
+        let routes = Routes::new(&partners, &here("GB7XXX.GBR.EU"));
 
         assert_eq!(
             sent(&routes, &bulletin("")),
@@ -804,7 +804,7 @@ mod tests {
         only.ha_patterns_personal = vec!["WW".into()];
         only.to_calls = vec!["ALL".into()];
         let partners = vec![only];
-        let routes = Routes::new(&partners, here("GB7XXX.GBR.EU"));
+        let routes = Routes::new(&partners, &here("GB7XXX.GBR.EU"));
 
         assert!(sent(&routes, &bulletin("EU")).is_empty());
         assert!(sent(&routes, &bulletin("DEU.EU")).is_empty());

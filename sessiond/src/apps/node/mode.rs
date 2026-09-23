@@ -294,8 +294,8 @@ mod tests {
         let (ts, _cancel) = spawn_station();
         let convers = crate::core::services::convers::spawn(
             &crate::types::config::ConversConfig::default(),
-            ts.my_id.clone(),
-            ts.connector.clone(),
+            &ts.my_id,
+            &ts.connector,
             tokio_util::sync::CancellationToken::new(),
         );
         let services = ServiceHandles { convers: Some(convers), ..Default::default() };

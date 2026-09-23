@@ -215,7 +215,7 @@ fn current(what: &str, value: &str) -> Result<Evaluated, Diagnostic> {
     }
 }
 
-fn store_error(e: crate::store::StoreError) -> Diagnostic {
+fn store_error(e: &crate::store::StoreError) -> Diagnostic {
     log::error!("BBS store error: {e}");
     Diagnostic::Malformed {
         verb: "BBS".to_owned(),
@@ -368,7 +368,9 @@ fn route(bound: &Invocation<'_>) -> Result<String, Diagnostic> {
 fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<message::Id>, Diagnostic> {
     match which {
         Selection::Ids(ids) => Ok(ids.clone()),
-        other => Ok(bbs.select(other).map_err(store_error)?.into_iter().map(|h| h.id).collect()),
+        other => {
+            Ok(bbs.select(other).map_err(|e| store_error(&e))?.into_iter().map(|h| h.id).collect())
+        }
     }
 }
 
@@ -411,11 +413,13 @@ fn ask_operator(bbs: &Bbs, state: &State) -> Result<Evaluated, Diagnostic> {
 
 fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
     use crate::store::Query;
-    let by = |query: Query| bbs.known_by(&query).map_err(store_error);
+    let by = |query: Query| bbs.known_by(&query).map_err(|e| store_error(&e));
     let (found, nobody) = match lookup {
         Lookup::Nobody => return Evaluated::text("Who?\n".to_owned()),
         Lookup::Operator(operator) => (
-            bbs.known(&operator).map_err(store_error)?.map_or_else(Vec::new, |one| vec![one]),
+            bbs.known(&operator)
+                .map_err(|e| store_error(&e))?
+                .map_or_else(Vec::new, |one| vec![one]),
             "Nobody here by that name",
         ),
         Lookup::At(bbs_call) => {
@@ -450,7 +454,7 @@ fn download(bbs: &mut Bbs, file: &str) -> Result<Evaluated, Diagnostic> {
     let Some(id) = crate::apps::ftp::parse_msg_id(file) else {
         return Evaluated::text("No such message.\n".to_owned());
     };
-    match bbs.read(id).map_err(store_error)? {
+    match bbs.read(id).map_err(|e| store_error(&e))? {
         Read::Message(content) => {
             let name = crate::apps::ftp::msg_filename(&content.header);
             Ok(Evaluated {
@@ -474,13 +478,13 @@ impl BbsCommands {
                 Ok(Evaluated::nothing())
             }
             Self::Read { which } => each_chosen(bbs, &which, |bbs, id| {
-                Ok(format::format_message(&bbs.read(id).map_err(store_error)?))
+                Ok(format::format_message(&bbs.read(id).map_err(|e| store_error(&e))?))
             }),
             Self::Kill { which } => each_chosen(bbs, &which, |bbs, id| {
-                Ok(format::format_kill_result(&bbs.kill(id).map_err(store_error)?))
+                Ok(format::format_kill_result(&bbs.kill(id).map_err(|e| store_error(&e))?))
             }),
             Self::Unkill { which } => each_chosen(bbs, &which, |bbs, id| {
-                Ok(match bbs.unkill(id).map_err(store_error)? {
+                Ok(match bbs.unkill(id).map_err(|e| store_error(&e))? {
                     UnkillResult::Unkilled(id) => format!("Message {id} restored.\n"),
                     UnkillResult::NotYours => {
                         "Not authorized to restore this message.\n".to_owned()
@@ -488,7 +492,7 @@ impl BbsCommands {
                 })
             }),
             Self::Delivered { which } => each_chosen(bbs, &which, |bbs, id| {
-                Ok(match bbs.deliver(id).map_err(store_error)? {
+                Ok(match bbs.deliver(id).map_err(|e| store_error(&e))? {
                     DeliverResult::Delivered(id) => format!("Message {id} delivered.\n"),
                     DeliverResult::NotYours => {
                         "Not authorized to deliver this message.\n".to_owned()
@@ -497,11 +501,11 @@ impl BbsCommands {
                 })
             }),
             Self::List { which } => {
-                let headers = bbs.list(&which).map_err(store_error)?;
+                let headers = bbs.list(&which).map_err(|e| store_error(&e))?;
                 Ok(Evaluated::value(Value::MsgList(Selection::Listed(headers))))
             }
             Self::Categories => {
-                let categories = bbs.categories().map_err(store_error)?;
+                let categories = bbs.categories().map_err(|e| store_error(&e))?;
                 if categories.is_empty() {
                     return Evaluated::text("No bulletins.\n".to_owned());
                 }
@@ -515,7 +519,7 @@ impl BbsCommands {
                 let Some(id) = chosen(bbs, &which)?.into_iter().next() else {
                     return Evaluated::text("No messages.\n".to_owned());
                 };
-                match bbs.reply_to(id).map_err(store_error)? {
+                match bbs.reply_to(id).map_err(|e| store_error(&e))? {
                     Taken::Got(composing) => Evaluated::text(format!(
                         "Reply to {} -- Subject: {}\n",
                         composing.to,
@@ -551,30 +555,36 @@ impl BbsCommands {
                 ))
             }
             Self::Name(Some(name)) => {
-                bbs.set_name(&name).map_err(store_error)?;
+                bbs.set_name(&name).map_err(|e| store_error(&e))?;
                 Evaluated::text("Name updated.\n".to_owned())
             }
-            Self::Name(None) => current("Name", &bbs.view_profile().map_err(store_error)?.name),
+            Self::Name(None) => {
+                current("Name", &bbs.view_profile().map_err(|e| store_error(&e))?.name)
+            }
             Self::HomeBbs(Some(home)) => {
-                bbs.set_homebbs(&home).map_err(store_error)?;
+                bbs.set_homebbs(&home).map_err(|e| store_error(&e))?;
                 Evaluated::text("HomeBBS updated.\n".to_owned())
             }
             Self::HomeBbs(None) => {
-                current("HomeBBS", &bbs.view_profile().map_err(store_error)?.homebbs)
+                current("HomeBBS", &bbs.view_profile().map_err(|e| store_error(&e))?.homebbs)
             }
             Self::Qth(Some(qth)) => {
-                bbs.set_qth(&qth).map_err(store_error)?;
+                bbs.set_qth(&qth).map_err(|e| store_error(&e))?;
                 Evaluated::text("QTH updated.\n".to_owned())
             }
-            Self::Qth(None) => current("QTH", &bbs.view_profile().map_err(store_error)?.qth),
+            Self::Qth(None) => {
+                current("QTH", &bbs.view_profile().map_err(|e| store_error(&e))?.qth)
+            }
             Self::Zip(Some(zip)) => {
-                bbs.set_zip(&zip).map_err(store_error)?;
+                bbs.set_zip(&zip).map_err(|e| store_error(&e))?;
                 Evaluated::text("ZIP updated.\n".to_owned())
             }
-            Self::Zip(None) => current("ZIP", &bbs.view_profile().map_err(store_error)?.zip),
-            Self::Profile => {
-                Evaluated::text(format::format_profile(&bbs.view_profile().map_err(store_error)?))
+            Self::Zip(None) => {
+                current("ZIP", &bbs.view_profile().map_err(|e| store_error(&e))?.zip)
             }
+            Self::Profile => Evaluated::text(format::format_profile(
+                &bbs.view_profile().map_err(|e| store_error(&e))?,
+            )),
             Self::Download { file } => download(bbs, &file),
             Self::Upload => Ok(Evaluated {
                 value: Some(Value::Text("Send your file over DIDADIT.\n".to_owned())),

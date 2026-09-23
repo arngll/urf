@@ -87,8 +87,8 @@ impl Handle {
 /// station's callsign when the configuration names none.
 pub fn spawn(
     config: &ConversConfig,
-    local: station::Id,
-    connector: Arc<dyn Connector>,
+    local: &station::Id,
+    connector: &Arc<dyn Connector>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> Handle {
     let host =

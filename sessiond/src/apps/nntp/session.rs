@@ -122,7 +122,7 @@ impl Session {
             if line.trim() == "." {
                 let collected = std::mem::take(lines);
                 self.post_lines = None;
-                return self.finish_post(collected);
+                return self.finish_post(&collected);
             }
             // Dot-unstuffing
             if let Some(rest) = line.strip_prefix("..") {
@@ -314,14 +314,14 @@ impl Session {
         ]
     }
 
-    fn finish_post(&self, lines: Vec<String>) -> Vec<Response> {
+    fn finish_post(&self, lines: &[String]) -> Vec<Response> {
         // Parse headers and body
         let mut newsgroups = String::new();
         let mut subject = String::new();
         let mut in_headers = true;
         let mut body_lines = Vec::new();
 
-        for line in &lines {
+        for line in lines {
             if in_headers {
                 if line.is_empty() {
                     in_headers = false;

@@ -67,12 +67,12 @@ pub struct ForwardEngine {
 
 impl ForwardEngine {
     pub(crate) fn new(partners: Vec<ForwardRemoteConfig>, local: String) -> Self {
-        Self::with_routing(partners, routing::Settings { local, ..Default::default() })
+        Self::with_routing(partners, &routing::Settings { local, ..Default::default() })
     }
 
     pub(crate) fn with_routing(
         partners: Vec<ForwardRemoteConfig>,
-        settings: routing::Settings,
+        settings: &routing::Settings,
     ) -> Self {
         let routes = routing::Routes::new(&partners, settings);
         let partners = partners
@@ -98,7 +98,7 @@ impl ForwardEngine {
                 sysop: crate::mail::sysop::Address::from_station_config(config),
                 ..Self::with_routing(
                     mail.forward_remotes.clone(),
-                    routing::Settings {
+                    &routing::Settings {
                         local,
                         hierarchical_address: mail.hierarchical_address.clone(),
                         four_char_continents: mail.four_char_continents,

@@ -745,6 +745,7 @@ fn descend(
 }
 
 /// What an audit names: a key by its name, or a dash item.
+#[derive(Clone, Copy)]
 enum What<'a> {
     Key(&'a str),
     Item,

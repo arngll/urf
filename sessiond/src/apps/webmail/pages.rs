@@ -60,12 +60,12 @@ fn webmail_nav(node_id: &str) -> Markup {
 }
 
 /// Wrap body content in a full WebMail HTML page.
-fn page(title: &str, node_id: &str, body: Markup) -> Markup {
+fn page(title: &str, node_id: &str, body: &Markup) -> Markup {
     page_with_refresh(title, node_id, body, false)
 }
 
 /// Wrap body content with optional auto-refresh meta tag (5-minute interval).
-fn page_with_refresh(title: &str, node_id: &str, body: Markup, auto_refresh: bool) -> Markup {
+fn page_with_refresh(title: &str, node_id: &str, body: &Markup, auto_refresh: bool) -> Markup {
     html! {
         (DOCTYPE)
         html {
@@ -142,7 +142,7 @@ pub(crate) fn page_list(
         }
     };
 
-    page_with_refresh("Messages", node_id, body, true)
+    page_with_refresh("Messages", node_id, &body, true)
 }
 
 /// List content partial: type tabs, filter, table, and pager.
@@ -296,7 +296,7 @@ pub(crate) fn page_read(
         }
     };
 
-    page("Read Message", node_id, content)
+    page("Read Message", node_id, &content)
 }
 
 /// Compose / reply page.
@@ -337,7 +337,7 @@ pub(crate) fn page_compose(
         a href="/webmail/list" { "Cancel" }
     };
 
-    page("Compose", node_id, content)
+    page("Compose", node_id, &content)
 }
 
 /// Error page.
@@ -347,7 +347,7 @@ pub(crate) fn page_error(node_id: &str, msg: &str) -> Markup {
         p.error { (msg) }
         a href="/webmail/list" { "Back to list" }
     };
-    page("Error", node_id, body)
+    page("Error", node_id, &body)
 }
 
 #[cfg(test)]

@@ -44,9 +44,9 @@ fn main_nav(node_id: &str) -> Markup {
 pub(crate) fn base_page(
     title: &str,
     node_id: &str,
-    nav: Markup,
+    nav: &Markup,
     css_extra: &str,
-    body: Markup,
+    body: &Markup,
 ) -> Markup {
     html! {
         (DOCTYPE)
@@ -64,6 +64,6 @@ pub(crate) fn base_page(
 }
 
 /// Render a page with the standard main navigation bar.
-pub(crate) fn page(title: &str, node_id: &str, body: Markup) -> Markup {
-    base_page(title, node_id, main_nav(node_id), "", body)
+pub(crate) fn page(title: &str, node_id: &str, body: &Markup) -> Markup {
+    base_page(title, node_id, &main_nav(node_id), "", body)
 }

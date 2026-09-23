@@ -43,8 +43,8 @@ fn config_nav(node_id: &str) -> Markup {
 }
 
 /// Wrap body content in a config HTML page using the shared layout.
-fn config_page(title: &str, node_id: &str, body: Markup) -> Markup {
-    layout::base_page(title, node_id, config_nav(node_id), EXTRA_CSS, body)
+fn config_page(title: &str, node_id: &str, body: &Markup) -> Markup {
+    layout::base_page(title, node_id, &config_nav(node_id), EXTRA_CSS, body)
 }
 
 // -- Page generators --
@@ -59,7 +59,7 @@ pub(crate) fn page_config_index(node_id: &str) -> Markup {
         }
         p { "Changes take effect after a restart." }
     };
-    layout::page("Config", node_id, body)
+    layout::page("Config", node_id, &body)
 }
 
 // -- Chat status page --
@@ -123,7 +123,7 @@ pub(crate) fn page_chat_status(
         }
         script { (PreEscaped("setTimeout(function() { location.reload(true); }, 10000);")) }
     };
-    config_page("Chat Status", node_id, body)
+    config_page("Chat Status", node_id, &body)
 }
 
 #[cfg(test)]

@@ -477,7 +477,7 @@ async fn backoff_sleep(
 fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Command) {
     match cmd {
         Command::UserLogin { id, name, tx, reply } => {
-            let _ = reply.send(engine.user_login(id, &name, tx));
+            let _ = reply.send(engine.user_login(&id, &name, tx));
         }
 
         Command::UserLogout { user_id } => {

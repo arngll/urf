@@ -69,7 +69,7 @@ pub(crate) fn page_aprs_station(station: &Station, now: u64, node_id: &str) -> M
         }
         p { a href="/aprs" { "Back to APRS stations" } }
     };
-    pages::page_aprs(node_id, body)
+    pages::page_aprs(node_id, &body)
 }
 
 /// Icon cell size in the APRS symbol icon sheet (pixels).
@@ -145,7 +145,7 @@ pub(crate) fn page_aprs_stations(
         }
         p { a href="/aprs" { "Back to APRS" } }
     };
-    pages::page_aprs(node_id, body)
+    pages::page_aprs(node_id, &body)
 }
 
 /// Generate the APRS station position track page.
@@ -175,7 +175,7 @@ pub(crate) fn page_aprs_track(station: &Station, node_id: &str) -> Markup {
             a href="/aprs" { "Back to APRS" }
         }
     };
-    pages::page_aprs(node_id, body)
+    pages::page_aprs(node_id, &body)
 }
 
 #[cfg(test)]

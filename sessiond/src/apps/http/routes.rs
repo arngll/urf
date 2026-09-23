@@ -175,7 +175,7 @@ fn unix_now() -> u64 {
 
 /// The APRS page when there is no APRS service.
 fn aprs_not_enabled(call: &str) -> Markup {
-    pages::page_aprs(call, html! { p { "APRS is not enabled" } })
+    pages::page_aprs(call, &html! { p { "APRS is not enabled" } })
 }
 
 async fn handle_monitor(State(state): State<HttpState>) -> Markup {
@@ -346,7 +346,7 @@ async fn handle_aprs_station(
 fn aprs_station_not_found(call: &str, station_call: &str) -> Markup {
     pages::page_aprs(
         call,
-        html! {
+        &html! {
             p { "Station " (station_call) " not found" }
             p { a href="/aprs" { "Back" } }
         },

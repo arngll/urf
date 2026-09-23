@@ -14,10 +14,10 @@ use crate::types::{port, station};
 
 pub fn spawn(
     beacons: &[BeaconConfig],
-    connector: Arc<dyn Connector>,
-    station: station::Id,
+    connector: &Arc<dyn Connector>,
+    station: &station::Id,
     offered: &BTreeMap<port::Num, crate::core::transport::Port>,
-    cancel: CancellationToken,
+    cancel: &CancellationToken,
 ) -> usize {
     let mut running = 0;
     for beacon in beacons {
@@ -126,10 +126,10 @@ mod tests {
     async fn a_beacon_naming_a_port_the_station_has_is_started() {
         let started = spawn(
             &[beacon("ID", &["2m"])],
-            Arc::new(Unattached),
-            id("KZ2X"),
+            &(Arc::new(Unattached) as Arc<dyn Connector>),
+            &id("KZ2X"),
             &ports(),
-            CancellationToken::new(),
+            &CancellationToken::new(),
         );
         assert_eq!(started, 1);
     }
@@ -138,10 +138,10 @@ mod tests {
     async fn a_beacon_naming_no_port_goes_out_on_every_port() {
         let started = spawn(
             &[beacon("ID", &[])],
-            Arc::new(Unattached),
-            id("KZ2X"),
+            &(Arc::new(Unattached) as Arc<dyn Connector>),
+            &id("KZ2X"),
             &ports(),
-            CancellationToken::new(),
+            &CancellationToken::new(),
         );
         assert_eq!(started, 1);
     }
@@ -150,10 +150,10 @@ mod tests {
     async fn a_beacon_naming_only_a_port_that_is_not_there_does_not_run() {
         let started = spawn(
             &[beacon("ID", &["70cm"])],
-            Arc::new(Unattached),
-            id("KZ2X"),
+            &(Arc::new(Unattached) as Arc<dyn Connector>),
+            &id("KZ2X"),
             &ports(),
-            CancellationToken::new(),
+            &CancellationToken::new(),
         );
         assert_eq!(started, 0, "a beacon with nowhere to send is not a beacon");
     }

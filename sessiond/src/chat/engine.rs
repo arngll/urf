@@ -259,7 +259,7 @@ impl Engine {
     /// Broadcasts Join to all links.
     pub(crate) fn user_login(
         &mut self,
-        id: station::Id,
+        id: &station::Id,
         name: &str,
         tx: mpsc::Sender<String>,
     ) -> (UserId, String) {
@@ -626,7 +626,7 @@ impl Engine {
                 // Unknown handshake text — ignore.
             }
             LinkMessage::Frame(frame) => {
-                self.process_control_frame(link_id, frame);
+                self.process_control_frame(link_id, &frame);
             }
         }
     }
@@ -729,7 +729,7 @@ impl Engine {
     // Gossip Relay — process_control_frame
     // ========================================================================
 
-    fn process_control_frame(&mut self, origin_link: LinkId, frame: Frame) {
+    fn process_control_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         // Loop prevention: ignore frames where node == our_node
         let node_str = self.config.node_id.to_string();
         if frame.node.eq_ignore_ascii_case(&node_str) {
@@ -737,17 +737,17 @@ impl Engine {
         }
 
         match frame.frame_type {
-            FrameType::Data => self.handle_data_frame(origin_link, &frame),
-            FrameType::Join => self.handle_join_frame(origin_link, &frame),
-            FrameType::Leave => self.handle_leave_frame(origin_link, &frame),
-            FrameType::Topic => self.handle_topic_frame(origin_link, &frame),
-            FrameType::Send => self.handle_send_frame(origin_link, &frame),
-            FrameType::NodeLink => self.handle_node_link_frame(origin_link, &frame),
-            FrameType::NodeUnlink => self.handle_node_unlink_frame(origin_link, &frame),
-            FrameType::Keepalive => self.handle_keepalive_frame(origin_link, &frame),
-            FrameType::Poll => self.handle_poll_frame(origin_link, &frame),
-            FrameType::PollResp => self.handle_poll_resp_frame(origin_link, &frame),
-            FrameType::UserInfo => self.handle_user_info_frame(origin_link, &frame),
+            FrameType::Data => self.handle_data_frame(origin_link, frame),
+            FrameType::Join => self.handle_join_frame(origin_link, frame),
+            FrameType::Leave => self.handle_leave_frame(origin_link, frame),
+            FrameType::Topic => self.handle_topic_frame(origin_link, frame),
+            FrameType::Send => self.handle_send_frame(origin_link, frame),
+            FrameType::NodeLink => self.handle_node_link_frame(origin_link, frame),
+            FrameType::NodeUnlink => self.handle_node_unlink_frame(origin_link, frame),
+            FrameType::Keepalive => self.handle_keepalive_frame(origin_link, frame),
+            FrameType::Poll => self.handle_poll_frame(origin_link, frame),
+            FrameType::PollResp => self.handle_poll_resp_frame(origin_link, frame),
+            FrameType::UserInfo => self.handle_user_info_frame(origin_link, frame),
         }
     }
 
@@ -1229,7 +1229,7 @@ mod tests {
     fn user_login_success() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, welcome) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, welcome) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
         assert_eq!(id, UserId(1));
         assert_eq!(
             welcome,
@@ -1241,7 +1241,7 @@ mod tests {
     fn user_login_creates_user_entry() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let _ = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let _ = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
         assert!(engine.users.contains_key(&at("W1AW", "N7LEM")));
     }
 
@@ -1249,7 +1249,7 @@ mod tests {
     fn user_logout_removes_entry() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
         engine.user_logout(id);
         assert!(!engine.users.contains_key(&at("W1AW", "N7LEM")));
         assert!(!engine.local_users.contains_key(&id));
@@ -1260,8 +1260,8 @@ mod tests {
         let mut engine = Engine::new(test_config());
         let (tx1, _rx1) = mpsc::channel(16);
         let (tx2, mut rx2) = mpsc::channel(16);
-        let (id1, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx1);
-        let (_id2, _) = engine.user_login(station::Id::parse("N7LEM-2").unwrap(), "Test", tx2);
+        let (id1, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx1);
+        let (_id2, _) = engine.user_login(&station::Id::parse("N7LEM-2").unwrap(), "Test", tx2);
         engine.user_input(id1, "Hello!");
         // User 2 should receive the message
         let msg = rx2.try_recv().unwrap();
@@ -1272,7 +1272,7 @@ mod tests {
     fn topic_change() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/T General").unwrap();
         assert_eq!(resp, "Topic changed to: General\n  W1AW\n");
@@ -1285,7 +1285,7 @@ mod tests {
     fn join_is_topic() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         assert_eq!(engine.user_input(id, "/J DX").unwrap(), "Topic changed to: DX\n  W1AW\n");
         assert_eq!(engine.users.get(&at("W1AW", "N7LEM")).unwrap().topic, "DX");
@@ -1298,8 +1298,8 @@ mod tests {
         let mut engine = Engine::new(test_config());
         let (tx1, _rx1) = mpsc::channel(16);
         let (tx2, _rx2) = mpsc::channel(16);
-        let (id1, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx1);
-        let (_id2, _) = engine.user_login(station::Id::parse("N7LEM-2").unwrap(), "Test", tx2);
+        let (id1, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx1);
+        let (_id2, _) = engine.user_login(&station::Id::parse("N7LEM-2").unwrap(), "Test", tx2);
 
         engine.user_input(id1, "/T General");
         let resp = engine.user_input(id1, "/T").unwrap();
@@ -1311,8 +1311,8 @@ mod tests {
         let mut engine = Engine::new(test_config());
         let (tx1, _rx1) = mpsc::channel(16);
         let (tx2, mut rx2) = mpsc::channel(16);
-        let (id1, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx1);
-        let (_id2, _) = engine.user_login(station::Id::parse("N7LEM-2").unwrap(), "Test", tx2);
+        let (id1, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx1);
+        let (_id2, _) = engine.user_login(&station::Id::parse("N7LEM-2").unwrap(), "Test", tx2);
 
         let resp = engine.user_input(id1, "/S N7LEM-2 Hello private").unwrap();
         assert_eq!(resp, "Private to N7LEM-2: Hello private\n");
@@ -1325,7 +1325,7 @@ mod tests {
     fn set_name_and_qth() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/N John Smith").unwrap();
         assert_eq!(resp, "Name set to: John Smith\n");
@@ -1338,7 +1338,7 @@ mod tests {
     fn toggle_echo() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/E").unwrap();
         assert_eq!(resp, "Echo: ON\n");
@@ -1351,7 +1351,7 @@ mod tests {
     fn help_command() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/H").unwrap();
         assert!(resp.contains("Chat commands:"));
@@ -1367,7 +1367,7 @@ mod tests {
     fn h_is_help_and_hi_is_history() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let helped = engine.user_input(id, "/H").unwrap();
         assert!(helped.starts_with("Chat commands:"), "{helped}");
@@ -1382,7 +1382,7 @@ mod tests {
     fn a_command_no_truncation_reaches_is_unknown() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let said = engine.user_input(id, "/NOSUCHTHING").unwrap();
         assert_eq!(said, "*** Unknown command: NOSUCHTHING\n");
@@ -1392,7 +1392,7 @@ mod tests {
     fn known_nodes() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/K").unwrap();
         assert!(resp.contains("N7LEM"));
@@ -1414,7 +1414,7 @@ mod tests {
     fn history() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         engine.user_input(id, "Test message");
         let resp = engine.user_input(id, "/History 5").unwrap();
@@ -1452,7 +1452,7 @@ mod tests {
         engine.set_link_tx(LinkId(0), link_tx);
         engine.links[0].life = Life::idle().connecting().session_up().answered();
         let (tx, _rx) = mpsc::channel(16);
-        let (user, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (user, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
         while link_rx.try_recv().is_ok() {}
 
         engine.user_input(user, "/name Hiram Percy");
@@ -1555,7 +1555,7 @@ mod tests {
     fn state_tell_sends_users() {
         let mut engine = Engine::new(test_config_with_link());
         let (user_tx, _user_rx) = mpsc::channel(16);
-        let _ = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", user_tx);
+        let _ = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", user_tx);
 
         let (link_tx, mut link_rx) = mpsc::channel(16);
         engine.set_link_tx(LinkId(0), link_tx);
@@ -1579,7 +1579,7 @@ mod tests {
     fn ports_command() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/P").unwrap();
         assert!(resp.contains("VK2DOT"));
@@ -1591,7 +1591,7 @@ mod tests {
     fn send_missing_args() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/S").unwrap();
         assert!(resp.contains("Usage:"));
@@ -1601,7 +1601,7 @@ mod tests {
     fn send_user_not_found() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         let resp = engine.user_input(id, "/S NOBODY hello").unwrap();
         assert!(resp.contains("not found"));
@@ -1649,7 +1649,7 @@ mod tests {
         assert!(!engine.take_link_wake());
 
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
         assert_eq!(engine.user_input(id, "/F"), Some("Link reconnect forced\n".to_string()));
         assert_eq!(engine.links[0].life, Life::Connecting(Connecting));
         assert!(engine.take_link_wake());

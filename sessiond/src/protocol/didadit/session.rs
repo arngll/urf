@@ -257,7 +257,7 @@ impl DidaditSession {
         }
         for frame_data in frames {
             match Block::decode(&frame_data) {
-                Ok(block) => self.process_block(block),
+                Ok(block) => self.process_block(&block),
                 Err(e) => {
                     self.actions.push(Action::Error(format!("block decode error: {e}")));
                 }
@@ -265,7 +265,7 @@ impl DidaditSession {
         }
     }
 
-    fn process_block(&mut self, block: Block) {
+    fn process_block(&mut self, block: &Block) {
         // Handle ABORT in any state.
         if block.block_type == BlockType::Abort {
             self.state = State::Failed;
@@ -292,7 +292,7 @@ impl DidaditSession {
 
     // -- Receiver: AwaitInfo --
 
-    fn process_await_info(&mut self, block: Block) {
+    fn process_await_info(&mut self, block: &Block) {
         if block.block_type != BlockType::Info {
             return;
         }
@@ -315,7 +315,7 @@ impl DidaditSession {
 
     // -- Sender: AwaitStart --
 
-    fn process_await_start(&mut self, block: Block) {
+    fn process_await_start(&mut self, block: &Block) {
         if block.block_type != BlockType::Start {
             return;
         }
@@ -336,7 +336,7 @@ impl DidaditSession {
 
     // -- Transferring --
 
-    fn process_transferring(&mut self, block: Block) {
+    fn process_transferring(&mut self, block: &Block) {
         match self.role {
             Role::Receiver => self.receive_data_block(block),
             Role::Sender => {
@@ -345,7 +345,7 @@ impl DidaditSession {
         }
     }
 
-    fn receive_data_block(&mut self, block: Block) {
+    fn receive_data_block(&mut self, block: &Block) {
         match block.block_type {
             BlockType::Data => {
                 let (offset, data) = match block::decode_data(&block.payload) {
@@ -400,7 +400,7 @@ impl DidaditSession {
 
     // -- Sender: AwaitFinAck --
 
-    fn process_await_fin_ack(&mut self, block: Block) {
+    fn process_await_fin_ack(&mut self, block: &Block) {
         match block.block_type {
             BlockType::FinAck => {
                 self.state = State::Complete;

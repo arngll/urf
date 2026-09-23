@@ -557,7 +557,7 @@ impl Capture {
             false
         } else {
             let parent = tokio_util::sync::CancellationToken::new();
-            *guard = Some(spawn_monitor_to_file(monitor_tx, log_dir, parent));
+            *guard = Some(spawn_monitor_to_file(monitor_tx, log_dir, &parent));
             true
         }
     }
@@ -566,7 +566,7 @@ impl Capture {
 pub(crate) fn spawn_monitor_to_file(
     monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
     log_dir: std::path::PathBuf,
-    cancel: tokio_util::sync::CancellationToken,
+    cancel: &tokio_util::sync::CancellationToken,
 ) -> tokio_util::sync::CancellationToken {
     let child = cancel.child_token();
     subscribe(

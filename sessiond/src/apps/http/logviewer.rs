@@ -165,7 +165,7 @@ pub(crate) fn page_log_index(node_id: &str, data_dir: &str, files: &[LogFileInfo
         }
     };
 
-    layout::base_page("Logs", node_id, log_nav(node_id), EXTRA_CSS, body)
+    layout::base_page("Logs", node_id, &log_nav(node_id), EXTRA_CSS, &body)
 }
 
 /// Generate a page showing log file contents.
@@ -176,7 +176,7 @@ pub(crate) fn page_log_view(node_id: &str, log_name: &str, content: &str) -> Mar
         pre { (content) }
     };
 
-    layout::base_page(&format!("Log: {log_name}"), node_id, log_nav(node_id), EXTRA_CSS, body)
+    layout::base_page(&format!("Log: {log_name}"), node_id, &log_nav(node_id), EXTRA_CSS, &body)
 }
 
 /// Generate an error page for log viewing.
@@ -187,7 +187,7 @@ pub(crate) fn page_log_error(node_id: &str, message: &str) -> Markup {
         p { a href="/logs" { (PreEscaped("&laquo;")) " Back to log list" } }
     };
 
-    layout::base_page("Log Error", node_id, log_nav(node_id), EXTRA_CSS, body)
+    layout::base_page("Log Error", node_id, &log_nav(node_id), EXTRA_CSS, &body)
 }
 
 // ---------------------------------------------------------------------------
