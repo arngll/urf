@@ -13,6 +13,8 @@
 use crate::apps::command;
 use std::fmt::Write as _;
 
+use unicode_width::UnicodeWidthChar;
+
 /// A list of message headers as the BBS shows it, or "No messages."
 pub(crate) fn message_list(headers: &[crate::types::message::Header]) -> String {
     if headers.is_empty() {
@@ -46,14 +48,14 @@ fn listing_line(
 
 /// `s` to at most `max` bytes, on a character boundary.
 fn cut(s: &str, max: usize) -> &str {
-    if s.len() <= max {
-        return s;
+    let mut width = 0;
+    for (i, ch) in s.char_indices() {
+        width += ch.width().unwrap_or(1);
+        if width > max {
+            return &s[..i];
+        }
     }
-    let mut end = max;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
+    s
 }
 
 /// Render a structured command response as plain text.
@@ -687,5 +689,12 @@ mod tests {
             data.format(),
             "MHeard (US/Eastern):\n  N7LEM      pkt  Port=vhf0 2026-03-04 09:30:00\n",
         );
+    }
+    #[test]
+    fn a_column_is_cut_by_what_it_shows_not_by_its_bytes() {
+        assert_eq!(cut("N7LEM", 10), "N7LEM");
+        assert_eq!(cut("abcdefghijkl", 10), "abcdefghij");
+        assert_eq!(cut("日本語の件名", 5), "日本");
+        assert_eq!(cut("übung", 2), "üb");
     }
 }
