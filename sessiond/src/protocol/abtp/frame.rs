@@ -305,7 +305,7 @@ impl Frame {
         let Some((head, payload)) = frame_data.split_first_chunk::<HEADER_LEN>() else {
             return Err(FrameError::TooShort(data.len()));
         };
-        if compute_hmac(session_key, frame_data) != *tag {
+        if !tag_verifies(session_key, frame_data, tag) {
             return Err(FrameError::HmacMismatch);
         }
         let (header, payload_len) = FrameHeader::parse(head)?;
@@ -348,6 +348,13 @@ pub fn decode_retransmit_request(payload: &[u8]) -> Result<Vec<u16>, FrameError>
 // ---------------------------------------------------------------------------
 
 /// Compute truncated HMAC-SHA256 (first 16 bytes) over the given data.
+fn tag_verifies(key: &Key, data: &[u8], tag: &[u8]) -> bool {
+    let mut mac =
+        HmacSha256::new_from_slice(key.as_bytes()).expect("HMAC key length is always valid");
+    mac.update(data);
+    mac.verify_truncated_left(tag).is_ok()
+}
+
 fn compute_hmac(key: &Key, data: &[u8]) -> [u8; HMAC_TAG_LEN] {
     let mut mac =
         HmacSha256::new_from_slice(key.as_bytes()).expect("HMAC key length is always valid");
@@ -592,5 +599,16 @@ mod tests {
         let encoded = frame.encode(&key);
         let decoded = Frame::decode(&encoded, &key).unwrap();
         assert_eq!(decoded.header.retx_index, 1234);
+    }
+    #[test]
+    fn a_tag_verifies_only_against_the_bytes_and_key_it_was_made_for() {
+        let key = Key::from([7u8; 32]);
+        let tag = compute_hmac(&key, b"frame");
+        assert!(tag_verifies(&key, b"frame", &tag));
+        assert!(!tag_verifies(&key, b"framf", &tag));
+        assert!(!tag_verifies(&Key::from([8u8; 32]), b"frame", &tag));
+        let mut flipped = tag;
+        flipped[15] ^= 1;
+        assert!(!tag_verifies(&key, b"frame", &flipped));
     }
 }
