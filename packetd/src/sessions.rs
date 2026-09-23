@@ -1152,8 +1152,8 @@ impl Sessions for Service {
                 .map(|p| Port {
                     name: p.name,
                     station: Some(wire_station(p.station)),
-                    modem: p.modem,
-                    channel: p.channel,
+                    modem: p.modem.to_string(),
+                    channel: p.channel.to_string(),
                 })
                 .collect(),
         }))

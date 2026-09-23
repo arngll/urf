@@ -750,8 +750,8 @@ impl Handle {
                 id: port::LOCAL,
                 name: port::LOCAL_NAME.to_owned(),
                 station: self.shared.node,
-                modem: String::new(),
-                channel: String::new(),
+                modem: "".into(),
+                channel: "".into(),
             }))
             .collect()
     }

@@ -260,10 +260,26 @@ impl fmt::Display for ModemAddress {
     }
 }
 
+crate::port::shared_name!(
+    ModemName,
+    "A modem's name, as the operator gave it: what a port names to say which modem it is on."
+);
+crate::port::shared_name!(
+    ChannelName,
+    "A channel's name on its modem, as the operator and the modem both call it."
+);
+
+impl ChannelName {
+    /// The name as a metrics label carries it.
+    pub(crate) fn shared(&self) -> std::sync::Arc<str> {
+        std::sync::Arc::clone(&self.0)
+    }
+}
+
 /// A modem: a service speaking `modem.proto` at an address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModemConfig {
-    pub(crate) name: String,
+    pub(crate) name: ModemName,
     pub(crate) address: ModemAddress,
 }
 
@@ -301,9 +317,9 @@ pub(crate) struct PortConfig {
     /// types.  Unique among the ports.
     pub(crate) number: port::Id,
     /// The modem the port is on, by its name in the `modem` table.
-    pub(crate) modem: String,
+    pub(crate) modem: ModemName,
     /// The channel of that modem.
-    pub(crate) channel: String,
+    pub(crate) channel: ChannelName,
     pub(crate) callsign: Option<station::Id>,
     /// The port's own HAM-64 address; the node's when unset.
     pub(crate) hamaddr: Option<HamAddr>,
@@ -1185,7 +1201,13 @@ fn parse_modems(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, ModemConfig>,
                 reason: "duplicate modem name".into(),
             });
         }
-        modems.insert(name.clone(), ModemConfig { name, address });
+        modems.insert(
+            name.clone(),
+            ModemConfig {
+                name: name.into(),
+                address,
+            },
+        );
     }
     if modems.is_empty() {
         return Err(ConfigError::MissingNode("modem"));
@@ -1201,11 +1223,11 @@ fn check_ports_on_modems(
 ) -> Result<(), ConfigError> {
     let mut on_channel: BTreeMap<(&str, &str), &str> = BTreeMap::new();
     for port in ports.values() {
-        if !modems.contains_key(&port.modem) {
+        if !modems.contains_key(&*port.modem) {
             return Err(ConfigError::InvalidValue {
                 node: format!("port \"{}\"", port.name),
                 field: "modem",
-                value: port.modem.clone(),
+                value: port.modem.to_string(),
                 reason: format!(
                     "no such modem; the modems are {}",
                     modems
@@ -1216,18 +1238,18 @@ fn check_ports_on_modems(
                 ),
             });
         }
-        if let Some(other) = on_channel.insert((&port.modem, &port.channel), &port.name) {
+        if let Some(other) = on_channel.insert((&*port.modem, &*port.channel), &port.name) {
             return Err(ConfigError::InvalidValue {
                 node: format!("port \"{}\"", port.name),
                 field: "channel",
-                value: port.channel.clone(),
+                value: port.channel.to_string(),
                 reason: format!("already port \"{other}\" on modem \"{}\"", port.modem),
             });
         }
     }
     if let Some(unused) = modems
         .keys()
-        .find(|name| !ports.values().any(|p| &p.modem == *name))
+        .find(|name| !ports.values().any(|p| p.modem == name.as_str()))
     {
         return Err(ConfigError::InvalidValue {
             node: "modem".into(),
@@ -1357,8 +1379,8 @@ fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Confi
     Ok(PortConfig {
         name,
         number,
-        modem,
-        channel,
+        modem: modem.into(),
+        channel: channel.into(),
         callsign,
         hamaddr,
         medium,
@@ -2282,7 +2304,7 @@ port \"axip\" {{
         assert_eq!(
             cfg.modems
                 .values()
-                .map(|m| (m.name.as_str(), m.address.to_string()))
+                .map(|m| (&*m.name, m.address.to_string()))
                 .collect::<Vec<_>>(),
             [
                 ("tw", "http://127.0.0.1:50051/".to_owned()),
@@ -2292,7 +2314,7 @@ port \"axip\" {{
         assert_eq!(
             cfg.ports
                 .values()
-                .map(|p| (p.name.as_str(), p.modem.as_str(), p.channel.as_str()))
+                .map(|p| (p.name.as_str(), &*p.modem, &*p.channel))
                 .collect::<Vec<_>>(),
             [("axip", "udp", "vk2rza"), ("vhf", "tw", "2m")]
         );
@@ -3890,5 +3912,20 @@ peers {
                 "invalid value \"10 fortnights\" for 'kill-timeout' in node 'port \"vhf\"': failed to parse input in the \"friendly\" duration format: expected to find unit designator suffix (e.g., `years` or `secs`) after parsing integer"
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn a_modem_name_and_a_channel_name_are_the_operators_words_and_not_each_other() {
+        let modem = ModemName::from("tw0");
+        let channel = ChannelName::from("2m".to_string());
+        assert_eq!(modem, "tw0");
+        assert_eq!(channel.to_string(), "2m");
+        assert_eq!(&*channel, "2m");
+        assert_eq!(channel.shared(), std::sync::Arc::from("2m"));
     }
 }

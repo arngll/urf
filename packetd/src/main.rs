@@ -80,7 +80,7 @@ fn watch_modems(
     let every: Vec<tokio::sync::watch::Receiver<bool>> =
         modem.connected.values().cloned().collect();
     for spec in specs {
-        let Some(mut up) = modem.connected.get(&spec.name).cloned() else {
+        let Some(mut up) = modem.connected.get(&*spec.name).cloned() else {
             continue;
         };
         let ports: Vec<String> = spec.ports.iter().map(|p| p.name.clone()).collect();

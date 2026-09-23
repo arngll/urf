@@ -98,52 +98,75 @@ pub(crate) struct Description {
     pub(crate) id: Id,
     pub(crate) name: String,
     pub(crate) station: station::Id,
-    pub(crate) modem: String,
-    pub(crate) channel: String,
+    pub(crate) modem: crate::config::ModemName,
+    pub(crate) channel: crate::config::ChannelName,
 }
 
-/// A port's name, as the operator gave it and as its log lines and
-/// metrics say it.  Shared by reference count: a frame's metrics
-/// label is a clone of it, not a copy of the text.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct Name(Arc<str>);
+/// A name the operator gave something, shared by reference count so
+/// a log field or metrics label is a clone of it, not a copy of the
+/// text.
+macro_rules! shared_name {
+    ($name:ident, $doc:literal) => {
+        #[doc = $doc]
+        #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub(crate) struct $name(std::sync::Arc<str>);
+
+        impl From<&str> for $name {
+            fn from(name: &str) -> Self {
+                Self(std::sync::Arc::from(name))
+            }
+        }
+
+        impl From<String> for $name {
+            fn from(name: String) -> Self {
+                Self(std::sync::Arc::from(name))
+            }
+        }
+
+        impl std::ops::Deref for $name {
+            type Target = str;
+
+            fn deref(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl std::borrow::Borrow<str> for $name {
+            fn borrow(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl PartialEq<str> for $name {
+            fn eq(&self, other: &str) -> bool {
+                &*self.0 == other
+            }
+        }
+
+        impl PartialEq<&str> for $name {
+            fn eq(&self, other: &&str) -> bool {
+                &*self.0 == *other
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+    };
+}
+pub(crate) use shared_name;
+
+shared_name!(
+    Name,
+    "A port's name, as the operator gave it and as its log lines and metrics say it."
+);
 
 impl Name {
     /// The name as a metrics label carries it.
     pub(crate) fn shared(&self) -> Arc<str> {
         Arc::clone(&self.0)
-    }
-}
-
-impl From<&str> for Name {
-    fn from(name: &str) -> Self {
-        Self(Arc::from(name))
-    }
-}
-
-impl From<String> for Name {
-    fn from(name: String) -> Self {
-        Self(Arc::from(name))
-    }
-}
-
-impl std::ops::Deref for Name {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl PartialEq<str> for Name {
-    fn eq(&self, other: &str) -> bool {
-        &*self.0 == other
-    }
-}
-
-impl std::fmt::Display for Name {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
     }
 }
 
@@ -155,9 +178,9 @@ impl std::fmt::Display for Name {
 pub(crate) struct Mac {
     name: Name,
     /// The modem the port is on, by its name in the modem table.
-    modem: String,
+    modem: crate::config::ModemName,
     /// The channel of that modem.
-    channel: String,
+    channel: crate::config::ChannelName,
     /// Our AX.25 station ID on this port.
     local_id: station::Id,
     /// Our ARNGLL addresses.

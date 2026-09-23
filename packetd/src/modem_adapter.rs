@@ -7,7 +7,6 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
 use std::time::Duration;
 
 use backoff::backoff::Backoff as _;
@@ -98,13 +97,13 @@ pub(crate) struct PortSpec {
     /// Port name (matches config).
     pub(crate) name: String,
     /// Timberwolf channel name.
-    pub(crate) channel: String,
+    pub(crate) channel: crate::config::ChannelName,
 }
 
 /// One modem to connect to, and the ports on its channels.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModemSpec {
-    pub(crate) name: String,
+    pub(crate) name: crate::config::ModemName,
     pub(crate) address: crate::config::ModemAddress,
     pub(crate) ports: Vec<PortSpec>,
 }
@@ -139,7 +138,10 @@ pub(crate) fn specs(config: &crate::config::Config) -> Vec<ModemSpec> {
 /// Looks up `frame.channel` in `senders`. If no port matches, logs a
 /// warning and drops the frame. If the channel is full, logs a warning
 /// and drops the frame (backpressure).
-pub(crate) fn demux_frame(senders: &HashMap<Arc<str>, Sender<modem::Frame>>, frame: modem::Frame) {
+pub(crate) fn demux_frame(
+    senders: &HashMap<crate::config::ChannelName, Sender<modem::Frame>>,
+    frame: modem::Frame,
+) {
     if frame.payload.len() > MAX_RAW_FRAME_SIZE {
         crate::metrics::record_frame_dropped("oversized");
         warn!(
@@ -156,7 +158,7 @@ pub(crate) fn demux_frame(senders: &HashMap<Arc<str>, Sender<modem::Frame>>, fra
                 crate::metrics::record_frame_dropped("backpressure");
                 warn!(error = %e, "demux: port channel full or disconnected, dropping frame");
             }
-            crate::metrics::record_port_queue_depth(channel, tx.len());
+            crate::metrics::record_port_queue_depth(&channel.shared(), tx.len());
         }
         None => {
             crate::metrics::record_frame_dropped("unknown_channel");
@@ -190,7 +192,7 @@ pub(crate) fn start(
             )
         })?;
         port_handles.extend(ports);
-        connected.insert(modem.name.clone(), up);
+        connected.insert(modem.name.to_string(), up);
     }
     Ok(ModemHandle {
         ports: port_handles,
@@ -247,24 +249,25 @@ fn connect(
     // inbound: modem → port (receive path)
     // outbound: port → modem (transmit path)
     let mut port_handles = HashMap::new();
-    let mut demux_senders: HashMap<Arc<str>, Sender<modem::Frame>> = HashMap::new();
+    let mut demux_senders: HashMap<crate::config::ChannelName, Sender<modem::Frame>> =
+        HashMap::new();
 
     for spec in &modem.ports {
         let (in_tx, in_rx) = crossbeam_channel::bounded(CHANNEL_CAPACITY);
         let (out_tx, out_rx) = tokio::sync::mpsc::channel::<TransmitRequest>(CHANNEL_CAPACITY);
         let (dcd_tx, dcd_rx) = crossbeam_channel::bounded(16);
 
-        demux_senders.insert(Arc::from(spec.channel.as_str()), in_tx);
+        demux_senders.insert(spec.channel.clone(), in_tx);
 
         // Spawn a transmit task for this port.
-        let channel_name = spec.channel.clone();
+        let channel_name = spec.channel.to_string();
         let tx_client = client.clone();
         runtime.spawn(async move {
             transmit_loop(tx_client, channel_name, out_rx).await;
         });
 
         // Spawn a DCD watch task for this port.
-        let dcd_channel = spec.channel.clone();
+        let dcd_channel = spec.channel.to_string();
         let dcd_client = client.clone();
         runtime.spawn(async move {
             dcd_watch_loop(dcd_client, dcd_channel, dcd_tx).await;
@@ -375,7 +378,7 @@ async fn streaming<T, Fut>(
 async fn receive_loop(
     modem: &str,
     client: modem::modem_client::ModemClient<tonic::transport::Channel>,
-    senders: HashMap<Arc<str>, Sender<modem::Frame>>,
+    senders: HashMap<crate::config::ChannelName, Sender<modem::Frame>>,
     up: tokio::sync::watch::Sender<bool>,
 ) {
     streaming(
@@ -525,8 +528,8 @@ mod tests {
         let (tx_a, rx_a) = crossbeam_channel::bounded(4);
         let (tx_b, rx_b) = crossbeam_channel::bounded(4);
         let mut senders = HashMap::new();
-        senders.insert(Arc::from("2m"), tx_a);
-        senders.insert(Arc::from("70cm"), tx_b);
+        senders.insert(crate::config::ChannelName::from("2m"), tx_a);
+        senders.insert(crate::config::ChannelName::from("70cm"), tx_b);
 
         let frame_a = modem::Frame {
             channel: "2m".into(),
@@ -555,7 +558,7 @@ mod tests {
     fn demux_drops_frame_when_channel_full() {
         let (tx, rx) = crossbeam_channel::bounded(1);
         let mut senders = HashMap::new();
-        senders.insert(Arc::from("2m"), tx);
+        senders.insert(crate::config::ChannelName::from("2m"), tx);
 
         // Fill the channel.
         let frame1 = modem::Frame {
@@ -581,7 +584,7 @@ mod tests {
     fn demux_drops_frame_when_receiver_disconnected() {
         let (tx, rx) = crossbeam_channel::bounded(4);
         let mut senders = HashMap::new();
-        senders.insert(Arc::from("2m"), tx);
+        senders.insert(crate::config::ChannelName::from("2m"), tx);
 
         // Drop the receiver to simulate disconnect.
         drop(rx);
@@ -600,7 +603,7 @@ mod tests {
     fn demux_drops_oversized_frame() {
         let (tx, rx) = crossbeam_channel::bounded(4);
         let mut senders = HashMap::new();
-        senders.insert(Arc::from("2m"), tx);
+        senders.insert(crate::config::ChannelName::from("2m"), tx);
 
         let frame = modem::Frame {
             channel: "2m".into(),
@@ -616,7 +619,7 @@ mod tests {
     fn demux_accepts_max_size_frame() {
         let (tx, rx) = crossbeam_channel::bounded(4);
         let mut senders = HashMap::new();
-        senders.insert(Arc::from("2m"), tx);
+        senders.insert(crate::config::ChannelName::from("2m"), tx);
 
         let frame = modem::Frame {
             channel: "2m".into(),
@@ -711,14 +714,14 @@ port "axip" {
         let ports = |spec: &ModemSpec| {
             spec.ports
                 .iter()
-                .map(|p| (p.name.clone(), p.channel.clone()))
+                .map(|p| (p.name.clone(), p.channel.to_string()))
                 .collect::<Vec<_>>()
         };
         let specs = specs(&config);
         assert_eq!(
             specs
                 .iter()
-                .map(|m| (m.name.as_str(), m.address.to_string(), ports(m)))
+                .map(|m| (&*m.name, m.address.to_string(), ports(m)))
                 .collect::<Vec<_>>(),
             [
                 (
