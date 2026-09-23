@@ -172,23 +172,8 @@ async fn handle_msg_list(
         .collect();
     let total = filtered.len();
     let skip = (page_num - 1) * page_size;
-    let entries: Vec<pages::MsgListEntry> = filtered
-        .iter()
-        .skip(skip)
-        .take(page_size)
-        .map(|h| pages::MsgListEntry {
-            id: h.id.into(),
-            msg_type: format!("{}", h.msg_type),
-            status: format!("{}", h.status()),
-            from: h.from.to_string(),
-            to: h.to.to_string(),
-            subject: h.subject.clone(),
-            size: h.body_length,
-            created: crate::types::time::shown(h.created),
-            is_killed: h.killed,
-            is_held: h.held,
-        })
-        .collect();
+    let entries: Vec<&message::Header> =
+        filtered.iter().copied().skip(skip).take(page_size).collect();
     Ok(pages::page_msg_list(&bbs_id(&state), &entries, total, page_num, page_size, &filter))
 }
 
@@ -200,23 +185,10 @@ fn header(state: &HttpState, msg_id: message::Id) -> Result<message::Header, Err
         .ok_or_else(|| Error::not_found(format!("Message {msg_id}"), "/mail-admin/msgs"))
 }
 
-fn msg_detail(state: &HttpState, msg_id: message::Id) -> Result<pages::MsgDetail, Error> {
+fn msg_detail(state: &HttpState, msg_id: message::Id) -> Result<(message::Header, String), Error> {
     let header = header(state, msg_id)?;
     let body = state.stores.messages.read_body(msg_id)?;
-    Ok(pages::MsgDetail {
-        id: header.id.into(),
-        msg_type: format!("{}", header.msg_type),
-        status: format!("{}", header.status()),
-        from: header.from.to_string(),
-        to: header.to.to_string(),
-        at: header.at.as_ref().map_or_else(String::new, ToString::to_string),
-        bid: header.bid.as_ref().map_or_else(String::new, ToString::to_string),
-        subject: header.subject,
-        size: header.body_length,
-        created: crate::types::time::shown(header.created),
-        body,
-        attachments: header.attachments,
-    })
+    Ok((header, body))
 }
 
 async fn handle_msg_detail(
@@ -224,7 +196,8 @@ async fn handle_msg_detail(
     State(state): State<HttpState>,
     Path(msg_id): Path<message::Id>,
 ) -> Page {
-    Ok(pages::page_msg_detail(&bbs_id(&state), &msg_detail(&state, msg_id)?))
+    let (header, body) = msg_detail(&state, msg_id)?;
+    Ok(pages::page_msg_detail(&bbs_id(&state), &header, &body))
 }
 
 #[derive(Deserialize)]
@@ -251,7 +224,8 @@ async fn handle_msg_action(
         Action::Hold => state.stores.messages.hold_message(msg_id)?,
         Action::Unhold => state.stores.messages.unhold_message(msg_id)?,
     }
-    Ok(pages::page_msg_detail(&bbs_id(&state), &msg_detail(&state, msg_id)?))
+    let (header, body) = msg_detail(&state, msg_id)?;
+    Ok(pages::page_msg_detail(&bbs_id(&state), &header, &body))
 }
 
 /// Download message as text file.

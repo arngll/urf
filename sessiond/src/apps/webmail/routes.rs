@@ -26,7 +26,7 @@ use crate::apps::bbs::controller::{Attached, Bbs, KillResult, Outgoing, Read, Se
 use crate::store::StoreError;
 use crate::types::{message, station};
 
-use super::pages::{self, MailHeader};
+use super::pages;
 use super::session::SessionStore;
 use crate::apps::session::Proven;
 
@@ -162,27 +162,6 @@ fn session_cookie(state: &WebMailState, key: String) -> Cookie<'static> {
         .same_site(SameSite::Strict)
         .secure(state.secure)
         .build()
-}
-
-/// Convert a `message::Header` (from the store) to a `MailHeader` (for display).
-fn to_mail_header(h: &message::Header) -> MailHeader {
-    MailHeader {
-        id: h.id.into(),
-        msg_type: h.msg_type.to_string(),
-        from: h.from.to_string(),
-        to: h.to.to_string(),
-        subject: h.subject.clone(),
-        status: h.status().to_string(),
-        date: format_timestamp(h.created),
-    }
-}
-
-/// Format a `Timestamp` as a human-readable date string.
-fn format_timestamp(dt: jiff::Timestamp) -> String {
-    if dt == jiff::Timestamp::UNIX_EPOCH {
-        return "---".to_string();
-    }
-    crate::types::time::shown(dt)
 }
 
 /// Parse the `@bbs` part from a "CALL@BBS" To field.
@@ -354,8 +333,8 @@ async fn handle_list(
         let page = page.min(total_pages);
         let skip = ((page - 1) as usize) * PAGE_SIZE;
 
-        let page_headers: Vec<MailHeader> =
-            visible.iter().skip(skip).take(PAGE_SIZE).map(|h| to_mail_header(h)).collect();
+        let page_headers: Vec<&message::Header> =
+            visible.iter().copied().skip(skip).take(PAGE_SIZE).collect();
 
         if htmx {
             Ok(pages::list_content(
@@ -412,8 +391,8 @@ async fn handle_read(
         let prev_id = pos.and_then(|p| if p > 0 { Some(visible_ids[p - 1].into()) } else { None });
         let next_id = pos.and_then(|p| visible_ids.get(p + 1).map(|&id| id.into()));
 
-        let mh = to_mail_header(&content.header);
-        Ok(pages::page_read(call, &mh, &content.body, &att_names, prev_id, next_id).into_string())
+        Ok(pages::page_read(call, &content.header, &content.body, &att_names, prev_id, next_id)
+            .into_string())
     })();
 
     Ok(PreEscaped(result?))
@@ -765,7 +744,7 @@ async fn handle_display_text(
         header.to,
         header.subject,
         header.msg_type,
-        format_timestamp(header.created),
+        pages::date(header.created),
         content.body,
     );
 

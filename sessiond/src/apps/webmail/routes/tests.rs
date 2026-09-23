@@ -5,10 +5,6 @@ use crate::test_util::who;
 use std::fmt::Write as _;
 use tower::ServiceExt;
 
-fn ts(secs: i64) -> jiff::Timestamp {
-    jiff::Timestamp::from_second(secs).unwrap()
-}
-
 fn webmail_as(caller: &str, sysop: bool) -> (Router, String) {
     let (_ts, router, cookie) = webmail_station(caller, sysop);
     (router, cookie)
@@ -201,44 +197,6 @@ async fn reading_a_bulletin_does_not_mark_it_read() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("the public body"), "{body}");
     assert_eq!(ts.messages.get_header(message::Id(2)).unwrap().unwrap().read_at, None);
-}
-
-#[test]
-fn format_timestamp_epoch() {
-    assert_eq!(format_timestamp(jiff::Timestamp::UNIX_EPOCH), "---");
-}
-
-#[test]
-fn format_timestamp_known() {
-    // 2024-01-15 00:00:00 UTC = 1705276800
-    let s = format_timestamp(ts(1_705_276_800));
-    assert!(s.starts_with("2024-01-15"));
-}
-
-#[test]
-fn format_timestamp_next_day() {
-    let s = format_timestamp(ts(86400));
-    assert!(s.starts_with("1970-01-02"));
-}
-
-#[test]
-fn to_mail_header_conversion() {
-    let mut h = crate::test_util::header(
-        42,
-        message::Type::Personal,
-        "N7LEM",
-        "VK2DOT",
-        "Test",
-        jiff::Timestamp::UNIX_EPOCH,
-    );
-    h.body_length = 5;
-    let mh = to_mail_header(&h);
-    assert_eq!(mh.id, 42);
-    assert_eq!(mh.msg_type, "P");
-    assert_eq!(mh.status, "N");
-    assert_eq!(mh.from, "N7LEM");
-    assert_eq!(mh.to, "VK2DOT");
-    assert_eq!(mh.subject, "Test");
 }
 
 #[test]

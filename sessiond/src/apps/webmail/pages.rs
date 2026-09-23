@@ -5,24 +5,17 @@
 //! All functions are pure: they take data and return `Markup`.
 //! Uses maud compile-time templates with automatic escaping.
 
-use crate::types::station;
+use crate::types::{message, station};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 use crate::apps::http::{link, style};
 
-/// A mail message header for display in the WebMail UI.
-///
-/// Constructed from `MessageHeader` in the route handlers; this decouples
-/// the page generators from the message store types.
-#[derive(Debug, Clone)]
-pub(crate) struct MailHeader {
-    pub id: u32,
-    pub msg_type: String,
-    pub from: String,
-    pub to: String,
-    pub subject: String,
-    pub status: String,
-    pub date: String,
+/// When a message was created, or a dash where the store never said.
+pub(crate) fn date(at: jiff::Timestamp) -> String {
+    if at == jiff::Timestamp::UNIX_EPOCH {
+        return "---".to_owned();
+    }
+    crate::types::time::shown(at)
 }
 
 /// Module-specific CSS rules for WebMail pages.
@@ -135,7 +128,7 @@ pub(crate) fn page_login(node_id: &station::Id, error: Option<&str>) -> Markup {
 /// `type_filter` is the current type filter (B/P/T/Mine/toMe/fromMe or empty for all).
 pub(crate) fn page_list(
     node_id: &station::Id,
-    headers: &[MailHeader],
+    headers: &[&message::Header],
     page_num: u32,
     total: u32,
     filter: &str,
@@ -156,7 +149,7 @@ pub(crate) fn page_list(
 /// Returned as the full page body on initial load, and as an htmx
 /// partial on subsequent requests (swapped into `#message-list`).
 pub(crate) fn list_content(
-    headers: &[MailHeader],
+    headers: &[&message::Header],
     page_num: u32,
     total: u32,
     filter: &str,
@@ -214,11 +207,11 @@ pub(crate) fn list_content(
                     tr id=(format!("msg-{}", h.id)) {
                         td { a href=(format!("/webmail/read/{}", h.id)) { (h.id) } }
                         td { (h.msg_type) }
-                        td { (h.status) }
+                        td { (h.status()) }
                         td { (h.from) }
                         td { (h.to) }
                         td { a href=(format!("/webmail/read/{}", h.id)) { (h.subject) } }
-                        td { (h.date) }
+                        td { (date(h.created)) }
                         td {
                             button hx-post=(format!("/webmail/delete/{}", h.id))
                                 hx-target=(format!("#msg-{}", h.id))
@@ -257,7 +250,7 @@ pub(crate) fn list_content(
 /// Message reading page with prev/next navigation links.
 pub(crate) fn page_read(
     node_id: &station::Id,
-    header: &MailHeader,
+    header: &message::Header,
     body: &str,
     attachments: &[String],
     prev_id: Option<u32>,
@@ -272,8 +265,8 @@ pub(crate) fn page_read(
             tr { td { strong { "To" } } td { (header.to) } }
             tr { td { strong { "Subject" } } td { (header.subject) } }
             tr { td { strong { "Type" } } td { (header.msg_type) } }
-            tr { td { strong { "Status" } } td { (header.status) } }
-            tr { td { strong { "Date" } } td { (header.date) } }
+            tr { td { strong { "Status" } } td { (header.status()) } }
+            tr { td { strong { "Date" } } td { (date(header.created)) } }
         }
         div.msg-body { (body) }
         @if !attachments.is_empty() {
@@ -366,7 +359,9 @@ pub(crate) fn page_error(node_id: &station::Id, msg: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::test_call;
+    use crate::test_util::{header, test_call};
+
+    const ON: jiff::Timestamp = jiff::Timestamp::constant(1_705_276_800, 0);
 
     #[test]
     fn login_page_contains_form() {
@@ -394,27 +389,10 @@ mod tests {
 
     #[test]
     fn list_page_with_messages() {
-        let headers = vec![
-            MailHeader {
-                id: 1,
-                msg_type: "P".into(),
-                from: "N7LEM".into(),
-                to: "VK2DOT".into(),
-                subject: "Hello".into(),
-                status: "N".into(),
-                date: "2024-01-15".into(),
-            },
-            MailHeader {
-                id: 2,
-                msg_type: "B".into(),
-                from: "W1AW".into(),
-                to: "WX".into(),
-                subject: "Weather".into(),
-                status: "F".into(),
-                date: "2024-01-16".into(),
-            },
-        ];
-        let html = page_list(&test_call(), &headers, 1, 1, "", "").into_string();
+        let headers = [header(1, message::Type::Personal, "N7LEM", "VK2DOT", "Hello", ON),
+            header(2, message::Type::Bulletin, "W1AW", "WX", "Weather", ON)];
+        let html = page_list(&test_call(), &headers.iter().collect::<Vec<_>>(), 1, 1, "", "")
+            .into_string();
         assert!(html.contains("N7LEM"));
         assert!(html.contains("VK2DOT"));
         assert!(html.contains("Hello"));
@@ -446,15 +424,7 @@ mod tests {
 
     #[test]
     fn read_page_shows_header() {
-        let header = MailHeader {
-            id: 42,
-            msg_type: "P".into(),
-            from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            subject: "Test Subject".into(),
-            status: "N".into(),
-            date: "2024-01-15".into(),
-        };
+        let header = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test Subject", ON);
         let html = page_read(&test_call(), &header, "Hello, world!", &[], None, None).into_string();
         assert!(html.contains("Message #42"));
         assert!(html.contains("Test Subject"));
@@ -464,15 +434,7 @@ mod tests {
 
     #[test]
     fn read_page_with_attachments() {
-        let header = MailHeader {
-            id: 10,
-            msg_type: "P".into(),
-            from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            subject: "With file".into(),
-            status: "N".into(),
-            date: "2024-01-15".into(),
-        };
+        let header = header(10, message::Type::Personal, "N7LEM", "VK2DOT", "With file", ON);
         let attachments = vec!["document.pdf".to_string(), "photo.jpg".to_string()];
         let html =
             page_read(&test_call(), &header, "body text", &attachments, None, None).into_string();
@@ -526,15 +488,7 @@ mod tests {
 
     #[test]
     fn read_page_with_nav_links() {
-        let header = MailHeader {
-            id: 42,
-            msg_type: "P".into(),
-            from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            subject: "Test".into(),
-            status: "N".into(),
-            date: "2024-01-15".into(),
-        };
+        let header = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON);
         let html = page_read(&test_call(), &header, "body", &[], Some(41), Some(43)).into_string();
         assert!(html.contains("/webmail/read/41"));
         assert!(html.contains("/webmail/read/43"));
@@ -544,15 +498,7 @@ mod tests {
 
     #[test]
     fn read_page_no_prev_link() {
-        let header = MailHeader {
-            id: 1,
-            msg_type: "P".into(),
-            from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            subject: "First".into(),
-            status: "N".into(),
-            date: "2024-01-15".into(),
-        };
+        let header = header(1, message::Type::Personal, "N7LEM", "VK2DOT", "First", ON);
         let html = page_read(&test_call(), &header, "body", &[], None, Some(2)).into_string();
         assert!(!html.contains("Previous"));
         assert!(html.contains("Next"));
@@ -560,15 +506,7 @@ mod tests {
 
     #[test]
     fn read_page_delete_confirm() {
-        let header = MailHeader {
-            id: 99,
-            msg_type: "P".into(),
-            from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            subject: "Del test".into(),
-            status: "N".into(),
-            date: "2024-01-15".into(),
-        };
+        let header = header(99, message::Type::Personal, "N7LEM", "VK2DOT", "Del test", ON);
         let html = page_read(&test_call(), &header, "body", &[], None, None).into_string();
         assert!(html.contains("confirm("));
         assert!(html.contains("Delete message #99"));
@@ -576,17 +514,16 @@ mod tests {
 
     #[test]
     fn html_escaping_in_pages() {
-        let header = MailHeader {
-            id: 1,
-            msg_type: "P".into(),
-            from: "<script>alert('xss')</script>".into(),
-            to: "A&B".into(),
-            subject: "Test\"subject".into(),
-            status: "N".into(),
-            date: "2024-01-15".into(),
-        };
+        let header = header(
+            1,
+            message::Type::Personal,
+            "<script>alert('xss')</script>",
+            "A&B",
+            "Test\"subject",
+            ON,
+        );
         let html = page_read(&test_call(), &header, "<b>bold</b>", &[], None, None).into_string();
-        assert!(html.contains("&lt;script&gt;"));
+        assert!(html.contains("&lt;SCRIPT&gt;"), "{html}");
         assert!(html.contains("A&amp;B"));
         assert!(html.contains("Test&quot;subject"));
         assert!(html.contains("&lt;b&gt;bold&lt;/b&gt;"));
@@ -636,15 +573,7 @@ mod tests {
 
     #[test]
     fn read_page_has_forward_link() {
-        let header = MailHeader {
-            id: 42,
-            msg_type: "P".into(),
-            from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            subject: "Test".into(),
-            status: "N".into(),
-            date: "2024-01-15".into(),
-        };
+        let header = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON);
         let html = page_read(&test_call(), &header, "body", &[], None, None).into_string();
         assert!(html.contains("/webmail/forward/42"));
         assert!(html.contains("Forward"));
@@ -652,15 +581,7 @@ mod tests {
 
     #[test]
     fn read_page_has_display_text_link() {
-        let header = MailHeader {
-            id: 42,
-            msg_type: "P".into(),
-            from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            subject: "Test".into(),
-            status: "N".into(),
-            date: "2024-01-15".into(),
-        };
+        let header = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON);
         let html = page_read(&test_call(), &header, "body", &[], None, None).into_string();
         assert!(html.contains("/webmail/display-text/42"));
         assert!(html.contains("Display as Text"));
@@ -700,16 +621,8 @@ mod tests {
 
     #[test]
     fn list_content_has_inline_delete() {
-        let headers = vec![MailHeader {
-            id: 7,
-            msg_type: "P".into(),
-            from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            subject: "Test".into(),
-            status: "N".into(),
-            date: "2024-01-15".into(),
-        }];
-        let html = list_content(&headers, 1, 1, "", "").into_string();
+        let headers = [header(7, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON)];
+        let html = list_content(&headers.iter().collect::<Vec<_>>(), 1, 1, "", "").into_string();
         assert!(html.contains("hx-post=\"/webmail/delete/7\""));
         assert!(html.contains("hx-confirm="));
         assert!(html.contains("id=\"msg-7\""));
@@ -724,5 +637,11 @@ mod tests {
         ] {
             assert!(html.contains(expected), "{expected}\n{html}");
         }
+    }
+    #[test]
+    fn a_date_is_shown_in_utc_or_as_a_dash_where_the_store_never_said() {
+        assert_eq!(date(jiff::Timestamp::UNIX_EPOCH), "---");
+        assert_eq!(date(ON), "2024-01-15 00:00");
+        assert_eq!(date(jiff::Timestamp::constant(86_400, 0)), "1970-01-02 00:00");
     }
 }

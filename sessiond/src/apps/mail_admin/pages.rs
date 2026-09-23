@@ -124,20 +124,6 @@ pub(crate) fn page_status(
     mail_page("Status", bbs_id, &body)
 }
 
-/// Message list entry.
-pub(crate) struct MsgListEntry {
-    pub id: u32,
-    pub msg_type: String,
-    pub status: String,
-    pub from: String,
-    pub to: String,
-    pub subject: String,
-    pub size: usize,
-    pub created: String,
-    pub is_killed: bool,
-    pub is_held: bool,
-}
-
 fn pager(page_num: usize, total_pages: usize, filter: &str) -> Markup {
     let page = |n: usize| {
         crate::apps::http::link("/mail-admin/msgs", &[("page", &n.to_string()), ("filter", filter)])
@@ -161,7 +147,7 @@ fn pager(page_num: usize, total_pages: usize, filter: &str) -> Markup {
 /// Message list page.
 pub(crate) fn page_msg_list(
     bbs_id: &station::Id,
-    messages: &[MsgListEntry],
+    messages: &[&message::Header],
     total: usize,
     page_num: usize,
     page_size: usize,
@@ -183,16 +169,16 @@ pub(crate) fn page_msg_list(
                 tr { td colspan="8" { "(no messages)" } }
             } @else {
                 @for m in messages {
-                    @let class = if m.is_killed { "msg-killed" } else if m.is_held { "msg-held" } else { "" };
+                    @let class = if m.killed { "msg-killed" } else if m.held { "msg-held" } else { "" };
                     tr class=(class) {
                         td { a href=(format!("/mail-admin/msg/{}", m.id)) { (m.id) } }
                         td { (m.msg_type) }
-                        td { (m.status) }
+                        td { (m.status()) }
                         td { (m.from) }
                         td { (m.to) }
                         td { (m.subject) }
-                        td { (m.size) }
-                        td { (m.created) }
+                        td { (m.body_length) }
+                        td { (crate::types::time::shown(m.created)) }
                     }
                 }
             }
@@ -202,41 +188,25 @@ pub(crate) fn page_msg_list(
     mail_page("Messages", bbs_id, &body)
 }
 
-/// Message detail.
-pub(crate) struct MsgDetail {
-    pub id: u32,
-    pub msg_type: String,
-    pub status: String,
-    pub from: String,
-    pub to: String,
-    pub at: String,
-    pub bid: String,
-    pub subject: String,
-    pub size: usize,
-    pub created: String,
-    pub body: String,
-    pub attachments: Vec<crate::types::message::Attachment>,
-}
-
 /// Message detail page.
-pub(crate) fn page_msg_detail(bbs_id: &station::Id, msg: &MsgDetail) -> Markup {
+pub(crate) fn page_msg_detail(bbs_id: &station::Id, msg: &message::Header, body: &str) -> Markup {
     let body = html! {
         h2 { "Message " (msg.id) }
         table {
             tr { td { "ID" } td { (msg.id) } }
             tr { td { "Type" } td { (msg.msg_type) } }
-            tr { td { "Status" } td { (msg.status) } }
+            tr { td { "Status" } td { (msg.status()) } }
             tr { td { "From" } td { (msg.from) } }
             tr { td { "To" } td { (msg.to) } }
-            tr { td { "@" } td { (msg.at) } }
-            tr { td { "BID" } td { (msg.bid) } }
+            tr { td { "@" } td { @if let Some(at) = &msg.at { (at) } } }
+            tr { td { "BID" } td { @if let Some(bid) = &msg.bid { (bid) } } }
             tr { td { "Subject" } td { (msg.subject) } }
-            tr { td { "Size" } td { (msg.size) } }
-            tr { td { "Created" } td { (msg.created) } }
+            tr { td { "Size" } td { (msg.body_length) } }
+            tr { td { "Created" } td { (crate::types::time::shown(msg.created)) } }
         }
         div.section {
             h3 { "Body" }
-            pre { (msg.body) }
+            pre { (body) }
         }
         @if !msg.attachments.is_empty() {
             h3 { "Attachments" }
@@ -581,7 +551,9 @@ pub(crate) fn page_refused(bbs_id: &station::Id, why: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::test_call;
+    use crate::test_util::{header, test_call};
+
+    const AT: jiff::Timestamp = jiff::Timestamp::constant(1_704_067_200, 0);
 
     #[test]
     fn the_index_shows_the_next_message_number_and_takes_a_new_one() {
@@ -607,23 +579,13 @@ mod tests {
 
     #[test]
     fn msg_list_page_with_entries() {
-        let entries = vec![MsgListEntry {
-            id: 123,
-            msg_type: "P".into(),
-            status: "N".into(),
-            from: "N7LEM".into(),
-            to: "W1AW".into(),
-            subject: "Test subject".into(),
-            size: 256,
-            created: "2024-01-01".into(),
-            is_killed: false,
-            is_held: false,
-        }];
-        let html = page_msg_list(&test_call(), &entries, 1, 1, 50, "").into_string();
+        let mut listed = header(123, message::Type::Personal, "N7LEM", "W1AW", "Test subject", AT);
+        listed.body_length = 256;
+        let html = page_msg_list(&test_call(), &[&listed], 1, 1, 50, "").into_string();
         assert!(
             html.contains(
                 "<tr class=\"\"><td><a href=\"/mail-admin/msg/123\">123</a></td><td>P</td><td>N</td>\
-                 <td>N7LEM</td><td>W1AW</td><td>Test subject</td><td>256</td><td>2024-01-01</td></tr>"
+                 <td>N7LEM</td><td>W1AW</td><td>Test subject</td><td>256</td><td>2024-01-01 00:00</td></tr>"
             ),
             "{html}"
         );
@@ -631,21 +593,10 @@ mod tests {
 
     #[test]
     fn msg_detail_page_has_actions() {
-        let msg = MsgDetail {
-            id: 42,
-            msg_type: "P".into(),
-            status: "N".into(),
-            from: "N7LEM".into(),
-            to: "W1AW".into(),
-            at: "NOAM".into(),
-            bid: String::new(),
-            subject: "Hello".into(),
-            size: 100,
-            created: "2024-01-01".into(),
-            body: "Message body here".into(),
-            attachments: vec![],
-        };
-        let html = page_msg_detail(&test_call(), &msg).into_string();
+        let mut msg = header(42, message::Type::Personal, "N7LEM", "W1AW", "Hello", AT);
+        msg.at = message::At::new("NOAM");
+        msg.body_length = 100;
+        let html = page_msg_detail(&test_call(), &msg, "Message body here").into_string();
         for action in ["kill", "hold", "unhold"] {
             assert!(
                 html.contains(&format!(
@@ -795,25 +746,14 @@ mod tests {
 
     #[test]
     fn msg_detail_with_attachments() {
-        let msg = MsgDetail {
-            id: 10,
-            msg_type: "P".into(),
-            status: "N".into(),
-            from: "N7LEM".into(),
-            to: "W1AW".into(),
-            at: String::new(),
-            bid: String::new(),
-            subject: "File".into(),
-            size: 500,
-            created: "2024-01-01".into(),
-            body: "See attached".into(),
-            attachments: vec![crate::types::message::Attachment {
-                name: "doc.txt".into(),
-                content_type: "text/plain".into(),
-                size: 1024,
-            }],
-        };
-        let html = page_msg_detail(&test_call(), &msg).into_string();
+        let mut msg = header(10, message::Type::Personal, "N7LEM", "W1AW", "File", AT);
+        msg.body_length = 500;
+        msg.attachments = vec![message::Attachment {
+            name: "doc.txt".into(),
+            content_type: "text/plain".into(),
+            size: 1024,
+        }];
+        let html = page_msg_detail(&test_call(), &msg, "See attached").into_string();
         assert!(
             html.contains(
                 "<li><a href=\"/mail-admin/msg/10/attachment/0\">doc.txt</a> (1024 bytes)</li>"
