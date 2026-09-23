@@ -356,11 +356,6 @@ pub(crate) fn decode_err(payload: &[u8]) -> String {
     String::from_utf8_lossy(payload).into_owned()
 }
 
-/// Build an ABORT block.
-pub fn encode_abort() -> Block {
-    Block { block_type: BlockType::Abort, payload: Vec::new() }
-}
-
 /// Errors that arise from block encoding or decoding.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum BlockError {

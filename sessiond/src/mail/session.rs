@@ -2290,7 +2290,10 @@ mod tests {
         sender.drain_actions(); // Consume INFO send.
 
         // Inject an ABORT block directly.
-        let abort = crate::protocol::didadit::block::encode_abort();
+        let abort = crate::protocol::didadit::block::Block {
+            block_type: crate::protocol::didadit::block::BlockType::Abort,
+            payload: Vec::new(),
+        };
         let wire = abort.encode();
         let framed = crate::protocol::didadit::framing::encode(&wire);
         let (fwd, _outcome) = binary_phase.process_data(&mut framed.clone());

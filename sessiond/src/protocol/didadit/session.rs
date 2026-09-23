@@ -585,7 +585,7 @@ mod tests {
         sender.drain_actions(); // Discard NeedData.
 
         // Inject an ABORT block into receiver.
-        let abort = block::encode_abort();
+        let abort = block::Block { block_type: block::BlockType::Abort, payload: Vec::new() };
         let wire = abort.encode();
         let framed = framing::encode(&wire);
         receiver.receive_bytes(&framed);

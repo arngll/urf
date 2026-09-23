@@ -84,7 +84,8 @@ impl RhpConnection {
                 log::info!("RHP handle {handle}: link reset {reset}");
                 Vec::new()
             }
-            SessionEvent::Disconnected(_) => {
+            SessionEvent::Disconnected(close) => {
+                log::info!("RHP handle {handle}: closed, {close}");
                 let seqno = session.seqno + 1;
                 self.sessions.remove(&handle);
                 vec![RhpResponse::Close { seqno, handle }]

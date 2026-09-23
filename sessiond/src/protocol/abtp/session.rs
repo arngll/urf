@@ -229,14 +229,6 @@ impl AbtpSession {
         }
     }
 
-    /// Current transfer metadata.
-    pub fn transfer(&self) -> Option<&Transfer> {
-        match &self.stage {
-            Stage::Ready => None,
-            Stage::Sending(transfer) | Stage::Receiving(transfer) => Some(transfer),
-        }
-    }
-
     /// Drain pending actions.
     pub(crate) fn drain_actions(&mut self) -> Vec<Action> {
         std::mem::take(&mut self.actions)

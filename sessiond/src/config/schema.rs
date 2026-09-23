@@ -122,8 +122,6 @@ const fn some_values() -> Args {
 /// One section of the configuration file.
 #[derive(Debug)]
 pub struct Section {
-    /// The section's name in diagnostics.
-    pub name: &'static str,
     /// The keys it accepts.
     pub keys: &'static [Key],
 }
@@ -140,15 +138,12 @@ impl Section {
 // ── Leaf sections ────────────────────────────────────────────────
 
 /// The serde spelling of a duration.
-static DURATION: Section =
-    Section { name: "duration", keys: &[key("secs", Type::Value), key("nanos", Type::Value)] };
+static DURATION: Section = Section { keys: &[key("secs", Type::Value), key("nanos", Type::Value)] };
 
 /// A TLS certificate pair on a TCP binding.
-static TLS_INLINE: Section =
-    Section { name: "tls", keys: &[key("cert", Type::Value), key("key", Type::Value)] };
+static TLS_INLINE: Section = Section { keys: &[key("cert", Type::Value), key("key", Type::Value)] };
 
 static MAIL_BEACON: Section = Section {
-    name: "beacon",
     keys: &[
         key("every", Type::ValueOrBlock(&DURATION)),
         with("port", Type::Values, some_values()),
@@ -158,12 +153,10 @@ static MAIL_BEACON: Section = Section {
 };
 
 static MAINT: Section = Section {
-    name: "maint",
     keys: &[key("interval", Type::ValueOrBlock(&DURATION)), key("packet_log_days", Type::Value)],
 };
 
-static TCP_BLOCK: Section =
-    Section { name: "address", keys: &[key("tls", Type::Block(&TLS_INLINE))] };
+static TCP_BLOCK: Section = Section { keys: &[key("tls", Type::Block(&TLS_INLINE))] };
 
 static LISTENER_ADDRESS: [Kind; 1] =
     [Kind { name: "tcp", values: 2, properties: &[], block: Some(&TCP_BLOCK) }];
@@ -187,15 +180,13 @@ static SESSIONS_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
 const BINDING_KEYS: [Key; 1] = [key("address", Type::Addresses(&LISTENER_ADDRESS))];
 
 /// A service that only listens (SMTP, POP3, NNTP, IMAP, finger, telnet).
-static LISTENER: Section = Section { name: "service", keys: &BINDING_KEYS };
+static LISTENER: Section = Section { keys: &BINDING_KEYS };
 
 static TELNET: Section = Section {
-    name: "telnet",
     keys: &[key("address", Type::Addresses(&LISTENER_ADDRESS)), key("transmit", Type::Value)],
 };
 
 static SSH: Section = Section {
-    name: "ssh",
     keys: &[
         key("address", Type::Addresses(&LISTENER_ADDRESS)),
         key("host_key", Type::Value),
@@ -204,12 +195,10 @@ static SSH: Section = Section {
 };
 
 static HTTP: Section = Section {
-    name: "http",
     keys: &[key("address", Type::Addresses(&LISTENER_ADDRESS)), key("rhp_enabled", Type::Value)],
 };
 
 static FTP: Section = Section {
-    name: "ftp",
     keys: &[
         key("address", Type::Addresses(&LISTENER_ADDRESS)),
         with("passive_ports", Type::Value, values(2)),
@@ -218,7 +207,6 @@ static FTP: Section = Section {
 
 /// The station: its ID, texts, locator and storage.
 static STATION_STANZA: Section = Section {
-    name: "station",
     keys: &[
         key("id", Type::Value),
         owned(key("ctext", Type::Value), Owner::Node),
@@ -229,21 +217,17 @@ static STATION_STANZA: Section = Section {
     ],
 };
 
-static NETROM_STATION: Section = Section { name: "netrom", keys: &[key("id", Type::Value)] };
+static NETROM_STATION: Section = Section { keys: &[key("id", Type::Value)] };
 
-static SESSIONS: Section =
-    Section { name: "sessions", keys: &[key("address", Type::Addresses(&SESSIONS_ADDRESS))] };
+static SESSIONS: Section = Section { keys: &[key("address", Type::Addresses(&SESSIONS_ADDRESS))] };
 
-static DAEMON: Section =
-    Section { name: "daemon", keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
+static DAEMON: Section = Section { keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
 
-static TNC: Section =
-    Section { name: "tnc", keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
+static TNC: Section = Section { keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
 
 static OPERATOR_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
 
 static OPERATOR: Section = Section {
-    name: "operator",
     keys: &[
         key("address", Type::Addresses(&OPERATOR_ADDRESS)),
         key("callsign", Type::Values),
@@ -257,7 +241,6 @@ static TALK_ADDRESS: [Kind; 2] = [
 ];
 
 static TALK: Section = Section {
-    name: "talk",
     keys: &[
         key("address", Type::Addresses(&TALK_ADDRESS)),
         key("operator", Type::Block(&OPERATOR)),
@@ -268,13 +251,10 @@ static TALK: Section = Section {
     ],
 };
 
-pub(crate) static TTYLINKD: Section = Section {
-    name: "the top level",
-    keys: &[key("daemon", Type::Block(&DAEMON)), key("talk", Type::Block(&TALK))],
-};
+pub(crate) static TTYLINKD: Section =
+    Section { keys: &[key("daemon", Type::Block(&DAEMON)), key("talk", Type::Block(&TALK))] };
 
 static TELEMETRY: Section = Section {
-    name: "telemetry",
     keys: &[
         key("otlp_endpoint", Type::Value),
         key("service_name", Type::Value),
@@ -283,7 +263,6 @@ static TELEMETRY: Section = Section {
 };
 
 static TLS_FILES: Section = Section {
-    name: "tls",
     keys: &[
         key("cert_path", Type::Value),
         key("key_path", Type::Value),
@@ -292,7 +271,6 @@ static TLS_FILES: Section = Section {
 };
 
 static ISP: Section = Section {
-    name: "isp",
     keys: &[
         key("smtp_host", Type::Value),
         key("smtp_port", Type::Value),
@@ -312,7 +290,6 @@ static ISP: Section = Section {
 };
 
 static RELAY: Section = Section {
-    name: "relay",
     keys: &[
         key("address", Type::Addresses(&LISTENER_ADDRESS)),
         key("fallback_to_relay", Type::Value),
@@ -320,20 +297,15 @@ static RELAY: Section = Section {
     ],
 };
 
-static UPNP: Section = Section { name: "upnp", keys: &[] };
+static UPNP: Section = Section { keys: &[] };
 
 static APRS: Section = Section {
-    name: "aprs",
     keys: &[key("address", Type::Addresses(&TNC_ADDRESS)), key("icon_file", Type::Value)],
 };
 
-static LIFETIME: Section = Section {
-    name: "lifetime override",
-    keys: &[key("call", Type::Value), key("days", Type::Value)],
-};
+static LIFETIME: Section = Section { keys: &[key("call", Type::Value), key("days", Type::Value)] };
 
 static FBB_FILTER: Section = Section {
-    name: "fbb_filter",
     keys: &[
         key("action", Type::Value),
         key("msg_type", Type::Value),
@@ -346,7 +318,6 @@ static FBB_FILTER: Section = Section {
 };
 
 static MAIL_FILTERS: Section = Section {
-    name: "filters",
     keys: &[
         key("rej_from", Type::ValueItems),
         key("rej_to", Type::ValueItems),
@@ -364,13 +335,10 @@ static MAIL_FILTERS: Section = Section {
     ],
 };
 
-static AUTOFWD: Section = Section {
-    name: "autofwd",
-    keys: &[key("enabled", Type::Value), key("reselect_interval", Type::Value)],
-};
+static AUTOFWD: Section =
+    Section { keys: &[key("enabled", Type::Value), key("reselect_interval", Type::Value)] };
 
 static FORWARD_REMOTE: Section = Section {
-    name: "forward_remote",
     keys: &[
         key("id", Type::Value),
         key("enabled", Type::Value),
@@ -410,13 +378,11 @@ static FORWARD_REMOTE: Section = Section {
 
 /// `services { bbs { … } }` — where the BBS answers, and its
 /// protocol services.
-static ABTP: Section =
-    Section { name: "abtp", keys: &[key("address", Type::Addresses(&RADIO_ADDRESS))] };
+static ABTP: Section = Section { keys: &[key("address", Type::Addresses(&RADIO_ADDRESS))] };
 
 /// `services { bbs { … } }` — the BBS: its settings, its forwarding
 /// partners, where it answers, and its listeners.
 static SERVICES_MAIL: Section = Section {
-    name: "bbs",
     keys: &[
         key("data_dir", Type::Value),
         key("otp_keyphrase", Type::Value),
@@ -450,17 +416,14 @@ static SERVICES_MAIL: Section = Section {
 };
 
 static CHAT_LINK: Section =
-    Section { name: "link", keys: &[key("remote", Type::Value), key("alias", Type::Value)] };
+    Section { keys: &[key("remote", Type::Value), key("alias", Type::Value)] };
 
 /// `services { node { … } }` — where the node's command interface answers.
-static NODE: Section =
-    Section { name: "node", keys: &[key("address", Type::Addresses(&RADIO_ADDRESS))] };
+static NODE: Section = Section { keys: &[key("address", Type::Addresses(&RADIO_ADDRESS))] };
 
-static HEARD: Section =
-    Section { name: "heard", keys: &[key("keep", Type::Value), key("every", Type::Value)] };
+static HEARD: Section = Section { keys: &[key("keep", Type::Value), key("every", Type::Value)] };
 
 static BEACONS: Section = Section {
-    name: "beacons",
     keys: &[with(
         "beacon",
         Type::Values,
@@ -472,7 +435,6 @@ static BEACONS: Section = Section {
 };
 
 static CHAT: Section = Section {
-    name: "chat",
     keys: &[
         key("address", Type::Addresses(&RADIO_ADDRESS)),
         key("welcome", Type::Value),
@@ -481,7 +443,6 @@ static CHAT: Section = Section {
 };
 
 static CONVERS: Section = Section {
-    name: "convers",
     keys: &[
         key("address", Type::Addresses(&RADIO_ADDRESS)),
         key("host", Type::Value),
@@ -491,7 +452,6 @@ static CONVERS: Section = Section {
 };
 
 static GATEWAY: Section = Section {
-    name: "gateway",
     keys: &[
         key("call", Type::Addresses(&GATEWAY_CALL)),
         key("address", Type::Addresses(&RADIO_ADDRESS)),
@@ -499,7 +459,6 @@ static GATEWAY: Section = Section {
 };
 
 static SPAWN: Section = Section {
-    name: "spawn",
     keys: &[
         with("command", Type::Value, Args { positional: Positional::AtLeast(1), properties: &[] }),
         key("address", Type::Addresses(&RADIO_ADDRESS)),
@@ -526,11 +485,10 @@ const SERVICE_KEYS: [Key; 15] = [
     owned(with("gateway", Type::Blocks(&GATEWAY), values(1)), Owner::Node),
 ];
 
-static SERVICES: Section = Section { name: "services", keys: &SERVICE_KEYS };
+static SERVICES: Section = Section { keys: &SERVICE_KEYS };
 
 /// The whole configuration file.
 pub(crate) static STATION: Section = Section {
-    name: "the top level",
     keys: &[
         key("station", Type::Block(&STATION_STANZA)),
         key("tnc", Type::Block(&TNC)),
