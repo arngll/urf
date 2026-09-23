@@ -433,7 +433,7 @@ async fn main() -> anyhow::Result<()> {
 
     let mut sessions = SessionsClient::new(dial::dial(&sessions_at).await?);
 
-    let (station_name, endpoint, send, seconds) = match command {
+    match command {
         Command::Msg {
             station,
             port,
@@ -442,7 +442,7 @@ async fn main() -> anyhow::Result<()> {
             ack,
             arngll,
         } => {
-            return send_msg(
+            send_msg(
                 &mut sessions,
                 &station,
                 port,
@@ -451,21 +451,31 @@ async fn main() -> anyhow::Result<()> {
                 ack,
                 arngll,
             )
-            .await;
+            .await
         }
         Command::Recv {
             protocols,
             ports,
             seconds,
-        } => return recv_msg(&mut sessions, protocols, ports, seconds).await,
+        } => recv_msg(&mut sessions, protocols, ports, seconds).await,
         Command::Call {
             station_name,
             endpoint,
             send,
             seconds,
-        } => (station_name, endpoint, send, seconds),
-    };
+        } => call(&mut sessions, &station_name, endpoint, send, seconds).await,
+    }
+}
 
+/// Place a call to `endpoint`, send `send` if there is one, and
+/// deliver what comes back for `seconds`.
+async fn call(
+    sessions: &mut SessionsClient<tonic::transport::Channel>,
+    station_name: &str,
+    endpoint: endpoint::Endpoint,
+    send: Option<String>,
+    seconds: u64,
+) -> anyhow::Result<()> {
     let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
     to_engine
         .send(Outbound {
@@ -474,43 +484,11 @@ async fn main() -> anyhow::Result<()> {
             })),
         })
         .await?;
-
     let mut circuit = sessions
         .connect(tokio_stream::wrappers::ReceiverStream::new(from_us))
         .await?
         .into_inner();
-
-    // The first message says whether there is a call at all.
-    if let Some(msg) = circuit.message().await? {
-        match msg.message {
-            Some(from_engine::Message::Established(e)) => {
-                let protocol = usession::Protocol::try_from(e.protocol).map_or_else(
-                    |_| format!("protocol {}", e.protocol),
-                    |p| p.as_str_name().to_owned(),
-                );
-                eprintln!(
-                    "connected to {station_name} on circuit {} (port {:?}) over {protocol}",
-                    e.circuit_id, e.port
-                );
-            }
-            Some(from_engine::Message::Failed(f)) => {
-                let reason = usession::FailureReason::try_from(f.reason).map_or_else(
-                    |_| format!("reason {}", f.reason),
-                    |r| r.as_str_name().to_owned(),
-                );
-                eprintln!("call failed: {reason}: {}", f.detail);
-                std::process::exit(1);
-            }
-            other => {
-                eprintln!("the node said something unexpected: {other:?}");
-                std::process::exit(2);
-            }
-        }
-    } else {
-        eprintln!("the node closed the call without answering");
-        std::process::exit(1);
-    }
-
+    answered(station_name, circuit.message().await?);
     if let Some(line) = send {
         let mut data = line.into_bytes();
         data.push(b'\r');
@@ -520,8 +498,49 @@ async fn main() -> anyhow::Result<()> {
             })
             .await?;
     }
+    deliver(&mut circuit, seconds).await
+}
 
-    // Deliver what comes back until the far end stops or we give up.
+/// What the node's first message says of the call: connected, or
+/// why not, in which case this is the end and the exit status says
+/// so.
+fn answered(station_name: &str, first: Option<usession::FromEngine>) {
+    let Some(msg) = first else {
+        eprintln!("the node closed the call without answering");
+        std::process::exit(1);
+    };
+    match msg.message {
+        Some(from_engine::Message::Established(e)) => {
+            let protocol = usession::Protocol::try_from(e.protocol).map_or_else(
+                |_| format!("protocol {}", e.protocol),
+                |p| p.as_str_name().to_owned(),
+            );
+            eprintln!(
+                "connected to {station_name} on circuit {} (port {:?}) over {protocol}",
+                e.circuit_id, e.port
+            );
+        }
+        Some(from_engine::Message::Failed(f)) => {
+            let reason = usession::FailureReason::try_from(f.reason).map_or_else(
+                |_| format!("reason {}", f.reason),
+                |r| r.as_str_name().to_owned(),
+            );
+            eprintln!("call failed: {reason}: {}", f.detail);
+            std::process::exit(1);
+        }
+        other => {
+            eprintln!("the node said something unexpected: {other:?}");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// Deliver what comes back on `circuit` to stdout until the far end
+/// stops or `seconds` pass.
+async fn deliver(
+    circuit: &mut tonic::Streaming<usession::FromEngine>,
+    seconds: u64,
+) -> anyhow::Result<()> {
     let deadline = tokio::time::sleep(std::time::Duration::from_secs(seconds));
     tokio::pin!(deadline);
     let mut out = std::io::stdout();
