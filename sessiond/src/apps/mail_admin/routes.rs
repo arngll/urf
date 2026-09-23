@@ -420,11 +420,9 @@ async fn handle_wp_list(_auth: SysopAuth, State(state): State<HttpState>) -> Pag
 async fn handle_wp_detail(
     _auth: SysopAuth,
     State(state): State<HttpState>,
-    Path(call): Path<String>,
+    Path(call): Path<station::Callsign>,
 ) -> Page {
-    let r = station::Callsign::of(&call)
-        .ok()
-        .map(|call| state.stores.wp.lookup(&call))
+    let r = Some(state.stores.wp.lookup(&call))
         .transpose()?
         .flatten()
         .ok_or_else(|| Error::not_found(format!("WP record {call}"), "/mail-admin/wp"))?;
