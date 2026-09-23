@@ -335,7 +335,7 @@ impl Frame {
                 actual_len: payload.len(),
             });
         }
-        Ok(Frame { header, payload: payload.to_vec() })
+        Ok(Self { header, payload: payload.to_vec() })
     }
 }
 

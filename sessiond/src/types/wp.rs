@@ -31,18 +31,18 @@ impl Type {
     /// Single-character representation for protocol use.
     pub(crate) fn as_char(self) -> char {
         match self {
-            Type::Guessed => 'G',
-            Type::Inferred => 'I',
-            Type::User => 'U',
+            Self::Guessed => 'G',
+            Self::Inferred => 'I',
+            Self::User => 'U',
         }
     }
 
     /// Parse from a single character.
     pub(crate) fn from_char(c: char) -> Option<Self> {
         match c.to_ascii_uppercase() {
-            'G' => Some(Type::Guessed),
-            'I' => Some(Type::Inferred),
-            'U' => Some(Type::User),
+            'G' => Some(Self::Guessed),
+            'I' => Some(Self::Inferred),
+            'U' => Some(Self::User),
             _ => None,
         }
     }

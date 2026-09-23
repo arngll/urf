@@ -997,9 +997,9 @@ impl Abbrev {
 
 impl Defined for Definitions {
     fn named(&self, word: &str) -> Option<Named> {
-        Definitions::abbrev(self, word)
+        Self::abbrev(self, word)
             .map(|a| Named::Abbrev(a.to_owned()))
-            .or_else(|| Definitions::command(self, word).cloned().map(Named::Command))
+            .or_else(|| Self::command(self, word).cloned().map(Named::Command))
     }
 }
 

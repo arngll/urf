@@ -571,7 +571,7 @@ impl ReceivingProposals {
 
 impl From<ReceivingProposals> for Transition {
     fn from(phase: ReceivingProposals) -> Self {
-        Transition::Line(LinePhase::ReceivingProposals(phase))
+        Self::Line(LinePhase::ReceivingProposals(phase))
     }
 }
 

@@ -70,7 +70,7 @@ impl Frame {
         .parse_next(&mut input)
         .ok()?;
         let fields = fields.map(|fields| fields.split(' ').map(str::to_owned).collect());
-        Some(Frame { frame_type, node: node.to_owned(), fields: fields.unwrap_or_default() })
+        Some(Self { frame_type, node: node.to_owned(), fields: fields.unwrap_or_default() })
     }
 
     /// Encode this frame to wire format (without trailing \r).
@@ -119,8 +119,8 @@ impl LinkMessage {
     /// Encode this message to wire format (with trailing `\r`).
     pub(crate) fn encode(&self) -> Vec<u8> {
         match self {
-            LinkMessage::Frame(frame) => frame.encode(),
-            LinkMessage::Handshake(text) => {
+            Self::Frame(frame) => frame.encode(),
+            Self::Handshake(text) => {
                 let mut out = Vec::with_capacity(text.len() + 1);
                 out.extend_from_slice(text.as_bytes());
                 out.push(b'\r');
@@ -138,15 +138,15 @@ impl LinkMessage {
         }
         let mut input = data;
         let handshake = alt::<_, _, ContextError, _>((
-            b"*RTL".value(LinkMessage::Handshake("*RTL".to_owned())),
-            b"OK".value(LinkMessage::Handshake("OK".to_owned())),
+            b"*RTL".value(Self::Handshake("*RTL".to_owned())),
+            b"OK".value(Self::Handshake("OK".to_owned())),
         ))
         .parse_next(&mut input)
         .ok();
         Some(
-            handshake.or_else(|| Frame::parse(data).map(LinkMessage::Frame)).unwrap_or_else(|| {
-                LinkMessage::Handshake(String::from_utf8_lossy(data).into_owned())
-            }),
+            handshake
+                .or_else(|| Frame::parse(data).map(LinkMessage::Frame))
+                .unwrap_or_else(|| Self::Handshake(String::from_utf8_lossy(data).into_owned())),
         )
     }
 }

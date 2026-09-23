@@ -281,7 +281,7 @@ impl LineUi for TextUi {
     }
 
     async fn process_line(&mut self, line: &str, state: &mut State) -> Vec<Response> {
-        TextUi::process_line(self, line, state).await
+        Self::process_line(self, line, state).await
     }
 
     fn to_collect(&mut self) -> Option<Self::Collect> {

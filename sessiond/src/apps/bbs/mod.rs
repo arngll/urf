@@ -126,8 +126,8 @@ pub(crate) enum Caller {
 impl Caller {
     pub(crate) fn offer(self) -> Offer {
         match self {
-            Caller::ForwardingPartner(offer) => offer,
-            Caller::User => Offer::to(None),
+            Self::ForwardingPartner(offer) => offer,
+            Self::User => Offer::to(None),
         }
     }
 }
@@ -284,11 +284,11 @@ impl LineUi for TextUi {
     }
 
     fn prompt(&self, _state: &State) -> String {
-        TextUi::prompt(self)
+        Self::prompt(self)
     }
 
     async fn process_line(&mut self, line: &str, state: &mut State) -> Vec<Response> {
-        TextUi::process_line(self, line, state).await
+        Self::process_line(self, line, state).await
     }
 
     fn to_collect(&mut self) -> Option<Composer> {

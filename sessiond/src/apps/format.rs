@@ -241,10 +241,10 @@ impl ResponseFormat for command::StatsData {
 impl ResponseFormat for command::WpResult {
     fn format(&self) -> String {
         match self {
-            command::WpResult::Summary { record_count } => {
+            Self::Summary { record_count } => {
                 format!("WP database: {record_count} records\nUsage: WP <callsign>\n")
             }
-            command::WpResult::Found(rec) => {
+            Self::Found(rec) => {
                 let mut out = format!("WP Record for {}:\n", rec.id);
                 let _ = writeln!(out, "  Type: {}", rec.wp_type);
                 if !rec.name.is_empty() {
@@ -262,7 +262,7 @@ impl ResponseFormat for command::WpResult {
                 let _ = writeln!(out, "  Seen: {} times", rec.seen_count);
                 out
             }
-            command::WpResult::NotFound { query } => {
+            Self::NotFound { query } => {
                 format!("WP: {query} not found\n")
             }
         }

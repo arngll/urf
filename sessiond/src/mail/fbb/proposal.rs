@@ -31,7 +31,7 @@ use winnow::token::{one_of, take_while};
 /// A single FBB forwarding proposal: a message named by its header
 /// (`FA` or `FB`), or a B2 encapsulated message named by its BID and
 /// sizes (`FC`), whose header travels inside the container.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Proposal {
     Message(Message),
     Encapsulated { bid: Option<Bid>, size: usize, compressed_size: usize },
@@ -47,7 +47,7 @@ impl Proposal {
 }
 
 /// An `FA` or `FB` proposal.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub format: Kind,
     /// Message type: Personal, Bulletin, or Traffic.
@@ -77,8 +77,8 @@ impl Kind {
     /// Return the two-character wire representation.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
-            Kind::Ascii => "FA",
-            Kind::Binary => "FB",
+            Self::Ascii => "FA",
+            Self::Binary => "FB",
         }
     }
 }
@@ -113,10 +113,10 @@ impl Disposition {
     /// For `Restart` this is `!` followed by the decimal offset (e.g. `!1234`).
     pub(crate) fn to_wire(&self) -> String {
         match self {
-            Disposition::Accept => "+".to_string(),
-            Disposition::Reject => "-".to_string(),
-            Disposition::Defer => "=".to_string(),
-            Disposition::Restart(offset) => format!("!{offset}"),
+            Self::Accept => "+".to_string(),
+            Self::Reject => "-".to_string(),
+            Self::Defer => "=".to_string(),
+            Self::Restart(offset) => format!("!{offset}"),
         }
     }
 }

@@ -106,13 +106,13 @@ impl From<Num> for u16 {
 
 impl From<Num> for u32 {
     fn from(n: Num) -> Self {
-        u32::from(n.get())
+        Self::from(n.get())
     }
 }
 
 impl From<Num> for usize {
     fn from(n: Num) -> Self {
-        usize::from(n.get())
+        Self::from(n.get())
     }
 }
 
@@ -125,7 +125,7 @@ impl Serialize for Num {
 impl<'de> Deserialize<'de> for Num {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let n = u16::deserialize(deserializer)?;
-        Num::new(n).ok_or_else(|| {
+        Self::new(n).ok_or_else(|| {
             serde::de::Error::custom(format!("port number {n} out of range 1..=65535"))
         })
     }

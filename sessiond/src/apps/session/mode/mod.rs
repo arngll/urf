@@ -81,17 +81,16 @@ pub(crate) enum Next {
 
 impl From<&Next> for crate::core::sessions::Doing {
     fn from(next: &Next) -> Self {
-        use crate::core::sessions::Doing;
         match next {
-            Next::Node => Doing::Node,
-            Next::Bbs => Doing::Bbs,
-            Next::Chat => Doing::Chat,
-            Next::Convers => Doing::Convers,
-            Next::Abtp => Doing::Abtp,
-            Next::Didadit(_) => Doing::Didadit,
-            Next::FbbRelay { .. } => Doing::Relay,
-            Next::Call(_) => Doing::Calling,
-            Next::Spawn(command) => Doing::Spawn(command.name.to_string()),
+            Next::Node => Self::Node,
+            Next::Bbs => Self::Bbs,
+            Next::Chat => Self::Chat,
+            Next::Convers => Self::Convers,
+            Next::Abtp => Self::Abtp,
+            Next::Didadit(_) => Self::Didadit,
+            Next::FbbRelay { .. } => Self::Relay,
+            Next::Call(_) => Self::Calling,
+            Next::Spawn(command) => Self::Spawn(command.name.to_string()),
         }
     }
 }

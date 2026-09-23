@@ -213,11 +213,11 @@ pub(crate) trait Link: Send {
 
 impl Link for Circuit {
     async fn recv(&mut self) -> Result<Received, transport::Error> {
-        Circuit::recv(self).await
+        Self::recv(self).await
     }
 
     async fn send(&mut self, data: Bytes) -> Result<(), transport::Error> {
-        Circuit::send(self, data).await
+        Self::send(self, data).await
     }
 
     async fn close(&mut self) {

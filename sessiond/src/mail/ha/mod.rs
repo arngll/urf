@@ -98,7 +98,7 @@ impl Address {
         self.local
     }
 
-    pub(crate) fn covers(&self, other: &Address) -> bool {
+    pub(crate) fn covers(&self, other: &Self) -> bool {
         self.elements.len() <= other.elements.len()
             && self.elements.iter().zip(&other.elements).all(|(ours, theirs)| ours == theirs)
     }

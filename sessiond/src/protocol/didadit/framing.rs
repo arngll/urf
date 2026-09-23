@@ -77,7 +77,7 @@ impl<'a> winnow::error::ParserError<&'a [u8]> for DecodeError {
     type Inner = Self;
 
     fn from_input(_input: &&'a [u8]) -> Self {
-        DecodeError::TruncatedEscape
+        Self::TruncatedEscape
     }
 
     fn into_inner(self) -> Result<Self::Inner, Self> {

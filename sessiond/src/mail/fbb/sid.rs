@@ -30,8 +30,8 @@ pub(crate) struct Offer {
 }
 
 impl Offer {
-    pub(crate) fn to(partner: Option<&ForwardRemoteConfig>) -> Offer {
-        Offer {
+    pub(crate) fn to(partner: Option<&ForwardRemoteConfig>) -> Self {
+        Self {
             sid: SidFlags::offered_to(partner),
             open_for: partner.map_or(Duration::from_secs(120), |p| p.con_timeout),
         }
@@ -56,9 +56,9 @@ pub(crate) struct SidFlags {
 }
 
 impl SidFlags {
-    pub(crate) fn offered_to(partner: Option<&ForwardRemoteConfig>) -> SidFlags {
+    pub(crate) fn offered_to(partner: Option<&ForwardRemoteConfig>) -> Self {
         let fbb = partner.is_none_or(|p| p.forwarding == Forwarding::Fbb);
-        SidFlags {
+        Self {
             blocked: fbb,
             hierarchical: true,
             compressed: fbb,
@@ -76,7 +76,7 @@ impl SidFlags {
         self.b1 || self.b2
     }
 
-    pub(crate) fn bodies(self, theirs: SidFlags) -> Option<Bodies> {
+    pub(crate) fn bodies(self, theirs: Self) -> Option<Bodies> {
         if self.b2 && theirs.b2 {
             Some(Bodies::B2)
         } else if !(self.compressed && theirs.compressed) {

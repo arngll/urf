@@ -121,7 +121,7 @@ pub enum FilterResult {
 }
 
 /// FBB-style filter rule from config.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FbbFilterConfig {
     pub action: FilterResult,
     pub msg_type: Option<message::Type>,
@@ -192,29 +192,26 @@ impl TimeBand {
         self.contains(now.to_zoned(jiff::tz::TimeZone::UTC).time())
     }
 
-    pub(crate) fn parse(band: &str) -> Result<TimeBand, NotATimeBand> {
+    pub(crate) fn parse(band: &str) -> Result<Self, NotATimeBand> {
         let (start, end) = band.split_once('-').ok_or(NotATimeBand)?;
         Self::hhmm(start, end)
     }
 
-    pub(crate) fn hhmm(start: &str, end: &str) -> Result<TimeBand, NotATimeBand> {
+    pub(crate) fn hhmm(start: &str, end: &str) -> Result<Self, NotATimeBand> {
         let hhmm = |s: &str| {
             if s.len() != 4 || !s.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
             jiff::civil::Time::new(s[..2].parse().ok()?, s[2..].parse().ok()?, 0, 0).ok()
         };
-        Ok(TimeBand {
-            start: hhmm(start).ok_or(NotATimeBand)?,
-            end: hhmm(end).ok_or(NotATimeBand)?,
-        })
+        Ok(Self { start: hhmm(start).ok_or(NotATimeBand)?, end: hhmm(end).ok_or(NotATimeBand)? })
     }
 }
 
 pub(crate) const DEFAULT_MAX_FBB_BLOCK_SIZE: usize = 10_000;
 
 /// Configuration for a mail forwarding remote.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForwardRemoteConfig {
     /// Remote station identifier (required for routing).
     pub id: station::Id,
@@ -489,7 +486,7 @@ pub struct AprsConfig {
 // Mail / BBS
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailBeaconConfig {
     pub every: Duration,
     pub ports: Vec<String>,
@@ -497,7 +494,7 @@ pub struct MailBeaconConfig {
     pub mail_for: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MaintConfig {
     /// Housekeeping interval.
     pub interval: Duration,
@@ -510,7 +507,7 @@ impl Default for MaintConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lifetimes {
     pub personal: u32,
     pub bulletin: u32,
@@ -535,7 +532,7 @@ impl Default for Lifetimes {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listeners {
     pub smtp: Option<SmtpConfig>,
     pub pop3: Option<Pop3Config>,
@@ -545,7 +542,7 @@ pub struct Listeners {
 }
 
 /// BBS and mail subsystem configuration.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailConfig {
     /// Base directory for mail data files.
     pub data_dir: PathBuf,
@@ -608,7 +605,7 @@ impl Default for MailConfig {
 }
 
 /// Message rejection and hold filters.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MailFilterConfig {
     /// Reject messages from these senders.
     pub rej_from: Vec<String>,
@@ -639,7 +636,7 @@ pub struct MailFilterConfig {
 }
 
 /// Automatic forwarding configuration (HADR algorithm).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutofwdConfig {
     /// Enable automatic forward partner selection.
     pub enabled: bool,

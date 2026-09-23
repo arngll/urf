@@ -78,7 +78,7 @@ where
             return Err(unauthorized_response("noded config", &node_id));
         };
         match state.auth().verify_password(&operator, &password).await {
-            Verified::Authenticated { sysop: true } => Ok(SysopAuth { node_id, operator }),
+            Verified::Authenticated { sysop: true } => Ok(Self { node_id, operator }),
             _ => Err(unauthorized_response("noded config", &node_id)),
         }
     }

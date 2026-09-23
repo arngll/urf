@@ -151,18 +151,13 @@ impl Message {
             FrameType::Data if frame.fields.len() >= 2 => {
                 let origin = station::Id::parse(&frame.fields[0]).ok()?;
                 let text = frame.fields[1..].join(" ");
-                Some(Message {
-                    origin,
-                    node,
-                    topic: Topic::default(),
-                    body: MessageBody::Text(text),
-                })
+                Some(Self { origin, node, topic: Topic::default(), body: MessageBody::Text(text) })
             }
             FrameType::Send if frame.fields.len() >= 3 => {
                 let origin = station::Id::parse(&frame.fields[0]).ok()?;
                 let dst = station::Id::parse(&frame.fields[1]).ok()?;
                 let text = frame.fields[2..].join(" ");
-                Some(Message {
+                Some(Self {
                     origin,
                     node,
                     topic: Topic::default(),
@@ -173,7 +168,7 @@ impl Message {
                 let origin = station::Id::parse(&frame.fields[0]).ok()?;
                 let name = frame.fields.get(1).cloned().unwrap_or_default();
                 let qth = frame.fields.get(2).cloned().unwrap_or_default();
-                Some(Message {
+                Some(Self {
                     origin,
                     node,
                     topic: Topic::default(),
@@ -184,7 +179,7 @@ impl Message {
                 let origin = station::Id::parse(&frame.fields[0]).ok()?;
                 let name = frame.fields.get(1).cloned().unwrap_or_default();
                 let qth = frame.fields.get(2).cloned().unwrap_or_default();
-                Some(Message {
+                Some(Self {
                     origin,
                     node,
                     topic: Topic::default(),
@@ -194,7 +189,7 @@ impl Message {
             FrameType::Topic if frame.fields.len() >= 2 => {
                 let origin = station::Id::parse(&frame.fields[0]).ok()?;
                 let new_topic = Topic::new(&frame.fields[1]);
-                Some(Message {
+                Some(Self {
                     origin,
                     node,
                     topic: Topic::default(),

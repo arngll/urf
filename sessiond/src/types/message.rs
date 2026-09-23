@@ -117,11 +117,11 @@ impl fmt::Display for At {
 
 impl Word for At {
     fn new(text: &str) -> Option<Self> {
-        At::new(text)
+        Self::new(text)
     }
 
     fn as_str(&self) -> &str {
-        At::as_str(self)
+        Self::as_str(self)
     }
 }
 
@@ -191,11 +191,11 @@ pub trait Word: Sized {
 
 impl Word for Bid {
     fn new(text: &str) -> Option<Self> {
-        Bid::new(text)
+        Self::new(text)
     }
 
     fn as_str(&self) -> &str {
-        Bid::as_str(self)
+        Self::as_str(self)
     }
 }
 
@@ -230,18 +230,18 @@ impl Type {
     /// Single-character representation for protocol use.
     pub(crate) fn as_char(self) -> char {
         match self {
-            Type::Personal => 'P',
-            Type::Bulletin => 'B',
-            Type::Traffic => 'T',
+            Self::Personal => 'P',
+            Self::Bulletin => 'B',
+            Self::Traffic => 'T',
         }
     }
 
     /// Parse from a single character.
     pub(crate) fn from_char(c: char) -> Option<Self> {
         match c.to_ascii_uppercase() {
-            'P' => Some(Type::Personal),
-            'B' => Some(Type::Bulletin),
-            'T' => Some(Type::Traffic),
+            'P' => Some(Self::Personal),
+            'B' => Some(Self::Bulletin),
+            'T' => Some(Self::Traffic),
             _ => None,
         }
     }
@@ -262,7 +262,7 @@ impl Serialize for Type {
 impl<'de> Deserialize<'de> for Type {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let c = char::deserialize(deserializer)?;
-        Type::from_char(c).ok_or_else(|| serde::de::Error::custom("invalid message type"))
+        Self::from_char(c).ok_or_else(|| serde::de::Error::custom("invalid message type"))
     }
 }
 
@@ -289,23 +289,23 @@ pub(crate) enum Status {
 impl Status {
     pub(crate) fn as_char(self) -> char {
         match self {
-            Status::New => 'N',
-            Status::Read => 'Y',
-            Status::Forwarded => 'F',
-            Status::Killed => 'K',
-            Status::Held => 'H',
-            Status::Delivered => 'D',
+            Self::New => 'N',
+            Self::Read => 'Y',
+            Self::Forwarded => 'F',
+            Self::Killed => 'K',
+            Self::Held => 'H',
+            Self::Delivered => 'D',
         }
     }
 
     pub(crate) fn from_char(c: char) -> Option<Self> {
         match c.to_ascii_uppercase() {
-            'N' => Some(Status::New),
-            'Y' => Some(Status::Read),
-            'F' => Some(Status::Forwarded),
-            'K' => Some(Status::Killed),
-            'H' => Some(Status::Held),
-            'D' => Some(Status::Delivered),
+            'N' => Some(Self::New),
+            'Y' => Some(Self::Read),
+            'F' => Some(Self::Forwarded),
+            'K' => Some(Self::Killed),
+            'H' => Some(Self::Held),
+            'D' => Some(Self::Delivered),
             _ => None,
         }
     }
@@ -326,7 +326,7 @@ impl Serialize for Status {
 impl<'de> Deserialize<'de> for Status {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let c = char::deserialize(deserializer)?;
-        Status::from_char(c).ok_or_else(|| serde::de::Error::custom("invalid message status"))
+        Self::from_char(c).ok_or_else(|| serde::de::Error::custom("invalid message status"))
     }
 }
 
@@ -445,11 +445,11 @@ pub(crate) enum Selection {
     /// Created on or after this day.
     Since(jiff::civil::Date),
     /// The last so many of a selection.
-    Last(usize, Box<Selection>),
-    And(Box<Selection>, Box<Selection>),
-    Or(Box<Selection>, Box<Selection>),
-    Not(Box<Selection>),
-    Reversed(Box<Selection>),
+    Last(usize, Box<Self>),
+    And(Box<Self>, Box<Self>),
+    Or(Box<Self>, Box<Self>),
+    Not(Box<Self>),
+    Reversed(Box<Self>),
     /// Messages a listing showed, headers and all.
     Listed(Vec<Header>),
 }

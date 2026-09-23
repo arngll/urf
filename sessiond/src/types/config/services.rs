@@ -290,7 +290,7 @@ pub struct AbtpService {
 /// assert!(cfg.telnet.is_none());
 /// assert!(cfg.spawn.is_empty());
 /// ```
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServicesConfig {
     /// The node's command interface, where it names addresses of its own.
     pub node: Option<NodeService>,
