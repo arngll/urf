@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::multipart::MultipartError;
-use axum::extract::{Multipart, Path, Query, State};
+use axum::extract::{FromRequestParts, Multipart, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
@@ -39,10 +39,6 @@ fn is_htmx(headers: &HeaderMap) -> bool {
 enum Error {
     #[error("store: {0}")]
     Store(#[from] StoreError),
-    #[error("not signed in")]
-    Unauthorized,
-    #[error("this station has no BBS")]
-    NoBbs,
     #[error("{0} not found")]
     NotFound(&'static str),
     #[error("not the caller's to read")]
@@ -56,8 +52,6 @@ impl IntoResponse for Error {
                 log::error!("webmail: {self}");
                 StatusCode::INTERNAL_SERVER_ERROR
             }
-            Self::Unauthorized => StatusCode::UNAUTHORIZED,
-            Self::NoBbs => StatusCode::SERVICE_UNAVAILABLE,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::NotYours => StatusCode::FORBIDDEN,
         };
@@ -153,6 +147,54 @@ fn check_session(
     let key = jar.get(SESSION_COOKIE)?.value();
     let (call, proven) = sessions.lock().ok()?.authenticate(key)?;
     Some((call, proven.sysop()))
+}
+
+/// Who the session cookie proves is at the keyboard.
+///
+/// A request with no live session gets the login page if it asked
+/// for a page, and a redirect to it otherwise.
+struct Caller {
+    operator: station::Callsign,
+    sysop: bool,
+}
+
+impl FromRequestParts<WebMailState> for Caller {
+    type Rejection = axum::response::Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &WebMailState,
+    ) -> Result<Self, Self::Rejection> {
+        let jar = CookieJar::from_headers(&parts.headers);
+        match check_session(&state.sessions, &jar) {
+            Some((operator, sysop)) => Ok(Self { operator, sysop }),
+            None if parts.method == axum::http::Method::GET => {
+                Err(pages::page_login(&state.node_id, Some("Session expired")).into_response())
+            }
+            None => Err(Redirect::to("/webmail/login").into_response()),
+        }
+    }
+}
+
+/// The caller's mailbox: the BBS opened as them.
+struct Mailbox {
+    caller: station::Callsign,
+    bbs: Bbs,
+}
+
+impl FromRequestParts<WebMailState> for Mailbox {
+    type Rejection = axum::response::Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &WebMailState,
+    ) -> Result<Self, Self::Rejection> {
+        let Caller { operator, sysop } = Caller::from_request_parts(parts, state).await?;
+        match state.bbs(&operator, sysop) {
+            Some(bbs) => Ok(Self { caller: operator, bbs }),
+            None => Err(no_bbs(&state.node_id).into_response()),
+        }
+    }
 }
 
 fn session_cookie(state: &WebMailState, key: String) -> Cookie<'static> {
@@ -287,17 +329,11 @@ fn default_page() -> u32 {
 
 async fn handle_list(
     State(state): State<WebMailState>,
-    jar: CookieJar,
+    Mailbox { caller, bbs }: Mailbox,
     headers: HeaderMap,
     Query(params): Query<ListParams>,
 ) -> Result<Markup, Error> {
-    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
-        return Ok(pages::page_login(&state.node_id, Some("Session expired")));
-    };
     let call = &state.node_id;
-    let Some(bbs) = state.bbs(&caller, sysop) else {
-        return Ok(no_bbs(call));
-    };
 
     let page = if params.page == 0 { 1 } else { params.page };
     let filter = params.filter.clone();
@@ -363,17 +399,10 @@ async fn handle_list(
 
 async fn handle_read(
     State(state): State<WebMailState>,
-    jar: CookieJar,
+    Mailbox { mut bbs, .. }: Mailbox,
     Path(id): Path<message::Id>,
 ) -> Result<Markup, Error> {
-    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
-        return Ok(pages::page_login(&state.node_id, Some("Session expired")));
-    };
-
     let call = &state.node_id;
-    let Some(mut bbs) = state.bbs(&caller, sysop) else {
-        return Ok(no_bbs(call));
-    };
     let content = match bbs.read(id)? {
         Read::Message(content) => content,
         Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
@@ -400,16 +429,9 @@ async fn handle_read(
 
 /// Serve attachment file downloads.
 async fn handle_attachment(
-    State(state): State<WebMailState>,
-    jar: CookieJar,
+    Mailbox { bbs, .. }: Mailbox,
     Path((id, idx)): Path<(message::Id, usize)>,
 ) -> Result<impl IntoResponse, Error> {
-    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
-        return Err(Error::Unauthorized);
-    };
-    let Some(bbs) = state.bbs(&caller, sysop) else {
-        return Err(Error::NoBbs);
-    };
     let (descriptor, data) = match bbs.attachment(id, idx)? {
         Attached::Data { descriptor, bytes } => (descriptor, bytes),
         Attached::NotFound => return Err(Error::NotFound("attachment")),
@@ -431,14 +453,9 @@ async fn handle_attachment(
 
 async fn handle_compose_page(
     State(state): State<WebMailState>,
-    jar: CookieJar,
+    _caller: Caller,
 ) -> Result<Markup, Error> {
-    let Some((_caller, _sysop)) = check_session(&state.sessions, &jar) else {
-        return Ok(pages::page_login(&state.node_id, Some("Session expired")));
-    };
-
-    let call = state.node_id;
-    Ok(pages::page_compose(&call, "", "", "", None, "P", ""))
+    Ok(pages::page_compose(&state.node_id, "", "", "", None, "P", ""))
 }
 
 /// Maximum size of a single attachment in bytes (2 MiB).
@@ -579,13 +596,9 @@ async fn text_of(
 
 async fn handle_compose_submit(
     State(state): State<WebMailState>,
-    jar: CookieJar,
+    Mailbox { bbs, .. }: Mailbox,
     multipart: Multipart,
 ) -> Result<impl IntoResponse, Error> {
-    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
-        return Ok(Redirect::to("/webmail/login").into_response());
-    };
-
     let fields = match parse_compose_multipart(multipart).await {
         Ok(f) => f,
         Err(e) => {
@@ -618,9 +631,6 @@ async fn handle_compose_submit(
     });
 
     let call = &state.node_id;
-    let Some(bbs) = state.bbs(&caller, sysop) else {
-        return Ok(no_bbs(call).into_response());
-    };
     let outgoing = Outgoing {
         kind: msg_type,
         to,
@@ -646,17 +656,10 @@ async fn handle_compose_submit(
 
 async fn handle_reply(
     State(state): State<WebMailState>,
-    jar: CookieJar,
+    Mailbox { caller, mut bbs }: Mailbox,
     Path(id): Path<message::Id>,
 ) -> Result<Markup, Error> {
-    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
-        return Ok(pages::page_login(&state.node_id, Some("Session expired")));
-    };
-
     let call = &state.node_id;
-    let Some(mut bbs) = state.bbs(&caller, sysop) else {
-        return Ok(no_bbs(call));
-    };
     let content = match bbs.read(id)? {
         Read::Message(content) => content,
         Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
@@ -686,17 +689,10 @@ async fn handle_reply(
 /// Forward a message — pre-fills compose with original body and "FW:" subject.
 async fn handle_forward(
     State(state): State<WebMailState>,
-    jar: CookieJar,
+    Mailbox { mut bbs, .. }: Mailbox,
     Path(id): Path<message::Id>,
 ) -> Result<Markup, Error> {
-    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
-        return Ok(pages::page_login(&state.node_id, Some("Session expired")));
-    };
-
     let call = &state.node_id;
-    let Some(mut bbs) = state.bbs(&caller, sysop) else {
-        return Ok(no_bbs(call));
-    };
     let content = match bbs.read(id)? {
         Read::Message(content) => content,
         Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
@@ -722,16 +718,9 @@ async fn handle_forward(
 
 /// Display a message as raw text (no HTML formatting).
 async fn handle_display_text(
-    State(state): State<WebMailState>,
-    jar: CookieJar,
+    Mailbox { mut bbs, .. }: Mailbox,
     Path(id): Path<message::Id>,
 ) -> Result<impl IntoResponse, Error> {
-    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
-        return Err(Error::Unauthorized);
-    };
-    let Some(mut bbs) = state.bbs(&caller, sysop) else {
-        return Err(Error::NoBbs);
-    };
     let content = match bbs.read(id)? {
         Read::Message(content) => content,
         Read::NotFound => return Err(Error::NotFound("message")),
@@ -755,19 +744,12 @@ async fn handle_display_text(
 
 async fn handle_delete(
     State(state): State<WebMailState>,
-    jar: CookieJar,
+    Mailbox { bbs, .. }: Mailbox,
     headers: HeaderMap,
     Path(id): Path<message::Id>,
 ) -> Result<impl IntoResponse, Error> {
-    let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
-        return Ok(Redirect::to("/webmail/login").into_response());
-    };
-
     let htmx = is_htmx(&headers);
     let call = &state.node_id;
-    let Some(bbs) = state.bbs(&caller, sysop) else {
-        return Ok(no_bbs(call).into_response());
-    };
     match bbs.kill(id) {
         Ok(KillResult::Killed(_)) => {
             if htmx {

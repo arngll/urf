@@ -389,8 +389,10 @@ mod tests {
 
     #[test]
     fn list_page_with_messages() {
-        let headers = [header(1, message::Type::Personal, "N7LEM", "VK2DOT", "Hello", ON),
-            header(2, message::Type::Bulletin, "W1AW", "WX", "Weather", ON)];
+        let headers = [
+            header(1, message::Type::Personal, "N7LEM", "VK2DOT", "Hello", ON),
+            header(2, message::Type::Bulletin, "W1AW", "WX", "Weather", ON),
+        ];
         let html = page_list(&test_call(), &headers.iter().collect::<Vec<_>>(), 1, 1, "", "")
             .into_string();
         assert!(html.contains("N7LEM"));

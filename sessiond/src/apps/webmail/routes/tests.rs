@@ -482,8 +482,6 @@ async fn compose_parse_total_attachment_size_exceeded() {
 fn each_refusal_answers_with_its_status() {
     use axum::response::IntoResponse;
     let status = |e: Error| e.into_response().status();
-    assert_eq!(status(Error::Unauthorized), StatusCode::UNAUTHORIZED);
-    assert_eq!(status(Error::NoBbs), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(status(Error::NotFound("message")), StatusCode::NOT_FOUND);
     assert_eq!(status(Error::NotYours), StatusCode::FORBIDDEN);
     assert_eq!(
