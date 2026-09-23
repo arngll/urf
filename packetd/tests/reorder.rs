@@ -21,12 +21,12 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod support;
 use support::{
     ChildGuard, LogDir, bins, client_at, free_ports, listening, log_dir, netrom_listen,
-    say_lines_and_hang_up, spawn, station, tail, wait_for_port, write_file,
+    say_lines_and_hang_up, spawn, station, tail, until_async, wait_for_port, write_file,
 };
 
 const LINES: usize = 24;
@@ -230,22 +230,28 @@ fn ax25_at_mod_128_with_srej_hears_its_data_once_and_in_order_over_a_jittery_dup
 
 async fn learned(sessions: &str, call: &str, alias: Option<&str>, within: Duration, what: &str) {
     let mut client = client_at(sessions).await;
-    let deadline = Instant::now() + within;
-    loop {
-        let routes = client
-            .routes(usession::RoutesRequest {})
-            .await
-            .unwrap()
-            .into_inner();
-        if routes.destinations.iter().any(|d| {
-            d.station == Some(station(call))
-                && alias.is_none_or(|a| d.alias.as_ref().map(|x| x.alias.as_str()) == Some(a))
-        }) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "{what}: {routes:?}");
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+    until_async(
+        within,
+        |routes| format!("{what}: {routes:?}"),
+        async || {
+            let routes = client
+                .routes(usession::RoutesRequest {})
+                .await
+                .unwrap()
+                .into_inner();
+            routes
+                .destinations
+                .iter()
+                .any(|d| {
+                    d.station == Some(station(call))
+                        && alias
+                            .is_none_or(|a| d.alias.as_ref().map(|x| x.alias.as_str()) == Some(a))
+                })
+                .then_some(())
+                .ok_or(routes)
+        },
+    )
+    .await;
 }
 
 #[test]

@@ -26,7 +26,7 @@ use tonic_health::pb::health_client::HealthClient;
 mod support;
 use support::{
     ChildGuard, LogDir, bins, dial, free_ports, listening, log_dir, spawn, station, tail,
-    wait_for_port, write_file,
+    tried_async, wait_for_port, write_file,
 };
 
 fn ukza_config(modem: &str, sessions: u16, callsign: &str) -> String {
@@ -80,15 +80,19 @@ async fn health(sessions: &str) -> ServingStatus {
     ServingStatus::try_from(response.status).unwrap()
 }
 
+/// The health of `sessions` once it is `wanted`, or what it still
+/// is after `within`.
 async fn health_becomes(sessions: &str, wanted: ServingStatus, within: Duration) -> ServingStatus {
-    let deadline = Instant::now() + within;
-    loop {
+    tried_async(within, async || {
         let status = health(sessions).await;
-        if status == wanted || Instant::now() >= deadline {
-            return status;
+        if status == wanted {
+            Ok(status)
+        } else {
+            Err(status)
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    })
+    .await
+    .unwrap_or_else(|status| status)
 }
 
 #[test]

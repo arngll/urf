@@ -6,21 +6,60 @@ use std::net::TcpStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// Try `attempt` every 50ms until it succeeds or `timeout` passes;
-/// then the test fails with what `refused` makes of the last error.
-pub fn until<T>(
-    timeout: Duration,
-    refused: impl Fn(std::io::Error) -> String,
-    mut attempt: impl FnMut() -> std::io::Result<T>,
-) -> T {
+/// How long [`tried`] waits between attempts.
+const RETRY: Duration = Duration::from_millis(50);
+
+/// Try `attempt` every 50ms until it succeeds or `timeout` passes:
+/// what it gave last, either way.
+pub fn tried<T, E>(timeout: Duration, mut attempt: impl FnMut() -> Result<T, E>) -> Result<T, E> {
     let deadline = Instant::now() + timeout;
     loop {
         match attempt() {
-            Ok(value) => return value,
-            Err(e) if Instant::now() >= deadline => panic!("{}", refused(e)),
-            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) if Instant::now() < deadline => {
+                drop(e);
+                std::thread::sleep(RETRY);
+            }
+            last => return last,
         }
     }
+}
+
+/// [`tried`] for an `attempt` that awaits.
+pub async fn tried_async<T, E>(
+    timeout: Duration,
+    mut attempt: impl AsyncFnMut() -> Result<T, E>,
+) -> Result<T, E> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match attempt().await {
+            Err(e) if Instant::now() < deadline => {
+                drop(e);
+                tokio::time::sleep(RETRY).await;
+            }
+            last => return last,
+        }
+    }
+}
+
+/// Try `attempt` every 50ms until it succeeds or `timeout` passes;
+/// then the test fails with what `refused` makes of the last error.
+pub fn until<T, E>(
+    timeout: Duration,
+    refused: impl Fn(E) -> String,
+    attempt: impl FnMut() -> Result<T, E>,
+) -> T {
+    tried(timeout, attempt).unwrap_or_else(|e| panic!("{}", refused(e)))
+}
+
+/// [`until`] for an `attempt` that awaits.
+pub async fn until_async<T, E>(
+    timeout: Duration,
+    refused: impl Fn(E) -> String,
+    attempt: impl AsyncFnMut() -> Result<T, E>,
+) -> T {
+    tried_async(timeout, attempt)
+        .await
+        .unwrap_or_else(|e| panic!("{}", refused(e)))
 }
 
 /// Ask `next` every 5ms until it gives something or `timeout` passes.
@@ -100,6 +139,39 @@ mod tests {
             || Err::<(), _>(std::io::Error::other("refused")),
         );
     }
+    #[test]
+    fn tried_gives_the_first_success_or_the_last_refusal() {
+        let mut asked = 0;
+        let got = tried(Duration::from_secs(1), || {
+            asked += 1;
+            if asked == 3 { Ok(asked) } else { Err(asked) }
+        });
+        assert_eq!(got, Ok(3));
+        let mut asked = 0;
+        let got = tried(Duration::from_millis(120), || {
+            asked += 1;
+            Err::<(), _>(asked)
+        });
+        assert_eq!(got, Err(asked));
+        assert!(asked >= 2, "asked {asked} times in 120ms");
+    }
+
+    #[tokio::test]
+    async fn tried_async_gives_the_first_success_or_the_last_refusal() {
+        let mut asked = 0;
+        let got = tried_async(Duration::from_secs(1), async || {
+            asked += 1;
+            if asked == 3 { Ok(asked) } else { Err(asked) }
+        })
+        .await;
+        assert_eq!(got, Ok(3));
+        let got = tried_async(Duration::from_millis(120), async || {
+            Err::<(), _>("still no")
+        })
+        .await;
+        assert_eq!(got, Err("still no"));
+    }
+
     #[test]
     fn polled_gives_what_arrives_within_the_time_and_nothing_after_it() {
         let mut asked = 0;

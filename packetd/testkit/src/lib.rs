@@ -31,6 +31,8 @@ pub mod wait;
 
 pub use logs::{LogDir, log_dir, socket_at};
 pub use ports::free_ports;
-pub use process::{ChildGuard, plain, spawn, tail, write_file};
+pub use process::{ChildGuard, log_says, plain, spawn, tail, write_file};
 pub use telnet::{Telnet, strip_telnet};
-pub use wait::{connect, polled, wait_for_port, wait_for_socket};
+pub use wait::{
+    connect, polled, tried, tried_async, until, until_async, wait_for_port, wait_for_socket,
+};

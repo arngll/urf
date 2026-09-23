@@ -9,10 +9,10 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), datagrams.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod support;
-use support::{bins, free_ports, log_dir, plain, spawn, tail, wait_for_port, write_file};
+use support::{bins, free_ports, log_dir, log_says, plain, spawn, tail, wait_for_port, write_file};
 
 /// A ukza station on the ether's 2m channel that answers ARNGLL within
 /// a second and gives up after two more tries.
@@ -51,21 +51,6 @@ port "vhf" {{
 }}
 "#
     )
-}
-
-/// Wait until `log` has a line with `text` in it, for `for_at_most`.
-fn wait_for_line(log: &Path, text: &str, for_at_most: Duration) -> bool {
-    let deadline = Instant::now() + for_at_most;
-    while Instant::now() < deadline {
-        if std::fs::read_to_string(log)
-            .unwrap_or_default()
-            .contains(text)
-        {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    false
 }
 
 #[test]
@@ -124,7 +109,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
         &recv_log,
     );
     assert!(
-        wait_for_line(&recv_log, "listening for", Duration::from_secs(5)),
+        log_says(&recv_log, "listening for", Duration::from_secs(5)),
         "A's receiver never started: {}",
         tail(&recv_log)
     );
@@ -153,7 +138,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
     // It reached A's receiver as sent, and B's node was answered on
     // the first try.
     assert!(
-        wait_for_line(
+        log_says(
             &recv_log,
             "ARNGLL VK2DOT > N7LEM on port vhf: hello from B",
             Duration::from_secs(5)
@@ -194,7 +179,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
         tail(&dir.join("c.log"))
     );
     assert!(
-        wait_for_line(
+        log_says(
             &recv_log,
             "ARNGLL VK2DOT > N7LEM via VK3XX outbound on port vhf: hello via C",
             Duration::from_secs(5)
@@ -271,7 +256,7 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
         &recv_log,
     );
     assert!(
-        wait_for_line(&recv_log, "listening for", Duration::from_secs(5)),
+        log_says(&recv_log, "listening for", Duration::from_secs(5)),
         "A's receiver never started: {}",
         tail(&recv_log)
     );
@@ -301,7 +286,7 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
         tail(&dir.join("b.log"))
     );
     assert!(
-        wait_for_line(
+        log_says(
             &recv_log,
             "ARNGLL VK2DOT > N7LEM on port vhf: sealed by B",
             Duration::from_secs(5)

@@ -13,8 +13,8 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    bins, client_at, free_ports, greet_and_wait, listening, listening_backlog, log_dir, plain,
-    serve_circuit, spawn, station, tail, wait_for_port, write_file,
+    bins, client_at, free_ports, greet_and_wait, listening, listening_backlog, log_dir, log_says,
+    plain, serve_circuit, spawn, station, tail, until, wait_for_port, write_file,
 };
 
 /// A ROSE call placed at `sessions` to `dst` for `user`, calling
@@ -130,10 +130,11 @@ impl Three {
     /// write it: a line that follows an event is not on disk the
     /// instant the event is.
     fn log_says(&self, name: &str, line: &str) -> bool {
-        testkit::wait::polled(Duration::from_secs(5), || {
-            self.log(name).contains(line).then_some(())
-        })
-        .is_some()
+        log_says(
+            &self.dir.join(format!("{name}.log")),
+            line,
+            Duration::from_secs(5),
+        )
     }
 
     fn logs(&self) -> String {
@@ -147,15 +148,15 @@ impl Three {
 
     /// Wait until `name`'s log says `text`.
     fn wait_for_log(&self, name: &str, text: &str, what: &str) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        while !self.log(name).contains(text) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "{what}:\n{}",
-                self.logs()
-            );
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        assert!(
+            log_says(
+                &self.dir.join(format!("{name}.log")),
+                text,
+                Duration::from_secs(20)
+            ),
+            "{what}:\n{}",
+            self.logs()
+        );
     }
 
     /// `call` from A over ROSE to `dst`, calling VK3XX-9 there for
@@ -497,15 +498,15 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
     );
     // The pairing ends when C's CLEAR CONFIRMATION crosses B, which
     // is after the caller has gone.
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !b_log().contains("ROSE: switched call over") {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "B did not end the pairing when the call cleared:\n{}",
-            logs()
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    assert!(
+        log_says(
+            &dir.join("b.log"),
+            "ROSE: switched call over",
+            Duration::from_secs(10)
+        ),
+        "B did not end the pairing when the call cleared:\n{}",
+        logs()
+    );
     let c_log = plain(&std::fs::read_to_string(dir.join("c.log")).unwrap());
     assert!(
         c_log.contains("ROSE: call taken") && c_log.contains("called_call=VK3XX-9"),
@@ -598,11 +599,11 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
         )
     };
     let wait_for_log = |name: &str, text: &str, what: &str| {
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        while !log_of(name).contains(text) {
-            assert!(std::time::Instant::now() < deadline, "{what}:\n{}", logs());
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        assert!(
+            log_says(&dir.join(name), text, Duration::from_secs(20)),
+            "{what}:\n{}",
+            logs()
+        );
     };
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -655,18 +656,11 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
         "A was told the call failed somewhere other than B:\n{}",
         logs()
     );
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    let status = loop {
-        if let Some(status) = caller.try_wait().expect("wait for call") {
-            break status;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the caller was not told the call ended:\n{}",
-            logs()
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    };
+    let status = until(
+        Duration::from_secs(20),
+        |()| format!("the caller was not told the call ended:\n{}", logs()),
+        || caller.try_wait().expect("wait for call").ok_or(()),
+    );
     let output = caller.wait_with_output().expect("the caller's output");
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
@@ -814,19 +808,14 @@ fn every_clear_reaches_the_neighbor_when_many_calls_let_go_at_once() {
     });
     drop(held);
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    loop {
-        let closed = three.log("c").matches("ROSE: call closed").count();
-        if closed == 50 {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "C saw only {closed} of 50 calls end:\n{}",
-            three.logs()
-        );
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    until(
+        Duration::from_secs(30),
+        |closed| format!("C saw only {closed} of 50 calls end:\n{}", three.logs()),
+        || {
+            let closed = three.log("c").matches("ROSE: call closed").count();
+            (closed == 50).then_some(()).ok_or(closed)
+        },
+    );
     assert!(
         !three.log("b").contains("link queue full"),
         "B dropped what waited for its link to C:\n{}",

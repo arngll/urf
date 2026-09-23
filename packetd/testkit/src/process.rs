@@ -266,6 +266,18 @@ pub fn tail(log: &Path) -> String {
     last_lines(&std::fs::read_to_string(log).unwrap_or_default())
 }
 
+/// Whether `log` says `text` within `timeout`, read without its
+/// color codes: a line that follows an event is not on disk the
+/// instant the event is.
+pub fn log_says(log: &Path, text: &str, timeout: Duration) -> bool {
+    crate::wait::polled(timeout, || {
+        plain(&std::fs::read_to_string(log).unwrap_or_default())
+            .contains(text)
+            .then_some(())
+    })
+    .is_some()
+}
+
 /// A log's text without the color codes the daemon writes.
 pub fn plain(text: &str) -> String {
     anstream::adapter::strip_str(text).to_string()

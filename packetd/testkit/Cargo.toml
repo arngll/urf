@@ -11,3 +11,4 @@ description = "What the live tests of ukza, usrv and noded share: guarded proces
 tempfile.workspace = true
 rustix = { version = "1", features = ["fs", "process"] }
 anstream = { version = "1", default-features = false }
+tokio = { version = "1", features = ["time"] }

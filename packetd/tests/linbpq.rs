@@ -18,13 +18,13 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod support;
 use support::{
     Node, bins, bpq_config, free_ports, greet_and_wait, linbpq_bin, listening, log_dir,
-    netrom_listen, plain, say_and_hang_up, serve_netrom, spawn, station, tail, unnumbered,
-    wait_for_port, watch, write_file,
+    netrom_listen, plain, say_and_hang_up, serve_netrom, spawn, station, tail, unnumbered, until,
+    until_async, wait_for_port, watch, write_file,
 };
 
 /// A ukza station whose radio is UDP.
@@ -749,19 +749,24 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
     // Each broadcasts NODES on the link between them, and each must
     // read the other's: ukza every second, LinBPQ every minute.
     let mut node = Node::login(pair.telnet);
-    let deadline = Instant::now() + Duration::from_secs(180);
-    let heard = loop {
-        let heard = node.ask("NODES", Duration::from_secs(2));
-        if heard.contains("NODEA") || heard.contains("N7LEM") {
-            break heard;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "LinBPQ never learned ukza's node: {heard}\nlinbpq:\n{}\nukza:\n{}",
-            tail(&pair.dir.join("linbpq.log")),
-            tail(&pair.dir.join("ukza.log"))
-        );
-    };
+    let heard = until(
+        Duration::from_secs(180),
+        |heard| {
+            format!(
+                "LinBPQ never learned ukza's node: {heard}\nlinbpq:\n{}\nukza:\n{}",
+                tail(&pair.dir.join("linbpq.log")),
+                tail(&pair.dir.join("ukza.log"))
+            )
+        },
+        || {
+            let heard = node.ask("NODES", Duration::from_secs(2));
+            if heard.contains("NODEA") || heard.contains("N7LEM") {
+                Ok(heard)
+            } else {
+                Err(heard)
+            }
+        },
+    );
     assert!(
         heard.contains("NODEA"),
         "LinBPQ learned the station but not its alias: {heard}"
@@ -773,28 +778,30 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
     // here is that a circuit crosses.
     runtime.block_on(async {
         let mut client = support::client_at(&pair.sessions).await;
-        let deadline = Instant::now() + Duration::from_secs(180);
-        loop {
-            let routes = client
-                .routes(usession::RoutesRequest {})
-                .await
-                .unwrap()
-                .into_inner();
-            if routes
-                .destinations
-                .iter()
-                .any(|d| d.station == Some(station("G8BPQ-3")))
-            {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "ukza never learned LinBPQ's node: {routes:?}\nlinbpq:\n{}\nukza:\n{}",
-                tail(&pair.dir.join("linbpq.log")),
-                tail(&pair.dir.join("ukza.log"))
-            );
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
+        until_async(
+            Duration::from_secs(180),
+            |routes| {
+                format!(
+                    "ukza never learned LinBPQ's node: {routes:?}\nlinbpq:\n{}\nukza:\n{}",
+                    tail(&pair.dir.join("linbpq.log")),
+                    tail(&pair.dir.join("ukza.log"))
+                )
+            },
+            async || {
+                let routes = client
+                    .routes(usession::RoutesRequest {})
+                    .await
+                    .unwrap()
+                    .into_inner();
+                routes
+                    .destinations
+                    .iter()
+                    .any(|d| d.station == Some(station("G8BPQ-3")))
+                    .then_some(())
+                    .ok_or(routes)
+            },
+        )
+        .await;
     });
 
     // A NET/ROM circuit from ukza to LinBPQ's node, which greets it
@@ -1021,19 +1028,24 @@ fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_ukza() {
 
     // LinBPQ must learn ukza's node before it can be asked for it.
     let mut node = Node::login(pair.telnet);
-    let deadline = Instant::now() + Duration::from_secs(180);
-    loop {
-        let heard = node.ask("NODES", Duration::from_secs(2));
-        if heard.contains("NODEA") {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "LinBPQ never learned ukza's node: {heard}\nlinbpq:\n{}\nukza:\n{}",
-            tail(&pair.dir.join("linbpq.log")),
-            tail(&pair.dir.join("ukza.log"))
-        );
-    }
+    until(
+        Duration::from_secs(180),
+        |heard| {
+            format!(
+                "LinBPQ never learned ukza's node: {heard}\nlinbpq:\n{}\nukza:\n{}",
+                tail(&pair.dir.join("linbpq.log")),
+                tail(&pair.dir.join("ukza.log"))
+            )
+        },
+        || {
+            let heard = node.ask("NODES", Duration::from_secs(2));
+            if heard.contains("NODEA") {
+                Ok(())
+            } else {
+                Err(heard)
+            }
+        },
+    );
 
     // The operator connects to the alias, and the greeting comes back
     // up the circuit to the telnet session.
@@ -1155,19 +1167,24 @@ fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
 
     // LinBPQ must learn ukza's node before it can be asked for it.
     let mut node = Node::login(pair.telnet);
-    let deadline = Instant::now() + Duration::from_secs(180);
-    loop {
-        let heard = node.ask("NODES", Duration::from_secs(2));
-        if heard.contains("NODEA") {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "LinBPQ never learned ukza's node: {heard}\nlinbpq:\n{}\nukza:\n{}",
-            tail(&pair.dir.join("linbpq.log")),
-            tail(&pair.dir.join("ukza.log"))
-        );
-    }
+    until(
+        Duration::from_secs(180),
+        |heard| {
+            format!(
+                "LinBPQ never learned ukza's node: {heard}\nlinbpq:\n{}\nukza:\n{}",
+                tail(&pair.dir.join("linbpq.log")),
+                tail(&pair.dir.join("ukza.log"))
+            )
+        },
+        || {
+            let heard = node.ask("NODES", Duration::from_secs(2));
+            if heard.contains("NODEA") {
+                Ok(())
+            } else {
+                Err(heard)
+            }
+        },
+    );
 
     let answer = node.ask("C NTTY@NODEA", Duration::from_secs(60));
     assert!(

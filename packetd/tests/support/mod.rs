@@ -17,8 +17,8 @@ use usession::sessions_client::SessionsClient;
 pub use ukza::dial;
 
 pub use testkit::{
-    ChildGuard, LogDir, free_ports, log_dir, plain, socket_at, spawn, tail, wait_for_port,
-    wait_for_socket, write_file,
+    ChildGuard, LogDir, free_ports, log_dir, log_says, plain, socket_at, spawn, tail, tried,
+    tried_async, until, until_async, wait_for_port, wait_for_socket, write_file,
 };
 
 /// The frames one station saw, in the order they went by.

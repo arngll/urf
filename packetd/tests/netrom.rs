@@ -20,12 +20,12 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), router.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod support;
 use support::{
     ChildGuard, LogDir, bins, client_at, free_ports, listening, log_dir, netrom_listen,
-    say_and_hang_up, serve_netrom, spawn, station, tail, wait_for_port, write_file,
+    say_and_hang_up, serve_netrom, spawn, station, tail, until_async, wait_for_port, write_file,
 };
 
 /// A ukza station that does NET/ROM on the given ports, with NODES
@@ -140,26 +140,24 @@ fn nodes() -> Nodes {
     // B learns N7LEM from A's NODES within a few intervals.
     runtime.block_on(async {
         let mut on_b = client_at(&b_sessions).await;
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let routes = on_b
-                .routes(usession::RoutesRequest {})
-                .await
-                .unwrap()
-                .into_inner();
-            if routes
-                .destinations
-                .iter()
-                .any(|d| d.station == Some(station("N7LEM")))
-            {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "B never learned N7LEM: {routes:?}"
-            );
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
+        until_async(
+            Duration::from_secs(20),
+            |routes| format!("B never learned N7LEM: {routes:?}"),
+            async || {
+                let routes = on_b
+                    .routes(usession::RoutesRequest {})
+                    .await
+                    .unwrap()
+                    .into_inner();
+                routes
+                    .destinations
+                    .iter()
+                    .any(|d| d.station == Some(station("N7LEM")))
+                    .then_some(())
+                    .ok_or(routes)
+            },
+        )
+        .await;
     });
     Nodes {
         dir,
@@ -373,27 +371,29 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
     // C learns N7LEM, with its alias, through VK2DOT on C's only port.
     runtime.block_on(async {
         let mut on_c = client_at(&c_sessions).await;
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let to_a = loop {
-            let routes = on_c
-                .routes(usession::RoutesRequest {})
-                .await
-                .unwrap()
-                .into_inner();
-            if let Some(d) = routes
-                .destinations
-                .iter()
-                .find(|d| d.station == Some(station("N7LEM")))
-            {
-                break d.clone();
-            }
-            assert!(
-                Instant::now() < deadline,
-                "C never learned N7LEM two hops away: {routes:?}\n{}",
-                logs()
-            );
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        };
+        let to_a = until_async(
+            Duration::from_secs(30),
+            |routes| {
+                format!(
+                    "C never learned N7LEM two hops away: {routes:?}\n{}",
+                    logs()
+                )
+            },
+            async || {
+                let routes = on_c
+                    .routes(usession::RoutesRequest {})
+                    .await
+                    .unwrap()
+                    .into_inner();
+                let found = routes
+                    .destinations
+                    .iter()
+                    .find(|d| d.station == Some(station("N7LEM")))
+                    .cloned();
+                found.ok_or(routes)
+            },
+        )
+        .await;
         assert_eq!(to_a.neighbor, Some(station("VK2DOT")));
         assert_eq!(to_a.port, "uhf", "C reaches its neighbor on its own port");
         assert_eq!(

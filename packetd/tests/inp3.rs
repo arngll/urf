@@ -18,7 +18,7 @@ use tokio_stream::StreamExt;
 mod support;
 use support::{
     bins, client_at, free_ports, listening, log_dir, netrom_listen, spawn, station, tail,
-    wait_for_port, write_file,
+    until_async, wait_for_port, write_file,
 };
 
 /// A station on the ether that does INP3, with timers a test can wait
@@ -193,80 +193,74 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     // hops and the summed time say, which is less than a one-hop route.
     runtime.block_on(async {
         let mut on_c = client_at(&c_sessions).await;
-        let deadline = Instant::now() + learn_deadline();
-        loop {
-            let routes = on_c
-                .routes(usession::RoutesRequest {})
-                .await
-                .unwrap()
-                .into_inner();
-            // A NET/ROM NODES broadcast teaches these routes too, and
-            // names their aliases as INP3 does, so the wait is for the
-            // routes INP3 taught: only those say how many hops away
-            // the destination is.
-            let to_a: Vec<_> = routes
-                .destinations
-                .iter()
-                .filter(|d| {
+        // A NET/ROM NODES broadcast teaches these routes too, and
+        // names their aliases as INP3 does, so the wait is for the
+        // routes INP3 taught: only those say how many hops away the
+        // destination is.
+        let (a, b) = until_async(
+            learn_deadline(),
+            |routes| format!("C never learned N7LEM over INP3: {routes:?}\n{}", logs()),
+            async || {
+                let routes = on_c
+                    .routes(usession::RoutesRequest {})
+                    .await
+                    .unwrap()
+                    .into_inner();
+                let to_a = routes.destinations.iter().find(|d| {
                     d.station == Some(station("N7LEM"))
                         && d.alias.as_ref().map(|x| x.alias.as_str()) == Some("NODEA")
-                })
-                .collect();
-            let to_b: Vec<_> = routes
-                .destinations
-                .iter()
-                .filter(|d| d.station == Some(station("VK2DOT")))
-                .collect();
-            if let (Some(a), Some(b)) = (to_a.first(), to_b.first())
-                && a.hops.is_some()
-                && b.hops.is_some()
-            {
-                assert_eq!(a.neighbor, Some(station("VK2DOT")));
-                assert_eq!(a.port, "uhf", "C reaches its neighbor on its own port");
-                assert!(
-                    a.quality < b.quality,
-                    "two hops are worth less than one: {a:?} vs {b:?}"
-                );
-                assert_eq!((a.hops, b.hops), (Some(2), Some(1)));
-                assert!(
-                    a.rtt_ms > b.rtt_ms && b.rtt_ms > Some(0),
-                    "two hops take longer than one: {a:?} vs {b:?}"
-                );
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "C never learned N7LEM over INP3: {routes:?}\n{}",
-                logs()
-            );
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
+                });
+                let to_b = routes
+                    .destinations
+                    .iter()
+                    .find(|d| d.station == Some(station("VK2DOT")));
+                match (to_a, to_b) {
+                    (Some(a), Some(b)) if a.hops.is_some() && b.hops.is_some() => {
+                        Ok((a.clone(), b.clone()))
+                    }
+                    _ => Err(routes),
+                }
+            },
+        )
+        .await;
+        assert_eq!(a.neighbor, Some(station("VK2DOT")));
+        assert_eq!(a.port, "uhf", "C reaches its neighbor on its own port");
+        assert!(
+            a.quality < b.quality,
+            "two hops are worth less than one: {a:?} vs {b:?}"
+        );
+        assert_eq!((a.hops, b.hops), (Some(2), Some(1)));
+        assert!(
+            a.rtt_ms > b.rtt_ms && b.rtt_ms > Some(0),
+            "two hops take longer than one: {a:?} vs {b:?}"
+        );
     });
 
     // A has learned C the same way before C calls, so that both ends
     // report the circuit as INP3's: each reports its own route's word.
     runtime.block_on(async {
         let mut on_a = client_at(&a_sessions).await;
-        let deadline = Instant::now() + learn_deadline();
-        loop {
-            let routes = on_a
-                .routes(usession::RoutesRequest {})
-                .await
-                .unwrap()
-                .into_inner();
-            if routes.destinations.iter().any(|d| {
-                d.station == Some(station("VK3XX"))
-                    && d.alias.as_ref().map(|x| x.alias.as_str()) == Some("NODEC")
-            }) {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "A never learned VK3XX: {routes:?}\n{}",
-                logs()
-            );
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
+        until_async(
+            learn_deadline(),
+            |routes| format!("A never learned VK3XX: {routes:?}\n{}", logs()),
+            async || {
+                let routes = on_a
+                    .routes(usession::RoutesRequest {})
+                    .await
+                    .unwrap()
+                    .into_inner();
+                routes
+                    .destinations
+                    .iter()
+                    .any(|d| {
+                        d.station == Some(station("VK3XX"))
+                            && d.alias.as_ref().map(|x| x.alias.as_str()) == Some("NODEC")
+                    })
+                    .then_some(())
+                    .ok_or(routes)
+            },
+        )
+        .await;
     });
 
     // A serves N7LEM; C calls it, and the circuit is INP3's.
