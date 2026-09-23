@@ -46,41 +46,67 @@ pub(crate) fn factory(
     services: &ServiceHandles,
     auth: &crate::apps::auth::AuthService,
 ) -> AppModeFactory {
-    let station = station.clone();
-    let engine = engine.clone();
-    let mheard = stores.mheard.clone();
-    let wp = stores.wp.clone();
-    let hadr = stores.hadr.clone();
-    let forward = services.forward.clone();
-    let aprs = services.aprs.clone();
-    let mail_configured = services.bbs_config.is_some();
-    let chat_configured = services.chat.is_some();
-    let convers_configured = services.convers.is_some();
-    let auth = auth.clone();
-
+    let wired = Wired {
+        station: station.clone(),
+        engine: engine.clone(),
+        mheard: stores.mheard.clone(),
+        wp: stores.wp.clone(),
+        hadr: stores.hadr.clone(),
+        forward: services.forward.clone(),
+        aprs: services.aprs.clone(),
+        mail_configured: services.bbs_config.is_some(),
+        chat_configured: services.chat.is_some(),
+        convers_configured: services.convers.is_some(),
+        auth: auth.clone(),
+    };
     Box::new(move |_state| -> AppModeFuture {
+        let ui = wired.ui();
+        Box::pin(async move { Some(Box::new(LineMode::new(ui)) as Box<dyn Mode>) })
+    })
+}
+
+#[derive(Clone)]
+struct Wired {
+    station: StationView,
+    engine: EngineHandles,
+    mheard: crate::store::mheard::Handle,
+    wp: crate::store::wp::Handle,
+    hadr: crate::store::hadr::Handle,
+    forward: Option<crate::core::services::forward::ForwardHandle>,
+    aprs: Option<uaprsd::client::Client>,
+    mail_configured: bool,
+    chat_configured: bool,
+    convers_configured: bool,
+    auth: crate::apps::auth::AuthService,
+}
+
+impl Wired {
+    fn stack(&self) -> CommandStack {
         let node = DefinitionsParser::<NodeCommands>::new(
             node_commands::definitions().clone(),
             NodeHandles {
-                connector: engine.connector.clone(),
-                my_id: station.my_id.clone(),
-                my_alias: station.my_alias.clone(),
-                config: station.config,
-                monitor_log: station.monitor_log.clone(),
-                started_at: station.started_at,
-                sessions: engine.sessions.view(),
-                mheard: mheard.clone(),
+                connector: self.engine.connector.clone(),
+                my_id: self.station.my_id.clone(),
+                my_alias: self.station.my_alias.clone(),
+                config: self.station.config,
+                monitor_log: self.station.monitor_log.clone(),
+                started_at: self.station.started_at,
+                sessions: self.engine.sessions.view(),
+                mheard: self.mheard.clone(),
             },
         )
         .expect("node.kdl binds NodeCommands");
         let station_tables = DefinitionsParser::<StationCommands>::new(
             station_commands::definitions().clone(),
-            StationHandles { connector: engine.connector.clone(), mheard: mheard.clone() },
+            StationHandles {
+                connector: self.engine.connector.clone(),
+                mheard: self.mheard.clone(),
+            },
         )
         .expect("station.kdl binds StationCommands");
         let wp = DefinitionsParser::<WpCommands>::new(
             service_commands::wp_definitions().clone(),
-            WpHandles { wp: wp.clone() },
+            WpHandles { wp: self.wp.clone() },
         )
         .expect("wp.kdl binds WpCommands");
         let cms =
@@ -89,8 +115,7 @@ pub(crate) fn factory(
 
         let mut parsers: Vec<Box<dyn CommandParser>> =
             vec![Box::new(station_tables), Box::new(wp), Box::new(cms)];
-
-        if mail_configured {
+        if self.mail_configured {
             parsers.push(Box::new(
                 DefinitionsParser::<MailCommands>::new(
                     service_commands::mail_definitions().clone(),
@@ -99,7 +124,7 @@ pub(crate) fn factory(
                 .expect("mail.kdl binds MailCommands"),
             ));
         }
-        if chat_configured {
+        if self.chat_configured {
             parsers.push(Box::new(
                 DefinitionsParser::<ChatCommands>::new(
                     service_commands::chat_definitions().clone(),
@@ -108,7 +133,7 @@ pub(crate) fn factory(
                 .expect("chat.kdl binds ChatCommands"),
             ));
         }
-        if convers_configured {
+        if self.convers_configured {
             parsers.push(Box::new(
                 DefinitionsParser::<ConversCommands>::new(
                     service_commands::convers_definitions().clone(),
@@ -117,38 +142,39 @@ pub(crate) fn factory(
                 .expect("convers.kdl binds ConversCommands"),
             ));
         }
-        if let Some(ref aprs) = aprs {
+        if let Some(aprs) = &self.aprs {
             parsers.push(Box::new(
                 DefinitionsParser::<AprsCommands>::new(
                     service_commands::aprs_definitions().clone(),
                     service_commands::AprsHandles {
                         aprs: aprs.clone(),
-                        position: station.config.station.position,
+                        position: self.station.config.station.position,
                     },
                 )
                 .expect("aprs.kdl binds AprsCommands"),
             ));
         }
-
         parsers.push(Box::new(node));
+        CommandStack::new(parsers)
+    }
 
-        let ui = TextUi::new(
-            auth.clone(),
+    fn ui(&self) -> TextUi {
+        TextUi::new(
+            self.auth.clone(),
             SysopHandles {
-                config: station.config,
-                sessions: engine.sessions.view(),
-                hadr: hadr.clone(),
-                monitor_tx: engine.monitor_tx.clone(),
-                forward: forward.clone(),
-                capture: engine.capture.clone(),
+                config: self.station.config,
+                sessions: self.engine.sessions.view(),
+                hadr: self.hadr.clone(),
+                monitor_tx: self.engine.monitor_tx.clone(),
+                forward: self.forward.clone(),
+                capture: self.engine.capture.clone(),
             },
-            CommandStack::new(parsers),
-            Some(station.config.station.ctext.clone()).filter(|text| !text.is_empty()),
-            engine.monitor_tx.clone(),
-            engine.connector.clone(),
-        );
-        Box::pin(async move { Some(Box::new(LineMode::new(ui)) as Box<dyn Mode>) })
-    })
+            self.stack(),
+            Some(self.station.config.station.ctext.clone()).filter(|text| !text.is_empty()),
+            self.engine.monitor_tx.clone(),
+            self.engine.connector.clone(),
+        )
+    }
 }
 
 // ── Tests ────────────────────────────────────────────────────────

@@ -502,6 +502,18 @@ fn read_call(
         }
         next += 1;
     }
+    settled(verb, params, quals, given, next, defined)
+}
+
+fn settled(
+    verb: Command,
+    mut params: Vec<Arg>,
+    mut quals: BTreeMap<String, Arg>,
+    given: Vec<String>,
+    next: usize,
+    defined: &dyn Defined,
+) -> Result<Form, Diagnostic> {
+    let usage = || Diagnostic::Usage(verb.usage());
     for param in &verb.params[next.min(verb.params.len())..] {
         match &param.default {
             Some(d) => {
