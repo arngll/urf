@@ -4,6 +4,13 @@
 //! with the way back from a timer to its deadline, so one can be
 //! stopped or moved.  The router and ROSE each had a wheel of their
 //! own (ukza-1nl.19).
+//!
+//! The link thread keeps its four in [`Deadlines`](crate::deadlines)
+//! instead: a fixed set, a fixed order for two due at once, and a
+//! pause that holds a due timer, none of which this store, ordered by
+//! when each timer was set, has.  Neither is `tokio_util`'s
+//! `DelayQueue`, since the threads that run them are synchronous
+//! loops (ukza-ctw.4.4).
 
 use std::collections::BTreeMap;
 use std::time::Instant;

@@ -9,6 +9,12 @@
 //! `Start(T1)` issued while T1 ran -- as sending a DISC with frames
 //! outstanding does -- left the old deadline in place to fire a
 //! spurious T1 first (ukza-1nl.2).
+//!
+//! [`Timers`](crate::timers) keeps the router's and ROSE's: any
+//! number of them, two due at once fired in the order they were set.
+//! The link's are these four, with the pause (`shift`, `held`) and
+//! the order of [`TIMERS`] for a tie, so the two stores stay two
+//! (ukza-ctw.4.4).
 
 use std::time::{Duration, Instant};
 
