@@ -6,11 +6,13 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::types::wp;
+use crate::types::{config, message, station, wp};
 
 pub(crate) const PROMOTE_THRESHOLD: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 const BROADCAST_LIMIT: usize = 100_000;
+/// How far back a broadcast reaches: a record that changed longer ago is left out.
+pub(crate) const BROADCAST_AGE: SignedDuration = SignedDuration::from_hours(5 * 24);
 
 struct Copies<'a> {
     stated: &'a mut String,
@@ -129,7 +131,7 @@ fn broadcast_line(record: &wp::Record) -> String {
     )
 }
 
-pub fn create_broadcast<'a>(
+pub(crate) fn create_broadcast<'a>(
     records: impl Iterator<Item = &'a wp::Record>,
     max_age: SignedDuration,
     now: Timestamp,
@@ -148,6 +150,26 @@ pub fn create_broadcast<'a>(
         }
     }
     (!body.is_empty()).then_some(body)
+}
+
+/// The bulletin that takes a broadcast to one address.
+pub(crate) fn broadcast_message(
+    from: &station::Id,
+    to: &config::WpAddress,
+    body: &str,
+    now: Timestamp,
+) -> (message::Header, String) {
+    let header = message::Header {
+        msg_type: message::Type::Bulletin,
+        from: from.to_string().into(),
+        to: to.to.clone(),
+        at: to.at.clone(),
+        subject: "WP Update".into(),
+        body_length: body.len(),
+        created: now,
+        ..Default::default()
+    };
+    (header, body.to_owned())
 }
 
 #[cfg(test)]
@@ -398,5 +420,28 @@ mod tests {
                 .unwrap(),
             "On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n"
         );
+    }
+    #[test]
+    fn a_broadcast_is_a_bulletin_titled_wp_update() {
+        let to: crate::types::config::WpAddress = "WP@W1AW".parse().unwrap();
+        let from = station::Id::parse("N7LEM").unwrap();
+        let body = "On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n".to_owned();
+
+        let (header, text) = broadcast_message(&from, &to, &body, ts(1000));
+
+        assert_eq!(
+            header,
+            message::Header {
+                msg_type: message::Type::Bulletin,
+                from: "N7LEM".into(),
+                to: "WP".into(),
+                at: message::At::new("W1AW"),
+                subject: "WP Update".into(),
+                body_length: body.len(),
+                created: ts(1000),
+                ..Default::default()
+            }
+        );
+        assert_eq!(text, body);
     }
 }

@@ -60,7 +60,7 @@ written back, whatever the answer, since a refused update is still a
 sighting; housekeeping, once a minute while mail is configured, walks
 the records with `promote_if_stable`; a home BBS asked of the store is
 what we stand by, else what we last heard; and a broadcast is
-`create_broadcast` over every record.  Nothing yet addresses and sends
-the broadcast, or clears the changed flags after: that needs a
-destination and an interval the configuration does not name, and is
-usrv-6so's open bead for it.
+`create_broadcast` over every record.  Housekeeping sends it, as BPQ
+does: each address `services.bbs.wp_broadcast_to` names gets a bulletin
+titled `WP Update` from this station saying what changed in the last
+five days, and the changed flags are cleared once it is written.

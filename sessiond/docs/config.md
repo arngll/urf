@@ -332,6 +332,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.operator` | station ID | none | Where `O` reaches a person: the address the talk service answers at. |
 | `services.bbs.otp_keyphrase` | string | none | The one-time-password keyphrase for sysop login over radio. |
 | `services.bbs.wp_enabled` | bool | `#false` | Take part in the white pages. |
+| `services.bbs.wp_broadcast_to` | `"TO@BBS"`, repeats | none | Where the white pages broadcast goes: a bulletin titled `WP Update` to each address at every housekeeping run, saying what changed in the last five days. |
 | `services.bbs.srp` | bool | `#false` | Offer SRP authentication to callers. |
 | `services.bbs.personal_lifetime_days` | integer | `30` | How long a personal message is kept. |
 | `services.bbs.bulletin_lifetime_days` | integer | `30` | How long a bulletin is kept. |

@@ -352,6 +352,7 @@ fn spawn_engines(
             maint_interval,
             connector: connector.clone(),
             my_id: my_id.clone(),
+            wp_broadcast_to: sc.mail().map(|mail| mail.wp_broadcast_to.clone()).unwrap_or_default(),
         },
         cancel.child_token(),
     );

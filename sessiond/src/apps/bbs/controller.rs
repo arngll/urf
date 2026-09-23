@@ -751,6 +751,7 @@ pub(crate) mod tests_support {
                 maint_interval: None,
                 connector: std::sync::Arc::new(crate::core::transport::Unattached),
                 my_id: crate::types::station::Id::try_from("N7LEM").unwrap(),
+                wp_broadcast_to: Vec::new(),
             },
             tokio_util::sync::CancellationToken::new(),
         )

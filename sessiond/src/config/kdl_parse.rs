@@ -458,6 +458,15 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
         cfg.data_dir = dir.into();
     }
     set_bool!(doc, cfg, wp_enabled);
+    cfg.wp_broadcast_to = nodes_named(doc, "wp_broadcast_to")
+        .map(|node| {
+            let value =
+                node.get(0).ok_or_else(|| invalid("wp_broadcast_to", "", "expected a value"))?;
+            let text = string_of("wp_broadcast_to", value)?;
+            text.parse()
+                .map_err(|e: config::NotAnAddress| invalid("wp_broadcast_to", &text, e.to_string()))
+        })
+        .collect::<Result<_, _>>()?;
     set_bool!(doc, cfg, srp);
     set_str!(doc, cfg, hierarchical_address);
     set_bool!(doc, cfg, four_char_continents);

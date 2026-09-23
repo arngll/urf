@@ -541,6 +541,42 @@ pub struct Listeners {
     pub ftp: Option<FtpConfig>,
 }
 
+/// Where a White Pages broadcast is sent, written `TO` or `TO@BBS`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WpAddress {
+    pub to: message::Recipient,
+    pub at: Option<message::At>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("expected TO or TO@BBS")]
+pub struct NotAnAddress;
+
+impl std::str::FromStr for WpAddress {
+    type Err = NotAnAddress;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (to, at) = match text.split_once('@') {
+            Some((to, at)) => (to, Some(message::At::new(at).ok_or(NotAnAddress)?)),
+            None => (text, None),
+        };
+        let to = to.trim();
+        if to.is_empty() || to.contains(char::is_whitespace) {
+            return Err(NotAnAddress);
+        }
+        Ok(Self { to: to.into(), at })
+    }
+}
+
+impl std::fmt::Display for WpAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.at {
+            Some(at) => write!(f, "{}@{at}", self.to),
+            None => write!(f, "{}", self.to),
+        }
+    }
+}
+
 /// BBS and mail subsystem configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailConfig {
@@ -554,6 +590,8 @@ pub struct MailConfig {
     pub otp_keyphrase: Option<String>,
     /// Enable White Pages directory.
     pub wp_enabled: bool,
+    /// Where the White Pages broadcast goes; nowhere when empty.
+    pub wp_broadcast_to: Vec<WpAddress>,
     pub lifetimes: Lifetimes,
     pub maint: Option<MaintConfig>,
     pub beacon: Option<MailBeaconConfig>,
@@ -587,6 +625,7 @@ impl Default for MailConfig {
             operator: None,
             otp_keyphrase: None,
             wp_enabled: false,
+            wp_broadcast_to: Vec::new(),
             lifetimes: Lifetimes::default(),
             maint: None,
             beacon: None,

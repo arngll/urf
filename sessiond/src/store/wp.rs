@@ -52,7 +52,7 @@ impl Handle {
     }
 
     /// Reset the changed flag on all records.
-    pub fn clear_changed(&self) -> Result<(), StoreError> {
+    pub(crate) fn clear_changed(&self) -> Result<(), StoreError> {
         self.db.call(|conn| conn.execute("UPDATE wp_records SET changed = 0", []).map(|_| ()))
     }
 
@@ -103,18 +103,13 @@ impl Handle {
         self.db.call(do_all_records)
     }
 
-    /// Return only records with the changed flag set.
-    pub fn changed_records(&self) -> Result<Vec<wp::Record>, StoreError> {
-        self.db.call(do_changed_records)
-    }
-
     /// Whether the WP subsystem is enabled.
     pub(crate) fn enabled(&self) -> bool {
         self.enabled
     }
 
     /// Generate a WP broadcast message from changed records.
-    pub fn create_wp_broadcast(
+    pub(crate) fn create_wp_broadcast(
         &self,
         max_age: SignedDuration,
         now: Timestamp,
@@ -182,13 +177,6 @@ fn do_matching(conn: &Connection, query: &Query) -> Result<Vec<wp::Record>, Stor
 
 fn do_all_records(conn: &Connection) -> Result<Vec<wp::Record>, StoreError> {
     let mut stmt = conn.prepare("SELECT * FROM wp_records ORDER BY callsign ASC")?;
-    let rows = stmt.query_map([], row_to_record)?;
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
-}
-
-fn do_changed_records(conn: &Connection) -> Result<Vec<wp::Record>, StoreError> {
-    let mut stmt =
-        conn.prepare("SELECT * FROM wp_records WHERE changed != 0 ORDER BY callsign ASC")?;
     let rows = stmt.query_map([], row_to_record)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
@@ -484,28 +472,18 @@ mod tests {
         );
     }
 
-    // ── changed_records / clear_changed ──────────────────────
+    // ── clear_changed ────────────────────────────────────────
 
     #[test]
-    fn new_records_are_changed() {
+    fn a_record_is_broadcast_until_the_changed_flags_are_cleared() {
         let store = open_store();
         store
-            .update(&call("N7LEM"), wp::Type::User, &user_info("Dan", "", "", ""), at(1000))
+            .update(&call("N7LEM"), wp::Type::User, &user_info("Dan", "W1AW", "", ""), at(1000))
             .unwrap();
-        let changed = store.changed_records().unwrap();
-        assert_eq!(changed.len(), 1);
-        assert_eq!(changed[0].callsign.as_str(), "N7LEM");
-    }
-
-    #[test]
-    fn clear_changed_resets_flag() {
-        let store = open_store();
-        store
-            .update(&call("N7LEM"), wp::Type::User, &user_info("Dan", "", "", ""), at(1000))
-            .unwrap();
+        let broadcast = || store.create_wp_broadcast(SignedDuration::MAX, at(1000)).unwrap();
+        assert_eq!(broadcast().as_deref(), Some("On 700101 N7LEM/U @ W1AW zip ? Dan ?\r\n"));
         store.clear_changed().unwrap();
-        let changed = store.changed_records().unwrap();
-        assert!(changed.is_empty());
+        assert_eq!(broadcast(), None);
     }
 
     // ── lookup_homebbs ───────────────────────────────────────

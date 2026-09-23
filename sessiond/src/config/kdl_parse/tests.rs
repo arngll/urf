@@ -1546,3 +1546,32 @@ fn the_ftp_block_is_parsed_on_its_own() {
     let doc: KdlDocument = "passive_ports 60000 60100".parse().unwrap();
     assert_eq!(parse_ftp(&doc).unwrap(), None);
 }
+
+#[test]
+fn wp_broadcast_to_names_where_the_white_pages_broadcast_goes() {
+    use crate::types::config::WpAddress;
+    use crate::types::message::At;
+
+    let config =
+        parse("services { bbs { wp_broadcast_to \"WP@W1AW\"; wp_broadcast_to \"WP\" } }").unwrap();
+
+    assert_eq!(
+        config.mail().unwrap().wp_broadcast_to,
+        [
+            WpAddress { to: "WP".into(), at: At::new("W1AW") },
+            WpAddress { to: "WP".into(), at: None }
+        ]
+    );
+}
+
+#[test]
+fn a_white_pages_address_with_a_blank_bbs_is_refused() {
+    assert_eq!(
+        value_error("services { bbs { wp_broadcast_to \"WP@\" } }"),
+        "wp_broadcast_to = \"WP@\": expected TO or TO@BBS"
+    );
+    assert_eq!(
+        value_error("services { bbs { wp_broadcast_to \"\" } }"),
+        "wp_broadcast_to = \"\": expected TO or TO@BBS"
+    );
+}

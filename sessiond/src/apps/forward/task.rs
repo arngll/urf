@@ -28,9 +28,10 @@ use std::sync::Arc;
 use crate::core::services::forward::{FORWARD_CMD_CAPACITY, ForwardCommand, ForwardHandle};
 use crate::core::transport::{Connector, Endpoint};
 use crate::mail::fbb::sid::Offer;
-use crate::mail::{Delivery, ForwardEngine, HousekeepingConfig, Rejection};
+use crate::mail::wp::logic;
+use crate::mail::{Delivery, ForwardEngine, HousekeepingConfig, HousekeepingResult, Rejection};
 use crate::store::{hadr, message as message_store, profile, wp};
-use crate::types::config::{AutofwdConfig, ForwardVia};
+use crate::types::config::{self, AutofwdConfig, ForwardVia};
 use crate::types::{message, station};
 
 /// Spawn the forward engine task.  Returns a handle for sending commands.
@@ -49,6 +50,7 @@ pub struct Setup {
     pub maint_interval: Option<Duration>,
     pub connector: Arc<dyn Connector>,
     pub my_id: station::Id,
+    pub wp_broadcast_to: Vec<config::WpAddress>,
 }
 
 pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHandle {
@@ -60,6 +62,7 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHan
         maint_interval,
         connector,
         my_id,
+        wp_broadcast_to,
     } = setup;
     let crate::apps::StoreHandles { messages, profiles, wp, hadr, mheard: _ } = stores;
     let (tx, rx) = mpsc::channel(FORWARD_CMD_CAPACITY);
@@ -77,6 +80,7 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHan
         connector,
         my_id,
         handle: handle.clone(),
+        wp_broadcast_to,
     };
     tokio::spawn(task.run(maint_interval, rx, cancel));
     handle
@@ -95,6 +99,7 @@ struct ForwardTask {
     connector: Arc<dyn Connector>,
     my_id: station::Id,
     handle: ForwardHandle,
+    wp_broadcast_to: Vec<config::WpAddress>,
 }
 
 struct Learned<'a> {
@@ -141,16 +146,12 @@ impl ForwardTask {
                 }
                 _ = async { maint_tick.as_mut().unwrap().tick().await },
                     if maint_tick.is_some() => {
-                    let result = self.engine.run_housekeeping(
-                        &self.messages,
-                        &self.hk_config,
-                        Timestamp::now(),
-                    );
-                    if result.expired > 0 || result.purged > 0 || result.bids_removed > 0 {
+                    let result = self.housekeep(Timestamp::now());
+                    if result.expired > 0
+                        || result.purged > 0
+                        || result.bids_removed > 0
+                    {
                         log::info!("Housekeeping: {result}");
-                    }
-                    if let Err(e) = self.hadr.discard_stale(Timestamp::now(), hadr::STALE_AFTER) {
-                        log::error!("Housekeeping: discarding stale forwarding history: {e}");
                     }
                 }
                 _ = tick.tick() => {
@@ -164,6 +165,42 @@ impl ForwardTask {
             }
         }
         log::info!("Forward task shutting down");
+    }
+
+    fn housekeep(&self, now: Timestamp) -> HousekeepingResult {
+        let result = self.engine.run_housekeeping(&self.messages, &self.hk_config, now);
+        if let Err(e) = self.hadr.discard_stale(now, hadr::STALE_AFTER) {
+            log::error!("Housekeeping: discarding stale forwarding history: {e}");
+        }
+        self.broadcast_white_pages(now);
+        result
+    }
+
+    fn broadcast_white_pages(&self, now: Timestamp) {
+        if !self.wp_enabled || self.wp_broadcast_to.is_empty() {
+            return;
+        }
+        let body = match self.wp.create_wp_broadcast(logic::BROADCAST_AGE, now) {
+            Ok(Some(body)) => body,
+            Ok(None) => return,
+            Err(e) => {
+                log::error!("Housekeeping: composing the White Pages broadcast: {e}");
+                return;
+            }
+        };
+        for to in &self.wp_broadcast_to {
+            let (header, text) = logic::broadcast_message(&self.my_id, to, &body, now);
+            match self.messages.create_message(header, &text) {
+                Ok(id) => {
+                    log::info!("Housekeeping: White Pages broadcast to {to} is message {id}");
+                    self.route(id);
+                }
+                Err(e) => log::error!("Housekeeping: White Pages broadcast to {to}: {e}"),
+            }
+        }
+        if let Err(e) = self.wp.clear_changed() {
+            log::error!("Housekeeping: clearing the White Pages changed flags: {e}");
+        }
     }
 
     /// Process a single forward command.
@@ -184,9 +221,7 @@ impl ForwardTask {
                 }
             }
             ForwardCommand::RunHousekeeping { reply } => {
-                let now = Timestamp::now();
-                let result = self.engine.run_housekeeping(&self.messages, &self.hk_config, now);
-                let _ = reply.send(result);
+                let _ = reply.send(self.housekeep(Timestamp::now()));
             }
             ForwardCommand::Partners { reply } => {
                 let _ = reply.send(self.engine.partners(&self.messages));
@@ -496,6 +531,7 @@ mod tests {
                 maint_interval: None,
                 connector: Arc::new(crate::apps::test_helpers::Routing(tables)),
                 my_id: station::Id::parse("N7LEM").unwrap(),
+                wp_broadcast_to: Vec::new(),
             },
             cancel.clone(),
         );
@@ -556,6 +592,7 @@ mod tests {
                 maint_interval: None,
                 connector,
                 my_id,
+                wp_broadcast_to: Vec::new(),
             },
             cancel,
         )
@@ -623,6 +660,7 @@ mod tests {
                 maint_interval: None,
                 connector: Arc::new(crate::apps::test_helpers::Answering(calls_tx)),
                 my_id: station::Id::parse("N7LEM").unwrap(),
+                wp_broadcast_to: Vec::new(),
             },
             cancel.clone(),
         );
@@ -809,6 +847,74 @@ mod tests {
             "nothing to expire in an empty store"
         );
 
+        cancel.cancel();
+    }
+    #[tokio::test]
+    async fn housekeeping_sends_the_white_pages_to_each_configured_address() {
+        let crate::store::Stores { profiles, wp: _, hadr, mheard, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let wp = wp::Handle::open(std::path::Path::new(":memory:"), true).unwrap();
+        let changed = Timestamp::now();
+        wp.update(
+            &station::Callsign::new("VK2DOT").unwrap(),
+            crate::types::wp::Type::User,
+            &crate::types::wp::UpdateInfo {
+                name: Some("Dan".into()),
+                homebbs: Some("W1AW".into()),
+                qth: Some("Seattle".into()),
+                zip: Some("98101".into()),
+            },
+            changed,
+        )
+        .unwrap();
+        let cancel = CancellationToken::new();
+        let handle = spawn_forward_task(
+            Setup {
+                engine: crate::mail::ForwardEngine::new(vec![], "N7LEM".into()),
+                housekeeping: HousekeepingConfig::default(),
+                stores: crate::apps::StoreHandles {
+                    messages: messages.clone(),
+                    profiles,
+                    wp: wp.clone(),
+                    hadr,
+                    mheard,
+                },
+                autofwd: AutofwdConfig::default(),
+                maint_interval: None,
+                connector: Arc::new(crate::core::transport::Unattached),
+                my_id: station::Id::parse("N7LEM").unwrap(),
+                wp_broadcast_to: vec!["WP@W1AW".parse().unwrap(), "WP@VK2DOT".parse().unwrap()],
+            },
+            cancel.clone(),
+        );
+
+        handle.run_housekeeping().await.unwrap();
+
+        let headers = messages.all_headers().unwrap();
+        let sent: Vec<_> = headers
+            .iter()
+            .map(|h| {
+                (h.msg_type, h.from.as_str(), h.to.as_str(), h.at.as_deref(), h.subject.as_str())
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                (message::Type::Personal, "SYSTEM", "SYSOP", None, "Housekeeping"),
+                (message::Type::Bulletin, "N7LEM", "WP", Some("W1AW"), "WP Update"),
+                (message::Type::Bulletin, "N7LEM", "WP", Some("VK2DOT"), "WP Update"),
+            ],
+            "the report to the sysop, then one bulletin per address"
+        );
+        let date = crate::types::time::utc(changed, "%y%m%d");
+        assert_eq!(
+            messages.read_body(headers[1].id).unwrap(),
+            format!("On {date} VK2DOT/U @ W1AW zip 98101 Dan Seattle\r\n")
+        );
+        handle.run_housekeeping().await.unwrap();
+        let broadcasts =
+            messages.all_headers().unwrap().iter().filter(|h| h.subject == "WP Update").count();
+        assert_eq!(broadcasts, 2, "nothing changed since, so nothing more is sent");
         cancel.cancel();
     }
 }

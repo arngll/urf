@@ -388,6 +388,7 @@ static SERVICES_MAIL: Section = Section {
         key("otp_keyphrase", Type::Value),
         key("operator", Type::Value),
         key("wp_enabled", Type::Value),
+        key("wp_broadcast_to", Type::Values),
         key("srp", Type::Value),
         key("personal_lifetime_days", Type::Value),
         key("bulletin_lifetime_days", Type::Value),
