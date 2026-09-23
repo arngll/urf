@@ -48,10 +48,44 @@ pub(crate) struct LinkThread {
     link: Link,
     /// Link context (params, RTT estimator, version override).
     ctx: LinkContext,
-    /// Receive frames from the switch/port dispatcher.
-    frame_rx: crossbeam_channel::Receiver<Addressed>,
+    /// Frames, attachments and control from the switch.
+    inbox: switch::Inbox,
     /// Shared switch handle for transmitting and management.
     switch: switch::Handle,
+    timing: Timing,
+    /// The session using this link, once one is attached.
+    session: Option<session::Attachment>,
+    /// The router's end of this link, for NET/ROM: made with the
+    /// first NET/ROM frame tapped off the link, or given when the
+    /// router placed the link.  Its writes go down the link like the
+    /// session's; what it hears is that the link is up or gone, since
+    /// frames reach it by the tap.
+    owners: [Option<session::Attachment>; 2],
+    queued: Queued,
+    /// Reassembly of PID 0x08 segments from the peer, and the
+    /// segmenting of what the session writes.
+    segments: SegmentSession,
+    /// Compression, when both sides agreed to it at XID.
+    compression: CompressSession,
+    /// Where NET/ROM and ROSE frames go; text goes to the session.
+    taps: switch::Taps,
+    pending: Pending,
+    /// The session has been told the link is up.  A link that comes
+    /// up again under it is one that started over, and the session is
+    /// told that instead.
+    session_connected: bool,
+    /// The digipeaters this link's frames go through, in the order
+    /// they visit them.  Empty for a link with nobody in between.
+    path: Vec<protocol::station::Id>,
+    /// Whether a text service is what admitted this link, and so
+    /// whether it is offered one when the link comes up.  A
+    /// neighbor's link was admitted by the network layer and is
+    /// nobody's until its first frame says whose.
+    admitted_by_a_text_service: bool,
+}
+
+/// When the link's timers are due and what they measure.
+struct Timing {
     /// When each timer is due, while it runs.
     timers: Deadlines,
     /// When the link was last in use: data delivered to the session,
@@ -67,54 +101,15 @@ pub(crate) struct LinkThread {
     /// Since when carrier has been detected on the channel, while it
     /// is: T1 is paused for as long as it is.
     dcd: Option<Instant>,
-    /// The session using this link, once one is attached.
-    session: Option<session::Attachment>,
-    /// The router's end of this link, for NET/ROM: made with the
-    /// first NET/ROM frame tapped off the link, or given when the
-    /// router placed the link.  Its writes go down the link like the
-    /// session's; what it hears is that the link is up or gone, since
-    /// frames reach it by the tap.
-    owners: [Option<session::Attachment>; 2],
+}
+
+/// What the session wrote, waiting for the transmit window.
+struct Queued {
     /// What the session wrote, compressed and segmented as the link
     /// agreed, waiting for the transmit window: the window takes one
     /// piece at a time and refuses the rest until the peer
     /// acknowledges.  The session was told we have it.
     held: VecDeque<(Pid, Bytes)>,
-    /// Reassembly of PID 0x08 segments from the peer, and the
-    /// segmenting of what the session writes.
-    segments: SegmentSession,
-    /// Compression, when both sides agreed to it at XID.
-    compression: CompressSession,
-    /// Where NET/ROM and ROSE frames go; text goes to the session.
-    taps: switch::Taps,
-    /// Where a session, or the router, arrives for a link that already
-    /// exists: a call to a station this link reaches.
-    attach_rx: crossbeam_channel::Receiver<switch::Served>,
-    control_rx: crossbeam_channel::Receiver<switch::Control>,
-    /// Text put together from segments or decompressed while the
-    /// session had no room for it.  The drain stops here until it
-    /// does.
-    pending_text: Option<(Pid, Bytes)>,
-    /// A NET/ROM or ROSE frame its tap had no room for, with the
-    /// tap's name.  The drain stops here until it goes, and what is
-    /// behind it fills the receive window as text does.
-    pending_tap: Option<(Owner, switch::Tapped)>,
-    /// The session has been told the link is up.  A link that comes
-    /// up again under it is one that started over, and the session is
-    /// told that instead.
-    session_connected: bool,
-    /// A reset the session had no room to hear.  Delivered after
-    /// what the old link took for the session, before what the new
-    /// link takes.
-    pending_reset: Option<session::Reset>,
-    /// The digipeaters this link's frames go through, in the order
-    /// they visit them.  Empty for a link with nobody in between.
-    path: Vec<protocol::station::Id>,
-    /// Whether a text service is what admitted this link, and so
-    /// whether it is offered one when the link comes up.  A
-    /// neighbor's link was admitted by the network layer and is
-    /// nobody's until its first frame says whose.
-    admitted_by_a_text_service: bool,
     /// The piece the state machine handed back, because the transmit
     /// window is full or the peer is busy.  `offer_held` puts it at
     /// the front of `held` and stops offering.
@@ -123,6 +118,23 @@ pub(crate) struct LinkThread {
     /// yet taken everything the session wrote.  DISC waits for it:
     /// see `owed_to_the_peer`.
     disconnect_when_sent: bool,
+}
+
+/// What was heard but could not be delivered yet.  The drain stops
+/// at each until it can.
+#[derive(Default)]
+struct Pending {
+    /// Text put together from segments or decompressed while the
+    /// session had no room for it.
+    text: Option<(Pid, Bytes)>,
+    /// A NET/ROM or ROSE frame its tap had no room for, with the
+    /// tap's name; what is behind it fills the receive window as
+    /// text does.
+    tap: Option<(Owner, switch::Tapped)>,
+    /// A reset the session had no room to hear.  Delivered after
+    /// what the old link took for the session, before what the new
+    /// link takes.
+    reset: Option<session::Reset>,
 }
 
 // ---------------------------------------------------------------------------
@@ -150,27 +162,27 @@ impl LinkThread {
             port_name,
             link: Link::Disconnected(Disconnected),
             ctx,
-            frame_rx: inbox.frames,
-            control_rx: inbox.control,
-            attach_rx: inbox.attach,
+            inbox,
             taps: switch.taps(),
             switch,
-            timers: Deadlines::default(),
-            last_data: None,
-            round_trip_began: None,
-            kill_timeout: link_params.kill_timeout,
-            dcd: None,
+            timing: Timing {
+                timers: Deadlines::default(),
+                last_data: None,
+                round_trip_began: None,
+                kill_timeout: link_params.kill_timeout,
+                dcd: None,
+            },
             session: None,
             owners: [None, None],
-            held: VecDeque::new(),
+            queued: Queued {
+                held: VecDeque::new(),
+                refused: None,
+                disconnect_when_sent: false,
+            },
             segments: SegmentSession::new(),
             compression: CompressSession::disabled(),
-            refused: None,
-            disconnect_when_sent: false,
-            pending_text: None,
-            pending_tap: None,
+            pending: Pending::default(),
             session_connected: false,
-            pending_reset: None,
             path: origin.path(),
             admitted_by_a_text_service: origin.admitted_by_a_text_service(),
         }
@@ -278,7 +290,7 @@ impl LinkThread {
     /// not taken yet.
     #[cfg(test)]
     pub(crate) fn held_for_transmit(&self) -> usize {
-        self.held.len()
+        self.queued.held.len()
     }
 
     /// The port this link is associated with.
@@ -345,7 +357,7 @@ impl LinkThread {
             .mac(self.port_id)
             .map(|m| m.dcd())
             .unwrap_or(false);
-        if dcd_now != self.dcd.is_some() {
+        if dcd_now != self.timing.dcd.is_some() {
             self.on_dcd_change(dcd_now);
         }
     }
@@ -355,7 +367,7 @@ impl LinkThread {
     /// nearest timer.
     fn wait(&mut self) -> Woke {
         let mut timeout = self.nearest_timeout().min(SHUTDOWN_CHECK);
-        if self.pending_tap.is_some() {
+        if self.pending.tap.is_some() {
             timeout = timeout.min(TAP_RETRY);
         }
         // A link with no session has nothing to hear from one, so
@@ -366,7 +378,7 @@ impl LinkThread {
         // thing it had to say.
         let never = crossbeam_channel::never();
         let session_rx = match &self.session {
-            Some(attached) if self.held.is_empty() && !self.disconnect_when_sent => {
+            Some(attached) if self.queued.held.is_empty() && !self.queued.disconnect_when_sent => {
                 attached.requests()
             }
             _ => &never,
@@ -374,9 +386,9 @@ impl LinkThread {
         let router_rx = self.owner_requests(Owner::Netrom).unwrap_or(&never);
         let rose_rx = self.owner_requests(Owner::Rose).unwrap_or(&never);
         crossbeam_channel::select! {
-            recv(self.control_rx) -> result => Woke::Control(result),
-            recv(self.attach_rx) -> result => Woke::Attach(result),
-            recv(self.frame_rx) -> result => Woke::Frame(result),
+            recv(self.inbox.control) -> result => Woke::Control(result),
+            recv(self.inbox.attach) -> result => Woke::Attach(result),
+            recv(self.inbox.frames) -> result => Woke::Frame(result),
             recv(session_rx) -> result => Woke::Session(result),
             recv(router_rx) -> result => Woke::Owner(Owner::Netrom, result),
             recv(rose_rx) -> result => Woke::Owner(Owner::Rose, result),
@@ -444,7 +456,7 @@ impl LinkThread {
     /// frame channel is disconnected.  Intended for tests.
     #[cfg(test)]
     fn process_one(&mut self) -> bool {
-        match self.frame_rx.try_recv() {
+        match self.inbox.frames.try_recv() {
             Ok(frame) => {
                 self.handle_frame(frame);
                 self.drain_to_session();
@@ -540,7 +552,7 @@ impl LinkThread {
             self.drain_to_session();
             self.offer_held();
             self.disconnect_if_sent();
-            if !self.held.is_empty() || self.disconnect_when_sent {
+            if !self.queued.held.is_empty() || self.queued.disconnect_when_sent {
                 return;
             }
             match rx.try_recv() {
@@ -566,13 +578,13 @@ impl LinkThread {
                 let max = self.ctx.max_info_len();
                 match self.ctx.modulus() {
                     Modulus::Mod128 => match self.segments.segment_outbound(pid, &data, max) {
-                        Ok(pieces) => self.held.extend(pieces),
+                        Ok(pieces) => self.queued.held.extend(pieces),
                         Err(e) => warn!(
                             port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                             error = %e, len = data.len(), "a write the segmenter cannot cut is dropped"
                         ),
                     },
-                    Modulus::Mod8 => self.held.extend(
+                    Modulus::Mod8 => self.queued.held.extend(
                         data.chunks(usize::from(max))
                             .map(|piece| (pid, Bytes::copy_from_slice(piece))),
                     ),
@@ -589,7 +601,7 @@ impl LinkThread {
                         port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                         owed, "DISC waits for what the session wrote"
                     );
-                    self.disconnect_when_sent = true;
+                    self.queued.disconnect_when_sent = true;
                 } else {
                     self.handle_event(Event::DisconnectRequest);
                 }
@@ -609,19 +621,19 @@ impl LinkThread {
         if !self.is_up() {
             return 0;
         }
-        self.held.len() + usize::from(self.link.outstanding())
+        self.queued.held.len() + usize::from(self.link.outstanding())
     }
 
     /// Take the link down if that is all the session was waiting for.
     fn disconnect_if_sent(&mut self) {
-        if !self.disconnect_when_sent || self.owed_to_the_peer() > 0 {
+        if !self.queued.disconnect_when_sent || self.owed_to_the_peer() > 0 {
             return;
         }
         debug!(
             port = %self.port_name, remote = %self.key.0, local = %self.key.1,
             "what the session wrote has gone; disconnecting"
         );
-        self.disconnect_when_sent = false;
+        self.queued.disconnect_when_sent = false;
         self.handle_event(Event::DisconnectRequest);
     }
 
@@ -635,13 +647,13 @@ impl LinkThread {
         if !matches!(self.link, Link::Connected(_)) {
             return;
         }
-        while let Some((pid, data)) = self.held.pop_front() {
+        while let Some((pid, data)) = self.queued.held.pop_front() {
             self.handle_event(Event::DataRequest(pid, data));
-            if let Some(refused) = self.refused.take() {
-                self.held.push_front(refused);
+            if let Some(refused) = self.queued.refused.take() {
+                self.queued.held.push_front(refused);
                 return;
             }
-            self.last_data = Some(Instant::now());
+            self.timing.last_data = Some(Instant::now());
         }
     }
 
@@ -679,28 +691,28 @@ impl LinkThread {
     /// refused, text the session had no room for, a reset nobody
     /// could be told.  False when something still has to wait.
     fn flush_pending(&mut self) -> bool {
-        if let Some((owner, tapped)) = self.pending_tap.take()
+        if let Some((owner, tapped)) = self.pending.tap.take()
             && !self.offer_tap(owner, tapped)
         {
             return false;
         }
-        if let Some((pid, data)) = self.pending_text.take() {
+        if let Some((pid, data)) = self.pending.text.take() {
             match self.text_room() {
                 Room::Slot(slot) => self.deliver(slot, pid, data),
                 Room::None => {
-                    self.pending_text = Some((pid, data));
+                    self.pending.text = Some((pid, data));
                     return false;
                 }
                 Room::Gone => return false,
             }
         }
-        if let Some(why) = self.pending_reset.take() {
+        if let Some(why) = self.pending.reset.take() {
             match self.session.as_ref().map(session::Attachment::room) {
                 Some(Ok(Some(slot))) => {
                     slot.send(session::Received::Reset(why));
                 }
                 Some(Ok(None)) => {
-                    self.pending_reset = Some(why);
+                    self.pending.reset = Some(why);
                     return false;
                 }
                 Some(Err(session::Gone)) => {
@@ -790,7 +802,7 @@ impl LinkThread {
         match self.text_room() {
             Room::Slot(slot) => self.deliver(slot, pid, data),
             Room::None => {
-                self.pending_text = Some((pid, data));
+                self.pending.text = Some((pid, data));
                 return false;
             }
             Room::Gone if self.text_is_dropped() => {
@@ -965,7 +977,7 @@ impl LinkThread {
         owner: Owner,
     ) -> Option<&crossbeam_channel::Receiver<session::Request>> {
         self.owner(owner)
-            .filter(|_| self.held.is_empty())
+            .filter(|_| self.queued.held.is_empty())
             .map(|attached| attached.requests())
     }
 
@@ -1005,7 +1017,7 @@ impl LinkThread {
             port = %self.port_name, remote = %self.key.0, local = %self.key.1,
             ?pid, len = data.len(), "delivering to session"
         );
-        self.last_data = Some(Instant::now());
+        self.timing.last_data = Some(Instant::now());
         slot.send(session::Received::Data { pid, data });
     }
 
@@ -1051,7 +1063,7 @@ impl LinkThread {
         match tap.try_send(tapped) {
             Ok(()) => true,
             Err(crossbeam_channel::TrySendError::Full(tapped)) => {
-                self.pending_tap = Some((owner, tapped));
+                self.pending.tap = Some((owner, tapped));
                 false
             }
             Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
@@ -1136,7 +1148,7 @@ impl LinkThread {
             port = %self.port_name, remote = %self.key.0, local = %self.key.1,
             ?why, "link reset; the session is told"
         );
-        self.pending_reset = Some(why);
+        self.pending.reset = Some(why);
         self.drain_to_session();
     }
 
@@ -1148,8 +1160,8 @@ impl LinkThread {
         );
         self.session = None;
         self.session_connected = false;
-        self.pending_reset = None;
-        self.disconnect_when_sent = false;
+        self.pending.reset = None;
+        self.queued.disconnect_when_sent = false;
         self.handle_event(Event::DisconnectRequest);
     }
 
@@ -1175,13 +1187,13 @@ impl LinkThread {
 
     /// The kill timer with explicit `now` for testability.
     fn reap_if_idle_at(&mut self, now: Instant) {
-        let Some(kill_timeout) = self.kill_timeout else {
+        let Some(kill_timeout) = self.timing.kill_timeout else {
             return;
         };
         if matches!(self.link, Link::Disconnected(_)) {
             return;
         }
-        let stale = match self.last_data {
+        let stale = match self.timing.last_data {
             Some(ts) => now.duration_since(ts) >= kill_timeout,
             None => false,
         };
@@ -1209,10 +1221,10 @@ impl LinkThread {
     fn process_effects_at(&mut self, effects: Effects, now: Instant) {
         match effects.round_trip {
             RoundTrip::None => {}
-            RoundTrip::Begin => self.round_trip_began = Some(now),
-            RoundTrip::Discard => self.round_trip_began = None,
+            RoundTrip::Begin => self.timing.round_trip_began = Some(now),
+            RoundTrip::Discard => self.timing.round_trip_began = None,
             RoundTrip::End { allowance } => {
-                if let Some(began) = self.round_trip_began.take() {
+                if let Some(began) = self.timing.round_trip_began.take() {
                     let round_trip = now.saturating_duration_since(began) + allowance;
                     self.ctx.measured(round_trip);
                     trace!(
@@ -1258,9 +1270,9 @@ impl LinkThread {
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                     "link teardown — clearing timers"
                 );
-                self.timers.clear();
-                self.round_trip_began = None;
-                self.last_data = None;
+                self.timing.timers.clear();
+                self.timing.round_trip_began = None;
+                self.timing.last_data = None;
             }
         }
     }
@@ -1279,7 +1291,7 @@ impl LinkThread {
         match ind {
             Indication::Connect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link connected");
-                self.last_data = Some(Instant::now());
+                self.timing.last_data = Some(Instant::now());
                 // The peer opened this, and a text service is what let
                 // it: offer the connection now, so that whoever serves
                 // the address it dialled can greet the caller without
@@ -1294,7 +1306,7 @@ impl LinkThread {
             }
             Indication::ConnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "connection confirmed");
-                self.last_data = Some(Instant::now());
+                self.timing.last_data = Some(Instant::now());
                 self.tell_connected();
             }
             Indication::Disconnect { remote: ref r } => {
@@ -1343,7 +1355,7 @@ impl LinkThread {
                     port = %self.port_name, %remote, %local,
                     len = data.len(), "transmit window would not take it yet"
                 );
-                self.refused = Some((pid, data));
+                self.queued.refused = Some((pid, data));
             }
         }
     }
@@ -1351,8 +1363,8 @@ impl LinkThread {
     /// Tell the session, and the router, the link is down, once.
     fn close_session(&mut self, why: session::Closed) {
         self.session_connected = false;
-        self.pending_reset = None;
-        self.disconnect_when_sent = false;
+        self.pending.reset = None;
+        self.queued.disconnect_when_sent = false;
         if let Some(attached) = self.session.take() {
             attached.send_closed(why);
         }
@@ -1360,7 +1372,7 @@ impl LinkThread {
             attached.send_closed(why);
         }
         // Nothing left to send it to.
-        self.held.clear();
+        self.queued.held.clear();
     }
 }
 
@@ -1383,14 +1395,14 @@ impl LinkThread {
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                     timer = %id, duration_ms = dur.as_millis() as u64, "timer start"
                 );
-                self.timers.set(id, now + dur);
+                self.timing.timers.set(id, now + dur);
             }
             TimerControl::Stop(id) => {
                 debug!(
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                     timer = %id, "timer stop"
                 );
-                self.timers.cancel(id);
+                self.timing.timers.cancel(id);
             }
         }
     }
@@ -1407,19 +1419,19 @@ impl LinkThread {
 
     /// DCD change with explicit `now` for testability.
     fn on_dcd_change_at(&mut self, active: bool, now: Instant) {
-        if active == self.dcd.is_some() {
+        if active == self.timing.dcd.is_some() {
             return; // no edge
         }
         if active {
-            self.dcd = Some(now);
+            self.timing.dcd = Some(now);
             debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                 "DCD active — T1 paused"
             );
-        } else if let Some(since) = self.dcd.take() {
+        } else if let Some(since) = self.timing.dcd.take() {
             // Resume: T1 gets the time it had left.
             let paused_for = now.saturating_duration_since(since);
-            self.timers.shift(TimerId::T1, paused_for);
+            self.timing.timers.shift(TimerId::T1, paused_for);
             debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                 paused_ms = paused_for.as_millis() as u64,
@@ -1436,12 +1448,12 @@ impl LinkThread {
     fn fire_expired_timers_at(&mut self, now: Instant) {
         // T1 is paused while carrier is detected: it stays due, and
         // is pushed back by the pause when the channel clears.
-        let held: &[TimerId] = if self.dcd.is_some() {
+        let held: &[TimerId] = if self.timing.dcd.is_some() {
             &[TimerId::T1]
         } else {
             &[]
         };
-        for timer_id in self.timers.expired(now, held) {
+        for timer_id in self.timing.timers.expired(now, held) {
             crate::metrics::record_timer_fire(&self.port_name, timer_id);
             debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
@@ -1463,7 +1475,8 @@ impl LinkThread {
 
     /// Nearest timeout with explicit `now` for testability.
     fn nearest_timeout_at(&self, now: Instant) -> Duration {
-        self.timers
+        self.timing
+            .timers
             .next()
             .map_or(Duration::MAX, |at| at.saturating_duration_since(now))
     }
@@ -1665,8 +1678,11 @@ mod tests {
         let _ = port_rx.try_recv();
 
         // T3 timer should be set after connection.  Find its deadline.
-        assert!(!lt.timers.is_empty(), "T3 timer should exist after connect");
-        let has_t3 = lt.timers.at(TimerId::T3).is_some();
+        assert!(
+            !lt.timing.timers.is_empty(),
+            "T3 timer should exist after connect"
+        );
+        let has_t3 = lt.timing.timers.at(TimerId::T3).is_some();
         assert!(has_t3, "T3 timer should be started after SABM accept");
 
         // Fire T3 by advancing past its deadline.
@@ -1760,14 +1776,14 @@ mod tests {
             TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
             now,
         );
-        assert_eq!(lt.timers.len(), 1);
+        assert_eq!(lt.timing.timers.len(), 1);
         assert_eq!(
-            lt.timers.at(TimerId::T1),
+            lt.timing.timers.at(TimerId::T1),
             Some(now + Duration::from_millis(100))
         );
 
         lt.apply_timer_at(TimerControl::Stop(TimerId::T1), now);
-        assert!(lt.timers.is_empty());
+        assert!(lt.timing.timers.is_empty());
         assert_eq!(lt.nearest_timeout_at(now), Duration::MAX);
     }
 
@@ -1786,7 +1802,7 @@ mod tests {
             TimerControl::Start(TimerId::T1, Duration::from_millis(300)),
             now,
         );
-        assert_eq!(lt.timers.len(), 1, "one T1, not two");
+        assert_eq!(lt.timing.timers.len(), 1, "one T1, not two");
         assert_eq!(lt.nearest_timeout_at(now), Duration::from_millis(300));
     }
 
@@ -1807,11 +1823,11 @@ mod tests {
         );
 
         // Should have exactly one timer entry after restart.
-        assert_eq!(lt.timers.len(), 1);
+        assert_eq!(lt.timing.timers.len(), 1);
 
         // Deadline should reflect the restart: later + 200ms, not now + 100ms.
         assert_eq!(
-            lt.timers.at(TimerId::T1),
+            lt.timing.timers.at(TimerId::T1),
             Some(later + Duration::from_millis(200))
         );
 
@@ -1831,7 +1847,7 @@ mod tests {
         let _ = port_rx.try_recv();
 
         // Clear state-machine-produced timers so we control the setup.
-        lt.timers.clear();
+        lt.timing.timers.clear();
 
         // Insert two timers: T1 at 100ms, T3 at 500ms.
         lt.apply_timer_at(
@@ -1842,7 +1858,7 @@ mod tests {
             TimerControl::Start(TimerId::T3, Duration::from_millis(500)),
             now,
         );
-        assert_eq!(lt.timers.len(), 2);
+        assert_eq!(lt.timing.timers.len(), 2);
 
         // Fire at now+200ms — only T1 should fire.
         let fire_time = now + Duration::from_millis(200);
@@ -1851,7 +1867,7 @@ mod tests {
         // T1 fired — the state machine processed T1Expired and may have
         // produced a frame (and possibly restarted T1 with a new deadline).
         // The key invariant: T3 at now+500ms was NOT fired.
-        let t3_present = lt.timers.at(TimerId::T3) == Some(now + Duration::from_millis(500));
+        let t3_present = lt.timing.timers.at(TimerId::T3) == Some(now + Duration::from_millis(500));
         assert!(
             t3_present,
             "T3 at original deadline should still be pending"
@@ -1859,7 +1875,11 @@ mod tests {
 
         // The original T1 at now+100ms must have been consumed (any new T1
         // added by the state machine will have a deadline after fire_time).
-        let stale_t1 = lt.timers.at(TimerId::T1).is_some_and(|at| at <= fire_time);
+        let stale_t1 = lt
+            .timing
+            .timers
+            .at(TimerId::T1)
+            .is_some_and(|at| at <= fire_time);
         assert!(!stale_t1, "original T1 should have been consumed");
 
         // T1 firing should have dispatched T1Expired, producing a
@@ -1891,7 +1911,7 @@ mod tests {
         let _ = port_rx.try_recv(); // drain UA
 
         // Set up a T1 timer.
-        lt.timers.clear();
+        lt.timing.timers.clear();
         lt.apply_timer_at(
             TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
             now,
@@ -1909,7 +1929,7 @@ mod tests {
 
         // T1 should still be in the timer store (not consumed).
         assert!(
-            lt.timers.at(TimerId::T1).is_some(),
+            lt.timing.timers.at(TimerId::T1).is_some(),
             "T1 should still be pending"
         );
     }
@@ -1934,7 +1954,7 @@ mod tests {
         // T1 deadline should have shifted by 2000ms (DCD duration).
         // Original: now+100ms → now+100ms+2000ms = now+2100ms.
         assert_eq!(
-            lt.timers.at(TimerId::T1),
+            lt.timing.timers.at(TimerId::T1),
             Some(now + Duration::from_millis(2100))
         );
     }
@@ -1960,8 +1980,8 @@ mod tests {
 
         // T1 shifted by 1000ms: now+100ms → now+1100ms.
         // T3 NOT shifted: still at now+500ms.
-        let t1_deadline = lt.timers.at(TimerId::T1).unwrap();
-        let t3_deadline = lt.timers.at(TimerId::T3).unwrap();
+        let t1_deadline = lt.timing.timers.at(TimerId::T1).unwrap();
+        let t3_deadline = lt.timing.timers.at(TimerId::T3).unwrap();
 
         assert_eq!(t1_deadline, now + Duration::from_millis(1100));
         assert_eq!(t3_deadline, now + Duration::from_millis(500));
@@ -1985,7 +2005,10 @@ mod tests {
         lt.on_dcd_change_at(false, now + Duration::from_millis(1010));
 
         // DCD duration should be 1000ms (from first edge), not 990ms.
-        assert_eq!(lt.timers.next(), Some(now + Duration::from_millis(1100)));
+        assert_eq!(
+            lt.timing.timers.next(),
+            Some(now + Duration::from_millis(1100))
+        );
     }
 
     #[test]
@@ -1997,7 +2020,7 @@ mod tests {
         frame_tx.send(sabm_frame()).unwrap();
         assert!(lt.process_one());
         let _ = port_rx.try_recv(); // drain UA
-        lt.timers.clear();
+        lt.timing.timers.clear();
 
         // T1 at now+100ms.
         lt.apply_timer_at(
@@ -2030,7 +2053,7 @@ mod tests {
 
         // No frame transmitted, no timers started.
         assert!(port_rx.try_recv().is_err(), "no bytes on port channel");
-        assert!(lt.timers.is_empty());
+        assert!(lt.timing.timers.is_empty());
     }
 
     #[test]
@@ -2154,7 +2177,7 @@ mod tests {
 
         // Timers should be cleared after disconnect.
         assert!(
-            lt.timers.is_empty(),
+            lt.timing.timers.is_empty(),
             "timers should be cleared after disconnect"
         );
     }
@@ -2546,7 +2569,7 @@ mod tests {
             .expect("the test links reap");
 
         // The connection is long past: nothing has arrived since.
-        lt.last_data = Some(Instant::now() - kill);
+        lt.timing.last_data = Some(Instant::now() - kill);
 
         // The session writes, and the peer takes it.  That is
         // activity: the link is in use.
@@ -3178,7 +3201,7 @@ mod tests {
         lt.fire_expired_timers_at(now);
         assert_eq!(controls(&port_rx), vec![], "nothing more is sent");
         assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Timeout)));
-        assert!(lt.timers.is_empty(), "and no timer is left running");
+        assert!(lt.timing.timers.is_empty(), "and no timer is left running");
     }
 
     #[test]
