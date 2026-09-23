@@ -30,7 +30,7 @@ struct Subscriber<F, T> {
 ///
 /// Shared by the threads that publish and the session server, which
 /// subscribes; read on every item and written only as subscribers
-/// come and go.
+/// come and go, so publishers do not serialize on each other.
 pub(crate) struct Subscribers<F, T>(Arc<RwLock<Vec<Subscriber<F, T>>>>);
 
 impl<F, T> Clone for Subscribers<F, T> {
@@ -68,20 +68,64 @@ impl<F: Wants<T>, T: Clone> Subscribers<F, T> {
     }
 
     /// Hand `item` to every subscriber that wants it, waiting on none.
-    /// Subscribers that have gone are forgotten here.
+    /// Subscribers that have gone are forgotten here, which is the
+    /// one time publishing writes the table.
     pub(crate) fn publish(&self, item: &T, dropped: &'static str) {
-        let mut table = self
+        let table = self
             .0
-            .write()
+            .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.retain(|Subscriber { filter, tx }| {
+        let mut gone = false;
+        for Subscriber { filter, tx } in table.iter() {
             if tx.is_closed() {
-                return false;
-            }
-            if filter.wants(item) && tx.try_send(item.clone()).is_err() {
+                gone = true;
+            } else if filter.wants(item) && tx.try_send(item.clone()).is_err() {
                 crate::metrics::record_frame_dropped(dropped);
             }
+        }
+        drop(table);
+        if gone {
+            self.0
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|subscriber| !subscriber.tx.is_closed());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Everything;
+
+    impl Wants<u32> for Everything {
+        fn wants(&self, _: &u32) -> bool {
             true
-        });
+        }
+    }
+
+    #[test]
+    fn a_subscriber_that_fell_behind_loses_the_item_and_the_others_do_not() {
+        let subscribers: Subscribers<Everything, u32> = Subscribers::default();
+        let mut behind = subscribers.subscribe(Everything);
+        let mut keeping_up = subscribers.subscribe(Everything);
+        for item in 0..=QUEUE as u32 {
+            subscribers.publish(&item, "test");
+            assert_eq!(keeping_up.try_recv().ok(), Some(item));
+        }
+        let heard: Vec<u32> = std::iter::from_fn(|| behind.try_recv().ok()).collect();
+        assert_eq!(heard, (0..QUEUE as u32).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_subscriber_that_went_away_is_forgotten_by_the_next_publish() {
+        let subscribers: Subscribers<Everything, u32> = Subscribers::default();
+        let gone = subscribers.subscribe(Everything);
+        let _here = subscribers.subscribe(Everything);
+        drop(gone);
+        assert_eq!(subscribers.0.read().unwrap().len(), 2, "not yet noticed");
+        subscribers.publish(&1, "test");
+        assert_eq!(subscribers.0.read().unwrap().len(), 1);
     }
 }
