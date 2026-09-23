@@ -68,26 +68,13 @@ pub(crate) enum ConfigError {
 // ---------------------------------------------------------------------------
 
 /// RF modulation type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::Display)]
+#[strum(serialize_all = "UPPERCASE")]
 pub(crate) enum Modulation {
     Afsk1200,
     G3ruh9600,
     Qpsk,
     Oqpsk,
-}
-
-impl std::str::FromStr for Modulation {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "AFSK1200" => Ok(Self::Afsk1200),
-            "G3RUH9600" => Ok(Self::G3ruh9600),
-            "QPSK" => Ok(Self::Qpsk),
-            "OQPSK" => Ok(Self::Oqpsk),
-            _ => Err(()),
-        }
-    }
 }
 
 /// 1200 baud, as a rate rather than a number that might be zero.
@@ -113,53 +100,20 @@ impl Modulation {
     }
 }
 
-impl fmt::Display for Modulation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Afsk1200 => "AFSK1200",
-            Self::G3ruh9600 => "G3RUH9600",
-            Self::Qpsk => "QPSK",
-            Self::Oqpsk => "OQPSK",
-        })
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Framing
 // ---------------------------------------------------------------------------
 
 /// Link-layer framing type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::Display)]
+#[strum(serialize_all = "UPPERCASE")]
 pub(crate) enum Framing {
     Hdlc,
+    #[strum(to_string = "FX25", serialize = "FX.25")]
     Fx25,
     Il2p,
+    #[strum(to_string = "IEEE802154", serialize = "IEEE802.15.4")]
     Ieee802154,
-}
-
-impl std::str::FromStr for Framing {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "HDLC" => Ok(Self::Hdlc),
-            "FX25" | "FX.25" => Ok(Self::Fx25),
-            "IL2P" => Ok(Self::Il2p),
-            "IEEE802154" | "IEEE802.15.4" => Ok(Self::Ieee802154),
-            _ => Err(()),
-        }
-    }
-}
-
-impl fmt::Display for Framing {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Hdlc => "HDLC",
-            Self::Fx25 => "FX25",
-            Self::Il2p => "IL2P",
-            Self::Ieee802154 => "IEEE802154",
-        })
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -871,7 +825,7 @@ fn require_duration(
 
 /// The one enum value a `field` node of `parent` names as its
 /// argument.
-fn one_enum<T: std::str::FromStr<Err = ()>>(
+fn one_enum<T: std::str::FromStr>(
     doc: &kdl::KdlDocument,
     parent: &str,
     field: &'static str,
@@ -898,7 +852,7 @@ fn one_enum<T: std::str::FromStr<Err = ()>>(
             field,
             expected: "a string",
         })?;
-    text.parse().map_err(|()| ConfigError::InvalidValue {
+    text.parse().map_err(|_| ConfigError::InvalidValue {
         node: parent.to_owned(),
         field,
         value: text.to_owned(),
@@ -3069,6 +3023,20 @@ port "vhf" {
     #[test]
     fn framing_from_str_invalid() {
         assert!("UNKNOWN".parse::<Framing>().is_err());
+    }
+
+    #[test]
+    fn a_framing_reads_its_dotted_spelling_too_and_writes_the_plain_one() {
+        assert_eq!("FX.25".parse::<Framing>(), Ok(Framing::Fx25));
+        assert_eq!("IEEE802.15.4".parse::<Framing>(), Ok(Framing::Ieee802154));
+        assert_eq!(Framing::Fx25.to_string(), "FX25");
+        assert_eq!(Framing::Ieee802154.to_string(), "IEEE802154");
+        assert_eq!(Framing::Hdlc.to_string(), "HDLC");
+        assert_eq!(Modulation::G3ruh9600.to_string(), "G3RUH9600");
+        assert!(
+            "fx25".parse::<Framing>().is_err(),
+            "spelled as the modem names it"
+        );
     }
 
     // --- Error: missing node block entirely ---
