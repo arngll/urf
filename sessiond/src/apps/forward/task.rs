@@ -195,7 +195,8 @@ impl ForwardTask {
                 let _ = reply.send(self.engine.partner(&self.messages, &remote));
             }
             ForwardCommand::TxQueue { remote, reply } => {
-                let _ = reply.send(self.engine.build_tx_queue(&remote, &self.messages));
+                let _ =
+                    reply.send(crate::mail::ForwardEngine::build_tx_queue(&remote, &self.messages));
             }
             ForwardCommand::Reached { remote } => {
                 self.engine.reached(&remote, Timestamp::now());
@@ -274,7 +275,7 @@ impl ForwardTask {
         let mut dst = remote.clone();
 
         // Build the TX queue for this remote.
-        let tx_queue = match self.engine.build_tx_queue(remote, &self.messages) {
+        let tx_queue = match crate::mail::ForwardEngine::build_tx_queue(remote, &self.messages) {
             Ok(q) => q,
             Err(e) => {
                 log::error!("Forward[{remote}]: store error building TX queue: {e}");

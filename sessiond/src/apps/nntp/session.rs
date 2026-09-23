@@ -157,7 +157,7 @@ impl Session {
             "LIST" => vec![Response::ListActive],
             "XOVER" => self.handle_xover(arg1),
             "XHDR" => self.handle_xhdr(arg1, arg2),
-            "NEWNEWS" => self.handle_newnews(arg1, arg2, now),
+            "NEWNEWS" => Self::handle_newnews(arg1, arg2, now),
             "NEWGROUPS" => {
                 // Always return the full list — groups are created dynamically from
                 // message categories, so date filtering isn't applicable.
@@ -350,7 +350,7 @@ impl Session {
     }
 
     /// NEWNEWS wildmat date time — list article IDs newer than date/time.
-    fn handle_newnews(&self, wildmat: &str, date_time: &str, now: Timestamp) -> Vec<Response> {
+    fn handle_newnews(wildmat: &str, date_time: &str, now: Timestamp) -> Vec<Response> {
         if wildmat.is_empty() || date_time.is_empty() {
             return vec![Response::Reply("501 Syntax: NEWNEWS wildmat date time".into())];
         }

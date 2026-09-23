@@ -177,7 +177,6 @@ impl ForwardEngine {
 
     /// Build the transmit queue for a remote. Reads bodies from the store.
     pub(crate) fn build_tx_queue(
-        &self,
         remote: &station::Id,
         store: &message_store::Handle,
     ) -> Result<Vec<TxEntry>, StoreError> {

@@ -133,7 +133,7 @@ impl Session {
                 "NOOP" => vec![Response::Reply("+OK".into())],
                 "RSET" => self.handle_rset(),
                 "UIDL" => self.handle_uidl(arg),
-                "QUIT" => self.handle_quit(),
+                "QUIT" => Self::handle_quit(),
                 _ => vec![Response::Reply("-ERR Unknown command".into())],
             },
         }
@@ -276,7 +276,7 @@ impl Session {
         }
     }
 
-    fn handle_quit(&mut self) -> Vec<Response> {
+    fn handle_quit() -> Vec<Response> {
         // On QUIT, deletions are committed by the caller
         vec![Response::Reply("+OK Goodbye".into()), Response::Close]
     }

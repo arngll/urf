@@ -177,7 +177,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
     engine.route_new_message_with_profiles(&msg, None, None, None, &store).unwrap();
 
-    let queue = engine.build_tx_queue(&id("W1AW"), &store).unwrap();
+    let queue = ForwardEngine::build_tx_queue(&id("W1AW"), &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(
         crate::mail::fbb::proposal::encode_proposal_line(&Proposal::Message(
@@ -205,7 +205,7 @@ fn build_tx_queue_reads_bodies() {
 
     // Build TX queue
     let w1aw = id("W1AW");
-    let queue = engine.build_tx_queue(&w1aw, &store).unwrap();
+    let queue = ForwardEngine::build_tx_queue(&w1aw, &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].msg_id, msg_id);
     assert_eq!(queue[0].body, b"wx data");
@@ -229,7 +229,7 @@ fn build_tx_queue_skips_killed() {
     store.kill_message(msg_id).unwrap();
 
     let w1aw = id("W1AW");
-    let queue = engine.build_tx_queue(&w1aw, &store).unwrap();
+    let queue = ForwardEngine::build_tx_queue(&w1aw, &store).unwrap();
     assert!(queue.is_empty());
 }
 
@@ -715,9 +715,6 @@ fn run_housekeeping_mixed_types() {
 #[test]
 fn auto_generate_bid() {
     let dir = TempDir::new().unwrap();
-    let partners = vec![make_partner("W1AW", 60)];
-    let engine = ForwardEngine::new(partners, "TEST".into());
-
     let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
     let hdr = message::Header {
         id: message::Id(0),
@@ -737,7 +734,7 @@ fn auto_generate_bid() {
     store.enqueue_for_remotes(msg_id, vec![id("W1AW")]).unwrap();
 
     let w1aw = id("W1AW");
-    let queue = engine.build_tx_queue(&w1aw, &store).unwrap();
+    let queue = ForwardEngine::build_tx_queue(&w1aw, &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].proposal.bid.as_deref(), Some("1_N7LEM"));
 }
