@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use testkit::ukza::{Bins, Ether, Sessions, Station, Ukza};
+use testkit::ukza::{Address, Bins, Ether, Station, Ukza};
 use testkit::{ChildGuard, Telnet, free_ports, spawn, wait_for_port, wait_for_socket, write_file};
 
 /// A NET/ROM node broadcasting every second, with INP3 to the
@@ -150,32 +150,33 @@ impl Stations {
     }
 
     /// An ether with these channels; its modem address.
-    fn ether(&mut self, channels: &[&str]) -> String {
+    fn ether(&mut self, channels: &[&str]) -> Address {
         let ether = Ether::start(&self.bin, self.dir.path(), channels);
         self.children.push(ether.child);
-        ether.url
+        ether.at
     }
 
     /// A ukza named `callsign` on the modem at `modem`, serving
     /// sessions at a socket path; the path.
-    fn ukza_at_socket(&mut self, callsign: &str, channel: &str, modem: &str) -> PathBuf {
-        let socket = self.dir.path().join(format!("{}.sessions.sock", callsign.to_lowercase()));
+    fn ukza_at_socket(&mut self, callsign: &str, channel: &str, modem: &Address) -> PathBuf {
+        let name = callsign.to_lowercase();
+        let socket = self.dir.path().join(format!("{name}.sessions.sock"));
         let station = Station::new(callsign, modem).sessions_at(&socket).port("vhf", channel);
-        let ukza = Ukza::start(&self.bin, self.dir.path(), &station);
+        let ukza = Ukza::start(&self.bin, self.dir.path(), &name, &station);
         self.children.push(ukza.child);
         socket
     }
 
     /// A ukza named `callsign` on the modem at `modem`, doing what
     /// `blocks` say; its session port.
-    fn ukza(&mut self, callsign: &str, channel: &str, modem: &str, blocks: &str) -> u16 {
+    fn ukza(&mut self, callsign: &str, channel: &str, modem: &Address, blocks: &str) -> u16 {
         let station = Station::new(callsign, modem).port("vhf", channel).block(blocks);
         self.ukza_from(&callsign.to_lowercase(), &station.to_kdl())
     }
 
     fn ukza_from(&mut self, name: &str, kdl: &str) -> u16 {
         let ukza = Ukza::start_kdl(&self.bin, self.dir.path(), name, kdl);
-        let Sessions::Tcp(at) = ukza.sessions else {
+        let Address::Tcp(at) = ukza.sessions else {
             panic!("{name} serves sessions at a socket, not a port");
         };
         self.children.push(ukza.child);
@@ -433,7 +434,7 @@ sessions {{
 }}
 
 modem "tw" {{
-    address url "{modem}"
+    address {}
 }}
 
 port "vhf" {{
@@ -453,6 +454,7 @@ port "uhf" {{
 }}
 {}
 "#,
+        modem.kdl(),
         netrom_block(
             "    route \"N7LEM\" port=\"vhf\" quality=200 inp3=#true\n    route \"VK3XX\" port=\"uhf\" quality=200 inp3=#true"
         )
@@ -566,8 +568,9 @@ fn a_call_over_axudp_reaches_the_node_prompt() {
         ));
         wait_for_port(name, modem, Duration::from_secs(10));
     }
-    let a = stations.ukza("N7LEM", "2m", &format!("http://127.0.0.1:{a_modem}"), "");
-    stations.ukza("VK2DOT", "2m", &format!("http://127.0.0.1:{b_modem}"), "");
+    let at = |port: u16| Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
+    let a = stations.ukza("N7LEM", "2m", &at(a_modem), "");
+    stations.ukza("VK2DOT", "2m", &at(b_modem), "");
     stations.noded(a);
     let (stdout, _) = stations.call_until(
         &[

@@ -28,8 +28,10 @@ fn a_caller_reaches_an_operator_at_the_keyboard() {
     let ether = Ether::start(&bins, &dir, &["2m"]);
 
     // The station that answers, and the one that calls.
-    let answering = Ukza::start(&bins, &dir, &Station::new("KZ2X", &ether.url).port("vhf", "2m"));
-    let calling = Ukza::start(&bins, &dir, &Station::new("W1AW", &ether.url).port("vhf", "2m"));
+    let answering =
+        Ukza::start(&bins, &dir, "kz2x", &Station::new("KZ2X", &ether.at).port("vhf", "2m"));
+    let calling =
+        Ukza::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
     let identity = dir.join("identity.db");
     let kz2x = station::Callsign::new("KZ2X").unwrap();
