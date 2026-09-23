@@ -525,10 +525,11 @@ pub(crate) fn misplaced(source: &str, root: &KdlDocument, here: Owner) -> Vec<St
         for node in doc.nodes() {
             let name = node.name().value();
             let Some(key) = section.key_named(name) else { continue };
-            let elsewhere = match key.owner {
-                owner if here == Owner::Either || owner == here || owner == Owner::Either => None,
-                Owner::Daemon => Some("the usrv daemon's config (usrv.kdl)"),
-                Owner::Node | Owner::Either => Some("noded's config (noded.kdl)"),
+            let elsewhere = match (here, key.owner) {
+                (Owner::Either, _) | (_, Owner::Either) => None,
+                (Owner::Daemon, Owner::Daemon) | (Owner::Node, Owner::Node) => None,
+                (_, Owner::Daemon) => Some("the usrv daemon's config (usrv.kdl)"),
+                (_, Owner::Node) => Some("noded's config (noded.kdl)"),
             };
             if let Some(elsewhere) = elsewhere {
                 let place = if path.is_empty() {
