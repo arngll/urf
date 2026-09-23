@@ -91,6 +91,7 @@ impl WebMailState {
                 wp: self.wp.clone(),
                 forward: forward.clone(),
                 config: config.clone(),
+                clock: crate::types::time::Clock::system(),
             },
         ))
     }

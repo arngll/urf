@@ -440,9 +440,8 @@ fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
     Ok(Evaluated::text(format::format_known(&found)))
 }
 
-fn today_plus(days: i64) -> Result<Evaluated, Diagnostic> {
-    let date = jiff::Zoned::now()
-        .date()
+fn today_plus(today: jiff::civil::Date, days: i64) -> Result<Evaluated, Diagnostic> {
+    let date = today
         .checked_add(jiff::Span::new().days(days))
         .map_err(|e| Diagnostic::Malformed { verb: "DATE".to_owned(), what: e.to_string() })?;
     Ok(Evaluated::value(Value::Date(DateSpec {
@@ -546,7 +545,7 @@ impl BbsCommands {
             }),
             Self::Info(lookup) => look_up(bbs, lookup),
             Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
-            Self::Date { days } => today_plus(days),
+            Self::Date { days } => today_plus(bbs.today(), days),
             Self::Node => Ok(Evaluated::then(Control::Transition(Next::Node))),
             Self::Chat => Ok(Evaluated::then(Control::Transition(Next::Chat))),
             Self::Version => Ok(Evaluated::text(crate::apps::commands::cmd_version())),

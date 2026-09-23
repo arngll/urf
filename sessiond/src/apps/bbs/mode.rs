@@ -41,6 +41,7 @@ pub(crate) fn factory(
         wp: stores.wp.clone(),
         forward,
         config,
+        clock: crate::types::time::Clock::system(),
     };
     Box::new(move |state| -> AppModeFuture {
         let id = state.id.clone();

@@ -278,7 +278,7 @@ async fn a_listing_lines_its_columns_up_under_the_header() {
 #[tokio::test]
 async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
     let mut ui = make_text_ui();
-    let today = jiff::Zoned::now().date();
+    let today = controller::tests_support::NOW.to_zoned(jiff::tz::TimeZone::UTC).date();
     use jiff::ToSpan;
     let shown = |date: jiff::civil::Date| said(&format!("{}\n", date.strftime("%Y%m%d")));
     assert_eq!(say(&mut ui, "date").await, shown(today));
@@ -465,6 +465,7 @@ async fn reading_someone_elses_message_is_refused_in_words() {
                 &controller::tests_support::hadr(),
             ),
             config: make_bbs_config(),
+            clock: crate::types::time::Clock::fixed(controller::tests_support::NOW),
         },
     );
     let mut ui = TextUi::new(bbs, make_identity(), Caller::User);
@@ -581,6 +582,7 @@ async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a
                 &controller::tests_support::hadr(),
             ),
             config: make_bbs_config(),
+            clock: crate::types::time::Clock::fixed(controller::tests_support::NOW),
         },
     );
     assert_eq!(
@@ -608,6 +610,7 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
                 &controller::tests_support::hadr(),
             ),
             config: make_bbs_config(),
+            clock: crate::types::time::Clock::fixed(controller::tests_support::NOW),
         },
     );
     let offer = crate::mail::fbb::sid::parse_sid("[noded-0.1.0-FHB12$]").unwrap();

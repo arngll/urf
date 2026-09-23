@@ -13,6 +13,7 @@ use crate::mail::BbsConfig;
 use crate::mail::filters;
 use crate::store::{StoreError, message as message_store, profile};
 use crate::types::config::FilterResult;
+use crate::types::time::Clock;
 use crate::types::{message, station, user, wp};
 use jiff::Timestamp;
 
@@ -56,6 +57,7 @@ pub(crate) struct Mail {
     pub wp: crate::store::wp::Handle,
     pub forward: ForwardHandle,
     pub config: BbsConfig,
+    pub clock: Clock,
 }
 
 /// BBS controller — per-session state plus store handles.
@@ -82,6 +84,7 @@ pub(crate) struct Bbs {
     profiles: profile::Handle,
     /// White Pages store handle (for profile cross-updates).
     wp: crate::store::wp::Handle,
+    clock: Clock,
     /// The forward task, which is how a message gets created.
     ///
     /// Not the store: a message this station composes has to be
@@ -101,7 +104,7 @@ impl Bbs {
     /// [`count_new`](Self::count_new) and [`is_sysop`](Self::is_sysop)
     /// to render a welcome message appropriate for its medium.
     pub(crate) fn new(operator: station::Callsign, is_sysop: bool, mail: Mail) -> Self {
-        let Mail { messages, profiles, wp, forward, config } = mail;
+        let Mail { messages, profiles, wp, forward, config, clock } = mail;
         Self {
             operator,
             is_sysop,
@@ -113,6 +116,7 @@ impl Bbs {
             wp,
             forward,
             config,
+            clock,
         }
     }
 
@@ -212,7 +216,7 @@ impl Bbs {
         let keep = |f: &dyn Fn(&message::Header) -> bool| -> Vec<message::Header> {
             all.iter().filter(|h| f(h)).cloned().collect()
         };
-        let now = Timestamp::now();
+        let now = self.clock.now();
         match which {
             Selection::All => all.to_vec(),
             Selection::New => keep(&|h| h.id > self.last_listed),
@@ -299,7 +303,7 @@ impl Bbs {
         if header.msg_type == message::Type::Personal
             && header.to.eq_ignore_ascii_case(self.operator.as_str())
         {
-            let _ = self.messages.mark_read(id, Timestamp::now());
+            let _ = self.messages.mark_read(id, self.clock.now());
         }
 
         Ok(Read::Message(Box::new(MessageContent { header, body })))
@@ -421,7 +425,7 @@ impl Bbs {
             length: body.len(),
         });
 
-        let now = Timestamp::now();
+        let now = self.clock.now();
         let held = match filter_result {
             FilterResult::Reject => return Ok(SendResult::Rejected),
             FilterResult::Hold => true,
@@ -470,13 +474,13 @@ impl Bbs {
 
     /// Retrieve the user's profile.
     pub(crate) fn view_profile(&self) -> Result<user::Profile, StoreError> {
-        let now = Self::now();
+        let now = self.clock.now();
         self.profiles.get_or_create(&self.operator, now)
     }
 
     /// Update the user's display name.
     pub(crate) fn set_name(&self, name: &str) -> Result<(), StoreError> {
-        let now = Self::now();
+        let now = self.clock.now();
         let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.name = name.to_string();
         self.profiles.put(profile)?;
@@ -486,7 +490,7 @@ impl Bbs {
 
     /// Update the user's home BBS.
     pub(crate) fn set_homebbs(&self, homebbs: &str) -> Result<(), StoreError> {
-        let now = Self::now();
+        let now = self.clock.now();
         let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.homebbs = homebbs.to_string();
         self.profiles.put(profile)?;
@@ -499,7 +503,7 @@ impl Bbs {
 
     /// Update the user's QTH (location).
     pub(crate) fn set_qth(&self, qth: &str) -> Result<(), StoreError> {
-        let now = Self::now();
+        let now = self.clock.now();
         let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.qth = qth.to_string();
         self.profiles.put(profile)?;
@@ -509,7 +513,7 @@ impl Bbs {
 
     /// Update the user's ZIP/postal code.
     pub(crate) fn set_zip(&self, zip: &str) -> Result<(), StoreError> {
-        let now = Self::now();
+        let now = self.clock.now();
         let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.zip = zip.to_string();
         self.profiles.put(profile)?;
@@ -517,11 +521,12 @@ impl Bbs {
         Ok(())
     }
 
-    // ── Helpers ────────────────────────────────────────────────
-
-    fn now() -> Timestamp {
-        Timestamp::now()
+    /// The date at this station, in UTC, as the message dates are.
+    pub(crate) fn today(&self) -> jiff::civil::Date {
+        self.clock.now().to_zoned(jiff::tz::TimeZone::UTC).date()
     }
+
+    // ── Helpers ────────────────────────────────────────────────
 
     /// Best-effort WP update; errors are swallowed.
     fn wp_update(&self, info: &wp::UpdateInfo, now: Timestamp) {
@@ -704,10 +709,14 @@ pub(crate) mod tests_support {
                 wp: wp.clone(),
                 forward,
                 config,
+                clock: Clock::fixed(NOW),
             },
         );
         TestBbs { bbs, messages, identity }
     }
+
+    /// The moment every test BBS believes it is.
+    pub(crate) const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     pub(crate) fn bbs_config() -> BbsConfig {
         BbsConfig {

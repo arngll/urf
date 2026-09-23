@@ -639,7 +639,14 @@ async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
     let bbs = Bbs::new(
         who("K1ABC"),
         false,
-        Mail { messages, profiles, wp, forward, config: test_config() },
+        Mail {
+            messages,
+            profiles,
+            wp,
+            forward,
+            config: test_config(),
+            clock: Clock::fixed(tests_support::NOW),
+        },
     );
 
     let calls = |found: Vec<Known>| -> Vec<String> { found.into_iter().map(|k| k.call).collect() };
@@ -684,7 +691,14 @@ async fn the_directory_answers_from_profiles_before_the_white_pages() {
     let bbs = Bbs::new(
         who("K1ABC"),
         false,
-        Mail { messages, profiles, wp, forward, config: test_config() },
+        Mail {
+            messages,
+            profiles,
+            wp,
+            forward,
+            config: test_config(),
+            clock: Clock::fixed(tests_support::NOW),
+        },
     );
     bbs.set_homebbs("KZ2X").unwrap();
     bbs.set_name("Dan").unwrap();
@@ -694,4 +708,35 @@ async fn the_directory_answers_from_profiles_before_the_white_pages() {
     assert_eq!(found[0].call, "K1ABC");
     assert_eq!(found[0].name, "Dan");
     assert_eq!(found[0].source, Source::Profile);
+}
+
+#[tokio::test]
+async fn the_bbs_stamps_and_ages_messages_by_the_clock_it_is_given() {
+    let (mut bbs, messages) = test_bbs("K1ABC");
+    let old = messages
+        .create_message(
+            message::Header {
+                msg_type: message::Type::Personal,
+                from: "W1AW".into(),
+                to: "K1ABC".into(),
+                subject: "long ago".into(),
+                created: tests_support::NOW - jiff::SignedDuration::from_hours(24 * 40),
+                ..Default::default()
+            },
+            "old",
+        )
+        .unwrap();
+    bbs.store(Outgoing::text(message::Type::Personal, "K1ABC", "", "today", "new")).unwrap();
+
+    let all = bbs.select(&message::Selection::All).unwrap();
+    assert_eq!(all[1].created, tests_support::NOW, "stored at the clock's moment");
+    let aged: Vec<_> =
+        bbs.select(&message::Selection::OlderThan(30)).unwrap().iter().map(|h| h.id).collect();
+    assert_eq!(aged, [old]);
+    assert!(matches!(bbs.read(old).unwrap(), Read::Message(_)));
+    assert_eq!(
+        messages.get_header(old).unwrap().unwrap().read_at,
+        Some(tests_support::NOW),
+        "read at the clock's moment"
+    );
 }
