@@ -5,10 +5,8 @@
 
 #![allow(dead_code, unused_imports)]
 
-use std::io::{Read, Write};
-use std::net::TcpStream;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use protocol::ax25::{CommandResponse, ControlField, Frame, Modulus, UnnumberedKind};
 use tokio_stream::StreamExt;
@@ -17,8 +15,8 @@ use usession::sessions_client::SessionsClient;
 pub use ukza::dial;
 
 pub use testkit::{
-    ChildGuard, LogDir, free_ports, log_dir, log_says, plain, socket_at, spawn, tail, tried,
-    tried_async, until, until_async, wait_for_port, wait_for_socket, write_file,
+    ChildGuard, LogDir, Telnet, free_ports, log_dir, log_says, plain, socket_at, spawn, tail,
+    tried, tried_async, until, until_async, wait_for_port, wait_for_socket, write_file,
 };
 
 /// The frames one station saw, in the order they went by.
@@ -423,37 +421,27 @@ ENDPORT
     )
 }
 
-/// A session on LinBPQ's node, over its telnet port.
-///
-/// The operator's way in: the login, then commands at the node
-/// prompt, which is how a call is placed from LinBPQ's side.
+/// The operator's session on LinBPQ's node, over its telnet port:
+/// the login, then commands at the node prompt, which is how a call
+/// is placed from LinBPQ's side.  The conversation is [`Telnet`]'s.
 pub struct Node {
-    stream: TcpStream,
-    seen: String,
+    telnet: Telnet,
     /// The port to log in on again if LinBPQ drops the session.
-    telnet: u16,
+    port: u16,
 }
 
 impl Node {
     /// Log in and wait for the node prompt.
-    pub fn login(telnet: u16) -> Self {
-        let stream = TcpStream::connect(("127.0.0.1", telnet)).expect("LinBPQ's telnet port");
-        stream
-            .set_read_timeout(Some(Duration::from_millis(500)))
-            .unwrap();
-        let mut node = Self {
-            stream,
-            seen: String::new(),
-            telnet,
-        };
-        node.wait_for("user:", Duration::from_secs(10));
-        node.say("test");
-        node.wait_for("password:", Duration::from_secs(10));
-        node.say("test");
+    pub fn login(port: u16) -> Self {
+        let mut telnet = Telnet::connect(port, Duration::from_secs(10));
+        telnet.expect("user:", Duration::from_secs(10));
+        telnet.say("test");
+        telnet.expect("password:", Duration::from_secs(10));
+        telnet.say("test");
         // The node prompt comes with the answer to the first command,
         // so the login is over once the server says who it is.
-        node.wait_for("Telnet Server", Duration::from_secs(10));
-        node
+        telnet.expect("Telnet Server", Duration::from_secs(10));
+        Self { telnet, port }
     }
 
     /// A line to the node, as an operator types it.
@@ -462,65 +450,25 @@ impl Node {
     /// socket when a session it was serving ends, and it will end one
     /// of its own accord -- so an operator who finds the line dead logs
     /// in again and says it, which is what one would do.  Reported, so
-    /// that a test whose failure follows a reconnection can be read.
+    /// that a test whose failure follows a reconnection can be read
+    /// (ukza-7fy.29).
     pub fn say(&mut self, line: &str) {
-        if self.write(line).is_err() {
+        if self.telnet.try_say(line).is_err() {
             eprintln!("LinBPQ dropped the operator's session; logging in again");
-            *self = Self::login(self.telnet);
-            self.write(line)
-                .expect("LinBPQ's telnet after logging in again");
+            *self = Self::login(self.port);
+            self.telnet.say(line);
         }
     }
 
-    fn write(&mut self, line: &str) -> std::io::Result<()> {
-        self.stream.write_all(line.as_bytes())?;
-        self.stream.write_all(b"\r\n")?;
-        self.stream.flush()
+    /// Read until `needle` arrives, or fail showing what did instead.
+    pub fn expect(&mut self, needle: &str, within: Duration) -> String {
+        self.telnet.expect(needle, within)
     }
 
-    /// A command, and what the node said within `window`.
-    pub fn ask(&mut self, line: &str, window: Duration) -> String {
-        self.say(line);
-        let until = Instant::now() + window;
-        while Instant::now() < until {
-            let mut buf = [0u8; 4096];
-            match self.stream.read(&mut buf) {
-                // The far end has gone.  Saying so here rather than
-                // leaving the next `say` to fail on a broken pipe is
-                // the difference between a diagnosable test and a
-                // mystifying one (ukza-7fy.29).
-                Ok(0) => {
-                    eprintln!("LinBPQ closed the operator's session mid-command");
-                    break;
-                }
-                Ok(n) => self.seen.push_str(&String::from_utf8_lossy(&buf[..n])),
-                Err(ref e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut => {}
-                Err(e) => panic!("reading LinBPQ: {e}"),
-            }
-        }
-        std::mem::take(&mut self.seen)
-    }
-
-    /// Read until `text` arrives, or say what did arrive instead.
-    pub fn wait_for(&mut self, text: &str, timeout: Duration) -> String {
-        let deadline = Instant::now() + timeout;
-        while !self.seen.contains(text) {
-            if Instant::now() > deadline {
-                panic!("LinBPQ never said {text:?}; it said {:?}", self.seen);
-            }
-            let mut buf = [0u8; 4096];
-            match self.stream.read(&mut buf) {
-                Ok(0) => panic!("LinBPQ closed the session; it said {:?}", self.seen),
-                Ok(n) => self.seen.push_str(&String::from_utf8_lossy(&buf[..n])),
-                Err(ref e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut => {}
-                Err(e) => panic!("reading LinBPQ: {e}"),
-            }
-        }
-        std::mem::take(&mut self.seen)
+    /// [`expect`](Self::expect), with the failure given back rather
+    /// than raised.
+    pub fn try_expect(&mut self, needle: &str, within: Duration) -> Result<String, String> {
+        self.telnet.try_expect(needle, within)
     }
 }
 

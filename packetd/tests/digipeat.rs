@@ -298,22 +298,25 @@ fn a_call_ukza_digipeats_between_two_linbpq_reaches_the_far_end() {
     // something only B can answer.
     let mut node = Node::login(a_telnet);
     node.say("C 1 G8BPQ-6 VIA RELAY");
-    let heard = node.wait_for("Connected to G8BPQ-6", Duration::from_secs(60));
-    assert!(
-        heard.contains("Connected to G8BPQ-6"),
-        "the digipeated call did not come up:\n{heard}\nA:\n{}\ndigi:\n{}\nB:\n{}",
-        tail(&dir.join("bpq-a.log")),
-        tail(&dir.join("digi.log")),
-        tail(&dir.join("bpq-b.log"))
-    );
-    let heard = node.ask("PORTS", Duration::from_secs(10));
-    assert!(
-        heard.contains("AXIP"),
-        "the far end did not answer through the digipeater:\n{heard}\nA:\n{}\ndigi:\n{}\nB:\n{}",
-        tail(&dir.join("bpq-a.log")),
-        tail(&dir.join("digi.log")),
-        tail(&dir.join("bpq-b.log"))
-    );
+    node.try_expect("Connected to G8BPQ-6", Duration::from_secs(60))
+        .unwrap_or_else(|why| {
+            panic!(
+                "the digipeated call did not come up:\n{why}\nA:\n{}\ndigi:\n{}\nB:\n{}",
+                tail(&dir.join("bpq-a.log")),
+                tail(&dir.join("digi.log")),
+                tail(&dir.join("bpq-b.log"))
+            )
+        });
+    node.say("PORTS");
+    node.try_expect("AXIP", Duration::from_secs(10))
+        .unwrap_or_else(|why| {
+            panic!(
+                "the far end did not answer through the digipeater:\n{why}\nA:\n{}\ndigi:\n{}\nB:\n{}",
+                tail(&dir.join("bpq-a.log")),
+                tail(&dir.join("digi.log")),
+                tail(&dir.join("bpq-b.log"))
+            )
+        });
 }
 
 #[test]
@@ -422,7 +425,7 @@ fn a_call_from_linbpq_through_ukza_reaches_ukza() {
 
     let mut node = Node::login(telnet);
     node.say("C 1 VK2DOT VIA RELAY");
-    let heard = node.wait_for("VK2DOT through the relay", Duration::from_secs(60));
+    let heard = node.expect("VK2DOT through the relay", Duration::from_secs(60));
     assert!(
         heard.contains("Connected to VK2DOT"),
         "the digipeated call did not come up:\n{heard}\nbpq:\n{}\ndigi:\n{}\nB:\n{}",

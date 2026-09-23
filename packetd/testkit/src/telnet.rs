@@ -29,9 +29,13 @@ impl Telnet {
 
     /// Send a line, terminated as telnet wants.
     pub fn say(&mut self, line: &str) {
-        self.stream
-            .write_all(format!("{line}\r\n").as_bytes())
-            .expect("write to telnet");
+        self.try_say(line).expect("write to telnet");
+    }
+
+    /// [`say`](Self::say), with a dead line given back rather than
+    /// raised, for an operator who would log in again.
+    pub fn try_say(&mut self, line: &str) -> std::io::Result<()> {
+        self.stream.write_all(format!("{line}\r\n").as_bytes())
     }
 
     /// Everything read so far.

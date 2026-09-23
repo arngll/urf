@@ -22,7 +22,7 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    Node, bins, bpq_config, free_ports, greet_and_wait, linbpq_bin, listening, log_dir,
+    Node, bins, bpq_config, free_ports, greet_and_wait, linbpq_bin, listening, log_dir, log_says,
     netrom_listen, plain, say_and_hang_up, serve_netrom, spawn, station, tail, unnumbered, until,
     until_async, wait_for_port, watch, write_file,
 };
@@ -482,7 +482,7 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
 
     let mut node = Node::login(pair.telnet);
     node.say("C 1 N7LEM");
-    let seen = node.wait_for("END OF BULK", Duration::from_secs(120));
+    let seen = node.expect("END OF BULK", Duration::from_secs(120));
 
     for n in [0, 1, LINES / 2, LINES - 2, LINES - 1] {
         assert!(
@@ -587,13 +587,15 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
 
     // LinBPQ calls in.  Its operator stays on the session.
     let mut node = Node::login(pair.telnet);
-    let answered = node.ask("C 1 N7LEM", Duration::from_secs(20));
-    assert!(
-        answered.contains("ukza answering LinBPQ"),
-        "the inbound link never reached the listener: {answered:?}\nlinbpq:\n{}\nukza:\n{}",
-        tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
-    );
+    node.say("C 1 N7LEM");
+    node.try_expect("ukza answering LinBPQ", Duration::from_secs(20))
+        .unwrap_or_else(|why| {
+            panic!(
+                "the inbound link never reached the listener: {why}\nlinbpq:\n{}\nukza:\n{}",
+                tail(&pair.dir.join("linbpq.log")),
+                tail(&pair.dir.join("ukza.log"))
+            )
+        });
 
     // With that one up, ukza calls out on the same port.
     let (_, stdout, stderr) = bins().place_call(&[
@@ -667,13 +669,15 @@ fn linbpq_hangs_up_first_and_the_session_ends() {
     let held = runtime.spawn(greet_and_wait(listener, "ukza waiting to be hung up on"));
 
     let mut node = Node::login(pair.telnet);
-    let answered = node.ask("C 1 N7LEM", Duration::from_secs(20));
-    assert!(
-        answered.contains("ukza waiting to be hung up on"),
-        "the link never reached the listener: {answered:?}\nlinbpq:\n{}\nukza:\n{}",
-        tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
-    );
+    node.say("C 1 N7LEM");
+    node.try_expect("ukza waiting to be hung up on", Duration::from_secs(20))
+        .unwrap_or_else(|why| {
+            panic!(
+                "the link never reached the listener: {why}\nlinbpq:\n{}\nukza:\n{}",
+                tail(&pair.dir.join("linbpq.log")),
+                tail(&pair.dir.join("ukza.log"))
+            )
+        });
 
     // Dropping the operator's socket is what makes LinBPQ send DISC.
     drop(node);
@@ -714,16 +718,10 @@ fn a_call_from_linbpq_reaches_a_listener_on_ukza() {
     // LinBPQ's operator calls it from the node prompt.
     let mut node = Node::login(pair.telnet);
     node.say("C 1 N7LEM");
-    let heard = node.wait_for("ukza answering LinBPQ", Duration::from_secs(30));
+    let heard = node.expect("ukza answering LinBPQ", Duration::from_secs(30));
     assert!(
         heard.contains("Connected to N7LEM"),
         "LinBPQ did not report the link:\n{heard}\nlinbpq:\n{}\nukza:\n{}",
-        tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
-    );
-    assert!(
-        heard.contains("ukza answering LinBPQ"),
-        "the listener's answer did not reach LinBPQ:\n{heard}\nlinbpq:\n{}\nukza:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("ukza.log"))
     );
@@ -759,12 +757,8 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
             )
         },
         || {
-            let heard = node.ask("NODES", Duration::from_secs(2));
-            if heard.contains("NODEA") || heard.contains("N7LEM") {
-                Ok(heard)
-            } else {
-                Err(heard)
-            }
+            node.say("NODES");
+            node.try_expect("N7LEM", Duration::from_secs(2))
         },
     );
     assert!(
@@ -1038,27 +1032,26 @@ fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_ukza() {
             )
         },
         || {
-            let heard = node.ask("NODES", Duration::from_secs(2));
-            if heard.contains("NODEA") {
-                Ok(())
-            } else {
-                Err(heard)
-            }
+            node.say("NODES");
+            node.try_expect("NODEA", Duration::from_secs(2)).map(drop)
         },
     );
 
     // The operator connects to the alias, and the greeting comes back
     // up the circuit to the telnet session.
-    let answer = node.ask("C NODEA", Duration::from_secs(30));
+    node.say("C NODEA");
+    let answer = node
+        .try_expect("hello from N7LEM", Duration::from_secs(30))
+        .unwrap_or_else(|why| {
+            panic!(
+                "the listener's greeting did not come up the circuit: {why}\nlinbpq:\n{}\nukza:\n{}",
+                tail(&pair.dir.join("linbpq.log")),
+                tail(&pair.dir.join("ukza.log"))
+            )
+        });
     assert!(
         answer.contains("Connected to NODEA:N7LEM"),
         "LinBPQ did not place the circuit: {answer}\nlinbpq:\n{}\nukza:\n{}",
-        tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
-    );
-    assert!(
-        answer.contains("hello from N7LEM"),
-        "the listener's greeting did not come up the circuit: {answer}\nlinbpq:\n{}\nukza:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("ukza.log"))
     );
@@ -1177,36 +1170,38 @@ fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
             )
         },
         || {
-            let heard = node.ask("NODES", Duration::from_secs(2));
-            if heard.contains("NODEA") {
-                Ok(())
-            } else {
-                Err(heard)
-            }
+            node.say("NODES");
+            node.try_expect("NODEA", Duration::from_secs(2)).map(drop)
         },
     );
 
-    let answer = node.ask("C NTTY@NODEA", Duration::from_secs(60));
-    assert!(
-        !answer.contains("not found"),
-        "LinBPQ did not know the node to ask, so nothing was sent: {answer}\nlinbpq:\n{}",
-        tail(&pair.dir.join("linbpq.log"))
-    );
-    assert!(
-        !answer.contains("Connected to"),
-        "a service asked for by number must not get a session: {answer}\nlinbpq:\n{}\nukza:\n{}",
-        tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
-    );
+    node.say("C NTTY@NODEA");
+    if let Ok(answer) = node.try_expect("not found", Duration::from_secs(2)) {
+        panic!(
+            "LinBPQ did not know the node to ask, so nothing was sent: {answer}\nlinbpq:\n{}",
+            tail(&pair.dir.join("linbpq.log"))
+        );
+    }
 
     // What the sysop sees: who asked, on which port, and for which
     // service.  NTTY is 87 (Cmd.c:244, after NOS's IPPORT_TTYLINK).
-    let log = plain(&std::fs::read_to_string(pair.dir.join("ukza.log")).unwrap());
     assert!(
-        log.contains("a neighbor asked for a NET/ROM service by number"),
+        log_says(
+            &pair.dir.join("ukza.log"),
+            "a neighbor asked for a NET/ROM service by number",
+            Duration::from_secs(60)
+        ),
         "ukza dropped the request without saying why:\nukza:\n{}",
         tail(&pair.dir.join("ukza.log"))
     );
+    if let Ok(answer) = node.try_expect("Connected to", Duration::from_secs(2)) {
+        panic!(
+            "a service asked for by number must not get a session: {answer}\nlinbpq:\n{}\nukza:\n{}",
+            tail(&pair.dir.join("linbpq.log")),
+            tail(&pair.dir.join("ukza.log"))
+        );
+    }
+    let log = plain(&std::fs::read_to_string(pair.dir.join("ukza.log")).unwrap());
     assert!(
         log.contains("service=87"),
         "the refusal did not name the service asked for:\nukza:\n{}",
