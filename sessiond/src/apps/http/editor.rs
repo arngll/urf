@@ -6,6 +6,7 @@
 //! Uses maud compile-time templates with automatic escaping.
 //! Requires sysop authentication.
 
+use crate::types::station;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -28,7 +29,7 @@ input[type="submit"] { margin-top: 10px; padding: 6px 20px; font-family: monospa
 "#;
 
 /// Navigation bar for the editor page.
-fn editor_nav(node_id: &str) -> Markup {
+fn editor_nav(node_id: &station::Id) -> Markup {
     html! {
         div.nav {
             strong { (node_id) " Config" }
@@ -42,7 +43,7 @@ fn editor_nav(node_id: &str) -> Markup {
 
 /// Generate the editor page markup.
 pub(crate) fn page_editor(
-    node_id: &str,
+    node_id: &station::Id,
     config_path: &str,
     content: &str,
     message: Option<&str>,
@@ -162,11 +163,12 @@ pub(crate) async fn handle_editor_post(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::test_call;
 
     #[test]
     fn editor_page_contains_textarea() {
-        let html =
-            page_editor("N7LEM", "/etc/noded.kdl", "NODECALL=N7LEM", None, false).into_string();
+        let html = page_editor(&test_call(), "/etc/noded.kdl", "NODECALL=N7LEM", None, false)
+            .into_string();
         assert!(html.contains("<textarea"));
         assert!(html.contains("NODECALL=N7LEM"));
         assert!(html.contains("/etc/noded.kdl"));
@@ -175,7 +177,7 @@ mod tests {
 
     #[test]
     fn editor_page_with_success_message() {
-        let html = page_editor("N7LEM", "/etc/noded.kdl", "content", Some("Saved OK"), false)
+        let html = page_editor(&test_call(), "/etc/noded.kdl", "content", Some("Saved OK"), false)
             .into_string();
         assert!(html.contains("Saved OK"));
         assert!(html.contains("class=\"msg\""));
@@ -183,23 +185,24 @@ mod tests {
 
     #[test]
     fn editor_page_with_error_message() {
-        let html = page_editor("N7LEM", "/etc/noded.kdl", "content", Some("File not found"), true)
-            .into_string();
+        let html =
+            page_editor(&test_call(), "/etc/noded.kdl", "content", Some("File not found"), true)
+                .into_string();
         assert!(html.contains("File not found"));
         assert!(html.contains("class=\"err\""));
     }
 
     #[test]
     fn editor_page_escapes_html() {
-        let html =
-            page_editor("N7LEM", "/path", "<script>alert(1)</script>", None, false).into_string();
+        let html = page_editor(&test_call(), "/path", "<script>alert(1)</script>", None, false)
+            .into_string();
         assert!(!html.contains("<script>alert(1)</script>"));
         assert!(html.contains("&lt;script&gt;"));
     }
 
     #[test]
     fn editor_page_empty_content() {
-        let html = page_editor("N7LEM", "/path", "", None, false).into_string();
+        let html = page_editor(&test_call(), "/path", "", None, false).into_string();
         assert!(html.contains("<textarea"));
         assert!(html.contains("rows=\"20\""));
     }

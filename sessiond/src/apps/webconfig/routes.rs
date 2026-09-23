@@ -39,21 +39,21 @@ pub(crate) fn router(state: HttpState) -> Router {
 // -- Handlers --
 
 async fn handle_config_index(_auth: SysopAuth, State(state): State<HttpState>) -> Markup {
-    let call = state.station.my_id.to_string();
-    pages::page_config_index(&call)
+    let call = &state.station.my_id;
+    pages::page_config_index(call)
 }
 
 /// Chat status page.
 async fn handle_chat_status(_auth: SysopAuth, State(state): State<HttpState>) -> Markup {
-    let call = state.station.my_id.to_string();
+    let call = &state.station.my_id;
     let Some(ref chat) = state.services.chat else {
-        return pages::page_chat_status(&call, &[], &[], 0, Instant::now());
+        return pages::page_chat_status(call, &[], &[], 0, Instant::now());
     };
 
     let users = chat.query_users().await;
     let links = chat.query_links().await;
     let local_count = chat.query_local_user_count().await;
-    pages::page_chat_status(&call, &users, &links, local_count, Instant::now())
+    pages::page_chat_status(call, &users, &links, local_count, Instant::now())
 }
 
 /// Disconnect a chat user stream.

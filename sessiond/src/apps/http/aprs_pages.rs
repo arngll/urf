@@ -6,6 +6,7 @@
 //! weather data, path, and recent packet information.  Uses maud
 //! compile-time templates with automatic escaping.
 
+use crate::types::station;
 use maud::{Markup, html};
 
 use super::pages;
@@ -33,7 +34,7 @@ pub(crate) fn time_of_day(unix: u64) -> String {
 }
 
 /// Generate the APRS station detail page.
-pub(crate) fn page_aprs_station(station: &Station, now: u64, node_id: &str) -> Markup {
+pub(crate) fn page_aprs_station(station: &Station, now: u64, node_id: &station::Id) -> Markup {
     let body = html! {
         h2 { "APRS Station: " (station.id) }
         table {
@@ -95,7 +96,7 @@ pub(crate) fn page_aprs_stations(
     stations: &[&Station],
     here: Option<Position>,
     now: u64,
-    node_id: &str,
+    node_id: &station::Id,
 ) -> Markup {
     let body = html! {
         style {
@@ -149,7 +150,7 @@ pub(crate) fn page_aprs_stations(
 }
 
 /// Generate the APRS station position track page.
-pub(crate) fn page_aprs_track(station: &Station, node_id: &str) -> Markup {
+pub(crate) fn page_aprs_track(station: &Station, node_id: &station::Id) -> Markup {
     let call = &station.id;
     let track = &station.position_history;
     let body = html! {
@@ -181,6 +182,7 @@ pub(crate) fn page_aprs_track(station: &Station, node_id: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::test_call;
 
     fn station(id: &str, pos: Option<Position>, comment: &str) -> Station {
         Station {
@@ -201,7 +203,7 @@ mod tests {
     #[test]
     fn station_page_with_position() {
         let st = station("W1AW", Some(Position::new(41.7147, -72.7272)), "ARRL HQ");
-        let html = page_aprs_station(&st, 1_300, "N7LEM").into_string();
+        let html = page_aprs_station(&st, 1_300, &test_call()).into_string();
         assert!(html.contains("<h2>APRS Station: W1AW</h2>"), "{html}");
         assert!(html.contains("<td>41.7147N 72.7272W</td>"), "{html}");
         assert!(
@@ -230,7 +232,7 @@ mod tests {
     #[test]
     fn station_page_no_position() {
         let st = station("N0POS", None, "");
-        let html = page_aprs_station(&st, 4_600, "N7LEM").into_string();
+        let html = page_aprs_station(&st, 4_600, &test_call()).into_string();
         assert!(html.contains("N0POS"));
         assert!(
             html.contains("<tr><td><strong>Position</strong></td><td>Unknown</td></tr>"),
@@ -246,7 +248,7 @@ mod tests {
     #[test]
     fn station_page_html_escaping() {
         let st = station("CALL<>", None, "<script>xss</script>");
-        let html = page_aprs_station(&st, 1_000, "N7LEM").into_string();
+        let html = page_aprs_station(&st, 1_000, &test_call()).into_string();
         assert!(html.contains("CALL&lt;&gt;"));
         assert!(html.contains("&lt;script&gt;"));
         assert!(!html.contains("<script>xss</script>"));
@@ -260,7 +262,8 @@ mod tests {
         n0pos.packet_count = 1;
         n0pos.last_heard = 0;
         let here = Position::new(41.6, -72.6);
-        let html = page_aprs_stations(&[&w1aw, &n0pos], Some(here), 1_300, "N7LEM").into_string();
+        let html =
+            page_aprs_stations(&[&w1aw, &n0pos], Some(here), 1_300, &test_call()).into_string();
         assert!(html.contains("APRS Stations (2)"));
         assert!(
             html.contains("<td><a href=\"/aprs/station/W1AW\">W1AW</a></td><td><span class=\"aprs-icon\" style=\"background-position: -273px 0px\" title=\"House QTH\"></span>House QTH</td><td>41.7100N 72.7300W</td><td>16.3 km at 319\u{b0}</td><td>5m ago</td><td>42</td><td>ARRL HQ</td>"),
@@ -277,7 +280,7 @@ mod tests {
         let mut st = station("W1AW", Some(Position::new(41.72, -72.74)), "");
         st.position_history.push_back((43_200, Position::new(41.71, -72.73)));
         st.position_history.push_back((43_500, Position::new(41.72, -72.74)));
-        let html = page_aprs_track(&st, "N7LEM").into_string();
+        let html = page_aprs_track(&st, &test_call()).into_string();
         assert!(html.contains("Position Track: W1AW (2 points)"), "{html}");
         assert!(
             html.contains("<tr><td>12:05 UTC</td><td>41.72000</td><td>-72.74000</td><td><a href=\"https://www.openstreetmap.org/?mlat=41.72&amp;mlon=-72.74&amp;zoom=14\" target=\"_blank\">Map</a></td></tr><tr><td>12:00 UTC</td>"),

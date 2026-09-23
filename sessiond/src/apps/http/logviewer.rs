@@ -6,6 +6,7 @@
 //! viewing them as pre-formatted HTML.  Uses maud compile-time templates
 //! with automatic escaping.
 
+use crate::types::station;
 use std::path::{Path, PathBuf};
 
 use axum::extract::{Path as AxumPath, State};
@@ -129,7 +130,7 @@ pub(crate) fn sanitize_log_name(name: &str) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 /// Navigation bar for the log viewer pages.
-fn log_nav(node_id: &str) -> Markup {
+fn log_nav(node_id: &station::Id) -> Markup {
     html! {
         div.nav {
             strong { (node_id) }
@@ -146,7 +147,11 @@ fn log_nav(node_id: &str) -> Markup {
 // ---------------------------------------------------------------------------
 
 /// Generate the log index page markup.
-pub(crate) fn page_log_index(node_id: &str, data_dir: &str, files: &[LogFileInfo]) -> Markup {
+pub(crate) fn page_log_index(
+    node_id: &station::Id,
+    data_dir: &str,
+    files: &[LogFileInfo],
+) -> Markup {
     let body = html! {
         h2 { "Log Files" }
         p { "Data directory: " code { (data_dir) } }
@@ -169,7 +174,7 @@ pub(crate) fn page_log_index(node_id: &str, data_dir: &str, files: &[LogFileInfo
 }
 
 /// Generate a page showing log file contents.
-pub(crate) fn page_log_view(node_id: &str, log_name: &str, content: &str) -> Markup {
+pub(crate) fn page_log_view(node_id: &station::Id, log_name: &str, content: &str) -> Markup {
     let body = html! {
         h2 { "Log: " (log_name) }
         p { a href="/logs" { (PreEscaped("&laquo;")) " Back to log list" } }
@@ -180,7 +185,7 @@ pub(crate) fn page_log_view(node_id: &str, log_name: &str, content: &str) -> Mar
 }
 
 /// Generate an error page for log viewing.
-pub(crate) fn page_log_error(node_id: &str, message: &str) -> Markup {
+pub(crate) fn page_log_error(node_id: &station::Id, message: &str) -> Markup {
     let body = html! {
         h2 { "Error" }
         p { (message) }
@@ -265,6 +270,7 @@ pub(crate) async fn handle_log_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::test_call;
     use std::fs;
 
     #[test]
@@ -333,7 +339,7 @@ mod tests {
     #[test]
     fn page_log_index_contains_files() {
         let files = vec![LogFileInfo { name: "node.log".into(), size: 12345 }];
-        let html = page_log_index("N7LEM", "/tmp", &files).into_string();
+        let html = page_log_index(&test_call(), "/tmp", &files).into_string();
         assert!(html.contains("node.log"));
         assert!(html.contains("12.1 KB"));
         assert!(html.contains("/logs/node.log"));
@@ -341,13 +347,13 @@ mod tests {
 
     #[test]
     fn page_log_index_empty() {
-        let html = page_log_index("N7LEM", "/tmp", &[]).into_string();
+        let html = page_log_index(&test_call(), "/tmp", &[]).into_string();
         assert!(html.contains("no log files found"));
     }
 
     #[test]
     fn page_log_view_shows_content() {
-        let html = page_log_view("N7LEM", "test.log", "line1\nline2\nline3").into_string();
+        let html = page_log_view(&test_call(), "test.log", "line1\nline2\nline3").into_string();
         assert!(html.contains("test.log"));
         assert!(html.contains("line1"));
         assert!(html.contains("line3"));
@@ -356,14 +362,14 @@ mod tests {
 
     #[test]
     fn page_log_view_escapes_html() {
-        let html = page_log_view("N7LEM", "test.log", "<script>bad</script>").into_string();
+        let html = page_log_view(&test_call(), "test.log", "<script>bad</script>").into_string();
         assert!(!html.contains("<script>bad</script>"));
         assert!(html.contains("&lt;script&gt;"));
     }
 
     #[test]
     fn page_log_error_shows_message() {
-        let html = page_log_error("N7LEM", "File not found").into_string();
+        let html = page_log_error(&test_call(), "File not found").into_string();
         assert!(html.contains("File not found"));
         assert!(html.contains("Error"));
     }

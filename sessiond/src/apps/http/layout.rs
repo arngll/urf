@@ -7,12 +7,13 @@
 //! Individual page modules call `base_page` with their content and any
 //! module-specific CSS.
 
+use crate::types::station;
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 use super::style;
 
 /// Standard navigation links for the main node pages.
-fn main_nav(node_id: &str) -> Markup {
+fn main_nav(node_id: &station::Id) -> Markup {
     html! {
         div.nav {
             strong { (node_id) }
@@ -43,7 +44,7 @@ fn main_nav(node_id: &str) -> Markup {
 /// allows each module to supply its own navigation bar (or use `main_nav`).
 pub(crate) fn base_page(
     title: &str,
-    node_id: &str,
+    node_id: &station::Id,
     nav: &Markup,
     css_extra: &str,
     body: &Markup,
@@ -64,6 +65,6 @@ pub(crate) fn base_page(
 }
 
 /// Render a page with the standard main navigation bar.
-pub(crate) fn page(title: &str, node_id: &str, body: &Markup) -> Markup {
+pub(crate) fn page(title: &str, node_id: &station::Id, body: &Markup) -> Markup {
     base_page(title, node_id, &main_nav(node_id), "", body)
 }

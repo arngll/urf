@@ -36,7 +36,7 @@ pub(crate) fn extract_basic_auth(headers: &HeaderMap) -> Option<(String, String)
     Some((user.to_string(), password.to_string()))
 }
 
-pub(crate) fn unauthorized_response(realm: &str, node_id: &str) -> Response {
+pub(crate) fn unauthorized_response(realm: &str, node_id: &station::Id) -> Response {
     let mut headers = HeaderMap::new();
     let value = format!("Basic realm=\"{realm}\"");
     headers.insert("www-authenticate", value.parse().unwrap());
@@ -54,7 +54,7 @@ pub(crate) fn unauthorized_response(realm: &str, node_id: &str) -> Response {
 }
 
 pub(crate) struct SysopAuth {
-    pub node_id: String,
+    pub node_id: station::Id,
     /// Who proved the sysop password.
     pub operator: crate::types::station::Callsign,
 }
@@ -69,11 +69,11 @@ where
         parts: &mut axum::http::request::Parts,
         state: &S,
     ) -> Result<Self, Self::Rejection> {
-        let node_id = state.node_id().to_string();
+        let node_id = state.node_id().clone();
         let Some((user, password)) = extract_basic_auth(&parts.headers) else {
             return Err(unauthorized_response("noded config", &node_id));
         };
-        let named = if user.is_empty() { node_id.clone() } else { user };
+        let named = if user.is_empty() { node_id.to_string() } else { user };
         let Ok(operator) = crate::types::station::Callsign::new(&named) else {
             return Err(unauthorized_response("noded config", &node_id));
         };

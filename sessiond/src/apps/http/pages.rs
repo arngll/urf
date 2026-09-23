@@ -15,7 +15,7 @@ use crate::core::events::Direction;
 use crate::core::monitor::DecodedFrame;
 use crate::core::sessions::{SessionDisplayEntry, SessionRecord};
 use crate::core::transport::{EngineError, Status};
-use crate::types::{message, mheard, user, wp};
+use crate::types::{message, mheard, station, user, wp};
 use uaprsd::station::Station;
 
 use super::layout;
@@ -30,7 +30,6 @@ pub(crate) fn page_index(
     session_count: usize,
     engine: Result<&Status, &EngineError>,
 ) -> Markup {
-    let call = id.to_string();
     let engine = engine_summary(engine);
     let body = html! {
         h1 { (crate::apps::format::station_label(id, alias)) }
@@ -40,7 +39,7 @@ pub(crate) fn page_index(
             tr { td { "Protocol engine" } td { (engine) } }
         }
     };
-    layout::page("Home", &call, &body)
+    layout::page("Home", id, &body)
 }
 
 fn engine_summary(engine: Result<&Status, &EngineError>) -> String {
@@ -55,7 +54,7 @@ fn engine_summary(engine: Result<&Status, &EngineError>) -> String {
     }
 }
 
-pub(crate) fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
+pub(crate) fn page_users(call: &station::Id, sessions: &[SessionDisplayEntry]) -> Markup {
     let body = html! {
         h2 { "Sessions: " (sessions.len()) }
         table {
@@ -92,7 +91,7 @@ fn engine_port(session: &SessionRecord) -> String {
     session.port.clone().unwrap_or_default()
 }
 
-pub(crate) fn page_mheard(call: &str, all: &[mheard::Entry], now: Timestamp) -> Markup {
+pub(crate) fn page_mheard(call: &station::Id, all: &[mheard::Entry], now: Timestamp) -> Markup {
     let body = html! {
         h2 { "MHeard (" (all.len()) ")" }
         table {
@@ -134,7 +133,6 @@ pub(crate) fn page_stats(
     session_count: usize,
     engine: Result<&Status, &EngineError>,
 ) -> Markup {
-    let call = id.to_string();
     let uptime_hrs = uptime_secs / 3600;
     let uptime_mins = (uptime_secs % 3600) / 60;
 
@@ -148,10 +146,10 @@ pub(crate) fn page_stats(
             tr { td { "Protocol engine" } td { (engine_summary(engine)) } }
         }
     };
-    layout::page("Stats", &call, &body)
+    layout::page("Stats", id, &body)
 }
 
-pub(crate) fn page_streams(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
+pub(crate) fn page_streams(call: &station::Id, sessions: &[SessionDisplayEntry]) -> Markup {
     let body = html! {
         h2 { "Streams (" (sessions.len()) ")" }
         table {
@@ -190,7 +188,7 @@ pub(crate) fn page_streams(call: &str, sessions: &[SessionDisplayEntry]) -> Mark
 // Pages accepting typed data from route handlers
 // ---------------------------------------------------------------------------
 
-pub(crate) fn page_mail(node_id: &str, messages: &[&message::Header]) -> Markup {
+pub(crate) fn page_mail(node_id: &station::Id, messages: &[&message::Header]) -> Markup {
     let body = html! {
         h2 { "Mail" }
         table {
@@ -214,7 +212,7 @@ pub(crate) fn page_mail(node_id: &str, messages: &[&message::Header]) -> Markup 
     layout::page("Mail", node_id, &body)
 }
 
-pub(crate) fn page_wp(node_id: &str, records: Option<&[wp::Record]>) -> Markup {
+pub(crate) fn page_wp(node_id: &station::Id, records: Option<&[wp::Record]>) -> Markup {
     let body = html! {
         h2 { "White Pages" }
         @match records {
@@ -244,7 +242,7 @@ pub(crate) fn page_wp(node_id: &str, records: Option<&[wp::Record]>) -> Markup {
     layout::page("WP", node_id, &body)
 }
 
-pub(crate) fn page_profiles(node_id: &str, profiles: &[user::Profile]) -> Markup {
+pub(crate) fn page_profiles(node_id: &station::Id, profiles: &[user::Profile]) -> Markup {
     let body = html! {
         h2 { "User Profiles" }
         p { (profiles.len()) " profiles" }
@@ -269,12 +267,12 @@ pub(crate) fn page_profiles(node_id: &str, profiles: &[user::Profile]) -> Markup
 }
 
 /// APRS page wrapper used by `aprs_pages` and route handlers.
-pub(crate) fn page_aprs(node_id: &str, body: &Markup) -> Markup {
+pub(crate) fn page_aprs(node_id: &station::Id, body: &Markup) -> Markup {
     layout::page("APRS", node_id, body)
 }
 
 /// Main APRS station overview page.
-pub(crate) fn page_aprs_overview(node_id: &str, stations: &[Station]) -> Markup {
+pub(crate) fn page_aprs_overview(node_id: &station::Id, stations: &[Station]) -> Markup {
     let body = html! {
         h2 { "APRS Stations" }
         p { (stations.len()) " stations tracked" }
@@ -299,7 +297,7 @@ pub(crate) fn page_aprs_overview(node_id: &str, stations: &[Station]) -> Markup 
     page_aprs(node_id, &body)
 }
 
-pub(crate) fn page_monitor(node_id: &str, entries: &[DecodedFrame]) -> Markup {
+pub(crate) fn page_monitor(node_id: &station::Id, entries: &[DecodedFrame]) -> Markup {
     let body = html! {
         h2 { "Monitor" }
         p { (entries.len()) " frames" }
@@ -322,7 +320,7 @@ pub(crate) fn page_monitor(node_id: &str, entries: &[DecodedFrame]) -> Markup {
     layout::page("Monitor", node_id, &body)
 }
 
-pub(crate) fn page_chat_topics(node_id: &str, topics: Option<&[(Topic, usize)]>) -> Markup {
+pub(crate) fn page_chat_topics(node_id: &station::Id, topics: Option<&[(Topic, usize)]>) -> Markup {
     let body = html! {
         h2 { "Chat Topics" }
         @match topics {
@@ -350,7 +348,7 @@ pub(crate) fn page_chat_topics(node_id: &str, topics: Option<&[(Topic, usize)]>)
 }
 
 pub(crate) fn page_chat_messages(
-    node_id: &str,
+    node_id: &station::Id,
     topic: &Topic,
     messages: Option<&[HistoryRecord]>,
 ) -> Markup {
@@ -384,7 +382,7 @@ pub(crate) fn page_chat_messages(
     layout::page("Chat", node_id, &body)
 }
 
-pub(crate) fn page_404(call: &str) -> Markup {
+pub(crate) fn page_404(call: &station::Id) -> Markup {
     let body = html! {
         h2 { "404 Not Found" }
         p { "Page not found." }
@@ -396,6 +394,7 @@ pub(crate) fn page_404(call: &str) -> Markup {
 mod tests {
     use super::*;
     use crate::core::monitor::Hop;
+    use crate::test_util::test_call;
     use crate::test_util::who;
     use crate::types::station::Id;
     use uaprsd::types::Position;
@@ -464,7 +463,7 @@ mod tests {
 
     #[test]
     fn unknown_path_returns_404() {
-        let body = page_404("N7LEM").into_string();
+        let body = page_404(&test_call()).into_string();
         assert!(body.contains("404"));
     }
 
@@ -481,7 +480,7 @@ mod tests {
 
     #[test]
     fn streams_page_empty() {
-        let body = page_streams("N7LEM", &[]).into_string();
+        let body = page_streams(&test_call(), &[]).into_string();
         assert!(body.contains("Streams (0)"));
         assert!(body.contains("(none)"));
     }
@@ -498,13 +497,13 @@ mod tests {
             crate::core::transport::Protocol::Netrom,
         );
         let entry = SessionDisplayEntry { key: SessionKey::default(), record };
-        let body = page_streams("N7LEM", &[entry]).into_string();
+        let body = page_streams(&test_call(), &[entry]).into_string();
         assert!(body.contains("<td>W1AW</td><td>VK2RZA</td><td>Engine(Netrom)</td>"), "{body}");
     }
 
     #[test]
     fn mail_page_empty() {
-        let body = page_mail("N7LEM", &[]).into_string();
+        let body = page_mail(&test_call(), &[]).into_string();
         assert!(body.contains("(no messages)"));
     }
 
@@ -513,7 +512,7 @@ mod tests {
         let personal = header(42, message::Type::Personal, "N7LEM", "W1AW", "Test");
         let mut bulletin = header(99, message::Type::Bulletin, "N7LEM", "ALL", "DX Bulletin");
         bulletin.forwarded_at = Some(Timestamp::constant(1_700_000_000, 0));
-        let body = page_mail("N7LEM", &[&personal, &bulletin]).into_string();
+        let body = page_mail(&test_call(), &[&personal, &bulletin]).into_string();
         assert!(
             body.contains(
                 "<tr><td>42</td><td>P</td><td>N7LEM</td><td>W1AW</td><td>Test</td><td>N</td></tr>"
@@ -529,32 +528,32 @@ mod tests {
     #[test]
     fn mail_page_escapes_html() {
         let hostile = header(1, message::Type::Personal, "<script>", "W1AW", "Normal");
-        let body = page_mail("N7LEM", &[&hostile]).into_string();
+        let body = page_mail(&test_call(), &[&hostile]).into_string();
         assert!(body.contains("<td>&lt;SCRIPT&gt;</td>"), "{body}");
         assert!(!body.contains("<script>"));
     }
 
     #[test]
     fn wp_page_disabled() {
-        let body = page_wp("N7LEM", None).into_string();
+        let body = page_wp(&test_call(), None).into_string();
         assert!(body.contains("not enabled"));
     }
 
     #[test]
     fn profiles_page_empty() {
-        let body = page_profiles("N7LEM", &[]).into_string();
+        let body = page_profiles(&test_call(), &[]).into_string();
         assert!(body.contains("(no profiles)"));
     }
 
     #[test]
     fn chat_topics_disabled() {
-        let body = page_chat_topics("N7LEM", None).into_string();
+        let body = page_chat_topics(&test_call(), None).into_string();
         assert!(body.contains("not enabled"));
     }
 
     #[test]
     fn chat_messages_has_send_form() {
-        let body = page_chat_messages("N7LEM", &Topic::default(), Some(&[])).into_string();
+        let body = page_chat_messages(&test_call(), &Topic::default(), Some(&[])).into_string();
         assert!(body.contains("Send Message"));
         assert!(body.contains("/chat/send"));
         assert!(body.contains("callsign"));
@@ -562,13 +561,13 @@ mod tests {
 
     #[test]
     fn aprs_overview_empty() {
-        let body = page_aprs_overview("N7LEM", &[]).into_string();
+        let body = page_aprs_overview(&test_call(), &[]).into_string();
         assert!(body.contains("(no stations)"));
     }
 
     #[test]
     fn monitor_empty() {
-        let body = page_monitor("N7LEM", &[]).into_string();
+        let body = page_monitor(&test_call(), &[]).into_string();
         assert!(body.contains("(no frames captured)"));
     }
 
@@ -622,13 +621,14 @@ mod tests {
         let record =
             SessionRecord::link(Id::parse("K6BP").unwrap(), Id::parse("N7LEM").unwrap(), None);
         let entry = SessionDisplayEntry { key: SessionKey::default(), record };
-        let body = page_streams("N7LEM", &[entry]).into_string();
+        let body = page_streams(&test_call(), &[entry]).into_string();
         assert!(body.contains("<td>K6BP</td><td>(idle)</td>"), "{body}");
     }
 
     #[test]
     fn mheard_empty() {
-        let body = page_mheard("N7LEM", &[], Timestamp::constant(1_700_000_000, 0)).into_string();
+        let body =
+            page_mheard(&test_call(), &[], Timestamp::constant(1_700_000_000, 0)).into_string();
         assert!(body.contains("(none)"));
     }
 
@@ -642,8 +642,8 @@ mod tests {
         mheard.update(&heard("VK2RZA", "vhf0", vec![Id::parse("VK2RZB").unwrap()])).unwrap();
         let entries = mheard.all_entries().unwrap();
 
-        let body =
-            page_mheard("N7LEM", &entries, Timestamp::constant(1_700_003_725, 0)).into_string();
+        let body = page_mheard(&test_call(), &entries, Timestamp::constant(1_700_003_725, 0))
+            .into_string();
         assert!(body.contains("MHeard (2)"), "{body}");
         assert!(
             body.contains("<tr><td>W1AW</td><td>vhf1</td><td>01:02:05</td><td>3</td><td>.</td><td>direct</td><td></td><td></td></tr>"),
@@ -663,7 +663,7 @@ mod tests {
         record.name = "ARRL HQ".into();
         record.first_qth = "Newington".into();
         record.seen_count = 42;
-        let body = page_wp("N7LEM", Some(&[record])).into_string();
+        let body = page_wp(&test_call(), Some(&[record])).into_string();
         assert!(body.contains("1 records"), "{body}");
         assert!(
             body.contains("<tr><td>W1AW</td><td>U</td><td>W1AW-5</td><td>ARRL HQ</td><td>Newington</td><td>42</td></tr>"),
@@ -678,7 +678,7 @@ mod tests {
         profile.homebbs = "N7LEM-5".into();
         profile.qth = "Portland".into();
         profile.zip = "97201".into();
-        let body = page_profiles("N7LEM", &[profile]).into_string();
+        let body = page_profiles(&test_call(), &[profile]).into_string();
         assert!(body.contains("1 profiles"), "{body}");
         assert!(
             body.contains(
@@ -694,7 +694,7 @@ mod tests {
             aprs_station("W1AW-9", Some(Position::new(41.7148, -72.7274)), "Digipeater"),
             aprs_station("N0POS", None, ""),
         ];
-        let body = page_aprs_overview("N7LEM", &stations).into_string();
+        let body = page_aprs_overview(&test_call(), &stations).into_string();
         assert!(body.contains("2 stations tracked"), "{body}");
         assert!(
             body.contains("<tr><td><a href=\"/aprs/station/W1AW-9\">W1AW-9</a></td><td>41.7148, -72.7274</td><td>15</td><td>udp0</td><td>Digipeater</td></tr>"),
@@ -718,7 +718,7 @@ mod tests {
             port: "vhf0".to_owned(),
             direction: Direction::Rx,
         };
-        let body = page_monitor("N7LEM", &[frame]).into_string();
+        let body = page_monitor(&test_call(), &[frame]).into_string();
         assert!(body.contains("1 frames"), "{body}");
         assert!(
             body.contains(
@@ -731,7 +731,7 @@ mod tests {
     #[test]
     fn chat_topics_with_entries() {
         let topics = [(Topic::default(), 3), (Topic::new("DX"), 1)];
-        let body = page_chat_topics("N7LEM", Some(&topics)).into_string();
+        let body = page_chat_topics(&test_call(), Some(&topics)).into_string();
         assert!(body.contains("4 users in 2 topics"), "summary");
         assert!(body.contains("href=\"/chat/messages?topic=\">(none)<"), "the lobby");
         assert!(body.contains(">3<"), "user count");
@@ -746,7 +746,7 @@ mod tests {
             formatted: formatted.into(),
         };
         let msgs = [record("N7LEM: second"), record("N7LEM: first")];
-        let body = page_chat_messages("N7LEM", &Topic::new("DX"), Some(&msgs)).into_string();
+        let body = page_chat_messages(&test_call(), &Topic::new("DX"), Some(&msgs)).into_string();
         assert!(
             body.contains("<tr><td>N7LEM: first</td></tr><tr><td>N7LEM: second</td></tr>"),
             "{body}"
@@ -767,7 +767,7 @@ mod tests {
         );
 
         let entries = vec![SessionDisplayEntry { key: SessionKey::default(), record: rec }];
-        let body = page_users("N7LEM", &entries).into_string();
+        let body = page_users(&test_call(), &entries).into_string();
         assert!(body.contains("W1AW (AX.25)"), "L2 uplink format");
     }
 
@@ -785,7 +785,7 @@ mod tests {
             crate::core::transport::Protocol::Rose,
         );
         let entries = vec![SessionDisplayEntry { key: SessionKey::default(), record }];
-        let body = page_users("N7LEM", &entries).into_string();
+        let body = page_users(&test_call(), &entries).into_string();
         assert!(body.contains("VK2DOT (ROSE 2080110001)"), "{body}");
     }
 }

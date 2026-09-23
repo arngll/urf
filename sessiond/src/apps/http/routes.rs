@@ -93,17 +93,17 @@ async fn handle_index(State(state): State<HttpState>) -> Markup {
 
 async fn handle_users(State(state): State<HttpState>) -> Markup {
     let sessions = state.engine.sessions.view().snapshot();
-    let call = state.station.my_id.to_string();
-    pages::page_users(&call, &sessions)
+    let call = &state.station.my_id;
+    pages::page_users(call, &sessions)
 }
 
 async fn handle_mheard(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
-    let call = state.station.my_id.to_string();
+    let call = &state.station.my_id;
     let heard = state.stores.mheard.all_entries().map_err(|e| {
         log::error!("store error: {e}");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    Ok(pages::page_mheard(&call, &heard, jiff::Timestamp::now()))
+    Ok(pages::page_mheard(call, &heard, jiff::Timestamp::now()))
 }
 
 async fn handle_stats(State(state): State<HttpState>) -> Markup {
@@ -120,25 +120,25 @@ async fn handle_stats(State(state): State<HttpState>) -> Markup {
 }
 
 async fn handle_mail(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
-    let call = state.station.my_id.to_string();
+    let call = &state.station.my_id;
     let headers = state.stores.messages.all_headers().map_err(|e| {
         log::error!("store error: {e}");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
     let messages: Vec<&message::Header> =
         headers.iter().rev().filter(|h| !h.killed).take(50).collect();
-    Ok(pages::page_mail(&call, &messages))
+    Ok(pages::page_mail(call, &messages))
 }
 
 async fn handle_wp(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
-    let call = state.station.my_id.to_string();
+    let call = &state.station.my_id;
     let store_result: Result<Markup, StoreError> = (|| {
         if !state.stores.wp.enabled() {
-            return Ok(pages::page_wp(&call, None));
+            return Ok(pages::page_wp(call, None));
         }
         let mut records = state.stores.wp.all_records()?;
         records.sort_by(|a, b| a.callsign.cmp(&b.callsign));
-        Ok(pages::page_wp(&call, Some(&records)))
+        Ok(pages::page_wp(call, Some(&records)))
     })();
     match store_result {
         Ok(page) => Ok(page),
@@ -150,23 +150,23 @@ async fn handle_wp(State(state): State<HttpState>) -> Result<Markup, StatusCode>
 }
 
 async fn handle_profiles(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
-    let call = state.station.my_id.to_string();
+    let call = &state.station.my_id;
     let mut all_profiles = state.stores.profiles.all_profiles().map_err(|e| {
         log::error!("store error: {e}");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
     all_profiles.sort_by(|a, b| a.call.cmp(&b.call));
-    Ok(pages::page_profiles(&call, &all_profiles))
+    Ok(pages::page_profiles(call, &all_profiles))
 }
 
 async fn handle_aprs(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
-    let call = state.station.my_id.to_string();
+    let call = &state.station.my_id;
     let Some(ref aprs) = state.services.aprs else {
-        return Ok(aprs_not_enabled(&call));
+        return Ok(aprs_not_enabled(call));
     };
 
     let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    Ok(pages::page_aprs_overview(&call, &stations[..stations.len().min(200)]))
+    Ok(pages::page_aprs_overview(call, &stations[..stations.len().min(200)]))
 }
 
 fn unix_now() -> u64 {
@@ -174,13 +174,13 @@ fn unix_now() -> u64 {
 }
 
 /// The APRS page when there is no APRS service.
-fn aprs_not_enabled(call: &str) -> Markup {
+fn aprs_not_enabled(call: &crate::types::station::Id) -> Markup {
     pages::page_aprs(call, &html! { p { "APRS is not enabled" } })
 }
 
 async fn handle_monitor(State(state): State<HttpState>) -> Markup {
-    let call = state.station.my_id.to_string();
-    pages::page_monitor(&call, &state.station.monitor_log.recent(100))
+    let call = &state.station.my_id;
+    pages::page_monitor(call, &state.station.monitor_log.recent(100))
 }
 
 // ---------------------------------------------------------------------------
@@ -189,13 +189,13 @@ async fn handle_monitor(State(state): State<HttpState>) -> Markup {
 
 /// GET /chat/ -- topic list page.
 async fn handle_chat_topics(State(state): State<HttpState>) -> Markup {
-    let call = state.station.my_id.to_string();
+    let call = &state.station.my_id;
     let Some(ref chat) = state.services.chat else {
-        return pages::page_chat_topics(&call, None);
+        return pages::page_chat_topics(call, None);
     };
 
     let topics = chat.query_topics().await;
-    pages::page_chat_topics(&call, Some(&topics))
+    pages::page_chat_topics(call, Some(&topics))
 }
 
 /// Query parameters for chat messages.
@@ -210,15 +210,15 @@ async fn handle_chat_messages(
     State(state): State<HttpState>,
     Query(params): Query<ChatMessagesQuery>,
 ) -> Markup {
-    let call = state.station.my_id.to_string();
+    let call = &state.station.my_id;
     let topic = Topic::new(params.topic);
 
     let Some(ref chat) = state.services.chat else {
-        return pages::page_chat_messages(&call, &topic, None);
+        return pages::page_chat_messages(call, &topic, None);
     };
 
     let messages = chat.query_history(Some(topic.as_str().to_owned()), 50).await;
-    pages::page_chat_messages(&call, &topic, Some(&messages))
+    pages::page_chat_messages(call, &topic, Some(&messages))
 }
 
 /// Form data for sending a chat message.
@@ -263,8 +263,8 @@ async fn handle_chat_send(
 
 async fn handle_streams(State(state): State<HttpState>) -> Markup {
     let sessions = state.engine.sessions.view().snapshot();
-    let call = state.station.my_id.to_string();
-    pages::page_streams(&call, &sessions)
+    let call = &state.station.my_id;
+    pages::page_streams(call, &sessions)
 }
 
 /// APRS data text export.
@@ -329,21 +329,21 @@ async fn handle_aprs_station(
     State(state): State<HttpState>,
     Path(station_call): Path<String>,
 ) -> Result<Markup, StatusCode> {
-    let call = state.station.my_id.to_string();
+    let call = &state.station.my_id;
     let Some(ref aprs) = state.services.aprs else {
-        return Ok(aprs_not_enabled(&call));
+        return Ok(aprs_not_enabled(call));
     };
 
     let station = aprs.station(&station_call).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
 
     Ok(match station {
-        Some(st) => aprs_pages::page_aprs_station(&st, unix_now(), &call),
-        None => aprs_station_not_found(&call, &station_call),
+        Some(st) => aprs_pages::page_aprs_station(&st, unix_now(), call),
+        None => aprs_station_not_found(call, &station_call),
     })
 }
 
 /// The APRS page for a station it has not heard.
-fn aprs_station_not_found(call: &str, station_call: &str) -> Markup {
+fn aprs_station_not_found(call: &crate::types::station::Id, station_call: &str) -> Markup {
     pages::page_aprs(
         call,
         &html! {
@@ -357,9 +357,9 @@ async fn handle_aprs_stations(
     State(state): State<HttpState>,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Markup, StatusCode> {
-    let call = state.station.my_id.to_string();
+    let call = &state.station.my_id;
     let Some(ref aprs) = state.services.aprs else {
-        return Ok(aprs_not_enabled(&call));
+        return Ok(aprs_not_enabled(call));
     };
 
     let filter = params.get("filter").cloned();
@@ -374,23 +374,23 @@ async fn handle_aprs_stations(
         (None, _) => true,
     };
     let stations: Vec<&Station> = stations.iter().filter(in_grid).collect();
-    Ok(aprs_pages::page_aprs_stations(&stations, here, now, &call))
+    Ok(aprs_pages::page_aprs_stations(&stations, here, now, call))
 }
 
 async fn handle_aprs_track(
     State(state): State<HttpState>,
     Path(station_call): Path<String>,
 ) -> Result<Markup, StatusCode> {
-    let call = state.station.my_id.to_string();
+    let call = &state.station.my_id;
     let Some(ref aprs) = state.services.aprs else {
-        return Ok(aprs_not_enabled(&call));
+        return Ok(aprs_not_enabled(call));
     };
 
     let station = aprs.station(&station_call).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
 
     Ok(match station.filter(|st| !st.position_history.is_empty()) {
-        None => aprs_station_not_found(&call, &station_call),
-        Some(st) => aprs_pages::page_aprs_track(&st, &call),
+        None => aprs_station_not_found(call, &station_call),
+        Some(st) => aprs_pages::page_aprs_track(&st, call),
     })
 }
 
@@ -493,8 +493,8 @@ fn static_files(state: &HttpState) -> ServeDir<SetStatus<axum::routing::MethodRo
 }
 
 async fn handle_404(State(state): State<HttpState>) -> Response {
-    let call = state.station.my_id.to_string();
-    (StatusCode::NOT_FOUND, pages::page_404(&call)).into_response()
+    let call = &state.station.my_id;
+    (StatusCode::NOT_FOUND, pages::page_404(call)).into_response()
 }
 
 #[cfg(test)]

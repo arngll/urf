@@ -59,7 +59,7 @@ fn webmail_station(
     let key = sessions.lock().unwrap().create(&who(caller), proven);
     let auth = ts.auth.clone();
     let router = routes(WebMailState {
-        node_id: "N7LEM".into(),
+        node_id: crate::test_util::test_call(),
         data_dir: std::path::PathBuf::new(),
         messages: ts.messages.clone(),
         profiles: ts.profiles.clone(),
@@ -102,7 +102,7 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         ts.identity.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let router = routes(WebMailState {
-            node_id: "N7LEM".into(),
+            node_id: crate::test_util::test_call(),
             data_dir: std::path::PathBuf::new(),
             messages: ts.messages.clone(),
             profiles: ts.profiles.clone(),

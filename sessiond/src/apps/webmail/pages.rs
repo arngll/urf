@@ -5,6 +5,7 @@
 //! All functions are pure: they take data and return `Markup`.
 //! Uses maud compile-time templates with automatic escaping.
 
+use crate::types::station;
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 use crate::apps::http::{link, style};
@@ -46,7 +47,7 @@ input[type="submit"] {
 "#;
 
 /// Navigation bar for authenticated webmail pages.
-fn webmail_nav(node_id: &str) -> Markup {
+fn webmail_nav(node_id: &station::Id) -> Markup {
     html! {
         div.nav {
             strong { (node_id) " WebMail" }
@@ -60,12 +61,17 @@ fn webmail_nav(node_id: &str) -> Markup {
 }
 
 /// Wrap body content in a full WebMail HTML page.
-fn page(title: &str, node_id: &str, body: &Markup) -> Markup {
+fn page(title: &str, node_id: &station::Id, body: &Markup) -> Markup {
     page_with_refresh(title, node_id, body, false)
 }
 
 /// Wrap body content with optional auto-refresh meta tag (5-minute interval).
-fn page_with_refresh(title: &str, node_id: &str, body: &Markup, auto_refresh: bool) -> Markup {
+fn page_with_refresh(
+    title: &str,
+    node_id: &station::Id,
+    body: &Markup,
+    auto_refresh: bool,
+) -> Markup {
     html! {
         (DOCTYPE)
         html {
@@ -89,7 +95,7 @@ fn page_with_refresh(title: &str, node_id: &str, body: &Markup, auto_refresh: bo
 }
 
 /// Login page with callsign and password fields.
-pub(crate) fn page_login(node_id: &str, error: Option<&str>) -> Markup {
+pub(crate) fn page_login(node_id: &station::Id, error: Option<&str>) -> Markup {
     html! {
         (DOCTYPE)
         html {
@@ -128,7 +134,7 @@ pub(crate) fn page_login(node_id: &str, error: Option<&str>) -> Markup {
 /// `filter` is the current search/filter string (shown in the UI).
 /// `type_filter` is the current type filter (B/P/T/Mine/toMe/fromMe or empty for all).
 pub(crate) fn page_list(
-    node_id: &str,
+    node_id: &station::Id,
     headers: &[MailHeader],
     page_num: u32,
     total: u32,
@@ -250,7 +256,7 @@ pub(crate) fn list_content(
 
 /// Message reading page with prev/next navigation links.
 pub(crate) fn page_read(
-    node_id: &str,
+    node_id: &station::Id,
     header: &MailHeader,
     body: &str,
     attachments: &[String],
@@ -308,7 +314,7 @@ pub(crate) fn page_read(
 
 /// Compose / reply page.
 pub(crate) fn page_compose(
-    node_id: &str,
+    node_id: &station::Id,
     to: &str,
     subject: &str,
     body: &str,
@@ -348,7 +354,7 @@ pub(crate) fn page_compose(
 }
 
 /// Error page.
-pub(crate) fn page_error(node_id: &str, msg: &str) -> Markup {
+pub(crate) fn page_error(node_id: &station::Id, msg: &str) -> Markup {
     let body = html! {
         h2 { "Error" }
         p.error { (msg) }
@@ -360,10 +366,11 @@ pub(crate) fn page_error(node_id: &str, msg: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::test_call;
 
     #[test]
     fn login_page_contains_form() {
-        let html = page_login("N7LEM", None).into_string();
+        let html = page_login(&test_call(), None).into_string();
         assert!(html.contains("WebMail Login"));
         assert!(html.contains("<form"));
         assert!(html.contains("name=\"call\""));
@@ -373,14 +380,14 @@ mod tests {
 
     #[test]
     fn login_page_shows_error() {
-        let html = page_login("N7LEM", Some("Bad password")).into_string();
+        let html = page_login(&test_call(), Some("Bad password")).into_string();
         assert!(html.contains("Bad password"));
         assert!(html.contains("class=\"error\""));
     }
 
     #[test]
     fn list_page_empty() {
-        let html = page_list("N7LEM", &[], 1, 1, "", "").into_string();
+        let html = page_list(&test_call(), &[], 1, 1, "", "").into_string();
         assert!(html.contains("(no messages)"));
         assert!(html.contains("Messages"));
     }
@@ -407,7 +414,7 @@ mod tests {
                 date: "2024-01-16".into(),
             },
         ];
-        let html = page_list("N7LEM", &headers, 1, 1, "", "").into_string();
+        let html = page_list(&test_call(), &headers, 1, 1, "", "").into_string();
         assert!(html.contains("N7LEM"));
         assert!(html.contains("VK2DOT"));
         assert!(html.contains("Hello"));
@@ -417,7 +424,7 @@ mod tests {
 
     #[test]
     fn list_page_pagination() {
-        let html = page_list("N7LEM", &[], 2, 5, "", "").into_string();
+        let html = page_list(&test_call(), &[], 2, 5, "", "").into_string();
         assert!(html.contains("Page 2 of 5"));
         assert!(html.contains("Previous"));
         assert!(html.contains("Next"));
@@ -425,14 +432,14 @@ mod tests {
 
     #[test]
     fn list_page_first_page_no_previous() {
-        let html = page_list("N7LEM", &[], 1, 3, "", "").into_string();
+        let html = page_list(&test_call(), &[], 1, 3, "", "").into_string();
         assert!(!html.contains("Previous"));
         assert!(html.contains("Next"));
     }
 
     #[test]
     fn list_page_last_page_no_next() {
-        let html = page_list("N7LEM", &[], 3, 3, "", "").into_string();
+        let html = page_list(&test_call(), &[], 3, 3, "", "").into_string();
         assert!(html.contains("Previous"));
         assert!(!html.contains("Next"));
     }
@@ -448,7 +455,7 @@ mod tests {
             status: "N".into(),
             date: "2024-01-15".into(),
         };
-        let html = page_read("N7LEM", &header, "Hello, world!", &[], None, None).into_string();
+        let html = page_read(&test_call(), &header, "Hello, world!", &[], None, None).into_string();
         assert!(html.contains("Message #42"));
         assert!(html.contains("Test Subject"));
         assert!(html.contains("Hello, world!"));
@@ -467,7 +474,8 @@ mod tests {
             date: "2024-01-15".into(),
         };
         let attachments = vec!["document.pdf".to_string(), "photo.jpg".to_string()];
-        let html = page_read("N7LEM", &header, "body text", &attachments, None, None).into_string();
+        let html =
+            page_read(&test_call(), &header, "body text", &attachments, None, None).into_string();
         assert!(html.contains("Attachments"));
         assert!(html.contains("document.pdf"));
         assert!(html.contains("photo.jpg"));
@@ -477,7 +485,7 @@ mod tests {
 
     #[test]
     fn compose_page_empty() {
-        let html = page_compose("N7LEM", "", "", "", None, "P", "").into_string();
+        let html = page_compose(&test_call(), "", "", "", None, "P", "").into_string();
         assert!(html.contains("Compose Message"));
         assert!(html.contains("name=\"to\""));
         assert!(html.contains("name=\"subject\""));
@@ -489,8 +497,9 @@ mod tests {
 
     #[test]
     fn compose_page_reply_prefilled() {
-        let html = page_compose("N7LEM", "VK2DOT", "Re: Hello", "quoted text", Some(5), "P", "")
-            .into_string();
+        let html =
+            page_compose(&test_call(), "VK2DOT", "Re: Hello", "quoted text", Some(5), "P", "")
+                .into_string();
         assert!(html.contains("value=\"VK2DOT\""));
         assert!(html.contains("value=\"Re: Hello\""));
         assert!(html.contains("quoted text"));
@@ -499,7 +508,7 @@ mod tests {
 
     #[test]
     fn error_page_shows_message() {
-        let html = page_error("N7LEM", "Something went wrong").into_string();
+        let html = page_error(&test_call(), "Something went wrong").into_string();
         assert!(html.contains("Something went wrong"));
         assert!(html.contains("Error"));
         assert!(html.contains("class=\"error\""));
@@ -507,8 +516,8 @@ mod tests {
 
     #[test]
     fn compose_page_with_type_and_bid() {
-        let html =
-            page_compose("N7LEM", "WX", "Bulletin", "", None, "B", "N7LEM_WX001").into_string();
+        let html = page_compose(&test_call(), "WX", "Bulletin", "", None, "B", "N7LEM_WX001")
+            .into_string();
         assert!(html.contains("selected>Bulletin"));
         assert!(html.contains("name=\"msg_type\""));
         assert!(html.contains("N7LEM_WX001"));
@@ -526,7 +535,7 @@ mod tests {
             status: "N".into(),
             date: "2024-01-15".into(),
         };
-        let html = page_read("N7LEM", &header, "body", &[], Some(41), Some(43)).into_string();
+        let html = page_read(&test_call(), &header, "body", &[], Some(41), Some(43)).into_string();
         assert!(html.contains("/webmail/read/41"));
         assert!(html.contains("/webmail/read/43"));
         assert!(html.contains("Previous"));
@@ -544,7 +553,7 @@ mod tests {
             status: "N".into(),
             date: "2024-01-15".into(),
         };
-        let html = page_read("N7LEM", &header, "body", &[], None, Some(2)).into_string();
+        let html = page_read(&test_call(), &header, "body", &[], None, Some(2)).into_string();
         assert!(!html.contains("Previous"));
         assert!(html.contains("Next"));
     }
@@ -560,7 +569,7 @@ mod tests {
             status: "N".into(),
             date: "2024-01-15".into(),
         };
-        let html = page_read("N7LEM", &header, "body", &[], None, None).into_string();
+        let html = page_read(&test_call(), &header, "body", &[], None, None).into_string();
         assert!(html.contains("confirm("));
         assert!(html.contains("Delete message #99"));
     }
@@ -576,7 +585,7 @@ mod tests {
             status: "N".into(),
             date: "2024-01-15".into(),
         };
-        let html = page_read("N7LEM", &header, "<b>bold</b>", &[], None, None).into_string();
+        let html = page_read(&test_call(), &header, "<b>bold</b>", &[], None, None).into_string();
         assert!(html.contains("&lt;script&gt;"));
         assert!(html.contains("A&amp;B"));
         assert!(html.contains("Test&quot;subject"));
@@ -585,7 +594,7 @@ mod tests {
 
     #[test]
     fn list_page_type_filter_tabs() {
-        let html = page_list("N7LEM", &[], 1, 1, "", "B").into_string();
+        let html = page_list(&test_call(), &[], 1, 1, "", "B").into_string();
         assert!(html.contains("<strong>[Bulletins]</strong>"));
         assert!(html.contains(">All</a>"));
         assert!(html.contains(">Personal</a>"));
@@ -593,7 +602,7 @@ mod tests {
 
     #[test]
     fn list_page_type_filter_all_selected() {
-        let html = page_list("N7LEM", &[], 1, 1, "", "").into_string();
+        let html = page_list(&test_call(), &[], 1, 1, "", "").into_string();
         assert!(html.contains("<strong>[All]</strong>"));
         assert!(html.contains(">Bulletins</a>"));
         assert!(html.contains(">Personal</a>"));
@@ -601,25 +610,25 @@ mod tests {
 
     #[test]
     fn list_page_preserves_type_in_pager() {
-        let html = page_list("N7LEM", &[], 2, 5, "", "P").into_string();
+        let html = page_list(&test_call(), &[], 2, 5, "", "P").into_string();
         assert!(html.contains("type=P"));
     }
 
     #[test]
     fn list_page_preserves_type_in_filter_form() {
-        let html = page_list("N7LEM", &[], 1, 1, "", "Mine").into_string();
+        let html = page_list(&test_call(), &[], 1, 1, "", "Mine").into_string();
         assert!(html.contains("name=\"type\" value=\"Mine\""));
     }
 
     #[test]
     fn webscript_js_included() {
-        let html = page_list("N7LEM", &[], 1, 1, "", "").into_string();
+        let html = page_list(&test_call(), &[], 1, 1, "", "").into_string();
         assert!(html.contains("webscript.js"));
     }
 
     #[test]
     fn compose_page_has_file_input() {
-        let html = page_compose("N7LEM", "", "", "", None, "P", "").into_string();
+        let html = page_compose(&test_call(), "", "", "", None, "P", "").into_string();
         assert!(html.contains("type=\"file\""));
         assert!(html.contains("multipart/form-data"));
         assert!(html.contains("multiple"));
@@ -636,7 +645,7 @@ mod tests {
             status: "N".into(),
             date: "2024-01-15".into(),
         };
-        let html = page_read("N7LEM", &header, "body", &[], None, None).into_string();
+        let html = page_read(&test_call(), &header, "body", &[], None, None).into_string();
         assert!(html.contains("/webmail/forward/42"));
         assert!(html.contains("Forward"));
     }
@@ -652,27 +661,27 @@ mod tests {
             status: "N".into(),
             date: "2024-01-15".into(),
         };
-        let html = page_read("N7LEM", &header, "body", &[], None, None).into_string();
+        let html = page_read(&test_call(), &header, "body", &[], None, None).into_string();
         assert!(html.contains("/webmail/display-text/42"));
         assert!(html.contains("Display as Text"));
     }
 
     #[test]
     fn list_page_has_auto_refresh_meta() {
-        let html = page_list("N7LEM", &[], 1, 1, "", "").into_string();
+        let html = page_list(&test_call(), &[], 1, 1, "", "").into_string();
         assert!(html.contains("http-equiv=\"refresh\""));
         assert!(html.contains("content=\"300\""));
     }
 
     #[test]
     fn list_page_includes_htmx() {
-        let html = page_list("N7LEM", &[], 1, 1, "", "").into_string();
+        let html = page_list(&test_call(), &[], 1, 1, "", "").into_string();
         assert!(html.contains("htmx.org"));
     }
 
     #[test]
     fn list_page_has_htmx_attributes() {
-        let html = page_list("N7LEM", &[], 2, 5, "N7LEM", "P").into_string();
+        let html = page_list(&test_call(), &[], 2, 5, "N7LEM", "P").into_string();
         assert!(html.contains("hx-get="));
         assert!(html.contains("hx-target=\"#message-list\""));
         assert!(html.contains("hx-push-url=\"true\""));

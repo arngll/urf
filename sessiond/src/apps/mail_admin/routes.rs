@@ -70,7 +70,7 @@ type Page = Result<Markup, Error>;
 ///
 /// A BBS with no callsign of its own is reached through the node, so
 /// the node's callsign names it.
-fn bbs_id(state: &HttpState) -> String {
+fn bbs_id(state: &HttpState) -> station::Id {
     use crate::types::config::services::Address;
     state
         .station
@@ -80,11 +80,11 @@ fn bbs_id(state: &HttpState) -> String {
         .and_then(|s| s.bbs.as_ref())
         .and_then(|mail| {
             mail.address.iter().find_map(|a| match a {
-                Address::Ax25 { id, .. } => Some(id.to_string()),
+                Address::Ax25 { id, .. } => Some(id.clone()),
                 _ => None,
             })
         })
-        .unwrap_or_else(|| state.station.my_id.to_string())
+        .unwrap_or_else(|| state.station.my_id.clone())
 }
 
 /// Build the mail admin sub-router. Mounted at `/mail-admin`.

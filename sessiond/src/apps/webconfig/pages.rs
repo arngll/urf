@@ -12,6 +12,7 @@ use maud::{Markup, PreEscaped, html};
 use crate::apps::http::layout;
 use crate::chat::types::User;
 use crate::core::services::chat::LinkInfo;
+use crate::types::station;
 
 /// Module-specific CSS rules for config pages.
 const EXTRA_CSS: &str = r#"
@@ -29,7 +30,7 @@ form input[type="submit"] {
 "#;
 
 /// Navigation bar for config pages.
-fn config_nav(node_id: &str) -> Markup {
+fn config_nav(node_id: &station::Id) -> Markup {
     html! {
         div.nav {
             strong { (node_id) " Config" }
@@ -43,14 +44,14 @@ fn config_nav(node_id: &str) -> Markup {
 }
 
 /// Wrap body content in a config HTML page using the shared layout.
-fn config_page(title: &str, node_id: &str, body: &Markup) -> Markup {
+fn config_page(title: &str, node_id: &station::Id, body: &Markup) -> Markup {
     layout::base_page(title, node_id, &config_nav(node_id), EXTRA_CSS, body)
 }
 
 // -- Page generators --
 
 /// Config index page with links to sub-sections.
-pub(crate) fn page_config_index(node_id: &str) -> Markup {
+pub(crate) fn page_config_index(node_id: &station::Id) -> Markup {
     let body = html! {
         h2 { "Configuration" }
         ul {
@@ -66,7 +67,7 @@ pub(crate) fn page_config_index(node_id: &str) -> Markup {
 
 /// Chat status page -- shows users, links, local stream count (auto-refreshes every 10s).
 pub(crate) fn page_chat_status(
-    node_id: &str,
+    node_id: &station::Id,
     users: &[User],
     links: &[LinkInfo],
     local_count: usize,
@@ -129,6 +130,7 @@ pub(crate) fn page_chat_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::test_call;
     use std::time::Duration;
 
     use crate::chat::message::Topic;
@@ -154,7 +156,7 @@ mod tests {
 
     #[test]
     fn config_index_links_editor_and_chat_status() {
-        let html = page_config_index("N7LEM").into_string();
+        let html = page_config_index(&test_call()).into_string();
         assert!(html.contains("/config/editor"));
         assert!(html.contains("/config/chat/status"));
         assert!(html.contains("restart"));
@@ -164,7 +166,8 @@ mod tests {
     fn a_chat_user_row_names_the_station_node_name_topic_idle_time_and_qth() {
         let now = Instant::now();
         let users = [user("N7LEM", "John", "Portland", now - Duration::from_secs(42))];
-        let html = page_chat_status("N7LEM-5", &users, &[], 3, now).into_string();
+        let html = page_chat_status(&station::Id::parse("N7LEM-5").unwrap(), &users, &[], 3, now)
+            .into_string();
         assert!(
             html.contains("<tr><td>N7LEM</td><td>RAZOR</td><td>John</td><td>general</td><td>42s</td><td>Portland</td></tr>"),
             "{html}"
@@ -180,7 +183,7 @@ mod tests {
             link(Life::Linked(Linked), None),
             link(Life::idle(), None),
         ];
-        let html = page_chat_status("N7LEM", &[], &links, 0, Instant::now()).into_string();
+        let html = page_chat_status(&test_call(), &[], &links, 0, Instant::now()).into_string();
         assert!(html.contains("<tr><td>VK2DOT</td><td>Open RTT 7</td></tr>"), "{html}");
         assert!(html.contains("<tr><td>VK2DOT</td><td>Open</td></tr>"), "{html}");
         assert!(html.contains("<tr><td>VK2DOT</td><td>Idle</td></tr>"), "{html}");
@@ -188,7 +191,7 @@ mod tests {
 
     #[test]
     fn chat_status_page_auto_refresh() {
-        let html = page_chat_status("N7LEM", &[], &[], 0, Instant::now()).into_string();
+        let html = page_chat_status(&test_call(), &[], &[], 0, Instant::now()).into_string();
         assert!(html.contains("setTimeout"));
         assert!(html.contains("10000"));
         assert!(html.contains("reload"));
@@ -196,7 +199,7 @@ mod tests {
 
     #[test]
     fn chat_status_page_disconnect_form() {
-        let html = page_chat_status("N7LEM", &[], &[], 0, Instant::now()).into_string();
+        let html = page_chat_status(&test_call(), &[], &[], 0, Instant::now()).into_string();
         assert!(html.contains("Disconnect"));
         assert!(html.contains("user_id"));
         assert!(html.contains("POST"));
@@ -205,7 +208,7 @@ mod tests {
 
     #[test]
     fn chat_status_empty_tables() {
-        let html = page_chat_status("N7LEM", &[], &[], 0, Instant::now()).into_string();
+        let html = page_chat_status(&test_call(), &[], &[], 0, Instant::now()).into_string();
         assert!(html.contains("no users connected"));
         assert!(html.contains("no links configured"));
         assert!(html.contains("0 local stream(s)"));
@@ -215,7 +218,7 @@ mod tests {
     fn chat_status_escapes_user_input() {
         let now = Instant::now();
         let users = [user("N7LEM", "Name&bad", "", now)];
-        let html = page_chat_status("N7LEM", &users, &[], 0, now).into_string();
+        let html = page_chat_status(&test_call(), &users, &[], 0, now).into_string();
         assert!(html.contains("Name&amp;bad"));
     }
 }

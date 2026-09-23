@@ -68,7 +68,7 @@ impl IntoResponse for Error {
 /// Shared application state for webmail routes.
 #[derive(Clone)]
 struct WebMailState {
-    node_id: String,
+    node_id: station::Id,
     data_dir: std::path::PathBuf,
     messages: crate::store::message::Handle,
     profiles: crate::store::profile::Handle,
@@ -97,7 +97,7 @@ impl WebMailState {
     }
 }
 
-fn no_bbs(call: &str) -> Markup {
+fn no_bbs(call: &station::Id) -> Markup {
     pages::page_error(call, "This station runs no BBS")
 }
 
@@ -110,7 +110,7 @@ const PAGE_SIZE: usize = 35;
 /// at the appropriate path prefix.
 pub(crate) fn router(http_state: crate::apps::http::HttpState) -> Router {
     routes(WebMailState {
-        node_id: http_state.station.my_id.to_string(),
+        node_id: http_state.station.my_id.clone(),
         data_dir: http_state.station.config.storage.data_dir.clone(),
         messages: http_state.stores.messages,
         profiles: http_state.stores.profiles,
@@ -215,17 +215,17 @@ async fn handle_login_submit(
     jar: CookieJar,
     axum::Form(form): axum::Form<LoginForm>,
 ) -> impl IntoResponse {
-    let node_id = state.node_id.clone();
+    let node_id = &state.node_id;
     let call = form.call.trim().to_ascii_uppercase();
     let password = form.password.clone();
 
     if call.is_empty() {
-        return pages::page_login(&node_id, Some("Callsign is required")).into_response();
+        return pages::page_login(node_id, Some("Callsign is required")).into_response();
     }
 
     // Verify credentials via the unified auth service.
     let Ok(operator) = crate::types::station::Callsign::new(&call) else {
-        return pages::page_login(&node_id, Some("Invalid callsign or password")).into_response();
+        return pages::page_login(node_id, Some("Invalid callsign or password")).into_response();
     };
     match state.auth.verify_password(&operator, &password).await {
         crate::identity::Verified::Authenticated { sysop } => {
@@ -235,16 +235,16 @@ async fn handle_login_submit(
                 let _ = state.profiles.record_login(&operator, jiff::Timestamp::now());
                 store.create(&operator, proven)
             } else {
-                return pages::page_login(&node_id, Some("Internal server error")).into_response();
+                return pages::page_login(node_id, Some("Internal server error")).into_response();
             };
             let jar = jar.add(session_cookie(&state, session_key));
             (jar, Redirect::to("/webmail/list")).into_response()
         }
         crate::identity::Verified::Disabled => {
-            pages::page_login(&node_id, Some("Account is disabled")).into_response()
+            pages::page_login(node_id, Some("Account is disabled")).into_response()
         }
         crate::identity::Verified::Failed => {
-            pages::page_login(&node_id, Some("Invalid callsign or password")).into_response()
+            pages::page_login(node_id, Some("Invalid callsign or password")).into_response()
         }
     }
 }
@@ -315,9 +315,9 @@ async fn handle_list(
     let Some((caller, sysop)) = check_session(&state.sessions, &jar) else {
         return Ok(pages::page_login(&state.node_id, Some("Session expired")));
     };
-    let call = state.node_id.clone();
+    let call = &state.node_id;
     let Some(bbs) = state.bbs(&caller, sysop) else {
-        return Ok(no_bbs(&call));
+        return Ok(no_bbs(call));
     };
 
     let page = if params.page == 0 { 1 } else { params.page };
@@ -368,7 +368,7 @@ async fn handle_list(
             .into_string())
         } else {
             Ok(pages::page_list(
-                &call,
+                call,
                 &page_headers,
                 page,
                 total_pages,
@@ -391,15 +391,15 @@ async fn handle_read(
         return Ok(pages::page_login(&state.node_id, Some("Session expired")));
     };
 
-    let call = state.node_id.clone();
+    let call = &state.node_id;
     let Some(mut bbs) = state.bbs(&caller, sysop) else {
-        return Ok(no_bbs(&call));
+        return Ok(no_bbs(call));
     };
     let content = match bbs.read(id)? {
         Read::Message(content) => content,
-        Read::NotFound => return Ok(pages::page_error(&call, "Message not found")),
+        Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
         Read::NotYours => {
-            return Ok(pages::page_error(&call, "Not authorized to read this message"));
+            return Ok(pages::page_error(call, "Not authorized to read this message"));
         }
     };
     let result: Result<String, StoreError> = (|| {
@@ -413,7 +413,7 @@ async fn handle_read(
         let next_id = pos.and_then(|p| visible_ids.get(p + 1).map(|&id| id.into()));
 
         let mh = to_mail_header(&content.header);
-        Ok(pages::page_read(&call, &mh, &content.body, &att_names, prev_id, next_id).into_string())
+        Ok(pages::page_read(call, &mh, &content.body, &att_names, prev_id, next_id).into_string())
     })();
 
     Ok(PreEscaped(result?))
@@ -610,8 +610,8 @@ async fn handle_compose_submit(
     let fields = match parse_compose_multipart(multipart).await {
         Ok(f) => f,
         Err(e) => {
-            let call = state.node_id.clone();
-            return Ok(pages::page_error(&call, &e.to_string()).into_response());
+            let call = &state.node_id;
+            return Ok(pages::page_error(call, &e.to_string()).into_response());
         }
     };
 
@@ -621,8 +621,8 @@ async fn handle_compose_submit(
     let bid = message::Bid::new(&fields.bid);
 
     if to.is_empty() {
-        let call = state.node_id.clone();
-        return Ok(pages::page_error(&call, "Recipient (To) is required").into_response());
+        let call = &state.node_id;
+        return Ok(pages::page_error(call, "Recipient (To) is required").into_response());
     }
 
     // Use the msg_type from the form, falling back to heuristic
@@ -638,9 +638,9 @@ async fn handle_compose_submit(
         }
     });
 
-    let call = state.node_id.clone();
+    let call = &state.node_id;
     let Some(bbs) = state.bbs(&caller, sysop) else {
-        return Ok(no_bbs(&call).into_response());
+        return Ok(no_bbs(call).into_response());
     };
     let outgoing = Outgoing {
         kind: msg_type,
@@ -659,9 +659,9 @@ async fn handle_compose_submit(
             Ok(Redirect::to("/webmail/list").into_response())
         }
         Ok(SendResult::Rejected) => {
-            Ok(pages::page_error(&call, "The message was rejected by a filter").into_response())
+            Ok(pages::page_error(call, "The message was rejected by a filter").into_response())
         }
-        Err(e) => Ok(pages::page_error(&call, &e.to_string()).into_response()),
+        Err(e) => Ok(pages::page_error(call, &e.to_string()).into_response()),
     }
 }
 
@@ -674,15 +674,15 @@ async fn handle_reply(
         return Ok(pages::page_login(&state.node_id, Some("Session expired")));
     };
 
-    let call = state.node_id.clone();
+    let call = &state.node_id;
     let Some(mut bbs) = state.bbs(&caller, sysop) else {
-        return Ok(no_bbs(&call));
+        return Ok(no_bbs(call));
     };
     let content = match bbs.read(id)? {
         Read::Message(content) => content,
-        Read::NotFound => return Ok(pages::page_error(&call, "Message not found")),
+        Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
         Read::NotYours => {
-            return Ok(pages::page_error(&call, "Not authorized to read this message"));
+            return Ok(pages::page_error(call, "Not authorized to read this message"));
         }
     };
     let header = content.header;
@@ -701,7 +701,7 @@ async fn handle_reply(
         format!("Re: {}", header.subject)
     };
 
-    Ok(pages::page_compose(&call, &reply_to, &subject, &quoted, Some(id.into()), "P", ""))
+    Ok(pages::page_compose(call, &reply_to, &subject, &quoted, Some(id.into()), "P", ""))
 }
 
 /// Forward a message — pre-fills compose with original body and "FW:" subject.
@@ -714,15 +714,15 @@ async fn handle_forward(
         return Ok(pages::page_login(&state.node_id, Some("Session expired")));
     };
 
-    let call = state.node_id.clone();
+    let call = &state.node_id;
     let Some(mut bbs) = state.bbs(&caller, sysop) else {
-        return Ok(no_bbs(&call));
+        return Ok(no_bbs(call));
     };
     let content = match bbs.read(id)? {
         Read::Message(content) => content,
-        Read::NotFound => return Ok(pages::page_error(&call, "Message not found")),
+        Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
         Read::NotYours => {
-            return Ok(pages::page_error(&call, "Not authorized to read this message"));
+            return Ok(pages::page_error(call, "Not authorized to read this message"));
         }
     };
     let header = content.header;
@@ -738,7 +738,7 @@ async fn handle_forward(
     };
 
     let msg_type = header.msg_type.to_string();
-    Ok(pages::page_compose(&call, "", &subject, &fwd_body, None, &msg_type, ""))
+    Ok(pages::page_compose(call, "", &subject, &fwd_body, None, &msg_type, ""))
 }
 
 /// Display a message as raw text (no HTML formatting).
@@ -785,9 +785,9 @@ async fn handle_delete(
     };
 
     let htmx = is_htmx(&headers);
-    let call = state.node_id.clone();
+    let call = &state.node_id;
     let Some(bbs) = state.bbs(&caller, sysop) else {
-        return Ok(no_bbs(&call).into_response());
+        return Ok(no_bbs(call).into_response());
     };
     match bbs.kill(id) {
         Ok(KillResult::Killed(_)) => {
@@ -798,10 +798,10 @@ async fn handle_delete(
             }
         }
         Ok(KillResult::NotYours) => {
-            Ok(pages::page_error(&call, "Not authorized to delete this message").into_response())
+            Ok(pages::page_error(call, "Not authorized to delete this message").into_response())
         }
         Err(StoreError::NotFound(_)) => {
-            Ok(pages::page_error(&call, "Message not found").into_response())
+            Ok(pages::page_error(call, "Message not found").into_response())
         }
         Err(e) => Err(Error::Store(e)),
     }

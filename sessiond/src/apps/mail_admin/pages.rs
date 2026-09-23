@@ -6,6 +6,7 @@
 //! and returns a `Markup` value rendered by maud's compile-time templates
 //! with automatic escaping.
 
+use crate::types::station;
 use std::time::Duration;
 
 use maud::{Markup, html};
@@ -33,7 +34,7 @@ form input[type="submit"] {
 "#;
 
 /// Navigation bar for mail admin pages.
-fn mail_nav(bbs_id: &str) -> Markup {
+fn mail_nav(bbs_id: &station::Id) -> Markup {
     html! {
         div.nav {
             strong { (bbs_id) " Mail Admin" }
@@ -52,13 +53,13 @@ fn mail_nav(bbs_id: &str) -> Markup {
 }
 
 /// Wrap body content in a mail admin HTML page.
-fn mail_page(title: &str, bbs_id: &str, body: &Markup) -> Markup {
+fn mail_page(title: &str, bbs_id: &station::Id, body: &Markup) -> Markup {
     layout::base_page(&format!("Mail Admin: {title}"), bbs_id, &mail_nav(bbs_id), EXTRA_CSS, body)
 }
 
 /// Mail admin index page.
 pub(crate) fn page_index(
-    bbs_id: &str,
+    bbs_id: &station::Id,
     msg_count: usize,
     user_count: usize,
     next_id: message::Id,
@@ -95,7 +96,7 @@ pub(crate) fn page_index(
 
 /// Status page.
 pub(crate) fn page_status(
-    bbs_id: &str,
+    bbs_id: &station::Id,
     msg_count: usize,
     fwd_partner_count: usize,
     fwd_queues: &[(crate::types::station::Id, usize)],
@@ -159,7 +160,7 @@ fn pager(page_num: usize, total_pages: usize, filter: &str) -> Markup {
 
 /// Message list page.
 pub(crate) fn page_msg_list(
-    bbs_id: &str,
+    bbs_id: &station::Id,
     messages: &[MsgListEntry],
     total: usize,
     page_num: usize,
@@ -218,7 +219,7 @@ pub(crate) struct MsgDetail {
 }
 
 /// Message detail page.
-pub(crate) fn page_msg_detail(bbs_id: &str, msg: &MsgDetail) -> Markup {
+pub(crate) fn page_msg_detail(bbs_id: &station::Id, msg: &MsgDetail) -> Markup {
     let body = html! {
         h2 { "Message " (msg.id) }
         table {
@@ -278,7 +279,7 @@ pub(crate) struct UserListEntry {
 }
 
 /// User list page.
-pub(crate) fn page_user_list(bbs_id: &str, users: &[UserListEntry]) -> Markup {
+pub(crate) fn page_user_list(bbs_id: &station::Id, users: &[UserListEntry]) -> Markup {
     let body = html! {
         h2 { "Users (" (users.len()) ")" }
         table {
@@ -318,7 +319,7 @@ pub(crate) struct UserDetail {
 }
 
 /// User detail/edit page.
-pub(crate) fn page_user_detail(bbs_id: &str, user: &UserDetail) -> Markup {
+pub(crate) fn page_user_detail(bbs_id: &station::Id, user: &UserDetail) -> Markup {
     let body = html! {
         h2 { "User: " (user.call) }
         form method="post" action=(format!("/mail-admin/user/{}", user.call)) {
@@ -365,7 +366,7 @@ pub(crate) struct FwdPartnerEntry {
 }
 
 /// Forwarding overview page.
-pub(crate) fn page_fwd_list(bbs_id: &str, partners: &[FwdPartnerEntry]) -> Markup {
+pub(crate) fn page_fwd_list(bbs_id: &station::Id, partners: &[FwdPartnerEntry]) -> Markup {
     let body = html! {
         h2 { "Forwarding Partners (" (partners.len()) ")" }
         table {
@@ -410,7 +411,7 @@ pub(crate) struct FwdPartnerDetail {
 }
 
 /// Forwarding partner detail page.
-pub(crate) fn page_fwd_detail(bbs_id: &str, p: &FwdPartnerDetail) -> Markup {
+pub(crate) fn page_fwd_detail(bbs_id: &station::Id, p: &FwdPartnerDetail) -> Markup {
     let body = html! {
         h2 { "Forward Partner: " (p.id) }
         div.section {
@@ -448,7 +449,7 @@ pub(crate) struct WpListEntry {
 }
 
 /// White Pages management page.
-pub(crate) fn page_wp_list(bbs_id: &str, records: &[WpListEntry]) -> Markup {
+pub(crate) fn page_wp_list(bbs_id: &station::Id, records: &[WpListEntry]) -> Markup {
     let body = html! {
         h2 { "White Pages (" (records.len()) ")" }
         table {
@@ -489,7 +490,7 @@ pub(crate) struct WpDetail {
 }
 
 /// WP detail page.
-pub(crate) fn page_wp_detail(bbs_id: &str, wp: &WpDetail) -> Markup {
+pub(crate) fn page_wp_detail(bbs_id: &station::Id, wp: &WpDetail) -> Markup {
     let body = html! {
         h2 { "WP: " (wp.call) }
         table {
@@ -521,7 +522,7 @@ pub(crate) struct HkConfig {
 }
 
 /// Housekeeping config page.
-pub(crate) fn page_housekeeping(bbs_id: &str, hk: &HkConfig) -> Markup {
+pub(crate) fn page_housekeeping(bbs_id: &station::Id, hk: &HkConfig) -> Markup {
     let body = html! {
         h2 { "Housekeeping Configuration" }
         div.section {
@@ -546,7 +547,7 @@ pub(crate) fn page_housekeeping(bbs_id: &str, hk: &HkConfig) -> Markup {
 }
 
 /// Welcome message editor page.
-pub(crate) fn page_welcome(bbs_id: &str, welcome_text: &str) -> Markup {
+pub(crate) fn page_welcome(bbs_id: &station::Id, welcome_text: &str) -> Markup {
     let body = html! {
         h2 { "Welcome Message" }
         form method="post" action="/mail-admin/welcome" {
@@ -559,7 +560,7 @@ pub(crate) fn page_welcome(bbs_id: &str, welcome_text: &str) -> Markup {
 }
 
 /// Confirmation page after saving.
-pub(crate) fn page_saved(section: &str, bbs_id: &str) -> Markup {
+pub(crate) fn page_saved(section: &str, bbs_id: &station::Id) -> Markup {
     let body = html! {
         h2 { "Saved" }
         p { (section) " has been saved." }
@@ -568,7 +569,7 @@ pub(crate) fn page_saved(section: &str, bbs_id: &str) -> Markup {
     mail_page("Saved", bbs_id, &body)
 }
 
-pub(crate) fn page_refused(bbs_id: &str, why: &str) -> Markup {
+pub(crate) fn page_refused(bbs_id: &station::Id, why: &str) -> Markup {
     let body = html! {
         h2 { "Not changed" }
         p { (why) }
@@ -580,17 +581,19 @@ pub(crate) fn page_refused(bbs_id: &str, why: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::test_call;
 
     #[test]
     fn the_index_shows_the_next_message_number_and_takes_a_new_one() {
-        let html = page_index("N7LEM", 0, 0, message::Id(43)).into_string();
+        let html = page_index(&test_call(), 0, 0, message::Id(43)).into_string();
         assert!(html.contains(r#"<form method="post" action="/mail-admin/next">"#));
         assert!(html.contains(r#"<input type="number" name="next" value="43" min="44">"#));
     }
 
     #[test]
     fn index_page_contains_counts() {
-        let html = page_index("N7LEM-1", 42, 10, message::Id(1)).into_string();
+        let html = page_index(&station::Id::parse("N7LEM-1").unwrap(), 42, 10, message::Id(1))
+            .into_string();
         assert!(html.contains("<tr><td>BBS Callsign</td><td>N7LEM-1</td></tr>"), "{html}");
         assert!(html.contains("<tr><td>Messages</td><td>42</td></tr>"), "{html}");
         assert!(html.contains("<tr><td>User Profiles</td><td>10</td></tr>"), "{html}");
@@ -598,7 +601,7 @@ mod tests {
 
     #[test]
     fn msg_list_page_empty() {
-        let html = page_msg_list("N7LEM", &[], 0, 1, 50, "").into_string();
+        let html = page_msg_list(&test_call(), &[], 0, 1, 50, "").into_string();
         assert!(html.contains("(no messages)"));
     }
 
@@ -616,7 +619,7 @@ mod tests {
             is_killed: false,
             is_held: false,
         }];
-        let html = page_msg_list("N7LEM", &entries, 1, 1, 50, "").into_string();
+        let html = page_msg_list(&test_call(), &entries, 1, 1, 50, "").into_string();
         assert!(
             html.contains(
                 "<tr class=\"\"><td><a href=\"/mail-admin/msg/123\">123</a></td><td>P</td><td>N</td>\
@@ -642,7 +645,7 @@ mod tests {
             body: "Message body here".into(),
             attachments: vec![],
         };
-        let html = page_msg_detail("N7LEM", &msg).into_string();
+        let html = page_msg_detail(&test_call(), &msg).into_string();
         for action in ["kill", "hold", "unhold"] {
             assert!(
                 html.contains(&format!(
@@ -663,7 +666,7 @@ mod tests {
             homebbs: "W1AW.CT.USA.NOAM".into(),
             last_connected: "2024-01-01".into(),
         }];
-        let html = page_user_list("N7LEM", &users).into_string();
+        let html = page_user_list(&test_call(), &users).into_string();
         assert!(
             html.contains(
                 "<tr><td><a href=\"/mail-admin/user/W1AW\">W1AW</a></td><td>ARRL HQ</td>\
@@ -690,7 +693,7 @@ mod tests {
             key_only: true,
             ssh_keys: "ssh-ed25519 AAAAC3 n7lem".into(),
         };
-        let html = page_user_detail("N7LEM", &user).into_string();
+        let html = page_user_detail(&test_call(), &user).into_string();
         assert!(html.contains(r#"<input type="checkbox" name="sysop" value="1" checked>"#));
         assert!(html.contains(r#"<input type="checkbox" name="expert" value="1">"#));
         assert!(html.contains(r#"<input type="checkbox" name="disabled" value="1">"#));
@@ -710,7 +713,7 @@ mod tests {
             interval: Some(Duration::from_secs(3600)),
             enabled: true,
         }];
-        let html = page_fwd_list("N7LEM", &partners).into_string();
+        let html = page_fwd_list(&test_call(), &partners).into_string();
         assert!(
             html.contains(
                 "<tr><td><a href=\"/mail-admin/fwd/W1AW\">W1AW</a></td><td>5</td><td>1h</td><td>Yes</td></tr>"
@@ -728,7 +731,7 @@ mod tests {
             bid_lifetime: 60,
             maint_interval: Some(std::time::Duration::from_secs(24 * 3600)),
         };
-        let html = page_housekeeping("N7LEM", &hk).into_string();
+        let html = page_housekeeping(&test_call(), &hk).into_string();
         assert!(
             html.contains("<div class=\"field\"><label>Personal:</label><span>30</span></div>"),
             "{html}"
@@ -746,7 +749,7 @@ mod tests {
             bid_lifetime: 0,
             maint_interval: Some(std::time::Duration::from_secs(5400)),
         };
-        let html = page_housekeeping("N7LEM", &hk).into_string();
+        let html = page_housekeeping(&test_call(), &hk).into_string();
         assert!(html.contains("<label>Maint Interval:</label><span>1h 30m</span>"), "{html}");
     }
 
@@ -759,13 +762,13 @@ mod tests {
             bid_lifetime: 0,
             maint_interval: None,
         };
-        let html = page_housekeeping("N7LEM", &hk).into_string();
+        let html = page_housekeeping(&test_call(), &hk).into_string();
         assert!(html.contains("<label>Maint Interval:</label><span>(disabled)</span>"), "{html}");
     }
 
     #[test]
     fn welcome_page() {
-        let html = page_welcome("N7LEM", "Hello & welcome!").into_string();
+        let html = page_welcome(&test_call(), "Hello & welcome!").into_string();
         assert!(html.contains("Hello &amp; welcome!"));
         assert!(html.contains("Save Welcome Message"));
     }
@@ -780,7 +783,7 @@ mod tests {
             qth: "Sydney".into(),
             seen_count: 3,
         }];
-        let html = page_wp_list("N7LEM", &records).into_string();
+        let html = page_wp_list(&test_call(), &records).into_string();
         assert!(
             html.contains(
                 "<tr><td><a href=\"/mail-admin/wp/VK2DOT\">VK2DOT</a></td><td>User</td>\
@@ -810,7 +813,7 @@ mod tests {
                 size: 1024,
             }],
         };
-        let html = page_msg_detail("N7LEM", &msg).into_string();
+        let html = page_msg_detail(&test_call(), &msg).into_string();
         assert!(
             html.contains(
                 "<li><a href=\"/mail-admin/msg/10/attachment/0\">doc.txt</a> (1024 bytes)</li>"
@@ -821,7 +824,7 @@ mod tests {
 
     #[test]
     fn nav_bar_has_all_links() {
-        let html = page_index("N7LEM", 0, 0, message::Id(1)).into_string();
+        let html = page_index(&test_call(), 0, 0, message::Id(1)).into_string();
         assert!(html.contains("/mail-admin/status"));
         assert!(html.contains("/mail-admin/msgs"));
         assert!(html.contains("/mail-admin/users"));
@@ -833,8 +836,8 @@ mod tests {
 
     #[test]
     fn xss_protection() {
-        let html = page_welcome("N7LEM<script>", "alert(1)").into_string();
-        assert!(html.contains("N7LEM&lt;script&gt;"));
+        let html = page_welcome(&test_call(), "<script>alert(1)</script>").into_string();
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{html}");
         assert!(!html.contains("<script>"));
     }
     #[test]

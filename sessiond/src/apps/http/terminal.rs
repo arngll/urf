@@ -41,8 +41,7 @@ async fn handle_terminal_page(
     _auth: SysopAuth,
     State(state): State<HttpState>,
 ) -> impl IntoResponse {
-    let node_id = state.station.my_id.to_string();
-    client_html(&node_id)
+    client_html(&state.station.my_id)
 }
 
 /// GET /terminal/ws — WebSocket upgrade → session loop.
@@ -112,7 +111,7 @@ font-family: monospace; font-size: 14px; outline: none; }\
 #status { color: #666; padding: 2px 4px; font-size: 12px; }";
 
 /// Generate the terminal client HTML page.
-fn client_html(node_id: &str) -> maud::Markup {
+fn client_html(node_id: &station::Id) -> maud::Markup {
     let js = client_js();
     html! {
         (maud::DOCTYPE)
@@ -249,7 +248,7 @@ mod tests {
 
     #[test]
     fn client_html_contains_websocket_elements() {
-        let markup = client_html("N7LEM").into_string();
+        let markup = client_html(&crate::test_util::test_call()).into_string();
         assert!(markup.contains("N7LEM - Web Terminal"), "title should contain node ID");
         assert!(markup.contains("id=\"output\""), "should have output div");
         assert!(markup.contains("id=\"cmd\""), "should have command input");
