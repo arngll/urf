@@ -222,7 +222,12 @@ impl CommandStack {
     ) -> Result<Outcome, Diagnostic> {
         let mut params = Vec::with_capacity(call.params.len());
         for (i, arg) in call.params.iter().enumerate() {
-            let param = &call.verb.params[i.min(call.verb.params.len() - 1)];
+            let param = call
+                .verb
+                .params
+                .get(i)
+                .or_else(|| call.verb.params.last())
+                .ok_or_else(|| Diagnostic::Usage(call.verb.usage()))?;
             match self.value_of(arg, param.ty, &call.verb.name, &param.name, state).await? {
                 Ok(value) => params.push(value),
                 Err(left) => return Ok(Outcome::Value(left)),
@@ -503,16 +508,15 @@ fn format_category(
     max_cmd_width: usize,
 ) {
     use std::fmt::Write;
-    writeln!(output, "{category}:").unwrap();
+    let _ = writeln!(output, "{category}:");
     for entry in entries {
-        writeln!(
+        let _ = writeln!(
             output,
             "  {:<width$}  {}",
             entry.command,
             entry.description,
             width = max_cmd_width
-        )
-        .unwrap();
+        );
     }
 }
 

@@ -453,8 +453,9 @@ fn date(text: &str) -> Option<DateSpec> {
 
 /// A name with its least truncation marked: `l*ist` is `LIST`, 1.
 pub(crate) fn truncated(name: &str) -> Option<(String, usize)> {
-    let star = name.find('*')?;
-    if star == 0 || name[star + 1..].contains('*') {
+    let (head, tail) = name.split_once('*')?;
+    let star = head.len();
+    if star == 0 || tail.contains('*') {
         return None;
     }
     Some((name.replace('*', "").to_ascii_uppercase(), star))
@@ -464,7 +465,10 @@ pub(crate) fn truncated(name: &str) -> Option<(String, usize)> {
 fn answers(name: &str, least: usize, word: &str) -> bool {
     word.len() >= least
         && word.len() <= name.len()
-        && name.as_bytes()[..word.len()].eq_ignore_ascii_case(word.as_bytes())
+        && name
+            .as_bytes()
+            .get(..word.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(word.as_bytes()))
 }
 
 /// `L[IST]`: the name with what may be left off bracketed.
