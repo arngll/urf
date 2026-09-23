@@ -11,12 +11,13 @@
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
-use super::controller::{Bbs, DeliverResult, Taken, UnkillResult};
+use super::controller::{Bbs, DeliverResult, Read, Taken, UnkillResult};
 use super::format;
 use crate::apps::command::definitions::{DateSpec, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
+use crate::apps::session::mode::didadit::Transfer;
 use crate::types::message::{self, Selection};
 use crate::types::station;
 use async_trait::async_trait;
@@ -446,6 +447,23 @@ fn today_plus(days: i64) -> Result<Evaluated, Diagnostic> {
     })))
 }
 
+fn download(bbs: &mut Bbs, file: &str) -> Result<Evaluated, Diagnostic> {
+    let Some(id) = crate::apps::ftp::parse_msg_id(file) else {
+        return Evaluated::text("No such message.\n".to_owned());
+    };
+    match bbs.read(id).map_err(store_error)? {
+        Read::Message(content) => {
+            let name = crate::apps::ftp::msg_filename(&content.header);
+            Ok(Evaluated {
+                value: Some(Value::Text(format!("Sending {name} over DIDADIT.\n"))),
+                control: Control::Transition(Next::Didadit(Transfer::Download { id, name })),
+            })
+        }
+        Read::NotFound => Evaluated::text("No such message.\n".to_owned()),
+        Read::NotYours => Evaluated::text("That message is not yours.\n".to_owned()),
+    }
+}
+
 impl BbsCommands {
     fn perform(self, bbs: &mut Bbs, state: &State) -> Result<Evaluated, Diagnostic> {
         match self {
@@ -558,10 +576,11 @@ impl BbsCommands {
             Self::Profile => {
                 Evaluated::text(format::format_profile(&bbs.view_profile().map_err(store_error)?))
             }
-            Self::Download { file } => {
-                Evaluated::text(format!("DIDADIT download '{file}' not yet implemented.\n"))
-            }
-            Self::Upload => Evaluated::text("DIDADIT upload not yet implemented.\n".to_owned()),
+            Self::Download { file } => download(bbs, &file),
+            Self::Upload => Ok(Evaluated {
+                value: Some(Value::Text("Send your file over DIDADIT.\n".to_owned())),
+                control: Control::Transition(Next::Didadit(Transfer::Upload)),
+            }),
         }
     }
 }

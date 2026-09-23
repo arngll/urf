@@ -26,6 +26,7 @@
 mod abtp;
 pub(crate) mod chat;
 pub(crate) mod convers;
+pub(crate) mod didadit;
 mod fbb_relay;
 pub(crate) mod gateway;
 pub(crate) mod line;
@@ -67,11 +68,15 @@ pub(crate) enum Next {
     /// An outbound call, over whichever protocol the endpoint names.
     Call(Endpoint),
     /// FBB B2F mail relay protocol.
-    FbbRelay { ours: SidFlags, theirs: SidFlags },
+    FbbRelay {
+        ours: SidFlags,
+        theirs: SidFlags,
+    },
     /// Spawn an external command as a child process with piped stdio.
     Spawn(Arc<config::services::SpawnServiceConfig>),
     /// Authenticated Block Transfer Protocol session.
     Abtp,
+    Didadit(didadit::Transfer),
 }
 
 impl From<&Next> for crate::core::sessions::Doing {
@@ -83,6 +88,7 @@ impl From<&Next> for crate::core::sessions::Doing {
             Next::Chat => Doing::Chat,
             Next::Convers => Doing::Convers,
             Next::Abtp => Doing::Abtp,
+            Next::Didadit(_) => Doing::Didadit,
             Next::FbbRelay { .. } => Doing::Relay,
             Next::Call(_) => Doing::Calling,
             Next::Spawn(command) => Doing::Spawn(command.name.to_string()),
@@ -118,7 +124,11 @@ impl Next {
             Self::Bbs => Some(Kind::Bbs),
             Self::Chat => Some(Kind::Chat),
             Self::Convers => Some(Kind::Convers),
-            Self::Call(_) | Self::FbbRelay { .. } | Self::Spawn(_) | Self::Abtp => None,
+            Self::Call(_)
+            | Self::FbbRelay { .. }
+            | Self::Spawn(_)
+            | Self::Abtp
+            | Self::Didadit(_) => None,
         }
     }
 }
@@ -432,6 +442,14 @@ impl Maker {
         Box::new(spawn::SpawnMode::new(service.clone()))
     }
 
+    pub(crate) fn didadit(&self, transfer: didadit::Transfer, state: &State) -> Box<dyn Mode> {
+        let Some(mail) = &self.mail else {
+            log::warn!("DIDADIT from {}: mail is not configured here", state.id);
+            return Box::new(ErrorStub::new(String::new(), None));
+        };
+        Box::new(didadit::DidaditMode::new(mail.clone(), transfer))
+    }
+
     pub(crate) async fn abtp(&self, state: &State) -> Box<dyn Mode> {
         let Some(mail) = &self.mail else {
             log::warn!("ABTP from {}: mail is not configured here", state.id);
@@ -515,6 +533,9 @@ impl Cache {
             }
             Next::Spawn(cmd) => return self.ephemeral(maker.spawn(cmd)),
             Next::Abtp => return self.ephemeral(maker.abtp(state).await),
+            Next::Didadit(transfer) => {
+                return self.ephemeral(maker.didadit(transfer.clone(), state));
+            }
         };
         // Resumable mode: check cache, create on miss.
         // Can't use or_insert_with because the factory is async.
@@ -657,6 +678,7 @@ mod tests {
         assert_eq!(said(Next::Bbs), "BBS");
         assert_eq!(said(Next::Chat), "chat");
         assert_eq!(said(Next::Abtp), "ABTP");
+        assert_eq!(said(Next::Didadit(didadit::Transfer::Upload)), "DIDADIT");
         assert_eq!(
             said(Next::FbbRelay { ours: SidFlags::default(), theirs: SidFlags::default() }),
             "FBB"

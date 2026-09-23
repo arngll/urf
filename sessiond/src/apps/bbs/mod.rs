@@ -872,13 +872,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn didadit_is_not_yet_implemented_and_says_so() {
+    async fn dd_and_ddu_hand_the_session_to_didadit() {
+        use crate::apps::session::mode::didadit::Transfer;
         let mut ui = make_text_ui();
+        assert_eq!(say(&mut ui, "DD notes.txt").await, said("No such message.\n"));
         assert_eq!(
-            say(&mut ui, "DD notes.txt").await,
-            said("DIDADIT download 'notes.txt' not yet implemented.\n")
+            say(&mut ui, "DDU").await,
+            vec![
+                Response::Output("Send your file over DIDADIT.\n".to_owned()),
+                Response::Transition(Next::Didadit(Transfer::Upload)),
+            ]
         );
-        assert_eq!(say(&mut ui, "DDU").await, said("DIDADIT upload not yet implemented.\n"));
         assert_eq!(say(&mut ui, "DD").await, said("*** Usage: DD file\n"));
     }
 
