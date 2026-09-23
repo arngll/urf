@@ -448,8 +448,10 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
             pop3: listener("pop3")?.map(|tcp| config::Pop3Config { tcp }),
             nntp: listener("nntp")?.map(|tcp| config::NntpConfig { tcp }),
             imap: listener("imap")?.map(|tcp| config::ImapConfig { tcp }),
-            ftp: None,
+            ftp: kdl_children(doc, "ftp").map(parse_ftp).transpose()?.flatten(),
         },
+        maint: kdl_node(doc, "maint").map(parse_maint).transpose()?,
+        beacon: kdl_children(doc, "beacon").map(parse_mail_beacon).transpose()?,
         ..Default::default()
     };
     if let Some(dir) = kdl_str(doc, "data_dir")? {
@@ -457,75 +459,80 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     }
     set_bool!(doc, cfg, wp_enabled);
     set_bool!(doc, cfg, srp);
-    if let Some(node) = kdl_node(doc, "maint") {
-        let mut maint = config::MaintConfig::default();
-        if let Some(children) = node.children() {
-            if let Some(interval) = kdl_duration(children, "interval")? {
-                if interval.is_zero() {
-                    return Err(invalid(
-                        "interval",
-                        "0",
-                        "an interval of zero never comes round: leave the maint block out \
-                         to run no maintenance",
-                    ));
-                }
-                maint.interval = interval;
-            }
-            if let Some(days) = kdl_u32(children, "packet_log_days")? {
-                if days == 0 {
-                    return Err(invalid(
-                        "packet_log_days",
-                        "0",
-                        "packet logs are kept a whole number of days: leave the key out \
-                         to keep them all",
-                    ));
-                }
-                maint.packet_log_days = Some(days);
-            }
-        }
-        cfg.maint = Some(maint);
-    }
-    if let Some(d) = kdl_children(doc, "beacon") {
-        let every = kdl_duration(d, "every")?
-            .ok_or_else(|| ConfigError::Missing("services.bbs.beacon.every".to_string()))?;
-        if every.is_zero() {
-            return Err(invalid(
-                "beacon every",
-                "0",
-                "an interval of zero never comes round: leave the beacon block out \
-                 to send no beacon",
-            ));
-        }
-        cfg.beacon = Some(config::MailBeaconConfig {
-            every,
-            ports: match kdl_node(d, "port") {
-                Some(_) => positional_strings(d, "port")?,
-                None => Vec::new(),
-            },
-            headers: kdl_bool(d, "headers")?.unwrap_or(true),
-            mail_for: kdl_bool(d, "mail_for")?.unwrap_or(true),
-        });
-    }
     set_str!(doc, cfg, hierarchical_address);
     set_bool!(doc, cfg, four_char_continents);
     set_bool!(doc, cfg, forward_personal_to_many);
     set_bool!(doc, cfg, sys_messages_to_sysop);
-    if let Some(ftp_doc) = kdl_children(doc, "ftp")
-        && let Some(tcp) = parse_tcp_bindings(ftp_doc)?
-    {
-        let passive_ports = match kdl_node(ftp_doc, "passive_ports") {
-            Some(n) => match node_u16_args(n, "passive_ports")?.as_slice() {
-                [lo, hi] => (*lo, *hi),
-                _ => return Err(invalid("passive_ports", "", "expected a low and a high port")),
-            },
-            None => config::FtpConfig::default_passive_ports(),
-        };
-        cfg.listeners.ftp = Some(config::FtpConfig { tcp, passive_ports });
-    }
     if let Some(d) = kdl_children(doc, "abtp") {
         cfg.abtp = Some(config::services::AbtpService { address: parse_address_block(d)? });
     }
     Ok(cfg)
+}
+
+fn parse_maint(node: &KdlNode) -> Result<config::MaintConfig, ConfigError> {
+    let mut maint = config::MaintConfig::default();
+    let Some(children) = node.children() else {
+        return Ok(maint);
+    };
+    if let Some(interval) = kdl_duration(children, "interval")? {
+        if interval.is_zero() {
+            return Err(invalid(
+                "interval",
+                "0",
+                "an interval of zero never comes round: leave the maint block out \
+                 to run no maintenance",
+            ));
+        }
+        maint.interval = interval;
+    }
+    if let Some(days) = kdl_u32(children, "packet_log_days")? {
+        if days == 0 {
+            return Err(invalid(
+                "packet_log_days",
+                "0",
+                "packet logs are kept a whole number of days: leave the key out \
+                 to keep them all",
+            ));
+        }
+        maint.packet_log_days = Some(days);
+    }
+    Ok(maint)
+}
+
+fn parse_mail_beacon(doc: &KdlDocument) -> Result<config::MailBeaconConfig, ConfigError> {
+    let every = kdl_duration(doc, "every")?
+        .ok_or_else(|| ConfigError::Missing("services.bbs.beacon.every".to_string()))?;
+    if every.is_zero() {
+        return Err(invalid(
+            "beacon every",
+            "0",
+            "an interval of zero never comes round: leave the beacon block out \
+             to send no beacon",
+        ));
+    }
+    Ok(config::MailBeaconConfig {
+        every,
+        ports: match kdl_node(doc, "port") {
+            Some(_) => positional_strings(doc, "port")?,
+            None => Vec::new(),
+        },
+        headers: kdl_bool(doc, "headers")?.unwrap_or(true),
+        mail_for: kdl_bool(doc, "mail_for")?.unwrap_or(true),
+    })
+}
+
+fn parse_ftp(doc: &KdlDocument) -> Result<Option<config::FtpConfig>, ConfigError> {
+    let Some(tcp) = parse_tcp_bindings(doc)? else {
+        return Ok(None);
+    };
+    let passive_ports = match kdl_node(doc, "passive_ports") {
+        Some(n) => match node_u16_args(n, "passive_ports")?.as_slice() {
+            [lo, hi] => (*lo, *hi),
+            _ => return Err(invalid("passive_ports", "", "expected a low and a high port")),
+        },
+        None => config::FtpConfig::default_passive_ports(),
+    };
+    Ok(Some(config::FtpConfig { tcp, passive_ports }))
 }
 
 fn parse_mail_filter_config(doc: &KdlDocument) -> Result<config::MailFilterConfig, ConfigError> {

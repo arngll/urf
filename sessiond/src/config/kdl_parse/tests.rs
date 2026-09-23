@@ -1496,3 +1496,53 @@ fn a_partner_that_takes_no_blocks_is_forwarded_mbl_style() {
              no compressed body, so it offers neither allow_b1 nor allow_b2)"
     );
 }
+
+#[test]
+fn the_maint_block_is_parsed_on_its_own() {
+    let doc: KdlDocument = "maint { interval \"12h\"; packet_log_days 14 }".parse().unwrap();
+    assert_eq!(
+        parse_maint(kdl_node(&doc, "maint").unwrap()).unwrap(),
+        config::MaintConfig { interval: Duration::from_secs(12 * 3600), packet_log_days: Some(14) }
+    );
+    let doc: KdlDocument = "maint { packet_log_days 0 }".parse().unwrap();
+    assert_eq!(
+        parse_maint(kdl_node(&doc, "maint").unwrap()).unwrap_err().to_string(),
+        "invalid value for packet_log_days: '0' (packet logs are kept a whole number of days: \
+         leave the key out to keep them all)"
+    );
+}
+
+#[test]
+fn the_beacon_block_is_parsed_on_its_own() {
+    let doc: KdlDocument = "every \"30m\"; port \"2m\" \"70cm\"; headers #false".parse().unwrap();
+    assert_eq!(
+        parse_mail_beacon(&doc).unwrap(),
+        config::MailBeaconConfig {
+            every: Duration::from_secs(30 * 60),
+            ports: vec!["2m".to_string(), "70cm".to_string()],
+            headers: false,
+            mail_for: true,
+        }
+    );
+    let doc: KdlDocument = "every 0".parse().unwrap();
+    assert_eq!(
+        parse_mail_beacon(&doc).unwrap_err().to_string(),
+        "invalid value for beacon every: '0' (an interval of zero never comes round: \
+         leave the beacon block out to send no beacon)"
+    );
+}
+
+#[test]
+fn the_ftp_block_is_parsed_on_its_own() {
+    let doc: KdlDocument = "address tcp \"127.0.0.1\" 8021".parse().unwrap();
+    let ftp = parse_ftp(&doc).unwrap().unwrap();
+    assert_eq!(ftp.tcp[0].addr, "127.0.0.1:8021".parse().unwrap());
+    assert_eq!(ftp.passive_ports, (49152, 65535));
+    let doc: KdlDocument = "address tcp \"127.0.0.1\" 8021\npassive_ports 60000".parse().unwrap();
+    assert_eq!(
+        parse_ftp(&doc).unwrap_err().to_string(),
+        "invalid value for passive_ports: '' (expected a low and a high port)"
+    );
+    let doc: KdlDocument = "passive_ports 60000 60100".parse().unwrap();
+    assert_eq!(parse_ftp(&doc).unwrap(), None);
+}
