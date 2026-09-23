@@ -133,9 +133,7 @@ impl Session {
             return Vec::new();
         }
 
-        let line = line.trim();
-        let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
-        let cmd = cmd.to_ascii_uppercase();
+        let (cmd, rest) = crate::apps::serve::command_and_args(line);
         let (arg1, arg2) = rest.split_once(' ').unwrap_or((rest, ""));
 
         match cmd.as_str() {

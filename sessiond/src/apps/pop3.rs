@@ -82,10 +82,7 @@ impl Session {
 
     /// Process one line of input from the client.
     pub(crate) fn process_line(&mut self, line: &str) -> Vec<Response> {
-        let line = line.trim();
-        let (cmd, arg) = line.split_once(' ').unwrap_or((line, ""));
-        let cmd = cmd.to_ascii_uppercase();
-        let arg = arg.trim();
+        let (cmd, arg) = crate::apps::serve::command_and_args(line);
 
         match &self.state {
             State::Authorization => match cmd.as_str() {

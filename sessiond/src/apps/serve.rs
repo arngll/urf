@@ -144,6 +144,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Lines<S> {
     }
 }
 
+/// A command line as the mail protocols spell it: the verb, upper-cased,
+/// and whatever followed it.
+pub(crate) fn command_and_args(line: &str) -> (String, &str) {
+    let line = line.trim();
+    let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
+    (verb.to_ascii_uppercase(), rest.trim())
+}
+
 #[cfg(test)]
 mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
