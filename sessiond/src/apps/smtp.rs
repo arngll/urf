@@ -46,7 +46,7 @@ pub(crate) enum Response {
 pub(crate) struct Session {
     state: State,
     /// Node callsign (used in greeting).
-    node_id: String,
+    node_id: station::Id,
     /// Authenticated callsign (None until AUTH succeeds).
     authenticated_call: Option<station::Callsign>,
 }
@@ -67,8 +67,8 @@ pub(crate) fn extract_callsign(addr: &str) -> String {
 }
 
 impl Session {
-    pub(crate) fn new(node_id: &str) -> Self {
-        Self { state: State::Init, node_id: node_id.to_string(), authenticated_call: None }
+    pub(crate) fn new(node_id: station::Id) -> Self {
+        Self { state: State::Init, node_id, authenticated_call: None }
     }
 
     /// Get the current state.
@@ -354,7 +354,7 @@ async fn handle_smtp_connection<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut session = Session::new(&node_id.to_string());
+    let mut session = Session::new(node_id.clone());
 
     // Send greeting
     let mut lines = Lines::new(stream);
@@ -508,7 +508,7 @@ mod tests {
     }
 
     fn connected() -> Session {
-        let mut session = Session::new("N7LEM");
+        let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
         session.on_connect();
         session.process_line("EHLO test");
         session
@@ -528,14 +528,14 @@ mod tests {
 
     #[test]
     fn the_greeting_names_the_node() {
-        let mut session = Session::new("N7LEM");
+        let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
         assert_eq!(session.on_connect(), reply("220 N7LEM noded SMTP Service Ready"));
     }
 
     #[test]
     fn ehlo_offers_auth_login_in_any_case() {
         for hello in ["EHLO client.local", "ehlo client.local", "HELO client.local"] {
-            let mut session = Session::new("N7LEM");
+            let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
             session.on_connect();
             assert_eq!(
                 session.process_line(hello),

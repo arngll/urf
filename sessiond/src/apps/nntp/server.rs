@@ -52,7 +52,7 @@ where
 {
     let mut conn = Connection {
         lines: Lines::new(stream),
-        session: Session::new(&node_id.to_string()),
+        session: Session::new(node_id.clone()),
         auth,
         node_id,
         messages,

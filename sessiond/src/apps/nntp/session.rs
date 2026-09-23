@@ -65,7 +65,7 @@ pub(crate) enum Response {
 pub(crate) struct Session {
     state: State,
     /// Node callsign (used in greeting).
-    node_id: String,
+    node_id: station::Id,
     /// Currently selected group.
     current_group: Option<String>,
     /// Current article number within the group.
@@ -79,10 +79,10 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub(crate) fn new(node_id: &str) -> Self {
+    pub(crate) fn new(node_id: station::Id) -> Self {
         Self {
             state: State::Connected,
-            node_id: node_id.to_string(),
+            node_id,
             current_group: None,
             current_article: None,
             article_ids: Vec::new(),
@@ -239,10 +239,8 @@ impl Session {
             return vec![Response::Reply("423 No such article number".into())];
         };
         vec![Response::Reply(format!(
-            "223 {} <{}@{}> article exists",
-            article_num,
-            msg_id,
-            self.node_id.to_ascii_lowercase(),
+            "223 {article_num} {} article exists",
+            crate::mail::rfc822::message_id(msg_id, &self.node_id),
         ))]
     }
 
@@ -399,7 +397,7 @@ mod tests {
     const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     fn make_session() -> Session {
-        let s = Session::new("N7LEM");
+        let s = Session::new(station::Id::parse("N7LEM").unwrap());
         s.on_connect();
         s
     }
@@ -427,7 +425,7 @@ mod tests {
 
     #[test]
     fn the_greeting_names_the_node_and_mode_reader_answers_200() {
-        let mut session = Session::new("N7LEM");
+        let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
         assert_eq!(session.on_connect(), reply("200 N7LEM noded NNTP Service Ready (posting ok)"));
         assert_eq!(session.process_line("MODE READER", NOW), reply("200 N7LEM reader mode"));
         assert_eq!(session.process_line("MODE STREAM", NOW), reply("501 Unknown MODE"));

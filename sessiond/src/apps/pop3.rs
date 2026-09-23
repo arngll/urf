@@ -52,7 +52,7 @@ pub(crate) enum Response {
 pub(crate) struct Session {
     state: State,
     /// Node callsign (for greeting).
-    node_id: String,
+    node_id: station::Id,
     /// Mailbox entries (populated by caller after FetchMailbox).
     mailbox: Vec<MailboxEntry>,
     /// Messages marked for deletion (committed on QUIT).
@@ -60,13 +60,8 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub(crate) fn new(node_id: &str) -> Self {
-        Self {
-            state: State::Authorization,
-            node_id: node_id.to_string(),
-            mailbox: Vec::new(),
-            deleted: Vec::new(),
-        }
+    pub(crate) fn new(node_id: station::Id) -> Self {
+        Self { state: State::Authorization, node_id, mailbox: Vec::new(), deleted: Vec::new() }
     }
 
     /// Get the current state.
@@ -324,7 +319,7 @@ where
 {
     let mut conn = Connection {
         lines: Lines::new(stream),
-        session: Session::new(&node_id.to_string()),
+        session: Session::new(node_id.clone()),
         auth,
         node_id,
         messages,
@@ -463,7 +458,7 @@ mod tests {
     }
 
     fn connected() -> Session {
-        let session = Session::new("N7LEM");
+        let session = Session::new(station::Id::parse("N7LEM").unwrap());
         session.on_connect();
         session
     }
@@ -484,7 +479,7 @@ mod tests {
 
     #[test]
     fn the_greeting_names_the_node() {
-        let session = Session::new("N7LEM");
+        let session = Session::new(station::Id::parse("N7LEM").unwrap());
         assert_eq!(session.on_connect(), "+OK N7LEM noded POP3 server ready");
     }
 
