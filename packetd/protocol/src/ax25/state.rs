@@ -6,7 +6,6 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
-use std::fmt;
 use std::marker::PhantomData;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
@@ -36,7 +35,7 @@ pub(crate) enum RejectMode {
 // ---------------------------------------------------------------------------
 
 /// The three AX.25 data-link timers, and the frame lifetime guard's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, strum::IntoStaticStr)]
 pub enum TimerId {
     /// T1: outstanding I-frame or P-bit acknowledgment.
     T1,
@@ -46,24 +45,14 @@ pub enum TimerId {
     T3,
     /// The frame lifetime: turns the epochs of acknowledgments the
     /// lifetime guard counts (ukza-ekp).
+    #[strum(serialize = "lifetime")]
     Lifetime,
 }
 
 impl TimerId {
     /// The timer's name, as logs and metrics say it.
     pub fn name(self) -> &'static str {
-        match self {
-            Self::T1 => "T1",
-            Self::T2 => "T2",
-            Self::T3 => "T3",
-            Self::Lifetime => "lifetime",
-        }
-    }
-}
-
-impl fmt::Display for TimerId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
+        self.into()
     }
 }
 

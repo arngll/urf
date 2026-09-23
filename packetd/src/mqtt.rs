@@ -19,9 +19,7 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use protocol::ax25::frame::{
-    ControlField, Final, Poll, PollFinal, SupervisoryKind, UnnumberedKind,
-};
+use protocol::ax25::frame::{ControlField, Final, Poll, PollFinal};
 use protocol::ax25::{Addressed, Frame, Modulus};
 use protocol::station;
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
@@ -210,14 +208,9 @@ fn control_text(frame: &Frame) -> String {
             kind,
             nr,
             poll_final,
-        } => format!(
-            "{} r{}{}",
-            supervisory(kind),
-            nr.value(),
-            poll_or_final(poll_final)
-        ),
+        } => format!("{} r{}{}", kind, nr.value(), poll_or_final(poll_final)),
         ControlField::U { kind, poll_final } => {
-            format!("{}{}", unnumbered(kind), poll_or_final(poll_final))
+            format!("{kind}{}", poll_or_final(poll_final))
         }
     };
     if let Some(pid) = frame.pid() {
@@ -231,29 +224,6 @@ fn poll_or_final(poll_final: PollFinal) -> &'static str {
         PollFinal::Poll(Poll::Poll) => " p",
         PollFinal::Final(Final::Final) => " f",
         _ => "",
-    }
-}
-
-fn supervisory(kind: SupervisoryKind) -> &'static str {
-    match kind {
-        SupervisoryKind::Rr => "RR",
-        SupervisoryKind::Rnr => "RNR",
-        SupervisoryKind::Rej => "REJ",
-        SupervisoryKind::Srej => "SREJ",
-    }
-}
-
-fn unnumbered(kind: UnnumberedKind) -> &'static str {
-    match kind {
-        UnnumberedKind::Sabm => "SABM",
-        UnnumberedKind::Sabme => "SABME",
-        UnnumberedKind::Disc => "DISC",
-        UnnumberedKind::Dm => "DM",
-        UnnumberedKind::Ua => "UA",
-        UnnumberedKind::Frmr => "FRMR",
-        UnnumberedKind::Ui => "UI",
-        UnnumberedKind::Xid => "XID",
-        UnnumberedKind::Test => "TEST",
     }
 }
 
@@ -295,6 +265,7 @@ fn publish_beacon(client: &AsyncClient, node: station::Id, uptime: Duration) {
 mod tests {
     use super::*;
     use protocol::ax25::Pid;
+    use protocol::ax25::frame::UnnumberedKind;
 
     fn id(call: &str) -> station::Id {
         station::Id::try_from(call).unwrap()

@@ -167,7 +167,8 @@ impl crate::seq::Modulo for Modulus {
 // ---------------------------------------------------------------------------
 
 /// The supervisory-frame sub-type, encoded in bits 2–3 of S-frame control bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+#[strum(serialize_all = "UPPERCASE")]
 pub enum SupervisoryKind {
     /// Receive Ready (SS = 00).
     Rr,
@@ -187,7 +188,8 @@ pub enum SupervisoryKind {
 ///
 /// The M-bits occupy positions 7–5 and 3–2 (5 bits total), with bit 4 being
 /// the P/F bit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+#[strum(serialize_all = "UPPERCASE")]
 pub enum UnnumberedKind {
     /// Set Asynchronous Balanced Mode (SABM).
     Sabm,
@@ -2787,5 +2789,12 @@ mod tests {
             Addressed::parse(&bytes).unwrap().rest,
             Bytes::from_static(&[0x3F])
         );
+    }
+
+    #[test]
+    fn a_frame_kind_displays_as_its_mnemonic() {
+        assert_eq!(SupervisoryKind::Srej.to_string(), "SREJ");
+        assert_eq!(UnnumberedKind::Sabme.to_string(), "SABME");
+        assert_eq!(UnnumberedKind::Ui.to_string(), "UI");
     }
 }

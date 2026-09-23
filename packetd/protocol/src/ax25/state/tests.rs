@@ -3309,3 +3309,10 @@ fn tx_rx_compression_roundtrip() {
     let result = rx_cs.decompress_inbound(rx_pid, rx_data);
     assert_eq!(result, DecompressResult::Decompressed(original));
 }
+
+#[test]
+fn a_timer_is_named_as_logs_and_metrics_say_it() {
+    assert_eq!(TimerId::T1.name(), "T1");
+    assert_eq!(TimerId::Lifetime.name(), "lifetime");
+    assert_eq!(TimerId::Lifetime.to_string(), "lifetime");
+}

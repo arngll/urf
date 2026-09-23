@@ -6,8 +6,6 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
-use std::fmt;
-
 use super::state::{
     AwaitingRelease, ConnectRequestResult, Connected, Dama, Disconnected, Effects, ErrorCode,
     Indication, LinkContext, Retry, RoundTrip, SabmSent, SabmeSent, TimerControl, TimerId,
@@ -37,6 +35,7 @@ fn asked(result: ConnectRequestResult) -> (Link, Effects) {
 }
 
 /// Runtime state of an AX.25 data link.
+#[derive(strum::Display)]
 pub enum Link {
     /// No link.
     Disconnected(Disconnected),
@@ -55,6 +54,7 @@ pub enum Link {
 }
 
 /// Events that can be delivered to a data link.
+#[derive(strum::Display)]
 pub enum Event {
     /// Upper layer requests a connection.
     ConnectRequest,
@@ -76,36 +76,6 @@ pub enum Event {
     /// another of the port's links: what this one holds may go
     /// (ukza-aqi.23).
     Polled,
-}
-
-impl fmt::Display for Link {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Disconnected(_) => f.write_str("Disconnected"),
-            Self::XidSent(_) => f.write_str("XidSent"),
-            Self::SabmSent(_) => f.write_str("SabmSent"),
-            Self::SabmeSent(_) => f.write_str("SabmeSent"),
-            Self::AwaitingRelease(_) => f.write_str("AwaitingRelease"),
-            Self::Connected(_) => f.write_str("Connected"),
-            Self::TimerRecovery(_) => f.write_str("TimerRecovery"),
-        }
-    }
-}
-
-impl fmt::Display for Event {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ConnectRequest => f.write_str("ConnectRequest"),
-            Self::DisconnectRequest => f.write_str("DisconnectRequest"),
-            Self::DataRequest(..) => f.write_str("DataRequest"),
-            Self::FrameReceived(_) => f.write_str("FrameReceived"),
-            Self::T1Expired => f.write_str("T1Expired"),
-            Self::T2Expired => f.write_str("T2Expired"),
-            Self::T3Expired => f.write_str("T3Expired"),
-            Self::LifetimeExpired => f.write_str("LifetimeExpired"),
-            Self::Polled => f.write_str("Polled"),
-        }
-    }
 }
 
 impl Link {
@@ -2884,5 +2854,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![b"at once".to_vec()]
         );
+    }
+
+    #[test]
+    fn a_link_and_an_event_display_as_their_state_and_kind() {
+        assert_eq!(Link::Disconnected(Disconnected).to_string(), "Disconnected");
+        assert_eq!(Event::T1Expired.to_string(), "T1Expired");
+        assert_eq!(Event::Polled.to_string(), "Polled");
     }
 }

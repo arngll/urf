@@ -107,7 +107,8 @@ impl std::fmt::Debug for Tapped {
 /// Who besides its text session may own a link: the NET/ROM router,
 /// or ROSE.  Each has a PID whose frames are its, and a tap they go
 /// to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::IntoStaticStr)]
+#[strum(serialize_all = "lowercase")]
 pub(crate) enum Owner {
     Netrom,
     Rose,
@@ -127,10 +128,7 @@ impl Owner {
 
     /// The name logs and metrics know it by.
     pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Netrom => "netrom",
-            Self::Rose => "rose",
-        }
+        self.into()
     }
 
     /// The PID its frames go out under.
@@ -3635,5 +3633,11 @@ mod tests {
             uhf_rx.try_recv().is_ok(),
             "should retransmit on VK3XX's port (UHF)"
         );
+    }
+
+    #[test]
+    fn an_owner_is_named_in_lowercase_for_logs_and_metrics() {
+        assert_eq!(Owner::Netrom.name(), "netrom");
+        assert_eq!(Owner::Rose.to_string(), "rose");
     }
 }
