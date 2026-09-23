@@ -70,7 +70,7 @@ impl RoseAddress {
     }
 
     /// The ten digits, high nibble first.
-    fn nibbles(&self) -> [u8; 10] {
+    pub(crate) fn nibbles(&self) -> [u8; 10] {
         let mut digits = [0u8; 10];
         for (pair, byte) in digits.chunks_mut(2).zip(self.0) {
             pair[0] = byte >> 4;

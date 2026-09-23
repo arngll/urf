@@ -59,7 +59,8 @@ impl<N: PartialEq> Routes<N> {
     /// neighbor, after those it has.
     pub fn add(&mut self, prefix: RoseAddress, mask: Mask, neighbor: N) {
         if let Some(route) = self.routes.iter_mut().find(|r| {
-            r.mask == mask && r.prefix.digits()[..mask.digits()] == prefix.digits()[..mask.digits()]
+            r.mask == mask
+                && r.prefix.nibbles()[..mask.digits()] == prefix.nibbles()[..mask.digits()]
         }) {
             if !route.neighbors.contains(&neighbor) {
                 route.neighbors.push(neighbor);
@@ -80,10 +81,10 @@ impl<N: PartialEq> Routes<N> {
     /// The neighbors `address` is reached through, best route first,
     /// each in the order given.
     pub fn neighbors_for(&self, address: &RoseAddress) -> impl Iterator<Item = &N> {
-        let digits = address.digits();
+        let digits = address.nibbles();
         self.routes
             .iter()
-            .filter(move |r| r.prefix.digits()[..r.mask.digits()] == digits[..r.mask.digits()])
+            .filter(move |r| r.prefix.nibbles()[..r.mask.digits()] == digits[..r.mask.digits()])
             .flat_map(|r| r.neighbors.iter())
     }
 
