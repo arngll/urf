@@ -1,4 +1,9 @@
-#![warn(clippy::cast_lossless)]
+#![warn(
+    clippy::cast_lossless,
+    clippy::manual_let_else,
+    clippy::map_unwrap_or,
+    clippy::single_match_else
+)]
 // SPDX-License-Identifier: MIT
 
 //! Place a call through a node's session interface.
@@ -472,8 +477,8 @@ async fn main() -> anyhow::Result<()> {
         .into_inner();
 
     // The first message says whether there is a call at all.
-    match circuit.message().await? {
-        Some(msg) => match msg.message {
+    if let Some(msg) = circuit.message().await? {
+        match msg.message {
             Some(from_engine::Message::Established(e)) => {
                 let protocol = usession::Protocol::try_from(e.protocol).map_or_else(
                     |_| format!("protocol {}", e.protocol),
@@ -496,11 +501,10 @@ async fn main() -> anyhow::Result<()> {
                 eprintln!("the node said something unexpected: {other:?}");
                 std::process::exit(2);
             }
-        },
-        None => {
-            eprintln!("the node closed the call without answering");
-            std::process::exit(1);
         }
+    } else {
+        eprintln!("the node closed the call without answering");
+        std::process::exit(1);
     }
 
     if let Some(line) = send {

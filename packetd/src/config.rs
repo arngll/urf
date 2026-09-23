@@ -1695,9 +1695,8 @@ fn parse_digipeat_aliases(
     doc: &kdl::KdlDocument,
     parent: &str,
 ) -> Result<Vec<station::Id>, ConfigError> {
-    let node = match doc.get("digipeat-aliases") {
-        Some(n) => n,
-        None => return Ok(Vec::new()),
+    let Some(node) = doc.get("digipeat-aliases") else {
+        return Ok(Vec::new());
     };
 
     let mut aliases = Vec::new();
@@ -1746,14 +1745,12 @@ fn parse_peers(
 ) -> Result<BTreeMap<station::Id, protocol::ax25::Version>, ConfigError> {
     use protocol::ax25::Version;
 
-    let node = match doc.get("peers") {
-        Some(n) => n,
-        None => return Ok(BTreeMap::new()),
+    let Some(node) = doc.get("peers") else {
+        return Ok(BTreeMap::new());
     };
 
-    let children = match node.children() {
-        Some(c) => c,
-        None => return Ok(BTreeMap::new()),
+    let Some(children) = node.children() else {
+        return Ok(BTreeMap::new());
     };
 
     let mut peers = BTreeMap::new();
@@ -1958,9 +1955,8 @@ fn parse_netrom(
     doc: &kdl::KdlDocument,
     ports: &BTreeMap<String, PortConfig>,
 ) -> Result<Option<NetromConfig>, ConfigError> {
-    let node = match doc.get("netrom") {
-        Some(n) => n,
-        None => return Ok(None),
+    let Some(node) = doc.get("netrom") else {
+        return Ok(None);
     };
 
     let children = children(node, "netrom")?;

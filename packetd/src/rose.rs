@@ -450,7 +450,7 @@ impl Rose {
             user: facilities.calling.call,
             session,
         });
-        if let Ok(()) = offered {
+        if offered.is_ok() {
             info!(neighbor = %via.id, %lci, calling = %facilities.calling.address,
                 user = %facilities.calling.call, called_call = %facilities.called.call,
                 "ROSE: call taken");

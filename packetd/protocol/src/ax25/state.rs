@@ -1078,9 +1078,8 @@ impl Connected {
 
     /// Received a supervisory frame (RR, RNR, REJ, SREJ) from the peer.
     pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
-        let (kind, nr) = match frame.control {
-            ControlField::S { kind, nr, .. } => (kind, nr),
-            _ => return Effects::EMPTY,
+        let ControlField::S { kind, nr, .. } = frame.control else {
+            return Effects::EMPTY;
         };
 
         // Validate and advance V(A), drain acknowledged frames.
@@ -1213,9 +1212,8 @@ impl Connected {
     /// makes is answered.
     fn on_i_content(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
         // Extract sequence numbers from the I-frame control field.
-        let (ns, nr) = match frame.control {
-            ControlField::I { ns, nr, .. } => (ns, nr),
-            _ => return Effects::EMPTY,
+        let ControlField::I { ns, nr, .. } = frame.control else {
+            return Effects::EMPTY;
         };
 
         // Error O: I-frame exceeds maximum allowed length.

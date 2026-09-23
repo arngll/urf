@@ -922,10 +922,9 @@ impl Service {
                     acknowledged: true,
                     tries: attempt,
                 }));
-            } else {
-                self.switch.acks().forget(port_id, crc);
-                debug!(port = %port_id, to = %dst.to_callsign(), attempt, "ARNGLL: no acknowledgment");
             }
+            self.switch.acks().forget(port_id, crc);
+            debug!(port = %port_id, to = %dst.to_callsign(), attempt, "ARNGLL: no acknowledgment");
         }
         crate::metrics::record_frame_dropped("arngll_unacknowledged");
         Err(Status::unavailable(format!(

@@ -2,7 +2,14 @@
 //!
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
 
-#![warn(missing_docs, clippy::return_self_not_must_use, clippy::cast_lossless)]
+#![warn(
+    missing_docs,
+    clippy::return_self_not_must_use,
+    clippy::cast_lossless,
+    clippy::manual_let_else,
+    clippy::map_unwrap_or,
+    clippy::single_match_else
+)]
 
 pub mod callsign;
 pub use callsign::Callsign;

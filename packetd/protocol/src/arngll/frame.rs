@@ -502,12 +502,9 @@ impl FrameInfo {
         out.push(msb.into_bits());
 
         if self.frame_type != FrameType::Ack {
-            let relay_len_code = self
-                .relay
-                .map(|(r, _)| {
-                    u8::try_from(r.len() / 2 - 1).expect("a HamAddr fits its length field")
-                })
-                .unwrap_or(0);
+            let relay_len_code = self.relay.map_or(0, |(r, _)| {
+                u8::try_from(r.len() / 2 - 1).expect("a HamAddr fits its length field")
+            });
             let is_outbound = matches!(self.relay, Some((_, Direction::Outbound)));
             let lsb = FcfLsb::new()
                 .with_netid(self.network_id.is_some())

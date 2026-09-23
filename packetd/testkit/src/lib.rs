@@ -9,7 +9,14 @@
 //! A test spawns processes and asks them questions; what this crate
 //! holds is the asking, so each suite says only what it is testing.
 
-#![warn(missing_docs, clippy::return_self_not_must_use, clippy::cast_lossless)]
+#![warn(
+    missing_docs,
+    clippy::return_self_not_must_use,
+    clippy::cast_lossless,
+    clippy::manual_let_else,
+    clippy::map_unwrap_or,
+    clippy::single_match_else
+)]
 
 pub mod logs;
 pub mod ports;

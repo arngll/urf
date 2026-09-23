@@ -1,4 +1,9 @@
-#![warn(clippy::cast_lossless)]
+#![warn(
+    clippy::cast_lossless,
+    clippy::manual_let_else,
+    clippy::map_unwrap_or,
+    clippy::single_match_else
+)]
 // SPDX-License-Identifier: MIT
 
 //! A modem with no radio in it.

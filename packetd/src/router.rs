@@ -1008,7 +1008,7 @@ impl Router {
             by_inp3,
             session,
         };
-        if let Ok(()) = self.switch.listeners().offer(call) {
+        if self.switch.listeners().offer(call).is_ok() {
             self.served.insert(id, Served::new(attachment));
             self.drive(id, Circuit::accept);
             self.tell(id, Received::Connected);

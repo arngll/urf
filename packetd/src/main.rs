@@ -1,4 +1,9 @@
-#![warn(clippy::cast_lossless)]
+#![warn(
+    clippy::cast_lossless,
+    clippy::manual_let_else,
+    clippy::map_unwrap_or,
+    clippy::single_match_else
+)]
 //! Multi-protocol packet radio node daemon.
 //!
 //! Connects to each modem over gRPC, spawns an OS thread per port and per
@@ -64,8 +69,7 @@ struct Args {
 pub(crate) fn now_unix_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// Follow every modem's receive stream: the daemon serves only while
