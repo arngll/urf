@@ -895,6 +895,7 @@ impl Frame {
 
     /// The same frame, as a DAMA master sends it: its source address
     /// says so (ukza-aqi.23).
+    #[must_use]
     pub fn as_dama_master(mut self) -> Self {
         self.path.src.reserved &= !0b01;
         self
@@ -1047,6 +1048,7 @@ impl Frame {
     }
 
     /// This frame, by way of `via`, as [`Path::through`] has it.
+    #[must_use]
     pub fn with_digipeaters(mut self, via: &[station::Id]) -> Self {
         self.through(via);
         self

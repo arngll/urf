@@ -73,11 +73,13 @@ impl<M: Modulo> Seq<M> {
     }
 
     /// Increment by 1, wrapping at the modulus.
+    #[must_use]
     pub fn next(self) -> Self {
         self.advance(1)
     }
 
     /// Advance by `n`, wrapping at the modulus.
+    #[must_use]
     pub fn advance(self, n: u8) -> Self {
         let m = self.modulus.count();
         Self {

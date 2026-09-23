@@ -78,6 +78,7 @@ impl TargetTime {
     }
 
     /// This much slower, no further than the horizon.
+    #[must_use]
     pub fn plus(self, ticks: u16) -> Self {
         Self::new(self.0.saturating_add(ticks))
     }

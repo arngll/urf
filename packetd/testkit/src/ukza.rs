@@ -156,12 +156,14 @@ impl Station {
     }
 
     /// Serve sessions at a unix socket instead.
+    #[must_use]
     pub fn sessions_at(mut self, socket: &Path) -> Self {
         self.sessions = format!("address unix \"{}\"", socket.display());
         self
     }
 
     /// A port on the modem's `channel`, at AFSK1200 over HDLC.
+    #[must_use]
     pub fn port(mut self, name: &str, channel: &str) -> Self {
         self.ports.push(format!(
             "port \"{name}\" {{\n    number {}\n    modem \"tw\"\n    channel \"{channel}\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n}}\n",
@@ -171,6 +173,7 @@ impl Station {
     }
 
     /// A block of the station's own, `netrom { ... }` and the like.
+    #[must_use]
     pub fn block(mut self, kdl: &str) -> Self {
         self.blocks.push(kdl.to_owned());
         self

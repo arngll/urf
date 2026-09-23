@@ -365,11 +365,13 @@ impl FrameInfo {
     }
 
     /// The same header as a frame of `frame_type`.
+    #[must_use]
     pub fn as_type(self, frame_type: FrameType) -> Self {
         Self { frame_type, ..self }
     }
 
     /// The same frame on the network `network_id` names, or on none.
+    #[must_use]
     pub fn with_network_id(self, network_id: Option<NetworkId>) -> Self {
         Self { network_id, ..self }
     }
@@ -380,6 +382,7 @@ impl FrameInfo {
     }
 
     /// The same frame, asking (or not) for a MAC-level acknowledgment.
+    #[must_use]
     pub fn with_ack_requested(self, ack_requested: bool) -> Self {
         Self {
             ack_requested,
@@ -410,6 +413,7 @@ impl FrameInfo {
     }
 
     /// The same frame, secured as `security` says, or not.
+    #[must_use]
     pub fn with_security(self, security: Option<Security>) -> Self {
         Self { security, ..self }
     }

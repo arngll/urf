@@ -4,6 +4,6 @@
 //! transports and the caller each have a main of their own, and this
 //! library is the one place for what more than one of them needs.
 
-#![warn(missing_docs)]
+#![warn(missing_docs, clippy::return_self_not_must_use)]
 
 pub mod listen;

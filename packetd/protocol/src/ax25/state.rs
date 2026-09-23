@@ -541,6 +541,7 @@ impl NegotiatedParams {
     /// Create a fresh `Windows` pair matching these parameters.
     /// The same parameters with compression agreed or not, as XID
     /// would leave them; for tests of what sits above the link.
+    #[must_use]
     pub fn with_compression(mut self, compression: bool) -> Self {
         self.compression = compression;
         self
@@ -1796,6 +1797,7 @@ impl LinkContext {
     /// A port whose medium may hold a copy of a frame for `lifetime`:
     /// the sender guards its sequence numbers against copies that old
     /// (ukza-ekp).
+    #[must_use]
     pub fn with_frame_lifetime(mut self, lifetime: Duration) -> Self {
         self.frame_lifetime = Some(lifetime);
         self
@@ -1834,6 +1836,7 @@ impl LinkContext {
 
     /// A link on a port that is a DAMA slave: standard AX.25 until a
     /// master speaks on it (ukza-aqi.23).
+    #[must_use]
     pub fn with_dama_slave(mut self) -> Self {
         self.dama = Dama::Slave;
         self
@@ -1845,6 +1848,7 @@ impl LinkContext {
     }
 
     /// This context, for a link speaking `version`.
+    #[must_use]
     pub fn with_version(mut self, version: Version) -> Self {
         self.version = version;
         self

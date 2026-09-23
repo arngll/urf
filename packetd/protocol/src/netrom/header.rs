@@ -337,6 +337,7 @@ impl TransportHeader {
     }
 
     /// The same header with these flags.
+    #[must_use]
     pub fn with_flags(mut self, more_follows: bool, nak: bool, choke: bool) -> Self {
         self.more_follows = more_follows;
         self.nak = nak;
