@@ -14,6 +14,20 @@ pub(crate) fn address(call: &str, node_id: &station::Id) -> String {
     format!("{}@{}", call.to_ascii_lowercase(), node_id.to_string().to_ascii_lowercase())
 }
 
+/// What stands before the @ in an address, brackets and blanks taken
+/// off: `<n7lem@bbs.local>` is `n7lem`.
+pub(crate) fn local_part(addr: &str) -> &str {
+    let addr = addr.trim();
+    let addr = addr.strip_prefix('<').unwrap_or(addr);
+    let addr = addr.strip_suffix('>').unwrap_or(addr);
+    addr.split_once('@').map_or(addr, |(local, _)| local).trim()
+}
+
+/// The operator an address names, when its local part is a callsign.
+pub(crate) fn operator(addr: &str) -> Result<station::Callsign, station::Error> {
+    station::Callsign::new(local_part(addr))
+}
+
 fn message_id_atom(id: message::Id, node_id: &station::Id) -> String {
     format!("{id}@{}", node_id.to_string().to_ascii_lowercase())
 }
@@ -62,6 +76,24 @@ pub(crate) fn render(header: &message::Header, body: &str, node_id: &station::Id
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_local_part_is_what_stands_before_the_at_sign() {
+        assert_eq!(local_part("<N7LEM@bbs.local>"), "N7LEM");
+        assert_eq!(local_part("n7lem@example.com"), "n7lem");
+        assert_eq!(local_part("N7LEM"), "N7LEM");
+        assert_eq!(local_part("<VK2DOT>"), "VK2DOT");
+        assert_eq!(local_part("  w1aw@test  "), "w1aw");
+        assert_eq!(local_part(""), "");
+    }
+
+    #[test]
+    fn the_operator_is_the_local_part_as_a_callsign() {
+        assert_eq!(operator("<n7lem@bbs.local>"), station::Callsign::new("N7LEM"));
+        assert_eq!(operator("sender@test.com"), station::Callsign::new("SENDER"));
+        assert_eq!(operator("<>"), Err(station::Error::Empty));
+        assert_eq!(operator("a.b@x"), Err(station::Error::InvalidChar('.')));
+    }
 
     fn node() -> station::Id {
         station::Id::parse("N7LEM-1").unwrap()

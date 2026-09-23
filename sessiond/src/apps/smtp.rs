@@ -51,21 +51,6 @@ pub(crate) struct Session {
     authenticated_call: Option<station::Callsign>,
 }
 
-/// Extract a callsign from an email address or angle-bracket form.
-///
-/// `"<N7LEM@bbs.ampr.org>"` → `"N7LEM"`
-/// `"N7LEM"` → `"N7LEM"`
-/// `"n7lem@example.com"` → `"N7LEM"`
-pub(crate) fn extract_callsign(addr: &str) -> String {
-    let s = addr.trim();
-    // Strip angle brackets
-    let s = s.strip_prefix('<').unwrap_or(s);
-    let s = s.strip_suffix('>').unwrap_or(s);
-    // Strip @domain
-    let s = s.split_once('@').map_or(s, |(local, _)| local);
-    s.to_ascii_uppercase()
-}
-
 impl Session {
     pub(crate) fn new(node_id: station::Id) -> Self {
         Self { state: State::Init, node_id, authenticated_call: None }
@@ -148,15 +133,15 @@ impl Session {
                 let Some(login) = &self.authenticated_call else {
                     return vec![Response::Reply("530 Authentication required".into())];
                 };
-                let call = extract_callsign(&from.address);
-                if !call.eq_ignore_ascii_case(login.as_str()) {
+                if crate::mail::rfc822::operator(&from.address).as_ref() != Ok(login) {
+                    let call = crate::mail::rfc822::local_part(&from.address).to_ascii_uppercase();
                     return vec![Response::Reply(format!("553 {call} is not your callsign"))];
                 }
                 self.state = State::MailFrom(login.as_str().to_owned());
                 vec![Response::Reply("250 OK".into())]
             }
             Request::Rcpt { to } => {
-                let call = extract_callsign(&to.address);
+                let call = crate::mail::rfc822::local_part(&to.address).to_ascii_uppercase();
                 match std::mem::replace(&mut self.state, State::Ready) {
                     State::MailFrom(from) => {
                         self.state = State::RcptTo { from, to: vec![call] };
@@ -701,15 +686,6 @@ mod tests {
             session.process_line("QUIT"),
             vec![Response::Reply("221 N7LEM closing connection".into()), Response::Close]
         );
-    }
-
-    #[test]
-    fn extract_callsign_variants() {
-        assert_eq!(extract_callsign("<N7LEM@bbs.local>"), "N7LEM");
-        assert_eq!(extract_callsign("n7lem@example.com"), "N7LEM");
-        assert_eq!(extract_callsign("N7LEM"), "N7LEM");
-        assert_eq!(extract_callsign("<VK2DOT>"), "VK2DOT");
-        assert_eq!(extract_callsign("  w1aw@test  "), "W1AW");
     }
 
     #[test]

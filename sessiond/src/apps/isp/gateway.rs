@@ -230,8 +230,7 @@ async fn poll_pop3(
 async fn deliver_inbound(forward: Option<&ForwardHandle>, email: &ReceivedEmail, gmail_mode: bool) {
     let routing = parse_email_routing(&email.to, gmail_mode);
 
-    // Extract sender callsign from the From: header email address
-    let from_call = extract_callsign_from_email(&email.from);
+    let from_call = crate::mail::rfc822::local_part(&email.from).to_ascii_uppercase();
 
     // Split dst at '@' for hierarchical addressing (call@bbs)
     let (to, at_bbs) = if let Some(pos) = routing.dst.find('@') {
@@ -518,10 +517,6 @@ fn resolve_outbound_email(
     to.contains('@').then(|| to.to_string())
 }
 
-fn extract_callsign_from_email(from: &str) -> String {
-    from.split('@').next().unwrap_or(from).to_ascii_uppercase()
-}
-
 /// Generate a BID for an ISP-received message.
 ///
 /// Uses a hash of the sender, subject and body to create a deterministic
@@ -784,16 +779,6 @@ mod tests {
         let r = parse_email_routing("user@gmail.com", true);
         assert_eq!(r.dst, "USER");
         assert_eq!(r.msg_type, message::Type::Personal);
-    }
-
-    #[test]
-    fn extract_callsign_plain_email() {
-        assert_eq!(extract_callsign_from_email("n7lem@ampr.org"), "N7LEM");
-    }
-
-    #[test]
-    fn extract_callsign_plain_call() {
-        assert_eq!(extract_callsign_from_email("N7LEM"), "N7LEM");
     }
 
     fn received(from: &str, subject: &str, body: &str) -> ReceivedEmail {

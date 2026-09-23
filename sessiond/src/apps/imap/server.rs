@@ -175,9 +175,9 @@ impl Connection<'_> {
             enqueue_bad(&mut self.server, tag, "Already authenticated");
             return;
         }
-        let user = std::str::from_utf8(username).unwrap_or("").to_ascii_uppercase();
+        let user = std::str::from_utf8(username).unwrap_or("");
         let pass = std::str::from_utf8(password).unwrap_or("");
-        let operator = station::Callsign::new(&user);
+        let operator = station::Callsign::new(user);
         let accepted = match &operator {
             Err(_) => false,
             Ok(operator) => matches!(
