@@ -13,7 +13,7 @@
 //! loops (ukza-ctw.4.4).
 
 use std::collections::BTreeMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use protocol::timers::TimerChange;
 
@@ -68,6 +68,12 @@ impl<T: Copy + Ord> Timers<T> {
         self.by_deadline.keys().next().map(|(at, _)| *at)
     }
 
+    /// How long from `now` until the earliest deadline, while any
+    /// timer runs; nothing at all once it has passed.
+    pub(crate) fn until_next(&self, now: Instant) -> Option<Duration> {
+        self.next().map(|at| at.saturating_duration_since(now))
+    }
+
     /// The timers due by `now`, earliest first and no longer running.
     pub(crate) fn expired(&mut self, now: Instant) -> Vec<T> {
         let mut fired = Vec::new();
@@ -92,7 +98,6 @@ impl<T: Copy + Ord> Timers<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     enum Timer {
@@ -103,6 +108,17 @@ mod tests {
 
     fn secs(n: u64) -> Duration {
         Duration::from_secs(n)
+    }
+
+    #[test]
+    fn the_time_until_the_earliest_timer_is_measured_from_now_and_never_negative() {
+        let now = Instant::now();
+        let mut timers = Timers::default();
+        assert_eq!(timers.until_next(now), None);
+        timers.set(Timer::T1(1), now + secs(5));
+        timers.set(Timer::Broadcast, now + secs(9));
+        assert_eq!(timers.until_next(now + secs(2)), Some(secs(3)));
+        assert_eq!(timers.until_next(now + secs(7)), Some(Duration::ZERO));
     }
 
     #[test]

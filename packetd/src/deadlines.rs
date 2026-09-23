@@ -69,6 +69,12 @@ impl Deadlines {
         self.0.iter().flatten().min().copied()
     }
 
+    /// How long from `now` until the earliest deadline, while any
+    /// timer runs; nothing at all once it has passed.
+    pub(crate) fn until_next(&self, now: Instant) -> Option<Duration> {
+        self.next().map(|at| at.saturating_duration_since(now))
+    }
+
     /// Push `id`'s deadline back by `by`, if it runs: a timer paused
     /// while the channel was busy resumes with the time it had left.
     pub(crate) fn shift(&mut self, id: TimerId, by: Duration) {
@@ -104,6 +110,17 @@ mod tests {
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    #[test]
+    fn the_time_until_the_earliest_timer_is_measured_from_now_and_never_negative() {
+        let now = Instant::now();
+        let mut deadlines = Deadlines::default();
+        assert_eq!(deadlines.until_next(now), None);
+        deadlines.set(TimerId::T1, now + ms(500));
+        deadlines.set(TimerId::T3, now + ms(900));
+        assert_eq!(deadlines.until_next(now + ms(200)), Some(ms(300)));
+        assert_eq!(deadlines.until_next(now + ms(700)), Some(Duration::ZERO));
     }
 
     #[test]

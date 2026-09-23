@@ -454,12 +454,15 @@ impl Router {
                 .owns()
                 .filter_map(|(_, probe)| probe.as_ref().map(Probe::next_deadline))
                 .min();
-            let timeout = [self.timers.next(), probes]
-                .into_iter()
-                .flatten()
-                .min()
-                .map_or(POLL, |at| at.saturating_duration_since(now))
-                .min(POLL);
+            let timeout = [
+                self.timers.until_next(now),
+                probes.map(|at| at.saturating_duration_since(now)),
+            ]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(POLL)
+            .min(POLL);
             match served::pick(&self.tap, &self.commands, &requests, timeout) {
                 Picked::Tap(tapped) => self.on_tapped(tapped),
                 Picked::TapGone => {

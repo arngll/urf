@@ -1473,10 +1473,7 @@ impl LinkThread {
 
     /// Nearest timeout with explicit `now` for testability.
     fn nearest_timeout_at(&self, now: Instant) -> Duration {
-        self.timing
-            .timers
-            .next()
-            .map_or(Duration::MAX, |at| at.saturating_duration_since(now))
+        self.timing.timers.until_next(now).unwrap_or(Duration::MAX)
     }
 }
 

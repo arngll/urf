@@ -243,11 +243,7 @@ impl Rose {
                     && !self.pressed(key.0)
             });
             let now = Instant::now();
-            let timeout = self
-                .timers
-                .next()
-                .map_or(POLL, |at| at.saturating_duration_since(now))
-                .min(POLL);
+            let timeout = self.timers.until_next(now).unwrap_or(POLL).min(POLL);
             match served::pick(&self.tap, &self.commands, &requests, timeout) {
                 Picked::Tap(tapped) => self.on_tapped(tapped),
                 Picked::TapGone => {
