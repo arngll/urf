@@ -1,12 +1,14 @@
 //! ROSE packet parsing and encoding.
 //!
 //! Every ROSE packet has a 3-byte header:
-//! - Byte 0: GFI (0x10) | LCI high nibble
+//! - Byte 0: GFI (0x10) | LCI high nibble (`Byte0`)
 //! - Byte 1: LCI low byte
-//! - Byte 2: Packet type (+ sequence numbers for Data/RR/RNR)
+//! - Byte 2: Packet type, with the sequence numbers for data
+//!   (`DataByte`) and supervisory (`SupervisoryByte`) packets
 //!
 //! Reference: ITU-T X.25, Linux kernel net/rose/rose_subr.c
 
+use bitfield_struct::bitfield;
 use bytes::Bytes;
 use std::fmt;
 
@@ -20,7 +22,6 @@ use crate::seq::{Mod8, Seq};
 use crate::wire::{self, Input};
 
 // Wire constants (from Linux kernel include/net/rose.h).
-const GFI: u8 = 0x10;
 const ADDR_LEN: usize = 5;
 /// The address-lengths byte of a CALL REQUEST: two ten-digit addresses.
 const ADDR_LENGTHS: u8 = 0xAA;
@@ -39,20 +40,65 @@ const RR: u8 = 0x01;
 const RNR: u8 = 0x05;
 const REJ: u8 = 0x09;
 
-// Masks for data/supervisory sequence numbers.
-const NR_MASK: u8 = 0xE0; // bits 7-5
-const NS_MASK: u8 = 0x0E; // bits 3-1
-const NR_SHIFT: u8 = 5;
-const NS_SHIFT: u8 = 1;
+/// The header's first byte: `[Q:1][D:1][modulo:2][LCI-hi:4]`, the
+/// GFI in the high nibble.
+#[bitfield(u8)]
+#[derive(PartialEq, Eq)]
+struct Byte0 {
+    /// Bits 0-3: the high four bits of the LCI.
+    #[bits(4)]
+    lci_hi: u8,
+    /// Bits 4-5: the sequence numbering, [`MODULO_8`] or [`MODULO_128`].
+    #[bits(2)]
+    modulo: u8,
+    /// Bit 6: delivery confirmation asked, which ROSE does not do.
+    d: bool,
+    /// Bit 7: qualified data.
+    q: bool,
+}
+
+/// The modulo field of a packet numbered modulo 8, which ROSE is.
+const MODULO_8: u8 = 0b01;
+/// The modulo field of a packet numbered modulo 128, not done here.
+const MODULO_128: u8 = 0b10;
+
+/// A data packet's type byte: `[N(R):3][M:1][N(S):3][0:1]`.
+#[bitfield(u8)]
+#[derive(PartialEq, Eq)]
+struct DataByte {
+    /// Bit 0: clear for data.
+    #[bits(1)]
+    data_marker: u8,
+    /// Bits 1-3: N(S).
+    #[bits(3)]
+    ns: u8,
+    /// Bit 4: more data follows.
+    more: bool,
+    /// Bits 5-7: N(R).
+    #[bits(3)]
+    nr: u8,
+}
+
+/// A supervisory packet's type byte: `[N(R):3][kind:5]`, the kind
+/// [`RR`], [`RNR`] or [`REJ`].
+#[bitfield(u8)]
+#[derive(PartialEq, Eq)]
+struct SupervisoryByte {
+    /// Bits 0-4: which supervisory packet.
+    #[bits(5)]
+    kind: u8,
+    /// Bits 5-7: N(R).
+    #[bits(3)]
+    nr: u8,
+}
 
 /// A three-bit field is a number modulo 8.
-fn three_bits(value: u8) -> Seq<Mod8> {
-    Seq::at(value).expect("three bits are a number modulo 8")
+const fn three_bits(value: u8) -> Seq<Mod8> {
+    Seq {
+        value,
+        modulus: Mod8,
+    }
 }
-const Q_BIT: u8 = 0x80; // Qualified data (in GFI byte)
-const D_BIT: u8 = 0x40; // Delivery confirmation (in GFI byte), not done here
-const MODULO_128: u8 = 0x20; // Sequence numbering bits 5-4 = 10, not done here
-const M_BIT: u8 = 0x10; // More data
 
 /// 12-bit Logical Channel Identifier.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -86,7 +132,12 @@ impl Lci {
 
     /// The channel the header's twelve bits name.
     const fn from_wire(hi_nibble: u8, lo: u8) -> Self {
-        Self(((hi_nibble & 0x0F) as u16) << 8 | lo as u16)
+        Self((hi_nibble as u16) << 8 | lo as u16)
+    }
+
+    /// The high four bits, for the header's first byte.
+    const fn hi_nibble(self) -> u8 {
+        (self.0 >> 8) as u8
     }
 }
 
@@ -329,6 +380,15 @@ fn clear_request(input: &mut Input<'_>) -> Result<PacketBody, Error> {
     })
 }
 
+/// The type byte of a supervisory packet of `kind` acknowledging up
+/// to `nr`.
+fn supervisory(kind: u8, nr: Seq<Mod8>) -> u8 {
+    SupervisoryByte::new()
+        .with_kind(kind)
+        .with_nr(nr.value())
+        .into_bits()
+}
+
 impl Packet {
     /// Parse a ROSE packet from the info field of a PID 0x01 frame.
     pub fn parse(data: &[u8]) -> Result<Self, Error> {
@@ -337,23 +397,22 @@ impl Packet {
 
     /// The three-byte header, then the body the type byte says.
     fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
-        let (gfi_lci_hi, lci_lo, type_byte) =
-            (binary::u8, binary::u8, binary::u8).parse_next(input)?;
-        let gfi = gfi_lci_hi & 0xF0;
-        let q = gfi & Q_BIT != 0;
+        let (byte0, lci_lo, type_byte) = (binary::u8, binary::u8, binary::u8).parse_next(input)?;
+        let byte0 = Byte0::from_bits(byte0);
         // GFI must be 0x10 (mod-8, no D bit) or 0x90 (mod-8 with Q
         // bit); what else it could ask for is refused by name.
-        if gfi & D_BIT != 0 {
+        if byte0.d() {
             return Err(Error::DeliveryConfirmation);
         }
-        if gfi & 0x30 == MODULO_128 {
-            return Err(Error::Modulo128);
+        match byte0.modulo() {
+            MODULO_8 => {}
+            MODULO_128 => return Err(Error::Modulo128),
+            _ => return Err(Error::BadGfi(byte0.with_lci_hi(0).into_bits())),
         }
-        if gfi != GFI && gfi != (GFI | Q_BIT) {
-            return Err(Error::BadGfi(gfi));
-        }
-        let lci = Lci::from_wire(gfi_lci_hi, lci_lo);
-        let nr = || three_bits((type_byte & NR_MASK) >> NR_SHIFT);
+        let q = byte0.q();
+        let lci = Lci::from_wire(byte0.lci_hi(), lci_lo);
+        let supervisory = SupervisoryByte::from_bits(type_byte);
+        let nr = || three_bits(supervisory.nr());
         let body = match type_byte {
             CALL_REQUEST => call_request.parse_next(input)?,
             CALL_ACCEPTED => PacketBody::CallAccepted,
@@ -372,29 +431,36 @@ impl Packet {
                 .parse_next(input)?,
             // A data packet: bit 0 clear, the sequence numbers in the
             // rest of the byte.
-            b if b & 0x01 == 0 => token::rest
-                .map(|data: &[u8]| PacketBody::Data {
-                    ns: three_bits((b & NS_MASK) >> NS_SHIFT),
-                    nr: nr(),
-                    q,
-                    more: b & M_BIT != 0,
-                    data: Bytes::copy_from_slice(data),
-                })
-                .parse_next(input)?,
-            b if b & 0x1F == RR => PacketBody::Rr { nr: nr() },
-            b if b & 0x1F == RNR => PacketBody::Rnr { nr: nr() },
-            b if b & 0x1F == REJ => PacketBody::Rej { nr: nr() },
-            b => return Err(Error::UnknownType(b)),
+            b if DataByte::from_bits(b).data_marker() == 0 => {
+                let data_byte = DataByte::from_bits(b);
+                token::rest
+                    .map(|data: &[u8]| PacketBody::Data {
+                        ns: three_bits(data_byte.ns()),
+                        nr: three_bits(data_byte.nr()),
+                        q,
+                        more: data_byte.more(),
+                        data: Bytes::copy_from_slice(data),
+                    })
+                    .parse_next(input)?
+            }
+            b => match supervisory.kind() {
+                RR => PacketBody::Rr { nr: nr() },
+                RNR => PacketBody::Rnr { nr: nr() },
+                REJ => PacketBody::Rej { nr: nr() },
+                _ => return Err(Error::UnknownType(b)),
+            },
         };
         Ok(Packet { lci, body })
     }
 
     /// Encode this packet to bytes.
     pub fn encode(&self) -> Vec<u8> {
-        let lci_hi = ((self.lci.value() >> 8) & 0x0F) as u8;
-        let lci_lo = (self.lci.value() & 0xFF) as u8;
         let q = matches!(self.body, PacketBody::Data { q: true, .. });
-        let mut out = vec![GFI | if q { Q_BIT } else { 0 } | lci_hi, lci_lo];
+        let byte0 = Byte0::new()
+            .with_lci_hi(self.lci.hi_nibble())
+            .with_modulo(MODULO_8)
+            .with_q(q);
+        let mut out = vec![byte0.into_bits(), (self.lci.value() & 0xFF) as u8];
 
         match &self.body {
             PacketBody::CallRequest {
@@ -434,15 +500,17 @@ impl Packet {
                 ns, nr, more, data, ..
             } => {
                 out.push(
-                    (nr.value() << NR_SHIFT)
-                        | (ns.value() << NS_SHIFT)
-                        | if *more { M_BIT } else { 0 },
+                    DataByte::new()
+                        .with_ns(ns.value())
+                        .with_more(*more)
+                        .with_nr(nr.value())
+                        .into_bits(),
                 );
                 out.extend_from_slice(data);
             }
-            PacketBody::Rr { nr } => out.push((nr.value() << NR_SHIFT) | RR),
-            PacketBody::Rnr { nr } => out.push((nr.value() << NR_SHIFT) | RNR),
-            PacketBody::Rej { nr } => out.push((nr.value() << NR_SHIFT) | REJ),
+            PacketBody::Rr { nr } => out.push(supervisory(RR, *nr)),
+            PacketBody::Rnr { nr } => out.push(supervisory(RNR, *nr)),
+            PacketBody::Rej { nr } => out.push(supervisory(REJ, *nr)),
         }
 
         out
@@ -455,6 +523,28 @@ mod tests {
 
     fn seq(value: u8) -> Seq<Mod8> {
         Seq::at(value).unwrap()
+    }
+
+    #[test]
+    fn the_header_bytes_lay_out_as_x25_draws_them() {
+        let byte0 = Byte0::new()
+            .with_lci_hi(0xA)
+            .with_modulo(MODULO_8)
+            .with_q(true);
+        assert_eq!(byte0.into_bits(), 0x9A);
+        assert_eq!(
+            Byte0::from_bits(0x5A),
+            Byte0::new()
+                .with_lci_hi(0xA)
+                .with_modulo(MODULO_8)
+                .with_d(true)
+        );
+        let data = DataByte::new().with_ns(3).with_more(true).with_nr(6);
+        assert_eq!(data.into_bits(), 0xD6, "N(R)=6, M, N(S)=3, data marker");
+        let rr = SupervisoryByte::new().with_kind(RR).with_nr(7);
+        assert_eq!(rr.into_bits(), 0b111_00001);
+        assert_eq!(SupervisoryByte::from_bits(0b101_01001).kind(), REJ);
+        assert_eq!(SupervisoryByte::from_bits(0b101_01001).nr(), 5);
     }
 
     #[test]
@@ -802,7 +892,7 @@ mod tests {
             body: PacketBody::ClearConfirmation,
         };
         let encoded = pkt.encode();
-        assert_eq!(encoded[0], GFI | 0x01); // high nibble
+        assert_eq!(encoded[0], 0x11, "GFI 0x10 with the LCI high nibble");
         assert_eq!(encoded[1], 0xFF); // low byte
         let parsed = Packet::parse(&encoded).unwrap();
         assert_eq!(parsed.lci.value(), 0x1FF);
