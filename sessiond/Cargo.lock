@@ -5143,6 +5143,7 @@ dependencies = [
  "opentelemetry-appender-tracing",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
+ "percent-encoding",
  "prometheus-client",
  "proptest",
  "rand 0.8.5",

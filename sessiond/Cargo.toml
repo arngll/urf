@@ -51,6 +51,7 @@ libunftp = { version = "0.23", default-features = false, features = ["aws_lc_rs"
 log = { workspace = true }
 mime_guess = "2"
 maud = { version = "0.27", features = ["axum"] }
+percent-encoding = "2"
 md-5 = "0.10"
 nectar = "0.4"
 num_enum = "0.7"

@@ -86,6 +86,12 @@ pub(crate) struct LogFileInfo {
 }
 
 /// Format a file size for display.
+fn href(name: &str) -> String {
+    const KEPT: &percent_encoding::AsciiSet =
+        &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'/');
+    format!("/logs/{}", percent_encoding::utf8_percent_encode(name, KEPT))
+}
+
 pub(crate) fn format_size(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
@@ -150,9 +156,8 @@ pub(crate) fn page_log_index(node_id: &str, data_dir: &str, files: &[LogFileInfo
                 tr { td colspan="2" { "(no log files found)" } }
             } @else {
                 @for f in files {
-                    @let url_name = f.name.replace(' ', "%20");
                     tr {
-                        td { a href=(format!("/logs/{}", url_name)) { (f.name) } }
+                        td { a href=(href(&f.name)) { (f.name) } }
                         td { (format_size(f.size)) }
                     }
                 }
@@ -361,5 +366,12 @@ mod tests {
         let html = page_log_error("N7LEM", "File not found").into_string();
         assert!(html.contains("File not found"));
         assert!(html.contains("Error"));
+    }
+    #[test]
+    fn a_log_link_encodes_what_a_path_segment_cannot_hold() {
+        assert_eq!(href("noded.log"), "/logs/noded.log");
+        assert_eq!(href("logs/connect.log"), "/logs/logs/connect.log");
+        assert_eq!(href("a b#c?d%e.log"), "/logs/a%20b%23c%3Fd%25e.log");
+        assert_eq!(href("übung.log"), "/logs/%C3%BCbung.log");
     }
 }
