@@ -90,7 +90,7 @@ const OUTSTANDING_ACCEPTS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Telnet {
-    pub service: String,
+    pub service: config::services::Name,
     pub address: std::net::SocketAddr,
     pub tls: Option<Tls>,
     pub srp: bool,
@@ -104,7 +104,7 @@ pub(crate) enum Tls {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ssh {
-    pub service: String,
+    pub service: config::services::Name,
     pub address: std::net::SocketAddr,
     pub host_key: Option<std::path::PathBuf>,
 }
@@ -204,8 +204,9 @@ impl Listeners {
             None => None,
         };
         let srp = config.mail().is_some_and(|mail| mail.srp);
-        let telnet_on = |service: &str, binding: &config::services::TcpBinding| Telnet {
-            service: service.to_owned(),
+        let telnet_on = |service: config::services::Name,
+                         binding: &config::services::TcpBinding| Telnet {
+            service,
             address: binding.addr,
             tls: match &binding.tls {
                 Some(own) => {
@@ -220,7 +221,7 @@ impl Listeners {
             .and_then(|s| s.telnet.as_ref())
             .into_iter()
             .flat_map(|t| t.tcp.iter())
-            .map(|binding| telnet_on("telnet", binding))
+            .map(|binding| telnet_on(config::services::Name::given("telnet"), binding))
             .collect();
         telnet.extend(
             services
@@ -229,7 +230,7 @@ impl Listeners {
                 .flat_map(|spawn| spawn.address.iter().map(move |address| (&spawn.name, address)))
                 .filter_map(|(name, address)| match address {
                     config::services::Address::Tcp(binding) => {
-                        Some(telnet_on(name.as_str(), binding))
+                        Some(telnet_on(name.clone(), binding))
                     }
                     config::services::Address::Ax25 { .. }
                     | config::services::Address::Netrom { .. } => None,
@@ -248,7 +249,7 @@ impl Listeners {
                 ssh.tcp
                     .iter()
                     .map(|b| Ssh {
-                        service: "ssh".to_owned(),
+                        service: config::services::Name::given("ssh"),
                         address: b.addr,
                         host_key: host_key.clone(),
                     })
@@ -338,7 +339,7 @@ impl Listeners {
                         }
                     }),
                     srp: telnet.srp,
-                    service: telnet.service.clone(),
+                    service: telnet.service.to_string(),
                 })),
                 backlog: None,
             });
@@ -352,7 +353,7 @@ impl Listeners {
                         .as_ref()
                         .map(|path| path.display().to_string())
                         .unwrap_or_default(),
-                    service: ssh.service.clone(),
+                    service: ssh.service.to_string(),
                 })),
                 backlog: None,
             });
@@ -633,7 +634,7 @@ async fn answer(
     registered: &mut Vec<u64>,
 ) -> Result<(), Box<tonic::Status>> {
     let mut accepts = JoinSet::new();
-    let mut answering: BTreeMap<u64, String> = BTreeMap::new();
+    let mut answering: BTreeMap<u64, config::services::Name> = BTreeMap::new();
     for request in requests {
         let what = describe(&request);
         let service = answers_for(&request);
@@ -792,12 +793,13 @@ async fn heartbeat(mut sessions: Interface) -> Result<Watch, Box<tonic::Status>>
 }
 
 /// Name a listener as an operator would recognize it.
-fn answers_for(request: &ListenRequest) -> Option<String> {
-    match &request.listen {
-        Some(listen_request::Listen::Telnet(telnet)) => Some(telnet.service.clone()),
-        Some(listen_request::Listen::Ssh(ssh)) => Some(ssh.service.clone()),
-        _ => None,
-    }
+fn answers_for(request: &ListenRequest) -> Option<config::services::Name> {
+    let service = match &request.listen {
+        Some(listen_request::Listen::Telnet(telnet)) => &telnet.service,
+        Some(listen_request::Listen::Ssh(ssh)) => &ssh.service,
+        _ => return None,
+    };
+    config::services::Name::parse(service).ok()
 }
 
 fn describe(request: &ListenRequest) -> String {
@@ -869,7 +871,7 @@ async fn arrived(
     router: &Arc<dyn session::Router>,
     established: &Established,
     circuit: Circuit,
-    service: Option<String>,
+    service: Option<config::services::Name>,
 ) {
     match session::Info::try_from(established) {
         Ok(mut info) => {

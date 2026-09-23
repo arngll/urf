@@ -201,7 +201,7 @@ pub struct BeaconConfig {
     pub text: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Name(String);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -211,6 +211,11 @@ pub struct EmptyName;
 impl Name {
     pub fn parse(text: &str) -> Result<Self, EmptyName> {
         if text.is_empty() { Err(EmptyName) } else { Ok(Self(text.to_owned())) }
+    }
+
+    /// A name the code itself gives a service.
+    pub(crate) fn given(text: &'static str) -> Self {
+        Self::parse(text).expect("a name the code gives is not empty")
     }
 
     pub(crate) fn as_str(&self) -> &str {

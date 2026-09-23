@@ -90,7 +90,7 @@ impl From<&Next> for crate::core::sessions::Doing {
             Next::Didadit(_) => Self::Didadit,
             Next::FbbRelay { .. } => Self::Relay,
             Next::Call(_) => Self::Calling,
-            Next::Spawn(command) => Self::Spawn(command.name.to_string()),
+            Next::Spawn(command) => Self::Spawn(command.name.clone()),
         }
     }
 }

@@ -121,7 +121,7 @@ impl Router for ServiceRouter {
         }
 
         let initial = mode_for(
-            self.destinations.service_for(&info.local, info.service.as_deref()),
+            self.destinations.service_for(&info.local, info.service.as_ref()),
             &user,
             info.protocol,
             self.machinery.maker.station(),
@@ -527,7 +527,7 @@ mod terminal_tests {
             protocol,
             port: None,
             circuit: CircuitId(11),
-            service: Some(service.to_owned()),
+            service: Some(crate::types::config::services::Name::parse(service).unwrap()),
         }
     }
 

@@ -35,7 +35,7 @@ pub struct Info {
     /// The port the session arrived on, by name (`None` for circuits).
     pub port: Option<String>,
     pub circuit: CircuitId,
-    pub service: Option<String>,
+    pub service: Option<config::services::Name>,
 }
 
 /// What the router did with an arrival.
@@ -118,7 +118,7 @@ struct Advertised {
 pub struct Destinations {
     by_id: HashMap<station::Id, Service>,
     ports: HashMap<station::Id, config::services::Ports>,
-    by_name: HashMap<String, Service>,
+    by_name: HashMap<config::services::Name, Service>,
     advertised: Vec<Advertised>,
 }
 
@@ -132,31 +132,56 @@ impl Destinations {
         let Some(services) = &config.services else { return Ok(table) };
 
         if let Some(mail) = &services.bbs {
-            table.add("the BBS", &mail.address, &Service::Bbs, None)?;
+            table.add(
+                &config::services::Name::given("the BBS"),
+                &mail.address,
+                &Service::Bbs,
+                None,
+            )?;
             if let Some(abtp) = &mail.abtp {
-                table.add("ABTP", &abtp.address, &Service::Abtp, None)?;
+                table.add(
+                    &config::services::Name::given("ABTP"),
+                    &abtp.address,
+                    &Service::Abtp,
+                    None,
+                )?;
             }
         }
         if let Some(chat) = &services.chat {
-            table.add("chat", &chat.address, &Service::Chat, None)?;
+            table.add(
+                &config::services::Name::given("chat"),
+                &chat.address,
+                &Service::Chat,
+                None,
+            )?;
         }
         if let Some(convers) = &services.convers {
-            table.add("the conference", &convers.address, &Service::Convers, None)?;
+            table.add(
+                &config::services::Name::given("the conference"),
+                &convers.address,
+                &Service::Convers,
+                None,
+            )?;
         }
         for spawn in &services.spawn {
             let service = Service::Spawn(Arc::new(spawn.clone()));
-            table.add(spawn.name.as_str(), &spawn.address, &service, None)?;
+            table.add(&spawn.name, &spawn.address, &service, None)?;
         }
         for gateway in &services.gateway {
             let service = Service::Gateway(Arc::new(gateway.clone()));
-            table.add(gateway.name.as_str(), &gateway.address, &service, None)?;
+            table.add(&gateway.name, &gateway.address, &service, None)?;
         }
         // The node's aliases reach the station ID NET/ROM circuits are
         // addressed to, which no address block need name.
         if let Some(node) = &services.node {
             let circuits =
                 config.netrom.as_ref().map_or(&config.station.id, |netrom| &netrom.id).clone();
-            table.add("the node", &node.address, &Service::Node, Some(circuits))?;
+            table.add(
+                &config::services::Name::given("the node"),
+                &node.address,
+                &Service::Node,
+                Some(circuits),
+            )?;
         }
         Ok(table)
     }
@@ -166,7 +191,7 @@ impl Destinations {
     /// names none.
     fn add(
         &mut self,
-        name: &str,
+        name: &config::services::Name,
         addresses: &[config::services::Address],
         service: &Service,
         reaching: Option<station::Id>,
@@ -196,7 +221,7 @@ impl Destinations {
                             second: describe(service),
                         });
                     }
-                    self.by_name.insert(name.to_string(), service.clone());
+                    self.by_name.insert(name.clone(), service.clone());
                 }
             }
         }
@@ -238,7 +263,11 @@ impl Destinations {
     /// The node answers for any station ID no service claimed, so a
     /// caller always reaches something, and for every X.121 number
     /// and HAM-64 address, since no service claims those.
-    pub(crate) fn service_for(&self, dialled: &Address, named: Option<&str>) -> Service {
+    pub(crate) fn service_for(
+        &self,
+        dialled: &Address,
+        named: Option<&config::services::Name>,
+    ) -> Service {
         let id = match dialled {
             Address::Station(id) => id,
             Address::Socket(_) => {
@@ -433,14 +462,20 @@ mod tests {
         let table = Destinations::from_config(&config).unwrap();
         let socket = |s: &str| crate::core::transport::Address::Socket(s.parse().unwrap());
         assert!(
-            matches!(table.service_for(&socket("[::]:8023"), Some("WX")), Service::Spawn(cfg) if cfg.name.as_str() == "WX")
+            matches!(table.service_for(&socket("[::]:8023"), Some(&config::services::Name::given("WX"))), Service::Spawn(cfg) if cfg.name.as_str() == "WX")
         );
         assert_eq!(
             table.service_for(&socket("[::]:8023"), None),
             Service::Node,
             "a socket is where a service answers, not what it is: an arrival naming none is the node's"
         );
-        assert_eq!(table.service_for(&socket("127.0.0.1:8010"), Some("telnet")), Service::Node);
+        assert_eq!(
+            table.service_for(
+                &socket("127.0.0.1:8010"),
+                Some(&config::services::Name::given("telnet"))
+            ),
+            Service::Node
+        );
     }
 
     #[test]

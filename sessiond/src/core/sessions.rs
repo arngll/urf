@@ -50,7 +50,7 @@ pub enum Doing {
     #[strum(serialize = "FBB")]
     Relay,
     #[strum(to_string = "{0}")]
-    Spawn(String),
+    Spawn(crate::types::config::services::Name),
     #[strum(serialize = "call")]
     Calling,
 }
@@ -383,7 +383,10 @@ mod tests {
     #[test]
     fn what_a_session_is_doing_is_shown_by_its_name() {
         assert_eq!(Doing::Relay.to_string(), "FBB");
-        assert_eq!(Doing::Spawn("weather".into()).to_string(), "weather");
+        assert_eq!(
+            Doing::Spawn(crate::types::config::services::Name::given("weather")).to_string(),
+            "weather"
+        );
         assert_eq!(Doing::Calling.to_string(), "call");
     }
 }
