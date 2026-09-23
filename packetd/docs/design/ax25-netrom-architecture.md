@@ -512,19 +512,21 @@ pub enum Transmit {
     Retransmit(Vec<Frame>),  // REJ recovery only
 }
 
-pub enum Timers {
-    None,
-    One(TimerControl),
-    Two(TimerControl, TimerControl),
+/// At most one change per timer, as every machine in the crate says
+/// it; built as `Timers::stop(T3).and_start(T1, t1)`.
+pub struct Timers {
+    pub t1: Option<TimerChange>,
+    pub t2: Option<TimerChange>,
+    pub t3: Option<TimerChange>,
+    pub lifetime: Option<TimerChange>,
 }
 
-pub enum TimerControl {
-    Start(TimerId, Duration),
-    Stop(TimerId),
-    Restart(TimerId, Duration),
+pub enum TimerChange {   // crate::timers, shared with NET/ROM and ROSE
+    Start(Duration),     // start, or start over
+    Stop,
 }
 
-pub enum TimerId { T1, T2, T3 }
+pub enum TimerId { T1, T2, T3, Lifetime }
 ```
 
 `Effects::EMPTY` is a const with all fields at their zero/none values,

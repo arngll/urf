@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use super::{ControlField, Final, Frame, Modulus, Poll, Seq, SupervisoryKind, UnnumberedKind};
 use crate::station;
+use crate::timers::TimerChange;
 use bitflags::bitflags;
 use bytes::Bytes;
 
@@ -177,21 +178,6 @@ impl ErrorCode {
 }
 
 // ---------------------------------------------------------------------------
-// TimerControl
-// ---------------------------------------------------------------------------
-
-/// Timer commands emitted by state machine transitions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TimerControl {
-    /// Start a timer with the given duration.
-    Start(TimerId, Duration),
-    /// Stop a running timer.
-    Stop(TimerId),
-    /// Stop and restart a timer with a new duration.
-    Restart(TimerId, Duration),
-}
-
-// ---------------------------------------------------------------------------
 // Indication
 // ---------------------------------------------------------------------------
 
@@ -266,15 +252,77 @@ impl Indication {
 // Effects
 // ---------------------------------------------------------------------------
 
-/// Timer actions from a state machine transition.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Timers {
+/// What a transition says of the link's timers: at most one change
+/// apiece, as the NET/ROM circuit and the ROSE call say it of theirs
+/// (ukza-1nl.19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timers {
+    /// T1's change, if any.
+    pub t1: Option<TimerChange>,
+    /// T2's change, if any.
+    pub t2: Option<TimerChange>,
+    /// T3's change, if any.
+    pub t3: Option<TimerChange>,
+    /// The frame lifetime's change, if any.
+    pub lifetime: Option<TimerChange>,
+}
+
+impl Timers {
     /// No timer changes.
-    None,
-    /// A single timer operation.
-    One(TimerControl),
-    /// Two timer operations (e.g., stop T1 + start T3).
-    Two(TimerControl, TimerControl),
+    pub const NONE: Self = Self {
+        t1: None,
+        t2: None,
+        t3: None,
+        lifetime: None,
+    };
+
+    /// Start `timer` for `after`, or start it over.
+    pub fn start(timer: TimerId, after: Duration) -> Self {
+        Self::NONE.and_start(timer, after)
+    }
+
+    /// Stop `timer`.
+    pub fn stop(timer: TimerId) -> Self {
+        Self::NONE.and_stop(timer)
+    }
+
+    /// These changes, and `timer` started for `after`.
+    #[must_use]
+    pub fn and_start(self, timer: TimerId, after: Duration) -> Self {
+        self.with(timer, TimerChange::Start(after))
+    }
+
+    /// These changes, and `timer` stopped.
+    #[must_use]
+    pub fn and_stop(self, timer: TimerId) -> Self {
+        self.with(timer, TimerChange::Stop)
+    }
+
+    fn with(mut self, timer: TimerId, change: TimerChange) -> Self {
+        *self.slot(timer) = Some(change);
+        self
+    }
+
+    fn slot(&mut self, timer: TimerId) -> &mut Option<TimerChange> {
+        match timer {
+            TimerId::T1 => &mut self.t1,
+            TimerId::T2 => &mut self.t2,
+            TimerId::T3 => &mut self.t3,
+            TimerId::Lifetime => &mut self.lifetime,
+        }
+    }
+
+    /// Every timer that changes, with its change, T1 first.
+    pub fn each(self) -> impl Iterator<Item = (TimerId, TimerChange)> {
+        [
+            (TimerId::T1, self.t1),
+            (TimerId::T2, self.t2),
+            (TimerId::T3, self.t3),
+            (TimerId::Lifetime, self.lifetime),
+        ]
+        .into_iter()
+        .filter_map(|(timer, change)| change.map(|change| (timer, change)))
+    }
 }
 
 /// Where a round trip the link is timing begins and ends.
@@ -344,7 +392,7 @@ impl Effects {
     /// told.
     pub const EMPTY: Self = Self {
         transmit: Vec::new(),
-        timers: Timers::None,
+        timers: Timers::NONE,
         indications: Vec::new(),
         round_trip: RoundTrip::None,
     };
@@ -903,8 +951,8 @@ impl Connected {
             .frame_lifetime
             .filter(|_| self.windows.tx.turn_lifetime_epoch())
         {
-            Some(lifetime) => Timers::One(TimerControl::Start(TimerId::Lifetime, lifetime)),
-            None => Timers::None,
+            Some(lifetime) => Timers::start(TimerId::Lifetime, lifetime),
+            None => Timers::NONE,
         };
         Effects {
             timers,
@@ -948,10 +996,7 @@ impl Connected {
         self.windows.tx.push(rr);
         let effects = Effects {
             transmit: Vec::new(),
-            timers: Timers::Two(
-                TimerControl::Stop(TimerId::T3),
-                TimerControl::Start(TimerId::T1, ctx.timing.t1()),
-            ),
+            timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.timing.t1()),
             round_trip: RoundTrip::Begin,
             ..Effects::EMPTY
         };
@@ -991,17 +1036,16 @@ impl Connected {
 
         // Start T1 if this is the first outstanding frame, and the
         // lifetime timer if it is not running.
-        let t1 = TimerControl::Start(TimerId::T1, ctx.timing.t1());
-        let lifetime = ctx
+        let mut timers = Timers::NONE;
+        if was_idle {
+            timers = timers.and_start(TimerId::T1, ctx.timing.t1());
+        }
+        if let Some(lifetime) = ctx
             .frame_lifetime
             .filter(|_| self.windows.tx.start_lifetime())
-            .map(|lifetime| TimerControl::Start(TimerId::Lifetime, lifetime));
-        let timers = match (was_idle, lifetime) {
-            (true, Some(lifetime)) => Timers::Two(t1, lifetime),
-            (true, None) => Timers::One(t1),
-            (false, Some(lifetime)) => Timers::One(lifetime),
-            (false, None) => Timers::None,
-        };
+        {
+            timers = timers.and_start(TimerId::Lifetime, lifetime);
+        }
         let round_trip = if was_idle {
             self.timed = Some(Timed::Frame);
             RoundTrip::Begin
@@ -1073,9 +1117,9 @@ impl Connected {
             SupervisoryKind::Rr => {
                 self.exit_tx_busy();
                 let timers = if self.va() == self.vs() {
-                    Timers::One(TimerControl::Stop(TimerId::T1))
+                    Timers::stop(TimerId::T1)
                 } else {
-                    Timers::None
+                    Timers::NONE
                 };
                 Effects {
                     timers,
@@ -1280,7 +1324,7 @@ impl Connected {
         }
 
         Effects {
-            timers: Timers::One(TimerControl::Restart(TimerId::T2, ctx.params.resp_delay)),
+            timers: Timers::start(TimerId::T2, ctx.params.resp_delay),
             ..out
         }
     }
@@ -1378,10 +1422,7 @@ impl Connected {
         let disc = command_u(ctx, UnnumberedKind::Disc);
         let effects = Effects {
             transmit: vec![disc],
-            timers: Timers::Two(
-                TimerControl::Stop(TimerId::T3),
-                TimerControl::Start(TimerId::T1, ctx.timing.t1()),
-            ),
+            timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.timing.t1()),
             ..Effects::EMPTY
         };
         (AwaitingRelease { retry_count: 0 }, effects)
@@ -1393,10 +1434,7 @@ impl Connected {
     /// send it to.
     pub(crate) fn on_peer_dm(self, ctx: &LinkContext) -> (Disconnected, Effects) {
         let effects = Effects {
-            timers: Timers::Two(
-                TimerControl::Stop(TimerId::T1),
-                TimerControl::Stop(TimerId::T3),
-            ),
+            timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
             indications: vec![Indication::Disconnect {
                 remote: ctx.remote_id,
             }],
@@ -1420,10 +1458,7 @@ impl Connected {
         });
         let effects = Effects {
             transmit: vec![ua],
-            timers: Timers::Two(
-                TimerControl::Stop(TimerId::T1),
-                TimerControl::Stop(TimerId::T3),
-            ),
+            timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
             indications,
             round_trip: RoundTrip::None,
         };
@@ -1445,10 +1480,7 @@ impl Connected {
         let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
         let effects = Effects {
             transmit: vec![dm],
-            timers: Timers::Two(
-                TimerControl::Stop(TimerId::T1),
-                TimerControl::Stop(TimerId::T3),
-            ),
+            timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
             indications: vec![Indication::ConnectRefused],
             round_trip: RoundTrip::None,
         };
@@ -1476,10 +1508,7 @@ impl Connected {
         connected.windows.tx.push(ua);
         let effects = Effects {
             transmit: Vec::new(),
-            timers: Timers::Two(
-                TimerControl::Stop(TimerId::T1),
-                TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
-            ),
+            timers: Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout),
             indications: vec![Indication::Error { code: ErrorCode::F }],
             round_trip: RoundTrip::None,
         };
@@ -1573,7 +1602,7 @@ impl TimerRecovery {
         );
         let effects = Effects {
             transmit: vec![rr],
-            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1())),
+            timers: Timers::start(TimerId::T1, ctx.timing.t1()),
             round_trip: self.inner.sent_again(),
             ..Effects::EMPTY
         };
@@ -1629,10 +1658,8 @@ impl TimerRecovery {
             return (
                 self.inner,
                 Effects {
-                    timers: Timers::Two(
-                        TimerControl::Stop(TimerId::T1),
-                        TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
-                    ),
+                    timers: Timers::stop(TimerId::T1)
+                        .and_start(TimerId::T3, ctx.params.idle_timeout),
                     round_trip,
                     ..Effects::EMPTY
                 },
@@ -1649,10 +1676,7 @@ impl TimerRecovery {
             self.inner,
             Effects {
                 transmit: Vec::new(),
-                timers: Timers::Two(
-                    TimerControl::Start(TimerId::T1, ctx.timing.t1()),
-                    TimerControl::Stop(TimerId::T3),
-                ),
+                timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
                 round_trip,
                 ..Effects::EMPTY
             },
@@ -2048,7 +2072,7 @@ fn accept_connection(
     connected.windows.tx.push(ua);
     let effects = Effects {
         transmit: Vec::new(),
-        timers: Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)),
+        timers: Timers::start(TimerId::T3, ctx.params.idle_timeout),
         indications: vec![Indication::Connect {
             remote: ctx.remote_id,
         }],
@@ -2077,7 +2101,7 @@ fn came_up(ctx: &mut LinkContext, modulus: Modulus, answer: Option<Frame>) -> (C
         connected.windows.tx.push(answer);
     }
     let effects = Effects {
-        timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+        timers: Timers::stop(TimerId::T1),
         indications: vec![Indication::ConnectConfirm],
         ..Effects::EMPTY
     };
@@ -2096,7 +2120,7 @@ fn came_up(ctx: &mut LinkContext, modulus: Modulus, answer: Option<Frame>) -> (C
 fn collided_differently(ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
     let effects = Effects {
         transmit: vec![response_u_echoing(ctx, UnnumberedKind::Dm, frame)],
-        timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+        timers: Timers::stop(TimerId::T1),
         indications: vec![Indication::Disconnect {
             remote: ctx.remote_id,
         }],
@@ -2125,7 +2149,7 @@ const U_FRAME_OCTETS: u32 = 7 + 7 + 1 + 2;
 fn ask(ctx: &LinkContext, kind: UnnumberedKind) -> Effects {
     Effects {
         transmit: vec![command_u(ctx, kind)],
-        timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1())),
+        timers: Timers::start(TimerId::T1, ctx.timing.t1()),
         ..Effects::EMPTY
     }
 }
@@ -2143,7 +2167,7 @@ fn ask_xid(ctx: &LinkContext) -> Effects {
     let wait = ctx.timing.t1_for(octets, ctx.params.resp_delay);
     Effects {
         transmit: vec![frame],
-        timers: Timers::One(TimerControl::Start(TimerId::T1, wait)),
+        timers: Timers::start(TimerId::T1, wait),
         ..Effects::EMPTY
     }
 }
@@ -2316,7 +2340,7 @@ impl<M: Asked> Asking<M> {
     /// ([ax25_collision.tla](/docs/formal/ax25_collision.tla)).
     pub(crate) fn on_dm(self, ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
         let effects = Effects {
-            timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+            timers: Timers::stop(TimerId::T1),
             indications: vec![Indication::Disconnect {
                 remote: ctx.remote_id,
             }],
@@ -2362,7 +2386,7 @@ impl AwaitingRelease {
 
     fn release_confirmed(self) -> (Disconnected, Effects) {
         let effects = Effects {
-            timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+            timers: Timers::stop(TimerId::T1),
             indications: vec![Indication::DisconnectConfirm],
             ..Effects::EMPTY
         };
@@ -2381,7 +2405,7 @@ impl AwaitingRelease {
         let disc = command_u(ctx, UnnumberedKind::Disc);
         let effects = Effects {
             transmit: vec![disc],
-            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1())),
+            timers: Timers::start(TimerId::T1, ctx.timing.t1()),
             ..Effects::EMPTY
         };
         let next = AwaitingRelease {

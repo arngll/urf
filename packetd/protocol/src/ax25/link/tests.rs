@@ -7,11 +7,12 @@ use std::time::Duration;
 
 use super::super::Modulus;
 use super::super::state::{
-    Effects, Indication, NegotiatedParams, RoundTrip, TimerControl, TimerId, Timers, Version,
+    Effects, Indication, NegotiatedParams, RoundTrip, TimerId, Timers, Version,
 };
 use super::super::{ControlField, Final, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind};
 use super::*;
 use crate::station;
+use crate::timers::TimerChange;
 
 // Test station IDs: peer sends to us.
 const LOCAL: &str = "NJ7P";
@@ -95,10 +96,7 @@ fn lifecycle_connect_send_disconnect() {
             poll_final: PollFinal::Poll(Poll::Poll),
         }
     );
-    assert_eq!(
-        effects.timers,
-        Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
-    );
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
 
     // 3. UA received → Connected, and the link is up: there is
     // nothing left to ask, the negotiation being over.
@@ -416,13 +414,10 @@ fn the_first_frame_on_a_port_with_a_frame_lifetime_starts_its_timer() {
     let (link, effects) = send(link, &mut ctx);
     assert_eq!(
         effects.timers,
-        Timers::Two(
-            TimerControl::Start(TimerId::T1, ctx.timing.t1()),
-            TimerControl::Start(TimerId::Lifetime, lifetime),
-        )
+        Timers::start(TimerId::T1, ctx.timing.t1()).and_start(TimerId::Lifetime, lifetime)
     );
     let (_, effects) = send(link, &mut ctx);
-    assert_eq!(effects.timers, Timers::None, "running already");
+    assert_eq!(effects.timers, Timers::NONE, "running already");
 }
 
 #[test]
@@ -454,10 +449,7 @@ fn a_new_frame_waits_while_those_acknowledged_within_a_lifetime_would_wrap_the_w
     );
 
     let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
-    assert_eq!(
-        effects.timers,
-        Timers::One(TimerControl::Start(TimerId::Lifetime, lifetime))
-    );
+    assert_eq!(effects.timers, Timers::start(TimerId::Lifetime, lifetime));
     let (link, effects) = send(link, &mut ctx);
     assert!(
         refused(&effects),
@@ -467,7 +459,7 @@ fn a_new_frame_waits_while_those_acknowledged_within_a_lifetime_would_wrap_the_w
     let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
     assert_eq!(
         effects.timers,
-        Timers::None,
+        Timers::NONE,
         "nothing outstanding or counted"
     );
     let (_, effects) = send(link, &mut ctx);
@@ -482,7 +474,7 @@ fn the_lifetime_timer_runs_on_while_a_frame_is_outstanding() {
     let mut ctx = test_ctx().with_frame_lifetime(lifetime);
     let link = connected_link(&mut ctx);
     let (link, _) = send(link, &mut ctx);
-    let restart = Timers::One(TimerControl::Start(TimerId::Lifetime, lifetime));
+    let restart = Timers::start(TimerId::Lifetime, lifetime);
 
     let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
     assert_eq!(effects.timers, restart);
@@ -496,7 +488,7 @@ fn the_lifetime_timer_runs_on_while_a_frame_is_outstanding() {
         "the acknowledgment is counted a lifetime more"
     );
     let (_, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
-    assert_eq!(effects.timers, Timers::None);
+    assert_eq!(effects.timers, Timers::NONE);
 }
 
 #[test]
@@ -514,10 +506,7 @@ fn without_a_frame_lifetime_nothing_waits_for_acknowledgments_to_age() {
 
     let (_, effects) = send(link, &mut ctx);
     assert!(!refused(&effects));
-    assert_eq!(
-        effects.timers,
-        Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
-    );
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
 }
 
 // --- SabmeSent: T1 expired → retry ---
@@ -544,10 +533,7 @@ fn a_t1_with_the_sabme_out_asks_again() {
             poll_final: PollFinal::Poll(Poll::Poll),
         }
     ));
-    assert_eq!(
-        effects.timers,
-        Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
-    );
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
 }
 
 // --- AwaitingRelease: T1 expired → retry ---
@@ -574,10 +560,7 @@ fn awaiting_release_t1_expired_retry() {
             poll_final: PollFinal::Poll(Poll::Poll),
         }
     );
-    assert_eq!(
-        effects.timers,
-        Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
-    );
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
 }
 
 // --- Connected: T1 expired → TimerRecovery ---
@@ -602,10 +585,7 @@ fn connected_t1_expired_enters_timer_recovery() {
             ..
         }
     ));
-    assert_eq!(
-        effects.timers,
-        Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
-    );
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
 }
 
 // --- Connected: T2 expired → sends RR if ack pending ---
@@ -671,10 +651,7 @@ fn connected_t3_expired_enters_timer_recovery() {
     // T3 stopped, T1 started.
     assert_eq!(
         effects.timers,
-        Timers::Two(
-            TimerControl::Stop(TimerId::T3),
-            TimerControl::Start(TimerId::T1, ctx.timing.t1()),
-        )
+        Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.timing.t1())
     );
 }
 
@@ -931,7 +908,7 @@ fn a_v20_only_link_refuses_a_sabme_while_disconnected_and_says_so() {
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabme_command()));
     assert!(matches!(link, Link::Disconnected(_)));
     assert_eq!(effects.transmit, vec![dm_refusing()]);
-    assert_eq!(effects.timers, Timers::None);
+    assert_eq!(effects.timers, Timers::NONE);
     assert_eq!(
         effects.indications,
         vec![Indication::ConnectRefused],
@@ -956,10 +933,7 @@ fn a_v20_only_link_refuses_a_sabme_while_connected_and_comes_down() {
     assert_eq!(effects.transmit, vec![dm_refusing()]);
     assert_eq!(
         effects.timers,
-        Timers::Two(
-            TimerControl::Stop(TimerId::T1),
-            TimerControl::Stop(TimerId::T3)
-        )
+        Timers::stop(TimerId::T1).and_stop(TimerId::T3)
     );
     assert_eq!(
         effects.indications,
@@ -980,10 +954,7 @@ fn a_v20_only_link_refuses_a_sabme_while_recovering_and_comes_down() {
     assert_eq!(effects.transmit, vec![dm_refusing()]);
     assert_eq!(
         effects.timers,
-        Timers::Two(
-            TimerControl::Stop(TimerId::T1),
-            TimerControl::Stop(TimerId::T3)
-        )
+        Timers::stop(TimerId::T1).and_stop(TimerId::T3)
     );
     assert_eq!(effects.indications, vec![Indication::ConnectRefused]);
     assert_eq!(ctx.params.modulus, Modulus::Mod8);
@@ -1192,7 +1163,7 @@ fn disconnected_sabme_received_connects() {
     // T3 started for idle supervision.
     assert_eq!(
         effects.timers,
-        Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout))
+        Timers::start(TimerId::T3, ctx.params.idle_timeout)
     );
 }
 
@@ -1370,7 +1341,7 @@ fn awaiting_release_ua_received_disconnects() {
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
     assert!(matches!(link, Link::Disconnected(_)));
     assert_eq!(effects.indications, vec![Indication::DisconnectConfirm]);
-    assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    assert_eq!(effects.timers, Timers::stop(TimerId::T1));
 }
 
 // --- Arm 7: AwaitingRelease + DM received → Disconnected ---
@@ -1383,7 +1354,7 @@ fn awaiting_release_dm_received_disconnects() {
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
     assert!(matches!(link, Link::Disconnected(_)));
     assert_eq!(effects.indications, vec![Indication::DisconnectConfirm]);
-    assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    assert_eq!(effects.timers, Timers::stop(TimerId::T1));
 }
 
 // --- Arm 8: AwaitingRelease + unhandled frame → no-op ---
@@ -1544,16 +1515,12 @@ fn timer_recovery_s_frame_f1_completes_recovery() {
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr_response(Final::Final)));
     assert!(matches!(link, Link::Connected(_)));
     // T3 restarted for idle supervision.
-    let idle = ctx.params.idle_timeout;
-    match effects.timers {
-        Timers::One(TimerControl::Start(TimerId::T3, dur)) => {
-            assert_eq!(dur, idle);
-        }
-        Timers::Two(TimerControl::Stop(TimerId::T1), TimerControl::Start(TimerId::T3, dur)) => {
-            assert_eq!(dur, idle);
-        }
-        other => panic!("expected T3 start, got {:?}", other),
-    }
+    assert_eq!(
+        effects.timers.t3,
+        Some(TimerChange::Start(ctx.params.idle_timeout)),
+        "expected T3 start, got {:?}",
+        effects.timers
+    );
 }
 
 #[test]
@@ -1624,10 +1591,7 @@ fn a_dm_while_connected_or_recovering_brings_the_link_down() {
         assert!(effects.transmit.is_empty(), "{name}: nobody to answer");
         assert_eq!(
             effects.timers,
-            Timers::Two(
-                TimerControl::Stop(TimerId::T1),
-                TimerControl::Stop(TimerId::T3)
-            ),
+            Timers::stop(TimerId::T1).and_stop(TimerId::T3),
             "{name}"
         );
         assert_eq!(
@@ -1696,10 +1660,7 @@ fn timer_recovery_t1_expired_retry() {
             ..
         }
     ));
-    assert_eq!(
-        effects.timers,
-        Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
-    );
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
 }
 
 // --- Display impls ---
@@ -1876,7 +1837,7 @@ fn a_link_under_a_master_lets_its_own_timers_lie_and_ends_when_the_master_stops(
     // master has not acknowledged.
     let (next, effects) = link.handle(&mut ctx, Event::T1Expired);
     assert!(effects.transmit.is_empty(), "a poll is what sends");
-    assert_eq!(effects.timers, Timers::None);
+    assert_eq!(effects.timers, Timers::NONE);
     assert!(effects.indications.is_empty());
     assert!(matches!(next, Link::Connected(_)));
     link = next;

@@ -14,10 +14,10 @@ use protocol::ax25::compress::{CompressSession, DecompressResult};
 use protocol::ax25::link::{Event, Link};
 use protocol::ax25::segment::{ReassembleResult, SegmentSession};
 use protocol::ax25::state::{
-    Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, RoundTrip, TimerControl,
-    TimerId, Timers,
+    Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, RoundTrip, TimerId,
 };
 use protocol::ax25::{Addressed, Modulus, Pid};
+use protocol::timers::TimerChange;
 
 use crate::deadlines::Deadlines;
 use crate::session;
@@ -1250,13 +1250,8 @@ impl LinkThread {
             );
         }
 
-        match effects.timers {
-            Timers::One(tc) => self.apply_timer(tc),
-            Timers::Two(tc1, tc2) => {
-                self.apply_timer(tc1);
-                self.apply_timer(tc2);
-            }
-            Timers::None => {}
+        for (timer, change) in effects.timers.each() {
+            self.apply_timer(timer, change);
         }
 
         for indication in effects.indications {
@@ -1379,23 +1374,23 @@ impl LinkThread {
 // ---------------------------------------------------------------------------
 
 impl LinkThread {
-    fn apply_timer(&mut self, tc: TimerControl) {
-        self.apply_timer_at(tc, Instant::now());
+    fn apply_timer(&mut self, id: TimerId, change: TimerChange) {
+        self.apply_timer_at(id, change, Instant::now());
     }
 
     /// Timer application with explicit `now` for testability.
-    fn apply_timer_at(&mut self, tc: TimerControl, now: Instant) {
-        match tc {
+    fn apply_timer_at(&mut self, id: TimerId, change: TimerChange, now: Instant) {
+        match change {
             // A timer has one deadline: starting one that runs sets
-            // it, which is what a restart is too.
-            TimerControl::Start(id, dur) | TimerControl::Restart(id, dur) => {
+            // it, which is what starting it over is too.
+            TimerChange::Start(dur) => {
                 debug!(
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                     timer = %id, duration_ms = dur.as_millis(), "timer start"
                 );
                 self.timing.timers.set(id, now + dur);
             }
-            TimerControl::Stop(id) => {
+            TimerChange::Stop => {
                 debug!(
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                     timer = %id, "timer stop"

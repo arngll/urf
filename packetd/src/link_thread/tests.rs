@@ -11,12 +11,13 @@ use crate::session::UP_CAPACITY;
 use bytes::Bytes;
 use protocol::ax25::Frame;
 use protocol::ax25::frame::UnnumberedKind;
-use protocol::ax25::state::{NegotiatedParams, WindowSize};
+use protocol::ax25::state::{NegotiatedParams, Timers, WindowSize};
 use protocol::ax25::{
     ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind, Version,
 };
 use protocol::hamaddr::HamAddr;
 use protocol::station;
+use protocol::timers::TimerChange;
 
 use super::*;
 use crate::port;
@@ -273,11 +274,13 @@ fn nearest_timeout_with_timers() {
     let now = Instant::now();
 
     lt.apply_timer_at(
-        TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+        TimerId::T1,
+        TimerChange::Start(Duration::from_millis(100)),
         now,
     );
     lt.apply_timer_at(
-        TimerControl::Start(TimerId::T3, Duration::from_millis(500)),
+        TimerId::T3,
+        TimerChange::Start(Duration::from_millis(500)),
         now,
     );
 
@@ -291,7 +294,8 @@ fn apply_timer_start_and_stop() {
     let now = Instant::now();
 
     lt.apply_timer_at(
-        TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+        TimerId::T1,
+        TimerChange::Start(Duration::from_millis(100)),
         now,
     );
     assert_eq!(lt.timing.timers.len(), 1);
@@ -300,7 +304,7 @@ fn apply_timer_start_and_stop() {
         Some(now + Duration::from_millis(100))
     );
 
-    lt.apply_timer_at(TimerControl::Stop(TimerId::T1), now);
+    lt.apply_timer_at(TimerId::T1, TimerChange::Stop, now);
     assert!(lt.timing.timers.is_empty());
     assert_eq!(lt.nearest_timeout_at(now), Duration::MAX);
 }
@@ -313,11 +317,13 @@ fn a_timer_started_while_it_runs_has_one_deadline() {
     let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
     let now = Instant::now();
     lt.apply_timer_at(
-        TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+        TimerId::T1,
+        TimerChange::Start(Duration::from_millis(100)),
         now,
     );
     lt.apply_timer_at(
-        TimerControl::Start(TimerId::T1, Duration::from_millis(300)),
+        TimerId::T1,
+        TimerChange::Start(Duration::from_millis(300)),
         now,
     );
     assert_eq!(lt.timing.timers.len(), 1, "one T1, not two");
@@ -330,13 +336,15 @@ fn apply_timer_restart() {
     let now = Instant::now();
 
     lt.apply_timer_at(
-        TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+        TimerId::T1,
+        TimerChange::Start(Duration::from_millis(100)),
         now,
     );
 
     let later = now + Duration::from_millis(50);
     lt.apply_timer_at(
-        TimerControl::Restart(TimerId::T1, Duration::from_millis(200)),
+        TimerId::T1,
+        TimerChange::Start(Duration::from_millis(200)),
         later,
     );
 
@@ -369,11 +377,13 @@ fn fire_expired_timers_only_fires_due() {
 
     // Insert two timers: T1 at 100ms, T3 at 500ms.
     lt.apply_timer_at(
-        TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+        TimerId::T1,
+        TimerChange::Start(Duration::from_millis(100)),
         now,
     );
     lt.apply_timer_at(
-        TimerControl::Start(TimerId::T3, Duration::from_millis(500)),
+        TimerId::T3,
+        TimerChange::Start(Duration::from_millis(500)),
         now,
     );
     assert_eq!(lt.timing.timers.len(), 2);
@@ -431,7 +441,8 @@ fn dcd_active_suppresses_t1_firing() {
     // Set up a T1 timer.
     lt.timing.timers.clear();
     lt.apply_timer_at(
-        TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+        TimerId::T1,
+        TimerChange::Start(Duration::from_millis(100)),
         now,
     );
 
@@ -459,7 +470,8 @@ fn dcd_clear_shifts_t1_deadline() {
 
     // T1 at now+100ms.
     lt.apply_timer_at(
-        TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+        TimerId::T1,
+        TimerChange::Start(Duration::from_millis(100)),
         now,
     );
 
@@ -484,11 +496,13 @@ fn dcd_does_not_shift_t3() {
 
     // T1 at now+100ms, T3 at now+500ms.
     lt.apply_timer_at(
-        TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+        TimerId::T1,
+        TimerChange::Start(Duration::from_millis(100)),
         now,
     );
     lt.apply_timer_at(
-        TimerControl::Start(TimerId::T3, Duration::from_millis(500)),
+        TimerId::T3,
+        TimerChange::Start(Duration::from_millis(500)),
         now,
     );
 
@@ -511,7 +525,8 @@ fn dcd_duplicate_edges_ignored() {
     let now = Instant::now();
 
     lt.apply_timer_at(
-        TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+        TimerId::T1,
+        TimerChange::Start(Duration::from_millis(100)),
         now,
     );
 
@@ -542,7 +557,8 @@ fn t1_fires_immediately_after_dcd_clear_when_expired() {
 
     // T1 at now+100ms.
     lt.apply_timer_at(
-        TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+        TimerId::T1,
+        TimerChange::Start(Duration::from_millis(100)),
         now,
     );
 
@@ -588,7 +604,7 @@ fn process_effects_transmit() {
 
     let effects = Effects {
         transmit: vec![frame],
-        timers: Timers::None,
+        timers: Timers::NONE,
         indications: Vec::new(),
         round_trip: RoundTrip::None,
     };

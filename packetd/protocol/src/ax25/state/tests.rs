@@ -9,6 +9,8 @@ use super::super::{ControlField, Path, PollFinal, SupervisoryKind, UnnumberedKin
 use super::*;
 use bytes::Bytes;
 
+use crate::timers::TimerChange;
+
 fn default_connected() -> Connected {
     Connected::initial(
         Modulus::Mod8,
@@ -30,7 +32,24 @@ fn rr_response(ctx: &LinkContext, nr: u8) -> Frame {
 }
 
 fn t2_restart(ctx: &LinkContext) -> Timers {
-    Timers::One(TimerControl::Restart(TimerId::T2, ctx.params.resp_delay))
+    Timers::start(TimerId::T2, ctx.params.resp_delay)
+}
+
+#[test]
+fn timers_name_each_change_once_t1_first_and_the_last_word_on_a_timer_stands() {
+    let timers = Timers::stop(TimerId::T3).and_start(TimerId::T1, Duration::from_secs(5));
+    assert_eq!(
+        timers.each().collect::<Vec<_>>(),
+        [
+            (TimerId::T1, TimerChange::Start(Duration::from_secs(5))),
+            (TimerId::T3, TimerChange::Stop),
+        ]
+    );
+    assert_eq!(
+        Timers::start(TimerId::T1, Duration::from_secs(5)).and_stop(TimerId::T1),
+        Timers::stop(TimerId::T1)
+    );
+    assert_eq!(Timers::NONE.each().count(), 0);
 }
 
 // --- The peer's enquiry ---
@@ -542,7 +561,7 @@ fn a_call_to_an_unknown_station_asks_before_it_connects() {
     // channel, not as long as a longest frame: T1 is what data
     // costs, and this is a question whose failure costs a
     // capability (ukza-7fy.28).
-    let Timers::One(TimerControl::Start(TimerId::T1, waited)) = effects.timers else {
+    let Some(TimerChange::Start(waited)) = effects.timers.t1 else {
         panic!("T1 runs on the XID");
     };
     assert_eq!(
@@ -676,10 +695,7 @@ fn disconnected_on_sabm() {
         }
     );
 
-    assert_eq!(
-        effects.timers,
-        Timers::One(TimerControl::Start(TimerId::T3, t3))
-    );
+    assert_eq!(effects.timers, Timers::start(TimerId::T3, t3));
     assert_eq!(effects.indications, vec![Indication::Connect { remote }]);
 }
 
@@ -818,7 +834,7 @@ fn awaiting_mod128_on_ua_connects() {
     // was negotiated before the SABME went out, so nothing is
     // asked here and the link is up at once.
     assert!(effects.transmit.is_empty());
-    assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    assert_eq!(effects.timers, Timers::stop(TimerId::T1));
     assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
 }
 
@@ -833,7 +849,7 @@ fn awaiting_mod8_on_ua_connects() {
 
     assert_eq!(connected.modulus(), Modulus::Mod8);
     assert_eq!(connected.reject_mode, RejectMode::Rej);
-    assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    assert_eq!(effects.timers, Timers::stop(TimerId::T1));
     assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
 }
 
@@ -854,7 +870,7 @@ fn a_dm_or_frmr_to_our_sabme_is_the_peer_refusing_the_call() {
         effects,
         Effects {
             transmit: Vec::new(),
-            timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+            timers: Timers::stop(TimerId::T1),
             indications: vec![Indication::Disconnect {
                 remote: ctx.remote_id
             }],
@@ -904,7 +920,7 @@ fn a_dm_to_our_sabm_is_the_peer_refusing() {
         effects,
         Effects {
             transmit: Vec::new(),
-            timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+            timers: Timers::stop(TimerId::T1),
             indications: vec![Indication::Disconnect {
                 remote: ctx.remote_id
             }],
@@ -938,10 +954,7 @@ fn awaiting_t1_retries_when_under_n2() {
             poll_final: PollFinal::Poll(Poll::Poll),
         }
     );
-    assert_eq!(
-        effects.timers,
-        Timers::One(TimerControl::Start(TimerId::T1, t1))
-    );
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, t1));
 }
 
 #[test]
@@ -1152,7 +1165,7 @@ fn awaiting_release_on_ua() {
     let (next, effects) = state.on_ua(&ctx, &ua_frame());
 
     assert_eq!(next, Disconnected);
-    assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    assert_eq!(effects.timers, Timers::stop(TimerId::T1));
     assert_eq!(effects.indications, vec![Indication::DisconnectConfirm]);
 }
 
@@ -1163,7 +1176,7 @@ fn awaiting_release_on_dm() {
     let (next, effects) = state.on_dm(&ctx, &dm_frame());
 
     assert_eq!(next, Disconnected);
-    assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    assert_eq!(effects.timers, Timers::stop(TimerId::T1));
     assert_eq!(effects.indications, vec![Indication::DisconnectConfirm]);
 }
 
@@ -1189,10 +1202,7 @@ fn awaiting_release_t1_retries() {
             poll_final: PollFinal::Poll(Poll::Poll),
         }
     );
-    assert_eq!(
-        effects.timers,
-        Timers::One(TimerControl::Start(TimerId::T1, t1))
-    );
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, t1));
 }
 
 #[test]
@@ -1300,10 +1310,7 @@ fn connected_send_starts_t1() {
         )
         .unwrap();
 
-    assert!(matches!(
-        effects.timers,
-        Timers::One(TimerControl::Start(TimerId::T1, _))
-    ));
+    assert!(matches!(effects.timers.t1, Some(TimerChange::Start(_))));
 }
 
 #[test]
@@ -2109,7 +2116,7 @@ fn connected_rr_advances_va() {
     assert_eq!(conn.va().value(), 2);
 
     // Still have frame 2 outstanding, so T1 not stopped.
-    assert_eq!(effects.timers, Timers::None);
+    assert_eq!(effects.timers, Timers::NONE);
 }
 
 #[test]
@@ -2124,7 +2131,7 @@ fn connected_rr_all_acked_stops_t1() {
     // RR N(R)=2 → all acked, T1 stopped.
     let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
     assert_eq!(conn.va().value(), 2);
-    assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    assert_eq!(effects.timers, Timers::stop(TimerId::T1));
 }
 
 #[test]
@@ -2341,10 +2348,7 @@ fn connected_disconnect_request() {
     // T3 stopped, T1 started.
     assert_eq!(
         effects.timers,
-        Timers::Two(
-            TimerControl::Stop(TimerId::T3),
-            TimerControl::Start(TimerId::T1, ctx.timing.t1()),
-        )
+        Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.timing.t1())
     );
 }
 
@@ -2372,10 +2376,7 @@ fn connected_on_disc() {
     // T1 and T3 stopped.
     assert_eq!(
         effects.timers,
-        Timers::Two(
-            TimerControl::Stop(TimerId::T1),
-            TimerControl::Stop(TimerId::T3),
-        )
+        Timers::stop(TimerId::T1).and_stop(TimerId::T3)
     );
 
     // Disconnect indication.
@@ -2409,10 +2410,7 @@ fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
     let (mut back, effects) = tr.on_final_response(&ctx, &rr_response_final(&ctx, 1));
     assert_eq!(
         effects.timers,
-        Timers::Two(
-            TimerControl::Start(TimerId::T1, ctx.timing.t1()),
-            TimerControl::Stop(TimerId::T3)
-        )
+        Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
     );
     let again: Vec<u8> = back
         .take_frames()
@@ -2435,10 +2433,7 @@ fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
     assert!(effects.transmit.is_empty());
     assert_eq!(
         effects.timers,
-        Timers::Two(
-            TimerControl::Stop(TimerId::T1),
-            TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)
-        )
+        Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout)
     );
     assert!(back.take_frames().is_empty());
 }
@@ -2480,10 +2475,7 @@ fn timer_recovery_t1_sends_enquiry() {
     );
 
     // T1 restarted.
-    assert_eq!(
-        effects.timers,
-        Timers::One(TimerControl::Start(TimerId::T1, ctx.timing.t1()))
-    );
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
 }
 
 #[test]
@@ -2559,10 +2551,7 @@ fn timer_recovery_final_response_recovers() {
     // T1 stopped since all acked, T3 started.
     assert_eq!(
         effects.timers,
-        Timers::Two(
-            TimerControl::Stop(TimerId::T1),
-            TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
-        )
+        Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout)
     );
 }
 
@@ -2622,10 +2611,7 @@ fn timer_recovery_partial_ack_does_not_stop_t1() {
     // V(A)=1 ≠ V(S)=2: frame 1 goes again and T1 runs on it.
     assert_eq!(
         effects.timers,
-        Timers::Two(
-            TimerControl::Start(TimerId::T1, ctx.timing.t1()),
-            TimerControl::Stop(TimerId::T3)
-        )
+        Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
     );
 }
 
@@ -2668,10 +2654,7 @@ fn timer_recovery_rnr_final_sets_tx_busy() {
     // Fully acked, so T1 stopped + T3 started.
     assert_eq!(
         effects.timers,
-        Timers::Two(
-            TimerControl::Stop(TimerId::T1),
-            TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
-        )
+        Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout)
     );
 }
 
@@ -2718,10 +2701,7 @@ fn connected_sabm_while_connected_resets() {
     );
     assert_eq!(
         effects.timers,
-        Timers::Two(
-            TimerControl::Stop(TimerId::T1),
-            TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
-        )
+        Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout)
     );
 }
 
@@ -2792,7 +2772,7 @@ fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
     );
     assert_eq!(
         effects.timers,
-        Timers::One(TimerControl::Stop(TimerId::T1)),
+        Timers::stop(TimerId::T1),
         "our own request is no longer outstanding"
     );
     assert_eq!(
@@ -2831,7 +2811,7 @@ fn a_v20_link_that_takes_the_peers_sabm_is_up_at_once() {
     );
     assert_eq!(
         effects.timers,
-        Timers::One(TimerControl::Stop(TimerId::T1)),
+        Timers::stop(TimerId::T1),
         "nothing of ours is outstanding any more"
     );
     let frames = connected.windows.tx.take_frames();

@@ -667,7 +667,7 @@ Reference: AX.25 v2.2 spec section 6.3.5, Appendix C4 state 0.
 Test: `Disconnected.on_connect_request(ctx)` returns
 `(AwaitingConnection { modulus: Mod128, retry_count: 0 }, effects)`
 where `effects.transmit` is the SABME frame alone and
-`effects.timers` is `Timers::One(Start(T1, _))`.
+`effects.timers` is `Timers::start(T1, _)`.
 
 Test: `Disconnected.on_sabm(ctx, sabm_frame)` returns
 `(Connected, effects)`, the new state's windows at V(S), V(R) and

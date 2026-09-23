@@ -8,8 +8,8 @@
 
 use super::state::{
     AwaitingRelease, ConnectRequestResult, Connected, Dama, Disconnected, Effects, ErrorCode,
-    Indication, LinkContext, Retry, RoundTrip, SabmSent, SabmeSent, TimerControl, TimerId,
-    TimerRecovery, Timers, Windows, XidSent, XidSentT1Result,
+    Indication, LinkContext, Retry, RoundTrip, SabmSent, SabmeSent, TimerId, TimerRecovery, Timers,
+    Windows, XidSent, XidSentT1Result,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 use bytes::Bytes;
@@ -195,7 +195,7 @@ impl Link {
             Event::Polled => (
                 self,
                 Effects {
-                    timers: Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)),
+                    timers: Timers::start(TimerId::T3, ctx.params.idle_timeout),
                     ..Effects::EMPTY
                 },
             ),
