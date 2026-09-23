@@ -11,13 +11,11 @@
 //! in that service's mode.  A callsign no service claims reaches the
 //! node, as it always did.
 
-use std::sync::Arc;
-
 use crate::apps::radio;
+use crate::apps::session::mode::Machinery;
 use crate::apps::session::mode::Next;
-use crate::apps::session::mode::{AppModes, Maker};
 use crate::core::session::{Answered, Destinations, Info, Router, Service};
-use crate::core::sessions::{Origin, SessionRecord, Sessions};
+use crate::core::sessions::{Origin, SessionRecord};
 use crate::core::transport::{Address, Protocol};
 use crate::protocol::transport::Circuit;
 use crate::types::station;
@@ -25,10 +23,7 @@ use crate::types::station;
 /// Answers incoming sessions as the service the caller asked for.
 pub struct ServiceRouter {
     destinations: Destinations,
-    maker: Maker,
-    app_modes: Arc<AppModes>,
-    sessions: Sessions,
-    node_id: station::Id,
+    machinery: Machinery,
     auth: crate::apps::auth::AuthService,
     messages: crate::store::message::Handle,
     mheard: crate::store::mheard::Handle,
@@ -39,20 +34,18 @@ impl ServiceRouter {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         destinations: Destinations,
-        maker: Maker,
-        app_modes: Arc<AppModes>,
-        sessions: Sessions,
-        node_id: station::Id,
+        machinery: Machinery,
         auth: crate::apps::auth::AuthService,
         messages: crate::store::message::Handle,
         mheard: crate::store::mheard::Handle,
     ) -> Self {
-        Self { destinations, maker, app_modes, sessions, node_id, auth, messages, mheard }
+        Self { destinations, machinery, auth, messages, mheard }
     }
 
     fn may_transmit_unproved(&self, info: &Info) -> bool {
         let Address::Socket(listener) = &info.local else { return true };
-        self.maker
+        self.machinery
+            .maker
             .station()
             .config
             .services
@@ -104,7 +97,7 @@ impl Router for ServiceRouter {
         }
         let my_id = match &info.local {
             Address::Station(id) => id.clone(),
-            Address::X121(_) | Address::Socket(_) => self.node_id.clone(),
+            Address::X121(_) | Address::Socket(_) => self.machinery.node_id.clone(),
         };
         let inet = matches!(info.protocol, Protocol::Telnet | Protocol::Ssh);
         if self.auth.is_disabled(user.operator()) {
@@ -121,7 +114,7 @@ impl Router for ServiceRouter {
         if info.protocol == Protocol::Sftp {
             let sftp = crate::apps::ssh::sftp::SftpSession::new(
                 self.messages.clone(),
-                self.node_id.clone(),
+                self.machinery.node_id.clone(),
                 Some(user.operator().clone()),
             );
             tokio::spawn(crate::apps::ssh::sftp::serve(sftp, circuit));
@@ -132,7 +125,7 @@ impl Router for ServiceRouter {
             self.destinations.service_for(&info.local, info.service.as_deref()),
             &user,
             info.protocol,
-            self.maker.station(),
+            self.machinery.maker.station(),
         ) else {
             log::warn!("{user} called {}: the service has no port to call on", info.local);
             circuit.disconnect();
@@ -145,7 +138,7 @@ impl Router for ServiceRouter {
             port: info.port.clone(),
             ..SessionRecord::new(user.clone(), my_id, Origin::Engine(info.protocol))
         };
-        let session_key = self.sessions.insert(record);
+        let session_key = self.machinery.sessions.insert(record);
         let proven = if info.authenticated {
             if self.auth.is_sysop(user.operator()) {
                 crate::apps::session::Proven::Sysop
@@ -157,23 +150,19 @@ impl Router for ServiceRouter {
         } else {
             crate::apps::session::Proven::ListeningOnly
         };
-        let maker = self.maker.clone();
-        let app_modes = self.app_modes.clone();
-        let sessions = self.sessions.clone();
-        let node_id = self.node_id.clone();
+        let machinery = self.machinery.clone();
         tokio::spawn(async move {
             let () = radio::handle_radio_session(
-                maker,
-                app_modes,
-                sessions,
-                session_key,
-                user,
-                circuit,
-                node_id,
-                info.protocol,
-                info.local_echo,
-                initial,
-                proven,
+                machinery,
+                radio::Answered {
+                    key: session_key,
+                    remote: user,
+                    circuit,
+                    protocol: info.protocol,
+                    local_echo: info.local_echo,
+                    initial,
+                    proven,
+                },
             )
             .await;
         });
@@ -228,6 +217,7 @@ mod tests {
     use crate::core::transport::CircuitId;
     use crate::core::transport::Protocol;
     use crate::test_util::who;
+    use std::sync::Arc;
 
     fn incoming(protocol: Protocol) -> Info {
         Info {
@@ -249,10 +239,12 @@ mod tests {
     ) -> ServiceRouter {
         ServiceRouter::new(
             destinations,
-            ts.maker(),
-            ts.app_modes(),
-            ts.sessions.clone(),
-            ts.my_id.clone(),
+            Machinery {
+                maker: ts.maker(),
+                app_modes: ts.app_modes(),
+                sessions: ts.sessions.clone(),
+                node_id: ts.my_id.clone(),
+            },
             ts.auth.clone(),
             ts.messages.clone(),
             ts.mheard.clone(),
@@ -515,6 +507,8 @@ mod tests {
 
 #[cfg(test)]
 mod terminal_tests {
+    use crate::apps::session::mode::AppModes;
+    use std::sync::Arc;
     use std::time::Duration;
 
     use super::tests::heard_until;
@@ -549,10 +543,12 @@ mod terminal_tests {
     ) -> ServiceRouter {
         ServiceRouter::new(
             destinations,
-            ts.maker(),
-            app_modes,
-            ts.sessions.clone(),
-            ts.my_id.clone(),
+            Machinery {
+                maker: ts.maker(),
+                app_modes,
+                sessions: ts.sessions.clone(),
+                node_id: ts.my_id.clone(),
+            },
             ts.auth.clone(),
             ts.messages.clone(),
             ts.mheard.clone(),

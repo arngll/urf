@@ -41,20 +41,27 @@ use crate::types::{message, station};
 /// Housekeeping (message expiry, BID cleanup) runs periodically at
 /// `maint_interval` (zero disables periodic housekeeping; it can
 /// still be triggered via [`ForwardCommand::RunHousekeeping`]).
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_forward_task(
-    engine: ForwardEngine,
-    hk_config: HousekeepingConfig,
-    messages: message_store::Handle,
-    profiles: profile::Handle,
-    wp: wp::Handle,
-    hadr: hadr::Handle,
-    autofwd: AutofwdConfig,
-    maint_interval: Option<Duration>,
-    connector: Arc<dyn Connector>,
-    my_id: station::Id,
-    cancel: CancellationToken,
-) -> ForwardHandle {
+pub struct Setup {
+    pub engine: ForwardEngine,
+    pub housekeeping: HousekeepingConfig,
+    pub stores: crate::apps::StoreHandles,
+    pub autofwd: AutofwdConfig,
+    pub maint_interval: Option<Duration>,
+    pub connector: Arc<dyn Connector>,
+    pub my_id: station::Id,
+}
+
+pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHandle {
+    let Setup {
+        engine,
+        housekeeping: hk_config,
+        stores,
+        autofwd,
+        maint_interval,
+        connector,
+        my_id,
+    } = setup;
+    let crate::apps::StoreHandles { messages, profiles, wp, hadr, mheard: _ } = stores;
     let (tx, rx) = mpsc::channel(FORWARD_CMD_CAPACITY);
     let handle = ForwardHandle::new(tx);
     let wp_enabled = wp.enabled();
@@ -534,7 +541,7 @@ mod tests {
     async fn a_partners_hops_are_learned_from_the_route_table_when_a_session_ends() {
         use crate::types::netrom::routing::{Destination, Quality, Tables, Word};
 
-        let crate::store::Stores { profiles, wp, hadr, mheard: _mheard, messages } =
+        let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
         let w1aw = station::Id::parse("W1AW").unwrap();
         let tables = Tables {
@@ -550,16 +557,21 @@ mod tests {
         };
         let cancel = CancellationToken::new();
         let handle = spawn_forward_task(
-            crate::mail::ForwardEngine::new(vec![], "N7LEM".into()),
-            HousekeepingConfig::default(),
-            messages,
-            profiles,
-            wp,
-            hadr.clone(),
-            AutofwdConfig::default(),
-            None,
-            Arc::new(KnowsTheRoutes(tables)),
-            station::Id::parse("N7LEM").unwrap(),
+            Setup {
+                engine: crate::mail::ForwardEngine::new(vec![], "N7LEM".into()),
+                housekeeping: HousekeepingConfig::default(),
+                stores: crate::apps::StoreHandles {
+                    messages,
+                    profiles,
+                    wp,
+                    hadr: hadr.clone(),
+                    mheard,
+                },
+                autofwd: AutofwdConfig::default(),
+                maint_interval: None,
+                connector: Arc::new(KnowsTheRoutes(tables)),
+                my_id: station::Id::parse("N7LEM").unwrap(),
+            },
             cancel.clone(),
         );
         handle
@@ -605,16 +617,21 @@ mod tests {
         let connector = ts.connector.clone();
         let my_id = ts.my_id.clone();
         spawn_forward_task(
-            engine,
-            hk_config,
-            messages,
-            profiles,
-            wp,
-            hadr,
-            AutofwdConfig::default(),
-            None,
-            connector,
-            my_id,
+            Setup {
+                engine,
+                housekeeping: hk_config,
+                stores: crate::apps::StoreHandles {
+                    messages,
+                    profiles,
+                    wp,
+                    hadr,
+                    mheard: crate::apps::test_helpers::make_mheard(),
+                },
+                autofwd: AutofwdConfig::default(),
+                maint_interval: None,
+                connector,
+                my_id,
+            },
             cancel,
         )
     }
@@ -625,7 +642,7 @@ mod tests {
         use crate::types::config::ForwardRemoteConfig;
         use crate::types::station;
 
-        let crate::store::Stores { profiles, wp, hadr, mheard: _mheard, messages } =
+        let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
@@ -660,7 +677,7 @@ mod tests {
         use crate::types::config::ForwardRemoteConfig;
         use crate::types::station;
 
-        let crate::store::Stores { profiles, wp, hadr, mheard: _mheard, messages } =
+        let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
@@ -673,16 +690,15 @@ mod tests {
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(4);
         let cancel = CancellationToken::new();
         let _forward = spawn_forward_task(
-            engine,
-            HousekeepingConfig::default(),
-            messages,
-            profiles,
-            wp,
-            hadr,
-            AutofwdConfig::default(),
-            None,
-            Arc::new(crate::apps::test_helpers::Answering(calls_tx)),
-            station::Id::parse("N7LEM").unwrap(),
+            Setup {
+                engine,
+                housekeeping: HousekeepingConfig::default(),
+                stores: crate::apps::StoreHandles { messages, profiles, wp, hadr, mheard },
+                autofwd: AutofwdConfig::default(),
+                maint_interval: None,
+                connector: Arc::new(crate::apps::test_helpers::Answering(calls_tx)),
+                my_id: station::Id::parse("N7LEM").unwrap(),
+            },
             cancel.clone(),
         );
         let call = tokio::time::timeout(Duration::from_secs(90), calls.recv()).await;
@@ -728,7 +744,7 @@ mod tests {
 
     #[tokio::test]
     async fn fwd_receive_message_via_forward_handle() {
-        let crate::store::Stores { profiles, wp, hadr, mheard: _mheard, messages } =
+        let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(vec![], String::new());
         let cancel = CancellationToken::new();
@@ -762,7 +778,7 @@ mod tests {
         use crate::types::config::ForwardRemoteConfig;
         use crate::types::station;
 
-        let crate::store::Stores { profiles, wp, hadr, mheard: _mheard, messages } =
+        let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
@@ -815,7 +831,7 @@ mod tests {
 
     #[tokio::test]
     async fn fwd_receive_duplicate_bid_rejected() {
-        let crate::store::Stores { profiles, wp, hadr, mheard: _mheard, messages } =
+        let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(vec![], String::new());
         let cancel = CancellationToken::new();
@@ -858,7 +874,7 @@ mod tests {
 
     #[tokio::test]
     async fn forward_handle_run_housekeeping() {
-        let crate::store::Stores { profiles, wp, hadr, mheard: _mheard, messages } =
+        let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
         let engine = crate::mail::ForwardEngine::new(vec![], String::new());
         let hk_config = crate::mail::HousekeepingConfig::default();

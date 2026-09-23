@@ -233,10 +233,12 @@ fn wire(sc: &'static station::Config, cancel: &CancellationToken) -> anyhow::Res
     let router: Arc<dyn usrv::core::session::Router> =
         Arc::new(usrv::apps::session_router::ServiceRouter::new(
             destinations,
-            maker.clone(),
-            app_modes.clone(),
-            sessions.clone(),
-            my_id.clone(),
+            usrv::apps::session::mode::Machinery {
+                maker: maker.clone(),
+                app_modes: app_modes.clone(),
+                sessions: sessions.clone(),
+                node_id: my_id.clone(),
+            },
             auth.clone(),
             stores.messages.clone(),
             stores.mheard.clone(),
@@ -337,16 +339,15 @@ fn spawn_engines(
     let hk_config = usrv::mail::HousekeepingConfig::from_station_config(sc);
     let maint_interval = sc.mail().and_then(|m| m.maint.as_ref()).map(|maint| maint.interval);
     let forward = usrv::apps::forward::task::spawn_forward_task(
-        forward_engine,
-        hk_config.unwrap_or_default(),
-        stores.messages.clone(),
-        stores.profiles.clone(),
-        stores.wp.clone(),
-        stores.hadr.clone(),
-        sc.mail().map(|mail| mail.autofwd.clone()).unwrap_or_default(),
-        maint_interval,
-        connector.clone(),
-        my_id.clone(),
+        usrv::apps::forward::task::Setup {
+            engine: forward_engine,
+            housekeeping: hk_config.unwrap_or_default(),
+            stores: stores.clone(),
+            autofwd: sc.mail().map(|mail| mail.autofwd.clone()).unwrap_or_default(),
+            maint_interval,
+            connector: connector.clone(),
+            my_id: my_id.clone(),
+        },
         cancel.child_token(),
     );
     Engines { chat, convers, forward }

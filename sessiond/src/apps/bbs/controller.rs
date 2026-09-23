@@ -734,16 +734,21 @@ pub(crate) mod tests_support {
             )
         };
         crate::apps::forward::task::spawn_forward_task(
-            crate::mail::ForwardEngine::new(vec![remote], "N7LEM".to_string()),
-            crate::mail::HousekeepingConfig::default(),
-            messages.clone(),
-            profiles.clone(),
-            wp.clone(),
-            hadr.clone(),
-            crate::types::config::AutofwdConfig::default(),
-            None,
-            std::sync::Arc::new(crate::core::transport::Unattached),
-            crate::types::station::Id::try_from("N7LEM").unwrap(),
+            crate::apps::forward::task::Setup {
+                engine: crate::mail::ForwardEngine::new(vec![remote], "N7LEM".to_string()),
+                housekeeping: crate::mail::HousekeepingConfig::default(),
+                stores: crate::apps::StoreHandles {
+                    messages: messages.clone(),
+                    profiles: profiles.clone(),
+                    wp: wp.clone(),
+                    hadr: hadr.clone(),
+                    mheard: crate::apps::test_helpers::make_mheard(),
+                },
+                autofwd: crate::types::config::AutofwdConfig::default(),
+                maint_interval: None,
+                connector: std::sync::Arc::new(crate::core::transport::Unattached),
+                my_id: crate::types::station::Id::try_from("N7LEM").unwrap(),
+            },
             tokio_util::sync::CancellationToken::new(),
         )
     }

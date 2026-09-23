@@ -300,6 +300,14 @@ pub struct Maker {
     mail: Option<MailHandles>,
 }
 
+#[derive(Clone)]
+pub struct Machinery {
+    pub maker: Maker,
+    pub app_modes: Arc<AppModes>,
+    pub sessions: crate::core::sessions::Sessions,
+    pub node_id: station::Id,
+}
+
 /// What a mail session needs of the station.
 #[derive(Clone)]
 pub struct MailHandles {

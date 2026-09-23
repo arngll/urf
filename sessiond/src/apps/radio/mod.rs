@@ -10,9 +10,6 @@
 
 pub(crate) mod io;
 
-use std::sync::Arc;
-
-use crate::core::sessions::Sessions;
 use crate::core::transport::Protocol;
 use crate::protocol::transport::Circuit;
 use crate::types::keys::SessionKey;
@@ -21,25 +18,25 @@ use crate::types::station;
 use crate::apps::session;
 use crate::apps::tty;
 
+pub(crate) struct Answered {
+    pub key: SessionKey,
+    pub remote: station::Id,
+    pub circuit: Circuit,
+    pub protocol: Protocol,
+    pub local_echo: bool,
+    pub initial: session::mode::Next,
+    pub proven: session::Proven,
+}
+
 /// Handle an incoming radio session (L2 uplink or L4 NETROM).
 ///
 /// `initial` is the mode the caller reached:
 /// the node, the BBS, chat, or an external program, as the
 /// destination callsign decided.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn handle_radio_session(
-    maker: session::mode::Maker,
-    app_modes: Arc<session::mode::AppModes>,
-    sessions: Sessions,
-    session_key: SessionKey,
-    remote: station::Id,
-    circuit: Circuit,
-    node_id: station::Id,
-    protocol: Protocol,
-    local_echo: bool,
-    initial: session::mode::Next,
-    proven: session::Proven,
-) {
+pub(crate) async fn handle_radio_session(machinery: session::mode::Machinery, answered: Answered) {
+    let session::mode::Machinery { maker, app_modes, sessions, node_id } = machinery;
+    let Answered { key: session_key, remote, circuit, protocol, local_echo, initial, proven } =
+        answered;
     let state = session::State::from_key(remote, proven, node_id, session_key, &sessions);
 
     // Spawn TTY with radio network handle.
@@ -155,17 +152,21 @@ mod tests {
         let session = tokio::spawn(async move {
             let _ts = ts;
             handle_radio_session(
-                maker,
-                _ts.app_modes(),
-                _ts.sessions.clone(),
-                key,
-                id("N7LEM"),
-                near,
-                id("VK2DOT"),
-                Protocol::Ax25,
-                false,
-                Next::Abtp,
-                session::Proven::Nothing,
+                session::mode::Machinery {
+                    maker,
+                    app_modes: _ts.app_modes(),
+                    sessions: _ts.sessions.clone(),
+                    node_id: id("VK2DOT"),
+                },
+                Answered {
+                    key,
+                    remote: id("N7LEM"),
+                    circuit: near,
+                    protocol: Protocol::Ax25,
+                    local_echo: false,
+                    initial: Next::Abtp,
+                    proven: session::Proven::Nothing,
+                },
             )
             .await;
         });
