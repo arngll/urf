@@ -590,10 +590,9 @@ impl Cache {
         // Ephemeral modes are always created fresh, stored in the
         // ephemeral slot (overwriting any previous ephemeral).
         let kind = match next {
-            Next::Node => Kind::Node,
-            Next::Bbs => Kind::Bbs,
-            Next::Chat => Kind::Chat,
-            Next::Convers => Kind::Convers,
+            Next::Node | Next::Bbs | Next::Chat | Next::Convers => {
+                next.kind().expect("a resumable mode has a kind")
+            }
             Next::Call(endpoint) => {
                 return self.ephemeral(maker.gateway(endpoint.clone(), state, tty).await);
             }
