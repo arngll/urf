@@ -153,14 +153,7 @@ pub(crate) async fn run_forward_session(
                 idle = flags.idle_time.map(|seconds| Duration::from_secs(seconds.into()));
                 // Apply msg_filter to TX queue
                 if let Some(ref filter) = flags.msg_filter {
-                    tx_queue.retain(|entry| {
-                        use crate::types::message;
-                        match entry.proposal.msg_type {
-                            message::Type::Bulletin => filter.send_b,
-                            message::Type::Personal => filter.send_p,
-                            message::Type::Traffic => filter.send_t,
-                        }
-                    });
+                    tx_queue.retain(|entry| filter.allows(entry.proposal.msg_type));
                 }
             }
             Err(e) => {

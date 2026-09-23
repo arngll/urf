@@ -3,6 +3,7 @@
 //! Connect script command types.
 
 use crate::types::config::TimeBand;
+use crate::types::message;
 
 /// A parsed connect script command.
 #[derive(Debug, Clone, PartialEq)]
@@ -16,7 +17,7 @@ pub(crate) enum ScriptCommand {
     /// Pause for N seconds before continuing.
     Pause { seconds: u32 },
     /// Message type filter for this session.
-    MsgType { send_b: bool, send_p: bool, send_t: bool },
+    MsgType(MsgTypeFilter),
     /// Skip waiting for "CONNECTED" response.
     SkipCon,
     /// Skip waiting for the command prompt.
@@ -41,10 +42,39 @@ pub(crate) struct ScriptFlags {
     pub idle_time: Option<u32>,
 }
 
-/// Message type filter from MSGTYPE command.
+/// Message type filter from MSGTYPE command: the kinds a session sends.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct MsgTypeFilter {
-    pub send_b: bool,
-    pub send_p: bool,
-    pub send_t: bool,
+pub(crate) struct MsgTypeFilter(Vec<message::Type>);
+
+impl MsgTypeFilter {
+    /// The kinds whose letters appear in `letters`, in the order the
+    /// types are declared.
+    pub(crate) fn from_letters(letters: &str) -> Self {
+        let letters = letters.to_ascii_uppercase();
+        Self(
+            [message::Type::Personal, message::Type::Bulletin, message::Type::Traffic]
+                .into_iter()
+                .filter(|kind| letters.contains(kind.as_char()))
+                .collect(),
+        )
+    }
+
+    pub(crate) fn allows(&self, kind: message::Type) -> bool {
+        self.0.contains(&kind)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_filter_is_the_kinds_whose_letters_were_given_in_any_case() {
+        let filter = MsgTypeFilter::from_letters("b P");
+        assert!(filter.allows(message::Type::Personal));
+        assert!(filter.allows(message::Type::Bulletin));
+        assert!(!filter.allows(message::Type::Traffic));
+        assert_eq!(MsgTypeFilter::from_letters("BPT"), MsgTypeFilter::from_letters("tpb"));
+        assert!(!MsgTypeFilter::from_letters("").allows(message::Type::Personal));
+    }
 }

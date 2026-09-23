@@ -7,7 +7,7 @@
 
 use jiff::Timestamp;
 
-use crate::mail::script::types::{MsgTypeFilter, ScriptCommand, ScriptFlags};
+use crate::mail::script::types::{ScriptCommand, ScriptFlags};
 
 /// Keywords indicating connection failure in remote responses.
 const ERROR_KEYWORDS: &[&str] = &[
@@ -180,8 +180,8 @@ impl Run {
                     return (sends, Running::Paused { seconds, then: Ready(self) });
                 }
 
-                ScriptCommand::MsgType { send_b, send_p, send_t } => {
-                    self.flags.msg_filter = Some(MsgTypeFilter { send_b, send_p, send_t });
+                ScriptCommand::MsgType(filter) => {
+                    self.flags.msg_filter = Some(filter);
                 }
 
                 ScriptCommand::SkipCon => {
@@ -254,6 +254,7 @@ impl Run {
 mod tests {
     use super::*;
     use crate::mail::script::parser::parse_script;
+    use crate::mail::script::types::MsgTypeFilter;
 
     const NOON: Timestamp = Timestamp::constant(12 * 3600, 0);
 
@@ -378,7 +379,7 @@ mod tests {
                 vec![],
                 Running::Done(ScriptFlags {
                     text_forwarding: true,
-                    msg_filter: Some(MsgTypeFilter { send_b: true, send_p: true, send_t: false }),
+                    msg_filter: Some(MsgTypeFilter::from_letters("BP")),
                     idle_time: Some(300),
                 })
             )
@@ -389,7 +390,7 @@ mod tests {
                 vec![],
                 Running::Done(ScriptFlags {
                     text_forwarding: false,
-                    msg_filter: Some(MsgTypeFilter { send_b: true, send_p: true, send_t: true }),
+                    msg_filter: Some(MsgTypeFilter::from_letters("BPT")),
                     idle_time: None,
                 })
             )

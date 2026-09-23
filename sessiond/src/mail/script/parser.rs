@@ -2,7 +2,7 @@
 
 //! Connect script parser — converts raw script strings into typed commands.
 
-use crate::mail::script::types::ScriptCommand;
+use crate::mail::script::types::{MsgTypeFilter, ScriptCommand};
 use crate::types::config::TimeBand;
 use winnow::ascii::{Caseless, dec_uint, space1};
 use winnow::combinator::{eof, opt, preceded};
@@ -42,14 +42,7 @@ fn command(input: &mut &str) -> ModalResult<ScriptCommand> {
             .parse_next(input),
         "PAUSE" => seconds(input).map(|seconds| ScriptCommand::Pause { seconds }),
         "MSGTYPE" => rest
-            .map(|flags: &str| {
-                let flags = flags.to_ascii_uppercase();
-                ScriptCommand::MsgType {
-                    send_b: flags.contains('B'),
-                    send_p: flags.contains('P'),
-                    send_t: flags.contains('T'),
-                }
-            })
+            .map(|flags: &str| ScriptCommand::MsgType(MsgTypeFilter::from_letters(flags)))
             .parse_next(input),
         "INTERLOCK" => {
             preceded(space1, dec_uint::<_, u16, _>.try_map(crate::types::port::Num::try_from))
@@ -108,10 +101,7 @@ mod tests {
     #[test]
     fn parse_msgtype() {
         let cmds = parse_script(&["MSGTYPE B P".into()]);
-        assert_eq!(
-            cmds,
-            vec![ScriptCommand::MsgType { send_b: true, send_p: true, send_t: false }]
-        );
+        assert_eq!(cmds, vec![ScriptCommand::MsgType(MsgTypeFilter::from_letters("BP"))]);
     }
 
     #[test]
