@@ -27,6 +27,7 @@
 //! ```
 
 use crate::types::message;
+use jiff::Timestamp;
 use std::fmt::Write as _;
 use winnow::ascii::line_ending;
 use winnow::combinator::{alt, eof, repeat, terminated};
@@ -46,15 +47,15 @@ pub(crate) struct File {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Em {
     /// Message BID (Bulletin ID).
-    pub mid: String,
-    /// Date string in "YYYY/MM/DD HH:MM" format.
-    pub date: String,
+    pub mid: Option<message::Bid>,
+    /// When the message was written.
+    pub date: Timestamp,
     /// Message type.
     pub msg_type: message::Type,
     /// Sender callsign.
-    pub from: String,
+    pub from: message::Sender,
     /// Destination callsign or bulletin category.
-    pub to: String,
+    pub to: message::Recipient,
     /// Message subject.
     pub subject: String,
     /// Origin BBS callsign.
@@ -70,6 +71,10 @@ pub(crate) enum Error {
     Utf8(#[from] std::str::Utf8Error),
     #[error("missing Type header")]
     MissingType,
+    #[error("missing Date header")]
+    MissingDate,
+    #[error("bad Date header {0:?}")]
+    BadDate(String),
     #[error("unknown Type {0:?}")]
     UnknownType(String),
     #[error("bad Body header {0:?}")]
@@ -97,6 +102,13 @@ fn parse_type(s: &str) -> Result<message::Type, Error> {
     }
 }
 
+const DATE_LAYOUT: &str = "%Y/%m/%d %H:%M";
+
+fn parse_date(text: &str) -> Option<Timestamp> {
+    let civil = jiff::civil::DateTime::strptime(DATE_LAYOUT, text).ok()?;
+    Some(civil.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp())
+}
+
 fn header_lines<'a>(input: &mut &'a str) -> ModalResult<Vec<&'a str>> {
     repeat(0.., terminated(take_till(1.., ['\r', '\n']), alt((line_ending, eof)))).parse_next(input)
 }
@@ -118,27 +130,30 @@ impl Em {
         let mut rest = &data[text.len() - input.len()..];
 
         let mut em = Self {
-            mid: String::new(),
-            date: String::new(),
+            mid: None,
+            date: Timestamp::UNIX_EPOCH,
             msg_type: message::Type::Personal,
-            from: String::new(),
-            to: String::new(),
+            from: message::Sender::default(),
+            to: message::Recipient::default(),
             subject: String::new(),
             mbo: String::new(),
             body: Vec::new(),
             files: Vec::new(),
         };
         let mut msg_type = None;
+        let mut date = None;
         let mut body_size: usize = 0;
         let mut entries = Vec::new();
         for (name, value) in headers.iter().filter_map(|line| line.split_once(": ")) {
             let value = value.trim();
             match name {
-                "MID" => em.mid = value.to_owned(),
-                "Date" => em.date = value.to_owned(),
+                "MID" => em.mid = message::Bid::new(value),
+                "Date" => {
+                    date = Some(parse_date(value).ok_or_else(|| Error::BadDate(value.to_owned()))?)
+                }
                 "Type" => msg_type = Some(parse_type(value)?),
-                "From" => em.from = value.to_owned(),
-                "To" => em.to = value.to_owned(),
+                "From" => em.from = value.into(),
+                "To" => em.to = value.into(),
                 "Subject" => em.subject = value.to_owned(),
                 "Mbo" => em.mbo = value.to_owned(),
                 "Body" => {
@@ -154,6 +169,7 @@ impl Em {
             }
         }
         em.msg_type = msg_type.ok_or(Error::MissingType)?;
+        em.date = date.ok_or(Error::MissingDate)?;
 
         let mut take = |size: usize| {
             let (taken, after) = rest.split_at(size.min(rest.len()));
@@ -176,8 +192,8 @@ impl Em {
     /// `Content-Transfer-Encoding: 8bit` headers per the wire format.
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = String::new();
-        let _ = write!(out, "MID: {}\r\n", self.mid);
-        let _ = write!(out, "Date: {}\r\n", self.date);
+        let _ = write!(out, "MID: {}\r\n", self.mid.as_deref().unwrap_or(""));
+        let _ = write!(out, "Date: {}\r\n", crate::types::time::utc(self.date, DATE_LAYOUT));
         let _ = write!(out, "Type: {}\r\n", type_string(self.msg_type));
         let _ = write!(out, "From: {}\r\n", self.from);
         let _ = write!(out, "To: {}\r\n", self.to);
@@ -216,10 +232,18 @@ mod tests {
         assert_eq!(parse_type("Unknown"), Err(Error::UnknownType("Unknown".into())));
     }
 
+    fn at(year: i16, month: i8, day: i8, hour: i8, minute: i8) -> Timestamp {
+        jiff::civil::date(year, month, day)
+            .at(hour, minute, 0, 0)
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .unwrap()
+            .timestamp()
+    }
+
     fn em(mid: &str, msg_type: message::Type, body: &[u8]) -> Em {
         Em {
-            mid: mid.into(),
-            date: "2024/01/15 14:30".into(),
+            mid: message::Bid::new(mid),
+            date: at(2024, 1, 15, 14, 30),
             msg_type,
             from: "N7LEM".into(),
             to: "VK2DOT".into(),
@@ -267,6 +291,18 @@ mod tests {
             "MID: CT\r\nDate: 2024/01/15 14:30\r\nType: Private\r\nFrom: N7LEM\r\nTo: VK2DOT\r\n\
              Subject: Test Message\r\nMbo: RELAY\r\nContent-Type: text/plain\r\n\
              Content-Transfer-Encoding: 8bit\r\nBody: 4\r\nFile: 5 doc.txt\r\n\r\nbodyABCDE"
+        );
+    }
+
+    #[test]
+    fn the_date_is_required_and_read_as_utc() {
+        assert_eq!(
+            Em::parse(b"MID: X\r\nType: Private\r\nBody: 0\r\n\r\n"),
+            Err(Error::MissingDate)
+        );
+        assert_eq!(
+            Em::parse(b"MID: X\r\nDate: yesterday\r\nType: Private\r\nBody: 0\r\n\r\n"),
+            Err(Error::BadDate("yesterday".into()))
         );
     }
 
@@ -320,13 +356,14 @@ mod tests {
 
     #[test]
     fn a_short_body_is_what_arrived() {
-        let data = b"MID: SHORT\r\nType: Private\r\nBody: 10\r\n\r\nHello";
+        let data =
+            b"MID: SHORT\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 10\r\n\r\nHello";
         assert_eq!(Em::parse(data).unwrap().body, b"Hello");
     }
 
     #[test]
     fn no_separator_means_no_body() {
-        let data = b"MID: NOSEP\r\nType: Private\r\nBody: 10\r\n";
+        let data = b"MID: NOSEP\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 10\r\n";
         assert_eq!(Em::parse(data).unwrap().body, b"");
     }
 
@@ -341,8 +378,8 @@ mod tests {
         // Legacy LF-only format should still parse
         let data = b"MID: BID123 \nDate: 2024/01/01 00:00 \nType: Private\nFrom: A\nTo: B\nSubject: Test\nMbo: C\nBody: 3\n\nfoo";
         let em = Em::parse(data).unwrap();
-        assert_eq!(em.mid, "BID123");
-        assert_eq!(em.date, "2024/01/01 00:00");
+        assert_eq!(em.mid.as_deref(), Some("BID123"));
+        assert_eq!(em.date, at(2024, 1, 1, 0, 0));
         assert_eq!(em.body, b"foo");
     }
 
@@ -351,7 +388,7 @@ mod tests {
         // CRLF format (C wire format) should parse correctly
         let data = b"MID: BID456\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nFrom: A\r\nTo: B\r\nSubject: Test\r\nMbo: C\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: 8bit\r\nBody: 3\r\n\r\nfoo";
         let em = Em::parse(data).unwrap();
-        assert_eq!(em.mid, "BID456");
+        assert_eq!(em.mid.as_deref(), Some("BID456"));
         assert_eq!(em.body, b"foo");
     }
 
@@ -376,7 +413,7 @@ mod tests {
         // Old-style EM without File: headers and LF line endings should parse fine
         let data = b"MID: OLD\nDate: 2024/01/01 00:00\nType: Private\nFrom: A\nTo: B\nSubject: Old\nMbo: C\nBody: 2\n\nhi";
         let em = Em::parse(data).unwrap();
-        assert_eq!(em.mid, "OLD");
+        assert_eq!(em.mid.as_deref(), Some("OLD"));
         assert_eq!(em.body, b"hi");
         assert!(em.files.is_empty());
     }
@@ -386,7 +423,7 @@ mod tests {
         // Old-style EM without File: headers but with CRLF line endings
         let data = b"MID: OLD\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nFrom: A\r\nTo: B\r\nSubject: Old\r\nMbo: C\r\nBody: 2\r\n\r\nhi";
         let em = Em::parse(data).unwrap();
-        assert_eq!(em.mid, "OLD");
+        assert_eq!(em.mid.as_deref(), Some("OLD"));
         assert_eq!(em.body, b"hi");
         assert!(em.files.is_empty());
     }
@@ -394,7 +431,7 @@ mod tests {
     #[test]
     fn file_offsets_after_body() {
         // Verify that file data starts exactly after body_size bytes
-        let data = b"MID: OFF\r\nType: Private\r\nBody: 10\r\nFile: 3 f.bin\r\n\r\n1234567890XYZ";
+        let data = b"MID: OFF\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 10\r\nFile: 3 f.bin\r\n\r\n1234567890XYZ";
         let em = Em::parse(data).unwrap();
         assert_eq!(em.body, b"1234567890");
         assert_eq!(em.files, vec![file("f.bin", b"XYZ")]);
@@ -403,7 +440,7 @@ mod tests {
     #[test]
     fn a_missing_file_is_empty() {
         let data =
-            b"MID: OFF\r\nType: Private\r\nBody: 4\r\nFile: 3 f.bin\r\nFile: 2 g.bin\r\n\r\nbodyXY";
+            b"MID: OFF\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 4\r\nFile: 3 f.bin\r\nFile: 2 g.bin\r\n\r\nbodyXY";
         let em = Em::parse(data).unwrap();
         assert_eq!(em.files, vec![file("f.bin", b"XY"), file("g.bin", b"")]);
     }
@@ -422,10 +459,10 @@ mod tests {
         assert_eq!(
             Em::parse(c_output).unwrap(),
             Em {
-                mid: "XR88I1J160EB".into(),
-                date: "2009/07/25 18:17".into(),
+                mid: message::Bid::new("XR88I1J160EB"),
+                date: at(2009, 7, 25, 18, 17),
                 msg_type: message::Type::Personal,
-                from: "SMTP:john.wiseman@ntlworld.com".into(),
+                from: "SMTP:JOHN.WISEMAN@NTLWORLD.COM".into(),
                 to: "G8BPQ".into(),
                 subject: "RE: RMS Test Message".into(),
                 mbo: "SMTP".into(),

@@ -45,12 +45,13 @@ impl Bodies {
                 (Proposal::Message(proposal), lzhuf::compress(body, self.framing())?)
             }
             Self::B2 => {
+                let proposal::Message { msg_type, from, to, bid, .. } = proposal;
                 let em = b2::Em {
-                    mid: proposal.bid.as_ref().map_or_else(String::new, ToString::to_string),
-                    date: b2_date(created),
-                    msg_type: proposal.msg_type,
-                    from: proposal.from.to_string(),
-                    to: proposal.to.to_string(),
+                    mid: bid.clone(),
+                    date: created,
+                    msg_type,
+                    from,
+                    to,
                     subject: title.to_owned(),
                     mbo: String::new(),
                     body: body.to_vec(),
@@ -58,11 +59,8 @@ impl Bodies {
                 }
                 .encode();
                 let wire = lzhuf::compress(&em, Framing::B1)?;
-                let proposal = Proposal::Encapsulated {
-                    bid: proposal.bid,
-                    size: em.len(),
-                    compressed_size: wire.len(),
-                };
+                let proposal =
+                    Proposal::Encapsulated { bid, size: em.len(), compressed_size: wire.len() };
                 (proposal, wire)
             }
         })
@@ -80,10 +78,10 @@ impl Bodies {
                 let em = b2::Em::parse(&em)?;
                 Ok(Delivery {
                     msg_type: em.msg_type,
-                    from: em.from.into(),
-                    to: em.to.into(),
+                    from: em.from,
+                    to: em.to,
                     at_bbs: None,
-                    bid: crate::types::message::Bid::new(&em.mid),
+                    bid: em.mid,
                     subject: em.subject,
                     body: Bytes::from(em.body),
                     attachments: em
@@ -107,28 +105,5 @@ impl Bodies {
                 })
             }
         }
-    }
-}
-
-fn b2_date(at: Timestamp) -> String {
-    crate::types::time::utc(at, "%Y/%m/%d %H:%M")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn b2_date_known_timestamp() {
-        let dt = Timestamp::from_second(1_700_000_000).unwrap();
-        let date = b2_date(dt);
-        assert_eq!(date, "2023/11/14 22:13");
-    }
-
-    #[test]
-    fn b2_date_epoch() {
-        let dt = Timestamp::from_second(86400).unwrap();
-        let date = b2_date(dt);
-        assert_eq!(date, "1970/01/02 00:00");
     }
 }

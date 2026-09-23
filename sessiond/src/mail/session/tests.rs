@@ -473,8 +473,8 @@ fn b2_receive_decompress_and_extract() {
 
     // Build a B2 EM container, compress it, then binary-frame it.
     let em_container = b2::Em {
-        mid: "BID_RX".into(),
-        date: "2024/01/15 14:30".into(),
+        mid: message::Bid::new("BID_RX"),
+        date: Timestamp::from_second(1_700_000_000).unwrap(),
         msg_type: message::Type::Personal,
         from: "W1AW".into(),
         to: "N7LEM".into(),
