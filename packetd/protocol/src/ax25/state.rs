@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use super::{ControlField, Final, Frame, Modulus, Poll, Seq, SupervisoryKind, UnnumberedKind};
 use crate::station;
+use bitflags::bitflags;
 use bytes::Bytes;
 
 // ---------------------------------------------------------------------------
@@ -615,68 +616,17 @@ pub struct AwaitingRelease {
     pub(crate) retry_count: u8,
 }
 
-/// Flow control sub-state within Connected.
-///
-/// Determines frame generation behavior: which directions can
-/// send data and what supervisory responses are produced.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FlowState {
-    /// Normal operation — both directions open.
-    Ready,
-    /// Our receiver is full, we sent RNR.  We owe the peer an RR
-    /// when space opens (via `take_rx_data`).
-    RxBusy,
-    /// Peer sent us RNR — we cannot transmit I-frames.
-    TxBusy,
-    /// Both directions blocked.
-    BothBusy,
-}
-
-impl FlowState {
-    /// True if we have sent RNR (our receiver is busy).
-    pub(crate) fn rx_busy(self) -> bool {
-        matches!(self, Self::RxBusy | Self::BothBusy)
-    }
-
-    /// True if the peer has sent RNR (we cannot transmit).
-    pub(crate) fn tx_busy(self) -> bool {
-        matches!(self, Self::TxBusy | Self::BothBusy)
-    }
-
-    /// Transition: we sent RNR (receiver full).
-    pub(crate) fn set_rx_busy(self) -> Self {
-        match self {
-            Self::Ready => Self::RxBusy,
-            Self::TxBusy => Self::BothBusy,
-            other => other, // already rx-busy
-        }
-    }
-
-    /// Transition: we cleared RNR (space opened, sending RR).
-    pub(crate) fn clear_rx_busy(self) -> Self {
-        match self {
-            Self::RxBusy => Self::Ready,
-            Self::BothBusy => Self::TxBusy,
-            other => other, // already not rx-busy
-        }
-    }
-
-    /// Transition: peer sent RNR.
-    pub(crate) fn set_tx_busy(self) -> Self {
-        match self {
-            Self::Ready => Self::TxBusy,
-            Self::RxBusy => Self::BothBusy,
-            other => other, // already tx-busy
-        }
-    }
-
-    /// Transition: peer sent RR (cleared their busy).
-    pub(crate) fn clear_tx_busy(self) -> Self {
-        match self {
-            Self::TxBusy => Self::Ready,
-            Self::BothBusy => Self::RxBusy,
-            other => other, // already not tx-busy
-        }
+bitflags! {
+    /// Which directions RNR holds: ours, when our receiver is full and
+    /// we said so and owe an RR when room opens, and the peer's, when
+    /// it said so and we send no I-frames.  Two independent flags, as
+    /// the model has them (ax25_connected).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub(crate) struct Busy: u8 {
+        /// Our receiver is full: we sent RNR.
+        const RX = 0b01;
+        /// The peer's receiver is full: it sent RNR.
+        const TX = 0b10;
     }
 }
 
@@ -747,7 +697,7 @@ pub struct Connected {
     /// Reject recovery mode.
     pub(crate) reject_mode: RejectMode,
     /// Flow control sub-state.
-    pub(crate) flow: FlowState,
+    pub(crate) flow: Busy,
     /// The peer is owed N(R) for what the session has taken.  T2 sends
     /// it, unless a frame with N(R) goes out first.
     pub(crate) ack_pending: bool,
@@ -787,7 +737,7 @@ impl Connected {
         Self {
             windows: Box::new(Windows::new(window_size, modulus)),
             reject_mode,
-            flow: FlowState::Ready,
+            flow: Busy::empty(),
             ack_pending: false,
             reject_exception: false,
             retry_count: 0,
@@ -834,7 +784,7 @@ impl Connected {
     /// Transition to RxBusy: our receiver is full, send RNR.  RNR
     /// names N(R), so nothing is owed after it.
     fn enter_rx_busy(&mut self, ctx: &LinkContext) -> Effects {
-        self.flow = self.flow.set_rx_busy();
+        self.flow.insert(Busy::RX);
         self.windows
             .tx
             .push(response_s(ctx, SupervisoryKind::Rnr, self.windows.rx.vr()));
@@ -847,12 +797,12 @@ impl Connected {
 
     /// Transition: peer sent RNR — we cannot transmit.
     fn enter_tx_busy(&mut self) {
-        self.flow = self.flow.set_tx_busy();
+        self.flow.insert(Busy::TX);
     }
 
     /// Transition: peer sent RR or REJ — we can transmit again.
     fn exit_tx_busy(&mut self) {
-        self.flow = self.flow.clear_tx_busy();
+        self.flow.remove(Busy::TX);
     }
 
     /// The PID of the next deliverable frame, if there is one, so the
@@ -874,8 +824,8 @@ impl Connected {
     pub fn take_rx_data(&mut self, ctx: &LinkContext) -> Option<(super::Pid, Bytes, Effects)> {
         let (pid, data) = self.windows.rx.take_next()?;
 
-        let transmit = if self.flow.rx_busy() && !self.windows.rx.is_full() {
-            self.flow = self.flow.clear_rx_busy();
+        let transmit = if self.flow.contains(Busy::RX) && !self.windows.rx.is_full() {
+            self.flow.remove(Busy::RX);
             self.windows
                 .tx
                 .push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
@@ -1030,7 +980,7 @@ impl Connected {
         // would use, and its XID only asks whether the far end agrees
         // about the modulus, so waiting would cost a round trip on
         // every inbound link, and a T1 where the far end does no XID.
-        if self.flow.tx_busy() {
+        if self.flow.contains(Busy::TX) {
             return Err(data);
         }
         let was_idle = self.windows.tx.outstanding() == 0;
@@ -1102,7 +1052,7 @@ impl Connected {
     /// response with F set at V(R).  It says what any owed
     /// acknowledgment would have, so none is owed.
     fn answer_poll(&mut self, ctx: &LinkContext) {
-        let kind = if self.flow.rx_busy() {
+        let kind = if self.flow.contains(Busy::RX) {
             SupervisoryKind::Rnr
         } else {
             SupervisoryKind::Rr
@@ -1602,7 +1552,7 @@ impl TimerRecovery {
     pub(crate) fn on_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self> {
         if self.inner.retry_count >= ctx.params.max_retries {
             // Distinguish T (no response) from U (extended peer busy).
-            let code = if self.inner.flow.tx_busy() {
+            let code = if self.inner.flow.contains(Busy::TX) {
                 ErrorCode::U
             } else {
                 ErrorCode::T

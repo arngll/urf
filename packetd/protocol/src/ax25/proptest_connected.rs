@@ -13,7 +13,7 @@ use proptest::prelude::*;
 
 use super::frame::{ControlField, Frame, Modulus, Path, PollFinal, Seq, SupervisoryKind};
 use super::state::{
-    Connected, Disconnected, LinkContext, NegotiatedParams, RejectMode, Retry, TimerRecovery,
+    Busy, Connected, Disconnected, LinkContext, NegotiatedParams, RejectMode, Retry, TimerRecovery,
     WindowSize,
 };
 use super::{Final, Pid, Poll};
@@ -224,7 +224,7 @@ fn recv_window_bounded(conn: &Connected, extent: usize) {
 
 /// TLA+ RxBusyOnlyWhenFull: IsRxBusy(flow_state) => RecvWindowFull
 fn rx_busy_only_when_full(conn: &Connected) {
-    if conn.flow.rx_busy() {
+    if conn.flow.contains(Busy::RX) {
         assert!(
             conn.windows.rx.is_full(),
             "RxBusyOnlyWhenFull: flow is rx-busy but window not full"
@@ -355,7 +355,7 @@ proptest! {
         );
         let _ = conn.on_s_frame(&ctx, &rnr);
         check_all_invariants(&conn, &ctx);
-        assert!(conn.flow.tx_busy(), "RNR should set TxBusy");
+        assert!(conn.flow.contains(Busy::TX), "RNR should set TxBusy");
 
         // SendData while TxBusy should be rejected.
         for _ in 0..post_send {
@@ -370,7 +370,7 @@ proptest! {
         );
         let _ = conn.on_s_frame(&ctx, &rr);
         check_all_invariants(&conn, &ctx);
-        assert!(!conn.flow.tx_busy(), "RR should clear TxBusy");
+        assert!(!conn.flow.contains(Busy::TX), "RR should clear TxBusy");
     }
 
     /// BothBusy: receive window full + peer RNR simultaneously.
@@ -391,7 +391,7 @@ proptest! {
 
         // RxBusy is reactive: triggered by the next frame failing to insert.
         apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::PeerIFrame);
-        assert!(conn.flow.rx_busy(), "should be rx-busy after failed insert into full window");
+        assert!(conn.flow.contains(Busy::RX), "should be rx-busy after failed insert into full window");
 
         // Peer sends RNR → BothBusy.
         let rnr = Frame::response_s(
@@ -400,14 +400,14 @@ proptest! {
         );
         let _ = conn.on_s_frame(&ctx, &rnr);
         check_all_invariants(&conn, &ctx);
-        assert!(conn.flow.rx_busy(), "should still be rx-busy");
-        assert!(conn.flow.tx_busy(), "should be tx-busy after RNR");
+        assert!(conn.flow.contains(Busy::RX), "should still be rx-busy");
+        assert!(conn.flow.contains(Busy::TX), "should be tx-busy after RNR");
 
         // Consume frames — BothBusy should transition to TxBusy, not Ready.
         for _ in 0..drain_count {
             let _ = conn.take_rx_data(&ctx);
             check_all_invariants(&conn, &ctx);
-            assert!(conn.flow.tx_busy(),
+            assert!(conn.flow.contains(Busy::TX),
                 "TxBusy must persist through take_rx_data — only RR clears it");
         }
     }
@@ -845,7 +845,7 @@ proptest! {
             let (recovered, _) = tr.on_final_response(&ctx, &frame);
             check_all_invariants(&recovered, &ctx);
             if is_rnr {
-                assert!(recovered.flow.tx_busy(), "RNR must set TxBusy");
+                assert!(recovered.flow.contains(Busy::TX), "RNR must set TxBusy");
             }
         }
     }
@@ -907,8 +907,8 @@ proptest! {
         assert_eq!(conn.windows.rx.read().value(), 0);
         assert_eq!(conn.va().value(), 0);
         assert_eq!(conn.windows.tx.outstanding() as usize, 0);
-        assert!(!conn.flow.rx_busy());
-        assert!(!conn.flow.tx_busy());
+        assert!(!conn.flow.contains(Busy::RX));
+        assert!(!conn.flow.contains(Busy::TX));
 
         // Continue with more events.
         for event in &post_events {

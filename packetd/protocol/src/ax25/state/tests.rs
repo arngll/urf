@@ -79,7 +79,7 @@ fn a_poll_is_answered_at_once_with_rr_final_at_vr() {
 fn a_poll_while_our_receiver_is_busy_is_answered_with_rnr_final() {
     let ctx = test_ctx();
     let mut conn = default_connected();
-    conn.flow = conn.flow.set_rx_busy();
+    conn.flow.insert(Busy::RX);
 
     let _effects = conn.on_s_frame(&ctx, &poll(&ctx, 0));
     assert_eq!(
@@ -307,8 +307,8 @@ fn connected_initial_sequences_are_zero() {
 #[test]
 fn connected_initial_flags_are_clear() {
     let conn = default_connected();
-    assert!(!conn.flow.tx_busy());
-    assert!(!conn.flow.rx_busy());
+    assert!(!conn.flow.contains(Busy::TX));
+    assert!(!conn.flow.contains(Busy::RX));
     assert!(!conn.ack_pending);
     assert!(!conn.reject_exception);
     assert!(!conn.srej_enabled());
@@ -1673,7 +1673,7 @@ fn recv_window_full_sends_rnr() {
             2
         ]
     );
-    assert!(conn.flow.rx_busy());
+    assert!(conn.flow.contains(Busy::RX));
 }
 
 #[test]
@@ -1696,7 +1696,10 @@ fn a_frame_the_window_holds_is_acknowledged_before_the_session_reads_it() {
         }),
         "both are ours, and N(R) says so"
     );
-    assert!(!conn.flow.rx_busy(), "two of four slots is not busy");
+    assert!(
+        !conn.flow.contains(Busy::RX),
+        "two of four slots is not busy"
+    );
 
     // The session reads them at its own pace, and that changes
     // nothing on the wire: they were acknowledged when they came.
@@ -1726,7 +1729,7 @@ fn a_window_the_session_has_not_emptied_says_so_with_rnr() {
         }),
         "four received, four acknowledged, and no room for a fifth"
     );
-    assert!(conn.flow.rx_busy());
+    assert!(conn.flow.contains(Busy::RX));
 
     // The session takes one: there is room again, and the peer is
     // told with an RR at the same N(R).
@@ -1739,7 +1742,7 @@ fn a_window_the_session_has_not_emptied_says_so_with_rnr() {
             poll_final: PollFinal::Final(Final::NotFinal),
         })
     );
-    assert!(!conn.flow.rx_busy());
+    assert!(!conn.flow.contains(Busy::RX));
 }
 
 /// Window=4 (Mod8 default, = modulus/2): the is_full() guard must
@@ -1775,7 +1778,7 @@ fn recv_window_full_at_modulus_half_sends_rnr() {
             .map(|f| f.control)
             .collect::<std::vec::Vec<_>>()
     );
-    assert!(conn.flow.rx_busy());
+    assert!(conn.flow.contains(Busy::RX));
 }
 
 /// Above-window frame when window is NOT full: distance >= window_size
@@ -1813,7 +1816,10 @@ fn recv_window_above_window_not_full_sends_rej() {
         "expected REJ for above-window frame, got {:?}",
         frame.control
     );
-    assert!(!conn.flow.rx_busy(), "above-window should not enter RxBusy");
+    assert!(
+        !conn.flow.contains(Busy::RX),
+        "above-window should not enter RxBusy"
+    );
     assert!(conn.reject_exception, "reject_exception should be set");
     // Error P: N(S) out of window.
     assert_eq!(
@@ -1877,7 +1883,7 @@ fn take_rx_data_clears_rx_busy_and_sends_rr() {
 
     // Trigger RxBusy by receiving a 4th frame.
     let _ = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
-    assert!(conn.flow.rx_busy());
+    assert!(conn.flow.contains(Busy::RX));
 
     // Drain the RNRs the busy condition pushed.
     let _ = conn.take_frames();
@@ -1885,8 +1891,8 @@ fn take_rx_data_clears_rx_busy_and_sends_rr() {
     // Consume one frame — clears RxBusy, produces RR.
     let (_pid, data, effects) = conn.take_rx_data(&ctx).expect("data available");
     assert_eq!(&data[..], b"a");
-    assert!(!conn.flow.rx_busy());
-    assert_eq!(conn.flow, FlowState::Ready);
+    assert!(!conn.flow.contains(Busy::RX));
+    assert_eq!(conn.flow, Busy::empty());
 
     // The RR names the three we have, which is what it named
     // before: what changed is that there is room again.
@@ -2129,7 +2135,7 @@ fn connected_rnr_sets_tx_busy() {
     let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"a"));
     let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rnr, 1, false));
 
-    assert!(conn.flow.tx_busy());
+    assert!(conn.flow.contains(Busy::TX));
     // Can't send while peer is busy.
     assert!(
         conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"b"))
@@ -2504,7 +2510,7 @@ fn timer_recovery_t1_expired_peer_busy_gives_error_u() {
     let mut conn = default_connected();
     conn.retry_count = ctx.params.max_retries;
     // Set TxBusy to simulate extended peer busy.
-    conn.flow = super::FlowState::TxBusy;
+    conn.flow = super::Busy::TX;
     let tr = TimerRecovery { inner: conn };
     let result = tr.on_t1_expired(&ctx);
 
@@ -2655,7 +2661,10 @@ fn timer_recovery_rnr_final_sets_tx_busy() {
 
     let (connected, effects) = tr.on_final_response(&ctx, &rnr_final);
     assert_eq!(connected.va().value(), 1);
-    assert!(connected.flow.tx_busy(), "tx_busy must be set after RNR");
+    assert!(
+        connected.flow.contains(Busy::TX),
+        "tx_busy must be set after RNR"
+    );
     // Fully acked, so T1 stopped + T3 started.
     assert_eq!(
         effects.timers,
