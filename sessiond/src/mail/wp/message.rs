@@ -41,7 +41,6 @@ pub(crate) fn parse_date_yymmdd(s: &str) -> Option<Timestamp> {
     Some(day.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp())
 }
 
-/// Clean a WP field value — "?" maps to empty string.
 pub(crate) fn parse_wp_message(body: &str) -> Vec<WpUpdateEntry> {
     body.lines().filter_map(|line| parse_line(line.trim())).collect()
 }
@@ -85,6 +84,7 @@ fn station(said: &str) -> Option<(station::Callsign, wp::Type)> {
     Some((wp::callsign(call)?, wp_type))
 }
 
+/// Clean a WP field value — "?" maps to empty string.
 fn stated(said: &str) -> String {
     match said {
         "?" => String::new(),

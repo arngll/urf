@@ -65,14 +65,16 @@ impl Handle {
         self.db.call(move |conn| do_update(conn, &heard))
     }
 
-    /// Load all entries for a specific port, most recently heard first.
+    /// Load the newest `keep` entries for a specific port, most recently
+    /// heard first.
     pub fn entries_for_port(&self, port: &str) -> Result<Vec<mheard::Entry>, StoreError> {
         let port = port.to_owned();
         let keep = self.keep;
         self.db.call(move |conn| do_entries_for_port(conn, &port, keep))
     }
 
-    /// Load all entries across all ports, most recently heard first.
+    /// Load the newest `keep` entries across all ports, most recently
+    /// heard first.
     pub(crate) fn all_entries(&self) -> Result<Vec<mheard::Entry>, StoreError> {
         let keep = self.keep;
         self.db.call(move |conn| do_all_entries(conn, keep))
@@ -133,7 +135,6 @@ fn do_update(conn: &Connection, heard: &mheard::Heard) -> Result<(), StoreError>
     Ok(())
 }
 
-/// A column that does not hold what its name says.
 /// Parse a mode character into an `mheard::Mode`.
 fn parse_mode(s: &str) -> rusqlite::Result<mheard::Mode> {
     let mut input = s;

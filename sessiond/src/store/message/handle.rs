@@ -314,7 +314,6 @@ impl Handle {
         self.db.call(do_message_count)
     }
 
-    /// Return all message headers (owned).
     pub(crate) fn bulletins_since(
         &self,
         id: message::Id,
@@ -340,6 +339,7 @@ impl Handle {
         })
     }
 
+    /// Return all message headers (owned).
     pub(crate) fn all_headers(&self) -> Result<Vec<message::Header>, StoreError> {
         self.db.call(do_all_headers)
     }

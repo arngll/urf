@@ -358,7 +358,8 @@ pub(crate) struct Header {
     /// Destination BBS (hierarchical, e.g. "NOAM").
     #[serde(with = "blank_or")]
     pub at: Option<At>,
-    /// Bulletin ID for dup detection (empty for personal).
+    /// Bulletin ID for dup detection; a message has one once it is
+    /// proposed to a partner.
     #[serde(with = "blank_or")]
     pub bid: Option<Bid>,
     pub subject: String,
