@@ -15,7 +15,7 @@ use winnow::token::take;
 use crate::types::config::{Credentials, Security, SmtpAccount};
 
 /// SMTP client states.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum State {
     WaitGreeting,
     WaitEhlo,
@@ -72,129 +72,70 @@ impl Client {
     ///
     /// Returns actions for the caller to execute (send data or close).
     pub(crate) fn process_line(&mut self, line: &str) -> Vec<Action> {
-        let code_num = parse_reply_code(line);
-
-        match &self.state {
-            State::WaitGreeting => {
-                if code_num == 220 {
-                    self.state = State::WaitEhlo;
-                    vec![self.ehlo()]
-                } else {
-                    self.state = State::Error(format!("Bad greeting: {line}"));
-                    vec![Action::Close]
-                }
+        let code = parse_reply_code(line);
+        // Multi-line responses have '-' after the code; wait for final line
+        let continued = line.len() > 3 && line.as_bytes()[3] == b'-';
+        let starttls_next = self.smtp.security == Security::StartTls && !self.secured;
+        match (self.state.clone(), code) {
+            (State::WaitGreeting, 220) => self.advance(State::WaitEhlo, vec![self.ehlo()]),
+            (State::WaitStartTls, 220) => {
+                self.secured = true;
+                self.advance(State::WaitEhlo, vec![Action::StartTls, self.ehlo()])
             }
-
-            State::WaitStartTls => {
-                if code_num == 220 {
-                    self.secured = true;
-                    self.state = State::WaitEhlo;
-                    vec![Action::StartTls, self.ehlo()]
-                } else {
-                    self.state = State::Error(format!("STARTTLS refused: {line}"));
-                    vec![Action::Close]
-                }
+            (State::WaitEhlo, 250) if continued => Vec::new(),
+            (State::WaitEhlo, 250) if starttls_next => {
+                self.advance(State::WaitStartTls, vec![Action::Send("STARTTLS\r\n".into())])
             }
-
-            State::WaitEhlo => {
-                if code_num == 250 {
-                    // Multi-line responses have '-' after the code; wait for final line
-                    if line.len() > 3 && line.as_bytes()[3] == b'-' {
-                        return Vec::new();
-                    }
-                    if self.smtp.security == Security::StartTls && !self.secured {
-                        self.state = State::WaitStartTls;
-                        return vec![Action::Send("STARTTLS\r\n".into())];
-                    }
-                    if self.smtp.auth_needed {
-                        self.state = State::WaitAuthUser;
-                        vec![Action::Send("AUTH LOGIN\r\n".into())]
-                    } else {
-                        self.send_mail_from()
-                    }
-                } else {
-                    self.state = State::Error(format!("EHLO rejected: {line}"));
-                    vec![Action::Close]
-                }
+            (State::WaitEhlo, 250) if self.smtp.auth_needed => {
+                self.advance(State::WaitAuthUser, vec![Action::Send("AUTH LOGIN\r\n".into())])
             }
-
-            State::WaitAuthUser => {
-                if code_num == 334 {
-                    use base64::Engine;
-                    let user_b64 = base64::engine::general_purpose::STANDARD
-                        .encode(self.account.name.as_bytes());
-                    self.state = State::WaitAuthPass;
-                    vec![Action::Send(format!("{user_b64}\r\n"))]
-                } else {
-                    self.state = State::Error(format!("AUTH rejected: {line}"));
-                    vec![Action::Close]
-                }
+            (State::WaitEhlo, 250) => self.send_mail_from(),
+            (State::WaitAuthUser, 334) => {
+                let user = base64(&self.account.name);
+                self.advance(State::WaitAuthPass, vec![Action::Send(format!("{user}\r\n"))])
             }
-
-            State::WaitAuthPass => {
-                if code_num == 334 {
-                    use base64::Engine;
-                    let pass_b64 = base64::engine::general_purpose::STANDARD
-                        .encode(self.account.password.as_bytes());
-                    self.state = State::WaitMailFrom;
-                    vec![Action::Send(format!("{pass_b64}\r\n"))]
-                } else if code_num == 235 {
-                    // Auth succeeded directly after username
-                    self.send_mail_from()
-                } else {
-                    self.state = State::Error(format!("AUTH PASS rejected: {line}"));
-                    vec![Action::Close]
-                }
+            (State::WaitAuthPass, 334) => {
+                let pass = base64(&self.account.password);
+                self.advance(State::WaitMailFrom, vec![Action::Send(format!("{pass}\r\n"))])
             }
-
-            State::WaitMailFrom => {
-                if code_num == 235 {
-                    // Auth succeeded, now send MAIL FROM
-                    self.send_mail_from()
-                } else if code_num == 250 {
-                    // MAIL FROM accepted, send RCPT TO
-                    let to = &self.email.to;
-                    self.state = State::WaitRcptTo;
-                    vec![Action::Send(format!("RCPT TO:<{to}>\r\n"))]
-                } else {
-                    self.state = State::Error(format!("MAIL FROM rejected: {line}"));
-                    vec![Action::Close]
-                }
+            (State::WaitAuthPass | State::WaitMailFrom, 235) => self.send_mail_from(),
+            (State::WaitMailFrom, 250) => {
+                let to = &self.email.to;
+                let rcpt = format!("RCPT TO:<{to}>\r\n");
+                self.advance(State::WaitRcptTo, vec![Action::Send(rcpt)])
             }
-
-            State::WaitRcptTo => {
-                if code_num == 250 {
-                    self.state = State::WaitData;
-                    vec![Action::Send("DATA\r\n".into())]
-                } else {
-                    self.state = State::Error(format!("RCPT TO rejected: {line}"));
-                    vec![Action::Close]
-                }
+            (State::WaitRcptTo, 250) => {
+                self.advance(State::WaitData, vec![Action::Send("DATA\r\n".into())])
             }
-
-            State::WaitData => {
-                if code_num == 354 {
-                    let stuffed = self.build_message_body();
-                    self.state = State::WaitBodyAck;
-                    vec![Action::Send(stuffed)]
-                } else {
-                    self.state = State::Error(format!("DATA rejected: {line}"));
-                    vec![Action::Close]
-                }
+            (State::WaitData, 354) => {
+                let stuffed = self.build_message_body();
+                self.advance(State::WaitBodyAck, vec![Action::Send(stuffed)])
             }
-
-            State::WaitBodyAck => {
-                if code_num == 250 {
-                    self.state = State::Done;
-                    vec![Action::Send("QUIT\r\n".into()), Action::Close]
-                } else {
-                    self.state = State::Error(format!("Message rejected: {line}"));
-                    vec![Action::Close]
-                }
+            (State::WaitBodyAck, 250) => {
+                self.advance(State::Done, vec![Action::Send("QUIT\r\n".into()), Action::Close])
             }
-
-            State::Done | State::Error(_) => Vec::new(),
+            (State::Done | State::Error(_), _) => Vec::new(),
+            (state, _) => {
+                let what = match state {
+                    State::WaitGreeting => "Bad greeting",
+                    State::WaitStartTls => "STARTTLS refused",
+                    State::WaitEhlo => "EHLO rejected",
+                    State::WaitAuthUser => "AUTH rejected",
+                    State::WaitAuthPass => "AUTH PASS rejected",
+                    State::WaitMailFrom => "MAIL FROM rejected",
+                    State::WaitRcptTo => "RCPT TO rejected",
+                    State::WaitData => "DATA rejected",
+                    State::WaitBodyAck => "Message rejected",
+                    State::Done | State::Error(_) => return Vec::new(),
+                };
+                self.advance(State::Error(format!("{what}: {line}")), vec![Action::Close])
+            }
         }
+    }
+
+    fn advance(&mut self, next: State, actions: Vec<Action>) -> Vec<Action> {
+        self.state = next;
+        actions
     }
 
     fn ehlo(&self) -> Action {
@@ -229,6 +170,11 @@ impl Client {
 }
 
 /// Parse the 3-digit reply code from an SMTP response line.
+fn base64(text: &str) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(text.as_bytes())
+}
+
 fn parse_reply_code(line: &str) -> u16 {
     let mut input = line;
     take(3usize).and_then(dec_uint::<_, u16, ContextError>).parse_next(&mut input).unwrap_or(0)
