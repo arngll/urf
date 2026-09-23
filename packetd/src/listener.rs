@@ -218,26 +218,23 @@ impl Incoming {
 /// the taking side because that is where the waiting happens; the
 /// switch, on its threads, only ever offers without waiting.
 #[derive(Clone)]
-pub(crate) struct Calls(Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<Incoming>>>);
+pub(crate) struct Calls(async_channel::Receiver<Incoming>);
 
 impl Calls {
     /// Wait for the next call.  `None` once the listener is gone.
     pub(crate) async fn take(&self) -> Option<Incoming> {
-        self.0.lock().await.recv().await
+        self.0.recv().await.ok()
     }
 
     /// How many calls are waiting.
-    ///
-    /// Zero while an `Accept` holds the queue, which is when it is
-    /// empty: a waiting `Accept` takes a call as it arrives.
     pub(crate) fn waiting(&self) -> usize {
-        self.0.try_lock().map_or(0, |calls| calls.len())
+        self.0.len()
     }
 
     /// The next call, if one is waiting.
     #[cfg(test)]
     pub(crate) fn try_take(&self) -> Option<Incoming> {
-        self.0.try_lock().ok()?.try_recv().ok()
+        self.0.try_recv().ok()
     }
 }
 
@@ -311,7 +308,7 @@ struct Registered {
     /// they would sit connected to nobody.
     backlog: NonZeroUsize,
     /// Calls waiting to be taken.
-    waiting: tokio::sync::mpsc::Sender<Incoming>,
+    waiting: async_channel::Sender<Incoming>,
 }
 
 /// A listener as `Status` reports it.
@@ -349,7 +346,7 @@ impl Listeners {
         backlog: NonZeroUsize,
     ) -> (Id, Calls) {
         let id = Id(self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-        let (waiting, calls) = tokio::sync::mpsc::channel(backlog.get());
+        let (waiting, calls) = async_channel::bounded(backlog.get());
         let mut table = self
             .registered
             .write()
@@ -364,7 +361,7 @@ impl Listeners {
                 waiting,
             },
         );
-        (id, Calls(Arc::new(tokio::sync::Mutex::new(calls))))
+        (id, Calls(calls))
     }
 
     /// What a listener answers, for `Status`; `None` once it is gone.
@@ -471,8 +468,8 @@ impl Listeners {
                 Ok(()) => return Ok(()),
                 // A full backlog is this listener refusing; another
                 // listener may still want it.
-                Err(tokio::sync::mpsc::error::TrySendError::Full(returned))
-                | Err(tokio::sync::mpsc::error::TrySendError::Closed(returned)) => {
+                Err(async_channel::TrySendError::Full(returned))
+                | Err(async_channel::TrySendError::Closed(returned)) => {
                     call = returned;
                 }
             }
@@ -566,6 +563,29 @@ mod tests {
         assert!(listeners.answers(id("NJ7P"), port::num(1)));
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
         assert_eq!(calls.try_take().map(|c| key_of(&c).1), Some(id("NJ7P")));
+    }
+
+    #[test]
+    fn calls_waiting_are_counted_even_while_an_accept_waits_for_one() {
+        use std::future::Future;
+        let listeners = Listeners::new();
+        let (_id, calls) = listeners.register(
+            Kind::Ax25,
+            Address::Station(id("NJ7P")),
+            Ports::Every,
+            backlog(4),
+        );
+        let mut pending = std::pin::pin!(calls.take());
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(pending.as_mut().poll(&mut cx).is_pending());
+        assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
+        assert_eq!(
+            calls.waiting(),
+            1,
+            "an accept waiting takes nothing from the count"
+        );
+        assert!(pending.as_mut().poll(&mut cx).is_ready());
+        assert_eq!(calls.waiting(), 0);
     }
 
     fn circuit_to(dialled: &str, by_inp3: bool) -> Incoming {
