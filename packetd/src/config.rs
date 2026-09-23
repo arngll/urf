@@ -682,63 +682,53 @@ fn opt_int(doc: &kdl::KdlDocument, field: &str) -> Option<i128> {
         .and_then(kdl::KdlValue::as_integer)
 }
 
-/// Convert an i128 to a bounded u8.
-/// A NET/ROM quality: 1 to 255.
-fn to_quality(value: i128, parent: &str, field: &'static str) -> Result<Quality, ConfigError> {
-    u8::try_from(value)
-        .ok()
-        .and_then(Quality::new)
-        .ok_or(ConfigError::OutOfRange {
-            node: parent.to_owned(),
-            field,
-            value,
-            range: "1..=255",
-        })
-}
-
-fn to_u8(value: i128, parent: &str, field: &'static str) -> Result<u8, ConfigError> {
-    u8::try_from(value).map_err(|_| ConfigError::OutOfRange {
+/// `value` as what `convert` makes of it, or the field's out-of-range
+/// error naming `range`: every bounded number the file holds is read
+/// through here.
+fn bounded<T>(
+    value: i128,
+    parent: &str,
+    field: &'static str,
+    range: &'static str,
+    convert: impl FnOnce(i128) -> Option<T>,
+) -> Result<T, ConfigError> {
+    convert(value).ok_or(ConfigError::OutOfRange {
         node: parent.to_owned(),
         field,
         value,
-        range: "0..=255",
+        range,
     })
 }
 
-/// Convert an i128 to a u16 that is not zero.
+/// A NET/ROM quality: 1 to 255.
+fn to_quality(value: i128, parent: &str, field: &'static str) -> Result<Quality, ConfigError> {
+    bounded(value, parent, field, "1..=255", |v| {
+        u8::try_from(v).ok().and_then(Quality::new)
+    })
+}
+
+fn to_u8(value: i128, parent: &str, field: &'static str) -> Result<u8, ConfigError> {
+    bounded(value, parent, field, "0..=255", |v| u8::try_from(v).ok())
+}
+
+/// A u16 that is not zero.
 fn to_nonzero_u16(
     value: i128,
     parent: &str,
     field: &'static str,
 ) -> Result<NonZeroU16, ConfigError> {
-    u16::try_from(value)
-        .ok()
-        .and_then(NonZeroU16::new)
-        .ok_or(ConfigError::OutOfRange {
-            node: parent.to_owned(),
-            field,
-            value,
-            range: "1..=65535",
-        })
-}
-
-/// Convert an i128 to a bounded u16.
-fn to_u16(value: i128, parent: &str, field: &'static str) -> Result<u16, ConfigError> {
-    u16::try_from(value).map_err(|_| ConfigError::OutOfRange {
-        node: parent.to_owned(),
-        field,
-        value,
-        range: "0..=65535",
+    bounded(value, parent, field, "1..=65535", |v| {
+        u16::try_from(v).ok().and_then(NonZeroU16::new)
     })
 }
 
-/// Convert an i128 to a bounded usize.
+fn to_u16(value: i128, parent: &str, field: &'static str) -> Result<u16, ConfigError> {
+    bounded(value, parent, field, "0..=65535", |v| u16::try_from(v).ok())
+}
+
 fn to_usize(value: i128, parent: &str, field: &'static str) -> Result<usize, ConfigError> {
-    usize::try_from(value).map_err(|_| ConfigError::OutOfRange {
-        node: parent.to_owned(),
-        field,
-        value,
-        range: "0..=usize::MAX",
+    bounded(value, parent, field, "0..=usize::MAX", |v| {
+        usize::try_from(v).ok()
     })
 }
 
@@ -3891,5 +3881,43 @@ mod name_tests {
         assert_eq!(channel.to_string(), "2m");
         assert_eq!(&*channel, "2m");
         assert_eq!(channel.shared(), std::sync::Arc::from("2m"));
+    }
+
+    #[test]
+    fn a_bounded_value_out_of_its_range_names_the_field_and_the_range() {
+        let out = |field, value, range| {
+            ConfigError::OutOfRange {
+                node: "port".to_owned(),
+                field,
+                value,
+                range,
+            }
+            .to_string()
+        };
+        fn said<T>(result: Result<T, ConfigError>) -> Result<T, String> {
+            result.map_err(|e| e.to_string())
+        }
+        assert_eq!(
+            said(to_quality(0, "port", "quality")),
+            Err(out("quality", 0, "1..=255"))
+        );
+        assert_eq!(said(to_quality(255, "port", "quality")), Ok(Quality::MAX));
+        assert_eq!(
+            said(to_u8(256, "port", "n2")),
+            Err(out("n2", 256, "0..=255"))
+        );
+        assert_eq!(
+            said(to_nonzero_u16(0, "port", "paclen")),
+            Err(out("paclen", 0, "1..=65535"))
+        );
+        assert_eq!(
+            said(to_u16(-1, "port", "t1")),
+            Err(out("t1", -1, "0..=65535"))
+        );
+        assert_eq!(
+            said(to_usize(-1, "port", "depth")),
+            Err(out("depth", -1, "0..=usize::MAX"))
+        );
+        assert_eq!(said(to_usize(7, "port", "depth")), Ok(7));
     }
 }
