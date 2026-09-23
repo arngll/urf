@@ -386,10 +386,10 @@ impl Bbs {
     pub(crate) fn known_by(&self, query: &crate::store::Query) -> Result<Vec<Known>, StoreError> {
         let mut found = std::collections::BTreeMap::new();
         for profile in self.profiles.matching(query)? {
-            found.insert(profile.call.to_ascii_uppercase(), Known::from(profile));
+            found.insert(profile.call.clone(), Known::from(profile));
         }
         for record in self.wp.matching(query)? {
-            found.entry(record.callsign.to_string()).or_insert_with(|| Known::from(record));
+            found.entry(record.callsign.clone()).or_insert_with(|| Known::from(record));
         }
         Ok(found.into_values().collect())
     }
@@ -540,7 +540,7 @@ impl Bbs {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Known {
-    pub call: String,
+    pub call: station::Callsign,
     pub name: String,
     pub homebbs: String,
     pub qth: String,
@@ -557,7 +557,7 @@ pub(crate) enum Source {
 impl From<user::Profile> for Known {
     fn from(profile: user::Profile) -> Self {
         Self {
-            call: profile.call.to_string(),
+            call: profile.call,
             name: profile.name,
             homebbs: profile.homebbs,
             qth: profile.qth,
@@ -570,7 +570,7 @@ impl From<user::Profile> for Known {
 impl From<wp::Record> for Known {
     fn from(record: wp::Record) -> Self {
         Self {
-            call: record.callsign.into(),
+            call: record.callsign,
             name: record.name,
             homebbs: record.first_homebbs,
             qth: record.first_qth,

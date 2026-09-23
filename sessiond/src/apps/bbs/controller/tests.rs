@@ -649,7 +649,9 @@ async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
         },
     );
 
-    let calls = |found: Vec<Known>| -> Vec<String> { found.into_iter().map(|k| k.call).collect() };
+    let calls = |found: Vec<Known>| -> Vec<String> {
+        found.into_iter().map(|k| k.call.to_string()).collect()
+    };
     assert_eq!(
         bbs.wp.lookup(&station::Callsign::new("K1ABC").unwrap()).unwrap().unwrap().first_zip,
         "06111"
@@ -705,7 +707,7 @@ async fn the_directory_answers_from_profiles_before_the_white_pages() {
 
     let found = bbs.known_by(&Query::HomeBbs("KZ2X".into())).unwrap();
     assert_eq!(found.len(), 1, "the station said so itself: {found:?}");
-    assert_eq!(found[0].call, "K1ABC");
+    assert_eq!(found[0].call.as_str(), "K1ABC");
     assert_eq!(found[0].name, "Dan");
     assert_eq!(found[0].source, Source::Profile);
 }

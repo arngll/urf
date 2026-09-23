@@ -100,7 +100,7 @@ impl Deref for Callsign {
 
 impl fmt::Display for Callsign {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.pad(&self.0)
     }
 }
 
@@ -285,6 +285,11 @@ impl<'de> serde::Deserialize<'de> for Id {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_callsign_fills_the_column_it_is_written_in() {
+        assert_eq!(format!("{:<10}|", Callsign::new("N7LEM").unwrap()), "N7LEM     |");
+    }
 
     // ── Callsign tests ──────────────────────────────────────────
 
