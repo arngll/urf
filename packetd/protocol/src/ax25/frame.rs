@@ -15,7 +15,13 @@ use bitfield_struct::bitfield;
 
 use bytes::Bytes;
 
+use winnow::combinator::peek;
+use winnow::error::{FromExternalError, ParserError};
+use winnow::prelude::*;
+use winnow::{binary, token};
+
 use crate::station::{self, WireId};
+use crate::wire::{self, Input};
 
 // ---------------------------------------------------------------------------
 // ControlDecodeError
@@ -686,33 +692,24 @@ impl Path {
         }
     }
 
-    /// Parse the address field: destination, source, digipeaters.  A
-    /// frame that ends inside them is too short at `whole`, its
-    /// length.
-    fn parse(input: &mut &[u8], whole: usize) -> Result<Self, Error> {
-        // Destination address (extension bit must be clear — more addresses follow).
-        let (dst, dst_ext) = parse_address(input, whole)?;
+    /// The address field: destination, source, digipeaters until the
+    /// extension bit.  A chain that ends inside a digipeater is
+    /// unterminated; a frame that ends inside the first two addresses
+    /// is too short at its length.
+    fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
+        let (dst, dst_ext) = WireId::parser::<Error>(input)?;
         if dst_ext {
-            return Err(Error::TooShort(whole));
+            return Err(Error::TooShort(wire::whole(input)));
         }
-
-        // Source address.
-        let (src, src_ext) = parse_address(input, whole)?;
-
-        // Digipeater chain: read until extension bit is set.
+        let (src, mut last) = WireId::parser::<Error>(input)?;
         let mut digipeaters = Vec::new();
-        if !src_ext {
-            loop {
-                let (digi, ext) = parse_address(input, whole).map_err(|e| match e {
-                    // Running out of input during digipeater chain = unterminated.
-                    Error::TooShort(_) => Error::UnterminatedAddressChain,
-                    other => other,
-                })?;
-                digipeaters.push(digi);
-                if ext {
-                    break;
-                }
-            }
+        while !last {
+            let (digi, ext) = WireId::parser::<Error>(input).map_err(|e| match e {
+                Error::TooShort(_) => Error::UnterminatedAddressChain,
+                other => other,
+            })?;
+            digipeaters.push(digi);
+            last = ext;
         }
         Ok(Self {
             dst,
@@ -1065,46 +1062,49 @@ impl Frame {
 // Parsing
 // ---------------------------------------------------------------------------
 
-/// The next byte of `input`, taken from it; `whole` is the length of
-/// the frame that turned out too short.
-fn next_byte(input: &mut &[u8], whole: usize) -> Result<u8, Error> {
-    let (&byte, rest) = input.split_first().ok_or(Error::TooShort(whole))?;
-    *input = rest;
-    Ok(byte)
+impl<'a> ParserError<Input<'a>> for Error {
+    type Inner = Self;
+
+    /// Reached only when a byte of the frame is wanted and none is
+    /// left: the frame is this long.
+    fn from_input(input: &Input<'a>) -> Self {
+        Self::TooShort(wire::whole(input))
+    }
+
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
+    }
 }
 
-/// Parse a 7-byte AX.25 address subfield, returning (WireId, extension_bit).
-fn parse_address(input: &mut &[u8], whole: usize) -> Result<(WireId, bool), Error> {
-    let (bytes, rest) = input
-        .split_first_chunk::<7>()
-        .ok_or(Error::TooShort(whole))?;
-    *input = rest;
-    WireId::decode(bytes).map_err(Error::Address)
+impl<'a> FromExternalError<Input<'a>, station::DecodeError> for Error {
+    fn from_external_error(_: &Input<'a>, error: station::DecodeError) -> Self {
+        Self::Address(error)
+    }
 }
 
-/// Parse what follows the addresses: control field, PID, info.
-fn parse_body(
-    input: &mut &[u8],
+/// The control field: one byte for a U frame under either modulus,
+/// one or two for an I or S frame as `modulus` says.
+fn control(
+    input: &mut Input<'_>,
     cr: CommandResponse,
     modulus: Modulus,
-    whole: usize,
-) -> Result<(ControlField, Option<Pid>, Bytes), Error> {
-    // Control field: U-frames are always 1 byte; I/S depend on modulus.
-    let first = next_byte(input, whole)?;
-    let control = if first & 0x03 == 0x03 {
-        // U-frame: always 1 byte.
-        ControlField::decode_mod8(first, cr)?
-    } else {
-        match modulus {
-            Modulus::Mod8 => ControlField::decode_mod8(first, cr)?,
-            Modulus::Mod128 => {
-                let second = next_byte(input, whole)?;
-                ControlField::decode_mod128([first, second], cr)?
-            }
-        }
-    };
+) -> Result<ControlField, Error> {
+    let first = binary::u8::<_, Error>.parse_next(input)?;
+    if first & 0x03 == 0x03 || modulus == Modulus::Mod8 {
+        return Ok(ControlField::decode_mod8(first, cr)?);
+    }
+    let second = binary::u8::<_, Error>.parse_next(input)?;
+    Ok(ControlField::decode_mod128([first, second], cr)?)
+}
 
-    // PID: present for I-frames and UI frames.
+/// What follows the addresses: the control field, the PID an I or UI
+/// frame carries, and the information.
+fn body(
+    input: &mut Input<'_>,
+    cr: CommandResponse,
+    modulus: Modulus,
+) -> Result<(ControlField, Option<Pid>, Bytes), Error> {
+    let control = control(input, cr, modulus)?;
     let has_pid = matches!(
         control,
         ControlField::I { .. }
@@ -1114,15 +1114,11 @@ fn parse_body(
             }
     );
     let pid = if has_pid && !input.is_empty() {
-        Some(Pid::from_byte(next_byte(input, whole)?))
+        Some(Pid::from_byte(binary::u8::<_, Error>.parse_next(input)?))
     } else {
         None
     };
-
-    // Remaining bytes are the info field.
-    let info = Bytes::copy_from_slice(input);
-    *input = &[];
-
+    let info = Bytes::copy_from_slice(token::rest::<_, Error>.parse_next(input)?);
     Ok((control, pid, info))
 }
 
@@ -1152,22 +1148,25 @@ impl Addressed {
     /// byte, a bad address, and a U-frame of a kind this crate does
     /// not know.  Telling AX.25 from ARNGLL rests on this.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
-        // Minimum: 14 address bytes + 1 control byte.
-        if bytes.len() < 15 {
-            return Err(Error::TooShort(bytes.len()));
+        Self::parser(&mut Input::new(bytes))
+    }
+
+    /// The addresses, then the rest as it came.
+    fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
+        // Two addresses and a control byte, before any is read: less
+        // is too short, not a bad address.
+        if input.len() < 15 {
+            return Err(Error::TooShort(wire::whole(input)));
         }
-        let mut input = bytes;
-        let path = Path::parse(&mut input, bytes.len())?;
-        if input.is_empty() {
-            return Err(Error::TooShort(bytes.len()));
-        }
+        let path = Path::parser(input)?;
+        let first = peek(binary::u8::<_, Error>).parse_next(input)?;
+        let rest = token::rest::<_, Error>.parse_next(input)?;
         let addressed = Self {
             path,
-            rest: Bytes::copy_from_slice(input),
+            rest: Bytes::copy_from_slice(rest),
         };
-        if input[0] & 0x03 == 0x03 {
-            ControlField::decode_mod8(input[0], addressed.command_response())
-                .map_err(Error::Control)?;
+        if first & 0x03 == 0x03 {
+            ControlField::decode_mod8(first, addressed.command_response())?;
         }
         Ok(addressed)
     }
@@ -1249,8 +1248,7 @@ impl Addressed {
     /// Read the rest under the link's modulus, giving the whole frame.
     pub fn into_frame(self, modulus: Modulus) -> Result<Frame, Error> {
         let cr = self.command_response();
-        let mut input: &[u8] = &self.rest;
-        let (control, pid, info) = parse_body(&mut input, cr, modulus, self.rest.len())?;
+        let (control, pid, info) = body(&mut Input::new(&self.rest), cr, modulus)?;
         Ok(Frame {
             path: self.path,
             control,
@@ -2768,5 +2766,24 @@ mod tests {
             Addressed::parse(&unknown_u),
             Err(Error::Control(ControlDecodeError::UnknownUFrame(0xFF)))
         ));
+    }
+
+    #[test]
+    fn a_frame_that_ends_with_its_addresses_is_too_short_at_its_length() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&[0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0]);
+        bytes.extend_from_slice(&[0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x60]);
+        bytes.extend_from_slice(&[0x9C, 0x6E, 0x9E, 0x9E, 0x40, 0x40, 0xE2]);
+        bytes.extend_from_slice(&[0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0x65]);
+        assert_eq!(Addressed::parse(&bytes), Err(Error::TooShort(28)));
+        assert_eq!(
+            Addressed::parse(&bytes[..25]),
+            Err(Error::UnterminatedAddressChain)
+        );
+        bytes.push(0x3F);
+        assert_eq!(
+            Addressed::parse(&bytes).unwrap().rest,
+            Bytes::from_static(&[0x3F])
+        );
     }
 }

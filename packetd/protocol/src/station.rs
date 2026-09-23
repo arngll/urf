@@ -13,9 +13,9 @@ use std::fmt;
 use bit_field::BitField;
 use bitfield_struct::bitfield;
 
+use winnow::ascii;
 use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
-use winnow::{ascii, binary};
 
 use crate::callsign::{self, Callsign};
 use crate::wire::{self, Input};
@@ -170,11 +170,9 @@ impl fmt::Display for Id {
 pub(crate) fn subfield<'a, E: wire::Error<'a, DecodeError>>(
     input: &mut Input<'a>,
 ) -> Result<(Callsign, SsidByte), E> {
-    let start = wire::at(input);
+    let bytes: [u8; 7] = wire::array(input)?;
     let mut call = [0u8; 6];
-    for slot in &mut call {
-        let byte_index = wire::at(input) - start;
-        let raw = binary::u8.parse_next(input)?;
+    for (byte_index, (slot, &raw)) in call.iter_mut().zip(&bytes).enumerate() {
         let ch = raw.get_bits(1..8);
         if !matches!(ch, b'A'..=b'Z' | b'0'..=b'9' | b' ') {
             let error = DecodeError::InvalidChar { byte_index, raw };
@@ -182,12 +180,11 @@ pub(crate) fn subfield<'a, E: wire::Error<'a, DecodeError>>(
         }
         *slot = if ch == b' ' { 0 } else { ch };
     }
-    let ssid = binary::u8.map(SsidByte::from_bits).parse_next(input)?;
     if call[0] == 0 {
         let error = DecodeError::Callsign(callsign::Error::Empty);
         return Err(E::from_external_error(input, error));
     }
-    Ok((Callsign(call), ssid))
+    Ok((Callsign(call), SsidByte::from_bits(bytes[6])))
 }
 
 // ---------------------------------------------------------------------------
