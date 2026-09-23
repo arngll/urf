@@ -159,96 +159,27 @@ fn main() -> anyhow::Result<()> {
 
     let modem_specs = modem_adapter::specs(&config);
     let mut modem = modem_adapter::start(runtime.handle(), &modem_specs)?;
-
     let node_id = protocol::station::Id::from(config.node.callsign);
-
-    // Build Mac per port.  The port owns the Mac (MAC sublayer between
-    // PHY and upper layers); the switch holds a shared reference.
-    let mut port_state: BTreeMap<
-        String,
-        (
-            port::Id,
-            Arc<port::Mac>,
-            crossbeam_channel::Receiver<bytes::Bytes>,
-        ),
-    > = BTreeMap::new();
-    for (name, port_cfg) in config.ports.iter() {
-        let port_id = port_cfg.number;
-        let (tx, rx) = crossbeam_channel::bounded(128);
-        let mac = Arc::new(
-            port::Mac::from_config(
-                port_cfg,
-                node_id,
-                config.node.hamaddr,
-                config.peers.clone(),
-                tx,
-            )
-            .map_err(|e| anyhow::anyhow!("port {name}: {e}"))?,
-        );
-        port_state.insert(name.clone(), (port_id, mac, rx));
-    }
+    let ports = ports_of(&config, &mut modem, node_id)?;
 
     // Management channel for switch commands (NewLink, LinkDown).
     // Bounded to prevent unbounded memory growth under load.
-    // Derive the switch's port map from port_state (single source of truth).
     const MGMT_CHANNEL_CAPACITY: usize = 1024;
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::bounded(MGMT_CHANNEL_CAPACITY);
-    let switch_ports: BTreeMap<port::Id, Arc<port::Mac>> = port_state
-        .values()
-        .map(|(id, mac, _)| (*id, Arc::clone(mac)))
-        .collect();
     // NET/ROM: every link sends the router what it taps, so the tap is
     // given to the switch before any link is built.
     let (netrom_tap_tx, netrom_tap_rx) = crossbeam_channel::bounded(1024);
     let (rose_tap_tx, rose_tap_rx) = crossbeam_channel::bounded(1024);
-    let switch = switch::Handle::with_max_links(
-        Arc::new(switch_ports),
+    let switch = switch_over(
+        &config,
+        &ports,
         node_id,
         mgmt_tx,
-        config.node.max_links,
-    )
-    .with_taps(switch::Taps {
-        netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
-        rose: config.rose.as_ref().map(|_| rose_tap_tx),
-    });
-    let switch = switch.with_rose_neighbors(config.rose.iter().flat_map(|rose| {
-        rose.routes
-            .iter()
-            .map(|route| protocol::netrom::routing::Via {
-                id: route.neighbor,
-                port: route.port,
-            })
-    }));
-    let router = match &config.netrom {
-        Some(netrom) => {
-            let ports = config
-                .ports
-                .values()
-                .map(|p| (p.number, p.netrom.clone()))
-                .collect();
-            Some(router::start(router::Setup {
-                switch: switch.clone(),
-                node: netrom.callsign.unwrap_or(node_id),
-                alias: config.node.alias,
-                config: netrom.clone(),
-                ports,
-                tap: netrom_tap_rx,
-            })?)
-        }
-        None => None,
-    };
-    let rose = match &config.rose {
-        Some(rose_config) => Some(rose::start(rose::Setup {
-            switch: switch.clone(),
-            address: rose_config.address,
-            node: node_id,
-            routes: rose_config.routes(),
-            params: rose_config.params,
-            max_calls: rose_config.max_calls,
-            tap: rose_tap_rx,
-        })?),
-        None => None,
-    };
+        netrom_tap_tx,
+        rose_tap_tx,
+    );
+    let router = router_of(&config, &switch, node_id, netrom_tap_rx)?;
+    let rose = rose_of(&config, &switch, node_id, rose_tap_rx)?;
 
     // Serve the session interface.  Started before the ports, so a
     // daemon that is already waiting can register its listeners before
@@ -274,38 +205,190 @@ fn main() -> anyhow::Result<()> {
     let mgmt_thread = std::thread::Builder::new()
         .name("switch-mgmt".into())
         .spawn(move || switch::run_management(mgmt_rx, mgmt_switch))?;
+    let threads = spawn_ports(ports, &switch, &shutdown)?;
+    info!("all port threads started, waiting for shutdown");
 
-    // Spawn a thread per port.  Each thread takes ownership of its
-    // PortHandle (the crossbeam Receiver is not Clone).
-    let mut threads = Vec::new();
-    for (name, port_handle) in modem.ports.drain() {
+    let had_panic = wind_down(threads, router, rose, switch, mgmt_thread);
+
+    // The links are down, so nothing is left blocked on one of them;
+    // the runtime has only the modem client and the session server to
+    // stop, and a second is more than they need.
+    drop(modem);
+    runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+
+    if had_panic {
+        std::process::exit(1);
+    }
+
+    Ok(())
+}
+
+/// One port as configured, as the modem serves it, and as the switch
+/// sees it: built once, so nothing is looked up by name again.
+struct PortSetup<'a> {
+    name: String,
+    config: &'a config::PortConfig,
+    id: port::Id,
+    mac: Arc<port::Mac>,
+    rx: crossbeam_channel::Receiver<bytes::Bytes>,
+    handle: modem_adapter::PortHandle,
+}
+
+/// Build the Mac per port the modem serves.  The port owns the Mac
+/// (MAC sublayer between PHY and upper layers); the switch holds a
+/// shared reference.
+fn ports_of<'a>(
+    config: &'a config::Config,
+    modem: &mut modem_adapter::ModemHandle,
+    node_id: protocol::station::Id,
+) -> anyhow::Result<Vec<PortSetup<'a>>> {
+    let mut ports = Vec::new();
+    for (name, handle) in modem.ports.drain() {
         let port_config = config
             .ports
             .get(&name)
-            .expect("modem port missing from config");
-        let (port_id, mac, port_rx) = port_state
-            .remove(&name)
-            .expect("port state missing for port");
+            .ok_or_else(|| anyhow::anyhow!("modem port {name} is not configured"))?;
+        let (tx, rx) = crossbeam_channel::bounded(128);
+        let mac = port::Mac::from_config(
+            port_config,
+            node_id,
+            config.node.hamaddr,
+            config.peers.clone(),
+            tx,
+        )
+        .map_err(|e| anyhow::anyhow!("port {name}: {e}"))?;
+        ports.push(PortSetup {
+            name,
+            config: port_config,
+            id: port_config.number,
+            mac: Arc::new(mac),
+            rx,
+            handle,
+        });
+    }
+    ports.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(ports)
+}
+
+/// The switch over these ports, with the taps the configured layers
+/// take and the ROSE neighbors it must know.
+fn switch_over(
+    config: &config::Config,
+    ports: &[PortSetup<'_>],
+    node_id: protocol::station::Id,
+    mgmt_tx: crossbeam_channel::Sender<switch::Command>,
+    netrom_tap_tx: crossbeam_channel::Sender<switch::Tapped>,
+    rose_tap_tx: crossbeam_channel::Sender<switch::Tapped>,
+) -> switch::Handle {
+    let switch_ports: BTreeMap<port::Id, Arc<port::Mac>> =
+        ports.iter().map(|p| (p.id, Arc::clone(&p.mac))).collect();
+    switch::Handle::with_max_links(
+        Arc::new(switch_ports),
+        node_id,
+        mgmt_tx,
+        config.node.max_links,
+    )
+    .with_taps(switch::Taps {
+        netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
+        rose: config.rose.as_ref().map(|_| rose_tap_tx),
+    })
+    .with_rose_neighbors(config.rose.iter().flat_map(|rose| {
+        rose.routes
+            .iter()
+            .map(|route| protocol::netrom::routing::Via {
+                id: route.neighbor,
+                port: route.port,
+            })
+    }))
+}
+
+type Layer<H> = Option<(H, std::thread::JoinHandle<()>)>;
+
+fn router_of(
+    config: &config::Config,
+    switch: &switch::Handle,
+    node_id: protocol::station::Id,
+    tap: crossbeam_channel::Receiver<switch::Tapped>,
+) -> anyhow::Result<Layer<router::Handle>> {
+    let Some(netrom) = &config.netrom else {
+        return Ok(None);
+    };
+    let ports = config
+        .ports
+        .values()
+        .map(|p| (p.number, p.netrom.clone()))
+        .collect();
+    Ok(Some(router::start(router::Setup {
+        switch: switch.clone(),
+        node: netrom.callsign.unwrap_or(node_id),
+        alias: config.node.alias,
+        config: netrom.clone(),
+        ports,
+        tap,
+    })?))
+}
+
+fn rose_of(
+    config: &config::Config,
+    switch: &switch::Handle,
+    node_id: protocol::station::Id,
+    tap: crossbeam_channel::Receiver<switch::Tapped>,
+) -> anyhow::Result<Layer<rose::Handle>> {
+    let Some(rose_config) = &config.rose else {
+        return Ok(None);
+    };
+    Ok(Some(rose::start(rose::Setup {
+        switch: switch.clone(),
+        address: rose_config.address,
+        node: node_id,
+        routes: rose_config.routes(),
+        params: rose_config.params,
+        max_calls: rose_config.max_calls,
+        tap,
+    })?))
+}
+
+/// A thread per port.  Each thread takes ownership of its PortHandle
+/// (the crossbeam Receiver is not Clone).
+fn spawn_ports(
+    ports: Vec<PortSetup<'_>>,
+    switch: &switch::Handle,
+    shutdown: &Arc<AtomicBool>,
+) -> anyhow::Result<Vec<std::thread::JoinHandle<()>>> {
+    let mut threads = Vec::new();
+    for PortSetup {
+        name,
+        config,
+        id,
+        mac,
+        rx,
+        handle,
+    } in ports
+    {
         let switch_port = port::SwitchPort {
             switch: switch.clone(),
-            port_rx,
+            port_rx: rx,
         };
-        let mut port_thread = port::Port::new(
-            port_id,
-            mac,
-            port_config,
-            port_handle,
-            Arc::clone(&shutdown),
-            switch_port,
-        );
+        let mut port_thread =
+            port::Port::new(id, mac, config, handle, Arc::clone(shutdown), switch_port);
         let thread = std::thread::Builder::new()
             .name(format!("port-{name}"))
             .spawn(move || port_thread.run())?;
         threads.push(thread);
     }
+    Ok(threads)
+}
 
-    info!("all port threads started, waiting for shutdown");
-
+/// Wait for the port threads, then take the layers and the switch
+/// down in the order their links require.  True when any thread
+/// panicked.
+fn wind_down(
+    threads: Vec<std::thread::JoinHandle<()>>,
+    router: Layer<router::Handle>,
+    rose: Layer<rose::Handle>,
+    switch: switch::Handle,
+    mgmt_thread: std::thread::JoinHandle<()>,
+) -> bool {
     // Port threads exit when modem channels disconnect or shutdown signal fires.
     let mut had_panic = false;
     for t in threads {
@@ -331,16 +414,5 @@ fn main() -> anyhow::Result<()> {
     drop(switch);
     had_panic |= !joined("management", mgmt_thread);
     info!("management thread exited");
-
-    // The links are down, so nothing is left blocked on one of them;
-    // the runtime has only the modem client and the session server to
-    // stop, and a second is more than they need.
-    drop(modem);
-    runtime.shutdown_timeout(std::time::Duration::from_secs(1));
-
-    if had_panic {
-        std::process::exit(1);
-    }
-
-    Ok(())
+    had_panic
 }
