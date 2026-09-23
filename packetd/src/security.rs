@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::num::NonZeroU32;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -325,17 +325,14 @@ fn is_beacon_request(info: &FrameInfo, payload: &[u8]) -> bool {
 /// Store `reservation` in `file`, whole or not at all, before this
 /// returns: written beside it, synced, and renamed over it.
 fn reserve(file: &Path, reservation: u32) -> io::Result<()> {
-    let mut partial = file.as_os_str().to_owned();
-    partial.push(".new");
-    let partial = PathBuf::from(partial);
-    let mut out = File::create(&partial)?;
-    writeln!(out, "{reservation}")?;
-    out.sync_all()?;
-    fs::rename(&partial, file)?;
     let dir = match file.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
     };
+    let mut partial = tempfile::NamedTempFile::new_in(dir)?;
+    writeln!(partial, "{reservation}")?;
+    partial.as_file().sync_all()?;
+    partial.persist(file).map_err(|e| e.error)?;
     File::open(dir)?.sync_all()
 }
 
