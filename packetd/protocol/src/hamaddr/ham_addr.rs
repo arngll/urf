@@ -13,7 +13,6 @@ use winnow::combinator::{eof, repeat, terminated};
 use winnow::error::ParserError;
 use winnow::prelude::*;
 
-use crate::callsign::Callsign;
 use crate::hamaddr::ham_char::{Chunk, HamChar};
 use crate::wire::{self, Input};
 
@@ -252,22 +251,6 @@ impl HamAddr {
     }
 }
 
-/// Infallible conversion: every `Callsign` character (A–Z, 0–9) is valid ARNCE.
-impl From<&Callsign> for HamAddr {
-    fn from(call: &Callsign) -> Self {
-        let mut chars = [HamChar::NUL; 12];
-        for (i, &b) in call.as_bytes().iter().enumerate() {
-            // Safety: Callsign invariant guarantees A–Z, 0–9 only,
-            // which are all valid ARNCE characters.
-            chars[i] = match HamChar::from_ascii(b) {
-                Some(hc) => hc,
-                None => unreachable!("Callsign byte is not valid ARNCE"),
-            };
-        }
-        Self::from_ham_chars(&chars)
-    }
-}
-
 /// Display as trimmed hex with dashes: `5CAC-70F8`.
 impl fmt::Display for HamAddr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -295,6 +278,7 @@ impl fmt::Debug for HamAddr {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::callsign::Callsign;
 
     // --- Spec test vectors ---
 
@@ -399,7 +383,7 @@ mod tests {
     #[test]
     fn encode_n6drc() {
         let call = Callsign::try_from("N6DRC").unwrap();
-        let addr = HamAddr::from(&call);
+        let addr = HamAddr::try_from_callsign(&call.to_string()).unwrap();
         assert_eq!(addr.chunks(), [0x5CAC, 0x70F8, 0, 0]);
         assert_eq!(addr.to_string(), "5CAC-70F8");
         assert_eq!(addr.len(), 4);
@@ -409,7 +393,7 @@ mod tests {
     #[test]
     fn encode_d9k() {
         let call = Callsign::try_from("D9K").unwrap();
-        let addr = HamAddr::from(&call);
+        let addr = HamAddr::try_from_callsign(&call.to_string()).unwrap();
         assert_eq!(addr.chunks(), [0x1EAB, 0, 0, 0]);
         assert_eq!(addr.to_string(), "1EAB");
         assert_eq!(addr.len(), 2);
@@ -419,7 +403,7 @@ mod tests {
     #[test]
     fn encode_na1ss() {
         let call = Callsign::try_from("NA1SS").unwrap();
-        let addr = HamAddr::from(&call);
+        let addr = HamAddr::try_from_callsign(&call.to_string()).unwrap();
         assert_eq!(addr.chunks(), [0x57C4, 0x79B8, 0, 0]);
         assert_eq!(addr.to_string(), "57C4-79B8");
     }
@@ -428,7 +412,7 @@ mod tests {
     #[test]
     fn encode_kj6qoh() {
         let call = Callsign::try_from("KJ6QOH").unwrap();
-        let addr = HamAddr::from(&call);
+        let addr = HamAddr::try_from_callsign(&call.to_string()).unwrap();
         assert_eq!(addr.chunks(), [0x4671, 0x6CA0, 0, 0]);
         assert_eq!(addr.to_string(), "4671-6CA0");
     }
