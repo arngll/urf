@@ -2,7 +2,8 @@
     clippy::cast_lossless,
     clippy::manual_let_else,
     clippy::map_unwrap_or,
-    clippy::single_match_else
+    clippy::single_match_else,
+    clippy::unused_self
 )]
 // SPDX-License-Identifier: MIT
 

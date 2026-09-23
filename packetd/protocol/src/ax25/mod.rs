@@ -9,6 +9,10 @@ pub mod frame;
 pub mod link;
 pub(crate) mod recv_window;
 pub mod segment;
+// A transition consumes the state it leaves and may read nothing of
+// it; that receiver is the point, so the lint that would drop it does
+// not apply to the machine.
+#[allow(clippy::unused_self)]
 pub mod state;
 pub mod timer;
 pub(crate) mod tx_window;

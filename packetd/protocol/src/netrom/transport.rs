@@ -631,11 +631,11 @@ impl Circuit {
                 State::Connected { remote, .. } | State::AwaitingAccept { remote, .. },
                 Opcode::DisconnectRequest,
             ) => {
-                self.send_disconnect_ack(&mut effects, remote);
+                Self::send_disconnect_ack(&mut effects, remote);
                 self.close(&mut effects, Closed::Peer);
             }
             (State::AwaitingDisconnectAck { remote }, Opcode::DisconnectRequest) => {
-                self.send_disconnect_ack(&mut effects, remote);
+                Self::send_disconnect_ack(&mut effects, remote);
                 self.close(&mut effects, Closed::Local);
             }
             (State::AwaitingDisconnectAck { .. }, Opcode::DisconnectAck) => {
@@ -666,7 +666,7 @@ impl Circuit {
                     self.close(&mut effects, Closed::Timeout);
                     return effects;
                 }
-                self.send_disconnect_request(&mut effects, remote);
+                Self::send_disconnect_request(&mut effects, remote);
                 self.start_t1(&mut effects);
             }
             State::Connected { remote, .. } => {
@@ -675,7 +675,7 @@ impl Circuit {
                 // for ever.
                 self.peer_choked = false;
                 if self.retries > self.params.n2 {
-                    self.send_disconnect_request(&mut effects, remote);
+                    Self::send_disconnect_request(&mut effects, remote);
                     self.close(&mut effects, Closed::Timeout);
                     return effects;
                 }
@@ -727,7 +727,7 @@ impl Circuit {
         self.state = State::AwaitingDisconnectAck { remote };
         self.retries = 0;
         self.stop_t2(effects);
-        self.send_disconnect_request(effects, remote);
+        Self::send_disconnect_request(effects, remote);
         self.restart_t1(effects, self.rto());
     }
 
@@ -824,12 +824,12 @@ impl Circuit {
         effects.send(header, Bytes::copy_from_slice(&info.encode()));
     }
 
-    fn send_disconnect_request(&mut self, effects: &mut Effects, remote: CircuitId) {
+    fn send_disconnect_request(effects: &mut Effects, remote: CircuitId) {
         let header = TransportHeader::new(remote.index, remote.id, 0, 0, Opcode::DisconnectRequest);
         effects.send(header, Bytes::new());
     }
 
-    fn send_disconnect_ack(&mut self, effects: &mut Effects, remote: CircuitId) {
+    fn send_disconnect_ack(effects: &mut Effects, remote: CircuitId) {
         let header = TransportHeader::new(remote.index, remote.id, 0, 0, Opcode::DisconnectAck);
         effects.send(header, Bytes::new());
     }

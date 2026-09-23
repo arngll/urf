@@ -295,7 +295,6 @@ impl Inner {
     /// What a listener at `address` asks to be advertised as: each
     /// alias at its quality, reaching the station listened on.
     fn advertisements(
-        &self,
         address: Address,
         wanted: &[usession::Advertisement],
     ) -> Result<Vec<(station::Id, Alias, Quality)>, Status> {
@@ -575,12 +574,12 @@ impl Service {
             }
             usession::listen_request::Listen::Netrom(netrom) => {
                 let address = station_or_any(netrom.station.as_ref())?;
-                advertise = self.advertisements(address, &netrom.advertise)?;
+                advertise = Inner::advertisements(address, &netrom.advertise)?;
                 (Kind::Netrom, address, Ports::Every)
             }
             usession::listen_request::Listen::Inp3(inp3) => {
                 let address = station_or_any(inp3.station.as_ref())?;
-                advertise = self.advertisements(address, &inp3.advertise)?;
+                advertise = Inner::advertisements(address, &inp3.advertise)?;
                 (Kind::Inp3, address, Ports::Every)
             }
             usession::listen_request::Listen::Rose(rose) => {

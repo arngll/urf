@@ -1213,7 +1213,7 @@ impl Handle {
         // here, before any listener is told of a call and before a
         // thread is built to refuse it.  The rule is the link's; the
         // switch only asks it early.
-        if asks_for_v22(frame) && !self.link_params_for(mac, key).version.speaks_v22() {
+        if asks_for_v22(frame) && !Self::link_params_for(mac, key).version.speaks_v22() {
             tracing::debug!(
                 port = %mac.name(), remote = %key.0, local = %key.1,
                 "SABME from a peer we speak v2.0 to — refusing"
@@ -1296,14 +1296,14 @@ impl Handle {
                 attach: attach_rx,
                 control: control_rx,
             },
-            self.link_params_for(mac, &key),
+            Self::link_params_for(mac, &key),
             Origin::Inbound { via, admitted },
             Served::Nobody,
         );
     }
 
     /// The negotiated parameters a link with `key` starts from.
-    fn link_params_for(&self, mac: &port::Mac, key: &LinkKey) -> LinkParams {
+    fn link_params_for(mac: &port::Mac, key: &LinkKey) -> LinkParams {
         LinkParams {
             params: *mac.default_params(),
             baud_rate: mac.baud_rate(),
@@ -1331,7 +1331,7 @@ impl Handle {
         key: LinkKey,
         frame: protocol::ax25::Addressed,
     ) {
-        let params = self.link_params_for(mac, &key);
+        let params = Self::link_params_for(mac, &key);
         let mut ctx = params.context(&key);
         let frame = match frame.into_frame(ctx.modulus()) {
             Ok(frame) => frame,
@@ -1408,7 +1408,7 @@ impl Handle {
                 attach: attach_rx,
                 control: control_rx,
             },
-            self.link_params_for(mac, &key),
+            Self::link_params_for(mac, &key),
             Origin::Outbound { via },
             serve(attachment),
         );
