@@ -133,6 +133,41 @@ impl<M: Modulo> fmt::Display for Seq<M> {
     }
 }
 
+/// A window: one to `MAX` pieces unacknowledged at once, `MAX` being
+/// the protocol's bound, seven for ROSE and 127 for NET/ROM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Window<const MAX: u8>(NonZeroU8);
+
+impl<const MAX: u8> Window<MAX> {
+    /// The most the protocol allows.
+    pub const MAX: Self = Self(NonZeroU8::new(MAX).expect("a window's bound is at least one"));
+
+    /// A window of `frames`, if that is one to the bound.
+    pub const fn new(frames: u8) -> Option<Self> {
+        match NonZeroU8::new(frames) {
+            Some(frames) if frames.get() <= MAX => Some(Self(frames)),
+            _ => None,
+        }
+    }
+
+    /// How many frames.
+    pub const fn get(self) -> u8 {
+        self.0.get()
+    }
+}
+
+impl<const MAX: u8> From<Window<MAX>> for NonZeroU8 {
+    fn from(window: Window<MAX>) -> Self {
+        window.0
+    }
+}
+
+impl<const MAX: u8> fmt::Display for Window<MAX> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// An acknowledgment that names nothing between V(A) and V(S).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unacknowledgeable;

@@ -39,7 +39,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
-use std::num::{NonZeroU8, NonZeroUsize};
+use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -107,42 +107,9 @@ impl Allocator {
     }
 }
 
-/// A window: 1 to 127 frames unacknowledged at once.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Window(NonZeroU8);
-
-impl Window {
-    /// The most the protocol allows.
-    pub const MAX: Self = Self(NonZeroU8::new(127).unwrap());
-
-    /// A window of `frames`, if that is 1 to 127.
-    pub const fn new(frames: u8) -> Option<Self> {
-        if frames == 0 || frames > 127 {
-            return None;
-        }
-        match NonZeroU8::new(frames) {
-            Some(w) => Some(Self(w)),
-            None => None,
-        }
-    }
-
-    /// The window as a number of frames.
-    pub const fn get(self) -> u8 {
-        self.0.get()
-    }
-}
-
-impl From<Window> for NonZeroU8 {
-    fn from(window: Window) -> Self {
-        window.0
-    }
-}
-
-impl fmt::Display for Window {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
+/// A window: 1 to 127 frames unacknowledged at once, the protocol's
+/// bound.
+pub type Window = crate::seq::Window<127>;
 
 /// How a circuit is run.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -25,7 +25,6 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::num::NonZeroU8;
 use std::time::Duration;
 
 use crate::timers::TimerChange;
@@ -59,32 +58,7 @@ pub struct Params {
 
 /// How many frames a call may have unacknowledged at once: one to
 /// seven, the modulus leaving no room for an eighth.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Window(NonZeroU8);
-
-impl Window {
-    /// Seven, the most the modulus allows.
-    pub const MAX: Self = Self(NonZeroU8::new(MODULUS - 1).unwrap());
-
-    /// `frames` as a window, while it is one to seven.
-    pub const fn new(frames: u8) -> Option<Self> {
-        match NonZeroU8::new(frames) {
-            Some(frames) if frames.get() < MODULUS => Some(Self(frames)),
-            _ => None,
-        }
-    }
-
-    /// How many frames.
-    pub const fn get(self) -> u8 {
-        self.0.get()
-    }
-}
-
-impl From<Window> for NonZeroU8 {
-    fn from(window: Window) -> Self {
-        window.0
-    }
-}
+pub type Window = crate::seq::Window<{ MODULUS - 1 }>;
 
 impl Default for Params {
     fn default() -> Self {
