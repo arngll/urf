@@ -60,6 +60,18 @@ impl SftpSession {
         Self { messages, node_id, operator, handles: HashMap::new(), next_handle: 0 }
     }
 
+    fn header_at(
+        &self,
+        path: &ftp::VPath<'_>,
+        file: &str,
+    ) -> Result<crate::types::message::Header, StatusCode> {
+        ftp::header_at(&self.messages, path, file, self.operator.as_ref()).map_err(|e| match e {
+            ftp::NotServed::NoSuchFile => StatusCode::NoSuchFile,
+            ftp::NotServed::NotYours => StatusCode::PermissionDenied,
+            ftp::NotServed::Store(_) => StatusCode::Failure,
+        })
+    }
+
     fn alloc_handle(&mut self) -> String {
         let h = self.next_handle;
         self.next_handle += 1;
@@ -169,13 +181,9 @@ impl SftpSession {
             | ftp::VPath::Bulletins
             | ftp::VPath::BulletinCategory(_)
             | ftp::VPath::Personal => Ok(Self::dir_attrs()),
-            ftp::VPath::BulletinMessage(_, file) | ftp::VPath::PersonalMessage(file) => {
-                let msg_id = ftp::parse_msg_id(file).ok_or(StatusCode::NoSuchFile)?;
-                let hdr = self
-                    .messages
-                    .get_header(msg_id)
-                    .map_err(|_| StatusCode::Failure)?
-                    .ok_or(StatusCode::NoSuchFile)?;
+            ref
+            path @ (ftp::VPath::BulletinMessage(_, file) | ftp::VPath::PersonalMessage(file)) => {
+                let hdr = self.header_at(path, file)?;
                 Ok(Self::file_attrs(hdr.body_length as u64, hdr.created))
             }
             ftp::VPath::NotFound => Err(StatusCode::NoSuchFile),
@@ -298,18 +306,13 @@ impl russh_sftp::server::Handler for SftpSession {
             return Err(StatusCode::PermissionDenied);
         }
 
-        let file = match ftp::classify_path(Path::new(&filename)) {
-            ftp::VPath::BulletinMessage(_, f) | ftp::VPath::PersonalMessage(f) => f.to_string(),
-            _ => return Err(StatusCode::NoSuchFile),
-        };
-
-        let msg_id = ftp::parse_msg_id(&file).ok_or(StatusCode::NoSuchFile)?;
-        let hdr = self
-            .messages
-            .get_header(msg_id)
-            .map_err(|_| StatusCode::Failure)?
-            .ok_or(StatusCode::NoSuchFile)?;
-        let body = self.messages.read_body(msg_id).map_err(|_| StatusCode::Failure)?;
+        let hdr =
+            match ftp::classify_path(Path::new(&filename)) {
+                ref path @ (ftp::VPath::BulletinMessage(_, file)
+                | ftp::VPath::PersonalMessage(file)) => self.header_at(path, file)?,
+                _ => return Err(StatusCode::NoSuchFile),
+            };
+        let body = self.messages.read_body(hdr.id).map_err(|_| StatusCode::Failure)?;
         let rendered = crate::mail::rfc822::render(&hdr, &body, &self.node_id);
 
         let handle_str = self.alloc_handle();
@@ -426,5 +429,69 @@ mod tests {
         assert_eq!(attrs.size, Some(1024));
         assert_eq!(attrs.permissions, Some(0o100444));
         assert!(attrs.mtime.is_some());
+    }
+    fn seeded() -> (SftpSession, MsgId, MsgId) {
+        use crate::types::message::{Header, Id, Type};
+        let store = message::Handle::open(Path::new(":memory:")).unwrap();
+        let header = |msg_type, from: &str, to: &str| Header {
+            id: Id(0),
+            msg_type,
+            from: from.into(),
+            to: to.into(),
+            subject: "x".into(),
+            created: jiff::Timestamp::UNIX_EPOCH,
+            ..Default::default()
+        };
+        let theirs =
+            store.create_message(header(Type::Personal, "W1AW", "K1ABC"), "their secret").unwrap();
+        let bulletin =
+            store.create_message(header(Type::Bulletin, "W1AW", "WX"), "weather").unwrap();
+        let session = SftpSession::new(
+            store,
+            station::Id::parse("N7LEM").unwrap(),
+            Some(station::Callsign::new("N7LEM").unwrap()),
+        );
+        (session, theirs, bulletin)
+    }
+
+    async fn opened(session: &mut SftpSession, path: &str) -> Result<(), StatusCode> {
+        use russh_sftp::server::Handler;
+        session.open(1, path.to_owned(), OpenFlags::READ, FileAttributes::empty()).await.map(|_| ())
+    }
+
+    async fn stat(session: &mut SftpSession, path: &str) -> Result<(), StatusCode> {
+        use russh_sftp::server::Handler;
+        session.stat(1, path.to_owned()).await.map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn someone_elses_personal_message_is_not_served_under_any_path() {
+        let (mut session, theirs, _) = seeded();
+        for path in [format!("/personal/{theirs}_x.txt"), format!("/bulletins/WX/{theirs}_x.txt")] {
+            assert_eq!(
+                opened(&mut session, &path).await,
+                Err(StatusCode::PermissionDenied),
+                "{path}"
+            );
+            assert_eq!(
+                stat(&mut session, &path).await,
+                Err(StatusCode::PermissionDenied),
+                "{path}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bulletin_is_served_from_its_category_only() {
+        let (mut session, _, bulletin) = seeded();
+        assert_eq!(opened(&mut session, &format!("/bulletins/WX/{bulletin}_x.txt")).await, Ok(()));
+        assert_eq!(
+            opened(&mut session, &format!("/bulletins/DX/{bulletin}_x.txt")).await,
+            Err(StatusCode::PermissionDenied)
+        );
+        assert_eq!(
+            stat(&mut session, &format!("/personal/{bulletin}_x.txt")).await,
+            Err(StatusCode::PermissionDenied)
+        );
     }
 }

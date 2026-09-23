@@ -197,45 +197,57 @@ impl Storage {
         Self { messages, node_id, operator: None, opened }
     }
 
-    fn served(&self, path: &VPath<'_>, hdr: &crate::types::message::Header) -> bool {
-        match path {
-            VPath::BulletinMessage(category, _) => {
-                hdr.msg_type == crate::types::message::Type::Bulletin
-                    && hdr.to.eq_ignore_ascii_case(category)
-            }
-            VPath::PersonalMessage(_) => {
-                self.operator.as_ref().is_some_and(|operator| hdr.readable_by(operator, false))
-            }
-            _ => false,
-        }
-    }
-
     fn header_at(
         &self,
         path: &VPath<'_>,
         file: &str,
     ) -> storage::Result<crate::types::message::Header> {
-        let id = parse_msg_id(file).ok_or_else(|| {
-            storage::Error::new(storage::ErrorKind::PermanentFileNotAvailable, "invalid message ID")
-        })?;
-        let hdr = self
-            .messages
-            .get_header(id)
-            .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?
-            .ok_or_else(|| {
-                storage::Error::new(
-                    storage::ErrorKind::PermanentFileNotAvailable,
-                    "message not found",
-                )
-            })?;
-        if !self.served(path, &hdr) {
-            return Err(storage::Error::new(
-                storage::ErrorKind::PermissionDenied,
-                "not yours to read",
-            ));
-        }
-        Ok(hdr)
+        header_at(&self.messages, path, file, self.operator.as_ref()).map_err(|e| match e {
+            NotServed::NoSuchFile => {
+                storage::Error::new(storage::ErrorKind::PermanentFileNotAvailable, e)
+            }
+            NotServed::NotYours => storage::Error::new(storage::ErrorKind::PermissionDenied, e),
+            NotServed::Store(e) => storage::Error::new(storage::ErrorKind::LocalError, e),
+        })
     }
+}
+
+/// Why a message file is not served at a path.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum NotServed {
+    #[error("no such message")]
+    NoSuchFile,
+    #[error("not yours to read")]
+    NotYours,
+    #[error(transparent)]
+    Store(#[from] crate::store::error::StoreError),
+}
+
+/// The header a message file names, once the path and the operator
+/// are allowed to read it.
+pub(crate) fn header_at(
+    messages: &message::Handle,
+    path: &VPath<'_>,
+    file: &str,
+    operator: Option<&station::Callsign>,
+) -> Result<crate::types::message::Header, NotServed> {
+    let id = parse_msg_id(file).ok_or(NotServed::NoSuchFile)?;
+    let hdr = messages.get_header(id)?.ok_or(NotServed::NoSuchFile)?;
+    let served = match path {
+        VPath::BulletinMessage(category, _) => {
+            hdr.msg_type == crate::types::message::Type::Bulletin
+                && hdr.to.eq_ignore_ascii_case(category)
+        }
+        VPath::PersonalMessage(_) => {
+            hdr.msg_type == crate::types::message::Type::Personal
+                && operator.is_some_and(|operator| hdr.readable_by(operator, false))
+        }
+        _ => false,
+    };
+    if !served {
+        return Err(NotServed::NotYours);
+    }
+    Ok(hdr)
 }
 
 /// Sanitize a subject line for use as a filename component.
