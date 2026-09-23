@@ -1823,21 +1823,25 @@ pub enum Dama {
 /// each variant has a real station behind it.  Negotiating costs an
 /// exchange and asking the wrong station costs a capability, so the
 /// setting is worth having.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, strum::EnumString)]
 pub enum Version {
     /// Unknown: negotiate first, and let the answer decide (default).
     #[default]
+    #[strum(serialize = "auto")]
     Auto,
     /// v2.0 only: SABM at modulo 8, and no XID.  For a TNC that
     /// ignores a SABME or chokes on one.
+    #[strum(serialize = "v20")]
     V20,
     /// A station that takes a SABME but answers no XID: open with
     /// SABME and ask nothing.  Linux `net/ax25` is the case -- it sets
     /// modulo 128 on any SABME it receives (`ax25_in.c`) and has no
     /// XID code at all, so it answers an XID command with DM.  Asking
     /// it to negotiate would cost the modulus it would have given.
+    #[strum(serialize = "v20+")]
     V20Plus,
     /// A station known to negotiate: XID first, then SABME.
+    #[strum(serialize = "v22")]
     V22,
 }
 

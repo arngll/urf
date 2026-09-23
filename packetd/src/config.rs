@@ -1700,20 +1700,14 @@ fn parse_peers(
 
         let mode_str = first_str(entry, &format!("peers {callsign}"), "mode")?;
 
-        let mode = match mode_str {
-            "v20" => Version::V20,
-            "v20+" => Version::V20Plus,
-            "v22" => Version::V22,
-            "auto" => Version::Auto,
-            other => {
-                return Err(ConfigError::InvalidValue {
-                    node: "peers".into(),
-                    field: "mode",
-                    value: other.to_string(),
-                    reason: "expected v20, v20+, v22, or auto".into(),
-                });
-            }
-        };
+        let mode = mode_str
+            .parse::<Version>()
+            .map_err(|_| ConfigError::InvalidValue {
+                node: "peers".into(),
+                field: "mode",
+                value: mode_str.to_string(),
+                reason: "expected v20, v20+, v22, or auto".into(),
+            })?;
 
         peers.insert(id, mode);
     }
