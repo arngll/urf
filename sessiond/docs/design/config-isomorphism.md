@@ -162,6 +162,11 @@ config or fails with a `ConfigError`.
 KDL text → parse → station::Config
 ```
 
+The file is the only source.  What the mail administration pages show
+of partners and housekeeping is a view of the parsed config; changing
+either is an edit to the file and a restart, so no runtime copy can
+drift from what the file says.
+
 `noded` still leaks the parsed config (`Box::leak`) to hand out
 `&'static station::Config`.  Owning it in `main()` and lending
 `&station::Config` borrows for the run is still to do.
