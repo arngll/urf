@@ -878,6 +878,49 @@ fn not_sent(refused: &crate::security::NotSent) -> Status {
 // ---------------------------------------------------------------------------
 
 impl Service {
+    /// The UI frame `ax25` addresses on `port_id`, the port named
+    /// `port`, carrying `payload`.  The source must be an address of
+    /// the port, as a call's must: this station sends as nobody else.
+    fn ui_frame(
+        &self,
+        port_id: port::Id,
+        port: &str,
+        ax25: &usession::Ax25Datagram,
+        payload: &[u8],
+    ) -> Result<Bytes, Status> {
+        let src = station_of(
+            ax25.src
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("no source"))?,
+            "src",
+        )?;
+        if self.switch.identity(src, Some(port_id)).is_none() {
+            return Err(Status::invalid_argument(format!(
+                "{src} is not an address of port {port}"
+            )));
+        }
+        let dst = station_of(
+            ax25.dst
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("no destination"))?,
+            "dst",
+        )?;
+        let via = ax25
+            .via
+            .iter()
+            .map(|s| station_of(s, "via"))
+            .collect::<Result<Vec<_>, _>>()?;
+        // Unset is no layer 3: text, APRS.
+        let pid = match ax25.pid {
+            None => Pid::NoLayer3,
+            Some(byte) => Pid::from_byte(
+                u8::try_from(byte)
+                    .map_err(|_| Status::invalid_argument(format!("PID {byte} is not a byte")))?,
+            ),
+        };
+        Ok(protocol::ax25::Frame::ui(dst, src, &via, pid, payload).encode())
+    }
+
     /// Send an ARNGLL data frame as `info` has it on `mac`'s port,
     /// sealed when the port is secured.  One to a station asks for a
     /// MAC-level acknowledgment and goes again, sealed anew, the port's
@@ -1203,39 +1246,7 @@ impl Sessions for Service {
         };
         let frame: Bytes = match request.addressing {
             Some(usession::send_msg_request::Addressing::Ax25(ax25)) => {
-                let src = station_of(
-                    ax25.src
-                        .as_ref()
-                        .ok_or_else(|| Status::invalid_argument("no source"))?,
-                    "src",
-                )?;
-                // The source must be an address of the port, as a
-                // call's must: this station sends as nobody else.
-                if self.switch.identity(src, Some(port_id)).is_none() {
-                    return Err(Status::invalid_argument(format!(
-                        "{src} is not an address of port {}",
-                        request.port
-                    )));
-                }
-                let dst = station_of(
-                    ax25.dst
-                        .as_ref()
-                        .ok_or_else(|| Status::invalid_argument("no destination"))?,
-                    "dst",
-                )?;
-                let via = ax25
-                    .via
-                    .iter()
-                    .map(|s| station_of(s, "via"))
-                    .collect::<Result<Vec<_>, _>>()?;
-                // Unset is no layer 3: text, APRS.
-                let pid = match ax25.pid {
-                    None => Pid::NoLayer3,
-                    Some(byte) => Pid::from_byte(u8::try_from(byte).map_err(|_| {
-                        Status::invalid_argument(format!("PID {byte} is not a byte"))
-                    })?),
-                };
-                protocol::ax25::Frame::ui(dst, src, &via, pid, &request.payload).encode()
+                self.ui_frame(port_id, &request.port, &ax25, &request.payload)?
             }
             Some(usession::send_msg_request::Addressing::Arngll(arngll)) => {
                 let src = ham_of(arngll.src.as_ref(), "src")?;
