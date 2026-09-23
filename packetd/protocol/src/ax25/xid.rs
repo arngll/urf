@@ -65,8 +65,9 @@ const HDLC_ALWAYS: u32 = HDLC_EXTENDED_ADDRESS | HDLC_TEST | HDLC_FCS16 | HDLC_S
 /// 0x82 0xA8 0x02: extended address and reject in the first octet, the
 /// 16-bit FCS, TEST and modulo 128 in the second, synchronous transmit
 /// in the third.
-fn bits_to_octets(value: u32, octets: usize) -> Vec<u8> {
-    value.to_le_bytes()[..octets].to_vec()
+fn bits_to_octets(value: u32) -> [u8; 3] {
+    let [a, b, c, _] = value.to_le_bytes();
+    [a, b, c]
 }
 
 /// The reverse, and tolerant of the other order.
@@ -79,19 +80,12 @@ fn bits_to_octets(value: u32, octets: usize) -> Vec<u8> {
 /// to make sense of the XID it sends before its SABM.  What decides is
 /// the extended address bit, which figure 4.5 has at one always: it is
 /// in the first octet one way round and the last the other.
-fn octets_to_bits(pv: &[u8]) -> u32 {
-    let forward = pv
-        .iter()
-        .enumerate()
-        .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (8 * i)));
-    if pv.len() < 3 || forward & HDLC_EXTENDED_ADDRESS != 0 {
+fn octets_to_bits([a, b, c]: [u8; 3]) -> u32 {
+    let forward = u32::from_le_bytes([a, b, c, 0]);
+    if forward & HDLC_EXTENDED_ADDRESS != 0 {
         return forward;
     }
-    let reversed = pv
-        .iter()
-        .rev()
-        .enumerate()
-        .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (8 * i)));
+    let reversed = u32::from_le_bytes([c, b, a, 0]);
     if reversed & HDLC_EXTENDED_ADDRESS != 0 {
         reversed
     } else {
@@ -245,7 +239,7 @@ impl XidParams {
     fn set(&mut self, pi: u8, pv: &[u8]) {
         match (pi, pv) {
             (PI_CLASSES, &[lo, hi, ..]) => self.classes = u16::from_le_bytes([lo, hi]),
-            (PI_HDLC_OPTIONS, &[a, b, c, ..]) => self.hdlc_options = octets_to_bits(&[a, b, c]),
+            (PI_HDLC_OPTIONS, &[a, b, c, ..]) => self.hdlc_options = octets_to_bits([a, b, c]),
             (PI_I_FIELD_LENGTH_RX, &[a, b, c, d, ..]) => {
                 let bits = u32::from_be_bytes([a, b, c, d]);
                 self.i_field_length_rx = u16::try_from(bits / 8).unwrap_or(u16::MAX);
@@ -270,7 +264,7 @@ impl XidParams {
 
         // PI 0x03: HDLC Optional Functions (3 bytes).
         params_buf.extend_from_slice(&[PI_HDLC_OPTIONS, 3]);
-        params_buf.extend_from_slice(&bits_to_octets(self.hdlc_options, 3));
+        params_buf.extend_from_slice(&bits_to_octets(self.hdlc_options));
 
         // PI 0x06: I Field Length Receive (in bits).
         params_buf.extend_from_slice(&[PI_I_FIELD_LENGTH_RX, 4]);
