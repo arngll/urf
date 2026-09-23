@@ -214,23 +214,24 @@ impl NetworkHeader {
 const SERVICE_BY_NUMBER: u8 = 8;
 
 /// NET/ROM transport opcodes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::FromRepr)]
+#[repr(u8)]
 pub enum Opcode {
     /// Datagram (0x00): not a circuit's; the index and id bytes name
     /// a [`Family`].
-    Datagram,
+    Datagram = 0x00,
     /// Connect request (0x01).
-    ConnectRequest,
+    ConnectRequest = 0x01,
     /// Connect acknowledge (0x02).
-    ConnectAck,
+    ConnectAck = 0x02,
     /// Disconnect request (0x03).
-    DisconnectRequest,
+    DisconnectRequest = 0x03,
     /// Disconnect acknowledge (0x04).
-    DisconnectAck,
+    DisconnectAck = 0x04,
     /// Information (0x05).
-    Information,
+    Information = 0x05,
     /// Information acknowledge (0x06).
-    InformationAck,
+    InformationAck = 0x06,
 }
 
 /// A protocol family and id, which is what the circuit index and id
@@ -274,28 +275,11 @@ impl fmt::Display for Family {
 
 impl Opcode {
     fn from_byte(b: u8) -> Option<Self> {
-        match b & 0x0F {
-            0x00 => Some(Self::Datagram),
-            0x01 => Some(Self::ConnectRequest),
-            0x02 => Some(Self::ConnectAck),
-            0x03 => Some(Self::DisconnectRequest),
-            0x04 => Some(Self::DisconnectAck),
-            0x05 => Some(Self::Information),
-            0x06 => Some(Self::InformationAck),
-            _ => None,
-        }
+        Self::from_repr(b & 0x0F)
     }
 
     fn to_byte(self) -> u8 {
-        match self {
-            Self::Datagram => 0x00,
-            Self::ConnectRequest => 0x01,
-            Self::ConnectAck => 0x02,
-            Self::DisconnectRequest => 0x03,
-            Self::DisconnectAck => 0x04,
-            Self::Information => 0x05,
-            Self::InformationAck => 0x06,
-        }
+        self as u8
     }
 }
 
