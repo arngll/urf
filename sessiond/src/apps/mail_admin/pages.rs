@@ -294,6 +294,9 @@ pub(crate) struct UserDetail {
     pub is_expert: bool,
     pub last_connected: String,
     pub last_listed: u32,
+    pub disabled: bool,
+    pub key_only: bool,
+    pub ssh_keys: String,
 }
 
 /// User detail/edit page.
@@ -315,6 +318,12 @@ pub(crate) fn page_user_detail(bbs_id: &str, user: &UserDetail) -> Markup {
                 h3 { "Settings" }
                 div.field { label { "Sysop:" } input type="checkbox" name="sysop" value="1" checked[user.is_sysop]; }
                 div.field { label { "Expert:" } input type="checkbox" name="expert" value="1" checked[user.is_expert]; }
+                div.field { label { "Disabled:" } input type="checkbox" name="disabled" value="1" checked[user.disabled]; }
+                div.field { label { "Key only:" } input type="checkbox" name="key_only" value="1" checked[user.key_only]; }
+            }
+            div.section {
+                h3 { "SSH keys" }
+                textarea name="ssh_keys" rows="4" cols="72" { (user.ssh_keys) }
             }
             div.section {
                 h3 { "Password" }
@@ -661,10 +670,18 @@ mod tests {
             is_expert: false,
             last_connected: "2024-01-15".into(),
             last_listed: 100,
+            disabled: false,
+            key_only: true,
+            ssh_keys: "ssh-ed25519 AAAAC3 n7lem".into(),
         };
         let html = page_user_detail("N7LEM", &user).into_string();
         assert!(html.contains(r#"<input type="checkbox" name="sysop" value="1" checked>"#));
         assert!(html.contains(r#"<input type="checkbox" name="expert" value="1">"#));
+        assert!(html.contains(r#"<input type="checkbox" name="disabled" value="1">"#));
+        assert!(html.contains(r#"<input type="checkbox" name="key_only" value="1" checked>"#));
+        assert!(html.contains(
+            r#"<textarea name="ssh_keys" rows="4" cols="72">ssh-ed25519 AAAAC3 n7lem</textarea>"#
+        ));
         assert!(html.contains("Portland"));
         assert!(html.contains("97201"));
     }

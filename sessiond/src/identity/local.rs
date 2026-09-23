@@ -189,10 +189,6 @@ impl Local {
         Ok(self.store.update(operator, move |r| r.flags = flags)?)
     }
 
-    pub fn roles(&self, operator: &station::Callsign) -> Result<Vec<Role>, Error> {
-        Ok(self.store.roles(operator)?)
-    }
-
     pub(crate) fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), Error> {
         Ok(self.store.grant(operator, role)?)
     }
@@ -249,9 +245,8 @@ mod tests {
     async fn a_callsign_with_the_sysop_role_is_one_and_a_disabled_account_is_told_so() {
         let local = local();
         local.set_password(&who("K1ABC"), "hunter2").await.unwrap();
-        assert_eq!(local.roles(&who("K1ABC")).unwrap(), vec![]);
+        assert!(!local.is_sysop(&who("K1ABC")).unwrap());
         local.grant(&who("K1ABC"), Role::Sysop).unwrap();
-        assert_eq!(local.roles(&who("k1abc")).unwrap(), vec![Role::Sysop]);
         assert!(local.is_sysop(&who("K1ABC")).unwrap());
         assert_eq!(
             local.verify(&who("K1ABC"), "hunter2").await.unwrap(),

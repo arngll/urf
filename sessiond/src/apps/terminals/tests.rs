@@ -465,6 +465,18 @@ async fn an_ssh_caller_who_authenticates_is_offered_a_shell_circuit_and_an_sftp_
 }
 
 #[tokio::test]
+async fn a_key_only_operator_is_not_let_in_by_password() {
+    let auth = auth_with(&[("K1ABC", "hunter2")]).await;
+    auth.set_flags(&crate::test_util::who("K1ABC"), crate::identity::Flags::KEY_ONLY).unwrap();
+    let serving = Serving::start(auth).await;
+    let mut client = serving.client();
+    let address = free_address();
+    let _listener = client.listen(ssh(&address)).await.unwrap().into_inner().listener;
+
+    let mut caller = ssh_caller(&address).await;
+    assert!(!caller.authenticate_password("K1ABC", "hunter2").await.unwrap().success());
+}
+#[tokio::test]
 async fn an_ssh_caller_may_authenticate_with_a_registered_public_key() {
     let local = Local::new(store::Handle::in_memory());
     let key =

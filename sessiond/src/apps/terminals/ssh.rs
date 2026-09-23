@@ -136,6 +136,10 @@ impl russh::server::Handler for Caller {
         let Ok(operator) = crate::types::station::Callsign::new(user) else {
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         };
+        if self.auth.flags(&operator).contains(crate::identity::Flags::KEY_ONLY) {
+            log::info!("SSH from {}: {user} is key only", self.remote);
+            return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
+        }
         match self.auth.verify_password(&operator, password).await {
             Verified::Authenticated { .. } => Ok(self.accepted(user)),
             Verified::Failed | Verified::Disabled => {

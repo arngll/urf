@@ -330,6 +330,7 @@ async fn handle_user_detail(
     Path(operator): Path<station::Callsign>,
 ) -> Page {
     let sysop = state.auth.is_sysop(&operator);
+    let flags = state.auth.flags(&operator);
     let p = state
         .stores
         .profiles
@@ -346,6 +347,9 @@ async fn handle_user_detail(
         is_expert: p.expert,
         last_connected: date_or_never(p.last_connected),
         last_listed: p.last_listed,
+        disabled: flags.contains(identity::Flags::DISABLED),
+        key_only: flags.contains(identity::Flags::KEY_ONLY),
+        ssh_keys: state.auth.ssh_keys(&operator),
     };
     Ok(pages::page_user_detail(&bbs_id(&state), &user))
 }
@@ -364,6 +368,12 @@ struct UserSaveForm {
     sysop: Option<String>,
     #[serde(default)]
     expert: Option<String>,
+    #[serde(default)]
+    disabled: Option<String>,
+    #[serde(default)]
+    key_only: Option<String>,
+    #[serde(default)]
+    ssh_keys: String,
 }
 
 async fn handle_user_save(
@@ -390,6 +400,11 @@ async fn handle_user_save(
     if !form.password.is_empty() {
         state.auth.set_password(&operator, &form.password).await?;
     }
+    let mut flags = identity::Flags::empty();
+    flags.set(identity::Flags::DISABLED, form.disabled.is_some());
+    flags.set(identity::Flags::KEY_ONLY, form.key_only.is_some());
+    state.auth.set_flags(&operator, flags)?;
+    state.auth.set_ssh_keys(&operator, form.ssh_keys.trim())?;
     Ok(pages::page_saved("User profile", &bbs_id(&state)))
 }
 
