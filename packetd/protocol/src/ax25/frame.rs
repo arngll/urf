@@ -187,28 +187,29 @@ pub enum SupervisoryKind {
 /// The unnumbered-frame sub-type, encoded in the M-bits of U-frame control bytes.
 ///
 /// The M-bits occupy positions 7–5 and 3–2 (5 bits total), with bit 4 being
-/// the P/F bit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+/// the P/F bit; each variant is its control byte with bit 4 clear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::FromRepr)]
 #[strum(serialize_all = "UPPERCASE")]
+#[repr(u8)]
 pub enum UnnumberedKind {
     /// Set Asynchronous Balanced Mode (SABM).
-    Sabm,
+    Sabm = 0x2F,
     /// Set Asynchronous Balanced Mode Extended (SABME).
-    Sabme,
+    Sabme = 0x6F,
     /// Disconnect (DISC).
-    Disc,
+    Disc = 0x43,
     /// Disconnected Mode (DM).
-    Dm,
+    Dm = 0x0F,
     /// Unnumbered Acknowledgment (UA).
-    Ua,
+    Ua = 0x63,
     /// Frame Reject (FRMR).
-    Frmr,
+    Frmr = 0x87,
     /// Unnumbered Information (UI).
-    Ui,
+    Ui = 0x03,
     /// Exchange Identification (XID).
-    Xid,
+    Xid = 0xAF,
     /// Test (TEST).
-    Test,
+    Test = 0xE3,
 }
 
 // ---------------------------------------------------------------------------
@@ -392,18 +393,8 @@ impl ControlField {
             // U frame: bits 0-1 = 11.  M-bits are scattered, use lookup.
             let pf_bit = (byte >> 4) & 1 == 1;
             let kind_byte = byte & U_TYPE_MASK;
-            let kind = match kind_byte {
-                0x2F => UnnumberedKind::Sabm,
-                0x6F => UnnumberedKind::Sabme,
-                0x43 => UnnumberedKind::Disc,
-                0x0F => UnnumberedKind::Dm,
-                0x63 => UnnumberedKind::Ua,
-                0x87 => UnnumberedKind::Frmr,
-                0x03 => UnnumberedKind::Ui,
-                0xAF => UnnumberedKind::Xid,
-                0xE3 => UnnumberedKind::Test,
-                _ => return Err(ControlDecodeError::UnknownUFrame(byte)),
-            };
+            let kind = UnnumberedKind::from_repr(kind_byte)
+                .ok_or(ControlDecodeError::UnknownUFrame(byte))?;
             Ok(ControlField::U {
                 kind,
                 poll_final: PollFinal::from_bit(pf_bit, cr),
@@ -458,17 +449,7 @@ impl ControlField {
                 ]),
             },
             ControlField::U { kind, poll_final } => {
-                let base: u8 = match kind {
-                    UnnumberedKind::Sabm => 0x2F,
-                    UnnumberedKind::Sabme => 0x6F,
-                    UnnumberedKind::Disc => 0x43,
-                    UnnumberedKind::Dm => 0x0F,
-                    UnnumberedKind::Ua => 0x63,
-                    UnnumberedKind::Frmr => 0x87,
-                    UnnumberedKind::Ui => 0x03,
-                    UnnumberedKind::Xid => 0xAF,
-                    UnnumberedKind::Test => 0xE3,
-                };
+                let base = *kind as u8;
                 ControlBytes::One(if poll_final.is_set() {
                     base | 0x10
                 } else {
