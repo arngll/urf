@@ -1,0 +1,1498 @@
+// SPDX-License-Identifier: MIT
+
+use super::*;
+
+#[test]
+fn a_document_without_a_station_is_refused() {
+    let doc: KdlDocument = "".parse().unwrap();
+    assert_eq!(
+        parse_station_config(&doc).unwrap_err().to_string(),
+        crate::config::ConfigError::Missing("station.id".to_string()).to_string()
+    );
+}
+
+#[test]
+fn a_station_without_an_id_is_refused() {
+    let doc: KdlDocument = "station { ctext \"hi\" }".parse().unwrap();
+    assert_eq!(
+        parse_station_config(&doc).unwrap_err().to_string(),
+        crate::config::ConfigError::Missing("station.id".to_string()).to_string()
+    );
+}
+
+#[test]
+fn the_station_stanza_takes_a_source_for_links_this_node_places() {
+    let doc: KdlDocument = "station {\n    id \"N7LEM\"\n}\nservices {\n    node {\n        address ax25 \"N7LEM-5\"\n    }\n}\n"
+            .parse()
+            .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    assert_eq!(cfg.station.id, station::Id::parse("N7LEM").unwrap());
+    assert_eq!(
+        cfg.services.unwrap().node.unwrap().ax25_callsign(),
+        Some(&station::Id::parse("N7LEM-5").unwrap())
+    );
+}
+
+#[test]
+fn a_station_with_no_link_source_leaves_it_unset() {
+    let doc: KdlDocument = "station {\n    id \"N7LEM\"\n}\n".parse().unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    assert!(cfg.services.is_none_or(|svc| svc.node.is_none()));
+}
+
+/// Naming the engine is what attaches the station to it.
+#[test]
+fn the_tnc_section_says_where_the_protocol_engine_is() {
+    let doc: KdlDocument =
+        "tnc {\n    address url \"http://127.0.0.1:9100\"\n}\nstation { id \"N7LEM\" }\n"
+            .parse()
+            .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    assert_eq!(
+        cfg.tnc,
+        Some(config::TncConfig {
+            address: config::tnc::Address::parse("http://127.0.0.1:9100").unwrap()
+        })
+    );
+    assert_eq!(value_error("tnc { }"), "missing tnc.address");
+}
+
+#[test]
+fn a_tnc_address_that_is_not_an_endpoint_is_a_configuration_error() {
+    let doc: KdlDocument =
+        "tnc {\n    address url \"not an endpoint\"\n}\nstation { id \"N7LEM\" }\n"
+            .parse()
+            .unwrap();
+    assert_eq!(
+        parse_station_config(&doc).unwrap_err().to_string(),
+        "invalid value for address url: 'not an endpoint' (not a gRPC endpoint: invalid uri character)"
+    );
+}
+
+/// A station that names no engine is unattached, which is a
+/// working station rather than an error.
+#[test]
+fn a_config_with_no_engine_section_is_unattached() {
+    let doc: KdlDocument = "station {\n    id \"N7LEM\"\n}\n".parse().unwrap();
+    assert_eq!(parse_station_config(&doc).unwrap().tnc, None);
+}
+
+/// An engine section that names no address is the operator asking
+/// for an engine without saying where it is.
+#[test]
+fn a_tnc_section_without_an_address_is_rejected() {
+    let doc: KdlDocument = "tnc {\n    \n}\nstation { id \"N7LEM\" }\n".parse().unwrap();
+    assert_eq!(
+        parse_station_config(&doc).unwrap_err().to_string(),
+        "missing required parameter: tnc.address"
+    );
+}
+
+/// An `ftp` block with no `port` or `tcp` node yields no FTP
+/// service — the parser proves every service has a binding, so
+/// interior code may index `tcp[0]`.
+#[test]
+fn ftp_block_without_binding_is_rejected() {
+    let doc: KdlDocument = r#"
+services {
+    bbs {
+        ftp {
+            passive_ports 60000 60100
+        }
+    }
+}
+station { id "N7LEM" }
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    assert_eq!(cfg.mail().unwrap().listeners.ftp, None);
+}
+
+/// A well-formed `ftp` block parses to the exact address and
+/// passive range.
+#[test]
+fn ftp_block_with_binding_parses() {
+    let doc: KdlDocument = r#"
+services {
+    bbs {
+        ftp {
+            address tcp "127.0.0.1" 8021
+            passive_ports 60000 60100
+        }
+    }
+}
+station { id "N7LEM" }
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    let ftp = cfg.services.unwrap().bbs.unwrap().listeners.ftp.unwrap();
+    assert_eq!(ftp.tcp[0].addr, "127.0.0.1:8021".parse().unwrap());
+    assert_eq!(ftp.passive_ports, (60000, 60100));
+}
+
+/// `host_key` under `ssh` names the persistent host key file.
+#[test]
+fn ssh_host_key_parses() {
+    let doc: KdlDocument = r#"
+services {
+    ssh {
+        address tcp "127.0.0.1" 8022
+        host_key "/etc/usrv/ssh_host_key"
+    }
+}
+station { id "N7LEM" }
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    let ssh = cfg.services.unwrap().ssh.unwrap();
+    assert_eq!(ssh.host_key.as_deref(), Some(std::path::Path::new("/etc/usrv/ssh_host_key")));
+}
+
+#[test]
+fn parse_station_stanza() {
+    let doc: KdlDocument = r#"
+station {
+    id "VK2DOT"
+}
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    assert_eq!(cfg.station.id.to_string(), "VK2DOT");
+}
+
+#[test]
+fn the_top_level_holds_the_tls_certificate() {
+    let doc: KdlDocument = r#"
+station {
+    id "N7LEM"
+}
+tls {
+    cert_path "/etc/noded/cert.pem"
+    key_path "/etc/noded/key.pem"
+}
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    assert_eq!(
+        cfg.tls,
+        Some(config::Tls::Pem {
+            cert: "/etc/noded/cert.pem".into(),
+            key: "/etc/noded/key.pem".into()
+        })
+    );
+    assert_eq!(accept("tls { auto_cert #true }").tls, Some(config::Tls::SelfSigned));
+    assert_eq!(accept("station { id \"N7LEM\" }").tls, None);
+    assert_eq!(
+        parse("tls { cert_path \"/etc/noded/cert.pem\" }").unwrap_err().to_string(),
+        "missing required parameter: tls.key_path"
+    );
+    assert_eq!(
+        parse("tls { cert_path \"c.pem\"; key_path \"k.pem\"; auto_cert #true }")
+            .unwrap_err()
+            .to_string(),
+        "invalid value for tls.auto_cert: '#true' (cert_path and key_path already name a certificate)"
+    );
+}
+
+#[test]
+fn the_bbs_offers_srp_to_its_callers() {
+    let doc: KdlDocument = r#"
+station {
+    id "N7LEM"
+}
+services {
+    bbs {
+        srp #true
+    }
+}
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    assert!(cfg.mail().unwrap().srp);
+}
+#[test]
+fn a_station_stanza_names_the_station() {
+    let doc: KdlDocument = r#"
+station {
+    id "N7LEM"
+    ctext "Welcome\r"
+    info "A node in a shed"
+    locator "FN20xx"
+    storage "/var/lib/noded"
+}
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    assert_eq!(
+        cfg.station,
+        config::StationConfig {
+            id: station::Id::parse("N7LEM").unwrap(),
+            ctext: "Welcome\r".into(),
+            info: "A node in a shed".into(),
+            locator: "FN20xx".into(),
+            position: None,
+        }
+    );
+    assert_eq!(cfg.storage.sqlite_data_dir, std::path::Path::new("/var/lib/noded"));
+}
+
+#[test]
+fn upnp_is_a_service_that_runs_because_it_is_present() {
+    let doc: KdlDocument =
+        "station {\n    id \"N7LEM\"\n}\nservices {\n    upnp {}\n}\n".parse().unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    assert_eq!(cfg.services.unwrap().upnp, Some(config::UpnpConfig {}));
+    let doc: KdlDocument =
+        "station {\n    id \"N7LEM\"\n}\nservices {\n    telnet { address tcp \"*\" 8010 }\n}\n"
+            .parse()
+            .unwrap();
+    assert_eq!(parse_station_config(&doc).unwrap().services.unwrap().upnp, None);
+}
+
+#[test]
+fn the_aprs_service_is_where_the_daemon_serves_the_node() {
+    let cfg = accept(
+        "station { id \"N7LEM\" }\nservices { aprs { address url \"http://127.0.0.1:60053\"; icon_file \"/srv/aprs/symbols.png\" } }",
+    );
+    assert_eq!(
+        cfg.aprs(),
+        Some(&config::AprsConfig {
+            address: config::tnc::Address::parse("http://127.0.0.1:60053").unwrap(),
+            icon_file: Some("/srv/aprs/symbols.png".into()),
+        })
+    );
+    assert_eq!(
+        value_error("services { aprs { icon_file \"x\" } }"),
+        "missing services.aprs.address"
+    );
+}
+
+#[test]
+fn the_bbs_is_one_mail_service_with_its_settings_and_its_listeners() {
+    let cfg = accept(
+        r#"
+station {
+    id "N7LEM"
+}
+services {
+    bbs {
+        personal_lifetime_days 60
+        forward_remote {
+            id "VK2DOT"
+        }
+        address ax25 "N7LEM-1"
+        smtp {
+            address tcp "127.0.0.1" 2525
+        }
+    }
+}
+"#,
+    );
+    let mail = cfg.mail().unwrap();
+    assert_eq!(mail.lifetimes.personal, 60);
+    assert_eq!(mail.forward_remotes[0].id.to_string(), "VK2DOT");
+    assert_eq!(
+        mail.address,
+        vec![config::services::Address::Ax25 {
+            id: station::Id::parse("N7LEM-1").unwrap(),
+            ports: crate::types::config::services::Ports::Every
+        }]
+    );
+    assert_eq!(mail.listeners.smtp.as_ref().unwrap().tcp[0].addr.port(), 2525);
+    assert_eq!(parse("services { telnet { address tcp \"*\" 8010 } }").unwrap().mail(), None);
+}
+
+#[test]
+fn an_address_is_read_by_its_kind() {
+    let cfg = accept(
+        r#"
+station {
+    id "N7LEM"
+}
+tnc {
+    address unix "/run/ukza/sessions.sock"
+}
+services {
+    telnet {
+        address tcp "127.0.0.1" 8010
+        address tcp "*" 8443 { tls { cert "c.pem"; key "k.pem" } }
+    }
+    node {
+        address ax25 "N7LEM-2"
+        address netrom "LEMHUB" quality=200
+        address tcp "127.0.0.1" 8023
+    }
+}
+"#,
+    );
+    assert_eq!(
+        cfg.tnc.unwrap().address,
+        config::tnc::Address::Unix("/run/ukza/sessions.sock".into())
+    );
+    let svc = cfg.services.unwrap();
+    let telnet = svc.telnet.unwrap();
+    assert_eq!(telnet.tcp[0].addr, "127.0.0.1:8010".parse().unwrap());
+    assert_eq!(telnet.tcp[1].addr, "[::]:8443".parse().unwrap());
+    assert_eq!(
+        telnet.tcp[1].tls,
+        Some(config::services::TlsConfig { cert: "c.pem".into(), key: "k.pem".into() })
+    );
+    assert_eq!(
+        svc.node.unwrap().address,
+        vec![
+            config::services::Address::Ax25 {
+                id: station::Id::parse("N7LEM-2").unwrap(),
+                ports: crate::types::config::services::Ports::Every
+            },
+            config::services::Address::Netrom {
+                alias: crate::types::netrom::Alias::parse("LEMHUB").unwrap(),
+                quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
+            },
+            config::services::Address::Tcp(config::services::TcpBinding {
+                addr: "127.0.0.1:8023".parse().unwrap(),
+                tls: None,
+            }),
+        ]
+    );
+    assert_eq!(
+        value_error("tnc { address url \"not an endpoint\" }"),
+        "address url = \"not an endpoint\": not a gRPC endpoint: invalid uri character"
+    );
+    assert_eq!(
+        value_error("services { telnet { address tcp \"not a host\" 1 } }"),
+        "address tcp = \"not a host\": expected an IP address or *"
+    );
+}
+
+#[test]
+fn the_node_service_answers_where_its_address_block_says() {
+    let doc: KdlDocument = r#"
+station {
+    id "N7LEM"
+}
+services {
+    node {
+        address ax25 "N7LEM-2"
+        address netrom "LEMHUB" quality=200
+    }
+}
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    assert_eq!(
+        cfg.services.as_ref().unwrap().node,
+        Some(config::services::NodeService {
+            address: vec![
+                config::services::Address::Ax25 {
+                    id: station::Id::parse("N7LEM-2").unwrap(),
+                    ports: crate::types::config::services::Ports::Every
+                },
+                config::services::Address::Netrom {
+                    alias: crate::types::netrom::Alias::parse("LEMHUB").unwrap(),
+                    quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
+                },
+            ],
+        })
+    );
+    assert_eq!(cfg.node_alias().map(ToString::to_string), Some("LEMHUB".to_string()));
+}
+
+#[test]
+fn a_quoted_node_name_is_the_same_key_as_its_bare_spelling() {
+    let cfg = parse(
+        r#"
+"station" {
+    "id" "N7LEM"
+}
+"services" {
+    "bbs" {
+        "forward_remote" {
+            "id" "VK2DOT"
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    assert_eq!(cfg.station.id.to_string(), "N7LEM");
+    let mail = cfg.mail().unwrap();
+    assert_eq!(mail.forward_remotes[0].id.to_string(), "VK2DOT");
+}
+
+fn value_error(kdl: &str) -> String {
+    match parse(kdl) {
+        Err(crate::config::ConfigError::InvalidValue { key, value, reason }) => {
+            format!("{key} = {value:?}: {reason}")
+        }
+        Err(crate::config::ConfigError::Missing(what)) => format!("missing {what}"),
+        Err(other) => panic!("not a value error: {other}"),
+        Ok(_) => panic!("accepted: {kdl}"),
+    }
+}
+
+#[test]
+fn a_value_of_the_wrong_type_is_an_error_not_a_default() {
+    assert_eq!(value_error("station { id 5 }"), "id = \"5\": expected a string");
+    assert_eq!(
+        value_error("services { bbs { wp_enabled \"yes\" } }"),
+        "wp_enabled = \"yes\": expected #true or #false"
+    );
+    assert_eq!(
+        value_error("services { bbs { personal_lifetime_days \"lots\" } }"),
+        "personal_lifetime_days = \"lots\": expected an integer"
+    );
+    assert_eq!(
+        value_error("station { position \"north\" -122.3 }"),
+        "position = \"north\": expected a number"
+    );
+}
+
+#[test]
+fn a_port_is_named_not_numbered() {
+    assert_eq!(
+        value_error("services { bbs { forward_remote { id \"VK2DOT\"\n ax25 port=2 } } }"),
+        "ax25 port = \"2\": expected a string"
+    );
+}
+
+#[test]
+fn a_value_that_does_not_parse_is_an_error() {
+    assert_eq!(
+        value_error("station { id \"not a call\" }"),
+        "id = \"not a call\": not a callsign: callsign base too long (max 6 characters): \
+             not a call"
+    );
+    assert_eq!(
+        value_error("services { bbs { maint { interval \"soon\" } } }"),
+        "interval = \"soon\": not a duration such as \"24h\" or \"90m\""
+    );
+    assert_eq!(
+        value_error("services { telnet { address tcp \"not a host\" 8010 } }"),
+        "address tcp = \"not a host\": expected an IP address or *"
+    );
+    assert_eq!(
+        value_error("services { telnet { address tcp \"127.0.0.1\" 70000 } }"),
+        "address tcp = \"70000\": expected an integer from 0 to 65535"
+    );
+    assert_eq!(
+        value_error("services { bbs { filters { fbb_filter { action \"\" } } } }"),
+        "action = \"\": expected a single character"
+    );
+}
+
+#[test]
+fn a_link_names_its_remote_and_a_command_its_program() {
+    assert_eq!(value_error("services { chat { link { alias \"X\" } } }"), "missing link.remote");
+    assert_eq!(
+        value_error("services { spawn \"WX\" { command 7 } }"),
+        "command = \"7\": expected a string"
+    );
+}
+
+#[test]
+fn a_bad_binding_is_an_error_and_a_good_one_a_listener() {
+    assert_eq!(
+        value_error(
+            "services { telnet { address tcp \"::1\" 8010 { tls { cert 5; key \"k\" } } } }"
+        ),
+        "cert = \"5\": expected a string"
+    );
+    let cfg = parse("services { telnet { address tcp \"::1\" 8010 } }").unwrap();
+    assert_eq!(cfg.services.unwrap().telnet.unwrap().tcp[0].addr, "[::1]:8010".parse().unwrap());
+}
+
+#[test]
+fn a_relay_may_check_passwords() {
+    let cfg = parse("services { relay { address tcp \"*\" 8772; authenticate #true } }").unwrap();
+    assert!(cfg.services.unwrap().relay.unwrap().authenticate);
+}
+
+#[test]
+fn the_relay_binds_where_it_is_told() {
+    let cfg = parse(
+        r#"
+services {
+    relay {
+        address tcp "127.0.0.1" 8772
+        fallback_to_relay #true
+    }
+}
+"#,
+    )
+    .unwrap();
+    let relay = cfg.services.unwrap().relay.unwrap();
+    assert_eq!(relay.tcp[0].addr, "127.0.0.1:8772".parse().unwrap());
+    assert!(relay.fallback_to_relay);
+
+    let cfg = parse("services { relay { address tcp \"*\" 8772 } }").unwrap();
+    let relay = cfg.services.unwrap().relay.unwrap();
+    assert_eq!(relay.tcp[0].addr, "[::]:8772".parse().unwrap());
+    assert!(!relay.fallback_to_relay);
+
+    let err = parse("relay { address tcp \"*\" 8772 }").unwrap_err().to_string();
+    assert!(err.contains(r#"unknown key "relay""#), "{err}");
+}
+
+#[test]
+fn parse_services_with_ports() {
+    let doc: KdlDocument = r#"
+services {
+    telnet {
+        address tcp "*" 9000
+    }
+    http {
+        address tcp "*" 9080
+    }
+}
+station { id "N7LEM" }
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    assert_eq!(cfg.services.as_ref().unwrap().telnet.as_ref().unwrap().tcp[0].addr.port(), 9000);
+    assert_eq!(cfg.services.as_ref().unwrap().http.as_ref().unwrap().tcp[0].addr.port(), 9080);
+}
+
+#[test]
+fn the_isp_gateway_is_secured_by_port_unless_told_otherwise() {
+    use config::Security;
+    let parse = |isp: &str| {
+        let doc: KdlDocument = format!(
+            "isp {{\nsmtp_host \"s\"\npop3_host \"p\"\n{isp}\n}}\nstation {{ id \"N7LEM\" }}"
+        )
+        .parse()
+        .unwrap();
+        parse_station_config(&doc).map(|cfg| {
+            let isp = cfg.isp.unwrap();
+            (isp.smtp.unwrap().security, isp.pop3.unwrap().security)
+        })
+    };
+    assert_eq!(parse("").unwrap(), (Security::StartTls, Security::StartTls));
+    assert_eq!(parse("smtp_port 465\npop3_port 995").unwrap(), (Security::Tls, Security::Tls));
+    assert_eq!(
+        parse("smtp_port 587\npop3_port 110").unwrap(),
+        (Security::StartTls, Security::StartTls)
+    );
+    assert_eq!(
+        parse("smtp_tls \"none\"\npop3_tls \"tls\"").unwrap(),
+        (Security::None, Security::Tls)
+    );
+    assert_eq!(
+        parse("smtp_tls \"ssl\"").unwrap_err().to_string(),
+        "invalid value for isp > smtp_tls: 'ssl' (\"ssl\" is not one of none, starttls, tls)"
+    );
+}
+
+#[test]
+fn parse_mail_section() {
+    let doc: KdlDocument = r#"
+services {
+    bbs {
+        personal_lifetime_days 60
+        maint { interval "12h" }
+        autofwd {
+            enabled #true
+            reselect_interval 7200
+        }
+    }
+}
+station { id "N7LEM" }
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    let mail = cfg.mail().expect("mail should be Some");
+    assert_eq!(mail.lifetimes.personal, 60);
+    assert_eq!(mail.maint.as_ref().unwrap().interval, std::time::Duration::from_secs(12 * 3600));
+    assert!(mail.autofwd.enabled);
+    assert_eq!(mail.autofwd.reselect_interval, Duration::from_secs(7200));
+}
+
+#[test]
+fn mail_beacons_need_an_interval_and_send_both_kinds_unless_told_otherwise() {
+    let parse = |mail: &str| {
+        let doc: KdlDocument =
+            format!("station {{ id \"N7LEM\" }}\nservices {{ bbs {{\n{mail}\n}} }}")
+                .parse()
+                .unwrap();
+        parse_station_config(&doc).map(|cfg| cfg.mail().unwrap().beacon.clone())
+    };
+    assert_eq!(parse("").unwrap(), None);
+    assert_eq!(
+        parse("beacon { every \"30m\"; port \"2m\" \"70cm\"; mail_for #false }").unwrap(),
+        Some(config::MailBeaconConfig {
+            every: Duration::from_secs(1800),
+            ports: vec!["2m".into(), "70cm".into()],
+            headers: true,
+            mail_for: false,
+        })
+    );
+    assert!(matches!(
+        parse("beacon { }").unwrap_err(),
+        ConfigError::Missing(key) if key == "services.bbs.beacon.every"
+    ));
+    assert!(parse("beacon { every 0 }").is_err());
+}
+
+#[test]
+fn packet_logs_are_kept_for_whole_days_or_for_good() {
+    let parse = |mail: &str| {
+        let doc: KdlDocument =
+            format!("station {{ id \"N7LEM\" }}\nservices {{ bbs {{\n{mail}\n}} }}")
+                .parse()
+                .unwrap();
+        parse_station_config(&doc).map(|cfg| cfg.mail().unwrap().maint.clone())
+    };
+    assert_eq!(
+        parse("maint { packet_log_days 14 }").unwrap(),
+        Some(config::MaintConfig { packet_log_days: Some(14), ..config::MaintConfig::default() })
+    );
+    assert_eq!(parse("maint { }").unwrap().unwrap().packet_log_days, None);
+    assert!(parse("maint { packet_log_days 0 }").is_err());
+}
+
+#[test]
+fn maintenance_runs_only_where_a_station_asks_for_it() {
+    let parse = |mail: &str| {
+        let doc: KdlDocument =
+            format!("station {{ id \"N7LEM\" }}\nservices {{ bbs {{\n{mail}\n}} }}")
+                .parse()
+                .unwrap();
+        parse_station_config(&doc).map(|cfg| cfg.mail().unwrap().maint.clone())
+    };
+    assert_eq!(parse("").unwrap(), None, "no maint block, so no maintenance");
+    assert_eq!(
+        parse("maint { }").unwrap(),
+        Some(config::MaintConfig::default()),
+        "an empty maint block runs maintenance on the usual day"
+    );
+    assert_eq!(
+        parse("maint { interval 0 }").unwrap_err().to_string(),
+        "invalid value for interval: '0' (an interval of zero never comes round: \
+             leave the maint block out to run no maintenance)"
+    );
+}
+
+#[test]
+fn parse_mail_maint_interval_compound_duration() {
+    let doc: KdlDocument = r#"
+services {
+    bbs {
+        maint { interval "1d12h" }
+    }
+}
+station { id "N7LEM" }
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    let mail = cfg.mail().expect("mail should be Some");
+    assert_eq!(mail.maint.as_ref().unwrap().interval, std::time::Duration::from_secs(36 * 3600));
+}
+
+#[test]
+fn a_forward_remote_without_an_id_is_refused() {
+    let doc: KdlDocument = "services { bbs { forward_remote { to_calls { - \"N7LEM\" } } } }\nstation { id \"N7LEM\" }"
+            .parse()
+            .unwrap();
+    let err = parse_station_config(&doc).unwrap_err();
+    assert!(matches!(&err, ConfigError::Missing(key) if key == "forward_remote.id"), "{err}");
+}
+
+#[test]
+fn parse_forward_remotes() {
+    let doc: KdlDocument = r#"
+services {
+    bbs {
+        forward_remote {
+            id "W1AW"
+            to_calls {
+                - "N7LEM"
+                - "VK2DOT"
+            }
+            fwd_interval 1800
+            allow_b1 #true
+        }
+    }
+}
+station { id "N7LEM" }
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    let mail = cfg.mail().unwrap();
+    assert_eq!(mail.forward_remotes.len(), 1);
+    assert_eq!(mail.forward_remotes[0].id.to_string(), "W1AW");
+    assert_eq!(mail.forward_remotes[0].to_calls, vec!["N7LEM", "VK2DOT"]);
+    assert_eq!(mail.forward_remotes[0].fwd_interval, Some(Duration::from_secs(1800)));
+    assert_eq!(mail.forward_remotes[0].rev_fwd_interval, None);
+    assert_eq!(mail.forward_remotes[0].con_timeout, Duration::from_secs(120));
+    assert!(mail.forward_remotes[0].allow_b1);
+}
+
+#[test]
+fn a_partners_fwd_times_are_bands_of_the_day() {
+    let doc: KdlDocument = r#"
+station { id "N7LEM" }
+services {
+    bbs {
+        forward_remote {
+            id "W1AW"
+            fwd_times {
+                - "0800-1000"
+                - "2200-0200"
+            }
+        }
+    }
+}
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    let time = |h, m| jiff::civil::time(h, m, 0, 0);
+    assert_eq!(
+        cfg.mail().unwrap().forward_remotes[0].fwd_times,
+        vec![
+            config::TimeBand { start: time(8, 0), end: time(10, 0) },
+            config::TimeBand { start: time(22, 0), end: time(2, 0) },
+        ]
+    );
+}
+
+#[test]
+fn a_fwd_times_band_is_hhmm_to_hhmm() {
+    let doc: KdlDocument = r#"
+station { id "N7LEM" }
+services {
+    bbs {
+        forward_remote {
+            id "W1AW"
+            fwd_times {
+                - "8-10"
+            }
+        }
+    }
+}
+"#
+    .parse()
+    .unwrap();
+    assert_eq!(
+        parse_station_config(&doc).unwrap_err().to_string(),
+        "invalid value for forward_remote fwd_times: '8-10' (a band is HHMM-HHMM, UTC)"
+    );
+}
+
+#[test]
+fn parse_duration_integer_format() {
+    let doc: KdlDocument = r#"
+services {
+    bbs {
+        maint { interval 30 }
+    }
+}
+station { id "N7LEM" }
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    assert_eq!(cfg.mail().unwrap().maint.as_ref().unwrap().interval, Duration::from_secs(30));
+}
+
+#[test]
+fn parse_duration_serde_format() {
+    let doc: KdlDocument = r#"
+services {
+    bbs {
+        maint {
+            interval {
+                secs 10
+                nanos 0
+            }
+        }
+    }
+}
+station { id "N7LEM" }
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    assert_eq!(cfg.mail().unwrap().maint.as_ref().unwrap().interval, Duration::from_secs(10));
+}
+
+#[test]
+fn parse_comprehensive_config() {
+    let doc: KdlDocument = r#"
+station {
+    id "N7LEM"
+    ctext "Welcome to N7LEM!\r\n"
+    storage "./data/db"
+}
+telemetry {
+    otlp_endpoint "http://localhost:4317"
+    service_name "n7lem-node"
+    log_filter "usrv=debug,tower=warn"
+}
+services {
+    telnet {
+        address tcp "*" 9000
+    }
+    http {
+        address tcp "*" 9080
+    }
+    chat {
+        welcome "Welcome to chat!"
+    }
+    bbs {
+        personal_lifetime_days 60
+        autofwd {
+            enabled #true
+            reselect_interval 7200
+        }
+    }
+}
+"#
+    .parse()
+    .unwrap();
+
+    let sc = parse_station_config(&doc).unwrap();
+
+    assert_eq!(sc.station.id.to_string(), "N7LEM");
+    assert_eq!(sc.services.as_ref().unwrap().telnet.as_ref().unwrap().tcp[0].addr.port(), 9000);
+    assert_eq!(sc.services.as_ref().unwrap().http.as_ref().unwrap().tcp[0].addr.port(), 9080);
+    assert_eq!(sc.station.ctext, "Welcome to N7LEM!\r\n");
+    let chat = sc.services.as_ref().unwrap().chat.as_ref().unwrap();
+    assert_eq!(chat.welcome, "Welcome to chat!");
+    assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));
+    assert_eq!(sc.telemetry.service_name.as_deref(), Some("n7lem-node"));
+    assert_eq!(sc.telemetry.log_filter, "usrv=debug,tower=warn");
+    assert_eq!(sc.storage.sqlite_data_dir, std::path::Path::new("./data/db"));
+    let mail = sc.mail().expect("mail should be Some");
+    assert_eq!(mail.lifetimes.personal, 60);
+    assert!(mail.autofwd.enabled);
+    assert_eq!(mail.autofwd.reselect_interval, Duration::from_secs(7200));
+}
+
+// ── Strict parsing regressions ───────────────────────────────
+//
+// Design: [config-schema](/docs/design/config-schema.md).  Each
+// config below reads a key the parser reaches only on some
+// paths, or by looking in more than one place; the schema must
+// accept every one, and the parser must read what it accepts.
+// These go through `parse_kdl_station_config`, the boundary the
+// audit sits on.
+
+use crate::config::parse_kdl_station_config;
+
+/// Parse through the auditing entry point.
+fn parse(kdl: &str) -> Result<station::Config, crate::config::ConfigError> {
+    let stationed;
+    let kdl = if kdl.contains("station") {
+        kdl
+    } else {
+        stationed = format!("{kdl}\nstation {{ id \"N7LEM\" }}");
+        &stationed
+    };
+    parse_kdl_station_config(kdl).map(super::super::ParsedConfig::into_config)
+}
+
+/// Parse, expecting the file to be accepted.
+fn accept(kdl: &str) -> station::Config {
+    parse(kdl).unwrap_or_else(|e| panic!("config should be accepted: {e}"))
+}
+
+#[test]
+fn ssh_host_key_without_a_binding_is_accepted() {
+    accept("services { ssh { host_key \"/etc/usrv/hk\" } }");
+}
+
+#[test]
+fn the_daemon_section_names_the_session_daemon_that_serves_telnet_and_ssh() {
+    let cfg = accept("daemon { address unix \"/run/usrv/sessions.sock\" }");
+    assert_eq!(
+        cfg.daemon,
+        Some(config::DaemonConfig {
+            address: config::tnc::Address::Unix("/run/usrv/sessions.sock".into()),
+        })
+    );
+    assert_eq!(accept("station { id \"N7LEM\" }").daemon, None);
+}
+
+#[test]
+fn a_spawn_service_without_a_command_is_refused_by_name() {
+    assert_eq!(
+        parse("services { spawn \"WX\" { address tcp \"*\" 8023 } }").unwrap_err().to_string(),
+        "missing required parameter: command in spawn \"WX\""
+    );
+    assert_eq!(
+        parse("services { spawn \"WX\" { command; address tcp \"*\" 8023 } }")
+            .unwrap_err()
+            .to_string(),
+        "configuration does not match the schema:\n  line 1: \"command\" in services > spawn takes at least 1 value, got 0",
+        "the schema refuses an empty command before the parser sees it"
+    );
+}
+
+#[test]
+fn a_spawn_service_may_answer_on_a_tcp_port() {
+    let cfg = accept(
+        "services { spawn \"WX\" { command \"/usr/local/bin/wx\"; address tcp \"*\" 8023 } }",
+    );
+    assert_eq!(
+        cfg.services.unwrap().spawn[0].address,
+        vec![config::services::Address::Tcp(config::services::TcpBinding {
+            addr: "[::]:8023".parse().unwrap(),
+            tls: None,
+        })]
+    );
+}
+
+#[test]
+fn the_sessions_section_says_where_usrv_serves_the_session_interface() {
+    let cfg = accept("sessions { address unix \"/run/usrv/sessions.sock\" }");
+    assert_eq!(
+        cfg.sessions,
+        Some(config::SessionsConfig {
+            address: config::sessions::Address::Unix("/run/usrv/sessions.sock".into()),
+        })
+    );
+    let cfg = accept("sessions { address tcp \"127.0.0.1\" 50053 }");
+    assert_eq!(
+        cfg.sessions.map(|s| s.address),
+        Some(config::sessions::Address::Tcp("127.0.0.1:50053".parse().unwrap()))
+    );
+    assert_eq!(accept("station { id \"N7LEM\" }").sessions, None);
+}
+
+#[test]
+fn http_rhp_enabled_without_a_binding_is_accepted() {
+    accept("services { http { rhp_enabled #false } }");
+}
+
+#[test]
+fn a_tls_pair_missing_its_certificate_is_refused() {
+    assert_eq!(
+        value_error(
+            r#"
+services {
+telnet {
+    address tcp "127.0.0.1" 9000 {
+        tls {
+            key "/k"
+        }
+    }
+}
+}
+"#,
+        ),
+        "missing tls.cert"
+    );
+}
+
+#[test]
+fn a_chat_link_without_a_remote_is_refused() {
+    assert_eq!(value_error("services { chat { link { alias \"HUB\" } } }"), "missing link.remote");
+}
+
+#[test]
+fn an_address_that_cannot_be_parsed_is_reported() {
+    let err = parse(
+        r#"
+services {
+    spawn "WX" {
+        command "/usr/local/bin/wx"
+        address ax25 "not a callsign"
+    }
+}
+"#,
+    )
+    .expect_err("an unparseable callsign is an error");
+    assert!(err.to_string().contains("address ax25"), "got: {err}");
+}
+
+/// How a partner is reached sits beside its callsign, and a
+/// partner that says nothing is reached by NET/ROM (usrv-bdz).
+#[test]
+fn a_forward_remote_says_how_it_is_reached() {
+    let doc: KdlDocument = r#"
+station { id "N7LEM" }
+services {
+    bbs {
+        forward_remote {
+            id "W1AW"
+            ax25 port="vhf0" via="G8BPQ-1, RELAY-7"
+        }
+        forward_remote {
+            id "VK2DOT"
+        }
+    }
+}
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    let remotes = &cfg.mail().unwrap().forward_remotes;
+
+    assert_eq!(
+        remotes[0].via,
+        ForwardVia::Ax25 {
+            port: "vhf0".to_owned(),
+            via: vec![
+                station::Id::try_from("G8BPQ-1").unwrap(),
+                station::Id::try_from("RELAY-7").unwrap(),
+            ],
+        }
+    );
+    assert_eq!(remotes[1].via, ForwardVia::Netrom, "said nothing, so NET/ROM");
+    assert_eq!(
+        value_error("services { bbs { forward_remote { id \"NOSUCH\"\n ax25 port=0 } } }"),
+        "ax25 port = \"0\": expected a string",
+        "a port is named, and a number is not quietly read as one"
+    );
+}
+
+#[test]
+fn a_partner_may_be_reached_by_abtp_with_a_password() {
+    let doc: KdlDocument = r#"
+station { id "N7LEM" }
+services {
+    bbs {
+        forward_remote {
+            id "VK2DOT"
+            abtp password="s3cret" id="VK2DOT-3"
+        }
+        forward_remote {
+            id "W1AW"
+            abtp password="other"
+        }
+        forward_remote {
+            id "G8BPQ"
+        }
+    }
+}
+"#
+    .parse()
+    .unwrap();
+    let cfg = parse_station_config(&doc).unwrap();
+    let remotes = &cfg.mail().unwrap().forward_remotes;
+    assert_eq!(
+        remotes[0].abtp,
+        Some(config::AbtpPartner {
+            password: crate::types::abtp::Password::new("s3cret").unwrap(),
+            id: Some(station::Id::parse("VK2DOT-3").unwrap()),
+        })
+    );
+    assert_eq!(
+        remotes[1].abtp,
+        Some(config::AbtpPartner {
+            password: crate::types::abtp::Password::new("other").unwrap(),
+            id: None,
+        })
+    );
+    assert_eq!(remotes[2].abtp, None);
+}
+
+#[test]
+fn an_abtp_block_without_a_password_is_refused() {
+    let err = parse(
+        r#"
+services {
+    bbs {
+        forward_remote {
+            id "VK2DOT"
+            abtp password=""
+        }
+    }
+}
+"#,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "invalid value for forward_remote > abtp password: '' (an ABTP password is not empty)"
+    );
+    let err = parse(
+        r#"
+services {
+    bbs {
+        forward_remote {
+            id "VK2DOT"
+            abtp id="VK2DOT-3"
+        }
+    }
+}
+"#,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "invalid value for forward_remote > abtp: 'VK2DOT' (an abtp block names the password)"
+    );
+}
+
+#[test]
+fn the_bbs_answers_abtp_at_its_own_address() {
+    let cfg = parse(
+        r#"
+services {
+    bbs {
+        abtp {
+            address ax25 "N7LEM-3"
+            address netrom "LEMABT" quality=200
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let abtp = cfg.services.unwrap().bbs.unwrap().abtp.unwrap();
+    assert_eq!(
+        abtp.address,
+        vec![
+            config::services::Address::Ax25 {
+                id: station::Id::parse("N7LEM-3").unwrap(),
+                ports: crate::types::config::services::Ports::Every
+            },
+            config::services::Address::Netrom {
+                alias: netrom::Alias::parse("LEMABT").unwrap(),
+                quality: netrom::routing::Quality::new(200).unwrap(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_netrom_address_needs_a_quality() {
+    let err = parse(
+        r#"
+services {
+    spawn "WX" {
+        command "/usr/local/bin/wx"
+        address netrom "WX"
+    }
+}
+"#,
+    )
+    .expect_err("an alias with no quality is an error");
+    assert!(err.to_string().contains("quality=N"), "got: {err}");
+}
+
+#[test]
+fn the_bbs_and_chat_declare_where_they_answer() {
+    let sc = accept(
+        r#"
+services {
+    bbs {
+        address ax25 "N7LEM-1"
+        address netrom "LEMBBS" quality=200
+    }
+    chat {
+        address ax25 "N7LEM-4"
+    }
+}
+"#,
+    );
+    let svc = sc.services.as_ref().unwrap();
+    assert_eq!(svc.bbs.as_ref().unwrap().address.len(), 2);
+    assert_eq!(svc.chat.as_ref().unwrap().address.len(), 1);
+}
+
+#[test]
+fn a_rule_is_typed_at_the_boundary() {
+    let sc = accept(
+        r#"
+services {
+    bbs {
+        filters {
+            fbb_filter { action "h"; msg_type "B"; from "VK*"; max_len 0 }
+            fbb_filter { action "R"; msg_type "*"; max_len 5000 }
+            fbb_filter { }
+        }
+    }
+}
+"#,
+    );
+    let rules = &sc.mail().unwrap().filters.fbb_filters;
+    assert_eq!(
+        rules[0],
+        FbbFilterConfig {
+            action: FilterResult::Hold,
+            msg_type: Some(message::Type::Bulletin),
+            from: "VK*".to_owned(),
+            ..FbbFilterConfig::default()
+        }
+    );
+    assert_eq!(
+        rules[1],
+        FbbFilterConfig { action: FilterResult::Reject, max_len: Some(5000), ..Default::default() }
+    );
+    assert_eq!(rules[2], FbbFilterConfig::default());
+    assert_eq!(
+        value_error("services { bbs { filters { fbb_filter { action \"X\" } } } }"),
+        "fbb_filter action = \"X\": expected A, R or H"
+    );
+    assert_eq!(
+        value_error("services { bbs { filters { fbb_filter { msg_type \"Q\" } } } }"),
+        "fbb_filter msg_type = \"Q\": expected P, B, T or *"
+    );
+}
+
+#[test]
+fn lifetime_overrides_are_dash_items() {
+    let sc = accept(
+        r#"
+services {
+    bbs {
+        lifetime_from {
+            - {
+                call "VK2DOT"
+                days 45
+            }
+        }
+    }
+}
+"#,
+    );
+    let lifetime_from = &sc.mail().unwrap().lifetimes.from;
+    assert_eq!(lifetime_from.len(), 1);
+    assert_eq!(lifetime_from[0].call, "VK2DOT");
+    assert_eq!(lifetime_from[0].days, 45);
+}
+
+#[test]
+fn a_partner_interval_of_zero_is_no_timer_at_all() {
+    let sc = accept(
+        r#"
+services {
+    bbs {
+        forward_remote {
+            id "W1AW"
+            fwd_interval 0
+            rev_fwd_interval "45m"
+            con_timeout "90s"
+        }
+        forward_remote {
+            id "VK2DOT"
+            fwd_interval "2h"
+            rev_fwd_interval 0
+        }
+    }
+}
+"#,
+    );
+    let partners = &sc.mail().unwrap().forward_remotes;
+    assert_eq!(partners[0].fwd_interval, None);
+    assert_eq!(partners[0].rev_fwd_interval, Some(Duration::from_secs(45 * 60)));
+    assert_eq!(partners[0].con_timeout, Duration::from_secs(90));
+    assert_eq!(partners[1].fwd_interval, Some(Duration::from_secs(2 * 3600)));
+    assert_eq!(partners[1].rev_fwd_interval, None);
+}
+
+#[test]
+fn the_isp_is_polled_no_oftener_than_every_thirty_seconds() {
+    assert_eq!(
+        value_error("isp { pop3_host \"p\"; poll_interval \"10s\" }"),
+        "poll_interval = \"10s\": the ISP is polled no oftener than every 30s"
+    );
+    assert_eq!(
+        accept("isp { pop3_host \"p\"; poll_interval \"30s\" }").isp.unwrap().poll_interval,
+        Duration::from_secs(30)
+    );
+}
+
+#[test]
+fn an_isp_block_names_an_smtp_or_a_pop3_server() {
+    assert_eq!(value_error("isp { account_name \"me\" }"), "missing isp smtp_host or pop3_host");
+    assert_eq!(
+        accept("isp { smtp_host \"s\"; account_name \"me\"; account_pass \"pw\" }").isp,
+        Some(IspConfig {
+            smtp: Some(config::SmtpAccount {
+                host: "s".into(),
+                port: 25,
+                security: config::Security::StartTls,
+                auth_needed: false,
+                ehlo_name: None,
+            }),
+            pop3: None,
+            account: config::Credentials { name: "me".into(), password: "pw".into() },
+            gmail_mode: false,
+            my_domain: None,
+            poll_interval: Duration::from_secs(300),
+            remote_email: None,
+        })
+    );
+}
+
+#[test]
+fn chat_is_read_from_services() {
+    let sc = accept(
+        r#"
+services {
+    chat {
+        welcome "in services"
+    }
+}
+"#,
+    );
+    assert_eq!(sc.services.unwrap().chat.unwrap().welcome, "in services");
+}
+
+#[test]
+fn a_spawn_service_declares_where_it_answers() {
+    let sc = accept(
+        r#"
+services {
+    spawn "WX" {
+        command "/usr/local/bin/wx" "--raw"
+        address ax25 "N7LEM-3"
+        address netrom "WX" quality=200
+    }
+}
+"#,
+    );
+    let spawn = &sc.services.as_ref().unwrap().spawn;
+    assert_eq!(spawn.len(), 1);
+    assert_eq!(spawn[0].name.as_str(), "WX");
+    assert_eq!(spawn[0].program.as_path(), std::path::Path::new("/usr/local/bin/wx"));
+    assert_eq!(spawn[0].address.len(), 2);
+}
+
+#[test]
+fn a_gateway_service_names_the_call_it_places_and_where_it_answers() {
+    use config::services::{Address, GatewayCall, GatewayServiceConfig, Name};
+    let id = |s: &str| station::Id::parse(s).unwrap();
+    let sc = accept(
+        r#"
+services {
+    gateway "RMS" {
+        call ax25 "GB7XYZ-10" port="hf0" via="RELAY,WIDE1-1"
+        address ax25 "N7LEM-10"
+    }
+    gateway "DX" {
+        call netrom "DOTNOD"
+        address ax25 "N7LEM-11"
+    }
+}
+"#,
+    );
+    assert_eq!(
+        sc.services.as_ref().unwrap().gateway,
+        vec![
+            GatewayServiceConfig {
+                name: Name::parse("RMS").unwrap(),
+                call: GatewayCall::Ax25 {
+                    port: "hf0".to_owned(),
+                    dst: id("GB7XYZ-10"),
+                    via: vec![id("RELAY"), id("WIDE1-1")],
+                },
+                address: vec![Address::Ax25 {
+                    id: id("N7LEM-10"),
+                    ports: crate::types::config::services::Ports::Every
+                }],
+            },
+            GatewayServiceConfig {
+                name: Name::parse("DX").unwrap(),
+                call: GatewayCall::Netrom { dst: id("DOTNOD") },
+                address: vec![Address::Ax25 {
+                    id: id("N7LEM-11"),
+                    ports: crate::types::config::services::Ports::Every
+                }],
+            },
+        ]
+    );
+    let err = parse("services { gateway \"RMS\" { address ax25 \"N7LEM-10\" } }").unwrap_err();
+    assert_eq!(err.to_string(), "missing required parameter: services > gateway \"RMS\" > call");
+}
+
+#[test]
+fn an_ax25_address_may_answer_on_some_ports_only() {
+    use config::services::{Address, Ports};
+    let sc = accept(
+        r#"services { spawn "WX" { command "/usr/local/bin/wx"; address ax25 "N7LEM-3" ports="vhf0, udp0" } }"#,
+    );
+    assert_eq!(
+        sc.services.unwrap().spawn[0].address,
+        vec![Address::Ax25 {
+            id: station::Id::parse("N7LEM-3").unwrap(),
+            ports: Ports::Only(vec!["vhf0".to_owned(), "udp0".to_owned()]),
+        }]
+    );
+    let err = parse(
+            r#"services { spawn "WX" { command "/usr/local/bin/wx"; address ax25 "N7LEM-3" ports=" , " } }"#,
+        )
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "invalid value for address ax25 N7LEM-3 ports: ' , ' (ports are named, separated by commas)"
+    );
+}
+
+#[test]
+fn a_legacy_application_block_is_no_longer_a_service() {
+    let err = parse("services { application \"WX\" { command \"/usr/local/bin/wx\" } }")
+        .expect_err("application blocks are gone");
+    assert!(err.to_string().contains(r#"unknown key "application" in services"#), "got: {err}");
+}
+
+#[test]
+fn a_misspelled_key_is_rejected_with_its_line_and_a_suggestion() {
+    let err = parse(
+        r#"station {
+    locater "FN20xx"
+}
+"#,
+    )
+    .expect_err("misspelled key");
+    assert_eq!(
+        err.to_string(),
+        "configuration does not match the schema:\n  line 2: unknown key \"locater\" \
+             in station (did you mean \"locator\"?)"
+    );
+}
+
+#[test]
+fn a_terminal_listener_says_who_may_transmit_without_proving_a_callsign() {
+    use config::Transmit;
+    let parse = |telnet: &str| {
+        let doc: KdlDocument = format!(
+                "station {{ id \"N7LEM\" }}\nservices {{\n  telnet {{\n    address tcp \"127.0.0.1\" 8010\n{telnet}\n  }}\n}}"
+            )
+            .parse()
+            .unwrap();
+        parse_station_config(&doc).map(|cfg| cfg.services.unwrap().telnet.unwrap().transmit)
+    };
+    assert_eq!(parse("").unwrap(), Transmit::Local, "a listener says nothing, so only loopback");
+    assert_eq!(parse("    transmit \"anyone\"").unwrap(), Transmit::Anyone);
+    assert_eq!(parse("    transmit \"proved\"").unwrap(), Transmit::Proved);
+    assert_eq!(
+        parse("    transmit \"sometimes\"").unwrap_err().to_string(),
+        "invalid value for services > telnet > transmit: 'sometimes' (\"sometimes\" is not one of anyone, local, proved)"
+    );
+}
+
+#[test]
+fn a_partner_that_takes_no_blocks_is_forwarded_mbl_style() {
+    let partner = |block: &str| {
+        let doc: KdlDocument = format!(
+                "station {{ id \"N7LEM\" }}\nservices {{ bbs {{ forward_remote {{\n  id \"W1AW\"\n{block}\n}} }} }}"
+            )
+            .parse()
+            .unwrap();
+        parse_station_config(&doc).map(|cfg| cfg.mail().unwrap().forward_remotes[0].forwarding)
+    };
+    assert_eq!(partner("").unwrap(), config::Forwarding::Fbb, "FBB unless told otherwise");
+    assert_eq!(partner("  mbl").unwrap(), config::Forwarding::Mbl { ctrl_z: false });
+    assert_eq!(partner("  mbl ctrl_z=#true").unwrap(), config::Forwarding::Mbl { ctrl_z: true });
+    assert_eq!(
+        partner("  mbl\n  allow_b1 #true").unwrap_err().to_string(),
+        "invalid value for forward_remote > mbl: 'mbl' (a partner forwarded MBL style takes \
+             no compressed body, so it offers neither allow_b1 nor allow_b2)"
+    );
+}

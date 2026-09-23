@@ -1,0 +1,579 @@
+// SPDX-License-Identifier: MIT
+
+#[test]
+fn the_inventory_names_each_section_by_the_path_it_is_first_reached_on() {
+    let inventory = super::inventory();
+    let listener = |name: &str| {
+        inventory.iter().filter(|p| p.starts_with(&format!("{name}."))).cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(
+        listener("services.telnet"),
+        [
+            "services.telnet.address",
+            "services.telnet.address.tls",
+            "services.telnet.address.tls.cert",
+            "services.telnet.address.tls.key",
+            "services.telnet.transmit",
+        ]
+    );
+    assert_eq!(listener("services.finger"), ["services.finger.address"]);
+    assert_eq!(listener("telnet"), Vec::<String>::new());
+    assert!(!inventory.iter().any(|p| p.as_str() == "telnet"), "no service at the top level");
+}
+
+use super::*;
+
+/// Audit a config, returning the report or `None` when accepted.
+fn report(kdl: &str) -> Option<String> {
+    let doc: KdlDocument = kdl.parse().expect("valid KDL");
+    match validate(kdl, &doc) {
+        Ok(()) => None,
+        Err(e) => Some(e.to_string()),
+    }
+}
+
+#[test]
+fn each_binary_refuses_the_keys_the_other_reads_and_says_where_they_go() {
+    let kdl = "station {\n    id \"N7LEM\"\n    ctext \"hi\"\n}\nsessions {\n    address unix \"/run/s\"\n}\nisp {\n    pop3_host \"p\"\n}\nservices {\n    telnet {\n        address tcp \"*\" 8010\n    }\n    spawn \"WX\" {\n        command \"/bin/wx\"\n    }\n}\n";
+    let doc: KdlDocument = kdl.parse().unwrap();
+    assert_eq!(
+        misplaced(kdl, &doc, Owner::Daemon),
+        [
+            "line 3: ctext in station belongs in noded's config (noded.kdl)",
+            "line 8: isp at the top level belongs in noded's config (noded.kdl)",
+            "line 12: telnet in services belongs in noded's config (noded.kdl)",
+            "line 15: spawn in services belongs in noded's config (noded.kdl)",
+        ]
+    );
+    assert_eq!(
+        misplaced(kdl, &doc, Owner::Node),
+        ["line 5: sessions at the top level belongs in the usrv daemon's config (usrv.kdl)",]
+    );
+    assert_eq!(misplaced(kdl, &doc, Owner::Either), Vec::<String>::new());
+}
+
+#[test]
+fn a_key_set_twice_in_a_section_is_reported() {
+    let err = report("station { id \"A\"\n id \"B\" }").expect("duplicate");
+    assert_eq!(err.lines().last().unwrap().trim(), "line 2: \"id\" is already set in station");
+    let err = report("services { bbs { maint { interval \"1h\"\n interval { secs 10 } } } }")
+        .expect("duplicate");
+    assert!(err.contains("\"interval\" is already set in services > bbs > maint"), "got: {err}");
+    let err =
+        report("services { bbs { filters { bad_words { - \"A\" }\n bad_words { - \"B\" } } } }")
+            .expect("duplicate");
+    assert!(err.contains("\"bad_words\" is already set in services > bbs > filters"), "got: {err}");
+}
+
+#[test]
+fn keys_that_repeat_by_design_are_not_duplicates() {
+    assert_eq!(
+        report(
+            r#"
+services {
+    telnet {
+        address tcp "127.0.0.1" 8010
+        address tcp "::1" 8010
+    }
+    bbs {
+        address ax25 "N7LEM-1"
+        address ax25 "N7LEM-2"
+        address netrom "LEMBBS" quality=200
+        address netrom "LEMBB2" quality=100
+        forward_remote { id "A" }
+        forward_remote { id "B" }
+    }
+    spawn "A" { command "/bin/a" }
+    spawn "B" { command "/bin/b" }
+}
+"#
+        ),
+        None
+    );
+}
+
+#[test]
+fn a_misspelled_property_is_reported_with_the_intended_one() {
+    let err =
+        report("services { bbs { address netrom \"HUB\" qualiti=200 } }").expect("bad property");
+    assert_eq!(
+        err.lines().last().unwrap().trim(),
+        "line 1: unknown property \"qualiti\" on \"address netrom\" in services > bbs \
+             (did you mean \"quality\"?)"
+    );
+    let err = report("station { id \"A\" alias=\"x\" }").expect("bad property");
+    assert_eq!(
+        err.lines().last().unwrap().trim(),
+        "line 1: \"id\" in station takes no properties, got \"alias\""
+    );
+}
+
+#[test]
+fn the_number_of_values_is_audited() {
+    let err = report("station { id \"A\" \"B\" }").expect("extra value");
+    assert_eq!(
+        err.lines().last().unwrap().trim(),
+        "line 1: \"id\" in station takes 1 value, got 2"
+    );
+    let err = report("services { telnet { address tcp \"127.0.0.1\" } }").expect("short binding");
+    assert_eq!(
+        err.lines().last().unwrap().trim(),
+        "line 1: \"address tcp\" in services > telnet takes 2 values, got 1"
+    );
+    let err = report("services { bbs { forward_remote { id \"A\"\n abtp \"x\" } } }")
+        .expect("positional");
+    assert_eq!(
+        err.lines().last().unwrap().trim(),
+        "line 2: \"abtp\" in services > bbs > forward_remote takes no values, got 1"
+    );
+    let err = report("services { spawn { command \"/bin/a\" } }").expect("no name");
+    assert_eq!(
+        err.lines().last().unwrap().trim(),
+        "line 1: \"spawn\" in services takes 1 value, got 0"
+    );
+    let err = report("services { spawn \"A\" { command } }").expect("no program");
+    assert_eq!(
+        err.lines().last().unwrap().trim(),
+        "line 1: \"command\" in services > spawn takes at least 1 value, got 0"
+    );
+    let err = report("services { bbs { filters { bad_words { - \"A\" \"B\" } } } }")
+        .expect("two-value item");
+    assert_eq!(
+        err.lines().last().unwrap().trim(),
+        "line 1: item in services > bbs > filters > bad_words takes 1 value, got 2"
+    );
+    let err = report("services { bbs { ftp { address tcp \"*\" 21\n passive_ports 50000 } } }")
+        .expect("one port");
+    assert_eq!(
+        err.lines().last().unwrap().trim(),
+        "line 2: \"passive_ports\" in services > bbs > ftp takes 2 values, got 1"
+    );
+}
+
+#[test]
+fn the_forms_the_parser_reads_pass_the_argument_audit() {
+    assert_eq!(
+        report(
+            r#"
+station { id "N7LEM" }
+services {
+    bbs {
+        maint { interval "1h" }
+        lifetime_from { - { call "W1AW"; days 30 } }
+        forward_remote {
+            id "VK2DOT"
+            ax25 port=1 via="A,B"
+            abtp password="s3cret" id="VK2DOT-3"
+        }
+        address ax25 "N7LEM-1"
+        address netrom "LEMBBS" quality=200
+        ftp { address tcp "*" 21; passive_ports 50000 50100 }
+    }
+    telnet { address tcp "127.0.0.1" 8010 }
+    http { address tcp "*" 8443 { tls { cert "c.pem"; key "k.pem" } } }
+    spawn "WX" { command "/usr/local/bin/wx" "--raw" }
+}
+"#
+        ),
+        None
+    );
+    assert_eq!(report("services { bbs { maint { interval { secs 3600 } } } }"), None);
+}
+
+#[test]
+fn config_nothing_reads_is_not_accepted() {
+    for (kdl, key) in [
+        ("wl2k { enabled #true }", "wl2k"),
+        ("logging { save_mh #true }", "logging"),
+        ("node_enabled #true", "node_enabled"),
+        ("host_cmd_enabled #true", "host_cmd_enabled"),
+        ("autosave #true", "autosave"),
+        ("simple #true", "simple"),
+        ("buffers 500", "buffers"),
+        ("embedded_configs { a \"1\" }", "embedded_configs"),
+        ("services { upnp { upnp_mapping { protocol \"TCP\" } } }", "upnp_mapping"),
+        ("station { srp_enable_internode #true }", "srp_enable_internode"),
+    ] {
+        let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
+        assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
+    }
+    assert_eq!(
+        report(
+            "netrom { id \"N7LEM-2\" }\nservices { aprs { address url \"http://127.0.0.1:60053\"; icon_file \"x\" } }"
+        ),
+        None
+    );
+    assert_eq!(report("services { upnp {} }"), None);
+}
+
+#[test]
+fn the_sections_the_station_stanza_replaced_are_not_accepted() {
+    for (kdl, key) in [
+        ("identity { node_id \"N7LEM\" }", "identity"),
+        ("beacons { ctext \"hi\" }", "beacons"),
+        ("location { locator \"FN20xx\" }", "location"),
+        ("storage { sqlite_data_dir \"/x\" }", "storage"),
+    ] {
+        let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
+        assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
+    }
+    assert_eq!(
+        report(
+            "station { id \"N7LEM\"; ctext \"hi\"; info \"x\"; locator \"FN20xx\"; storage \"/x\" }"
+        ),
+        None
+    );
+}
+
+#[test]
+fn the_bbs_is_one_service_under_services() {
+    let err = report("bbs { personal_lifetime_days 60 }").expect("the bbs is a service");
+    assert!(
+        err.contains("unknown key \"bbs\" at the top level (services belong under `services`)"),
+        "{err}"
+    );
+    let err =
+        report("services { smtp { address tcp \"*\" 25 } }").expect("a protocol is the BBS's");
+    assert!(err.contains("unknown key \"smtp\" in services"), "{err}");
+    assert_eq!(
+        report(
+            "services { bbs { personal_lifetime_days 60; address ax25 \"N7LEM-1\"; smtp { address tcp \"*\" 25 } } }"
+        ),
+        None
+    );
+}
+
+#[test]
+fn an_address_names_its_kind() {
+    assert_eq!(
+        report(
+            r#"
+services {
+    telnet {
+        address tcp "127.0.0.1" 8010
+        address tcp "*" 8443 { tls { cert "c.pem"; key "k.pem" } }
+    }
+    node {
+        address ax25 "N7LEM-2"
+        address netrom "LEMHUB" quality=200
+        address tcp "127.0.0.1" 8023
+    }
+}
+tnc {
+    address unix "/run/ukza/sessions.sock"
+}
+"#
+        ),
+        None
+    );
+    assert_eq!(report("tnc { address url \"http://127.0.0.1:50052\" }"), None);
+    let err = report("services { telnet { tcp \"127.0.0.1\" 8010 } }").expect("bare tcp");
+    assert!(err.contains("unknown key \"tcp\" in services > telnet"), "{err}");
+    let err = report("services { telnet { port 8010 } }").expect("legacy port");
+    assert!(err.contains("unknown key \"port\" in services > telnet"), "{err}");
+    let err = report("services { node { address { ax25 \"N7LEM-2\" } } }").expect("block");
+    assert!(
+        err.contains("line 1: \"address\" in services > node takes a kind: ax25, netrom or tcp"),
+        "{err}"
+    );
+    let err = report("services { telnet { address tpc \"127.0.0.1\" 8010 } }").expect("kind");
+    assert!(
+        err.contains(
+            "line 1: unknown address kind \"tpc\" in services > telnet (did you mean \"tcp\"?)"
+        ),
+        "{err}"
+    );
+    let err = report("services { telnet { address ax25 \"N7LEM\" } }").expect("wrong kind");
+    assert!(
+        err.contains(
+            "line 1: unknown address kind \"ax25\" in services > telnet; a telnet address is tcp"
+        ),
+        "{err}"
+    );
+    let err = report("services { telnet { address tcp \"127.0.0.1\" } }").expect("short");
+    assert!(
+        err.contains("line 1: \"address tcp\" in services > telnet takes 2 values, got 1"),
+        "{err}"
+    );
+    let err = report("services { bbs { address netrom \"HUB\" qualiti=200 } }").expect("property");
+    assert!(
+            err.contains("line 1: unknown property \"qualiti\" on \"address netrom\" in services > bbs (did you mean \"quality\"?)"),
+            "{err}"
+        );
+    let err = report("services { node { address ax25 \"N7LEM-2\" { junk 1 } } }").expect("block");
+    assert!(
+        err.contains("line 1: \"address ax25\" in services > node takes a value, not a block"),
+        "{err}"
+    );
+    let err =
+        report("services { telnet { address tcp \"*\" 1 { tls { certt \"c\" } } } }").expect("tls");
+    assert!(err.contains("unknown key \"certt\" in services > telnet > address > tls"), "{err}");
+    let err = report("tnc { address tcp \"127.0.0.1\" 50052 }").expect("tnc kind");
+    assert!(
+        err.contains("unknown address kind \"tcp\" in tnc; a tnc address is url or unix"),
+        "{err}"
+    );
+}
+
+#[test]
+fn upnp_is_a_service() {
+    let err = report("upnp { enabled #true }").expect("upnp is a service");
+    assert!(err.contains("unknown key \"upnp\""), "{err}");
+    assert_eq!(report("services { upnp {} }"), None);
+    let err = report("services { upnp { enabled #true } }").expect("presence is enough");
+    assert!(err.contains("unknown key \"enabled\" in services > upnp"), "{err}");
+}
+
+#[test]
+fn tls_is_at_the_top_level() {
+    let err = report("station { id \"N7LEM\"; tls { auto_cert #true } }")
+        .expect("tls left the station stanza");
+    assert!(err.contains("unknown key \"tls\" in station"), "{err}");
+    assert_eq!(report("tls { auto_cert #true }"), None);
+}
+
+#[test]
+fn srp_is_the_bbs_s_own() {
+    let err = report("station { id \"N7LEM\"; srp_enable_bbs #true }")
+        .expect("srp_enable_bbs left the station stanza");
+    assert!(err.contains("unknown key \"srp_enable_bbs\" in station"), "{err}");
+    assert_eq!(report("services { bbs { srp #true } }"), None);
+}
+
+#[test]
+fn config_the_binary_sets_itself_is_not_accepted() {
+    for (kdl, key) in [
+        ("services { spawn \"X\" { command \"/bin/x\"; timeout 5 } }", "timeout"),
+        ("station { config_file_path \"/etc/noded.kdl\" }", "config_file_path"),
+        ("station { data_dir \"/var/lib/noded\" }", "data_dir"),
+    ] {
+        let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
+        assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
+    }
+    assert_eq!(report("station { storage \"/var/lib/noded/db\" }"), None);
+}
+
+#[test]
+fn distance_counts_a_transposition_as_one_slip() {
+    assert_eq!(strsim::osa_distance("tsl", "tls"), 1);
+    assert_eq!(strsim::osa_distance("node_idd", "node_id"), 1);
+    assert_eq!(strsim::osa_distance("", ""), 0);
+    assert_eq!(strsim::osa_distance("abc", ""), 3);
+}
+
+#[test]
+fn transposed_key_suggests_the_key_transposed() {
+    let err = report("tsl { auto_cert #true }").expect("unknown key");
+    assert!(err.contains(r#"did you mean "tls""#), "got: {err}");
+}
+
+#[test]
+fn truncated_section_suggests_its_completion() {
+    let err = report("telem { log_filter \"debug\" }").expect("unknown key");
+    assert!(err.contains(r#"did you mean "telemetry""#), "got: {err}");
+}
+
+#[test]
+fn report_names_the_line() {
+    let err = report(
+        r#"station {
+    id "N7LEM"
+    locater "FN20xx"
+}
+"#,
+    )
+    .expect("unknown key");
+    assert_eq!(
+        err,
+        "configuration does not match the schema:\n  line 3: unknown key \"locater\" \
+             in station (did you mean \"locator\"?)"
+    );
+}
+
+#[test]
+fn every_problem_is_reported_together() {
+    let err = report(
+        r#"station {
+    locater "FN20xx"
+}
+telemetryy {
+    log_filter "debug"
+}
+"#,
+    )
+    .expect("unknown keys");
+    assert_eq!(
+        err,
+        "configuration does not match the schema:\n  line 2: unknown key \"locater\" \
+             in station (did you mean \"locator\"?)\n  line 4: unknown key \"telemetryy\" \
+             at the top level (did you mean \"telemetry\"?)"
+    );
+}
+
+#[test]
+fn the_protocol_engine_is_configured_as_the_tnc() {
+    let err = report("engine { address \"http://127.0.0.1:9100\" }").expect("engine is not a key");
+    assert!(err.contains("unknown key \"engine\""), "{err}");
+    assert_eq!(report("tnc { address url \"http://127.0.0.1:9100\" }"), None);
+}
+
+#[test]
+fn a_misspelled_tnc_key_is_reported_with_its_line() {
+    assert_eq!(
+        report("tnc {\n    adress \"http://127.0.0.1:9100\"\n}\n").expect("unknown key"),
+        "configuration does not match the schema:\n  line 2: unknown key \"adress\" \
+             in tnc (did you mean \"address\"?)"
+    );
+}
+
+#[test]
+fn a_value_key_may_not_have_a_block() {
+    let err = report("station { id \"N7LEM\" { surprise 1 } }").expect("block");
+    assert!(err.contains(r#""id" in station takes a value, not a block"#), "got: {err}");
+}
+
+#[test]
+fn a_block_key_must_have_a_block() {
+    let err = report("station\n").expect("missing block");
+    assert!(err.contains(r#""station" at the top level takes a block"#), "got: {err}");
+}
+
+#[test]
+fn a_section_may_not_be_configured_twice() {
+    let err = report(
+        r#"station {
+    id "N7LEM"
+}
+station {
+    netrom { id "N7LEM-2" }
+}
+"#,
+    )
+    .expect("duplicate");
+    assert!(
+        err.contains(r#"line 4: "station" is already configured at the top level"#),
+        "got: {err}"
+    );
+    assert!(!err.contains("netrom_id"), "the inner key is not blamed: {err}");
+}
+
+#[test]
+fn an_empty_block_does_not_hide_the_next_one() {
+    let err = report("isp { }\nisp { enabled #true }\n").expect("duplicate");
+    assert!(err.contains(r#""isp" is already configured"#), "got: {err}");
+}
+
+#[test]
+fn repeated_blocks_are_allowed_where_the_schema_says_so() {
+    assert_eq!(
+        report(
+            r#"services {
+    spawn "WX" {
+        command "/bin/wx"
+    }
+    spawn "NEWS" {
+        command "/bin/news"
+    }
+}
+"#
+        ),
+        None
+    );
+}
+
+#[test]
+fn junk_in_a_losing_alternative_is_still_reported() {
+    let err = report(
+        r#"services {
+    chat {
+        welcome "in services"
+    }
+}
+chat {
+    welcome "at the top level"
+}
+"#,
+    )
+    .expect("a service at the top level");
+    assert!(
+        err.contains(r#"unknown key "chat" at the top level (services belong under `services`)"#),
+        "got: {err}"
+    );
+}
+
+#[test]
+fn a_dash_list_says_what_it_takes() {
+    let err = report("services { bbs { filters { bad_words { call \"N7LEM\" } } } }")
+        .expect("named key in a list");
+    assert!(err.contains(r#"this list takes `- "value"` items"#), "got: {err}");
+}
+
+#[test]
+fn a_block_list_says_what_it_takes() {
+    let err = report("services { bbs { lifetime_from { call \"N7LEM\" } } }")
+        .expect("named key in a list");
+    assert!(err.contains("this list takes `- { … }` items"), "got: {err}");
+}
+
+#[test]
+fn junk_inside_a_dash_item_is_reported() {
+    let err =
+        report("services { bbs { lifetime_from { - { cal \"N7LEM\" } } } }").expect("junk in item");
+    assert!(
+        err.contains(
+            r#"unknown key "cal" in services > bbs > lifetime_from (did you mean "call"?)"#
+        ),
+        "got: {err}"
+    );
+}
+
+#[test]
+fn the_aprs_service_is_the_daemon_and_the_icon_sheet() {
+    assert_eq!(
+        report(
+            "services { aprs { address url \"http://127.0.0.1:60053\"; icon_file \"/srv/aprs/symbols.png\" } }"
+        ),
+        None
+    );
+    let err = report("services { aprs { id \"N7LEM-9\" } }").expect("APRS itself is uaprsd's");
+    assert!(err.contains("unknown key \"id\" in services > aprs"), "{err}");
+    let err = report("station { position 47.6 }").expect("half a position");
+    assert_eq!(
+        err.lines().last().unwrap().trim(),
+        "line 1: \"position\" in station takes 2 values, got 1"
+    );
+}
+
+#[test]
+fn a_misplaced_service_says_where_services_go() {
+    let err = report("bbs { telnet { port 8010 } }").expect("service inside the bbs");
+    assert!(err.contains("services belong under `services`"), "got: {err}");
+}
+
+#[test]
+fn tls_inside_a_binding_is_audited() {
+    let err = report(
+        r#"services {
+    telnet {
+        address tcp "127.0.0.1" 9000 {
+            tls {
+                certt "/c"
+            }
+        }
+    }
+}
+"#,
+    )
+    .expect("junk in tls");
+    assert!(
+        err.contains(r#"unknown key "certt" in services > telnet > address > tls"#),
+        "got: {err}"
+    );
+}
+
+#[test]
+fn a_quoted_key_reads_as_its_bare_spelling() {
+    let err = report("\"station\" { callsig \"N7LEM\" }").expect("unknown inner key");
+    assert!(err.contains(r#"unknown key "callsig" in station"#), "got: {err}");
+    assert!(!err.contains(r#""\"station\"""#), "no doubled quotes: {err}");
+}
