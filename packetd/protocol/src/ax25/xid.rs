@@ -11,6 +11,8 @@
 
 use std::time::Duration;
 
+use bitflags::bitflags;
+
 use winnow::error::{EmptyError, ParserError};
 use winnow::prelude::*;
 use winnow::{binary, token};
@@ -33,31 +35,56 @@ const PI_RETRIES: u8 = 0x0A;
 const PI_CAN_COMPRESS: u8 = 0x10;
 const PI_COMPRESS_OK: u8 = 0x11;
 
-// Classes of Procedures (PI 0x02), two octets, from figure 4.5: bit 0
-// balanced ABM is always one, bits 1-4 and 7-15 are always zero, and
-// one of bit 5 half duplex or bit 6 full duplex is set.  The modulus
-// is not here; it is in the HDLC optional functions.
-const CLASS_ABM: u16 = 1 << 0;
-const CLASS_HALF_DUPLEX: u16 = 1 << 5;
+bitflags! {
+    /// Classes of Procedures (PI 0x02), two octets, from figure 4.5:
+    /// bit 0 balanced ABM is always one, bits 1-4 and 7-15 are always
+    /// zero, and one of bit 5 half duplex or bit 6 full duplex is set.
+    /// The modulus is not here; it is in the HDLC optional functions.
+    /// A peer's bits the figure has at zero are kept as they came.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) struct Classes: u16 {
+        /// Balanced asynchronous mode: every AX.25 station.
+        const ABM = 1 << 0;
+        /// Half duplex: every AX.25 station.
+        const HALF_DUPLEX = 1 << 5;
+    }
+}
 
-// HDLC Optional Functions (PI 0x03), three octets, from figure 4.5.
-// Four of them are always one: extended address, TEST
-// command/response, the 16-bit FCS and synchronous transmit.  Implicit
-// reject is bit 1 and selective reject is bit 2, and clearing both is
-// not allowed.  Modulo 8 is bit 10 with bit 11 reset, and modulo 128
-// is bit 11 with bit 10 reset.  Everything else the figure marks as
-// always zero, SREJ multiframe at bit 21 included (ukza-7fy.24).
-const HDLC_REJ: u32 = 1 << 1;
-const HDLC_SREJ: u32 = 1 << 2;
-const HDLC_EXTENDED_ADDRESS: u32 = 1 << 7;
-const HDLC_MOD8: u32 = 1 << 10;
-const HDLC_MOD128: u32 = 1 << 11;
-const HDLC_TEST: u32 = 1 << 13;
-const HDLC_FCS16: u32 = 1 << 15;
-const HDLC_SYNC_TX: u32 = 1 << 17;
-
-/// The four bits figure 4.5 has at one in every XID.
-const HDLC_ALWAYS: u32 = HDLC_EXTENDED_ADDRESS | HDLC_TEST | HDLC_FCS16 | HDLC_SYNC_TX;
+bitflags! {
+    /// HDLC Optional Functions (PI 0x03), three octets, from figure
+    /// 4.5.  Four of them are always one: extended address, TEST
+    /// command/response, the 16-bit FCS and synchronous transmit.
+    /// Implicit reject is bit 1 and selective reject is bit 2, and
+    /// clearing both is not allowed.  Modulo 8 is bit 10 with bit 11
+    /// reset, and modulo 128 is bit 11 with bit 10 reset.  Everything
+    /// else the figure marks as always zero, SREJ multiframe at bit 21
+    /// included (ukza-7fy.24).  A peer's bits the figure has at zero
+    /// are kept as they came.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) struct HdlcOptions: u32 {
+        /// Implicit reject.
+        const REJ = 1 << 1;
+        /// Selective reject.
+        const SREJ = 1 << 2;
+        /// Extended addressing: what tells the octets' order apart.
+        const EXTENDED_ADDRESS = 1 << 7;
+        /// Modulo 8 sequence numbers.
+        const MOD8 = 1 << 10;
+        /// Modulo 128 sequence numbers.
+        const MOD128 = 1 << 11;
+        /// The TEST command and response.
+        const TEST = 1 << 13;
+        /// The 16-bit frame check sequence.
+        const FCS16 = 1 << 15;
+        /// Synchronous transmission.
+        const SYNC_TX = 1 << 17;
+        /// The four bits figure 4.5 has at one in every XID.
+        const ALWAYS = Self::EXTENDED_ADDRESS.bits()
+            | Self::TEST.bits()
+            | Self::FCS16.bits()
+            | Self::SYNC_TX.bits();
+    }
+}
 
 /// A bit field's octets go out with the lowest-numbered bits first,
 /// which is how figure 4.6's worked example reads and what Direwolf
@@ -80,13 +107,13 @@ fn bits_to_octets(value: u32) -> [u8; 3] {
 /// to make sense of the XID it sends before its SABM.  What decides is
 /// the extended address bit, which figure 4.5 has at one always: it is
 /// in the first octet one way round and the last the other.
-fn octets_to_bits([a, b, c]: [u8; 3]) -> u32 {
-    let forward = u32::from_le_bytes([a, b, c, 0]);
-    if forward & HDLC_EXTENDED_ADDRESS != 0 {
+fn octets_to_bits([a, b, c]: [u8; 3]) -> HdlcOptions {
+    let forward = HdlcOptions::from_bits_retain(u32::from_le_bytes([a, b, c, 0]));
+    if forward.contains(HdlcOptions::EXTENDED_ADDRESS) {
         return forward;
     }
-    let reversed = u32::from_le_bytes([c, b, a, 0]);
-    if reversed & HDLC_EXTENDED_ADDRESS != 0 {
+    let reversed = HdlcOptions::from_bits_retain(u32::from_le_bytes([c, b, a, 0]));
+    if reversed.contains(HdlcOptions::EXTENDED_ADDRESS) {
         reversed
     } else {
         forward
@@ -113,10 +140,10 @@ pub enum Error {
 /// Parameters extracted from an XID frame's info field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct XidParams {
-    /// Classes of Procedures (PI 0x02), raw 2-byte bitmap.
-    pub(crate) classes: u16,
-    /// HDLC Optional Functions (PI 0x03), raw 3-byte bitmap as u32.
-    pub(crate) hdlc_options: u32,
+    /// Classes of Procedures (PI 0x02).
+    pub(crate) classes: Classes,
+    /// HDLC Optional Functions (PI 0x03).
+    pub(crate) hdlc_options: HdlcOptions,
     /// Maximum I-field length this station can receive, in octets.
     pub(crate) i_field_length_rx: u16,
     /// Maximum window size this station can handle.
@@ -153,17 +180,17 @@ impl XidParams {
     /// Build XID parameters from our negotiated params.
     pub(crate) fn from_params(params: &NegotiatedParams) -> Self {
         let reject = match params.reject_mode {
-            RejectMode::Rej => HDLC_REJ,
-            RejectMode::Srej => HDLC_SREJ,
+            RejectMode::Rej => HdlcOptions::REJ,
+            RejectMode::Srej => HdlcOptions::SREJ,
         };
         let modulus = match params.modulus {
-            Modulus::Mod8 => HDLC_MOD8,
-            Modulus::Mod128 => HDLC_MOD128,
+            Modulus::Mod8 => HdlcOptions::MOD8,
+            Modulus::Mod128 => HdlcOptions::MOD128,
         };
 
         Self {
-            classes: CLASS_ABM | CLASS_HALF_DUPLEX,
-            hdlc_options: HDLC_ALWAYS | reject | modulus,
+            classes: Classes::ABM | Classes::HALF_DUPLEX,
+            hdlc_options: HdlcOptions::ALWAYS | reject | modulus,
             i_field_length_rx: params.max_info_len,
             window_size_rx: params.window_size.get(),
             ack_timer_ms: u32::try_from(params.ack_timeout.as_millis()).unwrap_or(u32::MAX),
@@ -187,12 +214,12 @@ impl XidParams {
 
     /// Whether this station advertises modulo-128 capability.
     pub(crate) fn supports_mod128(&self) -> bool {
-        self.hdlc_options & HDLC_MOD128 != 0
+        self.hdlc_options.contains(HdlcOptions::MOD128)
     }
 
     /// Whether this station advertises SREJ capability.
     pub(crate) fn supports_srej(&self) -> bool {
-        self.hdlc_options & HDLC_SREJ != 0
+        self.hdlc_options.contains(HdlcOptions::SREJ)
     }
 
     /// Whether this station supports data compression.
@@ -220,8 +247,8 @@ impl XidParams {
             .parse_next(input)
             .map_err(|_: Error| Error::Truncated)?;
         let mut params = Self {
-            classes: CLASS_ABM | CLASS_HALF_DUPLEX,
-            hdlc_options: HDLC_ALWAYS | HDLC_REJ | HDLC_MOD8,
+            classes: Classes::ABM | Classes::HALF_DUPLEX,
+            hdlc_options: HdlcOptions::ALWAYS | HdlcOptions::REJ | HdlcOptions::MOD8,
             i_field_length_rx: 256,
             window_size_rx: 4,
             ack_timer_ms: 3000,
@@ -238,7 +265,9 @@ impl XidParams {
     /// value; the wrong shape, or an unknown identifier, says nothing.
     fn set(&mut self, pi: u8, pv: &[u8]) {
         match (pi, pv) {
-            (PI_CLASSES, &[lo, hi, ..]) => self.classes = u16::from_le_bytes([lo, hi]),
+            (PI_CLASSES, &[lo, hi, ..]) => {
+                self.classes = Classes::from_bits_retain(u16::from_le_bytes([lo, hi]));
+            }
             (PI_HDLC_OPTIONS, &[a, b, c, ..]) => self.hdlc_options = octets_to_bits([a, b, c]),
             (PI_I_FIELD_LENGTH_RX, &[a, b, c, d, ..]) => {
                 let bits = u32::from_be_bytes([a, b, c, d]);
@@ -260,11 +289,11 @@ impl XidParams {
 
         // PI 0x02: Classes of Procedures.
         params_buf.extend_from_slice(&[PI_CLASSES, 2]);
-        params_buf.extend_from_slice(&self.classes.to_le_bytes());
+        params_buf.extend_from_slice(&self.classes.bits().to_le_bytes());
 
         // PI 0x03: HDLC Optional Functions (3 bytes).
         params_buf.extend_from_slice(&[PI_HDLC_OPTIONS, 3]);
-        params_buf.extend_from_slice(&bits_to_octets(self.hdlc_options));
+        params_buf.extend_from_slice(&bits_to_octets(self.hdlc_options.bits()));
 
         // PI 0x06: I Field Length Receive (in bits).
         params_buf.extend_from_slice(&[PI_I_FIELD_LENGTH_RX, 4]);
@@ -459,11 +488,25 @@ mod tests {
     fn negotiate_mod128_requires_both() {
         let mod128 = v22_params();
         let mut mod8_only = v22_params();
-        mod8_only.hdlc_options &= !HDLC_MOD128;
-        mod8_only.hdlc_options |= HDLC_MOD8;
+        mod8_only.hdlc_options.remove(HdlcOptions::MOD128);
+        mod8_only.hdlc_options.insert(HdlcOptions::MOD8);
 
         let result = mod128.negotiate(&mod8_only);
         assert_eq!(result.modulus, Modulus::Mod8);
+    }
+
+    #[test]
+    fn the_option_bits_are_the_figures_and_unknown_ones_are_kept_as_they_came() {
+        assert_eq!(HdlcOptions::ALWAYS.bits(), 0x0002_A080);
+        assert_eq!(Classes::all().bits(), 0x0021);
+        let odd = XidParams::parse(&[0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x86, 0xA8, 0x42])
+            .unwrap();
+        assert_eq!(odd.hdlc_options.bits(), 0x0042_A886);
+        assert!(
+            odd.hdlc_options
+                .contains(HdlcOptions::ALWAYS | HdlcOptions::MOD128)
+        );
+        assert_eq!(odd.encode()[10..13], [0x86, 0xA8, 0x42]);
     }
 
     /// Every bit of the two fields figure 4.5 pins down, checked
@@ -478,10 +521,10 @@ mod tests {
             ..v22_negotiated()
         });
         // Classes: bit 0 balanced ABM and bit 5 half duplex, nothing else.
-        assert_eq!(mod128.classes, 0b0010_0001);
+        assert_eq!(mod128.classes.bits(), 0b0010_0001);
         // HDLC: bits 7, 13, 15, 17 always one, bit 1 implicit reject,
         // bit 11 modulo 128, and bit 10 modulo 8 reset.
-        assert_eq!(mod128.hdlc_options, 0x02_A882);
+        assert_eq!(mod128.hdlc_options.bits(), 0x02_A882);
         assert!(mod128.supports_mod128());
         assert!(!mod128.supports_srej());
 
@@ -490,7 +533,7 @@ mod tests {
             reject_mode: RejectMode::Rej,
             ..v22_negotiated()
         });
-        assert_eq!(mod8.hdlc_options, 0x02_A482, "modulo 8 is bit 10");
+        assert_eq!(mod8.hdlc_options.bits(), 0x02_A482, "modulo 8 is bit 10");
         assert!(!mod8.supports_mod128());
 
         let srej = XidParams::from_params(&NegotiatedParams {
@@ -498,17 +541,21 @@ mod tests {
             reject_mode: RejectMode::Srej,
             ..v22_negotiated()
         });
-        assert_eq!(srej.hdlc_options, 0x02_A884, "selective reject is bit 2");
+        assert_eq!(
+            srej.hdlc_options.bits(),
+            0x02_A884,
+            "selective reject is bit 2"
+        );
         assert!(srej.supports_srej());
 
         // Nothing figure 4.5 marks as always zero is ever set.
         let always_zero: u32 = !(0x02_A880 | (1 << 1) | (1 << 2) | (1 << 10)) & 0x00FF_FFFF;
         for params in [&mod128, &mod8, &srej] {
             assert_eq!(
-                params.hdlc_options & always_zero,
+                params.hdlc_options.bits() & always_zero,
                 0,
                 "a bit the figure has at zero: {:#08x}",
-                params.hdlc_options
+                params.hdlc_options.bits()
             );
         }
     }
@@ -554,8 +601,8 @@ mod tests {
                 .expect("what LinBPQ sends");
         assert!(!linbpq.supports_mod128(), "it offers modulo 8");
         assert_eq!(
-            linbpq.hdlc_options & HDLC_ALWAYS,
-            HDLC_ALWAYS,
+            linbpq.hdlc_options & HdlcOptions::ALWAYS,
+            HdlcOptions::ALWAYS,
             "and read the other way round it is well formed"
         );
     }
@@ -563,7 +610,7 @@ mod tests {
     #[test]
     fn negotiate_srej_requires_both() {
         let mut with_srej = v22_params();
-        with_srej.hdlc_options |= HDLC_SREJ;
+        with_srej.hdlc_options.insert(HdlcOptions::SREJ);
 
         let without_srej = v22_params();
         assert_eq!(
@@ -572,7 +619,7 @@ mod tests {
         );
 
         let mut both_srej = v22_params();
-        both_srej.hdlc_options |= HDLC_SREJ;
+        both_srej.hdlc_options.insert(HdlcOptions::SREJ);
         assert_eq!(
             with_srej.negotiate(&both_srej).reject_mode,
             RejectMode::Srej

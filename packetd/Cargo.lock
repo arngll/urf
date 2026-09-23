@@ -1593,6 +1593,7 @@ dependencies = [
  "aes",
  "bit_field",
  "bitfield-struct",
+ "bitflags 2.11.0",
  "bytes",
  "crc",
  "flate2",
