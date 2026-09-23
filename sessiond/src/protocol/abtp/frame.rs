@@ -42,12 +42,17 @@ type HmacSha256 = Hmac<Sha256>;
 // Flag bits
 // ---------------------------------------------------------------------------
 
-const INIT: u8 = 0x80;
-const EOT: u8 = 0x40;
-const COMPRESSED: u8 = 0x20;
-const RETRANSMIT: u8 = 0x10;
-const ACK: u8 = 0x08;
-const NAK: u8 = 0x04;
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct Flags: u8 {
+        const INIT = 0x80;
+        const EOT = 0x40;
+        const COMPRESSED = 0x20;
+        const RETRANSMIT = 0x10;
+        const ACK = 0x08;
+        const NAK = 0x04;
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -66,28 +71,43 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn bits(self) -> u8 {
+    fn flags(self) -> Flags {
         match self {
-            Self::Init => INIT,
+            Self::Init => Flags::INIT,
             Self::Data { eot, compressed } => {
-                (if eot { EOT } else { 0 }) | (if compressed { COMPRESSED } else { 0 })
+                let mut flags = Flags::empty();
+                flags.set(Flags::EOT, eot);
+                flags.set(Flags::COMPRESSED, compressed);
+                flags
             }
-            Self::Retransmit => RETRANSMIT,
-            Self::Ack => ACK,
-            Self::Nak => NAK,
+            Self::Retransmit => Flags::RETRANSMIT,
+            Self::Ack => Flags::ACK,
+            Self::Nak => Flags::NAK,
         }
     }
 
+    fn bits(self) -> u8 {
+        self.flags().bits()
+    }
+
     fn parse(byte: u8) -> Result<Self, FrameError> {
-        match byte {
-            INIT => Ok(Self::Init),
-            RETRANSMIT => Ok(Self::Retransmit),
-            ACK => Ok(Self::Ack),
-            NAK => Ok(Self::Nak),
-            data if data & !(EOT | COMPRESSED) == 0 => {
-                Ok(Self::Data { eot: data & EOT != 0, compressed: data & COMPRESSED != 0 })
-            }
-            other => Err(FrameError::Flags(other)),
+        let flags = Flags::from_bits(byte).ok_or(FrameError::Flags(byte))?;
+        let data = Flags::EOT | Flags::COMPRESSED;
+        if flags == Flags::INIT {
+            Ok(Self::Init)
+        } else if flags == Flags::RETRANSMIT {
+            Ok(Self::Retransmit)
+        } else if flags == Flags::ACK {
+            Ok(Self::Ack)
+        } else if flags == Flags::NAK {
+            Ok(Self::Nak)
+        } else if data.contains(flags) {
+            Ok(Self::Data {
+                eot: flags.contains(Flags::EOT),
+                compressed: flags.contains(Flags::COMPRESSED),
+            })
+        } else {
+            Err(FrameError::Flags(byte))
         }
     }
 }
@@ -610,5 +630,14 @@ mod tests {
         let mut flipped = tag;
         flipped[15] ^= 1;
         assert!(!tag_verifies(&key, b"frame", &flipped));
+    }
+    #[test]
+    fn the_flag_byte_is_a_set_of_named_bits_and_only_those() {
+        assert_eq!(Flags::from_bits(0x02), None);
+        assert_eq!(Flags::from_bits(0x60), Some(Flags::EOT | Flags::COMPRESSED));
+        assert_eq!(Kind::parse(0x02), Err(FrameError::Flags(0x02)));
+        let data = Kind::Data { eot: true, compressed: true };
+        assert_eq!(Kind::parse(data.bits()), Ok(data));
+        assert_eq!(Kind::Init.bits(), 0x80);
     }
 }
