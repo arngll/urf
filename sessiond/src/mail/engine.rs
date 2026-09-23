@@ -362,7 +362,7 @@ impl ForwardEngine {
 
         // 2. Purge killed messages (removes headers + body files + send_queue entries)
         // 3. Expire old BIDs
-        match store.run_housekeeping(config.bid_lifetime, now) {
+        match store.run_housekeeping(config.bid, now) {
             Ok((purged, expired)) => {
                 result.purged = purged.len();
                 result.bids_removed = expired;

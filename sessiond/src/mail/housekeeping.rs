@@ -14,39 +14,12 @@ use crate::types::message;
 use jiff::{SignedDuration, Timestamp};
 
 /// Configuration for housekeeping lifetimes.
-///
-/// Granular per-status/per-type lifetimes:
-/// - PR: Personal Read
-/// - PUR: Personal Unread (status = New, type = Personal)
-/// - PF: Personal Forwarded
-/// - PNF: Personal Not Forwarded (status = New, type = Personal, no fwd pending)
-/// - BF: Bulletin Forwarded
-/// - BNF: Bulletin Not Forwarded
-/// - NTSD: Traffic Delivered (read)
-/// - NTSF: Traffic Forwarded
-/// - NTSU: Traffic Unforwarded
 #[derive(Debug, Clone)]
 pub struct HousekeepingConfig {
-    /// PR — Personal, Read by recipient.
-    pub personal_read: SignedDuration,
-    /// PUR — Personal, Unread (New, not forwarded).
-    pub personal_unread: SignedDuration,
-    /// PF — Personal, Forwarded.
-    pub personal_forwarded: SignedDuration,
-    /// PNF — Personal, Not Forwarded (fwd pending but not yet done).
-    pub personal_not_forwarded: SignedDuration,
-    /// BF — Bulletin, Forwarded.
-    pub bulletin_forwarded: SignedDuration,
-    /// BNF — Bulletin, Not Forwarded.
-    pub bulletin_not_forwarded: SignedDuration,
-    /// NTSD — Traffic, Delivered (read).
-    pub traffic_delivered: SignedDuration,
-    /// NTSF — Traffic, Forwarded.
-    pub traffic_forwarded: SignedDuration,
-    /// NTSU — Traffic, Unforwarded.
-    pub traffic_unforwarded: SignedDuration,
-    /// BID dedup entry lifetime.
-    pub bid_lifetime: SignedDuration,
+    pub personal: SignedDuration,
+    pub bulletin: SignedDuration,
+    pub traffic: SignedDuration,
+    pub bid: SignedDuration,
     /// Per-sender lifetime overrides (bulletin only).
     pub lifetime_from: Vec<LifetimeOverride>,
     /// Per-recipient lifetime overrides (bulletin only).
@@ -65,16 +38,10 @@ pub struct PacketLogs {
 impl Default for HousekeepingConfig {
     fn default() -> Self {
         Self {
-            personal_read: SignedDuration::from_hours(24 * 30),
-            personal_unread: SignedDuration::from_hours(24 * 30),
-            personal_forwarded: SignedDuration::from_hours(24 * 30),
-            personal_not_forwarded: SignedDuration::from_hours(24 * 30),
-            bulletin_forwarded: SignedDuration::from_hours(24 * 30),
-            bulletin_not_forwarded: SignedDuration::from_hours(24 * 30),
-            traffic_delivered: SignedDuration::from_hours(24 * 30),
-            traffic_forwarded: SignedDuration::from_hours(24 * 30),
-            traffic_unforwarded: SignedDuration::from_hours(24 * 30),
-            bid_lifetime: SignedDuration::from_hours(24 * 60),
+            personal: SignedDuration::from_hours(24 * 30),
+            bulletin: SignedDuration::from_hours(24 * 30),
+            traffic: SignedDuration::from_hours(24 * 30),
+            bid: SignedDuration::from_hours(24 * 60),
             lifetime_from: Vec::new(),
             lifetime_to: Vec::new(),
             lifetime_at: Vec::new(),
@@ -84,51 +51,25 @@ impl Default for HousekeepingConfig {
 }
 
 impl HousekeepingConfig {
-    /// Simple 4-field constructor for backward compatibility.
-    pub(crate) fn simple(
-        personal: SignedDuration,
-        bulletin: SignedDuration,
-        traffic: SignedDuration,
-        bid: SignedDuration,
-    ) -> Self {
-        Self {
-            personal_read: personal,
-            personal_unread: personal,
-            personal_forwarded: personal,
-            personal_not_forwarded: personal,
-            bulletin_forwarded: bulletin,
-            bulletin_not_forwarded: bulletin,
-            traffic_delivered: traffic,
-            traffic_forwarded: traffic,
-            traffic_unforwarded: traffic,
-            bid_lifetime: bid,
-            lifetime_from: Vec::new(),
-            lifetime_to: Vec::new(),
-            lifetime_at: Vec::new(),
-            packet_logs: None,
-        }
-    }
-
     /// Build housekeeping configuration from station config.
     ///
     /// Returns `None` if `mail` is `None` (BBS disabled).
     pub fn from_station_config(config: &crate::types::station::Config) -> Option<Self> {
         let m = config.mail()?;
-        let mut hk = Self::simple(
-            days(m.lifetimes.personal),
-            days(m.lifetimes.bulletin),
-            days(m.lifetimes.traffic),
-            days(m.lifetimes.bid),
-        );
-        hk.lifetime_from = m.lifetimes.from.clone();
-        hk.lifetime_to = m.lifetimes.to.clone();
-        hk.lifetime_at = m.lifetimes.at.clone();
-        hk.packet_logs = m
-            .maint
-            .as_ref()
-            .and_then(|maint| maint.packet_log_days)
-            .map(|kept| PacketLogs { dir: config.storage.data_dir.clone(), keep: days(kept) });
-        Some(hk)
+        Some(Self {
+            personal: days(m.lifetimes.personal),
+            bulletin: days(m.lifetimes.bulletin),
+            traffic: days(m.lifetimes.traffic),
+            bid: days(m.lifetimes.bid),
+            lifetime_from: m.lifetimes.from.clone(),
+            lifetime_to: m.lifetimes.to.clone(),
+            lifetime_at: m.lifetimes.at.clone(),
+            packet_logs: m
+                .maint
+                .as_ref()
+                .and_then(|maint| maint.packet_log_days)
+                .map(|kept| PacketLogs { dir: config.storage.data_dir.clone(), keep: days(kept) }),
+        })
     }
 }
 
@@ -219,18 +160,11 @@ fn named(overrides: &[LifetimeOverride], call: &str) -> Option<SignedDuration> {
 }
 
 impl HousekeepingConfig {
-    fn bulletin_life(
-        &self,
-        header: &message::Header,
-        queued: &HashSet<message::Id>,
-    ) -> SignedDuration {
+    fn bulletin_life(&self, header: &message::Header) -> SignedDuration {
         named(&self.lifetime_from, &header.from)
             .or_else(|| named(&self.lifetime_to, &header.to))
             .or_else(|| named(&self.lifetime_at, header.at.as_deref().unwrap_or("")))
-            .unwrap_or_else(|| match stage(header, queued) {
-                Stage::Waiting | Stage::Queued => self.bulletin_not_forwarded,
-                Stage::Read | Stage::Forwarded => self.bulletin_forwarded,
-            })
+            .unwrap_or(self.bulletin)
     }
 
     fn lives(
@@ -240,18 +174,18 @@ impl HousekeepingConfig {
     ) -> (Timestamp, SignedDuration) {
         let since = |at: Option<Timestamp>| at.unwrap_or(header.created);
         match header.msg_type {
-            message::Type::Personal => match stage(header, queued) {
-                Stage::Read => (since(header.read_at), self.personal_read),
-                Stage::Forwarded => (since(header.forwarded_at), self.personal_forwarded),
-                Stage::Queued => (header.created, self.personal_not_forwarded),
-                Stage::Waiting => (header.created, self.personal_unread),
-            },
-            message::Type::Bulletin => (header.created, self.bulletin_life(header, queued)),
-            message::Type::Traffic => match (header.forwarded_at, stage(header, queued)) {
-                (Some(at), _) => (at, self.traffic_forwarded),
-                (None, Stage::Read) => (since(header.read_at), self.traffic_delivered),
-                (None, _) => (header.created, self.traffic_unforwarded),
-            },
+            message::Type::Personal => (
+                match stage(header, queued) {
+                    Stage::Read => since(header.read_at),
+                    Stage::Forwarded => since(header.forwarded_at),
+                    Stage::Queued | Stage::Waiting => header.created,
+                },
+                self.personal,
+            ),
+            message::Type::Bulletin => (header.created, self.bulletin_life(header)),
+            message::Type::Traffic => {
+                (header.forwarded_at.or(header.read_at).unwrap_or(header.created), self.traffic)
+            }
         }
     }
 
@@ -342,7 +276,13 @@ mod tests {
     fn expire_personal_old() {
         let now = ts(100_000);
         // make_header creates New status, so personal_unread applies
-        let config = HousekeepingConfig::simple(secs(1000), days(30), days(30), days(60));
+        let config = HousekeepingConfig {
+            personal: secs(1000),
+            bulletin: days(30),
+            traffic: days(30),
+            bid: days(60),
+            ..Default::default()
+        };
         let headers = vec![make_header(message::Id(1), message::Type::Personal, ts(98_000))];
         let expired = expire(&headers, &queued(&[]), &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
@@ -351,7 +291,13 @@ mod tests {
     #[test]
     fn skip_young_personal() {
         let now = ts(100_000);
-        let config = HousekeepingConfig::simple(secs(5000), days(30), days(30), days(60));
+        let config = HousekeepingConfig {
+            personal: secs(5000),
+            bulletin: days(30),
+            traffic: days(30),
+            bid: days(60),
+            ..Default::default()
+        };
         let headers = vec![make_header(message::Id(1), message::Type::Personal, ts(99_000))];
         let expired = expire(&headers, &queued(&[]), &config, now).ids;
         assert!(expired.is_empty());
@@ -360,7 +306,13 @@ mod tests {
     #[test]
     fn expire_bulletin() {
         let now = ts(100_000);
-        let config = HousekeepingConfig::simple(days(30), secs(500), days(30), days(60));
+        let config = HousekeepingConfig {
+            personal: days(30),
+            bulletin: secs(500),
+            traffic: days(30),
+            bid: days(60),
+            ..Default::default()
+        };
         let headers = vec![make_header(message::Id(1), message::Type::Bulletin, ts(99_000))];
         let expired = expire(&headers, &queued(&[]), &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
@@ -369,7 +321,13 @@ mod tests {
     #[test]
     fn expire_traffic() {
         let now = ts(100_000);
-        let config = HousekeepingConfig::simple(days(30), days(30), secs(500), days(60));
+        let config = HousekeepingConfig {
+            personal: days(30),
+            bulletin: days(30),
+            traffic: secs(500),
+            bid: days(60),
+            ..Default::default()
+        };
         let headers = vec![make_header(message::Id(1), message::Type::Traffic, ts(99_000))];
         let expired = expire(&headers, &queued(&[]), &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)]);
@@ -378,7 +336,13 @@ mod tests {
     #[test]
     fn skip_already_killed() {
         let now = ts(100_000);
-        let config = HousekeepingConfig::simple(secs(100), days(30), days(30), days(60));
+        let config = HousekeepingConfig {
+            personal: secs(100),
+            bulletin: days(30),
+            traffic: days(30),
+            bid: days(60),
+            ..Default::default()
+        };
         let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(99_800));
         hdr.killed = true;
         let expired = expire(&[hdr], &queued(&[]), &config, now).ids;
@@ -398,7 +362,13 @@ mod tests {
     #[test]
     fn near_future_not_killed() {
         let now = ts(100_000);
-        let config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
+        let config = HousekeepingConfig {
+            personal: days(30),
+            bulletin: days(30),
+            traffic: days(30),
+            bid: days(60),
+            ..Default::default()
+        };
         // Created 1 day in the future (within 7-day tolerance)
         let headers = vec![make_header(message::Id(1), message::Type::Personal, now + days(1))];
         let expired = expire(&headers, &queued(&[]), &config, now).ids;
@@ -409,7 +379,13 @@ mod tests {
     fn mixed_types() {
         let now = ts(100_000);
         // personal=5000s, bulletin=500s, traffic=1000s
-        let config = HousekeepingConfig::simple(secs(5000), secs(500), secs(1000), days(60));
+        let config = HousekeepingConfig {
+            personal: secs(5000),
+            bulletin: secs(500),
+            traffic: secs(1000),
+            bid: days(60),
+            ..Default::default()
+        };
         let headers = vec![
             make_header(message::Id(1), message::Type::Personal, ts(99_000)), // young, keep
             make_header(message::Id(2), message::Type::Bulletin, ts(99_000)), // old, expire
@@ -430,7 +406,13 @@ mod tests {
     #[test]
     fn exact_boundary_not_expired() {
         let now = ts(100_000);
-        let config = HousekeepingConfig::simple(secs(1000), days(30), days(30), days(60));
+        let config = HousekeepingConfig {
+            personal: secs(1000),
+            bulletin: days(30),
+            traffic: days(30),
+            bid: days(60),
+            ..Default::default()
+        };
         // Exactly at boundary — age == lifetime, not > lifetime
         let headers = vec![make_header(message::Id(1), message::Type::Personal, ts(99_000))];
         let expired = expire(&headers, &queued(&[]), &config, now).ids;
@@ -441,10 +423,7 @@ mod tests {
     fn personal_read_uses_read_at() {
         let now = ts(100_000);
         // personal_read=500s, but message was read recently at now-100
-        let config = HousekeepingConfig {
-            personal_read: secs(500),
-            ..HousekeepingConfig::simple(secs(500), days(30), days(30), days(60))
-        };
+        let config = HousekeepingConfig { personal: secs(500), ..Default::default() };
         let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(90_000));
         hdr.read_at = Some(ts(99_900)); // read recently
         let expired = expire(&[hdr], &queued(&[]), &config, now).ids;
@@ -454,8 +433,7 @@ mod tests {
     #[test]
     fn personal_read_expires_from_read_at() {
         let now = ts(100_000);
-        let config =
-            HousekeepingConfig { personal_read: secs(500), ..HousekeepingConfig::default() };
+        let config = HousekeepingConfig { personal: secs(500), ..Default::default() };
         let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(90_000));
         hdr.read_at = Some(ts(99_000)); // read long ago
         let expired = expire(&[hdr], &queued(&[]), &config, now).ids;
@@ -465,8 +443,7 @@ mod tests {
     #[test]
     fn personal_forwarded_uses_forwarded_at() {
         let now = ts(100_000);
-        let config =
-            HousekeepingConfig { personal_forwarded: secs(500), ..HousekeepingConfig::default() };
+        let config = HousekeepingConfig { personal: secs(500), ..Default::default() };
         let mut hdr = make_header(message::Id(1), message::Type::Personal, ts(90_000));
         hdr.forwarded_at = Some(ts(99_900)); // forwarded recently
         let expired = expire(&[hdr], &queued(&[]), &config, now).ids;
@@ -476,8 +453,7 @@ mod tests {
     #[test]
     fn traffic_forwarded_uses_forwarded_at() {
         let now = ts(100_000);
-        let config =
-            HousekeepingConfig { traffic_forwarded: secs(500), ..HousekeepingConfig::default() };
+        let config = HousekeepingConfig { traffic: secs(500), ..Default::default() };
         let mut hdr = make_header(message::Id(1), message::Type::Traffic, ts(90_000));
         hdr.forwarded_at = Some(ts(99_000)); // forwarded long ago
         let expired = expire(&[hdr], &queued(&[]), &config, now).ids;
@@ -487,8 +463,7 @@ mod tests {
     #[test]
     fn traffic_delivered_uses_read_at() {
         let now = ts(100_000);
-        let config =
-            HousekeepingConfig { traffic_delivered: secs(500), ..HousekeepingConfig::default() };
+        let config = HousekeepingConfig { traffic: secs(500), ..Default::default() };
         let mut hdr = make_header(message::Id(1), message::Type::Traffic, ts(90_000));
         hdr.read_at = Some(ts(99_900)); // delivered recently
         let expired = expire(&[hdr], &queued(&[]), &config, now).ids;
@@ -498,8 +473,7 @@ mod tests {
     #[test]
     fn bulletin_forwarded_always_uses_created() {
         let now = ts(100_000);
-        let config =
-            HousekeepingConfig { bulletin_forwarded: secs(5000), ..HousekeepingConfig::default() };
+        let config = HousekeepingConfig { bulletin: secs(5000), ..Default::default() };
         // Bulletin forwarded: C uses datecreated, not datechanged
         let mut hdr = make_header(message::Id(1), message::Type::Bulletin, ts(90_000));
         hdr.forwarded_at = Some(ts(99_900)); // forwarded recently, but created long ago
@@ -509,49 +483,40 @@ mod tests {
     }
 
     #[test]
-    fn granular_personal_status_lifetimes() {
+    fn a_personal_message_lives_from_the_timestamp_its_stage_names() {
         let now = ts(100_000);
-        let config = HousekeepingConfig {
-            personal_read: secs(10_000),
-            personal_unread: secs(2000),
-            personal_forwarded: secs(5000),
-            personal_not_forwarded: secs(3000),
-            ..Default::default()
-        };
-        // Unread personal, age 3000 > unread limit 2000 -> expire
+        let config = HousekeepingConfig { personal: secs(5000), ..Default::default() };
         let h1 = make_header(message::Id(1), message::Type::Personal, ts(97_000));
-        // Read personal, read_at 3000 ago < read limit 10000 -> keep
         let mut h2 = make_header(message::Id(2), message::Type::Personal, ts(80_000));
         h2.read_at = Some(ts(97_000));
-        // Forwarded personal, forwarded_at 6000 ago > fwd limit 5000 -> expire
         let mut h3 = make_header(message::Id(3), message::Type::Personal, ts(80_000));
         h3.forwarded_at = Some(ts(94_000));
 
         let expired = expire(&[h1, h2, h3], &queued(&[]), &config, now).ids;
-        assert_eq!(expired, vec![message::Id(1), message::Id(3)]);
+        assert_eq!(
+            expired,
+            vec![message::Id(3)],
+            "created 3000 ago and read 3000 ago live; forwarded 6000 ago is over"
+        );
     }
 
     #[test]
-    fn a_personal_message_queued_for_a_partner_lives_by_personal_not_forwarded() {
+    fn a_queued_personal_message_past_its_life_is_reported_undelivered() {
         let now = ts(100_000);
-        let config = HousekeepingConfig {
-            personal_unread: secs(2000),
-            personal_not_forwarded: secs(3000),
-            ..Default::default()
-        };
+        let config = HousekeepingConfig { personal: secs(3000), ..Default::default() };
         let waiting = make_header(message::Id(1), message::Type::Personal, ts(97_500));
         let queued_young = make_header(message::Id(2), message::Type::Personal, ts(97_500));
         let queued_old = make_header(message::Id(3), message::Type::Personal, ts(96_000));
 
         let expiry = expire(&[waiting, queued_young, queued_old], &queued(&[2, 3]), &config, now);
-        assert_eq!(expiry.ids, vec![message::Id(1), message::Id(3)]);
+        assert_eq!(expiry.ids, vec![message::Id(3)]);
         assert_eq!(
             expiry
                 .non_delivery_reports
                 .iter()
                 .map(|(report, _)| report.subject.as_str())
                 .collect::<Vec<_>>(),
-            ["NDR: Message 1 to VK2DOT undelivered", "NDR: Message 3 to VK2DOT undelivered"]
+            ["NDR: Message 3 to VK2DOT undelivered"]
         );
     }
 
@@ -560,7 +525,13 @@ mod tests {
     #[test]
     fn ltfrom_override_extends_bulletin_lifetime() {
         let now = ts(200 * 86400); // ~200 days in epoch
-        let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
+        let mut config = HousekeepingConfig {
+            personal: days(30),
+            bulletin: days(30),
+            traffic: days(30),
+            bid: days(60),
+            ..Default::default()
+        };
         // lifetime_from: messages from N7LEM get 90-day lifetime
         config.lifetime_from = vec![LifetimeOverride { call: "N7LEM".into(), days: 90 }];
 
@@ -581,7 +552,13 @@ mod tests {
     #[test]
     fn ltto_override_extends_bulletin_lifetime() {
         let now = ts(200 * 86400);
-        let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
+        let mut config = HousekeepingConfig {
+            personal: days(30),
+            bulletin: days(30),
+            traffic: days(30),
+            bid: days(60),
+            ..Default::default()
+        };
         // lifetime_to: messages to WX get 60-day lifetime
         config.lifetime_to = vec![LifetimeOverride { call: "WX".into(), days: 60 }];
 
@@ -600,7 +577,13 @@ mod tests {
     #[test]
     fn ltat_override_extends_bulletin_lifetime() {
         let now = ts(200 * 86400);
-        let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
+        let mut config = HousekeepingConfig {
+            personal: days(30),
+            bulletin: days(30),
+            traffic: days(30),
+            bid: days(60),
+            ..Default::default()
+        };
         // lifetime_at: messages at ARRL get 120-day lifetime
         config.lifetime_at = vec![LifetimeOverride { call: "ARRL".into(), days: 120 }];
 
@@ -619,7 +602,13 @@ mod tests {
     #[test]
     fn ltfrom_takes_priority_over_ltto() {
         let now = ts(200 * 86400);
-        let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
+        let mut config = HousekeepingConfig {
+            personal: days(30),
+            bulletin: days(30),
+            traffic: days(30),
+            bid: days(60),
+            ..Default::default()
+        };
         // lifetime_from: from N7LEM gets 10 days
         config.lifetime_from = vec![LifetimeOverride { call: "N7LEM".into(), days: 10 }];
         // lifetime_to: to WX gets 90 days
@@ -642,7 +631,13 @@ mod tests {
     #[test]
     fn override_shortens_bulletin_lifetime() {
         let now = ts(200 * 86400);
-        let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
+        let mut config = HousekeepingConfig {
+            personal: days(30),
+            bulletin: days(30),
+            traffic: days(30),
+            bid: days(60),
+            ..Default::default()
+        };
         // Override: messages from SPAM get only 3-day lifetime
         config.lifetime_from = vec![LifetimeOverride { call: "SPAM".into(), days: 3 }];
 
@@ -656,7 +651,13 @@ mod tests {
     #[test]
     fn override_does_not_affect_personal_messages() {
         let now = ts(200 * 86400);
-        let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
+        let mut config = HousekeepingConfig {
+            personal: days(30),
+            bulletin: days(30),
+            traffic: days(30),
+            bid: days(60),
+            ..Default::default()
+        };
         // lifetime_from override — only applies to bulletins
         config.lifetime_from = vec![LifetimeOverride { call: "N7LEM".into(), days: 3 }];
 
@@ -674,7 +675,13 @@ mod tests {
     #[test]
     fn override_applies_to_bnf_bulletins() {
         let now = ts(200 * 86400);
-        let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
+        let mut config = HousekeepingConfig {
+            personal: days(30),
+            bulletin: days(30),
+            traffic: days(30),
+            bid: days(60),
+            ..Default::default()
+        };
         // lifetime_to: bulletins to WX get 60-day lifetime — applies to BNF too
         config.lifetime_to = vec![LifetimeOverride { call: "WX".into(), days: 60 }];
 
@@ -690,7 +697,13 @@ mod tests {
     #[test]
     fn no_override_uses_default() {
         let now = ts(200 * 86400);
-        let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
+        let mut config = HousekeepingConfig {
+            personal: days(30),
+            bulletin: days(30),
+            traffic: days(30),
+            bid: days(60),
+            ..Default::default()
+        };
         // Overrides exist but don't match this message
         config.lifetime_from = vec![LifetimeOverride { call: "SOMEONE".into(), days: 90 }];
 

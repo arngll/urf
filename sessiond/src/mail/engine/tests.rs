@@ -532,12 +532,13 @@ fn run_housekeeping_expires_old_messages() {
     // Enqueue it for a remote
     store.enqueue_for_remotes(msg_id, vec![id("W1AW")]).unwrap();
 
-    let config = HousekeepingConfig::simple(
-        SignedDuration::from_secs(5000),
-        SignedDuration::from_hours(24 * 30),
-        SignedDuration::from_hours(24 * 30),
-        SignedDuration::from_hours(24 * 60),
-    );
+    let config = HousekeepingConfig {
+        personal: SignedDuration::from_secs(5000),
+        bulletin: SignedDuration::from_hours(24 * 30),
+        traffic: SignedDuration::from_hours(24 * 30),
+        bid: SignedDuration::from_hours(24 * 60),
+        ..Default::default()
+    };
     let now = ts(100_000);
 
     let result = engine.run_housekeeping(&store, &config, now);
@@ -584,7 +585,7 @@ fn packet_logs_past_their_days_are_pruned_and_the_rest_kept() {
 }
 
 #[test]
-fn a_message_queued_for_a_partner_outlives_one_merely_unread() {
+fn expired_personal_messages_nobody_read_are_reported_undelivered() {
     let dir = TempDir::new().unwrap();
     let engine = ForwardEngine::new(vec![make_partner("W1AW", 60)], "TEST".into());
     let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
@@ -593,16 +594,17 @@ fn a_message_queued_for_a_partner_outlives_one_merely_unread() {
     let queued = store.create_message(hdr.clone(), "queued").unwrap();
     store.enqueue_for_remotes(queued, vec![id("W1AW")]).unwrap();
     let unread = store.create_message(hdr, "unread").unwrap();
-    let config = HousekeepingConfig {
-        personal_unread: SignedDuration::from_secs(500),
-        personal_not_forwarded: SignedDuration::from_secs(200_000),
-        ..HousekeepingConfig::default()
-    };
+    let config =
+        HousekeepingConfig { personal: SignedDuration::from_secs(500), ..Default::default() };
 
     let result = engine.run_housekeeping(&store, &config, ts(100_000));
 
-    assert_eq!((result.expired, result.purged), (1, 1));
-    assert!(store.get_header(queued).unwrap().is_some());
+    assert_eq!(
+        (result.expired, result.purged, result.non_delivery_reports),
+        (2, 2, 2),
+        "both are over their life and neither was delivered"
+    );
+    assert!(store.get_header(queued).unwrap().is_none());
     assert!(store.get_header(unread).unwrap().is_none());
 }
 
@@ -616,12 +618,13 @@ fn run_housekeeping_keeps_young() {
     hdr.created = ts(99_000); // recent
     store.create_message(hdr, "new msg").unwrap();
 
-    let config = HousekeepingConfig::simple(
-        SignedDuration::from_secs(5000),
-        SignedDuration::from_hours(24 * 30),
-        SignedDuration::from_hours(24 * 30),
-        SignedDuration::from_hours(24 * 60),
-    );
+    let config = HousekeepingConfig {
+        personal: SignedDuration::from_secs(5000),
+        bulletin: SignedDuration::from_hours(24 * 30),
+        traffic: SignedDuration::from_hours(24 * 30),
+        bid: SignedDuration::from_hours(24 * 60),
+        ..Default::default()
+    };
     let result = engine.run_housekeeping(&store, &config, ts(100_000));
     assert_eq!(result.expired, 0);
     assert_eq!(result.purged, 0);
@@ -640,9 +643,8 @@ fn run_housekeeping_expires_bids() {
     store.create_message(hdr, "old").unwrap();
 
     let config = HousekeepingConfig {
-        bulletin_forwarded: SignedDuration::from_secs(500),
-        bulletin_not_forwarded: SignedDuration::from_secs(500),
-        bid_lifetime: SignedDuration::from_secs(5000),
+        bulletin: SignedDuration::from_secs(500),
+        bid: SignedDuration::from_secs(5000),
         ..Default::default()
     };
 
@@ -693,13 +695,11 @@ fn run_housekeeping_mixed_types() {
     store.create_message(hdr, "old traffic").unwrap();
 
     let config = HousekeepingConfig {
-        bid_lifetime: SignedDuration::from_hours(24 * 60),
-        ..HousekeepingConfig::simple(
-            SignedDuration::from_secs(50_000),
-            SignedDuration::from_secs(5000),
-            SignedDuration::from_secs(5000),
-            SignedDuration::from_hours(24 * 60),
-        )
+        personal: SignedDuration::from_secs(50_000),
+        bulletin: SignedDuration::from_secs(5000),
+        traffic: SignedDuration::from_secs(5000),
+        bid: SignedDuration::from_hours(24 * 60),
+        ..Default::default()
     };
     let result = engine.run_housekeeping(&store, &config, ts(100_000));
     assert_eq!(result.expired, 2); // bulletin + traffic
@@ -807,12 +807,13 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
     unread.created = ts(100_000);
     store.create_message(unread, "hello?").unwrap();
 
-    let config = HousekeepingConfig::simple(
-        SignedDuration::from_hours(30),
-        SignedDuration::from_hours(24 * 30),
-        SignedDuration::from_hours(24 * 30),
-        SignedDuration::from_hours(24 * 60),
-    );
+    let config = HousekeepingConfig {
+        personal: SignedDuration::from_hours(30),
+        bulletin: SignedDuration::from_hours(24 * 30),
+        traffic: SignedDuration::from_hours(24 * 30),
+        bid: SignedDuration::from_hours(24 * 60),
+        ..Default::default()
+    };
     let result = engine.run_housekeeping(&store, &config, ts(100_000 + 29 * 3600));
     assert_eq!((result.expired, result.non_delivery_reports), (0, 0));
 

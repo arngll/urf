@@ -510,15 +510,9 @@ pub(crate) fn page_wp_detail(bbs_id: &str, wp: &WpDetail) -> Markup {
 
 /// Housekeeping config.
 pub(crate) struct HkConfig {
-    pub personal_read: u64,
-    pub personal_unread: u64,
-    pub personal_fwd: u64,
-    pub personal_not_fwd: u64,
-    pub bulletin_fwd: u64,
-    pub bulletin_not_fwd: u64,
-    pub traffic_delivered: u64,
-    pub traffic_fwd: u64,
-    pub traffic_unfwd: u64,
+    pub personal: u64,
+    pub bulletin: u64,
+    pub traffic: u64,
     pub bid_lifetime: u64,
     pub maint_interval: Option<std::time::Duration>,
 }
@@ -528,22 +522,10 @@ pub(crate) fn page_housekeeping(bbs_id: &str, hk: &HkConfig) -> Markup {
     let body = html! {
         h2 { "Housekeeping Configuration" }
         div.section {
-            h3 { "Personal Message Lifetimes (days)" }
-            div.field { label { "Read:" } span { (hk.personal_read) } }
-            div.field { label { "Unread:" } span { (hk.personal_unread) } }
-            div.field { label { "Forwarded:" } span { (hk.personal_fwd) } }
-            div.field { label { "Not Forwarded:" } span { (hk.personal_not_fwd) } }
-        }
-        div.section {
-            h3 { "Bulletin Lifetimes (days)" }
-            div.field { label { "Forwarded:" } span { (hk.bulletin_fwd) } }
-            div.field { label { "Not Forwarded:" } span { (hk.bulletin_not_fwd) } }
-        }
-        div.section {
-            h3 { "NTS Traffic Lifetimes (days)" }
-            div.field { label { "Delivered:" } span { (hk.traffic_delivered) } }
-            div.field { label { "Forwarded:" } span { (hk.traffic_fwd) } }
-            div.field { label { "Unforwarded:" } span { (hk.traffic_unfwd) } }
+            h3 { "Message Lifetimes (days)" }
+            div.field { label { "Personal:" } span { (hk.personal) } }
+            div.field { label { "Bulletin:" } span { (hk.bulletin) } }
+            div.field { label { "NTS Traffic:" } span { (hk.traffic) } }
         }
         div.section {
             h3 { "Other" }
@@ -737,21 +719,15 @@ mod tests {
     #[test]
     fn housekeeping_page_has_all_fields() {
         let hk = HkConfig {
-            personal_read: 30,
-            personal_unread: 30,
-            personal_fwd: 30,
-            personal_not_fwd: 30,
-            bulletin_fwd: 7,
-            bulletin_not_fwd: 14,
-            traffic_delivered: 3,
-            traffic_fwd: 7,
-            traffic_unfwd: 14,
+            personal: 30,
+            bulletin: 7,
+            traffic: 3,
             bid_lifetime: 60,
             maint_interval: Some(std::time::Duration::from_secs(24 * 3600)),
         };
         let html = page_housekeeping("N7LEM", &hk).into_string();
         assert!(
-            html.contains("<div class=\"field\"><label>Read:</label><span>30</span></div>"),
+            html.contains("<div class=\"field\"><label>Personal:</label><span>30</span></div>"),
             "{html}"
         );
         assert!(html.contains("<label>BID Lifetime (days):</label><span>60</span>"), "{html}");
@@ -761,15 +737,9 @@ mod tests {
     #[test]
     fn housekeeping_page_maint_enabled() {
         let hk = HkConfig {
-            personal_read: 0,
-            personal_unread: 0,
-            personal_fwd: 0,
-            personal_not_fwd: 0,
-            bulletin_fwd: 0,
-            bulletin_not_fwd: 0,
-            traffic_delivered: 0,
-            traffic_fwd: 0,
-            traffic_unfwd: 0,
+            personal: 0,
+            bulletin: 0,
+            traffic: 0,
             bid_lifetime: 0,
             maint_interval: Some(std::time::Duration::from_secs(5400)),
         };
@@ -780,15 +750,9 @@ mod tests {
     #[test]
     fn housekeeping_page_maint_disabled() {
         let hk = HkConfig {
-            personal_read: 0,
-            personal_unread: 0,
-            personal_fwd: 0,
-            personal_not_fwd: 0,
-            bulletin_fwd: 0,
-            bulletin_not_fwd: 0,
-            traffic_delivered: 0,
-            traffic_fwd: 0,
-            traffic_unfwd: 0,
+            personal: 0,
+            bulletin: 0,
+            traffic: 0,
             bid_lifetime: 0,
             maint_interval: None,
         };

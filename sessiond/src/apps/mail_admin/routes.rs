@@ -496,15 +496,9 @@ async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -
     let bbs_id = bbs_id(&state);
     if let Some(m) = state.station.config.mail() {
         let view = pages::HkConfig {
-            personal_read: u64::from(m.lifetimes.personal),
-            personal_unread: u64::from(m.lifetimes.personal),
-            personal_fwd: u64::from(m.lifetimes.personal),
-            personal_not_fwd: u64::from(m.lifetimes.personal),
-            bulletin_fwd: u64::from(m.lifetimes.bulletin),
-            bulletin_not_fwd: u64::from(m.lifetimes.bulletin),
-            traffic_delivered: u64::from(m.lifetimes.traffic),
-            traffic_fwd: u64::from(m.lifetimes.traffic),
-            traffic_unfwd: u64::from(m.lifetimes.traffic),
+            personal: u64::from(m.lifetimes.personal),
+            bulletin: u64::from(m.lifetimes.bulletin),
+            traffic: u64::from(m.lifetimes.traffic),
             bid_lifetime: u64::from(m.lifetimes.bid),
             maint_interval: m.maint.as_ref().map(|maint| maint.interval),
         };
