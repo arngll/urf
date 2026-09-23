@@ -418,12 +418,9 @@ impl ResponseFormat for command::FwdStatData {
             } else {
                 out.push_str("  Partner      Avg RTT  Success  Fail  Rate    Hops  Bytes\n");
                 for p in &dst.partners {
-                    let total = p.success_count + p.fail_count;
-                    let rate = if total > 0 {
-                        format!("{:.0}%", f64::from(p.success_count) / f64::from(total) * 100.0)
-                    } else {
-                        "-".into()
-                    };
+                    let rate = p
+                        .success_rate()
+                        .map_or_else(|| "-".into(), |rate| format!("{:.0}%", rate * 100.0));
                     let _ = writeln!(
                         out,
                         "  {:<12} {:>5}ms  {:>5}    {:>4}  {:>4}  {:>4}  {}",
@@ -575,17 +572,13 @@ mod tests {
                 dst: "NOAM".into(),
                 partners: vec![PartnerStats {
                     id: id("N7LEM-5"),
-                    last_rtt: Duration::from_millis(150),
                     avg_rtt: Duration::from_millis(120),
-                    last_attempt: jiff::Timestamp::from_second(1000).unwrap(),
                     success_count: 10,
                     fail_count: 2,
                     total_bytes: 4096,
                     hops: 3,
-                    last_updated: jiff::Timestamp::from_second(1000).unwrap(),
                 }],
                 selected_partner: Some(id("N7LEM-5")),
-                last_auto_select: jiff::Timestamp::from_second(900).unwrap(),
             }],
         };
         let text = data.format();

@@ -9,7 +9,7 @@
 //! destination/partner pair and uses EWMA-smoothed RTT, success rate, and hop
 //! count to auto-select the best forwarding partner.
 
-use crate::store::{column_u64, column_usize, param_u64};
+use crate::store::{column_u64, param_u64};
 use std::path::Path;
 use std::time::Duration;
 
@@ -81,18 +81,6 @@ impl Handle {
         })
     }
 
-    /// Force partner reselection on the next `select_partner` call.
-    pub fn invalidate(&self, dst: &str) -> Result<(), StoreError> {
-        let dst = dst.to_string();
-        self.db.call(move |conn| {
-            conn.execute(
-                "UPDATE destination_meta SET selected_partner = '' WHERE dst = ?1",
-                params![dst],
-            )
-            .map(|_| ())
-        })
-    }
-
     /// Discard entries older than `now - stale`.
     pub(crate) fn discard_stale(
         &self,
@@ -115,15 +103,6 @@ impl Handle {
         let now_ts = now.as_second();
         let reselect_secs = i64::try_from(reselect.as_secs()).unwrap_or(i64::MAX);
         self.db.call(move |conn| do_select_partner(conn, &dst, now_ts, reselect_secs))
-    }
-
-    /// Return the number of tracked destinations.
-    pub fn destination_count(&self) -> Result<usize, StoreError> {
-        self.db.call(|conn| {
-            conn.query_row("SELECT COUNT(DISTINCT dst) FROM partner_stats", [], |row| {
-                row.get::<_, i64>(0).and_then(column_usize)
-            })
-        })
     }
 
     /// Return all tracked destination histories.
@@ -301,22 +280,17 @@ impl Candidate {
 struct Row {
     dst: String,
     selected_partner: String,
-    last_auto_select: i64,
     partner_call: Option<String>,
-    last_rtt: Option<u64>,
     avg_rtt: Option<u64>,
-    last_attempt: Option<i64>,
     succ: Option<u32>,
     fail: Option<u32>,
     bytes: Option<u64>,
     hops: Option<u8>,
-    updated: Option<i64>,
 }
 fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT m.dst, m.selected_partner, m.last_auto_select, \
-             p.partner_call, p.last_rtt_ms, p.avg_rtt_ms, p.last_attempt, \
-             p.success_count, p.fail_count, p.total_bytes, p.hops, p.last_updated \
+        "SELECT m.dst, m.selected_partner, p.partner_call, p.avg_rtt_ms, \
+             p.success_count, p.fail_count, p.total_bytes, p.hops \
              FROM destination_meta m \
              LEFT JOIN partner_stats p ON m.dst = p.dst \
              ORDER BY m.dst, p.partner_call",
@@ -327,36 +301,18 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
             Ok(Row {
                 dst: row.get(0)?,
                 selected_partner: row.get(1)?,
-                last_auto_select: row.get(2)?,
-                partner_call: row.get(3)?,
-                last_rtt: row.get::<_, Option<i64>>(4)?.map(column_u64).transpose()?,
-                avg_rtt: row.get::<_, Option<i64>>(5)?.map(column_u64).transpose()?,
-                last_attempt: row.get(6)?,
-                succ: row.get(7)?,
-                fail: row.get(8)?,
-                bytes: row.get::<_, Option<i64>>(9)?.map(column_u64).transpose()?,
-                hops: row.get(10)?,
-                updated: row.get(11)?,
+                partner_call: row.get(2)?,
+                avg_rtt: row.get::<_, Option<i64>>(3)?.map(column_u64).transpose()?,
+                succ: row.get(4)?,
+                fail: row.get(5)?,
+                bytes: row.get::<_, Option<i64>>(6)?.map(column_u64).transpose()?,
+                hops: row.get(7)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut result: Vec<DestinationHistory> = Vec::new();
-    for Row {
-        dst,
-        selected_partner,
-        last_auto_select,
-        partner_call,
-        last_rtt,
-        avg_rtt,
-        last_attempt,
-        succ,
-        fail,
-        bytes,
-        hops,
-        updated,
-    } in rows
-    {
+    for Row { dst, selected_partner, partner_call, avg_rtt, succ, fail, bytes, hops } in rows {
         // Start a new destination group when the dst changes.
         if result.last().is_none_or(|d| d.dst != dst) {
             let sp = if selected_partner.is_empty() {
@@ -370,13 +326,7 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
                     }
                 }
             };
-            result.push(DestinationHistory {
-                dst,
-                partners: Vec::new(),
-                selected_partner: sp,
-                last_auto_select: Timestamp::from_second(last_auto_select)
-                    .unwrap_or(Timestamp::UNIX_EPOCH),
-            });
+            result.push(DestinationHistory { dst, partners: Vec::new(), selected_partner: sp });
         }
         // LEFT JOIN produces a NULL partner_call when a destination has no
         // partners — skip those rows.
@@ -385,16 +335,11 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
                 Ok(id) => {
                     result.last_mut().unwrap().partners.push(PartnerStats {
                         id,
-                        last_rtt: Duration::from_millis(last_rtt.unwrap_or(0)),
                         avg_rtt: Duration::from_millis(avg_rtt.unwrap_or(0)),
-                        last_attempt: Timestamp::from_second(last_attempt.unwrap_or(0))
-                            .unwrap_or(Timestamp::UNIX_EPOCH),
                         success_count: succ.unwrap_or(0),
                         fail_count: fail.unwrap_or(0),
                         total_bytes: bytes.unwrap_or(0),
                         hops: hops.unwrap_or(0),
-                        last_updated: Timestamp::from_second(updated.unwrap_or(0))
-                            .unwrap_or(Timestamp::UNIX_EPOCH),
                     });
                 }
                 Err(e) => {
@@ -430,7 +375,7 @@ mod tests {
     #[test]
     fn empty_store() {
         let store = open_store();
-        assert_eq!(store.destination_count().unwrap(), 0);
+        assert_eq!(store.destinations().unwrap().len(), 0);
         assert!(store.select_partner("N7LEM", ts(1000), RESELECT).unwrap().is_none());
     }
 
@@ -445,7 +390,7 @@ mod tests {
                 ts(1000),
             )
             .unwrap();
-        assert_eq!(store.destination_count().unwrap(), 1);
+        assert_eq!(store.destinations().unwrap().len(), 1);
     }
 
     #[test]
@@ -467,7 +412,7 @@ mod tests {
                 ts(1001),
             )
             .unwrap();
-        assert_eq!(store.destination_count().unwrap(), 2);
+        assert_eq!(store.destinations().unwrap().len(), 2);
     }
 
     // ── EWMA calculation ─────────────────────────────────────
@@ -502,7 +447,6 @@ mod tests {
         assert_eq!(dests.len(), 1);
         assert_eq!(dests[0].partners.len(), 1);
         assert_eq!(dests[0].partners[0].avg_rtt.as_millis(), 950);
-        assert_eq!(dests[0].partners[0].last_rtt.as_millis(), 500);
     }
 
     #[test]
@@ -765,31 +709,6 @@ mod tests {
         );
     }
 
-    // ── invalidate ───────────────────────────────────────────
-
-    #[test]
-    fn invalidate_forces_reselection() {
-        let store = open_store();
-        let p = partner("W1AW");
-        for i in 0..3 {
-            store
-                .record_fwd(
-                    "N7LEM",
-                    &p,
-                    Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 },
-                    ts(100 + i),
-                )
-                .unwrap();
-        }
-
-        store.select_partner("N7LEM", ts(200), RESELECT).unwrap();
-        store.invalidate("N7LEM").unwrap();
-
-        // After invalidate, selection should re-run (still picks W1AW since it's the only partner).
-        let sel = store.select_partner("N7LEM", ts(300), RESELECT).unwrap();
-        assert_eq!(sel, Some(partner("W1AW")));
-    }
-
     // ── update_hops ──────────────────────────────────────────
 
     #[test]
@@ -875,7 +794,7 @@ mod tests {
 
         store.discard_stale(ts(100_000), SignedDuration::from_secs(10_000)).unwrap();
 
-        assert_eq!(store.destination_count().unwrap(), 1);
+        assert_eq!(store.destinations().unwrap().len(), 1);
         let dests = store.destinations().unwrap();
         assert_eq!(dests[0].dst, "FRESH");
     }
@@ -897,7 +816,7 @@ mod tests {
         store.discard_stale(ts(200_000), SignedDuration::from_secs(1_000)).unwrap();
 
         // No destinations remain.
-        assert_eq!(store.destination_count().unwrap(), 0);
+        assert_eq!(store.destinations().unwrap().len(), 0);
         let dests = store.destinations().unwrap();
         assert!(dests.is_empty());
     }
