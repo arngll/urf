@@ -129,6 +129,63 @@ config parsing, and the orchestration logic.
 
 ### Protocol Crate Design
 
+#### Wire Parsing
+
+Every parser in the protocol crate is a [winnow](https://docs.rs/winnow)
+parser.  The conventions, which `protocol/src/wire.rs` restates for the
+code:
+
+- **Input.**  Bytes are parsed through `wire::Input<'a>`, an alias for
+  `winnow::stream::LocatingSlice<&'a [u8]>`.  The stream knows how far
+  it has read, so a parser that must say where a frame stopped short,
+  or how long the frame was, asks the stream rather than being handed
+  the length by its caller.  Text (a callsign, an X.121 address, the
+  INP3 RTT message) is parsed over `&str` or `&[u8]` the same way.
+- **Shape.**  A parser is a function `fn(&mut Input<'_>) -> Result<T,
+  Error>`, composed from winnow's primitives (`u8`, `be_u16`, `take`,
+  `length_take`, `rest`, `eof`) and combinators (`seq!` for a fixed
+  layout, `dispatch!` on a type byte, `repeat_till` for a list that must
+  not stop quietly on a bad item).  Imperative control flow inside a
+  parser function is winnow's own idiom and is used where it reads
+  better than a combinator, as for an address chain that ends at an
+  extension bit.  A type parsed in more than one place (`NodeAddress`,
+  `WireId`, `HamAddr`) has one parser function that every caller uses.
+- **Public surface.**  A type's `parse(&[u8]) -> Result<Self, Error>` is
+  a one-line wrapper that builds the `Input` and runs the parser; a
+  parser that leaves something behind for its caller (an ARNGLL header
+  before its payload, a facilities block before the call user data)
+  returns the remainder as a slice.  Callers outside the crate see no
+  winnow type.
+- **Errors.**  Each module's existing `Error` enum implements
+  `winnow::error::ParserError<Input>` directly.  There is no `ErrMode`
+  wrapping, no `cut_err`, and no backtracking: a wire format is decided
+  by the bytes read so far, and the one place two parsers are tried in
+  turn is `classify`, which tries them itself.  `ParserError::from_input`
+  is the only error winnow raises on its own, and a parser reaches it
+  only when a consuming primitive runs out of bytes, so it maps to the
+  module's shortness variant, computed from the stream: `TooShort(offset
+  + remaining)` where the enum reports the frame's length, `Truncated
+  (offset)` where it reports a position.  Every other failure (a
+  signature that is not one, a reserved mode, an opcode the crate does
+  not speak) is raised explicitly by the parser function that saw it.
+  A primitive whose failure means something other than shortness
+  (`literal`, `verify`, `one_of`, `eof` in the middle of input) is not
+  used; the byte is read and checked in the open.
+- **Byte layouts.**  A byte whose bits are fields (the SSID byte, the
+  control bytes, the ARNGLL frame control field) is declared once with
+  `bitfield-struct`, which names each field's width and position and
+  generates both directions.  The winnow parser produces the layout type
+  (`u8.map(FcfMsb::from_bits)`), and the encoder is its `into_bits`, so
+  the two cannot disagree.  Winnow's bit-level parsers are not used:
+  they read most-significant-bit first, the reverse of how AX.25 numbers
+  its fields, and they have no writer.
+
+This replaces the hand-written cursor functions the crate carried before
+(a `&mut &[u8]` and a `whole` length threaded through each helper), and
+answers what removed winnow from two of the parsers earlier (ukza-1nl.41):
+no error is invented, no wrapper is unwrapped, and no length is patched
+back after the fact.
+
 #### Frame Classification
 
 Ports are protocol-agnostic.  The physical layer (timberwolf) tells us
