@@ -365,18 +365,14 @@ pub(crate) fn decode_frame(
     timestamp: Timestamp,
 ) -> Option<DecodedFrame> {
     let parsed = parse(raw)?;
-    let utc = timestamp.to_zoned(jiff::tz::TimeZone::UTC);
-    let (hour, minute, second) = (utc.hour(), utc.minute(), utc.second());
+    let clock = crate::types::time::utc(timestamp, "%H:%M:%S");
     let heard = match direction {
         Direction::Tx => "tx",
         Direction::Rx => "rx",
     };
     let frame_type = control_text(&parsed);
     let lines = said_lines(&parsed);
-    let mut full_text = format!(
-        "{hour:02}:{minute:02}:{second:02} {heard} {port}  {}  {frame_type}",
-        path(&parsed)
-    );
+    let mut full_text = format!("{clock} {heard} {port}  {}  {frame_type}", path(&parsed));
     for line in &lines {
         full_text.push('\n');
         full_text.push_str("    ");
@@ -610,12 +606,7 @@ impl Sink for ToFile {
                 log::error!("monitor-to-file: cannot create log dir: {e}");
                 return Flow::Stop;
             }
-            let filename = format!(
-                "PacketLog_{:04}-{:02}-{:02}.log",
-                today.year(),
-                today.month(),
-                today.day(),
-            );
+            let filename = today.strftime("PacketLog_%Y-%m-%d.log").to_string();
             let path = self.log_dir.join(filename);
             match tokio::fs::OpenOptions::new().create(true).append(true).open(&path).await {
                 Ok(f) => {
