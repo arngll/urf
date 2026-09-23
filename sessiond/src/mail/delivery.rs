@@ -33,7 +33,7 @@ impl Attachment {
 pub(crate) struct Delivery {
     pub msg_type: message::Type,
     pub from: String,
-    pub to: String,
+    pub to: message::Recipient,
     pub at_bbs: Option<message::At>,
     pub bid: Option<message::Bid>,
     pub subject: String,

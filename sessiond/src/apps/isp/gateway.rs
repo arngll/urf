@@ -262,7 +262,7 @@ async fn deliver_inbound(forward: Option<&ForwardHandle>, email: &ReceivedEmail,
     let delivery = crate::mail::Delivery {
         msg_type: routing.msg_type,
         from: from_call,
-        to,
+        to: to.into(),
         at_bbs: crate::types::message::At::new(&at_bbs),
         bid: crate::types::message::Bid::new(&bid),
         subject: email.subject.clone(),

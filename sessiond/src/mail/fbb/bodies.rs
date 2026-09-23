@@ -50,7 +50,7 @@ impl Bodies {
                     date: b2_date(created),
                     msg_type: proposal.msg_type,
                     from: proposal.from.clone(),
-                    to: proposal.to.clone(),
+                    to: proposal.to.to_string(),
                     subject: title.to_owned(),
                     mbo: String::new(),
                     body: body.to_vec(),
@@ -81,7 +81,7 @@ impl Bodies {
                 Ok(Delivery {
                     msg_type: em.msg_type,
                     from: em.from,
-                    to: em.to,
+                    to: em.to.into(),
                     at_bbs: None,
                     bid: crate::types::message::Bid::new(&em.mid),
                     subject: em.subject,

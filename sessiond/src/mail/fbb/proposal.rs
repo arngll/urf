@@ -55,7 +55,7 @@ pub struct Message {
     /// Originating callsign.
     pub from: String,
     /// Destination callsign or bulletin category.
-    pub to: String,
+    pub to: message::Recipient,
     /// Destination BBS hierarchical address (e.g. `NOAM`).
     pub at_bbs: Option<message::At>,
     /// Bulletin ID for duplicate detection.
@@ -230,7 +230,7 @@ fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, Proposal
         msg_type,
         from: from.to_owned(),
         at_bbs: message::At::new(at_bbs),
-        to: to.to_owned(),
+        to: to.into(),
         bid: Bid::new(bid),
         size,
     }))

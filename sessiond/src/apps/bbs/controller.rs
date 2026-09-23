@@ -432,7 +432,7 @@ impl Bbs {
             id: message::Id(0),
             msg_type,
             from: self.operator.to_string(),
-            to: to.to_string(),
+            to: to.into(),
             at: message::At::new(at),
             bid: message::Bid::new(bid),
             subject: subject.to_string(),

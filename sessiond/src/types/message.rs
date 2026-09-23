@@ -78,7 +78,7 @@ impl std::ops::Deref for Bid {
 
 impl fmt::Display for Bid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.pad(&self.0)
     }
 }
 
@@ -111,7 +111,7 @@ impl std::ops::Deref for At {
 
 impl fmt::Display for At {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.pad(&self.0)
     }
 }
 
@@ -124,6 +124,64 @@ impl Word for At {
         At::as_str(self)
     }
 }
+
+macro_rules! written_word {
+    ($name:ident) => {
+        #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+
+            pub fn is(&self, name: &str) -> bool {
+                self.0.eq_ignore_ascii_case(name)
+            }
+        }
+
+        impl From<&str> for $name {
+            fn from(text: &str) -> Self {
+                Self(text.trim().to_owned())
+            }
+        }
+
+        impl From<String> for $name {
+            fn from(text: String) -> Self {
+                Self::from(text.as_str())
+            }
+        }
+
+        impl std::ops::Deref for $name {
+            type Target = str;
+
+            fn deref(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl PartialEq<str> for $name {
+            fn eq(&self, other: &str) -> bool {
+                self.0 == other
+            }
+        }
+
+        impl PartialEq<&str> for $name {
+            fn eq(&self, other: &&str) -> bool {
+                self.0 == *other
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.pad(&self.0)
+            }
+        }
+    };
+}
+
+written_word!(Recipient);
 
 pub trait Word: Sized {
     fn new(text: &str) -> Option<Self>;
@@ -294,7 +352,7 @@ pub(crate) struct Header {
     /// Sender callsign.
     pub from: String,
     /// Recipient callsign or bulletin category.
-    pub to: String,
+    pub to: Recipient,
     /// Destination BBS (hierarchical, e.g. "NOAM").
     #[serde(with = "blank_or")]
     pub at: Option<At>,
@@ -819,5 +877,18 @@ mod selection_tests {
         assert_eq!(At::new(""), None);
         assert_eq!(At::new("a b"), None);
         assert!(At::new("vk2rza").unwrap().is_named("VK2RZA"));
+    }
+    #[test]
+    fn a_recipient_is_the_word_written_and_answers_to_any_case() {
+        let to = Recipient::from(" vk2dot ");
+        assert_eq!(to, "vk2dot");
+        assert!(to.is("VK2DOT"));
+        assert!(!to.is("VK2DO"));
+        assert_eq!(to.to_string(), "vk2dot");
+    }
+    #[test]
+    fn a_written_word_keeps_the_width_a_column_gives_it() {
+        assert_eq!(format!("{:<6}|", Recipient::from("WX")), "WX    |");
+        assert_eq!(format!("{:<6}|", At::new("WW").unwrap()), "WW    |");
     }
 }

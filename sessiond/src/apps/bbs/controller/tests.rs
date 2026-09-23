@@ -79,7 +79,7 @@ fn seed_message(
         id: message::Id(0),
         msg_type,
         from: from.to_string(),
-        to: to.to_string(),
+        to: to.into(),
         at: crate::types::message::At::new(at),
         bid: None,
         subject: subject.to_string(),

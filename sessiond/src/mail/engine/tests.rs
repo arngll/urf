@@ -776,7 +776,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
             format: Kind::Ascii,
             msg_type: kind,
             from: from.to_owned(),
-            to: "ALL".to_owned(),
+            to: "ALL".into(),
             at_bbs: crate::types::message::At::new("NOAM"),
             bid: None,
             size,

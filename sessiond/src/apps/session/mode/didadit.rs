@@ -71,7 +71,7 @@ impl DidaditMode {
                 let delivery = Delivery {
                     msg_type: message::Type::Personal,
                     from: operator.clone(),
-                    to: operator,
+                    to: operator.into(),
                     at_bbs: None,
                     bid: crate::types::message::Bid::new(&format!(
                         "{}_DIDADIT_{}",

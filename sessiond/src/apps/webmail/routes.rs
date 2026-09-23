@@ -169,7 +169,7 @@ fn to_mail_header(h: &message::Header) -> MailHeader {
         id: h.id.into(),
         msg_type: h.msg_type.to_string(),
         from: h.from.clone(),
-        to: h.to.clone(),
+        to: h.to.to_string(),
         subject: h.subject.clone(),
         status: h.status().to_string(),
         date: format_timestamp(h.created),
@@ -689,7 +689,7 @@ async fn handle_reply(
         content.body.lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n");
 
     let reply_to = if header.from.eq_ignore_ascii_case(&caller) {
-        header.to.clone()
+        header.to.to_string()
     } else {
         header.from.clone()
     };

@@ -440,7 +440,7 @@ where
                     let delivery = crate::mail::Delivery {
                         msg_type: message::Type::Personal,
                         from: from.clone(),
-                        to: recipient.clone(),
+                        to: recipient.as_str().into(),
                         at_bbs: None,
                         bid: Some(bid),
                         subject: subject.clone(),
