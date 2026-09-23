@@ -111,7 +111,7 @@ impl Session {
         let mut cache = mode::Cache::new();
         let mut next = self.initial.clone();
         loop {
-            log::debug!("session loop: entering mode {:?}", next);
+            log::debug!("session loop: entering mode {next:?}");
             self.state.doing(crate::core::sessions::Doing::from(&next));
             let fallback = next.kind().map(|_| mode::Next::Node);
             let mode = cache

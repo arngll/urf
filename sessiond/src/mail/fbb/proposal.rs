@@ -74,7 +74,7 @@ pub enum Kind {
 
 impl Kind {
     /// Return the two-character wire representation.
-    pub(crate) fn as_str(&self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Kind::Ascii => "FA",
             Kind::Binary => "FB",
@@ -166,12 +166,12 @@ impl Checksum {
     }
 
     /// The `F> XX` line that ends the batch.
-    pub(crate) fn trailer(&self) -> String {
+    pub(crate) fn trailer(self) -> String {
         format!("F> {:02X}", 0u8.wrapping_sub(self.0))
     }
 
     /// Check the partner's `F>` line.  A bare `F>` is not checked.
-    pub(crate) fn verify(&self, trailer: &str) -> Result<(), ProposalError> {
+    pub(crate) fn verify(self, trailer: &str) -> Result<(), ProposalError> {
         let value = trailer.trim().strip_prefix("F>").unwrap_or(trailer).trim();
         if value.is_empty() {
             return Ok(());
@@ -461,7 +461,7 @@ mod tests {
         let err = parse_proposal_line("FB P F6FBB N7LEM NOAM").unwrap_err();
         match err {
             ProposalError::MissingField(_) => {}
-            other => panic!("expected MissingField, got {:?}", other),
+            other => panic!("expected MissingField, got {other:?}"),
         }
     }
 
@@ -470,7 +470,7 @@ mod tests {
         let err = parse_proposal_line("FD P F6FBB N7LEM NOAM BID 100 0").unwrap_err();
         match err {
             ProposalError::InvalidFormat(s) => assert_eq!(s, "FD"),
-            other => panic!("expected InvalidFormat, got {:?}", other),
+            other => panic!("expected InvalidFormat, got {other:?}"),
         }
     }
 
@@ -479,7 +479,7 @@ mod tests {
         let err = parse_proposal_line("FB X F6FBB N7LEM NOAM BID 100 0").unwrap_err();
         match err {
             ProposalError::InvalidType('X') => {}
-            other => panic!("expected InvalidType('X'), got {:?}", other),
+            other => panic!("expected InvalidType('X'), got {other:?}"),
         }
     }
 
@@ -638,7 +638,7 @@ mod tests {
         let err = parse_proposal_line("FC XX BID 100 50 0").unwrap_err();
         match err {
             ProposalError::MissingField(s) => assert!(s.contains("EM")),
-            other => panic!("expected MissingField about EM, got {:?}", other),
+            other => panic!("expected MissingField about EM, got {other:?}"),
         }
     }
 
@@ -647,7 +647,7 @@ mod tests {
         let err = parse_proposal_line("FC EM BID 100").unwrap_err();
         match err {
             ProposalError::MissingField(s) => assert!(s.contains("6 fields")),
-            other => panic!("expected MissingField, got {:?}", other),
+            other => panic!("expected MissingField, got {other:?}"),
         }
     }
 }

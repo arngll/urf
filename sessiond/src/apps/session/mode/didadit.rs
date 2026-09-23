@@ -246,7 +246,7 @@ mod tests {
         );
         let mut tty = tty::Tty::new(reader, writer, None);
         let mut state = State::new(id("N7LEM"), Proven::Nothing, id("VK2DOT"));
-        let name = format!("{}_Notes.txt", stored);
+        let name = format!("{stored}_Notes.txt");
         let mut mode =
             DidaditMode::new(mail, Transfer::Download { id: stored, name: name.clone() });
 

@@ -29,7 +29,7 @@ pub enum Type {
 
 impl Type {
     /// Single-character representation for protocol use.
-    pub(crate) fn as_char(&self) -> char {
+    pub(crate) fn as_char(self) -> char {
         match self {
             Type::Guessed => 'G',
             Type::Inferred => 'I',

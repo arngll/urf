@@ -271,7 +271,7 @@ impl Connection<'_> {
         }
         let item_names = expand_fetch_items(names);
         let ranges = sequence_set_to_ranges(sequence_set, self.session.max_value(uid));
-        let needs_body = item_names.iter().any(is_body_item);
+        let needs_body = item_names.iter().copied().any(is_body_item);
         for idx in self.session.resolve_set(&ranges, uid) {
             let msg = &self.session.messages()[idx];
             let body = if needs_body {
@@ -450,12 +450,12 @@ fn sequence_set_to_ranges(set: &SequenceSet, max: u32) -> Vec<(u32, u32)> {
     for seq in set.0.as_ref() {
         match seq {
             Sequence::Single(sou) => {
-                let v = seq_or_uid_value(sou, max);
+                let v = seq_or_uid_value(*sou, max);
                 ranges.push((v, v));
             }
             Sequence::Range(lo, hi) => {
-                let lo = seq_or_uid_value(lo, max);
-                let hi = seq_or_uid_value(hi, max);
+                let lo = seq_or_uid_value(*lo, max);
+                let hi = seq_or_uid_value(*hi, max);
                 ranges.push((lo, hi));
             }
         }
@@ -463,7 +463,7 @@ fn sequence_set_to_ranges(set: &SequenceSet, max: u32) -> Vec<(u32, u32)> {
     ranges
 }
 
-fn seq_or_uid_value(sou: &SeqOrUid, max: u32) -> u32 {
+fn seq_or_uid_value(sou: SeqOrUid, max: u32) -> u32 {
     match sou {
         SeqOrUid::Value(v) => v.get(),
         SeqOrUid::Asterisk => max,
@@ -527,7 +527,7 @@ fn expand_fetch_items(m: &MacroOrMessageDataItemNames<'_>) -> Vec<FetchItem> {
     }
 }
 
-fn is_body_item(item: &FetchItem) -> bool {
+fn is_body_item(item: FetchItem) -> bool {
     matches!(item, FetchItem::Body | FetchItem::Rfc822)
 }
 
@@ -858,12 +858,12 @@ mod tests {
 
     #[test]
     fn is_body_item_checks() {
-        assert!(is_body_item(&FetchItem::Body));
-        assert!(is_body_item(&FetchItem::Rfc822));
-        assert!(!is_body_item(&FetchItem::Flags));
-        assert!(!is_body_item(&FetchItem::Uid));
-        assert!(!is_body_item(&FetchItem::Envelope));
-        assert!(!is_body_item(&FetchItem::InternalDate));
-        assert!(!is_body_item(&FetchItem::Rfc822Size));
+        assert!(is_body_item(FetchItem::Body));
+        assert!(is_body_item(FetchItem::Rfc822));
+        assert!(!is_body_item(FetchItem::Flags));
+        assert!(!is_body_item(FetchItem::Uid));
+        assert!(!is_body_item(FetchItem::Envelope));
+        assert!(!is_body_item(FetchItem::InternalDate));
+        assert!(!is_body_item(FetchItem::Rfc822Size));
     }
 }

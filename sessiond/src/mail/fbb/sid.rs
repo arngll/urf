@@ -68,15 +68,15 @@ impl SidFlags {
         }
     }
 
-    pub(crate) fn line(&self) -> String {
+    pub(crate) fn line(self) -> String {
         generate_sid(env!("CARGO_PKG_VERSION"), self)
     }
 
-    fn offers_b1(&self) -> bool {
+    fn offers_b1(self) -> bool {
         self.b1 || self.b2
     }
 
-    pub(crate) fn bodies(&self, theirs: &SidFlags) -> Option<Bodies> {
+    pub(crate) fn bodies(self, theirs: SidFlags) -> Option<Bodies> {
         if self.b2 && theirs.b2 {
             Some(Bodies::B2)
         } else if !(self.compressed && theirs.compressed) {
@@ -123,7 +123,7 @@ fn sid(input: &mut &str) -> ModalResult<SidFlags> {
 /// Generate a SID string from version and capability flags.
 ///
 /// Returns a bracketed string like `[noded-2.0.0-FHB$]`.
-pub(crate) fn generate_sid(version: &str, flags: &SidFlags) -> String {
+pub(crate) fn generate_sid(version: &str, flags: SidFlags) -> String {
     let mut flag_str = String::new();
     if flags.blocked {
         flag_str.push('F');
@@ -269,33 +269,27 @@ mod tests {
     #[test]
     fn two_b2_sids_agree_on_b2() {
         let ours = parse_sid("[noded-0.1.0-FHB12D$]").unwrap();
-        assert_eq!(ours.bodies(&parse_sid("[WL2K-4.0-B2FH$]").unwrap()), Some(Bodies::B2));
+        assert_eq!(ours.bodies(parse_sid("[WL2K-4.0-B2FH$]").unwrap()), Some(Bodies::B2));
     }
 
     #[test]
     fn two_b1_sids_agree_on_b1() {
-        assert_eq!(
-            ours().bodies(&parse_sid("[BPQ-6.0.24.1-B1FWIHJM$]").unwrap()),
-            Some(Bodies::B1)
-        );
+        assert_eq!(ours().bodies(parse_sid("[BPQ-6.0.24.1-B1FWIHJM$]").unwrap()), Some(Bodies::B1));
     }
 
     #[test]
     fn a_partner_offering_b2_is_answered_in_b1_when_we_offer_no_b2() {
-        assert_eq!(
-            ours().bodies(&parse_sid("[BPQ-6.0.24.1-B2FWIHJM$]").unwrap()),
-            Some(Bodies::B1)
-        );
+        assert_eq!(ours().bodies(parse_sid("[BPQ-6.0.24.1-B2FWIHJM$]").unwrap()), Some(Bodies::B1));
     }
 
     #[test]
     fn a_partner_offering_only_b_agrees_on_b0() {
-        assert_eq!(ours().bodies(&parse_sid("[FBB-7.0.10-FHB$]").unwrap()), Some(Bodies::B0));
+        assert_eq!(ours().bodies(parse_sid("[FBB-7.0.10-FHB$]").unwrap()), Some(Bodies::B0));
     }
 
     #[test]
     fn a_partner_offering_no_compression_agrees_on_nothing() {
-        assert_eq!(ours().bodies(&parse_sid("[OLD-1.0-FH$]").unwrap()), None);
+        assert_eq!(ours().bodies(parse_sid("[OLD-1.0-FH$]").unwrap()), None);
     }
 
     #[test]
@@ -308,7 +302,7 @@ mod tests {
             b2: false,
             didadit: false,
         };
-        let sid = generate_sid("2.0.0", &flags);
+        let sid = generate_sid("2.0.0", flags);
         assert_eq!(sid, "[noded-2.0.0-FHB$]");
 
         let parsed = parse_sid(&sid).unwrap();
@@ -325,7 +319,7 @@ mod tests {
             b2: true,
             didadit: true,
         };
-        let sid = generate_sid("1.0", &flags);
+        let sid = generate_sid("1.0", flags);
         assert_eq!(sid, "[noded-1.0-FHB12D$]");
 
         let parsed = parse_sid(&sid).unwrap();
@@ -335,7 +329,7 @@ mod tests {
     #[test]
     fn generate_no_flags() {
         let flags = SidFlags::default();
-        let sid = generate_sid("0.1", &flags);
+        let sid = generate_sid("0.1", flags);
         assert_eq!(sid, "[noded-0.1-$]");
     }
 
@@ -366,7 +360,7 @@ mod tests {
             didadit: true,
             ..Default::default()
         };
-        let sid = generate_sid("1.0", &flags);
+        let sid = generate_sid("1.0", flags);
         assert!(sid.contains('D'));
         assert_eq!(sid, "[noded-1.0-FHBD$]");
     }
@@ -380,7 +374,7 @@ mod tests {
             didadit: true,
             ..Default::default()
         };
-        let sid = generate_sid("0.1", &flags);
+        let sid = generate_sid("0.1", flags);
         assert_eq!(sid, "[noded-0.1-FHBD$]");
 
         let parsed = parse_sid(&sid).unwrap();

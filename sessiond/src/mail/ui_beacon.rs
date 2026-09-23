@@ -50,7 +50,7 @@ pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
 
     // Sentinel line
     let last_id = headers.last().map_or(0, |h| h.id.0);
-    let _ = write!(out, "{:<6} !!\r", last_id);
+    let _ = write!(out, "{last_id:<6} !!\r");
 
     out.into_bytes()
 }

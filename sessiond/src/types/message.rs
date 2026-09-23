@@ -61,7 +61,7 @@ pub enum Type {
 
 impl Type {
     /// Single-character representation for protocol use.
-    pub(crate) fn as_char(&self) -> char {
+    pub(crate) fn as_char(self) -> char {
         match self {
             Type::Personal => 'P',
             Type::Bulletin => 'B',
@@ -120,7 +120,7 @@ pub(crate) enum Status {
 }
 
 impl Status {
-    pub(crate) fn as_char(&self) -> char {
+    pub(crate) fn as_char(self) -> char {
         match self {
             Status::New => 'N',
             Status::Read => 'Y',

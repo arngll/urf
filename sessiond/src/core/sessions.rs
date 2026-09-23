@@ -376,7 +376,7 @@ mod tests {
     #[test]
     fn sessions_debug() {
         let sessions = Sessions::new();
-        let s = format!("{:?}", sessions);
+        let s = format!("{sessions:?}");
         assert!(s.contains("Sessions"));
     }
 
@@ -384,7 +384,7 @@ mod tests {
     fn sessions_view_debug() {
         let sessions = Sessions::new();
         let view = sessions.view();
-        let s = format!("{:?}", view);
+        let s = format!("{view:?}");
         assert!(s.contains("SessionsView"));
     }
 }

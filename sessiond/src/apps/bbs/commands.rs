@@ -327,7 +327,7 @@ fn date(bound: &Invocation<'_>, name: &str) -> Result<jiff::civil::Date, Diagnos
         return Err(bad(bound.required(name)?.to_string()));
     };
     let year = year.map_or_else(|| jiff::Zoned::now().year(), |y| y);
-    jiff::civil::Date::new(year, *month, *day).map_err(|_| bad(format!("{:02}{:02}", month, day)))
+    jiff::civil::Date::new(year, *month, *day).map_err(|_| bad(format!("{month:02}{day:02}")))
 }
 
 /// The status a letter names; the definition restricts the letters.

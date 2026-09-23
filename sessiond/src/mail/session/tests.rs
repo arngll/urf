@@ -11,7 +11,7 @@ fn fbb() -> SidFlags {
 
 fn answering(tx_queue: Vec<TxEntry>) -> LinePhase {
     let ours = SidFlags::offered_to(Some(&partner()));
-    LinePhase::answering(&ours, &fbb(), tx_queue, Some(&partner())).unwrap()
+    LinePhase::answering(ours, fbb(), tx_queue, Some(&partner())).unwrap()
 }
 
 fn their_proposal(bid: &str, size: usize) -> Vec<String> {
@@ -82,7 +82,7 @@ fn a_partner_with_nothing_to_propose_hears_our_proposals_or_fq() {
 #[test]
 fn a_caller_whose_sid_offers_no_compression_is_refused_before_it_proposes() {
     let theirs = sid::parse_sid("[OLD-1.0-FH$]").unwrap();
-    let refused = LinePhase::answering(&SidFlags::offered_to(None), &theirs, vec![], None);
+    let refused = LinePhase::answering(SidFlags::offered_to(None), theirs, vec![], None);
     assert_eq!(refused.unwrap_err(), Error::NoCompressedForwarding);
 }
 
@@ -499,7 +499,7 @@ fn b2_receive_decompress_and_extract() {
             assert_eq!(subject, "Test B2 Message");
             assert_eq!(body, "Hello");
         }
-        other => panic!("expected StoreMessage, got {:?}", other),
+        other => panic!("expected StoreMessage, got {other:?}"),
     }
     assert_eq!(actions[1], FwdAction::Send(b"FF\r".to_vec()));
     assert!(matches!(outcome, Transition::Line(LinePhase::ReceivingProposals(_))));
@@ -1455,7 +1455,7 @@ fn didadit_sid_advertises_d_flag() {
     match &actions[0] {
         FwdAction::Send(data) => {
             let s = String::from_utf8_lossy(data);
-            assert!(s.contains('D'), "SID should contain 'D' flag: {}", s);
+            assert!(s.contains('D'), "SID should contain 'D' flag: {s}");
         }
         _ => panic!("expected Send"),
     }

@@ -236,7 +236,8 @@ pub(crate) async fn answer<L: Link>(
     let tx_queue = fwd.tx_queue(remote).await?;
     let partner = fwd.partner(remote).await?;
     let mut ledger = Ledger::open(&tx_queue);
-    let phase = LinePhase::answering(ours, theirs, tx_queue, partner.as_ref().map(|p| &*p.config))?;
+    let phase =
+        LinePhase::answering(*ours, *theirs, tx_queue, partner.as_ref().map(|p| &*p.config))?;
     let outcome = run_phases(fwd, phase, remote, l4, &mut ledger, idle).await;
     let (end, complete) = match &outcome {
         Ok(end) => (*end, true),

@@ -253,7 +253,7 @@ mod tests {
         // Should NOT contain bare \n (that is not preceded by \r)
         for (i, b) in encoded.iter().enumerate() {
             if *b == b'\n' && i > 0 {
-                assert_eq!(encoded[i - 1], b'\r', "bare LF found in header at byte offset {}", i);
+                assert_eq!(encoded[i - 1], b'\r', "bare LF found in header at byte offset {i}");
             }
         }
     }

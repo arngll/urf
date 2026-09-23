@@ -397,7 +397,7 @@ impl AwaitingSid {
             // DIDADIT and B2 are mutually exclusive; DIDADIT wins.
             let transfer = if flags.didadit && self.our_sid.didadit {
                 Transfer::Didadit
-            } else if let Some(bodies) = self.our_sid.bodies(&flags) {
+            } else if let Some(bodies) = self.our_sid.bodies(flags) {
                 Transfer::Blocks(bodies)
             } else if let Forwarding::Mbl { ctrl_z } = self.forwarding {
                 return (
@@ -424,8 +424,8 @@ impl AwaitingSid {
 
 impl LinePhase {
     pub(crate) fn answering(
-        ours: &SidFlags,
-        theirs: &SidFlags,
+        ours: SidFlags,
+        theirs: SidFlags,
         tx_queue: Vec<TxEntry>,
         partner: Option<&ForwardRemoteConfig>,
     ) -> Result<Self, Error> {

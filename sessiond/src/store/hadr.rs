@@ -290,6 +290,20 @@ fn do_select_partner(
     Ok(Some(id))
 }
 
+struct Row {
+    dst: String,
+    selected_partner: String,
+    last_auto_select: i64,
+    partner_call: Option<String>,
+    last_rtt: Option<u64>,
+    avg_rtt: Option<u64>,
+    last_attempt: Option<i64>,
+    succ: Option<u32>,
+    fail: Option<u32>,
+    bytes: Option<u64>,
+    hops: Option<u8>,
+    updated: Option<i64>,
+}
 fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreError> {
     let mut stmt = conn.prepare(
         "SELECT m.dst, m.selected_partner, m.last_auto_select, \
@@ -299,21 +313,6 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
              LEFT JOIN partner_stats p ON m.dst = p.dst \
              ORDER BY m.dst, p.partner_call",
     )?;
-
-    struct Row {
-        dst: String,
-        selected_partner: String,
-        last_auto_select: i64,
-        partner_call: Option<String>,
-        last_rtt: Option<u64>,
-        avg_rtt: Option<u64>,
-        last_attempt: Option<i64>,
-        succ: Option<u32>,
-        fail: Option<u32>,
-        bytes: Option<u64>,
-        hops: Option<u8>,
-        updated: Option<i64>,
-    }
 
     let rows: Vec<Row> = stmt
         .query_map([], |row| {
