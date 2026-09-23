@@ -297,7 +297,7 @@ impl XidParams {
 
         // PI 0x06: I Field Length Receive (in bits).
         params_buf.extend_from_slice(&[PI_I_FIELD_LENGTH_RX, 4]);
-        let bits = (self.i_field_length_rx as u32) * 8;
+        let bits = u32::from(self.i_field_length_rx) * 8;
         params_buf.extend_from_slice(&bits.to_be_bytes());
 
         // PI 0x08: Window Size Receive.
@@ -354,7 +354,7 @@ impl XidParams {
             modulus,
             window_size,
             max_info_len: self.i_field_length_rx.min(peer.i_field_length_rx),
-            ack_timeout: Duration::from_millis(self.ack_timer_ms.max(peer.ack_timer_ms) as u64),
+            ack_timeout: Duration::from_millis(u64::from(self.ack_timer_ms.max(peer.ack_timer_ms))),
             resp_delay: Duration::from_millis(500),
             idle_timeout: Duration::from_secs(180),
             max_retries: self.retries.max(peer.retries),

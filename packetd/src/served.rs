@@ -320,8 +320,7 @@ pub(crate) fn pick<T, C, K: Copy>(
     let commands_at = select.recv(commands);
     let first = requests
         .first()
-        .map(|(_, rx)| select.recv(rx))
-        .unwrap_or(usize::MAX);
+        .map_or(usize::MAX, |(_, rx)| select.recv(rx));
     for (_, rx) in requests.iter().skip(1) {
         select.recv(rx);
     }

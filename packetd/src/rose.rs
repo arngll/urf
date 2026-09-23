@@ -450,26 +450,23 @@ impl Rose {
             user: facilities.calling.call,
             session,
         });
-        match offered {
-            Ok(()) => {
-                info!(neighbor = %via.id, %lci, calling = %facilities.calling.address,
-                    user = %facilities.calling.call, called_call = %facilities.called.call,
-                    "ROSE: call taken");
-                let (call, effects) = Call::incoming(lci, facilities, self.params, false);
-                self.calls.insert(
-                    key,
-                    Served {
-                        call,
-                        session: served::Served::new(attachment),
-                    },
-                );
-                self.apply(key, effects);
-                self.tell(key, Received::Connected);
-            }
-            Err(_) => {
-                info!(neighbor = %via.id, %lci, "ROSE: nobody listens; cleared");
-                self.send_on(via, self.refusal(lci, Cause::NotObtainable));
-            }
+        if let Ok(()) = offered {
+            info!(neighbor = %via.id, %lci, calling = %facilities.calling.address,
+                user = %facilities.calling.call, called_call = %facilities.called.call,
+                "ROSE: call taken");
+            let (call, effects) = Call::incoming(lci, facilities, self.params, false);
+            self.calls.insert(
+                key,
+                Served {
+                    call,
+                    session: served::Served::new(attachment),
+                },
+            );
+            self.apply(key, effects);
+            self.tell(key, Received::Connected);
+        } else {
+            info!(neighbor = %via.id, %lci, "ROSE: nobody listens; cleared");
+            self.send_on(via, self.refusal(lci, Cause::NotObtainable));
         }
     }
 

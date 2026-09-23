@@ -117,7 +117,9 @@ impl Chunk {
 
 impl From<Chunk> for u16 {
     fn from(c: Chunk) -> Self {
-        c.0[0].index() as u16 * BASE_SQUARED + c.0[1].index() as u16 * BASE + c.0[2].index() as u16
+        u16::from(c.0[0].index()) * BASE_SQUARED
+            + u16::from(c.0[1].index()) * BASE
+            + u16::from(c.0[2].index())
     }
 }
 

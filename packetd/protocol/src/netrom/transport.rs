@@ -1026,15 +1026,14 @@ impl Circuits {
                 .values()
                 .find(|c| c.remote_node == origin && c.remote() == Some(named) && !c.is_closed())
                 .map(Circuit::local);
-            match again {
-                Some(local) => local,
-                None => {
-                    let local = self.names.allocate();
-                    let (circuit, effects) =
-                        Circuit::answer(local, origin, header, &request, params.clone());
-                    self.circuits.insert(local, circuit);
-                    return Demuxed::On(local, effects);
-                }
+            if let Some(local) = again {
+                local
+            } else {
+                let local = self.names.allocate();
+                let (circuit, effects) =
+                    Circuit::answer(local, origin, header, &request, params.clone());
+                self.circuits.insert(local, circuit);
+                return Demuxed::On(local, effects);
             }
         } else {
             named

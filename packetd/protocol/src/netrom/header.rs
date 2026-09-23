@@ -437,9 +437,9 @@ impl TransportHeader {
     /// Encode to 5 bytes.
     pub fn encode(&self) -> [u8; 5] {
         let opcode_byte = self.opcode.to_byte()
-            | ((self.more_follows as u8) << 5)
-            | ((self.nak as u8) << 6)
-            | ((self.choke as u8) << 7);
+            | (u8::from(self.more_follows) << 5)
+            | (u8::from(self.nak) << 6)
+            | (u8::from(self.choke) << 7);
         [
             self.circuit_index,
             self.circuit_id,

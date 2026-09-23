@@ -1649,11 +1649,10 @@ impl LinkThreads {
             origin,
             served,
         } = born;
-        let port_name = mgmt
-            .ports
-            .get(&port_id)
-            .map(|m| m.name().clone())
-            .unwrap_or_else(|| crate::port::Name::from(format!("port-{port_id}")));
+        let port_name = mgmt.ports.get(&port_id).map_or_else(
+            || crate::port::Name::from(format!("port-{port_id}")),
+            |m| m.name().clone(),
+        );
         let switch = mgmt.link_handle(tx);
         let thread_name = format!("link-{}-{}", key.0, key.1);
         let spawn_name = port_name.clone();

@@ -915,19 +915,16 @@ impl Service {
             let crc = protocol::arngll::relay::acknowledgment(&frame);
             let awaited = self.switch.acks().expect(port_id, crc);
             self.switch.transmit_on_port(port_id, frame);
-            match tokio::time::timeout(policy.ack_timeout, awaited).await {
-                Ok(Ok(from)) => {
-                    info!(port = %port_id, to = %dst.to_callsign(), from = %from.to_callsign(),
-                        tries = attempt, "ARNGLL: acknowledged");
-                    return Ok(Response::new(SendMsgReply {
-                        acknowledged: true,
-                        tries: attempt,
-                    }));
-                }
-                Ok(Err(_)) | Err(_) => {
-                    self.switch.acks().forget(port_id, crc);
-                    debug!(port = %port_id, to = %dst.to_callsign(), attempt, "ARNGLL: no acknowledgment");
-                }
+            if let Ok(Ok(from)) = tokio::time::timeout(policy.ack_timeout, awaited).await {
+                info!(port = %port_id, to = %dst.to_callsign(), from = %from.to_callsign(),
+                    tries = attempt, "ARNGLL: acknowledged");
+                return Ok(Response::new(SendMsgReply {
+                    acknowledged: true,
+                    tries: attempt,
+                }));
+            } else {
+                self.switch.acks().forget(port_id, crc);
+                debug!(port = %port_id, to = %dst.to_callsign(), attempt, "ARNGLL: no acknowledgment");
             }
         }
         crate::metrics::record_frame_dropped("arngll_unacknowledged");

@@ -1008,16 +1008,13 @@ impl Router {
             by_inp3,
             session,
         };
-        match self.switch.listeners().offer(call) {
-            Ok(()) => {
-                self.served.insert(id, Served::new(attachment));
-                self.drive(id, Circuit::accept);
-                self.tell(id, Received::Connected);
-            }
-            Err(_) => {
-                info!(%node, %user, %dialled, "nobody listens for the circuit; refused");
-                self.drive(id, Circuit::refuse);
-            }
+        if let Ok(()) = self.switch.listeners().offer(call) {
+            self.served.insert(id, Served::new(attachment));
+            self.drive(id, Circuit::accept);
+            self.tell(id, Received::Connected);
+        } else {
+            info!(%node, %user, %dialled, "nobody listens for the circuit; refused");
+            self.drive(id, Circuit::refuse);
         }
     }
 
@@ -1025,12 +1022,11 @@ impl Router {
 
     /// A frame from this node to `node`, by the best route.
     fn send_to(&mut self, node: station::Id, frame: Frame) {
-        match self.table.hop(node).map(|hop| hop.via()) {
-            Some(via) => self.send_via(via, Bytes::from(frame.encode())),
-            None => {
-                warn!(%node, "no route; frame dropped");
-                crate::metrics::record_frame_dropped("netrom_no_route");
-            }
+        if let Some(via) = self.table.hop(node).map(|hop| hop.via()) {
+            self.send_via(via, Bytes::from(frame.encode()))
+        } else {
+            warn!(%node, "no route; frame dropped");
+            crate::metrics::record_frame_dropped("netrom_no_route");
         }
     }
 

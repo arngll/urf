@@ -1781,7 +1781,7 @@ impl LinkContext {
     ) -> Self {
         // Dest(7) + Src(7) + Control(2) + PID(1) + FCS(2) + Flag(1).
         const AX25_OVERHEAD: u32 = 20;
-        let max_frame_octets = params.max_info_len as u32 + AX25_OVERHEAD;
+        let max_frame_octets = u32::from(params.max_info_len) + AX25_OVERHEAD;
         let timing = super::timer::Timing::new(params.ack_timeout, baud_rate, max_frame_octets);
         Self {
             local_id,

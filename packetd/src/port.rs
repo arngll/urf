@@ -678,15 +678,12 @@ impl Port {
                 });
             crossbeam_channel::select! {
                 recv(self.handle.rx) -> result => {
-                    match result {
-                        Ok(frame) => {
-                            self.note_heard(&frame);
-                            self.switch.route_frame(self.port_id, &frame.payload);
-                        }
-                        Err(_) => {
-                            info!(port = %self.mac.name(), "modem channel disconnected");
-                            break;
-                        }
+                    if let Ok(frame) = result {
+                        self.note_heard(&frame);
+                        self.switch.route_frame(self.port_id, &frame.payload);
+                    } else {
+                        info!(port = %self.mac.name(), "modem channel disconnected");
+                        break;
                     }
                 }
                 recv(self.port_rx) -> result => {

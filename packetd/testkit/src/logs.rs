@@ -35,25 +35,22 @@ impl LogDir {
 /// The log directory for this test: kept if `UKZA_TEST_LOGS` says so,
 /// gone with the test otherwise.
 pub fn log_dir() -> LogDir {
-    match std::env::var_os("UKZA_TEST_LOGS") {
-        Some(under) => {
-            let path = tempfile::Builder::new()
-                .prefix("ukza-")
-                .tempdir_in(under)
-                .unwrap()
-                .keep();
-            eprintln!("logs kept under {}", path.display());
-            LogDir {
-                path,
-                removed_with: None,
-            }
+    if let Some(under) = std::env::var_os("UKZA_TEST_LOGS") {
+        let path = tempfile::Builder::new()
+            .prefix("ukza-")
+            .tempdir_in(under)
+            .unwrap()
+            .keep();
+        eprintln!("logs kept under {}", path.display());
+        LogDir {
+            path,
+            removed_with: None,
         }
-        None => {
-            let dir = tempfile::tempdir().unwrap();
-            LogDir {
-                path: dir.path().to_owned(),
-                removed_with: Some(dir),
-            }
+    } else {
+        let dir = tempfile::tempdir().unwrap();
+        LogDir {
+            path: dir.path().to_owned(),
+            removed_with: Some(dir),
         }
     }
 }

@@ -1,3 +1,4 @@
+#![warn(clippy::cast_lossless)]
 // SPDX-License-Identifier: MIT
 
 //! A frame transport over UDP, shaped like a modem.

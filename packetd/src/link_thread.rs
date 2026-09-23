@@ -352,11 +352,7 @@ impl LinkThread {
 
     /// Poll DCD state from the port's Mac.
     fn poll_dcd(&mut self) {
-        let dcd_now = self
-            .switch
-            .mac(self.port_id)
-            .map(|m| m.dcd())
-            .unwrap_or(false);
+        let dcd_now = self.switch.mac(self.port_id).is_some_and(|m| m.dcd());
         if dcd_now != self.timing.dcd.is_some() {
             self.on_dcd_change(dcd_now);
         }

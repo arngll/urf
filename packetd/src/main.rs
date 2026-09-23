@@ -1,3 +1,4 @@
+#![warn(clippy::cast_lossless)]
 //! Multi-protocol packet radio node daemon.
 //!
 //! Connects to each modem over gRPC, spawns an OS thread per port and per

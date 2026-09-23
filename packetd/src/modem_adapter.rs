@@ -152,18 +152,15 @@ pub(crate) fn demux_frame(
         );
         return;
     }
-    match senders.get_key_value(frame.channel.as_str()) {
-        Some((channel, tx)) => {
-            if let Err(e) = tx.try_send(frame) {
-                crate::metrics::record_frame_dropped("backpressure");
-                warn!(error = %e, "demux: port channel full or disconnected, dropping frame");
-            }
-            crate::metrics::record_port_queue_depth(&channel.shared(), tx.len());
+    if let Some((channel, tx)) = senders.get_key_value(frame.channel.as_str()) {
+        if let Err(e) = tx.try_send(frame) {
+            crate::metrics::record_frame_dropped("backpressure");
+            warn!(error = %e, "demux: port channel full or disconnected, dropping frame");
         }
-        None => {
-            crate::metrics::record_frame_dropped("unknown_channel");
-            warn!(channel = %frame.channel, "demux: no port for channel, dropping frame");
-        }
+        crate::metrics::record_port_queue_depth(&channel.shared(), tx.len());
+    } else {
+        crate::metrics::record_frame_dropped("unknown_channel");
+        warn!(channel = %frame.channel, "demux: no port for channel, dropping frame");
     }
 }
 

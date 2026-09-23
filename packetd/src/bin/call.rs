@@ -1,3 +1,4 @@
+#![warn(clippy::cast_lossless)]
 // SPDX-License-Identifier: MIT
 
 //! Place a call through a node's session interface.

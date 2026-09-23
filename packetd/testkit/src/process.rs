@@ -49,10 +49,10 @@ pub fn spawn_with(program: &Path, args: &[&str], log: &Path, env: &[(&str, &str)
         .stderr(Stdio::piped())
         .spawn()
         .unwrap_or_else(|e| panic!("spawn {}: {e}", program.display()));
-    let name = log
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_else(|| program.display().to_string());
+    let name = log.file_stem().map_or_else(
+        || program.display().to_string(),
+        |stem| stem.to_string_lossy().into_owned(),
+    );
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
     let told = Arc::new(Mutex::new(String::new()));
