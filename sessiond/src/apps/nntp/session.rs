@@ -61,7 +61,7 @@ pub(crate) enum Response {
     /// List active groups.
     ListActive,
     /// Fetch new articles since a date (NEWNEWS command).
-    FetchNewNews { wildmat: String, since_unix: i64 },
+    FetchNewNews { wildmat: String, since: Timestamp },
     /// Close the connection.
     Close,
 }
@@ -352,8 +352,8 @@ impl Session {
         }
         // date_time is "YYYYMMDD HHMMSS" or "YYMMDD HHMMSS" (combined from splitn)
         let (date_str, time_str) = date_time.split_once(' ').unwrap_or((date_time, "000000"));
-        let since_unix = parse_nntp_datetime(date_str, time_str, now).unwrap_or(0);
-        vec![Response::FetchNewNews { wildmat: wildmat.to_string(), since_unix }]
+        let since = parse_nntp_datetime(date_str, time_str, now).unwrap_or(Timestamp::UNIX_EPOCH);
+        vec![Response::FetchNewNews { wildmat: wildmat.to_string(), since }]
     }
 }
 
@@ -373,7 +373,7 @@ fn format_nntp_date(at: Timestamp) -> String {
 /// The `date_str` is combined from the two args: "YYMMDD" or "YYYYMMDD"
 /// and `time_str` is "HHMMSS". Actually NEWNEWS puts wildmat as arg1 and
 /// "date time" as arg2, so we need to handle the combined string.
-fn parse_nntp_datetime(date_str: &str, time_str: &str, now: Timestamp) -> Option<i64> {
+fn parse_nntp_datetime(date_str: &str, time_str: &str, now: Timestamp) -> Option<Timestamp> {
     let date = match date_str.len() {
         8 => date_str.to_owned(),
         6 => {
@@ -389,7 +389,7 @@ fn parse_nntp_datetime(date_str: &str, time_str: &str, now: Timestamp) -> Option
         return None;
     }
     let at = jiff::civil::DateTime::strptime("%Y%m%d%H%M%S", format!("{date}{time_str}")).ok()?;
-    Some(at.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp().as_second())
+    Some(at.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp())
 }
 
 #[cfg(test)]
@@ -623,38 +623,34 @@ mod tests {
         assert_eq!(format_nntp_date(Timestamp::UNIX_EPOCH), "19700101000000");
     }
 
-    fn ymd_hms_to_unix(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> i64 {
+    fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> Timestamp {
         jiff::civil::date(y as i16, mo as i8, d as i8)
             .at(h as i8, mi as i8, s as i8, 0)
             .to_zoned(jiff::tz::TimeZone::UTC)
             .unwrap()
             .timestamp()
-            .as_second()
     }
 
     #[test]
     fn parse_nntp_datetime_reads_four_and_two_digit_years() {
-        let now = Timestamp::from_second(ymd_hms_to_unix(2026, 9, 23, 0, 0, 0)).unwrap();
+        let now = utc(2026, 9, 23, 0, 0, 0);
         assert_eq!(
             parse_nntp_datetime("20240615", "123000", now).unwrap(),
-            ymd_hms_to_unix(2024, 6, 15, 12, 30, 0)
+            utc(2024, 6, 15, 12, 30, 0)
         );
         assert_eq!(
             parse_nntp_datetime("240615", "000000", now).unwrap(),
-            ymd_hms_to_unix(2024, 6, 15, 0, 0, 0)
+            utc(2024, 6, 15, 0, 0, 0)
         );
-        assert_eq!(
-            parse_nntp_datetime("990101", "000000", now).unwrap(),
-            ymd_hms_to_unix(1999, 1, 1, 0, 0, 0)
-        );
+        assert_eq!(parse_nntp_datetime("990101", "000000", now).unwrap(), utc(1999, 1, 1, 0, 0, 0));
         assert_eq!(
             parse_nntp_datetime("260101", "000000", now).unwrap(),
-            ymd_hms_to_unix(2026, 1, 1, 0, 0, 0),
+            utc(2026, 1, 1, 0, 0, 0),
             "a two digit year up to this one is this century (RFC 3977 section 7.3.2)"
         );
         assert_eq!(
             parse_nntp_datetime("270101", "000000", now).unwrap(),
-            ymd_hms_to_unix(1927, 1, 1, 0, 0, 0),
+            utc(1927, 1, 1, 0, 0, 0),
             "and one past it is the century before"
         );
         assert_eq!(parse_nntp_datetime("2024061", "123000", now), None);
@@ -668,7 +664,7 @@ mod tests {
             session.process_line("NEWNEWS bbs.* 20240101 000000", NOW),
             vec![Response::FetchNewNews {
                 wildmat: "bbs.*".into(),
-                since_unix: ymd_hms_to_unix(2024, 1, 1, 0, 0, 0)
+                since: utc(2024, 1, 1, 0, 0, 0)
             }]
         );
         assert_eq!(

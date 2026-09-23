@@ -86,8 +86,8 @@ where
                     conn.post(category, subject, body, from).await?;
                 }
                 Response::ListActive => conn.list_active().await?,
-                Response::FetchNewNews { wildmat, since_unix } => {
-                    conn.new_news(&wildmat, since_unix).await?;
+                Response::FetchNewNews { wildmat, since } => {
+                    conn.new_news(&wildmat, since).await?;
                 }
                 Response::Close => return Ok(()),
             }
@@ -258,10 +258,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         Ok(self.dot().await?)
     }
 
-    async fn new_news(&mut self, wildmat: &str, since_unix: i64) -> Result<(), Error> {
+    async fn new_news(&mut self, wildmat: &str, since: jiff::Timestamp) -> Result<(), Error> {
         let all = self.messages.all_headers();
         let Some(headers) = self.loaded(all).await? else { return Ok(()) };
-        let since = jiff::Timestamp::from_second(since_unix).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
         self.line("230 List of new articles follows").await?;
         for hdr in headers.into_iter().filter(groups::is_article) {
             let group = groups::category_to_group(&hdr.to.to_ascii_uppercase());
