@@ -177,7 +177,7 @@ fn an_older_store_keeps_its_read_messages_read_when_the_flag_column_goes() {
         Some(Timestamp::constant(1_700_000_000, 0))
     );
     assert_eq!(store.get_header(message::Id(2)).unwrap().unwrap().read_at, None);
-    assert_eq!(store.count_new_for("N7LEM").unwrap(), 1);
+    assert_eq!(store.count_new_for(&crate::test_util::who("N7LEM")).unwrap(), 1);
 }
 
 #[test]
@@ -185,9 +185,9 @@ fn count_new_for_counts_the_unread() {
     let store = test_store();
     let id1 = store.create_message(make_header("VK2DOT", message::Type::Personal), "a").unwrap();
     let _id2 = store.create_message(make_header("VK2DOT", message::Type::Personal), "b").unwrap();
-    assert_eq!(store.count_new_for("VK2DOT").unwrap(), 2);
+    assert_eq!(store.count_new_for(&crate::test_util::who("VK2DOT")).unwrap(), 2);
     store.mark_read(id1, at(1000)).unwrap();
-    assert_eq!(store.count_new_for("VK2DOT").unwrap(), 1);
+    assert_eq!(store.count_new_for(&crate::test_util::who("VK2DOT")).unwrap(), 1);
 }
 
 #[test]

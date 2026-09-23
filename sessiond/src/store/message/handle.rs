@@ -293,7 +293,7 @@ impl Handle {
     }
 
     /// Count unread personal messages for a user.
-    pub(crate) fn count_new_for(&self, call: &str) -> Result<usize, StoreError> {
+    pub(crate) fn count_new_for(&self, call: &station::Callsign) -> Result<usize, StoreError> {
         let call = call.to_string();
         self.db.call(move |conn| do_count_new_for(conn, &call))
     }
@@ -328,13 +328,13 @@ impl Handle {
         })
     }
 
-    pub(crate) fn who_has_unread(&self) -> Result<Vec<String>, StoreError> {
+    pub(crate) fn who_has_unread(&self) -> Result<Vec<message::Recipient>, StoreError> {
         self.db.call(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT DISTINCT to_call FROM message_headers \
                  WHERE msg_type = 'P' AND read_at IS NULL AND killed = 0 AND held = 0 ORDER BY to_call",
             )?;
-            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0).map(message::Recipient::from))?;
             rows.collect::<Result<Vec<_>, _>>()
         })
     }

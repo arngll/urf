@@ -362,7 +362,7 @@ impl Bbs {
 
     /// Count new (unread) personal messages for the current user.
     pub(crate) fn count_new(&self) -> Result<usize, StoreError> {
-        self.messages.count_new_for(self.operator.as_str())
+        self.messages.count_new_for(&self.operator)
     }
 
     /// Total message count.

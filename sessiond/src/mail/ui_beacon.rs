@@ -70,7 +70,7 @@ pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
 /// ```
 ///
 /// Returns the formatted payload bytes (suitable for a UI frame body).
-pub(crate) fn format_mail_for_beacon(callsigns: &[String]) -> Vec<u8> {
+pub(crate) fn format_mail_for_beacon(callsigns: &[crate::types::message::Recipient]) -> Vec<u8> {
     if callsigns.is_empty() {
         return Vec::new();
     }
