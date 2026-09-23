@@ -95,12 +95,16 @@ fn address(data: &[u8]) -> Option<(station::Id, u8)> {
 fn address_field(input: &mut &[u8]) -> ModalResult<(station::Id, u8)> {
     take(7usize)
         .verify_map(|bytes: &[u8]| {
-            let call: String =
-                bytes[..6].iter().map(|byte| char::from(byte >> 1)).filter(|c| *c != ' ').collect();
-            let ssid = (bytes[6] >> 1) & 0x0F;
+            let [c0, c1, c2, c3, c4, c5, last]: [u8; 7] = bytes.try_into().ok()?;
+            let call: String = [c0, c1, c2, c3, c4, c5]
+                .iter()
+                .map(|byte| char::from(byte >> 1))
+                .filter(|c| *c != ' ')
+                .collect();
+            let ssid = (last >> 1) & 0x0F;
             let id = station::Id::parse(&if ssid == 0 { call } else { format!("{call}-{ssid}") })
                 .ok()?;
-            Some((id, bytes[6]))
+            Some((id, last))
         })
         .parse_next(input)
 }
@@ -238,7 +242,7 @@ fn nodes_lines(info: &[u8]) -> Vec<String> {
         return vec!["NODES broadcast with no alias".to_owned()];
     };
     let mut lines = vec![format!("NODES from {alias}")];
-    for entry in info[7..].as_chunks::<21>().0 {
+    for entry in info.get(7..).unwrap_or_default().as_chunks::<21>().0 {
         let Some((destination, _)) = address(&entry[0..7]) else { continue };
         let Some((neighbor, _)) = address(&entry[13..20]) else { continue };
         let at = alias_of(Some(&entry[7..13])).unwrap_or_default();
@@ -297,25 +301,32 @@ fn circuit_lines(info: &[u8]) -> Vec<String> {
     lines
 }
 
+fn dotted(octets: [u8; 4]) -> String {
+    let [a, b, c, d] = octets;
+    format!("{a}.{b}.{c}.{d}")
+}
+
 fn ip_lines(info: &[u8]) -> Vec<String> {
-    if info.len() < 20 || info[0] >> 4 != 4 {
+    let Some((head, _)) = info.split_first_chunk::<20>().filter(|(head, _)| head[0] >> 4 == 4)
+    else {
         return vec![format!("IP unreadable, {} octets", info.len())];
-    }
-    let length = u16::from_be_bytes([info[2], info[3]]);
-    let protocol = match info[9] {
+    };
+    let length = u16::from_be_bytes([head[2], head[3]]);
+    let protocol = match head[9] {
         1 => "ICMP".to_owned(),
         6 => "TCP".to_owned(),
         17 => "UDP".to_owned(),
         other => format!("protocol {other}"),
     };
-    let address =
-        |at: usize| format!("{}.{}.{}.{}", info[at], info[at + 1], info[at + 2], info[at + 3]);
-    let mut said = format!("IP {}>{} {protocol} len {length}", address(12), address(16));
-    if matches!(info[9], 6 | 17) && info.len() >= 24 {
-        let header = usize::from(info[0] & 0x0F) * 4;
-        if let Some(ports) = info.get(header..header + 4) {
-            let from = u16::from_be_bytes([ports[0], ports[1]]);
-            let to = u16::from_be_bytes([ports[2], ports[3]]);
+    let src = dotted([head[12], head[13], head[14], head[15]]);
+    let dst = dotted([head[16], head[17], head[18], head[19]]);
+    let mut said = format!("IP {src}>{dst} {protocol} len {length}");
+    if matches!(head[9], 6 | 17) {
+        let header = usize::from(head[0] & 0x0F) * 4;
+        if let Some([f0, f1, t0, t1]) = info.get(header..).and_then(|rest| rest.first_chunk::<4>())
+        {
+            let from = u16::from_be_bytes([*f0, *f1]);
+            let to = u16::from_be_bytes([*t0, *t1]);
             let _ = write!(said, " port {from}>{to}");
         }
     }
@@ -323,21 +334,18 @@ fn ip_lines(info: &[u8]) -> Vec<String> {
 }
 
 fn arp_lines(info: &[u8]) -> Vec<String> {
-    if info.len() < 28 {
+    let Some((head, _)) = info.split_first_chunk::<28>() else {
         return vec![format!("ARP unreadable, {} octets", info.len())];
-    }
-    let operation = match u16::from_be_bytes([info[6], info[7]]) {
+    };
+    let operation = match u16::from_be_bytes([head[6], head[7]]) {
         1 => "request",
         2 => "reply",
         _ => "operation",
     };
-    let ip = |at: usize| format!("{}.{}.{}.{}", info[at], info[at + 1], info[at + 2], info[at + 3]);
-    let call = |at: usize| {
-        info.get(at..at + 7)
-            .and_then(address)
-            .map_or_else(|| "?".to_owned(), |(id, _)| id.to_string())
-    };
-    vec![format!("ARP {operation} {} is {}, asking for {}", ip(14), call(8), ip(24))]
+    let sender = dotted([head[14], head[15], head[16], head[17]]);
+    let target = dotted([head[24], head[25], head[26], head[27]]);
+    let call = address(&head[8..15]).map_or_else(|| "?".to_owned(), |(id, _)| id.to_string());
+    vec![format!("ARP {operation} {sender} is {call}, asking for {target}")]
 }
 
 fn said_lines(parsed: &Parsed) -> Vec<String> {
@@ -828,5 +836,16 @@ mod tests {
     fn a_protocol_the_monitor_does_not_read_says_how_long_it_is() {
         let raw = frame("N7LEM", "W1AW", &[], 0x03, &[0x08, 1, 2, 3]);
         assert_eq!(heard(&raw).body, "3 octets");
+    }
+    #[test]
+    fn a_nodes_broadcast_with_no_entries_and_an_ip_header_past_its_end_do_not_panic() {
+        let mut info = vec![0xFF];
+        info.extend_from_slice(b"NODE  ");
+        assert_eq!(nodes_lines(&info), vec!["NODES from NODE".to_owned()]);
+        let mut ip = vec![0x4F, 0, 0, 40, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2];
+        assert_eq!(ip_lines(&ip), vec!["IP 10.0.0.1>10.0.0.2 TCP len 40".to_owned()]);
+        ip.extend_from_slice(&[0, 80, 0, 22]);
+        assert_eq!(ip_lines(&ip), vec!["IP 10.0.0.1>10.0.0.2 TCP len 40".to_owned()]);
+        assert_eq!(ip_lines(&ip[..19]), vec!["IP unreadable, 19 octets".to_owned()]);
     }
 }
