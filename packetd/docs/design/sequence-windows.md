@@ -38,13 +38,18 @@ V(S); `held()` walks what is out with its numbers, for a resend;
 `restart()` is a reset.  A window as wide as the modulus is refused
 at construction, since a number would then name two pieces.
 
-AX.25's `TransmitWindow` and `ReceiveWindow` stay as they are.  They
-are ring buffers indexed by sequence number with an output queue,
-S-frame suppression and the frame-lifetime guard on top, checked by
-`ax25_tx_window.tla`, `ax25_outbox.tla` and `ax25_frame_lifetime.tla`;
-they share the number, not the buffer.  ROSE and NET/ROM keep their
-receive side inline: ROSE takes frames in order only, NET/ROM keeps
-a resequencing queue, and both are a V(R), the last N(R) told, and a
+AX.25's `TransmitWindow` stays as it is: a ring buffer indexed by
+sequence number with an output queue, S-frame suppression and the
+frame-lifetime guard on top, checked by `ax25_tx_window.tla`,
+`ax25_outbox.tla` and `ax25_frame_lifetime.tla`; it shares the
+number, not the buffer.  The receive window is `seq::ReceiveWindow`,
+generic over the modulus and what a slot holds: AX.25 keeps
+`(Pid, Bytes)` at modulo 8 or 128 with the session's read cursor
+behind V(R) when it has not caught up, and NET/ROM keeps its frames
+at modulo 256 with the read cursor at V(R), since it takes each frame
+as it arrives (ukza-tqv.1); `netrom_circuit.tla`'s `reseq` is the set
+the ring holds ahead of V(R).  ROSE keeps its receive side inline: it
+takes frames in order only, a V(R), the last N(R) told, and a
 comparison of distances, which `Seq` says.
 
 ## Correctness

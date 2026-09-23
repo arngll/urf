@@ -70,7 +70,7 @@ from `low` to `high` with no holes, since acknowledgment advances
 | `tx_window` | `Connected.tx_window` | Subsumed — `TransmitWindow` IS this |
 
 Connected retains: `vr`, `flow`, `ack_pending`, `reject_exception`,
-`retry_count`, `xid_pending`, `reject_mode`, `recv_window`.
+`retry_count`, `xid_pending`, `reject_mode`, `rx` (the receive window).
 
 Connected accessor methods:
 - `vs()` → `self.tx_window.high()`

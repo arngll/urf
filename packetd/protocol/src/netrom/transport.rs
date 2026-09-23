@@ -37,7 +37,7 @@
 //!
 //! Model: docs/formal/netrom_circuit.tla.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
@@ -46,7 +46,7 @@ use bytes::Bytes;
 
 use super::header::{ConnectAckInfo, ConnectRequestInfo, Opcode, TransportHeader};
 use crate::ax25::timer::JacobsonKarels;
-use crate::seq::{Mod256, Seq, Unacknowledged};
+use crate::seq::{Mod256, ReceiveWindow, Seq, Unacknowledged};
 use crate::station;
 use crate::timers::TimerChange;
 
@@ -295,12 +295,12 @@ pub struct Circuit {
     t1_running: bool,
 
     // Receiving.
-    vr: Seq<Mod256>,
+    /// V(R), and the frames ahead of it kept until the gap before them
+    /// fills.  Every frame is taken as it arrives, so the window's
+    /// read cursor stays at V(R).
+    reseq: ReceiveWindow<Mod256, Held>,
     /// V(R) as last told to the far end.
     last_acked: Seq<Mod256>,
-    /// Frames ahead of V(R), by sequence number, until the gap before
-    /// them fills.
-    reseq: HashMap<Seq<Mod256>, Held>,
     choked: bool,
     t2_running: bool,
 }
@@ -308,6 +308,11 @@ pub struct Circuit {
 /// An empty send window `window` wide.
 fn sending(window: Window) -> Unacknowledged<Mod256, Held> {
     Unacknowledged::new(Mod256, window.into()).expect("a window is one to 127")
+}
+
+/// An empty receive window `window` wide, expecting frame zero.
+fn receiving(window: Window) -> ReceiveWindow<Mod256, Held> {
+    ReceiveWindow::new(window.get(), Seq::zero(Mod256))
 }
 
 impl Circuit {
@@ -319,6 +324,7 @@ impl Circuit {
             remote_node,
             state,
             window: params.window,
+            reseq: receiving(params.window),
             params,
             unacked,
             outbox: VecDeque::new(),
@@ -328,9 +334,7 @@ impl Circuit {
             retries: 0,
             naks: 0,
             t1_running: false,
-            vr: Seq::zero(Mod256),
             last_acked: Seq::zero(Mod256),
-            reseq: HashMap::new(),
             choked: false,
             t2_running: false,
         }
@@ -450,6 +454,7 @@ impl Circuit {
         };
         self.window = proposed;
         self.unacked = sending(proposed);
+        self.reseq = receiving(proposed);
         self.state = State::Connected {
             remote,
             goodbye: false,
@@ -554,6 +559,7 @@ impl Circuit {
                     .map_or(self.params.window, |w| w.min(self.params.window));
                 self.window = window;
                 self.unacked = sending(window);
+                self.reseq = receiving(window);
                 self.state = State::Connected {
                     remote: CircuitId::new(header.tx_seq(), header.rx_seq()),
                     goodbye: false,
@@ -738,7 +744,7 @@ impl Circuit {
             remote.index,
             remote.id,
             seq.value(),
-            self.vr.value(),
+            self.reseq.vr().value(),
             Opcode::Information,
         )
         .with_flags(held.more_follows, false, self.choked);
@@ -751,7 +757,7 @@ impl Circuit {
             remote.index,
             remote.id,
             self.unacked.vs().value(),
-            self.vr.value(),
+            self.reseq.vr().value(),
             Opcode::InformationAck,
         )
         .with_flags(false, nak, self.choked);
@@ -761,7 +767,7 @@ impl Circuit {
 
     /// V(R) has gone out: nothing is pending for T2.
     fn acked(&mut self, effects: &mut Effects) {
-        self.last_acked = self.vr;
+        self.last_acked = self.reseq.vr();
         self.stop_t2(effects);
     }
 
@@ -861,26 +867,26 @@ impl Circuit {
         data: Bytes,
     ) {
         let seq = Seq::wire(seq);
-        if seq == self.vr {
-            self.vr = self.vr.next();
-            effects.tell(Indication::Data { data, more_follows });
-            while let Some(Held { more_follows, data }) = self.reseq.remove(&self.vr) {
-                self.vr = self.vr.next();
-                effects.tell(Indication::Data { data, more_follows });
-            }
-            if self.vr.distance_from(self.last_acked) >= self.window.get() {
-                self.send_ack(effects, remote, false);
-            } else if !self.t2_running {
-                self.t2_running = true;
-                effects.timers.t2 = Some(TimerChange::Start(self.params.ack_delay));
-            }
-        } else if seq.distance_from(self.vr) < self.window.get() {
-            // Ahead of us: kept, and the far end told what we need.
-            self.reseq.entry(seq).or_insert(Held { more_follows, data });
-            self.send_ack(effects, remote, true);
-        } else {
+        if !self.reseq.in_window(seq) {
             // Behind us: our acknowledgment was lost.
             self.send_ack(effects, remote, false);
+            return;
+        }
+        // At V(R) or ahead of it: kept, a copy already held staying.
+        self.reseq.insert(seq, Held { more_follows, data });
+        let mut taken = false;
+        while let Some(Held { more_follows, data }) = self.reseq.take_next() {
+            taken = true;
+            effects.tell(Indication::Data { data, more_follows });
+        }
+        if !taken {
+            // Ahead of us: the far end told what we need.
+            self.send_ack(effects, remote, true);
+        } else if self.reseq.vr().distance_from(self.last_acked) >= self.window.get() {
+            self.send_ack(effects, remote, false);
+        } else if !self.t2_running {
+            self.t2_running = true;
+            effects.timers.t2 = Some(TimerChange::Start(self.params.ack_delay));
         }
     }
 
@@ -931,7 +937,7 @@ impl Circuit {
         self.stop_t2(effects);
         self.outbox.clear();
         self.unacked.restart();
-        self.reseq.clear();
+        self.reseq = receiving(self.window);
         effects.tell(Indication::Closed(why));
     }
 }

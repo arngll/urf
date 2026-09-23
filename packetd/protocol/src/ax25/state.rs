@@ -687,7 +687,7 @@ bitflags! {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Windows {
     /// Receive-side resequencing buffer for I-frames.
-    pub(crate) rx: super::recv_window::ReceiveWindow,
+    pub(crate) rx: crate::seq::ReceiveWindow<Modulus, (super::Pid, Bytes)>,
     /// Transmit window: the unacknowledged pieces and the output queue.
     pub(crate) tx: super::tx_window::TransmitWindow,
 }
@@ -696,7 +696,7 @@ impl Windows {
     /// Create new windows for a fresh connection.
     pub fn new(window_size: WindowSize, modulus: Modulus) -> Self {
         Self {
-            rx: super::recv_window::ReceiveWindow::new(window_size.get(), Seq::zero(modulus)),
+            rx: crate::seq::ReceiveWindow::new(window_size.get(), Seq::zero(modulus)),
             tx: super::tx_window::TransmitWindow::new(window_size.at_once(), modulus),
         }
     }
@@ -856,7 +856,7 @@ impl Connected {
     /// The PID of the next deliverable frame, if there is one, so the
     /// caller can take it only when whoever it is for has room.
     pub fn next_rx_pid(&self) -> Option<super::Pid> {
-        self.windows.rx.peek_pid()
+        self.windows.rx.peek().map(|(pid, _)| *pid)
     }
 
     /// Consume the next deliverable frame for the session.
@@ -1179,7 +1179,7 @@ impl Connected {
     ///
     /// Inserts the frame into the receive window and sends the
     /// appropriate protocol response.  Data delivery is NOT through
-    /// `Effects` — the session pulls via `recv_window.take_next()`.
+    /// `Effects` — the session pulls via `ReceiveWindow::take_next()`.
     pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
         let out = self.on_i_content(ctx, frame);
         if frame.is_poll() {
@@ -1302,7 +1302,7 @@ impl Connected {
         let old_high = self.windows.rx.high();
         // I-frames always have a PID; default to NoLayer3 defensively.
         let pid = frame.pid.unwrap_or(super::Pid::NoLayer3);
-        if !self.windows.rx.insert(ns, pid, frame.info.clone()) {
+        if !self.windows.rx.insert(ns, (pid, frame.info.clone())) {
             // Duplicate — slot already occupied.
             return Effects::EMPTY;
         }

@@ -37,7 +37,7 @@ of delivery: ubpq's earlier loop accepted a frame into the window
 coming.  Acceptance and delivery were separated: a frame is stored
 at its sequence slot and the session pulls from the head.
 
-**ukza:** the receive window (`ax25::recv_window`) is exactly that
+**ukza:** the receive window (`seq::ReceiveWindow`) is exactly that
 separation; what the session has not taken sits between `read` and
 `vr`, and a full window is RNR.  The link thread's tap for NET/ROM
 and ROSE (`Served::Router`, `Served::Rose`) delivers to the network

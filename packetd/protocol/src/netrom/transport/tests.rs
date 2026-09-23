@@ -602,7 +602,7 @@ fn a_frame_ahead_is_kept_and_answered_with_a_nak_and_delivered_in_order_later() 
         vec![(0, 4, Opcode::InformationAck, &b""[..])]
     );
     assert!(!effects.transmit[0].header.nak());
-    assert_eq!(c.reseq.len(), 0);
+    assert_eq!(c.reseq.occupancy(), 0);
 }
 
 #[test]
@@ -625,8 +625,8 @@ fn a_frame_that_arrives_twice_is_delivered_once_wherever_its_copies_land() {
         assert_eq!(effects.transmit[0].header.rx_seq(), 2);
         assert!(!effects.transmit[0].header.nak());
     }
-    assert_eq!(c.vr, Seq::wire(2));
-    assert_eq!(c.reseq.len(), 0);
+    assert_eq!(c.reseq.vr(), Seq::wire(2));
+    assert_eq!(c.reseq.occupancy(), 0);
 }
 
 #[test]
@@ -650,7 +650,7 @@ fn a_frame_behind_is_answered_with_an_ack_and_one_beyond_the_window_is_dropped()
         sent(&effects),
         vec![(0, 1, Opcode::InformationAck, &b""[..])]
     );
-    assert_eq!(c.reseq.len(), 0);
+    assert_eq!(c.reseq.occupancy(), 0);
 }
 
 #[test]
@@ -1298,12 +1298,13 @@ mod theorems {
                 prop_assert!(c.outstanding() <= window);
                 prop_assert!(c.queued() == 0 || c.outstanding() == window || c.peer_choked());
                 prop_assert_eq!(c.t1_running, !c.unacked.is_empty());
-                prop_assert_eq!(c.vr.value(), delivered, "delivered in order, once");
-                for seq in c.reseq.keys() {
-                    let ahead = seq.distance_from(c.vr);
+                prop_assert_eq!(c.reseq.vr().value(), delivered, "delivered in order, once");
+                prop_assert_eq!(c.reseq.read(), c.reseq.vr(), "every frame taken as it arrives");
+                for seq in c.reseq.kept() {
+                    let ahead = seq.distance_from(c.reseq.vr());
                     prop_assert!(ahead >= 1 && ahead < window);
                 }
-                prop_assert!(c.vr.distance_from(c.last_acked) < window);
+                prop_assert!(c.reseq.vr().distance_from(c.last_acked) < window);
                 for out in &effects.transmit {
                     prop_assert_eq!(out.header.choke(), c.choked());
                     prop_assert_eq!(out.header.circuit_index(), REMOTE.index);

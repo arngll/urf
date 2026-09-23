@@ -57,7 +57,7 @@ ukza/
 │       │   ├── frame.rs   # Frame, Addressed, ControlField, Pid, Seq, Modulus, Poll/Final
 │       │   ├── state.rs   # Data-link state machine (typestate pattern)
 │       │   ├── link.rs    # Link runtime dispatch envelope, answer_disconnected
-│       │   ├── recv_window.rs, tx_window.rs
+│       │   ├── tx_window.rs
 │       │   ├── xid.rs, compress.rs, segment.rs, timer.rs
 │       │   ├── digipeat.rs
 │       │   └── proptest_connected.rs
@@ -2401,14 +2401,17 @@ neighbor and each repeats to the other.
 
 The `VecDeque<PendingIframe>` on the send side is adequate (drain from
 front on ack).  The receive side uses a bounded ring buffer indexed by
-sequence number — the `ReceiveWindow`:
+sequence number — `seq::ReceiveWindow`, generic over the modulus and
+what a slot holds, which NET/ROM's circuit uses for its own
+resequencing at modulo 256 (ukza-tqv.1):
 
 ```rust
-struct ReceiveWindow {
-    buf: Box<[Option<Bytes>]>,  // sized to window_size
-    head: usize,                // buf index of low (ring index)
-    low: Seq,   // first unconsumed (== V(R) for ack purposes)
-    high: Seq,  // one past highest received; low == high means empty
+struct ReceiveWindow<M: Modulo, T> {
+    buf: Box<[Option<T>]>,  // sized to window_size; (Pid, Bytes) for AX.25
+    head: usize,            // buf index of read (ring index)
+    read: Seq<M>,   // first unconsumed
+    vr: Seq<M>,     // V(R): what N(R) reports, at read or ahead of it
+    high: Seq<M>,   // one past highest received; read == high means empty
 }
 ```
 
