@@ -10,7 +10,6 @@
 
 use std::fmt;
 
-use bit_field::BitField;
 use bitfield_struct::bitfield;
 
 use winnow::ascii;
@@ -172,7 +171,7 @@ pub(crate) fn subfield<'a, E: wire::Error<'a, DecodeError>>(
     let bytes: [u8; 7] = wire::array(input)?;
     let mut call = [0u8; 6];
     for (byte_index, (slot, &raw)) in call.iter_mut().zip(&bytes).enumerate() {
-        let ch = raw.get_bits(1..8);
+        let ch = CharByte::from_bits(raw).ascii();
         if !matches!(ch, b'A'..=b'Z' | b'0'..=b'9' | b' ') {
             let error = DecodeError::InvalidChar { byte_index, raw };
             return Err(E::from_external_error(input, error));
@@ -228,6 +227,16 @@ impl<'a> FromExternalError<Input<'a>, DecodeError> for DecodeError {
     fn from_external_error(_: &Input<'a>, error: DecodeError) -> Self {
         error
     }
+}
+
+/// A callsign character on the wire: the ASCII in bits 1-7, bit 0
+/// clear (it is the extension bit, which only the SSID byte sets).
+#[bitfield(u8)]
+#[derive(PartialEq, Eq)]
+pub(crate) struct CharByte {
+    pub extension: bool,
+    #[bits(7)]
+    pub ascii: u8,
 }
 
 /// AX.25 SSID byte layout: `[C/H:1][reserved:2][SSID:4][extension:1]`.
@@ -307,7 +316,7 @@ impl WireId {
         for (i, slot) in out[..6].iter_mut().enumerate() {
             let ch = call.0[i];
             let ascii = if ch == 0 { b' ' } else { ch };
-            slot.set_bits(1..8, ascii);
+            *slot = CharByte::new().with_ascii(ascii).into_bits();
         }
 
         out[6] = SsidByte::new()
@@ -571,14 +580,13 @@ mod tests {
     fn shifted_ascii_extract() {
         // 'N' = 0x4E, shifted = 0x4E << 1 = 0x9C
         let wire_byte: u8 = 0x9C;
-        let ascii = wire_byte.get_bits(1..8);
+        let ascii = CharByte::from_bits(wire_byte).ascii();
         assert_eq!(ascii, b'N');
     }
 
     #[test]
     fn shifted_ascii_insert() {
-        let mut wire_byte: u8 = 0;
-        wire_byte.set_bits(1..8, b'N');
+        let wire_byte = CharByte::new().with_ascii(b'N').into_bits();
         assert_eq!(wire_byte, 0x9C);
     }
 
