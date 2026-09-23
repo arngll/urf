@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use std::collections::VecDeque;
+use winnow::combinator::terminated;
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::take_till;
 
 use serde::{Deserialize, Serialize};
 
@@ -68,10 +72,13 @@ impl Envelope {
     }
 
     pub(crate) fn decode(payload: &[u8]) -> Result<(Self, &[u8]), EnvelopeError> {
-        let separator = payload.iter().position(|&b| b == 0).ok_or(EnvelopeError::NoSeparator)?;
-        let envelope = serde_json::from_slice(&payload[..separator])
-            .map_err(|e| EnvelopeError::Header(e.to_string()))?;
-        Ok((envelope, &payload[separator + 1..]))
+        let mut input = payload;
+        let header: &[u8] = terminated(take_till::<_, _, ContextError>(0.., 0u8), 0u8)
+            .parse_next(&mut input)
+            .map_err(|_| EnvelopeError::NoSeparator)?;
+        let envelope =
+            serde_json::from_slice(header).map_err(|e| EnvelopeError::Header(e.to_string()))?;
+        Ok((envelope, input))
     }
 }
 

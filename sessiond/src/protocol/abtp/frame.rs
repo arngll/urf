@@ -17,6 +17,10 @@
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
+use winnow::binary::{be_u16, u8 as byte};
+use winnow::combinator::repeat;
+use winnow::error::{ContextError, ErrMode};
+use winnow::prelude::*;
 
 use crate::types::abtp::Key;
 
@@ -183,18 +187,11 @@ impl FrameHeader {
     }
 
     fn parse(head: &[u8; HEADER_LEN]) -> Result<(Self, u16), FrameError> {
-        let [
-            flags,
-            version,
-            direction,
-            transfer_type,
-            seq_hi,
-            seq_lo,
-            retx_hi,
-            retx_lo,
-            len_hi,
-            len_lo,
-        ] = *head;
+        let mut input: &[u8] = head;
+        let (flags, version, direction, transfer_type, seq, retx_index, payload_len) =
+            (byte, byte, byte, byte, be_u16, be_u16, be_u16)
+                .parse_next(&mut input)
+                .map_err(|_: ErrMode<ContextError>| FrameError::TooShort(head.len()))?;
         if version != PROTOCOL_VERSION {
             return Err(FrameError::UnsupportedVersion(version));
         }
@@ -202,10 +199,10 @@ impl FrameHeader {
             kind: Kind::parse(flags)?,
             direction: Direction::try_from(direction)?,
             transfer_type: TransferType::try_from(transfer_type)?,
-            seq: u16::from_be_bytes([seq_hi, seq_lo]),
-            retx_index: u16::from_be_bytes([retx_hi, retx_lo]),
+            seq,
+            retx_index,
         };
-        Ok((header, u16::from_be_bytes([len_hi, len_lo])))
+        Ok((header, payload_len))
     }
 }
 
@@ -338,16 +335,10 @@ pub(crate) fn encode_retransmit_request(missing_seqs: &[u16]) -> Vec<u8> {
 /// Decode a retransmit request payload into a list of missing sequence numbers.
 ///
 /// Each sequence number is a big-endian `u16`.
-pub(crate) fn decode_retransmit_request(payload: &[u8]) -> Result<Vec<u16>, FrameError> {
-    if !payload.len().is_multiple_of(2) {
-        return Err(FrameError::OddRetransmitRequest(payload.len()));
-    }
-    Ok(payload
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-        .collect())
+pub fn decode_retransmit_request(payload: &[u8]) -> Result<Vec<u16>, FrameError> {
+    repeat(0.., be_u16::<_, ContextError>)
+        .parse(payload)
+        .map_err(|_| FrameError::OddRetransmitRequest(payload.len()))
 }
 
 // ---------------------------------------------------------------------------
