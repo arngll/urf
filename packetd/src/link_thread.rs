@@ -150,7 +150,7 @@ impl LinkThread {
         port_id: crate::port::Id,
         port_name: crate::port::Name,
         inbox: switch::Inbox,
-        link_params: LinkParams,
+        link_params: &LinkParams,
         switch: switch::Handle,
         origin: &switch::Origin,
     ) -> Self {
@@ -1530,7 +1530,7 @@ mod tests {
     struct FrameTx(crossbeam_channel::Sender<Addressed>);
 
     impl FrameTx {
-        fn send(&self, frame: Frame) -> Result<(), crossbeam_channel::SendError<Addressed>> {
+        fn send(&self, frame: &Frame) -> Result<(), crossbeam_channel::SendError<Addressed>> {
             self.0
                 .send(Addressed::parse(&frame.encode()).expect("a frame encodes to a frame"))
         }
@@ -1544,12 +1544,12 @@ mod tests {
         crossbeam_channel::Receiver<Bytes>,
         crossbeam_channel::Receiver<switch::Command>,
     ) {
-        test_link_thread_speaking(test_link_params())
+        test_link_thread_speaking(&test_link_params())
     }
 
     /// A link thread whose link starts from `params`.
     fn test_link_thread_speaking(
-        params: LinkParams,
+        params: &LinkParams,
     ) -> (
         LinkThread,
         FrameTx,
@@ -1620,7 +1620,7 @@ mod tests {
                 attach: crossbeam_channel::never(),
                 control: crossbeam_channel::never(),
             },
-            test_link_params(),
+            &test_link_params(),
             switch,
             &switch::Origin::Inbound {
                 via: std::vec::Vec::new(),
@@ -1637,7 +1637,7 @@ mod tests {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
 
         // Send SABM (peer wants to connect).
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
 
         // Link should have sent a UA response on the port channel.
@@ -1669,7 +1669,7 @@ mod tests {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
 
         // Establish connection via SABM.
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
 
         // Drain the UA response.
@@ -1712,7 +1712,7 @@ mod tests {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
 
         // Establish connection via SABM.
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
 
         // Drain the UA response.
@@ -1839,7 +1839,7 @@ mod tests {
         let now = Instant::now();
 
         // Establish a connection so timer events are meaningful.
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         // Drain the UA response.
         let _ = port_rx.try_recv();
@@ -1904,7 +1904,7 @@ mod tests {
         let now = Instant::now();
 
         // Establish connection.
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         let _ = port_rx.try_recv(); // drain UA
 
@@ -2015,7 +2015,7 @@ mod tests {
         let now = Instant::now();
 
         // Establish connection.
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         let _ = port_rx.try_recv(); // drain UA
         lt.timing.timers.clear();
@@ -2122,7 +2122,7 @@ mod tests {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
 
         // 1. SABM from peer -> UA response, link becomes Connected.
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
 
         assert!(
@@ -2151,7 +2151,7 @@ mod tests {
             UnnumberedKind::Disc,
             Poll::Poll,
         );
-        frame_tx.send(disc).unwrap();
+        frame_tx.send(&disc).unwrap();
         assert!(lt.process_one());
 
         let disc_ua_bytes = port_rx.try_recv().expect("expected UA for DISC");
@@ -2213,7 +2213,7 @@ mod tests {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
         let (attachment, session) = session::attach();
         lt.attach(attachment);
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         port_rx.try_recv().expect("UA for the SABM");
         (lt, frame_tx, port_rx, session)
@@ -2279,7 +2279,7 @@ mod tests {
         let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
         assert_eq!(session.try_recv(), Some(Received::Connected));
 
-        frame_tx.send(i_frame(0, b"HELLO")).unwrap();
+        frame_tx.send(&i_frame(0, b"HELLO")).unwrap();
         assert!(lt.process_one());
 
         assert_eq!(
@@ -2302,7 +2302,7 @@ mod tests {
         // nothing goes out while there is still room.
         let fills = UP_CAPACITY + WINDOW - 1;
         for n in 0..fills {
-            frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
+            frame_tx.send(&i_frame((n % 8) as u8, b"x")).unwrap();
             assert!(lt.process_one());
             assert_eq!(
                 controls(&port_rx),
@@ -2315,7 +2315,7 @@ mod tests {
         // frame has to be refused.  N(R) counts everything received,
         // read or not: what the peer must not do is send more.
         for n in fills..(fills + 3) {
-            frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
+            frame_tx.send(&i_frame((n % 8) as u8, b"x")).unwrap();
             assert!(lt.process_one());
             assert_eq!(
                 controls(&port_rx),
@@ -2336,7 +2336,7 @@ mod tests {
         assert_eq!(session.try_recv(), Some(Received::Connected));
         let fills = UP_CAPACITY + WINDOW - 1;
         for n in 0..=fills {
-            frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
+            frame_tx.send(&i_frame((n % 8) as u8, b"x")).unwrap();
             assert!(lt.process_one());
         }
         assert_eq!(controls(&port_rx), vec![rnr(((fills + 1) % 8) as u8)]);
@@ -2368,7 +2368,7 @@ mod tests {
         // at once: T2 is the wait that lets the acknowledgment ride
         // with whatever we send next.
         for n in 0..2u8 {
-            frame_tx.send(i_frame(n, b"x")).unwrap();
+            frame_tx.send(&i_frame(n, b"x")).unwrap();
             assert!(lt.process_one());
         }
         assert_eq!(controls(&port_rx), vec![]);
@@ -2385,7 +2385,7 @@ mod tests {
     #[test]
     fn a_session_attached_to_a_link_already_up_is_told_at_once() {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         port_rx.try_recv().expect("UA for the SABM");
 
@@ -2413,7 +2413,7 @@ mod tests {
         );
 
         frame_tx
-            .send(Frame::response_u(
+            .send(&Frame::response_u(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 UnnumberedKind::Ua,
@@ -2470,7 +2470,7 @@ mod tests {
 
         // The peer acknowledges it: the link may come down now.
         frame_tx
-            .send(Frame::response_s(
+            .send(&Frame::response_s(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 SupervisoryKind::Rr,
@@ -2496,7 +2496,7 @@ mod tests {
         // The peer says it is busy, so the write stays held: the
         // transmit window will not take it.
         frame_tx
-            .send(Frame::response_s(
+            .send(&Frame::response_s(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 SupervisoryKind::Rnr,
@@ -2521,7 +2521,7 @@ mod tests {
         // behind it is read only now, since a link holding a piece the
         // window refused does not read its session's channel.
         frame_tx
-            .send(Frame::response_s(
+            .send(&Frame::response_s(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 SupervisoryKind::Rr,
@@ -2540,7 +2540,7 @@ mod tests {
 
         // The peer acknowledges it: the DISC follows.
         frame_tx
-            .send(Frame::response_s(
+            .send(&Frame::response_s(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 SupervisoryKind::Rr,
@@ -2577,7 +2577,7 @@ mod tests {
         lt.process_requests();
         assert_eq!(i_frame_info(&port_rx), b"x");
         frame_tx
-            .send(Frame::response_s(
+            .send(&Frame::response_s(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 SupervisoryKind::Rr,
@@ -2623,7 +2623,7 @@ mod tests {
 
         // The peer sends data before it answers the poll.  It is the
         // session's now, not after recovery.
-        frame_tx.send(i_frame(0, b"x")).unwrap();
+        frame_tx.send(&i_frame(0, b"x")).unwrap();
         assert!(lt.process_one());
         assert_eq!(session.try_recv(), Some(data_x()));
         assert!(matches!(lt.link, Link::TimerRecovery(_)));
@@ -2653,7 +2653,7 @@ mod tests {
         session::Session,
     ) {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) =
-            test_link_thread_speaking(params_at(modulus, compression));
+            test_link_thread_speaking(&params_at(modulus, compression));
         let (attachment, mut session) = session::attach();
         lt.attach(attachment);
         let kind = match modulus {
@@ -2661,7 +2661,7 @@ mod tests {
             Modulus::Mod128 => UnnumberedKind::Sabme,
         };
         frame_tx
-            .send(Frame::command_u(
+            .send(&Frame::command_u(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 kind,
@@ -2750,7 +2750,7 @@ mod tests {
             .segment_outbound(Pid::NoLayer3, &data, 256)
             .unwrap();
         for frame in peer_i_frames(&pieces, Modulus::Mod128) {
-            frame_tx.send(frame).unwrap();
+            frame_tx.send(&frame).unwrap();
             assert!(lt.process_one());
         }
         assert_eq!(
@@ -2792,7 +2792,7 @@ mod tests {
             .segment_outbound(pid, &payload, 256)
             .unwrap();
         for frame in peer_i_frames(&pieces, Modulus::Mod128) {
-            frame_tx.send(frame).unwrap();
+            frame_tx.send(&frame).unwrap();
             assert!(lt.process_one());
         }
         assert_eq!(
@@ -2827,7 +2827,7 @@ mod tests {
 
         // The session stops reading with its channel full of text.
         for n in 0..UP_CAPACITY {
-            frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
+            frame_tx.send(&i_frame((n % 8) as u8, b"x")).unwrap();
             assert!(lt.process_one());
         }
         assert_eq!(session.try_recv(), Some(data_x()));
@@ -2837,7 +2837,7 @@ mod tests {
         // A NET/ROM frame arrives.  It is not the session's: it goes
         // to its tap at once, and nothing about the session stops it.
         frame_tx
-            .send(i_frame_with(0, Pid::NetRom, b"nodes"))
+            .send(&i_frame_with(0, Pid::NetRom, b"nodes"))
             .unwrap();
         assert!(lt.process_one());
         let tapped = netrom_rx.try_recv().expect("tapped");
@@ -2860,7 +2860,7 @@ mod tests {
         // for.  N(R) counts every frame received, the NET/ROM one at
         // sequence zero included.
         for n in 1..=(3 + WINDOW) as u8 {
-            frame_tx.send(i_frame(n, b"x")).unwrap();
+            frame_tx.send(&i_frame(n, b"x")).unwrap();
             assert!(lt.process_one());
         }
         let rnrs = vec![rnr((4 + WINDOW as u8 - 1) % 8); 2];
@@ -2881,7 +2881,7 @@ mod tests {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
         let (rose_tx, rose_rx) = crossbeam_channel::bounded(1);
         lt.taps.rose = Some(rose_tx);
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         port_rx.try_recv().expect("UA for the SABM");
 
@@ -2890,7 +2890,7 @@ mod tests {
         for n in 0..=(WINDOW + 1) as u8 {
             let info = format!("rose {n}");
             frame_tx
-                .send(i_frame_with(n, Pid::X25Plp, info.as_bytes()))
+                .send(&i_frame_with(n, Pid::X25Plp, info.as_bytes()))
                 .unwrap();
             assert!(lt.process_one());
         }
@@ -2917,19 +2917,19 @@ mod tests {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
         let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
         lt.taps.netrom = Some(netrom_tx);
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         port_rx.try_recv().expect("UA for the SABM");
 
         frame_tx
-            .send(i_frame_with(0, Pid::NetRom, b"first"))
+            .send(&i_frame_with(0, Pid::NetRom, b"first"))
             .unwrap();
         assert!(lt.process_one());
         let first = netrom_rx.try_recv().expect("tapped");
         let mut router = first.session.expect("the router's end");
         assert_eq!(router.try_recv(), Some(Received::Connected));
         frame_tx
-            .send(i_frame_with(1, Pid::NetRom, b"second"))
+            .send(&i_frame_with(1, Pid::NetRom, b"second"))
             .unwrap();
         assert!(lt.process_one());
         let second = netrom_rx.try_recv().expect("tapped");
@@ -2977,7 +2977,7 @@ mod tests {
     #[test]
     fn a_session_served_on_a_running_link_is_told_it_is_up_and_a_second_is_told_busy() {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         port_rx.try_recv().expect("UA");
 
@@ -3013,7 +3013,7 @@ mod tests {
     /// the link is an internode link, and nothing goes out.
     fn refuses_a_session_beside(owner: fn(session::Attachment) -> switch::Served) {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         port_rx.try_recv().expect("UA");
         let (end, mut owner_session) = session::attach();
@@ -3034,21 +3034,21 @@ mod tests {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
         let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
         lt.taps.netrom = Some(netrom_tx);
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         port_rx.try_recv().expect("UA");
         frame_tx
-            .send(i_frame_with(0, Pid::NetRom, b"nodes"))
+            .send(&i_frame_with(0, Pid::NetRom, b"nodes"))
             .unwrap();
         assert!(lt.process_one());
         let _router = netrom_rx.try_recv().expect("tapped").session;
 
         // Text with no listener: dropped, and what follows it still
         // reaches the router; no DISC.
-        frame_tx.send(i_frame(1, b"hello?")).unwrap();
+        frame_tx.send(&i_frame(1, b"hello?")).unwrap();
         assert!(lt.process_one());
         frame_tx
-            .send(i_frame_with(2, Pid::NetRom, b"more"))
+            .send(&i_frame_with(2, Pid::NetRom, b"more"))
             .unwrap();
         assert!(lt.process_one());
         assert_eq!(&netrom_rx.try_recv().expect("tapped").data[..], b"more");
@@ -3069,12 +3069,12 @@ mod tests {
         lt.attach_owner(Owner::Netrom, router);
         assert_eq!(session.try_recv(), None, "not up yet");
         // The far end opens the link; the router hears it come up.
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         port_rx.try_recv().expect("UA");
         assert_eq!(session.try_recv(), Some(Received::Connected));
         // The far end takes it down; the router hears that too.
-        frame_tx.send(disc_frame()).unwrap();
+        frame_tx.send(&disc_frame()).unwrap();
         assert!(lt.process_one());
         assert_eq!(
             session.try_recv(),
@@ -3095,7 +3095,7 @@ mod tests {
         // The peer's SABM is answered, and the connection is offered
         // to whoever listens for the address it dialled.  A caller
         // that says nothing until it is greeted is every TNC user.
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         port_rx.try_recv().expect("UA for the SABM");
         let call = calls.try_take().expect("the link offers the connection");
@@ -3111,7 +3111,7 @@ mod tests {
 
         // What the peer says afterwards reaches it, and nothing else
         // is offered: one connection, offered once.
-        frame_tx.send(i_frame(0, b"hello")).unwrap();
+        frame_tx.send(&i_frame(0, b"hello")).unwrap();
         assert!(lt.process_one());
         assert_eq!(
             session.try_recv(),
@@ -3132,14 +3132,14 @@ mod tests {
         // Nobody is listening for the address the peer dialled, and
         // the link stays: a NET/ROM neighbor's link is claimed by its
         // first frame, not by a listener.
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         port_rx.try_recv().expect("UA for the SABM");
         assert_eq!(controls(&port_rx), vec![], "the link stays up");
 
         // Its first frame says NET/ROM, and the router takes it.
         frame_tx
-            .send(i_frame_with(0, Pid::NetRom, b"nodes"))
+            .send(&i_frame_with(0, Pid::NetRom, b"nodes"))
             .unwrap();
         assert!(lt.process_one());
         assert!(netrom_rx.try_recv().is_ok(), "the router's frame");
@@ -3149,11 +3149,11 @@ mod tests {
     #[test]
     fn text_nobody_will_take_a_session_for_ends_the_link() {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         port_rx.try_recv().expect("UA for the SABM");
 
-        frame_tx.send(i_frame(0, b"hello")).unwrap();
+        frame_tx.send(&i_frame(0, b"hello")).unwrap();
         assert!(lt.process_one());
         assert_eq!(
             controls(&port_rx),
@@ -3219,10 +3219,10 @@ mod tests {
             version: Version::V20,
             ..test_link_params()
         };
-        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(&params);
         let (attachment, mut session) = session::attach();
         lt.attach(attachment);
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         port_rx.try_recv().expect("UA for the SABM");
         assert_eq!(session.try_recv(), Some(Received::Connected));
@@ -3231,7 +3231,7 @@ mod tests {
         // give it that, so it says so and comes down, and the session
         // is told rather than left on a link that no longer exists.
         frame_tx
-            .send(Frame::command_u(
+            .send(&Frame::command_u(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 UnnumberedKind::Sabme,
@@ -3268,7 +3268,7 @@ mod tests {
         // The peer's SABM on a link that is up starts it over (AX.25
         // 6.3.1).  The link answers UA and stays up; the session is
         // told it was reset, not connected again.
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         port_rx.try_recv().expect("UA for the SABM");
         assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
@@ -3277,7 +3277,7 @@ mod tests {
 
         // The new link starts from zero, and its data reaches the
         // session.
-        frame_tx.send(i_frame(0, b"again")).unwrap();
+        frame_tx.send(&i_frame(0, b"again")).unwrap();
         assert!(lt.process_one());
         assert_eq!(
             session.try_recv(),
@@ -3296,14 +3296,14 @@ mod tests {
         // peer's frames fill the rest, and the last one stays in the
         // receive window.
         for ns in 0..8u8 {
-            frame_tx.send(i_frame(ns, &[b'0' + ns])).unwrap();
+            frame_tx.send(&i_frame(ns, &[b'0' + ns])).unwrap();
             assert!(lt.process_one());
         }
 
         // The peer starts the link over.  The frame still in the old
         // receive window goes with it; the session has no room to be
         // told, so the link holds the Reset until it has.
-        frame_tx.send(sabm_frame()).unwrap();
+        frame_tx.send(&sabm_frame()).unwrap();
         assert!(lt.process_one());
         let ua = port_rx.try_iter().last().expect("UA for the SABM");
         let ua = Frame::parse(&ua).expect("valid AX.25 frame");
@@ -3330,7 +3330,7 @@ mod tests {
             );
         }
         assert_eq!(session.try_recv(), None, "the Reset waits for room");
-        frame_tx.send(i_frame(0, b"new")).unwrap();
+        frame_tx.send(&i_frame(0, b"new")).unwrap();
         assert!(lt.process_one());
         assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
         assert_eq!(
@@ -3350,7 +3350,7 @@ mod tests {
             version: Version::V20,
             ..test_link_params()
         };
-        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(&params);
         lt.call();
         port_rx.try_recv().expect("SABM for the call");
 
@@ -3363,7 +3363,7 @@ mod tests {
 
         // The far end answers: now the session is told.
         frame_tx
-            .send(Frame::response_u(
+            .send(&Frame::response_u(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 UnnumberedKind::Ua,
@@ -3393,7 +3393,7 @@ mod tests {
                 attach: crossbeam_channel::never(),
                 control: crossbeam_channel::never(),
             },
-            LinkParams {
+            &LinkParams {
                 version: Version::V20,
                 ..test_link_params()
             },
@@ -3418,7 +3418,7 @@ mod tests {
         // The answer comes back the way it went, and what we send on
         // the link takes the same road.
         frame_tx
-            .send(Frame::response_u(
+            .send(&Frame::response_u(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 UnnumberedKind::Ua,
@@ -3445,7 +3445,7 @@ mod tests {
         assert_eq!(session.try_recv(), Some(Received::Connected));
 
         frame_tx
-            .send(Frame::command_u(
+            .send(&Frame::command_u(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 UnnumberedKind::Disc,
@@ -3465,14 +3465,14 @@ mod tests {
         // peer's frames fill the rest, and the last one stays in the
         // receive window.
         for ns in 0..8u8 {
-            frame_tx.send(i_frame(ns, &[b'0' + ns])).unwrap();
+            frame_tx.send(&i_frame(ns, &[b'0' + ns])).unwrap();
             assert!(lt.process_one());
         }
 
         // The peer hangs up.  The link must come down and the thread
         // must be free to finish, whatever the session is doing.
         frame_tx
-            .send(Frame::command_u(
+            .send(&Frame::command_u(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 UnnumberedKind::Disc,
@@ -3552,7 +3552,7 @@ mod tests {
         // The peer acknowledges all four.  The frame the link held
         // goes out, and the one still with the session follows it.
         frame_tx
-            .send(Frame::response_s(
+            .send(&Frame::response_s(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 SupervisoryKind::Rr,
@@ -3635,7 +3635,7 @@ mod tests {
         // writer is done, to take the rest of what the window has
         // room for.
         frame_tx
-            .send(Frame::response_s(
+            .send(&Frame::response_s(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 SupervisoryKind::Rr,

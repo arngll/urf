@@ -5,7 +5,8 @@
     clippy::single_match_else,
     clippy::unused_self,
     clippy::unnecessary_wraps,
-    clippy::struct_excessive_bools
+    clippy::struct_excessive_bools,
+    clippy::needless_pass_by_value
 )]
 // SPDX-License-Identifier: MIT
 
@@ -392,7 +393,7 @@ impl Channels {
 
     /// Deliver a frame transmitted on its channel to everyone who
     /// hears that channel, each hearing it on their own.
-    fn deliver(&self, on_air: OnAir) {
+    fn deliver(&self, on_air: &OnAir) {
         let transmitted_on = on_air.frame.channel.clone();
         for name in self.audience(&transmitted_on) {
             let Some(channel) = self.by_name.get(name) else {
@@ -431,7 +432,7 @@ impl Ether {
     /// frame that waits nothing is delivered now.
     fn deliver_after(&self, channel: &Channel, on_air: OnAir, wait: Duration) {
         if wait.is_zero() {
-            self.channels.deliver(on_air);
+            self.channels.deliver(&on_air);
             return;
         }
         let channels = std::sync::Arc::clone(&self.channels);
@@ -442,7 +443,7 @@ impl Ether {
         }
         tokio::spawn(async move {
             tokio::time::sleep(wait).await;
-            channels.deliver(on_air);
+            channels.deliver(&on_air);
             if on_the_air.fetch_sub(1, Ordering::SeqCst) == 1 {
                 let _ = carrier.send(false);
             }
@@ -694,7 +695,7 @@ mod tests {
 
         let mut on_70cm = channels.named("70cm").unwrap().listeners.subscribe();
         let mut on_23cm = channels.named("23cm").unwrap().listeners.subscribe();
-        channels.deliver(OnAir {
+        channels.deliver(&OnAir {
             from: Connection::from(1),
             frame: modem::Frame {
                 channel: "2m".into(),

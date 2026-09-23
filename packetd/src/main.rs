@@ -5,7 +5,8 @@
     clippy::single_match_else,
     clippy::unused_self,
     clippy::unnecessary_wraps,
-    clippy::struct_excessive_bools
+    clippy::struct_excessive_bools,
+    clippy::needless_pass_by_value
 )]
 //! Multi-protocol packet radio node daemon.
 //!
@@ -83,7 +84,7 @@ fn watch_modems(
     modem: &modem_adapter::ModemHandle,
     specs: &[modem_adapter::ModemSpec],
     switch: &switch::Handle,
-    health: tonic_health::server::HealthReporter,
+    health: &tonic_health::server::HealthReporter,
 ) {
     let every: Vec<tokio::sync::watch::Receiver<bool>> =
         modem.connected.values().cloned().collect();
@@ -203,7 +204,7 @@ fn main() -> anyhow::Result<()> {
     )
     .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", config.sessions))?;
     tracing::info!("sessions is listening on {sessions_at}");
-    watch_modems(runtime.handle(), &modem, &modem_specs, &switch, health);
+    watch_modems(runtime.handle(), &modem, &modem_specs, &switch, &health);
     if let Some(mqtt) = config.mqtt.clone() {
         mqtt::start(runtime.handle(), mqtt, switch.clone(), node_id);
     }
@@ -212,7 +213,7 @@ fn main() -> anyhow::Result<()> {
     let mgmt_switch = switch.clone();
     let mgmt_thread = std::thread::Builder::new()
         .name("switch-mgmt".into())
-        .spawn(move || switch::run_management(mgmt_rx, mgmt_switch))?;
+        .spawn(move || switch::run_management(&mgmt_rx, mgmt_switch))?;
     let threads = spawn_ports(ports, &switch, &shutdown)?;
     info!("all port threads started, waiting for shutdown");
 

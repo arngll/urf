@@ -527,18 +527,18 @@ mod tests {
         }
     }
 
-    fn key_of(call: Incoming) -> LinkKey {
+    fn key_of(call: &Incoming) -> LinkKey {
         let Incoming::Link { key, .. } = call else {
             panic!("a link");
         };
-        key
+        *key
     }
 
-    fn port_of(call: Incoming) -> port::Id {
+    fn port_of(call: &Incoming) -> port::Id {
         let Incoming::Link { port, .. } = call else {
             panic!("a link");
         };
-        port
+        *port
     }
 
     #[test]
@@ -565,7 +565,7 @@ mod tests {
         );
         assert!(listeners.answers(id("NJ7P"), port::num(1)));
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
-        assert_eq!(calls.try_take().map(|c| key_of(c).1), Some(id("NJ7P")));
+        assert_eq!(calls.try_take().map(|c| key_of(&c).1), Some(id("NJ7P")));
     }
 
     fn circuit_to(dialled: &str, by_inp3: bool) -> Incoming {
@@ -580,11 +580,11 @@ mod tests {
         }
     }
 
-    fn route_of(call: Incoming) -> bool {
+    fn route_of(call: &Incoming) -> bool {
         let Incoming::Circuit { by_inp3, .. } = call else {
             panic!("a circuit");
         };
-        by_inp3
+        *by_inp3
     }
 
     #[test]
@@ -603,10 +603,10 @@ mod tests {
             backlog(4),
         );
         assert!(listeners.offer(circuit_to("NJ7P", true)).is_ok());
-        assert_eq!(inp3.try_take().map(route_of), Some(true));
+        assert_eq!(inp3.try_take().map(|c| route_of(&c)), Some(true));
         assert!(netrom.try_take().is_none());
         assert!(listeners.offer(circuit_to("NJ7P", false)).is_ok());
-        assert_eq!(netrom.try_take().map(route_of), Some(false));
+        assert_eq!(netrom.try_take().map(|c| route_of(&c)), Some(false));
         assert!(inp3.try_take().is_none());
 
         // Only an INP3 listener: a circuit routed by NET/ROM is still
@@ -619,7 +619,7 @@ mod tests {
             backlog(4),
         );
         assert!(alone.offer(circuit_to("NJ7P", false)).is_ok());
-        assert_eq!(inp3.try_take().map(route_of), Some(false));
+        assert_eq!(inp3.try_take().map(|c| route_of(&c)), Some(false));
         // An AX.25 listener is no listener for a circuit.
         let ax25 = Listeners::new();
         ax25.register(
@@ -637,7 +637,7 @@ mod tests {
         let (_id, calls) = listeners.register(Kind::Ax25, Address::Any, Ports::Every, backlog(4));
         assert!(listeners.answers(id("W1AW"), port::num(4)));
         assert!(listeners.offer(call_to("W1AW", port::num(4))).is_ok());
-        assert_eq!(calls.try_take().map(|c| key_of(c).1), Some(id("W1AW")));
+        assert_eq!(calls.try_take().map(|c| key_of(&c).1), Some(id("W1AW")));
     }
 
     #[test]
@@ -664,14 +664,14 @@ mod tests {
             backlog(4),
         );
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
-        assert_eq!(own.try_take().map(|c| key_of(c).1), Some(id("NJ7P")));
+        assert_eq!(own.try_take().map(|c| key_of(&c).1), Some(id("NJ7P")));
         assert!(
             any.try_take().is_none(),
             "the wildcard registered first does not shadow it"
         );
         // What nobody names goes to the wildcard.
         assert!(listeners.offer(call_to("W1AW", port::num(1))).is_ok());
-        assert_eq!(any.try_take().map(|c| key_of(c).1), Some(id("W1AW")));
+        assert_eq!(any.try_take().map(|c| key_of(&c).1), Some(id("W1AW")));
     }
 
     #[test]
@@ -690,10 +690,10 @@ mod tests {
             backlog(4),
         );
         assert!(listeners.offer(call_to("NJ7P", port::num(2))).is_ok());
-        assert_eq!(only.try_take().map(port_of), Some(port::num(2)));
+        assert_eq!(only.try_take().map(|c| port_of(&c)), Some(port::num(2)));
         assert!(every.try_take().is_none());
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
-        assert_eq!(every.try_take().map(port_of), Some(port::num(1)));
+        assert_eq!(every.try_take().map(|c| port_of(&c)), Some(port::num(1)));
     }
 
     #[test]

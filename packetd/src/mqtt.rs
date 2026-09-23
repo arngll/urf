@@ -134,8 +134,8 @@ async fn publish_monitor(config: MqttConfig, switch: switch::Handle, node: stati
     }
 }
 
-fn publish(client: &AsyncClient, topic: String, payload: Vec<u8>) {
-    if let Err(e) = client.try_publish(&topic, QoS::AtMostOnce, false, payload) {
+fn publish(client: &AsyncClient, topic: &str, payload: Vec<u8>) {
+    if let Err(e) = client.try_publish(topic, QoS::AtMostOnce, false, payload) {
         debug!(topic, error = %e, "MQTT: not published");
     }
 }
@@ -154,11 +154,11 @@ fn publish_frame(
     let port = switch.port_name(frame.port);
     if let Some(trace) = trace_of(&frame.raw, port.clone(), direction, frame.at_unix_ms) {
         let json = serde_json::to_vec(&trace).unwrap_or_default();
-        publish(client, trace_topic(node, direction, &port), json);
+        publish(client, &trace_topic(node, direction, &port), json);
     }
     publish(
         client,
-        kiss_topic(node, direction, &port),
+        &kiss_topic(node, direction, &port),
         frame.raw.to_vec(),
     );
 }
@@ -288,7 +288,7 @@ fn publish_beacon(client: &AsyncClient, node: station::Id, uptime: Duration) {
         version: env!("CARGO_PKG_VERSION"),
     };
     let json = serde_json::to_vec(&beacon).unwrap_or_default();
-    publish(client, format!("PACKETNODE/{node}"), json);
+    publish(client, &format!("PACKETNODE/{node}"), json);
 }
 
 #[cfg(test)]

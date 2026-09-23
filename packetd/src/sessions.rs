@@ -102,7 +102,7 @@ type CircuitStream = Pin<Box<dyn Stream<Item = Result<FromEngine, Status>> + Sen
 
 /// The ends of a circuit, however it came to be: what Established
 /// says of it, and what Status reports.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Ends {
     protocol: Kind,
     /// The distant end.
@@ -867,7 +867,7 @@ fn circuit_stream(
 }
 
 /// The status of a send the port refused, and why.
-fn not_sent(refused: crate::security::NotSent) -> Status {
+fn not_sent(refused: &crate::security::NotSent) -> Status {
     use crate::security::NotSent;
     let message = refused.to_string();
     match refused {
@@ -897,7 +897,7 @@ impl Service {
         payload: &[u8],
     ) -> Result<Response<SendMsgReply>, Status> {
         let policy = mac.arngll();
-        let sealed = || mac.arngll_frame(info, payload).map_err(not_sent);
+        let sealed = || mac.arngll_frame(info, payload).map_err(|e| not_sent(&e));
         let dst = info.dst();
         if !info.ack_requested() {
             self.switch.transmit_on_port(port_id, sealed()?);

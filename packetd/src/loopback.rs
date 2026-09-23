@@ -68,12 +68,12 @@ pub(crate) fn hand_over(
     }
     std::thread::Builder::new()
         .name(format!("loopback {named}"))
-        .spawn(move || join(ours, theirs, named))
+        .spawn(move || join(ours, theirs, &named))
         .expect("a thread for the loopback");
 }
 
 /// Pass what each end writes to the other until one of them goes.
-fn join(a: Attachment, b: Attachment, dialled: String) {
+fn join(a: Attachment, b: Attachment, dialled: &str) {
     if !(tell(&a, Received::Connected) && tell(&b, Received::Connected)) {
         return;
     }

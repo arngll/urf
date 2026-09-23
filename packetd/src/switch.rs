@@ -1567,7 +1567,7 @@ const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// On `Shutdown`, clears the link table (disconnecting all link
 /// threads' `frame_rx` channels), drops the internal sender, then
 /// drains `LinkDown` messages with a timeout before joining threads.
-pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: Handle) {
+pub(crate) fn run_management(rx: &crossbeam_channel::Receiver<Command>, handle: Handle) {
     // Management holds the shared state without a sender; link threads
     // get full Handles built from the sender.  After Shutdown the
     // sender is dropped so the channel closes once link threads exit.
@@ -1618,7 +1618,7 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
             }
         }
     }
-    threads.drain(&rx);
+    threads.drain(rx);
 }
 
 /// A link as management is told to build it: what [`Command::NewLink`]
@@ -1665,7 +1665,7 @@ impl LinkThreads {
                         port_id,
                         spawn_name,
                         inbox,
-                        link_params,
+                        &link_params,
                         switch.clone(),
                         &origin,
                     );
@@ -1945,7 +1945,7 @@ mod tests {
         // Run management in a background thread.
         let mgmt_handle = handle.clone();
         let mgmt_thread = std::thread::spawn(move || {
-            run_management(mgmt_rx, mgmt_handle);
+            run_management(&mgmt_rx, mgmt_handle);
         });
 
         // Request link creation via typed method.
@@ -2086,7 +2086,7 @@ mod tests {
         // Run management in a background thread.
         let mgmt_handle = handle.clone();
         let mgmt_thread = std::thread::spawn(move || {
-            run_management(mgmt_rx, mgmt_handle);
+            run_management(&mgmt_rx, mgmt_handle);
         });
 
         // Send LinkDown then Shutdown via typed methods.
@@ -2205,7 +2205,7 @@ mod tests {
 
         let mgmt_handle = handle.clone();
         let mgmt_thread = std::thread::spawn(move || {
-            run_management(mgmt_rx, mgmt_handle);
+            run_management(&mgmt_rx, mgmt_handle);
         });
 
         handle.shutdown();
@@ -2244,7 +2244,7 @@ mod tests {
         let links = Arc::clone(&handle.shared.links);
         let mgmt_handle = handle.clone();
         let mgmt_thread = std::thread::spawn(move || {
-            run_management(mgmt_rx, mgmt_handle);
+            run_management(&mgmt_rx, mgmt_handle);
         });
 
         // Request link creation — spawns a real link thread.

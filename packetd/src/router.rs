@@ -763,11 +763,11 @@ impl Router {
 
     /// A NODES broadcast heard: a NET/ROM UI frame to the NODES
     /// address.
-    fn on_datagram(&mut self, heard: Datagram) {
-        let Addressing::Ax25 { src, dst, pid, .. } = heard.addressing else {
+    fn on_datagram(&mut self, heard: &Datagram) {
+        let Addressing::Ax25 { src, dst, pid, .. } = &heard.addressing else {
             return;
         };
-        if dst != self.nodes_call || pid != protocol::ax25::Pid::NetRom {
+        if *dst != self.nodes_call || *pid != protocol::ax25::Pid::NetRom {
             return;
         }
         let Some(policy) = self.policy(heard.port) else {
@@ -781,7 +781,7 @@ impl Router {
             }
         };
         let via = Via {
-            id: src,
+            id: *src,
             port: heard.port,
         };
         debug!(from = %src, port = %heard.port, entries = nodes.entries.len(), "NODES heard");
@@ -946,7 +946,7 @@ impl Router {
                 transport: out.header,
                 info: out.info,
             };
-            self.send_to(remote, frame);
+            self.send_to(remote, &frame);
         }
         self.timers.change(Timer::T1(id), effects.timers.t1, now);
         self.timers.change(Timer::T2(id), effects.timers.t2, now);
@@ -1021,7 +1021,7 @@ impl Router {
     // --- links ---
 
     /// A frame from this node to `node`, by the best route.
-    fn send_to(&mut self, node: station::Id, frame: Frame) {
+    fn send_to(&mut self, node: station::Id, frame: &Frame) {
         if let Some(via) = self.table.hop(node).map(|hop| hop.via()) {
             self.send_via(via, Bytes::from(frame.encode()))
         } else {
@@ -1086,7 +1086,7 @@ impl Router {
 
     fn poll_nodes_heard(&mut self) {
         while let Ok(heard) = self.nodes_heard.try_recv() {
-            self.on_datagram(heard);
+            self.on_datagram(&heard);
         }
     }
 

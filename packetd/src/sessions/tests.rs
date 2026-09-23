@@ -162,7 +162,7 @@ async fn engine_with_mac(
     let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
 
     let mgmt = switch.clone();
-    std::thread::spawn(move || switch::run_management(mgmt_rx, mgmt));
+    std::thread::spawn(move || switch::run_management(&mgmt_rx, mgmt));
 
     let address = served(Service::new(switch.clone(), None, None)).await;
 
@@ -187,7 +187,7 @@ async fn rose_engine(call: &str, address: &str, routes: Vec<(&str, &str)>) -> En
             rose: Some(tap_tx),
         });
     let mgmt = switch.clone();
-    std::thread::spawn(move || switch::run_management(mgmt_rx, mgmt));
+    std::thread::spawn(move || switch::run_management(&mgmt_rx, mgmt));
     let mut table = protocol::rose::route::Routes::default();
     for (prefix, via) in routes {
         let padded = format!("{prefix:0<10}");
@@ -241,7 +241,7 @@ async fn netrom_engine_with(
             rose: None,
         });
     let mgmt = switch.clone();
-    std::thread::spawn(move || switch::run_management(mgmt_rx, mgmt));
+    std::thread::spawn(move || switch::run_management(&mgmt_rx, mgmt));
     let (router, _thread) = crate::router::start(crate::router::Setup {
         switch: switch.clone(),
         node: id(call),
@@ -1308,7 +1308,7 @@ fn serving_the_session_interface_says_the_address_it_bound() {
     ports.insert(VHF, test_mac(wire_tx));
     let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
     let mgmt = switch.clone();
-    std::thread::spawn(move || switch::run_management(mgmt_rx, mgmt));
+    std::thread::spawn(move || switch::run_management(&mgmt_rx, mgmt));
     let (_reporter, health) = tonic_health::server::health_reporter();
 
     let asked = ukza::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap());

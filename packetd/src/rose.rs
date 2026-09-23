@@ -419,7 +419,7 @@ impl Rose {
         refused_here(
             lci,
             cause,
-            Failed {
+            &Failed {
                 call: self.node,
                 address: self.address,
             },
@@ -439,7 +439,7 @@ impl Rose {
             }
         };
         if facilities.called.address != self.address {
-            self.switch_call(key, dest, src, facilities, raw);
+            self.switch_call(key, dest, src, &facilities, raw);
             return;
         }
         let (attachment, session) = session::attach();
@@ -481,7 +481,7 @@ impl Rose {
         key: CallKey,
         dest: RoseAddress,
         src: RoseAddress,
-        facilities: Facilities,
+        facilities: &Facilities,
         raw: Bytes,
     ) {
         let (via, lci) = key;
@@ -877,7 +877,7 @@ fn clear(lci: Lci, cause: Cause) -> Packet {
 /// A CLEAR REQUEST that says where the call failed: this node, since
 /// it is this node refusing it.  A caller that hears it knows how far
 /// the call got, which a cause alone does not say.
-fn refused_here(lci: Lci, cause: Cause, at: Failed) -> Packet {
+fn refused_here(lci: Lci, cause: Cause, at: &Failed) -> Packet {
     Packet {
         lci,
         body: PacketBody::ClearRequest {
@@ -968,7 +968,7 @@ mod tests {
         let packet = refused_here(
             Lci::try_from(9).expect("a channel"),
             Cause::NotObtainable,
-            at.clone(),
+            &at,
         );
         let PacketBody::ClearRequest {
             cause,
