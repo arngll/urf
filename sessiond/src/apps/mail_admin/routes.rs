@@ -66,27 +66,6 @@ impl IntoResponse for Error {
 
 type Page = Result<Markup, Error>;
 
-/// The callsign the BBS answers to, for page headings.
-///
-/// A BBS with no callsign of its own is reached through the node, so
-/// the node's callsign names it.
-fn bbs_id(state: &HttpState) -> station::Id {
-    use crate::types::config::services::Address;
-    state
-        .station
-        .config
-        .services
-        .as_ref()
-        .and_then(|s| s.bbs.as_ref())
-        .and_then(|mail| {
-            mail.address.iter().find_map(|a| match a {
-                Address::Ax25 { id, .. } => Some(id.clone()),
-                _ => None,
-            })
-        })
-        .unwrap_or_else(|| state.station.my_id.clone())
-}
-
 /// Build the mail admin sub-router. Mounted at `/mail-admin`.
 pub(crate) fn mail_admin_router(state: HttpState) -> Router {
     Router::new()
@@ -113,7 +92,7 @@ async fn handle_index(_auth: SysopAuth, State(state): State<HttpState>) -> Page 
     let msg_count = state.stores.messages.message_count()?;
     let user_count = state.stores.profiles.profile_count()?;
     let next_id = state.stores.messages.next_id()?;
-    Ok(pages::page_index(&bbs_id(&state), msg_count, user_count, next_id))
+    Ok(pages::page_index(state.station.bbs_id(), msg_count, user_count, next_id))
 }
 
 async fn partners(state: &HttpState) -> Result<Vec<(station::Id, Partner)>, Error> {
@@ -130,7 +109,7 @@ async fn handle_status(_auth: SysopAuth, State(state): State<HttpState>) -> Page
     let fwd_queues: Vec<(station::Id, usize)> =
         partners.iter().map(|(id, partner)| (id.clone(), partner.queued)).collect();
     let msg_count = state.stores.messages.message_count()?;
-    Ok(pages::page_status(&bbs_id(&state), msg_count, partners.len(), &fwd_queues))
+    Ok(pages::page_status(state.station.bbs_id(), msg_count, partners.len(), &fwd_queues))
 }
 
 fn mail_data_dir(state: &HttpState) -> &std::path::Path {
@@ -174,7 +153,7 @@ async fn handle_msg_list(
     let skip = (page_num - 1) * page_size;
     let entries: Vec<&message::Header> =
         filtered.iter().copied().skip(skip).take(page_size).collect();
-    Ok(pages::page_msg_list(&bbs_id(&state), &entries, total, page_num, page_size, &filter))
+    Ok(pages::page_msg_list(state.station.bbs_id(), &entries, total, page_num, page_size, &filter))
 }
 
 fn header(state: &HttpState, msg_id: message::Id) -> Result<message::Header, Error> {
@@ -197,7 +176,7 @@ async fn handle_msg_detail(
     Path(msg_id): Path<message::Id>,
 ) -> Page {
     let (header, body) = msg_detail(&state, msg_id)?;
-    Ok(pages::page_msg_detail(&bbs_id(&state), &header, &body))
+    Ok(pages::page_msg_detail(state.station.bbs_id(), &header, &body))
 }
 
 #[derive(Deserialize)]
@@ -225,7 +204,7 @@ async fn handle_msg_action(
         Action::Unhold => state.stores.messages.unhold_message(msg_id)?,
     }
     let (header, body) = msg_detail(&state, msg_id)?;
-    Ok(pages::page_msg_detail(&bbs_id(&state), &header, &body))
+    Ok(pages::page_msg_detail(state.station.bbs_id(), &header, &body))
 }
 
 /// Download message as text file.
@@ -292,7 +271,7 @@ async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> P
         })
         .collect();
     users.sort_by(|a, b| a.call.cmp(&b.call));
-    Ok(pages::page_user_list(&bbs_id(&state), &users))
+    Ok(pages::page_user_list(state.station.bbs_id(), &users))
 }
 
 async fn handle_user_detail(
@@ -322,7 +301,7 @@ async fn handle_user_detail(
         key_only: flags.contains(identity::Flags::KEY_ONLY),
         ssh_keys: state.auth.ssh_keys(&operator),
     };
-    Ok(pages::page_user_detail(&bbs_id(&state), &user))
+    Ok(pages::page_user_detail(state.station.bbs_id(), &user))
 }
 
 #[derive(Deserialize)]
@@ -376,7 +355,7 @@ async fn handle_user_save(
     flags.set(identity::Flags::KEY_ONLY, form.key_only.is_some());
     state.auth.set_flags(&operator, flags)?;
     state.auth.set_ssh_keys(&operator, form.ssh_keys.trim())?;
-    Ok(pages::page_saved("User profile", &bbs_id(&state)))
+    Ok(pages::page_saved("User profile", state.station.bbs_id()))
 }
 
 async fn handle_fwd_list(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
@@ -390,7 +369,7 @@ async fn handle_fwd_list(_auth: SysopAuth, State(state): State<HttpState>) -> Pa
             enabled: partner.config.enabled,
         })
         .collect();
-    Ok(pages::page_fwd_list(&bbs_id(&state), &partners))
+    Ok(pages::page_fwd_list(state.station.bbs_id(), &partners))
 }
 
 async fn handle_fwd_detail(
@@ -418,7 +397,7 @@ async fn handle_fwd_detail(
         connect_script: cfg.connect_script.join("\n"),
         queue_len: queued,
     };
-    Ok(pages::page_fwd_detail(&bbs_id(&state), &detail))
+    Ok(pages::page_fwd_detail(state.station.bbs_id(), &detail))
 }
 
 async fn handle_wp_list(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
@@ -435,7 +414,7 @@ async fn handle_wp_list(_auth: SysopAuth, State(state): State<HttpState>) -> Pag
         })
         .collect();
     records.sort_by(|a, b| a.call.cmp(&b.call));
-    Ok(pages::page_wp_list(&bbs_id(&state), &records))
+    Ok(pages::page_wp_list(state.station.bbs_id(), &records))
 }
 
 async fn handle_wp_detail(
@@ -463,11 +442,11 @@ async fn handle_wp_detail(
         last_modified: date_or_never(r.last_modified),
         last_seen: date_or_never(r.last_seen),
     };
-    Ok(pages::page_wp_detail(&bbs_id(&state), &wp))
+    Ok(pages::page_wp_detail(state.station.bbs_id(), &wp))
 }
 
 async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -> Markup {
-    let bbs_id = bbs_id(&state);
+    let bbs_id = state.station.bbs_id();
     if let Some(m) = state.station.config.mail() {
         let view = pages::HkConfig {
             personal: u64::from(m.lifetimes.personal),
@@ -476,7 +455,7 @@ async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -
             bid_lifetime: u64::from(m.lifetimes.bid),
             maint_interval: m.maint.as_ref().map(|maint| maint.interval),
         };
-        pages::page_housekeeping(&bbs_id, &view)
+        pages::page_housekeeping(bbs_id, &view)
     } else {
         html! {
             h2 { "Mail subsystem is not configured" }
@@ -495,7 +474,7 @@ async fn handle_welcome(_auth: SysopAuth, State(state): State<HttpState>) -> Pag
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.into()),
     };
-    Ok(pages::page_welcome(&bbs_id(&state), &welcome))
+    Ok(pages::page_welcome(state.station.bbs_id(), &welcome))
 }
 
 #[derive(Deserialize)]
@@ -510,7 +489,7 @@ async fn handle_welcome_save(
 ) -> Page {
     let welcome_path = mail_data_dir(&state).join("WelcomeMsg.txt");
     tokio::fs::write(&welcome_path, form.welcome.as_bytes()).await?;
-    Ok(pages::page_saved("Welcome message", &bbs_id(&state)))
+    Ok(pages::page_saved("Welcome message", state.station.bbs_id()))
 }
 
 #[derive(Deserialize)]
@@ -524,9 +503,9 @@ async fn handle_next_save(
     axum::Form(form): axum::Form<NextForm>,
 ) -> Page {
     match state.stores.messages.set_next_id(message::Id(form.next)) {
-        Ok(()) => Ok(pages::page_saved("Next message number", &bbs_id(&state))),
+        Ok(()) => Ok(pages::page_saved("Next message number", state.station.bbs_id())),
         Err(StoreError::NextIdTaken { wanted, max }) => Ok(pages::page_refused(
-            &bbs_id(&state),
+            state.station.bbs_id(),
             &format!("{wanted} is not above the last message number, {max}"),
         )),
         Err(e) => Err(e.into()),
