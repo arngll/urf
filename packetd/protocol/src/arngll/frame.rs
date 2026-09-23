@@ -87,6 +87,7 @@ impl fmt::Debug for NetworkId {
 
 /// ARNGLL frame type (2 bits in FCF).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub enum FrameType {
     /// 0: a beacon.
     Beacon = 0,
@@ -99,18 +100,17 @@ pub enum FrameType {
 }
 
 impl FrameType {
-    /// Decode from 2-bit value (0–3). Panics on values > 3.
-    fn from_bits(v: u8) -> Self {
-        match v {
+    /// The type the two FCF bits name: total over them.
+    const fn from_bits(v: u8) -> Self {
+        match v & 0b11 {
             0 => Self::Beacon,
             1 => Self::Data,
             2 => Self::Ack,
-            3 => Self::MacCommand,
-            _ => unreachable!("FrameType::from_bits called with value > 3"),
+            _ => Self::MacCommand,
         }
     }
 
-    fn to_u8(self) -> u8 {
+    const fn to_u8(self) -> u8 {
         self as u8
     }
 }
@@ -120,6 +120,7 @@ impl FrameType {
 
 /// How long a secured frame's message integrity code is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
 pub enum MicLen {
     /// A 4-octet MIC.
     Octets4,
@@ -132,7 +133,8 @@ pub enum MicLen {
 }
 
 impl MicLen {
-    fn from_bits(bits: u8) -> Self {
+    /// The length the two SCF bits name: total over them.
+    const fn from_bits(bits: u8) -> Self {
         match bits & 0b11 {
             0 => Self::Octets4,
             1 => Self::Octets8,
