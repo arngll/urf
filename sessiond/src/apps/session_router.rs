@@ -180,7 +180,7 @@ fn mode_for(
         Service::Chat => Next::Chat,
         Service::Convers => Next::Convers,
         Service::Abtp => Next::Abtp,
-        Service::Spawn(cfg) => Next::Spawn(cfg.clone()),
+        Service::Spawn(cfg) => Next::Spawn(cfg),
         Service::Gateway(cfg) => Next::Call(match &cfg.call {
             GatewayCall::Ax25 { port, dst, via } => Endpoint::Ax25 {
                 port: Some(port.clone()),

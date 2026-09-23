@@ -140,7 +140,7 @@ fn split_first(text: &str) -> (&str, Option<&str>) {
         ),
     )
     .parse_next(&mut input)
-    .unwrap_or((text.trim(), None))
+    .unwrap_or_else(|_| (text.trim(), None))
 }
 
 /// Read a line a caller sent.

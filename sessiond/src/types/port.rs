@@ -83,7 +83,7 @@ impl TryFrom<u16> for Num {
     type Error = NumError;
 
     fn try_from(n: u16) -> Result<Self, Self::Error> {
-        Self::new(n).ok_or(NumError::Range(u32::from(n)))
+        Self::new(n).ok_or_else(|| NumError::Range(u32::from(n)))
     }
 }
 

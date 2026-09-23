@@ -111,7 +111,7 @@ impl Mode for SpawnMode {
         if let Ok(Ok(status)) = waited
             && !status.success()
         {
-            let code = status.code().map_or("signal".into(), |c| c.to_string());
+            let code = status.code().map_or_else(|| "signal".into(), |c| c.to_string());
             let _ = tty.send(&format!("Process exited: {code}\n")).await;
         }
 

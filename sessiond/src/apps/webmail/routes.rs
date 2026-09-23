@@ -198,7 +198,7 @@ async fn handle_root() -> Redirect {
 }
 
 async fn handle_login_page(State(state): State<WebMailState>) -> Markup {
-    let call = state.node_id.clone();
+    let call = state.node_id;
     pages::page_login(&call, None)
 }
 
@@ -457,7 +457,7 @@ async fn handle_compose_page(
         return Ok(pages::page_login(&state.node_id, Some("Session expired")));
     };
 
-    let call = state.node_id.clone();
+    let call = state.node_id;
     Ok(pages::page_compose(&call, "", "", "", None, "P", ""))
 }
 
@@ -695,7 +695,7 @@ async fn handle_reply(
     };
 
     let subject = if header.subject.to_ascii_uppercase().starts_with("RE:") {
-        header.subject.clone()
+        header.subject
     } else {
         format!("Re: {}", header.subject)
     };

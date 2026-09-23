@@ -134,7 +134,7 @@ async fn handle_status(_auth: SysopAuth, State(state): State<HttpState>) -> Page
 }
 
 fn mail_data_dir(state: &HttpState) -> &std::path::Path {
-    state.station.config.mail().map_or(std::path::Path::new(""), |m| m.data_dir.as_path())
+    state.station.config.mail().map_or_else(|| std::path::Path::new(""), |m| m.data_dir.as_path())
 }
 
 #[derive(Deserialize)]

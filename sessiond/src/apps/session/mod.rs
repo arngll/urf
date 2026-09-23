@@ -172,7 +172,7 @@ impl Paclen {
     }
 
     pub(crate) fn pieces<'a>(&self, data: &'a [u8]) -> impl Iterator<Item = Bytes> + 'a {
-        let size = self.get().map_or(data.len().max(1), |length| usize::from(length.get()));
+        let size = self.get().map_or_else(|| data.len().max(1), |length| usize::from(length.get()));
         data.chunks(size).map(Bytes::copy_from_slice)
     }
 }

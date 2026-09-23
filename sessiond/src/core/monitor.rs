@@ -333,7 +333,9 @@ fn arp_lines(info: &[u8]) -> Vec<String> {
     };
     let ip = |at: usize| format!("{}.{}.{}.{}", info[at], info[at + 1], info[at + 2], info[at + 3]);
     let call = |at: usize| {
-        info.get(at..at + 7).and_then(address).map_or("?".to_owned(), |(id, _)| id.to_string())
+        info.get(at..at + 7)
+            .and_then(address)
+            .map_or_else(|| "?".to_owned(), |(id, _)| id.to_string())
     };
     vec![format!("ARP {operation} {} is {}, asking for {}", ip(14), call(8), ip(24))]
 }
@@ -376,7 +378,7 @@ pub(crate) fn decode_frame(
     Some(DecodedFrame {
         src: parsed.src.clone(),
         dst: parsed.dst.clone(),
-        digis: parsed.via.clone(),
+        digis: parsed.via,
         frame_type,
         body: lines.join("\n"),
         full_text,
@@ -453,7 +455,7 @@ fn subscribe(
                 () = cancel.cancelled() => break,
                 result = rx.recv() => match result {
                     Ok(frame) => {
-                        if let Flow::Stop = sink.take(frame).await {
+                        if matches!(sink.take(frame).await, Flow::Stop) {
                             break;
                         }
                     }

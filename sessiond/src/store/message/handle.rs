@@ -552,7 +552,7 @@ fn do_create_message(
     tx.execute("INSERT INTO message_bodies (msg_id, body) VALUES (?1, ?2)", params![id_val, body])?;
 
     for (idx, data) in attachment_data.iter().enumerate() {
-        let att = header.attachments.get(idx).cloned().unwrap_or(message::Attachment {
+        let att = header.attachments.get(idx).cloned().unwrap_or_else(|| message::Attachment {
             name: format!("attachment_{idx}"),
             content_type: "application/octet-stream".to_string(),
             size: data.len(),

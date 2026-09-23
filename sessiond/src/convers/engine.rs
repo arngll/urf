@@ -179,7 +179,7 @@ impl Conference {
             User::Channel(which) => self.channel(id, which.as_deref()),
             User::Personal(text) => {
                 if let Some(member) = self.local.get_mut(&id) {
-                    member.personal = text.clone();
+                    member.personal = text;
                 }
                 vec![Say::To(id, "*** Noted.\n".to_owned())]
             }

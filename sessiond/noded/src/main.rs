@@ -40,7 +40,7 @@ async fn main() -> anyhow::Result<()> {
     if let Command::AddSysop(operator) = &invocation.command {
         return add_sysop(sc, operator);
     }
-    if let Preflight::Done = preflight(&invocation, sc)? {
+    if matches!(preflight(&invocation, sc)?, Preflight::Done) {
         return Ok(());
     }
 

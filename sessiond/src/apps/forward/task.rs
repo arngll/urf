@@ -340,7 +340,7 @@ impl ForwardTask {
             self.handle.clone(),
             remote.clone(),
             called,
-            config.clone(),
+            config,
             tx_queue,
             Timestamp::now(),
         ));

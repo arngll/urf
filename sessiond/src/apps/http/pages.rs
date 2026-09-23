@@ -284,7 +284,7 @@ pub(crate) fn page_aprs_overview(node_id: &str, stations: &[Station]) -> Markup 
                 tr { td colspan="5" { "(no stations)" } }
             } @else {
                 @for st in stations {
-                    @let position = st.pos.map_or("n/a".to_owned(), |p| format!("{:.4}, {:.4}", p.lat, p.lon));
+                    @let position = st.pos.map_or_else(|| "n/a".to_owned(), |p| format!("{:.4}, {:.4}", p.lat, p.lon));
                     tr {
                         td { a href=(format!("/aprs/station/{}", st.id)) { (st.id) } }
                         td { (position) }

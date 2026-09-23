@@ -227,7 +227,7 @@ impl HousekeepingConfig {
         named(&self.lifetime_from, &header.from)
             .or_else(|| named(&self.lifetime_to, &header.to))
             .or_else(|| named(&self.lifetime_at, header.at.as_deref().unwrap_or("")))
-            .unwrap_or(match stage(header, queued) {
+            .unwrap_or_else(|| match stage(header, queued) {
                 Stage::Waiting | Stage::Queued => self.bulletin_not_forwarded,
                 Stage::Read | Stage::Forwarded => self.bulletin_forwarded,
             })

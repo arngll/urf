@@ -852,7 +852,7 @@ impl Engine {
                     n.version = Some(v.clone());
                 }
             })
-            .or_insert(Node {
+            .or_insert_with(|| Node {
                 id: remote_id,
                 alias: alias.to_string(),
                 version,

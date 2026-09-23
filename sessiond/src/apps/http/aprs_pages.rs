@@ -125,7 +125,7 @@ pub(crate) fn page_aprs_stations(
                     }
                     None => "n/a".to_string(),
                 };
-                @let symbol = st.symbol.unwrap_or(Symbol::new(b'/', b' '));
+                @let symbol = st.symbol.unwrap_or_else(|| Symbol::new(b'/', b' '));
                 @let symbol_name = symbol_name(symbol.table, symbol.code);
                 @let (ix, iy) = icon_css_position(symbol.table as char, symbol.code as char);
                 @let icon_style = format!("background-position: {ix}px {iy}px");

@@ -521,7 +521,7 @@ pub async fn start_ftp_server(
     messages: message::Handle,
     cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, io::Error> {
-    let messages_clone = messages.clone();
+    let messages_clone = messages;
 
     let authenticator = Arc::new(Auth { auth });
 

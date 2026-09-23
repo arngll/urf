@@ -153,7 +153,6 @@ impl Routes {
         .into_iter()
         .flatten()
         .find_map(|home| {
-            let home = home.clone();
             let area = Address::of_message(&home, self.four_char_continents);
             let said = message::Header { at: message::At::new(&home), ..msg.clone() };
             let taken = self.decide(&said, area.as_ref(), history);
