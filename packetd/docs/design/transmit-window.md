@@ -24,10 +24,10 @@ Unify `pending_iframes` and `TransmitWindow` into a single
 
 | ReceiveWindow | TransmitWindow |
 |---------------|----------------|
-| `pending: Box<[Option<Bytes>]>` ring buffer | `pending: Box<[Option<PendingIframe>]>` ring buffer |
-| `low: Seq` (V(R) — next expected) | `low: Seq` (V(A) — oldest unacked) |
-| `high: Seq` (highest received + 1) | `high: Seq` (V(S) — next to assign) |
-| `capacity: u8` (window size) | `capacity: u8` (window size) |
+| `pending: Box<[Option<Bytes>]>` ring buffer | `unacked: Unacknowledged<Modulus, (Pid, Bytes)>` |
+| `low: Seq` (V(R) — next expected) | `unacked.va()` (V(A) — oldest unacked) |
+| `high: Seq` (highest received + 1) | `unacked.vs()` (V(S) — next to assign) |
+| `capacity: u8` (window size) | `unacked.at_once()` (window size) |
 | `insert(ns, data)` — store at slot | `send(ctx, data)` — store at high, advance, queue I-frame |
 | `take_rx_data()` — drain from low | `take_frames()` — drain output queue |
 | — | `acknowledge_up_to(nr)` — clear low..nr |
@@ -130,8 +130,8 @@ impl TransmitWindow {
 
 Same TLA+ invariants, now checked on TransmitWindow:
 - `SendWindowBounded`: `outstanding() <= capacity`
-- `PendingCountMatchesWindow`: `outstanding() == pending.count(Some)`
-- `NoAliasing`: distinct sequence numbers map to distinct ring slots
+- `PendingCountMatchesWindow`: `outstanding() == unacked.held().count()`
+- `NoAliasing`: distinct sequence numbers name distinct held pieces, which a deque numbered from V(A) gives by construction
 
 And over a channel that duplicates, reorders and holds copies up to a
 lifetime, `ax25_frame_lifetime.tla` checks `DeliveredInOrder` with the
@@ -157,7 +157,7 @@ All steps implemented and verified:
 
 1. TLA+ models updated (ax25_tx_window, ax25_connected, ax25_combined)
 2. Property tests derived from models (17 unit + 2 proptest suites)
-3. TransmitWindow implemented with ring buffer + outbox
+3. TransmitWindow implemented as `Unacknowledged` + outbox (a ring buffer until ukza-ctw.4.1)
 4. Connected migrated: vs, va, pending_iframes removed
 5. Windows gathered into one `Windows`, which `Connected` holds
    boxed (see below; they were briefly caller-owned instead)
