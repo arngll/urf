@@ -372,98 +372,113 @@ fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<message::Id>, Diagnostic> 
     }
 }
 
+fn each_chosen(
+    bbs: &mut Bbs,
+    which: &Selection,
+    mut one: impl FnMut(&mut Bbs, message::Id) -> Result<String, Diagnostic>,
+) -> Result<Evaluated, Diagnostic> {
+    let ids = chosen(bbs, which)?;
+    if ids.is_empty() {
+        return Evaluated::text("No messages.\n".to_owned());
+    }
+    let mut out = String::new();
+    for id in ids {
+        out.push_str(&one(bbs, id)?);
+    }
+    Evaluated::text(out)
+}
+
+fn ask_operator(bbs: &Bbs, state: &State) -> Result<Evaluated, Diagnostic> {
+    let Some(dst) = bbs.talks_at().cloned() else {
+        return Evaluated::text("*** Nobody to talk to here.  Leave mail instead.\n".to_owned());
+    };
+    // The BBS reaches the talk service as a client, over
+    // the loopback, rather than keeping a second copy of
+    // it: naming no port is what says the engine serves
+    // the call here.  Whether anyone answers is the talk
+    // service's to say, not the BBS's to guess.
+    let endpoint = crate::core::transport::Endpoint::Ax25 {
+        port: None,
+        dst,
+        via: Vec::new(),
+        src: state.node_id().clone(),
+    };
+    Ok(Evaluated {
+        value: Some(Value::Text(format!("Asking for a person at {endpoint}...\n"))),
+        control: Control::Transition(Next::Call(endpoint)),
+    })
+}
+
+fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
+    use crate::store::Query;
+    let by = |query: Query| bbs.known_by(&query).map_err(store_error);
+    let (found, nobody) = match lookup {
+        Lookup::Nobody => return Evaluated::text("Who?\n".to_owned()),
+        Lookup::Operator(operator) => (
+            bbs.known(&operator).map_err(store_error)?.map_or_else(Vec::new, |one| vec![one]),
+            "Nobody here by that name",
+        ),
+        Lookup::At(bbs_call) => {
+            (by(Query::HomeBbs(bbs_call))?, "Nobody here whose home BBS is that")
+        }
+        Lookup::Zip(zip) => (by(Query::Zip(zip))?, "Nobody here in that postal code"),
+        Lookup::Home(area) => (by(Query::Area(area))?, "Nobody here in that area"),
+    };
+    if found.is_empty() {
+        return Evaluated::text(if bbs.white_pages_enabled() {
+            format!("{nobody}.\n")
+        } else {
+            format!("{nobody}, and the White Pages is not enabled.\n")
+        });
+    }
+    Evaluated::text(format::format_known(&found))
+}
+
+fn today_plus(days: i64) -> Result<Evaluated, Diagnostic> {
+    let date = jiff::Zoned::now()
+        .date()
+        .checked_add(jiff::Span::new().days(days))
+        .map_err(|e| Diagnostic::Malformed { verb: "DATE".to_owned(), what: e.to_string() })?;
+    Ok(Evaluated::value(Value::Date(DateSpec {
+        year: Some(date.year()),
+        month: date.month() as u8,
+        day: date.day() as u8,
+    })))
+}
+
 impl BbsCommands {
     fn perform(self, bbs: &mut Bbs, state: &State) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::SetPassword(_) => Evaluated::text("Password updated.\n".to_owned()),
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
-            Self::Operator => {
-                let Some(dst) = bbs.talks_at().cloned() else {
-                    return Evaluated::text(
-                        "*** Nobody to talk to here.  Leave mail instead.\n".to_owned(),
-                    );
-                };
-                // The BBS reaches the talk service as a client, over
-                // the loopback, rather than keeping a second copy of
-                // it: naming no port is what says the engine serves
-                // the call here.  Whether anyone answers is the talk
-                // service's to say, not the BBS's to guess.
-                let endpoint = crate::core::transport::Endpoint::Ax25 {
-                    port: None,
-                    dst,
-                    via: Vec::new(),
-                    src: state.node_id().clone(),
-                };
-                Ok(Evaluated {
-                    value: Some(Value::Text(format!("Asking for a person at {endpoint}...\n"))),
-                    control: Control::Transition(Next::Call(endpoint)),
-                })
-            }
+            Self::Operator => ask_operator(bbs, state),
             Self::Send { kind, to, at } => {
                 bbs.compose(kind, to, at);
                 Ok(Evaluated::nothing())
             }
-            Self::Read { which } => {
-                let ids = chosen(bbs, &which)?;
-                if ids.is_empty() {
-                    return Evaluated::text("No messages.\n".to_owned());
-                }
-                let mut out = String::new();
-                for id in ids {
-                    out.push_str(&format::format_message(&bbs.read(id).map_err(store_error)?));
-                }
-                Evaluated::text(out)
-            }
-            Self::Kill { which } => {
-                let ids = chosen(bbs, &which)?;
-                if ids.is_empty() {
-                    return Evaluated::text("No messages.\n".to_owned());
-                }
-                let mut out = String::new();
-                for id in ids {
-                    out.push_str(&format::format_kill_result(&bbs.kill(id).map_err(store_error)?));
-                }
-                Evaluated::text(out)
-            }
-            Self::Unkill { which } => {
-                let ids = chosen(bbs, &which)?;
-                if ids.is_empty() {
-                    return Evaluated::text("No messages.\n".to_owned());
-                }
-                let mut out = String::new();
-                for id in ids {
-                    match bbs.unkill(id).map_err(store_error)? {
-                        UnkillResult::Unkilled(id) => {
-                            let _ = writeln!(out, "Message {id} restored.");
-                        }
-                        UnkillResult::NotYours => {
-                            out.push_str("Not authorized to restore this message.\n")
-                        }
+            Self::Read { which } => each_chosen(bbs, &which, |bbs, id| {
+                Ok(format::format_message(&bbs.read(id).map_err(store_error)?))
+            }),
+            Self::Kill { which } => each_chosen(bbs, &which, |bbs, id| {
+                Ok(format::format_kill_result(&bbs.kill(id).map_err(store_error)?))
+            }),
+            Self::Unkill { which } => each_chosen(bbs, &which, |bbs, id| {
+                Ok(match bbs.unkill(id).map_err(store_error)? {
+                    UnkillResult::Unkilled(id) => format!("Message {id} restored.\n"),
+                    UnkillResult::NotYours => {
+                        "Not authorized to restore this message.\n".to_owned()
                     }
-                }
-                Evaluated::text(out)
-            }
-            Self::Delivered { which } => {
-                let ids = chosen(bbs, &which)?;
-                if ids.is_empty() {
-                    return Evaluated::text("No messages.\n".to_owned());
-                }
-                let mut out = String::new();
-                for id in ids {
-                    match bbs.deliver(id).map_err(store_error)? {
-                        DeliverResult::Delivered(id) => {
-                            let _ = writeln!(out, "Message {id} delivered.");
-                        }
-                        DeliverResult::NotYours => {
-                            out.push_str("Not authorized to deliver this message.\n")
-                        }
-                        DeliverResult::NotTraffic => {
-                            let _ = writeln!(out, "Message {id} is not traffic.");
-                        }
+                })
+            }),
+            Self::Delivered { which } => each_chosen(bbs, &which, |bbs, id| {
+                Ok(match bbs.deliver(id).map_err(store_error)? {
+                    DeliverResult::Delivered(id) => format!("Message {id} delivered.\n"),
+                    DeliverResult::NotYours => {
+                        "Not authorized to deliver this message.\n".to_owned()
                     }
-                }
-                Evaluated::text(out)
-            }
+                    DeliverResult::NotTraffic => format!("Message {id} is not traffic.\n"),
+                })
+            }),
             Self::List { which } => {
                 let headers = bbs.list(&which).map_err(store_error)?;
                 Ok(Evaluated::value(Value::MsgList(Selection::Listed(headers))))
@@ -493,64 +508,20 @@ impl BbsCommands {
                     Taken::NotYours => Evaluated::text("That message is not yours.\n".to_owned()),
                 }
             }
-            Self::Copy { which, to } => {
-                let ids = chosen(bbs, &which)?;
-                if ids.is_empty() {
-                    return Evaluated::text("No messages.\n".to_owned());
-                }
-                let mut out = String::new();
-                for id in ids {
-                    let said = match bbs.copy_to(id, &to) {
-                        Ok(Taken::Got(sent)) => format::format_send_result(&sent),
-                        Ok(Taken::NotFound) => "No such message.\n".to_owned(),
-                        Ok(Taken::NotYours) => "That message is not yours.\n".to_owned(),
-                        Err(e) => {
-                            log::error!("BBS copy: {e}");
-                            "System error, please try again.\n".to_owned()
-                        }
-                    };
-                    out.push_str(&said);
-                }
-                Evaluated::text(out)
-            }
-            Self::Info(lookup) => {
-                use crate::store::Query;
-                let by = |query: Query| bbs.known_by(&query).map_err(store_error);
-                let (found, nobody) = match lookup {
-                    Lookup::Nobody => return Evaluated::text("Who?\n".to_owned()),
-                    Lookup::Operator(operator) => (
-                        bbs.known(&operator)
-                            .map_err(store_error)?
-                            .map_or_else(Vec::new, |one| vec![one]),
-                        "Nobody here by that name",
-                    ),
-                    Lookup::At(bbs_call) => {
-                        (by(Query::HomeBbs(bbs_call))?, "Nobody here whose home BBS is that")
+            Self::Copy { which, to } => each_chosen(bbs, &which, |bbs, id| {
+                Ok(match bbs.copy_to(id, &to) {
+                    Ok(Taken::Got(sent)) => format::format_send_result(&sent),
+                    Ok(Taken::NotFound) => "No such message.\n".to_owned(),
+                    Ok(Taken::NotYours) => "That message is not yours.\n".to_owned(),
+                    Err(e) => {
+                        log::error!("BBS copy: {e}");
+                        "System error, please try again.\n".to_owned()
                     }
-                    Lookup::Zip(zip) => (by(Query::Zip(zip))?, "Nobody here in that postal code"),
-                    Lookup::Home(area) => (by(Query::Area(area))?, "Nobody here in that area"),
-                };
-                if found.is_empty() {
-                    return Evaluated::text(if bbs.white_pages_enabled() {
-                        format!("{nobody}.\n")
-                    } else {
-                        format!("{nobody}, and the White Pages is not enabled.\n")
-                    });
-                }
-                Evaluated::text(format::format_known(&found))
-            }
+                })
+            }),
+            Self::Info(lookup) => look_up(bbs, lookup),
             Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
-            Self::Date { days } => {
-                let date =
-                    jiff::Zoned::now().date().checked_add(jiff::Span::new().days(days)).map_err(
-                        |e| Diagnostic::Malformed { verb: "DATE".to_owned(), what: e.to_string() },
-                    )?;
-                Ok(Evaluated::value(Value::Date(DateSpec {
-                    year: Some(date.year()),
-                    month: date.month() as u8,
-                    day: date.day() as u8,
-                })))
-            }
+            Self::Date { days } => today_plus(days),
             Self::Node => Ok(Evaluated::then(Control::Transition(Next::Node))),
             Self::Chat => Ok(Evaluated::then(Control::Transition(Next::Chat))),
             Self::Version => Evaluated::text(crate::apps::commands::cmd_version()),
