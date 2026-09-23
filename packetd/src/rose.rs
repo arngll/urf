@@ -170,12 +170,8 @@ impl Serving<CallKey> for Rose {
         self.calls.get_mut(&key).map(|s| &mut s.session)
     }
 
-    fn waiting(&self) -> Vec<CallKey> {
-        self.calls
-            .iter()
-            .filter(|(_, s)| s.session.waiting())
-            .map(|(key, _)| *key)
-            .collect()
+    fn served_all(&self) -> impl Iterator<Item = (CallKey, &served::Served)> {
+        self.calls.iter().map(|(key, s)| (*key, &s.session))
     }
 
     fn room(&mut self, key: CallKey, has_room: bool) {
@@ -240,12 +236,12 @@ impl Rose {
             self.poll_links();
             self.flush_all();
             self.deliver_pending();
-            let requests: Vec<(CallKey, crossbeam_channel::Receiver<Request>)> = self
-                .calls
-                .iter()
-                .filter(|(key, s)| s.call.queued() < CALL_QUEUE && !self.pressed(key.0))
-                .map(|(key, s)| (*key, s.session.attachment().requests().clone()))
-                .collect();
+            let requests = self.requests(|key| {
+                self.calls
+                    .get(&key)
+                    .is_some_and(|s| s.call.queued() < CALL_QUEUE)
+                    && !self.pressed(key.0)
+            });
             let now = Instant::now();
             let timeout = self
                 .timers

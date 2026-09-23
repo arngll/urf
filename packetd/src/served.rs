@@ -224,8 +224,29 @@ pub(crate) trait Serving<K: Copy> {
     /// What is served on `key`, while anything is.
     fn served_mut(&mut self, key: K) -> Option<&mut Served>;
 
+    /// Everything served, by key.
+    fn served_all(&self) -> impl Iterator<Item = (K, &Served)>;
+
     /// The keys with something kept for their session.
-    fn waiting(&self) -> Vec<K>;
+    fn waiting(&self) -> Vec<K> {
+        self.served_all()
+            .filter(|(_, served)| served.waiting())
+            .map(|(key, _)| key)
+            .collect()
+    }
+
+    /// The requests of every served session `admitted` says to hear
+    /// from: what a driver's loop waits on beside its tap and its
+    /// commands.
+    fn requests(
+        &self,
+        admitted: impl Fn(K) -> bool,
+    ) -> Vec<(K, crossbeam_channel::Receiver<Request>)> {
+        self.served_all()
+            .filter(|(key, _)| admitted(*key))
+            .map(|(key, served)| (key, served.attachment().requests().clone()))
+            .collect()
+    }
 
     /// Tell the circuit at `key` whether its session has room.
     fn room(&mut self, key: K, has_room: bool);

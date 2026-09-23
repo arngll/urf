@@ -276,12 +276,8 @@ impl Serving<CircuitId> for Router {
         self.served.get_mut(&id)
     }
 
-    fn waiting(&self) -> Vec<CircuitId> {
-        self.served
-            .iter()
-            .filter(|(_, s)| s.waiting())
-            .map(|(id, _)| *id)
-            .collect()
+    fn served_all(&self) -> impl Iterator<Item = (CircuitId, &Served)> {
+        self.served.iter().map(|(id, served)| (*id, served))
     }
 
     fn room(&mut self, id: CircuitId, has_room: bool) {
@@ -447,16 +443,11 @@ impl Router {
             // What is waited on: the tap, the commands, and every
             // served circuit's requests while its window has room for
             // them.  The links' readers and the NODES heard are polled.
-            let requests: Vec<(CircuitId, crossbeam_channel::Receiver<Request>)> = self
-                .served
-                .iter()
-                .filter(|(id, _)| {
-                    self.circuits
-                        .get(**id)
-                        .is_some_and(|c| c.queued() < CIRCUIT_QUEUE)
-                })
-                .map(|(id, s)| (*id, s.attachment().requests().clone()))
-                .collect();
+            let requests = self.requests(|id| {
+                self.circuits
+                    .get(id)
+                    .is_some_and(|c| c.queued() < CIRCUIT_QUEUE)
+            });
             let now = Instant::now();
             let probes = self
                 .links
