@@ -67,7 +67,7 @@ impl Handle {
 
     /// Load the newest `keep` entries for a specific port, most recently
     /// heard first.
-    pub fn entries_for_port(&self, port: &str) -> Result<Vec<mheard::Entry>, StoreError> {
+    pub(crate) fn entries_for_port(&self, port: &str) -> Result<Vec<mheard::Entry>, StoreError> {
         let port = port.to_owned();
         let keep = self.keep;
         self.db.call(move |conn| do_entries_for_port(conn, &port, keep))
