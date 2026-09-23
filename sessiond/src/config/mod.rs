@@ -86,11 +86,6 @@ impl Invocation {
     }
 }
 
-/// Parse a KDL config string into a [`ParsedConfig`].
-///
-/// Parses KDL directly without a `serde_json::Value` intermediary.
-/// Call [`ParsedConfig::finalize`] to inject runtime-derived paths
-/// and produce the immutable [`station::Config`].
 #[cfg(test)]
 pub(crate) fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError> {
     parse_kdl_station_config_for(input, schema::Owner::Either)
@@ -138,14 +133,14 @@ pub fn parse_kdl_ttylinkd_config(
 
 /// A parsed but not yet finalized station configuration.
 ///
-/// Produced by [`parse_kdl_station_config`].  Call [`finalize`](Self::finalize)
-/// with the config file path to inject `config_file_path`, derive `data_dir`,
-/// and propagate it to port configs — then get back a `Box<station::Config>`.
+/// Produced by [`parse_kdl_station_config_for`].  Call [`finalize`](Self::finalize)
+/// with the config file path to inject `config_file_path` and derive
+/// `data_dir`, then get back a `Box<station::Config>`.
 pub(crate) struct ParsedConfig(station::Config);
 
 impl ParsedConfig {
     /// Finalize the config: inject the config file path, derive `data_dir`
-    /// from it, propagate to port configs, and return an immutable boxed config.
+    /// from it, and return an immutable boxed config.
     pub(crate) fn finalize(mut self, config_path: &std::path::Path) -> Box<station::Config> {
         let abs = config_path.canonicalize().unwrap_or_else(|_| config_path.to_path_buf());
         self.0.storage.config_file_path = Some(abs.clone());
