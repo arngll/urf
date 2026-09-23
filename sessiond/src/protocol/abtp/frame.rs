@@ -280,7 +280,9 @@ impl Frame {
         let mut buf = Vec::with_capacity(total_len);
 
         // Header
-        buf.extend_from_slice(&self.header.bytes(payload_len as u16));
+        buf.extend_from_slice(&self.header.bytes(
+            u16::try_from(payload_len).expect("a frame payload is at most MAX_PAYLOAD_LEN bytes"),
+        ));
 
         // Payload
         buf.extend_from_slice(&self.payload);

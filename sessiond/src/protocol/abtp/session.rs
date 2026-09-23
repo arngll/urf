@@ -79,7 +79,7 @@ impl Transfer {
         buf.push(u8::from(self.compressed));
         buf.extend_from_slice(&self.crc32.to_le_bytes());
         buf.extend_from_slice(&self.total_size.to_le_bytes());
-        buf.extend_from_slice(&(name_len as u16).to_le_bytes());
+        buf.extend_from_slice(&u16::try_from(name_len).unwrap_or(u16::MAX).to_le_bytes());
         buf.extend_from_slice(&name_bytes[..name_len]);
         buf
     }

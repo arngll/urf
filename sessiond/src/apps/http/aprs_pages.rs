@@ -73,7 +73,7 @@ pub(crate) fn page_aprs_station(station: &Station, now: u64, node_id: &str) -> M
 }
 
 /// Icon cell size in the APRS symbol icon sheet (pixels).
-const ICON_SIZE: u32 = 21;
+const ICON_SIZE: i32 = 21;
 
 /// Compute CSS `background-position` offsets for an APRS symbol icon.
 ///
@@ -81,12 +81,12 @@ const ICON_SIZE: u32 = 21;
 /// table (`/`) occupies rows 0-5, the alternate table (`\`) occupies
 /// rows 6-11.
 pub(crate) fn icon_css_position(table: char, code: char) -> (i32, i32) {
-    let code_offset = (code as u32).saturating_sub(0x20);
+    let code_offset = i32::try_from(u32::from(code).saturating_sub(0x20)).unwrap_or(0);
     let col = code_offset % 16;
     let row = code_offset / 16;
     let table_offset = if table == '\\' { 6 } else { 0 };
-    let x = -(col as i32 * ICON_SIZE as i32);
-    let y = -((row as i32 + table_offset) * ICON_SIZE as i32);
+    let x = -(col * ICON_SIZE);
+    let y = -((row + table_offset) * ICON_SIZE);
     (x, y)
 }
 

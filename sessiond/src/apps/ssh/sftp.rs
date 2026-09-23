@@ -77,7 +77,7 @@ impl SftpSession {
     }
 
     fn file_attrs(size: u64, created: jiff::Timestamp) -> FileAttributes {
-        let mtime = created.as_second() as u32;
+        let mtime = u32::try_from(created.as_second()).unwrap_or(0);
         FileAttributes {
             size: Some(size),
             uid: Some(0),
@@ -327,7 +327,7 @@ impl russh_sftp::server::Handler for SftpSession {
         let state = self.handles.get(&handle).ok_or(StatusCode::Failure)?;
         match state {
             OpenHandle::File { data } => {
-                let start = offset as usize;
+                let start = usize::try_from(offset).unwrap_or(usize::MAX);
                 if start >= data.len() {
                     return Err(StatusCode::Eof);
                 }

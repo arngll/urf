@@ -113,7 +113,7 @@ impl Block {
     /// Serialize this block to wire format (header + MD5 placeholder + payload).
     pub(crate) fn encode(&self) -> Vec<u8> {
         let crc = crc16_thp(&self.payload);
-        let len = self.payload.len() as u16;
+        let len = u16::try_from(self.payload.len()).expect("a block payload fits its u16 length");
 
         let mut out = Vec::with_capacity(WIRE_HEADER_SIZE + self.payload.len());
 

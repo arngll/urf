@@ -60,7 +60,7 @@ pub(crate) enum Response {
     /// List active groups.
     ListActive,
     /// Fetch new articles since a date (NEWNEWS command).
-    FetchNewNews { wildmat: String, since_unix: u64 },
+    FetchNewNews { wildmat: String, since_unix: i64 },
     /// Close the connection.
     Close,
 }
@@ -378,7 +378,7 @@ fn format_nntp_date(at: Timestamp) -> String {
 /// The `date_str` is combined from the two args: "YYMMDD" or "YYYYMMDD"
 /// and `time_str` is "HHMMSS". Actually NEWNEWS puts wildmat as arg1 and
 /// "date time" as arg2, so we need to handle the combined string.
-fn parse_nntp_datetime(date_str: &str, time_str: &str) -> Option<u64> {
+fn parse_nntp_datetime(date_str: &str, time_str: &str) -> Option<i64> {
     let digits = |n: usize| take_while::<_, _, ContextError>(n..=n, |c: char| c.is_ascii_digit());
     let mut input = date_str;
     let (year, month, day) = alt((
@@ -409,7 +409,7 @@ fn parse_nntp_datetime(date_str: &str, time_str: &str) -> Option<u64> {
         .at(hours, minutes, seconds, 0)
         .to_zoned(jiff::tz::TimeZone::UTC)
         .ok()?;
-    Some(dt.timestamp().as_second() as u64)
+    Some(dt.timestamp().as_second())
 }
 
 #[cfg(test)]
@@ -643,13 +643,13 @@ mod tests {
         assert_eq!(format_nntp_date(Timestamp::UNIX_EPOCH), "19700101000000");
     }
 
-    fn ymd_hms_to_unix(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> u64 {
+    fn ymd_hms_to_unix(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> i64 {
         jiff::civil::date(y as i16, mo as i8, d as i8)
             .at(h as i8, mi as i8, s as i8, 0)
             .to_zoned(jiff::tz::TimeZone::UTC)
             .unwrap()
             .timestamp()
-            .as_second() as u64
+            .as_second()
     }
 
     #[test]

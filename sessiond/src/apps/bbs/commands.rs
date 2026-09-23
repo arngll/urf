@@ -327,8 +327,7 @@ fn date(bound: &Invocation<'_>, name: &str) -> Result<jiff::civil::Date, Diagnos
         return Err(bad(bound.required(name)?.to_string()));
     };
     let year = year.map_or_else(|| jiff::Zoned::now().year(), |y| y);
-    jiff::civil::Date::new(year, *month as i8, *day as i8)
-        .map_err(|_| bad(format!("{:02}{:02}", month, day)))
+    jiff::civil::Date::new(year, *month, *day).map_err(|_| bad(format!("{:02}{:02}", month, day)))
 }
 
 /// The status a letter names; the definition restricts the letters.
@@ -442,8 +441,8 @@ fn today_plus(days: i64) -> Result<Evaluated, Diagnostic> {
         .map_err(|e| Diagnostic::Malformed { verb: "DATE".to_owned(), what: e.to_string() })?;
     Ok(Evaluated::value(Value::Date(DateSpec {
         year: Some(date.year()),
-        month: date.month() as u8,
-        day: date.day() as u8,
+        month: date.month(),
+        day: date.day(),
     })))
 }
 

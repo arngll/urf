@@ -110,7 +110,7 @@ pub fn encode(title: &str, body: &[u8], offset: usize) -> Result<Vec<u8>, Transf
     // header_len = strlen(title) + 8 (title bytes + NUL + 7 offset bytes)
     out.push(MARKER_HEADER);
     let header_len = title_bytes.len() + 8; // title + NUL + "%06d" (6 digits + NUL = 7 bytes)
-    out.push(header_len as u8);
+    out.push(u8::try_from(header_len).map_err(|_| TransferError::TitleTooLong)?);
     out.extend_from_slice(title_bytes);
     out.push(0x00); // NUL terminator for title
     // 7-byte ASCII offset: sprintf("%06d", offset) + NUL
@@ -126,11 +126,7 @@ pub fn encode(title: &str, body: &[u8], offset: usize) -> Result<Vec<u8>, Transf
         let len = chunk.len();
         out.push(MARKER_DATA);
         // Length byte: 0 means 256
-        if len == 256 {
-            out.push(0);
-        } else {
-            out.push(len as u8);
-        }
+        out.push(u8::try_from(len).unwrap_or(0));
         out.extend_from_slice(chunk);
         // Accumulate into session-wide checksum
         for &b in chunk {

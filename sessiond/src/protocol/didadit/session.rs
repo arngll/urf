@@ -180,7 +180,7 @@ impl DidaditSession {
         if self.state != State::Transferring && self.state != State::AwaitFinAck {
             return;
         }
-        let data_block = block::encode_data(offset as u32, data);
+        let data_block = block::encode_data(u32::try_from(offset).unwrap_or(u32::MAX), data);
         self.send_block(&data_block);
         self.next_send_offset = offset + data.len() as u64;
     }
@@ -385,8 +385,9 @@ impl DidaditSession {
                                 .push(Action::TransferComplete { filename, md5: md5_digest });
                         }
                     } else {
-                        let missing_start = self.bytes_received as u32;
-                        let missing_len = (file_size - self.bytes_received) as u32;
+                        let missing_start = u32::try_from(self.bytes_received).unwrap_or(u32::MAX);
+                        let missing_len =
+                            u32::try_from(file_size - self.bytes_received).unwrap_or(u32::MAX);
                         self.pending_retransmits.push((missing_start, missing_len));
                         let req = block::encode_req(&std::mem::take(&mut self.pending_retransmits));
                         self.send_block(&req);
@@ -433,7 +434,8 @@ impl DidaditSession {
         if let Some(ref info) = self.info {
             let remaining = info.file_size.saturating_sub(self.next_send_offset);
             if remaining > 0 {
-                let length = remaining.min(u64::from(self.block_size)) as u32;
+                let length =
+                    u32::try_from(remaining.min(u64::from(self.block_size))).unwrap_or(u32::MAX);
                 self.actions.push(Action::NeedData { offset: self.next_send_offset, length });
             }
         }

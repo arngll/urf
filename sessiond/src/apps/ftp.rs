@@ -131,10 +131,9 @@ impl Meta {
     }
 
     fn file(size: u64, created: jiff::Timestamp) -> Self {
-        let secs = created.as_second();
-        let nanos = created.subsec_nanosecond();
-        let duration = std::time::Duration::new(secs as u64, nanos as u32);
-        Self { is_dir: false, size, modified: std::time::UNIX_EPOCH + duration }
+        let modified = std::time::Duration::try_from(created.as_duration())
+            .map_or(std::time::UNIX_EPOCH, |since| std::time::UNIX_EPOCH + since);
+        Self { is_dir: false, size, modified }
     }
 }
 
@@ -445,7 +444,7 @@ impl StorageBackend<User> for Storage {
 
         let rendered = crate::mail::rfc822::render(&hdr, &body, &self.node_id);
         let bytes = rendered.into_bytes();
-        let start = start_pos as usize;
+        let start = usize::try_from(start_pos).unwrap_or(usize::MAX);
         let slice = if start < bytes.len() { &bytes[start..] } else { &[] };
         Ok(Box::new(io::Cursor::new(slice.to_vec())))
     }

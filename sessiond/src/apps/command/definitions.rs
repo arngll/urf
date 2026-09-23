@@ -39,8 +39,8 @@ pub(crate) enum ValueType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DateSpec {
     pub year: Option<i16>,
-    pub month: u8,
-    pub day: u8,
+    pub month: i8,
+    pub day: i8,
 }
 
 /// A value taken from the line, typed by its definition.
@@ -454,9 +454,9 @@ fn date(text: &str) -> Option<DateSpec> {
         8 => (Some(text[..4].parse::<i16>().ok()?), &text[4..]),
         _ => return None,
     };
-    let month: u8 = rest[..2].parse().ok()?;
-    let day: u8 = rest[2..].parse().ok()?;
-    jiff::civil::Date::new(year.unwrap_or(2000), month as i8, day as i8).ok()?;
+    let month: i8 = rest[..2].parse().ok()?;
+    let day: i8 = rest[2..].parse().ok()?;
+    jiff::civil::Date::new(year.unwrap_or(2000), month, day).ok()?;
     Some(DateSpec { year, month, day })
 }
 
@@ -670,8 +670,16 @@ impl Command {
             "param" => {
                 let pname = string_arg(node, "a param")?;
                 let ty = type_prop(node, &self.name, &format!("parameter {pname}"))?;
-                let min = node.get("min").and_then(KdlValue::as_integer).map_or(1, |n| n as usize);
-                let max = node.get("max").and_then(KdlValue::as_integer).map_or(1, |n| n as usize);
+                let min = node
+                    .get("min")
+                    .and_then(KdlValue::as_integer)
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(1);
+                let max = node
+                    .get("max")
+                    .and_then(KdlValue::as_integer)
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(1);
                 if min > max {
                     return Err(Error::Command(format!(
                         "command {}: parameter {pname} has min {min} above max {max}",

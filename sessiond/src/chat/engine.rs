@@ -218,7 +218,7 @@ impl Engine {
             .iter()
             .enumerate()
             .map(|(i, _)| Link {
-                id: LinkId(i as u32),
+                id: LinkId(u32::try_from(i).expect("a configured link index fits a u32")),
                 config_index: i,
                 life: Life::idle().connecting(),
                 last_heard: Instant::now(),

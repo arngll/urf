@@ -68,7 +68,9 @@ impl Caller {
             .process_challenge(salt, b_pub)
             .map_err(|e| Error::Malformed(e.to_string()))?;
         let mut out = vec![PROOF];
-        out.extend_from_slice(&(a_pub.len() as u16).to_be_bytes());
+        out.extend_from_slice(
+            &u16::try_from(a_pub.len()).expect("an SRP ephemeral fits a u16 length").to_be_bytes(),
+        );
         out.extend_from_slice(&a_pub);
         out.extend_from_slice(&proof);
         Ok((out, Proving { proved }))
@@ -132,7 +134,8 @@ impl Hello {
     }
 
     pub(crate) fn challenge(self, salt: &[u8], b_pub: &[u8]) -> Vec<u8> {
-        let mut frame = vec![CHALLENGE, salt.len() as u8];
+        let mut frame =
+            vec![CHALLENGE, u8::try_from(salt.len()).expect("an SRP salt fits a u8 length")];
         frame.extend_from_slice(salt);
         frame.extend_from_slice(b_pub);
         frame

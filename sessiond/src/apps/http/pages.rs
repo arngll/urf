@@ -101,7 +101,7 @@ pub(crate) fn page_mheard(call: &str, all: &[mheard::Entry], now: Timestamp) -> 
                 tr { td colspan="8" { "(none)" } }
             } @else {
                 @for entry in all {
-                    @let secs = (now.as_second() - entry.last_heard.as_second()).max(0) as u64;
+                    @let secs = u64::try_from(now.as_second() - entry.last_heard.as_second()).unwrap_or(0);
                     @let hrs = secs / 3600;
                     @let mins = (secs % 3600) / 60;
                     @let s = secs % 60;

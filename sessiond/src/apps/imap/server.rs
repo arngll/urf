@@ -234,7 +234,7 @@ impl Connection<'_> {
                 return;
             }
         };
-        let count = msgs.len() as u32;
+        let count = u32::try_from(msgs.len()).unwrap_or(u32::MAX);
         let uid_next = session::uid_next(&msgs);
         let unseen = session::first_unseen(&msgs);
         self.session.select(name, msgs);
@@ -383,7 +383,7 @@ impl Connection<'_> {
                 return;
             }
         };
-        let count = msgs.len() as u32;
+        let count = u32::try_from(msgs.len()).unwrap_or(u32::MAX);
         let uid_next = session::uid_next(&msgs);
         let unseen = session::unseen(&msgs);
         let items: Vec<StatusDataItem> = item_names
@@ -555,9 +555,10 @@ fn build_fetch_response(
                 result.push(build_internal_date(msg));
             }
             FetchItem::Rfc822Size => {
-                let size = body.map_or(msg.header.body_length as u32, |b| {
-                    rfc822::render(&msg.header, b, node_id).len() as u32
+                let size = body.map_or(msg.header.body_length, |b| {
+                    rfc822::render(&msg.header, b, node_id).len()
                 });
+                let size = u32::try_from(size).unwrap_or(u32::MAX);
                 result.push(MessageDataItem::Rfc822Size(size));
             }
             FetchItem::Rfc822 | FetchItem::Body => {

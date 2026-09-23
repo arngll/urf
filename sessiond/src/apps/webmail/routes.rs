@@ -333,7 +333,11 @@ async fn handle_list(
             .collect();
 
         let total_count = visible.len();
-        let total_pages = if total_count == 0 { 1 } else { total_count.div_ceil(PAGE_SIZE) as u32 };
+        let total_pages = if total_count == 0 {
+            1
+        } else {
+            u32::try_from(total_count.div_ceil(PAGE_SIZE)).unwrap_or(u32::MAX)
+        };
         let page = page.min(total_pages);
         let skip = ((page - 1) as usize) * PAGE_SIZE;
 
