@@ -68,8 +68,8 @@ pub enum ParseError {
     #[error("SSID is not a valid integer")]
     SsidNotANumber,
     /// The SSID value was out of range.
-    #[error("SSID {0} out of range (0–15)")]
-    SsidOutOfRange(u8),
+    #[error(transparent)]
+    SsidOutOfRange(#[from] SsidError),
 }
 
 /// The logical identity of an amateur radio station: callsign plus SSID.
@@ -135,8 +135,7 @@ pub(crate) fn id(input: &mut &str) -> Result<Id, ParseError> {
         return Err(ParseError::SsidNotANumber);
     }
     let n: u8 = digits.parse().map_err(|_| ParseError::SsidNotANumber)?;
-    let ssid =
-        Ssid::try_from(n).map_err(|SsidError::OutOfRange(v)| ParseError::SsidOutOfRange(v))?;
+    let ssid = Ssid::try_from(n)?;
     Ok(Id { call, ssid })
 }
 
@@ -618,7 +617,10 @@ mod tests {
 
     #[test]
     fn an_id_says_what_is_wrong_with_it() {
-        assert_eq!(Id::try_from("NJ7P-16"), Err(ParseError::SsidOutOfRange(16)));
+        assert_eq!(
+            Id::try_from("NJ7P-16"),
+            Err(ParseError::SsidOutOfRange(SsidError::OutOfRange(16)))
+        );
         assert_eq!(Id::try_from("NJ7P-x"), Err(ParseError::SsidNotANumber));
         assert_eq!(Id::try_from("NJ7P-"), Err(ParseError::SsidNotANumber));
         assert_eq!(Id::try_from("NJ7P-1x"), Err(ParseError::SsidNotANumber));
