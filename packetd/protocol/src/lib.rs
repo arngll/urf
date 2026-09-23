@@ -9,6 +9,7 @@ pub use callsign::Callsign;
 
 pub mod station;
 pub mod timers;
+pub(crate) mod wire;
 
 pub mod arngll;
 pub mod ax25;

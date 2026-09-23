@@ -13,7 +13,12 @@ use std::fmt;
 use bit_field::BitField;
 use bitfield_struct::bitfield;
 
+use winnow::error::{FromExternalError, ParserError};
+use winnow::prelude::*;
+use winnow::{ascii, binary};
+
 use crate::callsign::{self, Callsign};
+use crate::wire::{self, Input};
 
 // ---------------------------------------------------------------------------
 // Ssid
@@ -100,22 +105,46 @@ impl From<Callsign> for Id {
     }
 }
 
+impl<'a> ParserError<&'a str> for ParseError {
+    type Inner = Self;
+
+    /// Reached only where the digits of an SSID are wanted, after the
+    /// hyphen, and there are none.
+    fn from_input(_: &&'a str) -> Self {
+        Self::SsidNotANumber
+    }
+
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
+    }
+}
+
+/// The text `CALL` or `CALL-N`, whole: an SSID of 0 to 15 after the
+/// hyphen, or none.
+pub(crate) fn id(input: &mut &str) -> Result<Id, ParseError> {
+    let call = callsign::callsign(input)?;
+    let Some(rest) = input.strip_prefix('-') else {
+        return match input.chars().next() {
+            None => Ok(Id::from(call)),
+            Some(c) => Err(callsign::Error::InvalidChar(c).into()),
+        };
+    };
+    *input = rest;
+    let digits: &str = ascii::digit1::<_, ParseError>.parse_next(input)?;
+    if !input.is_empty() {
+        return Err(ParseError::SsidNotANumber);
+    }
+    let n: u8 = digits.parse().map_err(|_| ParseError::SsidNotANumber)?;
+    let ssid =
+        Ssid::try_from(n).map_err(|SsidError::OutOfRange(v)| ParseError::SsidOutOfRange(v))?;
+    Ok(Id { call, ssid })
+}
+
 impl TryFrom<&str> for Id {
     type Error = ParseError;
 
     fn try_from(s: &str) -> Result<Self, Self::Error> {
-        let (call_str, ssid) = match s.rfind('-') {
-            Some(pos) => {
-                let ssid_str = &s[pos + 1..];
-                let n: u8 = ssid_str.parse().map_err(|_| ParseError::SsidNotANumber)?;
-                let ssid = Ssid::try_from(n)
-                    .map_err(|SsidError::OutOfRange(v)| ParseError::SsidOutOfRange(v))?;
-                (&s[..pos], ssid)
-            }
-            None => (s, Ssid(0)),
-        };
-        let call = Callsign::try_from(call_str)?;
-        Ok(Id { call, ssid })
+        id(&mut { s })
     }
 }
 
@@ -133,28 +162,37 @@ impl fmt::Display for Id {
 // Shared shifted-ASCII decode
 // ---------------------------------------------------------------------------
 
-/// Decode 6 shifted-ASCII bytes into a Callsign + extract the SSID nibble
-/// from byte 7.  Shared by `WireId::decode` (AX.25) and
-/// `netrom::NodeAddress::parse` (NET/ROM).
-///
-/// Returns `(Callsign, SsidByte)`.
-pub(crate) fn decode_shifted_ascii(bytes: &[u8; 7]) -> Result<(Callsign, SsidByte), DecodeError> {
-    let mut call_bytes = [0u8; 6];
-    for (i, &b) in bytes[..6].iter().enumerate() {
-        let ch = b.get_bits(1..8);
+/// A 7-byte address subfield off the wire: six shifted-ASCII
+/// characters, space padded, and the SSID byte.  What AX.25's
+/// `WireId` and NET/ROM's node address both read; each says shortness
+/// its own way, through `E`, and gets what is wrong with the subfield
+/// as a [`DecodeError`].
+pub(crate) fn subfield<'a, E: wire::Error<'a, DecodeError>>(
+    input: &mut Input<'a>,
+) -> Result<(Callsign, SsidByte), E> {
+    let start = wire::at(input);
+    let mut call = [0u8; 6];
+    for slot in &mut call {
+        let byte_index = wire::at(input) - start;
+        let raw = binary::u8.parse_next(input)?;
+        let ch = raw.get_bits(1..8);
         if !matches!(ch, b'A'..=b'Z' | b'0'..=b'9' | b' ') {
-            return Err(DecodeError::InvalidChar {
-                byte_index: i,
-                raw: b,
-            });
+            let error = DecodeError::InvalidChar { byte_index, raw };
+            return Err(E::from_external_error(input, error));
         }
-        call_bytes[i] = if ch == b' ' { 0 } else { ch };
+        *slot = if ch == b' ' { 0 } else { ch };
     }
-    let sig_len = call_bytes.iter().position(|&b| b == 0).unwrap_or(6);
-    if sig_len == 0 {
-        return Err(DecodeError::Callsign(callsign::Error::Empty));
+    let ssid = binary::u8.map(SsidByte::from_bits).parse_next(input)?;
+    if call[0] == 0 {
+        let error = DecodeError::Callsign(callsign::Error::Empty);
+        return Err(E::from_external_error(input, error));
     }
-    Ok((Callsign(call_bytes), SsidByte::from_bits(bytes[6])))
+    Ok((Callsign(call), ssid))
+}
+
+/// Seven bytes as a subfield: the callsign and the SSID byte.
+pub(crate) fn decode_shifted_ascii(bytes: &[u8; 7]) -> Result<(Callsign, SsidByte), DecodeError> {
+    subfield(&mut Input::new(bytes.as_slice()))
 }
 
 // ---------------------------------------------------------------------------
@@ -176,6 +214,29 @@ pub enum DecodeError {
     /// The callsign portion was not valid.
     #[error("invalid callsign in wire bytes: {0}")]
     Callsign(#[from] callsign::Error),
+    /// Fewer than seven bytes, where a subfield is parsed on its own.
+    #[error("address subfield shorter than seven bytes")]
+    TooShort,
+}
+
+impl<'a> ParserError<Input<'a>> for DecodeError {
+    type Inner = Self;
+
+    /// Reached only when a byte of the subfield is wanted and none is
+    /// left.
+    fn from_input(_: &Input<'a>) -> Self {
+        Self::TooShort
+    }
+
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
+    }
+}
+
+impl<'a> FromExternalError<Input<'a>, DecodeError> for DecodeError {
+    fn from_external_error(_: &Input<'a>, error: DecodeError) -> Self {
+        error
+    }
 }
 
 /// AX.25 SSID byte layout: `[C/H:1][reserved:2][SSID:4][extension:1]`.
@@ -220,14 +281,13 @@ impl WireId {
         }
     }
 
-    /// Parse 7 bytes into a `WireId`.
-    ///
-    /// Returns `(WireId, extension_bit)`.  The extension bit (bit 0 of byte 6)
-    /// is NOT stored in `WireId`; the frame-level parser uses it to determine
-    /// whether more address subfields follow.
-    pub(crate) fn decode(bytes: &[u8; 7]) -> Result<(Self, bool), DecodeError> {
-        let (call, sb) = decode_shifted_ascii(bytes)?;
-
+    /// The subfield off the wire, and its extension bit, which is not
+    /// stored: the frame's parser reads it to know whether another
+    /// subfield follows.
+    pub(crate) fn parser<'a, E: wire::Error<'a, DecodeError>>(
+        input: &mut Input<'a>,
+    ) -> Result<(Self, bool), E> {
+        let (call, sb) = subfield(input)?;
         Ok((
             WireId {
                 id: Id {
@@ -239,6 +299,11 @@ impl WireId {
             },
             sb.extension(),
         ))
+    }
+
+    /// Seven bytes as a subfield and its extension bit.
+    pub(crate) fn decode(bytes: &[u8; 7]) -> Result<(Self, bool), DecodeError> {
+        Self::parser(&mut Input::new(bytes.as_slice()))
     }
 
     /// Encode to 7 bytes.  The caller provides the extension bit (bit 0 of byte 6).
@@ -523,5 +588,67 @@ mod tests {
         let mut wire_byte: u8 = 0;
         wire_byte.set_bits(1..8, b'N');
         assert_eq!(wire_byte, 0x9C);
+    }
+
+    // --- the parsers say where and why ---
+
+    #[test]
+    fn a_subfield_is_read_where_it_lies_and_names_a_bad_byte_by_its_place_in_the_subfield() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&DST_BYTES);
+        bytes.extend_from_slice(&SRC_BYTES);
+        bytes[7 + 3] = 0x01;
+        let mut input = Input::new(bytes.as_slice());
+        let (dst, extension) = WireId::parser::<DecodeError>(&mut input).unwrap();
+        assert_eq!((dst.id, extension), (Id::try_from("NJ7P").unwrap(), false));
+        assert_eq!(
+            WireId::parser::<DecodeError>(&mut input),
+            Err(DecodeError::InvalidChar {
+                byte_index: 3,
+                raw: 0x01
+            })
+        );
+    }
+
+    #[test]
+    fn a_subfield_short_of_seven_bytes_is_too_short_and_a_blank_one_has_no_callsign() {
+        assert_eq!(
+            WireId::parser::<DecodeError>(&mut Input::new(&DST_BYTES[..5])),
+            Err(DecodeError::TooShort)
+        );
+        let blank = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x60];
+        assert_eq!(
+            WireId::decode(&blank),
+            Err(DecodeError::Callsign(callsign::Error::Empty))
+        );
+    }
+
+    #[test]
+    fn an_id_says_what_is_wrong_with_it() {
+        assert_eq!(Id::try_from("NJ7P-16"), Err(ParseError::SsidOutOfRange(16)));
+        assert_eq!(Id::try_from("NJ7P-x"), Err(ParseError::SsidNotANumber));
+        assert_eq!(Id::try_from("NJ7P-"), Err(ParseError::SsidNotANumber));
+        assert_eq!(Id::try_from("NJ7P-1x"), Err(ParseError::SsidNotANumber));
+        assert_eq!(Id::try_from("NJ7P-999"), Err(ParseError::SsidNotANumber));
+        assert_eq!(
+            Id::try_from("nj7p"),
+            Err(ParseError::Callsign(callsign::Error::InvalidChar('n')))
+        );
+        assert_eq!(
+            Id::try_from("NJ7P x"),
+            Err(ParseError::Callsign(callsign::Error::InvalidChar(' ')))
+        );
+        assert_eq!(
+            Id::try_from(""),
+            Err(ParseError::Callsign(callsign::Error::Empty))
+        );
+        assert_eq!(
+            Id::try_from("NJ7PABC-1"),
+            Err(ParseError::Callsign(callsign::Error::TooLong))
+        );
+        assert_eq!(
+            Id::try_from("N7LEM0-15"),
+            Ok(Id::new(Callsign::try_from("N7LEM0").unwrap(), Ssid(15)))
+        );
     }
 }

@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT
+
+//! What every parser in this crate reads from, and how it fails.
+//!
+//! A wire parser is a function `fn(&mut Input<'_>) -> Result<T, E>`
+//! composed from winnow's primitives and combinators.  `Input` knows
+//! how far it has read, so a parser that must say where a frame
+//! stopped short, or how long it was, asks the stream ([`at`]) rather
+//! than being handed the length by its caller.
+//!
+//! Each module's error type implements winnow's `ParserError` itself:
+//! there is no `ErrMode`, no cut, and no backtracking, because a wire
+//! format is decided by the bytes read so far.  `from_input` is the
+//! only error winnow raises on its own, and a parser reaches it only
+//! when a consuming primitive runs out of bytes, so every impl maps it
+//! to that module's shortness variant and nothing else.  A primitive
+//! whose failure means something other than shortness (`literal`,
+//! `verify`, `one_of`, `eof` mid-input) is not used: the byte is read
+//! and checked in the open, and the error named there.
+//!
+//! A parser shared by modules with different error types (an address
+//! subfield, a node address) is generic over [`Error`], so shortness
+//! is the caller's and what the shared parser finds wrong arrives
+//! through `FromExternalError`.
+//!
+//! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
+
+use winnow::error::{FromExternalError, ParserError};
+use winnow::stream::{LocatingSlice, Location};
+
+/// The bytes a parser reads, knowing how far it has read.
+pub(crate) type Input<'a> = LocatingSlice<&'a [u8]>;
+
+/// An error a shared parser can report through: the caller's, which
+/// says shortness its own way and takes `External` for what the
+/// shared parser finds wrong.
+pub(crate) trait Error<'a, External>:
+    ParserError<Input<'a>> + FromExternalError<Input<'a>, External>
+{
+}
+
+impl<'a, External, E> Error<'a, External> for E where
+    E: ParserError<Input<'a>> + FromExternalError<Input<'a>, External>
+{
+}
+
+/// Where the next byte would be read: what a shortness error names
+/// when its module reports a position.
+pub(crate) fn at(input: &Input<'_>) -> usize {
+    input.current_token_start()
+}

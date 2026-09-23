@@ -7,6 +7,10 @@
 
 use std::fmt;
 
+use winnow::error::ParserError;
+use winnow::prelude::*;
+use winnow::token::take_while;
+
 /// Error returned when a string cannot be parsed as a callsign.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -40,24 +44,52 @@ impl Callsign {
     }
 }
 
+impl<'a> ParserError<&'a str> for Error {
+    type Inner = Self;
+
+    /// Reached where a callsign character is wanted and there is none:
+    /// nothing at all, or a character that is not one.
+    fn from_input(input: &&'a str) -> Self {
+        input
+            .chars()
+            .next()
+            .map_or(Error::Empty, Error::InvalidChar)
+    }
+
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
+    }
+}
+
+/// A callsign character: an uppercase letter or a digit.
+fn is_call_char(c: char) -> bool {
+    matches!(c, 'A'..='Z' | '0'..='9')
+}
+
+/// The callsign at the front of `input`: one to six characters,
+/// stopping before anything that is not one.  A seventh is too long.
+pub(crate) fn callsign(input: &mut &str) -> Result<Callsign, Error> {
+    let text = take_while(1..=6, is_call_char).parse_next(input)?;
+    if input.starts_with(is_call_char) {
+        return Err(Error::TooLong);
+    }
+    let mut bytes = [0u8; 6];
+    for (slot, byte) in bytes.iter_mut().zip(text.bytes()) {
+        *slot = byte;
+    }
+    Ok(Callsign(bytes))
+}
+
 impl TryFrom<&str> for Callsign {
     type Error = Error;
 
     fn try_from(s: &str) -> Result<Self, Self::Error> {
-        if s.is_empty() {
-            return Err(Error::Empty);
+        let mut input = s;
+        let call = callsign(&mut input)?;
+        match input.chars().next() {
+            None => Ok(call),
+            Some(c) => Err(Error::InvalidChar(c)),
         }
-        if s.len() > 6 {
-            return Err(Error::TooLong);
-        }
-        let mut bytes = [0u8; 6];
-        for (i, c) in s.chars().enumerate() {
-            if !matches!(c, 'A'..='Z' | '0'..='9') {
-                return Err(Error::InvalidChar(c));
-            }
-            bytes[i] = c as u8;
-        }
-        Ok(Callsign(bytes))
     }
 }
 
@@ -146,5 +178,24 @@ mod tests {
         let a = Callsign::try_from("NJ7P").unwrap();
         let b = Callsign::try_from("NJ7P").unwrap();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_callsign_says_what_is_wrong_with_it() {
+        assert_eq!(Callsign::try_from(""), Err(Error::Empty));
+        assert_eq!(Callsign::try_from("TOOLONG1"), Err(Error::TooLong));
+        assert_eq!(Callsign::try_from("lower"), Err(Error::InvalidChar('l')));
+        assert_eq!(Callsign::try_from("NJ7P-1"), Err(Error::InvalidChar('-')));
+        assert_eq!(Callsign::try_from("N7LEM0"), Ok(Callsign(*b"N7LEM0")));
+    }
+
+    #[test]
+    fn the_callsign_parser_stops_where_the_callsign_does() {
+        let mut input = "NJ7P-1";
+        assert_eq!(
+            callsign(&mut input),
+            Ok(Callsign::try_from("NJ7P").unwrap())
+        );
+        assert_eq!(input, "-1");
     }
 }

@@ -45,6 +45,7 @@ impl NodeAddress {
                 DecodeError::InvalidChar { byte_index, raw }
             }
             station::DecodeError::Callsign(_) => DecodeError::EmptyCallsign,
+            station::DecodeError::TooShort => DecodeError::TooShort,
         })?;
         Ok(NodeAddress {
             id: station::Id {
@@ -92,6 +93,9 @@ pub enum DecodeError {
     /// All-space callsign (empty).
     #[error("empty callsign in NET/ROM address")]
     EmptyCallsign,
+    /// Fewer than seven bytes, where an address is parsed on its own.
+    #[error("NET/ROM address shorter than seven bytes")]
+    TooShort,
 }
 
 // ---------------------------------------------------------------------------

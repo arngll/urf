@@ -1060,7 +1060,7 @@ checksum = "81a29e7b50079ff44549f68c0becb1c73d7f6de2a4ea952da77966daf3d4761e"
 dependencies = [
  "miette",
  "num",
- "winnow",
+ "winnow 0.6.24",
 ]
 
 [[package]]
@@ -1593,6 +1593,7 @@ dependencies = [
  "ocb3",
  "proptest",
  "thiserror",
+ "winnow 1.0.4",
 ]
 
 [[package]]
@@ -2784,6 +2785,15 @@ name = "winnow"
 version = "0.6.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8d71a593cc5c42ad7876e2c1fda56f314f3754c084128833e64f1345ff8a03a"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
+name = "winnow"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
 dependencies = [
  "memchr",
 ]
