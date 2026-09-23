@@ -71,7 +71,7 @@ mod tests {
             msg_type: message::Type::Bulletin,
             from: "N7LEM".into(),
             to: category.into(),
-            at: String::new(),
+            at: None,
             bid: None,
             subject: "Weather Report".into(),
             body_length: 120,

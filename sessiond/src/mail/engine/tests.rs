@@ -22,7 +22,7 @@ fn make_partner(call: &str, interval_secs: u64) -> ForwardRemoteConfig {
 
 fn make_header(id: message::Id, to: &str, at: &str, mt: message::Type) -> message::Header {
     let mut header = crate::test_util::header(id.0, mt, "N7LEM", to, "Test", Timestamp::UNIX_EPOCH);
-    header.at = at.into();
+    header.at = crate::types::message::At::new(at);
     header.body_length = 5;
     header
 }
@@ -40,7 +40,7 @@ fn delivery(
         msg_type,
         from: from.into(),
         to: to.into(),
-        at_bbs: at_bbs.into(),
+        at_bbs: crate::types::message::At::new(at_bbs),
         bid: crate::types::message::Bid::new(bid),
         subject: subject.into(),
         body: bytes::Bytes::copy_from_slice(body),
@@ -363,7 +363,7 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
             msg_type: message::Type::Bulletin,
             from: "VK2DOT".into(),
             to: "WX".into(),
-            at_bbs: "WW".into(),
+            at_bbs: crate::types::message::At::new("WW"),
             bid: crate::types::message::Bid::new(bid),
             size: 4,
         })
@@ -386,7 +386,7 @@ fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
             msg_type: message::Type::Bulletin,
             from: "VK2DOT".into(),
             to: "WX".into(),
-            at_bbs: "WW".into(),
+            at_bbs: crate::types::message::At::new("WW"),
             bid: crate::types::message::Bid::new(bid),
             size: 4,
         })
@@ -724,7 +724,7 @@ fn auto_generate_bid() {
         msg_type: message::Type::Personal,
         from: "N7LEM".into(),
         to: "VK2DOT".into(),
-        at: String::new(),
+        at: None,
         bid: None,
         subject: "Test".into(),
         body_length: 5,
@@ -777,7 +777,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
             msg_type: kind,
             from: from.to_owned(),
             to: "ALL".to_owned(),
-            at_bbs: "NOAM".to_owned(),
+            at_bbs: crate::types::message::At::new("NOAM"),
             bid: None,
             size,
         })

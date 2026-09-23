@@ -224,7 +224,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             msg_type: message::Type::Bulletin,
             from,
             to: category,
-            at_bbs: String::new(),
+            at_bbs: None,
             bid: Some(bid(self.node_id, jiff::Timestamp::now())),
             subject,
             body: bytes::Bytes::from(body),

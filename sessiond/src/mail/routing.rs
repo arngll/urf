@@ -138,9 +138,10 @@ impl Routes {
         profiles: Option<&profile::Handle>,
         history: Option<&dyn History>,
     ) -> Vec<station::Id> {
-        let area = Address::of_message(&msg.at, self.four_char_continents);
+        let area =
+            msg.at.as_deref().and_then(|at| Address::of_message(at, self.four_char_continents));
         let taken = self.decide(msg, area.as_ref(), history);
-        if !taken.is_empty() || !msg.at.is_empty() || msg.msg_type == message::Type::Bulletin {
+        if !taken.is_empty() || msg.at.is_some() || msg.msg_type == message::Type::Bulletin {
             return taken;
         }
         let to = station::Callsign::of(&msg.to).ok();
@@ -153,7 +154,7 @@ impl Routes {
         .find_map(|home| {
             let home = home.clone();
             let area = Address::of_message(&home, self.four_char_continents);
-            let said = message::Header { at: home, ..msg.clone() };
+            let said = message::Header { at: message::At::new(&home), ..msg.clone() };
             let taken = self.decide(&said, area.as_ref(), history);
             (!taken.is_empty()).then_some(taken)
         })
@@ -302,7 +303,7 @@ mod tests {
             msg_type,
             from: from.into(),
             to: to.into(),
-            at: at.into(),
+            at: crate::types::message::At::new(at),
             bid: None,
             subject: "Test".into(),
             body_length: 10,

@@ -47,7 +47,7 @@ pub(crate) fn from_system(
         msg_type: message::Type::Personal,
         from: SYSTEM.into(),
         to,
-        at: String::new(),
+        at: None,
         bid: None,
         subject,
         body_length: body.len(),

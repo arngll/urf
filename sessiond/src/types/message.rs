@@ -82,21 +82,79 @@ impl fmt::Display for Bid {
     }
 }
 
-pub mod bid_or_blank {
-    use super::Bid;
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct At(String);
 
-    pub fn serialize<S: serde::Serializer>(
-        bid: &Option<Bid>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(bid.as_ref().map_or("", Bid::as_str))
+impl At {
+    pub fn new(text: &str) -> Option<Self> {
+        let text = text.trim();
+        (!text.is_empty() && !text.contains(char::is_whitespace)).then(|| Self(text.to_owned()))
     }
 
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_named(&self, name: &str) -> bool {
+        self.0.eq_ignore_ascii_case(name)
+    }
+}
+
+impl std::ops::Deref for At {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for At {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Word for At {
+    fn new(text: &str) -> Option<Self> {
+        At::new(text)
+    }
+
+    fn as_str(&self) -> &str {
+        At::as_str(self)
+    }
+}
+
+pub trait Word: Sized {
+    fn new(text: &str) -> Option<Self>;
+    fn as_str(&self) -> &str;
+}
+
+impl Word for Bid {
+    fn new(text: &str) -> Option<Self> {
+        Bid::new(text)
+    }
+
+    fn as_str(&self) -> &str {
+        Bid::as_str(self)
+    }
+}
+
+pub mod blank_or {
+    use super::Word;
+
+    pub fn serialize<W: Word, S: serde::Serializer>(
+        word: &Option<W>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(word.as_ref().map_or("", W::as_str))
+    }
+
+    pub fn deserialize<'de, W: Word, D: serde::Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<Option<Bid>, D::Error> {
+    ) -> Result<Option<W>, D::Error> {
         let text: String = serde::Deserialize::deserialize(deserializer)?;
-        Ok(Bid::new(&text))
+        Ok(W::new(&text))
     }
 }
 
@@ -238,9 +296,10 @@ pub(crate) struct Header {
     /// Recipient callsign or bulletin category.
     pub to: String,
     /// Destination BBS (hierarchical, e.g. "NOAM").
-    pub at: String,
+    #[serde(with = "blank_or")]
+    pub at: Option<At>,
     /// Bulletin ID for dup detection (empty for personal).
-    #[serde(with = "bid_or_blank")]
+    #[serde(with = "blank_or")]
     pub bid: Option<Bid>,
     pub subject: String,
     pub body_length: usize,
@@ -427,7 +486,7 @@ mod tests {
             msg_type: Type::Personal,
             from: from.into(),
             to: to.into(),
-            at: String::new(),
+            at: None,
             bid: None,
             subject: String::new(),
             body_length: 0,
@@ -558,7 +617,7 @@ mod tests {
             msg_type: Type::Personal,
             from: "N7LEM".into(),
             to: "VK2DOT".into(),
-            at: String::new(),
+            at: None,
             bid: None,
             subject: "Hello".into(),
             body_length: 12,
@@ -585,7 +644,7 @@ mod tests {
             msg_type: Type::Personal,
             from: "A".into(),
             to: "B".into(),
-            at: String::new(),
+            at: None,
             bid: None,
             subject: String::new(),
             body_length: 0,
@@ -623,7 +682,7 @@ mod tests {
             msg_type: Type::Personal,
             from: "N7LEM".into(),
             to: "VK2DOT".into(),
-            at: String::new(),
+            at: None,
             bid: None,
             subject: "With files".into(),
             body_length: 50,
@@ -652,7 +711,7 @@ mod tests {
             msg_type: Type::Personal,
             from: "A".into(),
             to: "B".into(),
-            at: String::new(),
+            at: None,
             bid: None,
             subject: String::new(),
             body_length: 0,
@@ -689,7 +748,7 @@ mod tests {
             msg_type: Type::Personal,
             from: "A".into(),
             to: "B".into(),
-            at: String::new(),
+            at: None,
             bid: None,
             subject: String::new(),
             body_length: 0,
@@ -753,5 +812,12 @@ mod selection_tests {
         assert_eq!(Bid::new("   "), None);
         assert_eq!(Bid::new("12 345"), None);
         assert_eq!(Bid::new("12345_N7LEM").unwrap().to_string(), "12345_N7LEM");
+    }
+    #[test]
+    fn an_at_is_the_bbs_named_after_the_sign_or_nothing() {
+        assert_eq!(At::new(" VK2RZA.#SYD.NSW.AUS.OC ").as_deref(), Some("VK2RZA.#SYD.NSW.AUS.OC"));
+        assert_eq!(At::new(""), None);
+        assert_eq!(At::new("a b"), None);
+        assert!(At::new("vk2rza").unwrap().is_named("VK2RZA"));
     }
 }

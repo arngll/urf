@@ -69,7 +69,7 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
             msg_type: message::Type::Personal,
             from: "W1AW".into(),
             to: "K1ABC".into(),
-            at_bbs: "N7LEM".into(),
+            at_bbs: usrv::types::message::At::new("N7LEM"),
             bid: usrv::types::message::Bid::new("1_W1AW"),
             size: body.len(),
         });

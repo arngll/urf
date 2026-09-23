@@ -82,7 +82,7 @@ impl Bodies {
                     msg_type: em.msg_type,
                     from: em.from,
                     to: em.to,
-                    at_bbs: String::new(),
+                    at_bbs: None,
                     bid: crate::types::message::Bid::new(&em.mid),
                     subject: em.subject,
                     body: Bytes::from(em.body),

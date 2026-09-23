@@ -58,7 +58,7 @@ impl Ledger {
             .iter()
             .map(|entry| {
                 let proposal = &entry.proposal;
-                if proposal.at_bbs.is_empty() { &proposal.to } else { &proposal.at_bbs }
+                proposal.at_bbs.as_deref().unwrap_or(&proposal.to)
             })
             .map(|dst| dst.to_ascii_uppercase())
             .collect();
@@ -676,7 +676,7 @@ mod tests {
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: to.into(),
-                at_bbs: at_bbs.into(),
+                at_bbs: crate::types::message::At::new(at_bbs),
                 bid: crate::types::message::Bid::new(&format!("{msg_id}_N7LEM")),
                 size,
             },

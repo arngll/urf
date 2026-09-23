@@ -226,7 +226,7 @@ impl HousekeepingConfig {
     ) -> SignedDuration {
         named(&self.lifetime_from, &header.from)
             .or_else(|| named(&self.lifetime_to, &header.to))
-            .or_else(|| named(&self.lifetime_at, &header.at))
+            .or_else(|| named(&self.lifetime_at, header.at.as_deref().unwrap_or("")))
             .unwrap_or(match stage(header, queued) {
                 Stage::Waiting | Stage::Queued => self.bulletin_not_forwarded,
                 Stage::Read | Stage::Forwarded => self.bulletin_forwarded,
@@ -606,11 +606,11 @@ mod tests {
 
         // Bulletin at ARRL, 100 days old — within 120-day override
         let mut h1 = make_header(message::Id(1), message::Type::Bulletin, now - days(100));
-        h1.at = "ARRL".into();
+        h1.at = crate::types::message::At::new("ARRL");
 
         // Bulletin at WW, 100 days old — exceeds default 30 days
         let mut h2 = make_header(message::Id(2), message::Type::Bulletin, now - days(100));
-        h2.at = "WW".into();
+        h2.at = crate::types::message::At::new("WW");
 
         let expired = expire(&[h1, h2], &queued(&[]), &config, now).ids;
         assert_eq!(expired, vec![message::Id(2)], "ARRL message should be kept (120-day override)");

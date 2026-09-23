@@ -21,8 +21,9 @@ use crate::types::message;
 pub(crate) struct Envelope {
     pub from: String,
     pub to: String,
-    pub at: String,
-    #[serde(with = "message::bid_or_blank")]
+    #[serde(with = "message::blank_or")]
+    pub at: Option<message::At>,
+    #[serde(with = "message::blank_or")]
     pub bid: Option<message::Bid>,
     pub subject: String,
     pub msg_type: message::Type,
@@ -344,7 +345,7 @@ mod tests {
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: "VK2DOT".into(),
-                at_bbs: "NOAM".into(),
+                at_bbs: crate::types::message::At::new("NOAM"),
                 bid: crate::types::message::Bid::new(bid),
                 size: body.len(),
             },
@@ -359,7 +360,7 @@ mod tests {
         Envelope {
             from: "N7LEM".into(),
             to: "VK2DOT".into(),
-            at: "NOAM".into(),
+            at: crate::types::message::At::new("NOAM"),
             bid: crate::types::message::Bid::new("12345_N7LEM"),
             subject: "Test message".into(),
             msg_type: message::Type::Personal,

@@ -220,7 +220,7 @@ impl Bbs {
             Selection::Ids(ids) => keep(&|h| ids.contains(&h.id)),
             Selection::From(call) => keep(&|h| h.from.eq_ignore_ascii_case(call)),
             Selection::To(call) => keep(&|h| h.to.eq_ignore_ascii_case(call)),
-            Selection::At(bbs) => keep(&|h| h.at.eq_ignore_ascii_case(bbs)),
+            Selection::At(bbs) => keep(&|h| h.at.as_ref().is_some_and(|at| at.is_named(bbs))),
             Selection::Kind(kind) => keep(&|h| h.msg_type == *kind),
             Selection::Status(status) => keep(&|h| h.status() == *status),
             Selection::Bulletins(category) => keep(&|h| {
@@ -433,7 +433,7 @@ impl Bbs {
             msg_type,
             from: self.operator.to_string(),
             to: to.to_string(),
-            at: at.to_string(),
+            at: message::At::new(at),
             bid: message::Bid::new(bid),
             subject: subject.to_string(),
             body_length: body.len(),

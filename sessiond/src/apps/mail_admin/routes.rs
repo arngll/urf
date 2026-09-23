@@ -209,7 +209,7 @@ fn msg_detail(state: &HttpState, msg_id: message::Id) -> Result<pages::MsgDetail
         status: format!("{}", header.status()),
         from: header.from,
         to: header.to,
-        at: header.at,
+        at: header.at.as_ref().map_or_else(String::new, ToString::to_string),
         bid: header.bid.as_ref().map_or_else(String::new, ToString::to_string),
         subject: header.subject,
         size: header.body_length,

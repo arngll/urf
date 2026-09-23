@@ -202,7 +202,7 @@ impl ForwardEngine {
                 msg_type: header.msg_type,
                 from: header.from.clone(),
                 to: header.to.clone(),
-                at_bbs: if header.at.is_empty() { remote.to_string() } else { header.at.clone() },
+                at_bbs: header.at.clone().or_else(|| message::At::new(&remote.to_string())),
                 bid: header
                     .bid
                     .clone()
@@ -239,7 +239,7 @@ impl ForwardEngine {
                             kind: m.msg_type,
                             from: &m.from,
                             to: &m.to,
-                            at: &m.at_bbs,
+                            at: m.at_bbs.as_deref().unwrap_or(""),
                             bid: m.bid.as_deref().unwrap_or(""),
                             subject: "",
                             body: "",
@@ -280,7 +280,7 @@ impl ForwardEngine {
             kind: msg_type,
             from: &from,
             to: &to,
-            at: &at_bbs,
+            at: at_bbs.as_deref().unwrap_or(""),
             bid: bid.as_deref().unwrap_or(""),
             subject: &subject,
             body: &body_text,
@@ -304,7 +304,7 @@ impl ForwardEngine {
             msg_type,
             from: from.to_ascii_uppercase(),
             to: to.to_ascii_uppercase(),
-            at: at_bbs.to_ascii_uppercase(),
+            at: at_bbs.as_deref().and_then(|at| message::At::new(&at.to_ascii_uppercase())),
             bid,
             subject,
             body_length: body.len(),

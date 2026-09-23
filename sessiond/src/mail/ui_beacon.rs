@@ -44,7 +44,14 @@ pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
         let _ = write!(
             out,
             "{:<6} {} {:>6} {:<6}{:<7} {:<6} {} {}\r",
-            hdr.id.0, status_char, hdr.body_length, hdr.to, hdr.at, hdr.from, ts, hdr.subject,
+            hdr.id.0,
+            status_char,
+            hdr.body_length,
+            hdr.to,
+            hdr.at.as_deref().unwrap_or(""),
+            hdr.from,
+            ts,
+            hdr.subject,
         );
     }
 

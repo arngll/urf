@@ -30,7 +30,7 @@ pub(crate) fn format_message(read: &Read) -> String {
         header.status(),
         header.from,
         header.to,
-        if header.at.is_empty() { String::new() } else { format!("@ {}", header.at) },
+        header.at.as_ref().map_or_else(String::new, |at| format!("@ {at}")),
         header.subject,
         content.body,
     );

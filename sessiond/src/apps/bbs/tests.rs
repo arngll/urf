@@ -443,7 +443,7 @@ async fn reading_someone_elses_message_is_refused_in_words() {
         msg_type: message::Type::Personal,
         from: "W1AW".into(),
         to: "K1ABC".into(),
-        at: String::new(),
+        at: None,
         bid: None,
         subject: "Theirs".into(),
         body_length: 6,

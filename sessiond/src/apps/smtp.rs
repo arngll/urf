@@ -441,7 +441,7 @@ where
                         msg_type: message::Type::Personal,
                         from: from.clone(),
                         to: recipient.clone(),
-                        at_bbs: String::new(),
+                        at_bbs: None,
                         bid: Some(bid),
                         subject: subject.clone(),
                         body: body.clone(),

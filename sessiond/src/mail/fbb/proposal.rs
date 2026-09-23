@@ -57,7 +57,7 @@ pub struct Message {
     /// Destination callsign or bulletin category.
     pub to: String,
     /// Destination BBS hierarchical address (e.g. `NOAM`).
-    pub at_bbs: String,
+    pub at_bbs: Option<message::At>,
     /// Bulletin ID for duplicate detection.
     pub bid: Option<Bid>,
     /// Uncompressed message body size in bytes.
@@ -229,7 +229,7 @@ fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, Proposal
         format,
         msg_type,
         from: from.to_owned(),
-        at_bbs: at_bbs.to_owned(),
+        at_bbs: message::At::new(at_bbs),
         to: to.to_owned(),
         bid: Bid::new(bid),
         size,
@@ -266,7 +266,7 @@ pub(crate) fn encode_proposal_line(p: &Proposal) -> String {
             m.format.as_str(),
             m.msg_type.as_char(),
             m.from,
-            m.at_bbs,
+            m.at_bbs.as_deref().unwrap_or(""),
             m.to,
             m.bid.as_ref().map_or("", Bid::as_str),
             m.size,
@@ -352,7 +352,7 @@ mod tests {
             msg_type,
             from: from.into(),
             to: to.into(),
-            at_bbs: at_bbs.into(),
+            at_bbs: crate::types::message::At::new(at_bbs),
             bid: crate::types::message::Bid::new(bid),
             size,
         })

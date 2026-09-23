@@ -315,9 +315,9 @@ impl SendingMbl {
         };
         said.push(' ');
         said.push_str(&entry.proposal.to);
-        if !entry.proposal.at_bbs.is_empty() {
+        if let Some(at) = &entry.proposal.at_bbs {
             said.push_str(" @ ");
-            said.push_str(&entry.proposal.at_bbs);
+            said.push_str(at);
         }
         said.push('\r');
         if !entry.subject.is_empty() {

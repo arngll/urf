@@ -567,7 +567,7 @@ mod tests {
             msg_type,
             from: from.into(),
             to: to.into(),
-            at: String::new(),
+            at: None,
             bid: None,
             subject: "x".into(),
             body_length: 0,

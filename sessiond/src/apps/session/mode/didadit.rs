@@ -72,7 +72,7 @@ impl DidaditMode {
                     msg_type: message::Type::Personal,
                     from: operator.clone(),
                     to: operator,
-                    at_bbs: String::new(),
+                    at_bbs: None,
                     bid: crate::types::message::Bid::new(&format!(
                         "{}_DIDADIT_{}",
                         state.node_id(),

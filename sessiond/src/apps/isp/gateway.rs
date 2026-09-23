@@ -263,7 +263,7 @@ async fn deliver_inbound(forward: Option<&ForwardHandle>, email: &ReceivedEmail,
         msg_type: routing.msg_type,
         from: from_call,
         to,
-        at_bbs,
+        at_bbs: crate::types::message::At::new(&at_bbs),
         bid: crate::types::message::Bid::new(&bid),
         subject: email.subject.clone(),
         body: bytes::Bytes::copy_from_slice(email.body.as_bytes()),
@@ -309,7 +309,7 @@ async fn enqueue_isp_messages(
         }
         let dst = resolve_outbound_email(
             &header.to,
-            &header.at,
+            header.at.as_deref().unwrap_or(""),
             config.my_domain.as_deref(),
             config.remote_email.as_deref(),
         );
@@ -350,7 +350,7 @@ fn collect_queued_outbound(
 
             let Some(dst_email) = resolve_outbound_email(
                 &header.to,
-                &header.at,
+                header.at.as_deref().unwrap_or(""),
                 config.my_domain.as_deref(),
                 config.remote_email.as_deref(),
             ) else {
