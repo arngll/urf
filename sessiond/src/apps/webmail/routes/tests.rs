@@ -533,3 +533,17 @@ async fn compose_parse_total_attachment_size_exceeded() {
     assert!(result.is_err());
     assert!(result.unwrap_err().contains("Total attachment size exceeds"));
 }
+
+#[test]
+fn each_refusal_answers_with_its_status() {
+    use axum::response::IntoResponse;
+    let status = |e: Error| e.into_response().status();
+    assert_eq!(status(Error::Unauthorized), StatusCode::UNAUTHORIZED);
+    assert_eq!(status(Error::NoBbs), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(status(Error::NotFound("message")), StatusCode::NOT_FOUND);
+    assert_eq!(status(Error::NotYours), StatusCode::FORBIDDEN);
+    assert_eq!(
+        status(Error::Store(StoreError::NotFound(message::Id(7)))),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+}
