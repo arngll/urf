@@ -294,23 +294,20 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_util::codec::{Framed, LinesCodec};
-use tokio_util::sync::CancellationToken;
 
 use crate::types::station;
 
 use crate::apps::auth;
 use crate::apps::serve;
-use crate::apps::tls::TlsState;
 
 /// Start the POP3 server as a background tokio task.
 pub async fn start_pop3_server(
-    addr: std::net::SocketAddr,
+    binding: serve::Binding,
     auth: auth::AuthService,
     node_id: station::Id,
     messages: crate::store::message::Handle,
-    cancel: CancellationToken,
-    tls: Option<TlsState>,
 ) -> Result<JoinHandle<()>, std::io::Error> {
+    let serve::Binding { addr, cancel, tls } = binding;
     let listener = TcpListener::bind(addr).await?;
     let scheme = if tls.is_some() { "POP3S" } else { "POP3" };
     log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));

@@ -21,16 +21,20 @@ use crate::types::station;
 
 pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(300);
 
-#[allow(clippy::too_many_arguments)]
+pub(crate) struct Call {
+    pub remote: station::Id,
+    pub endpoint: Endpoint,
+    pub password: Password,
+    pub tx_queue: Vec<TxEntry>,
+}
+
 pub(crate) async fn run_abtp_session(
     connector: Arc<dyn Connector>,
     fwd: ForwardHandle,
-    remote: station::Id,
-    endpoint: Endpoint,
     my_id: station::Id,
-    password: Password,
-    tx_queue: Vec<TxEntry>,
+    call: Call,
 ) {
+    let Call { remote, endpoint, password, tx_queue } = call;
     let dst = endpoint.to_string();
     let mut ledger = Ledger::open(&tx_queue);
     log::info!("ABTP[{remote}]: connecting to {dst} ({} messages queued)", tx_queue.len());

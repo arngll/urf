@@ -7,7 +7,6 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_util::codec::{Framed, LinesCodec};
-use tokio_util::sync::CancellationToken;
 
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::wire;
@@ -16,23 +15,20 @@ use crate::types::{message, station};
 
 use crate::apps::auth;
 use crate::apps::serve;
-use crate::apps::tls::TlsState;
 
 use super::article;
 use super::groups;
 use super::session::{ArticleParts, Response, Session};
 
 /// Start the NNTP server as a background tokio task.
-#[allow(clippy::too_many_arguments)]
 pub async fn start_nntp_server(
-    addr: std::net::SocketAddr,
+    binding: serve::Binding,
     auth: auth::AuthService,
     node_id: station::Id,
     messages: crate::store::message::Handle,
     forward: Option<ForwardHandle>,
-    cancel: CancellationToken,
-    tls: Option<TlsState>,
 ) -> Result<JoinHandle<()>, std::io::Error> {
+    let serve::Binding { addr, cancel, tls } = binding;
     let listener = TcpListener::bind(addr).await?;
     let scheme = if tls.is_some() { "NNTPS" } else { "NNTP" };
     log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));

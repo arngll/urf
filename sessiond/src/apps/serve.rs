@@ -24,6 +24,12 @@ const MAX_CONNECTIONS: usize = 1024;
 
 pub(crate) type Connection = Either<TcpStream, TlsStream<TcpStream>>;
 
+pub struct Binding {
+    pub addr: SocketAddr,
+    pub cancel: CancellationToken,
+    pub tls: Option<tls::TlsState>,
+}
+
 /// Run an accept loop, spawning a task per connection with semaphore-based
 /// concurrency limiting.
 ///

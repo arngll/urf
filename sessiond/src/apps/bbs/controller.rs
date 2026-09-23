@@ -49,6 +49,15 @@ impl From<ForwardError> for SendError {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct Mail {
+    pub messages: message_store::Handle,
+    pub profiles: profile::Handle,
+    pub wp: crate::store::wp::Handle,
+    pub forward: ForwardHandle,
+    pub config: BbsConfig,
+}
+
 /// BBS controller — per-session state plus store handles.
 ///
 /// Each interactive or web session that needs BBS functionality creates
@@ -91,16 +100,8 @@ impl Bbs {
     /// Records the login in the profile store.  The UI can then query
     /// [`count_new`](Self::count_new) and [`is_sysop`](Self::is_sysop)
     /// to render a welcome message appropriate for its medium.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(
-        operator: station::Callsign,
-        is_sysop: bool,
-        messages: message_store::Handle,
-        profiles: profile::Handle,
-        wp: crate::store::wp::Handle,
-        forward: ForwardHandle,
-        config: BbsConfig,
-    ) -> Self {
+    pub(crate) fn new(operator: station::Callsign, is_sysop: bool, mail: Mail) -> Self {
+        let Mail { messages, profiles, wp, forward, config } = mail;
         Self {
             operator,
             is_sysop,
@@ -697,11 +698,13 @@ pub(crate) mod tests_support {
         let bbs = Bbs::new(
             station::Callsign::of(call).unwrap(),
             sysop,
-            messages.clone(),
-            profiles.clone(),
-            wp.clone(),
-            forward,
-            config,
+            Mail {
+                messages: messages.clone(),
+                profiles: profiles.clone(),
+                wp: wp.clone(),
+                forward,
+                config,
+            },
         );
         TestBbs { bbs, messages, identity }
     }
@@ -1429,7 +1432,11 @@ mod tests {
         known("VK2DOT", "VK2AAA.NSW.AUS.OC", "2000");
 
         let forward = tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr());
-        let bbs = Bbs::new(who("K1ABC"), false, messages, profiles, wp, forward, test_config());
+        let bbs = Bbs::new(
+            who("K1ABC"),
+            false,
+            Mail { messages, profiles, wp, forward, config: test_config() },
+        );
 
         let calls =
             |found: Vec<Known>| -> Vec<String> { found.into_iter().map(|k| k.call).collect() };
@@ -1471,7 +1478,11 @@ mod tests {
         use crate::store::Query;
         let (messages, profiles, wp) = test_stores();
         let forward = tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr());
-        let bbs = Bbs::new(who("K1ABC"), false, messages, profiles, wp, forward, test_config());
+        let bbs = Bbs::new(
+            who("K1ABC"),
+            false,
+            Mail { messages, profiles, wp, forward, config: test_config() },
+        );
         bbs.set_homebbs("KZ2X").unwrap();
         bbs.set_name("Dan").unwrap();
 

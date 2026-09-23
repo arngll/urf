@@ -32,7 +32,7 @@ pub mod pop3;
 pub(crate) mod radio;
 pub mod relay;
 pub(crate) mod rhp;
-pub(crate) mod serve;
+pub mod serve;
 pub mod session;
 pub mod session_router;
 pub mod smtp;

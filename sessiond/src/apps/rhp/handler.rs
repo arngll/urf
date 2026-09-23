@@ -82,7 +82,7 @@ async fn process_ws_message(
     };
     let response = match req {
         RhpRequest::Open { id, port, local, remote } => {
-            open(id, port, &local, &remote, conn, events, connector, node_id).await
+            open(Opening { id, port, local, remote }, conn, events, connector, node_id).await
         }
         RhpRequest::Send { id, handle, data } => send(id, handle, data.as_bytes(), conn).await,
         RhpRequest::Close { id, handle } => {
@@ -130,12 +130,15 @@ fn endpoint_for(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn open(
+struct Opening {
     id: u32,
     port: u32,
-    local: &str,
-    remote: &str,
+    local: String,
+    remote: String,
+}
+
+async fn open(
+    Opening { id, port, local, remote }: Opening,
     conn: &mut RhpConnection,
     events: &mut StreamMap<u32, ReceiverStream<SessionEvent>>,
     connector: &dyn Connector,
@@ -143,8 +146,8 @@ async fn open(
 ) -> RhpResponse {
     let bad = |what: String| RhpResponse::open_err(id, ERR_BAD_PARAMETER, &what);
     let parsed = |text: &str| station::Id::parse(text).map_err(|e| e.to_string());
-    let local = if local.is_empty() { Ok(node_id.clone()) } else { parsed(local) };
-    let (local, remote) = match (local, parsed(remote)) {
+    let local = if local.is_empty() { Ok(node_id.clone()) } else { parsed(&local) };
+    let (local, remote) = match (local, parsed(&remote)) {
         (Ok(local), Ok(remote)) => (local, remote),
         (Err(e), _) | (_, Err(e)) => return bad(e),
     };

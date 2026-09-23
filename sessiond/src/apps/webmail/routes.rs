@@ -67,11 +67,13 @@ impl WebMailState {
         Some(Bbs::new(
             operator.clone(),
             sysop,
-            self.messages.clone(),
-            self.profiles.clone(),
-            self.wp.clone(),
-            forward.clone(),
-            config.clone(),
+            crate::apps::bbs::controller::Mail {
+                messages: self.messages.clone(),
+                profiles: self.profiles.clone(),
+                wp: self.wp.clone(),
+                forward: forward.clone(),
+                config: config.clone(),
+            },
         ))
     }
 }

@@ -295,11 +295,13 @@ impl ForwardTask {
             tokio::spawn(super::run_abtp_session(
                 self.connector.clone(),
                 self.handle.clone(),
-                remote.clone(),
-                called,
                 self.my_id.clone(),
-                abtp.password.clone(),
-                tx_queue,
+                super::abtp::Call {
+                    remote: remote.clone(),
+                    endpoint: called,
+                    password: abtp.password.clone(),
+                    tx_queue,
+                },
             ));
             return;
         }

@@ -825,16 +825,18 @@ mod tests {
         let bbs = Bbs::new(
             who("N7LEM"),
             false,
-            messages.clone(),
-            profiles.clone(),
-            wp.clone(),
-            controller::tests_support::forward_for(
-                &messages,
-                &profiles,
-                &wp,
-                &controller::tests_support::hadr(),
-            ),
-            make_bbs_config(),
+            controller::Mail {
+                messages: messages.clone(),
+                profiles: profiles.clone(),
+                wp: wp.clone(),
+                forward: controller::tests_support::forward_for(
+                    &messages,
+                    &profiles,
+                    &wp,
+                    &controller::tests_support::hadr(),
+                ),
+                config: make_bbs_config(),
+            },
         );
         let mut ui = TextUi::new(bbs, make_identity(), Caller::User);
 
@@ -939,16 +941,18 @@ mod tests {
         let bbs = Bbs::new(
             who("N7LEM"),
             false,
-            messages.clone(),
-            profiles.clone(),
-            wp.clone(),
-            controller::tests_support::forward_for(
-                &messages,
-                &profiles,
-                &wp,
-                &controller::tests_support::hadr(),
-            ),
-            make_bbs_config(),
+            controller::Mail {
+                messages: messages.clone(),
+                profiles: profiles.clone(),
+                wp: wp.clone(),
+                forward: controller::tests_support::forward_for(
+                    &messages,
+                    &profiles,
+                    &wp,
+                    &controller::tests_support::hadr(),
+                ),
+                config: make_bbs_config(),
+            },
         );
         assert_eq!(
             TextUi::new(bbs, make_identity(), Caller::ForwardingPartner(Offer::to(None))).prompt(),
@@ -964,16 +968,18 @@ mod tests {
         let bbs = Bbs::new(
             who("N7LEM"),
             false,
-            messages.clone(),
-            profiles.clone(),
-            wp.clone(),
-            controller::tests_support::forward_for(
-                &messages,
-                &profiles,
-                &wp,
-                &controller::tests_support::hadr(),
-            ),
-            make_bbs_config(),
+            controller::Mail {
+                messages: messages.clone(),
+                profiles: profiles.clone(),
+                wp: wp.clone(),
+                forward: controller::tests_support::forward_for(
+                    &messages,
+                    &profiles,
+                    &wp,
+                    &controller::tests_support::hadr(),
+                ),
+                config: make_bbs_config(),
+            },
         );
         let offer = crate::mail::fbb::sid::parse_sid("[noded-0.1.0-FHB12$]").unwrap();
         let welcome = TextUi::new(

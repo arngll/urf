@@ -18,6 +18,7 @@ use crate::apps::session::mode::{AppModeFactory, AppModeFuture, Mode};
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::BbsConfig;
 
+use super::controller::Mail;
 use super::{Bbs, Caller, TextUi};
 
 // ── Factory ─────────────────────────────────────────────────────────
@@ -34,21 +35,21 @@ pub(crate) fn factory(
     config: BbsConfig,
     auth: crate::apps::auth::AuthService,
 ) -> AppModeFactory {
-    let messages = stores.messages.clone();
-    let profiles = stores.profiles.clone();
-    let wp = stores.wp.clone();
+    let mail = Mail {
+        messages: stores.messages.clone(),
+        profiles: stores.profiles.clone(),
+        wp: stores.wp.clone(),
+        forward,
+        config,
+    };
     Box::new(move |state| -> AppModeFuture {
         let id = state.id.clone();
         let authenticated_sysop = state.proven.sysop();
         let auth = auth.clone();
-        let messages = messages.clone();
-        let profiles = profiles.clone();
-        let wp = wp.clone();
-        let forward = forward.clone();
-        let config = config.clone();
+        let mail = mail.clone();
         Box::pin(async move {
             let sysop = authenticated_sysop || auth.is_sysop(id.operator());
-            let caller = match forward.offer(&id).await {
+            let caller = match mail.forward.offer(&id).await {
                 Ok(Some(offer)) => Caller::ForwardingPartner(offer),
                 Ok(None) => Caller::User,
                 Err(e) => {
@@ -56,9 +57,8 @@ pub(crate) fn factory(
                     Caller::User
                 }
             };
-            let _ = profiles.record_login(id.operator(), jiff::Timestamp::now());
-            let bbs =
-                Bbs::new(id.operator().clone(), sysop, messages, profiles, wp, forward, config);
+            let _ = mail.profiles.record_login(id.operator(), jiff::Timestamp::now());
+            let bbs = Bbs::new(id.operator().clone(), sysop, mail);
             let identity = auth.identity().clone();
             Some(Box::new(LineMode::new(TextUi::new(bbs, identity, caller))) as Box<dyn Mode>)
         })

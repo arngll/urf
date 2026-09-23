@@ -31,7 +31,6 @@ pub struct ServiceRouter {
 
 impl ServiceRouter {
     /// Create the router over a station's destination table.
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         destinations: Destinations,
         machinery: Machinery,
