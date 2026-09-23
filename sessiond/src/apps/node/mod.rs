@@ -5,9 +5,9 @@
 //! Design: [node-mvc](/docs/design/node-mvc.md)
 //!
 //! Composable parsers handle command dispatch directly — each parser
-//! holds the specific handles it needs and calls into `usrv_core`
-//! functions.  [`TextUi`] wraps the parser stack and handles sysop
-//! authentication (PASSWORD challenge/response).
+//! holds the specific handles it needs.  [`TextUi`] wraps the parser
+//! stack and handles sysop authentication (PASSWORD
+//! challenge/response).
 
 pub(crate) mod command;
 pub(crate) mod connect;

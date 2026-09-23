@@ -70,9 +70,8 @@ pub(crate) struct HelpEntry {
 
 /// A composed command parser built from a stack of sub-parsers.
 ///
-/// Dispatch walks top-to-bottom: the first parser that returns
-/// `Some(responses)` wins.  The last parser (typically `BaseParser`)
-/// should handle all remaining input as a fallback.
+/// Dispatch walks top-to-bottom: the first parser that evaluates the
+/// invocation wins, and one no parser knows is `Diagnostic::Unknown`.
 pub(crate) struct CommandStack {
     parsers: Vec<Box<dyn CommandParser>>,
     macros: Macros,
