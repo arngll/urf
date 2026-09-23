@@ -181,11 +181,7 @@ fn path(parsed: &Parsed) -> String {
     let mut out = format!("{}>{}", parsed.src, parsed.dst);
     if !parsed.via.is_empty() {
         out.push_str(" via ");
-        let hops: Vec<String> = parsed
-            .via
-            .iter()
-            .map(|hop| if hop.repeated { format!("{}*", hop.id) } else { hop.id.to_string() })
-            .collect();
+        let hops: Vec<String> = parsed.via.iter().map(ToString::to_string).collect();
         out.push_str(&hops.join(","));
     }
     out
