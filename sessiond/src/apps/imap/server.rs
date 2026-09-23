@@ -78,382 +78,332 @@ async fn run_imap_session(
     node_id: &station::Id,
     messages: &crate::store::message::Handle,
 ) -> Result<(), Error> {
-    let node_id_str = node_id.to_string();
-
-    let greeting = {
-        let text = format!("{node_id_str} IMAP4rev1 ready");
-        let g = Greeting::ok(None, &text)?;
-        g.into_static()
+    let greeting = Greeting::ok(None, &format!("{node_id} IMAP4rev1 ready"))?.into_static();
+    let mut conn = Connection {
+        server: Server::new(Options::default(), greeting),
+        session: Session::new(),
+        auth,
+        node_id,
+        messages,
     };
 
-    let mut server = Server::new(Options::default(), greeting);
-    let mut session = Session::new();
-
     // Drive the protocol until greeting is sent.
-    while !matches!(stream.next(&mut server).await?, Event::GreetingSent { .. }) {}
+    while !matches!(stream.next(&mut conn.server).await?, Event::GreetingSent { .. }) {}
 
     // Command loop.
     loop {
-        let event = stream.next(&mut server).await?;
-
-        match event {
+        match stream.next(&mut conn.server).await? {
             Event::CommandReceived { command } => {
-                let tag = command.tag.clone();
-
+                let tag = command.tag;
                 match command.body {
                     CommandBody::Capability => {
-                        server.enqueue_data(Data::Capability(Vec1::from(Capability::Imap4Rev1)));
-                        enqueue_ok(&mut server, tag, "CAPABILITY completed");
+                        conn.server
+                            .enqueue_data(Data::Capability(Vec1::from(Capability::Imap4Rev1)));
+                        enqueue_ok(&mut conn.server, tag, "CAPABILITY completed");
                     }
-
-                    CommandBody::Noop => {
-                        enqueue_ok(&mut server, tag, "NOOP completed");
-                    }
-
+                    CommandBody::Noop => enqueue_ok(&mut conn.server, tag, "NOOP completed"),
                     CommandBody::Logout => {
-                        server.enqueue_status(Status::bye(None, "Server logging out").unwrap());
-                        enqueue_ok(&mut server, tag, "LOGOUT completed");
-                        drain_and_close(&mut stream, &mut server).await;
+                        conn.server
+                            .enqueue_status(Status::bye(None, "Server logging out").unwrap());
+                        enqueue_ok(&mut conn.server, tag, "LOGOUT completed");
+                        drain_and_close(&mut stream, &mut conn.server).await;
                         return Ok(());
                     }
-
                     CommandBody::Login { username, password } => {
-                        if session.is_authenticated() {
-                            enqueue_bad(&mut server, tag, "Already authenticated");
-                            continue;
-                        }
-
-                        let user = std::str::from_utf8(username.as_ref())
-                            .unwrap_or("")
-                            .to_ascii_uppercase();
-                        let pass_astring = password.declassify();
-                        let pass = std::str::from_utf8(pass_astring.as_ref()).unwrap_or("");
-
-                        let operator = crate::types::station::Callsign::new(&user);
-                        let accepted = match &operator {
-                            Err(_) => false,
-                            Ok(operator) => matches!(
-                                auth.verify_password(operator, pass).await,
-                                crate::identity::Verified::Authenticated { .. }
-                            ),
-                        };
-
-                        if accepted {
-                            log::info!("IMAP: auth success for {user}");
-                            session.authenticate(operator.expect("accepted means parsed"));
-                            enqueue_ok(&mut server, tag, "LOGIN completed");
-                        } else {
-                            log::info!("IMAP: auth failed for {user}");
-                            enqueue_no(&mut server, tag, "LOGIN failed");
-                        }
+                        conn.login(tag, username.as_ref(), password.declassify().as_ref()).await;
                     }
-
-                    CommandBody::List { .. } | CommandBody::Lsub { .. } => {
-                        if !session.is_authenticated() {
-                            enqueue_bad(&mut server, tag, "Not authenticated");
-                            continue;
-                        }
-
-                        match session::list_mailboxes(messages) {
-                            Ok(mailboxes) => {
-                                let delim = Some(QuotedChar::try_from('/').unwrap());
-                                for mb in &mailboxes {
-                                    let mbox = if mb == "INBOX" {
-                                        Mailbox::Inbox
-                                    } else {
-                                        Mailbox::try_from(mb.clone()).unwrap_or(Mailbox::Inbox)
-                                    };
-                                    server.enqueue_data(Data::List {
-                                        items: vec![],
-                                        delimiter: delim,
-                                        mailbox: mbox.into_static(),
-                                    });
-                                }
-                                enqueue_ok(&mut server, tag, "LIST completed");
-                            }
-                            Err(e) => {
-                                log::error!("IMAP LIST error: {e}");
-                                enqueue_no(&mut server, tag, "LIST failed");
-                            }
-                        }
-                    }
-
+                    CommandBody::List { .. } | CommandBody::Lsub { .. } => conn.list(tag),
                     CommandBody::Select { mailbox } | CommandBody::Examine { mailbox } => {
-                        if !session.is_authenticated() {
-                            enqueue_bad(&mut server, tag, "Not authenticated");
-                            continue;
-                        }
-
-                        let name = mailbox_name(&mailbox);
-                        let Some(operator) = session.operator().cloned() else {
-                            enqueue_bad(&mut server, tag, "Not authenticated");
-                            continue;
-                        };
-
-                        match session::load_mailbox(messages, &operator, &name) {
-                            Ok(msgs) => {
-                                let count = msgs.len() as u32;
-                                let uid_next = session::uid_next(&msgs);
-                                let unseen = session::first_unseen(&msgs);
-
-                                session.select(name, msgs);
-
-                                server.enqueue_data(Data::Exists(count));
-                                server.enqueue_data(Data::Recent(0));
-                                server.enqueue_data(Data::Flags(vec![Flag::Seen, Flag::Deleted]));
-                                server.enqueue_status(
-                                    Status::ok(
-                                        None,
-                                        Some(Code::UidValidity(NonZeroU32::MIN)),
-                                        "UIDs valid",
-                                    )
-                                    .unwrap(),
-                                );
-                                server.enqueue_status(
-                                    Status::ok(
-                                        None,
-                                        Some(Code::UidNext(uid_next)),
-                                        "Predicted next UID",
-                                    )
-                                    .unwrap(),
-                                );
-                                if let Some(unseen) = unseen {
-                                    server.enqueue_status(
-                                        Status::ok(
-                                            None,
-                                            Some(Code::Unseen(unseen)),
-                                            "Unseen messages",
-                                        )
-                                        .unwrap(),
-                                    );
-                                }
-                                server.enqueue_status(
-                                    Status::ok(
-                                        None,
-                                        Some(Code::PermanentFlags(vec![
-                                            FlagPerm::Flag(Flag::Seen),
-                                            FlagPerm::Flag(Flag::Deleted),
-                                        ])),
-                                        "Permanent flags",
-                                    )
-                                    .unwrap(),
-                                );
-                                enqueue_ok(&mut server, tag, "SELECT completed");
-                            }
-                            Err(e) => {
-                                log::error!("IMAP SELECT error: {e}");
-                                enqueue_no(&mut server, tag, "SELECT failed");
-                            }
-                        }
+                        conn.select(tag, &mailbox);
                     }
-
                     CommandBody::Fetch { sequence_set, macro_or_item_names, uid } => {
-                        if !session.is_selected() {
-                            enqueue_bad(&mut server, tag, "No mailbox selected");
-                            continue;
-                        }
-
-                        let item_names = expand_fetch_items(&macro_or_item_names);
-                        let ranges = sequence_set_to_ranges(&sequence_set, session.max_value(uid));
-                        let indices = session.resolve_set(&ranges, uid);
-
-                        let needs_body = item_names.iter().any(is_body_item);
-
-                        for idx in indices {
-                            let msg = &session.messages()[idx];
-                            if needs_body {
-                                match messages.read_body(msg.header.id) {
-                                    Ok(body) => {
-                                        let items = build_fetch_response(
-                                            msg,
-                                            Some(&body),
-                                            &item_names,
-                                            uid,
-                                            node_id,
-                                        );
-                                        if let Ok(v) = Vec1::try_from(items) {
-                                            server.enqueue_data(Data::Fetch {
-                                                seq: session::seq(idx),
-                                                items: v,
-                                            });
-                                        }
-                                    }
-                                    Err(e) => {
-                                        log::error!(
-                                            "IMAP FETCH body error for {}: {e}",
-                                            msg.header.id,
-                                        );
-                                    }
-                                }
-                            } else {
-                                let items =
-                                    build_fetch_response(msg, None, &item_names, uid, node_id);
-                                if let Ok(v) = Vec1::try_from(items) {
-                                    server.enqueue_data(Data::Fetch {
-                                        seq: session::seq(idx),
-                                        items: v,
-                                    });
-                                }
-                            }
-                        }
-                        enqueue_ok(&mut server, tag, "FETCH completed");
+                        conn.fetch(tag, &sequence_set, &macro_or_item_names, uid);
                     }
-
-                    CommandBody::Search { uid, .. } => {
-                        if !session.is_selected() {
-                            enqueue_bad(&mut server, tag, "No mailbox selected");
-                            continue;
-                        }
-
-                        let ids: Vec<NonZeroU32> = session
-                            .messages()
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, m)| !m.deleted)
-                            .map(|(i, m)| if uid { m.uid } else { session::seq(i) })
-                            .collect();
-
-                        server.enqueue_data(Data::Search(ids));
-                        enqueue_ok(&mut server, tag, "SEARCH completed");
-                    }
-
+                    CommandBody::Search { uid, .. } => conn.search(tag, uid),
                     CommandBody::Store { sequence_set, kind, response, flags, uid } => {
-                        if !session.is_selected() {
-                            enqueue_bad(&mut server, tag, "No mailbox selected");
-                            continue;
-                        }
-
-                        let has_deleted = flags.iter().any(|f| matches!(f, Flag::Deleted));
-                        let has_seen = flags.iter().any(|f| matches!(f, Flag::Seen));
-
-                        let ranges = sequence_set_to_ranges(&sequence_set, session.max_value(uid));
-                        let indices = session.resolve_set(&ranges, uid);
-
-                        for idx in indices {
-                            match kind {
-                                StoreType::Add => {
-                                    if has_deleted {
-                                        session.set_deleted_at(idx, true);
-                                    }
-                                    if has_seen {
-                                        let msg = &session.messages()[idx];
-                                        if let Err(e) = messages.mark_read(msg.header.id) {
-                                            log::error!("IMAP mark read error: {e}");
-                                        }
-                                    }
-                                }
-                                StoreType::Remove => {
-                                    if has_deleted {
-                                        session.set_deleted_at(idx, false);
-                                    }
-                                }
-                                StoreType::Replace => {
-                                    session.set_deleted_at(idx, has_deleted);
-                                    if has_seen {
-                                        let msg = &session.messages()[idx];
-                                        if let Err(e) = messages.mark_read(msg.header.id) {
-                                            log::error!("IMAP mark read error: {e}");
-                                        }
-                                    }
-                                }
-                            }
-
-                            if response == StoreResponse::Answer {
-                                let msg = &session.messages()[idx];
-                                let flags = current_flags(msg);
-                                if let Ok(v) = Vec1::try_from(vec![MessageDataItem::Flags(flags)]) {
-                                    server.enqueue_data(Data::Fetch {
-                                        seq: session::seq(idx),
-                                        items: v,
-                                    });
-                                }
-                            }
-                        }
-                        enqueue_ok(&mut server, tag, "STORE completed");
+                        conn.store(tag, &sequence_set, kind, response, &flags, uid);
                     }
-
-                    CommandBody::Close => {
-                        let killed = session.close();
-                        if let Err(e) = messages.kill_by_ids(&killed) {
-                            log::error!("IMAP CLOSE kill error: {e}");
-                        }
-                        enqueue_ok(&mut server, tag, "CLOSE completed");
-                    }
-
-                    CommandBody::Expunge => {
-                        if !session.is_selected() {
-                            enqueue_bad(&mut server, tag, "No mailbox selected");
-                            continue;
-                        }
-
-                        let expunged = session.expunge();
-                        let kill_ids: Vec<_> = expunged.iter().map(|(_, id)| *id).collect();
-
-                        for (seq, _) in &expunged {
-                            server.enqueue_data(Data::Expunge(*seq));
-                        }
-                        if let Err(e) = messages.kill_by_ids(&kill_ids) {
-                            log::error!("IMAP EXPUNGE kill error: {e}");
-                        }
-                        enqueue_ok(&mut server, tag, "EXPUNGE completed");
-                    }
-
+                    CommandBody::Close => conn.close(tag),
+                    CommandBody::Expunge => conn.expunge(tag),
                     CommandBody::Status { mailbox, item_names } => {
-                        let Some(operator) = session.operator().cloned() else {
-                            enqueue_bad(&mut server, tag, "Not authenticated");
-                            continue;
-                        };
-                        let name = mailbox_name(&mailbox);
-                        let msgs = match session::load_mailbox(messages, &operator, &name) {
-                            Ok(msgs) => msgs,
-                            Err(e) => {
-                                log::error!("IMAP STATUS load error: {e}");
-                                enqueue_no(&mut server, tag, "No such mailbox");
-                                continue;
-                            }
-                        };
-                        let count = msgs.len() as u32;
-                        let uid_next = session::uid_next(&msgs);
-                        let unseen = session::unseen(&msgs);
-                        let items: Vec<StatusDataItem> = item_names
-                            .iter()
-                            .filter_map(|name| match name {
-                                StatusDataItemName::Messages => {
-                                    Some(StatusDataItem::Messages(count))
-                                }
-                                StatusDataItemName::Recent => Some(StatusDataItem::Recent(0)),
-                                StatusDataItemName::Unseen => Some(StatusDataItem::Unseen(unseen)),
-                                StatusDataItemName::UidNext => {
-                                    Some(StatusDataItem::UidNext(uid_next))
-                                }
-                                StatusDataItemName::UidValidity => {
-                                    Some(StatusDataItem::UidValidity(NonZeroU32::MIN))
-                                }
-                                StatusDataItemName::Deleted
-                                | StatusDataItemName::DeletedStorage => None,
-                            })
-                            .collect();
-                        server.enqueue_data(Data::Status { mailbox, items: items.into() });
-                        enqueue_ok(&mut server, tag, "STATUS completed");
+                        conn.status(tag, mailbox, &item_names);
                     }
-
-                    _ => {
-                        enqueue_bad(&mut server, tag, "Command not supported");
-                    }
+                    _ => enqueue_bad(&mut conn.server, tag, "Command not supported"),
                 }
             }
-            Event::ResponseSent { .. } => {}
             Event::CommandAuthenticateReceived { command_authenticate } => {
-                let _ = server.authenticate_finish(
+                let _ = conn.server.authenticate_finish(
                     Status::no(Some(command_authenticate.tag), None, "Use LOGIN instead").unwrap(),
                 );
             }
             Event::IdleCommandReceived { tag } => {
-                let _ =
-                    server.idle_reject(Status::no(Some(tag), None, "IDLE not supported").unwrap());
+                let _ = conn
+                    .server
+                    .idle_reject(Status::no(Some(tag), None, "IDLE not supported").unwrap());
             }
             _ => {}
         }
+    }
+}
+
+struct Connection<'a> {
+    server: Server,
+    session: Session,
+    auth: &'a auth::AuthService,
+    node_id: &'a station::Id,
+    messages: &'a crate::store::message::Handle,
+}
+
+type Tag = imap_next::imap_types::core::Tag<'static>;
+
+impl Connection<'_> {
+    fn authenticated(&mut self, tag: &Tag) -> Option<station::Callsign> {
+        let operator = self.session.operator().cloned();
+        if operator.is_none() {
+            enqueue_bad(&mut self.server, tag.clone(), "Not authenticated");
+        }
+        operator
+    }
+
+    fn selected(&mut self, tag: &Tag) -> bool {
+        let selected = self.session.is_selected();
+        if !selected {
+            enqueue_bad(&mut self.server, tag.clone(), "No mailbox selected");
+        }
+        selected
+    }
+
+    async fn login(&mut self, tag: Tag, username: &[u8], password: &[u8]) {
+        if self.session.is_authenticated() {
+            enqueue_bad(&mut self.server, tag, "Already authenticated");
+            return;
+        }
+        let user = std::str::from_utf8(username).unwrap_or("").to_ascii_uppercase();
+        let pass = std::str::from_utf8(password).unwrap_or("");
+        let operator = station::Callsign::new(&user);
+        let accepted = match &operator {
+            Err(_) => false,
+            Ok(operator) => matches!(
+                self.auth.verify_password(operator, pass).await,
+                crate::identity::Verified::Authenticated { .. }
+            ),
+        };
+        if accepted {
+            log::info!("IMAP: auth success for {user}");
+            self.session.authenticate(operator.expect("accepted means parsed"));
+            enqueue_ok(&mut self.server, tag, "LOGIN completed");
+        } else {
+            log::info!("IMAP: auth failed for {user}");
+            enqueue_no(&mut self.server, tag, "LOGIN failed");
+        }
+    }
+
+    fn list(&mut self, tag: Tag) {
+        if self.authenticated(&tag).is_none() {
+            return;
+        }
+        match session::list_mailboxes(self.messages) {
+            Ok(mailboxes) => {
+                let delim = Some(QuotedChar::try_from('/').unwrap());
+                for mb in &mailboxes {
+                    let mbox = if mb == "INBOX" {
+                        Mailbox::Inbox
+                    } else {
+                        Mailbox::try_from(mb.clone()).unwrap_or(Mailbox::Inbox)
+                    };
+                    self.server.enqueue_data(Data::List {
+                        items: vec![],
+                        delimiter: delim,
+                        mailbox: mbox.into_static(),
+                    });
+                }
+                enqueue_ok(&mut self.server, tag, "LIST completed");
+            }
+            Err(e) => {
+                log::error!("IMAP LIST error: {e}");
+                enqueue_no(&mut self.server, tag, "LIST failed");
+            }
+        }
+    }
+
+    fn select(&mut self, tag: Tag, mailbox: &Mailbox<'_>) {
+        let Some(operator) = self.authenticated(&tag) else { return };
+        let name = mailbox_name(mailbox);
+        let msgs = match session::load_mailbox(self.messages, &operator, &name) {
+            Ok(msgs) => msgs,
+            Err(e) => {
+                log::error!("IMAP SELECT error: {e}");
+                enqueue_no(&mut self.server, tag, "SELECT failed");
+                return;
+            }
+        };
+        let count = msgs.len() as u32;
+        let uid_next = session::uid_next(&msgs);
+        let unseen = session::first_unseen(&msgs);
+        self.session.select(name, msgs);
+
+        self.server.enqueue_data(Data::Exists(count));
+        self.server.enqueue_data(Data::Recent(0));
+        self.server.enqueue_data(Data::Flags(vec![Flag::Seen, Flag::Deleted]));
+        let mut codes = vec![
+            (Code::UidValidity(NonZeroU32::MIN), "UIDs valid"),
+            (Code::UidNext(uid_next), "Predicted next UID"),
+        ];
+        if let Some(unseen) = unseen {
+            codes.push((Code::Unseen(unseen), "Unseen messages"));
+        }
+        codes.push((
+            Code::PermanentFlags(vec![FlagPerm::Flag(Flag::Seen), FlagPerm::Flag(Flag::Deleted)]),
+            "Permanent flags",
+        ));
+        for (code, text) in codes {
+            self.server.enqueue_status(Status::ok(None, Some(code), text).unwrap());
+        }
+        enqueue_ok(&mut self.server, tag, "SELECT completed");
+    }
+
+    fn fetch(
+        &mut self,
+        tag: Tag,
+        sequence_set: &SequenceSet,
+        names: &MacroOrMessageDataItemNames<'_>,
+        uid: bool,
+    ) {
+        if !self.selected(&tag) {
+            return;
+        }
+        let item_names = expand_fetch_items(names);
+        let ranges = sequence_set_to_ranges(sequence_set, self.session.max_value(uid));
+        let needs_body = item_names.iter().any(is_body_item);
+        for idx in self.session.resolve_set(&ranges, uid) {
+            let msg = &self.session.messages()[idx];
+            let body = if needs_body {
+                match self.messages.read_body(msg.header.id) {
+                    Ok(body) => Some(body),
+                    Err(e) => {
+                        log::error!("IMAP FETCH body error for {}: {e}", msg.header.id);
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            let items = build_fetch_response(msg, body.as_deref(), &item_names, uid, self.node_id);
+            if let Ok(items) = Vec1::try_from(items) {
+                self.server.enqueue_data(Data::Fetch { seq: session::seq(idx), items });
+            }
+        }
+        enqueue_ok(&mut self.server, tag, "FETCH completed");
+    }
+
+    fn search(&mut self, tag: Tag, uid: bool) {
+        if !self.selected(&tag) {
+            return;
+        }
+        let ids: Vec<NonZeroU32> = self
+            .session
+            .messages()
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| !m.deleted)
+            .map(|(i, m)| if uid { m.uid } else { session::seq(i) })
+            .collect();
+        self.server.enqueue_data(Data::Search(ids));
+        enqueue_ok(&mut self.server, tag, "SEARCH completed");
+    }
+
+    fn store(
+        &mut self,
+        tag: Tag,
+        sequence_set: &SequenceSet,
+        kind: StoreType,
+        response: StoreResponse,
+        flags: &[Flag<'_>],
+        uid: bool,
+    ) {
+        if !self.selected(&tag) {
+            return;
+        }
+        let has_deleted = flags.iter().any(|f| matches!(f, Flag::Deleted));
+        let has_seen = flags.iter().any(|f| matches!(f, Flag::Seen));
+        let ranges = sequence_set_to_ranges(sequence_set, self.session.max_value(uid));
+        for idx in self.session.resolve_set(&ranges, uid) {
+            let deleted = match kind {
+                StoreType::Add => has_deleted.then_some(true),
+                StoreType::Remove => has_deleted.then_some(false),
+                StoreType::Replace => Some(has_deleted),
+            };
+            if let Some(deleted) = deleted {
+                self.session.set_deleted_at(idx, deleted);
+            }
+            let msg = &self.session.messages()[idx];
+            if has_seen
+                && !matches!(kind, StoreType::Remove)
+                && let Err(e) = self.messages.mark_read(msg.header.id)
+            {
+                log::error!("IMAP mark read error: {e}");
+            }
+            if response == StoreResponse::Answer
+                && let Ok(items) = Vec1::try_from(vec![MessageDataItem::Flags(current_flags(msg))])
+            {
+                self.server.enqueue_data(Data::Fetch { seq: session::seq(idx), items });
+            }
+        }
+        enqueue_ok(&mut self.server, tag, "STORE completed");
+    }
+
+    fn close(&mut self, tag: Tag) {
+        let killed = self.session.close();
+        if let Err(e) = self.messages.kill_by_ids(&killed) {
+            log::error!("IMAP CLOSE kill error: {e}");
+        }
+        enqueue_ok(&mut self.server, tag, "CLOSE completed");
+    }
+
+    fn expunge(&mut self, tag: Tag) {
+        if !self.selected(&tag) {
+            return;
+        }
+        let expunged = self.session.expunge();
+        let kill_ids: Vec<_> = expunged.iter().map(|(_, id)| *id).collect();
+        for (seq, _) in &expunged {
+            self.server.enqueue_data(Data::Expunge(*seq));
+        }
+        if let Err(e) = self.messages.kill_by_ids(&kill_ids) {
+            log::error!("IMAP EXPUNGE kill error: {e}");
+        }
+        enqueue_ok(&mut self.server, tag, "EXPUNGE completed");
+    }
+
+    fn status(&mut self, tag: Tag, mailbox: Mailbox<'static>, item_names: &[StatusDataItemName]) {
+        let Some(operator) = self.authenticated(&tag) else { return };
+        let name = mailbox_name(&mailbox);
+        let msgs = match session::load_mailbox(self.messages, &operator, &name) {
+            Ok(msgs) => msgs,
+            Err(e) => {
+                log::error!("IMAP STATUS load error: {e}");
+                enqueue_no(&mut self.server, tag, "No such mailbox");
+                return;
+            }
+        };
+        let count = msgs.len() as u32;
+        let uid_next = session::uid_next(&msgs);
+        let unseen = session::unseen(&msgs);
+        let items: Vec<StatusDataItem> = item_names
+            .iter()
+            .filter_map(|name| match name {
+                StatusDataItemName::Messages => Some(StatusDataItem::Messages(count)),
+                StatusDataItemName::Recent => Some(StatusDataItem::Recent(0)),
+                StatusDataItemName::Unseen => Some(StatusDataItem::Unseen(unseen)),
+                StatusDataItemName::UidNext => Some(StatusDataItem::UidNext(uid_next)),
+                StatusDataItemName::UidValidity => {
+                    Some(StatusDataItem::UidValidity(NonZeroU32::MIN))
+                }
+                StatusDataItemName::Deleted | StatusDataItemName::DeletedStorage => None,
+            })
+            .collect();
+        self.server.enqueue_data(Data::Status { mailbox, items: items.into() });
+        enqueue_ok(&mut self.server, tag, "STATUS completed");
     }
 }
 
