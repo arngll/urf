@@ -305,7 +305,7 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{rest, take_till};
 
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
@@ -349,25 +349,27 @@ where
     // Send greeting
     let mut lines = Lines::new(stream);
     let actions = session.on_connect();
-    send_smtp_responses(lines.stream(), &actions).await?;
+    send_smtp_responses(&mut lines, &actions).await?;
 
     while let Some(result) = lines.next().await {
         let line = result?;
         let actions = session.process_line(&line);
-        execute_smtp_actions(lines.stream(), &mut session, &actions, auth, node_id, forward)
-            .await?;
+        execute_smtp_actions(&mut lines, &mut session, &actions, auth, node_id, forward).await?;
     }
 
     Ok(())
 }
 
-async fn send_smtp_responses<S>(stream: &mut S, actions: &[Response]) -> Result<(), std::io::Error>
+async fn send_smtp_responses<S>(
+    lines: &mut Lines<S>,
+    actions: &[Response],
+) -> Result<(), std::io::Error>
 where
-    S: AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin,
 {
     for action in actions {
         if let Response::Reply(text) = action {
-            stream.write_all(format!("{text}\r\n").as_bytes()).await?;
+            lines.line(text).await?;
         }
     }
     Ok(())
@@ -376,7 +378,7 @@ where
 /// Execute SMTP response actions, handling side-effects for VerifyAuth and
 /// StoreMessage in addition to sending Reply text.
 async fn execute_smtp_actions<S>(
-    stream: &mut S,
+    lines: &mut Lines<S>,
     session: &mut Session,
     actions: &[Response],
     auth: &auth::AuthService,
@@ -384,13 +386,11 @@ async fn execute_smtp_actions<S>(
     forward: Option<&ForwardHandle>,
 ) -> Result<(), Error>
 where
-    S: AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin,
 {
     for action in actions {
         match action {
-            Response::Reply(text) => {
-                stream.write_all(format!("{text}\r\n").as_bytes()).await?;
-            }
+            Response::Reply(text) => lines.line(text).await?,
             Response::VerifyAuth { username, password } => {
                 let operator = crate::types::station::Callsign::new(username);
                 let accepted = match &operator {
@@ -408,12 +408,12 @@ where
                 }
                 let confirm_actions =
                     session.confirm_auth(operator.as_ref().ok().filter(|_| accepted));
-                send_smtp_responses(stream, &confirm_actions).await?;
+                send_smtp_responses(lines, &confirm_actions).await?;
             }
             Response::StoreMessage { from, to, subject, body } => {
                 log::debug!("SMTP: message from {from} to {to:?} subject={subject:?}");
                 let Some(fwd) = forward else {
-                    stream.write_all(b"451 Forwarding not configured\r\n").await?;
+                    lines.line("451 Forwarding not configured").await?;
                     continue;
                 };
                 let received_at = jiff::Timestamp::now();
@@ -450,12 +450,10 @@ where
                             failed_recipients.join(", "),
                         );
                     }
-                    stream.write_all(b"250 OK Message accepted\r\n").await?;
+                    lines.line("250 OK Message accepted").await?;
                 } else {
                     // Nothing was committed — safe for the client to retry.
-                    stream
-                        .write_all(b"451 Requested action aborted: local error in processing\r\n")
-                        .await?;
+                    lines.line("451 Requested action aborted: local error in processing").await?;
                 }
             }
             Response::Close => {

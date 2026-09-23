@@ -59,7 +59,7 @@ where
         forward,
     };
     let greeting = conn.session.on_connect();
-    send_nntp_replies(conn.lines.stream(), &greeting).await?;
+    send_nntp_replies(&mut conn.lines, &greeting).await?;
 
     while let Some(result) = conn.lines.next().await {
         let line = result?;
@@ -139,7 +139,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             log::info!("NNTP: auth failed for {operator}");
         }
         let confirmed = self.session.confirm_auth(accepted.then_some(operator));
-        Ok(send_nntp_replies(self.lines.stream(), &confirmed).await?)
+        Ok(send_nntp_replies(&mut self.lines, &confirmed).await?)
     }
 
     async fn fetch_group(&mut self, group: &str) -> Result<(), Error> {
@@ -278,13 +278,16 @@ fn wildmat_matches(pattern: &str, text: &str) -> bool {
     wildmatch::WildMatch::new(&pattern.to_ascii_lowercase()).matches(&text.to_ascii_lowercase())
 }
 
-async fn send_nntp_replies<S>(stream: &mut S, actions: &[Response]) -> Result<(), std::io::Error>
+async fn send_nntp_replies<S>(
+    lines: &mut Lines<S>,
+    actions: &[Response],
+) -> Result<(), std::io::Error>
 where
-    S: AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin,
 {
     for action in actions {
         if let Response::Reply(text) = action {
-            stream.write_all(format!("{text}\r\n").as_bytes()).await?;
+            lines.line(text).await?;
         }
     }
     Ok(())
