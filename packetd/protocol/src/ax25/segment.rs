@@ -8,7 +8,13 @@
 
 use bytes::Bytes;
 
+use bitfield_struct::bitfield;
+use winnow::binary;
+use winnow::error::EmptyError;
+use winnow::prelude::*;
+
 use super::frame::Pid;
+use crate::wire::Input;
 
 /// Segment header overhead: 1 byte control + 1 byte original PID (first segment)
 /// or 1 byte control (continuation segments).
@@ -17,6 +23,16 @@ const CONTINUATION_OVERHEAD: usize = 1; // control byte only
 
 /// Maximum segments per data unit (7-bit field).
 const MAX_SEGMENTS: usize = 128; // 0..127 remaining
+
+/// A segment's control octet: the segments remaining after this one
+/// in bits 0-6, and F, whether this is the first, in bit 7.
+#[bitfield(u8)]
+#[derive(PartialEq, Eq)]
+struct SegmentControl {
+    #[bits(7)]
+    remaining: u8,
+    first: bool,
+}
 
 /// Segmentation error.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -127,7 +143,12 @@ impl SegmentSession {
         // First segment: F=1, segments_remaining, original PID, data chunk.
         let first_data = &data[..first_capacity.min(data.len())];
         let mut first_info = Vec::with_capacity(FIRST_SEGMENT_OVERHEAD + first_data.len());
-        first_info.push(0x80 | segments_remaining); // F=1 (bit 7) + count
+        first_info.push(
+            SegmentControl::new()
+                .with_first(true)
+                .with_remaining(segments_remaining)
+                .into_bits(),
+        );
         first_info.push(pid.to_byte());
         first_info.extend_from_slice(first_data);
         segments.push((Pid::SegmentationFragment, Bytes::from(first_info)));
@@ -139,7 +160,7 @@ impl SegmentSession {
             let chunk = &data[offset..end];
             let remaining = u8::try_from(cont_count - 1 - i).expect("segments fit the count byte");
             let mut info = Vec::with_capacity(CONTINUATION_OVERHEAD + chunk.len());
-            info.push(remaining); // F=0 (bit 7 clear) + count
+            info.push(SegmentControl::new().with_remaining(remaining).into_bits());
             info.extend_from_slice(chunk);
             segments.push((Pid::SegmentationFragment, Bytes::from(info)));
             offset = end;
@@ -162,26 +183,31 @@ impl SegmentSession {
             return ReassembleResult::Data(pid, data);
         }
 
-        // PID 0x08: parse segment header.
-        if data.is_empty() {
+        // PID 0x08: the segment header, then the segment's bytes.
+        let mut input = Input::new(&data);
+        let Ok(control) = binary::u8::<_, EmptyError>
+            .map(SegmentControl::from_bits)
+            .parse_next(&mut input)
+        else {
             self.reset();
             return ReassembleResult::Error(Error::HeaderTruncated);
-        }
-
-        let control = data[0];
-        let first = control & 0x80 != 0;
-        let remaining = control & 0x7F;
+        };
+        let first = control.first();
+        let remaining = control.remaining();
 
         if first {
             // First segment: byte 1 is original PID, rest is data.
-            if data.len() < 2 {
+            let Ok(pid) = binary::u8::<_, EmptyError>
+                .map(Pid::from_byte)
+                .parse_next(&mut input)
+            else {
                 self.reset();
                 return ReassembleResult::Error(Error::HeaderTruncated);
-            }
+            };
             // Start fresh reassembly (discard any stale state).
             let reassembly = Reassembly {
-                pid: Pid::from_byte(data[1]),
-                buf: data[2..].to_vec(),
+                pid,
+                buf: input.to_vec(),
             };
             if remaining == 0 {
                 // Single-segment "segmented" frame (unusual but valid).
@@ -194,7 +220,7 @@ impl SegmentSession {
             let Some(mut reassembly) = self.reassembly.take() else {
                 return ReassembleResult::Error(Error::NoActiveReassembly);
             };
-            reassembly.buf.extend_from_slice(&data[1..]);
+            reassembly.buf.extend_from_slice(&input);
             if remaining == 0 {
                 // Final segment.
                 ReassembleResult::Reassembled(reassembly.pid, Bytes::from(reassembly.buf))
