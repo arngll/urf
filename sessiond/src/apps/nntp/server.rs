@@ -285,39 +285,7 @@ async fn fault<S: AsyncWrite + Unpin>(stream: &mut S, e: StoreError) -> Result<(
 /// Supports `*` (match any sequence of characters) and `?` (match one character).
 /// Matching is case-insensitive.
 fn wildmat_matches(pattern: &str, text: &str) -> bool {
-    let pattern = pattern.to_ascii_lowercase();
-    let text = text.to_ascii_lowercase();
-    wildmat_match_inner(pattern.as_bytes(), text.as_bytes())
-}
-
-fn wildmat_match_inner(pattern: &[u8], text: &[u8]) -> bool {
-    let mut pi = 0;
-    let mut ti = 0;
-    let mut star_pi = usize::MAX;
-    let mut star_ti = 0;
-
-    while ti < text.len() {
-        if pi < pattern.len() && (pattern[pi] == b'?' || pattern[pi] == text[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < pattern.len() && pattern[pi] == b'*' {
-            star_pi = pi;
-            star_ti = ti;
-            pi += 1;
-        } else if star_pi != usize::MAX {
-            pi = star_pi + 1;
-            star_ti += 1;
-            ti = star_ti;
-        } else {
-            return false;
-        }
-    }
-
-    while pi < pattern.len() && pattern[pi] == b'*' {
-        pi += 1;
-    }
-
-    pi == pattern.len()
+    wildmatch::WildMatch::new(&pattern.to_ascii_lowercase()).matches(&text.to_ascii_lowercase())
 }
 
 async fn send_nntp_replies<S>(stream: &mut S, actions: &[Response]) -> Result<(), std::io::Error>
