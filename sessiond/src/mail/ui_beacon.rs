@@ -336,7 +336,7 @@ mod tests {
 
         let fbb = station::Id::parse("FBB").unwrap();
         let mail = station::Id::parse("MAIL").unwrap();
-        let header = "1      N    100 WX            N7LEM  040324 Storm\r1      !!\r";
+        let header = "1      N      4 WX            N7LEM  040324 Storm\r1      !!\r";
         assert_eq!(heard.recv().await.unwrap(), ("2m".to_owned(), fbb, header.as_bytes().to_vec()));
         assert_eq!(
             heard.recv().await.unwrap(),

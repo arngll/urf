@@ -515,3 +515,15 @@ fn record_delivery_attempt_with_file_db() {
     let attempt = attempt.unwrap();
     attempt.parse::<jiff::Timestamp>().unwrap_or_else(|e| panic!("{attempt}: {e}"));
 }
+
+#[test]
+fn the_body_length_is_the_length_of_the_body_the_store_was_given() {
+    let store = test_store();
+    let mut header = make_header("VK2DOT", message::Type::Personal);
+    header.body_length = 0;
+    let id = store.create_message(header, "hello").unwrap();
+    assert_eq!(store.get_header(id).unwrap().unwrap().body_length, 5);
+    let listed =
+        store.list_for_user(&crate::test_util::who("VK2DOT"), message::Id(0), 100).unwrap();
+    assert_eq!(listed[0].body_length, 5);
+}

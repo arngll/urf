@@ -539,7 +539,7 @@ fn do_create_message(
             header.at,
             header.bid,
             header.subject,
-            param_usize(header.body_length),
+            param_usize(body.len()),
             header.created.to_string(),
             header.read_at.map(|dt| dt.to_string()),
             header.forwarded_at.map(|dt| dt.to_string()),
