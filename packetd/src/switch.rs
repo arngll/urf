@@ -1040,32 +1040,8 @@ impl Handle {
             info.dst().kind(),
             Kind::Broadcast | Kind::Ipv6Multicast | Kind::Ipv4Multicast
         );
-        // A beacon request to us, or to all nodes, is answered: at
-        // once, or after a back-off so the stations asked do not
-        // answer together.
         if info.frame_type() == FrameType::MacCommand && (ours || to_all) {
-            use protocol::arngll::beacon::MacCommand;
-            match MacCommand::parse(&payload) {
-                Ok(MacCommand::BeaconRequest { nonce }) => {
-                    let backoff = if ours {
-                        Duration::ZERO
-                    } else {
-                        crate::beacon::backoff(
-                            protocol::arngll::relay::acknowledgment(raw),
-                            mac.hamaddr(),
-                        )
-                    };
-                    tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(),
-                        backoff_ms = backoff.as_millis(), "ARNGLL: beacon asked for");
-                    mac.beacons().asked(Instant::now(), backoff, nonce);
-                }
-                Ok(other) => {
-                    tracing::debug!(port = %mac.name(), ?other, "ARNGLL: MAC command not answered");
-                }
-                Err(e) => {
-                    tracing::debug!(port = %mac.name(), error = %e, "ARNGLL: MAC command that does not parse");
-                }
-            }
+            Self::answer_mac_command(mac, info, &payload, raw, ours);
             return;
         }
         // A data frame for one of this port's addresses, or for all
@@ -1085,16 +1061,62 @@ impl Handle {
                 "subscriber_behind",
             );
         }
+        self.relay_and_acknowledge(port_id, mac, info, &payload, raw, ours);
+    }
+
+    /// A beacon request to us, or to all nodes, is answered: at once,
+    /// or after a back-off so the stations asked do not answer
+    /// together.  Any other MAC command is noted and dropped.
+    fn answer_mac_command(
+        mac: &port::Mac,
+        info: &protocol::arngll::FrameInfo,
+        payload: &[u8],
+        raw: &[u8],
+        ours: bool,
+    ) {
+        use protocol::arngll::beacon::MacCommand;
+        match MacCommand::parse(payload) {
+            Ok(MacCommand::BeaconRequest { nonce }) => {
+                let backoff = if ours {
+                    Duration::ZERO
+                } else {
+                    crate::beacon::backoff(
+                        protocol::arngll::relay::acknowledgment(raw),
+                        mac.hamaddr(),
+                    )
+                };
+                tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(),
+                    backoff_ms = backoff.as_millis(), "ARNGLL: beacon asked for");
+                mac.beacons().asked(Instant::now(), backoff, nonce);
+            }
+            Ok(other) => {
+                tracing::debug!(port = %mac.name(), ?other, "ARNGLL: MAC command not answered");
+            }
+            Err(e) => {
+                tracing::debug!(port = %mac.name(), error = %e, "ARNGLL: MAC command that does not parse");
+            }
+        }
+    }
+
+    /// Relay what goes on through this station, and acknowledge only
+    /// what was sent to it or relayed: not a frame for another
+    /// station, nor our own echo.
+    fn relay_and_acknowledge(
+        &self,
+        port_id: port::Id,
+        mac: &port::Mac,
+        info: &protocol::arngll::FrameInfo,
+        payload: &[u8],
+        raw: &[u8],
+        ours: bool,
+    ) {
         let relayed = protocol::arngll::relay::relay(info, mac.hamaddrs()).and_then(|relayed| {
-            mac.arngll_frame(&relayed, &payload)
+            mac.arngll_frame(&relayed, payload)
                 .inspect_err(|refused| {
                     tracing::debug!(port = %mac.name(), to = %relayed.dst().to_callsign(), %refused, "ARNGLL: not relayed");
                 })
                 .ok()
         });
-        // Only what was sent to us, or what goes on through us, is
-        // acknowledged: not a frame for another station, nor our own
-        // echo.
         if (ours || relayed.is_some())
             && let Some(ack) = protocol::arngll::relay::generate_ack(info, raw)
         {
@@ -1145,18 +1167,33 @@ impl Handle {
             return;
         }
 
-        // Nor may a call be offered that the link would refuse.  A
+        match self.admits(port_id, mac, &key, &frame) {
+            Some(admitted) => self.open_link(port_id, mac, key, frame, admitted),
+            None => self.answer_disconnected(port_id, mac, key, frame),
+        }
+    }
+
+    /// Whether a request to open a link is one this station answers,
+    /// and on what terms: none when the link would refuse the call or
+    /// nothing above is in service for the station ID dialled.
+    fn admits(
+        &self,
+        port_id: port::Id,
+        mac: &port::Mac,
+        key: &LinkKey,
+        frame: &protocol::ax25::Addressed,
+    ) -> Option<Admitted> {
+        // A call may not be offered that the link would refuse.  A
         // SABME from a peer this station speaks v2.0 to gets its DM
         // here, before any listener is told of a call and before a
         // thread is built to refuse it.  The rule is the link's; the
         // switch only asks it early.
-        if asks_for_v22(&frame) && !self.link_params_for(mac, &key).version.speaks_v22() {
+        if asks_for_v22(frame) && !self.link_params_for(mac, key).version.speaks_v22() {
             tracing::debug!(
                 port = %mac.name(), remote = %key.0, local = %key.1,
                 "SABME from a peer we speak v2.0 to — refusing"
             );
-            self.answer_disconnected(port_id, mac, key, frame);
-            return;
+            return None;
         }
 
         // Ask before answering.  A link is the transport for whatever
@@ -1177,10 +1214,25 @@ impl Handle {
                 port = %mac.name(), remote = %key.0, local = %dialled,
                 "no listener — refusing"
             );
-            self.answer_disconnected(port_id, mac, key, frame);
-            return;
+            return None;
         }
+        let neighbor = self.is_neighbor(&Via {
+            id: key.0,
+            port: port_id,
+        });
+        Some(admission(network, text, neighbor))
+    }
 
+    /// Open the link an admitted request asks for: a table entry, the
+    /// request's own frame queued first, and a thread asked for.
+    fn open_link(
+        &self,
+        port_id: port::Id,
+        mac: &port::Mac,
+        key: LinkKey,
+        frame: protocol::ax25::Addressed,
+        admitted: Admitted,
+    ) {
         // The way the request came is the way our frames go back.
         let via = frame.digipeaters();
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
@@ -1220,17 +1272,7 @@ impl Handle {
                 control: control_rx,
             },
             self.link_params_for(mac, &key),
-            Origin::Inbound {
-                via,
-                admitted: admission(
-                    network,
-                    text,
-                    self.is_neighbor(&Via {
-                        id: key.0,
-                        port: port_id,
-                    }),
-                ),
-            },
+            Origin::Inbound { via, admitted },
             Served::Nobody,
         );
     }
@@ -1492,92 +1534,25 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
     // get full Handles built from the sender.  After Shutdown the
     // sender is dropped so the channel closes once link threads exit.
     let (mgmt, tx) = handle.into_management();
-    let mut threads: BTreeMap<LinkKey, (crate::port::Name, std::thread::JoinHandle<()>)> =
-        BTreeMap::new();
+    let mut threads = LinkThreads::default();
 
     while let Ok(cmd) = rx.recv() {
         match cmd {
             Command::NewLink {
                 key,
-                port: port_id,
+                port,
                 inbox,
                 link_params,
                 origin,
                 served,
             } => {
-                let port_name = mgmt
-                    .ports
-                    .get(&port_id)
-                    .map(|m| m.name().clone())
-                    .unwrap_or_else(|| crate::port::Name::from(format!("port-{port_id}")));
-                let switch = mgmt.link_handle(&tx);
-                let thread_name = format!("link-{}-{}", key.0, key.1);
-                let spawn_name = port_name.clone();
-                match std::thread::Builder::new()
-                    .name(thread_name)
-                    .spawn(move || {
-                        with_link_guard(key, &switch, || {
-                            let mut lt = crate::link_thread::LinkThread::new(
-                                key,
-                                port_id,
-                                spawn_name,
-                                inbox,
-                                link_params,
-                                switch.clone(),
-                                &origin,
-                            );
-                            match served {
-                                // A link is never born owing an offer:
-                                // it makes its own when it comes up.
-                                Served::Nobody | Served::Offer => {}
-                                Served::Session(session) => lt.attach(session),
-                                Served::Router(router) => lt.attach_owner(Owner::Netrom, router),
-                                Served::Rose(rose) => lt.attach_owner(Owner::Rose, rose),
-                            }
-                            if matches!(origin, Origin::Outbound { .. }) {
-                                lt.call();
-                            }
-                            lt.run();
-                        });
-                    }) {
-                    Ok(jh) => {
-                        tracing::info!(
-                            port = %port_name, remote = %key.0, local = %key.1,
-                            "link thread spawned"
-                        );
-                        threads.insert(key, (port_name, jh));
-                    }
-                    Err(e) => {
-                        tracing::error!(error = %e, "failed to spawn link thread");
-                        mgmt.remove_link(&key);
-                    }
-                }
+                threads.spawn(&mgmt, &tx, key, port, inbox, link_params, origin, served);
             }
             Command::LinkDown { key } => {
                 mgmt.remove_link(&key);
-                if let Some((port_name, jh)) = threads.remove(&key) {
-                    let _ = jh.join();
-                    tracing::info!(
-                        port = %port_name, remote = %key.0, local = %key.1,
-                        "link thread joined"
-                    );
-                    crate::metrics::record_link_torn_down(&port_name);
-                }
+                threads.join(&key, "link thread joined");
             }
-            Command::ModemReconnected { modem, ports } => {
-                let affected: Vec<LinkKey> = threads
-                    .iter()
-                    .filter(|(_, (port_name, _))| ports.iter().any(|p| p == &**port_name))
-                    .map(|(key, _)| *key)
-                    .collect();
-                tracing::info!(
-                    modem = %modem, links = affected.len(),
-                    "modem came back; disconnecting its links"
-                );
-                for key in affected {
-                    mgmt.disconnect_link(&key);
-                }
-            }
+            Command::ModemReconnected { modem, ports } => threads.modem_back(&mgmt, &modem, &ports),
             Command::Shutdown => {
                 tracing::info!("management shutdown requested");
                 // Clear the link table first — drops all LinkEntry.tx
@@ -1594,43 +1569,135 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
             }
         }
     }
+    threads.drain(&rx);
+}
 
-    // Drain remaining LinkDown messages with a timeout.  Link threads
-    // should exit quickly (frame_rx is already disconnected), but we
-    // don't wait forever in case one is stuck.
-    let deadline = std::time::Instant::now() + SHUTDOWN_TIMEOUT;
-    while !threads.is_empty() {
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if remaining.is_zero() {
-            tracing::warn!(
-                count = threads.len(),
-                "shutdown timeout — detaching remaining link threads"
-            );
-            break;
+/// The link threads management has spawned, by link, with the port
+/// each serves.
+#[derive(Default)]
+struct LinkThreads(BTreeMap<LinkKey, (crate::port::Name, std::thread::JoinHandle<()>)>);
+
+impl LinkThreads {
+    /// Spawn the thread for a new link, or take the link back out of
+    /// the table when the thread cannot be built.
+    #[allow(clippy::too_many_arguments)]
+    fn spawn(
+        &mut self,
+        mgmt: &Arc<Shared>,
+        tx: &Sender<Command>,
+        key: LinkKey,
+        port_id: port::Id,
+        inbox: Inbox,
+        link_params: LinkParams,
+        origin: Origin,
+        served: Served,
+    ) {
+        let port_name = mgmt
+            .ports
+            .get(&port_id)
+            .map(|m| m.name().clone())
+            .unwrap_or_else(|| crate::port::Name::from(format!("port-{port_id}")));
+        let switch = mgmt.link_handle(tx);
+        let thread_name = format!("link-{}-{}", key.0, key.1);
+        let spawn_name = port_name.clone();
+        let spawned = std::thread::Builder::new()
+            .name(thread_name)
+            .spawn(move || {
+                with_link_guard(key, &switch, || {
+                    let mut lt = crate::link_thread::LinkThread::new(
+                        key,
+                        port_id,
+                        spawn_name,
+                        inbox,
+                        link_params,
+                        switch.clone(),
+                        &origin,
+                    );
+                    match served {
+                        // A link is never born owing an offer:
+                        // it makes its own when it comes up.
+                        Served::Nobody | Served::Offer => {}
+                        Served::Session(session) => lt.attach(session),
+                        Served::Router(router) => lt.attach_owner(Owner::Netrom, router),
+                        Served::Rose(rose) => lt.attach_owner(Owner::Rose, rose),
+                    }
+                    if matches!(origin, Origin::Outbound { .. }) {
+                        lt.call();
+                    }
+                    lt.run();
+                });
+            });
+        match spawned {
+            Ok(jh) => {
+                tracing::info!(
+                    port = %port_name, remote = %key.0, local = %key.1,
+                    "link thread spawned"
+                );
+                self.0.insert(key, (port_name, jh));
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "failed to spawn link thread");
+                mgmt.remove_link(&key);
+            }
         }
-        match rx.recv_timeout(remaining) {
-            Ok(Command::LinkDown { key }) => {
-                if let Some((port_name, jh)) = threads.remove(&key) {
-                    let _ = jh.join();
-                    tracing::info!(
-                        port = %port_name, remote = %key.0, local = %key.1,
-                        "link thread joined (shutdown)"
-                    );
-                    crate::metrics::record_link_torn_down(&port_name);
-                }
-            }
-            Ok(cmd) => {
-                tracing::debug!("ignoring {cmd:?} during shutdown drain");
-            }
-            Err(_) => {
-                // Channel closed (all senders dropped) or timeout.
-                if !threads.is_empty() {
-                    tracing::warn!(
-                        count = threads.len(),
-                        "shutdown drain ended with unjoinable link threads"
-                    );
-                }
+    }
+
+    /// Join the thread of a link that is down, and count the teardown.
+    fn join(&mut self, key: &LinkKey, said: &'static str) {
+        if let Some((port_name, jh)) = self.0.remove(key) {
+            let _ = jh.join();
+            tracing::info!(port = %port_name, remote = %key.0, local = %key.1, said);
+            crate::metrics::record_link_torn_down(&port_name);
+        }
+    }
+
+    /// A modem came back: every link on its ports is stale and is
+    /// disconnected.
+    fn modem_back(&self, mgmt: &Arc<Shared>, modem: &str, ports: &[String]) {
+        let affected: Vec<LinkKey> = self
+            .0
+            .iter()
+            .filter(|(_, (port_name, _))| ports.iter().any(|p| p == &**port_name))
+            .map(|(key, _)| *key)
+            .collect();
+        tracing::info!(
+            modem = %modem, links = affected.len(),
+            "modem came back; disconnecting its links"
+        );
+        for key in affected {
+            mgmt.disconnect_link(&key);
+        }
+    }
+
+    /// After shutdown, join the threads as their LinkDown arrives,
+    /// for at most SHUTDOWN_TIMEOUT: link threads should exit quickly
+    /// (frame_rx is already disconnected), but one may be stuck.
+    fn drain(&mut self, rx: &crossbeam_channel::Receiver<Command>) {
+        let deadline = std::time::Instant::now() + SHUTDOWN_TIMEOUT;
+        while !self.0.is_empty() {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                tracing::warn!(
+                    count = self.0.len(),
+                    "shutdown timeout — detaching remaining link threads"
+                );
                 break;
+            }
+            match rx.recv_timeout(remaining) {
+                Ok(Command::LinkDown { key }) => self.join(&key, "link thread joined (shutdown)"),
+                Ok(cmd) => {
+                    tracing::debug!("ignoring {cmd:?} during shutdown drain");
+                }
+                Err(_) => {
+                    // Channel closed (all senders dropped) or timeout.
+                    if !self.0.is_empty() {
+                        tracing::warn!(
+                            count = self.0.len(),
+                            "shutdown drain ended with unjoinable link threads"
+                        );
+                    }
+                    break;
+                }
             }
         }
     }
@@ -1647,6 +1714,31 @@ mod tests {
     use protocol::ax25::state::NegotiatedParams;
     use protocol::hamaddr::HamAddr;
     use std::time::Duration;
+
+    /// Shutdown joins each link thread as its LinkDown arrives and
+    /// gives up on the rest at the timeout, so a stuck thread cannot
+    /// hold the daemon.
+    #[test]
+    fn the_shutdown_drain_joins_what_reports_down_and_leaves_what_does_not() {
+        let id = |s: &str| station::Id::try_from(s).unwrap();
+        let key = |n: u8| (id(&format!("N7LEM-{n}")), id("VK2DOT"));
+        let mut threads = LinkThreads::default();
+        threads.0.insert(
+            key(1),
+            (port::Name::from("vhf0"), std::thread::spawn(|| {})),
+        );
+        threads.0.insert(
+            key(2),
+            (port::Name::from("vhf0"), std::thread::spawn(|| {})),
+        );
+        let (tx, rx) = crossbeam_channel::unbounded();
+        tx.send(Command::LinkDown { key: key(1) }).unwrap();
+        drop(tx);
+
+        threads.drain(&rx);
+
+        assert_eq!(threads.0.keys().copied().collect::<Vec<_>>(), vec![key(2)]);
+    }
 
     fn test_id(call: &str) -> station::Id {
         station::Id::try_from(call).unwrap()
