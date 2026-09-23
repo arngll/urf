@@ -215,12 +215,7 @@ fn msg_detail(state: &HttpState, msg_id: message::Id) -> Result<pages::MsgDetail
         size: header.body_length,
         created: format_datetime(header.created),
         body,
-        attachments: header
-            .attachments
-            .iter()
-            .enumerate()
-            .map(|(i, a)| (i, a.name.clone(), a.size))
-            .collect(),
+        attachments: header.attachments,
     })
 }
 

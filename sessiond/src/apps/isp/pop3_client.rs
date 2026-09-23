@@ -39,7 +39,7 @@ pub(crate) struct ReceivedEmail {
     pub to: String,
     pub subject: String,
     pub body: String,
-    pub attachments: Vec<(String, Vec<u8>)>,
+    pub attachments: Vec<crate::mail::Attachment>,
 }
 
 impl ReceivedEmail {
@@ -68,7 +68,15 @@ impl ReceivedEmail {
             attachments: message
                 .attachments()
                 .filter_map(|part| {
-                    part.attachment_name().map(|name| (name.to_string(), part.contents().to_vec()))
+                    let name = part.attachment_name()?.to_string();
+                    let content_type = match part
+                        .content_type()
+                        .and_then(|ct| Some((ct.ctype(), ct.subtype()?)))
+                    {
+                        Some((kind, sub)) => format!("{kind}/{sub}"),
+                        None => mime_guess::from_path(&name).first_or_octet_stream().to_string(),
+                    };
+                    Some(crate::mail::Attachment::new(name, content_type, part.contents().to_vec()))
                 })
                 .collect(),
         }
@@ -430,7 +438,10 @@ mod tests {
                 to: String::new(),
                 subject: "MIME test".into(),
                 body: "text body".into(),
-                attachments: vec![("file.bin".into(), vec![1, 2, 3])],
+                attachments: vec![crate::mail::Attachment::octet_stream(
+                    "file.bin".into(),
+                    vec![1, 2, 3]
+                )],
             })
         );
     }

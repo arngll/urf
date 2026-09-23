@@ -211,7 +211,7 @@ pub(crate) struct MsgDetail {
     pub size: usize,
     pub created: String,
     pub body: String,
-    pub attachments: Vec<(usize, String, usize)>,
+    pub attachments: Vec<crate::types::message::Attachment>,
 }
 
 /// Message detail page.
@@ -237,10 +237,10 @@ pub(crate) fn page_msg_detail(bbs_id: &str, msg: &MsgDetail) -> Markup {
         @if !msg.attachments.is_empty() {
             h3 { "Attachments" }
             ul {
-                @for (idx, name, size) in &msg.attachments {
+                @for (idx, attachment) in msg.attachments.iter().enumerate() {
                     li {
-                        a href=(format!("/mail-admin/msg/{}/attachment/{}", msg.id, idx)) { (name) }
-                        " (" (size) " bytes)"
+                        a href=(format!("/mail-admin/msg/{}/attachment/{}", msg.id, idx)) { (attachment.name) }
+                        " (" (attachment.size) " bytes)"
                     }
                 }
             }
@@ -837,7 +837,11 @@ mod tests {
             size: 500,
             created: "2024-01-01".into(),
             body: "See attached".into(),
-            attachments: vec![(0, "doc.txt".into(), 1024)],
+            attachments: vec![crate::types::message::Attachment {
+                name: "doc.txt".into(),
+                content_type: "text/plain".into(),
+                size: 1024,
+            }],
         };
         let html = page_msg_detail("N7LEM", &msg).into_string();
         assert!(

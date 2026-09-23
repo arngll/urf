@@ -12,6 +12,7 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::take;
 
+use crate::mail::Attachment;
 use crate::types::config::{Credentials, Security, SmtpAccount};
 
 /// SMTP client states.
@@ -45,7 +46,7 @@ pub(crate) struct OutboundEmail {
     pub to: String,
     pub subject: String,
     pub body: String,
-    pub attachments: Vec<(String, Vec<u8>)>,
+    pub attachments: Vec<Attachment>,
     pub message_id: String,
     pub date: Timestamp,
 }
@@ -160,9 +161,9 @@ impl Client {
             .to(email.to.as_str())
             .subject(email.subject.as_str())
             .text_body(email.body.as_str());
-        for (name, data) in &email.attachments {
-            let content_type = mime_guess::from_path(name).first_or_octet_stream().to_string();
-            message = message.attachment(content_type, name.as_str(), data.as_slice());
+        for att in &email.attachments {
+            message =
+                message.attachment(att.content_type.as_str(), att.name.as_str(), att.data.as_ref());
         }
         let body = message.write_to_string().expect("mail-builder writes UTF-8");
         crate::mail::wire::dot_stuffed(&body)
@@ -202,7 +203,7 @@ mod tests {
         email("Test", "Hello", Vec::new())
     }
 
-    fn email(subject: &str, body: &str, attachments: Vec<(String, Vec<u8>)>) -> OutboundEmail {
+    fn email(subject: &str, body: &str, attachments: Vec<Attachment>) -> OutboundEmail {
         OutboundEmail {
             from: "bbs@example.com".into(),
             to: "user@example.com".into(),
@@ -383,7 +384,11 @@ mod tests {
         let mut c = Client::new(
             make_smtp(),
             make_account(),
-            email("att", "see attached", vec![("file.bin".into(), vec![1, 2, 3])]),
+            email(
+                "att",
+                "see attached",
+                vec![Attachment::octet_stream("file.bin".into(), vec![1, 2, 3])],
+            ),
         );
         let sent = data_sent(&mut c);
         let raw = sent.strip_suffix("\r\n.\r\n").unwrap_or(&sent);
@@ -391,21 +396,18 @@ mod tests {
         use mail_parser::MimeHeaders;
         assert_eq!(message.subject(), Some("att"));
         assert_eq!(message.body_text(0).as_deref(), Some("see attached"));
-        let attachments: Vec<(String, String, Vec<u8>)> = message
+        let attachments: Vec<Attachment> = message
             .attachments()
             .map(|part| {
                 let content_type = part.content_type().unwrap();
-                (
+                Attachment::new(
                     part.attachment_name().unwrap().to_string(),
                     format!("{}/{}", content_type.ctype(), content_type.subtype().unwrap_or("")),
                     part.contents().to_vec(),
                 )
             })
             .collect();
-        assert_eq!(
-            attachments,
-            [("file.bin".to_string(), "application/octet-stream".to_string(), vec![1, 2, 3])]
-        );
+        assert_eq!(attachments, [Attachment::octet_stream("file.bin".into(), vec![1, 2, 3])]);
     }
 
     #[test]

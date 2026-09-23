@@ -243,13 +243,7 @@ async fn deliver_inbound(forward: Option<&ForwardHandle>, email: &ReceivedEmail,
     // Generate a BID from the email's message-id or subject hash
     let bid = isp_bid(email);
 
-    let attachments: Vec<crate::mail::Attachment> = email
-        .attachments
-        .iter()
-        .map(|(name, data)| {
-            crate::mail::Attachment::new(name.clone(), guess_content_type(name), data.clone())
-        })
-        .collect();
+    let attachments = email.attachments.clone();
 
     log::info!(
         "ISP: delivering inbound from={} to={} at={} subject='{}' type={}",
@@ -371,14 +365,20 @@ fn collect_queued_outbound(
                 }
             };
 
-            let attachments: Vec<(String, Vec<u8>)> = header
+            let attachments: Vec<crate::mail::Attachment> = header
                 .attachments
                 .iter()
                 .enumerate()
                 .filter_map(|(i, att)| {
                     messages
                         .read_attachment(header.id, i)
-                        .map(|data| (att.name.clone(), data))
+                        .map(|data| {
+                            crate::mail::Attachment::new(
+                                att.name.clone(),
+                                att.content_type.clone(),
+                                data,
+                            )
+                        })
                         .map_err(|e| {
                             log::error!(
                                 "ISP store error reading attachment {} for message #{}: {e}",
@@ -530,11 +530,6 @@ fn isp_bid(email: &ReceivedEmail) -> String {
     crc.update(email.subject.as_bytes());
     crc.update(email.body.as_bytes());
     format!("ISP_{:08X}", crc.finalize())
-}
-
-/// Guess a MIME content type from a filename extension.
-fn guess_content_type(name: &str) -> String {
-    mime_guess::from_path(name).first_or_octet_stream().to_string()
 }
 
 /// Parsed routing information from an email address.
@@ -847,17 +842,5 @@ mod tests {
     fn resolve_outbound_no_match() {
         let result = resolve_outbound_email("N7LEM", "NOAM", Some("noded.local"), Some("ampr.org"));
         assert_eq!(result, None);
-    }
-
-    #[test]
-    fn guess_content_type_known() {
-        assert_eq!(guess_content_type("photo.jpg"), "image/jpeg");
-        assert_eq!(guess_content_type("doc.pdf"), "application/pdf");
-        assert_eq!(guess_content_type("readme.txt"), "text/plain");
-    }
-
-    #[test]
-    fn guess_content_type_unknown() {
-        assert_eq!(guess_content_type("file.no-such-type"), "application/octet-stream");
     }
 }
