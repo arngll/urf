@@ -334,7 +334,7 @@ impl Engine {
 
         // Slash commands
         if line.starts_with('/') {
-            return self.process_slash_command(user_id, line);
+            return self.process_slash_command(user_id, line.get(1..).unwrap_or(""));
         }
 
         // Regular chat message — broadcast to topic
@@ -371,8 +371,8 @@ impl Engine {
     // Slash Commands
     // ========================================================================
 
-    fn process_slash_command(&mut self, user_id: UserId, line: &str) -> Option<String> {
-        let bound = match definitions().resolve(&line[1..]) {
+    fn process_slash_command(&mut self, user_id: UserId, command: &str) -> Option<String> {
+        let bound = match definitions().resolve(command) {
             Ok(bound) => bound,
             Err(shown) => return Some(format!("{shown}\n")),
         };
@@ -812,12 +812,13 @@ impl Engine {
     }
 
     fn handle_send_frame(&mut self, origin_link: LinkId, frame: &Frame) {
-        if frame.fields.len() < 3 {
+        let [from, to, rest @ ..] = frame.fields.as_slice() else {
+            return;
+        };
+        if rest.is_empty() {
             return;
         }
-        let from = &frame.fields[0];
-        let to = &frame.fields[1];
-        let text = frame.fields[2..].join(" ");
+        let text = rest.join(" ");
 
         // Check if target is a local user
         let local_target = station::Id::parse(to)
@@ -835,10 +836,9 @@ impl Engine {
     }
 
     fn handle_node_link_frame(&mut self, origin_link: LinkId, frame: &Frame) {
-        if frame.fields.is_empty() {
+        let Some(remote_node_str) = frame.fields.first() else {
             return;
-        }
-        let remote_node_str = &frame.fields[0];
+        };
         let alias = frame.fields.get(1).map_or("", std::string::String::as_str);
         let version = frame.fields.get(2).cloned();
 
@@ -864,10 +864,7 @@ impl Engine {
     }
 
     fn handle_node_unlink_frame(&mut self, origin_link: LinkId, frame: &Frame) {
-        if frame.fields.is_empty() {
-            return;
-        }
-        if let Ok(remote) = station::Id::parse(&frame.fields[0]) {
+        if let Some(Ok(remote)) = frame.fields.first().map(|node| station::Id::parse(node)) {
             if let Some(node) = self.nodes.get_mut(&remote) {
                 node.links_reporting = node.links_reporting.saturating_sub(1);
                 if node.links_reporting == 0 {
@@ -887,13 +884,11 @@ impl Engine {
         }
 
         // Update version if provided
-        if frame.fields.len() >= 2 {
-            let version = &frame.fields[1];
-            if let Ok(remote) = station::Id::parse(&frame.fields[0])
-                && let Some(node) = self.nodes.get_mut(&remote)
-            {
-                node.version = Some(version.clone());
-            }
+        if let [node, version, ..] = frame.fields.as_slice()
+            && let Ok(remote) = station::Id::parse(node)
+            && let Some(node) = self.nodes.get_mut(&remote)
+        {
+            node.version = Some(version.clone());
         }
 
         // Send poll response
@@ -919,12 +914,9 @@ impl Engine {
     }
 
     fn handle_user_info_frame(&mut self, origin_link: LinkId, frame: &Frame) {
-        if frame.fields.len() < 3 {
+        let [call, name, qth, ..] = frame.fields.as_slice() else {
             return;
-        }
-        let call = &frame.fields[0];
-        let name = &frame.fields[1];
-        let qth = &frame.fields[2];
+        };
 
         if let (Ok(call), Ok(node)) = (station::Id::parse(call), station::Id::parse(&frame.node))
             && let Some(user) = self.users.get_mut(&(call, node))
