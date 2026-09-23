@@ -96,7 +96,7 @@ impl std::fmt::Display for Id {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Description {
     pub(crate) id: Id,
-    pub(crate) name: String,
+    pub(crate) name: Name,
     pub(crate) station: station::Id,
     pub(crate) modem: crate::config::ModemName,
     pub(crate) channel: crate::config::ChannelName,
@@ -436,7 +436,7 @@ impl Mac {
     pub(crate) fn description(&self, id: Id) -> Description {
         Description {
             id,
-            name: self.name.to_string(),
+            name: self.name.clone(),
             station: self.local_id,
             modem: self.modem.clone(),
             channel: self.channel.clone(),

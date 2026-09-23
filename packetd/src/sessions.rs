@@ -1129,7 +1129,7 @@ impl Sessions for Service {
                 .port_list()
                 .into_iter()
                 .map(|p| Port {
-                    name: p.name,
+                    name: p.name.to_string(),
                     station: Some(wire_station(p.station)),
                     modem: p.modem.to_string(),
                     channel: p.channel.to_string(),
@@ -1616,7 +1616,11 @@ fn what_ended(protocol: Kind) -> &'static str {
 /// A port name off the wire, as the switch knows it.
 fn port_named(switch: &switch::Handle, name: &str) -> Result<port::Id, Status> {
     switch.port_named(name).ok_or_else(|| {
-        let names: Vec<String> = switch.port_list().into_iter().map(|p| p.name).collect();
+        let names: Vec<String> = switch
+            .port_list()
+            .into_iter()
+            .map(|p| p.name.to_string())
+            .collect();
         Status::invalid_argument(format!(
             "there is no port named {name:?}; the ports are {}",
             names.join(", ")

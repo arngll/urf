@@ -746,7 +746,7 @@ impl Handle {
             .map(|(&id, mac)| mac.description(id))
             .chain(std::iter::once(port::Description {
                 id: port::LOCAL,
-                name: port::LOCAL_NAME.to_owned(),
+                name: port::Name::from(port::LOCAL_NAME),
                 station: self.shared.node,
                 modem: "".into(),
                 channel: "".into(),
