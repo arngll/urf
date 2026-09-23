@@ -317,83 +317,11 @@ impl LinkThread {
     /// On exit, notifies the switch via [`switch::Handle::link_down`].
     pub(crate) fn run(&mut self) {
         loop {
-            // Poll DCD state from the port's Mac.
-            let dcd_now = self
-                .switch
-                .mac(self.port_id)
-                .map(|m| m.dcd())
-                .unwrap_or(false);
-            if dcd_now != self.dcd.is_some() {
-                self.on_dcd_change(dcd_now);
+            self.poll_dcd();
+            let woke = self.wait();
+            if !self.on_woke(woke) {
+                break;
             }
-
-            let mut timeout = self.nearest_timeout().min(SHUTDOWN_CHECK);
-            if self.pending_tap.is_some() {
-                timeout = timeout.min(TAP_RETRY);
-            }
-            // A link with no session has nothing to hear from one, so
-            // that arm simply never fires.  Nor does it while the link
-            // holds a frame the window refused: the next request stays
-            // in the session's channel until the peer acknowledges.
-            // Nor after the session's goodbye, which was the last
-            // thing it had to say.
-            let never = crossbeam_channel::never();
-            let session_rx = match &self.session {
-                Some(attached) if self.held.is_empty() && !self.disconnect_when_sent => {
-                    attached.requests()
-                }
-                _ => &never,
-            };
-            let router_rx = self.owner_requests(Owner::Netrom).unwrap_or(&never);
-            let rose_rx = self.owner_requests(Owner::Rose).unwrap_or(&never);
-            let woke = crossbeam_channel::select! {
-                recv(self.control_rx) -> result => Woke::Control(result),
-                recv(self.attach_rx) -> result => Woke::Attach(result),
-                recv(self.frame_rx) -> result => Woke::Frame(result),
-                recv(session_rx) -> result => Woke::Session(result),
-                recv(router_rx) -> result => Woke::Owner(Owner::Netrom, result),
-                recv(rose_rx) -> result => Woke::Owner(Owner::Rose, result),
-                default(timeout) => Woke::Timeout,
-            };
-            match woke {
-                Woke::Control(Ok(switch::Control::Disconnect)) => {
-                    info!(
-                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                        "modem came back; disconnecting its links"
-                    );
-                    self.handle_event(Event::DisconnectRequest);
-                }
-                Woke::Control(Ok(switch::Control::Polled)) => self.handle_event(Event::Polled),
-                Woke::Control(Err(_)) | Woke::Attach(Err(_)) => {}
-                Woke::Attach(Ok(served)) => self.serve(served),
-                Woke::Frame(Ok(frame)) => self.handle_frame(frame),
-                Woke::Frame(Err(_)) => {
-                    // Channel disconnected — graceful shutdown.
-                    self.graceful_shutdown();
-                    break;
-                }
-                Woke::Session(Ok(request)) | Woke::Owner(_, Ok(request)) => {
-                    self.handle_request(request);
-                }
-                Woke::Session(Err(_)) => {
-                    // The session let go of the link.  Take it
-                    // down rather than leave the peer talking
-                    // to nobody.
-                    self.session = None;
-                    self.graceful_shutdown();
-                    break;
-                }
-                Woke::Owner(owner, Err(_)) => {
-                    if self.owner_gone(owner) {
-                        break;
-                    }
-                }
-                Woke::Timeout => {
-                    self.fire_expired_timers();
-                    self.reap_if_idle();
-                }
-            }
-
             // Anything at all may have made room: an ack that opened
             // the transmit window, or a session that read.
             self.drain_to_session();
@@ -408,6 +336,96 @@ impl LinkThread {
                 break;
             }
         }
+    }
+
+    /// Poll DCD state from the port's Mac.
+    fn poll_dcd(&mut self) {
+        let dcd_now = self
+            .switch
+            .mac(self.port_id)
+            .map(|m| m.dcd())
+            .unwrap_or(false);
+        if dcd_now != self.dcd.is_some() {
+            self.on_dcd_change(dcd_now);
+        }
+    }
+
+    /// Block until something wakes the link: control, an attachment,
+    /// a frame, a request from the session or an owner, or the
+    /// nearest timer.
+    fn wait(&mut self) -> Woke {
+        let mut timeout = self.nearest_timeout().min(SHUTDOWN_CHECK);
+        if self.pending_tap.is_some() {
+            timeout = timeout.min(TAP_RETRY);
+        }
+        // A link with no session has nothing to hear from one, so
+        // that arm simply never fires.  Nor does it while the link
+        // holds a frame the window refused: the next request stays
+        // in the session's channel until the peer acknowledges.
+        // Nor after the session's goodbye, which was the last
+        // thing it had to say.
+        let never = crossbeam_channel::never();
+        let session_rx = match &self.session {
+            Some(attached) if self.held.is_empty() && !self.disconnect_when_sent => {
+                attached.requests()
+            }
+            _ => &never,
+        };
+        let router_rx = self.owner_requests(Owner::Netrom).unwrap_or(&never);
+        let rose_rx = self.owner_requests(Owner::Rose).unwrap_or(&never);
+        crossbeam_channel::select! {
+            recv(self.control_rx) -> result => Woke::Control(result),
+            recv(self.attach_rx) -> result => Woke::Attach(result),
+            recv(self.frame_rx) -> result => Woke::Frame(result),
+            recv(session_rx) -> result => Woke::Session(result),
+            recv(router_rx) -> result => Woke::Owner(Owner::Netrom, result),
+            recv(rose_rx) -> result => Woke::Owner(Owner::Rose, result),
+            default(timeout) => Woke::Timeout,
+        }
+    }
+
+    /// Act on what woke the link.  False when the link is finished
+    /// with: its frame channel or its session let go.
+    fn on_woke(&mut self, woke: Woke) -> bool {
+        match woke {
+            Woke::Control(Ok(switch::Control::Disconnect)) => {
+                info!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    "modem came back; disconnecting its links"
+                );
+                self.handle_event(Event::DisconnectRequest);
+            }
+            Woke::Control(Ok(switch::Control::Polled)) => self.handle_event(Event::Polled),
+            Woke::Control(Err(_)) | Woke::Attach(Err(_)) => {}
+            Woke::Attach(Ok(served)) => self.serve(served),
+            Woke::Frame(Ok(frame)) => self.handle_frame(frame),
+            Woke::Frame(Err(_)) => {
+                // Channel disconnected — graceful shutdown.
+                self.graceful_shutdown();
+                return false;
+            }
+            Woke::Session(Ok(request)) | Woke::Owner(_, Ok(request)) => {
+                self.handle_request(request);
+            }
+            Woke::Session(Err(_)) => {
+                // The session let go of the link.  Take it
+                // down rather than leave the peer talking
+                // to nobody.
+                self.session = None;
+                self.graceful_shutdown();
+                return false;
+            }
+            Woke::Owner(owner, Err(_)) => {
+                if self.owner_gone(owner) {
+                    return false;
+                }
+            }
+            Woke::Timeout => {
+                self.fire_expired_timers();
+                self.reap_if_idle();
+            }
+        }
+        true
     }
 
     /// Whether this link has nothing left to do.
@@ -639,117 +657,152 @@ impl LinkThread {
     /// window, and the peer hears RNR; nothing is lost.  A PID nobody
     /// consumes is dropped and counted.
     fn drain_to_session(&mut self) {
-        // A session that has gone is noticed here whatever the window
-        // holds: the link comes down after it.
-        if self.session.as_ref().is_some_and(session::Attachment::gone) {
-            self.session_gone();
+        if self.anyone_gone() {
             return;
         }
-        for owner in Owner::ALL {
-            if self.owner(owner).is_some_and(session::Attachment::gone) && self.owner_gone(owner) {
-                return;
+        while self.flush_pending() && self.take_one() {}
+    }
+
+    /// A session or owner that has gone is noticed here whatever the
+    /// window holds: the link comes down after it.
+    fn anyone_gone(&mut self) -> bool {
+        if self.session.as_ref().is_some_and(session::Attachment::gone) {
+            self.session_gone();
+            return true;
+        }
+        Owner::ALL.into_iter().any(|owner| {
+            self.owner(owner).is_some_and(session::Attachment::gone) && self.owner_gone(owner)
+        })
+    }
+
+    /// Deliver what an earlier drain could not: a frame a full tap
+    /// refused, text the session had no room for, a reset nobody
+    /// could be told.  False when something still has to wait.
+    fn flush_pending(&mut self) -> bool {
+        if let Some((owner, tapped)) = self.pending_tap.take()
+            && !self.offer_tap(owner, tapped)
+        {
+            return false;
+        }
+        if let Some((pid, data)) = self.pending_text.take() {
+            match self.text_room() {
+                Room::Slot(slot) => self.deliver(slot, pid, data),
+                Room::None => {
+                    self.pending_text = Some((pid, data));
+                    return false;
+                }
+                Room::Gone => return false,
             }
         }
-        loop {
-            if let Some((owner, tapped)) = self.pending_tap.take()
-                && !self.offer_tap(owner, tapped)
-            {
-                return;
-            }
-            if let Some((pid, data)) = self.pending_text.take() {
-                match self.text_room() {
-                    Room::Slot(slot) => self.deliver(slot, pid, data),
-                    Room::None => {
-                        self.pending_text = Some((pid, data));
-                        return;
-                    }
-                    Room::Gone => return,
+        if let Some(why) = self.pending_reset.take() {
+            match self.session.as_ref().map(session::Attachment::room) {
+                Some(Ok(Some(slot))) => {
+                    slot.send(session::Received::Reset(why));
                 }
-            }
-            if let Some(why) = self.pending_reset.take() {
-                match self.session.as_ref().map(session::Attachment::room) {
-                    Some(Ok(Some(slot))) => {
-                        slot.send(session::Received::Reset(why));
-                    }
-                    Some(Ok(None)) => {
-                        self.pending_reset = Some(why);
-                        return;
-                    }
-                    Some(Err(session::Gone)) => {
-                        self.session_gone();
-                        return;
-                    }
-                    // Nobody to tell.
-                    None => {}
+                Some(Ok(None)) => {
+                    self.pending_reset = Some(why);
+                    return false;
                 }
-            }
-            let Some(head) = self
-                .link
-                .connected()
-                .and_then(protocol::ax25::state::Connected::next_rx_pid)
-            else {
-                return;
-            };
-            // Text is taken only when the session has room for it.
-            // On a link the router uses, text nobody serves is taken
-            // and dropped, so what follows it is not held up.
-            let slot = match head {
-                pid if Owner::of(pid).is_some_and(|owner| self.tap_is_full(owner)) => return,
-                Pid::NoLayer3 => match self.text_room() {
-                    Room::Slot(slot) => Some(slot),
-                    Room::Gone if self.text_is_dropped() => None,
-                    Room::None | Room::Gone => return,
-                },
-                _ => None,
-            };
-            // In recovery too: that is about the peer answering our
-            // poll, and what it sent before is delivered as the model
-            // has it (SessionConsumes in TimerRecovery).
-            let Some((pid, data, effects)) = self
-                .link
-                .connected_mut()
-                .and_then(|connected| connected.take_rx_data(&self.ctx))
-            else {
-                return;
-            };
-            // The drain may have cleared the busy condition, in which
-            // case these effects hold the RR that says so.
-            self.process_effects(effects);
-            let Some((pid, data)) = self.readable(pid, data) else {
-                continue;
-            };
-            match pid {
-                Pid::NoLayer3 => match slot {
-                    Some(slot) => self.deliver(slot, pid, data),
-                    // Put together from what was not text on the wire:
-                    // the room is asked for now.
-                    None => match self.text_room() {
-                        Room::Slot(slot) => self.deliver(slot, pid, data),
-                        Room::None => {
-                            self.pending_text = Some((pid, data));
-                            return;
-                        }
-                        Room::Gone if self.text_is_dropped() => {
-                            crate::metrics::record_frame_dropped("no_session");
-                            debug!(
-                                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                                len = data.len(), "text nobody serves dropped; the router uses the link"
-                            );
-                        }
-                        Room::Gone => return,
-                    },
-                },
-                Pid::NetRom => self.tap(Owner::Netrom, data),
-                Pid::X25Plp => self.tap(Owner::Rose, data),
-                other => {
-                    crate::metrics::record_frame_dropped("no_consumer");
-                    debug!(
-                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                        pid = ?other, len = data.len(), "no consumer for this PID"
-                    );
+                Some(Err(session::Gone)) => {
+                    self.session_gone();
+                    return false;
                 }
+                // Nobody to tell.
+                None => {}
             }
         }
+        true
+    }
+
+    /// Take the next frame out of the receive window and hand it to
+    /// whoever consumes its PID.  False when the window is empty or
+    /// its head must wait for room.
+    fn take_one(&mut self) -> bool {
+        let Some(head) = self
+            .link
+            .connected()
+            .and_then(protocol::ax25::state::Connected::next_rx_pid)
+        else {
+            return false;
+        };
+        // Text is taken only when the session has room for it.
+        // On a link the router uses, text nobody serves is taken
+        // and dropped, so what follows it is not held up.
+        let slot = match head {
+            pid if Owner::of(pid).is_some_and(|owner| self.tap_is_full(owner)) => return false,
+            Pid::NoLayer3 => match self.text_room() {
+                Room::Slot(slot) => Some(slot),
+                Room::Gone if self.text_is_dropped() => None,
+                Room::None | Room::Gone => return false,
+            },
+            _ => None,
+        };
+        // In recovery too: that is about the peer answering our
+        // poll, and what it sent before is delivered as the model
+        // has it (SessionConsumes in TimerRecovery).
+        let Some((pid, data, effects)) = self
+            .link
+            .connected_mut()
+            .and_then(|connected| connected.take_rx_data(&self.ctx))
+        else {
+            return false;
+        };
+        // The drain may have cleared the busy condition, in which
+        // case these effects hold the RR that says so.
+        self.process_effects(effects);
+        let Some((pid, data)) = self.readable(pid, data) else {
+            return true;
+        };
+        match pid {
+            Pid::NoLayer3 => self.deliver_text(slot, pid, data),
+            Pid::NetRom => {
+                self.tap(Owner::Netrom, data);
+                true
+            }
+            Pid::X25Plp => {
+                self.tap(Owner::Rose, data);
+                true
+            }
+            other => {
+                crate::metrics::record_frame_dropped("no_consumer");
+                debug!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    pid = ?other, len = data.len(), "no consumer for this PID"
+                );
+                true
+            }
+        }
+    }
+
+    /// Text goes into the slot reserved for it; put together from what
+    /// was not text on the wire, the room is asked for now.  False
+    /// when the session has no room and the text waits.
+    fn deliver_text(
+        &mut self,
+        slot: Option<tokio::sync::mpsc::OwnedPermit<session::Received>>,
+        pid: Pid,
+        data: Bytes,
+    ) -> bool {
+        if let Some(slot) = slot {
+            self.deliver(slot, pid, data);
+            return true;
+        }
+        match self.text_room() {
+            Room::Slot(slot) => self.deliver(slot, pid, data),
+            Room::None => {
+                self.pending_text = Some((pid, data));
+                return false;
+            }
+            Room::Gone if self.text_is_dropped() => {
+                crate::metrics::record_frame_dropped("no_session");
+                debug!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    len = data.len(), "text nobody serves dropped; the router uses the link"
+                );
+            }
+            Room::Gone => return false,
+        }
+        true
     }
 
     /// A frame off the wire as the session reads it, or `None` when
