@@ -565,7 +565,7 @@ pub(crate) fn inventory_of(root: &'static Section) -> Vec<String> {
     fn walk(
         section: &'static Section,
         path: &str,
-        seen: &mut Vec<*const Section>,
+        seen: &mut Vec<&'static Section>,
         out: &mut Vec<String>,
     ) {
         for key in section.keys {
@@ -573,15 +573,15 @@ pub(crate) fn inventory_of(root: &'static Section) -> Vec<String> {
                 if path.is_empty() { key.name.to_string() } else { format!("{path}.{}", key.name) };
             out.push(full.clone());
             if let Some(inner) = block(key.ty)
-                && !seen.contains(&std::ptr::from_ref(inner))
+                && !seen.iter().any(|known| std::ptr::eq(*known, inner))
             {
-                seen.push(std::ptr::from_ref(inner));
+                seen.push(inner);
                 walk(inner, &full, seen, out);
             }
         }
     }
     let mut out = Vec::new();
-    walk(root, "", &mut vec![std::ptr::from_ref(root)], &mut out);
+    walk(root, "", &mut vec![root], &mut out);
     out
 }
 
