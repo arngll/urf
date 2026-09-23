@@ -22,7 +22,6 @@
 //! `crc = table[crc >> 8] ^ ((crc << 8) | byte)`. This differs from
 //! standard CRC-16/XMODEM in how the byte is incorporated.
 
-use std::fmt;
 use std::fmt::Write as _;
 
 use winnow::Parser;
@@ -34,7 +33,8 @@ use winnow::token::take;
 const WIRE_HEADER_SIZE: usize = 24;
 
 /// DIDADIT block types.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+#[strum(serialize_all = "UPPERCASE")]
 #[repr(u8)]
 pub enum BlockType {
     /// Metadata about the file being transferred.
@@ -78,24 +78,6 @@ impl TryFrom<u8> for BlockType {
             11 => Ok(Self::Abort),
             12 => Ok(Self::Chat),
             _ => Err(BlockError::UnknownBlockType(value)),
-        }
-    }
-}
-
-impl fmt::Display for BlockType {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Info => write!(f, "INFO"),
-            Self::Start => write!(f, "START"),
-            Self::Err => write!(f, "ERR"),
-            Self::Data => write!(f, "DATA"),
-            Self::Fin => write!(f, "FIN"),
-            Self::Req => write!(f, "REQ"),
-            Self::FinAck => write!(f, "FINACK"),
-            Self::EchoReq => write!(f, "ECHOREQ"),
-            Self::EchoRep => write!(f, "ECHOREP"),
-            Self::Abort => write!(f, "ABORT"),
-            Self::Chat => write!(f, "CHAT"),
         }
     }
 }
@@ -661,5 +643,10 @@ mod tests {
         let decoded_block = Block::decode(&wire).unwrap();
         let decoded_fields = decode_info(&decoded_block.payload).unwrap();
         assert_eq!(decoded_fields, fields);
+    }
+    #[test]
+    fn a_block_type_is_shown_in_capitals() {
+        assert_eq!(BlockType::FinAck.to_string(), "FINACK");
+        assert_eq!(BlockType::EchoRep.to_string(), "ECHOREP");
     }
 }

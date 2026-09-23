@@ -125,14 +125,20 @@ pub struct Sent {
     pub tries: NonZeroU32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
 pub enum Protocol {
+    #[strum(serialize = "AX.25")]
     Ax25,
+    #[strum(serialize = "NET/ROM")]
     Netrom,
+    #[strum(serialize = "INP3")]
     Inp3,
+    #[strum(serialize = "ROSE")]
     Rose,
     Telnet,
+    #[strum(serialize = "SSH")]
     Ssh,
+    #[strum(serialize = "SFTP")]
     Sftp,
 }
 
@@ -147,20 +153,6 @@ impl Protocol {
             Self::Ssh => "SSH",
             Self::Sftp => "SFTP",
         }
-    }
-}
-
-impl std::fmt::Display for Protocol {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Ax25 => "AX.25",
-            Self::Netrom => "NET/ROM",
-            Self::Inp3 => "INP3",
-            Self::Rose => "ROSE",
-            Self::Telnet => "Telnet",
-            Self::Ssh => "SSH",
-            Self::Sftp => "SFTP",
-        })
     }
 }
 
@@ -481,5 +473,12 @@ mod tests {
             .to_string(),
             "VK2DOT-9 at 2043651001"
         );
+    }
+    #[test]
+    fn a_protocol_is_shown_the_way_operators_write_it() {
+        assert_eq!(Protocol::Ax25.to_string(), "AX.25");
+        assert_eq!(Protocol::Netrom.to_string(), "NET/ROM");
+        assert_eq!(Protocol::Telnet.to_string(), "Telnet");
+        assert_eq!(Protocol::Netrom.word(), "NETROM");
     }
 }

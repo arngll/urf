@@ -19,7 +19,8 @@ use crate::types::station;
 /// Matches LinBPQ's `UpdateMH` mode parameter.  Used as part of
 /// the entry key — the same station can appear multiple times
 /// with different modes (e.g., heard via packet and connected).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
+#[strum(serialize_all = "lowercase")]
 pub enum Mode {
     /// Connected session (`+` in LinBPQ).
     Connected,
@@ -60,17 +61,6 @@ impl Mode {
             ' ' => Some(Self::Monitor),
             _ => None,
         }
-    }
-}
-
-impl std::fmt::Display for Mode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Connected => "connected",
-            Self::Heard => "heard",
-            Self::Packet => "packet",
-            Self::Monitor => "monitor",
-        })
     }
 }
 

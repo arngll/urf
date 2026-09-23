@@ -33,33 +33,26 @@ pub enum Origin {
     Engine(Protocol),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, strum::Display)]
 pub enum Doing {
+    #[strum(serialize = "node")]
     Node,
+    #[strum(serialize = "BBS")]
     Bbs,
+    #[strum(serialize = "chat")]
     Chat,
+    #[strum(serialize = "convers")]
     Convers,
+    #[strum(serialize = "ABTP")]
     Abtp,
+    #[strum(serialize = "DIDADIT")]
     Didadit,
+    #[strum(serialize = "FBB")]
     Relay,
+    #[strum(to_string = "{0}")]
     Spawn(String),
+    #[strum(serialize = "call")]
     Calling,
-}
-
-impl std::fmt::Display for Doing {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Node => f.write_str("node"),
-            Self::Bbs => f.write_str("BBS"),
-            Self::Chat => f.write_str("chat"),
-            Self::Convers => f.write_str("convers"),
-            Self::Abtp => f.write_str("ABTP"),
-            Self::Didadit => f.write_str("DIDADIT"),
-            Self::Relay => f.write_str("FBB"),
-            Self::Spawn(name) => f.write_str(name),
-            Self::Calling => f.write_str("call"),
-        }
-    }
 }
 
 /// A way to say something to a session that is not listening for it.
@@ -386,5 +379,11 @@ mod tests {
         let view = sessions.view();
         let s = format!("{view:?}");
         assert!(s.contains("SessionsView"));
+    }
+    #[test]
+    fn what_a_session_is_doing_is_shown_by_its_name() {
+        assert_eq!(Doing::Relay.to_string(), "FBB");
+        assert_eq!(Doing::Spawn("weather".into()).to_string(), "weather");
+        assert_eq!(Doing::Calling.to_string(), "call");
     }
 }
