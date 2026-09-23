@@ -353,16 +353,21 @@ fn aprs_station_not_found(call: &crate::types::station::Id, station_call: &str) 
     )
 }
 
+#[derive(Deserialize)]
+struct StationsQuery {
+    filter: Option<String>,
+}
+
 async fn handle_aprs_stations(
     State(state): State<HttpState>,
-    Query(params): Query<std::collections::HashMap<String, String>>,
+    Query(params): Query<StationsQuery>,
 ) -> Result<Markup, StatusCode> {
     let call = &state.station.my_id;
     let Some(ref aprs) = state.services.aprs else {
         return Ok(aprs_not_enabled(call));
     };
 
-    let filter = params.get("filter").cloned();
+    let filter = params.filter;
     let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let now = unix_now();
     let here = state.station.config.station.position;

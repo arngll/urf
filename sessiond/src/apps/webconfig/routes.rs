@@ -56,17 +56,19 @@ async fn handle_chat_status(_auth: SysopAuth, State(state): State<HttpState>) ->
     pages::page_chat_status(call, &users, &links, local_count, Instant::now())
 }
 
+#[derive(serde::Deserialize)]
+struct DisconnectForm {
+    user_id: u32,
+}
+
 /// Disconnect a chat user stream.
 async fn handle_chat_disconnect(
     _auth: SysopAuth,
     State(state): State<HttpState>,
-    axum::Form(form): axum::Form<std::collections::HashMap<String, String>>,
+    axum::Form(form): axum::Form<DisconnectForm>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    if let Some(user_id_str) = form.get("user_id")
-        && let Ok(user_id) = user_id_str.parse::<u32>()
-        && let Some(ref chat) = state.services.chat
-    {
-        chat.user_logout(crate::chat::UserId(user_id)).await;
+    if let Some(ref chat) = state.services.chat {
+        chat.user_logout(crate::chat::UserId(form.user_id)).await;
     }
 
     Ok(axum::response::Redirect::to("/config/chat/status").into_response())
