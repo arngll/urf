@@ -9,44 +9,20 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
-use std::path::Path;
 use std::time::Duration;
 
 use protocol::ax25::{ControlField, Modulus, UnnumberedKind};
 
 mod support;
 use support::{
-    bins, free_ports, listening, log_dir, parsed, serve_circuit, spawn, station, tail, unnumbered,
-    wait_for_port, watch, write_file,
+    Address, Ether, Station, Ukza, bins, listening, log_dir, parsed, serve_circuit, station, tail,
+    unnumbered, watch,
 };
 
 /// A ukza station on the ether's 2m channel that does AX.25 alone,
 /// with whatever else the test has to say about it.
-fn ukza_config(modem: &str, sessions: u16, callsign: &str, extra: &str) -> String {
-    format!(
-        r#"
-node {{
-    callsign "{callsign}"
-    hamaddr "{callsign}"
-}}
-
-sessions {{
-    address tcp "127.0.0.1" {sessions}
-}}
-
-modem "tw" {{
-    address url "{modem}"
-}}
-
-port "vhf" {{
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}}
-{extra}
-"#
-    )
+fn station_with(callsign: &str, modem: &Address, extra: &str) -> Station {
+    Station::new(callsign, modem).port("vhf", "2m").block(extra)
 }
 
 /// Whether the caller's line is on the wire as an I-frame read at
@@ -83,46 +59,18 @@ fn call_between(
     a_extra: &str,
     b_extra: &str,
 ) -> (std::vec::Vec<usession::MonitoredFrame>, String, String) {
-    let [ether_port, a_port, b_port] = free_ports::<3>();
     let dir = log_dir();
-
-    let _ether = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &[
-            "--listen",
-            &format!("127.0.0.1:{ether_port}"),
-            "--channel",
-            "2m",
-        ],
-        &dir.join("ether.log"),
-    );
-    wait_for_port("ether", ether_port, Duration::from_secs(10));
-
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(
+    let bins = bins();
+    let ether = Ether::start(&bins, &dir, &["2m"]);
+    let a = Ukza::start(&bins, &dir, "a", &station_with("N7LEM", &ether.at, a_extra));
+    let b = Ukza::start(
+        &bins,
         &dir,
-        "a.kdl",
-        &ukza_config(&modem, a_port, "N7LEM", a_extra),
+        "b",
+        &station_with("VK2DOT", &ether.at, b_extra),
     );
-    let b_config = write_file(
-        &dir,
-        "b.kdl",
-        &ukza_config(&modem, b_port, "VK2DOT", b_extra),
-    );
-    let _a = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[a_config.to_str().unwrap()],
-        &dir.join("a.log"),
-    );
-    let _b = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[b_config.to_str().unwrap()],
-        &dir.join("b.log"),
-    );
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let b_sessions = format!("http://127.0.0.1:{b_port}");
+    let a_sessions = a.sessions.url();
+    let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
@@ -143,7 +91,7 @@ fn call_between(
     // Watching before the call, so the whole setup goes by.
     let mut frames = runtime.block_on(watch(&b_sessions));
 
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
         "--from",
         "VK2DOT",

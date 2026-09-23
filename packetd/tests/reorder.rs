@@ -25,9 +25,10 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    ChildGuard, LogDir, bins, client_at, free_ports, listening, log_dir, netrom_listen,
-    say_lines_and_hang_up, spawn, station, tail, until_async, wait_for_port, write_file,
+    Ether, LogDir, Station, Ukza, bins, client_at, listening, log_dir, netrom_listen,
+    say_lines_and_hang_up, station, tail, until_async,
 };
+use testkit::ukza::Bins;
 
 const LINES: usize = 24;
 const DELAY_MS: &str = "10";
@@ -48,34 +49,23 @@ fn expected() -> String {
 }
 
 /// An ether whose `channels` all jitter and duplicate.
-fn jittery_ether(dir: &LogDir, port: u16, channels: &[&str]) -> ChildGuard {
-    let listen = format!("127.0.0.1:{port}");
-    let mut args = vec!["--listen", &listen, "--delay", DELAY_MS, "--seed", SEED];
-    let jitters: Vec<String> = channels
-        .iter()
-        .map(|c| format!("{c}={JITTER_MS}"))
-        .collect();
-    let duplicates: Vec<String> = channels
-        .iter()
-        .map(|c| format!("{c}={DUPLICATE}"))
-        .collect();
-    for (i, channel) in channels.iter().enumerate() {
-        args.extend([
-            "--channel",
-            channel,
-            "--jitter",
-            &jitters[i],
-            "--duplicate",
-            &duplicates[i],
+fn jittery_ether(bins: &Bins, dir: &Path, channels: &[&str]) -> Ether {
+    let mut extra = vec![
+        "--delay".to_owned(),
+        DELAY_MS.to_owned(),
+        "--seed".to_owned(),
+        SEED.to_owned(),
+    ];
+    for channel in channels {
+        extra.extend([
+            "--jitter".to_owned(),
+            format!("{channel}={JITTER_MS}"),
+            "--duplicate".to_owned(),
+            format!("{channel}={DUPLICATE}"),
         ]);
     }
-    let child = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &args,
-        &dir.join("ether.log"),
-    );
-    wait_for_port("ether", port, Duration::from_secs(10));
-    child
+    let extra: Vec<&str> = extra.iter().map(String::as_str).collect();
+    Ether::start_with(bins, dir, "ether.log", channels, &extra)
 }
 
 fn duplicated(dir: &LogDir) -> usize {
@@ -85,42 +75,9 @@ fn duplicated(dir: &LogDir) -> usize {
         .count()
 }
 
-fn port_block(name: &str, channel: &str) -> String {
-    format!(
-        r#"
-port "{name}" {{
-    modem "tw"
-    channel "{channel}"
-    modulation "AFSK1200"
-    framing "HDLC"
-    t1 1000
-    t2 300
-    n2 20
-    frame-lifetime 500
-}}
-"#
-    )
-}
-
-fn station_config(modem: &str, sessions: u16, callsign: &str, rest: &str) -> String {
-    format!(
-        r#"
-node {{
-    callsign "{callsign}"
-    hamaddr "{callsign}"
-}}
-
-sessions {{
-    address tcp "127.0.0.1" {sessions}
-}}
-
-modem "tw" {{
-    address url "{modem}"
-}}
-{rest}
-"#
-    )
-}
+/// The timers every port here runs: short, so a lost frame is
+/// retried within the test.
+const PORT_TIMERS: &str = "t1 1000\nt2 300\nn2 20\nframe-lifetime 500";
 
 fn netrom_block(routes: &str) -> String {
     format!(
@@ -148,28 +105,18 @@ fn logs(dir: &LogDir, names: &[&str]) -> String {
 }
 
 fn ax25_lines(peers: &str) {
-    let [ether_port, a_port, b_port] = free_ports::<3>();
     let dir = log_dir();
-    let _ether = jittery_ether(&dir, ether_port, &["2m"]);
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let rest = format!("{}{peers}", port_block("vhf", "2m"));
-    let a_config = write_file(
-        &dir,
-        "a.kdl",
-        &station_config(&modem, a_port, "N7LEM", &rest),
-    );
-    let b_config = write_file(
-        &dir,
-        "b.kdl",
-        &station_config(&modem, b_port, "VK2DOT", &rest),
-    );
-    let ukza = Path::new(env!("CARGO_BIN_EXE_ukza"));
-    let _a = spawn(ukza, &[a_config.to_str().unwrap()], &dir.join("a.log"));
-    let _b = spawn(ukza, &[b_config.to_str().unwrap()], &dir.join("b.log"));
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let b_sessions = format!("http://127.0.0.1:{b_port}");
+    let bins = bins();
+    let ether = jittery_ether(&bins, &dir, &["2m"]);
+    let on_ether = |callsign: &str| {
+        Station::new(callsign, &ether.at)
+            .port_with("vhf", "2m", PORT_TIMERS)
+            .block(peers)
+    };
+    let a = Ukza::start(&bins, &dir, "a", &on_ether("N7LEM"));
+    let b = Ukza::start(&bins, &dir, "b", &on_ether("VK2DOT"));
+    let a_sessions = a.sessions.url();
+    let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
@@ -180,7 +127,7 @@ fn ax25_lines(peers: &str) {
         }),
     ));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
         "--from",
         "VK2DOT",
@@ -256,28 +203,18 @@ async fn learned(sessions: &str, call: &str, alias: Option<&str>, within: Durati
 
 #[test]
 fn a_netrom_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_channel() {
-    let [ether_port, a_port, b_port] = free_ports::<3>();
     let dir = log_dir();
-    let _ether = jittery_ether(&dir, ether_port, &["2m"]);
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let rest = format!("{}{}", port_block("vhf", "2m"), netrom_block(""));
-    let a_config = write_file(
-        &dir,
-        "a.kdl",
-        &station_config(&modem, a_port, "N7LEM", &rest),
-    );
-    let b_config = write_file(
-        &dir,
-        "b.kdl",
-        &station_config(&modem, b_port, "VK2DOT", &rest),
-    );
-    let ukza = Path::new(env!("CARGO_BIN_EXE_ukza"));
-    let _a = spawn(ukza, &[a_config.to_str().unwrap()], &dir.join("a.log"));
-    let _b = spawn(ukza, &[b_config.to_str().unwrap()], &dir.join("b.log"));
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let b_sessions = format!("http://127.0.0.1:{b_port}");
+    let bins = bins();
+    let ether = jittery_ether(&bins, &dir, &["2m"]);
+    let on_ether = |callsign: &str| {
+        Station::new(callsign, &ether.at)
+            .port_with("vhf", "2m", PORT_TIMERS)
+            .block(&netrom_block(""))
+    };
+    let a = Ukza::start(&bins, &dir, "a", &on_ether("N7LEM"));
+    let b = Ukza::start(&bins, &dir, "b", &on_ether("VK2DOT"));
+    let a_sessions = a.sessions.url();
+    let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));
@@ -289,7 +226,7 @@ fn a_netrom_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_cha
         "B never learned NODEA",
     ));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
         "--from",
         "VK2DOT-5",
@@ -324,10 +261,9 @@ fn a_netrom_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_cha
 
 #[test]
 fn an_inp3_call_two_hops_away_hears_its_data_once_and_in_order_over_jittery_duplicating_channels() {
-    let [ether_port, a_port, b_port, c_port] = free_ports::<4>();
     let dir = log_dir();
-    let _ether = jittery_ether(&dir, ether_port, &["2m", "70cm"]);
-    let modem = format!("http://127.0.0.1:{ether_port}");
+    let bins = bins();
+    let ether = jittery_ether(&bins, &dir, &["2m", "70cm"]);
     let inp3 = |routes: &str| {
         format!(
             r#"
@@ -353,48 +289,39 @@ netrom {{
 "#
         )
     };
-    let a_rest = format!(
-        "{}{}",
-        port_block("vhf", "2m"),
-        inp3(r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#)
-    );
-    let b_rest = format!(
-        "{}{}{}",
-        port_block("vhf", "2m"),
-        port_block("uhf", "70cm"),
-        inp3(
-            "    route \"N7LEM\" port=\"vhf\" quality=200 inp3=#true\n    route \"VK3XX\" port=\"uhf\" quality=200 inp3=#true"
-        )
-    );
-    let c_rest = format!(
-        "{}{}",
-        port_block("uhf", "70cm"),
-        inp3(r#"    route "VK2DOT" port="uhf" quality=200 inp3=#true"#)
-    );
-    let a_config = write_file(
+    let a = Ukza::start(
+        &bins,
         &dir,
-        "a.kdl",
-        &station_config(&modem, a_port, "N7LEM", &a_rest),
+        "a",
+        &Station::new("N7LEM", &ether.at)
+            .port_with("vhf", "2m", PORT_TIMERS)
+            .block(&inp3(
+                r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#,
+            )),
     );
-    let b_config = write_file(
+    let _b = Ukza::start(
+        &bins,
         &dir,
-        "b.kdl",
-        &station_config(&modem, b_port, "VK2DOT", &b_rest),
+        "b",
+        &Station::new("VK2DOT", &ether.at)
+            .port_with("vhf", "2m", PORT_TIMERS)
+            .port_with("uhf", "70cm", PORT_TIMERS)
+            .block(&inp3(
+                "    route \"N7LEM\" port=\"vhf\" quality=200 inp3=#true\n    route \"VK3XX\" port=\"uhf\" quality=200 inp3=#true",
+            )),
     );
-    let c_config = write_file(
+    let c = Ukza::start(
+        &bins,
         &dir,
-        "c.kdl",
-        &station_config(&modem, c_port, "VK3XX", &c_rest),
+        "c",
+        &Station::new("VK3XX", &ether.at)
+            .port_with("uhf", "70cm", PORT_TIMERS)
+            .block(&inp3(
+                r#"    route "VK2DOT" port="uhf" quality=200 inp3=#true"#,
+            )),
     );
-    let ukza = Path::new(env!("CARGO_BIN_EXE_ukza"));
-    let _a = spawn(ukza, &[a_config.to_str().unwrap()], &dir.join("a.log"));
-    let _b = spawn(ukza, &[b_config.to_str().unwrap()], &dir.join("b.log"));
-    let _c = spawn(ukza, &[c_config.to_str().unwrap()], &dir.join("c.log"));
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
-    wait_for_port("C", c_port, Duration::from_secs(10));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let c_sessions = format!("http://127.0.0.1:{c_port}");
+    let a_sessions = a.sessions.url();
+    let c_sessions = c.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
@@ -417,7 +344,7 @@ netrom {{
         "C never learned NODEA over INP3",
     ));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
         "--from",
         "VK3XX-5",
@@ -452,43 +379,30 @@ netrom {{
 
 #[test]
 fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_channel() {
-    let [ether_port, a_port, b_port] = free_ports::<3>();
     let dir = log_dir();
-    let _ether = jittery_ether(&dir, ether_port, &["2m"]);
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let rose = |address: &str, other: &str, other_address: &str| {
-        format!(
-            "{}\nrose {{\n    address \"{address}\"\n    max-calls 50\n    route \"{other_address}\" via=\"{other}\" port=\"vhf\"\n}}\n",
-            port_block("vhf", "2m")
-        )
+    let bins = bins();
+    let ether = jittery_ether(&bins, &dir, &["2m"]);
+    let rose = |callsign: &str, address: &str, other: &str, other_address: &str| {
+        Station::new(callsign, &ether.at)
+            .port_with("vhf", "2m", PORT_TIMERS)
+            .block(&format!(
+                "rose {{\n    address \"{address}\"\n    max-calls 50\n    route \"{other_address}\" via=\"{other}\" port=\"vhf\"\n}}\n"
+            ))
     };
-    let a_config = write_file(
+    let a = Ukza::start(
+        &bins,
         &dir,
-        "a.kdl",
-        &station_config(
-            &modem,
-            a_port,
-            "N7LEM",
-            &rose("2080000001", "VK2DOT", "2080000002"),
-        ),
+        "a",
+        &rose("N7LEM", "2080000001", "VK2DOT", "2080000002"),
     );
-    let b_config = write_file(
+    let b = Ukza::start(
+        &bins,
         &dir,
-        "b.kdl",
-        &station_config(
-            &modem,
-            b_port,
-            "VK2DOT",
-            &rose("2080000002", "N7LEM", "2080000001"),
-        ),
+        "b",
+        &rose("VK2DOT", "2080000002", "N7LEM", "2080000001"),
     );
-    let ukza = Path::new(env!("CARGO_BIN_EXE_ukza"));
-    let _a = spawn(ukza, &[a_config.to_str().unwrap()], &dir.join("a.log"));
-    let _b = spawn(ukza, &[b_config.to_str().unwrap()], &dir.join("b.log"));
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let b_sessions = format!("http://127.0.0.1:{b_port}");
+    let a_sessions = a.sessions.url();
+    let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
@@ -496,7 +410,7 @@ fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_chann
         usession::listen_request::Listen::Rose(usession::RoseListen { address: None }),
     ));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "2080000001",
         "--from",
         "VK2DOT-5",

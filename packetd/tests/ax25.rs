@@ -8,93 +8,39 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
-use std::path::Path;
 use std::time::Duration;
 
 mod support;
-use support::{
-    ChildGuard, LogDir, bins, free_ports, listening, log_dir, serve_circuit, spawn, station, tail,
-    wait_for_port, write_file,
-};
-
-/// A ukza station on the ether's 2m channel that does AX.25 alone.
-fn ukza_config(modem: &str, sessions: u16, callsign: &str) -> String {
-    format!(
-        r#"
-node {{
-    callsign "{callsign}"
-    hamaddr "{callsign}"
-}}
-
-sessions {{
-    address tcp "127.0.0.1" {sessions}
-}}
-
-modem "tw" {{
-    address url "{modem}"
-}}
-
-port "vhf" {{
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}}
-"#
-    )
-}
+use support::{LogDir, Station, Ukza, bins, listening, log_dir, serve_circuit, station, tail};
 
 /// The ether and the two stations on it, N7LEM and VK2DOT, each with
 /// a session service to listen and call on.  The guards stay until
 /// the test ends, which is what stops the processes.
 struct Ether {
     dir: LogDir,
-    _ether: ChildGuard,
-    _a: ChildGuard,
-    _b: ChildGuard,
+    _ether: support::Ether,
+    _a: Ukza,
+    _b: Ukza,
     a_sessions: String,
     b_sessions: String,
 }
 
-/// Start the ether's 2m channel and both stations on it.
+/// Start the ether's 2m channel and both stations on it, each doing
+/// AX.25 alone.
 fn ether() -> Ether {
-    let [ether_port, a_port, b_port] = free_ports::<3>();
     let dir = log_dir();
-
-    let _ether = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &[
-            "--listen",
-            &format!("127.0.0.1:{ether_port}"),
-            "--channel",
-            "2m",
-        ],
-        &dir.join("ether.log"),
-    );
-    wait_for_port("ether", ether_port, Duration::from_secs(10));
-
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, a_port, "N7LEM"));
-    let b_config = write_file(&dir, "b.kdl", &ukza_config(&modem, b_port, "VK2DOT"));
-    let _a = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[a_config.to_str().unwrap()],
-        &dir.join("a.log"),
-    );
-    let _b = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[b_config.to_str().unwrap()],
-        &dir.join("b.log"),
-    );
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
+    let bins = bins();
+    let ether = support::Ether::start(&bins, &dir, &["2m"]);
+    let on_ether = |callsign: &str| Station::new(callsign, &ether.at).port("vhf", "2m");
+    let a = Ukza::start(&bins, &dir, "a", &on_ether("N7LEM"));
+    let b = Ukza::start(&bins, &dir, "b", &on_ether("VK2DOT"));
     Ether {
+        a_sessions: a.sessions.url(),
+        b_sessions: b.sessions.url(),
         dir,
-        _ether,
-        _a,
-        _b,
-        a_sessions: format!("http://127.0.0.1:{a_port}"),
-        b_sessions: format!("http://127.0.0.1:{b_port}"),
+        _ether: ether,
+        _a: a,
+        _b: b,
     }
 }
 

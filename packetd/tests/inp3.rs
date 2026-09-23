@@ -10,15 +10,14 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), router.
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use tokio_stream::StreamExt;
 
 mod support;
 use support::{
-    bins, client_at, free_ports, listening, log_dir, netrom_listen, spawn, station, tail,
-    until_async, wait_for_port, write_file,
+    Address, Ether, Station, Ukza, bins, client_at, listening, log_dir, netrom_listen, station,
+    tail, until_async,
 };
 
 /// A station on the ether that does INP3, with timers a test can wait
@@ -46,23 +45,11 @@ fn forget_deadline() -> Duration {
     Duration::from_secs(3 * (probe + NEGATIVE_DELAY))
 }
 
-fn ukza_config(modem: &str, sessions: u16, callsign: &str, ports: &str, routes: &str) -> String {
-    format!(
-        r#"
-node {{
-    callsign "{callsign}"
-    hamaddr "{callsign}"
-}}
-sessions {{
-    address tcp "127.0.0.1" {sessions}
-}}
-
-modem "tw" {{
-    address url "{modem}"
-}}
-
-{ports}
-netrom {{
+/// A node with these `routes`, running INP3 at the test's pace; its
+/// ports are the caller's to add.
+fn node_station(callsign: &str, modem: &Address, routes: &str) -> Station {
+    Station::new(callsign, modem).block(&format!(
+        r#"netrom {{
     quality 200
     broadcast-interval 3600
     ttl 7
@@ -82,87 +69,52 @@ netrom {{
     }}
 }}
 "#
-    )
-}
-
-fn port(name: &str, channel: &str) -> String {
-    format!(
-        r#"
-port "{name}" {{
-    modem "tw"
-    channel "{channel}"
-    modulation "AFSK1200"
-    framing "HDLC"
-}}
-"#
-    )
+    ))
 }
 
 #[test]
 fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     let dir = log_dir();
-    let [ether_port, a_port, b_port, c_port] = free_ports::<4>();
-
-    let _ether = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &[
-            "--listen",
-            &format!("127.0.0.1:{ether_port}"),
-            "--channel",
-            "2m",
-            "--channel",
-            "70cm",
-        ],
-        &dir.join("ether.log"),
-    );
-    wait_for_port("ether", ether_port, Duration::from_secs(10));
-    let modem = format!("http://127.0.0.1:{ether_port}");
-
-    let a_config = write_file(
+    let bins = bins();
+    let ether = Ether::start(&bins, &dir, &["2m", "70cm"]);
+    let a = Ukza::start(
+        &bins,
         &dir,
-        "a.kdl",
-        &ukza_config(
-            &modem,
-            a_port,
+        "a",
+        &node_station(
             "N7LEM",
-            &port("vhf", "2m"),
+            &ether.at,
             r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#,
-        ),
+        )
+        .port("vhf", "2m"),
     );
-    let b_config = write_file(
+    let _b = Ukza::start(
+        &bins,
         &dir,
-        "b.kdl",
-        &ukza_config(
-            &modem,
-            b_port,
+        "b",
+        &node_station(
             "VK2DOT",
-            &format!("{}{}", port("vhf", "2m"), port("uhf", "70cm")),
+            &ether.at,
             "    route \"N7LEM\" port=\"vhf\" quality=200 inp3=#true\n    route \"VK3XX\" port=\"uhf\" quality=200 inp3=#true",
-        ),
+        )
+        .port("vhf", "2m")
+        .port("uhf", "70cm"),
     );
-    let c_config = write_file(
+    let c = Ukza::start(
+        &bins,
         &dir,
-        "c.kdl",
-        &ukza_config(
-            &modem,
-            c_port,
+        "c",
+        &node_station(
             "VK3XX",
-            &port("uhf", "70cm"),
+            &ether.at,
             r#"    route "VK2DOT" port="uhf" quality=200 inp3=#true"#,
-        ),
+        )
+        .port("uhf", "70cm"),
     );
-    let ukza = Path::new(env!("CARGO_BIN_EXE_ukza"));
-    let node = |config: &Path, log: &str| spawn(ukza, &[config.to_str().unwrap()], &dir.join(log));
-    let a = node(&a_config, "a.log");
-    let _b = node(&b_config, "b.log");
-    let _c = node(&c_config, "c.log");
-    wait_for_port("ukza N7LEM", a_port, Duration::from_secs(10));
-    wait_for_port("ukza VK2DOT", b_port, Duration::from_secs(10));
-    wait_for_port("ukza VK3XX", c_port, Duration::from_secs(10));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let c_sessions = format!("http://127.0.0.1:{c_port}");
+    let a_sessions = a.sessions.url();
+    let c_sessions = c.sessions.url();
 
     // A is NODEA and C is NODEC because their listeners say so: A's
     // is the INP3 listener C calls later, so that one listener serves
@@ -281,7 +233,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         while let Some(Ok(_)) = taken.circuit.next().await {}
         taken.established.protocol
     });
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
         "--from",
         "VK3XX-5",

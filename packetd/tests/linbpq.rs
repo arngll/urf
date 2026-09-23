@@ -22,58 +22,23 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    Node, bins, bpq_config, free_ports, greet_and_wait, linbpq_bin, listening, log_dir, log_says,
-    netrom_listen, plain, say_and_hang_up, serve_netrom, spawn, station, tail, unnumbered, until,
-    until_async, wait_for_port, watch, write_file,
+    Address, Ether, Node, Station, Ukza, bins, bpq_config, free_ports, greet_and_wait, linbpq_bin,
+    listening, log_dir, log_says, netrom_listen, plain, say_and_hang_up, serve_netrom, spawn,
+    station, tail, unnumbered, until, until_async, wait_for_port, watch, write_file,
 };
 
-/// A ukza station whose radio is UDP.
-///
-/// `netrom` says whether it broadcasts NODES.  A station LinBPQ has
-/// heard in a NODES broadcast is a node to it, and a link from a node
-/// is an inter-node link where it expects NET/ROM rather than a user
-/// at its node prompt, so the AX.25 tests here are quiet.
-fn ukza_config(modem: &str, sessions: u16, callsign: &str, netrom: Option<&str>) -> String {
-    let netrom = match netrom {
-        Some(neighbor) => format!(
-            r#"
-netrom {{
-    quality 200
-    broadcast-interval 1
-    ttl 7
-    min-quality 10
-    max-destinations 200
-    obsolescence-init 6
-    window-size 4
-    route "{neighbor}" port="udp" quality=200
-}}
-"#
-        ),
-        None => String::new(),
-    };
-    format!(
-        r#"
-node {{
-    callsign "{callsign}"
-    hamaddr "{callsign}"
-}}
-
-sessions {{
-    address tcp "127.0.0.1" {sessions}
-}}
-
-modem "tw" {{
-    address url "{modem}"
-}}
-
-port "udp" {{
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}}
-{netrom}"#
+fn ukza_station(modem: u16, callsign: &str, netrom: Option<&str>) -> Station {
+    let station = Station::new(
+        callsign,
+        &Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem))),
     )
+    .port("udp", "2m");
+    match netrom {
+        Some(neighbor) => station.block(&format!(
+            "netrom {{\n    quality 200\n    broadcast-interval 1\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    window-size 4\n    route \"{neighbor}\" port=\"udp\" quality=200\n}}\n"
+        )),
+        None => station,
+    }
 }
 
 /// Both stations, wired to each other by UDP: LinBPQ, ukza, and the
@@ -109,15 +74,8 @@ fn pair_over(
     loss: Option<f64>,
 ) -> Pair {
     let dir = log_dir();
-    let [
-        bpq_udp,
-        ukza_udp,
-        telnet,
-        modem,
-        sessions,
-        ether_udp,
-        ether_grpc,
-    ] = free_ports::<7>();
+    let bins = bins();
+    let [bpq_udp, ukza_udp, telnet, modem, ether_udp] = free_ports::<5>();
     let mut children = Vec::new();
 
     // What each station sends to: the relay where there is one, and
@@ -145,13 +103,12 @@ fn pair_over(
     wait_for_port("linbpq", telnet, Duration::from_secs(20));
 
     if let Some(share) = loss {
-        children.push(spawn(
-            Path::new(env!("CARGO_BIN_EXE_ether")),
+        let ether = Ether::start_with(
+            &bins,
+            &dir,
+            "ether.log",
+            &["2m"],
             &[
-                "--listen",
-                &format!("127.0.0.1:{ether_grpc}"),
-                "--channel",
-                "2m",
                 "--loss",
                 &format!("2m={share}"),
                 "--delay",
@@ -159,13 +116,12 @@ fn pair_over(
                 "--udp",
                 &format!("2m=127.0.0.1:{ether_udp},127.0.0.1:{ukza_udp},127.0.0.1:{bpq_udp}"),
             ],
-            &dir.join("ether.log"),
-        ));
-        wait_for_port("ether", ether_grpc, Duration::from_secs(10));
+        );
+        children.push(ether.child);
     }
 
     children.push(spawn(
-        Path::new(env!("CARGO_BIN_EXE_axudp")),
+        &bins.bin("axudp"),
         &[
             "--listen",
             &format!("127.0.0.1:{modem}"),
@@ -178,26 +134,13 @@ fn pair_over(
     ));
     wait_for_port("axudp", modem, Duration::from_secs(10));
 
-    let config = write_file(
-        &dir,
-        "ukza.kdl",
-        &ukza_config(
-            &format!("http://127.0.0.1:{modem}"),
-            sessions,
-            ukza_call,
-            netrom,
-        ),
-    );
-    children.push(spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[config.to_str().unwrap()],
-        &dir.join("ukza.log"),
-    ));
-    wait_for_port("ukza", sessions, Duration::from_secs(20));
+    let ukza = Ukza::start(&bins, &dir, "ukza", &ukza_station(modem, ukza_call, netrom));
+    let sessions = ukza.sessions.url();
+    children.push(ukza.child);
 
     Pair {
         dir,
-        sessions: format!("http://127.0.0.1:{sessions}"),
+        sessions,
         telnet,
         _children: children,
     }
@@ -855,16 +798,8 @@ fn trio(bin: &Path, digi: &str) -> Trio {
 /// makes LinBPQ know it as a node rather than a user.
 fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
     let dir = log_dir();
-    let [
-        bpq_udp,
-        telnet,
-        a_udp,
-        a_modem,
-        a_sessions,
-        b_udp,
-        b_modem,
-        b_sessions,
-    ] = free_ports::<8>();
+    let bins = bins();
+    let [bpq_udp, telnet, a_udp, a_modem, b_udp, b_modem] = free_ports::<6>();
     let mut children = Vec::new();
 
     let cfg = bpq_config(
@@ -884,12 +819,13 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
     ));
     wait_for_port("linbpq", telnet, Duration::from_secs(20));
 
-    for (call, udp, modem, sessions, name) in [
-        ("N7LEM", a_udp, a_modem, a_sessions, "a"),
-        ("VK2DOT", b_udp, b_modem, b_sessions, "b"),
+    let mut sessions = Vec::new();
+    for (call, udp, modem, name) in [
+        ("N7LEM", a_udp, a_modem, "a"),
+        ("VK2DOT", b_udp, b_modem, "b"),
     ] {
         children.push(spawn(
-            Path::new(env!("CARGO_BIN_EXE_axudp")),
+            &bins.bin("axudp"),
             &[
                 "--listen",
                 &format!("127.0.0.1:{modem}"),
@@ -901,28 +837,22 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
             &dir.join(format!("axudp-{name}.log")),
         ));
         wait_for_port("axudp", modem, Duration::from_secs(10));
-        let config = write_file(
+        let netrom = if name == "b" { netrom_answerer } else { None };
+        let ukza = Ukza::start(
+            &bins,
             &dir,
-            &format!("{name}.kdl"),
-            &ukza_config(
-                &format!("http://127.0.0.1:{modem}"),
-                sessions,
-                call,
-                if name == "b" { netrom_answerer } else { None },
-            ),
+            &format!("ukza-{name}"),
+            &ukza_station(modem, call, netrom),
         );
-        children.push(spawn(
-            Path::new(env!("CARGO_BIN_EXE_ukza")),
-            &[config.to_str().unwrap()],
-            &dir.join(format!("ukza-{name}.log")),
-        ));
-        wait_for_port("ukza", sessions, Duration::from_secs(20));
+        sessions.push(ukza.sessions.url());
+        children.push(ukza.child);
     }
+    let [caller, answerer] = <[String; 2]>::try_from(sessions).expect("two stations");
 
     Trio {
         dir,
-        caller: format!("http://127.0.0.1:{a_sessions}"),
-        answerer: format!("http://127.0.0.1:{b_sessions}"),
+        caller,
+        answerer,
         _children: children,
     }
 }

@@ -4,72 +4,32 @@
 //! the ether listens on a path, and two ukza name it in their modem
 //! tables, and a call goes between them as it does over TCP.
 
-use std::path::Path;
 use std::time::Duration;
 
 mod support;
 use support::{
-    ChildGuard, bins, client_at, free_ports, listening, log_dir, serve_circuit, socket_at, spawn,
-    station, tail, wait_for_port, wait_for_socket, write_file,
+    Address, Ether, Station, Ukza, bins, client_at, listening, log_dir, serve_circuit, socket_at,
+    station, tail,
 };
-
-/// A ukza station on the ether at `socket`, doing AX.25 alone.
-fn ukza_config(socket: &Path, sessions: u16, callsign: &str) -> String {
-    format!(
-        r#"
-node {{
-    callsign "{callsign}"
-    hamaddr "{callsign}"
-}}
-
-sessions {{
-    address tcp "127.0.0.1" {sessions}
-}}
-
-modem "ether" {{
-    address unix "{}"
-}}
-
-port "vhf" {{
-    modem "ether"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}}
-"#,
-        socket.display()
-    )
-}
 
 #[test]
 fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
-    let [a_port, b_port] = free_ports::<2>();
     let dir = log_dir();
+    let bins = bins();
     let socket = socket_at(&dir, "ether.sock");
-
-    let _ether: ChildGuard = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &["--listen", socket.to_str().unwrap(), "--channel", "2m"],
-        &dir.join("ether.log"),
+    let ether = Ether::start_at(
+        &bins,
+        &dir,
+        "ether.log",
+        socket.to_str().unwrap(),
+        &["2m"],
+        &[],
     );
-    wait_for_socket("ether", &socket, Duration::from_secs(10));
-
-    let a_config = write_file(&dir, "a.kdl", &ukza_config(&socket, a_port, "N7LEM"));
-    let b_config = write_file(&dir, "b.kdl", &ukza_config(&socket, b_port, "VK2DOT"));
-    let _a = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[a_config.to_str().unwrap()],
-        &dir.join("a.log"),
-    );
-    let _b = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[b_config.to_str().unwrap()],
-        &dir.join("b.log"),
-    );
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let b_sessions = format!("http://127.0.0.1:{b_port}");
+    let on_ether = |callsign: &str| Station::new(callsign, &ether.at).port("vhf", "2m");
+    let a = Ukza::start(&bins, &dir, "a", &on_ether("N7LEM"));
+    let b = Ukza::start(&bins, &dir, "b", &on_ether("VK2DOT"));
+    let a_sessions = a.sessions.url();
+    let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
@@ -88,7 +48,7 @@ fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
         None,
     ));
 
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
         "--from",
         "VK2DOT",
@@ -122,57 +82,23 @@ fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
 /// to serve sessions at a path answers a client that dials it.
 #[test]
 fn the_session_interface_is_served_on_a_socket_path() {
-    let [ether_port] = free_ports::<1>();
     let dir = log_dir();
+    let bins = bins();
     let sessions = socket_at(&dir, "a.sessions.sock");
-
-    let _ether: ChildGuard = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &[
-            "--listen",
-            &format!("127.0.0.1:{ether_port}"),
-            "--channel",
-            "2m",
-        ],
-        &dir.join("ether.log"),
-    );
-    wait_for_port("ether", ether_port, Duration::from_secs(10));
-
-    let config = write_file(
+    let ether = Ether::start(&bins, &dir, &["2m"]);
+    let a = Ukza::start(
+        &bins,
         &dir,
-        "a.kdl",
-        &format!(
-            r#"
-node {{
-    callsign "N7LEM"
-    hamaddr "N7LEM"
-}}
-sessions {{
-    address unix "{}"
-}}
-modem "ether" {{
-    address url "http://127.0.0.1:{ether_port}"
-}}
-port "vhf" {{
-    modem "ether"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}}
-"#,
-            sessions.display()
-        ),
+        "a",
+        &Station::new("N7LEM", &ether.at)
+            .sessions_at(&sessions)
+            .port("vhf", "2m"),
     );
-    let _a = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[config.to_str().unwrap()],
-        &dir.join("a.log"),
-    );
-    wait_for_socket("ukza", &sessions, Duration::from_secs(10));
+    assert_eq!(a.sessions, Address::Unix(sessions.clone()));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let ports = runtime.block_on(async {
-        let mut client = client_at(&format!("unix:{}", sessions.display())).await;
+        let mut client = client_at(&a.sessions.url()).await;
         client
             .ports(usession::PortsRequest {})
             .await
@@ -186,7 +112,7 @@ port "vhf" {{
             usession::Port {
                 name: "vhf".into(),
                 station: Some(station("N7LEM")),
-                modem: "ether".into(),
+                modem: "tw".into(),
                 channel: "2m".into(),
             },
             // The loopback, where a call to an address this station

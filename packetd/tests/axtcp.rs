@@ -10,74 +10,53 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
-use std::path::Path;
 use std::time::Duration;
 
 mod support;
 use support::{
-    bins, free_ports, listening, log_dir, say_and_hang_up, spawn, station, tail, wait_for_port,
-    write_file,
+    Address, Station, Ukza, bins, free_ports, listening, log_dir, say_and_hang_up, spawn, station,
+    tail, wait_for_port,
 };
 
-/// A station on one axudp channel.
-fn station_config(modem: u16, sessions: u16, callsign: &str) -> String {
-    format!(
-        r#"
-node {{
-    callsign "{callsign}"
-    hamaddr "{callsign}"
-}}
-sessions {{
-    address tcp "127.0.0.1" {sessions}
-}}
-modem "tw" {{
-    address url "http://127.0.0.1:{modem}"
-}}
-port "tcp" {{
-    modem "tw"
-    channel "link"
-    rate 64000
-}}
-"#
-    )
+/// A station on one axudp channel, at the modem on `modem`.
+fn station_on(modem: u16, callsign: &str) -> Station {
+    Station::new(callsign, &modem_at(modem))
+        .block("port \"tcp\" {\n    modem \"tw\"\n    channel \"link\"\n    rate 64000\n}\n")
+}
+
+/// The modem `axudp` serves on `port`.
+fn modem_at(port: u16) -> Address {
+    Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
 }
 
 #[test]
 fn a_call_crosses_two_axudp_peered_over_tcp() {
     let dir = log_dir();
-    let [stream, a_modem, b_modem, a_sessions, b_sessions] = free_ports::<5>();
-    let axudp = Path::new(env!("CARGO_BIN_EXE_axudp"));
+    let bins = bins();
+    let [stream, a_modem, b_modem] = free_ports::<3>();
+    let axudp = bins.bin("axudp");
     let listen_at = format!("link=127.0.0.1:{stream}");
     let a_modem_at = format!("127.0.0.1:{a_modem}");
     let b_modem_at = format!("127.0.0.1:{b_modem}");
     let _slave = spawn(
-        axudp,
+        &axudp,
         &["--listen", &a_modem_at, "--tcp-listen", &listen_at],
         &dir.join("axudp-a.log"),
     );
     wait_for_port("axudp", a_modem, Duration::from_secs(10));
     let _master = spawn(
-        axudp,
+        &axudp,
         &["--listen", &b_modem_at, "--tcp-connect", &listen_at],
         &dir.join("axudp-b.log"),
     );
     wait_for_port("axudp", b_modem, Duration::from_secs(10));
 
-    let ukza = Path::new(env!("CARGO_BIN_EXE_ukza"));
-    let a_config = write_file(&dir, "a.kdl", &station_config(a_modem, a_sessions, "N7LEM"));
-    let b_config = write_file(
-        &dir,
-        "b.kdl",
-        &station_config(b_modem, b_sessions, "VK2DOT"),
-    );
-    let _a = spawn(ukza, &[a_config.to_str().unwrap()], &dir.join("a.log"));
-    let _b = spawn(ukza, &[b_config.to_str().unwrap()], &dir.join("b.log"));
-    wait_for_port("A", a_sessions, Duration::from_secs(20));
-    wait_for_port("B", b_sessions, Duration::from_secs(20));
+    let a = Ukza::start(&bins, &dir, "a", &station_on(a_modem, "N7LEM"));
+    let b = Ukza::start(&bins, &dir, "b", &station_on(b_modem, "VK2DOT"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
-        &format!("http://127.0.0.1:{a_sessions}"),
+        &a.sessions.url(),
         usession::listen_request::Listen::Ax25(usession::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
@@ -85,7 +64,7 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
     ));
     let server = runtime.spawn(say_and_hang_up(listener, "N7LEM over TCP"));
 
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
         "--from",
         "VK2DOT",
@@ -94,7 +73,7 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
         "--port",
         "tcp",
         "--sessions",
-        &format!("http://127.0.0.1:{b_sessions}"),
+        &b.sessions.url(),
         "--seconds",
         "30",
     ]);

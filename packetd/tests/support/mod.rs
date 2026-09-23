@@ -14,6 +14,7 @@ use usession::sessions_client::SessionsClient;
 
 pub use ukza::dial;
 
+pub use testkit::ukza::{Address, Ether, Station, Ukza};
 pub use testkit::{
     ChildGuard, LogDir, Telnet, free_ports, log_dir, log_says, plain, socket_at, spawn, tail,
     tried, tried_async, until, until_async, wait_for_port, wait_for_socket, write_file,

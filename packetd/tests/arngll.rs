@@ -8,93 +8,42 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), datagrams.
 
-use std::path::Path;
 use std::time::Duration;
 
 mod support;
-use support::{bins, free_ports, log_dir, log_says, plain, spawn, tail, wait_for_port, write_file};
+use support::{Address, Ether, Station, Ukza, bins, log_dir, log_says, plain, spawn, tail};
 
 /// A ukza station on the ether's 2m channel that answers ARNGLL within
-/// a second and gives up after two more tries.
-fn ukza_config(modem: &str, sessions: u16, callsign: &str) -> String {
-    secured_config(modem, sessions, callsign, "")
+/// a second and gives up after two more tries, with `security` in its
+/// port's `arngll` block.
+fn secured(callsign: &str, modem: &Address, security: &str) -> Station {
+    Station::new(callsign, modem).port_with(
+        "vhf",
+        "2m",
+        &format!("arngll {{\n    ack-timeout 1000\n    retries 2\n    {security}\n}}"),
+    )
 }
 
-/// A station as [`ukza_config`] has it, with `security` in its port's
-/// `arngll` block.
-fn secured_config(modem: &str, sessions: u16, callsign: &str, security: &str) -> String {
-    format!(
-        r#"
-node {{
-    callsign "{callsign}"
-    hamaddr "{callsign}"
-}}
-
-sessions {{
-    address tcp "127.0.0.1" {sessions}
-}}
-
-modem "tw" {{
-    address url "{modem}"
-}}
-
-port "vhf" {{
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-    arngll {{
-        ack-timeout 1000
-        retries 2
-        {security}
-    }}
-}}
-"#
-    )
+/// A station as [`secured`] has it, unsecured.
+fn plain_station(callsign: &str, modem: &Address) -> Station {
+    secured(callsign, modem, "")
 }
 
 #[test]
 fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_relay() {
-    let [ether_port, a_port, b_port, c_port] = free_ports::<4>();
-    let ether_addr = format!("127.0.0.1:{ether_port}");
     let dir = log_dir();
-
-    let _ether = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &["--listen", &ether_addr, "--channel", "2m"],
-        &dir.join("ether.log"),
-    );
-    wait_for_port("ether", ether_port, Duration::from_secs(10));
-
-    let modem = format!("http://{ether_addr}");
-    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, a_port, "N7LEM"));
-    let b_config = write_file(&dir, "b.kdl", &ukza_config(&modem, b_port, "VK2DOT"));
-    let c_config = write_file(&dir, "c.kdl", &ukza_config(&modem, c_port, "VK3XX"));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let b_sessions = format!("http://127.0.0.1:{b_port}");
-    let _a = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[a_config.to_str().unwrap()],
-        &dir.join("a.log"),
-    );
-    let _b = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[b_config.to_str().unwrap()],
-        &dir.join("b.log"),
-    );
-    let _c = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[c_config.to_str().unwrap()],
-        &dir.join("c.log"),
-    );
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
-    wait_for_port("C", c_port, Duration::from_secs(10));
+    let bins = bins();
+    let ether = Ether::start(&bins, &dir, &["2m"]);
+    let a = Ukza::start(&bins, &dir, "a", &plain_station("N7LEM", &ether.at));
+    let b = Ukza::start(&bins, &dir, "b", &plain_station("VK2DOT", &ether.at));
+    let _c = Ukza::start(&bins, &dir, "c", &plain_station("VK3XX", &ether.at));
+    let a_sessions = a.sessions.url();
+    let b_sessions = b.sessions.url();
 
     // A listens for ARNGLL datagrams, and says so before B sends.
     let recv_log = dir.join("a-recv.log");
     let _recv = spawn(
-        &bins().call(),
+        &bins.call(),
         &[
             "--recv",
             "--protocol",
@@ -115,7 +64,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
     );
 
     // B sends one message to A.
-    let (ok, _, stderr) = bins().place_call(&[
+    let (ok, _, stderr) = bins.place_call(&[
         "N7LEM",
         "--from",
         "VK2DOT",
@@ -157,7 +106,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
     // B sends another through C as relay: C acknowledges it in A's
     // name on the first try, and sends it on, so A hears it sent on
     // by C.
-    let (ok, _, stderr) = bins().place_call(&[
+    let (ok, _, stderr) = bins.place_call(&[
         "N7LEM",
         "--from",
         "VK2DOT",
@@ -193,18 +142,9 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
 
 #[test]
 fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecured_one_does_not() {
-    let [ether_port, a_port, b_port, d_port] = free_ports::<4>();
-    let ether_addr = format!("127.0.0.1:{ether_port}");
     let dir = log_dir();
-
-    let _ether = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &["--listen", &ether_addr, "--channel", "2m"],
-        &dir.join("ether.log"),
-    );
-    wait_for_port("ether", ether_port, Duration::from_secs(10));
-
-    let modem = format!("http://{ether_addr}");
+    let bins = bins();
+    let ether = Ether::start(&bins, &dir, &["2m"]);
     let sharing = |peer: &str, counter: &str| {
         format!(
             r#"security {{
@@ -214,25 +154,20 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
             dir.join(counter).display()
         )
     };
-    let a_config = write_file(
+    let a = Ukza::start(
+        &bins,
         &dir,
-        "a.kdl",
-        &secured_config(&modem, a_port, "N7LEM", &sharing("VK2DOT", "a.counter")),
+        "a",
+        &secured("N7LEM", &ether.at, &sharing("VK2DOT", "a.counter")),
     );
-    let b_config = write_file(
+    let b = Ukza::start(
+        &bins,
         &dir,
-        "b.kdl",
-        &secured_config(&modem, b_port, "VK2DOT", &sharing("N7LEM", "b.counter")),
+        "b",
+        &secured("VK2DOT", &ether.at, &sharing("N7LEM", "b.counter")),
     );
-    let d_config = write_file(&dir, "d.kdl", &ukza_config(&modem, d_port, "W1AW"));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let ukza = Path::new(env!("CARGO_BIN_EXE_ukza"));
-    let _a = spawn(ukza, &[a_config.to_str().unwrap()], &dir.join("a.log"));
-    let _b = spawn(ukza, &[b_config.to_str().unwrap()], &dir.join("b.log"));
-    let _d = spawn(ukza, &[d_config.to_str().unwrap()], &dir.join("d.log"));
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
-    wait_for_port("D", d_port, Duration::from_secs(10));
+    let d = Ukza::start(&bins, &dir, "d", &plain_station("W1AW", &ether.at));
+    let a_sessions = a.sessions.url();
     assert_eq!(
         std::fs::read_to_string(dir.join("b.counter")).unwrap(),
         "1000\n",
@@ -241,7 +176,7 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
 
     let recv_log = dir.join("a-recv.log");
     let _recv = spawn(
-        &bins().call(),
+        &bins.call(),
         &[
             "--recv",
             "--protocol",
@@ -261,8 +196,8 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
         tail(&recv_log)
     );
 
-    let send = |from: &str, sessions: u16, text: &str| {
-        bins().place_call(&[
+    let send = |from: &str, sessions: &str, text: &str| {
+        bins.place_call(&[
             "N7LEM",
             "--from",
             from,
@@ -273,12 +208,12 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
             "--msg",
             text,
             "--sessions",
-            &format!("http://127.0.0.1:{sessions}"),
+            sessions,
         ])
     };
 
     // B shares a key with A: its message is heard and acknowledged.
-    let (ok, _, stderr) = send("VK2DOT", b_port, "sealed by B");
+    let (ok, _, stderr) = send("VK2DOT", &b.sessions.url(), "sealed by B");
     assert!(
         ok && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
         "B's message was not acknowledged:\nstderr: {stderr}\nA:\n{}\nB:\n{}",
@@ -297,7 +232,7 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
     );
 
     // D sends unsecured: A neither hears nor acknowledges it.
-    let (ok, _, stderr) = send("W1AW", d_port, "plain from D");
+    let (ok, _, stderr) = send("W1AW", &d.sessions.url(), "plain from D");
     assert!(
         !ok && stderr.contains("no acknowledgment from N7LEM after 3 tries"),
         "D's message was acknowledged:\nstderr: {stderr}\nA:\n{}",

@@ -14,84 +14,32 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
-use std::path::Path;
 use std::time::Duration;
 
 mod support;
 use support::{
-    bins, free_ports, hear_then_say_and_hang_up, listening, log_dir, serve_circuit, spawn, station,
-    tail, wait_for_port, write_file,
+    Ether, Station, Ukza, bins, hear_then_say_and_hang_up, listening, log_dir, serve_circuit,
+    station, tail,
 };
-
-fn ukza_config(modem: &str, sessions: u16, callsign: &str) -> String {
-    format!(
-        r#"
-node {{
-    callsign "{callsign}"
-    hamaddr "{callsign}"
-}}
-
-sessions {{
-    address tcp "127.0.0.1" {sessions}
-}}
-
-modem "tw" {{
-    address url "{modem}"
-}}
-
-port "vhf" {{
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-    t1 1000
-    t2 300
-    n2 20
-}}
-"#
-    )
-}
 
 #[test]
 fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
-    let [ether_port, a_port, b_port] = free_ports::<3>();
     let dir = log_dir();
-
-    let _ether = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &[
-            "--listen",
-            &format!("127.0.0.1:{ether_port}"),
-            "--channel",
-            "2m",
-            "--loss",
-            "2m=0.2",
-            "--seed",
-            "7",
-            "--delay",
-            "20",
-        ],
-        &dir.join("ether.log"),
+    let bins = bins();
+    let ether = Ether::start_with(
+        &bins,
+        &dir,
+        "ether.log",
+        &["2m"],
+        &["--loss", "2m=0.2", "--seed", "7", "--delay", "20"],
     );
-    wait_for_port("ether", ether_port, Duration::from_secs(10));
-
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, a_port, "N7LEM"));
-    let b_config = write_file(&dir, "b.kdl", &ukza_config(&modem, b_port, "VK2DOT"));
-    let _a = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[a_config.to_str().unwrap()],
-        &dir.join("a.log"),
-    );
-    let _b = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[b_config.to_str().unwrap()],
-        &dir.join("b.log"),
-    );
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let b_sessions = format!("http://127.0.0.1:{b_port}");
+    let on_ether = |callsign: &str| {
+        Station::new(callsign, &ether.at).port_with("vhf", "2m", "t1 1000\nt2 300\nn2 20")
+    };
+    let a = Ukza::start(&bins, &dir, "a", &on_ether("N7LEM"));
+    let b = Ukza::start(&bins, &dir, "b", &on_ether("VK2DOT"));
+    let a_sessions = a.sessions.url();
+    let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
@@ -110,7 +58,7 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
         None,
     ));
 
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
         "--from",
         "VK2DOT",
@@ -153,42 +101,22 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
 
 #[test]
 fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on() {
-    let [ether_port, a_port, b_port] = free_ports::<3>();
     let dir = log_dir();
-
-    let _ether = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &[
-            "--listen",
-            &format!("127.0.0.1:{ether_port}"),
-            "--channel",
-            "2m",
-            "--loss",
-            "2m=0.3",
-            "--seed",
-            "1",
-        ],
-        &dir.join("ether.log"),
+    let bins = bins();
+    let ether = Ether::start_with(
+        &bins,
+        &dir,
+        "ether.log",
+        &["2m"],
+        &["--loss", "2m=0.3", "--seed", "1"],
     );
-    wait_for_port("ether", ether_port, Duration::from_secs(10));
-
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, a_port, "N7LEM"));
-    let b_config = write_file(&dir, "b.kdl", &ukza_config(&modem, b_port, "VK2DOT"));
-    let _a = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[a_config.to_str().unwrap()],
-        &dir.join("a.log"),
-    );
-    let _b = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[b_config.to_str().unwrap()],
-        &dir.join("b.log"),
-    );
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let b_sessions = format!("http://127.0.0.1:{b_port}");
+    let on_ether = |callsign: &str| {
+        Station::new(callsign, &ether.at).port_with("vhf", "2m", "t1 1000\nt2 300\nn2 20")
+    };
+    let a = Ukza::start(&bins, &dir, "a", &on_ether("N7LEM"));
+    let b = Ukza::start(&bins, &dir, "b", &on_ether("VK2DOT"));
+    let a_sessions = a.sessions.url();
+    let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
@@ -206,7 +134,7 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
     ));
     let server = runtime.spawn(hear_then_say_and_hang_up(listener, "hello and goodbye"));
 
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
         "--from",
         "VK2DOT",

@@ -19,13 +19,12 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), router.
 
-use std::path::Path;
 use std::time::Duration;
 
 mod support;
 use support::{
-    ChildGuard, LogDir, bins, client_at, free_ports, listening, log_dir, netrom_listen,
-    say_and_hang_up, serve_netrom, spawn, station, tail, until_async, wait_for_port, write_file,
+    Address, Ether, LogDir, Station, Ukza, bins, client_at, listening, log_dir, netrom_listen,
+    say_and_hang_up, serve_netrom, station, tail, until_async,
 };
 
 /// A ukza station that does NET/ROM on the given ports, with NODES
@@ -35,53 +34,15 @@ use support::{
 /// that broadcasts every second forgets an unrefreshed route in six.
 /// Every station here broadcasts at the same rate, so each refreshes
 /// what the others learned of it long before that runs out.
-fn ukza_config(modem: &str, sessions: u16, callsign: &str, ports: &str) -> String {
-    format!(
-        r#"
-node {{
-    callsign "{callsign}"
-    hamaddr "{callsign}"
-}}
-
-sessions {{
-    address tcp "127.0.0.1" {sessions}
-}}
-
-modem "tw" {{
-    address url "{modem}"
-}}
-
-{ports}
-netrom {{
-    quality 200
-    broadcast-interval 1
-    ttl 7
-    min-quality 10
-    max-destinations 200
-    obsolescence-init 6
-    window-size 4
-}}
-"#
+fn node_station(callsign: &str, modem: &Address) -> Station {
+    Station::new(callsign, modem).block(
+        "netrom {\n    quality 200\n    broadcast-interval 1\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    window-size 4\n}\n",
     )
 }
 
-/// One port block, on the named ether channel.
-fn port(name: &str, channel: &str) -> String {
-    format!(
-        r#"
-port "{name}" {{
-    modem "tw"
-    channel "{channel}"
-    modulation "AFSK1200"
-    framing "HDLC"
-}}
-"#
-    )
-}
-
-/// The 2 m port, which every station here but VK3XX is on.
-fn vhf() -> String {
-    port("vhf", "2m")
+/// A node on the 2 m port, which every station here but VK3XX is on.
+fn vhf_node(callsign: &str, modem: &Address) -> Station {
+    node_station(callsign, modem).port("vhf", "2m")
 }
 
 /// The ether and the two nodes on it, N7LEM and VK2DOT, once VK2DOT
@@ -89,9 +50,9 @@ fn vhf() -> String {
 /// ends, which is what stops the processes.
 struct Nodes {
     dir: LogDir,
-    _ether: ChildGuard,
-    _a: ChildGuard,
-    _b: ChildGuard,
+    _ether: Ether,
+    _a: Ukza,
+    _b: Ukza,
     runtime: tokio::runtime::Runtime,
     a_sessions: String,
     b_sessions: String,
@@ -99,43 +60,14 @@ struct Nodes {
 
 fn nodes() -> Nodes {
     let dir = log_dir();
-    let [ether_port, a_port, b_port] = free_ports::<3>();
-
-    let _ether = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &[
-            "--listen",
-            &format!("127.0.0.1:{ether_port}"),
-            "--channel",
-            "2m",
-        ],
-        &dir.join("ether.log"),
-    );
-    wait_for_port("ether", ether_port, Duration::from_secs(10));
-
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, a_port, "N7LEM", &vhf()));
-    let b_config = write_file(
-        &dir,
-        "b.kdl",
-        &ukza_config(&modem, b_port, "VK2DOT", &vhf()),
-    );
-    let _a = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[a_config.to_str().unwrap()],
-        &dir.join("a.log"),
-    );
-    let _b = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[b_config.to_str().unwrap()],
-        &dir.join("b.log"),
-    );
-    wait_for_port("ukza N7LEM", a_port, Duration::from_secs(10));
-    wait_for_port("ukza VK2DOT", b_port, Duration::from_secs(10));
+    let bins = bins();
+    let ether = Ether::start(&bins, &dir, &["2m"]);
+    let a = Ukza::start(&bins, &dir, "a", &vhf_node("N7LEM", &ether.at));
+    let b = Ukza::start(&bins, &dir, "b", &vhf_node("VK2DOT", &ether.at));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let b_sessions = format!("http://127.0.0.1:{b_port}");
+    let a_sessions = a.sessions.url();
+    let b_sessions = b.sessions.url();
 
     // B learns N7LEM from A's NODES within a few intervals.
     runtime.block_on(async {
@@ -161,9 +93,9 @@ fn nodes() -> Nodes {
     });
     Nodes {
         dir,
-        _ether,
-        _a,
-        _b,
+        _ether: ether,
+        _a: a,
+        _b: b,
         runtime,
         a_sessions,
         b_sessions,
@@ -304,51 +236,25 @@ fn a_link_to_the_node_from_a_station_that_is_not_a_neighbor_is_greeted_before_it
 #[test]
 fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
     let dir = log_dir();
-    let [ether_port, a_port, b_port, c_port] = free_ports::<4>();
-
-    let _ether = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &[
-            "--listen",
-            &format!("127.0.0.1:{ether_port}"),
-            "--channel",
-            "2m",
-            "--channel",
-            "70cm",
-        ],
-        &dir.join("ether.log"),
-    );
-    wait_for_port("ether", ether_port, Duration::from_secs(10));
-
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, a_port, "N7LEM", &vhf()));
-    let b_config = write_file(
+    let bins = bins();
+    let ether = Ether::start(&bins, &dir, &["2m", "70cm"]);
+    let a = Ukza::start(&bins, &dir, "a", &vhf_node("N7LEM", &ether.at));
+    let _b = Ukza::start(
+        &bins,
         &dir,
-        "b.kdl",
-        &ukza_config(
-            &modem,
-            b_port,
-            "VK2DOT",
-            &format!("{}{}", vhf(), port("uhf", "70cm")),
-        ),
+        "b",
+        &vhf_node("VK2DOT", &ether.at).port("uhf", "70cm"),
     );
-    let c_config = write_file(
+    let c = Ukza::start(
+        &bins,
         &dir,
-        "c.kdl",
-        &ukza_config(&modem, c_port, "VK3XX", &port("uhf", "70cm")),
+        "c",
+        &node_station("VK3XX", &ether.at).port("uhf", "70cm"),
     );
-    let ukza = Path::new(env!("CARGO_BIN_EXE_ukza"));
-    let node = |config: &Path, log: &str| spawn(ukza, &[config.to_str().unwrap()], &dir.join(log));
-    let _a = node(&a_config, "a.log");
-    let _b = node(&b_config, "b.log");
-    let _c = node(&c_config, "c.log");
-    wait_for_port("ukza N7LEM", a_port, Duration::from_secs(10));
-    wait_for_port("ukza VK2DOT", b_port, Duration::from_secs(10));
-    wait_for_port("ukza VK3XX", c_port, Duration::from_secs(10));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let c_sessions = format!("http://127.0.0.1:{c_port}");
+    let a_sessions = a.sessions.url();
+    let c_sessions = c.sessions.url();
     let logs = || {
         format!(
             "A:\n{}\nB:\n{}\nC:\n{}",
@@ -404,7 +310,7 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
     });
 
     // The call from C, which only VK2DOT can forward.
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
         "--from",
         "VK3XX-5",

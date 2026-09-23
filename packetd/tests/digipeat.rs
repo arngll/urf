@@ -20,70 +20,36 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    Node, bins, bpq_config, free_ports, linbpq_bin, listening, log_dir, say_and_hang_up, spawn,
-    station, tail, wait_for_port, write_file,
+    Address, Node, Station, Ukza, bins, bpq_config, free_ports, linbpq_bin, listening, log_dir,
+    say_and_hang_up, spawn, station, tail, wait_for_port, write_file,
 };
+use testkit::ukza::Bins;
 
-/// A ukza with one port per neighbor, each repeating to the other.
-///
-/// One modem serves both: a channel per neighbor, since each link is
-/// its own UDP pair.
-fn relay_config(modem: u16, callsign: &str, alias: &str, channels: [&str; 2]) -> String {
-    let ports: String = channels
-        .iter()
-        .enumerate()
-        .map(|(i, channel)| {
-            let number = i + 1;
-            let other = if number == 1 { 2 } else { 1 };
-            format!(
-                r#"
-port "p{number}" {{
-    number {number}
-    modem "tw"
-    channel "{channel}"
-    modulation "AFSK1200"
-    framing "HDLC"
-    digipeat-aliases "{alias}"
-    digipeat-to {other}
-}}
-"#
-            )
-        })
-        .collect();
-    format!(
-        r#"
-node {{
-    callsign "{callsign}"
-    hamaddr "{callsign}"
-}}
-modem "tw" {{
-    address url "http://127.0.0.1:{modem}"
-}}
-{ports}"#
-    )
+/// The station in the middle: a port on each channel, each repeating
+/// to the other for `alias`, on the modem at `modem`.
+fn relay_station(modem: u16, callsign: &str, alias: &str, channels: [&str; 2]) -> Station {
+    let [first, second] = channels;
+    Station::new(callsign, &modem_at(modem))
+        .port_with(
+            "p1",
+            first,
+            &format!("digipeat-aliases \"{alias}\"\ndigipeat-to 2"),
+        )
+        .port_with(
+            "p2",
+            second,
+            &format!("digipeat-aliases \"{alias}\"\ndigipeat-to 1"),
+        )
 }
 
 /// A ukza with one port, for an end of the chain.
-fn end_config(modem: u16, callsign: &str, channel: &str) -> String {
-    format!(
-        r#"
-node {{
-    callsign "{callsign}"
-    hamaddr "{callsign}"
-}}
+fn end_station(modem: u16, callsign: &str, channel: &str) -> Station {
+    Station::new(callsign, &modem_at(modem)).port("p1", channel)
+}
 
-modem "tw" {{
-    address url "http://127.0.0.1:{modem}"
-}}
-
-port "p1" {{
-    modem "tw"
-    channel "{channel}"
-    modulation "AFSK1200"
-    framing "HDLC"
-}}
-"#
-    )
+/// The modem `axudp` serves on `port`.
+fn modem_at(port: u16) -> Address {
+    Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
 }
 
 /// One `axudp` for a station: `bind` is its UDP address, and each
@@ -115,29 +81,14 @@ fn axudp(
     child
 }
 
-/// A ukza on the modem its config names.
-fn ukza(dir: &Path, name: &str, config: &str, sessions: u16) -> support::ChildGuard {
-    let config = format!("{config}\nsessions {{\n    address tcp \"127.0.0.1\" {sessions}\n}}\n");
-    let path = write_file(dir, &format!("{name}.kdl"), &config);
-    let args = std::vec![path.to_str().unwrap().to_owned()];
-    let borrowed: std::vec::Vec<&str> = args.iter().map(String::as_str).collect();
-    let child = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &borrowed,
-        &dir.join(format!("{name}.log")),
-    );
-    wait_for_port("ukza", sessions, Duration::from_secs(20));
-    child
-}
-
 #[test]
 fn a_call_ukza_digipeats_between_two_ukza_reaches_the_far_end() {
     let dir = log_dir();
+    let bins = bins();
     let [a_udp, d_udp, b_udp, a_modem, d_modem, b_modem] = free_ports::<6>();
-    let [a_sessions, d_sessions, b_sessions] = free_ports::<3>();
     // The station in the middle has a channel per neighbor, and each
     // of its ports repeats to the other.
-    let _running = std::vec![
+    let _radios = [
         axudp(&dir, "a", a_modem, a_udp, &[("2m", d_udp)]),
         axudp(
             &dir,
@@ -147,25 +98,20 @@ fn a_call_ukza_digipeats_between_two_ukza_reaches_the_far_end() {
             &[("2m", a_udp), ("70cm", b_udp)],
         ),
         axudp(&dir, "b", b_modem, b_udp, &[("70cm", d_udp)]),
-        ukza(&dir, "a", &end_config(a_modem, "N7LEM", "2m"), a_sessions),
-        ukza(
-            &dir,
-            "digi",
-            &relay_config(d_modem, "VK3XX", "RELAY", ["2m", "70cm"]),
-            d_sessions,
-        ),
-        ukza(
-            &dir,
-            "b",
-            &end_config(b_modem, "VK2DOT", "70cm"),
-            b_sessions
-        ),
     ];
+    let a = Ukza::start(&bins, &dir, "a", &end_station(a_modem, "N7LEM", "2m"));
+    let _digi = Ukza::start(
+        &bins,
+        &dir,
+        "digi",
+        &relay_station(d_modem, "VK3XX", "RELAY", ["2m", "70cm"]),
+    );
+    let b = Ukza::start(&bins, &dir, "b", &end_station(b_modem, "VK2DOT", "70cm"));
 
     // The far end greets whoever calls it.
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
-        &format!("http://127.0.0.1:{b_sessions}"),
+        &b.sessions.url(),
         usession::listen_request::Listen::Ax25(usession::Ax25Listen {
             station: Some(station("VK2DOT")),
             ports: vec![],
@@ -173,7 +119,7 @@ fn a_call_ukza_digipeats_between_two_ukza_reaches_the_far_end() {
     ));
     let server = runtime.spawn(say_and_hang_up(listener, "VK2DOT behind the relay"));
 
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "VK2DOT",
         "--from",
         "N7LEM",
@@ -184,7 +130,7 @@ fn a_call_ukza_digipeats_between_two_ukza_reaches_the_far_end() {
         "--via",
         "RELAY",
         "--sessions",
-        &format!("http://127.0.0.1:{a_sessions}"),
+        &a.sessions.url(),
         "--seconds",
         "30",
     ]);
@@ -248,16 +194,17 @@ struct Relay {
     udp: u16,
 }
 
-fn relay(dir: &Path, call: &str, alias: &str, sessions: u16, ends: (u16, u16)) -> Relay {
+fn relay(bins: &Bins, dir: &Path, call: &str, alias: &str, ends: (u16, u16)) -> Relay {
     let [udp, modem] = free_ports::<2>();
     let children = std::vec![
         axudp(dir, "digi", modem, udp, &[("2m", ends.0), ("70cm", ends.1)]),
-        ukza(
+        Ukza::start(
+            bins,
             dir,
             "digi",
-            &relay_config(modem, call, alias, ["2m", "70cm"]),
-            sessions,
-        ),
+            &relay_station(modem, call, alias, ["2m", "70cm"]),
+        )
+        .child,
     ];
     Relay { children, udp }
 }
@@ -267,9 +214,10 @@ fn relay(dir: &Path, call: &str, alias: &str, sessions: u16, ends: (u16, u16)) -
 fn a_call_ukza_digipeats_between_two_linbpq_reaches_the_far_end() {
     let bin = linbpq_bin();
     let dir = log_dir();
-    let [a_udp, b_udp, a_telnet, b_telnet, d_sessions] = free_ports::<5>();
+    let bins = bins();
+    let [a_udp, b_udp, a_telnet, b_telnet] = free_ports::<4>();
     // ukza in the middle, a radio to each LinBPQ.
-    let middle = relay(&dir, "VK3XX", "RELAY", d_sessions, (a_udp, b_udp));
+    let middle = relay(&bins, &dir, "VK3XX", "RELAY", (a_udp, b_udp));
     let d_udp = middle.udp;
     let mut children = middle.children;
 
@@ -324,18 +272,16 @@ fn a_call_ukza_digipeats_between_two_linbpq_reaches_the_far_end() {
 fn a_call_from_ukza_through_ukza_reaches_linbpq() {
     let bin = linbpq_bin();
     let dir = log_dir();
-    let [a_udp, b_udp, telnet, a_sessions, d_sessions, a_modem] = free_ports::<6>();
-    let middle = relay(&dir, "VK3XX", "RELAY", d_sessions, (a_udp, b_udp));
+    let bins = bins();
+    let [a_udp, b_udp, telnet, a_modem] = free_ports::<4>();
+    let middle = relay(&bins, &dir, "VK3XX", "RELAY", (a_udp, b_udp));
     let d_udp = middle.udp;
     let mut children = middle.children;
 
     children.push(axudp(&dir, "a", a_modem, a_udp, &[("2m", d_udp)]));
-    children.push(ukza(
-        &dir,
-        "a",
-        &end_config(a_modem, "N7LEM", "2m"),
-        a_sessions,
-    ));
+    let a = Ukza::start(&bins, &dir, "a", &end_station(a_modem, "N7LEM", "2m"));
+    let a_sessions = a.sessions.url();
+    children.push(a.child);
     children.push(bpq_end(
         &dir,
         &bin,
@@ -348,7 +294,7 @@ fn a_call_from_ukza_through_ukza_reaches_linbpq() {
 
     // ukza calls LinBPQ through the ukza in the middle, and asks its
     // node something only it can answer.
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "G8BPQ-7",
         "--from",
         "N7LEM",
@@ -359,7 +305,7 @@ fn a_call_from_ukza_through_ukza_reaches_linbpq() {
         "--via",
         "RELAY",
         "--sessions",
-        &format!("http://127.0.0.1:{a_sessions}"),
+        &a_sessions,
         "--send",
         "PORTS",
         "--seconds",
@@ -390,8 +336,9 @@ fn a_call_from_ukza_through_ukza_reaches_linbpq() {
 fn a_call_from_linbpq_through_ukza_reaches_ukza() {
     let bin = linbpq_bin();
     let dir = log_dir();
-    let [a_udp, b_udp, telnet, b_sessions, d_sessions, b_modem] = free_ports::<6>();
-    let middle = relay(&dir, "VK3XX", "RELAY", d_sessions, (a_udp, b_udp));
+    let bins = bins();
+    let [a_udp, b_udp, telnet, b_modem] = free_ports::<4>();
+    let middle = relay(&bins, &dir, "VK3XX", "RELAY", (a_udp, b_udp));
     let d_udp = middle.udp;
     let mut children = middle.children;
 
@@ -405,17 +352,14 @@ fn a_call_from_linbpq_through_ukza_reaches_ukza() {
         &[("RELAY", d_udp), ("VK3XX", d_udp), ("VK2DOT", d_udp)],
     ));
     children.push(axudp(&dir, "b", b_modem, b_udp, &[("70cm", d_udp)]));
-    children.push(ukza(
-        &dir,
-        "b",
-        &end_config(b_modem, "VK2DOT", "70cm"),
-        b_sessions,
-    ));
+    let b = Ukza::start(&bins, &dir, "b", &end_station(b_modem, "VK2DOT", "70cm"));
+    let b_sessions = b.sessions.url();
+    children.push(b.child);
 
     // The ukza at the far end greets whoever calls it.
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
-        &format!("http://127.0.0.1:{b_sessions}"),
+        &b_sessions,
         usession::listen_request::Listen::Ax25(usession::Ax25Listen {
             station: Some(station("VK2DOT")),
             ports: vec![],

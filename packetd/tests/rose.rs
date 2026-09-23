@@ -7,14 +7,13 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), rose.
 
-use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
 mod support;
 use support::{
-    bins, client_at, free_ports, greet_and_wait, listening, listening_backlog, log_dir, log_says,
-    plain, serve_circuit, spawn, station, tail, until, wait_for_port, write_file,
+    Address, Ether, Station, Ukza, bins, client_at, greet_and_wait, listening, listening_backlog,
+    log_dir, log_says, plain, serve_circuit, station, tail, until,
 };
 
 /// A ROSE call placed at `sessions` to `dst` for `user`, calling
@@ -67,10 +66,10 @@ async fn place_rose_call(
 /// lines.
 struct Three {
     dir: support::LogDir,
-    _ether: support::ChildGuard,
-    _a: support::ChildGuard,
-    _b: support::ChildGuard,
-    _c: support::ChildGuard,
+    _ether: Ether,
+    _a: Ukza,
+    _b: Ukza,
+    _c: Ukza,
     a_sessions: String,
     b_sessions: String,
     c_sessions: String,
@@ -78,47 +77,29 @@ struct Three {
 
 impl Three {
     fn start(a_routes: &str, b_routes: &str, c_routes: &str) -> Self {
-        let [ether_port, a_port, b_port, c_port] = free_ports::<4>();
         let dir = log_dir();
-        let ether = spawn(
-            Path::new(env!("CARGO_BIN_EXE_ether")),
-            &[
-                "--listen",
-                &format!("127.0.0.1:{ether_port}"),
-                "--channel",
-                "2m",
-            ],
-            &dir.join("ether.log"),
-        );
-        wait_for_port("ether", ether_port, Duration::from_secs(10));
-        let modem = format!("http://127.0.0.1:{ether_port}");
-        let node = |name: &str, port: u16, callsign: &str, address: &str, routes: &str| {
-            let config = write_file(
+        let bins = bins();
+        let ether = Ether::start(&bins, &dir, &["2m"]);
+        let node = |name: &str, callsign: &str, address: &str, routes: &str| {
+            Ukza::start(
+                &bins,
                 &dir,
-                &format!("{name}.kdl"),
-                &ukza_config_routing(&modem, port, callsign, address, routes),
-            );
-            spawn(
-                Path::new(env!("CARGO_BIN_EXE_ukza")),
-                &[config.to_str().unwrap()],
-                &dir.join(format!("{name}.log")),
+                name,
+                &routed(callsign, &ether.at, address, routes),
             )
         };
-        let a = node("a", a_port, "N7LEM", "2080000001", a_routes);
-        let b = node("b", b_port, "VK2DOT", "2080000002", b_routes);
-        let c = node("c", c_port, "VK3XX", "2080000003", c_routes);
-        wait_for_port("A", a_port, Duration::from_secs(10));
-        wait_for_port("B", b_port, Duration::from_secs(10));
-        wait_for_port("C", c_port, Duration::from_secs(10));
+        let a = node("a", "N7LEM", "2080000001", a_routes);
+        let b = node("b", "VK2DOT", "2080000002", b_routes);
+        let c = node("c", "VK3XX", "2080000003", c_routes);
         Self {
+            a_sessions: a.sessions.url(),
+            b_sessions: b.sessions.url(),
+            c_sessions: c.sessions.url(),
             dir,
             _ether: ether,
             _a: a,
             _b: b,
             _c: c,
-            a_sessions: format!("http://127.0.0.1:{a_port}"),
-            b_sessions: format!("http://127.0.0.1:{b_port}"),
-            c_sessions: format!("http://127.0.0.1:{c_port}"),
         }
     }
 
@@ -183,62 +164,26 @@ impl Three {
 
 /// A ukza station on the ether's 2m channel that does ROSE at
 /// `address`, with these `route` lines.
-fn ukza_config_routing(
-    modem: &str,
-    sessions: u16,
-    callsign: &str,
-    address: &str,
-    routes: &str,
-) -> String {
-    format!(
-        r#"
-node {{
-    callsign "{callsign}"
-    hamaddr "{callsign}"
-}}
-
-sessions {{
-    address tcp "127.0.0.1" {sessions}
-}}
-
-modem "tw" {{
-    address url "{modem}"
-}}
-
-port "vhf" {{
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-    t1 2000
-    t2 500
-    t3 2000
-    n2 3
-}}
-
-rose {{
-    address "{address}"
-    max-calls 50
-{routes}
-}}
-"#
-    )
+fn routed(callsign: &str, modem: &Address, address: &str, routes: &str) -> Station {
+    Station::new(callsign, modem)
+        .port_with("vhf", "2m", "t1 2000\nt2 500\nt3 2000\nn2 3")
+        .block(&format!(
+            "rose {{\n    address \"{address}\"\n    max-calls 50\n{routes}\n}}\n"
+        ))
 }
 
 /// A ukza station on the ether's 2m channel that does ROSE at
 /// `address`, reaching `other_address` through `other`.
-fn ukza_config(
-    modem: &str,
-    sessions: u16,
+fn paired(
     callsign: &str,
+    modem: &Address,
     address: &str,
     other: &str,
     other_address: &str,
-) -> String {
-    ukza_config_routing(
-        modem,
-        sessions,
+) -> Station {
+    routed(
         callsign,
+        modem,
         address,
         &format!("    route \"{other_address}\" via=\"{other}\" port=\"vhf\""),
     )
@@ -246,60 +191,23 @@ fn ukza_config(
 
 #[test]
 fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
-    let [ether_port, a_port, b_port] = free_ports::<3>();
     let dir = log_dir();
-
-    let _ether = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &[
-            "--listen",
-            &format!("127.0.0.1:{ether_port}"),
-            "--channel",
-            "2m",
-        ],
-        &dir.join("ether.log"),
-    );
-    wait_for_port("ether", ether_port, Duration::from_secs(10));
-
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(
+    let bins = bins();
+    let ether = Ether::start(&bins, &dir, &["2m"]);
+    let a = Ukza::start(
+        &bins,
         &dir,
-        "a.kdl",
-        &ukza_config(
-            &modem,
-            a_port,
-            "N7LEM",
-            "2080000001",
-            "VK2DOT",
-            "2080000002",
-        ),
+        "a",
+        &paired("N7LEM", &ether.at, "2080000001", "VK2DOT", "2080000002"),
     );
-    let b_config = write_file(
+    let b = Ukza::start(
+        &bins,
         &dir,
-        "b.kdl",
-        &ukza_config(
-            &modem,
-            b_port,
-            "VK2DOT",
-            "2080000002",
-            "N7LEM",
-            "2080000001",
-        ),
+        "b",
+        &paired("VK2DOT", &ether.at, "2080000002", "N7LEM", "2080000001"),
     );
-    let _a = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[a_config.to_str().unwrap()],
-        &dir.join("a.log"),
-    );
-    let _b = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[b_config.to_str().unwrap()],
-        &dir.join("b.log"),
-    );
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let b_sessions = format!("http://127.0.0.1:{b_port}");
+    let a_sessions = a.sessions.url();
+    let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
@@ -318,7 +226,7 @@ fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
     ));
 
     // The call from B, over ROSE.
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "2080000001",
         "--from",
         "VK2DOT-5",
@@ -364,75 +272,44 @@ fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
 /// and every packet either way is rewritten to the other channel.
 #[test]
 fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
-    let [ether_port, a_port, b_port, c_port] = free_ports::<4>();
     let dir = log_dir();
-
-    let _ether = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &[
-            "--listen",
-            &format!("127.0.0.1:{ether_port}"),
-            "--channel",
-            "2m",
-        ],
-        &dir.join("ether.log"),
-    );
-    wait_for_port("ether", ether_port, Duration::from_secs(10));
-
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(
+    let bins = bins();
+    let ether = Ether::start(&bins, &dir, &["2m"]);
+    let a = Ukza::start(
+        &bins,
         &dir,
-        "a.kdl",
-        &ukza_config_routing(
-            &modem,
-            a_port,
+        "a",
+        &routed(
             "N7LEM",
+            &ether.at,
             "2080000001",
             "    route \"2080000003\" via=\"VK2DOT\" port=\"vhf\"",
         ),
     );
-    let b_config = write_file(
+    let _b = Ukza::start(
+        &bins,
         &dir,
-        "b.kdl",
-        &ukza_config_routing(
-            &modem,
-            b_port,
+        "b",
+        &routed(
             "VK2DOT",
+            &ether.at,
             "2080000002",
             "    route \"2080000001\" via=\"N7LEM\" port=\"vhf\"\n    route \"2080000003\" via=\"VK3XX\" port=\"vhf\"",
         ),
     );
-    let c_config = write_file(
+    let c = Ukza::start(
+        &bins,
         &dir,
-        "c.kdl",
-        &ukza_config_routing(
-            &modem,
-            c_port,
+        "c",
+        &routed(
             "VK3XX",
+            &ether.at,
             "2080000003",
             "    route \"2080000001\" via=\"VK2DOT\" port=\"vhf\"",
         ),
     );
-    let _a = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[a_config.to_str().unwrap()],
-        &dir.join("a.log"),
-    );
-    let _b = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[b_config.to_str().unwrap()],
-        &dir.join("b.log"),
-    );
-    let _c = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[c_config.to_str().unwrap()],
-        &dir.join("c.log"),
-    );
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
-    wait_for_port("C", c_port, Duration::from_secs(10));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let c_sessions = format!("http://127.0.0.1:{c_port}");
+    let a_sessions = a.sessions.url();
+    let c_sessions = c.sessions.url();
     let logs = || {
         format!(
             "A:\n{}\nB:\n{}\nC:\n{}",
@@ -459,7 +336,7 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
     ));
 
     // The call from A, through B, over ROSE.
-    let (_, stdout, stderr) = bins().place_call(&[
+    let (_, stdout, stderr) = bins.place_call(&[
         "2080000003",
         "--from",
         "N7LEM-5",
@@ -520,75 +397,44 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
 /// failed at B, and A's caller is told.
 #[test]
 fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
-    let [ether_port, a_port, b_port, c_port] = free_ports::<4>();
     let dir = log_dir();
-
-    let _ether = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &[
-            "--listen",
-            &format!("127.0.0.1:{ether_port}"),
-            "--channel",
-            "2m",
-        ],
-        &dir.join("ether.log"),
-    );
-    wait_for_port("ether", ether_port, Duration::from_secs(10));
-
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(
+    let bins = bins();
+    let ether = Ether::start(&bins, &dir, &["2m"]);
+    let a = Ukza::start(
+        &bins,
         &dir,
-        "a.kdl",
-        &ukza_config_routing(
-            &modem,
-            a_port,
+        "a",
+        &routed(
             "N7LEM",
+            &ether.at,
             "2080000001",
             "    route \"2080000003\" via=\"VK2DOT\" port=\"vhf\"",
         ),
     );
-    let b_config = write_file(
+    let _b = Ukza::start(
+        &bins,
         &dir,
-        "b.kdl",
-        &ukza_config_routing(
-            &modem,
-            b_port,
+        "b",
+        &routed(
             "VK2DOT",
+            &ether.at,
             "2080000002",
             "    route \"2080000001\" via=\"N7LEM\" port=\"vhf\"\n    route \"2080000003\" via=\"VK3XX\" port=\"vhf\"",
         ),
     );
-    let c_config = write_file(
+    let c = Ukza::start(
+        &bins,
         &dir,
-        "c.kdl",
-        &ukza_config_routing(
-            &modem,
-            c_port,
+        "c",
+        &routed(
             "VK3XX",
+            &ether.at,
             "2080000003",
             "    route \"2080000001\" via=\"VK2DOT\" port=\"vhf\"",
         ),
     );
-    let _a = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[a_config.to_str().unwrap()],
-        &dir.join("a.log"),
-    );
-    let _b = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[b_config.to_str().unwrap()],
-        &dir.join("b.log"),
-    );
-    let c = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[c_config.to_str().unwrap()],
-        &dir.join("c.log"),
-    );
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
-    wait_for_port("C", c_port, Duration::from_secs(10));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let c_sessions = format!("http://127.0.0.1:{c_port}");
+    let a_sessions = a.sessions.url();
+    let c_sessions = c.sessions.url();
     let log_of = |name: &str| plain(&std::fs::read_to_string(dir.join(name)).unwrap_or_default());
     let logs = || {
         format!(
@@ -616,7 +462,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
     let _server = runtime.spawn(greet_and_wait(listener, "hello from NODEC"));
 
     // The call from A, through B, kept up for as long as it lasts.
-    let mut caller = Command::new(bins().call())
+    let mut caller = Command::new(bins.call())
         .args([
             "2080000003",
             "--from",

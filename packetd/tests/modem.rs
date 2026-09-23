@@ -25,46 +25,19 @@ use tonic_health::pb::health_client::HealthClient;
 
 mod support;
 use support::{
-    ChildGuard, LogDir, bins, dial, free_ports, listening, log_dir, spawn, station, tail,
-    tried_async, wait_for_port, write_file,
+    Address, Ether, Station, Ukza, bins, dial, listening, log_dir, station, tail, tried_async,
 };
+use testkit::ukza::Bins;
 
-fn ukza_config(modem: &str, sessions: u16, callsign: &str) -> String {
-    format!(
-        r#"
-node {{
-    callsign "{callsign}"
-    hamaddr "{callsign}"
-}}
-
-sessions {{
-    address tcp "127.0.0.1" {sessions}
-}}
-
-modem "tw" {{
-    address url "{modem}"
-}}
-
-port "vhf" {{
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-    t1 1000
-    t2 300
-}}
-"#
-    )
+/// A ukza station on the ether's 2m channel with short link timers.
+fn station_on(callsign: &str, modem: &Address) -> Station {
+    Station::new(callsign, modem).port_with("vhf", "2m", "t1 1000\nt2 300")
 }
 
-fn ether(dir: &LogDir, port: u16, log: &str) -> ChildGuard {
-    let child = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ether")),
-        &["--listen", &format!("127.0.0.1:{port}"), "--channel", "2m"],
-        &dir.join(log),
-    );
-    wait_for_port("ether", port, Duration::from_secs(10));
-    child
+/// The ether again, where the first one was: the stations were
+/// configured for that address.
+fn ether_again(bins: &Bins, dir: &Path, at: &Address) -> Ether {
+    Ether::start_at(bins, dir, "ether-2.log", &at.listen(), &["2m"], &[])
 }
 
 async fn health(sessions: &str) -> ServingStatus {
@@ -97,19 +70,12 @@ async fn health_becomes(sessions: &str, wanted: ServingStatus, within: Duration)
 
 #[test]
 fn health_says_serving_only_while_the_modem_is_there() {
-    let [ether_port, a_port] = free_ports::<2>();
     let dir = log_dir();
-    let first = ether(&dir, ether_port, "ether-1.log");
-
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, a_port, "N7LEM"));
-    let _a = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[a_config.to_str().unwrap()],
-        &dir.join("a.log"),
-    );
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
+    let bins = bins();
+    let first = Ether::start_with(&bins, &dir, "ether-1.log", &["2m"], &[]);
+    let modem = first.at.clone();
+    let a = Ukza::start(&bins, &dir, "a", &station_on("N7LEM", &modem));
+    let a_sessions = a.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
@@ -131,7 +97,7 @@ fn health_says_serving_only_while_the_modem_is_there() {
             "the modem is gone but A still says it serves:\n{}",
             tail(&dir.join("a.log"))
         );
-        let _second = ether(&dir, ether_port, "ether-2.log");
+        let _second = ether_again(&bins, &dir, &modem);
         assert_eq!(
             health_becomes(&a_sessions, ServingStatus::Serving, Duration::from_secs(40)).await,
             ServingStatus::Serving,
@@ -143,27 +109,14 @@ fn health_says_serving_only_while_the_modem_is_there() {
 
 #[test]
 fn a_link_comes_down_when_its_modem_comes_back() {
-    let [ether_port, a_port, b_port] = free_ports::<3>();
     let dir = log_dir();
-    let first = ether(&dir, ether_port, "ether-1.log");
-
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, a_port, "N7LEM"));
-    let b_config = write_file(&dir, "b.kdl", &ukza_config(&modem, b_port, "VK2DOT"));
-    let _a = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[a_config.to_str().unwrap()],
-        &dir.join("a.log"),
-    );
-    let _b = spawn(
-        Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[b_config.to_str().unwrap()],
-        &dir.join("b.log"),
-    );
-    wait_for_port("A", a_port, Duration::from_secs(10));
-    wait_for_port("B", b_port, Duration::from_secs(10));
-    let a_sessions = format!("http://127.0.0.1:{a_port}");
-    let b_sessions = format!("http://127.0.0.1:{b_port}");
+    let bins = bins();
+    let first = Ether::start_with(&bins, &dir, "ether-1.log", &["2m"], &[]);
+    let modem = first.at.clone();
+    let a = Ukza::start(&bins, &dir, "a", &station_on("N7LEM", &modem));
+    let b = Ukza::start(&bins, &dir, "b", &station_on("VK2DOT", &modem));
+    let a_sessions = a.sessions.url();
+    let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
@@ -174,7 +127,7 @@ fn a_link_comes_down_when_its_modem_comes_back() {
         }),
     ));
     let caller = std::thread::spawn(move || {
-        bins().place_call(&[
+        support::bins().place_call(&[
             "N7LEM",
             "--from",
             "VK2DOT",
@@ -200,7 +153,7 @@ fn a_link_comes_down_when_its_modem_comes_back() {
         }
         drop(first);
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let _second = ether(&dir, ether_port, "ether-2.log");
+        let _second = ether_again(&bins, &dir, &modem);
         let restarted = Instant::now();
         let closed = tokio::time::timeout(Duration::from_secs(60), async {
             while let Some(Ok(msg)) = taken.circuit.next().await {
