@@ -541,16 +541,6 @@ fn heard(frame: &MonitorFrame) -> Option<crate::types::mheard::Heard> {
 
 // ── Monitor-to-file subscriber ──────────────────────────────────────
 
-/// Spawn a monitor-to-file subscriber task.
-///
-/// Subscribes to the monitor broadcast channel, decodes each raw frame
-/// using [`decode_frame`], and appends the decoded text to a daily-rotating
-/// log file in `log_dir`.  Filenames follow the pattern
-/// `PacketLog_YYYY-MM-DD.log`.  The directory is created if it does not
-/// exist.
-///
-/// Returns a child `CancellationToken` — canceling either the returned
-/// token or the parent `cancel` stops the task.
 #[derive(Clone, Default)]
 pub struct Capture(std::sync::Arc<std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>>);
 
@@ -572,6 +562,16 @@ impl Capture {
     }
 }
 
+/// Spawn a monitor-to-file subscriber task.
+///
+/// Subscribes to the monitor broadcast channel, decodes each raw frame
+/// using [`decode_frame`], and appends the decoded text to a daily-rotating
+/// log file in `log_dir`.  Filenames follow the pattern
+/// `PacketLog_YYYY-MM-DD.log`.  The directory is created if it does not
+/// exist.
+///
+/// Returns a child `CancellationToken` — canceling either the returned
+/// token or the parent `cancel` stops the task.
 pub(crate) fn spawn_monitor_to_file(
     monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
     log_dir: std::path::PathBuf,
