@@ -26,6 +26,11 @@ pub(crate) fn dot_stuffed(text: &str) -> String {
     out
 }
 
+/// A received line with the doubled leading dot taken back off.
+pub(crate) fn unstuffed(line: &str) -> &str {
+    line.strip_prefix('.').filter(|rest| rest.starts_with('.')).unwrap_or(line)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -34,5 +39,13 @@ mod tests {
     fn a_leading_dot_is_doubled_and_a_lone_dot_ends_the_reply() {
         assert_eq!(dot_stuffed("hello\r\n.hidden\nplain"), "hello\r\n..hidden\r\nplain\r\n.\r\n");
         assert_eq!(dot_stuffed(""), ".\r\n");
+    }
+
+    #[test]
+    fn a_doubled_leading_dot_reads_back_as_one() {
+        assert_eq!(unstuffed("..hidden"), ".hidden");
+        assert_eq!(unstuffed("plain"), "plain");
+        assert_eq!(unstuffed(".one"), ".one");
+        assert_eq!(unstuffed(""), "");
     }
 }

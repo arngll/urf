@@ -124,12 +124,7 @@ impl Session {
                 self.post_lines = None;
                 return self.finish_post(&collected);
             }
-            // Dot-unstuffing
-            if let Some(rest) = line.strip_prefix("..") {
-                lines.push(format!(".{rest}"));
-            } else {
-                lines.push(line.to_string());
-            }
+            lines.push(crate::mail::wire::unstuffed(line).to_owned());
             return Vec::new();
         }
 

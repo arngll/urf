@@ -272,12 +272,7 @@ impl Session {
         } else {
             // Accumulate line
             if let State::Data { lines, .. } = &mut self.state {
-                // Dot-unstuffing: line starting with ".." → "."
-                if let Some(rest) = line.strip_prefix("..") {
-                    lines.push(format!(".{rest}"));
-                } else {
-                    lines.push(line.to_string());
-                }
+                lines.push(crate::mail::wire::unstuffed(line).to_owned());
             }
             Vec::new()
         }

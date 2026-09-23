@@ -227,13 +227,7 @@ impl Client {
             return actions;
         }
 
-        // Dot-unstuffing: ".." at start of line becomes "."
-        let stored = if let Some(rest) = line.strip_prefix("..") {
-            format!(".{rest}")
-        } else {
-            line.to_string()
-        };
-        self.body_lines.push(stored);
+        self.body_lines.push(crate::mail::wire::unstuffed(line).to_owned());
         Vec::new()
     }
 
