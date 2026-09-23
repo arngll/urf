@@ -218,34 +218,37 @@ fn do_select_partner(
              FROM partner_stats WHERE dst = ?1",
     )?;
 
-    let partners: Vec<Candidate> = stmt
+    let partners: Vec<PartnerStats> = stmt
         .query_map(params![dst], |row| {
-            Ok(Candidate {
-                call: row.get("partner_call")?,
-                avg_rtt_ms: row.get("avg_rtt_ms")?,
-                successes: row.get("success_count")?,
-                failures: row.get("fail_count")?,
+            let call: String = row.get("partner_call")?;
+            Ok(PartnerStats {
+                id: station::Id::parse(&call).map_err(|e| {
+                    crate::store::error::corrupt(format!(
+                        "partner_stats.partner_call {call:?}: {e}"
+                    ))
+                })?,
+                avg_rtt: Duration::from_millis(
+                    row.get::<_, i64>("avg_rtt_ms").and_then(column_u64)?,
+                ),
+                success_count: row.get("success_count")?,
+                fail_count: row.get("fail_count")?,
+                total_bytes: row.get::<_, i64>("total_bytes").and_then(column_u64)?,
                 hops: row.get("hops")?,
-                total_bytes: row.get("total_bytes")?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
     let best = partners
         .iter()
-        .filter_map(|partner| partner.score().map(|score| (partner, score)))
+        .filter_map(|partner| score(partner).map(|score| (partner, score)))
         .min_by(|(a, score_a), (b, score_b)| {
             score_a.total_cmp(score_b).then_with(|| b.total_bytes.cmp(&a.total_bytes))
         });
     let Some((chosen, _)) = best else {
         return Ok(None);
     };
-    let selected = chosen.call.as_str();
-    let id = station::Id::parse(selected).map_err(|e| {
-        StoreError::Database(crate::store::error::corrupt(format!(
-            "partner_stats.partner_call {selected:?}: {e}"
-        )))
-    })?;
+    let id = chosen.id.clone();
+    let selected = id.to_string();
 
     // Store selection.
     conn.execute(
@@ -257,24 +260,15 @@ fn do_select_partner(
     Ok(Some(id))
 }
 
-struct Candidate {
-    call: String,
-    avg_rtt_ms: i64,
-    successes: u32,
-    failures: u32,
-    hops: i64,
-    total_bytes: i64,
-}
-
-impl Candidate {
-    fn score(&self) -> Option<f64> {
-        if self.successes < MIN_SUCCESSES {
-            return None;
-        }
-        let success_rate = f64::from(self.successes) / f64::from(self.successes + self.failures);
-        (success_rate >= MIN_SUCCESS_RATE)
-            .then(|| (self.avg_rtt_ms as f64 + self.hops as f64 * 100.0) / success_rate)
+/// A partner's cost for the choice, lower being better; None while it
+/// has too few successes or too poor a rate to be chosen.
+fn score(stats: &PartnerStats) -> Option<f64> {
+    if stats.success_count < MIN_SUCCESSES {
+        return None;
     }
+    let success_rate = stats.success_rate()?;
+    (success_rate >= MIN_SUCCESS_RATE)
+        .then(|| (stats.avg_rtt.as_millis() as f64 + f64::from(stats.hops) * 100.0) / success_rate)
 }
 
 struct Row {
@@ -874,20 +868,20 @@ mod tests {
         let dests = store.destinations().unwrap();
         assert_eq!(dests[0].selected_partner, Some(partner("W1AW")));
     }
-}
 
-#[test]
-fn a_partner_scores_only_after_enough_successes_at_a_fair_rate() {
-    let candidate = |successes, failures, avg_rtt_ms, hops| Candidate {
-        call: "N7LEM".into(),
-        avg_rtt_ms,
-        successes,
-        failures,
-        hops,
-        total_bytes: 0,
-    };
-    assert_eq!(candidate(1, 0, 100, 0).score(), None, "one success is not a record");
-    assert_eq!(candidate(2, 3, 100, 0).score(), None, "two of five is below the fair rate");
-    assert_eq!(candidate(2, 2, 100, 1).score(), Some(400.0), "(100 + 1 * 100) / 0.5");
-    assert_eq!(candidate(4, 0, 50, 0).score(), Some(50.0));
+    #[test]
+    fn a_partner_scores_only_after_enough_successes_at_a_fair_rate() {
+        let stats = |success_count, fail_count, avg_rtt_ms, hops| PartnerStats {
+            id: station::Id::parse("N7LEM").unwrap(),
+            avg_rtt: Duration::from_millis(avg_rtt_ms),
+            success_count,
+            fail_count,
+            total_bytes: 0,
+            hops,
+        };
+        assert_eq!(score(&stats(1, 0, 100, 0)), None, "one success is not a record");
+        assert_eq!(score(&stats(2, 3, 100, 0)), None, "two of five is below the fair rate");
+        assert_eq!(score(&stats(2, 2, 100, 1)), Some(400.0), "(100 + 1 * 100) / 0.5");
+        assert_eq!(score(&stats(4, 0, 50, 0)), Some(50.0));
+    }
 }
