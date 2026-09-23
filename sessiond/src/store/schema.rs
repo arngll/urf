@@ -58,7 +58,6 @@ CREATE TABLE IF NOT EXISTS send_queue (
     remote_id              TEXT    NOT NULL,
     msg_id                 INTEGER NOT NULL REFERENCES message_headers(id),
     created                TEXT    NOT NULL,
-    last_delivery_attempt  TEXT,
     PRIMARY KEY (remote_id, msg_id)
 );
 

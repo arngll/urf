@@ -389,20 +389,6 @@ fn read_does_not_affect_queue() {
 }
 
 #[test]
-fn record_delivery_attempt_sets_timestamp() {
-    let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
-    let r1 = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
-
-    store.record_delivery_attempt(id, &r1, at(3000)).unwrap();
-
-    // Verify via a file-backed store and second connection to inspect
-    // the raw column value, or just confirm the entry is still pending.
-    assert_eq!(store.pending_for_remote(&r1).unwrap(), vec![id]);
-}
-
-#[test]
 fn purge_deletes_queue_entries() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
@@ -472,53 +458,6 @@ fn full_lifecycle() {
     assert!(!h.held);
     assert!(!h.delivered);
     assert_eq!(h.status(), message::Status::Forwarded);
-}
-
-#[test]
-fn record_delivery_attempt_with_file_db() {
-    // Use a file-backed store to inspect send_queue columns directly.
-    let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("test.db");
-    let store = Handle::open(&db_path).unwrap();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
-    let r1 = remote("W1AW");
-    store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
-
-    // Verify created is ISO8601.
-    let conn = Connection::open(&db_path).unwrap();
-    let created: String = conn
-        .query_row(
-            "SELECT created FROM send_queue WHERE remote_id = ?1 AND msg_id = ?2",
-            params![r1.to_string(), i64::from(id.0)],
-            |row| row.get(0),
-        )
-        .unwrap();
-    created.parse::<jiff::Timestamp>().unwrap_or_else(|e| panic!("{created}: {e}"));
-
-    // last_delivery_attempt should be NULL initially.
-    let attempt: Option<String> = conn
-        .query_row(
-            "SELECT last_delivery_attempt FROM send_queue \
-                 WHERE remote_id = ?1 AND msg_id = ?2",
-            params![r1.to_string(), i64::from(id.0)],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert!(attempt.is_none());
-
-    // Record attempt and verify timestamp is set.
-    store.record_delivery_attempt(id, &r1, at(3000)).unwrap();
-    let attempt: Option<String> = conn
-        .query_row(
-            "SELECT last_delivery_attempt FROM send_queue \
-                 WHERE remote_id = ?1 AND msg_id = ?2",
-            params![r1.to_string(), i64::from(id.0)],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert!(attempt.is_some());
-    let attempt = attempt.unwrap();
-    attempt.parse::<jiff::Timestamp>().unwrap_or_else(|e| panic!("{attempt}: {e}"));
 }
 
 #[test]

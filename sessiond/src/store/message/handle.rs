@@ -385,24 +385,6 @@ impl Handle {
         let remote = remote.clone();
         self.db.call(move |conn| do_pending_for_remote(conn, &remote))
     }
-
-    /// Record a delivery attempt timestamp for a queue entry.
-    pub fn record_delivery_attempt(
-        &self,
-        msg_id: message::Id,
-        remote: &station::Id,
-        now: Timestamp,
-    ) -> Result<(), StoreError> {
-        let remote = remote.clone();
-        self.db.call(move |conn| {
-            conn.execute(
-                "UPDATE send_queue SET last_delivery_attempt = ?1 \
-                 WHERE remote_id = ?2 AND msg_id = ?3",
-                params![now.to_string(), remote.to_string(), i64::from(msg_id.0)],
-            )
-            .map(|_| ())
-        })
-    }
 }
 
 // ---------------------------------------------------------------------------
