@@ -418,7 +418,14 @@ impl DidaditSession {
             BlockType::Req => {
                 // Retransmit requested blocks.
                 if let Ok(entries) = block::decode_req(&block.payload) {
+                    let announced = self.info.as_ref().map_or(0, |info| info.file_size);
                     for (offset, length) in entries {
+                        if u64::from(offset).saturating_add(u64::from(length)) > announced {
+                            self.actions.push(Action::Error(format!(
+                                "REQ at {offset} for {length} bytes is past the {announced} bytes announced"
+                            )));
+                            return;
+                        }
                         self.actions.push(Action::NeedData { offset: u64::from(offset), length });
                     }
                     // After retransmitting, send FIN again.
@@ -619,6 +626,27 @@ mod tests {
         assert!(!actions.iter().any(|a| matches!(a, Action::DeliverData { .. })), "{actions:?}");
         assert!(
             actions.iter().any(|a| matches!(a, Action::Error(e) if e == "DATA at 4000 for 2 bytes is past the 10 bytes announced")),
+            "{actions:?}"
+        );
+    }
+
+    #[test]
+    fn a_retransmit_request_past_the_announced_size_is_refused() {
+        let mut sender = DidaditSession::new_sender(test_info());
+        let mut receiver = DidaditSession::new_receiver();
+        run_to_transferring(&mut sender, &mut receiver);
+        sender.drain_actions();
+        sender.provide_data(0, b"0123456789");
+        sender.finish_sending();
+        assert_eq!(sender.state(), State::AwaitFinAck);
+        sender.drain_actions();
+
+        let wire = block::encode_req(&[(4000, 2)]).encode();
+        sender.receive_bytes(&framing::encode(&wire));
+        let actions = sender.drain_actions();
+        assert!(!actions.iter().any(|a| matches!(a, Action::NeedData { .. })), "{actions:?}");
+        assert!(
+            actions.iter().any(|a| matches!(a, Action::Error(e) if e == "REQ at 4000 for 2 bytes is past the 10 bytes announced")),
             "{actions:?}"
         );
     }

@@ -62,7 +62,7 @@ pub(crate) fn extract_callsign(addr: &str) -> String {
     let s = s.strip_prefix('<').unwrap_or(s);
     let s = s.strip_suffix('>').unwrap_or(s);
     // Strip @domain
-    let s = if let Some(at_pos) = s.find('@') { &s[..at_pos] } else { s };
+    let s = s.split_once('@').map_or(s, |(local, _)| local);
     s.to_ascii_uppercase()
 }
 

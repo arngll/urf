@@ -134,10 +134,9 @@ impl Session {
         }
 
         let line = line.trim();
-        let parts: Vec<&str> = line.splitn(3, ' ').collect();
-        let cmd = parts[0].to_ascii_uppercase();
-        let arg1 = if parts.len() > 1 { parts[1] } else { "" };
-        let arg2 = if parts.len() > 2 { parts[2] } else { "" };
+        let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let cmd = cmd.to_ascii_uppercase();
+        let (arg1, arg2) = rest.split_once(' ').unwrap_or((rest, ""));
 
         match cmd.as_str() {
             "MODE" => {
@@ -222,11 +221,10 @@ impl Session {
             arg.parse().unwrap_or(0)
         };
 
-        if article_num == 0 || article_num > self.article_ids.len() {
+        let Some(&msg_id) = article_num.checked_sub(1).and_then(|at| self.article_ids.get(at))
+        else {
             return vec![Response::Reply("423 No such article number".into())];
-        }
-
-        let msg_id = self.article_ids[article_num - 1];
+        };
         vec![Response::FetchArticle { msg_id, parts, article_num }]
     }
 
@@ -241,11 +239,10 @@ impl Session {
             arg.parse().unwrap_or(0)
         };
 
-        if article_num == 0 || article_num > self.article_ids.len() {
+        let Some(&msg_id) = article_num.checked_sub(1).and_then(|at| self.article_ids.get(at))
+        else {
             return vec![Response::Reply("423 No such article number".into())];
-        }
-
-        let msg_id = self.article_ids[article_num - 1];
+        };
         vec![Response::Reply(format!(
             "223 {} <{}@{}> article exists",
             article_num,
@@ -327,11 +324,10 @@ impl Session {
                     in_headers = false;
                     continue;
                 }
-                let upper = line.to_ascii_uppercase();
-                if upper.starts_with("NEWSGROUPS:") {
-                    newsgroups = line[11..].trim().to_string();
-                } else if upper.starts_with("SUBJECT:") {
-                    subject = line[8..].trim().to_string();
+                if let Some(value) = header_value(line, "Newsgroups:") {
+                    newsgroups = value.to_string();
+                } else if let Some(value) = header_value(line, "Subject:") {
+                    subject = value.to_string();
                 }
             } else {
                 body_lines.push(line.as_str());
@@ -355,12 +351,15 @@ impl Session {
             return vec![Response::Reply("501 Syntax: NEWNEWS wildmat date time".into())];
         }
         // date_time is "YYYYMMDD HHMMSS" or "YYMMDD HHMMSS" (combined from splitn)
-        let dt_parts: Vec<&str> = date_time.splitn(2, ' ').collect();
-        let date_str = dt_parts[0];
-        let time_str = if dt_parts.len() > 1 { dt_parts[1] } else { "000000" };
+        let (date_str, time_str) = date_time.split_once(' ').unwrap_or((date_time, "000000"));
         let since_unix = parse_nntp_datetime(date_str, time_str, now).unwrap_or(0);
         vec![Response::FetchNewNews { wildmat: wildmat.to_string(), since_unix }]
     }
+}
+
+fn header_value<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let (head, value) = line.split_at_checked(name.len())?;
+    head.eq_ignore_ascii_case(name).then(|| value.trim())
 }
 
 /// Convert a timestamp to NNTP DATE format: YYYYMMDDHHMMSS.

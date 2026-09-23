@@ -669,8 +669,8 @@ impl SendingDidadit {
         let left = drive(didadit, "send", &mut fwd, |own, session, fwd| match own {
             Own::NeedData { offset, length } => {
                 let body = &tx_queue[*didadit_tx_idx].wire;
-                let start = usize::try_from(offset).unwrap_or(usize::MAX);
-                let end = (start + length as usize).min(body.len());
+                let start = usize::try_from(offset).unwrap_or(usize::MAX).min(body.len());
+                let end = start.saturating_add(length as usize).min(body.len());
                 let chunk = &body[start..end];
                 session.provide_data(offset, chunk);
                 let info_size = session.info().map_or(0, |i| i.file_size);

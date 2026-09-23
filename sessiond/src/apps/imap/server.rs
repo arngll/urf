@@ -636,7 +636,7 @@ fn string_to_nstring(s: &str) -> NString<'static> {
         NString(Some(istr))
     } else {
         // Fall back to literal for strings that can't be quoted.
-        NString(Some(IString::Literal(Literal::try_from(s.as_bytes().to_vec()).unwrap())))
+        NString(Literal::try_from(s.as_bytes().to_vec()).ok().map(IString::Literal))
     }
 }
 
