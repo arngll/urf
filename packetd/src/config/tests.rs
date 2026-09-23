@@ -1212,28 +1212,28 @@ port "vhf" {{
 #[test]
 fn error_window_size_zero() {
     let err = Config::parse(&config_with_ax25("window-size 0")).unwrap_err();
-    let msg = err.to_string();
-    assert!(
-        msg.contains("window-size"),
-        "error should mention field: {msg}"
+    assert_eq!(
+        err.to_string(),
+        "value 0 for 'window-size' in node 'port \"vhf\"' out of range (1..=7)"
     );
 }
 
 #[test]
 fn error_window_size_exceeds_mod8() {
     let err = Config::parse(&config_with_ax25("window-size 8")).unwrap_err();
-    let msg = err.to_string();
-    assert!(
-        msg.contains("window-size"),
-        "error should mention field: {msg}"
+    assert_eq!(
+        err.to_string(),
+        "value 8 for 'window-size' in node 'port \"vhf\"' out of range (1..=7)"
     );
 }
 
 #[test]
 fn error_n2_zero() {
     let err = Config::parse(&config_with_ax25("n2 0")).unwrap_err();
-    let msg = err.to_string();
-    assert!(msg.contains("n2"), "error should mention field: {msg}");
+    assert_eq!(
+        err.to_string(),
+        "value 0 for 'n2' in node 'port \"vhf\"' out of range (1..=255)"
+    );
 }
 
 #[test]
@@ -1336,10 +1336,9 @@ netrom {
 #[test]
 fn error_max_frame_size_zero() {
     let err = Config::parse(&config_with_ax25("max-frame-size 0")).unwrap_err();
-    let msg = err.to_string();
-    assert!(
-        msg.contains("max-frame-size"),
-        "error should mention field: {msg}"
+    assert_eq!(
+        err.to_string(),
+        "value 0 for 'max-frame-size' in node 'port \"vhf\"' out of range (1..=65535)"
     );
 }
 

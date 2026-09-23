@@ -711,6 +711,13 @@ fn to_u8(value: i128, parent: &str, field: &'static str) -> Result<u8, ConfigErr
     bounded(value, parent, field, "0..=255", |v| u8::try_from(v).ok())
 }
 
+/// A u8 that is not zero.
+fn to_nonzero_u8(value: i128, parent: &str, field: &'static str) -> Result<NonZeroU8, ConfigError> {
+    bounded(value, parent, field, "1..=255", |v| {
+        u8::try_from(v).ok().and_then(NonZeroU8::new)
+    })
+}
+
 /// A u16 that is not zero.
 fn to_nonzero_u16(
     value: i128,
@@ -1472,28 +1479,17 @@ fn parse_port_arngll(doc: &kdl::KdlDocument, parent: &str) -> Result<PortArngll,
             policy.retries = to_u8(v, &label, "retries")?;
         }
         if let Some(v) = opt_int(children, "beacon-interval") {
-            let seconds =
-                u64::try_from(v)
-                    .ok()
-                    .filter(|&s| s > 0)
-                    .ok_or(ConfigError::OutOfRange {
-                        node: label.clone(),
-                        field: "beacon-interval",
-                        value: v,
-                        range: "1..",
-                    })?;
+            let seconds = bounded(v, &label, "beacon-interval", "1..", |v| {
+                u64::try_from(v).ok().filter(|&s| s > 0)
+            })?;
             policy.beacon_interval = Some(Duration::from_secs(seconds));
         }
         if let Some(v) = opt_int(children, "protocol") {
-            policy.protocol = u32::try_from(v)
-                .ok()
-                .filter(|&p| p <= protocol::arngll::beacon::MAX_PROTOCOL)
-                .ok_or(ConfigError::OutOfRange {
-                    node: label.clone(),
-                    field: "protocol",
-                    value: v,
-                    range: "0..=2097151",
-                })?;
+            policy.protocol = bounded(v, &label, "protocol", "0..=2097151", |v| {
+                u32::try_from(v)
+                    .ok()
+                    .filter(|&p| p <= protocol::arngll::beacon::MAX_PROTOCOL)
+            })?;
         }
         if let Some(name) = opt_str_arg(children, "network-name") {
             if name.len() > 16 {
@@ -1549,34 +1545,22 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
         params.link.t3 = d;
     }
     if let Some(v) = opt_int(doc, "n2") {
-        params.link.n2 =
-            NonZeroU8::new(to_u8(v, parent, "n2")?).ok_or_else(|| ConfigError::InvalidValue {
-                node: parent.to_owned(),
-                field: "n2",
-                value: "0".into(),
-                reason: "must be greater than zero".into(),
-            })?;
+        params.link.n2 = to_nonzero_u8(v, parent, "n2")?;
     }
     if let Some(v) = opt_int(doc, "xid-retries") {
         params.link.xid_retries = to_u8(v, parent, "xid-retries")?;
     }
     if let Some(v) = opt_int(doc, "max-frame-size") {
-        params.link.max_info_len = NonZeroU16::new(to_u16(v, parent, "max-frame-size")?)
-            .ok_or_else(|| ConfigError::InvalidValue {
-                node: parent.to_owned(),
-                field: "max-frame-size",
-                value: "0".into(),
-                reason: "must be greater than zero".into(),
-            })?;
+        params.link.max_info_len = to_nonzero_u16(v, parent, "max-frame-size")?;
     }
     if let Some(v) = opt_int(doc, "window-size") {
-        params.link.window_size = WindowSize::new(to_u8(v, parent, "window-size")?, Modulus::Mod8)
-            .ok_or_else(|| ConfigError::InvalidValue {
-                node: parent.to_owned(),
-                field: "window-size",
-                value: v.to_string(),
-                reason: "must be 1..=7 (Mod8 maximum)".into(),
-            })?;
+        // The most a link asks for by default; a v2.2 link may agree to
+        // more when it negotiates modulo 128.
+        params.link.window_size = bounded(v, parent, "window-size", "1..=7", |v| {
+            u8::try_from(v)
+                .ok()
+                .and_then(|w| WindowSize::new(w, Modulus::Mod8))
+        })?;
     }
     if let Some(node) = doc.get("kill-timeout") {
         params.kill_timeout = kill_timeout(node, parent)?;
