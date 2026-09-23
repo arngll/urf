@@ -41,25 +41,28 @@ fn editor_nav(node_id: &station::Id) -> Markup {
     }
 }
 
+/// What the last save or load has to say, if anything.
+pub(crate) enum Notice<'a> {
+    Saved(&'a str),
+    Failed(&'a str),
+}
+
 /// Generate the editor page markup.
 pub(crate) fn page_editor(
     node_id: &station::Id,
     config_path: &str,
     content: &str,
-    message: Option<&str>,
-    is_error: bool,
+    notice: Option<Notice<'_>>,
 ) -> Markup {
     let rows = content.lines().count().clamp(20, 50);
 
     let body = html! {
         h2 { "Config File Editor" }
         p { "File: " code { (config_path) } }
-        @if let Some(msg) = message {
-            @if is_error {
-                div.err { (msg) }
-            } @else {
-                div.msg { (msg) }
-            }
+        @match notice {
+            Some(Notice::Failed(msg)) => div.err { (msg) },
+            Some(Notice::Saved(msg)) => div.msg { (msg) },
+            None => {}
         }
         form method="post" action="/config/editor" {
             textarea name="content" rows=(rows) cols="100" { (content) }
@@ -87,8 +90,7 @@ pub(crate) async fn handle_editor_get(
             &node_id,
             "(not set)",
             "",
-            Some("Config file path is not configured."),
-            true,
+            Some(Notice::Failed("Config file path is not configured.")),
         )
         .into_response());
     };
@@ -100,15 +102,13 @@ pub(crate) async fn handle_editor_get(
                 &node_id,
                 &config_path.display().to_string(),
                 "",
-                Some(&format!("Error reading config: {e}")),
-                true,
+                Some(Notice::Failed(&format!("Error reading config: {e}"))),
             )
             .into_response());
         }
     };
 
-    Ok(page_editor(&node_id, &config_path.display().to_string(), &content, None, false)
-        .into_response())
+    Ok(page_editor(&node_id, &config_path.display().to_string(), &content, None).into_response())
 }
 
 /// Form data for the config editor POST.
@@ -130,8 +130,7 @@ pub(crate) async fn handle_editor_post(
             &node_id,
             "(not set)",
             &form.content,
-            Some("Config file path is not configured -- cannot save."),
-            true,
+            Some(Notice::Failed("Config file path is not configured -- cannot save.")),
         )
         .into_response());
     };
@@ -141,16 +140,16 @@ pub(crate) async fn handle_editor_post(
             &node_id,
             &config_path.display().to_string(),
             &form.content,
-            Some("Configuration saved successfully. Restart the node for changes to take effect."),
-            false,
+            Some(Notice::Saved(
+                "Configuration saved successfully. Restart the node for changes to take effect.",
+            )),
         )
         .into_response()),
         Err(e) => Ok(page_editor(
             &node_id,
             &config_path.display().to_string(),
             &form.content,
-            Some(&format!("Error writing config: {e}")),
-            true,
+            Some(Notice::Failed(&format!("Error writing config: {e}"))),
         )
         .into_response()),
     }
@@ -167,8 +166,8 @@ mod tests {
 
     #[test]
     fn editor_page_contains_textarea() {
-        let html = page_editor(&test_call(), "/etc/noded.kdl", "NODECALL=N7LEM", None, false)
-            .into_string();
+        let html =
+            page_editor(&test_call(), "/etc/noded.kdl", "NODECALL=N7LEM", None).into_string();
         assert!(html.contains("<textarea"));
         assert!(html.contains("NODECALL=N7LEM"));
         assert!(html.contains("/etc/noded.kdl"));
@@ -177,32 +176,37 @@ mod tests {
 
     #[test]
     fn editor_page_with_success_message() {
-        let html = page_editor(&test_call(), "/etc/noded.kdl", "content", Some("Saved OK"), false)
-            .into_string();
+        let html =
+            page_editor(&test_call(), "/etc/noded.kdl", "content", Some(Notice::Saved("Saved OK")))
+                .into_string();
         assert!(html.contains("Saved OK"));
         assert!(html.contains("class=\"msg\""));
     }
 
     #[test]
     fn editor_page_with_error_message() {
-        let html =
-            page_editor(&test_call(), "/etc/noded.kdl", "content", Some("File not found"), true)
-                .into_string();
+        let html = page_editor(
+            &test_call(),
+            "/etc/noded.kdl",
+            "content",
+            Some(Notice::Failed("File not found")),
+        )
+        .into_string();
         assert!(html.contains("File not found"));
         assert!(html.contains("class=\"err\""));
     }
 
     #[test]
     fn editor_page_escapes_html() {
-        let html = page_editor(&test_call(), "/path", "<script>alert(1)</script>", None, false)
-            .into_string();
+        let html =
+            page_editor(&test_call(), "/path", "<script>alert(1)</script>", None).into_string();
         assert!(!html.contains("<script>alert(1)</script>"));
         assert!(html.contains("&lt;script&gt;"));
     }
 
     #[test]
     fn editor_page_empty_content() {
-        let html = page_editor(&test_call(), "/path", "", None, false).into_string();
+        let html = page_editor(&test_call(), "/path", "", None).into_string();
         assert!(html.contains("<textarea"));
         assert!(html.contains("rows=\"20\""));
     }
