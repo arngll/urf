@@ -174,6 +174,10 @@ impl Serving<CallKey> for Rose {
         self.calls.iter().map(|(key, s)| (*key, &s.session))
     }
 
+    fn served_remove(&mut self, key: CallKey) -> Option<served::Served> {
+        self.calls.remove(&key).map(|s| s.session)
+    }
+
     fn room(&mut self, key: CallKey, has_room: bool) {
         self.drive(key, |c| c.room(has_room));
     }
@@ -370,11 +374,7 @@ impl Rose {
         }
         if let PacketBody::CallRequest { .. } = packet.body {
             info!(neighbor = %key.0.id, lci = %key.1, "ROSE: a call on a busy channel");
-            if let Some(served) = self.calls.remove(&key) {
-                self.timers.cancel(Timer::Call(key));
-                self.timers.cancel(Timer::Idle(key));
-                served.session.send_closed(session::Closed::Normal);
-            }
+            self.end_call(key, session::Closed::Normal);
             return Some(packet);
         }
         self.drive(key, |c| c.on_packet(&packet));
@@ -650,20 +650,27 @@ impl Rose {
                 Indication::Data { data, .. } => self.deliver(key, data),
                 Indication::Closed(why) => {
                     info!(neighbor = %via.id, %lci, %why, "ROSE: call closed");
-                    self.timers.cancel(Timer::Call(key));
-                    self.timers.cancel(Timer::Idle(key));
-                    if let Some(served) = self.calls.remove(&key) {
-                        served.session.send_closed(match why {
+                    self.end_call(
+                        key,
+                        match why {
                             Closed::Timeout => session::Closed::Timeout,
                             Closed::Refused { cause, .. } | Closed::Peer { cause, .. } => {
                                 closed_for(cause)
                             }
                             Closed::Local => session::Closed::Normal,
-                        });
-                    }
+                        },
+                    );
                 }
             }
         }
+    }
+
+    /// The call at `key` is over, `why`: its timers stop and its
+    /// session is told and served no more.
+    fn end_call(&mut self, key: CallKey, why: session::Closed) {
+        self.timers.cancel(Timer::Call(key));
+        self.timers.cancel(Timer::Idle(key));
+        self.session_closed(key, why);
     }
 
     // --- links ---
@@ -769,11 +776,7 @@ impl Rose {
         }
         let keys: Vec<CallKey> = self.calls.keys().filter(|k| k.0 == via).copied().collect();
         for key in keys {
-            self.timers.cancel(Timer::Call(key));
-            self.timers.cancel(Timer::Idle(key));
-            if let Some(served) = self.calls.remove(&key) {
-                served.session.send_closed(session::Closed::LinkFailure);
-            }
+            self.end_call(key, session::Closed::LinkFailure);
         }
     }
 

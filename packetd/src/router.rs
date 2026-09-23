@@ -280,6 +280,10 @@ impl Serving<CircuitId> for Router {
         self.served.iter().map(|(id, served)| (*id, served))
     }
 
+    fn served_remove(&mut self, id: CircuitId) -> Option<Served> {
+        self.served.remove(&id)
+    }
+
     fn room(&mut self, id: CircuitId, has_room: bool) {
         self.drive(id, |c| c.room(has_room));
     }
@@ -979,14 +983,15 @@ impl Router {
                     info!(circuit = %id, %remote, %why, "circuit closed");
                     self.timers.cancel(Timer::T1(id));
                     self.timers.cancel(Timer::T2(id));
-                    if let Some(served) = self.served.remove(&id) {
-                        served.send_closed(match why {
+                    self.session_closed(
+                        id,
+                        match why {
                             transport::Closed::Timeout => session::Closed::Timeout,
                             transport::Closed::Refused
                             | transport::Closed::Peer
                             | transport::Closed::Local => session::Closed::Normal,
-                        });
-                    }
+                        },
+                    );
                 }
             }
         }

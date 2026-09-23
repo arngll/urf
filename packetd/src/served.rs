@@ -194,6 +194,41 @@ mod tests {
         assert_eq!(read, wanted);
     }
 
+    /// The least a thread serving sessions is: a table of them.
+    struct Table {
+        served: std::collections::BTreeMap<u8, Served>,
+    }
+
+    impl Serving<u8> for Table {
+        fn served_mut(&mut self, key: u8) -> Option<&mut Served> {
+            self.served.get_mut(&key)
+        }
+        fn served_all(&self) -> impl Iterator<Item = (u8, &Served)> {
+            self.served.iter().map(|(k, s)| (*k, s))
+        }
+        fn served_remove(&mut self, key: u8) -> Option<Served> {
+            self.served.remove(&key)
+        }
+        fn room(&mut self, _: u8, _: bool) {}
+        fn session_gone(&mut self, _: u8) {}
+        fn not_told(&self, _: u8) {}
+    }
+
+    #[tokio::test]
+    async fn a_closed_circuit_tells_its_session_why_and_serves_it_no_more() {
+        let (attachment, mut session) = crate::session::attach();
+        let mut table = Table {
+            served: [(7, Served::new(attachment))].into_iter().collect(),
+        };
+        table.session_closed(7, session::Closed::LinkFailure);
+        assert_eq!(
+            session.try_recv(),
+            Some(Received::Closed(session::Closed::LinkFailure))
+        );
+        assert_eq!(table.served_all().count(), 0);
+        table.session_closed(7, session::Closed::Normal);
+    }
+
     #[tokio::test]
     async fn a_session_that_let_go_is_said_to_be_gone() {
         let (attachment, session) = crate::session::attach();
@@ -227,6 +262,9 @@ pub(crate) trait Serving<K: Copy> {
     /// Everything served, by key.
     fn served_all(&self) -> impl Iterator<Item = (K, &Served)>;
 
+    /// Stop serving `key`: what was served, for the caller to close.
+    fn served_remove(&mut self, key: K) -> Option<Served>;
+
     /// The keys with something kept for their session.
     fn waiting(&self) -> Vec<K> {
         self.served_all()
@@ -257,6 +295,14 @@ pub(crate) trait Serving<K: Copy> {
     /// The session at `key` was not reading, so what it was told is
     /// lost.
     fn not_told(&self, key: K);
+
+    /// The circuit at `key` is over, `why`: its session is told and
+    /// served no more.  Its timers are the thread's own to cancel.
+    fn session_closed(&mut self, key: K, why: session::Closed) {
+        if let Some(served) = self.served_remove(key) {
+            served.send_closed(why);
+        }
+    }
 
     /// Say something to a circuit's session, if it has room to hear.
     fn tell(&mut self, key: K, what: Received) {
