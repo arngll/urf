@@ -64,205 +64,220 @@ async fn handle_nntp_connection<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut session = Session::new(&node_id.to_string());
+    let mut conn = Connection {
+        framed: Framed::new(stream, LinesCodec::new_with_max_length(4096)),
+        session: Session::new(&node_id.to_string()),
+        auth,
+        node_id,
+        messages,
+        forward,
+    };
+    let greeting = conn.session.on_connect();
+    send_nntp_replies(conn.framed.get_mut(), &greeting).await?;
 
-    // Send greeting
-    let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(4096));
-    let actions = session.on_connect();
-    send_nntp_replies(framed.get_mut(), &actions).await?;
-
-    while let Some(result) = framed.next().await {
+    while let Some(result) = conn.framed.next().await {
         let line = result?;
-
-        let actions = session.process_line(&line, jiff::Timestamp::now());
-
-        for action in &actions {
+        for action in conn.session.process_line(&line, jiff::Timestamp::now()) {
             match action {
-                Response::Reply(text) => {
-                    framed.get_mut().write_all(format!("{text}\r\n").as_bytes()).await?;
-                }
+                Response::Reply(text) => conn.line(&text).await?,
                 Response::MultiLine(lines) => {
-                    for ml in lines {
-                        framed.get_mut().write_all(format!("{ml}\r\n").as_bytes()).await?;
+                    for ml in &lines {
+                        conn.line(ml).await?;
                     }
-                    framed.get_mut().write_all(b".\r\n").await?;
+                    conn.dot().await?;
                 }
                 Response::VerifyAuth { call, password } => {
-                    let operator = crate::types::station::Callsign::new(call).ok();
-                    let accepted = match &operator {
-                        None => false,
-                        Some(operator) => matches!(
-                            auth.verify_password(operator, password).await,
-                            crate::identity::Verified::Authenticated { .. }
-                        ),
-                    };
-
-                    if accepted {
-                        log::info!("NNTP: auth success for {call}");
-                    } else {
-                        log::info!("NNTP: auth failed for {call}");
-                    }
-                    let confirm_actions =
-                        session.confirm_auth(operator.as_ref().filter(|_| accepted));
-                    send_nntp_replies(framed.get_mut(), &confirm_actions).await?;
+                    conn.verify_auth(&call, &password).await?;
                 }
-                Response::FetchGroup(group_name) => {
-                    log::debug!("NNTP: GROUP {group_name}");
-                    let category = groups::group_to_category(group_name)
-                        .unwrap_or_else(|| group_name.to_ascii_uppercase());
-                    let headers = match messages.list_bulletins(&category, message::Id(0), 10000) {
-                        Ok(headers) => headers,
-                        Err(e) => {
-                            fault(framed.get_mut(), e).await?;
-                            continue;
-                        }
-                    };
-                    let article_ids: Vec<message::Id> = headers.iter().map(|h| h.id).collect();
-                    let count = article_ids.len();
-                    let low = if count > 0 { 1 } else { 0 };
-                    let high = count;
-                    session.set_article_ids(article_ids);
-                    framed
-                        .get_mut()
-                        .write_all(format!("211 {count} {low} {high} {group_name}\r\n").as_bytes())
-                        .await?;
-                }
+                Response::FetchGroup(group) => conn.fetch_group(&group).await?,
                 Response::FetchArticle { msg_id, parts, article_num } => {
-                    let id = *msg_id;
-                    let anum = *article_num;
-                    let group = session.current_group().unwrap_or("bbs.misc").to_string();
-                    let found = messages.get_header(id).and_then(|header| match header {
-                        Some(h) if groups::is_article(&h) => Ok(Some((h, messages.read_body(id)?))),
-                        _ => Ok(None),
-                    });
-                    let (hdr, body) = match found {
-                        Ok(Some(found)) => found,
-                        Ok(None) => {
-                            framed.get_mut().write_all(b"430 No such article\r\n").await?;
-                            continue;
-                        }
-                        Err(e) => {
-                            fault(framed.get_mut(), e).await?;
-                            continue;
-                        }
-                    };
-                    let hdrs = article::format_headers(&hdr, &group, node_id);
-                    let status_code = match parts {
-                        ArticleParts::Full => 220,
-                        ArticleParts::Head => 221,
-                        ArticleParts::Body => 222,
-                    };
-                    let msg_id_str = crate::mail::rfc822::message_id(id, node_id);
-                    framed
-                        .get_mut()
-                        .write_all(
-                            format!("{status_code} {anum} {msg_id_str} article\r\n").as_bytes(),
-                        )
-                        .await?;
-                    match parts {
-                        ArticleParts::Full => {
-                            framed.get_mut().write_all(hdrs.as_bytes()).await?;
-                            framed.get_mut().write_all(b"\r\n").await?;
-                            wire::write_dot_stuffed(framed.get_mut(), &body).await?;
-                        }
-                        ArticleParts::Head => {
-                            framed.get_mut().write_all(hdrs.as_bytes()).await?;
-                            framed.get_mut().write_all(b".\r\n").await?;
-                        }
-                        ArticleParts::Body => {
-                            wire::write_dot_stuffed(framed.get_mut(), &body).await?;
-                        }
-                    }
+                    conn.fetch_article(msg_id, parts, article_num).await?;
                 }
                 Response::FetchXover { category, low, high } => {
-                    let headers = match messages.list_bulletins(category, message::Id(0), 10000) {
-                        Ok(headers) => headers,
-                        Err(e) => {
-                            fault(framed.get_mut(), e).await?;
-                            continue;
-                        }
-                    };
-                    framed.get_mut().write_all(b"224 Overview information follows\r\n").await?;
-                    for (article_num, h) in (1usize..).zip(headers.iter()) {
-                        if (*low..=*high).contains(&article_num) {
-                            let line = article::format_xover_line(h, article_num, node_id);
-                            framed.get_mut().write_all(line.as_bytes()).await?;
-                            framed.get_mut().write_all(b"\r\n").await?;
-                        }
-                    }
-                    framed.get_mut().write_all(b".\r\n").await?;
+                    conn.fetch_xover(&category, low..=high).await?;
                 }
                 Response::PostMessage { category, subject, body, from } => {
-                    log::debug!("NNTP: POST to {category} from {from} subject={subject:?}");
-                    let Some(fwd) = forward else {
-                        framed
-                            .get_mut()
-                            .write_all(b"441 Posting failed - forwarding not configured\r\n")
-                            .await?;
-                        continue;
-                    };
-                    let bid = bid(node_id, jiff::Timestamp::now());
-                    let delivery = crate::mail::Delivery {
-                        msg_type: message::Type::Bulletin,
-                        from: from.clone(),
-                        to: category.clone(),
-                        at_bbs: String::new(),
-                        bid,
-                        subject: subject.clone(),
-                        body: bytes::Bytes::copy_from_slice(body.as_bytes()),
-                        attachments: Vec::new(),
-                    };
-                    if let Err(e) = fwd.receive_message(delivery).await {
-                        log::error!("NNTP: failed to forward posted article: {e}");
-                        framed.get_mut().write_all(b"441 Posting failed - local error\r\n").await?;
-                    } else {
-                        framed.get_mut().write_all(b"240 Article posted successfully\r\n").await?;
-                    }
+                    conn.post(category, subject, body, from).await?;
                 }
-                Response::ListActive => {
-                    let headers = match messages.all_headers() {
-                        Ok(headers) => headers,
-                        Err(e) => {
-                            fault(framed.get_mut(), e).await?;
-                            continue;
-                        }
-                    };
-                    framed.get_mut().write_all(b"215 List of newsgroups follows\r\n").await?;
-                    for g in groups::list_active_groups(&headers) {
-                        let line = format!("{} {} {} y\r\n", g.name, g.high, g.low);
-                        framed.get_mut().write_all(line.as_bytes()).await?;
-                    }
-                    framed.get_mut().write_all(b".\r\n").await?;
-                }
+                Response::ListActive => conn.list_active().await?,
                 Response::FetchNewNews { wildmat, since_unix } => {
-                    let headers = match messages.all_headers() {
-                        Ok(headers) => headers,
-                        Err(e) => {
-                            fault(framed.get_mut(), e).await?;
-                            continue;
-                        }
-                    };
-                    let since = jiff::Timestamp::from_second(*since_unix as i64)
-                        .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
-                    framed.get_mut().write_all(b"230 List of new articles follows\r\n").await?;
-                    for hdr in headers.into_iter().filter(groups::is_article) {
-                        let group = groups::category_to_group(&hdr.to.to_ascii_uppercase());
-                        if hdr.created >= since && wildmat_matches(wildmat, &group) {
-                            let line =
-                                format!("{}\r\n", crate::mail::rfc822::message_id(hdr.id, node_id));
-                            framed.get_mut().write_all(line.as_bytes()).await?;
-                        }
-                    }
-                    framed.get_mut().write_all(b".\r\n").await?;
+                    conn.new_news(&wildmat, since_unix).await?;
                 }
-                Response::Close => {
-                    return Ok(());
-                }
+                Response::Close => return Ok(()),
+            }
+        }
+    }
+    Ok(())
+}
+
+struct Connection<'a, S> {
+    framed: Framed<S, LinesCodec>,
+    session: Session,
+    auth: &'a auth::AuthService,
+    node_id: &'a station::Id,
+    messages: &'a crate::store::message::Handle,
+    forward: Option<&'a ForwardHandle>,
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
+    async fn line(&mut self, text: &str) -> Result<(), std::io::Error> {
+        self.framed.get_mut().write_all(format!("{text}\r\n").as_bytes()).await
+    }
+
+    async fn dot(&mut self) -> Result<(), std::io::Error> {
+        self.framed.get_mut().write_all(b".\r\n").await
+    }
+
+    async fn loaded<T>(&mut self, result: Result<T, StoreError>) -> Result<Option<T>, Error> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(e) => {
+                fault(self.framed.get_mut(), e).await?;
+                Ok(None)
             }
         }
     }
 
-    Ok(())
+    async fn verify_auth(&mut self, call: &str, password: &str) -> Result<(), Error> {
+        let operator = station::Callsign::new(call).ok();
+        let accepted = match &operator {
+            None => false,
+            Some(operator) => matches!(
+                self.auth.verify_password(operator, password).await,
+                crate::identity::Verified::Authenticated { .. }
+            ),
+        };
+        if accepted {
+            log::info!("NNTP: auth success for {call}");
+        } else {
+            log::info!("NNTP: auth failed for {call}");
+        }
+        let confirmed = self.session.confirm_auth(operator.as_ref().filter(|_| accepted));
+        Ok(send_nntp_replies(self.framed.get_mut(), &confirmed).await?)
+    }
+
+    async fn fetch_group(&mut self, group: &str) -> Result<(), Error> {
+        log::debug!("NNTP: GROUP {group}");
+        let category =
+            groups::group_to_category(group).unwrap_or_else(|| group.to_ascii_uppercase());
+        let listed = self.messages.list_bulletins(&category, message::Id(0), 10000);
+        let Some(headers) = self.loaded(listed).await? else { return Ok(()) };
+        let article_ids: Vec<message::Id> = headers.iter().map(|h| h.id).collect();
+        let count = article_ids.len();
+        let low = usize::from(count > 0);
+        self.session.set_article_ids(article_ids);
+        Ok(self.line(&format!("211 {count} {low} {count} {group}")).await?)
+    }
+
+    async fn fetch_article(
+        &mut self,
+        id: message::Id,
+        parts: ArticleParts,
+        article_num: usize,
+    ) -> Result<(), Error> {
+        let group = self.session.current_group().unwrap_or("bbs.misc").to_string();
+        let found = self.messages.get_header(id).and_then(|header| match header {
+            Some(h) if groups::is_article(&h) => Ok(Some((h, self.messages.read_body(id)?))),
+            _ => Ok(None),
+        });
+        let (hdr, body) = match self.loaded(found).await? {
+            Some(Some(found)) => found,
+            Some(None) => return Ok(self.line("430 No such article").await?),
+            None => return Ok(()),
+        };
+        let hdrs = article::format_headers(&hdr, &group, self.node_id);
+        let status_code = match parts {
+            ArticleParts::Full => 220,
+            ArticleParts::Head => 221,
+            ArticleParts::Body => 222,
+        };
+        let msg_id_str = crate::mail::rfc822::message_id(id, self.node_id);
+        self.line(&format!("{status_code} {article_num} {msg_id_str} article")).await?;
+        if !matches!(parts, ArticleParts::Body) {
+            self.framed.get_mut().write_all(hdrs.as_bytes()).await?;
+        }
+        match parts {
+            ArticleParts::Full => {
+                self.line("").await?;
+                wire::write_dot_stuffed(self.framed.get_mut(), &body).await?;
+            }
+            ArticleParts::Head => self.dot().await?,
+            ArticleParts::Body => wire::write_dot_stuffed(self.framed.get_mut(), &body).await?,
+        }
+        Ok(())
+    }
+
+    async fn fetch_xover(
+        &mut self,
+        category: &str,
+        range: std::ops::RangeInclusive<usize>,
+    ) -> Result<(), Error> {
+        let listed = self.messages.list_bulletins(category, message::Id(0), 10000);
+        let Some(headers) = self.loaded(listed).await? else { return Ok(()) };
+        self.line("224 Overview information follows").await?;
+        for (article_num, h) in (1usize..).zip(headers.iter()) {
+            if range.contains(&article_num) {
+                self.line(&article::format_xover_line(h, article_num, self.node_id)).await?;
+            }
+        }
+        Ok(self.dot().await?)
+    }
+
+    async fn post(
+        &mut self,
+        category: String,
+        subject: String,
+        body: String,
+        from: String,
+    ) -> Result<(), Error> {
+        log::debug!("NNTP: POST to {category} from {from} subject={subject:?}");
+        let Some(fwd) = self.forward else {
+            return Ok(self.line("441 Posting failed - forwarding not configured").await?);
+        };
+        let delivery = crate::mail::Delivery {
+            msg_type: message::Type::Bulletin,
+            from,
+            to: category,
+            at_bbs: String::new(),
+            bid: bid(self.node_id, jiff::Timestamp::now()),
+            subject,
+            body: bytes::Bytes::from(body),
+            attachments: Vec::new(),
+        };
+        let answer = match fwd.receive_message(delivery).await {
+            Ok(_) => "240 Article posted successfully",
+            Err(e) => {
+                log::error!("NNTP: failed to forward posted article: {e}");
+                "441 Posting failed - local error"
+            }
+        };
+        Ok(self.line(answer).await?)
+    }
+
+    async fn list_active(&mut self) -> Result<(), Error> {
+        let all = self.messages.all_headers();
+        let Some(headers) = self.loaded(all).await? else { return Ok(()) };
+        self.line("215 List of newsgroups follows").await?;
+        for g in groups::list_active_groups(&headers) {
+            self.line(&format!("{} {} {} y", g.name, g.high, g.low)).await?;
+        }
+        Ok(self.dot().await?)
+    }
+
+    async fn new_news(&mut self, wildmat: &str, since_unix: u64) -> Result<(), Error> {
+        let all = self.messages.all_headers();
+        let Some(headers) = self.loaded(all).await? else { return Ok(()) };
+        let since =
+            jiff::Timestamp::from_second(since_unix as i64).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+        self.line("230 List of new articles follows").await?;
+        for hdr in headers.into_iter().filter(groups::is_article) {
+            let group = groups::category_to_group(&hdr.to.to_ascii_uppercase());
+            if hdr.created >= since && wildmat_matches(wildmat, &group) {
+                self.line(&crate::mail::rfc822::message_id(hdr.id, self.node_id)).await?;
+            }
+        }
+        Ok(self.dot().await?)
+    }
 }
 
 async fn fault<S: AsyncWrite + Unpin>(stream: &mut S, e: StoreError) -> Result<(), std::io::Error> {
