@@ -208,9 +208,6 @@ pub struct Engine {
 
     /// Per-link data TX channels for structured IO.
     link_txs: HashMap<LinkId, mpsc::Sender<LinkMessage>>,
-
-    /// Monitor log ring buffer.
-    monitor_log: VecDeque<String>,
 }
 
 impl Engine {
@@ -224,7 +221,6 @@ impl Engine {
                 id: LinkId(i as u32),
                 config_index: i,
                 life: Life::idle().connecting(),
-                last_sent: Instant::now(),
                 last_heard: Instant::now(),
                 rtt: None,
             })
@@ -241,13 +237,7 @@ impl Engine {
             dup_cache: VecDeque::new(),
             history: VecDeque::new(),
             link_txs: HashMap::new(),
-            monitor_log: VecDeque::new(),
         }
-    }
-
-    /// Whether the chat system is enabled.
-    pub(crate) fn enabled(&self) -> bool {
-        self.config.enabled
     }
 
     /// Our node station ID.
@@ -260,19 +250,9 @@ impl Engine {
         &self.config.links[index]
     }
 
-    /// Get a reference to the chat configuration.
-    pub fn config(&self) -> &Config {
-        &self.config
-    }
-
     /// Register a link data TX channel for structured IO.
     pub(crate) fn set_link_tx(&mut self, link_id: LinkId, tx: mpsc::Sender<LinkMessage>) {
         self.link_txs.insert(link_id, tx);
-    }
-
-    /// Remove a link data TX channel.
-    pub fn remove_link_tx(&mut self, link_id: LinkId) {
-        self.link_txs.remove(&link_id);
     }
 
     // ========================================================================
@@ -514,8 +494,20 @@ impl Engine {
         }
         if let Some(user) = self.find_local_user_mut(user_id) {
             user.name = args.to_string();
+            self.tell_links_who(user_id);
         }
         format!("Name set to: {args}\n")
+    }
+
+    fn tell_links_who(&mut self, user_id: UserId) {
+        let Some(user) = self.find_local_user(user_id) else { return };
+        let frame = protocol::frame_user_info(
+            &self.config.node_id.to_string(),
+            &user.id.to_string(),
+            &user.name,
+            &user.qth,
+        );
+        self.send_to_all_links(None, &frame);
     }
 
     fn cmd_qth(&mut self, user_id: UserId, args: &str) -> String {
@@ -527,6 +519,7 @@ impl Engine {
         }
         if let Some(user) = self.find_local_user_mut(user_id) {
             user.qth = args.to_string();
+            self.tell_links_who(user_id);
         }
         format!("QTH set to: {args}\n")
     }
@@ -1183,11 +1176,6 @@ impl Engine {
         &self.links
     }
 
-    /// Iterate all known remote nodes.
-    pub(crate) fn all_nodes(&self) -> impl Iterator<Item = &Node> {
-        self.nodes.values()
-    }
-
     /// The topics in use, each with how many users are in it.
     pub(crate) fn all_topics(&self) -> Vec<(Topic, usize)> {
         let mut topics = std::collections::BTreeMap::<Topic, usize>::new();
@@ -1218,57 +1206,13 @@ impl Engine {
     // Monitor Log
     // ========================================================================
 
-    /// Add a line to the monitor log.
-    pub fn add_monitor_line(&mut self, line: String) {
-        self.monitor_log.push_back(line);
-        if self.monitor_log.len() > 200 {
-            self.monitor_log.pop_front();
-        }
-    }
-
-    /// Get recent monitor log lines.
-    pub fn get_monitor_lines(&self) -> Vec<&str> {
-        self.monitor_log.iter().map(std::string::String::as_str).collect()
-    }
-
     // ========================================================================
     // History Persistence
     // ========================================================================
 
-    /// Serialize chat history to JSON for persistence.
-    pub fn save_history_json(&self) -> String {
-        let records: Vec<(String, String)> = self
-            .history
-            .iter()
-            .map(|h| (h.topic.as_str().to_string(), h.formatted.clone()))
-            .collect();
-        serde_json::to_string(&records).unwrap_or_default()
-    }
-
-    /// Load chat history from JSON (called at startup).
-    pub fn load_history_json(&mut self, json: &str) {
-        if let Ok(records) = serde_json::from_str::<Vec<(String, String)>>(json) {
-            self.history.clear();
-            for (topic, formatted) in records {
-                self.history.push_back(HistoryRecord {
-                    time: Instant::now(),
-                    topic: Topic::new(topic),
-                    formatted,
-                });
-            }
-        }
-    }
-
     // ========================================================================
     // Connect Scripts
     // ========================================================================
-
-    /// Execute a connect script for a link after successful RTL handshake.
-    pub fn execute_connect_script(&mut self, link_id: LinkId, script_lines: &[String]) {
-        for line in script_lines {
-            self.send_to_link(link_id, line.as_str());
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1300,20 +1244,6 @@ mod tests {
                 alias: "RAZOR".to_string(),
             }],
         }
-    }
-
-    #[test]
-    fn engine_enabled() {
-        let engine = Engine::new(test_config());
-        assert!(engine.enabled());
-    }
-
-    #[test]
-    fn engine_disabled() {
-        let mut cfg = test_config();
-        cfg.enabled = false;
-        let engine = Engine::new(cfg);
-        assert!(!engine.enabled());
     }
 
     #[test]
@@ -1537,6 +1467,33 @@ mod tests {
     }
 
     #[test]
+    fn a_name_or_qth_a_user_sets_is_told_to_the_links() {
+        let mut engine = Engine::new(test_config_with_link());
+        let (link_tx, mut link_rx) = mpsc::channel(16);
+        engine.set_link_tx(LinkId(0), link_tx);
+        engine.links[0].life = Life::idle().connecting().session_up().answered();
+        let (tx, _rx) = mpsc::channel(16);
+        let (user, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        while link_rx.try_recv().is_ok() {}
+
+        engine.user_input(user, "/name Hiram Percy");
+        assert_eq!(
+            link_rx.try_recv().unwrap(),
+            LinkMessage::Frame(protocol::frame_user_info("N7LEM", "W1AW", "Hiram Percy", ""))
+        );
+        engine.user_input(user, "/qth Hartford");
+        assert_eq!(
+            link_rx.try_recv().unwrap(),
+            LinkMessage::Frame(protocol::frame_user_info(
+                "N7LEM",
+                "W1AW",
+                "Hiram Percy",
+                "Hartford"
+            ))
+        );
+    }
+
+    #[test]
     fn link_ok_transitions_to_linked() {
         let mut engine = Engine::new(test_config_with_link());
         engine.links[0].life = Life::idle().connecting().session_up();
@@ -1597,7 +1554,6 @@ mod tests {
             id: LinkId(1),
             config_index: 1,
             life: Life::idle().connecting().session_up().answered(),
-            last_sent: Instant::now(),
             last_heard: Instant::now(),
             rtt: None,
         });

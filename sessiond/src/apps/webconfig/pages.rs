@@ -132,7 +132,7 @@ mod tests {
     use std::time::Duration;
 
     use crate::chat::message::Topic;
-    use crate::chat::types::{Life, LinkId, Linked, Preferences};
+    use crate::chat::types::{Life, Linked, Preferences};
     use crate::types::station::Id;
 
     fn user(id: &str, name: &str, qth: &str, connected: Instant) -> User {
@@ -149,14 +149,7 @@ mod tests {
     }
 
     fn link(state: Life, rtt: Option<u32>) -> LinkInfo {
-        LinkInfo {
-            id: LinkId(1),
-            config_index: 0,
-            state,
-            node_id: Id::parse("VK2DOT").unwrap(),
-            alias: "SYD".into(),
-            rtt,
-        }
+        LinkInfo { state, node_id: Id::parse("VK2DOT").unwrap(), rtt }
     }
 
     #[test]

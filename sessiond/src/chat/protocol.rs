@@ -235,11 +235,6 @@ pub(crate) fn frame_keepalive(node: &str, remote: &str, version: &str) -> Frame 
     }
 }
 
-/// Build a Poll frame.
-pub fn frame_poll(node: &str, remote: &str) -> Frame {
-    Frame { frame_type: FrameType::Poll, node: node.to_string(), fields: vec![remote.to_string()] }
-}
-
 /// Build a PollResp frame.
 pub(crate) fn frame_poll_resp(node: &str, remote: &str) -> Frame {
     Frame {
@@ -360,7 +355,6 @@ mod tests {
             frame_node_link("N1", "N2", "ALIAS", "v1.0"),
             frame_node_unlink("N1", "N2"),
             frame_keepalive("N1", "N2", "v1.0"),
-            frame_poll("N1", "N2"),
             frame_poll_resp("N1", "N2"),
             frame_user_info("N1", "U1", "Name", "QTH"),
         ];

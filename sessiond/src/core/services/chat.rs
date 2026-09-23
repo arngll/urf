@@ -37,7 +37,7 @@ use bytes::Bytes;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::chat::message::Topic;
-use crate::chat::{Config, Engine, HistoryRecord, Life, LinkId, LinkMessage, Node, User, UserId};
+use crate::chat::{Config, Engine, HistoryRecord, Life, LinkId, LinkMessage, User, UserId};
 use crate::core::backoff::Backoff;
 use crate::types::station;
 
@@ -87,14 +87,10 @@ pub enum Command {
     QueryUsers { reply: oneshot::Sender<Vec<User>> },
     /// Query chat link states.
     QueryLinks { reply: oneshot::Sender<Vec<LinkInfo>> },
-    /// Query known remote nodes.
-    QueryNodes { reply: oneshot::Sender<Vec<Node>> },
     /// Query active rooms.
     QueryTopics { reply: oneshot::Sender<Vec<(Topic, usize)>> },
     /// Query recent history, optionally filtered by topic.
     QueryHistory { topic: Option<String>, limit: usize, reply: oneshot::Sender<Vec<HistoryRecord>> },
-    /// Query whether chat is enabled.
-    QueryEnabled { reply: oneshot::Sender<bool> },
     /// Query local user count.
     QueryLocalUserCount { reply: oneshot::Sender<usize> },
 }
@@ -105,16 +101,10 @@ pub enum Command {
 /// sending across task boundaries.
 #[derive(Debug, Clone)]
 pub struct LinkInfo {
-    /// Link ID.
-    pub id: LinkId,
-    /// Config index.
-    pub config_index: usize,
     /// Current state.
     pub state: Life,
     /// Configured node callsign.
     pub node_id: station::Id,
-    /// Configured alias.
-    pub alias: String,
     /// Measured RTT in timer ticks (if available).
     pub rtt: Option<u32>,
 }
@@ -151,15 +141,6 @@ impl Handle {
         self.cmd_tx.send(Command::UserInput { user_id, line }).await.map_err(|_| ChatError::Gone)
     }
 
-    /// Query whether chat is enabled.
-    pub async fn enabled(&self) -> bool {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        if self.cmd_tx.send(Command::QueryEnabled { reply: reply_tx }).await.is_err() {
-            return false;
-        }
-        reply_rx.await.unwrap_or(false)
-    }
-
     /// Query all chat users.
     pub(crate) async fn query_users(&self) -> Vec<User> {
         let (reply_tx, reply_rx) = oneshot::channel();
@@ -173,15 +154,6 @@ impl Handle {
     pub(crate) async fn query_links(&self) -> Vec<LinkInfo> {
         let (reply_tx, reply_rx) = oneshot::channel();
         if self.cmd_tx.send(Command::QueryLinks { reply: reply_tx }).await.is_err() {
-            return Vec::new();
-        }
-        reply_rx.await.unwrap_or_default()
-    }
-
-    /// Query known remote nodes.
-    pub async fn query_nodes(&self) -> Vec<Node> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        if self.cmd_tx.send(Command::QueryNodes { reply: reply_tx }).await.is_err() {
             return Vec::new();
         }
         reply_rx.await.unwrap_or_default()
@@ -566,22 +538,10 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
                 .iter()
                 .map(|link| {
                     let cfg = &engine.link_config(link.config_index);
-                    LinkInfo {
-                        id: link.id,
-                        config_index: link.config_index,
-                        state: link.life,
-                        node_id: cfg.id.clone(),
-                        alias: cfg.alias.clone(),
-                        rtt: link.rtt,
-                    }
+                    LinkInfo { state: link.life, node_id: cfg.id.clone(), rtt: link.rtt }
                 })
                 .collect();
             let _ = reply.send(links);
-        }
-
-        Command::QueryNodes { reply } => {
-            let nodes: Vec<Node> = engine.all_nodes().cloned().collect();
-            let _ = reply.send(nodes);
         }
 
         Command::QueryTopics { reply } => {
@@ -592,10 +552,6 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
             let records: Vec<HistoryRecord> =
                 engine.recent_history(topic.as_deref(), limit).into_iter().cloned().collect();
             let _ = reply.send(records);
-        }
-
-        Command::QueryEnabled { reply } => {
-            let _ = reply.send(engine.enabled());
         }
 
         Command::QueryLocalUserCount { reply } => {
@@ -839,15 +795,6 @@ mod tests {
         cancel.cancel();
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn query_enabled() {
-        let cancel = tokio_util::sync::CancellationToken::new();
-        let (handle, _accept_rx) = spawn_test_chat(test_config(), cancel.clone());
-
-        assert!(handle.enabled().await);
-        cancel.cancel();
-    }
-
     /// Link task spawns at startup and immediately connects via mux.
     #[tokio::test(start_paused = true)]
     async fn link_task_connects_at_startup() {
@@ -873,9 +820,7 @@ mod tests {
 
         // After cancellation, commands should fail gracefully.
         tokio::task::yield_now().await;
-        let enabled = handle.enabled().await;
-        // May return false because the task is gone.
-        let _ = enabled; // Just verify it doesn't panic.
+        assert_eq!(handle.query_local_user_count().await, 0);
     }
 
     #[tokio::test(start_paused = true)]

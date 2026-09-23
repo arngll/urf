@@ -51,8 +51,6 @@ pub enum Command {
     Linked { link: Id, to_host: mpsc::Sender<Bytes> },
     /// A link this station opened went down.
     Unlinked { link: Id },
-    /// How many callers are in the conference here.
-    Callers { reply: oneshot::Sender<usize> },
 }
 
 /// Clone-friendly handle for reaching the conference task.
@@ -80,15 +78,6 @@ impl Handle {
     /// This circuit is gone.
     pub(crate) async fn left(&self, id: Id) {
         let _ = self.cmd_tx.send(Command::Left { id }).await;
-    }
-
-    /// How many circuits the conference holds.
-    pub async fn callers(&self) -> usize {
-        let (reply, answer) = oneshot::channel();
-        if self.cmd_tx.send(Command::Callers { reply }).await.is_err() {
-            return 0;
-        }
-        answer.await.unwrap_or(0)
     }
 }
 
@@ -178,9 +167,6 @@ async fn run(
                 reach.remove(&link);
                 let said = conference.unlinked(link);
                 deliver(&conference, &mut reach, said, Some(link)).await;
-            }
-            Command::Callers { reply } => {
-                let _ = reply.send(reach.len());
             }
         }
     }

@@ -188,7 +188,6 @@ pub struct Link {
     pub id: LinkId,
     pub config_index: usize,
     pub life: Life,
-    pub last_sent: Instant,
     pub last_heard: Instant,
     pub rtt: Option<u32>,
 }
