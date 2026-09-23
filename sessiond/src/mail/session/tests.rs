@@ -1242,11 +1242,10 @@ fn didadit_receive_small_message() {
     let Transition::Binary(binary_phase) = next else { panic!("expected Binary phase") };
 
     // Build the DIDADIT sender-side data.
-    let md5_hex = format!("{:x}", <md5::Md5 as md5::Digest>::digest(body));
     let info = InfoFields {
         filename: "DBID1".into(),
         file_size: body.len() as u64,
-        file_md5: md5_hex,
+        file_md5: crate::protocol::didadit::block::Digest::of(body),
         file_date: None,
         protocol_version: 1,
     };
@@ -1330,7 +1329,7 @@ fn didadit_receive_error() {
     let mut sender = DidaditSession::new_sender(InfoFields {
         filename: "EBID".into(),
         file_size: 10,
-        file_md5: "d".repeat(32),
+        file_md5: crate::protocol::didadit::block::Digest([0xDD; 16]),
         file_date: None,
         protocol_version: 1,
     });

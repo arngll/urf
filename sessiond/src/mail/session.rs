@@ -25,7 +25,7 @@ use crate::mail::fbb::proposal::{self, Checksum, Disposition, Proposal};
 use crate::mail::fbb::sid::{self, SidFlags};
 
 use crate::mail::fbb::transfer;
-use crate::protocol::didadit::block::InfoFields;
+use crate::protocol::didadit::block::{Digest, InfoFields};
 use crate::protocol::didadit::session::{Action as DidaditAction, DidaditSession};
 use crate::types::config::{DEFAULT_MAX_FBB_BLOCK_SIZE, ForwardRemoteConfig, Forwarding};
 use crate::types::message;
@@ -582,13 +582,10 @@ impl From<ReceivingProposals> for Transition {
 /// A DIDADIT sender for `entry`, handshake begun.
 fn sender_for(entry: &Proposed) -> DidaditSession {
     let body = &entry.wire;
-    let digest = <md5::Md5 as md5::Digest>::digest(body);
-    let md5_hex = format!("{digest:x}");
-
     let info = InfoFields {
         filename: entry.proposal.bid().map_or_else(String::new, ToString::to_string),
         file_size: body.len() as u64,
-        file_md5: md5_hex,
+        file_md5: Digest::of(body),
         file_date: u64::try_from(entry.created.as_second()).ok(),
         protocol_version: 1,
     };

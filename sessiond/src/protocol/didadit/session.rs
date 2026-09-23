@@ -13,7 +13,7 @@
 //! The session is sans-IO: it produces [`Action`] values that the caller
 //! must execute (send bytes, read/write files, etc.).
 
-use super::block::{self, Block, BlockType, InfoFields, StartFields};
+use super::block::{self, Block, BlockType, Digest, InfoFields, StartFields};
 use super::framing;
 use bytes::BytesMut;
 
@@ -70,7 +70,7 @@ pub(crate) enum Action {
     /// Deliver received file data at the given offset.
     DeliverData { offset: u64, data: Vec<u8> },
     /// Transfer complete — file fully received.
-    TransferComplete { filename: String, md5: String },
+    TransferComplete { filename: String, md5: Digest },
     /// Transfer complete — file fully sent and acknowledged.
     SendComplete,
     /// Transfer failed.
@@ -372,18 +372,13 @@ impl DidaditSession {
                 // Sender says all data sent. Check completeness.
                 // Clone fields from `self.info` upfront to avoid
                 // holding an immutable borrow across mutable calls.
-                let fin_info = self
-                    .info
-                    .as_ref()
-                    .map(|i| (i.file_size, i.filename.clone(), i.file_md5.clone()));
+                let fin_info =
+                    self.info.as_ref().map(|i| (i.file_size, i.filename.clone(), i.file_md5));
                 if let Some((file_size, filename, expected_md5)) = fin_info {
                     if self.bytes_received >= file_size {
                         let fin_ack = block::encode_fin_ack();
                         self.send_block(&fin_ack);
-                        let md5_digest = format!(
-                            "{:x}",
-                            <md5::Md5 as md5::Digest>::finalize(self.md5_ctx.clone())
-                        );
+                        let md5_digest = Digest::finish(self.md5_ctx.clone());
                         self.state = State::Complete;
                         if md5_digest == expected_md5 {
                             self.actions
@@ -475,7 +470,7 @@ mod tests {
         InfoFields {
             filename: "test.bin".into(),
             file_size: 10,
-            file_md5: format!("{:x}", <md5::Md5 as md5::Digest>::digest(b"0123456789")),
+            file_md5: Digest::of(b"0123456789"),
             file_date: None,
             protocol_version: 1,
         }
@@ -685,7 +680,7 @@ mod tests {
     #[test]
     fn md5_mismatch_detected() {
         let mut info = test_info();
-        info.file_md5 = "0000000000000000000000000000dead".into();
+        info.file_md5 = "0000000000000000000000000000dead".parse().unwrap();
 
         let mut sender = DidaditSession::new_sender(info);
         let mut receiver = DidaditSession::new_receiver();
@@ -736,7 +731,7 @@ mod tests {
         let info = InfoFields {
             filename: "test.bin".into(),
             file_size: 10,
-            file_md5: format!("{:x}", <md5::Md5 as md5::Digest>::digest(file_data)),
+            file_md5: Digest::of(file_data),
             file_date: None,
             protocol_version: 1,
         };
@@ -775,7 +770,7 @@ mod tests {
         let info = InfoFields {
             filename: "test.bin".into(),
             file_size: 10,
-            file_md5: format!("{:x}", <md5::Md5 as md5::Digest>::digest(file_data)),
+            file_md5: Digest::of(file_data),
             file_date: None,
             protocol_version: 1,
         };
@@ -812,7 +807,7 @@ mod tests {
         let info = InfoFields {
             filename: "hello.txt".into(),
             file_size: file_data.len() as u64,
-            file_md5: format!("{:x}", <md5::Md5 as md5::Digest>::digest(file_data)),
+            file_md5: Digest::of(file_data),
             file_date: Some(1700000000),
             protocol_version: 1,
         };

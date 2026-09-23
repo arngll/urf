@@ -151,14 +151,45 @@ impl Block {
 }
 
 /// Metadata exchanged in the INFO block.
+/// An MD5 digest as the wire writes it: thirty-two hex digits in
+/// either case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Digest(pub(crate) [u8; 16]);
+
+impl Digest {
+    pub(crate) fn of(data: &[u8]) -> Self {
+        Self(<md5::Md5 as md5::Digest>::digest(data).into())
+    }
+
+    pub(crate) fn finish(hasher: md5::Md5) -> Self {
+        Self(<md5::Md5 as md5::Digest>::finalize(hasher).into())
+    }
+}
+
+impl std::str::FromStr for Digest {
+    type Err = hex::FromHexError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let mut octets = [0; 16];
+        hex::decode_to_slice(text, &mut octets)?;
+        Ok(Self(octets))
+    }
+}
+
+impl std::fmt::Display for Digest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&hex::encode(self.0))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InfoFields {
     /// Name of the file being transferred.
     pub filename: String,
     /// Total file size in bytes.
     pub file_size: u64,
-    /// MD5 digest of the complete file (32-char hex string).
-    pub file_md5: String,
+    /// MD5 digest of the complete file.
+    pub file_md5: Digest,
     /// Unix timestamp of the file (optional).
     pub file_date: Option<u64>,
     /// Protocol version advertised by the sender.
@@ -171,7 +202,7 @@ pub(crate) struct StartFields {
     /// Byte offset to resume from (0 for a new transfer).
     pub offset: u64,
     /// MD5 of the partial file up to `offset` (for resume validation).
-    pub part_md5: Option<String>,
+    pub part_md5: Option<Digest>,
 }
 
 /// Build an INFO block from metadata fields.
@@ -211,7 +242,10 @@ pub(crate) fn decode_info(payload: &[u8]) -> Result<InfoFields, BlockError> {
                         value.parse::<u64>().map_err(|_| BlockError::InvalidField("FILESIZE"))?,
                     );
                 }
-                "FILEMD5" => file_md5 = Some(value.to_string()),
+                "FILEMD5" => {
+                    file_md5 =
+                        Some(value.parse().map_err(|_| BlockError::InvalidField("FILEMD5"))?);
+                }
                 "FILEDATE" => {
                     file_date = Some(
                         value.parse::<u64>().map_err(|_| BlockError::InvalidField("FILEDATE"))?,
@@ -262,7 +296,10 @@ pub(crate) fn decode_start(payload: &[u8]) -> Result<StartFields, BlockError> {
                     offset =
                         Some(value.parse::<u64>().map_err(|_| BlockError::InvalidField("OFFSET"))?);
                 }
-                "PARTMD5" => part_md5 = Some(value.to_string()),
+                "PARTMD5" => {
+                    part_md5 =
+                        Some(value.parse().map_err(|_| BlockError::InvalidField("PARTMD5"))?);
+                }
                 _ => {}
             }
         }
@@ -511,7 +548,7 @@ mod tests {
         let fields = InfoFields {
             filename: "test.bin".into(),
             file_size: 1048576,
-            file_md5: "d41d8cd98f00b204e9800998ecf8427e".into(),
+            file_md5: "d41d8cd98f00b204e9800998ecf8427e".parse().unwrap(),
             file_date: Some(1700000000),
             protocol_version: 1,
         };
@@ -526,7 +563,7 @@ mod tests {
         let fields = InfoFields {
             filename: "readme.txt".into(),
             file_size: 42,
-            file_md5: "0".repeat(32),
+            file_md5: Digest([0; 16]),
             file_date: None,
             protocol_version: 1,
         };
@@ -556,7 +593,7 @@ mod tests {
     fn start_roundtrip_resume() {
         let fields = StartFields {
             offset: 65536,
-            part_md5: Some("abcdef0123456789abcdef0123456789".into()),
+            part_md5: Some("abcdef0123456789abcdef0123456789".parse().unwrap()),
         };
         let block = encode_start(&fields);
         let decoded = decode_start(&block.payload).unwrap();
@@ -629,7 +666,7 @@ mod tests {
         let fields = InfoFields {
             filename: "archive.zip".into(),
             file_size: 999999,
-            file_md5: "a".repeat(32),
+            file_md5: Digest([0xAA; 16]),
             file_date: Some(1234567890),
             protocol_version: 2,
         };
@@ -643,5 +680,22 @@ mod tests {
     fn a_block_type_is_shown_in_capitals() {
         assert_eq!(BlockType::FinAck.to_string(), "FINACK");
         assert_eq!(BlockType::EchoRep.to_string(), "ECHOREP");
+    }
+    #[test]
+    fn a_digest_reads_either_case_and_writes_lower() {
+        let lower: Digest = "d41d8cd98f00b204e9800998ecf8427e".parse().unwrap();
+        let upper: Digest = "D41D8CD98F00B204E9800998ECF8427E".parse().unwrap();
+        assert_eq!(lower, upper);
+        assert_eq!(upper.to_string(), "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(Digest::of(b""), lower);
+        assert_eq!(
+            "d41d8cd98f00b204e9800998ecf8427".parse::<Digest>(),
+            Err(hex::FromHexError::OddLength)
+        );
+        let payload =
+            b"FILENAME=x\rFILESIZE=0\rFILEMD5=D41D8CD98F00B204E9800998ECF8427E\rVERSION=1\r";
+        assert_eq!(decode_info(payload).unwrap().file_md5, lower);
+        let payload = b"FILENAME=x\rFILESIZE=0\rFILEMD5=not-hex\rVERSION=1\r";
+        assert!(matches!(decode_info(payload), Err(BlockError::InvalidField("FILEMD5"))));
     }
 }
