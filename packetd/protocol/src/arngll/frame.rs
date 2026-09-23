@@ -25,6 +25,39 @@ use crate::wire::{self, Input};
 // FCF bitfield types
 // ---------------------------------------------------------------------------
 
+/// An address's length on the wire as its two-bit length field codes
+/// it: 2, 4, 6 or 8 octets are codes 0 to 3.  The one place the code
+/// and the octets meet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AddrLen(u8);
+
+impl AddrLen {
+    /// The length of `address`, which is 2, 4, 6 or 8 octets.
+    pub(crate) fn of(address: &HamAddr) -> Self {
+        Self(match address.len() {
+            2 => 0,
+            4 => 1,
+            6 => 2,
+            _ => 3,
+        })
+    }
+
+    /// From the two-bit field.
+    pub(crate) const fn from_bits(code: u8) -> Self {
+        Self(code & 0b11)
+    }
+
+    /// The two-bit field.
+    pub(crate) const fn into_bits(self) -> u8 {
+        self.0
+    }
+
+    /// The octets on the wire.
+    pub(crate) const fn octets(self) -> usize {
+        (self.0 as usize + 1) * 2
+    }
+}
+
 /// Frame Control Field MSB (1 byte).
 ///
 /// Layout (MSB-first in spec, LSB-first on wire):
@@ -33,9 +66,9 @@ use crate::wire::{self, Input};
 #[derive(PartialEq, Eq)]
 pub(crate) struct FcfMsb {
     #[bits(2)]
-    pub src_len: u8,
+    pub src_len: AddrLen,
     #[bits(2)]
-    pub dst_len: u8,
+    pub dst_len: AddrLen,
     #[bits(2)]
     pub frame_type: u8,
     #[bits(2)]
@@ -50,7 +83,7 @@ pub(crate) struct FcfMsb {
 #[derive(PartialEq, Eq)]
 pub(crate) struct FcfLsb {
     #[bits(2)]
-    pub relay_len: u8,
+    pub relay_len: AddrLen,
     #[bits(1)]
     __reserved: u8,
     pub direction: bool,
@@ -455,22 +488,19 @@ impl FrameInfo {
         let frame_type = FrameType::from_bits(msb.frame_type());
         let ack = frame_type == FrameType::Ack;
         // Spec: an Ack has no destination, and says so with dst_len 0.
-        if ack && msb.dst_len() != 0 {
+        if ack && msb.dst_len().octets() != 2 {
             return Err(Error::AckWithDst);
         }
-        let dst_len = (msb.dst_len() as usize + 1) * 2;
-        let src_len = (msb.src_len() as usize + 1) * 2;
         // The LSB, with the flags, is every frame's but an Ack's.
         let lsb = cond(!ack, binary::u8.map(FcfLsb::from_bits))
             .parse_next(input)?
             .unwrap_or_else(|| FcfLsb::from_bits(0));
-        let relay_len = (lsb.relay_len() as usize + 1) * 2;
         let network_id = cond(lsb.netid(), binary::be_u16.map(NetworkId)).parse_next(input)?;
-        let dst = cond(!ack, address(dst_len))
+        let dst = cond(!ack, address(msb.dst_len().octets()))
             .parse_next(input)?
             .unwrap_or(HamAddr::EMPTY);
-        let src = address(src_len).parse_next(input)?;
-        let relay = cond(lsb.relay(), address(relay_len))
+        let src = address(msb.src_len().octets()).parse_next(input)?;
+        let relay = cond(lsb.relay(), address(lsb.relay_len().octets()))
             .parse_next(input)?
             .map(|relay| {
                 let direction = if lsb.direction() {
@@ -509,23 +539,21 @@ impl FrameInfo {
         // Spec: "For ACK packets, the destination address length flag
         // MUST be set to zero."
         let dst_len_code = if self.frame_type == FrameType::Ack {
-            0
+            AddrLen::from_bits(0)
         } else {
-            u8::try_from(self.dst.len() / 2 - 1).expect("a HamAddr fits its length field")
+            AddrLen::of(&self.dst)
         };
         let msb = FcfMsb::new()
             .with_version(self.version)
             .with_frame_type(self.frame_type.to_u8())
             .with_dst_len(dst_len_code)
-            .with_src_len(
-                u8::try_from(self.src.len() / 2 - 1).expect("a HamAddr fits its length field"),
-            );
+            .with_src_len(AddrLen::of(&self.src));
         out.push(msb.into_bits());
 
         if self.frame_type != FrameType::Ack {
-            let relay_len_code = self.relay.map_or(0, |(r, _)| {
-                u8::try_from(r.len() / 2 - 1).expect("a HamAddr fits its length field")
-            });
+            let relay_len_code = self
+                .relay
+                .map_or(AddrLen::from_bits(0), |(relay, _)| AddrLen::of(&relay));
             let is_outbound = matches!(self.relay, Some((_, Direction::Outbound)));
             let lsb = FcfLsb::new()
                 .with_netid(self.network_id.is_some())
@@ -963,8 +991,8 @@ mod tests {
         let msb = FcfMsb::from_bits(0x05);
         assert_eq!(msb.version(), 0);
         assert_eq!(msb.frame_type(), 0); // Beacon
-        assert_eq!(msb.dst_len(), 1);
-        assert_eq!(msb.src_len(), 1);
+        assert_eq!(msb.dst_len(), AddrLen::from_bits(1));
+        assert_eq!(msb.src_len(), AddrLen::from_bits(1));
     }
 
     #[test]
@@ -973,8 +1001,8 @@ mod tests {
         let msb = FcfMsb::new()
             .with_version(0)
             .with_frame_type(1)
-            .with_dst_len(0)
-            .with_src_len(1);
+            .with_dst_len(AddrLen::from_bits(0))
+            .with_src_len(AddrLen::from_bits(1));
         assert_eq!(msb.into_bits(), 0x11);
 
         // Verify against hand-computed: (0 << 6) | (1 << 4) | (0 << 2) | 1 = 0x11
@@ -986,8 +1014,8 @@ mod tests {
         let msb = FcfMsb::new()
             .with_version(3)
             .with_frame_type(3)
-            .with_dst_len(3)
-            .with_src_len(3);
+            .with_dst_len(AddrLen::from_bits(3))
+            .with_src_len(AddrLen::from_bits(3));
         assert_eq!(msb.into_bits(), 0xFF);
     }
 
@@ -1001,7 +1029,7 @@ mod tests {
         assert!(!lsb.ack_requested());
         assert!(!lsb.relay());
         assert!(!lsb.direction());
-        assert_eq!(lsb.relay_len(), 0);
+        assert_eq!(lsb.relay_len(), AddrLen::from_bits(0));
     }
 
     #[test]
@@ -1032,7 +1060,11 @@ mod tests {
         };
         let bytes = frame.to_vec(&[]);
         let msb = FcfMsb::from_bits(bytes[0]);
-        assert_eq!(msb.dst_len(), 0, "Ack MSB dst_len must be 0");
+        assert_eq!(
+            msb.dst_len(),
+            AddrLen::from_bits(0),
+            "Ack MSB dst_len must be 0"
+        );
     }
 
     #[test]
@@ -1058,8 +1090,8 @@ mod tests {
         let msb = FcfMsb::new()
             .with_version(0)
             .with_frame_type(FrameType::Ack.to_u8())
-            .with_dst_len(1) // invalid for Ack
-            .with_src_len(1);
+            .with_dst_len(AddrLen::from_bits(1)) // invalid for Ack
+            .with_src_len(AddrLen::from_bits(1));
         let src_bytes = addr("N6NFI").as_bytes()[..4].to_vec();
         let mut bytes = vec![msb.into_bits()];
         bytes.extend_from_slice(&src_bytes);
@@ -1077,7 +1109,7 @@ mod tests {
             .with_ack_requested(true)
             .with_relay(true)
             .with_direction(true)
-            .with_relay_len(3);
+            .with_relay_len(AddrLen::from_bits(3));
         assert_eq!(lsb.into_bits(), 0xFB);
     }
 }

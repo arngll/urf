@@ -73,12 +73,11 @@ impl Layout {
         let security = info.security().ok_or(Error::NotSecured)?;
         let msb = FcfMsb::from_bits(wire[0]);
         let lsb = FcfLsb::from_bits(wire[1]);
-        let octets = |code: u8| (usize::from(code) + 1) * 2;
-        let src_start = 2 + if lsb.netid() { 2 } else { 0 } + octets(msb.dst_len());
-        let head_end = src_start + octets(msb.src_len());
+        let src_start = 2 + if lsb.netid() { 2 } else { 0 } + msb.dst_len().octets();
+        let head_end = src_start + msb.src_len().octets();
         let scf = head_end
             + if lsb.relay() {
-                octets(lsb.relay_len())
+                lsb.relay_len().octets()
             } else {
                 0
             };
