@@ -13,6 +13,10 @@ use std::time::{Duration, Instant};
 
 pub use testkit::{ChildGuard, connect, free_ports, write_file};
 
+pub fn station(storage: &Path) -> String {
+    format!("station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\n", storage.display())
+}
+
 pub fn write_config(dir: &Path, contents: &str) -> PathBuf {
     write_file(dir, "noded.kdl", contents)
 }

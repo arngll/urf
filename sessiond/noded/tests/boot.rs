@@ -21,11 +21,7 @@ fn noded_boots_serves_and_shuts_down_cleanly() {
         dir.path(),
         &format!(
             r#"
-station {{
-    id "N7LEM"
-    storage "{}"
-}}
-services {{
+{}services {{
     http {{
         address tcp "127.0.0.1" 0
     }}
@@ -36,7 +32,7 @@ services {{
     }}
 }}
 "#,
-            data_dir.display()
+            station(&data_dir)
         ),
     );
 
@@ -130,11 +126,7 @@ fn noded_accepts_a_spawn_service() {
         dir.path(),
         &format!(
             r#"
-station {{
-    id "N7LEM"
-    storage "{}"
-}}
-services {{
+{}services {{
     http {{
         address tcp "127.0.0.1" 0
     }}
@@ -144,7 +136,7 @@ services {{
     }}
 }}
 "#,
-            data_dir.display()
+            station(&data_dir)
         ),
     );
 
@@ -171,11 +163,7 @@ fn noded_rejects_two_services_at_one_callsign() {
         dir.path(),
         &format!(
             r#"
-station {{
-    id "N7LEM"
-    storage "{}"
-}}
-services {{
+{}services {{
     bbs {{
         address ax25 "N7LEM-1"
     }}
@@ -184,7 +172,7 @@ services {{
     }}
 }}
 "#,
-            dir.path().display()
+            station(dir.path())
         ),
     );
 
@@ -208,11 +196,7 @@ fn noded_boots_with_an_engine_that_is_not_answering() {
         dir.path(),
         &format!(
             r#"
-station {{
-    id "N7LEM"
-    storage "{}"
-}}
-tnc {{
+{}tnc {{
     address url "http://127.0.0.1:{engine_port}"
 }}
 services {{
@@ -221,7 +205,7 @@ services {{
     }}
 }}
 "#,
-            data_dir.display()
+            station(&data_dir)
         ),
     );
 

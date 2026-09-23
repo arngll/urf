@@ -12,11 +12,7 @@ fn noded_config(dir: &std::path::Path, daemon: &Daemon) -> std::path::PathBuf {
         dir,
         &format!(
             r#"
-station {{
-    id "N7LEM"
-    storage "{}"
-}}
-{}
+{}{}
 services {{
     telnet {{
         address tcp "127.0.0.1" 0
@@ -28,7 +24,7 @@ services {{
     }}
 }}
 "#,
-            dir.join("data").display(),
+            station(&dir.join("data")),
             daemon.section()
         ),
     )

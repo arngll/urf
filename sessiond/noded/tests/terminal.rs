@@ -23,11 +23,7 @@ fn station() -> (Station, ChildGuard, ChildGuard) {
         dir.path(),
         &format!(
             r#"
-station {{
-    id "N7LEM"
-    storage "{}"
-}}
-{}
+{}{}
 services {{
     telnet {{
         address tcp "127.0.0.1" 0
@@ -42,7 +38,7 @@ services {{
     }}
 }}
 "#,
-            dir.path().join("data").display(),
+            support::station(&dir.path().join("data")),
             daemon.section(),
             dir.path().join("ssh_host_key").display()
         ),
