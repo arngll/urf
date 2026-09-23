@@ -1031,12 +1031,7 @@ fn parse_sessions(doc: &kdl::KdlDocument) -> Result<ukza::listen::Listen, Config
                     field: "address tcp",
                     expected: "a port",
                 })?;
-            let port = u16::try_from(port).map_err(|_| ConfigError::OutOfRange {
-                node: "sessions".into(),
-                field: "address tcp",
-                value: port,
-                range: "0..=65535",
-            })?;
+            let port = to_u16(port, "sessions", "address tcp")?;
             let ip: std::net::IpAddr = host.parse().map_err(|_| ConfigError::InvalidValue {
                 node: "sessions".into(),
                 field: "address tcp",
@@ -1092,12 +1087,7 @@ fn parse_mqtt(doc: &kdl::KdlDocument) -> Result<Option<MqttConfig>, ConfigError>
             field: "address tcp",
             expected: "a port",
         })?;
-    let port = u16::try_from(port).map_err(|_| ConfigError::OutOfRange {
-        node: "mqtt".into(),
-        field: "address tcp",
-        value: port,
-        range: "0..=65535",
-    })?;
+    let port = to_u16(port, "mqtt", "address tcp")?;
     Ok(Some(MqttConfig {
         host,
         port,
