@@ -13,19 +13,23 @@ pub(crate) fn format_headers(
     node_id: &station::Id,
 ) -> String {
     format!(
-        "From: {}\r\n\
+        "{}\
          Newsgroups: {}\r\n\
-         Subject: {}\r\n\
+         {}\
          Date: {}\r\n\
          Message-ID: {}\r\n\
          Lines: {}\r\n",
-        rfc822::address(&header.from, node_id),
+        rfc822::from(&header.from, node_id),
         group_name,
-        header.subject,
+        rfc822::subject(&header.subject),
         rfc822::date(header.created),
         rfc822::message_id(header.id, node_id),
         body_line_count(header.body_length),
     )
+}
+
+fn one_line(text: &str) -> String {
+    text.replace(['\r', '\n', '\t'], " ")
 }
 
 /// Format an XOVER line for a message.
@@ -39,7 +43,7 @@ pub(crate) fn format_xover_line(
     format!(
         "{}\t{}\t{}\t{}\t{}\t\t{}\t{}",
         article_num,
-        header.subject,
+        one_line(&header.subject),
         rfc822::address(&header.from, node_id),
         rfc822::date(header.created),
         rfc822::message_id(header.id, node_id),
@@ -85,7 +89,7 @@ mod tests {
     fn an_article_names_its_group_and_its_message_id() {
         assert_eq!(
             format_headers(&make_header(message::Id(42), "WX"), "bbs.wx", &node("N7LEM")),
-            "From: n7lem@n7lem\r\n\
+            "From: <n7lem@n7lem>\r\n\
              Newsgroups: bbs.wx\r\n\
              Subject: Weather Report\r\n\
              Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 
 use jiff::Timestamp;
+use mail_builder::headers::Header;
+use mail_builder::headers::address::Address;
+use mail_builder::headers::date::Date;
+use mail_builder::headers::message_id::MessageId;
+use mail_builder::headers::text::Text;
 
 use crate::types::message;
 use crate::types::station;
@@ -9,8 +14,30 @@ pub(crate) fn address(call: &str, node_id: &station::Id) -> String {
     format!("{}@{}", call.to_ascii_lowercase(), node_id.to_string().to_ascii_lowercase())
 }
 
+fn message_id_atom(id: message::Id, node_id: &station::Id) -> String {
+    format!("{id}@{}", node_id.to_string().to_ascii_lowercase())
+}
+
 pub(crate) fn message_id(id: message::Id, node_id: &station::Id) -> String {
-    format!("<{id}@{}>", node_id.to_string().to_ascii_lowercase())
+    format!("<{}>", message_id_atom(id, node_id))
+}
+
+fn field(name: &str, value: &impl Header) -> String {
+    let mut out = format!("{name}: ").into_bytes();
+    value.write_header(&mut out, name.len() + 2);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+pub(crate) fn subject(text: &str) -> String {
+    field("Subject", &Text::new(text))
+}
+
+fn mailbox(name: &str, call: &str, node_id: &station::Id) -> String {
+    field(name, &Address::new_address(None::<&str>, address(call, node_id)))
+}
+
+pub(crate) fn from(call: &str, node_id: &station::Id) -> String {
+    mailbox("From", call, node_id)
 }
 
 pub(crate) fn date(at: Timestamp) -> String {
@@ -18,14 +45,14 @@ pub(crate) fn date(at: Timestamp) -> String {
 }
 
 pub(crate) fn headers(header: &message::Header, node_id: &station::Id) -> String {
-    format!(
-        "From: {}\r\nTo: {}\r\nSubject: {}\r\nDate: {}\r\nMessage-ID: {}\r\n",
-        address(&header.from, node_id),
-        address(&header.to, node_id),
-        header.subject,
-        date(header.created),
-        message_id(header.id, node_id),
-    )
+    [
+        from(&header.from, node_id),
+        mailbox("To", &header.to, node_id),
+        subject(&header.subject),
+        field("Date", &Date::new(header.created.as_second())),
+        field("Message-ID", &MessageId::new(message_id_atom(header.id, node_id))),
+    ]
+    .concat()
 }
 
 pub(crate) fn render(header: &message::Header, body: &str, node_id: &station::Id) -> String {
@@ -76,13 +103,33 @@ mod tests {
     fn a_message_renders_as_headers_a_blank_line_and_the_body() {
         assert_eq!(
             render(&header(), "Hello world", &node()),
-            "From: vk2dot@n7lem-1\r\n\
-             To: w1aw@n7lem-1\r\n\
+            "From: <vk2dot@n7lem-1>\r\n\
+             To: <w1aw@n7lem-1>\r\n\
              Subject: Test subject\r\n\
              Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
              Message-ID: <42@n7lem-1>\r\n\
              \r\n\
              Hello world"
         );
+    }
+    #[test]
+    fn a_subject_with_a_line_break_cannot_add_a_header() {
+        let mut header = header();
+        header.subject = "Hi\r\nX-Injected: yes".into();
+        assert_eq!(
+            headers(&header, &node()),
+            "From: <vk2dot@n7lem-1>\r\n\
+             To: <w1aw@n7lem-1>\r\n\
+             Subject: Hi X-Injected: yes\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <42@n7lem-1>\r\n"
+        );
+    }
+
+    #[test]
+    fn a_subject_beyond_ascii_is_an_encoded_word() {
+        let mut header = header();
+        header.subject = "Übung".into();
+        assert_eq!(headers(&header, &node()).lines().nth(2), Some("Subject: =?utf-8?B?w5xidW5n?="));
     }
 }
