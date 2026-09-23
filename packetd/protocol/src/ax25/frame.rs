@@ -169,6 +169,7 @@ impl crate::seq::Modulo for Modulus {
 /// The supervisory-frame sub-type, encoded in bits 2–3 of S-frame control bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
 #[strum(serialize_all = "UPPERCASE")]
+#[repr(u8)]
 pub enum SupervisoryKind {
     /// Receive Ready (SS = 00).
     Rr,
@@ -276,24 +277,14 @@ impl ControlBytes {
 /// the type-determining bits (bits 7–5, 3–2, 1–0).
 const U_TYPE_MASK: u8 = 0b1110_1111;
 
-/// Map 2-bit SS code to supervisory frame kind.
-fn supervisory_from_ss(ss: u8) -> SupervisoryKind {
-    match ss {
+/// The supervisory kind a 2-bit SS code names: total over the two
+/// bits, as the control byte's field is.
+const fn supervisory_from_ss(ss: u8) -> SupervisoryKind {
+    match ss & 0b11 {
         0b00 => SupervisoryKind::Rr,
         0b01 => SupervisoryKind::Rnr,
         0b10 => SupervisoryKind::Rej,
-        0b11 => SupervisoryKind::Srej,
-        _ => unreachable!("SS is 2 bits"),
-    }
-}
-
-/// Map supervisory frame kind to 2-bit SS code.
-fn ss_from_supervisory(kind: SupervisoryKind) -> u8 {
-    match kind {
-        SupervisoryKind::Rr => 0b00,
-        SupervisoryKind::Rnr => 0b01,
-        SupervisoryKind::Rej => 0b10,
-        SupervisoryKind::Srej => 0b11,
+        _ => SupervisoryKind::Srej,
     }
 }
 
@@ -432,7 +423,7 @@ impl ControlField {
                 Modulus::Mod8 => ControlBytes::One(
                     SControlMod8::new()
                         .with_s_marker(1)
-                        .with_ss(ss_from_supervisory(*kind))
+                        .with_ss(*kind as u8)
                         .with_poll_final(poll_final.is_set())
                         .with_nr(nr.value)
                         .into_bits(),
@@ -440,7 +431,7 @@ impl ControlField {
                 Modulus::Mod128 => ControlBytes::Two([
                     SControlMod128B0::new()
                         .with_s_marker(1)
-                        .with_ss(ss_from_supervisory(*kind))
+                        .with_ss(*kind as u8)
                         .into_bits(),
                     ControlMod128B1::new()
                         .with_poll_final(poll_final.is_set())
