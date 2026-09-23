@@ -172,7 +172,7 @@ impl XidParams {
             hdlc_options: HDLC_ALWAYS | reject | modulus,
             i_field_length_rx: params.max_info_len,
             window_size_rx: params.window_size.get(),
-            ack_timer_ms: params.ack_timeout.as_millis() as u32,
+            ack_timer_ms: u32::try_from(params.ack_timeout.as_millis()).unwrap_or(u32::MAX),
             retries: params.max_retries,
             can_compress: params.compression,
         }
@@ -248,7 +248,7 @@ impl XidParams {
             (PI_HDLC_OPTIONS, &[a, b, c, ..]) => self.hdlc_options = octets_to_bits(&[a, b, c]),
             (PI_I_FIELD_LENGTH_RX, &[a, b, c, d, ..]) => {
                 let bits = u32::from_be_bytes([a, b, c, d]);
-                self.i_field_length_rx = (bits / 8) as u16;
+                self.i_field_length_rx = u16::try_from(bits / 8).unwrap_or(u16::MAX);
             }
             (PI_WINDOW_SIZE_RX, &[window, ..]) => self.window_size_rx = window,
             (PI_ACK_TIMER, &[a, b, c, d, ..]) => {
@@ -293,7 +293,8 @@ impl XidParams {
         }
 
         // Build complete info field.
-        let group_len = params_buf.len() as u16;
+        let group_len =
+            u16::try_from(params_buf.len()).expect("an XID group fits its length field");
         let mut out = Vec::with_capacity(4 + params_buf.len());
         out.push(FORMAT_IDENTIFIER);
         out.push(GROUP_IDENTIFIER);

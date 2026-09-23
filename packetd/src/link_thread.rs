@@ -1395,7 +1395,7 @@ impl LinkThread {
             TimerControl::Start(id, dur) | TimerControl::Restart(id, dur) => {
                 debug!(
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                    timer = %id, duration_ms = dur.as_millis() as u64, "timer start"
+                    timer = %id, duration_ms = dur.as_millis(), "timer start"
                 );
                 self.timing.timers.set(id, now + dur);
             }
@@ -1436,7 +1436,7 @@ impl LinkThread {
             self.timing.timers.shift(TimerId::T1, paused_for);
             debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                paused_ms = paused_for.as_millis() as u64,
+                paused_ms = paused_for.as_millis(),
                 "DCD clear — T1 resumed"
             );
         }

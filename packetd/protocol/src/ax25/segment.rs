@@ -121,7 +121,8 @@ impl SegmentSession {
         }
 
         let mut segments = Vec::with_capacity(total_segments);
-        let segments_remaining = (total_segments - 1) as u8;
+        let segments_remaining =
+            u8::try_from(total_segments - 1).expect("segments fit the count byte");
 
         // First segment: F=1, segments_remaining, original PID, data chunk.
         let first_data = &data[..first_capacity.min(data.len())];
@@ -136,7 +137,7 @@ impl SegmentSession {
         for i in 0..cont_count {
             let end = (offset + cont_capacity).min(data.len());
             let chunk = &data[offset..end];
-            let remaining = (cont_count - 1 - i) as u8;
+            let remaining = u8::try_from(cont_count - 1 - i).expect("segments fit the count byte");
             let mut info = Vec::with_capacity(CONTINUATION_OVERHEAD + chunk.len());
             info.push(remaining); // F=0 (bit 7 clear) + count
             info.extend_from_slice(chunk);

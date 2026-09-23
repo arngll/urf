@@ -157,7 +157,7 @@ impl RipOption {
             Self::Other { kind, data } => (*kind, data.clone()),
         };
         // The length counts itself and the type.
-        out.push((data.len() + 2) as u8);
+        out.push(u8::try_from(data.len() + 2).expect("an INP3 option fits its length byte"));
         out.push(kind);
         out.extend_from_slice(&data);
     }
@@ -685,7 +685,7 @@ impl Probe {
     }
 
     fn ticks(&self, now: Instant) -> u32 {
-        (now.duration_since(self.epoch).as_millis() / 10) as u32
+        u32::try_from(now.duration_since(self.epoch).as_millis() / 10).unwrap_or(u32::MAX)
     }
 
     fn message(&mut self, now: Instant) -> RttMessage {
@@ -759,7 +759,8 @@ impl Probe {
             self.told = self.increment;
             return Some(Measured::Established);
         }
-        let change = self.increment as i32 - self.told as i32;
+        let change =
+            i32::try_from(i64::from(self.increment) - i64::from(self.told)).unwrap_or(i32::MAX);
         if change.abs() > 10 {
             self.told = self.increment;
             Some(Measured::Changed(change))

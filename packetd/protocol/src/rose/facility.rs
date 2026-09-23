@@ -211,7 +211,10 @@ impl Facilities {
                 let calling = self.calling.digis.iter().take(MAX_DIGIS);
                 let called = self.called.digis.iter().take(MAX_DIGIS);
                 out.push(NATIONAL_DIGIS);
-                out.push((7 * (calling.len() + called.len())) as u8);
+                out.push(
+                    u8::try_from(7 * (calling.len() + called.len()))
+                        .expect("a facility fits its length byte"),
+                );
                 for digi in calling {
                     out.extend(WireId::new(*digi, true).encode(false));
                 }
@@ -236,7 +239,7 @@ impl Facilities {
         out.extend([0x00, CCITT]);
         put_nsap(&mut out, CCITT_DEST_NSAP, &self.called);
         put_nsap(&mut out, CCITT_SRC_NSAP, &self.calling);
-        out[0] = (out.len() - 1) as u8;
+        out[0] = u8::try_from(out.len() - 1).expect("a facility fits its length byte");
         out
     }
 }
@@ -270,7 +273,7 @@ impl Failed {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = vec![0, 0x00, NATIONAL];
         self.put(&mut out);
-        out[0] = (out.len() - 1) as u8;
+        out[0] = u8::try_from(out.len() - 1).expect("a facility fits its length byte");
         out
     }
 
@@ -402,8 +405,8 @@ fn nsap(value: &[u8]) -> Result<(RoseAddress, station::Id), Error> {
 fn put_nsap(out: &mut Vec<u8>, code: u8, party: &Party) {
     let call = party.call.to_string();
     out.push(code);
-    out.push((call.len() + 10) as u8);
-    out.push(((call.len() + 9) * 2) as u8);
+    out.push(u8::try_from(call.len() + 10).expect("a facility fits its length byte"));
+    out.push(u8::try_from((call.len() + 9) * 2).expect("a facility fits its length byte"));
     out.extend(NSAP_PREFIX);
     out.extend(party.address.as_bytes());
     out.extend(call.as_bytes());

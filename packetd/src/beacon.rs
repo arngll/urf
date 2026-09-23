@@ -143,7 +143,8 @@ impl Beacons {
 /// so that two stations hearing one request answer apart, and the
 /// same station answers the same request at the same time.
 pub(crate) fn backoff(request: u16, ours: HamAddr) -> Duration {
-    let spread = u32::from(request ^ ours.chunks()[0]) % (MAX_BACKOFF.as_millis() as u32 + 1);
+    let spread = u32::from(request ^ ours.chunks()[0])
+        % (u32::try_from(MAX_BACKOFF.as_millis()).unwrap_or(u32::MAX) + 1);
     Duration::from_millis(u64::from(spread))
 }
 

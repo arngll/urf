@@ -105,7 +105,8 @@ impl Quality {
     /// Two thirds of this quality, and never less than 1: what a route
     /// is worth after the link it uses was lost.
     fn derated(self) -> Quality {
-        Self::new((u16::from(self.get()) * 2 / 3) as u8).unwrap_or(Self(NonZeroU8::MIN))
+        Self::new(u8::try_from(u16::from(self.get()) * 2 / 3).unwrap_or(u8::MAX))
+            .unwrap_or(Self(NonZeroU8::MIN))
     }
 }
 
@@ -446,7 +447,7 @@ pub fn inp3_quality(time: TargetTime, hops: u8) -> Option<Quality> {
     }
     let by_time = 254u16.saturating_sub(time.ticks() / 20);
     let by_hops = 254u16.saturating_sub(u16::from(hops));
-    Quality::new(by_time.min(by_hops) as u8)
+    Quality::new(u8::try_from(by_time.min(by_hops)).unwrap_or(u8::MAX))
 }
 
 /// The way to a node: which neighbor, and by which protocol's word.
@@ -988,7 +989,9 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             Some(other_end) if port.normalize => {
                 let scaled = u16::from(quality.get()) * u16::from(neighbor_quality.get())
                     / u16::from(other_end.get());
-                Quality::new(scaled.min(u16::from(neighbor_quality.get())) as u8)
+                Quality::new(
+                    u8::try_from(scaled.min(u16::from(neighbor_quality.get()))).unwrap_or(u8::MAX),
+                )
             }
             _ => Some(quality),
         }
@@ -1132,7 +1135,8 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// INP3 route through it moves with it (LinBPQ's UpdateTTforRoute).
     pub fn transport_changed(&mut self, via: Via<P>, change: i32) {
         if let Some(peer) = self.neighbors.get_mut(&via).and_then(|n| n.inp3.as_mut()) {
-            peer.transport = (i32::from(peer.transport) + change).clamp(1, 60_000) as u16;
+            peer.transport =
+                u16::try_from((i32::from(peer.transport) + change).clamp(1, 60_000)).unwrap_or(1);
         }
         self.move_routes_through(via, change);
     }
@@ -1150,7 +1154,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             {
                 let time = i32::from(r.time.ticks()) + change;
                 if time > 0 {
-                    r.time = TargetTime::new(time.min(60_000) as u16);
+                    r.time = TargetTime::new(u16::try_from(time.min(60_000)).unwrap_or(u16::MAX));
                     moved = true;
                 }
             }

@@ -123,18 +123,18 @@ impl JacobsonKarels {
     pub fn new(seed_srtt: Option<Duration>, max_rto: Duration) -> Self {
         match seed_srtt {
             Some(seed) => {
-                let srtt = seed.as_micros() as u64;
+                let srtt = u64::try_from(seed.as_micros()).unwrap_or(u64::MAX);
                 Self {
                     srtt_us: srtt,
                     rttvar_us: srtt / 2,
-                    max_rto_us: max_rto.as_micros() as u64,
+                    max_rto_us: u64::try_from(max_rto.as_micros()).unwrap_or(u64::MAX),
                     has_sample: true,
                 }
             }
             None => Self {
                 srtt_us: 0,
                 rttvar_us: 0,
-                max_rto_us: max_rto.as_micros() as u64,
+                max_rto_us: u64::try_from(max_rto.as_micros()).unwrap_or(u64::MAX),
                 has_sample: false,
             },
         }
@@ -142,7 +142,7 @@ impl JacobsonKarels {
 
     /// Update with a new RTT measurement (RFC 6298 algorithm).
     pub fn update(&mut self, sample: Duration) {
-        let r = sample.as_micros() as u64;
+        let r = u64::try_from(sample.as_micros()).unwrap_or(u64::MAX);
         if !self.has_sample {
             // First measurement: SRTT = R, RTTVAR = R/2.
             self.srtt_us = r;

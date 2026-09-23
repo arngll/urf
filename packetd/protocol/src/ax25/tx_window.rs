@@ -179,7 +179,7 @@ impl TransmitWindow {
     ) {
         let count = self.high.distance_from(nr) as usize;
         for k in 0..count {
-            let ns = nr.advance(k as u8);
+            let ns = nr.advance(u8::try_from(k).unwrap_or(u8::MAX));
             let slot = self.slot(ns);
             if let Some((pid, ref data)) = self.pending[slot] {
                 let iframe =

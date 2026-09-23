@@ -340,7 +340,7 @@ async fn receive_loop(
         let delay = wait_of(&mut backoff);
         warn!(
             modem,
-            delay_ms = delay.as_millis() as u64,
+            delay_ms = delay.as_millis(),
             "reconnecting receive stream"
         );
         tokio::time::sleep(delay).await;
@@ -409,7 +409,7 @@ async fn dcd_watch_loop(
         let delay = wait_of(&mut backoff);
         warn!(
             channel = %channel_name,
-            delay_ms = delay.as_millis() as u64,
+            delay_ms = delay.as_millis(),
             "reconnecting DCD watch stream"
         );
         tokio::time::sleep(delay).await;

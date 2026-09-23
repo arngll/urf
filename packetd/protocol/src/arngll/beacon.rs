@@ -211,7 +211,8 @@ impl Beacon {
             let delta = number.wrapping_sub(last);
             last = number;
             let (delta_nibble, delta_ext) = nibble(delta);
-            let (length_nibble, length_ext) = nibble(value.len() as u16);
+            let (length_nibble, length_ext) =
+                nibble(u16::try_from(value.len()).unwrap_or(u16::MAX));
             out.push((delta_nibble << 4) | length_nibble);
             out.extend(delta_ext);
             out.extend(length_ext);
@@ -318,10 +319,10 @@ impl MacCommand {
             Self::SignalReportRequest => vec![2],
             Self::SignalReportResponse(report) => vec![
                 3,
-                report.rssi as u8,
-                report.noise_floor as u8,
+                report.rssi.cast_unsigned(),
+                report.noise_floor.cast_unsigned(),
                 report.lqi,
-                report.tx_power as u8,
+                report.tx_power.cast_unsigned(),
             ],
             Self::Other { number, payload } => {
                 let mut out = vec![*number];
@@ -371,8 +372,8 @@ fn extended(nibble: u16, input: &mut Input<'_>) -> Result<u16, Error> {
 
 fn nibble(value: u16) -> (u8, Vec<u8>) {
     match value {
-        0..=12 => (value as u8, Vec::new()),
-        13..=268 => (13, vec![(value - 13) as u8]),
+        0..=12 => (u8::try_from(value).unwrap_or(u8::MAX), Vec::new()),
+        13..=268 => (13, vec![u8::try_from(value - 13).unwrap_or(u8::MAX)]),
         _ => (14, (value - 269).to_be_bytes().to_vec()),
     }
 }
@@ -381,7 +382,7 @@ fn nibble(value: u16) -> (u8, Vec<u8>) {
 fn uint(value: u16) -> Vec<u8> {
     match value {
         0 => Vec::new(),
-        1..=255 => vec![value as u8],
+        1..=255 => vec![u8::try_from(value).unwrap_or(u8::MAX)],
         _ => value.to_be_bytes().to_vec(),
     }
 }

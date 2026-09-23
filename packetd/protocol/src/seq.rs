@@ -81,7 +81,8 @@ impl<M: Modulo> Seq<M> {
     pub fn advance(self, n: u8) -> Self {
         let m = self.modulus.count();
         Self {
-            value: ((u16::from(self.value) + u16::from(n)) % m) as u8,
+            value: u8::try_from((u16::from(self.value) + u16::from(n)) % m)
+                .expect("less than the modulus"),
             modulus: self.modulus,
         }
     }
@@ -90,7 +91,8 @@ impl<M: Modulo> Seq<M> {
     pub fn distance_from(self, other: Self) -> u8 {
         debug_assert_eq!(self.modulus, other.modulus);
         let m = self.modulus.count();
-        ((u16::from(self.value) + m - u16::from(other.value)) % m) as u8
+        u8::try_from((u16::from(self.value) + m - u16::from(other.value)) % m)
+            .expect("less than the modulus")
     }
 
     /// Whether `self` (as N(R)) satisfies `va <= self <= vs` in
@@ -175,7 +177,7 @@ impl<M: Modulo, T> Unacknowledged<M, T> {
 
     /// How many pieces are out.
     pub fn outstanding(&self) -> u8 {
-        self.held.len() as u8
+        u8::try_from(self.held.len()).unwrap_or(u8::MAX)
     }
 
     /// Whether nothing is out.
@@ -221,7 +223,7 @@ impl<M: Modulo, T> Unacknowledged<M, T> {
         self.held
             .iter()
             .enumerate()
-            .map(move |(at, piece)| (va.advance(at as u8), piece))
+            .map(move |(at, piece)| (va.advance(u8::try_from(at).unwrap_or(u8::MAX)), piece))
     }
 
     /// The oldest piece out, with its number.

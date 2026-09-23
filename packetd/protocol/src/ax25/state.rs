@@ -1418,7 +1418,7 @@ impl Connected {
                         self.windows.tx.push(response_s(
                             ctx,
                             SupervisoryKind::Srej,
-                            old_high.advance(i as u8),
+                            old_high.advance(u8::try_from(i).unwrap_or(u8::MAX)),
                         ));
                     }
                 }
@@ -2198,7 +2198,7 @@ fn ask_xid(ctx: &LinkContext) -> Effects {
     // Timed by its own size rather than by a longest frame's: the
     // answer is an XID too, and what the link allows a peer for
     // answering is its response delay.
-    let octets = U_FRAME_OCTETS + frame.info.len() as u32;
+    let octets = U_FRAME_OCTETS + u32::try_from(frame.info.len()).unwrap_or(u32::MAX);
     let wait = ctx.timing.t1_for(octets, ctx.params.resp_delay);
     Effects {
         transmit: vec![frame],

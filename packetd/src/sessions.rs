@@ -1175,8 +1175,8 @@ impl Sessions for Service {
                         .iter()
                         .map(|p| self.switch.port_name(p))
                         .collect(),
-                    backlog: described.backlog.get() as u32,
-                    pending: e.calls.waiting() as u32,
+                    backlog: u32::try_from(described.backlog.get()).unwrap_or(u32::MAX),
+                    pending: u32::try_from(e.calls.waiting()).unwrap_or(u32::MAX),
                 })
             })
             .collect();

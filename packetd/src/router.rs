@@ -579,7 +579,7 @@ impl Router {
             software: SOFTWARE,
             flags: Flags {
                 inp: true,
-                max_rtt: Some(inp3.max_rtt.as_secs() as u32),
+                max_rtt: Some(u32::try_from(inp3.max_rtt.as_secs()).unwrap_or(u32::MAX)),
                 max_hops: Some(inp3.max_hops),
                 ip: None,
             },

@@ -37,7 +37,9 @@ pub fn free_ports<const N: usize>() -> [u16; N] {
     for port in &mut ports {
         let mut tried = 0;
         *port = loop {
-            let candidate = (FIRST + next.fetch_add(1, Ordering::Relaxed) % (AFTER - FIRST)) as u16;
+            let candidate =
+                u16::try_from(FIRST + next.fetch_add(1, Ordering::Relaxed) % (AFTER - FIRST))
+                    .unwrap_or(u16::MAX);
             let tcp = TcpListener::bind(("127.0.0.1", candidate));
             let udp = UdpSocket::bind(("127.0.0.1", candidate));
             if tcp.is_ok() && udp.is_ok() {

@@ -486,19 +486,23 @@ impl FrameInfo {
         let dst_len_code = if self.frame_type == FrameType::Ack {
             0
         } else {
-            (self.dst.len() / 2 - 1) as u8
+            u8::try_from(self.dst.len() / 2 - 1).expect("a HamAddr fits its length field")
         };
         let msb = FcfMsb::new()
             .with_version(self.version)
             .with_frame_type(self.frame_type.to_u8())
             .with_dst_len(dst_len_code)
-            .with_src_len((self.src.len() / 2 - 1) as u8);
+            .with_src_len(
+                u8::try_from(self.src.len() / 2 - 1).expect("a HamAddr fits its length field"),
+            );
         out.push(msb.into_bits());
 
         if self.frame_type != FrameType::Ack {
             let relay_len_code = self
                 .relay
-                .map(|(r, _)| (r.len() / 2 - 1) as u8)
+                .map(|(r, _)| {
+                    u8::try_from(r.len() / 2 - 1).expect("a HamAddr fits its length field")
+                })
                 .unwrap_or(0);
             let is_outbound = matches!(self.relay, Some((_, Direction::Outbound)));
             let lsb = FcfLsb::new()
