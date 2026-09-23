@@ -355,6 +355,15 @@ impl DidaditSession {
                         return;
                     }
                 };
+                let announced = self.info.as_ref().map_or(0, |info| info.file_size);
+                let end = u64::from(offset).saturating_add(data.len() as u64);
+                if end > announced {
+                    self.actions.push(Action::Error(format!(
+                        "DATA at {offset} for {} bytes is past the {announced} bytes announced",
+                        data.len()
+                    )));
+                    return;
+                }
                 <md5::Md5 as md5::Digest>::update(&mut self.md5_ctx, &data);
                 self.bytes_received += data.len() as u64;
                 self.actions.push(Action::DeliverData { offset: u64::from(offset), data });
@@ -595,6 +604,23 @@ mod tests {
         let actions = receiver.drain_actions();
         assert_eq!(receiver.state(), State::Failed);
         assert!(actions.iter().any(|a| matches!(a, Action::Error(_))));
+    }
+
+    #[test]
+    fn data_beyond_the_announced_size_is_refused_not_stored() {
+        let mut sender = DidaditSession::new_sender(test_info());
+        let mut receiver = DidaditSession::new_receiver();
+        run_to_transferring(&mut sender, &mut receiver);
+        receiver.drain_actions();
+
+        let wire = block::encode_data(4000, b"xx").encode();
+        receiver.receive_bytes(&framing::encode(&wire));
+        let actions = receiver.drain_actions();
+        assert!(!actions.iter().any(|a| matches!(a, Action::DeliverData { .. })), "{actions:?}");
+        assert!(
+            actions.iter().any(|a| matches!(a, Action::Error(e) if e == "DATA at 4000 for 2 bytes is past the 10 bytes announced")),
+            "{actions:?}"
+        );
     }
 
     // -- Error block --

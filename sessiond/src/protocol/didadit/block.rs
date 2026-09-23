@@ -288,8 +288,7 @@ pub(crate) fn decode_data(payload: &[u8]) -> Result<(u32, Vec<u8>), BlockError> 
     let offset = winnow::binary::le_u32::<_, ContextError>
         .parse_next(&mut input)
         .map_err(|_| BlockError::TooShort { need: 4, got: payload.len() })?;
-    let data: &[u8] = winnow::token::rest::<_, ContextError>.parse_next(&mut input).unwrap();
-    Ok((offset, data.to_vec()))
+    Ok((offset, input.to_vec()))
 }
 
 /// Build a REQ (retransmit request) block.
@@ -306,16 +305,12 @@ pub(crate) fn encode_req(entries: &[(u32, u32)]) -> Block {
 
 /// Parse a REQ block payload into (offset, length) pairs.
 pub(crate) fn decode_req(payload: &[u8]) -> Result<Vec<(u32, u32)>, BlockError> {
-    if !payload.len().is_multiple_of(8) {
-        return Err(BlockError::InvalidReqLength(payload.len()));
-    }
-    let mut input = payload;
-    let mut entries = Vec::with_capacity(payload.len() / 8);
-    while let Ok(offset) = winnow::binary::le_u32::<_, ContextError>.parse_next(&mut input) {
-        let length = winnow::binary::le_u32::<_, ContextError>.parse_next(&mut input).unwrap(); // Safe: we checked alignment above.
-        entries.push((offset, length));
-    }
-    Ok(entries)
+    winnow::combinator::repeat::<_, _, Vec<_>, ContextError, _>(
+        0..,
+        (winnow::binary::le_u32, winnow::binary::le_u32),
+    )
+    .parse(payload)
+    .map_err(|_| BlockError::InvalidReqLength(payload.len()))
 }
 
 /// Build a FIN block (sender signals all data sent).
