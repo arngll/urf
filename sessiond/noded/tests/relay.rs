@@ -70,7 +70,7 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
             from: "W1AW".into(),
             to: "K1ABC".into(),
             at_bbs: "N7LEM".into(),
-            bid: "1_W1AW".into(),
+            bid: usrv::types::message::Bid::new("1_W1AW"),
             size: body.len(),
         });
         let (lines, checksum) = proposal::encode_proposals(std::slice::from_ref(&proposal));

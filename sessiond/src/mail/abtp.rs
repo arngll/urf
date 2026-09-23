@@ -22,7 +22,8 @@ pub(crate) struct Envelope {
     pub from: String,
     pub to: String,
     pub at: String,
-    pub bid: String,
+    #[serde(with = "message::bid_or_blank")]
+    pub bid: Option<message::Bid>,
     pub subject: String,
     pub msg_type: message::Type,
 }
@@ -148,7 +149,7 @@ pub(crate) mod outbound {
             let transfer = Transfer {
                 transfer_type: TransferType::Mail,
                 direction: Direction::Push,
-                filename: entry.proposal.bid.clone(),
+                filename: entry.proposal.bid.as_ref().map_or_else(String::new, ToString::to_string),
                 total_size: payload.len() as u64,
                 crc32,
                 compressed: false,
@@ -344,7 +345,7 @@ mod tests {
                 from: "N7LEM".into(),
                 to: "VK2DOT".into(),
                 at_bbs: "NOAM".into(),
-                bid: bid.into(),
+                bid: crate::types::message::Bid::new(bid),
                 size: body.len(),
             },
             msg_id: message::Id(id),
@@ -359,7 +360,7 @@ mod tests {
             from: "N7LEM".into(),
             to: "VK2DOT".into(),
             at: "NOAM".into(),
-            bid: "12345_N7LEM".into(),
+            bid: crate::types::message::Bid::new("12345_N7LEM"),
             subject: "Test message".into(),
             msg_type: message::Type::Personal,
         }
@@ -465,7 +466,7 @@ mod tests {
         assert_eq!(sends(&first).len(), 2, "INIT and one data frame: {first:?}");
         let (kept, back) = receive(&mut inbound, &sends(&first), Ok(()));
         assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].0.bid, "1_N7LEM");
+        assert_eq!(kept[0].0.bid.as_deref(), Some("1_N7LEM"));
         assert_eq!(kept[0].1, b"first");
 
         let second = reply(&mut outbound, &back);

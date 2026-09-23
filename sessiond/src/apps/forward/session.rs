@@ -497,7 +497,7 @@ mod tests {
                     }
                     ForwardCommand::ReceiveMessage { delivery, reply } => {
                         let _ = reply.send(Ok(message::Id(2)));
-                        bids.push(delivery.bid);
+                        bids.push(delivery.bid.map_or_else(String::new, |bid| bid.to_string()));
                     }
                     ForwardCommand::TxQueue { reply, .. } => {
                         let _ = reply.send(Ok(Vec::new()));
@@ -677,7 +677,7 @@ mod tests {
                 from: "N7LEM".into(),
                 to: to.into(),
                 at_bbs: at_bbs.into(),
-                bid: format!("{msg_id}_N7LEM"),
+                bid: crate::types::message::Bid::new(&format!("{msg_id}_N7LEM")),
                 size,
             },
             msg_id: message::Id(msg_id),

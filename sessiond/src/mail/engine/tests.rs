@@ -41,7 +41,7 @@ fn delivery(
         from: from.into(),
         to: to.into(),
         at_bbs: at_bbs.into(),
-        bid: bid.into(),
+        bid: crate::types::message::Bid::new(bid),
         subject: subject.into(),
         body: bytes::Bytes::copy_from_slice(body),
         attachments: Vec::new(),
@@ -341,7 +341,7 @@ fn receive_message_creates_in_store() {
     let hdr = store.get_header(id).unwrap().unwrap();
     assert_eq!(hdr.from, "VK2DOT");
     assert_eq!(hdr.to, "N7LEM");
-    assert_eq!(hdr.bid, "BID123");
+    assert_eq!(hdr.bid.as_deref(), Some("BID123"));
     assert!(store.has_bid("BID123").unwrap());
 }
 
@@ -364,7 +364,7 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
             from: "VK2DOT".into(),
             to: "WX".into(),
             at_bbs: "WW".into(),
-            bid: bid.into(),
+            bid: crate::types::message::Bid::new(bid),
             size: 4,
         })
     };
@@ -387,7 +387,7 @@ fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
             from: "VK2DOT".into(),
             to: "WX".into(),
             at_bbs: "WW".into(),
-            bid: bid.into(),
+            bid: crate::types::message::Bid::new(bid),
             size: 4,
         })
     };
@@ -635,7 +635,7 @@ fn run_housekeeping_expires_bids() {
 
     // Manually insert old BIDs
     let mut hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
-    hdr.bid = "OLD_BID".into();
+    hdr.bid = crate::types::message::Bid::new("OLD_BID");
     hdr.created = ts(1000);
     store.create_message(hdr, "old").unwrap();
 
@@ -725,7 +725,7 @@ fn auto_generate_bid() {
         from: "N7LEM".into(),
         to: "VK2DOT".into(),
         at: String::new(),
-        bid: String::new(), // No BID
+        bid: None,
         subject: "Test".into(),
         body_length: 5,
         created: Timestamp::UNIX_EPOCH,
@@ -739,7 +739,7 @@ fn auto_generate_bid() {
     let w1aw = id("W1AW");
     let queue = engine.build_tx_queue(&w1aw, &store).unwrap();
     assert_eq!(queue.len(), 1);
-    assert_eq!(queue[0].proposal.bid, "1_N7LEM");
+    assert_eq!(queue[0].proposal.bid.as_deref(), Some("1_N7LEM"));
 }
 
 // --- Forward display command tests ---
@@ -778,7 +778,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
             from: from.to_owned(),
             to: "ALL".to_owned(),
             at_bbs: "NOAM".to_owned(),
-            bid: String::new(),
+            bid: None,
             size,
         })
     };

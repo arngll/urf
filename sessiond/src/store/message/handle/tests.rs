@@ -28,7 +28,7 @@ fn new_message_all_attrs_false() {
 fn a_second_message_with_the_same_bid_is_refused_and_nothing_is_written() {
     let store = test_store();
     let mut header = make_header("WX", message::Type::Bulletin);
-    header.bid = "1_N7LEM".into();
+    header.bid = crate::types::message::Bid::new("1_N7LEM");
     let first = store.create_message(header.clone(), "first").unwrap();
 
     let err = store.create_message(header, "second").unwrap_err();
@@ -37,7 +37,7 @@ fn a_second_message_with_the_same_bid_is_refused_and_nothing_is_written() {
     assert!(matches!(err, StoreError::DuplicateBid(bid) if bid == "1_N7LEM"));
     assert_eq!(store.message_count().unwrap(), 1);
     let mut again = make_header("WX", message::Type::Bulletin);
-    again.bid = "2_N7LEM".into();
+    again.bid = crate::types::message::Bid::new("2_N7LEM");
     assert_eq!(store.create_message(again, "third").unwrap(), message::Id(first.0 + 1));
 }
 

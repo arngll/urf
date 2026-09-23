@@ -228,7 +228,7 @@ mod tests {
                 from: "N7LEM".into(),
                 to: "VK2DOT".into(),
                 at_bbs: "VK2DOT".into(),
-                bid: format!("{n}_N7LEM"),
+                bid: crate::types::message::Bid::new(&format!("{n}_N7LEM")),
                 size: body.len(),
             },
             msg_id: message::Id(n),

@@ -434,7 +434,7 @@ impl Bbs {
             from: self.operator.to_string(),
             to: to.to_string(),
             at: at.to_string(),
-            bid: bid.to_string(),
+            bid: message::Bid::new(bid),
             subject: subject.to_string(),
             body_length: body.len(),
             created: now,

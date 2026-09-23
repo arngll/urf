@@ -166,7 +166,7 @@ async fn handle_msg_list(
             wanted.is_empty()
                 || h.from.to_uppercase().contains(&wanted)
                 || h.to.to_uppercase().contains(&wanted)
-                || h.bid.to_uppercase().contains(&wanted)
+                || h.bid.as_ref().is_some_and(|bid| bid.to_uppercase().contains(&wanted))
                 || h.subject.to_uppercase().contains(&wanted)
         })
         .collect();
@@ -210,7 +210,7 @@ fn msg_detail(state: &HttpState, msg_id: message::Id) -> Result<pages::MsgDetail
         from: header.from,
         to: header.to,
         at: header.at,
-        bid: header.bid,
+        bid: header.bid.as_ref().map_or_else(String::new, ToString::to_string),
         subject: header.subject,
         size: header.body_length,
         created: crate::types::time::shown(header.created),

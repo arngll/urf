@@ -21,6 +21,7 @@
 //! ([`Checksum`]).
 
 use crate::types::message;
+use crate::types::message::Bid;
 use winnow::ascii::{digit0, multispace0};
 use winnow::combinator::{alt, opt, preceded, repeat, terminated};
 use winnow::error::ContextError;
@@ -33,14 +34,14 @@ use winnow::token::{one_of, take_while};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Proposal {
     Message(Message),
-    Encapsulated { bid: String, size: usize, compressed_size: usize },
+    Encapsulated { bid: Option<Bid>, size: usize, compressed_size: usize },
 }
 
 impl Proposal {
-    pub(crate) fn bid(&self) -> &str {
+    pub(crate) fn bid(&self) -> Option<&Bid> {
         match self {
-            Self::Message(message) => &message.bid,
-            Self::Encapsulated { bid, .. } => bid,
+            Self::Message(message) => message.bid.as_ref(),
+            Self::Encapsulated { bid, .. } => bid.as_ref(),
         }
     }
 }
@@ -58,7 +59,7 @@ pub struct Message {
     /// Destination BBS hierarchical address (e.g. `NOAM`).
     pub at_bbs: String,
     /// Bulletin ID for duplicate detection.
-    pub bid: String,
+    pub bid: Option<Bid>,
     /// Uncompressed message body size in bytes.
     pub size: usize,
 }
@@ -230,7 +231,7 @@ fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, Proposal
         from: from.to_owned(),
         at_bbs: at_bbs.to_owned(),
         to: to.to_owned(),
-        bid: bid.to_owned(),
+        bid: Bid::new(bid),
         size,
     }))
 }
@@ -245,7 +246,7 @@ fn encapsulated_proposal(input: &mut &str) -> Result<Proposal, ProposalError> {
         )));
     }
     Ok(Proposal::Encapsulated {
-        bid: bid.to_owned(),
+        bid: Bid::new(bid),
         size: size(size_text, "uncompressed_size")?,
         compressed_size: size(compressed_text, "compressed_size")?,
     })
@@ -258,7 +259,7 @@ fn encapsulated_proposal(input: &mut &str) -> Result<Proposal, ProposalError> {
 pub(crate) fn encode_proposal_line(p: &Proposal) -> String {
     match p {
         Proposal::Encapsulated { bid, size, compressed_size } => {
-            encode_fc_proposal(bid, *size, *compressed_size)
+            encode_fc_proposal(bid.as_deref().unwrap_or(""), *size, *compressed_size)
         }
         Proposal::Message(m) => format!(
             "{} {} {} {} {} {} {}",
@@ -267,7 +268,7 @@ pub(crate) fn encode_proposal_line(p: &Proposal) -> String {
             m.from,
             m.at_bbs,
             m.to,
-            m.bid,
+            m.bid.as_ref().map_or("", Bid::as_str),
             m.size,
         ),
     }
@@ -352,7 +353,7 @@ mod tests {
             from: from.into(),
             to: to.into(),
             at_bbs: at_bbs.into(),
-            bid: bid.into(),
+            bid: crate::types::message::Bid::new(bid),
             size,
         })
     }
@@ -410,11 +411,14 @@ mod tests {
 
     #[test]
     fn an_fc_proposal_names_only_its_bid_and_sizes() {
-        let p =
-            Proposal::Encapsulated { bid: "12345_N7LEM".into(), size: 5000, compressed_size: 1234 };
+        let p = Proposal::Encapsulated {
+            bid: crate::types::message::Bid::new("12345_N7LEM"),
+            size: 5000,
+            compressed_size: 1234,
+        };
         assert_eq!(encode_proposal_line(&p), "FC EM 12345_N7LEM 5000 1234 0");
         assert_eq!(parse_proposal_line("FC EM 12345_N7LEM 5000 1234 0").unwrap(), p);
-        assert_eq!(p.bid(), "12345_N7LEM");
+        assert_eq!(p.bid().map(crate::types::message::Bid::as_str), Some("12345_N7LEM"));
         assert_eq!(encode_fc_proposal("BID_W1AW", 2000, 800), "FC EM BID_W1AW 2000 800 0");
     }
 
@@ -422,7 +426,11 @@ mod tests {
     fn a_batch_is_its_lines_and_their_checksum() {
         let proposals = vec![
             named(Kind::Binary, message::Type::Personal, "F6FBB", "NOAM", "N7LEM", "BID1", 100),
-            Proposal::Encapsulated { bid: "BID2".into(), size: 2000, compressed_size: 800 },
+            Proposal::Encapsulated {
+                bid: crate::types::message::Bid::new("BID2"),
+                size: 2000,
+                compressed_size: 800,
+            },
             named(Kind::Ascii, message::Type::Bulletin, "W1AW", "AMPR", "ARRL", "BID3", 200),
         ];
         let (lines, trailer) = encode_proposals(&proposals);

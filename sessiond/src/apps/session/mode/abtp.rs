@@ -174,7 +174,7 @@ impl AbtpMode {
         envelope: &crate::mail::abtp::Envelope,
         body: Vec<u8>,
     ) -> Result<(), ForwardError> {
-        let bid = envelope.bid.clone();
+        let bid = envelope.bid.as_ref().map_or_else(String::new, ToString::to_string);
         match self.mail.forward.receive_message(envelope.delivery(body.into())).await {
             Ok(msg_id) => {
                 info!(

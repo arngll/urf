@@ -73,11 +73,11 @@ impl DidaditMode {
                     from: operator.clone(),
                     to: operator,
                     at_bbs: String::new(),
-                    bid: format!(
+                    bid: crate::types::message::Bid::new(&format!(
                         "{}_DIDADIT_{}",
                         state.node_id(),
                         jiff::Timestamp::now().as_millisecond()
-                    ),
+                    )),
                     subject: filename.clone(),
                     body: bytes::Bytes::from(received),
                     attachments: Vec::new(),

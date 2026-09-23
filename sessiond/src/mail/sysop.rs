@@ -48,7 +48,7 @@ pub(crate) fn from_system(
         from: SYSTEM.into(),
         to,
         at: String::new(),
-        bid: String::new(),
+        bid: None,
         subject,
         body_length: body.len(),
         created: now,

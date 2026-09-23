@@ -444,7 +444,7 @@ async fn reading_someone_elses_message_is_refused_in_words() {
         from: "W1AW".into(),
         to: "K1ABC".into(),
         at: String::new(),
-        bid: String::new(),
+        bid: None,
         subject: "Theirs".into(),
         body_length: 6,
         created: jiff::Timestamp::UNIX_EPOCH,

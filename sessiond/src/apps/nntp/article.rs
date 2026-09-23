@@ -72,7 +72,7 @@ mod tests {
             from: "N7LEM".into(),
             to: category.into(),
             at: String::new(),
-            bid: String::new(),
+            bid: None,
             subject: "Weather Report".into(),
             body_length: 120,
             created: jiff::Timestamp::from_second(1_700_000_000).unwrap(),

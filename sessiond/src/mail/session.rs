@@ -90,7 +90,7 @@ impl TxEntry {
     /// when the message has none.
     fn title(&self) -> &str {
         if self.subject.is_empty() {
-            return &self.proposal.bid;
+            return self.proposal.bid.as_deref().unwrap_or("");
         }
         let mut end = self.subject.len().min(transfer::MAX_TITLE_LEN);
         while !self.subject.is_char_boundary(end) {
@@ -586,7 +586,7 @@ fn sender_for(entry: &Proposed) -> DidaditSession {
     let md5_hex = format!("{digest:x}");
 
     let info = InfoFields {
-        filename: entry.proposal.bid().to_owned(),
+        filename: entry.proposal.bid().map_or_else(String::new, ToString::to_string),
         file_size: body.len() as u64,
         file_md5: md5_hex,
         file_date: u64::try_from(entry.created.as_second()).ok(),
@@ -787,12 +787,17 @@ impl ReceivingDidadit {
                             to: prop.to.clone(),
                             at_bbs: prop.at_bbs.clone(),
                             bid: prop.bid.clone(),
-                            subject: prop.bid.clone(),
+                            subject: prop
+                                .bid
+                                .as_ref()
+                                .map_or_else(String::new, ToString::to_string),
                             body: bytes::Bytes::from(std::mem::take(body)),
                             attachments: Vec::new(),
                         }),
                         Proposal::Encapsulated { bid, .. } => {
-                            FwdAction::Error(Error::EncapsulatedOverDidadit(bid.clone()))
+                            FwdAction::Error(Error::EncapsulatedOverDidadit(
+                                bid.as_ref().map_or_else(String::new, ToString::to_string),
+                            ))
                         }
                     });
                 }
@@ -878,7 +883,7 @@ const BATCH: usize = 5;
 fn propose(transfer: Transfer, mut tx_queue: Queue) -> (Vec<FwdAction>, Transition) {
     let mut batch = Vec::new();
     for entry in tx_queue.next_batch() {
-        let bid = entry.proposal.bid.clone();
+        let bid = entry.proposal.bid.as_ref().map_or_else(String::new, ToString::to_string);
         match transfer.propose(entry) {
             Ok(proposed) => batch.push(proposed),
             Err(reason) => {

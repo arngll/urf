@@ -53,6 +53,53 @@ impl std::str::FromStr for Id {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Bid(String);
+
+impl Bid {
+    pub fn new(text: &str) -> Option<Self> {
+        let text = text.trim();
+        (!text.is_empty() && !text.contains(char::is_whitespace)).then(|| Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for Bid {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for Bid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+pub mod bid_or_blank {
+    use super::Bid;
+
+    pub fn serialize<S: serde::Serializer>(
+        bid: &Option<Bid>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(bid.as_ref().map_or("", Bid::as_str))
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Bid>, D::Error> {
+        let text: String = serde::Deserialize::deserialize(deserializer)?;
+        Ok(Bid::new(&text))
+    }
+}
+
 /// Message type: Personal, Bulletin, or Traffic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Type {
@@ -193,7 +240,8 @@ pub(crate) struct Header {
     /// Destination BBS (hierarchical, e.g. "NOAM").
     pub at: String,
     /// Bulletin ID for dup detection (empty for personal).
-    pub bid: String,
+    #[serde(with = "bid_or_blank")]
+    pub bid: Option<Bid>,
     pub subject: String,
     pub body_length: usize,
     /// When the message was created.
@@ -380,7 +428,7 @@ mod tests {
             from: from.into(),
             to: to.into(),
             at: String::new(),
-            bid: String::new(),
+            bid: None,
             subject: String::new(),
             body_length: 0,
             created: Timestamp::UNIX_EPOCH,
@@ -511,7 +559,7 @@ mod tests {
             from: "N7LEM".into(),
             to: "VK2DOT".into(),
             at: String::new(),
-            bid: String::new(),
+            bid: None,
             subject: "Hello".into(),
             body_length: 12,
             created: ts(1_700_000_000),
@@ -538,7 +586,7 @@ mod tests {
             from: "A".into(),
             to: "B".into(),
             at: String::new(),
-            bid: String::new(),
+            bid: None,
             subject: String::new(),
             body_length: 0,
             created: Timestamp::UNIX_EPOCH,
@@ -576,7 +624,7 @@ mod tests {
             from: "N7LEM".into(),
             to: "VK2DOT".into(),
             at: String::new(),
-            bid: String::new(),
+            bid: None,
             subject: "With files".into(),
             body_length: 50,
             created: ts(1_700_000_000),
@@ -605,7 +653,7 @@ mod tests {
             from: "A".into(),
             to: "B".into(),
             at: String::new(),
-            bid: String::new(),
+            bid: None,
             subject: String::new(),
             body_length: 0,
             created: Timestamp::UNIX_EPOCH,
@@ -642,7 +690,7 @@ mod tests {
             from: "A".into(),
             to: "B".into(),
             at: String::new(),
-            bid: String::new(),
+            bid: None,
             subject: String::new(),
             body_length: 0,
             created: Timestamp::UNIX_EPOCH,
@@ -697,5 +745,13 @@ mod selection_tests {
         assert_eq!(header.msg_type, Type::Personal);
         assert_eq!(header.created, Timestamp::UNIX_EPOCH);
         assert_eq!(header, Header { id: Id(0), ..Default::default() });
+    }
+    #[test]
+    fn a_bid_is_the_partners_word_trimmed_or_nothing() {
+        assert_eq!(Bid::new(" 12345_N7LEM ").as_deref(), Some("12345_N7LEM"));
+        assert_eq!(Bid::new(""), None);
+        assert_eq!(Bid::new("   "), None);
+        assert_eq!(Bid::new("12 345"), None);
+        assert_eq!(Bid::new("12345_N7LEM").unwrap().to_string(), "12345_N7LEM");
     }
 }

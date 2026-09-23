@@ -35,7 +35,7 @@ pub(crate) struct Delivery {
     pub from: String,
     pub to: String,
     pub at_bbs: String,
-    pub bid: String,
+    pub bid: Option<message::Bid>,
     pub subject: String,
     pub body: Bytes,
     pub attachments: Vec<Attachment>,

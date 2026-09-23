@@ -303,7 +303,7 @@ mod tests {
             from: from.into(),
             to: to.into(),
             at: at.into(),
-            bid: String::new(),
+            bid: None,
             subject: "Test".into(),
             body_length: 10,
             created: Timestamp::UNIX_EPOCH,

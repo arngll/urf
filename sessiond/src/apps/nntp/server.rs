@@ -225,7 +225,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             from,
             to: category,
             at_bbs: String::new(),
-            bid: bid(self.node_id, jiff::Timestamp::now()),
+            bid: Some(bid(self.node_id, jiff::Timestamp::now())),
             subject,
             body: bytes::Bytes::from(body),
             attachments: Vec::new(),
@@ -290,8 +290,9 @@ where
     Ok(())
 }
 
-fn bid(node: &station::Id, at: jiff::Timestamp) -> String {
-    format!("{node}_NNTP_{}", at.as_millisecond())
+fn bid(node: &station::Id, at: jiff::Timestamp) -> message::Bid {
+    message::Bid::new(&format!("{node}_NNTP_{}", at.as_millisecond()))
+        .expect("a BID the node makes has no spaces")
 }
 
 #[cfg(test)]
@@ -302,7 +303,7 @@ mod tests {
     fn a_posted_bulletins_bid_names_the_station_and_the_millisecond() {
         let node = station::Id::parse("N7LEM").unwrap();
         assert_eq!(
-            bid(&node, jiff::Timestamp::constant(1_700_000_000, 500_000_000)),
+            bid(&node, jiff::Timestamp::constant(1_700_000_000, 500_000_000)).as_str(),
             "N7LEM_NNTP_1700000000500"
         );
     }

@@ -203,11 +203,10 @@ impl ForwardEngine {
                 from: header.from.clone(),
                 to: header.to.clone(),
                 at_bbs: if header.at.is_empty() { remote.to_string() } else { header.at.clone() },
-                bid: if header.bid.is_empty() {
-                    format!("{}_{}", msg_id, header.from)
-                } else {
-                    header.bid.clone()
-                },
+                bid: header
+                    .bid
+                    .clone()
+                    .or_else(|| message::Bid::new(&format!("{}_{}", msg_id, header.from))),
                 size: body.len(),
             };
 
@@ -241,7 +240,7 @@ impl ForwardEngine {
                             from: &m.from,
                             to: &m.to,
                             at: &m.at_bbs,
-                            bid: &m.bid,
+                            bid: m.bid.as_deref().unwrap_or(""),
                             subject: "",
                             body: "",
                             length: m.size,
@@ -252,14 +251,14 @@ impl ForwardEngine {
                 if would_throw_away {
                     return Disposition::Reject;
                 }
-                if prop.bid().is_empty() {
+                let Some(bid) = prop.bid() else {
                     return Disposition::Accept;
-                }
-                match store.has_bid(prop.bid()) {
+                };
+                match store.has_bid(bid) {
                     Ok(true) => Disposition::Reject,
                     Ok(false) => Disposition::Accept,
                     Err(e) => {
-                        log::warn!("BID check failed for {}: {e}; deferring", prop.bid());
+                        log::warn!("BID check failed for {bid}: {e}; deferring");
                         Disposition::Defer
                     }
                 }
@@ -282,7 +281,7 @@ impl ForwardEngine {
             from: &from,
             to: &to,
             at: &at_bbs,
-            bid: &bid,
+            bid: bid.as_deref().unwrap_or(""),
             subject: &subject,
             body: &body_text,
             length: body.len(),

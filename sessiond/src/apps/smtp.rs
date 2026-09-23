@@ -442,7 +442,7 @@ where
                         from: from.clone(),
                         to: recipient.clone(),
                         at_bbs: String::new(),
-                        bid,
+                        bid: Some(bid),
                         subject: subject.clone(),
                         body: body.clone(),
                         attachments: Vec::new(),
@@ -481,8 +481,9 @@ where
     Ok(())
 }
 
-fn bid(node: &station::Id, at: jiff::Timestamp, idx: usize) -> String {
-    format!("{node}_SMTP_{}_{idx}", at.as_millisecond())
+fn bid(node: &station::Id, at: jiff::Timestamp, idx: usize) -> message::Bid {
+    message::Bid::new(&format!("{node}_SMTP_{}_{idx}", at.as_millisecond()))
+        .expect("a BID the node makes has no spaces")
 }
 
 #[cfg(test)]
@@ -494,7 +495,7 @@ mod tests {
     fn a_received_messages_bid_names_the_station_the_millisecond_and_the_recipient() {
         let node = station::Id::parse("N7LEM").unwrap();
         assert_eq!(
-            bid(&node, jiff::Timestamp::constant(1_700_000_000, 500_000_000), 2),
+            bid(&node, jiff::Timestamp::constant(1_700_000_000, 500_000_000), 2).as_str(),
             "N7LEM_SMTP_1700000000500_2"
         );
     }

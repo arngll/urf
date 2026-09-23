@@ -46,7 +46,7 @@ impl Bodies {
             }
             Self::B2 => {
                 let em = b2::Em {
-                    mid: proposal.bid.clone(),
+                    mid: proposal.bid.as_ref().map_or_else(String::new, ToString::to_string),
                     date: b2_date(created),
                     msg_type: proposal.msg_type,
                     from: proposal.from.clone(),
@@ -83,7 +83,7 @@ impl Bodies {
                     from: em.from,
                     to: em.to,
                     at_bbs: String::new(),
-                    bid: em.mid,
+                    bid: crate::types::message::Bid::new(&em.mid),
                     subject: em.subject,
                     body: Bytes::from(em.body),
                     attachments: em

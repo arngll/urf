@@ -21,7 +21,7 @@ fn their_proposal(bid: &str, size: usize) -> Vec<String> {
         from: "VK2DOT".into(),
         to: "N7LEM".into(),
         at_bbs: "NOAM".into(),
-        bid: bid.into(),
+        bid: crate::types::message::Bid::new(bid),
         size,
     });
     let (lines, trailer) = proposal::encode_proposals(&[proposal]);
@@ -94,7 +94,7 @@ fn make_tx_entry(msg_id: message::Id, to: &str, bid: &str, body: &[u8]) -> TxEnt
             from: "N7LEM".into(),
             to: to.into(),
             at_bbs: "NOAM".into(),
-            bid: bid.into(),
+            bid: crate::types::message::Bid::new(bid),
             size: body.len(),
         },
         msg_id,
@@ -333,7 +333,7 @@ fn the_last_reverse_body_hands_the_turn_back_with_ff() {
                 from: "VK2DOT".into(),
                 to: "N7LEM".into(),
                 at_bbs: "NOAM".into(),
-                bid: "BID456".into(),
+                bid: crate::types::message::Bid::new("BID456"),
                 subject: "BID456".into(),
                 body: bytes::Bytes::from_static(b"Hello world"),
                 attachments: vec![],
@@ -409,7 +409,7 @@ fn b2_fc_proposal_has_compressed_size() {
             assert!(matches!(
                 &af.batch[0].proposal,
                 Proposal::Encapsulated { bid, compressed_size, .. }
-                    if bid == "BID1" && *compressed_size == af.batch[0].wire.len()
+                    if bid.as_deref() == Some("BID1") && *compressed_size == af.batch[0].wire.len()
             ));
         }
         _ => panic!("expected AwaitingFs"),
@@ -448,7 +448,7 @@ fn b2_receive_fc_proposal() {
             assert_eq!(
                 rp.rx_proposals[0],
                 Proposal::Encapsulated {
-                    bid: "BID_REMOTE".into(),
+                    bid: crate::types::message::Bid::new("BID_REMOTE"),
                     size: 5000,
                     compressed_size: 1234
                 }
@@ -495,7 +495,7 @@ fn b2_receive_decompress_and_extract() {
             assert_eq!(*msg_type, message::Type::Personal);
             assert_eq!(from, "W1AW");
             assert_eq!(to, "N7LEM");
-            assert_eq!(bid, "BID_RX");
+            assert_eq!(bid.as_deref(), Some("BID_RX"));
             assert_eq!(subject, "Test B2 Message");
             assert_eq!(body, "Hello");
         }
@@ -533,7 +533,7 @@ fn a_received_body_is_the_proposals_message_with_the_title_as_its_subject() {
             from: "VK2DOT".into(),
             to: "N7LEM".into(),
             at_bbs: "NOAM".into(),
-            bid: "BID456".into(),
+            bid: crate::types::message::Bid::new("BID456"),
             subject: "Fifth try".into(),
             body: bytes::Bytes::from_static(b"plain body"),
             attachments: Vec::new(),
@@ -558,7 +558,7 @@ fn stored(bid: &str, subject: &str, body: &[u8]) -> FwdAction {
         from: "VK2DOT".into(),
         to: "N7LEM".into(),
         at_bbs: "NOAM".into(),
-        bid: bid.into(),
+        bid: crate::types::message::Bid::new(bid),
         subject: subject.into(),
         body: bytes::Bytes::copy_from_slice(body),
         attachments: Vec::new(),
@@ -621,8 +621,12 @@ fn the_partners_proposals_are_decided_by_the_shell() {
     assert!(actions.is_empty());
     let deciding = expect_decide(next);
     assert_eq!(
-        deciding.proposals().iter().map(Proposal::bid).collect::<Vec<_>>(),
-        ["BID1", "BID2"]
+        deciding
+            .proposals()
+            .iter()
+            .map(|p| p.bid().map(crate::types::message::Bid::as_str))
+            .collect::<Vec<_>>(),
+        [Some("BID1"), Some("BID2")]
     );
 
     let (actions, next) = deciding.decide(vec![Disposition::Reject, Disposition::Accept]);
@@ -1273,7 +1277,10 @@ fn didadit_receive_small_message() {
                     let (fwd, outcome) = bp.process_data(&mut d.clone());
                     for fa in &fwd {
                         if let FwdAction::StoreMessage(delivery) = fa {
-                            stored.push((delivery.bid.clone(), delivery.body.to_vec()));
+                            stored.push((
+                                delivery.bid.as_ref().map_or_else(String::new, ToString::to_string),
+                                delivery.body.to_vec(),
+                            ));
                         }
                     }
                     let reply = collect_sends(&fwd);
@@ -1400,7 +1407,10 @@ fn didadit_end_to_end_send_receive() {
         pending_for_rx.clear();
         for a in &fwd {
             if let FwdAction::StoreMessage(delivery) = a {
-                stored.push((delivery.bid.clone(), delivery.body.to_vec()));
+                stored.push((
+                    delivery.bid.as_ref().map_or_else(String::new, ToString::to_string),
+                    delivery.body.to_vec(),
+                ));
             }
         }
         let reply_bytes = collect_sends(&fwd);

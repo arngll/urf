@@ -441,7 +441,7 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
         from: row.get("from_call")?,
         to: row.get("to_call")?,
         at: row.get("at_bbs")?,
-        bid: row.get("bid")?,
+        bid: message::Bid::new(&row.get::<_, String>("bid")?),
         subject: row.get("subject")?,
         body_length,
         created: parse_db_timestamp(&created_str)?,
@@ -503,16 +503,16 @@ fn do_create_message(
 ) -> Result<message::Id, StoreError> {
     let tx = conn.unchecked_transaction()?;
 
-    if !header.bid.is_empty() {
+    if let Some(bid) = &header.bid {
         tx.execute(
             "INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)",
-            params![header.bid, header.created.to_string()],
+            params![bid.as_str(), header.created.to_string()],
         )
         .map_err(|e| match e {
             rusqlite::Error::SqliteFailure(f, _)
                 if f.code == rusqlite::ErrorCode::ConstraintViolation =>
             {
-                StoreError::DuplicateBid(header.bid.clone())
+                StoreError::DuplicateBid(bid.to_string())
             }
             e => StoreError::Database(e),
         })?;
@@ -537,7 +537,7 @@ fn do_create_message(
             header.from,
             header.to,
             header.at,
-            header.bid,
+            header.bid.as_ref().map_or("", message::Bid::as_str),
             header.subject,
             param_usize(body.len()),
             header.created.to_string(),

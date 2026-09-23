@@ -568,7 +568,7 @@ mod tests {
             from: from.into(),
             to: to.into(),
             at: String::new(),
-            bid: String::new(),
+            bid: None,
             subject: "x".into(),
             body_length: 0,
             created: jiff::Timestamp::UNIX_EPOCH,

@@ -81,7 +81,7 @@ fn seed_message(
         from: from.to_string(),
         to: to.to_string(),
         at: at.to_string(),
-        bid: String::new(),
+        bid: None,
         subject: subject.to_string(),
         body_length: body.len(),
         created: Timestamp::now(),

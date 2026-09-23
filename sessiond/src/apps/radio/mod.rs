@@ -126,7 +126,7 @@ mod tests {
                         got.push((
                             delivery.from,
                             delivery.to,
-                            delivery.bid,
+                            delivery.bid.map_or_else(String::new, |bid| bid.to_string()),
                             delivery.body.to_vec(),
                         ));
                     }
@@ -216,7 +216,7 @@ mod tests {
                 from: "N7LEM".into(),
                 to: "VK2DOT".into(),
                 at_bbs: "VK2DOT".into(),
-                bid: "1_N7LEM".into(),
+                bid: crate::types::message::Bid::new("1_N7LEM"),
                 size: 5,
             },
             msg_id: message::Id(1),
