@@ -28,7 +28,7 @@ use std::sync::Arc;
 use crate::core::services::forward::{FORWARD_CMD_CAPACITY, ForwardCommand, ForwardHandle};
 use crate::core::transport::{Connector, Endpoint};
 use crate::mail::fbb::sid::Offer;
-use crate::mail::{ForwardEngine, HousekeepingConfig};
+use crate::mail::{Delivery, ForwardEngine, HousekeepingConfig, Rejection};
 use crate::store::{hadr, message as message_store, profile, wp};
 use crate::types::config::{AutofwdConfig, ForwardVia};
 use crate::types::{message, station};
@@ -163,18 +163,7 @@ impl ForwardTask {
     fn process(&mut self, cmd: ForwardCommand) {
         match cmd {
             ForwardCommand::ReceiveMessage { delivery, reply } => {
-                let wp_lookup = self
-                    .wp_enabled
-                    .then(|| (delivery.from.clone(), delivery.to.clone(), delivery.body.clone()));
-                let now = Timestamp::now();
-                let result = self.engine.receive_message(delivery, &self.messages, now);
-                if let Ok(msg_id) = &result {
-                    if let Some((from, to, body)) = wp_lookup {
-                        update_wp_from_message(&self.wp, &from, &to, &body, now);
-                    }
-                    self.route(*msg_id);
-                }
-                let _ = reply.send(result);
+                let _ = reply.send(self.receive(delivery));
             }
             ForwardCommand::Dispositions { proposals, reply } => {
                 let _ = reply.send(self.engine.dispositions(&proposals, &self.messages));
@@ -205,35 +194,7 @@ impl ForwardTask {
                 self.engine.reached(&remote, Timestamp::now());
             }
             ForwardCommand::SessionEnded { remote, destinations, outcome } => {
-                let now = Timestamp::now();
-                for dst in &destinations {
-                    if let Err(e) = self.hadr.record_fwd(dst, &remote, outcome, now) {
-                        log::error!("Forward[{remote}]: recording the session for {dst}: {e}");
-                    }
-                }
-                let (connector, hadr) = (self.connector.clone(), self.hadr.clone());
-                tokio::spawn(async move {
-                    let hops = match connector.routes().await {
-                        Ok(tables) => {
-                            tables.destinations.into_iter().find(|d| d.station == remote).and_then(
-                                |d| match d.word {
-                                    crate::types::netrom::routing::Word::Inp3 { hops, .. } => {
-                                        Some(hops)
-                                    }
-                                    crate::types::netrom::routing::Word::Netrom { .. } => None,
-                                },
-                            )
-                        }
-                        Err(_) => None,
-                    };
-                    if let Some(hops) = hops {
-                        for dst in &destinations {
-                            if let Err(e) = hadr.update_hops(dst, &remote, hops) {
-                                log::error!("Forward[{remote}]: recording the hops to {dst}: {e}");
-                            }
-                        }
-                    }
-                });
+                self.session_ended(remote, destinations, outcome);
             }
             ForwardCommand::Offer { remote, reply } => {
                 let _ = reply
@@ -243,6 +204,56 @@ impl ForwardTask {
                 let _ = reply.send(self.engine.remote_config(&remote).is_some());
             }
         }
+    }
+
+    fn receive(&mut self, delivery: Delivery) -> Result<message::Id, Rejection> {
+        let wp_lookup = self
+            .wp_enabled
+            .then(|| (delivery.from.clone(), delivery.to.clone(), delivery.body.clone()));
+        let now = Timestamp::now();
+        let result = self.engine.receive_message(delivery, &self.messages, now);
+        if let Ok(msg_id) = &result {
+            if let Some((from, to, body)) = wp_lookup {
+                update_wp_from_message(&self.wp, &from, &to, &body, now);
+            }
+            self.route(*msg_id);
+        }
+        result
+    }
+
+    fn session_ended(
+        &self,
+        remote: station::Id,
+        destinations: Vec<String>,
+        outcome: crate::types::fwd_history::Outcome,
+    ) {
+        let now = Timestamp::now();
+        for dst in &destinations {
+            if let Err(e) = self.hadr.record_fwd(dst, &remote, outcome, now) {
+                log::error!("Forward[{remote}]: recording the session for {dst}: {e}");
+            }
+        }
+        let (connector, hadr) = (self.connector.clone(), self.hadr.clone());
+        tokio::spawn(async move {
+            let hops = match connector.routes().await {
+                Ok(tables) => {
+                    tables.destinations.into_iter().find(|d| d.station == remote).and_then(|d| {
+                        match d.word {
+                            crate::types::netrom::routing::Word::Inp3 { hops, .. } => Some(hops),
+                            crate::types::netrom::routing::Word::Netrom { .. } => None,
+                        }
+                    })
+                }
+                Err(_) => None,
+            };
+            if let Some(hops) = hops {
+                for dst in &destinations {
+                    if let Err(e) = hadr.update_hops(dst, &remote, hops) {
+                        log::error!("Forward[{remote}]: recording the hops to {dst}: {e}");
+                    }
+                }
+            }
+        });
     }
 
     /// Spawn an outgoing forward session for a ready remote.

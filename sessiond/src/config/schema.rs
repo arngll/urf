@@ -678,58 +678,55 @@ fn walk(
                 None => errors.push(format!("line {line}: \"{name}\" {place} takes a block")),
             },
             Type::ValueItems => {
-                let Some(children) = node.children() else { continue };
-                for item in children.nodes() {
-                    let item_line = line_of(source, item);
-                    if item.name().value() != "-" {
-                        errors.push(format!(
-                            "line {item_line}: \"{}\" {place} > {name}: this list takes \
-                             `- \"value\"` items",
-                            item.name().value()
-                        ));
-                    } else if item.children().is_some() {
-                        errors.push(format!(
-                            "line {item_line}: item {place} > {name} takes a value, not a block"
-                        ));
-                    } else {
-                        audit_entries(
-                            item_line,
-                            item,
-                            What::Item,
-                            &format!("{place} > {name}"),
-                            &values(1),
-                            false,
-                            errors,
-                        );
-                    }
+                if let Some(children) = node.children() {
+                    value_items(source, children, &format!("{place} > {name}"), errors);
                 }
             }
             Type::BlockItems(sub) => {
-                let Some(children) = node.children() else { continue };
-                for item in children.nodes() {
-                    let item_line = line_of(source, item);
-                    if item.name().value() != "-" {
-                        errors.push(format!(
-                            "line {item_line}: \"{}\" {place} > {name}: this list takes \
-                             `- {{ … }}` items",
-                            item.name().value()
-                        ));
-                    } else if let Some(item_children) = item.children() {
-                        audit_entries(
-                            item_line,
-                            item,
-                            What::Item,
-                            &format!("{place} > {name}"),
-                            &values(0),
-                            false,
-                            errors,
-                        );
-                        path.push(declared);
-                        walk(source, item_children, sub, path, errors);
-                        path.pop();
-                    }
+                if let Some(children) = node.children() {
+                    path.push(declared);
+                    block_items(source, children, sub, &format!("{place} > {name}"), path, errors);
+                    path.pop();
                 }
             }
+        }
+    }
+}
+
+fn value_items(source: &str, children: &KdlDocument, place: &str, errors: &mut Vec<String>) {
+    for item in children.nodes() {
+        let item_line = line_of(source, item);
+        if item.name().value() != "-" {
+            errors.push(format!(
+                "line {item_line}: \"{}\" {place}: this list takes `- \"value\"` items",
+                item.name().value()
+            ));
+        } else if item.children().is_some() {
+            errors.push(format!("line {item_line}: item {place} takes a value, not a block"));
+        } else {
+            audit_entries(item_line, item, What::Item, place, &values(1), false, errors);
+        }
+    }
+}
+
+fn block_items(
+    source: &str,
+    children: &KdlDocument,
+    sub: &'static Section,
+    place: &str,
+    path: &mut Vec<&'static str>,
+    errors: &mut Vec<String>,
+) {
+    for item in children.nodes() {
+        let item_line = line_of(source, item);
+        if item.name().value() != "-" {
+            errors.push(format!(
+                "line {item_line}: \"{}\" {place}: this list takes `- {{ … }}` items",
+                item.name().value()
+            ));
+        } else if let Some(item_children) = item.children() {
+            audit_entries(item_line, item, What::Item, place, &values(0), false, errors);
+            walk(source, item_children, sub, path, errors);
         }
     }
 }
