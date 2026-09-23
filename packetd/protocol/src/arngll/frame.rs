@@ -626,13 +626,11 @@ fn address<'a>(len: usize) -> impl Parser<Input<'a>, HamAddr, Error> {
 impl Mic {
     /// The MIC of `len` octets off the wire.
     fn parser<'a>(len: MicLen) -> impl Parser<Input<'a>, Self, Error> {
-        move |input: &mut Input<'a>| {
+        token::take(len.octets()).map(move |octets: &[u8]| {
             let mut mic = Self::unsealed(len);
-            for slot in &mut mic.octets[..len.octets()] {
-                *slot = binary::u8.parse_next(input)?;
-            }
-            Ok(mic)
-        }
+            mic.octets[..octets.len()].copy_from_slice(octets);
+            mic
+        })
     }
 }
 
