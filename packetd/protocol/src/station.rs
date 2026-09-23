@@ -190,11 +190,6 @@ pub(crate) fn subfield<'a, E: wire::Error<'a, DecodeError>>(
     Ok((Callsign(call), ssid))
 }
 
-/// Seven bytes as a subfield: the callsign and the SSID byte.
-pub(crate) fn decode_shifted_ascii(bytes: &[u8; 7]) -> Result<(Callsign, SsidByte), DecodeError> {
-    subfield(&mut Input::new(bytes.as_slice()))
-}
-
 // ---------------------------------------------------------------------------
 // WireId
 // ---------------------------------------------------------------------------

@@ -19,7 +19,13 @@
 
 use std::fmt;
 
+use winnow::binary;
+use winnow::combinator::seq;
+use winnow::error::{FromExternalError, ParserError};
+use winnow::prelude::*;
+
 use crate::station::{self, Ssid};
+use crate::wire::{self, Input};
 
 // ---------------------------------------------------------------------------
 // NodeAddress
@@ -36,23 +42,25 @@ pub struct NodeAddress {
 }
 
 impl NodeAddress {
-    /// Parse 7 bytes as a NET/ROM node address.
-    ///
-    /// Same shifted-ASCII decoding as AX.25, but ignores the extension bit.
-    pub fn parse(bytes: &[u8; 7]) -> Result<Self, DecodeError> {
-        let (call, sb) = station::decode_shifted_ascii(bytes).map_err(|e| match e {
-            station::DecodeError::InvalidChar { byte_index, raw } => {
-                DecodeError::InvalidChar { byte_index, raw }
-            }
-            station::DecodeError::Callsign(_) => DecodeError::EmptyCallsign,
-            station::DecodeError::TooShort => DecodeError::TooShort,
-        })?;
+    /// The seven bytes of a node address, as every NET/ROM parser
+    /// reads them: shortness is the caller's to say.
+    pub(crate) fn parser<'a, E: wire::Error<'a, station::DecodeError>>(
+        input: &mut Input<'a>,
+    ) -> Result<Self, E> {
+        let (call, sb) = station::subfield(input)?;
         Ok(NodeAddress {
             id: station::Id {
                 call,
                 ssid: Ssid(sb.ssid()),
             },
         })
+    }
+
+    /// Parse 7 bytes as a NET/ROM node address.
+    ///
+    /// Same shifted-ASCII decoding as AX.25, but ignores the extension bit.
+    pub fn parse(bytes: &[u8; 7]) -> Result<Self, DecodeError> {
+        Self::parser(&mut Input::new(bytes.as_slice()))
     }
 
     /// Encode to 7 bytes: the station as AX.25 writes it, with the
@@ -98,6 +106,38 @@ pub enum DecodeError {
     TooShort,
 }
 
+impl From<station::DecodeError> for DecodeError {
+    fn from(error: station::DecodeError) -> Self {
+        match error {
+            station::DecodeError::InvalidChar { byte_index, raw } => {
+                Self::InvalidChar { byte_index, raw }
+            }
+            station::DecodeError::Callsign(_) => Self::EmptyCallsign,
+            station::DecodeError::TooShort => Self::TooShort,
+        }
+    }
+}
+
+impl<'a> ParserError<Input<'a>> for DecodeError {
+    type Inner = Self;
+
+    /// Reached only when a byte of the address is wanted and none is
+    /// left.
+    fn from_input(_: &Input<'a>) -> Self {
+        Self::TooShort
+    }
+
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
+    }
+}
+
+impl<'a> FromExternalError<Input<'a>, station::DecodeError> for DecodeError {
+    fn from_external_error(_: &Input<'a>, error: station::DecodeError) -> Self {
+        error.into()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Network header
 // ---------------------------------------------------------------------------
@@ -138,21 +178,19 @@ impl NetworkHeader {
         self.ttl
     }
 
+    /// The fifteen bytes of a network header.
+    pub(crate) fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
+        seq! {NetworkHeader {
+            origin: NodeAddress::parser,
+            destination: NodeAddress::parser,
+            ttl: binary::u8,
+        }}
+        .parse_next(input)
+    }
+
     /// Parse 15 bytes as a network header.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
-        let too_short = || Error::TooShort(bytes.len());
-        let (origin, rest) = bytes.split_first_chunk::<7>().ok_or_else(too_short)?;
-        let (destination, rest) = rest.split_first_chunk::<7>().ok_or_else(too_short)?;
-        let &[ttl, ..] = rest else {
-            return Err(too_short());
-        };
-        let origin = NodeAddress::parse(origin).map_err(Error::Address)?;
-        let destination = NodeAddress::parse(destination).map_err(Error::Address)?;
-        Ok(NetworkHeader {
-            origin,
-            destination,
-            ttl,
-        })
+        Self::parser(&mut Input::new(bytes))
     }
 
     /// Encode to 15 bytes.
@@ -360,11 +398,10 @@ impl TransportHeader {
         self.choke
     }
 
-    /// Parse 5 bytes as a transport header.
-    pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
-        let &[circuit_index, circuit_id, tx_seq, rx_seq, opcode_byte, ..] = bytes else {
-            return Err(Error::TooShort(bytes.len()));
-        };
+    /// The five bytes of a transport header.
+    pub(crate) fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
+        let (circuit_index, circuit_id, tx_seq, rx_seq, opcode_byte) =
+            (binary::u8, binary::u8, binary::u8, binary::u8, binary::u8).parse_next(input)?;
         // A neighbor asking for a service by number, under an opcode
         // of LinBPQ's own (L4CREQX, asmstrucs.h:45), with the number
         // in the sequence bytes a connect request has no use for:
@@ -389,6 +426,11 @@ impl TransportHeader {
             nak: opcode_byte & 0x40 != 0,
             choke: opcode_byte & 0x80 != 0,
         })
+    }
+
+    /// Parse 5 bytes as a transport header.
+    pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        Self::parser(&mut Input::new(bytes))
     }
 
     /// Encode to 5 bytes.
@@ -430,17 +472,20 @@ pub struct ConnectRequestInfo {
 }
 
 impl ConnectRequestInfo {
+    /// The information of a connect request: the window, then the
+    /// user's and the node's addresses.
+    pub(crate) fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
+        seq! {Self {
+            window: binary::u8,
+            user: NodeAddress::parser.map(|address: NodeAddress| address.id),
+            node: NodeAddress::parser.map(|address: NodeAddress| address.id),
+        }}
+        .parse_next(input)
+    }
+
     /// The information of a connect request, off the wire.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
-        let too_short = || Error::TooShort(bytes.len());
-        let (&window, rest) = bytes.split_first().ok_or_else(too_short)?;
-        let (user, rest) = rest.split_first_chunk::<7>().ok_or_else(too_short)?;
-        let (node, _) = rest.split_first_chunk::<7>().ok_or_else(too_short)?;
-        Ok(Self {
-            window,
-            user: NodeAddress::parse(user).map_err(Error::Address)?.id,
-            node: NodeAddress::parse(node).map_err(Error::Address)?.id,
-        })
+        Self::parser(&mut Input::new(bytes))
     }
 
     /// The fifteen bytes of the request's information.
@@ -460,12 +505,14 @@ pub(crate) struct ConnectAckInfo {
 }
 
 impl ConnectAckInfo {
+    /// The information of a connect acknowledgment.
+    pub(crate) fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
+        binary::u8.map(|window| Self { window }).parse_next(input)
+    }
+
     /// The information of a connect acknowledgment, off the wire.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
-        match bytes.first() {
-            Some(&window) => Ok(Self { window }),
-            None => Err(Error::TooShort(0)),
-        }
+        Self::parser(&mut Input::new(bytes))
     }
 
     /// The one byte of the acknowledgment's information.
@@ -500,6 +547,26 @@ pub enum Error {
         /// The number asked for.
         service: u16,
     },
+}
+
+impl<'a> ParserError<Input<'a>> for Error {
+    type Inner = Self;
+
+    /// Reached only when a header byte is wanted and none is left: the
+    /// frame, or the header parsed on its own, is this long.
+    fn from_input(input: &Input<'a>) -> Self {
+        Self::TooShort(wire::whole(input))
+    }
+
+    fn into_inner(self) -> Result<Self, Self> {
+        Ok(self)
+    }
+}
+
+impl<'a> FromExternalError<Input<'a>, station::DecodeError> for Error {
+    fn from_external_error(_: &Input<'a>, error: station::DecodeError) -> Self {
+        Self::Address(error.into())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1048,6 +1115,22 @@ mod tests {
             err.to_string().contains("empty"),
             "Display should describe the error: {}",
             err
+        );
+    }
+
+    #[test]
+    fn a_network_header_says_how_long_the_short_input_was_and_where_a_bad_byte_lies() {
+        let n7lem = NodeAddress::from(station::Id::try_from("N7LEM").unwrap());
+        let mut bytes = [n7lem.encode(), n7lem.encode()].concat();
+        bytes.push(7);
+        assert_eq!(NetworkHeader::parse(&bytes[..10]), Err(Error::TooShort(10)));
+        bytes[7 + 2] = 0x01;
+        assert_eq!(
+            NetworkHeader::parse(&bytes),
+            Err(Error::Address(DecodeError::InvalidChar {
+                byte_index: 2,
+                raw: 0x01
+            }))
         );
     }
 }

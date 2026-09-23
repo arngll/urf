@@ -5,8 +5,8 @@
 //! A wire parser is a function `fn(&mut Input<'_>) -> Result<T, E>`
 //! composed from winnow's primitives and combinators.  `Input` knows
 //! how far it has read, so a parser that must say where a frame
-//! stopped short, or how long it was, asks the stream ([`at`]) rather
-//! than being handed the length by its caller.
+//! stopped short, or how long it was, asks the stream ([`at`] and
+//! [`whole`]) rather than being handed the length by its caller.
 //!
 //! Each module's error type implements winnow's `ParserError` itself:
 //! there is no `ErrMode`, no cut, and no backtracking, because a wire
@@ -26,7 +26,7 @@
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
 
 use winnow::error::{FromExternalError, ParserError};
-use winnow::stream::{LocatingSlice, Location};
+use winnow::stream::{LocatingSlice, Location, Stream};
 
 /// The bytes a parser reads, knowing how far it has read.
 pub(crate) type Input<'a> = LocatingSlice<&'a [u8]>;
@@ -48,4 +48,10 @@ impl<'a, External, E> Error<'a, External> for E where
 /// when its module reports a position.
 pub(crate) fn at(input: &Input<'_>) -> usize {
     input.current_token_start()
+}
+
+/// The length of what is being parsed, read and unread together: what
+/// a shortness error names when its module reports the frame's length.
+pub(crate) fn whole(input: &Input<'_>) -> usize {
+    input.current_token_start() + input.eof_offset()
 }

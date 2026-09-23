@@ -7,8 +7,11 @@
 //! time to live, and a frame that has none left is not forwarded.
 
 use bytes::Bytes;
+use winnow::prelude::*;
+use winnow::token;
 
 use super::header::{Error, NetworkHeader, TransportHeader};
+use crate::wire::Input;
 
 /// A NET/ROM frame, split at 15 + 5 bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,14 +28,13 @@ pub struct Frame {
 impl Frame {
     /// The bytes of an I-frame's information field, as a frame.
     pub fn parse(payload: &[u8]) -> Result<Self, Error> {
-        let too_short = || Error::TooShort(payload.len());
-        let (network, rest) = payload.split_first_chunk::<15>().ok_or_else(too_short)?;
-        let (transport, info) = rest.split_first_chunk::<5>().ok_or_else(too_short)?;
-        Ok(Self {
-            network: NetworkHeader::parse(network)?,
-            transport: TransportHeader::parse(transport)?,
-            info: Bytes::copy_from_slice(info),
-        })
+        (NetworkHeader::parser, TransportHeader::parser, token::rest)
+            .map(|(network, transport, info)| Self {
+                network,
+                transport,
+                info: Bytes::copy_from_slice(info),
+            })
+            .parse_next(&mut Input::new(payload))
     }
 
     /// The frame as an I-frame's information field.
