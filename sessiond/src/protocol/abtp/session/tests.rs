@@ -764,3 +764,21 @@ fn end_to_end_with_init_frame() {
     assert_eq!(payloads.len(), 1);
     assert_eq!(payloads[0], b"mail body");
 }
+
+#[test]
+fn an_init_payload_decodes_and_a_short_or_overrun_one_is_refused() {
+    let transfer = Transfer {
+        transfer_type: TransferType::Mail,
+        direction: Direction::Push,
+        filename: "12_N7LEM".into(),
+        total_size: 512,
+        crc32: 0xDEAD_BEEF,
+        compressed: true,
+    };
+    let payload = transfer.encode();
+    assert_eq!(Transfer::decode_init(&payload), Some(transfer));
+    assert_eq!(Transfer::decode_init(&payload[..16]), None);
+    let mut overrun = payload.clone();
+    overrun[15] = 0xFF;
+    assert_eq!(Transfer::decode_init(&overrun), None);
+}

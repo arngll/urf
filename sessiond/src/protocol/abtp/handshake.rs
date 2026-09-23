@@ -3,6 +3,10 @@
 use crate::types::abtp::Key;
 use crate::types::crypto::srp::{ClientSession, Proved};
 use crate::types::station;
+use winnow::binary::be_u16;
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::take;
 
 pub(crate) const HELLO: u8 = 0x01;
 pub(crate) const CHALLENGE: u8 = 0x02;
@@ -143,20 +147,21 @@ impl Hello {
 }
 
 pub(crate) fn proof(frame: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Error> {
-    let rest = expect(frame, PROOF)?;
-    if rest.len() < 2 {
-        return Err(Error::Malformed("a proof without A".into()));
-    }
-    let a_len = usize::from(u16::from_be_bytes([rest[0], rest[1]]));
-    let rest = &rest[2..];
-    if rest.len() <= a_len {
-        return Err(Error::Malformed(format!(
-            "a proof with a {a_len}-byte A needs more than {} bytes",
-            frame.len()
-        )));
-    }
-    let (a_pub, m1) = rest.split_at(a_len);
-    Ok((a_pub.to_vec(), m1.to_vec()))
+    let mut input = expect(frame, PROOF)?;
+    let a_len = be_u16::<_, ContextError>
+        .parse_next(&mut input)
+        .map_err(|_| Error::Malformed("a proof without A".into()))?;
+    let a_pub = take::<_, _, ContextError>(a_len)
+        .parse_next(&mut input)
+        .ok()
+        .filter(|_| !input.is_empty())
+        .ok_or_else(|| {
+            Error::Malformed(format!(
+                "a proof with a {a_len}-byte A needs more than {} bytes",
+                frame.len()
+            ))
+        })?;
+    Ok((a_pub.to_vec(), input.to_vec()))
 }
 
 pub(crate) fn confirmation(server_proof: &[u8]) -> Vec<u8> {

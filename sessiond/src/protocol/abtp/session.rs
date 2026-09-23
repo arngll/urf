@@ -13,6 +13,9 @@
 //! must execute (send bytes, write to disk, etc.).
 
 use std::collections::{BTreeMap, VecDeque};
+use winnow::binary::{le_u16, le_u32, le_u64, length_take, u8 as byte};
+use winnow::error::ContextError;
+use winnow::prelude::*;
 
 use super::frame::{self, Direction, Frame, FrameHeader, Kind, TransferType};
 use crate::types::abtp::Key;
@@ -89,19 +92,18 @@ impl Transfer {
     /// Returns `None` if the payload is too short or contains invalid
     /// enum values.
     pub(crate) fn decode_init(data: &[u8]) -> Option<Self> {
-        if data.len() < 17 {
-            return None;
-        }
-        let transfer_type = TransferType::try_from(data[0]).ok()?;
-        let direction = Direction::try_from(data[1]).ok()?;
-        let compressed = data[2] != 0;
-        let crc32 = u32::from_le_bytes([data[3], data[4], data[5], data[6]]);
-        let total_size = u64::from_le_bytes(data[7..15].try_into().unwrap());
-        let name_len = u16::from_le_bytes([data[15], data[16]]) as usize;
-        if data.len() < 17 + name_len {
-            return None;
-        }
-        let filename = String::from_utf8_lossy(&data[17..17 + name_len]).into_owned();
+        let mut input = data;
+        let (transfer_type, direction, compressed, crc32, total_size, name) = (
+            byte::<_, ContextError>.verify_map(|b| TransferType::try_from(b).ok()),
+            byte.verify_map(|b| Direction::try_from(b).ok()),
+            byte.map(|b| b != 0),
+            le_u32,
+            le_u64,
+            length_take(le_u16),
+        )
+            .parse_next(&mut input)
+            .ok()?;
+        let filename = String::from_utf8_lossy(name).into_owned();
         Some(Self { transfer_type, direction, filename, total_size, crc32, compressed })
     }
 }
