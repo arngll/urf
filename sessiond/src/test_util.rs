@@ -58,16 +58,8 @@ pub(crate) fn header(
         msg_type,
         from: from.into(),
         to: to.into(),
-        at: String::new(),
-        bid: String::new(),
         subject: subject.into(),
-        body_length: 0,
         created,
-        read_at: None,
-        forwarded_at: None,
-        attachments: Vec::new(),
-        killed: false,
-        held: false,
-        delivered: false,
+        ..Default::default()
     }
 }

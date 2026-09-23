@@ -455,12 +455,7 @@ async fn reading_someone_elses_message_is_refused_in_words() {
         subject: "Theirs".into(),
         body_length: 6,
         created: jiff::Timestamp::UNIX_EPOCH,
-        read_at: None,
-        forwarded_at: None,
-        attachments: Vec::new(),
-        killed: false,
-        held: false,
-        delivered: false,
+        ..Default::default()
     };
     messages.create_message(hdr, "secret").unwrap();
     let bbs = Bbs::new(

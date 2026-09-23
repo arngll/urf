@@ -733,12 +733,7 @@ mod tests {
             subject: "Test".into(),
             body_length: 4,
             created: Timestamp::UNIX_EPOCH,
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            killed: false,
-            held: false,
-            delivered: false,
+            ..Default::default()
         };
         let msg_id = messages.create_message(hdr, "test").unwrap();
         let w1aw = station::Id::parse("W1AW").unwrap();

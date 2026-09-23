@@ -76,12 +76,7 @@ mod tests {
             subject: "Weather Report".into(),
             body_length: 120,
             created: jiff::Timestamp::from_second(1_700_000_000).unwrap(),
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            killed: false,
-            held: false,
-            delivered: false,
+            ..Default::default()
         }
     }
 

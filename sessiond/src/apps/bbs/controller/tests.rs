@@ -85,12 +85,7 @@ fn seed_message(
         subject: subject.to_string(),
         body_length: body.len(),
         created: Timestamp::now(),
-        read_at: None,
-        forwarded_at: None,
-        attachments: Vec::new(),
-        killed: false,
-        held: false,
-        delivered: false,
+        ..Default::default()
     };
     store.create_message(hdr, body).unwrap()
 }

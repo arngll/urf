@@ -21,7 +21,9 @@ use crate::types::station;
 /// An opaque, ordered identifier assigned sequentially by the message
 /// store.  Provides ordering for pagination and equality for lookup,
 /// but no arithmetic — IDs are identifiers, not numbers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
 #[serde(transparent)]
 pub struct Id(pub u32);
 
@@ -52,8 +54,9 @@ impl std::str::FromStr for Id {
 }
 
 /// Message type: Personal, Bulletin, or Traffic.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Type {
+    #[default]
     Personal,
     Bulletin,
     Traffic,
@@ -179,7 +182,7 @@ pub(crate) struct Attachment {
 /// Message status is represented as independent boolean attributes rather
 /// than a single overloaded character.  The display status (for BBS protocol
 /// compatibility) is computed by [`Header::status()`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub(crate) struct Header {
     pub id: Id,
     pub msg_type: Type,
@@ -381,12 +384,7 @@ mod tests {
             subject: String::new(),
             body_length: 0,
             created: Timestamp::UNIX_EPOCH,
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            killed: false,
-            held: false,
-            delivered: false,
+            ..Default::default()
         }
     }
 
@@ -517,12 +515,7 @@ mod tests {
             subject: "Hello".into(),
             body_length: 12,
             created: ts(1_700_000_000),
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            killed: false,
-            held: false,
-            delivered: false,
+            ..Default::default()
         };
         let json = serde_json::to_string(&hdr).unwrap();
         let back: Header = serde_json::from_str(&json).unwrap();
@@ -549,12 +542,7 @@ mod tests {
             subject: String::new(),
             body_length: 0,
             created: Timestamp::UNIX_EPOCH,
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            killed: false,
-            held: false,
-            delivered: false,
+            ..Default::default()
         };
         assert_eq!(hdr.status(), Status::New);
         hdr.read_at = Some(ts(1_735_689_600));
@@ -658,12 +646,7 @@ mod tests {
             subject: String::new(),
             body_length: 0,
             created: Timestamp::UNIX_EPOCH,
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
-            killed: false,
-            held: false,
-            delivered: false,
+            ..Default::default()
         };
         let json = serde_json::to_string(&hdr).unwrap();
         assert!(!json.contains("attachments"));
@@ -707,5 +690,12 @@ mod selection_tests {
             Selection::Since(jiff::civil::Date::new(2026, 9, 1).unwrap()).to_string(),
             "[since 20260901]"
         );
+    }
+    #[test]
+    fn a_default_header_is_a_personal_message_with_nothing_filled_in() {
+        let header = Header::default();
+        assert_eq!(header.msg_type, Type::Personal);
+        assert_eq!(header.created, Timestamp::UNIX_EPOCH);
+        assert_eq!(header, Header { id: Id(0), ..Default::default() });
     }
 }
