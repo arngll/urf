@@ -11,6 +11,7 @@ use std::time::Duration;
 use maud::{Markup, html};
 
 use crate::apps::http::layout;
+use crate::types::message;
 
 /// Module-specific CSS rules for mail admin pages.
 const EXTRA_CSS: &str = r#"
@@ -56,13 +57,27 @@ fn mail_page(title: &str, bbs_id: &str, body: Markup) -> Markup {
 }
 
 /// Mail admin index page.
-pub(crate) fn page_index(bbs_id: &str, msg_count: usize, user_count: usize) -> Markup {
+pub(crate) fn page_index(
+    bbs_id: &str,
+    msg_count: usize,
+    user_count: usize,
+    next_id: message::Id,
+) -> Markup {
     let body = html! {
         h2 { "Mail Administration" }
         table {
             tr { td { "BBS Callsign" } td { (bbs_id) } }
             tr { td { "Messages" } td { (msg_count) } }
             tr { td { "User Profiles" } td { (user_count) } }
+            tr {
+                td { "Next Message Number" }
+                td {
+                    form method="post" action="/mail-admin/next" {
+                        input type="number" name="next" value=(next_id.0) min=(next_id.0 + 1);
+                        input type="submit" value="Set";
+                    }
+                }
+            }
         }
         h3 { "Administration" }
         ul {
@@ -568,13 +583,29 @@ pub(crate) fn page_saved(section: &str, bbs_id: &str) -> Markup {
     mail_page("Saved", bbs_id, body)
 }
 
+pub(crate) fn page_refused(bbs_id: &str, why: &str) -> Markup {
+    let body = html! {
+        h2 { "Not changed" }
+        p { (why) }
+        p { a href="/mail-admin/" { "Back to Mail Admin" } }
+    };
+    mail_page("Not changed", bbs_id, body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn the_index_shows_the_next_message_number_and_takes_a_new_one() {
+        let html = page_index("N7LEM", 0, 0, message::Id(43)).into_string();
+        assert!(html.contains(r#"<form method="post" action="/mail-admin/next">"#));
+        assert!(html.contains(r#"<input type="number" name="next" value="43" min="44">"#));
+    }
+
+    #[test]
     fn index_page_contains_counts() {
-        let html = page_index("N7LEM-1", 42, 10).into_string();
+        let html = page_index("N7LEM-1", 42, 10, message::Id(1)).into_string();
         assert!(html.contains("<tr><td>BBS Callsign</td><td>N7LEM-1</td></tr>"), "{html}");
         assert!(html.contains("<tr><td>Messages</td><td>42</td></tr>"), "{html}");
         assert!(html.contains("<tr><td>User Profiles</td><td>10</td></tr>"), "{html}");
@@ -819,7 +850,7 @@ mod tests {
 
     #[test]
     fn nav_bar_has_all_links() {
-        let html = page_index("N7LEM", 0, 0).into_string();
+        let html = page_index("N7LEM", 0, 0, message::Id(1)).into_string();
         assert!(html.contains("/mail-admin/status"));
         assert!(html.contains("/mail-admin/msgs"));
         assert!(html.contains("/mail-admin/users"));

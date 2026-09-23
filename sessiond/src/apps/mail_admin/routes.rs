@@ -105,13 +105,15 @@ pub(crate) fn mail_admin_router(state: HttpState) -> Router {
         .route("/wp/{call}", get(handle_wp_detail))
         .route("/hk", get(handle_housekeeping))
         .route("/welcome", get(handle_welcome).post(handle_welcome_save))
+        .route("/next", axum::routing::post(handle_next_save))
         .with_state(state)
 }
 
 async fn handle_index(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
     let msg_count = state.stores.messages.message_count()?;
     let user_count = state.stores.profiles.profile_count()?;
-    Ok(pages::page_index(&bbs_id(&state), msg_count, user_count))
+    let next_id = state.stores.messages.next_id()?;
+    Ok(pages::page_index(&bbs_id(&state), msg_count, user_count, next_id))
 }
 
 async fn partners(state: &HttpState) -> Result<Vec<(station::Id, Partner)>, Error> {
@@ -546,6 +548,26 @@ async fn handle_welcome_save(
     let welcome_path = mail_data_dir(&state).join("WelcomeMsg.txt");
     tokio::fs::write(&welcome_path, form.welcome.as_bytes()).await?;
     Ok(pages::page_saved("Welcome message", &bbs_id(&state)))
+}
+
+#[derive(Deserialize)]
+struct NextForm {
+    next: u32,
+}
+
+async fn handle_next_save(
+    _auth: SysopAuth,
+    State(state): State<HttpState>,
+    axum::Form(form): axum::Form<NextForm>,
+) -> Page {
+    match state.stores.messages.set_next_id(message::Id(form.next)) {
+        Ok(()) => Ok(pages::page_saved("Next message number", &bbs_id(&state))),
+        Err(StoreError::NextIdTaken { wanted, max }) => Ok(pages::page_refused(
+            &bbs_id(&state),
+            &format!("{wanted} is not above the last message number, {max}"),
+        )),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Format a `Timestamp` into a human-readable date string.
