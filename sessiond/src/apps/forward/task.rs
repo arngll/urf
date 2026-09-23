@@ -369,7 +369,7 @@ impl ForwardTask {
     }
 
     /// Route a newly received message to forward partners.
-    fn route(&mut self, msg_id: message::Id) {
+    fn route(&self, msg_id: message::Id) {
         let hdr = match self.messages.get_header(msg_id) {
             Ok(Some(hdr)) => hdr,
             Ok(None) => return,

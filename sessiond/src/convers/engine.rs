@@ -254,7 +254,7 @@ impl Conference {
         ]
     }
 
-    fn said(&mut self, id: Id, text: &str) -> Vec<Say> {
+    fn said(&self, id: Id, text: &str) -> Vec<Say> {
         let Some(member) = self.local.get(&id) else {
             return Vec::new();
         };
@@ -265,7 +265,7 @@ impl Conference {
         ]
     }
 
-    fn personal(&mut self, id: Id, who: &str, text: &str) -> Vec<Say> {
+    fn personal(&self, id: Id, who: &str, text: &str) -> Vec<Say> {
         let Some(from) = self.local.get(&id).map(|m| m.name.clone()) else {
             return Vec::new();
         };
@@ -281,7 +281,7 @@ impl Conference {
         said
     }
 
-    fn invite(&mut self, id: Id, who: &str, channel: Option<Channel>) -> Vec<Say> {
+    fn invite(&self, id: Id, who: &str, channel: Option<Channel>) -> Vec<Say> {
         let Some(member) = self.local.get(&id) else {
             return Vec::new();
         };
@@ -302,7 +302,7 @@ impl Conference {
         }
     }
 
-    fn who(&mut self, id: Id) -> Vec<Say> {
+    fn who(&self, id: Id) -> Vec<Say> {
         let mut lines = String::from("Channel  Name        Host        \n");
         let mut all: Vec<&Member> = self.local.values().filter(|m| !m.name.is_empty()).collect();
         all.extend(self.remote.values());

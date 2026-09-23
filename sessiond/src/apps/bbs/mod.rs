@@ -240,7 +240,7 @@ impl TextUi {
         body: &str,
     ) -> Vec<Response> {
         let (stored, forward) = {
-            let mut bbs = self.bbs();
+            let bbs = self.bbs();
             (
                 bbs.store(Outgoing::text(
                     composition.kind,

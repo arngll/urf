@@ -396,7 +396,7 @@ impl State {
     }
 
     /// Apply a paclen update and return a formatted confirmation.
-    pub(crate) fn apply_paclen(&mut self, val: NonZeroU16) -> String {
+    pub(crate) fn apply_paclen(&self, val: NonZeroU16) -> String {
         self.paclen.set(val);
         format!("Paclen: {val}\n")
     }

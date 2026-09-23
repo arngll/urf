@@ -47,7 +47,7 @@ async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
                 ..BbsConfig::from_station_config(&station).unwrap()
             },
         );
-        let mut bbs = t.bbs;
+        let bbs = t.bbs;
 
         let held = bbs
             .store(Outgoing::text(message::Type::Personal, "VK2DOT", "", "Offer", "cheap spam"))
@@ -246,7 +246,7 @@ async fn read_personal_marks_read() {
 
 #[tokio::test]
 async fn kill_own_message() {
-    let (mut bbs, store) = test_bbs("N7LEM");
+    let (bbs, store) = test_bbs("N7LEM");
     let id = seed_message(&store, message::Type::Personal, "N7LEM", "W1AW", "", "Mine", "body");
 
     let result = bbs.kill(id).unwrap();
@@ -255,12 +255,12 @@ async fn kill_own_message() {
 
 #[tokio::test]
 async fn another_operators_message_is_the_sysops_to_kill_and_not_ours() {
-    let (mut bbs, store) = test_bbs("N7LEM");
+    let (bbs, store) = test_bbs("N7LEM");
     let id = seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Theirs", "body");
     assert!(matches!(bbs.kill(id).unwrap(), KillResult::NotYours));
     assert!(!store.get_header(id).unwrap().unwrap().killed);
 
-    let (mut sysop, store) = test_bbs_as("N7LEM", true);
+    let (sysop, store) = test_bbs_as("N7LEM", true);
     let id = seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Theirs", "body");
     assert!(matches!(sysop.kill(id).unwrap(), KillResult::Killed(k) if k == id));
     assert!(store.get_header(id).unwrap().unwrap().killed);
@@ -268,7 +268,7 @@ async fn another_operators_message_is_the_sysops_to_kill_and_not_ours() {
 
 #[tokio::test]
 async fn a_killed_message_is_restored_by_its_owner_and_not_by_another() {
-    let (mut bbs, store) = test_bbs("N7LEM");
+    let (bbs, store) = test_bbs("N7LEM");
     let mine = seed_message(&store, message::Type::Personal, "N7LEM", "W1AW", "", "Mine", "body");
     store.kill_message(mine).unwrap();
     assert!(matches!(bbs.unkill(mine).unwrap(), UnkillResult::Unkilled(k) if k == mine));
@@ -283,7 +283,7 @@ async fn a_killed_message_is_restored_by_its_owner_and_not_by_another() {
 
 #[tokio::test]
 async fn traffic_is_delivered_by_its_addressee_and_nothing_else_is() {
-    let (mut bbs, store) = test_bbs("N7LEM");
+    let (bbs, store) = test_bbs("N7LEM");
     let traffic =
         seed_message(&store, message::Type::Traffic, "W1AW", "N7LEM", "", "QTC 1", "body");
     assert!(matches!(bbs.deliver(traffic).unwrap(), DeliverResult::Delivered(d) if d == traffic));
@@ -301,7 +301,7 @@ async fn traffic_is_delivered_by_its_addressee_and_nothing_else_is() {
 
 #[tokio::test]
 async fn send_personal_accepted() {
-    let (mut bbs, _) = test_bbs("N7LEM");
+    let (bbs, _) = test_bbs("N7LEM");
     let result = bbs
         .store(Outgoing::text(message::Type::Personal, "W1AW", "", "Hello", "body text"))
         .unwrap();
@@ -312,7 +312,7 @@ async fn send_personal_accepted() {
 async fn send_rejected_by_filter() {
     let mut config = test_config();
     config.filters.rej_to = vec!["BANNED".to_string()];
-    let mut bbs = tests_support::bbs("N7LEM", false, config).bbs;
+    let bbs = tests_support::bbs("N7LEM", false, config).bbs;
 
     let result =
         bbs.store(Outgoing::text(message::Type::Personal, "BANNED", "", "Hello", "body")).unwrap();
@@ -323,7 +323,7 @@ async fn send_rejected_by_filter() {
 async fn send_held_by_filter() {
     let mut config = test_config();
     config.filters.hold_to = vec!["SUSPECT".to_string()];
-    let mut bbs = tests_support::bbs("N7LEM", false, config).bbs;
+    let bbs = tests_support::bbs("N7LEM", false, config).bbs;
 
     let result =
         bbs.store(Outgoing::text(message::Type::Personal, "SUSPECT", "", "Hello", "body")).unwrap();
@@ -338,7 +338,7 @@ async fn send_held_by_filter() {
 /// found nothing to send for ever.
 #[tokio::test]
 async fn a_message_sent_here_is_queued_for_its_partner() {
-    let (mut bbs, store) = test_bbs("N7LEM");
+    let (bbs, store) = test_bbs("N7LEM");
     let partner = crate::types::station::Id::try_from("W1AW").unwrap();
     assert!(
         store.pending_for_remote(&partner).unwrap().is_empty(),
@@ -403,7 +403,7 @@ async fn a_message_stored_behind_the_forward_task_is_routed_on_the_next_scan() {
 /// And one for nobody in particular is stored and queued nowhere.
 #[tokio::test]
 async fn a_message_for_a_local_user_is_queued_for_no_one() {
-    let (mut bbs, store) = test_bbs("N7LEM");
+    let (bbs, store) = test_bbs("N7LEM");
     let partner = crate::types::station::Id::try_from("W1AW").unwrap();
 
     let result = bbs
@@ -533,7 +533,7 @@ async fn set_zip() {
 
 #[tokio::test]
 async fn the_bbs_names_each_bulletin_category_and_how_much_is_in_it() {
-    let (mut bbs, _messages) = test_bbs("K1ABC");
+    let (bbs, _messages) = test_bbs("K1ABC");
     for (to, subject) in
         [("ALL", "a notice"), ("ALL", "another notice"), ("SALE", "a radio"), ("NOAM", "a net")]
     {

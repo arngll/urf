@@ -173,7 +173,7 @@ async fn open(
     }
 }
 
-async fn send(id: u32, handle: u32, data: &[u8], conn: &mut RhpConnection) -> RhpResponse {
+async fn send(id: u32, handle: u32, data: &[u8], conn: &RhpConnection) -> RhpResponse {
     let Some(session) = conn.get_session(handle) else {
         return RhpResponse::send_err(id, handle, ERR_INVALID_HANDLE, "invalid handle");
     };

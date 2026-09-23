@@ -638,7 +638,7 @@ async fn handle_compose_submit(
     });
 
     let call = state.node_id.clone();
-    let Some(mut bbs) = state.bbs(&caller, sysop) else {
+    let Some(bbs) = state.bbs(&caller, sysop) else {
         return Ok(no_bbs(&call).into_response());
     };
     let outgoing = Outgoing {
@@ -785,7 +785,7 @@ async fn handle_delete(
 
     let htmx = is_htmx(&headers);
     let call = state.node_id.clone();
-    let Some(mut bbs) = state.bbs(&caller, sysop) else {
+    let Some(bbs) = state.bbs(&caller, sysop) else {
         return Ok(no_bbs(&call).into_response());
     };
     match bbs.kill(id) {

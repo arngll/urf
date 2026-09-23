@@ -111,7 +111,7 @@ impl Session {
     }
 
     /// Called when a client connects. Returns the greeting.
-    pub(crate) fn on_connect(&mut self) -> Vec<Response> {
+    pub(crate) fn on_connect(&self) -> Vec<Response> {
         vec![Response::Reply(format!("200 {} noded NNTP Service Ready (posting ok)", self.node_id))]
     }
 
@@ -405,7 +405,7 @@ mod tests {
     const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     fn make_session() -> Session {
-        let mut s = Session::new("N7LEM");
+        let s = Session::new("N7LEM");
         s.on_connect();
         s
     }

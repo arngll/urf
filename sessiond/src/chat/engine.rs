@@ -1054,7 +1054,7 @@ impl Engine {
     }
 
     /// Send a `LinkMessage` to a specific link.
-    fn send_to_link(&mut self, link_id: LinkId, msg: impl Into<LinkMessage>) {
+    fn send_to_link(&self, link_id: LinkId, msg: impl Into<LinkMessage>) {
         if let Some(tx) = self.link_txs.get(&link_id)
             && tx.try_send(msg.into()).is_err()
         {

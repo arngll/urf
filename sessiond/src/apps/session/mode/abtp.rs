@@ -89,7 +89,7 @@ impl AbtpMode {
         Self { mail }
     }
 
-    async fn run_inner(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+    async fn run_inner(&self, tty: &mut Tty, state: &State) -> Option<Next> {
         let remote = state.id.clone();
         let idle = state.idle_limit();
         let mut frames = Frames::new();

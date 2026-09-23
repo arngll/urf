@@ -81,7 +81,7 @@ impl Session {
     }
 
     /// Called when a client connects. Returns the greeting.
-    pub(crate) fn on_connect(&mut self) -> String {
+    pub(crate) fn on_connect(&self) -> String {
         format!("+OK {} noded POP3 server ready", self.node_id)
     }
 
@@ -463,7 +463,7 @@ mod tests {
     }
 
     fn connected() -> Session {
-        let mut session = Session::new("N7LEM");
+        let session = Session::new("N7LEM");
         session.on_connect();
         session
     }
@@ -484,7 +484,7 @@ mod tests {
 
     #[test]
     fn the_greeting_names_the_node() {
-        let mut session = Session::new("N7LEM");
+        let session = Session::new("N7LEM");
         assert_eq!(session.on_connect(), "+OK N7LEM noded POP3 server ready");
     }
 

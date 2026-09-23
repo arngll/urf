@@ -113,7 +113,7 @@ fn apply_listen_mask_off() {
 
 #[test]
 fn apply_paclen_sets_field() {
-    let mut session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
+    let session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
     let text = session.apply_paclen(NonZeroU16::new(236).unwrap());
     assert_eq!(session.paclen.get(), NonZeroU16::new(236));
     assert_eq!(text, "Paclen: 236\n");

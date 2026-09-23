@@ -46,7 +46,7 @@ impl DidaditMode {
         Self { mail, transfer }
     }
 
-    async fn run_inner(&mut self, tty: &mut Tty, state: &State) -> Result<String, Failed> {
+    async fn run_inner(&self, tty: &mut Tty, state: &State) -> Result<String, Failed> {
         match self.transfer.clone() {
             Transfer::Download { id, name } => {
                 let body = self.mail.messages.read_body(id)?.into_bytes();

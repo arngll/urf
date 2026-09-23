@@ -321,7 +321,7 @@ impl Bbs {
 
     /// Kill (delete) a message by ID: the sysop may kill any, an
     /// operator their own.
-    pub(crate) fn kill(&mut self, id: message::Id) -> Result<KillResult, StoreError> {
+    pub(crate) fn kill(&self, id: message::Id) -> Result<KillResult, StoreError> {
         let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
         let own = header.from.eq_ignore_ascii_case(self.operator.as_str())
             || header.to.eq_ignore_ascii_case(self.operator.as_str());
@@ -332,7 +332,7 @@ impl Bbs {
         Ok(KillResult::Killed(id))
     }
 
-    pub(crate) fn unkill(&mut self, id: message::Id) -> Result<UnkillResult, StoreError> {
+    pub(crate) fn unkill(&self, id: message::Id) -> Result<UnkillResult, StoreError> {
         let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
         let own = header.from.eq_ignore_ascii_case(self.operator.as_str())
             || header.to.eq_ignore_ascii_case(self.operator.as_str());
@@ -343,7 +343,7 @@ impl Bbs {
         Ok(UnkillResult::Unkilled(id))
     }
 
-    pub(crate) fn deliver(&mut self, id: message::Id) -> Result<DeliverResult, StoreError> {
+    pub(crate) fn deliver(&self, id: message::Id) -> Result<DeliverResult, StoreError> {
         let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
         if header.msg_type != message::Type::Traffic {
             return Ok(DeliverResult::NotTraffic);
@@ -407,7 +407,7 @@ impl Bbs {
     /// doorbell with [`forward`](Self::forward) afterwards, and if
     /// that never happens the task's own timer finds the message
     /// anyway (usrv-3gx).
-    pub(crate) fn store(&mut self, outgoing: Outgoing) -> Result<SendResult, SendError> {
+    pub(crate) fn store(&self, outgoing: Outgoing) -> Result<SendResult, SendError> {
         let Outgoing { kind: msg_type, to, at, bid, subject, body, attachments } = outgoing;
         let (to, at, bid, subject, body) = (&*to, &*at, &*bid, &*subject, &*body);
         let filter_result = self.config.filters.what_to_do(&filters::Message {
