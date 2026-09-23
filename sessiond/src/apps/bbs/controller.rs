@@ -123,7 +123,8 @@ impl Bbs {
     /// Begin composing a message: SEND has said whom to and of what
     /// kind, and the subject and body follow line by line.
     pub(crate) fn compose(&mut self, kind: message::Type, to: String, at: String) {
-        self.composing = Some(Composition { kind, to, at, subject: None });
+        self.composing =
+            Some(Composition { kind, to: to.into(), at: message::At::new(&at), subject: None });
     }
 
     pub(crate) fn reply_to(&mut self, id: message::Id) -> Result<Taken<Composition>, StoreError> {
@@ -139,8 +140,8 @@ impl Bbs {
         };
         let composition = Composition {
             kind: message::Type::Personal,
-            to: content.header.from.to_string(),
-            at: String::new(),
+            to: content.header.from.as_str().into(),
+            at: None,
             subject: Some(subject),
         };
         self.composing = Some(composition.clone());
@@ -159,7 +160,7 @@ impl Bbs {
         };
         let sent = self.store(Outgoing::text(
             message::Type::Personal,
-            &to.to_ascii_uppercase(),
+            to,
             "",
             &content.header.subject,
             &content.body,
@@ -413,15 +414,14 @@ impl Bbs {
     /// anyway (usrv-3gx).
     pub(crate) fn store(&self, outgoing: Outgoing) -> Result<SendResult, SendError> {
         let Outgoing { kind: msg_type, to, at, bid, subject, body, attachments } = outgoing;
-        let (to, at, bid, subject, body) = (&*to, &*at, &*bid, &*subject, &*body);
         let filter_result = self.config.filters.what_to_do(&filters::Message {
             kind: msg_type,
             from: self.operator.as_str(),
-            to,
-            at,
-            bid,
-            subject,
-            body,
+            to: to.as_str(),
+            at: at.as_deref().unwrap_or(""),
+            bid: bid.as_deref().unwrap_or(""),
+            subject: &subject,
+            body: &body,
             length: body.len(),
         });
 
@@ -436,10 +436,10 @@ impl Bbs {
             id: message::Id(0),
             msg_type,
             from: self.operator.as_str().into(),
-            to: to.into(),
-            at: message::At::new(at),
-            bid: message::Bid::new(bid),
-            subject: subject.to_string(),
+            to,
+            at,
+            bid,
+            subject,
             body_length: body.len(),
             created: now,
             read_at: None,
@@ -451,10 +451,10 @@ impl Bbs {
         };
 
         let id = if attachments.is_empty() {
-            self.messages.create_message(header.clone(), body)?
+            self.messages.create_message(header.clone(), &body)?
         } else {
             let data: Vec<Vec<u8>> = attachments.iter().map(|a| a.data.to_vec()).collect();
-            self.messages.create_message_with_attachments(header.clone(), body, &data)?
+            self.messages.create_message_with_attachments(header.clone(), &body, &data)?
         };
         if held {
             let (notice, text) = self.config.sysop.held(id, &header, now);
@@ -584,8 +584,8 @@ impl From<wp::Record> for Known {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Composition {
     pub kind: message::Type,
-    pub to: String,
-    pub at: String,
+    pub to: message::Recipient,
+    pub at: Option<message::At>,
     pub subject: Option<String>,
 }
 
@@ -621,9 +621,9 @@ pub(crate) enum Attached {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Outgoing {
     pub kind: message::Type,
-    pub to: String,
-    pub at: String,
-    pub bid: String,
+    pub to: message::Recipient,
+    pub at: Option<message::At>,
+    pub bid: Option<message::Bid>,
     pub subject: String,
     pub body: String,
     pub attachments: Vec<crate::mail::Attachment>,
@@ -633,9 +633,9 @@ impl Outgoing {
     pub(crate) fn text(kind: message::Type, to: &str, at: &str, subject: &str, body: &str) -> Self {
         Self {
             kind,
-            to: to.to_owned(),
-            at: at.to_owned(),
-            bid: String::new(),
+            to: to.into(),
+            at: message::At::new(at),
+            bid: None,
             subject: subject.to_owned(),
             body: body.to_owned(),
             attachments: Vec::new(),

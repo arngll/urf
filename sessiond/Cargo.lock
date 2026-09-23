@@ -4486,6 +4486,7 @@ dependencies = [
  "anstream",
  "rustix",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

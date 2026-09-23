@@ -579,8 +579,8 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
         composing,
         Composition {
             kind: message::Type::Personal,
-            to: "K1ABC".to_owned(),
-            at: String::new(),
+            to: "K1ABC".into(),
+            at: None,
             subject: Some("Re: a question".to_owned()),
         }
     );

@@ -188,8 +188,8 @@ async fn send_settles_the_header_and_leaves_the_message_to_collect() {
     assert!(say(&mut ui, "S VK2DOT").await.is_empty());
     let composition = left_to_compose(&mut ui);
     assert_eq!(
-        (composition.kind, composition.to.as_str(), composition.at.as_str()),
-        (message::Type::Personal, "VK2DOT", "")
+        (composition.kind, composition.to.as_str(), composition.at.as_deref()),
+        (message::Type::Personal, "VK2DOT", None)
     );
     assert_eq!(composition.subject, None, "SEND knows no subject; it is asked for");
 
@@ -199,17 +199,17 @@ async fn send_settles_the_header_and_leaves_the_message_to_collect() {
 
 #[tokio::test]
 async fn the_send_abbreviations_choose_the_kind_and_the_route_follows_at() {
-    let header = |c: &Composition| (c.kind, c.to.clone(), c.at.clone());
+    let header = |c: &Composition| (c.kind, c.to.to_string(), c.at.as_deref().map(str::to_owned));
     let mut ui = make_text_ui();
     say(&mut ui, "SB WX @ NOAM").await;
     assert_eq!(
         header(&left_to_compose(&mut ui)),
-        (message::Type::Bulletin, "WX".to_owned(), "NOAM".to_owned())
+        (message::Type::Bulletin, "WX".to_owned(), Some("NOAM".to_owned()))
     );
     say(&mut ui, "st w1aw @noam").await;
     assert_eq!(
         header(&left_to_compose(&mut ui)),
-        (message::Type::Traffic, "W1AW".to_owned(), "NOAM".to_owned())
+        (message::Type::Traffic, "W1AW".to_owned(), Some("NOAM".to_owned()))
     );
     say(&mut ui, "SP VK2DOT").await;
     assert_eq!(left_to_compose(&mut ui).kind, message::Type::Personal);

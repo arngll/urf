@@ -245,7 +245,7 @@ impl TextUi {
                 bbs.store(Outgoing::text(
                     composition.kind,
                     &composition.to,
-                    &composition.at,
+                    composition.at.as_deref().unwrap_or(""),
                     subject,
                     body,
                 )),

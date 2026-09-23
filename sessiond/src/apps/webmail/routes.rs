@@ -187,9 +187,9 @@ fn format_timestamp(dt: jiff::Timestamp) -> String {
 
 /// Parse the `@bbs` part from a "CALL@BBS" To field.
 /// Returns (call, at_bbs).
-fn parse_to_at(to: &str) -> (String, String) {
+fn parse_to_at(to: &str) -> (message::Recipient, Option<message::At>) {
     let (call, at) = to.split_once('@').unwrap_or((to, ""));
-    (call.trim().to_ascii_uppercase(), at.trim().to_ascii_uppercase())
+    (call.into(), message::At::new(at))
 }
 
 // -- Route handlers --
@@ -618,7 +618,7 @@ async fn handle_compose_submit(
     let (to, at_bbs) = parse_to_at(&fields.to);
     let subject = fields.subject;
     let body = fields.body;
-    let bid = fields.bid.trim().to_string();
+    let bid = message::Bid::new(&fields.bid);
 
     if to.is_empty() {
         let call = state.node_id.clone();
