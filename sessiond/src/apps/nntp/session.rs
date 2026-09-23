@@ -42,7 +42,7 @@ pub(crate) enum Response {
     /// Send a multi-line response (caller adds "." terminator).
     MultiLine(Vec<String>),
     /// Verify credentials with the server wiring layer.
-    VerifyAuth { call: String, password: String },
+    VerifyAuth { call: station::Callsign, password: String },
     /// Fetch a newsgroup (populate article list).
     FetchGroup(String),
     /// Fetch an article (caller retrieves and formats).
@@ -52,7 +52,12 @@ pub(crate) enum Response {
     /// reported them, not message ids.
     FetchXover { category: String, low: usize, high: usize },
     /// Post a bulletin message.
-    PostMessage { category: String, subject: String, body: String, from: String },
+    PostMessage {
+        category: message::Recipient,
+        subject: String,
+        body: String,
+        from: message::Sender,
+    },
     /// List active groups.
     ListActive,
     /// Fetch new articles since a date (NEWNEWS command).
@@ -75,7 +80,7 @@ pub(crate) struct Session {
     /// Lines collected during POST.
     post_lines: Option<Vec<String>>,
     /// Username from AUTHINFO USER (waiting for PASS).
-    pending_user: Option<String>,
+    pending_user: Option<station::Callsign>,
 }
 
 impl Session {
@@ -171,11 +176,18 @@ impl Session {
         let subcmd_upper = subcmd.to_ascii_uppercase();
         match subcmd_upper.as_str() {
             "USER" => {
-                self.pending_user = Some(value.to_ascii_uppercase());
+                let Ok(call) = station::Callsign::new(value) else {
+                    return vec![Response::Reply(format!("501 {value} is not a callsign"))];
+                };
+                self.pending_user = Some(call);
                 vec![Response::Reply("381 Password required".into())]
             }
             "PASS" => {
-                let call = self.pending_user.take().unwrap_or_else(|| value.to_ascii_uppercase());
+                let Some(call) = self.pending_user.take() else {
+                    return vec![Response::Reply(
+                        "482 Authentication commands issued out of sequence".into(),
+                    )];
+                };
                 // Return VerifyAuth for the server wiring to check credentials.
                 // The caller must then call confirm_auth() with the result.
                 vec![Response::VerifyAuth { call, password: value.to_string() }]
@@ -327,11 +339,12 @@ impl Session {
             }
         }
 
-        let category = super::groups::group_to_category(&newsgroups)
-            .unwrap_or_else(|| newsgroups.to_ascii_uppercase());
+        let category = message::Recipient::from(
+            super::groups::group_to_category(&newsgroups).as_deref().unwrap_or(&newsgroups),
+        );
 
         let from = match &self.state {
-            State::Authenticated { operator } => operator.to_string(),
+            State::Authenticated { operator } => operator.as_str().into(),
             _ => "ANONYMOUS".into(),
         };
 
@@ -407,7 +420,7 @@ mod tests {
         assert_eq!(s.process_line("AUTHINFO USER sysop", NOW), reply("381 Password required"));
         assert_eq!(
             s.process_line("AUTHINFO PASS secret", NOW),
-            vec![Response::VerifyAuth { call: "SYSOP".into(), password: "secret".into() }]
+            vec![Response::VerifyAuth { call: who("SYSOP"), password: "secret".into() }]
         );
         assert_eq!(s.confirm_auth(Some(&who("SYSOP"))), reply("281 Authentication accepted"));
         s
@@ -543,7 +556,7 @@ mod tests {
         );
         assert_eq!(
             session.process_line("AUTHINFO PASS mypass", NOW),
-            vec![Response::VerifyAuth { call: "MYUSER".into(), password: "mypass".into() }]
+            vec![Response::VerifyAuth { call: who("MYUSER"), password: "mypass".into() }]
         );
         assert_eq!(
             session.confirm_auth(Some(&who("MYUSER"))),
@@ -562,7 +575,7 @@ mod tests {
         session.process_line("AUTHINFO USER myuser", NOW);
         assert_eq!(
             session.process_line("AUTHINFO PASS badpass", NOW),
-            vec![Response::VerifyAuth { call: "MYUSER".into(), password: "badpass".into() }]
+            vec![Response::VerifyAuth { call: who("MYUSER"), password: "badpass".into() }]
         );
         assert_eq!(session.confirm_auth(None), reply("481 Authentication rejected"));
         assert_eq!(*session.state(), State::Connected);
@@ -667,6 +680,18 @@ mod tests {
         assert_eq!(
             session.process_line("NEWNEWS", NOW),
             reply("501 Syntax: NEWNEWS wildmat date time")
+        );
+    }
+    #[test]
+    fn a_user_that_is_not_a_callsign_is_501_and_a_password_before_a_user_is_482() {
+        let mut session = make_session();
+        assert_eq!(
+            session.process_line("AUTHINFO USER first.last", NOW),
+            reply("501 first.last is not a callsign")
+        );
+        assert_eq!(
+            session.process_line("AUTHINFO PASS x", NOW),
+            reply("482 Authentication commands issued out of sequence")
         );
     }
 }

@@ -22,11 +22,11 @@ pub(crate) enum State {
     /// AUTH LOGIN: waiting for base64-encoded password.
     AuthPass(String),
     /// MAIL FROM received, collecting recipients.
-    MailFrom(String),
+    MailFrom(station::Callsign),
     /// At least one RCPT TO received.
-    RcptTo { from: String, to: Vec<String> },
+    RcptTo { from: station::Callsign, to: Vec<message::Recipient> },
     /// DATA mode: collecting message lines until lone ".".
-    Data { from: String, to: Vec<String>, lines: Vec<String> },
+    Data { from: station::Callsign, to: Vec<message::Recipient>, lines: Vec<String> },
 }
 
 /// Actions produced by the SMTP session for the caller to handle.
@@ -37,7 +37,12 @@ pub(crate) enum Response {
     /// Verify credentials with the server wiring layer.
     VerifyAuth { username: String, password: String },
     /// Store a complete message.
-    StoreMessage { from: String, to: Vec<String>, subject: String, body: String },
+    StoreMessage {
+        from: station::Callsign,
+        to: Vec<message::Recipient>,
+        subject: String,
+        body: String,
+    },
     /// Close the connection.
     Close,
 }
@@ -137,11 +142,11 @@ impl Session {
                     let call = crate::mail::rfc822::local_part(&from.address).to_ascii_uppercase();
                     return vec![Response::Reply(format!("553 {call} is not your callsign"))];
                 }
-                self.state = State::MailFrom(login.as_str().to_owned());
+                self.state = State::MailFrom(login.clone());
                 vec![Response::Reply("250 OK".into())]
             }
             Request::Rcpt { to } => {
-                let call = crate::mail::rfc822::local_part(&to.address).to_ascii_uppercase();
+                let call = message::Recipient::from(crate::mail::rfc822::local_part(&to.address));
                 match std::mem::replace(&mut self.state, State::Ready) {
                     State::MailFrom(from) => {
                         self.state = State::RcptTo { from, to: vec![call] };
@@ -420,7 +425,7 @@ where
                     let delivery = crate::mail::Delivery {
                         msg_type: message::Type::Personal,
                         from: from.as_str().into(),
-                        to: recipient.as_str().into(),
+                        to: recipient.clone(),
                         at_bbs: None,
                         bid: Some(bid),
                         subject: subject.clone(),
@@ -604,7 +609,7 @@ mod tests {
         assert_eq!(
             session.process_line("."),
             vec![Response::StoreMessage {
-                from: "SYSOP".into(),
+                from: crate::test_util::who("SYSOP"),
                 to: vec!["VK2DOT".into()],
                 subject: "Test".into(),
                 body: "Body text".into(),
@@ -632,7 +637,10 @@ mod tests {
         assert_eq!(session.process_line("RCPT TO:<w1aw@bbs.local>"), reply("250 OK"));
         assert_eq!(
             session.state,
-            State::RcptTo { from: "SYSOP".into(), to: vec!["VK2DOT".into(), "W1AW".into()] }
+            State::RcptTo {
+                from: crate::test_util::who("SYSOP"),
+                to: vec!["VK2DOT".into(), "W1AW".into()]
+            }
         );
     }
 
@@ -661,7 +669,7 @@ mod tests {
         assert_eq!(
             session.process_line("."),
             vec![Response::StoreMessage {
-                from: "SYSOP".into(),
+                from: crate::test_util::who("SYSOP"),
                 to: vec!["VK2DOT".into()],
                 subject: "Hello World".into(),
                 body: "This is the body\nSecond line".into(),
@@ -701,7 +709,7 @@ mod tests {
         assert_eq!(
             session.process_line("."),
             vec![Response::StoreMessage {
-                from: "SYSOP".into(),
+                from: crate::test_util::who("SYSOP"),
                 to: vec!["DST".into()],
                 subject: "Dots".into(),
                 body: ".leading dot\nnormal line".into(),

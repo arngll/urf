@@ -17,9 +17,9 @@ pub(crate) enum State {
     /// Waiting for USER command.
     Authorization,
     /// USER given, waiting for PASS.
-    UserGiven(String),
+    UserGiven(station::Callsign),
     /// Authenticated, in transaction mode.
-    Transaction { call: String },
+    Transaction { call: station::Callsign },
 }
 
 /// A mailbox entry: (sequence number, message ID, size in bytes).
@@ -38,7 +38,7 @@ pub(crate) enum Response {
     /// Send multiple lines (multi-line response ending with ".").
     MultiLine(Vec<String>),
     /// Request the caller to verify credentials and populate the mailbox.
-    FetchMailbox { call: String, password: String },
+    FetchMailbox { call: station::Callsign, password: String },
     /// Request the caller to retrieve a message body.
     RetrieveMessage(message::Id),
     /// Request the caller to retrieve a message's headers and the
@@ -93,7 +93,10 @@ impl Session {
                     if arg.is_empty() {
                         return vec![Response::Reply("-ERR Missing username".into())];
                     }
-                    self.state = State::UserGiven(arg.to_ascii_uppercase());
+                    let Ok(call) = station::Callsign::new(arg) else {
+                        return vec![Response::Reply(format!("-ERR {arg} is not a callsign"))];
+                    };
+                    self.state = State::UserGiven(call);
                     vec![Response::Reply(format!("+OK User {arg} accepted"))]
                 }
                 "QUIT" => vec![Response::Reply("+OK Goodbye".into()), Response::Close],
@@ -365,22 +368,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         self.lines.line(text).await
     }
 
-    async fn login(&mut self, call: &str, password: &str) -> Result<(), Error> {
-        let operator = station::Callsign::new(call).ok();
-        let accepted = match &operator {
-            None => false,
-            Some(operator) => matches!(
-                self.auth.verify_password(operator, password).await,
-                crate::identity::Verified::Authenticated { .. }
-            ),
-        };
-        let Some(operator) = operator.filter(|_| accepted) else {
-            log::info!("POP3: auth failed for {call}");
+    async fn login(&mut self, operator: &station::Callsign, password: &str) -> Result<(), Error> {
+        let accepted = matches!(
+            self.auth.verify_password(operator, password).await,
+            crate::identity::Verified::Authenticated { .. }
+        );
+        if !accepted {
+            log::info!("POP3: auth failed for {operator}");
             let refused = self.session.confirm_auth(None);
             return Ok(self.line(&refused).await?);
-        };
-        log::info!("POP3: auth success for {call}");
-        let entries = match self.messages.list_for_user(&operator, message::Id(0), 1000) {
+        }
+        log::info!("POP3: auth success for {operator}");
+        let entries = match self.messages.list_for_user(operator, message::Id(0), 1000) {
             Ok(headers) => headers
                 .iter()
                 .zip(1..)
@@ -468,7 +467,10 @@ mod tests {
         assert_eq!(session.process_line("USER N7LEM"), reply("+OK User N7LEM accepted"));
         assert_eq!(
             session.process_line("PASS secret"),
-            vec![Response::FetchMailbox { call: "N7LEM".into(), password: "secret".into() }]
+            vec![Response::FetchMailbox {
+                call: crate::test_util::who("N7LEM"),
+                password: "secret".into()
+            }]
         );
         assert_eq!(
             session.confirm_auth(Some(make_mailbox())),
@@ -489,9 +491,16 @@ mod tests {
         assert_eq!(session.process_line("USER n7lem"), reply("+OK User n7lem accepted"));
         assert_eq!(
             session.process_line("PASS mypassword"),
-            vec![Response::FetchMailbox { call: "N7LEM".into(), password: "mypassword".into() }]
+            vec![Response::FetchMailbox {
+                call: crate::test_util::who("N7LEM"),
+                password: "mypassword".into()
+            }]
         );
-        assert_eq!(*session.state(), State::UserGiven("N7LEM".into()), "not proved yet");
+        assert_eq!(
+            *session.state(),
+            State::UserGiven(crate::test_util::who("N7LEM")),
+            "not proved yet"
+        );
 
         assert_eq!(session.confirm_auth(None), "-ERR Authentication failed");
         assert_eq!(*session.state(), State::Authorization);
@@ -502,7 +511,7 @@ mod tests {
             session.confirm_auth(Some(Vec::new())),
             "+OK Maildrop has 0 messages (0 octets)"
         );
-        assert_eq!(*session.state(), State::Transaction { call: "N7LEM".into() });
+        assert_eq!(*session.state(), State::Transaction { call: crate::test_util::who("N7LEM") });
     }
 
     #[test]
@@ -681,5 +690,14 @@ mod tests {
         let (served, ()) = tokio::join!(server, client);
         served.unwrap();
         assert!(!station.messages.get_header(id).unwrap().unwrap().killed);
+    }
+    #[test]
+    fn a_user_that_is_not_a_callsign_is_refused_before_the_password() {
+        let mut session = connected();
+        assert_eq!(
+            session.process_line("USER first.last"),
+            vec![Response::Reply("-ERR first.last is not a callsign".into())]
+        );
+        assert_eq!(*session.state(), State::Authorization);
     }
 }

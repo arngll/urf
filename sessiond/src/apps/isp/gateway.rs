@@ -263,7 +263,7 @@ async fn deliver_inbound(forward: Option<&ForwardHandle>, email: &ReceivedEmail,
         from: from_call.into(),
         to: to.into(),
         at_bbs: crate::types::message::At::new(&at_bbs),
-        bid: crate::types::message::Bid::new(&bid),
+        bid: Some(bid),
         subject: email.subject.clone(),
         body: bytes::Bytes::copy_from_slice(email.body.as_bytes()),
         attachments,
@@ -521,12 +521,13 @@ fn resolve_outbound_email(
 ///
 /// Uses a hash of the sender, subject and body to create a deterministic
 /// BID for deduplication. Format: `ISP_XXXX` where XXXX is a hex hash.
-fn isp_bid(email: &ReceivedEmail) -> String {
+fn isp_bid(email: &ReceivedEmail) -> crate::types::message::Bid {
     let mut crc = crc32fast::Hasher::new();
     crc.update(email.from.as_bytes());
     crc.update(email.subject.as_bytes());
     crc.update(email.body.as_bytes());
-    format!("ISP_{:08X}", crc.finalize())
+    crate::types::message::Bid::new(&format!("ISP_{:08X}", crc.finalize()))
+        .expect("a BID the gateway makes has no spaces")
 }
 
 /// Parsed routing information from an email address.
@@ -793,11 +794,10 @@ mod tests {
 
     #[test]
     fn the_bid_is_the_crc_of_sender_subject_and_body() {
-        assert_eq!(isp_bid(&received("sender@test.com", "Hello World", "hello")), "ISP_EE82CB38");
-        assert_eq!(
-            isp_bid(&received("sender@test.com", "Hello World", "hello again")),
-            "ISP_712DD764"
-        );
+        let bid =
+            |body: &str| isp_bid(&received("sender@test.com", "Hello World", body)).to_string();
+        assert_eq!(bid("hello"), "ISP_EE82CB38");
+        assert_eq!(bid("hello again"), "ISP_712DD764");
     }
 
     #[test]

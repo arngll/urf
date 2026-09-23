@@ -124,21 +124,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         }
     }
 
-    async fn verify_auth(&mut self, call: &str, password: &str) -> Result<(), Error> {
-        let operator = station::Callsign::new(call).ok();
-        let accepted = match &operator {
-            None => false,
-            Some(operator) => matches!(
-                self.auth.verify_password(operator, password).await,
-                crate::identity::Verified::Authenticated { .. }
-            ),
-        };
+    async fn verify_auth(
+        &mut self,
+        operator: &station::Callsign,
+        password: &str,
+    ) -> Result<(), Error> {
+        let accepted = matches!(
+            self.auth.verify_password(operator, password).await,
+            crate::identity::Verified::Authenticated { .. }
+        );
         if accepted {
-            log::info!("NNTP: auth success for {call}");
+            log::info!("NNTP: auth success for {operator}");
         } else {
-            log::info!("NNTP: auth failed for {call}");
+            log::info!("NNTP: auth failed for {operator}");
         }
-        let confirmed = self.session.confirm_auth(operator.as_ref().filter(|_| accepted));
+        let confirmed = self.session.confirm_auth(accepted.then_some(operator));
         Ok(send_nntp_replies(self.lines.stream(), &confirmed).await?)
     }
 
@@ -211,10 +211,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
 
     async fn post(
         &mut self,
-        category: String,
+        category: message::Recipient,
         subject: String,
         body: String,
-        from: String,
+        from: message::Sender,
     ) -> Result<(), Error> {
         log::debug!("NNTP: POST to {category} from {from} subject={subject:?}");
         let Some(fwd) = self.forward else {
@@ -222,8 +222,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         };
         let delivery = crate::mail::Delivery {
             msg_type: message::Type::Bulletin,
-            from: from.into(),
-            to: category.into(),
+            from,
+            to: category,
             at_bbs: None,
             bid: Some(bid(self.node_id, jiff::Timestamp::now())),
             subject,
