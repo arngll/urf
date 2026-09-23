@@ -113,10 +113,7 @@ impl Beacons {
     /// The beacon from `src`, echoing `nonce`: its frame and what it
     /// says.
     fn frame(&self, src: HamAddr, nonce: Option<Nonce>) -> (FrameInfo, Vec<u8>) {
-        let mut params = vec![Param::Caps(Caps {
-            relay: true,
-            coordinator: false,
-        })];
+        let mut params = vec![Param::Caps(Caps::RELAY)];
         if let Some(name) = &self.says.network_name {
             params.push(Param::NetworkName(name.clone()));
         }
@@ -187,13 +184,7 @@ mod tests {
             beacon,
             Beacon {
                 protocol: 90,
-                params: vec![
-                    Param::Caps(Caps {
-                        relay: true,
-                        coordinator: false
-                    }),
-                    Param::NetworkName("TEST".into()),
-                ],
+                params: vec![Param::Caps(Caps::RELAY), Param::NetworkName("TEST".into()),],
                 nonce: None,
             }
         );

@@ -16,6 +16,7 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
+use bitflags::bitflags;
 use winnow::combinator::{dispatch, empty};
 use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
@@ -58,13 +59,16 @@ pub enum Param {
     },
 }
 
-/// What a station can do, the Caps parameter's flags.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Caps {
-    /// Bit 0: it relays.
-    pub relay: bool,
-    /// Bit 1: it coordinates the network.
-    pub coordinator: bool,
+bitflags! {
+    /// What a station can do, the Caps parameter's flags; bits the
+    /// specification has not defined are kept as they came.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct Caps: u8 {
+        /// Bit 0: it relays.
+        const RELAY = 0x01;
+        /// Bit 1: it coordinates the network.
+        const COORDINATOR = 0x02;
+    }
 }
 
 /// A beacon request's nonce: one to eight bytes, echoed in the beacon.
@@ -231,10 +235,7 @@ impl Param {
     /// when the value has the shape they say, and as it came otherwise.
     fn of(number: u16, value: &[u8]) -> Self {
         match (number, value) {
-            (CAPS, [flags]) => Self::Caps(Caps {
-                relay: flags & 0x01 != 0,
-                coordinator: flags & 0x02 != 0,
-            }),
+            (CAPS, [flags]) => Self::Caps(Caps::from_bits_retain(*flags)),
             (NETWORK_NAME, text) if text.len() <= 16 => match std::str::from_utf8(text) {
                 Ok(name) => Self::NetworkName(name.to_owned()),
                 Err(_) => Self::Other {
@@ -256,10 +257,7 @@ impl Param {
     /// The number and value bytes of this parameter.
     fn wire(&self) -> (u16, Vec<u8>) {
         match self {
-            Self::Caps(caps) => (
-                CAPS,
-                vec![u8::from(caps.relay) | (u8::from(caps.coordinator) << 1)],
-            ),
+            Self::Caps(caps) => (CAPS, vec![caps.bits()]),
             Self::NetworkName(name) => (NETWORK_NAME, name.as_bytes().to_vec()),
             Self::Tsa(tsa) => (TSA, uint(*tsa)),
             Self::PhyMtu(mtu) => (PHY_MTU, uint(*mtu)),
@@ -400,10 +398,7 @@ mod tests {
         let beacon = Beacon {
             protocol: 6,
             params: vec![
-                Param::Caps(Caps {
-                    relay: true,
-                    coordinator: false,
-                }),
+                Param::Caps(Caps::RELAY),
                 Param::NetworkName("9AM-TALK".into()),
                 Param::Tsa(0x0123),
                 Param::PhyMtu(255),
