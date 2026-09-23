@@ -236,9 +236,57 @@ fn after(text: &str, fields: usize) -> &str {
     rest
 }
 
-/// A name or host as the wire holds it: uppercase and truncated.
-pub(crate) fn named(text: &str) -> String {
-    text.chars().take(NAMELEN).collect::<String>()
+/// A name or host as the wire holds it: cut to what fits, kept in the
+/// case it was given, and the same name in any case.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Name(String);
+
+impl Name {
+    pub(crate) fn new(text: &str) -> Self {
+        Self(text.trim().chars().take(NAMELEN).collect())
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn folded(&self) -> impl Iterator<Item = u8> + '_ {
+        self.0.bytes().map(|b| b.to_ascii_uppercase())
+    }
+}
+
+impl PartialEq for Name {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(&other.0)
+    }
+}
+
+impl Eq for Name {}
+
+impl PartialOrd for Name {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Name {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.folded().cmp(other.folded())
+    }
+}
+
+impl std::hash::Hash for Name {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        for byte in self.folded() {
+            state.write_u8(byte);
+        }
+    }
+}
+
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.pad(&self.0)
+    }
 }
 
 impl Host {
@@ -258,23 +306,23 @@ impl Host {
 
     fn body(&self) -> String {
         match self {
-            Self::Hello { name, revision } => format!("HOST {} {revision}", named(name)),
+            Self::Hello { name, revision } => format!("HOST {} {revision}", Name::new(name)),
             Self::User { user, host, timestamp, from, to } => {
-                format!("USER {} {} {timestamp} {from} {to}", named(user), named(host))
+                format!("USER {} {} {timestamp} {from} {to}", Name::new(user), Name::new(host))
             }
             Self::Channel { user, channel, text } => {
-                format!("CMSG {} {channel} {text}", named(user))
+                format!("CMSG {} {channel} {text}", Name::new(user))
             }
             Self::Personal { from, to, text } => {
-                format!("UMSG {} {} {text}", named(from), named(to))
+                format!("UMSG {} {} {text}", Name::new(from), Name::new(to))
             }
             Self::Data { user, host, text } => {
-                format!("UDAT {} {} {text}", named(user), named(host))
+                format!("UDAT {} {} {text}", Name::new(user), Name::new(host))
             }
             Self::Invite { from, to, channel } => {
-                format!("INVI {} {} {channel}", named(from), named(to))
+                format!("INVI {} {} {channel}", Name::new(from), Name::new(to))
             }
-            Self::Loop { host } => format!("LOOP {}", named(host)),
+            Self::Loop { host } => format!("LOOP {}", Name::new(host)),
             Self::Ping => "PING".to_owned(),
             Self::Pong => "PONG -1".to_owned(),
         }
@@ -423,6 +471,9 @@ mod tests {
 
     #[test]
     fn a_name_longer_than_the_wire_holds_is_cut() {
-        assert_eq!(named("ABCDEFGHIJKLMNOP"), "ABCDEFGHIJ");
+        assert_eq!(Name::new("ABCDEFGHIJKLMNOP").to_string(), "ABCDEFGHIJ");
+        assert_eq!(Name::new("n7lem-abcdefgh").to_string(), "n7lem-abcd", "kept as given");
+        assert_eq!(Name::new("n7lem"), Name::new("N7LEM"), "the same name in any case");
+        assert!(Name::new("kz2x") < Name::new("N7LEM"), "ordered without regard to case");
     }
 }

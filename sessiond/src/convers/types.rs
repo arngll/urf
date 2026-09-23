@@ -4,7 +4,7 @@
 //!
 //! Design: [convers](/docs/design/convers.md)
 
-use super::protocol::{Channel, Host};
+use super::protocol::{Channel, Host, Name};
 
 /// Names one caller this host is holding.
 pub(crate) type Id = u64;
@@ -15,9 +15,9 @@ pub(crate) const DEFAULT: Channel = 0;
 /// Someone in the conference, here or at another host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Member {
-    pub name: String,
+    pub name: Name,
     /// The host they are on; ours for a local caller.
-    pub host: String,
+    pub host: Name,
     pub channel: Channel,
     /// What `/personal` set, which `/who` shows.
     pub personal: String,
