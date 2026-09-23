@@ -28,6 +28,11 @@
 
 use crate::types::message;
 use std::fmt::Write as _;
+use winnow::ascii::line_ending;
+use winnow::combinator::{alt, eof, repeat, terminated};
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::take_till;
 
 /// A file entry in the B2 EM container.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +97,10 @@ fn parse_type(s: &str) -> Result<message::Type, Error> {
     }
 }
 
+fn header_lines<'a>(input: &mut &'a str) -> ModalResult<Vec<&'a str>> {
+    repeat(0.., terminated(take_till(1.., ['\r', '\n']), alt((line_ending, eof)))).parse_next(input)
+}
+
 struct Entry {
     size: usize,
     name: String,
@@ -103,80 +112,60 @@ impl Em {
     /// Handles both `\r\n` (C wire format) and `\n` (legacy) line endings.
     pub(crate) fn parse(data: &[u8]) -> Result<Self, Error> {
         let text = std::str::from_utf8(data)?;
+        let mut input = text;
+        let headers = header_lines(&mut input).unwrap_or_default();
+        let _ = line_ending::<_, ContextError>.parse_next(&mut input);
+        let mut rest = &data[text.len() - input.len()..];
 
-        let mut mid = String::new();
-        let mut date = String::new();
+        let mut em = Self {
+            mid: String::new(),
+            date: String::new(),
+            msg_type: message::Type::Personal,
+            from: String::new(),
+            to: String::new(),
+            subject: String::new(),
+            mbo: String::new(),
+            body: Vec::new(),
+            files: Vec::new(),
+        };
         let mut msg_type = None;
-        let mut from = String::new();
-        let mut to = String::new();
-        let mut subject = String::new();
-        let mut mbo = String::new();
         let mut body_size: usize = 0;
         let mut entries = Vec::new();
-
-        // Find the blank line that separates headers from body.
-        // Support both \r\n\r\n and \n\n.
-        let body_start = text
-            .find("\r\n\r\n")
-            .map(|pos| pos + 4)
-            .or_else(|| text.find("\n\n").map(|pos| pos + 2));
-
-        let header_text = match body_start {
-            Some(start) => &text[..start],
-            None => text,
-        };
-
-        for line in header_text.lines() {
-            if line.is_empty() {
-                continue;
+        for (name, value) in headers.iter().filter_map(|line| line.split_once(": ")) {
+            let value = value.trim();
+            match name {
+                "MID" => em.mid = value.to_owned(),
+                "Date" => em.date = value.to_owned(),
+                "Type" => msg_type = Some(parse_type(value)?),
+                "From" => em.from = value.to_owned(),
+                "To" => em.to = value.to_owned(),
+                "Subject" => em.subject = value.to_owned(),
+                "Mbo" => em.mbo = value.to_owned(),
+                "Body" => {
+                    body_size = value.parse().map_err(|_| Error::BadBody(value.to_owned()))?;
+                }
+                "File" => {
+                    let (size, name) =
+                        value.split_once(' ').ok_or_else(|| Error::BadFile(value.to_owned()))?;
+                    let size = size.parse().map_err(|_| Error::BadFile(value.to_owned()))?;
+                    entries.push(Entry { size, name: name.trim().to_owned() });
+                }
+                _ => {}
             }
-            if let Some(value) = line.strip_prefix("MID: ") {
-                mid = value.trim().to_string();
-            } else if let Some(value) = line.strip_prefix("Date: ") {
-                date = value.trim().to_string();
-            } else if let Some(value) = line.strip_prefix("Type: ") {
-                msg_type = Some(parse_type(value)?);
-            } else if let Some(value) = line.strip_prefix("From: ") {
-                from = value.trim().to_string();
-            } else if let Some(value) = line.strip_prefix("To: ") {
-                to = value.trim().to_string();
-            } else if let Some(value) = line.strip_prefix("Subject: ") {
-                subject = value.trim().to_string();
-            } else if let Some(value) = line.strip_prefix("Mbo: ") {
-                mbo = value.trim().to_string();
-            } else if let Some(value) = line.strip_prefix("Body: ") {
-                body_size =
-                    value.trim().parse().map_err(|_| Error::BadBody(value.trim().to_owned()))?;
-            } else if let Some(value) = line.strip_prefix("File: ") {
-                // File: <size> <name>
-                let value = value.trim();
-                let (size, name) =
-                    value.split_once(' ').ok_or_else(|| Error::BadFile(value.to_owned()))?;
-                let size = size.parse().map_err(|_| Error::BadFile(value.to_owned()))?;
-                entries.push(Entry { size, name: name.trim().to_string() });
-            }
-            // Silently ignore Content-Type, Content-Transfer-Encoding, and other
-            // unrecognized headers for forward compatibility.
         }
+        em.msg_type = msg_type.ok_or(Error::MissingType)?;
 
-        let msg_type = msg_type.ok_or(Error::MissingType)?;
-
-        let mut rest = match body_start {
-            Some(start) if start <= data.len() => &data[start..],
-            _ => &[][..],
-        };
         let mut take = |size: usize| {
             let (taken, after) = rest.split_at(size.min(rest.len()));
             rest = after;
             taken.to_vec()
         };
-        let body = take(body_size);
-        let files = entries
+        em.body = take(body_size);
+        em.files = entries
             .into_iter()
             .map(|entry| File { data: take(entry.size), name: entry.name })
             .collect();
-
-        Ok(Self { mid, date, msg_type, from, to, subject, mbo, body, files })
+        Ok(em)
     }
 
     /// Encode a B2 encapsulated message.

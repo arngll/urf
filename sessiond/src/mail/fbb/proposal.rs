@@ -21,6 +21,11 @@
 //! ([`Checksum`]).
 
 use crate::types::message;
+use winnow::ascii::{digit0, multispace0};
+use winnow::combinator::{alt, opt, preceded, repeat, terminated};
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::{one_of, take_while};
 
 /// A single FBB forwarding proposal: a message named by its header
 /// (`FA` or `FB`), or a B2 encapsulated message named by its BID and
@@ -196,86 +201,68 @@ impl std::error::Error for ProposalError {}
 /// Returns [`ProposalError`] if the line has too few fields, an unknown format
 /// prefix, an invalid message type, or unparseable size fields.
 pub(crate) fn parse_proposal_line(line: &str) -> Result<Proposal, ProposalError> {
-    let parts: Vec<&str> = line.split_whitespace().collect();
-
-    if parts.is_empty() {
-        return Err(ProposalError::MissingField("empty line".into()));
-    }
-
-    match parts[0] {
-        "FA" | "FB" => parse_fa_fb_proposal(&parts),
-        "FC" => parse_fc_proposal(&parts),
+    let mut input = line.trim_start();
+    let prefix = take_while::<_, _, ContextError>(0.., |c: char| !c.is_whitespace())
+        .parse_next(&mut input)
+        .unwrap_or_default();
+    match prefix {
+        "" => Err(ProposalError::MissingField("empty line".into())),
+        "FA" => message_proposal(Kind::Ascii, &mut input),
+        "FB" => message_proposal(Kind::Binary, &mut input),
+        "FC" => encapsulated_proposal(&mut input),
         other => Err(ProposalError::InvalidFormat(other.into())),
     }
 }
 
-/// Parse an FA or FB proposal line (7 fields).
-fn parse_fa_fb_proposal(parts: &[&str]) -> Result<Proposal, ProposalError> {
-    if parts.len() < 7 {
-        return Err(ProposalError::MissingField(format!("expected 7 fields, got {}", parts.len())));
-    }
+fn field<'a>(input: &mut &'a str) -> ModalResult<&'a str> {
+    preceded(
+        take_while(1.., |c: char| c.is_whitespace()),
+        take_while(1.., |c: char| !c.is_whitespace()),
+    )
+    .parse_next(input)
+}
 
-    let format = match parts[0] {
-        "FA" => Kind::Ascii,
-        "FB" => Kind::Binary,
-        other => return Err(ProposalError::InvalidFormat(other.into())),
-    };
+fn size(text: &str, what: &str) -> Result<usize, ProposalError> {
+    text.parse().map_err(|_| ProposalError::MissingField(format!("{what} (not a number)")))
+}
 
-    let type_char = parts[1]
-        .chars()
-        .next()
-        .ok_or_else(|| ProposalError::MissingField("message type".into()))?;
+fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, ProposalError> {
+    let (ty, from, at_bbs, to, bid, size_text) = (field, field, field, field, field, field)
+        .parse_next(input)
+        .map_err(|_| ProposalError::MissingField("expected 7 fields".into()))?;
+    let type_char =
+        ty.chars().next().ok_or_else(|| ProposalError::MissingField("message type".into()))?;
     let msg_type =
         message::Type::from_char(type_char).ok_or(ProposalError::InvalidType(type_char))?;
-
-    let size = parts[6]
-        .parse::<usize>()
-        .map_err(|_| ProposalError::MissingField("size (not a number)".into()))?;
-    if let Some(field) = parts.get(7) {
-        field
-            .parse::<usize>()
-            .map_err(|_| ProposalError::MissingField("compressed_size (not a number)".into()))?;
+    let size = size(size_text, "size")?;
+    if let Some(compressed) = opt(field).parse_next(input).unwrap_or(None) {
+        self::size(compressed, "compressed_size")?;
     }
-
     Ok(Proposal::Message(Message {
         format,
         msg_type,
-        from: parts[2].to_string(),
-        at_bbs: parts[3].to_string(),
-        to: parts[4].to_string(),
-        bid: parts[5].to_string(),
+        from: from.to_owned(),
+        at_bbs: at_bbs.to_owned(),
+        to: to.to_owned(),
+        bid: bid.to_owned(),
         size,
     }))
 }
 
-/// Parse an FC (B2/encapsulated) proposal line.
-///
-/// Format: `FC EM <bid> <uncompressed_size> <compressed_size> 0`
-///
-fn parse_fc_proposal(parts: &[&str]) -> Result<Proposal, ProposalError> {
-    if parts.len() < 6 {
+fn encapsulated_proposal(input: &mut &str) -> Result<Proposal, ProposalError> {
+    let (em, bid, size_text, compressed_text, _zero) = (field, field, field, field, field)
+        .parse_next(input)
+        .map_err(|_| ProposalError::MissingField("FC proposal: expected 6 fields".into()))?;
+    if em != "EM" {
         return Err(ProposalError::MissingField(format!(
-            "FC proposal: expected 6 fields, got {}",
-            parts.len()
+            "FC proposal: expected 'EM' in field 2, got '{em}'"
         )));
     }
-
-    if parts[1] != "EM" {
-        return Err(ProposalError::MissingField(format!(
-            "FC proposal: expected 'EM' in field 2, got '{}'",
-            parts[1]
-        )));
-    }
-
-    let bid = parts[2].to_string();
-    let size = parts[3]
-        .parse::<usize>()
-        .map_err(|_| ProposalError::MissingField("uncompressed_size (not a number)".into()))?;
-    let compressed_size = parts[4]
-        .parse::<usize>()
-        .map_err(|_| ProposalError::MissingField("compressed_size (not a number)".into()))?;
-
-    Ok(Proposal::Encapsulated { bid, size, compressed_size })
+    Ok(Proposal::Encapsulated {
+        bid: bid.to_owned(),
+        size: size(size_text, "uncompressed_size")?,
+        compressed_size: size(compressed_text, "compressed_size")?,
+    })
 }
 
 /// Encode a [`Proposal`] into its wire-format line.
@@ -317,52 +304,23 @@ pub(crate) fn encode_fc_proposal(bid: &str, uncompressed: usize, compressed: usi
 ///
 /// Returns `None` if the line does not start with `FS`.
 pub(crate) fn parse_fs_line(line: &str) -> Option<Vec<Disposition>> {
-    let line = line.trim();
-    if !line.starts_with("FS") {
-        return None;
-    }
-    // Skip "FS" and any following whitespace
-    let rest = line[2..].trim_start();
+    fs_line.parse(line.trim()).ok()
+}
 
-    let mut dispositions = Vec::new();
-    let mut chars = rest.chars().peekable();
+fn fs_line(input: &mut &str) -> ModalResult<Vec<Disposition>> {
+    preceded(("FS", multispace0), repeat(0.., terminated(disposition, multispace0)))
+        .parse_next(input)
+}
 
-    while let Some(c) = chars.next() {
-        match c {
-            '+' | 'Y' | 'y' | 'H' | 'h' => {
-                dispositions.push(Disposition::Accept);
-            }
-            '-' | 'N' | 'n' | 'R' | 'r' | 'E' | 'e' => {
-                dispositions.push(Disposition::Reject);
-            }
-            '=' | 'L' | 'l' => {
-                dispositions.push(Disposition::Defer);
-            }
-            '!' | 'A' | 'a' => {
-                // Consume trailing digits for the restart offset
-                let mut num_str = String::new();
-                while let Some(&d) = chars.peek() {
-                    if d.is_ascii_digit() {
-                        num_str.push(d);
-                        chars.next();
-                    } else {
-                        break;
-                    }
-                }
-                let offset: usize = num_str.parse().unwrap_or(0);
-                dispositions.push(Disposition::Restart(offset));
-            }
-            ' ' | '\r' | '\n' => {
-                // Skip whitespace
-            }
-            _ => {
-                // Unknown character — return None for malformed line
-                return None;
-            }
-        }
-    }
-
-    Some(dispositions)
+fn disposition(input: &mut &str) -> ModalResult<Disposition> {
+    alt((
+        one_of(['+', 'Y', 'y', 'H', 'h']).value(Disposition::Accept),
+        one_of(['-', 'N', 'n', 'R', 'r', 'E', 'e']).value(Disposition::Reject),
+        one_of(['=', 'L', 'l']).value(Disposition::Defer),
+        preceded(one_of(['!', 'A', 'a']), digit0)
+            .map(|digits: &str| Disposition::Restart(digits.parse().unwrap_or(0))),
+    ))
+    .parse_next(input)
 }
 
 /// Encode a list of dispositions into an `FS` response line.

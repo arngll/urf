@@ -25,6 +25,12 @@
 //! sum of ALL data bytes across ALL blocks in the session.
 
 /// Marker byte for the header frame.
+use winnow::binary::{length_take, u8 as byte};
+use winnow::combinator::terminated;
+use winnow::error::{ContextError, ErrMode};
+use winnow::prelude::*;
+use winnow::token::{take, take_till};
+
 const MARKER_HEADER: u8 = 0x01;
 /// Marker byte for a data block frame.
 const MARKER_DATA: u8 = 0x02;
@@ -160,89 +166,44 @@ pub fn encode(title: &str, body: &[u8], offset: usize) -> Result<Vec<u8>, Transf
 /// Returns [`TransferError`] on malformed data, checksum mismatches, or
 /// truncated frames.
 pub(crate) fn decode(data: &[u8]) -> Result<(Body, usize), TransferError> {
-    if data.is_empty() {
-        return Err(TransferError::TruncatedFrame);
+    let truncated = |_: ErrMode<ContextError>| TransferError::TruncatedFrame;
+    let mut input = data;
+    let marker = byte.parse_next(&mut input).map_err(truncated)?;
+    if marker != MARKER_HEADER {
+        return Err(TransferError::InvalidMarker(marker));
     }
+    let mut header: &[u8] = length_take(byte).parse_next(&mut input).map_err(truncated)?;
+    let title: &[u8] =
+        terminated(take_till(0.., 0u8), 0u8).parse_next(&mut header).map_err(truncated)?;
+    let offset: &[u8] = take(7usize).parse_next(&mut header).map_err(truncated)?;
+    let restart = std::str::from_utf8(&offset[..6]).map_or(0, |s| s.trim().parse().unwrap_or(0));
 
-    let mut pos = 0;
-
-    // --- Header frame ---
-    if data[pos] != MARKER_HEADER {
-        return Err(TransferError::InvalidMarker(data[pos]));
-    }
-    pos += 1;
-
-    if pos >= data.len() {
-        return Err(TransferError::TruncatedFrame);
-    }
-    let header_len = data[pos] as usize;
-    pos += 1;
-
-    if pos + header_len > data.len() {
-        return Err(TransferError::TruncatedFrame);
-    }
-
-    let header_payload = &data[pos..pos + header_len];
-    let title_end =
-        header_payload.iter().position(|&b| b == 0).ok_or(TransferError::TruncatedFrame)?;
-    let title = String::from_utf8_lossy(&header_payload[..title_end]).into_owned();
-
-    let offset_start = title_end + 1;
-    if offset_start + 7 > header_payload.len() {
-        return Err(TransferError::TruncatedFrame);
-    }
-    let offset_bytes = &header_payload[offset_start..offset_start + 6];
-    let offset_str = std::str::from_utf8(offset_bytes).unwrap_or("0");
-    let restart: usize = offset_str.trim().parse().unwrap_or(0);
-
-    pos += header_len;
-
-    // --- Data blocks ---
     let mut body = Vec::new();
-    let mut session_checksum: u8 = 0;
-
+    let mut sum: u8 = 0;
     loop {
-        if pos >= data.len() {
-            return Err(TransferError::TruncatedFrame);
-        }
-        match data[pos] {
+        let marker = byte.parse_next(&mut input).map_err(truncated)?;
+        match marker {
             MARKER_DATA => {
-                pos += 1;
-                if pos >= data.len() {
-                    return Err(TransferError::TruncatedFrame);
-                }
-                let len = if data[pos] == 0 { 256usize } else { data[pos] as usize };
-                pos += 1;
-                if pos + len > data.len() {
-                    return Err(TransferError::TruncatedFrame);
-                }
-                let block_data = &data[pos..pos + len];
-                pos += len;
-                for &b in block_data {
-                    session_checksum = session_checksum.wrapping_add(b);
-                }
-                body.extend_from_slice(block_data);
+                let block: &[u8] =
+                    length_take(byte.map(|n: u8| if n == 0 { BLOCK } else { usize::from(n) }))
+                        .parse_next(&mut input)
+                        .map_err(truncated)?;
+                sum = block.iter().fold(sum, |sum, b| sum.wrapping_add(*b));
+                body.extend_from_slice(block);
             }
             MARKER_END => {
-                pos += 1;
-                if pos >= data.len() {
-                    return Err(TransferError::TruncatedFrame);
-                }
-                let cksum_byte = data[pos];
-                pos += 1; // consume checksum byte
-                session_checksum = session_checksum.wrapping_add(cksum_byte);
-                if session_checksum != 0 {
-                    return Err(TransferError::ChecksumMismatch { sum: session_checksum });
+                let check = byte.parse_next(&mut input).map_err(truncated)?;
+                sum = sum.wrapping_add(check);
+                if sum != 0 {
+                    return Err(TransferError::ChecksumMismatch { sum });
                 }
                 break;
             }
-            other => {
-                return Err(TransferError::InvalidMarker(other));
-            }
+            other => return Err(TransferError::InvalidMarker(other)),
         }
     }
-
-    Ok((Body { title, body, restart }, pos))
+    let title = String::from_utf8_lossy(title).into_owned();
+    Ok((Body { title, body, restart }, data.len() - input.len()))
 }
 
 #[cfg(test)]

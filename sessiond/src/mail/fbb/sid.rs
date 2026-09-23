@@ -16,6 +16,10 @@
 
 use super::bodies::Bodies;
 use std::time::Duration;
+use winnow::combinator::{delimited, separated};
+use winnow::error::{ContextError, ErrMode};
+use winnow::prelude::*;
+use winnow::token::take_while;
 
 use crate::types::config::{ForwardRemoteConfig, Forwarding};
 
@@ -91,14 +95,18 @@ impl SidFlags {
 /// `$` that ends the flags missing.  `Some` is proof that the line a
 /// peer sent was its SID.
 pub(crate) fn parse_sid(s: &str) -> Option<SidFlags> {
-    let s = s.trim();
-    let inner = s.strip_prefix('[')?.strip_suffix(']')?;
+    sid.parse(s.trim()).ok()
+}
 
-    // The flags are after the last '-', and end with the '$'.
-    let flags_str = inner.rsplit('-').next().unwrap_or("").strip_suffix('$')?;
-
-    let mut flags = SidFlags::default();
-    for c in flags_str.chars() {
+fn sid(input: &mut &str) -> ModalResult<SidFlags> {
+    let segments: Vec<&str> =
+        delimited('[', separated(1.., take_while(1.., |c| c != '-' && c != ']'), '-'), ']')
+            .parse_next(input)?;
+    let flags = segments
+        .last()
+        .and_then(|last| last.strip_suffix('$'))
+        .ok_or_else(|| ErrMode::Backtrack(ContextError::new()))?;
+    Ok(flags.chars().fold(SidFlags::default(), |mut flags, c| {
         match c {
             'F' => flags.blocked = true,
             'H' => flags.hierarchical = true,
@@ -106,10 +114,10 @@ pub(crate) fn parse_sid(s: &str) -> Option<SidFlags> {
             '1' => flags.b1 = true,
             '2' => flags.b2 = true,
             'D' => flags.didadit = true,
-            _ => {} // ignore unknown flags
+            _ => {}
         }
-    }
-    Some(flags)
+        flags
+    }))
 }
 
 /// Generate a SID string from version and capability flags.
