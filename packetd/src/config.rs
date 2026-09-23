@@ -265,7 +265,7 @@ impl Medium {
 /// Per-port configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PortConfig {
-    pub(crate) name: String,
+    pub(crate) name: port::Name,
     /// The operator's number for the port: what the switch routes by,
     /// what `Ports` reports, and what the session daemon's operator
     /// types.  Unique among the ports.
@@ -551,7 +551,7 @@ pub(crate) struct Config {
     /// Where the session interface is served.
     pub(crate) sessions: ukza::listen::Listen,
     pub(crate) modems: BTreeMap<String, ModemConfig>,
-    pub(crate) ports: BTreeMap<String, PortConfig>,
+    pub(crate) ports: BTreeMap<port::Name, PortConfig>,
     pub(crate) netrom: Option<NetromConfig>,
     pub(crate) rose: Option<RoseConfig>,
     /// The MQTT broker the monitor publishes to, when there is one.
@@ -1153,7 +1153,7 @@ fn parse_modems(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, ModemConfig>,
 /// has a port on it, and no channel has two ports.
 fn check_ports_on_modems(
     modems: &BTreeMap<String, ModemConfig>,
-    ports: &BTreeMap<String, PortConfig>,
+    ports: &BTreeMap<port::Name, PortConfig>,
 ) -> Result<(), ConfigError> {
     let mut on_channel: BTreeMap<(&str, &str), &str> = BTreeMap::new();
     for port in ports.values() {
@@ -1195,7 +1195,7 @@ fn check_ports_on_modems(
     Ok(())
 }
 
-fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, PortConfig>, ConfigError> {
+fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<port::Name, PortConfig>, ConfigError> {
     let mut ports = BTreeMap::new();
 
     for (at, node) in doc
@@ -1222,7 +1222,7 @@ fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, PortConfig>, C
             return Err(ConfigError::InvalidValue {
                 node: "port".into(),
                 field: "name",
-                value: port.name,
+                value: port.name.to_string(),
                 reason: "duplicate port name".into(),
             });
         }
@@ -1237,7 +1237,7 @@ fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, PortConfig>, C
 }
 
 fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, ConfigError> {
-    let name = first_str(node, "port", "name (first argument)")?.to_owned();
+    let name = port::Name::from(first_str(node, "port", "name (first argument)")?);
 
     let children = children(node, &format!("port \"{name}\""))?;
 
@@ -1725,7 +1725,7 @@ fn parse_peers(
 fn named_port(
     node: &kdl::KdlNode,
     label: &str,
-    ports: &BTreeMap<String, PortConfig>,
+    ports: &BTreeMap<port::Name, PortConfig>,
 ) -> Result<port::Id, ConfigError> {
     let name = node
         .get("port")
@@ -1747,7 +1747,7 @@ fn named_port(
 
 fn parse_rose(
     doc: &kdl::KdlDocument,
-    ports: &BTreeMap<String, PortConfig>,
+    ports: &BTreeMap<port::Name, PortConfig>,
 ) -> Result<Option<RoseConfig>, ConfigError> {
     let Some(node) = doc.get("rose") else {
         return Ok(None);
@@ -1792,7 +1792,7 @@ fn parse_rose(
 /// port.
 fn parse_rose_route(
     route: &kdl::KdlNode,
-    ports: &BTreeMap<String, PortConfig>,
+    ports: &BTreeMap<port::Name, PortConfig>,
 ) -> Result<RoseRoute, ConfigError> {
     let prefix_str = first_str(route, "rose route", "prefix (first argument)")?;
     let digits = u8::try_from(prefix_str.len())
@@ -1881,7 +1881,7 @@ fn parse_rose_params(
 
 fn parse_netrom(
     doc: &kdl::KdlDocument,
-    ports: &BTreeMap<String, PortConfig>,
+    ports: &BTreeMap<port::Name, PortConfig>,
 ) -> Result<Option<NetromConfig>, ConfigError> {
     let Some(node) = doc.get("netrom") else {
         return Ok(None);
@@ -1971,7 +1971,7 @@ fn parse_netrom(
 /// quality the operator gives the link, and whether it speaks INP3.
 fn parse_netrom_route(
     route: &kdl::KdlNode,
-    ports: &BTreeMap<String, PortConfig>,
+    ports: &BTreeMap<port::Name, PortConfig>,
 ) -> Result<StaticRoute, ConfigError> {
     let call = first_str(route, "netrom route", "callsign (first argument)")?;
     let neighbor = station::Id::try_from(call).map_err(|e| ConfigError::InvalidValue {

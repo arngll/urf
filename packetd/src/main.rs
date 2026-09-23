@@ -90,7 +90,7 @@ fn watch_modems(
         let Some(mut up) = modem.connected.get(&*spec.name).cloned() else {
             continue;
         };
-        let ports: Vec<String> = spec.ports.iter().map(|p| p.name.clone()).collect();
+        let ports: Vec<String> = spec.ports.iter().map(|p| p.name.to_string()).collect();
         let name = spec.name.clone();
         let switch = switch.clone();
         let every = every.clone();
@@ -233,7 +233,7 @@ fn main() -> anyhow::Result<()> {
 /// One port as configured, as the modem serves it, and as the switch
 /// sees it: built once, so nothing is looked up by name again.
 struct PortSetup<'a> {
-    name: String,
+    name: port::Name,
     config: &'a config::PortConfig,
     id: port::Id,
     mac: Arc<port::Mac>,

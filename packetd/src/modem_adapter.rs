@@ -75,7 +75,7 @@ pub(crate) struct TransmitRequest {
 /// is dropped, which cancels all spawned tasks, and the crossbeam
 /// senders are dropped, causing receivers to see `Disconnected`.
 pub(crate) struct ModemHandle {
-    pub(crate) ports: HashMap<String, PortHandle>,
+    pub(crate) ports: HashMap<crate::port::Name, PortHandle>,
     /// Each modem's receive stream: up or not, as it changes.
     pub(crate) connected: HashMap<String, tokio::sync::watch::Receiver<bool>>,
 }
@@ -95,7 +95,7 @@ pub(crate) fn came_back(seen_down: &mut bool, up: bool) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PortSpec {
     /// Port name (matches config).
-    pub(crate) name: String,
+    pub(crate) name: crate::port::Name,
     /// Timberwolf channel name.
     pub(crate) channel: crate::config::ChannelName,
 }
@@ -219,7 +219,7 @@ fn connect(
     runtime: &tokio::runtime::Handle,
     modem: &ModemSpec,
 ) -> anyhow::Result<(
-    HashMap<String, PortHandle>,
+    HashMap<crate::port::Name, PortHandle>,
     tokio::sync::watch::Receiver<bool>,
 )> {
     // Connect the gRPC client on the runtime.
@@ -699,7 +699,7 @@ port "axip" {
         let ports = |spec: &ModemSpec| {
             spec.ports
                 .iter()
-                .map(|p| (p.name.clone(), p.channel.to_string()))
+                .map(|p| (p.name.to_string(), p.channel.to_string()))
                 .collect::<Vec<_>>()
         };
         let specs = specs(&config);

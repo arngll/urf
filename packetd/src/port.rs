@@ -233,7 +233,7 @@ impl Mac {
         tx: crossbeam_channel::Sender<Bytes>,
     ) -> std::io::Result<Self> {
         Ok(Self {
-            name: Name::from(config.name.as_str()),
+            name: config.name.clone(),
             modem: config.modem.clone(),
             channel: config.channel.clone(),
             local_id: config.callsign.unwrap_or(node_id),

@@ -199,7 +199,7 @@ port \"axip\" {{
     assert_eq!(
         cfg.ports
             .values()
-            .map(|p| (p.name.as_str(), &*p.modem, &*p.channel))
+            .map(|p| (&*p.name, &*p.modem, &*p.channel))
             .collect::<Vec<_>>(),
         [("axip", "udp", "vk2rza"), ("vhf", "tw", "2m")]
     );
