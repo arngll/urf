@@ -184,7 +184,7 @@ async fn handle_msg_list(
             to: h.to.clone(),
             subject: h.subject.clone(),
             size: h.body_length,
-            created: format_datetime(h.created),
+            created: crate::types::time::shown(h.created),
             is_killed: h.killed,
             is_held: h.held,
         })
@@ -213,7 +213,7 @@ fn msg_detail(state: &HttpState, msg_id: message::Id) -> Result<pages::MsgDetail
         bid: header.bid,
         subject: header.subject,
         size: header.body_length,
-        created: format_datetime(header.created),
+        created: crate::types::time::shown(header.created),
         body,
         attachments: header.attachments,
     })
@@ -267,7 +267,7 @@ async fn handle_msg_download(
         header.from,
         header.to,
         header.subject,
-        format_datetime(header.created),
+        crate::types::time::shown(header.created),
         header.msg_type,
         header.status(),
         body,
@@ -566,12 +566,8 @@ async fn handle_next_save(
 }
 
 /// Format a `Timestamp` into a human-readable date string.
-fn format_datetime(dt: jiff::Timestamp) -> String {
-    dt.to_zoned(jiff::tz::TimeZone::UTC).strftime("%Y-%m-%d %H:%M").to_string()
-}
-
 fn date_or_never(at: Option<jiff::Timestamp>) -> String {
-    at.map_or_else(|| "(never)".to_owned(), format_datetime)
+    at.map_or_else(|| "(never)".to_owned(), crate::types::time::shown)
 }
 
 #[cfg(test)]

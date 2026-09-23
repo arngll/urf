@@ -41,7 +41,7 @@ pub(crate) fn from(call: &str, node_id: &station::Id) -> String {
 }
 
 pub(crate) fn date(at: Timestamp) -> String {
-    at.to_zoned(jiff::tz::TimeZone::UTC).strftime("%a, %d %b %Y %H:%M:%S +0000").to_string()
+    crate::types::time::utc(at, "%a, %d %b %Y %H:%M:%S +0000")
 }
 
 pub(crate) fn headers(header: &message::Header, node_id: &station::Id) -> String {

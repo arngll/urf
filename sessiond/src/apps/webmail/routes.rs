@@ -159,7 +159,7 @@ fn format_timestamp(dt: jiff::Timestamp) -> String {
     if dt == jiff::Timestamp::UNIX_EPOCH {
         return "---".to_string();
     }
-    dt.to_zoned(jiff::tz::TimeZone::UTC).strftime("%Y-%m-%d %H:%M").to_string()
+    crate::types::time::shown(dt)
 }
 
 /// Parse the `@bbs` part from a "CALL@BBS" To field.

@@ -39,7 +39,7 @@ pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
 
     for hdr in headers {
         let status_char = hdr.status().as_char();
-        let ts = hdr.created.to_zoned(jiff::tz::TimeZone::UTC).strftime("%d%m%y");
+        let ts = crate::types::time::utc(hdr.created, "%d%m%y");
 
         let _ = write!(
             out,

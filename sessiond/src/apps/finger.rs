@@ -71,7 +71,7 @@ pub(crate) fn format_user_response(node_id: &str, found: Option<(&user::Profile,
 
     let last_on = match profile.last_connected {
         None => "Never".to_owned(),
-        Some(at) => at.to_zoned(jiff::tz::TimeZone::UTC).strftime("%Y-%m-%d %H:%M UTC").to_string(),
+        Some(at) => crate::types::time::utc(at, "%Y-%m-%d %H:%M UTC"),
     };
 
     let status = if online { "Online" } else { "Offline" };

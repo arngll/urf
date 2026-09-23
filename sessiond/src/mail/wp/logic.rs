@@ -112,11 +112,8 @@ fn said_or_unknown(text: &str) -> &str {
 }
 
 fn broadcast_line(record: &wp::Record) -> String {
-    let date = record
-        .last_modified
-        .unwrap_or(Timestamp::UNIX_EPOCH)
-        .to_zoned(jiff::tz::TimeZone::UTC)
-        .strftime("%y%m%d");
+    let date =
+        crate::types::time::utc(record.last_modified.unwrap_or(Timestamp::UNIX_EPOCH), "%y%m%d");
     let kind = match record.wp_type {
         wp::Type::User => 'U',
         wp::Type::Inferred => 'I',

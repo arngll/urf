@@ -179,10 +179,7 @@ pub(crate) fn cmd_version() -> String {
 
 /// DATE command -- returns the current UTC date and time as a formatted string.
 pub(crate) fn cmd_date() -> String {
-    jiff::Timestamp::now()
-        .to_zoned(jiff::tz::TimeZone::UTC)
-        .strftime("%d %b %Y %H:%M:%S UTC")
-        .to_string()
+    crate::types::time::utc(jiff::Timestamp::now(), "%d %b %Y %H:%M:%S UTC")
 }
 
 /// LINKED command -- returns linked (gateway) session entries.

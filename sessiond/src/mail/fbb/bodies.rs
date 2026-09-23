@@ -111,7 +111,7 @@ impl Bodies {
 }
 
 fn b2_date(at: Timestamp) -> String {
-    at.to_zoned(jiff::tz::TimeZone::UTC).strftime("%Y/%m/%d %H:%M").to_string()
+    crate::types::time::utc(at, "%Y/%m/%d %H:%M")
 }
 
 #[cfg(test)]
