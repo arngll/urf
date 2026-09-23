@@ -50,9 +50,26 @@ struct Trace {
     frame_type: String,
     body: String,
     port: String,
-    direction: &'static str,
+    direction: Direction,
     /// Seconds since the epoch.
     timestamp: i64,
+}
+
+/// Which way a frame went on the port: the words the topics use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Direction {
+    Sent,
+    Rcvd,
+}
+
+impl std::fmt::Display for Direction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Sent => "sent",
+            Self::Rcvd => "rcvd",
+        })
+    }
 }
 
 /// The beacon on `PACKETNODE/<node>`.
@@ -129,7 +146,11 @@ fn publish_frame(
     node: station::Id,
     frame: &monitor::Frame,
 ) {
-    let direction = if frame.transmitted { "sent" } else { "rcvd" };
+    let direction = if frame.transmitted {
+        Direction::Sent
+    } else {
+        Direction::Rcvd
+    };
     let port = switch.port_name(frame.port);
     if let Some(trace) = trace_of(&frame.raw, port.clone(), direction, frame.at_unix_ms) {
         let json = serde_json::to_vec(&trace).unwrap_or_default();
@@ -145,7 +166,7 @@ fn publish_frame(
 /// The trace of an AX.25 frame, or none for what does not read as one.
 /// I- and S-frames are read at modulus 8, as the monitor does: which
 /// modulus a link runs is the link's to know.
-fn trace_of(raw: &Bytes, port: String, direction: &'static str, at_unix_ms: i64) -> Option<Trace> {
+fn trace_of(raw: &Bytes, port: String, direction: Direction, at_unix_ms: i64) -> Option<Trace> {
     let addressed = Addressed::parse(raw).ok()?;
     let digis = addressed
         .path()
@@ -252,11 +273,11 @@ fn text_lines(info: &[u8]) -> Vec<String> {
         .collect()
 }
 
-fn trace_topic(node: station::Id, direction: &str, port: &str) -> String {
+fn trace_topic(node: station::Id, direction: Direction, port: &str) -> String {
     format!("PACKETNODE/ax25/trace/bpqformat/{node}/{direction}/{port}")
 }
 
-fn kiss_topic(node: station::Id, direction: &str, port: &str) -> String {
+fn kiss_topic(node: station::Id, direction: Direction, port: &str) -> String {
     format!("PACKETNODE/kiss/{node}/{direction}/{port}")
 }
 
@@ -290,7 +311,7 @@ mod tests {
         );
         let mut heard = Addressed::parse(&frame.encode()).unwrap();
         heard.digipeat(&[id("RELAY")]);
-        let trace = trace_of(&heard.encode(), "vhf0".into(), "rcvd", 12_345_678).unwrap();
+        let trace = trace_of(&heard.encode(), "vhf0".into(), Direction::Rcvd, 12_345_678).unwrap();
         assert_eq!(
             serde_json::to_string(&trace).unwrap(),
             r#"{"from":"N7LEM","to":"W1AW","digis":["RELAY*","WIDE2-1"],"frame_type":"UI pid=F0 len=7","body":"Hello\n.","port":"vhf0","direction":"rcvd","timestamp":12345}"#
@@ -299,7 +320,15 @@ mod tests {
 
     #[test]
     fn a_frame_that_is_not_ax25_has_no_trace() {
-        assert!(trace_of(&Bytes::from_static(&[0u8; 10]), "vhf0".into(), "rcvd", 0).is_none());
+        assert!(
+            trace_of(
+                &Bytes::from_static(&[0u8; 10]),
+                "vhf0".into(),
+                Direction::Rcvd,
+                0
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -324,11 +353,11 @@ mod tests {
     #[test]
     fn topics_name_the_station_the_direction_and_the_port() {
         assert_eq!(
-            trace_topic(id("N7LEM"), "sent", "vhf0"),
+            trace_topic(id("N7LEM"), Direction::Sent, "vhf0"),
             "PACKETNODE/ax25/trace/bpqformat/N7LEM/sent/vhf0"
         );
         assert_eq!(
-            kiss_topic(id("N7LEM"), "rcvd", "vhf0"),
+            kiss_topic(id("N7LEM"), Direction::Rcvd, "vhf0"),
             "PACKETNODE/kiss/N7LEM/rcvd/vhf0"
         );
     }
