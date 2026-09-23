@@ -96,15 +96,11 @@ impl Drop for Caller {
 }
 
 impl Caller {
-    fn accepted(&mut self, user: &str) -> Auth {
-        match station::Id::parse(&user.to_ascii_uppercase()) {
-            Ok(id) => {
-                log::info!("SSH from {} on {}: logged in as {id}", self.remote, self.local);
-                self.user = Some(id);
-                Auth::Accept
-            }
-            Err(_) => Auth::Reject { partial_success: false, proceed_with_methods: None },
-        }
+    fn accepted(&mut self, operator: station::Callsign) -> Auth {
+        let id = station::Id::from(operator);
+        log::info!("SSH from {} on {}: logged in as {id}", self.remote, self.local);
+        self.user = Some(id);
+        Auth::Accept
     }
 
     fn offer(&self, protocol: Protocol) -> Option<Circuit> {
@@ -141,7 +137,7 @@ impl russh::server::Handler for Caller {
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         }
         match self.auth.verify_password(&operator, password).await {
-            Verified::Authenticated { .. } => Ok(self.accepted(user)),
+            Verified::Authenticated { .. } => Ok(self.accepted(operator)),
             Verified::Failed | Verified::Disabled => {
                 log::info!("SSH from {}: password refused for {user}", self.remote);
                 Ok(Auth::Reject { partial_success: false, proceed_with_methods: None })
@@ -165,7 +161,7 @@ impl russh::server::Handler for Caller {
             .filter_map(|line| russh::keys::PublicKey::from_openssh(line).ok())
             .any(|key| &key == public_key);
         if known {
-            Ok(self.accepted(user))
+            Ok(self.accepted(operator))
         } else {
             log::info!("SSH from {}: key refused for {user}", self.remote);
             Ok(Auth::Reject { partial_success: false, proceed_with_methods: None })
