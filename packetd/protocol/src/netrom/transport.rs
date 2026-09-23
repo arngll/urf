@@ -188,27 +188,20 @@ pub struct Timers {
 }
 
 /// Why a circuit is gone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
 pub enum Closed {
     /// The far end refused the connect request.
+    #[strum(serialize = "refused")]
     Refused,
     /// The far end asked.
+    #[strum(serialize = "disconnected by the far end")]
     Peer,
     /// We asked, and it is done.
+    #[strum(serialize = "disconnected")]
     Local,
     /// N2 expiries of T1 with no answer.
+    #[strum(serialize = "no answer")]
     Timeout,
-}
-
-impl fmt::Display for Closed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Refused => "refused",
-            Self::Peer => "disconnected by the far end",
-            Self::Local => "disconnected",
-            Self::Timeout => "no answer",
-        })
-    }
 }
 
 /// What the session is told.
