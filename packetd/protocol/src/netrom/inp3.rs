@@ -222,31 +222,24 @@ pub struct Rif {
 }
 
 /// Why bytes are not a RIF.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The first byte is not 0xFF.
+    #[error("not a RIF: first byte 0x{0:02X}")]
     NotRif(u8),
     /// A RIP that stops short, at this offset.
+    #[error("RIF cut short at byte {0}")]
     Truncated(usize),
     /// A callsign that is not one, at this offset.
+    #[error("RIF callsign at byte {0} is not one")]
     Callsign(usize),
     /// An option whose length is less than two or past the end, at
     /// this offset.
+    #[error("RIF option at byte {0} has a bad length")]
     Option(usize),
     /// Not an RTT message.
+    #[error("not an RTT message")]
     NotRtt,
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotRif(b) => write!(f, "not a RIF: first byte 0x{b:02X}"),
-            Self::Truncated(at) => write!(f, "RIF cut short at byte {at}"),
-            Self::Callsign(at) => write!(f, "RIF callsign at byte {at} is not one"),
-            Self::Option(at) => write!(f, "RIF option at byte {at} has a bad length"),
-            Self::NotRtt => f.write_str("not an RTT message"),
-        }
-    }
 }
 
 impl<'a> ParserError<Input<'a>> for Error {
