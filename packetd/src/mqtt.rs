@@ -235,12 +235,20 @@ fn text_lines(info: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// The topic root every message of this node's goes under.
+const ROOT: &str = "PACKETNODE";
+
 fn trace_topic(node: station::Id, direction: Direction, port: &str) -> String {
-    format!("PACKETNODE/ax25/trace/bpqformat/{node}/{direction}/{port}")
+    format!("{ROOT}/ax25/trace/bpqformat/{node}/{direction}/{port}")
 }
 
 fn kiss_topic(node: station::Id, direction: Direction, port: &str) -> String {
-    format!("PACKETNODE/kiss/{node}/{direction}/{port}")
+    format!("{ROOT}/kiss/{node}/{direction}/{port}")
+}
+
+/// The status beacon's topic: the root and the node.
+fn beacon_topic(node: station::Id) -> String {
+    format!("{ROOT}/{node}")
 }
 
 fn publish_beacon(client: &AsyncClient, node: station::Id, uptime: Duration) {
@@ -250,7 +258,7 @@ fn publish_beacon(client: &AsyncClient, node: station::Id, uptime: Duration) {
         version: env!("CARGO_PKG_VERSION"),
     };
     let json = serde_json::to_vec(&beacon).unwrap_or_default();
-    publish(client, &format!("PACKETNODE/{node}"), json);
+    publish(client, &beacon_topic(node), json);
 }
 
 #[cfg(test)]
