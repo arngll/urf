@@ -1441,13 +1441,7 @@ fn parse_aes_key(
         reason: "an AES-128 key is 32 hexadecimal digits".into(),
     };
     let mut octets = [0u8; 16];
-    if text.len() != 32 || !text.is_ascii() {
-        return Err(invalid());
-    }
-    for (octet, pair) in octets.iter_mut().zip(text.as_bytes().chunks(2)) {
-        let pair = std::str::from_utf8(pair).map_err(|_| invalid())?;
-        *octet = u8::from_str_radix(pair, 16).map_err(|_| invalid())?;
-    }
+    hex::decode_to_slice(text, &mut octets).map_err(|_| invalid())?;
     Ok(protocol::arngll::security::Key::new(octets))
 }
 

@@ -18,6 +18,7 @@ ignored = ["prost"]
 
 [dependencies]
 thiserror = "2"
+hex = "0.4"
 protocol = { path = "protocol" }
 usession = { path = "../usession" }
 async-stream = "0.3"
