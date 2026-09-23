@@ -255,14 +255,10 @@ impl Session {
     }
 
     fn handle_xover(&self, range: &str) -> Vec<Response> {
-        if self.current_group.is_none() {
+        let Some(g) = &self.current_group else {
             return vec![Response::Reply("412 No newsgroup selected".into())];
-        }
-
-        let category = match &self.current_group {
-            Some(g) => super::groups::group_to_category(g).unwrap_or_default(),
-            None => return vec![Response::Reply("412 No newsgroup selected".into())],
         };
+        let category = super::groups::group_to_category(g).unwrap_or_default();
 
         // Parse range: "1-10" or "1-" or just "1"
         let (low, high) = match range.split_once('-') {
