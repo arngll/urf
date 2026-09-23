@@ -303,7 +303,13 @@ struct Held {
 }
 
 /// One end of a NET/ROM circuit.
+///
+/// The four booleans are the model's variables (peer_choked, choked,
+/// t1_running, t2_running in netrom_circuit.tla), each set and
+/// cleared by its own event; none is a state of another, so they are
+/// not an enum.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Circuit {
     local: CircuitId,
     /// The node at the far end.

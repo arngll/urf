@@ -392,7 +392,7 @@ impl Mac {
         peer: HamAddr,
         now: Instant,
     ) -> Option<protocol::arngll::beacon::Nonce> {
-        self.security.as_ref()?.ask(peer, now)
+        Some(self.security.as_ref()?.ask(peer, now))
     }
 
     /// How ARNGLL frames sent on this port are acknowledged.

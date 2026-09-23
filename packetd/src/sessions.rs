@@ -531,13 +531,8 @@ fn wire_protocol(kind: Kind) -> usession::Protocol {
 }
 
 /// A circuit that could not be opened: the stream says why, and ends.
-fn refused(
-    reason: FailureReason,
-    detail: impl Into<String>,
-) -> Result<Response<CircuitStream>, Status> {
-    Ok(Response::new(
-        Box::pin(tokio_stream::once(Ok(failed(reason, detail)))) as CircuitStream,
-    ))
+fn refused(reason: FailureReason, detail: impl Into<String>) -> Response<CircuitStream> {
+    Response::new(Box::pin(tokio_stream::once(Ok(failed(reason, detail)))) as CircuitStream)
 }
 
 /// What a listen asks for, read from its protocol.
@@ -644,13 +639,16 @@ impl Service {
             Some(name) => match self.switch.port_named(name) {
                 Some(id) => Some(id),
                 None => {
-                    return refused(FailureReason::NoSuchPort, format!("no port named {name:?}"));
+                    return Ok(refused(
+                        FailureReason::NoSuchPort,
+                        format!("no port named {name:?}"),
+                    ));
                 }
             },
         };
         let local = match self.local_for(src, dst, named) {
             Ok(local) => local,
-            Err(detail) => return refused(FailureReason::NoSuchPort, detail),
+            Err(detail) => return Ok(refused(FailureReason::NoSuchPort, detail)),
         };
         let port_id = local.port();
 
@@ -665,7 +663,7 @@ impl Service {
                 let detail = match why {
                     switch::CallRefused::AtCapacity => "no room for another link".to_string(),
                 };
-                return refused(FailureReason::EngineFull, detail);
+                return Ok(refused(FailureReason::EngineFull, detail));
             }
         };
 
@@ -1031,10 +1029,10 @@ impl Sessions for Service {
             match table.get(&(connection, take.listener)) {
                 Some(entry) => entry.calls.clone(),
                 None => {
-                    return refused(
+                    return Ok(refused(
                         FailureReason::NoSuchListener,
                         format!("no such listener: {}", take.listener),
-                    );
+                    ));
                 }
             }
         };
@@ -1409,7 +1407,10 @@ impl Service {
         requests: Streaming<Outbound>,
     ) -> Result<Response<CircuitStream>, Status> {
         let Some(router) = &self.router else {
-            return refused(FailureReason::NotSupported, "this node does no NET/ROM");
+            return Ok(refused(
+                FailureReason::NotSupported,
+                "this node does no NET/ROM",
+            ));
         };
         let dst = station_of(
             netrom
@@ -1428,7 +1429,7 @@ impl Service {
         let (session, routed) = match router.connect(dst, user) {
             Ok(placed) => placed,
             Err(router::NoRouter) => {
-                return refused(FailureReason::Unspecified, "the router is gone");
+                return Ok(refused(FailureReason::Unspecified, "the router is gone"));
             }
         };
         // Whose word the route is: the router says before it sends.
@@ -1436,9 +1437,12 @@ impl Service {
             Ok(Ok(router::Routing::Inp3)) => Kind::Inp3,
             Ok(Ok(router::Routing::Netrom)) => Kind::Netrom,
             Ok(Err(router::NoRoute)) => {
-                return refused(FailureReason::NoRoute, format!("no route to {dst}"));
+                return Ok(refused(
+                    FailureReason::NoRoute,
+                    format!("no route to {dst}"),
+                ));
             }
-            Err(_) => return refused(FailureReason::Unspecified, "the router is gone"),
+            Err(_) => return Ok(refused(FailureReason::Unspecified, "the router is gone")),
         };
         self.placed(
             Placed {
@@ -1483,10 +1487,10 @@ impl Service {
             // "refused" and "timed out" would tell the operator
             // something we do not know.
             Some(Received::Data { .. } | Received::Reset(_)) | None => {
-                return refused(
+                return Ok(refused(
                     FailureReason::Unspecified,
                     format!("the {} ended before it came up", what_ended(ends.protocol)),
-                );
+                ));
             }
         }
         Ok(self.establish(ends, false, reader, writer, outbound_data(requests)))
@@ -1560,7 +1564,10 @@ impl Service {
         requests: Streaming<Outbound>,
     ) -> Result<Response<CircuitStream>, Status> {
         let Some(thread) = &self.rose else {
-            return refused(FailureReason::NotSupported, "this node does no ROSE");
+            return Ok(refused(
+                FailureReason::NotSupported,
+                "this node does no ROSE",
+            ));
         };
         let dst = x121_of(
             rose.dst
@@ -1583,7 +1590,7 @@ impl Service {
             .unwrap_or(user);
         let session = match thread.connect(dst, user, called) {
             Ok(placed) => placed,
-            Err(rose::NoRose) => return refused(FailureReason::Unspecified, "ROSE is gone"),
+            Err(rose::NoRose) => return Ok(refused(FailureReason::Unspecified, "ROSE is gone")),
         };
         self.placed(
             Placed {

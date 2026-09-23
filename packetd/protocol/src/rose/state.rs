@@ -204,7 +204,13 @@ impl Effects {
 }
 
 /// A virtual call.
+///
+/// The four booleans are independent flags, each set and cleared by
+/// its own event (an acknowledgment owed, the peer busy, this end
+/// busy, the session's goodbye pending); none is a state of another,
+/// so they are not an enum.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Call {
     lci: Lci,
     state: State,

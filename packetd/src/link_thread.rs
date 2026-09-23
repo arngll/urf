@@ -2261,11 +2261,11 @@ mod tests {
         }
     }
 
-    fn data_x() -> Option<Received> {
-        Some(Received::Data {
+    fn data_x() -> Received {
+        Received::Data {
             pid: Pid::NoLayer3,
             data: Bytes::from_static(b"x"),
-        })
+        }
     }
 
     #[test]
@@ -2325,7 +2325,7 @@ mod tests {
         }
         assert_eq!(
             session.try_recv(),
-            data_x(),
+            Some(data_x()),
             "and the session still has its channel to read"
         );
     }
@@ -2344,7 +2344,7 @@ mod tests {
         // The session reads what its channel holds: UP_CAPACITY
         // frames, no more.
         for _ in 0..UP_CAPACITY {
-            assert_eq!(session.try_recv(), data_x());
+            assert_eq!(session.try_recv(), Some(data_x()));
         }
         assert_eq!(session.try_recv(), None);
 
@@ -2354,7 +2354,7 @@ mod tests {
         lt.drain_to_session();
         assert_eq!(controls(&port_rx), vec![rr(((fills + 1) % 8) as u8)]);
         for _ in 0..WINDOW {
-            assert_eq!(session.try_recv(), data_x());
+            assert_eq!(session.try_recv(), Some(data_x()));
         }
         assert_eq!(session.try_recv(), None);
     }
@@ -2372,8 +2372,8 @@ mod tests {
             assert!(lt.process_one());
         }
         assert_eq!(controls(&port_rx), vec![]);
-        assert_eq!(session.try_recv(), data_x());
-        assert_eq!(session.try_recv(), data_x());
+        assert_eq!(session.try_recv(), Some(data_x()));
+        assert_eq!(session.try_recv(), Some(data_x()));
 
         // Nothing was sent, so T2 says it alone, and once.
         lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(1));
@@ -2625,7 +2625,7 @@ mod tests {
         // session's now, not after recovery.
         frame_tx.send(i_frame(0, b"x")).unwrap();
         assert!(lt.process_one());
-        assert_eq!(session.try_recv(), data_x());
+        assert_eq!(session.try_recv(), Some(data_x()));
         assert!(matches!(lt.link, Link::TimerRecovery(_)));
     }
 
@@ -2830,8 +2830,8 @@ mod tests {
             frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
             assert!(lt.process_one());
         }
-        assert_eq!(session.try_recv(), data_x());
-        assert_eq!(session.try_recv(), data_x());
+        assert_eq!(session.try_recv(), Some(data_x()));
+        assert_eq!(session.try_recv(), Some(data_x()));
         // Read two, so the channel has room for two more text frames.
 
         // A NET/ROM frame arrives.  It is not the session's: it goes
@@ -2867,7 +2867,7 @@ mod tests {
         assert_eq!(controls(&port_rx), rnrs);
         assert!(netrom_rx.try_recv().is_err(), "text is not the tap's");
         for _ in 0..UP_CAPACITY {
-            assert_eq!(session.try_recv(), data_x());
+            assert_eq!(session.try_recv(), Some(data_x()));
         }
         assert_eq!(session.try_recv(), None);
     }

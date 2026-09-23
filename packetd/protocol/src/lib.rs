@@ -9,7 +9,9 @@
     clippy::manual_let_else,
     clippy::map_unwrap_or,
     clippy::single_match_else,
-    clippy::unused_self
+    clippy::unused_self,
+    clippy::unnecessary_wraps,
+    clippy::struct_excessive_bools
 )]
 
 pub mod callsign;
