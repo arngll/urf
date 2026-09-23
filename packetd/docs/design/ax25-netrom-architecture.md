@@ -168,9 +168,15 @@ code:
   (offset)` where it reports a position.  Every other failure (a
   signature that is not one, a reserved mode, an opcode the crate does
   not speak) is raised explicitly by the parser function that saw it.
-  A primitive whose failure means something other than shortness
-  (`literal`, `verify`, `one_of`, `eof` in the middle of input) is not
-  used; the byte is read and checked in the open.
+  A primitive whose failure means something other than what that
+  module's `from_input` says (`literal`, `verify`, `one_of`, `eof` in
+  the middle of input) is not used; the byte is read and checked in
+  the open.  The exception is a parser whose every failure means one
+  thing, where `from_input` says exactly that and the primitives are
+  free: an RTT message that is not one (a local `NotRtt` error), a
+  HAM-64 address whose length is wrong (`eof` after the chunks), a
+  text where a digit or a callsign character was wanted (the character
+  found is the error).
 - **Byte layouts.**  A byte whose bits are fields (the SSID byte, the
   control bytes, the ARNGLL frame control field) is declared once with
   `bitfield-struct`, which names each field's width and position and

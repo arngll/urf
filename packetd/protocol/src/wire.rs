@@ -11,12 +11,14 @@
 //! Each module's error type implements winnow's `ParserError` itself:
 //! there is no `ErrMode`, no cut, and no backtracking, because a wire
 //! format is decided by the bytes read so far.  `from_input` is the
-//! only error winnow raises on its own, and a parser reaches it only
-//! when a consuming primitive runs out of bytes, so every impl maps it
-//! to that module's shortness variant and nothing else.  A primitive
-//! whose failure means something other than shortness (`literal`,
-//! `verify`, `one_of`, `eof` mid-input) is not used: the byte is read
-//! and checked in the open, and the error named there.
+//! only error winnow raises on its own.  In a wire format a parser
+//! reaches it only when a consuming primitive runs out of bytes, so
+//! the impl maps it to that module's shortness variant and nothing
+//! else, and a primitive whose failure would mean something other
+//! than what `from_input` says (`literal`, `verify`, `one_of`, `eof`
+//! mid-input) is not used: the byte is read and checked in the open.
+//! A parser whose every failure means one thing may say so in
+//! `from_input` and use the primitives freely.
 //!
 //! A parser shared by modules with different error types (an address
 //! subfield, a node address) is generic over [`Error`], so shortness
