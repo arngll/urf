@@ -10,6 +10,7 @@
 //! Reference: ARNGLL spec (n6drc-arngll.md).
 
 use std::fmt;
+use std::ops::Range;
 
 use bitfield_struct::bitfield;
 
@@ -249,6 +250,24 @@ impl Mic {
     }
 }
 
+/// Where a secured frame's parts lie in its bytes, as the parser found
+/// them: what the MIC covers and what it seals (ukza-tqv.23).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Spans {
+    /// `FCF || NETID || DSTADDR || SRCADDR`, which the MIC covers.
+    pub(crate) head: Range<usize>,
+    /// The source address, which the nonce is built from.
+    pub(crate) src: Range<usize>,
+    /// The security control field.
+    pub(crate) scf: usize,
+    /// The frame counter.
+    pub(crate) counter: Range<usize>,
+    /// The payload, encrypted or not.
+    pub(crate) payload: Range<usize>,
+    /// The MIC.
+    pub(crate) mic: Range<usize>,
+}
+
 /// What a secured frame's `SECINFO` says, and its MIC (ukza-3fe).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Security {
@@ -474,12 +493,21 @@ impl FrameInfo {
 
     /// Parse raw bytes into a `FrameInfo` and a payload slice.
     pub fn parse(bytes: &[u8]) -> Result<(Self, &[u8]), Error> {
-        Self::parser(&mut Input::new(bytes))
+        let (info, _, payload) = Self::parser(&mut Input::new(bytes))?;
+        Ok((info, payload))
+    }
+
+    /// The frame, and where its secured parts lie when it is secured:
+    /// what sealing and opening work on, read once by the parser.
+    pub(crate) fn parse_spanned(bytes: &[u8]) -> Result<(Self, Option<Spans>), Error> {
+        let (info, spans, _) = Self::parser(&mut Input::new(bytes))?;
+        Ok((info, spans))
     }
 
     /// The header, and for a secured frame the MIC off the end of what
-    /// follows: the frame, and its payload.
-    fn parser<'a>(input: &mut Input<'a>) -> Result<(Self, &'a [u8]), Error> {
+    /// follows: the frame, where its secured parts lie, and its payload.
+    fn parser<'a>(input: &mut Input<'a>) -> Result<(Self, Option<Spans>, &'a [u8]), Error> {
+        let start = wire::at(input);
         let msb = binary::u8.map(FcfMsb::from_bits).parse_next(input)?;
         let version = msb.version();
         if version != VERSION_EXPERIMENTAL && version != VERSION_1 {
@@ -499,7 +527,9 @@ impl FrameInfo {
         let dst = cond(!ack, address(msb.dst_len().octets()))
             .parse_next(input)?
             .unwrap_or(HamAddr::EMPTY);
+        let src_at = wire::at(input);
         let src = address(msb.src_len().octets()).parse_next(input)?;
+        let head_end = wire::at(input);
         let relay = cond(lsb.relay(), address(lsb.relay_len().octets()))
             .parse_next(input)?
             .map(|relay| {
@@ -511,11 +541,19 @@ impl FrameInfo {
                 (relay, direction)
             });
         let ack_crc = cond(ack, binary::be_u16).parse_next(input)?.unwrap_or(0);
-        let (security, payload) = if lsb.security() {
-            let (security, payload) = security(input)?;
-            (Some(security), payload)
+        let (security, spans, payload) = if lsb.security() {
+            let (security, found, payload) = security(input)?;
+            let spans = Spans {
+                head: start..head_end,
+                src: src_at..head_end,
+                scf: found.scf,
+                counter: found.counter,
+                payload: found.payload,
+                mic: found.mic,
+            };
+            (Some(security), Some(spans), payload)
         } else {
-            (None, token::rest.parse_next(input)?)
+            (None, None, token::rest.parse_next(input)?)
         };
         let info = FrameInfo {
             version,
@@ -528,7 +566,7 @@ impl FrameInfo {
             ack_crc,
             security,
         };
-        Ok((info, payload))
+        Ok((info, spans, payload))
     }
 
     /// Encode this frame with the given payload into a byte vector.
@@ -635,8 +673,10 @@ impl Mic {
 }
 
 /// A secured frame's `SECINFO`, and its MIC off the end of what
-/// follows: the security, and the payload between.
-fn security<'a>(input: &mut Input<'a>) -> Result<(Security, &'a [u8]), Error> {
+/// follows: the security, where its parts lie, and the payload
+/// between.
+fn security<'a>(input: &mut Input<'a>) -> Result<(Security, SecuritySpans, &'a [u8]), Error> {
+    let scf_at = wire::at(input);
     let (scf, counter) = (binary::u8.map(Scf::from_bits), binary::be_u32).parse_next(input)?;
     let key = match scf.kim() {
         0 => KeyId::Pair,
@@ -648,6 +688,7 @@ fn security<'a>(input: &mut Input<'a>) -> Result<(Security, &'a [u8]), Error> {
     let Some(payload_len) = remaining.checked_sub(len.octets()) else {
         return Err(Error::TooShort(wire::whole(input)));
     };
+    let payload_at = wire::at(input);
     let (payload, mic) = (token::take(payload_len), Mic::parser(len)).parse_next(input)?;
     let security = Security {
         encrypted: scf.encrypted(),
@@ -655,7 +696,22 @@ fn security<'a>(input: &mut Input<'a>) -> Result<(Security, &'a [u8]), Error> {
         counter,
         mic,
     };
-    Ok((security, payload))
+    let spans = SecuritySpans {
+        scf: scf_at,
+        counter: scf_at + 1..scf_at + 5,
+        payload: payload_at..payload_at + payload_len,
+        mic: payload_at + payload_len..wire::at(input),
+    };
+    Ok((security, spans, payload))
+}
+
+/// Where a secured frame's security parts lie: what [`security`]
+/// found, before the head is known.
+struct SecuritySpans {
+    scf: usize,
+    counter: Range<usize>,
+    payload: Range<usize>,
+    mic: Range<usize>,
 }
 
 // ---------------------------------------------------------------------------
@@ -832,6 +888,33 @@ mod tests {
             "SCF: encrypted, 4-octet MIC, key by addresses; FCNT; payload; MIC"
         );
         assert_eq!(FrameInfo::parse(&wire).unwrap(), (frame, &b"x"[..]));
+    }
+
+    #[test]
+    fn the_parser_says_where_a_secured_frames_parts_lie() {
+        let frame =
+            FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None).with_security(Some(Security {
+                encrypted: true,
+                key: KeyId::Pair,
+                counter: 9,
+                mic: Mic::from_octets(&[0x11; 4]).unwrap(),
+            }));
+        let wire = frame.to_vec(b"x");
+        let (parsed, spans) = FrameInfo::parse_spanned(&wire).unwrap();
+        assert_eq!(parsed, frame);
+        assert_eq!(
+            spans,
+            Some(Spans {
+                head: 0..10,
+                src: 6..10,
+                scf: 10,
+                counter: 11..15,
+                payload: 15..16,
+                mic: 16..20,
+            })
+        );
+        let plain = FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None).to_vec(b"x");
+        assert_eq!(FrameInfo::parse_spanned(&plain).unwrap().1, None);
     }
 
     #[test]

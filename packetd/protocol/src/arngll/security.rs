@@ -9,13 +9,12 @@
 //! Design: [arngll-security](../../../docs/design/arngll-security.md)
 
 use std::fmt;
-use std::ops::Range;
 
 use aes::Aes128;
 use aes::cipher::consts::{U4, U8, U12, U13, U16};
 use ocb3::{AeadInOut, KeyInit, Ocb3};
 
-use super::frame::{self, FcfLsb, FcfMsb, FrameInfo, KeyId, MicLen};
+use super::frame::{self, FrameInfo, MicLen, Spans};
 
 /// An AES-128 key: the one two stations share, or one of a set.
 #[derive(Clone, PartialEq, Eq)]
@@ -52,16 +51,10 @@ pub enum Error {
     TooLong(usize),
 }
 
-/// Where the parts of a secured frame are in its bytes, read from its
-/// FCF rather than from the addresses it names.
+/// Where the parts of a secured frame are in its bytes, as the parser
+/// found them, and what the security control field says of them.
 struct Layout {
-    /// `FCF || NETID || DSTADDR || SRCADDR`, which the MIC covers.
-    head: Range<usize>,
-    src: Range<usize>,
-    scf: usize,
-    counter: Range<usize>,
-    payload: Range<usize>,
-    mic: Range<usize>,
+    spans: Spans,
     encrypted: bool,
     mic_len: MicLen,
 }
@@ -69,32 +62,12 @@ struct Layout {
 impl Layout {
     /// The layout of `wire`, and the frame it is.
     fn of(wire: &[u8]) -> Result<(Self, FrameInfo), Error> {
-        let (info, _) = FrameInfo::parse(wire)?;
-        let security = info.security().ok_or(Error::NotSecured)?;
-        let msb = FcfMsb::from_bits(wire[0]);
-        let lsb = FcfLsb::from_bits(wire[1]);
-        let src_start = 2 + if lsb.netid() { 2 } else { 0 } + msb.dst_len().octets();
-        let head_end = src_start + msb.src_len().octets();
-        let scf = head_end
-            + if lsb.relay() {
-                lsb.relay_len().octets()
-            } else {
-                0
-            };
-        let counter = scf + 1..scf + 5;
-        let payload_start = counter.end
-            + match security.key {
-                KeyId::Pair => 0,
-                KeyId::Index(_) => 1,
-            };
-        let mic_start = wire.len() - security.mic.len().octets();
+        let (info, spans) = FrameInfo::parse_spanned(wire)?;
+        let (Some(security), Some(spans)) = (info.security(), spans) else {
+            return Err(Error::NotSecured);
+        };
         let layout = Self {
-            head: 0..head_end,
-            src: src_start..head_end,
-            scf,
-            counter,
-            payload: payload_start..mic_start,
-            mic: mic_start..wire.len(),
+            spans,
             encrypted: security.encrypted,
             mic_len: security.mic.len(),
         };
@@ -104,19 +77,19 @@ impl Layout {
     /// The nonce: `SRCADDR` padded with zeros to 8 octets, `SCF`, `FCNT`.
     fn nonce(&self, wire: &[u8]) -> [u8; 13] {
         let mut nonce = [0; 13];
-        nonce[..self.src.len()].copy_from_slice(&wire[self.src.clone()]);
-        nonce[8] = wire[self.scf];
-        nonce[9..].copy_from_slice(&wire[self.counter.clone()]);
+        nonce[..self.spans.src.len()].copy_from_slice(&wire[self.spans.src.clone()]);
+        nonce[8] = wire[self.spans.scf];
+        nonce[9..].copy_from_slice(&wire[self.spans.counter.clone()]);
         nonce
     }
 
     /// The associated data: the head and `SCF`, and the payload too
     /// when it is not encrypted.
     fn associated(&self, wire: &[u8]) -> Vec<u8> {
-        let mut data = wire[self.head.clone()].to_vec();
-        data.push(wire[self.scf]);
+        let mut data = wire[self.spans.head.clone()].to_vec();
+        data.push(wire[self.spans.scf]);
         if !self.encrypted {
-            data.extend_from_slice(&wire[self.payload.clone()]);
+            data.extend_from_slice(&wire[self.spans.payload.clone()]);
         }
         data
     }
@@ -134,8 +107,8 @@ pub fn seal(key: &Key, wire: &mut [u8]) -> Result<(), Error> {
     let (layout, _) = Layout::of(wire)?;
     let nonce = layout.nonce(wire);
     let associated = layout.associated(wire);
-    let (front, mic) = wire.split_at_mut(layout.mic.start);
-    let buffer = in_place(layout.encrypted, &mut front[layout.payload.clone()]);
+    let (front, mic) = wire.split_at_mut(layout.spans.mic.start);
+    let buffer = in_place(layout.encrypted, &mut front[layout.spans.payload.clone()]);
     macro_rules! sealed {
         ($tag:ty) => {{
             let ocb = Ocb3::<Aes128, U13, $tag>::new(&key.0.into());
@@ -160,9 +133,9 @@ pub fn open(key: &Key, wire: &[u8]) -> Result<(FrameInfo, Vec<u8>), Error> {
     let (layout, info) = Layout::of(wire)?;
     let nonce = layout.nonce(wire);
     let associated = layout.associated(wire);
-    let mut payload = wire[layout.payload.clone()].to_vec();
+    let mut payload = wire[layout.spans.payload.clone()].to_vec();
     let buffer = in_place(layout.encrypted, &mut payload);
-    let mic = &wire[layout.mic.clone()];
+    let mic = &wire[layout.spans.mic.clone()];
     macro_rules! opened {
         ($tag:ty) => {{
             let ocb = Ocb3::<Aes128, U13, $tag>::new(&key.0.into());
