@@ -612,28 +612,40 @@ impl Router {
             }
         };
         if frame.network.origin().id() == self.node {
-            let now = Instant::now();
-            let Some(probe) = self.links.own_mut(via).and_then(Option::as_mut) else {
-                return;
-            };
-            match probe.reflected(now, &message) {
-                Some(Measured::Established) => {
-                    let peer = peer_of(probe, probe.transport_time());
-                    info!(neighbor = %via.id, transport = peer.transport, "INP3: interlink established");
-                    if let Some(policy) = self.policy(via.port) {
-                        self.table.interlink(via, peer, policy);
-                    }
-                    self.tell_rifs(via, Telling::Everything);
-                }
-                Some(Measured::Changed(change)) => {
-                    debug!(neighbor = %via.id, change, "INP3: transport time moved");
-                    self.table.transport_changed(via, change);
-                }
-                Some(Measured::Same) | None => {}
-            }
-            return;
+            self.own_probe_reflected(via, &message);
+        } else {
+            self.neighbor_asks(via, &message, frame);
         }
-        // The neighbor's: it does INP3.
+    }
+
+    /// Our RTT message came back from `via`: the probe measures the
+    /// round trip, and what it makes of it goes into the table.
+    fn own_probe_reflected(&mut self, via: Via<port::Id>, message: &RttMessage) {
+        let now = Instant::now();
+        let Some(probe) = self.links.own_mut(via).and_then(Option::as_mut) else {
+            return;
+        };
+        match probe.reflected(now, message) {
+            Some(Measured::Established) => {
+                let peer = peer_of(probe, probe.transport_time());
+                info!(neighbor = %via.id, transport = peer.transport, "INP3: interlink established");
+                if let Some(policy) = self.policy(via.port) {
+                    self.table.interlink(via, peer, policy);
+                }
+                self.tell_rifs(via, Telling::Everything);
+            }
+            Some(Measured::Changed(change)) => {
+                debug!(neighbor = %via.id, change, "INP3: transport time moved");
+                self.table.transport_changed(via, change);
+            }
+            Some(Measured::Same) | None => {}
+        }
+    }
+
+    /// The neighbor at `via` sent its own RTT message, so it does
+    /// INP3: probe it if we are not, take it as INP3 until we have
+    /// measured it, and send the message back.
+    fn neighbor_asks(&mut self, via: Via<port::Id>, message: &RttMessage, frame: Frame) {
         if self.links.own(via).is_none_or(Option::is_none) {
             self.start_probe(via);
         }
@@ -642,7 +654,7 @@ impl Router {
             .neighbors()
             .all(|n| n.via != via || n.inp3.is_none());
         if let Some(probe) = self.links.own_mut(via).and_then(Option::as_mut) {
-            probe.request(&message);
+            probe.request(message);
             if not_yet_inp3 {
                 // Half of what it measured of us, until we have measured it.
                 let provisional = probe.neighbor_srtt().map_or(1, |srtt| srtt / 2);
