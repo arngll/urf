@@ -198,12 +198,8 @@ impl TimeBand {
     }
 
     pub(crate) fn hhmm(start: &str, end: &str) -> Result<Self, NotATimeBand> {
-        let hhmm = |s: &str| {
-            if s.len() != 4 || !s.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            jiff::civil::Time::new(s[..2].parse().ok()?, s[2..].parse().ok()?, 0, 0).ok()
-        };
+        let hhmm =
+            |s: &str| (s.len() == 4).then(|| jiff::civil::Time::strptime("%H%M", s).ok()).flatten();
         Ok(Self { start: hhmm(start).ok_or(NotATimeBand)?, end: hhmm(end).ok_or(NotATimeBand)? })
     }
 }
