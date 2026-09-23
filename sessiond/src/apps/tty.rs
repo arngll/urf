@@ -301,27 +301,8 @@ async fn run(
                     }
                 }
             }
-            Cmd::Write { data, convert } => {
-                write_to_network(&state, &mut network, &data, convert).await;
-            }
-            Cmd::Unread(data) => {
-                let mut combined = data.to_vec();
-                combined.extend_from_slice(&state.line_buf);
-                state.line_buf = combined;
-            }
-            Cmd::SetMode(m) => {
-                if state.mode == Mode::Raw && m != Mode::Raw {
-                    state.raw_pending.clear();
-                }
-                state.mode = m;
-                network.set_raw(m == Mode::Raw);
-            }
-            Cmd::SetEcho(e) => {
-                state.echo = e;
-            }
-            Cmd::Flush(done) => {
-                network.flush().await;
-                let _ = done.send(());
+            other => {
+                handle_inline_cmd(&mut state, &mut network, other).await;
             }
         }
     }
