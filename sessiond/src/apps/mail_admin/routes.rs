@@ -281,7 +281,7 @@ async fn handle_msg_download(
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .header(
             header::CONTENT_DISPOSITION,
-            format!("attachment; filename=\"SavedMsg{msg_id:05}.txt\""),
+            crate::apps::http::attachment_disposition(&format!("SavedMsg{msg_id:05}.txt")),
         )
         .body(axum::body::Body::from(text))
         .unwrap())
@@ -305,7 +305,7 @@ async fn handle_msg_attachment(
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(
             header::CONTENT_DISPOSITION,
-            format!("attachment; filename=\"{}\"", attachment.name),
+            crate::apps::http::attachment_disposition(&attachment.name),
         )
         .body(axum::body::Body::from(data))
         .unwrap())

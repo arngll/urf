@@ -431,12 +431,8 @@ async fn handle_attachment(
         header::CONTENT_TYPE,
         content_type.parse().unwrap_or_else(|_| "application/octet-stream".parse().unwrap()),
     );
-    resp_headers.insert(
-        header::CONTENT_DISPOSITION,
-        format!("attachment; filename=\"{name}\"")
-            .parse()
-            .unwrap_or_else(|_| "attachment".parse().unwrap()),
-    );
+    resp_headers
+        .insert(header::CONTENT_DISPOSITION, crate::apps::http::attachment_disposition(&name));
 
     Ok((resp_headers, Body::from(data)).into_response())
 }

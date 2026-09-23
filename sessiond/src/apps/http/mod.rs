@@ -157,3 +157,49 @@ impl axum::serve::Listener for TlsListener {
         self.inner.local_addr()
     }
 }
+
+pub(crate) fn attachment_disposition(name: &str) -> axum::http::HeaderValue {
+    const ATTR_CHAR: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+        .remove(b'!')
+        .remove(b'#')
+        .remove(b'$')
+        .remove(b'&')
+        .remove(b'+')
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'^')
+        .remove(b'_')
+        .remove(b'`')
+        .remove(b'|')
+        .remove(b'~');
+    let mut quoted = String::new();
+    for c in name.chars().filter(|c| (' '..='~').contains(c)) {
+        if matches!(c, '"' | '\\') {
+            quoted.push('\\');
+        }
+        quoted.push(c);
+    }
+    let value = format!(
+        "attachment; filename=\"{quoted}\"; filename*=UTF-8''{}",
+        percent_encoding::utf8_percent_encode(name, ATTR_CHAR)
+    );
+    axum::http::HeaderValue::from_str(&value)
+        .unwrap_or_else(|_| axum::http::HeaderValue::from_static("attachment"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_attachment_name_is_quoted_escaped_and_offered_encoded_too() {
+        let plain = attachment_disposition("report.txt");
+        assert_eq!(plain, "attachment; filename=\"report.txt\"; filename*=UTF-8''report.txt");
+        let odd = attachment_disposition("we \"ird\"\r\n\\ übung.txt");
+        assert_eq!(
+            odd,
+            "attachment; filename=\"we \\\"ird\\\"\\\\ bung.txt\"; \
+             filename*=UTF-8''we%20%22ird%22%0D%0A%5C%20%C3%BCbung.txt"
+        );
+    }
+}
