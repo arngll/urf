@@ -102,64 +102,43 @@ impl fmt::Display for Lci {
     }
 }
 
-/// ROSE clear/reset cause codes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// ROSE clear/reset cause codes, each variant its byte and `Other`
+/// the rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::IntoPrimitive, num_enum::FromPrimitive)]
+#[repr(u8)]
 pub enum Cause {
     /// 0x00: the DTE cleared the call.
-    DteOriginated,
+    DteOriginated = 0x00,
     /// 0x01: number busy.
-    NumberBusy,
+    NumberBusy = 0x01,
     /// 0x03: invalid facility request.
-    InvalidFacility,
+    InvalidFacility = 0x03,
     /// 0x05: network congestion.
-    NetworkCongestion,
+    NetworkCongestion = 0x05,
     /// 0x09: out of order.
-    OutOfOrder,
+    OutOfOrder = 0x09,
     /// 0x0B: access barred.
-    AccessBarred,
+    AccessBarred = 0x0B,
     /// 0x0D: not obtainable.
-    NotObtainable,
+    NotObtainable = 0x0D,
     /// 0x11: remote procedure error.
-    RemoteProcedure,
+    RemoteProcedure = 0x11,
     /// 0x13: local procedure error.
-    LocalProcedure,
+    LocalProcedure = 0x13,
     /// 0x39: ship absent.
-    ShipAbsent,
+    ShipAbsent = 0x39,
     /// Any other code, as it came.
+    #[num_enum(catch_all)]
     Other(u8),
 }
 
 impl Cause {
     fn from_byte(b: u8) -> Self {
-        match b {
-            0x00 => Self::DteOriginated,
-            0x01 => Self::NumberBusy,
-            0x03 => Self::InvalidFacility,
-            0x05 => Self::NetworkCongestion,
-            0x09 => Self::OutOfOrder,
-            0x0B => Self::AccessBarred,
-            0x0D => Self::NotObtainable,
-            0x11 => Self::RemoteProcedure,
-            0x13 => Self::LocalProcedure,
-            0x39 => Self::ShipAbsent,
-            other => Self::Other(other),
-        }
+        Self::from(b)
     }
 
     fn to_byte(self) -> u8 {
-        match self {
-            Self::DteOriginated => 0x00,
-            Self::NumberBusy => 0x01,
-            Self::InvalidFacility => 0x03,
-            Self::NetworkCongestion => 0x05,
-            Self::OutOfOrder => 0x09,
-            Self::AccessBarred => 0x0B,
-            Self::NotObtainable => 0x0D,
-            Self::RemoteProcedure => 0x11,
-            Self::LocalProcedure => 0x13,
-            Self::ShipAbsent => 0x39,
-            Self::Other(b) => b,
-        }
+        u8::from(self)
     }
 }
 

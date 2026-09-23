@@ -502,90 +502,60 @@ impl ControlField {
 // Pid
 // ---------------------------------------------------------------------------
 
-/// Protocol-identifier octet of I and UI frames (AX.25 spec figure 3.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Protocol-identifier octet of I and UI frames (AX.25 spec figure 3.2),
+/// each variant its byte and `Other` the rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::IntoPrimitive, num_enum::FromPrimitive)]
+#[repr(u8)]
 pub enum Pid {
     /// ISO 8208 / CCITT X.25 PLP (0x01).
-    X25Plp,
+    X25Plp = 0x01,
     /// Compressed TCP/IP, RFC 1144 (0x06).
-    CompressedTcpIp,
+    CompressedTcpIp = 0x06,
     /// Uncompressed TCP/IP, RFC 1144 (0x07).
-    UncompressedTcpIp,
+    UncompressedTcpIp = 0x07,
     /// Segmentation Fragment (0x08).
-    SegmentationFragment,
+    SegmentationFragment = 0x08,
     /// TEXNET (0xC3).
-    Texnet,
+    Texnet = 0xC3,
     /// Link Quality Protocol (0xC4).
-    LinkQuality,
+    LinkQuality = 0xC4,
     /// Appletalk (0xCA).
-    Appletalk,
+    Appletalk = 0xCA,
     /// Appletalk ARP (0xCB).
-    AppletalkArp,
+    AppletalkArp = 0xCB,
     /// ARPA Internet Protocol (0xCC).
-    ArpaInternet,
+    ArpaInternet = 0xCC,
     /// ARPA Address Resolution (0xCD).
-    ArpaAddress,
+    ArpaAddress = 0xCD,
     /// FlexNet (0xCE).
-    FlexNet,
+    FlexNet = 0xCE,
     /// NET/ROM (0xCF).
-    NetRom,
+    NetRom = 0xCF,
     /// No Layer 3 Protocol (0xF0).
-    NoLayer3,
+    NoLayer3 = 0xF0,
     /// Last or only fragment of a compressed batch (0xF1).
-    CompressedFinal,
+    CompressedFinal = 0xF1,
     /// Intermediate compressed fragment (0xF2).
-    CompressedMore,
+    CompressedMore = 0xF2,
     /// Escape — the next byte holds further layer-3 info (0xFF).
-    Escape,
-    /// An unrecognised PID value.
-    Other(u8),
+    Escape = 0xFF,
+    /// An unrecognised PID value.  The discriminant is a placeholder
+    /// the catch-all never reads; the byte is the field.
+    #[num_enum(catch_all)]
+    Other(u8) = 0x00,
 }
 
 impl Pid {
     /// Decode a byte as a PID.
+    /// Decode a byte as a PID.
     pub fn from_byte(b: u8) -> Self {
-        match b {
-            0x01 => Pid::X25Plp,
-            0x06 => Pid::CompressedTcpIp,
-            0x07 => Pid::UncompressedTcpIp,
-            0x08 => Pid::SegmentationFragment,
-            0xC3 => Pid::Texnet,
-            0xC4 => Pid::LinkQuality,
-            0xCA => Pid::Appletalk,
-            0xCB => Pid::AppletalkArp,
-            0xCC => Pid::ArpaInternet,
-            0xCD => Pid::ArpaAddress,
-            0xCE => Pid::FlexNet,
-            0xCF => Pid::NetRom,
-            0xF0 => Pid::NoLayer3,
-            0xF1 => Pid::CompressedFinal,
-            0xF2 => Pid::CompressedMore,
-            0xFF => Pid::Escape,
-            other => Pid::Other(other),
-        }
+        Self::from(b)
     }
 
     /// Encode as a byte.
+    /// Encode as a byte.
     pub fn to_byte(self) -> u8 {
-        match self {
-            Pid::X25Plp => 0x01,
-            Pid::CompressedTcpIp => 0x06,
-            Pid::UncompressedTcpIp => 0x07,
-            Pid::SegmentationFragment => 0x08,
-            Pid::Texnet => 0xC3,
-            Pid::LinkQuality => 0xC4,
-            Pid::Appletalk => 0xCA,
-            Pid::AppletalkArp => 0xCB,
-            Pid::ArpaInternet => 0xCC,
-            Pid::ArpaAddress => 0xCD,
-            Pid::FlexNet => 0xCE,
-            Pid::NetRom => 0xCF,
-            Pid::NoLayer3 => 0xF0,
-            Pid::CompressedFinal => 0xF1,
-            Pid::CompressedMore => 0xF2,
-            Pid::Escape => 0xFF,
-            Pid::Other(b) => b,
-        }
+        u8::from(self)
     }
 }
 
