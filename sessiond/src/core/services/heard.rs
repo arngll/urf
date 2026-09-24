@@ -38,8 +38,8 @@ mod tests {
             mode: heard_types::Mode::Packet,
             timestamp: jiff::Timestamp::from_second(at).unwrap(),
             digis: Vec::new(),
-            frequency: String::new(),
-            locator: String::new(),
+            frequency: None,
+            locator: None,
         }
     }
 

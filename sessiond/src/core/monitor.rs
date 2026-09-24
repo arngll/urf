@@ -526,8 +526,8 @@ fn heard(frame: &MonitorFrame) -> Option<crate::types::mheard::Heard> {
         mode: crate::types::mheard::Mode::Packet,
         timestamp: frame.timestamp,
         digis,
-        frequency: String::new(),
-        locator: String::new(),
+        frequency: None,
+        locator: None,
     })
 }
 

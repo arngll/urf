@@ -87,8 +87,8 @@ impl Router for ServiceRouter {
                 mode: crate::types::mheard::Mode::Connected,
                 timestamp: jiff::Timestamp::now(),
                 digis: Vec::new(),
-                frequency: String::new(),
-                locator: String::new(),
+                frequency: None,
+                locator: None,
             };
             if let Err(e) = self.mheard.update(&heard) {
                 log::warn!("heard-stations store: {e}");

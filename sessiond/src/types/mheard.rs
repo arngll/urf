@@ -81,9 +81,9 @@ pub(crate) struct Heard {
     /// Digipeater path (if any).
     pub digis: Vec<station::Id>,
     /// Frequency string (from rig controller).
-    pub frequency: String,
+    pub frequency: Option<String>,
     /// Maidenhead grid locator.
-    pub locator: String,
+    pub locator: Option<String>,
 }
 
 /// A heard-station entry, suitable for display and persistence.
@@ -102,9 +102,9 @@ pub struct Entry {
     /// Digipeater path (if any).
     pub digis: Vec<station::Id>,
     /// Frequency string (from rig controller, e.g. "14.076500").
-    pub frequency: String,
+    pub frequency: Option<String>,
     /// Maidenhead grid locator (up to 6 chars, e.g. "FN20").
-    pub locator: String,
+    pub locator: Option<String>,
 }
 
 impl Entry {

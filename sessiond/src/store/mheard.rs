@@ -112,7 +112,8 @@ fn do_update(conn: &Connection, heard: &mheard::Heard) -> Result<(), StoreError>
     let digis = heard.digis.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
     let mode = String::from(heard.mode.as_char());
     let timestamp = heard.timestamp.to_string();
-    let (frequency, locator) = (&heard.frequency, &heard.locator);
+    let (frequency, locator) =
+        (heard.frequency.as_deref().unwrap_or(""), heard.locator.as_deref().unwrap_or(""));
     // Try to update existing entry first (same port, station, mode).
     let updated = conn.execute(
         "UPDATE mheard SET count = count + 1, last_heard = ?1, digis = ?2, \
@@ -159,9 +160,14 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<mheard::Entry> {
             .map_err(|e| corrupt(format!("bad timestamp {last_heard:?}: {e}")))?,
         mode: parse_mode(&row.get::<_, String>("mode")?)?,
         digis: parse_digi_path(&row.get::<_, String>("digis")?)?,
-        frequency: row.get("frequency")?,
-        locator: row.get("locator")?,
+        frequency: said(row.get("frequency")?),
+        locator: said(row.get("locator")?),
     })
+}
+
+/// A text column whose empty value means nothing was said.
+fn said(text: String) -> Option<String> {
+    (!text.is_empty()).then_some(text)
 }
 
 /// The rows a statement yields, as entries; a row that will not read
@@ -232,8 +238,8 @@ mod tests {
             mode,
             timestamp: when,
             digis: Vec::new(),
-            frequency: String::new(),
-            locator: String::new(),
+            frequency: None,
+            locator: None,
         }
     }
 
@@ -326,16 +332,24 @@ mod tests {
     }
 
     #[test]
+    fn a_station_heard_with_no_frequency_or_locator_reads_back_with_none() {
+        let store = open_memory();
+        store.update(&heard("vhf0", "N7LEM", mheard::Mode::Heard, ts(1000))).unwrap();
+        let entries = store.entries_for_port("vhf0").unwrap();
+        assert_eq!((entries[0].frequency.as_deref(), entries[0].locator.as_deref()), (None, None));
+    }
+
+    #[test]
     fn frequency_and_locator_stored() {
         let store = open_memory();
         let mut h = heard("vhf0", "N7LEM", mheard::Mode::Heard, ts(1000));
-        h.frequency = "14.076500".into();
-        h.locator = "FN20".into();
+        h.frequency = Some("14.076500".into());
+        h.locator = Some("FN20".into());
         store.update(&h).unwrap();
 
         let entries = store.entries_for_port("vhf0").unwrap();
-        assert_eq!(entries[0].frequency, "14.076500");
-        assert_eq!(entries[0].locator, "FN20");
+        assert_eq!(entries[0].frequency.as_deref(), Some("14.076500"));
+        assert_eq!(entries[0].locator.as_deref(), Some("FN20"));
         assert_eq!(entries[0].mode, mheard::Mode::Heard);
     }
 
@@ -343,20 +357,20 @@ mod tests {
     fn frequency_updated_on_rehear() {
         let store = open_memory();
         let mut h1 = heard("vhf0", "N7LEM", mheard::Mode::Heard, ts(1000));
-        h1.frequency = "14.076".into();
-        h1.locator = "FN20".into();
+        h1.frequency = Some("14.076".into());
+        h1.locator = Some("FN20".into());
         store.update(&h1).unwrap();
 
         let mut h2 = heard("vhf0", "N7LEM", mheard::Mode::Heard, ts(2000));
-        h2.frequency = "7.038".into();
-        h2.locator = "EM48".into();
+        h2.frequency = Some("7.038".into());
+        h2.locator = Some("EM48".into());
         store.update(&h2).unwrap();
 
         let entries = store.entries_for_port("vhf0").unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].count, 2);
-        assert_eq!(entries[0].frequency, "7.038");
-        assert_eq!(entries[0].locator, "EM48");
+        assert_eq!(entries[0].frequency.as_deref(), Some("7.038"));
+        assert_eq!(entries[0].locator.as_deref(), Some("EM48"));
     }
 
     #[test]

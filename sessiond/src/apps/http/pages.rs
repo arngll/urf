@@ -113,8 +113,8 @@ pub(crate) fn page_mheard(call: &station::Id, all: &[mheard::Entry], now: Timest
                         td { (entry.count) }
                         td { (entry.mode.as_char()) }
                         td { (via) }
-                        td { (entry.frequency) }
-                        td { (entry.locator) }
+                        td { (entry.frequency.as_deref().unwrap_or_default()) }
+                        td { (entry.locator.as_deref().unwrap_or_default()) }
                     }
                 }
             }
@@ -442,8 +442,8 @@ mod tests {
             mode: crate::types::mheard::Mode::Packet,
             timestamp: Timestamp::constant(1_700_000_000, 0),
             digis,
-            frequency: String::new(),
-            locator: String::new(),
+            frequency: None,
+            locator: None,
         }
     }
 
