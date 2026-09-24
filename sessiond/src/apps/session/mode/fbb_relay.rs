@@ -44,7 +44,7 @@ impl FbbRelayMode {
 impl Mode for FbbRelayMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
         let label = format!("BBS {}", state.id);
-        let idle = state.idle_limit();
+        let idle = state.idle_timeout;
         let mut bridge = Bridge::new(tty);
         let outcome = forward::answer(
             &self.mail.forward,

@@ -183,6 +183,14 @@ impl PartialEq for Paclen {
         self.get() == other.get()
     }
 }
+/// What IDLETIME sets: the station's default, or a limit of the
+/// session's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IdleLimit {
+    Default,
+    After(Duration),
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct PortSet(u16);
 
@@ -218,7 +226,7 @@ pub(crate) struct State {
     pub listen: PortSet,
     /// Per-session packet length override.
     pub paclen: Paclen,
-    pub idle_timeout: Option<Duration>,
+    pub idle_timeout: Duration,
 }
 
 #[derive(Debug)]
@@ -250,7 +258,7 @@ impl State {
             registered: None,
             listen: PortSet::default(),
             paclen: Paclen::default(),
-            idle_timeout: None,
+            idle_timeout: Self::DEFAULT_IDLE_TIMEOUT,
         }
     }
 
@@ -277,7 +285,7 @@ impl State {
             node_id,
             listen: PortSet::default(),
             paclen: Paclen::default(),
-            idle_timeout: None,
+            idle_timeout: Self::DEFAULT_IDLE_TIMEOUT,
         }
     }
 
@@ -367,14 +375,9 @@ impl State {
     /// Default idle timeout when no session-local override is set.
     const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
-    /// Return the configured idle timeout as a [`Duration`].
-    pub(crate) fn idle_limit(&self) -> Duration {
-        self.idle_timeout.unwrap_or(Self::DEFAULT_IDLE_TIMEOUT)
-    }
-
     /// When the idle timeout falls due, as a mode's select waits for it.
     pub(crate) fn idle_deadline(&self) -> Instant {
-        self.last_activity + self.idle_limit()
+        self.last_activity + self.idle_timeout
     }
 
     /// Check if the session has exceeded its idle timeout.
@@ -406,12 +409,16 @@ impl State {
     }
 
     /// Apply an idle timeout update and return a formatted confirmation.
-    pub(crate) fn apply_idletime(&mut self, val: u16) -> String {
-        self.idle_timeout = NonZeroU16::new(val).map(|secs| Duration::from_secs(secs.get().into()));
-        if val == 0 {
-            "Idle timeout: default (300s)\n".to_string()
-        } else {
-            format!("Idle timeout: {val} seconds\n")
+    pub(crate) fn apply_idletime(&mut self, limit: IdleLimit) -> String {
+        match limit {
+            IdleLimit::Default => {
+                self.idle_timeout = Self::DEFAULT_IDLE_TIMEOUT;
+                format!("Idle timeout: default ({}s)\n", Self::DEFAULT_IDLE_TIMEOUT.as_secs())
+            }
+            IdleLimit::After(after) => {
+                self.idle_timeout = after;
+                format!("Idle timeout: {} seconds\n", after.as_secs())
+            }
         }
     }
 }

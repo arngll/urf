@@ -49,7 +49,7 @@ fn idle_timeout_fresh() {
 #[tokio::test(start_paused = true)]
 async fn a_session_goes_idle_at_its_limit_and_activity_starts_the_count_again() {
     let mut session = State::new(id("N7LEM"), Proven::Sysop, id("N7LEM"));
-    session.idle_timeout = Some(Duration::from_secs(10));
+    session.idle_timeout = Duration::from_secs(10);
     tokio::time::advance(Duration::from_secs(9)).await;
     assert!(!session.idle_timeout());
     tokio::time::advance(Duration::from_secs(1)).await;
@@ -139,17 +139,17 @@ fn apply_paclen_sets_field() {
 #[test]
 fn apply_idletime_sets_field() {
     let mut session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
-    let text = session.apply_idletime(600);
-    assert_eq!(session.idle_timeout, Some(Duration::from_secs(600)));
+    let text = session.apply_idletime(IdleLimit::After(Duration::from_secs(600)));
+    assert_eq!(session.idle_timeout, Duration::from_secs(600));
     assert_eq!(text, "Idle timeout: 600 seconds\n");
 }
 
 #[test]
 fn apply_idletime_zero_shows_default() {
     let mut session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
-    session.idle_timeout = Some(Duration::from_secs(500));
-    let text = session.apply_idletime(0);
-    assert_eq!(session.idle_timeout, None);
+    session.idle_timeout = Duration::from_secs(500);
+    let text = session.apply_idletime(IdleLimit::Default);
+    assert_eq!(session.idle_timeout, Duration::from_secs(300));
     assert_eq!(text, "Idle timeout: default (300s)\n");
 }
 
@@ -158,7 +158,7 @@ fn defaults_are_zero() {
     let session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
     assert!(session.listen.is_empty());
     assert_eq!(session.paclen.get(), None);
-    assert_eq!(session.idle_timeout, None);
+    assert_eq!(session.idle_timeout, Duration::from_secs(300));
 }
 
 // ── Session tests ──────────────────────────────────────
@@ -370,7 +370,7 @@ async fn run_idletime_updates_session() {
     let mut io = MockIo::with_input(vec!["IDLETIME 600"]);
     let mut session = make_session_parts(&mut io);
     let () = session.run().await;
-    assert_eq!(session.state.idle_timeout, Some(Duration::from_secs(600)));
+    assert_eq!(session.state.idle_timeout, Duration::from_secs(600));
 }
 
 #[tokio::test]

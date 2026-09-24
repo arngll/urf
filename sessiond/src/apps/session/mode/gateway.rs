@@ -364,7 +364,7 @@ mod tests {
     /// timeout with `last_activity` backdated 2 seconds.
     fn expired_state() -> State {
         let mut state = test_state();
-        state.idle_timeout = Some(Duration::from_secs(1));
+        state.idle_timeout = Duration::from_secs(1);
         state.last_activity = tokio::time::Instant::now() - Duration::from_secs(2);
         state
     }

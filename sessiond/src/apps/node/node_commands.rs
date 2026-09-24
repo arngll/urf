@@ -18,7 +18,7 @@ use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Sig
 use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
 use crate::apps::session::mode::Next;
-use crate::apps::session::{PortSet, State};
+use crate::apps::session::{IdleLimit, PortSet, State};
 use crate::core::sessions::SessionsView;
 use crate::core::transport::Endpoint;
 use crate::types::station;
@@ -58,7 +58,7 @@ pub(crate) enum NodeCommands {
         length: Option<NonZeroU16>,
     },
     IdleTime {
-        seconds: Option<u16>,
+        limit: Option<IdleLimit>,
     },
     Connect(Target),
     Version,
@@ -190,11 +190,13 @@ impl NodeCommands {
                 None => "Paclen: default\n".to_owned(),
             })),
             Self::Paclen { length: Some(n) } => Ok(Evaluated::text(state.apply_paclen(n))),
-            Self::IdleTime { seconds: None } => Ok(Evaluated::text(match state.idle_timeout {
-                Some(timeout) => format!("Idle timeout: {} seconds\n", timeout.as_secs()),
-                None => "Idle timeout: default (300s)\n".to_owned(),
-            })),
-            Self::IdleTime { seconds: Some(n) } => Ok(Evaluated::text(state.apply_idletime(n))),
+            Self::IdleTime { limit: None } => Ok(Evaluated::text(format!(
+                "Idle timeout: {} seconds\n",
+                state.idle_timeout.as_secs()
+            ))),
+            Self::IdleTime { limit: Some(limit) } => {
+                Ok(Evaluated::text(state.apply_idletime(limit)))
+            }
             Self::Connect(target) => {
                 if !state.proven.may_transmit() {
                     return Ok(Evaluated::text(
@@ -277,7 +279,12 @@ impl Bound for NodeCommands {
             "bye" => Self::Bye,
             "listen" => Self::Listen { ports: listen_ports(bound)? },
             "paclen" => Self::Paclen { length: paclen_of(bound)? },
-            "idletime" => Self::IdleTime { seconds: u16_of(bound, "seconds")? },
+            "idletime" => Self::IdleTime {
+                limit: u16_of(bound, "seconds")?.map(|seconds| match seconds {
+                    0 => IdleLimit::Default,
+                    n => IdleLimit::After(std::time::Duration::from_secs(n.into())),
+                }),
+            },
             "connect" => {
                 Self::Connect(Target::parse(&bound.text_opt("target")?.unwrap_or_default())?)
             }
@@ -410,7 +417,17 @@ mod tests {
             bound("pac 128").unwrap(),
             NodeCommands::Paclen { length: NonZeroU16::new(128) }
         );
-        assert_eq!(bound("idle").unwrap(), NodeCommands::IdleTime { seconds: None });
+        assert_eq!(bound("idle").unwrap(), NodeCommands::IdleTime { limit: None });
+        assert_eq!(
+            bound("idle 0").unwrap(),
+            NodeCommands::IdleTime { limit: Some(IdleLimit::Default) }
+        );
+        assert_eq!(
+            bound("idle 60").unwrap(),
+            NodeCommands::IdleTime {
+                limit: Some(IdleLimit::After(std::time::Duration::from_secs(60)))
+            }
+        );
         assert_eq!(
             bound("nc 1 vk2dot").unwrap(),
             NodeCommands::Connect(Target::Ax25 {
@@ -489,7 +506,7 @@ mod tests {
             say(&mut stack, &mut state, "idle 60").await,
             vec![Response::Output("Idle timeout: 60 seconds\n".into())]
         );
-        assert_eq!(state.idle_timeout, Some(std::time::Duration::from_secs(60)));
+        assert_eq!(state.idle_timeout, std::time::Duration::from_secs(60));
         assert_eq!(
             say(&mut stack, &mut state, "listen 1,3 5").await,
             vec![Response::Output("Listen mode ON for port(s): 1, 3, 5\n".into())]

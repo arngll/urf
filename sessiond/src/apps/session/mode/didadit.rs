@@ -84,7 +84,7 @@ impl DidaditMode {
 }
 
 async fn heard(session: &mut DidaditSession, tty: &mut Tty, state: &State) -> Result<(), Failed> {
-    let idle = state.idle_limit();
+    let idle = state.idle_timeout;
     let mut chunk = [0u8; 4096];
     let n = tokio::time::timeout(idle, tty.read_raw_bytes(&mut chunk))
         .await

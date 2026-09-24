@@ -58,7 +58,7 @@ impl AbtpMode {
 
     async fn run_inner(&self, tty: &mut Tty, state: &State) -> Option<Next> {
         let remote = state.id.clone();
-        let idle = state.idle_limit();
+        let idle = state.idle_timeout;
         let mut link = Bridge::new(tty);
         let mut frames = Frames::default();
         let key = match self.identify(&mut link, &remote, &mut frames, idle).await {
