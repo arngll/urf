@@ -32,6 +32,7 @@ use crate::mail::wp::logic;
 use crate::mail::{Delivery, ForwardEngine, HousekeepingConfig, HousekeepingResult, Rejection};
 use crate::store::{hadr, message as message_store, profile, wp};
 use crate::types::config::{self, AutofwdConfig, ForwardVia};
+use crate::types::time::Clock;
 use crate::types::{message, station};
 
 /// Spawn the forward engine task.  Returns a handle for sending commands.
@@ -43,6 +44,7 @@ use crate::types::{message, station};
 /// `maint_interval` (zero disables periodic housekeeping; it can
 /// still be triggered via [`ForwardCommand::RunHousekeeping`]).
 pub struct Setup {
+    pub clock: Clock,
     pub engine: ForwardEngine,
     pub housekeeping: HousekeepingConfig,
     pub stores: crate::apps::StoreHandles,
@@ -55,6 +57,7 @@ pub struct Setup {
 
 pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHandle {
     let Setup {
+        clock,
         engine,
         housekeeping: hk_config,
         stores,
@@ -69,6 +72,7 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHan
     let handle = ForwardHandle::new(tx);
     let wp_enabled = wp.enabled();
     let task = ForwardTask {
+        clock,
         engine,
         hk_config,
         messages,
@@ -87,6 +91,7 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHan
 }
 
 struct ForwardTask {
+    clock: Clock,
     engine: ForwardEngine,
     hk_config: HousekeepingConfig,
     messages: message_store::Handle,
@@ -146,7 +151,7 @@ impl ForwardTask {
                 }
                 _ = async { maint_tick.as_mut().unwrap().tick().await },
                     if maint_tick.is_some() => {
-                    let result = self.housekeep(Timestamp::now());
+                    let result = self.housekeep(self.clock.now());
                     if result.expired > 0
                         || result.purged > 0
                         || result.bids_removed > 0
@@ -157,7 +162,7 @@ impl ForwardTask {
                 _ = tick.tick() => {
                     self.route_pending();
                     if self.engine.remote_count() > 0 {
-                        for remote in self.engine.timer_tick(Duration::from_secs(60), Timestamp::now()) {
+                        for remote in self.engine.timer_tick(Duration::from_secs(60), self.clock.now()) {
                             self.spawn_session(&remote);
                         }
                     }
@@ -216,12 +221,12 @@ impl ForwardTask {
                 let _ = reply.send(self.route_pending());
             }
             ForwardCommand::ConfirmSent { msg_id, remote } => {
-                if let Err(e) = self.messages.confirm_sent(msg_id, &remote, Timestamp::now()) {
+                if let Err(e) = self.messages.confirm_sent(msg_id, &remote, self.clock.now()) {
                     log::error!("confirm_sent({msg_id}, {remote}): {e}");
                 }
             }
             ForwardCommand::RunHousekeeping { reply } => {
-                let _ = reply.send(self.housekeep(Timestamp::now()));
+                let _ = reply.send(self.housekeep(self.clock.now()));
             }
             ForwardCommand::Partners { reply } => {
                 let _ = reply.send(self.engine.partners(&self.messages));
@@ -234,10 +239,10 @@ impl ForwardTask {
                     reply.send(crate::mail::ForwardEngine::build_tx_queue(&remote, &self.messages));
             }
             ForwardCommand::Reached { remote } => {
-                self.engine.reached(&remote, Timestamp::now());
+                self.engine.reached(&remote, self.clock.now());
             }
-            ForwardCommand::SessionEnded { remote, destinations, outcome } => {
-                self.session_ended(remote, destinations, outcome);
+            ForwardCommand::SessionEnded { remote, destinations, outcome, reply } => {
+                self.session_ended(remote, destinations, outcome, reply);
             }
             ForwardCommand::Offer { remote, reply } => {
                 let _ = reply
@@ -253,7 +258,7 @@ impl ForwardTask {
         let wp_lookup = self
             .wp_enabled
             .then(|| (delivery.from.clone(), delivery.to.clone(), delivery.body.clone()));
-        let now = Timestamp::now();
+        let now = self.clock.now();
         let result = self.engine.receive_message(delivery, &self.messages, now);
         if let Ok(msg_id) = &result {
             if let Some((from, to, body)) = wp_lookup {
@@ -269,8 +274,9 @@ impl ForwardTask {
         remote: station::Id,
         destinations: Vec<String>,
         outcome: crate::types::fwd_history::Outcome,
+        reply: tokio::sync::oneshot::Sender<()>,
     ) {
-        let now = Timestamp::now();
+        let now = self.clock.now();
         for dst in &destinations {
             if let Err(e) = self.hadr.record_fwd(dst, &remote, outcome, now) {
                 log::error!("Forward[{remote}]: recording the session for {dst}: {e}");
@@ -296,6 +302,7 @@ impl ForwardTask {
                     }
                 }
             }
+            let _ = reply.send(());
         });
     }
 
@@ -318,7 +325,7 @@ impl ForwardTask {
             }
         };
         if tx_queue.is_empty()
-            && (config.abtp.is_some() || !self.engine.reverse_due(remote, Timestamp::now()))
+            && (config.abtp.is_some() || !self.engine.reverse_due(remote, self.clock.now()))
         {
             log::debug!("Forward[{remote}]: no messages for {dst}, skipping");
             return;
@@ -377,7 +384,7 @@ impl ForwardTask {
             called,
             config,
             tx_queue,
-            Timestamp::now(),
+            self.clock.now(),
         ));
     }
 
@@ -415,7 +422,7 @@ impl ForwardTask {
         };
         let wp_ref: Option<&crate::store::wp::Handle> =
             if self.wp_enabled { Some(&self.wp) } else { None };
-        let now = Timestamp::now();
+        let now = self.clock.now();
         let history = Learned { hadr: &self.hadr, reselect: self.autofwd.reselect_interval, now };
         let history: Option<&dyn crate::mail::routing::History> =
             self.autofwd.enabled.then_some(&history);
@@ -496,7 +503,6 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     #[tokio::test]
-    #[ignore = "usrv-6so.187.90: session completion must include route learning"]
     async fn a_partners_hops_are_learned_from_the_route_table_when_a_session_ends() {
         use crate::types::netrom::routing::{Destination, Quality, Tables, Word};
 
@@ -517,6 +523,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let handle = spawn_forward_task(
             Setup {
+                clock: Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
                 engine: crate::mail::ForwardEngine::new(
                     vec![],
                     station::Id::parse("N7LEM").unwrap(),
@@ -574,6 +581,7 @@ mod tests {
         let my_id = ts.my_id.clone();
         spawn_forward_task(
             Setup {
+                clock: Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
                 engine,
                 housekeeping: hk_config,
                 stores: crate::apps::StoreHandles {
@@ -648,6 +656,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let _forward = spawn_forward_task(
             Setup {
+                clock: Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
                 engine,
                 housekeeping: HousekeepingConfig::default(),
                 stores: crate::apps::StoreHandles { messages, profiles, wp, hadr, mheard },
@@ -701,7 +710,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6so.187.90: receipt uses the injected clock"]
     async fn fwd_receive_message_via_forward_handle() {
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
@@ -851,7 +859,7 @@ mod tests {
         let crate::store::Stores { profiles, wp: _, hadr, mheard, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
         let wp = wp::Handle::open(std::path::Path::new(":memory:"), true).unwrap();
-        let changed = Timestamp::now();
+        let changed = Timestamp::constant(1_700_000_000, 0);
         wp.update(
             &station::Callsign::new("VK2DOT").unwrap(),
             crate::types::wp::Type::User,
@@ -867,6 +875,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let handle = spawn_forward_task(
             Setup {
+                clock: Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
                 engine: crate::mail::ForwardEngine::new(
                     vec![],
                     station::Id::parse("N7LEM").unwrap(),

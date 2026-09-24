@@ -348,6 +348,7 @@ fn spawn_engines(
     let maint_interval = sc.mail().and_then(|m| m.maint.as_ref()).map(|maint| maint.interval);
     let forward = usrv::apps::forward::task::spawn_forward_task(
         usrv::apps::forward::task::Setup {
+            clock: usrv::types::time::Clock::system(),
             engine: forward_engine,
             housekeeping: hk_config.unwrap_or_default(),
             stores: stores.clone(),

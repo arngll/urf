@@ -409,7 +409,9 @@ mod tests {
                     ForwardCommand::ReceiveMessage { reply, .. } => {
                         let _ = reply.send(Ok(message::Id(2)));
                     }
-                    ForwardCommand::SessionEnded { .. } => {}
+                    ForwardCommand::SessionEnded { reply, .. } => {
+                        let _ = reply.send(());
+                    }
                     other => panic!("unexpected {other:?}"),
                 }
             }
@@ -591,7 +593,9 @@ mod tests {
                     ForwardCommand::Partner { reply, .. } => {
                         let _ = reply.send(Ok(None));
                     }
-                    ForwardCommand::SessionEnded { .. } => {}
+                    ForwardCommand::SessionEnded { reply, .. } => {
+                        let _ = reply.send(());
+                    }
                     other => panic!("unexpected {other:?}"),
                 }
             }

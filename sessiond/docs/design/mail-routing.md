@@ -136,8 +136,15 @@ shows the table.
 What the store has not seen it cannot choose by, so the first partner
 found is the choice until the sessions have taught it otherwise; and
 when it is off, routing is exactly what the rules above say.  The hop
-count is recorded but nothing fills it yet: it belongs to the engine's
-NET/ROM route table (usrv-6so.140).
+count comes from the engine's NET/ROM route table. The session completion
+operation returns after its history and hop updates finish. Route lookup
+runs asynchronously so the forward task can continue processing commands.
+
+The forward task receives a `Clock` in its `Setup`. Receipt, forwarding,
+routing, scheduling and housekeeping use that clock; the mail engine and
+stores receive timestamp values. Production wiring supplies the system
+clock and tests supply a fixed moment. Timer wakeups use Tokio time and
+can be advanced independently in tests.
 
 ## Where the behavior comes from
 

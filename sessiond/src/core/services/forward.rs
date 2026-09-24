@@ -65,6 +65,7 @@ pub(crate) enum ForwardCommand {
         remote: station::Id,
         destinations: Vec<String>,
         outcome: Outcome,
+        reply: oneshot::Sender<()>,
     },
     Offer {
         remote: station::Id,
@@ -202,10 +203,17 @@ impl ForwardHandle {
         destinations: Vec<String>,
         outcome: Outcome,
     ) -> Result<(), ForwardError> {
+        let (reply, completed) = oneshot::channel();
         self.tx
-            .send(ForwardCommand::SessionEnded { remote: remote.clone(), destinations, outcome })
+            .send(ForwardCommand::SessionEnded {
+                remote: remote.clone(),
+                destinations,
+                outcome,
+                reply,
+            })
             .await
-            .map_err(|_| ForwardError::Gone)
+            .map_err(|_| ForwardError::Gone)?;
+        completed.await.map_err(|_| ForwardError::Gone)
     }
 
     pub(crate) async fn offer(&self, remote: &station::Id) -> Result<Option<Offer>, ForwardError> {

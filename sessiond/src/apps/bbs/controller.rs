@@ -745,6 +745,10 @@ pub(crate) mod tests_support {
         };
         crate::apps::forward::task::spawn_forward_task(
             crate::apps::forward::task::Setup {
+                clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
+                    1_700_000_000,
+                    0,
+                )),
                 engine: crate::mail::ForwardEngine::new(
                     vec![remote],
                     crate::types::station::Id::try_from("N7LEM").unwrap(),
