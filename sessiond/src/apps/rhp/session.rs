@@ -8,7 +8,7 @@ use crate::core::sessions::SessionEvent;
 use crate::protocol::transport::Sender;
 use crate::types::station;
 
-use super::types::{CONNECTED, RhpResponse};
+use super::types::{RhpResponse, StatusFlags};
 
 /// State of an individual RHP session.
 pub(crate) struct RhpSession {
@@ -73,7 +73,11 @@ impl RhpConnection {
             SessionEvent::Connected => {
                 session.connected = true;
                 session.seqno += 1;
-                vec![RhpResponse::Status { seqno: session.seqno, handle, flags: CONNECTED }]
+                vec![RhpResponse::Status {
+                    seqno: session.seqno,
+                    handle,
+                    flags: StatusFlags::CONNECTED,
+                }]
             }
             SessionEvent::Data(data) => {
                 session.seqno += 1;
@@ -172,7 +176,7 @@ mod tests {
 
         assert!(matches!(
             conn.event(h, SessionEvent::Connected).as_slice(),
-            [RhpResponse::Status { seqno: 1, handle, flags: CONNECTED }] if *handle == h
+            [RhpResponse::Status { seqno: 1, handle, flags: StatusFlags::CONNECTED }] if *handle == h
         ));
         assert!(conn.get_session(h).unwrap().connected);
         assert!(matches!(

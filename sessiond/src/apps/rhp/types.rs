@@ -8,13 +8,36 @@ use serde::{Deserialize, Serialize};
 
 // --- Error codes ---
 
-pub(crate) const ERR_OK: u32 = 0;
-pub(crate) const ERR_INVALID_HANDLE: u32 = 3;
-pub(crate) const ERR_NO_RESOURCE: u32 = 5;
-pub(crate) const ERR_BAD_PARAMETER: u32 = 6;
-pub(crate) const ERR_ALREADY_OPEN: u32 = 9;
+/// Why a request was refused, as the C client numbers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::IntoPrimitive)]
+#[repr(u32)]
+pub(crate) enum ErrCode {
+    Ok = 0,
+    InvalidHandle = 3,
+    NoResource = 5,
+    BadParameter = 6,
+    AlreadyOpen = 9,
+}
 
-pub(crate) const CONNECTED: u32 = 2;
+impl Serialize for ErrCode {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u32(u32::from(*self))
+    }
+}
+
+bitflags::bitflags! {
+    /// What a status reply says about a session.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) struct StatusFlags: u32 {
+        const CONNECTED = 2;
+    }
+}
+
+impl Serialize for StatusFlags {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u32(self.bits())
+    }
+}
 
 // --- Requests ---
 
@@ -55,7 +78,7 @@ pub(crate) enum RhpResponse {
         id: u32,
         handle: u32,
         #[serde(rename = "errCode")]
-        err_code: u32,
+        err_code: ErrCode,
         #[serde(rename = "errText")]
         err_text: String,
     },
@@ -63,7 +86,7 @@ pub(crate) enum RhpResponse {
         id: u32,
         handle: u32,
         #[serde(rename = "errCode")]
-        err_code: u32,
+        err_code: ErrCode,
         #[serde(rename = "errText")]
         err_text: String,
         #[serde(default)]
@@ -73,13 +96,13 @@ pub(crate) enum RhpResponse {
     CloseReply {
         id: u32,
         handle: u32,
-        errcode: u32,
+        errcode: ErrCode,
         errtext: String,
     },
     Status {
         seqno: u32,
         handle: u32,
-        flags: u32,
+        flags: StatusFlags,
     },
     Recv {
         seqno: u32,
@@ -95,26 +118,26 @@ pub(crate) enum RhpResponse {
 
 impl RhpResponse {
     pub(crate) fn open_ok(id: u32, handle: u32) -> Self {
-        Self::OpenReply { id, handle, err_code: ERR_OK, err_text: String::new() }
+        Self::OpenReply { id, handle, err_code: ErrCode::Ok, err_text: String::new() }
     }
 
-    pub(crate) fn open_err(id: u32, code: u32, text: &str) -> Self {
+    pub(crate) fn open_err(id: u32, code: ErrCode, text: &str) -> Self {
         Self::OpenReply { id, handle: 0, err_code: code, err_text: text.to_string() }
     }
 
     pub(crate) fn send_ok(id: u32, handle: u32) -> Self {
-        Self::SendReply { id, handle, err_code: ERR_OK, err_text: String::new(), status: 0 }
+        Self::SendReply { id, handle, err_code: ErrCode::Ok, err_text: String::new(), status: 0 }
     }
 
-    pub(crate) fn send_err(id: u32, handle: u32, code: u32, text: &str) -> Self {
+    pub(crate) fn send_err(id: u32, handle: u32, code: ErrCode, text: &str) -> Self {
         Self::SendReply { id, handle, err_code: code, err_text: text.to_string(), status: 0 }
     }
 
     pub(crate) fn close_ok(id: u32, handle: u32) -> Self {
-        Self::CloseReply { id, handle, errcode: ERR_OK, errtext: String::new() }
+        Self::CloseReply { id, handle, errcode: ErrCode::Ok, errtext: String::new() }
     }
 
-    pub(crate) fn close_err(id: u32, handle: u32, code: u32, text: &str) -> Self {
+    pub(crate) fn close_err(id: u32, handle: u32, code: ErrCode, text: &str) -> Self {
         Self::CloseReply { id, handle, errcode: code, errtext: text.to_string() }
     }
 }
@@ -206,7 +229,7 @@ mod tests {
 
     #[test]
     fn serialize_status() {
-        let resp = RhpResponse::Status { seqno: 1, handle: 42, flags: CONNECTED };
+        let resp = RhpResponse::Status { seqno: 1, handle: 42, flags: StatusFlags::CONNECTED };
         let json = serde_json::to_string(&resp).unwrap();
         assert!(json.contains("\"status\""));
         assert!(json.contains("\"flags\":2"));
@@ -228,10 +251,10 @@ mod tests {
 
     #[test]
     fn open_err_response() {
-        let resp = RhpResponse::open_err(1, ERR_NO_RESOURCE, "no route");
+        let resp = RhpResponse::open_err(1, ErrCode::NoResource, "no route");
         match &resp {
             RhpResponse::OpenReply { err_code, err_text, .. } => {
-                assert_eq!(*err_code, ERR_NO_RESOURCE);
+                assert_eq!(*err_code, ErrCode::NoResource);
                 assert_eq!(err_text, "no route");
             }
             _ => panic!("wrong variant"),

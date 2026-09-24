@@ -92,16 +92,22 @@ async fn process_ws_message(
                     session.sender.disconnect();
                     RhpResponse::close_ok(id, handle)
                 }
-                None => RhpResponse::close_err(id, handle, ERR_INVALID_HANDLE, "invalid handle"),
+                None => {
+                    RhpResponse::close_err(id, handle, ErrCode::InvalidHandle, "invalid handle")
+                }
             }
         }
         RhpRequest::Status { handle } => match conn.get_session(handle) {
             Some(session) => RhpResponse::Status {
                 seqno: session.seqno,
                 handle,
-                flags: if session.connected { CONNECTED } else { 0 },
+                flags: if session.connected {
+                    StatusFlags::CONNECTED
+                } else {
+                    StatusFlags::empty()
+                },
             },
-            None => RhpResponse::Status { seqno: 0, handle, flags: 0 },
+            None => RhpResponse::Status { seqno: 0, handle, flags: StatusFlags::empty() },
         },
         RhpRequest::Keepalive => RhpResponse::KeepaliveReply,
     };
@@ -144,7 +150,7 @@ async fn open(
     connector: &dyn Connector,
     node_id: &station::Id,
 ) -> RhpResponse {
-    let bad = |what: String| RhpResponse::open_err(id, ERR_BAD_PARAMETER, &what);
+    let bad = |what: String| RhpResponse::open_err(id, ErrCode::BadParameter, &what);
     let parsed = |text: &str| station::Id::parse(text).map_err(|e| e.to_string());
     let local = if local.is_empty() { Ok(node_id.clone()) } else { parsed(&local) };
     let (local, remote) = match (local, parsed(&remote)) {
@@ -154,7 +160,7 @@ async fn open(
     if conn.is_open(&local, &remote) {
         return RhpResponse::open_err(
             id,
-            ERR_ALREADY_OPEN,
+            ErrCode::AlreadyOpen,
             &format!("{local} to {remote} is already open"),
         );
     }
@@ -169,17 +175,17 @@ async fn open(
             events.insert(h, ReceiverStream::new(spawn_event_shim(reader)));
             RhpResponse::open_ok(id, h)
         }
-        Err(e) => RhpResponse::open_err(id, ERR_NO_RESOURCE, &e.to_string()),
+        Err(e) => RhpResponse::open_err(id, ErrCode::NoResource, &e.to_string()),
     }
 }
 
 async fn send(id: u32, handle: u32, data: &[u8], conn: &RhpConnection) -> RhpResponse {
     let Some(session) = conn.get_session(handle) else {
-        return RhpResponse::send_err(id, handle, ERR_INVALID_HANDLE, "invalid handle");
+        return RhpResponse::send_err(id, handle, ErrCode::InvalidHandle, "invalid handle");
     };
     for chunk in data.chunks(RHP_PACLEN) {
         if session.sender.send(bytes::Bytes::copy_from_slice(chunk)).await.is_err() {
-            return RhpResponse::send_err(id, handle, ERR_NO_RESOURCE, "send failed");
+            return RhpResponse::send_err(id, handle, ErrCode::NoResource, "send failed");
         }
     }
     RhpResponse::send_ok(id, handle)
