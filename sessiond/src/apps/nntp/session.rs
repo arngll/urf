@@ -215,7 +215,7 @@ impl Session {
         vec![Response::FetchGroup(group_name.to_ascii_lowercase())]
     }
 
-    fn handle_article(&self, arg: &str, parts: ArticleParts) -> Vec<Response> {
+    fn handle_article(&mut self, arg: &str, parts: ArticleParts) -> Vec<Response> {
         if self.current_group.is_none() {
             return vec![Response::Reply("412 No newsgroup selected".into())];
         }
@@ -230,10 +230,11 @@ impl Session {
         else {
             return vec![Response::Reply("423 No such article number".into())];
         };
+        self.current_article = Some(article_num);
         vec![Response::FetchArticle { msg_id, parts, article_num }]
     }
 
-    fn handle_stat(&self, arg: &str) -> Vec<Response> {
+    fn handle_stat(&mut self, arg: &str) -> Vec<Response> {
         if self.current_group.is_none() {
             return vec![Response::Reply("412 No newsgroup selected".into())];
         }
@@ -248,6 +249,7 @@ impl Session {
         else {
             return vec![Response::Reply("423 No such article number".into())];
         };
+        self.current_article = Some(article_num);
         vec![Response::Reply(format!(
             "223 {article_num} {} article exists",
             crate::mail::rfc822::message_id(msg_id, &self.node_id),
@@ -489,6 +491,15 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn naming_an_article_makes_it_the_current_one() {
+        let mut session = make_group_session();
+        session.process_line("ARTICLE 2", NOW);
+        assert_eq!(session.process_line("STAT", NOW), reply("223 2 <20@n7lem> article exists"));
+        session.process_line("STAT 99", NOW);
+        assert_eq!(session.process_line("STAT", NOW), reply("223 2 <20@n7lem> article exists"));
     }
 
     #[test]

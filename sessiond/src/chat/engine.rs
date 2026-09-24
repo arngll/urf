@@ -218,7 +218,6 @@ impl Engine {
                 config_index: i,
                 life: Life::idle().connecting(),
                 last_heard: Instant::now(),
-                rtt: None,
             })
             .collect();
 
@@ -1506,7 +1505,6 @@ mod tests {
             config_index: 1,
             life: Life::idle().connecting().session_up().answered(),
             last_heard: Instant::now(),
-            rtt: None,
         });
 
         // Register channels for both links

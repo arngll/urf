@@ -93,7 +93,8 @@ pub fn spawn(
 ) -> Handle {
     let host =
         config.host.clone().unwrap_or_else(|| local.operator().to_string().to_ascii_lowercase());
-    let conference = Conference::new(&host, config.channels.clone());
+    let conference =
+        Conference::new(&host, config.channels.clone(), crate::types::time::Clock::system());
 
     let (cmd_tx, cmd_rx) = mpsc::channel(CMD_CHANNEL_CAPACITY);
 

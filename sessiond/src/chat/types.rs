@@ -189,7 +189,6 @@ pub(crate) struct Link {
     pub config_index: usize,
     pub life: Life,
     pub last_heard: Instant,
-    pub rtt: Option<u32>,
 }
 
 /// A historical chat message for replay.

@@ -104,11 +104,7 @@ pub(crate) fn page_chat_status(
                     tr { td colspan="2" { "(no links configured)" } }
                 } @else {
                     @for l in links {
-                        @let state = match (l.state.is_linked(), l.rtt) {
-                            (true, Some(rtt)) => format!("Open RTT {rtt}"),
-                            (true, None) => "Open".to_string(),
-                            (false, _) => l.state.name().to_string(),
-                        };
+                        @let state = if l.state.is_linked() { "Open" } else { l.state.name() };
                         tr {
                             td { (l.node_id) }
                             td { (state) }
@@ -150,8 +146,8 @@ mod tests {
         }
     }
 
-    fn link(state: Life, rtt: Option<u32>) -> LinkInfo {
-        LinkInfo { state, node_id: Id::parse("VK2DOT").unwrap(), rtt }
+    fn link(state: Life) -> LinkInfo {
+        LinkInfo { state, node_id: Id::parse("VK2DOT").unwrap() }
     }
 
     #[test]
@@ -177,14 +173,9 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_link_row_says_open_with_its_round_trip_or_its_state() {
-        let links = [
-            link(Life::Linked(Linked), Some(7)),
-            link(Life::Linked(Linked), None),
-            link(Life::idle(), None),
-        ];
+    fn a_chat_link_row_says_open_or_its_state() {
+        let links = [link(Life::Linked(Linked)), link(Life::idle())];
         let html = page_chat_status(&test_call(), &[], &links, 0, Instant::now()).into_string();
-        assert!(html.contains("<tr><td>VK2DOT</td><td>Open RTT 7</td></tr>"), "{html}");
         assert!(html.contains("<tr><td>VK2DOT</td><td>Open</td></tr>"), "{html}");
         assert!(html.contains("<tr><td>VK2DOT</td><td>Idle</td></tr>"), "{html}");
     }

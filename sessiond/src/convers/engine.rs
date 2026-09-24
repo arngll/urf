@@ -10,6 +10,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use crate::types::time::Clock;
+
 use super::protocol::{Channel, Host, Name, User};
 use super::types::{DEFAULT, Id, Member, Say};
 
@@ -44,17 +46,24 @@ pub(crate) struct Conference {
     linked: BTreeMap<Id, Greeting>,
     /// Channel numbers a name is accepted for.
     names: BTreeMap<String, Channel>,
+    clock: Clock,
 }
 
 impl Conference {
-    pub(crate) fn new(host: &str, names: BTreeMap<String, Channel>) -> Self {
+    pub(crate) fn new(host: &str, names: BTreeMap<String, Channel>, clock: Clock) -> Self {
         Self {
             host: Name::new(host),
             local: BTreeMap::new(),
             remote: BTreeMap::new(),
             linked: BTreeMap::new(),
             names,
+            clock,
         }
+    }
+
+    /// The time as the wire counts it: seconds since the Unix epoch.
+    fn at(&self) -> u64 {
+        u64::try_from(self.clock.now().as_second()).unwrap_or(0)
     }
 
     /// A caller arrived, with no name yet.
@@ -92,7 +101,7 @@ impl Conference {
         said.push(Say::Hosts(Host::User {
             user: gone.name.to_string(),
             host: self.host.to_string(),
-            timestamp: 0,
+            timestamp: self.at(),
             from: gone.channel,
             to: gone.channel,
         }));
@@ -175,7 +184,9 @@ impl Conference {
             User::Help => vec![Say::To(id, HELP.to_owned())],
             User::Bye => vec![Say::Close(id)],
             User::Who => self.who(id),
-            User::Version => vec![Say::To(id, format!("*** {} running convers 1.0.\n", self.host))],
+            User::Version => {
+                vec![Say::To(id, format!("*** {} running convers {REVISION}.\n", self.host))]
+            }
             User::Channel(which) => self.channel(id, which.as_deref()),
             User::Personal(text) => {
                 if let Some(member) = self.local.get_mut(&id) {
@@ -218,7 +229,7 @@ impl Conference {
             said.push(Say::Hosts(Host::User {
                 user: name.to_string(),
                 host: self.host.to_string(),
-                timestamp: 0,
+                timestamp: self.at(),
                 from: channel,
                 to: channel,
             }));
@@ -253,7 +264,7 @@ impl Conference {
             Say::Hosts(Host::User {
                 user: name.to_string(),
                 host: self.host.to_string(),
-                timestamp: 0,
+                timestamp: self.at(),
                 from,
                 to,
             }),
@@ -477,8 +488,10 @@ mod tests {
     /// The link the tests' other host is on.
     const LINK: Id = 9;
 
+    const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 0);
+
     fn conference() -> Conference {
-        Conference::new("kz2x", BTreeMap::from([("wx".to_owned(), 3)]))
+        Conference::new("kz2x", BTreeMap::from([("wx".to_owned(), 3)]), Clock::fixed(NOW))
     }
 
     /// The other host greets us, which is how we learn its name.
@@ -511,7 +524,7 @@ mod tests {
         assert!(said.contains(&Say::Hosts(Host::User {
             user: "N7LEM".to_owned(),
             host: "kz2x".to_owned(),
-            timestamp: 0,
+            timestamp: 1_700_000_000,
             from: 0,
             to: 0,
         })));
@@ -772,7 +785,7 @@ mod tests {
         here.arrived_on(2, &hello("vk2dot").encode());
 
         // There at vk2dot, the same two circuits the other way about.
-        let mut there = Conference::new("vk2dot", BTreeMap::new());
+        let mut there = Conference::new("vk2dot", BTreeMap::new(), Clock::fixed(NOW));
         there.linked(2);
         there.arrived_on(2, &hello("kz2x").encode());
         there.arrived_on(1, &hello("kz2x").encode());

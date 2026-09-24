@@ -105,8 +105,6 @@ pub(crate) struct LinkInfo {
     pub state: Life,
     /// Configured node callsign.
     pub node_id: station::Id,
-    /// Measured RTT in timer ticks (if available).
-    pub rtt: Option<u32>,
 }
 
 /// Clone-friendly handle for communicating with the chat task.
@@ -529,7 +527,7 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
                 .iter()
                 .map(|link| {
                     let cfg = &engine.link_config(link.config_index);
-                    LinkInfo { state: link.life, node_id: cfg.id.clone(), rtt: link.rtt }
+                    LinkInfo { state: link.life, node_id: cfg.id.clone() }
                 })
                 .collect();
             let _ = reply.send(links);

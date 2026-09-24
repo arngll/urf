@@ -40,7 +40,7 @@ pub(crate) struct SftpSession {
     messages: message::Handle,
     node_id: station::Id,
     /// Authenticated user's callsign.
-    operator: Option<station::Callsign>,
+    operator: station::Callsign,
     /// Open handles, keyed by handle string.
     handles: HashMap<String, OpenHandle>,
     /// Monotonic handle ID counter.
@@ -52,7 +52,7 @@ impl SftpSession {
     pub(crate) fn new(
         messages: message::Handle,
         node_id: station::Id,
-        operator: Option<station::Callsign>,
+        operator: station::Callsign,
     ) -> Self {
         Self { messages, node_id, operator, handles: HashMap::new(), next_handle: 0 }
     }
@@ -62,7 +62,7 @@ impl SftpSession {
         path: &ftp::VPath<'_>,
         file: &str,
     ) -> Result<crate::types::message::Header, StatusCode> {
-        ftp::header_at(&self.messages, path, file, self.operator.as_ref()).map_err(|e| match e {
+        ftp::header_at(&self.messages, path, file, Some(&self.operator)).map_err(|e| match e {
             ftp::NotServed::NoSuchFile => StatusCode::NoSuchFile,
             ftp::NotServed::NotYours => StatusCode::PermissionDenied,
             ftp::NotServed::Store(_) => StatusCode::Failure,
@@ -110,17 +110,12 @@ impl SftpSession {
     /// Build directory entries for a given virtual path.
     fn build_dir_entries(&self, path: &Path) -> Result<Vec<File>, StatusCode> {
         match ftp::classify_path(path) {
-            ftp::VPath::Root => {
-                let mut entries = vec![
-                    File::new(".", Self::dir_attrs()),
-                    File::new("..", Self::dir_attrs()),
-                    File::new("bulletins", Self::dir_attrs()),
-                ];
-                if self.operator.is_some() {
-                    entries.push(File::new("personal", Self::dir_attrs()));
-                }
-                Ok(entries)
-            }
+            ftp::VPath::Root => Ok(vec![
+                File::new(".", Self::dir_attrs()),
+                File::new("..", Self::dir_attrs()),
+                File::new("bulletins", Self::dir_attrs()),
+                File::new("personal", Self::dir_attrs()),
+            ]),
             ftp::VPath::Bulletins => {
                 let headers = self
                     .messages
@@ -150,12 +145,9 @@ impl SftpSession {
                 Ok(entries)
             }
             ftp::VPath::Personal => {
-                let Some(operator) = self.operator.as_ref() else {
-                    return Err(StatusCode::PermissionDenied);
-                };
                 let headers = self
                     .messages
-                    .list_for_user(operator, MsgId(0), crate::store::message::LIST_LIMIT)
+                    .list_for_user(&self.operator, MsgId(0), crate::store::message::LIST_LIMIT)
                     .map_err(|_| StatusCode::Failure)?;
                 let mut entries =
                     vec![File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
@@ -446,7 +438,7 @@ mod tests {
         let session = SftpSession::new(
             store,
             station::Id::parse("N7LEM").unwrap(),
-            Some(station::Callsign::new("N7LEM").unwrap()),
+            station::Callsign::new("N7LEM").unwrap(),
         );
         (session, theirs, bulletin)
     }
