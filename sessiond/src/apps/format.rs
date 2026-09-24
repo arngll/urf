@@ -162,8 +162,7 @@ impl ResponseFormat for command::MheardDisplay {
         }
         let mut out = String::from("MHeard:\n");
         for e in &self.entries {
-            let elapsed_secs = self.now.as_second() - e.last_heard.as_second();
-            let elapsed = format_elapsed(jiff::SignedDuration::from_secs(elapsed_secs));
+            let elapsed = format_elapsed(self.now.duration_since(e.last_heard));
             let via = if e.digis.is_empty() { String::new() } else { format_via(&e.digis) };
             let mut line = format!(
                 "  {:<10} {:<4} Port={} {} Pkts={}{}",

@@ -250,11 +250,8 @@ impl NodeCommands {
                 &handles.sessions,
             )),
             Self::Stats => {
-                let secs = Timestamp::now().as_second() - handles.started_at.as_second();
-                shown(&commands::cmd_stats(
-                    jiff::SignedDuration::from_secs(secs.max(0)),
-                    &handles.sessions,
-                ))
+                let up = Timestamp::now().duration_since(handles.started_at);
+                shown(&commands::cmd_stats(up.max(jiff::SignedDuration::ZERO), &handles.sessions))
             }
             Self::Dump => shown(&commands::cmd_dump(
                 &handles.my_id,

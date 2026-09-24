@@ -73,8 +73,7 @@ pub struct HttpState {
 impl HttpState {
     /// Station uptime, derived from wall-clock time.
     pub(crate) fn uptime(&self) -> SignedDuration {
-        let secs = Timestamp::now().as_second() - self.station.started_at.as_second();
-        SignedDuration::from_secs(secs.max(0))
+        Timestamp::now().duration_since(self.station.started_at).max(SignedDuration::ZERO)
     }
 }
 
