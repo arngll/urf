@@ -11,7 +11,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::types::station;
+use crate::types::{message, station};
 
 /// WP record type — determines authority level.
 ///
@@ -89,9 +89,11 @@ pub struct Record {
     /// Last time this call was seen active.
     pub last_seen: Option<Timestamp>,
     /// Primary home BBS (stable, promoted from secondary).
-    pub first_homebbs: String,
+    #[serde(with = "message::blank_or")]
+    pub first_homebbs: Option<message::At>,
     /// Secondary home BBS (updated by I/G, promoted after 30 days).
-    pub second_homebbs: String,
+    #[serde(with = "message::blank_or")]
+    pub second_homebbs: Option<message::At>,
     /// Primary ZIP code.
     pub first_zip: String,
     /// Secondary ZIP code.
@@ -113,8 +115,8 @@ impl Record {
             seen_count: 0,
             last_modified: None,
             last_seen: None,
-            first_homebbs: String::new(),
-            second_homebbs: String::new(),
+            first_homebbs: None,
+            second_homebbs: None,
             first_zip: String::new(),
             second_zip: String::new(),
             first_qth: String::new(),
@@ -127,7 +129,7 @@ impl Record {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct UpdateInfo {
     pub name: Option<String>,
-    pub homebbs: Option<String>,
+    pub homebbs: Option<message::At>,
     pub qth: Option<String>,
     pub zip: Option<String>,
 }
@@ -235,8 +237,8 @@ mod tests {
         assert_eq!(rec.seen_count, 0);
         assert_eq!((rec.last_modified, rec.last_seen), (None, None));
         assert!(rec.name.is_empty());
-        assert!(rec.first_homebbs.is_empty());
-        assert!(rec.second_homebbs.is_empty());
+        assert!(rec.first_homebbs.is_none());
+        assert!(rec.second_homebbs.is_none());
         assert!(rec.first_qth.is_empty());
         assert!(rec.second_qth.is_empty());
     }

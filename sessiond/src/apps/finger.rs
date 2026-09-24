@@ -87,8 +87,8 @@ pub(crate) fn format_user_response(
     if !profile.qth.is_empty() {
         let _ = writeln!(out, "QTH:      {}", profile.qth);
     }
-    if !profile.homebbs.is_empty() {
-        let _ = writeln!(out, "Home BBS: {}", profile.homebbs);
+    if let Some(homebbs) = &profile.homebbs {
+        let _ = writeln!(out, "Home BBS: {homebbs}");
     }
     let _ = writeln!(out, "Last on:  {last_on}");
     let _ = writeln!(out, "Status:   {status}");
@@ -242,7 +242,7 @@ mod tests {
         let mut profile = user::Profile::new(&who("G8BPQ"), at);
         profile.name = "John Wiseman".into();
         profile.qth = "Northampton".into();
-        profile.homebbs = "G8BPQ".into();
+        profile.homebbs = crate::types::message::At::new("G8BPQ");
         profile.last_connected = Some(at);
         assert_eq!(
             format_user_response(&station::Id::parse("W1AW").unwrap(), Some((&profile, true))),

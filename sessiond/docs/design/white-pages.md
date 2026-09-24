@@ -11,6 +11,13 @@ For each callsign: the home BBS, the QTH, the postal code, the name,
 when the record last changed, when the station was last seen, how often
 it has been seen, and how good the information is.
 
+Home BBS values in profiles, White Pages records and updates are
+`Option<message::At>`. Input boundaries normalize a present address;
+absence is `None`. JSON and SQLite retain the existing empty string
+for absence, and a broadcast's `?` becomes `None` when parsed. An update
+with no home BBS leaves both existing copies alone. Lookup and routing
+use the typed address directly.
+
 How good it is has three degrees: a station said it of itself, we
 inferred it from mail, or we guessed it.  A station's own word outranks
 an inference, and an inference outranks a guess.

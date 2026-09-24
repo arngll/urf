@@ -480,13 +480,13 @@ impl Bbs {
     }
 
     /// Update the user's home BBS.
-    pub(crate) fn set_homebbs(&self, homebbs: &str) -> Result<(), StoreError> {
+    pub(crate) fn set_homebbs(&self, homebbs: &message::At) -> Result<(), StoreError> {
         let now = self.clock.now();
         let mut profile = self.profiles.get_or_create(&self.operator, now)?;
-        profile.homebbs = homebbs.to_string();
+        profile.homebbs = Some(homebbs.clone());
         self.profiles.put(profile)?;
         self.wp_update(
-            &wp::UpdateInfo { homebbs: Some(homebbs.to_string()), ..Default::default() },
+            &wp::UpdateInfo { homebbs: Some(homebbs.clone()), ..Default::default() },
             now,
         );
         Ok(())
@@ -533,7 +533,7 @@ impl Bbs {
 pub(crate) struct Known {
     pub call: station::Callsign,
     pub name: String,
-    pub homebbs: String,
+    pub homebbs: Option<message::At>,
     pub qth: String,
     pub zip: String,
     pub source: Source,

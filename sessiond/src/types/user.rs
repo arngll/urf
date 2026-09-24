@@ -19,7 +19,8 @@ pub(crate) struct Profile {
     /// User's real name.
     pub name: String,
     /// Home BBS hierarchical address (e.g. "VK2RZA.NSW.AUS.OC").
-    pub homebbs: String,
+    #[serde(with = "message::blank_or")]
+    pub homebbs: Option<message::At>,
     /// Location (QTH).
     pub qth: String,
     /// ZIP/postal code.
@@ -42,10 +43,7 @@ pub(crate) struct Profile {
 
 impl Profile {
     pub(crate) fn is_blank(&self) -> bool {
-        self.name.is_empty()
-            && self.homebbs.is_empty()
-            && self.qth.is_empty()
-            && self.zip.is_empty()
+        self.name.is_empty() && self.homebbs.is_none() && self.qth.is_empty() && self.zip.is_empty()
     }
 
     /// Create a new profile with defaults.
@@ -53,7 +51,7 @@ impl Profile {
         Self {
             call: operator.clone(),
             name: String::new(),
-            homebbs: String::new(),
+            homebbs: None,
             qth: String::new(),
             zip: String::new(),
             expert: false,
@@ -85,7 +83,7 @@ mod tests {
         assert_eq!(p.created, now);
         assert_eq!(p.last_connected, None);
         assert!(p.name.is_empty());
-        assert!(p.homebbs.is_empty());
+        assert!(p.homebbs.is_none());
         assert!(!p.expert);
     }
 
@@ -96,7 +94,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn profile_homebbs_is_normalized_at_deserialization() {
         let profile = Profile::new(&who("N7LEM"), ts(1000));
         let mut json = serde_json::to_value(profile).unwrap();
@@ -105,11 +102,24 @@ mod tests {
         assert_eq!(serde_json::to_value(parsed).unwrap()["homebbs"], "W1AW.CT.USA.NOAM");
     }
 
+    proptest::proptest! {
+        #[test]
+        fn optional_homebbs_keeps_the_existing_json_format(home in proptest::option::of("[a-zA-Z0-9.#]{1,30}")) {
+            let mut profile = Profile::new(&who("N7LEM"), ts(1000));
+            profile.homebbs = home.as_deref().and_then(message::At::new);
+            let json = serde_json::to_value(&profile).unwrap();
+            let expected = home.unwrap_or_default().to_ascii_uppercase();
+            proptest::prop_assert_eq!(&json["homebbs"], &serde_json::json!(expected));
+            let decoded: Profile = serde_json::from_value(json).unwrap();
+            proptest::prop_assert_eq!(decoded.homebbs, profile.homebbs);
+        }
+    }
+
     #[test]
     fn serde_roundtrip() {
         let mut p = Profile::new(&who("N7LEM"), ts(1000));
         p.name = "Test User".into();
-        p.homebbs = "VK2RZA.NSW.AUS.OC".into();
+        p.homebbs = message::At::new("VK2RZA.NSW.AUS.OC");
         p.expert = true;
 
         let json = serde_json::to_string(&p).unwrap();
@@ -117,7 +127,7 @@ mod tests {
 
         assert_eq!(p2.call.as_str(), "N7LEM");
         assert_eq!(p2.name, "Test User");
-        assert_eq!(p2.homebbs, "VK2RZA.NSW.AUS.OC");
+        assert_eq!(p2.homebbs, message::At::new("VK2RZA.NSW.AUS.OC"));
         assert!(p2.expert);
     }
 }

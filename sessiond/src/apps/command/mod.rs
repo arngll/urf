@@ -16,7 +16,7 @@ pub(crate) mod macros;
 pub(crate) mod read;
 
 use crate::types::netrom::{self, routing};
-use crate::types::{fwd_history, port, station};
+use crate::types::{fwd_history, message, port, station};
 use jiff::Timestamp;
 
 // ── Query data types ─────────────────────────────────────────────────
@@ -113,7 +113,7 @@ pub(crate) struct WpRecord {
     /// Operator name.
     pub name: String,
     /// Home BBS.
-    pub homebbs: String,
+    pub homebbs: Option<message::At>,
     /// QTH (location).
     pub qth: String,
     /// Postal/ZIP code.

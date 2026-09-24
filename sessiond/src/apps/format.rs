@@ -248,8 +248,8 @@ impl ResponseFormat for command::WpResult {
                 if !rec.name.is_empty() {
                     let _ = writeln!(out, "  Name: {}", rec.name);
                 }
-                if !rec.homebbs.is_empty() {
-                    let _ = writeln!(out, "  Home BBS: {}", rec.homebbs);
+                if let Some(homebbs) = &rec.homebbs {
+                    let _ = writeln!(out, "  Home BBS: {homebbs}");
                 }
                 if !rec.qth.is_empty() {
                     let _ = writeln!(out, "  QTH: {}", rec.qth);

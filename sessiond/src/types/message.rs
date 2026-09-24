@@ -110,6 +110,12 @@ impl std::ops::Deref for At {
     }
 }
 
+impl From<&station::Callsign> for At {
+    fn from(call: &station::Callsign) -> Self {
+        Self(call.to_string())
+    }
+}
+
 impl fmt::Display for At {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.pad(&self.0)

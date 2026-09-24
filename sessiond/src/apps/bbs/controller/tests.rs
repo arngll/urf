@@ -544,9 +544,9 @@ async fn set_name() {
 #[tokio::test]
 async fn set_homebbs() {
     let (bbs, _) = test_bbs("N7LEM");
-    bbs.set_homebbs("N7LEM.#WA.USA.NOAM").unwrap();
+    bbs.set_homebbs(&message::At::new("N7LEM.#WA.USA.NOAM").unwrap()).unwrap();
     let profile = bbs.view_profile().unwrap();
-    assert_eq!(profile.homebbs, "N7LEM.#WA.USA.NOAM");
+    assert_eq!(profile.homebbs, message::At::new("N7LEM.#WA.USA.NOAM"));
 }
 
 #[tokio::test]
@@ -673,7 +673,7 @@ async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
             &station::Callsign::new(call).unwrap(),
             crate::types::wp::Type::User,
             &crate::types::wp::UpdateInfo {
-                homebbs: Some(homebbs.into()),
+                homebbs: message::At::new(homebbs),
                 zip: Some(zip.into()),
                 ..Default::default()
             },
@@ -709,17 +709,19 @@ async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
     );
     assert!(bbs.wp.lookup(&station::Callsign::new("K9ZZZ").unwrap()).unwrap().is_none());
     assert_eq!(
-        calls(bbs.known_by(&Query::HomeBbs("W1AW.CT.USA.NOAM".into())).unwrap()),
+        calls(
+            bbs.known_by(&Query::HomeBbs(message::At::new("W1AW.CT.USA.NOAM").unwrap())).unwrap()
+        ),
         ["K1ABC", "N7LEM"],
         "the whole home BBS names the stations at it"
     );
     assert_eq!(
-        calls(bbs.known_by(&Query::HomeBbs("W1AW".into())).unwrap()),
+        calls(bbs.known_by(&Query::HomeBbs(message::At::new("W1AW").unwrap())).unwrap()),
         ["K1ABC", "N7LEM"],
         "and so does the BBS callsign alone"
     );
     assert!(
-        bbs.known_by(&Query::HomeBbs("USA.NOAM".into())).unwrap().is_empty(),
+        bbs.known_by(&Query::HomeBbs(message::At::new("USA.NOAM").unwrap())).unwrap().is_empty(),
         "an area is not a home BBS: /AT asks for one BBS"
     );
     assert_eq!(
@@ -754,10 +756,10 @@ async fn the_directory_answers_from_profiles_before_the_white_pages() {
         },
     )
     .unwrap();
-    bbs.set_homebbs("KZ2X").unwrap();
+    bbs.set_homebbs(&message::At::new("KZ2X").unwrap()).unwrap();
     bbs.set_name("Dan").unwrap();
 
-    let found = bbs.known_by(&Query::HomeBbs("KZ2X".into())).unwrap();
+    let found = bbs.known_by(&Query::HomeBbs(message::At::new("KZ2X").unwrap())).unwrap();
     assert_eq!(found.len(), 1, "the station said so itself: {found:?}");
     assert_eq!(found[0].call.as_str(), "K1ABC");
     assert_eq!(found[0].name, "Dan");

@@ -95,15 +95,8 @@ impl Handle {
     pub(crate) fn lookup_homebbs(
         &self,
         operator: &station::Callsign,
-    ) -> Result<Option<String>, StoreError> {
-        let call = operator.to_string();
-        self.db.call(move |conn| {
-            conn.query_row("SELECT homebbs FROM profiles WHERE call = ?1", params![call], |row| {
-                row.get(0)
-            })
-            .optional()
-            .map(|opt| opt.filter(|hb: &String| !hb.is_empty()))
-        })
+    ) -> Result<Option<message::At>, StoreError> {
+        self.get(operator).map(|profile| profile.and_then(|profile| profile.homebbs))
     }
 
     pub(crate) fn matching(&self, query: &Query) -> Result<Vec<user::Profile>, StoreError> {
@@ -128,7 +121,7 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
     Ok(user::Profile {
         call,
         name: row.get("name")?,
-        homebbs: row.get("homebbs")?,
+        homebbs: message::At::new(&row.get::<_, String>("homebbs")?),
         qth: row.get("qth")?,
         zip: row.get("zip")?,
         expert: row.get("expert")?,
@@ -179,7 +172,7 @@ fn upsert_profile(conn: &Connection, p: &user::Profile) -> Result<(), StoreError
         params![
             p.call.as_str(),
             p.name,
-            p.homebbs,
+            p.homebbs.as_deref().unwrap_or_default(),
             p.qth,
             p.zip,
             p.expert,
@@ -222,8 +215,8 @@ pub fn seed_station(
     {
         profile.name = alias.to_string();
     }
-    if profile.homebbs.is_empty() {
-        profile.homebbs = operator.to_string();
+    if profile.homebbs.is_none() {
+        profile.homebbs = Some(operator.into());
     }
     if profile.qth.is_empty() {
         profile.qth = locator.to_owned();
@@ -260,7 +253,11 @@ mod tests {
         let seeded = store.get(&who("N7LEM")).unwrap().unwrap();
         assert_eq!(seeded.created, now());
         assert_eq!(
-            (seeded.name.as_str(), seeded.homebbs.as_str(), seeded.qth.as_str()),
+            (
+                seeded.name.as_str(),
+                seeded.homebbs.as_deref().unwrap_or_default(),
+                seeded.qth.as_str()
+            ),
             ("LEMHUB", "N7LEM", "CN85")
         );
 
@@ -271,7 +268,11 @@ mod tests {
         seed_station(&store, &who("N7LEM"), None, "CN87", now()).unwrap();
         let seeded = store.get(&who("N7LEM")).unwrap().unwrap();
         assert_eq!(
-            (seeded.name.as_str(), seeded.homebbs.as_str(), seeded.qth.as_str()),
+            (
+                seeded.name.as_str(),
+                seeded.homebbs.as_deref().unwrap_or_default(),
+                seeded.qth.as_str()
+            ),
             ("Hiram", "N7LEM", "CN87")
         );
     }
@@ -315,14 +316,14 @@ mod tests {
         let store = open_memory();
         let mut profile = store.get_or_create(&who("N7LEM"), now()).unwrap();
         profile.name = "Dan".to_string();
-        profile.homebbs = "W1AW".to_string();
+        profile.homebbs = message::At::new("W1AW");
         profile.qth = "CT".to_string();
         profile.zip = "06117".to_string();
         store.put(profile).unwrap();
 
         let loaded = store.get(&who("N7LEM")).unwrap().unwrap();
         assert_eq!(loaded.name, "Dan");
-        assert_eq!(loaded.homebbs, "W1AW");
+        assert_eq!(loaded.homebbs, message::At::new("W1AW"));
         assert_eq!(loaded.qth, "CT");
         assert_eq!(loaded.zip, "06117");
     }
@@ -376,10 +377,33 @@ mod tests {
     fn lookup_homebbs_returns_set_value() {
         let store = open_memory();
         let mut profile = store.get_or_create(&who("N7LEM"), now()).unwrap();
-        profile.homebbs = "W1AW".to_string();
+        profile.homebbs = message::At::new("W1AW");
         store.put(profile).unwrap();
 
-        assert_eq!(store.lookup_homebbs(&who("N7LEM")).unwrap(), Some("W1AW".into()));
+        assert_eq!(store.lookup_homebbs(&who("N7LEM")).unwrap(), message::At::new("W1AW"));
+    }
+
+    #[test]
+    fn stored_homebbs_normalizes_and_clears_as_an_empty_column() {
+        let store = open_memory();
+        store.get_or_create(&who("N7LEM"), now()).unwrap();
+        store
+            .db
+            .call(|conn| conn.execute("UPDATE profiles SET homebbs = 'w1aw.ct.usa.noam'", []))
+            .unwrap();
+        assert_eq!(
+            store.lookup_homebbs(&who("N7LEM")).unwrap().as_deref(),
+            Some("W1AW.CT.USA.NOAM")
+        );
+        let mut profile = store.get(&who("N7LEM")).unwrap().unwrap();
+        profile.homebbs = None;
+        store.put(profile).unwrap();
+        let stored: String = store
+            .db
+            .call(|conn| conn.query_row("SELECT homebbs FROM profiles", [], |row| row.get(0)))
+            .unwrap();
+        assert_eq!(stored, "");
+        assert_eq!(store.lookup_homebbs(&who("N7LEM")).unwrap(), None);
     }
 
     #[test]

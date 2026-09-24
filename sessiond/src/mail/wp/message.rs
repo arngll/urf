@@ -6,7 +6,6 @@
 //! ```text
 //! On YYMMDD CALL/TYPE @ HOMEBBS zip ZIP NAME QTH
 //! ```
-//! Fields set to "?" mean unknown (mapped to empty string).
 
 use jiff::Timestamp;
 use winnow::ascii::Caseless;
@@ -14,14 +13,14 @@ use winnow::combinator::{opt, preceded};
 use winnow::prelude::*;
 use winnow::token::{rest, take_while};
 
-use crate::types::{station, wp};
+use crate::types::{message, station, wp};
 
 /// A single entry parsed from a WP update message.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WpUpdateEntry {
     pub callsign: station::Callsign,
     pub wp_type: wp::Type,
-    pub homebbs: String,
+    pub homebbs: Option<message::At>,
     pub zip: String,
     pub name: String,
     pub qth: String,
@@ -70,7 +69,7 @@ fn parse_line(line: &str) -> Option<WpUpdateEntry> {
     Some(WpUpdateEntry {
         callsign,
         wp_type,
-        homebbs: stated(homebbs),
+        homebbs: message::At::new(&stated(homebbs)),
         zip: zip.map(stated).unwrap_or_default(),
         name: name.map(stated).unwrap_or_default(),
         qth: qth.map(stated).unwrap_or_default(),
@@ -97,14 +96,13 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore]
     fn broadcast_homebbs_is_normalized_at_parsing() {
         assert_eq!(
             parse_wp_message("On 260101 N7LEM/U @ w1aw.ct.usa.noam zip 06001 John Connecticut"),
             vec![WpUpdateEntry {
                 callsign: station::Callsign::new("N7LEM").unwrap(),
                 wp_type: wp::Type::User,
-                homebbs: "W1AW.CT.USA.NOAM".into(),
+                homebbs: message::At::new("W1AW.CT.USA.NOAM"),
                 zip: "06001".into(),
                 name: "John".into(),
                 qth: "Connecticut".into(),
@@ -121,7 +119,7 @@ mod tests {
         let e = &entries[0];
         assert_eq!(e.callsign.as_str(), "N7LEM");
         assert_eq!(e.wp_type, wp::Type::User);
-        assert_eq!(e.homebbs, "W1AW");
+        assert_eq!(e.homebbs, message::At::new("W1AW"));
         assert_eq!(e.zip, "06001");
         assert_eq!(e.name, "John");
         assert_eq!(e.qth, "Connecticut");
@@ -147,7 +145,7 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
         let entries = parse_wp_message(body);
         assert_eq!(entries.len(), 1);
         let e = &entries[0];
-        assert_eq!(e.homebbs, "");
+        assert_eq!(e.homebbs, None);
         assert_eq!(e.zip, "");
         assert_eq!(e.name, "");
         assert_eq!(e.qth, "");
@@ -177,7 +175,7 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
     fn what_a_broadcast_says_is_what_a_reader_takes() {
         let mut rec = wp::Record::new(wp::callsign("N7LEM").unwrap());
         rec.wp_type = wp::Type::User;
-        rec.first_homebbs = "W1AW".into();
+        rec.first_homebbs = message::At::new("W1AW");
         rec.first_zip = "06001".into();
         rec.name = "John".into();
         rec.first_qth = "CT".into();
@@ -195,7 +193,7 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
             vec![WpUpdateEntry {
                 callsign: wp::callsign("N7LEM").unwrap(),
                 wp_type: wp::Type::User,
-                homebbs: "W1AW".into(),
+                homebbs: message::At::new("W1AW"),
                 zip: "06001".into(),
                 name: "John".into(),
                 qth: "CT".into(),

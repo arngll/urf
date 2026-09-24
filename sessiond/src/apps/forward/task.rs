@@ -477,7 +477,7 @@ fn update_wp_from_message(wp: &wp::Handle, from: &str, to: &str, body: &[u8], no
             entry.wp_type,
             &crate::types::wp::UpdateInfo {
                 name: (!entry.name.is_empty()).then(|| entry.name.clone()),
-                homebbs: (!entry.homebbs.is_empty()).then(|| entry.homebbs.clone()),
+                homebbs: entry.homebbs.clone(),
                 qth: (!entry.qth.is_empty()).then(|| entry.qth.clone()),
                 zip: (!entry.zip.is_empty()).then(|| entry.zip.clone()),
             },
@@ -861,7 +861,7 @@ mod tests {
             crate::types::wp::Type::User,
             &crate::types::wp::UpdateInfo {
                 name: Some("Dan".into()),
-                homebbs: Some("W1AW".into()),
+                homebbs: message::At::new("W1AW"),
                 qth: Some("Seattle".into()),
                 zip: Some("98101".into()),
             },

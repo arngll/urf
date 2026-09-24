@@ -244,7 +244,7 @@ pub(crate) fn page_msg_detail(bbs_id: &station::Id, msg: &message::Header, body:
 pub(crate) struct UserListEntry {
     pub call: String,
     pub name: String,
-    pub homebbs: String,
+    pub homebbs: Option<message::At>,
     pub last_connected: String,
 }
 
@@ -261,7 +261,7 @@ pub(crate) fn page_user_list(bbs_id: &station::Id, users: &[UserListEntry]) -> M
                     tr {
                         td { a href=(format!("/mail-admin/user/{}", u.call)) { (u.call) } }
                         td { (u.name) }
-                        td { (u.homebbs) }
+                        td { (u.homebbs.as_deref().unwrap_or_default()) }
                         td { (u.last_connected) }
                     }
                 }
@@ -275,7 +275,7 @@ pub(crate) fn page_user_list(bbs_id: &station::Id, users: &[UserListEntry]) -> M
 pub(crate) struct UserDetail {
     pub call: String,
     pub name: String,
-    pub homebbs: String,
+    pub homebbs: Option<message::At>,
     pub qth: String,
     pub zip: String,
     pub page_len: u16,
@@ -297,7 +297,7 @@ pub(crate) fn page_user_detail(bbs_id: &station::Id, user: &UserDetail) -> Marku
                 h3 { "Profile" }
                 div.field { label { "Callsign:" } (user.call) " (read only)" }
                 div.field { label { "Name:" } input type="text" name="name" value=(user.name); }
-                div.field { label { "Home BBS:" } input type="text" name="homebbs" value=(user.homebbs); }
+                div.field { label { "Home BBS:" } input type="text" name="homebbs" value=(user.homebbs.as_deref().unwrap_or_default()); }
                 div.field { label { "QTH:" } input type="text" name="qth" value=(user.qth); }
                 div.field { label { "ZIP:" } input type="text" name="zip" value=(user.zip); }
                 div.field { label { "Page Length:" } input type="number" name="page_len" value=(user.page_len); }
@@ -412,7 +412,7 @@ pub(crate) fn page_fwd_detail(bbs_id: &station::Id, p: &FwdPartnerDetail) -> Mar
 pub(crate) struct WpListEntry {
     pub call: String,
     pub wp_type: String,
-    pub homebbs: String,
+    pub homebbs: Option<message::At>,
     pub name: String,
     pub qth: String,
     pub seen_count: u16,
@@ -431,7 +431,7 @@ pub(crate) fn page_wp_list(bbs_id: &station::Id, records: &[WpListEntry]) -> Mar
                     tr {
                         td { a href=(format!("/mail-admin/wp/{}", r.call)) { (r.call) } }
                         td { (r.wp_type) }
-                        td { (r.homebbs) }
+                        td { (r.homebbs.as_deref().unwrap_or_default()) }
                         td { (r.name) }
                         td { (r.qth) }
                         td { (r.seen_count) }
@@ -447,8 +447,8 @@ pub(crate) fn page_wp_list(bbs_id: &station::Id, records: &[WpListEntry]) -> Mar
 pub(crate) struct WpDetail {
     pub call: String,
     pub wp_type: String,
-    pub first_homebbs: String,
-    pub second_homebbs: String,
+    pub first_homebbs: Option<message::At>,
+    pub second_homebbs: Option<message::At>,
     pub name: String,
     pub first_qth: String,
     pub second_qth: String,
@@ -467,8 +467,8 @@ pub(crate) fn page_wp_detail(bbs_id: &station::Id, wp: &WpDetail) -> Markup {
             tr { td { "Callsign" } td { (wp.call) } }
             tr { td { "Type" } td { (wp.wp_type) } }
             tr { td { "Name" } td { (wp.name) } }
-            tr { td { "Primary HomeBBS" } td { (wp.first_homebbs) } }
-            tr { td { "Secondary HomeBBS" } td { (wp.second_homebbs) } }
+            tr { td { "Primary HomeBBS" } td { (wp.first_homebbs.as_deref().unwrap_or_default()) } }
+            tr { td { "Secondary HomeBBS" } td { (wp.second_homebbs.as_deref().unwrap_or_default()) } }
             tr { td { "Primary QTH" } td { (wp.first_qth) } }
             tr { td { "Secondary QTH" } td { (wp.second_qth) } }
             tr { td { "Primary ZIP" } td { (wp.first_zip) } }
@@ -614,7 +614,7 @@ mod tests {
         let users = vec![UserListEntry {
             call: "W1AW".into(),
             name: "ARRL HQ".into(),
-            homebbs: "W1AW.CT.USA.NOAM".into(),
+            homebbs: message::At::new("W1AW.CT.USA.NOAM"),
             last_connected: "2024-01-01".into(),
         }];
         let html = page_user_list(&test_call(), &users).into_string();
@@ -632,7 +632,7 @@ mod tests {
         let user = UserDetail {
             call: "N7LEM".into(),
             name: "John".into(),
-            homebbs: "N7LEM.OR.USA.NOAM".into(),
+            homebbs: message::At::new("N7LEM.OR.USA.NOAM"),
             qth: "Portland".into(),
             zip: "97201".into(),
             page_len: 20,
@@ -729,7 +729,7 @@ mod tests {
         let records = vec![WpListEntry {
             call: "VK2DOT".into(),
             wp_type: "User".into(),
-            homebbs: "VK2RZA.NSW.AUS.OC".into(),
+            homebbs: message::At::new("VK2RZA.NSW.AUS.OC"),
             name: "Dave".into(),
             qth: "Sydney".into(),
             seen_count: 3,

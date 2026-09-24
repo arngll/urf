@@ -500,7 +500,7 @@ fn route_new_message_with_wp_fallback() {
     wp.update(
         &crate::types::station::Callsign::new("VK2DOT").unwrap(),
         wp::Type::User,
-        &wp::UpdateInfo { homebbs: Some("RELAY".into()), ..Default::default() },
+        &wp::UpdateInfo { homebbs: message::At::new("RELAY"), ..Default::default() },
         jiff::Timestamp::UNIX_EPOCH,
     )
     .unwrap();

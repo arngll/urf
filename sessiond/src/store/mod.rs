@@ -26,7 +26,7 @@ use winnow::prelude::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Query {
-    HomeBbs(String),
+    HomeBbs(crate::types::message::At),
     Area(String),
     Zip(String),
 }

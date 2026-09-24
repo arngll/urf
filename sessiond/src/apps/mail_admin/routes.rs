@@ -335,7 +335,7 @@ async fn handle_user_save(
     let now = jiff::Timestamp::now();
     let mut p = state.stores.profiles.get_or_create(&operator, now)?;
     p.name = form.name;
-    p.homebbs = form.homebbs;
+    p.homebbs = message::At::new(&form.homebbs);
     p.qth = form.qth;
     p.zip = form.zip;
     p.page_len = form.page_len;

@@ -223,7 +223,7 @@ pub(crate) fn page_wp(node_id: &station::Id, records: Option<&[wp::Record]>) -> 
                         tr {
                             td { (rec.callsign) }
                             td { (rec.wp_type) }
-                            td { (rec.first_homebbs) }
+                            td { (rec.first_homebbs.as_deref().unwrap_or_default()) }
                             td { (rec.name) }
                             td { (rec.first_qth) }
                             td { (rec.seen_count) }
@@ -250,7 +250,7 @@ pub(crate) fn page_profiles(node_id: &station::Id, profiles: &[user::Profile]) -
                     tr {
                         td { (p.call) }
                         td { (p.name) }
-                        td { (p.homebbs) }
+                        td { (p.homebbs.as_deref().unwrap_or_default()) }
                         td { (p.qth) }
                         td { (p.zip) }
                     }
@@ -657,7 +657,7 @@ mod tests {
     fn a_wp_row_is_the_records_call_type_home_bbs_name_qth_and_count() {
         let mut record = wp::Record::new(wp::callsign("W1AW").unwrap());
         record.wp_type = wp::Type::User;
-        record.first_homebbs = "W1AW-5".into();
+        record.first_homebbs = message::At::new("W1AW-5");
         record.name = "ARRL HQ".into();
         record.first_qth = "Newington".into();
         record.seen_count = 42;
@@ -673,7 +673,7 @@ mod tests {
     fn a_profile_row_is_the_call_name_home_bbs_qth_and_zip() {
         let mut profile = user::Profile::new(&who("N7LEM"), Timestamp::constant(1_700_000_000, 0));
         profile.name = "Dan".into();
-        profile.homebbs = "N7LEM-5".into();
+        profile.homebbs = message::At::new("N7LEM-5");
         profile.qth = "Portland".into();
         profile.zip = "97201".into();
         let body = page_profiles(&test_call(), &[profile]).into_string();

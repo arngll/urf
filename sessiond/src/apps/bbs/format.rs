@@ -75,7 +75,7 @@ pub(crate) fn format_profile(p: &user::Profile) -> String {
         "Call: {}\nName: {}\nHomeBBS: {}\nQTH: {}\nZIP: {}\n",
         p.call,
         if p.name.is_empty() { "(not set)" } else { &p.name },
-        if p.homebbs.is_empty() { "(not set)" } else { &p.homebbs },
+        p.homebbs.as_deref().unwrap_or("(not set)"),
         if p.qth.is_empty() { "(not set)" } else { &p.qth },
         if p.zip.is_empty() { "(not set)" } else { &p.zip },
     )
@@ -91,7 +91,7 @@ pub(crate) fn format_known(found: &[super::controller::Known]) -> String {
             "{:<10} {:<16} {:<16} {:<16} {}",
             known.call,
             said(&known.name),
-            said(&known.homebbs),
+            known.homebbs.as_deref().unwrap_or("-"),
             said(&known.qth),
             said(&known.zip),
         );

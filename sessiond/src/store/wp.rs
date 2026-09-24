@@ -11,7 +11,7 @@ use std::path::Path;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::mail::wp::logic;
-use crate::types::{station, wp};
+use crate::types::{message, station, wp};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::store::Query;
@@ -74,12 +74,11 @@ impl Handle {
     pub(crate) fn lookup_homebbs(
         &self,
         call: &station::Callsign,
-    ) -> Result<Option<String>, StoreError> {
+    ) -> Result<Option<message::At>, StoreError> {
         let call = call.clone();
         self.db.call(move |conn| {
             Ok::<_, StoreError>(
-                do_lookup(conn, &call)?
-                    .and_then(|record| logic::resolve_homebbs(&record).map(String::from)),
+                do_lookup(conn, &call)?.and_then(|record| logic::resolve_homebbs(&record).cloned()),
             )
         })
     }
@@ -142,8 +141,8 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<wp::Record> {
         seen_count: row.get("seen_count")?,
         last_modified: seconds(row.get("last_modified")?)?,
         last_seen: seconds(row.get("last_seen")?)?,
-        first_homebbs: row.get("first_homebbs")?,
-        second_homebbs: row.get("second_homebbs")?,
+        first_homebbs: message::At::new(&row.get::<_, String>("first_homebbs")?),
+        second_homebbs: message::At::new(&row.get::<_, String>("second_homebbs")?),
         first_zip: row.get("first_zip")?,
         second_zip: row.get("second_zip")?,
         first_qth: row.get("first_qth")?,
@@ -208,8 +207,8 @@ fn do_write(conn: &Connection, record: &wp::Record) -> Result<(), StoreError> {
             record.seen_count,
             record.last_modified.map_or(0, jiff::Timestamp::as_second),
             record.last_seen.map_or(0, jiff::Timestamp::as_second),
-            record.first_homebbs,
-            record.second_homebbs,
+            record.first_homebbs.as_deref().unwrap_or_default(),
+            record.second_homebbs.as_deref().unwrap_or_default(),
             record.first_zip,
             record.second_zip,
             record.first_qth,
@@ -248,7 +247,7 @@ mod tests {
     fn user_info(name: &str, homebbs: &str, qth: &str, zip: &str) -> wp::UpdateInfo {
         wp::UpdateInfo {
             name: Some(name.to_string()),
-            homebbs: Some(homebbs.to_string()),
+            homebbs: message::At::new(homebbs),
             qth: Some(qth.to_string()),
             zip: Some(zip.to_string()),
         }
@@ -298,11 +297,19 @@ mod tests {
 
         let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(
-            (rec.first_homebbs.as_str(), rec.first_qth.as_str(), rec.first_zip.as_str()),
+            (
+                rec.first_homebbs.as_deref().unwrap_or_default(),
+                rec.first_qth.as_str(),
+                rec.first_zip.as_str()
+            ),
             ("W1AW", "CT", "06117")
         );
         assert_eq!(
-            (rec.second_homebbs.as_str(), rec.second_qth.as_str(), rec.second_zip.as_str()),
+            (
+                rec.second_homebbs.as_deref().unwrap_or_default(),
+                rec.second_qth.as_str(),
+                rec.second_zip.as_str()
+            ),
             ("W1AW", "CT", "06117")
         );
     }
@@ -314,8 +321,14 @@ mod tests {
         store.update(&call("N7LEM"), wp::Type::Inferred, &info, at(1000)).unwrap();
 
         let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
-        assert_eq!((rec.second_homebbs.as_str(), rec.second_qth.as_str()), ("VK2DOT", "NSW"));
-        assert_eq!((rec.first_homebbs.as_str(), rec.first_qth.as_str()), ("VK2DOT", "NSW"));
+        assert_eq!(
+            (rec.second_homebbs.as_deref().unwrap_or_default(), rec.second_qth.as_str()),
+            ("VK2DOT", "NSW")
+        );
+        assert_eq!(
+            (rec.first_homebbs.as_deref().unwrap_or_default(), rec.first_qth.as_str()),
+            ("VK2DOT", "NSW")
+        );
     }
 
     #[test]
@@ -325,8 +338,8 @@ mod tests {
         store.update(&call("N7LEM"), wp::Type::Guessed, &info, at(1000)).unwrap();
 
         let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
-        assert_eq!(rec.second_homebbs, "VK2DOT");
-        assert_eq!(rec.first_homebbs, "VK2DOT");
+        assert_eq!(rec.second_homebbs, message::At::new("VK2DOT"));
+        assert_eq!(rec.first_homebbs, message::At::new("VK2DOT"));
         assert_eq!(rec.wp_type, wp::Type::Guessed);
     }
 
@@ -347,8 +360,8 @@ mod tests {
             (
                 rec.name.as_str(),
                 rec.wp_type,
-                rec.first_homebbs.as_str(),
-                rec.second_homebbs.as_str()
+                rec.first_homebbs.as_deref().unwrap_or_default(),
+                rec.second_homebbs.as_deref().unwrap_or_default()
             ),
             ("Dan", wp::Type::User, "W1AW", "VK2DOT")
         );
@@ -365,7 +378,10 @@ mod tests {
             .unwrap();
         assert!(!accepted);
         let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
-        assert_eq!((rec.name.as_str(), rec.first_homebbs.as_str()), ("Dan", "W1AW"));
+        assert_eq!(
+            (rec.name.as_str(), rec.first_homebbs.as_deref().unwrap_or_default()),
+            ("Dan", "W1AW")
+        );
         assert_eq!((rec.seen_count, rec.last_seen), (2, Some(at(2000))));
     }
 
@@ -397,7 +413,7 @@ mod tests {
 
         let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(rec.wp_type, wp::Type::User);
-        assert_eq!(rec.first_homebbs, "W1AW");
+        assert_eq!(rec.first_homebbs, message::At::new("W1AW"));
     }
 
     #[test]
@@ -442,7 +458,11 @@ mod tests {
         store.housekeeping(at(2000) + logic::PROMOTE_THRESHOLD).unwrap();
         let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(
-            (rec.first_homebbs.as_str(), rec.first_qth.as_str(), rec.first_zip.as_str()),
+            (
+                rec.first_homebbs.as_deref().unwrap_or_default(),
+                rec.first_qth.as_str(),
+                rec.first_zip.as_str()
+            ),
             ("VK2DOT", "NSW", "2000")
         );
     }
@@ -494,7 +514,7 @@ mod tests {
         store
             .update(&call("N7LEM"), wp::Type::User, &user_info("Dan", "W1AW", "", ""), at(1000))
             .unwrap();
-        assert_eq!(store.lookup_homebbs(&call("N7LEM")).unwrap(), Some("W1AW".into()));
+        assert_eq!(store.lookup_homebbs(&call("N7LEM")).unwrap(), message::At::new("W1AW"));
     }
 
     #[test]

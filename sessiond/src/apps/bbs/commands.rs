@@ -69,7 +69,7 @@ pub(crate) enum BbsCommands {
         days: i64,
     },
     Name(Option<String>),
-    HomeBbs(Option<String>),
+    HomeBbs(Option<message::At>),
     Qth(Option<String>),
     Zip(Option<String>),
     SetPassword(String),
@@ -240,7 +240,7 @@ fn selection(bound: &Invocation<'_>, name: &str) -> Result<Selection, Diagnostic
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Lookup {
     Operator(station::Callsign),
-    At(String),
+    At(message::At),
     Zip(String),
     Home(String),
     Nobody,
@@ -248,7 +248,7 @@ pub(crate) enum Lookup {
 
 fn lookup(bound: &Invocation<'_>) -> Result<Lookup, Diagnostic> {
     if let Some(Value::Word(bbs)) = bound.qual("at")? {
-        return Ok(Lookup::At(bbs.to_ascii_uppercase()));
+        return Ok(Lookup::At(at_word(bound, bbs)?));
     }
     if let Some(Value::Word(zip)) = bound.qual("zip")? {
         return Ok(Lookup::Zip(zip.to_ascii_uppercase()));
@@ -586,9 +586,14 @@ impl BbsCommands {
                 bbs.set_homebbs(&home).map_err(|e| store_error(&e))?;
                 Ok(Evaluated::text("HomeBBS updated.\n".to_owned()))
             }
-            Self::HomeBbs(None) => {
-                current("HomeBBS", &bbs.view_profile().map_err(|e| store_error(&e))?.homebbs)
-            }
+            Self::HomeBbs(None) => current(
+                "HomeBBS",
+                bbs.view_profile()
+                    .map_err(|e| store_error(&e))?
+                    .homebbs
+                    .as_deref()
+                    .unwrap_or_default(),
+            ),
             Self::Qth(Some(qth)) => {
                 bbs.set_qth(&qth).map_err(|e| store_error(&e))?;
                 Ok(Evaluated::text("QTH updated.\n".to_owned()))
@@ -680,7 +685,9 @@ impl Bound for BbsCommands {
             )),
             "not" => Self::Select(Selection::Not(Box::new(selection(bound, "a")?))),
             "name" => Self::Name(bound.text_opt("name")?),
-            "homebbs" => Self::HomeBbs(bound.word_opt("bbs")?),
+            "homebbs" => {
+                Self::HomeBbs(bound.word_opt("bbs")?.map(|home| at_word(bound, &home)).transpose()?)
+            }
             "qth" => Self::Qth(bound.text_opt("location")?),
             "zip" => Self::Zip(bound.word_opt("code")?),
             "password" => Self::SetPassword(bound.text("password")?),
@@ -907,7 +914,10 @@ mod tests {
             bound("i w1aw"),
             BbsCommands::Info(Lookup::Operator(station::Callsign::of("W1AW").unwrap()))
         );
-        assert_eq!(bound("i@ w1aw"), BbsCommands::Info(Lookup::At("W1AW".into())));
+        assert_eq!(
+            bound("i@ w1aw"),
+            BbsCommands::Info(Lookup::At(message::At::new("W1AW").unwrap()))
+        );
         assert_eq!(bound("iz 06111"), BbsCommands::Info(Lookup::Zip("06111".into())));
         assert_eq!(bound("ih noam"), BbsCommands::Info(Lookup::Home("NOAM".into())));
         assert_eq!(bound("info"), BbsCommands::Info(Lookup::Nobody));

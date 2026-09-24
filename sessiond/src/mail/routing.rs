@@ -151,7 +151,7 @@ impl Routes {
         .flatten()
         .find_map(|home| {
             let area = Address::of_message(&home, self.four_char_continents);
-            let said = message::Header { at: message::At::new(&home), ..msg.clone() };
+            let said = message::Header { at: Some(home), ..msg.clone() };
             let taken = self.decide(&said, area.as_ref(), history);
             (!taken.is_empty()).then_some(taken)
         })
@@ -369,7 +369,7 @@ mod tests {
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
-            &wp::UpdateInfo { homebbs: Some("W1AW".into()), ..Default::default() },
+            &wp::UpdateInfo { homebbs: message::At::new("W1AW"), ..Default::default() },
             jiff::Timestamp::UNIX_EPOCH,
         )
         .unwrap();
@@ -395,7 +395,7 @@ mod tests {
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
-            &wp::UpdateInfo { homebbs: Some("W1AW".into()), ..Default::default() },
+            &wp::UpdateInfo { homebbs: message::At::new("W1AW"), ..Default::default() },
             jiff::Timestamp::UNIX_EPOCH,
         )
         .unwrap();
@@ -437,7 +437,7 @@ mod tests {
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
-            &wp::UpdateInfo { homebbs: Some("W1AW.NOAM.USA".into()), ..Default::default() },
+            &wp::UpdateInfo { homebbs: message::At::new("W1AW.NOAM.USA"), ..Default::default() },
             jiff::Timestamp::UNIX_EPOCH,
         )
         .unwrap();
@@ -462,7 +462,7 @@ mod tests {
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
-            &wp::UpdateInfo { homebbs: Some("W1AW".into()), ..Default::default() },
+            &wp::UpdateInfo { homebbs: message::At::new("W1AW"), ..Default::default() },
             jiff::Timestamp::UNIX_EPOCH,
         )
         .unwrap();
@@ -501,7 +501,7 @@ mod tests {
         let profiles = make_profile_store(&dir);
         let mut p =
             profiles.get_or_create(&who("N7LEM"), Timestamp::from_second(1000).unwrap()).unwrap();
-        p.homebbs = "W1AW".into();
+        p.homebbs = message::At::new("W1AW");
         profiles.put(p).unwrap();
 
         let mut partner = make_partner("RELAY");
@@ -528,7 +528,7 @@ mod tests {
         let profiles = make_profile_store(&dir);
         let mut p =
             profiles.get_or_create(&who("N7LEM"), Timestamp::from_second(1000).unwrap()).unwrap();
-        p.homebbs = "PROFILE_BBS".into();
+        p.homebbs = message::At::new("PROFILE_BBS");
         profiles.put(p).unwrap();
 
         // WP says N7LEM's home BBS is "WP_BBS"
@@ -536,7 +536,7 @@ mod tests {
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
-            &wp::UpdateInfo { homebbs: Some("WP_BBS".into()), ..Default::default() },
+            &wp::UpdateInfo { homebbs: message::At::new("WP_BBS"), ..Default::default() },
             jiff::Timestamp::UNIX_EPOCH,
         )
         .unwrap();
@@ -571,7 +571,7 @@ mod tests {
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
-            &wp::UpdateInfo { homebbs: Some("WP_BBS".into()), ..Default::default() },
+            &wp::UpdateInfo { homebbs: message::At::new("WP_BBS"), ..Default::default() },
             jiff::Timestamp::UNIX_EPOCH,
         )
         .unwrap();
