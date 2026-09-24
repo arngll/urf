@@ -58,7 +58,7 @@ pub(crate) fn factory(
                     Caller::User
                 }
             };
-            let _ = mail.profiles.record_login(id.operator(), jiff::Timestamp::now());
+            let _ = mail.profiles.record_login(id.operator(), mail.clock.now());
             let bbs = match Bbs::new(id.operator().clone(), sysop, mail) {
                 Ok(bbs) => bbs,
                 Err(e) => {
