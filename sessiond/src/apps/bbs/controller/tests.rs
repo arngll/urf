@@ -66,6 +66,29 @@ async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
     }
 }
 
+#[tokio::test]
+async fn new_is_what_came_after_the_last_listing_even_in_a_later_session() {
+    let (messages, profiles, wp) = test_stores();
+    let hadr = tests_support::hadr();
+    let mail = || Mail {
+        messages: messages.clone(),
+        profiles: profiles.clone(),
+        wp: wp.clone(),
+        forward: tests_support::forward_for(&messages, &profiles, &wp, &hadr),
+        config: test_config(),
+        clock: Clock::fixed(tests_support::NOW),
+    };
+    let subjects =
+        |headers: Vec<message::Header>| headers.into_iter().map(|h| h.subject).collect::<Vec<_>>();
+    seed_message(&messages, message::Type::Bulletin, "W1AW", "WX", "", "Weather", "wx");
+    let mut first = Bbs::new(who("N7LEM"), false, mail()).unwrap();
+    assert_eq!(subjects(first.list(&message::Selection::New).unwrap()), ["Weather"]);
+    drop(first);
+    seed_message(&messages, message::Type::Bulletin, "W1AW", "DX", "", "Spots", "dx");
+    let mut later = Bbs::new(who("N7LEM"), false, mail()).unwrap();
+    assert_eq!(subjects(later.list(&message::Selection::New).unwrap()), ["Spots"]);
+}
+
 fn seed_message(
     store: &message_store::Handle,
     msg_type: message::Type,
@@ -647,7 +670,8 @@ async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
             config: test_config(),
             clock: Clock::fixed(tests_support::NOW),
         },
-    );
+    )
+    .unwrap();
 
     let calls = |found: Vec<Known>| -> Vec<String> {
         found.into_iter().map(|k| k.call.to_string()).collect()
@@ -701,7 +725,8 @@ async fn the_directory_answers_from_profiles_before_the_white_pages() {
             config: test_config(),
             clock: Clock::fixed(tests_support::NOW),
         },
-    );
+    )
+    .unwrap();
     bbs.set_homebbs("KZ2X").unwrap();
     bbs.set_name("Dan").unwrap();
 

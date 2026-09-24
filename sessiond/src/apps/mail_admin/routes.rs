@@ -296,7 +296,7 @@ async fn handle_user_detail(
         is_sysop: sysop,
         is_expert: p.expert,
         last_connected: date_or_never(p.last_connected),
-        last_listed: p.last_listed,
+        last_listed: p.last_listed.0,
         disabled: flags.contains(identity::Flags::DISABLED),
         key_only: flags.contains(identity::Flags::KEY_ONLY),
         ssh_keys: state.auth.ssh_keys(&operator),
@@ -339,7 +339,7 @@ async fn handle_user_save(
     p.qth = form.qth;
     p.zip = form.zip;
     p.page_len = form.page_len;
-    p.last_listed = form.last_listed;
+    p.last_listed = message::Id(form.last_listed);
     p.expert = form.expert.is_some();
     state.stores.profiles.put(p)?;
     if form.sysop.is_some() {

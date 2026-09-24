@@ -59,7 +59,13 @@ pub(crate) fn factory(
                 }
             };
             let _ = mail.profiles.record_login(id.operator(), jiff::Timestamp::now());
-            let bbs = Bbs::new(id.operator().clone(), sysop, mail);
+            let bbs = match Bbs::new(id.operator().clone(), sysop, mail) {
+                Ok(bbs) => bbs,
+                Err(e) => {
+                    log::warn!("BBS {id}: reading the caller's profile: {e}");
+                    return None;
+                }
+            };
             let identity = auth.identity().clone();
             Some(Box::new(LineMode::new(TextUi::new(bbs, identity, caller))) as Box<dyn Mode>)
         })

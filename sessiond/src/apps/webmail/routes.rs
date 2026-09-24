@@ -74,9 +74,9 @@ struct WebMailState {
 }
 
 impl WebMailState {
-    fn bbs(&self, operator: &station::Callsign, sysop: bool) -> Option<Bbs> {
-        let (forward, config) = self.bbs.as_ref()?;
-        Some(Bbs::new(
+    fn bbs(&self, operator: &station::Callsign, sysop: bool) -> Result<Option<Bbs>, StoreError> {
+        let Some((forward, config)) = self.bbs.as_ref() else { return Ok(None) };
+        Ok(Some(Bbs::new(
             operator.clone(),
             sysop,
             crate::apps::bbs::controller::Mail {
@@ -87,7 +87,7 @@ impl WebMailState {
                 config: config.clone(),
                 clock: crate::types::time::Clock::system(),
             },
-        ))
+        )?))
     }
 }
 
@@ -191,8 +191,9 @@ impl FromRequestParts<WebMailState> for Mailbox {
     ) -> Result<Self, Self::Rejection> {
         let Caller { operator, sysop } = Caller::from_request_parts(parts, state).await?;
         match state.bbs(&operator, sysop) {
-            Some(bbs) => Ok(Self { caller: operator, bbs }),
-            None => Err(no_bbs(&state.node_id).into_response()),
+            Ok(Some(bbs)) => Ok(Self { caller: operator, bbs }),
+            Ok(None) => Err(no_bbs(&state.node_id).into_response()),
+            Err(e) => Err(Error::Store(e).into_response()),
         }
     }
 }

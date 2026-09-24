@@ -9,7 +9,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::types::station;
+use crate::types::{message, station};
 
 /// A user profile stored in the profile database.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,7 +30,7 @@ pub(crate) struct Profile {
     /// Lines per page for output (0 = no paging).
     pub page_len: u16,
     /// Message ID watermark — last message listed.
-    pub last_listed: u32,
+    pub last_listed: message::Id,
     /// Last login time.
     pub last_connected: Option<Timestamp>,
     /// Account creation time.
@@ -58,7 +58,7 @@ impl Profile {
             zip: String::new(),
             expert: false,
             page_len: 20,
-            last_listed: 0,
+            last_listed: message::Id(0),
             last_connected: None,
             created: now,
             connects_in: 0,
@@ -81,7 +81,7 @@ mod tests {
         let p = Profile::new(&who("n7lem"), now);
         assert_eq!(p.call.as_str(), "N7LEM");
         assert_eq!(p.page_len, 20);
-        assert_eq!(p.last_listed, 0);
+        assert_eq!(p.last_listed, message::Id(0));
         assert_eq!(p.created, now);
         assert_eq!(p.last_connected, None);
         assert!(p.name.is_empty());

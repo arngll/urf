@@ -467,7 +467,8 @@ async fn reading_someone_elses_message_is_refused_in_words() {
             config: make_bbs_config(),
             clock: crate::types::time::Clock::fixed(controller::tests_support::NOW),
         },
-    );
+    )
+    .unwrap();
     let mut ui = TextUi::new(bbs, make_identity(), Caller::User);
 
     assert_eq!(say(&mut ui, "R 1").await, said("Not authorized to read this message.\n"));
@@ -584,7 +585,8 @@ async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a
             config: make_bbs_config(),
             clock: crate::types::time::Clock::fixed(controller::tests_support::NOW),
         },
-    );
+    )
+    .unwrap();
     assert_eq!(
         TextUi::new(bbs, make_identity(), Caller::ForwardingPartner(Offer::to(None))).prompt(),
         "N7LEM BBS>\n"
@@ -612,7 +614,8 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
             config: make_bbs_config(),
             clock: crate::types::time::Clock::fixed(controller::tests_support::NOW),
         },
-    );
+    )
+    .unwrap();
     let offer = crate::mail::fbb::sid::parse_sid("[noded-0.1.0-FHB12$]").unwrap();
     let welcome = TextUi::new(
         bbs,

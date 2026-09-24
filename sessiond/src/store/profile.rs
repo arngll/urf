@@ -8,7 +8,7 @@
 use crate::store::column_usize;
 use std::path::Path;
 
-use crate::types::{netrom, station, user};
+use crate::types::{message, netrom, station, user};
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -133,7 +133,7 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
         zip: row.get("zip")?,
         expert: row.get("expert")?,
         page_len: row.get("page_len")?,
-        last_listed: row.get("last_listed")?,
+        last_listed: message::Id(row.get("last_listed")?),
         last_connected: match row.get::<_, String>("last_connected")?.as_str() {
             "" => None,
             at => Some(parse_db_timestamp(at)?),
@@ -184,7 +184,7 @@ fn upsert_profile(conn: &Connection, p: &user::Profile) -> Result<(), StoreError
             p.zip,
             p.expert,
             i64::from(p.page_len),
-            i64::from(p.last_listed),
+            i64::from(p.last_listed.0),
             p.last_connected.map_or_else(String::new, |at| at.to_string()),
             p.created.to_string(),
             i64::from(p.connects_in),

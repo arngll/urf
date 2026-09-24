@@ -100,15 +100,20 @@ pub(crate) struct Bbs {
 impl Bbs {
     /// Create a new BBS controller for the given callsign.
     ///
-    /// Records the login in the profile store.  The UI can then query
-    /// [`count_new`](Self::count_new) and [`is_sysop`](Self::is_sysop)
+    /// Reads the caller's profile for where NEW begins.  The UI can then
+    /// query [`count_new`](Self::count_new) and [`is_sysop`](Self::is_sysop)
     /// to render a welcome message appropriate for its medium.
-    pub(crate) fn new(operator: station::Callsign, is_sysop: bool, mail: Mail) -> Self {
+    pub(crate) fn new(
+        operator: station::Callsign,
+        is_sysop: bool,
+        mail: Mail,
+    ) -> Result<Self, StoreError> {
         let Mail { messages, profiles, wp, forward, config, clock } = mail;
-        Self {
+        let last_listed = profiles.get_or_create(&operator, clock.now())?.last_listed;
+        Ok(Self {
             operator,
             is_sysop,
-            last_listed: message::Id(0),
+            last_listed,
             last_read: message::Id(0),
             composing: None,
             messages,
@@ -117,7 +122,7 @@ impl Bbs {
             forward,
             config,
             clock,
-        }
+        })
     }
 
     /// Begin composing a message: SEND has said whom to and of what
@@ -273,11 +278,16 @@ impl Bbs {
         }
     }
 
-    /// A listing was shown: NEW is what comes after its last message.
-    pub(crate) fn listed(&mut self, headers: &[message::Header]) {
+    /// A listing was shown: NEW is what comes after its last message,
+    /// in this session and the next.
+    pub(crate) fn listed(&mut self, headers: &[message::Header]) -> Result<(), StoreError> {
         if let Some(last) = headers.last() {
             self.last_listed = last.id;
+            let mut profile = self.profiles.get_or_create(&self.operator, self.clock.now())?;
+            profile.last_listed = last.id;
+            self.profiles.put(profile)?;
         }
+        Ok(())
     }
 
     /// The messages `which` selects, listed: NEW is what follows.
@@ -286,7 +296,7 @@ impl Bbs {
         which: &message::Selection,
     ) -> Result<Vec<message::Header>, StoreError> {
         let headers = self.select(which)?;
-        self.listed(&headers);
+        self.listed(&headers)?;
         Ok(headers)
     }
 
@@ -711,7 +721,8 @@ pub(crate) mod tests_support {
                 config,
                 clock: Clock::fixed(NOW),
             },
-        );
+        )
+        .unwrap();
         TestBbs { bbs, messages, identity }
     }
 
