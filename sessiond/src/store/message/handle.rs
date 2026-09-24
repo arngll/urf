@@ -312,7 +312,7 @@ impl Handle {
     }
 
     /// Check whether a BID already exists.
-    pub(crate) fn has_bid(&self, bid: &str) -> Result<bool, StoreError> {
+    pub(crate) fn has_bid(&self, bid: &message::Bid) -> Result<bool, StoreError> {
         let bid = bid.to_string();
         self.db.call(move |conn| do_has_bid(conn, &bid))
     }
@@ -502,7 +502,7 @@ fn do_create_message(
             rusqlite::Error::SqliteFailure(f, _)
                 if f.code == rusqlite::ErrorCode::ConstraintViolation =>
             {
-                StoreError::DuplicateBid(bid.to_string())
+                StoreError::DuplicateBid(bid.clone())
             }
             e => StoreError::Database(e),
         })?;

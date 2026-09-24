@@ -262,7 +262,10 @@ mod tests {
     async fn forward_error_display() {
         assert_eq!(ForwardError::Gone.to_string(), "forward task gone");
         assert_eq!(
-            ForwardError::Rejected(Rejection::DuplicateBid("X".into())).to_string(),
+            ForwardError::Rejected(Rejection::DuplicateBid(
+                crate::types::message::Bid::new("X").unwrap()
+            ))
+            .to_string(),
             "forward: duplicate BID: X"
         );
     }

@@ -31,7 +31,7 @@ pub enum StoreError {
 
     /// A message with this BID is already known.
     #[error("duplicate BID: {0}")]
-    DuplicateBid(String),
+    DuplicateBid(message::Bid),
 }
 
 pub(crate) fn corrupt(what: String) -> rusqlite::Error {

@@ -295,8 +295,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_message_the_store_already_knows_is_acknowledged_too() {
-        let (mut far, session, _stored) =
-            vk2dot(Some("s3cret"), || Err(Rejection::DuplicateBid("1_N7LEM".into()))).await;
+        let (mut far, session, _stored) = vk2dot(Some("s3cret"), || {
+            Err(Rejection::DuplicateBid(crate::types::message::Bid::new("1_N7LEM").unwrap()))
+        })
+        .await;
 
         let (kind, steps) = deliver_one(&mut far, "s3cret").await.unwrap();
 

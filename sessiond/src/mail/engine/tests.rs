@@ -359,7 +359,7 @@ fn receive_message_creates_in_store() {
     assert_eq!(hdr.from, "VK2DOT");
     assert_eq!(hdr.to, "N7LEM");
     assert_eq!(hdr.bid.as_deref(), Some("BID123"));
-    assert!(store.has_bid("BID123").unwrap());
+    assert!(store.has_bid(&message::Bid::new("BID123").unwrap()).unwrap());
 }
 
 #[test]
@@ -437,7 +437,7 @@ fn receive_message_bid_dedup() {
         ts(100_000),
     );
     match result {
-        Err(Rejection::DuplicateBid(bid)) => assert_eq!(bid, "BID123"),
+        Err(Rejection::DuplicateBid(bid)) => assert_eq!(bid.as_str(), "BID123"),
         other => panic!("{other:?}"),
     }
 }

@@ -28,7 +28,7 @@ pub(crate) enum Rejection {
     #[error("rejected by filter")]
     Filtered,
     #[error("duplicate BID: {0}")]
-    DuplicateBid(String),
+    DuplicateBid(message::Bid),
     #[error("{0}")]
     Store(StoreError),
 }
