@@ -1630,3 +1630,15 @@ fn a_comma_list_is_trimmed_and_its_empty_items_dropped() {
         "invalid value for via: 'not a call' (not a callsign: callsign base too long (max 6 characters): not a call)"
     );
 }
+
+#[test]
+fn an_at_call_is_a_bbs_by_name_or_the_start_of_one() {
+    let at = |text: &str| text.parse::<config::AtCall>();
+    assert_eq!(
+        at("w1aw"),
+        Ok(config::AtCall::Named(crate::types::message::At::new("W1AW").unwrap()))
+    );
+    assert_eq!(at("vk2*"), Ok(config::AtCall::Prefix("VK2".into())));
+    assert_eq!(at("vk2*").unwrap().to_string(), "VK2*");
+    assert_eq!(at("two words"), Err(config::NotAnAtCall("two words".into())));
+}

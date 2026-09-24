@@ -490,7 +490,7 @@ fn route_new_message_with_wp_fallback() {
     let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
 
     let mut p0 = make_partner("W1AW", 60);
-    p0.at_calls = vec!["RELAY".into()];
+    p0.at_calls = vec!["RELAY".parse().unwrap()];
 
     let partners = vec![p0];
     let engine = ForwardEngine::new(partners, id("TEST"));
@@ -520,7 +520,7 @@ fn route_new_message_without_wp_no_match() {
     let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
 
     let mut p0 = make_partner("W1AW", 60);
-    p0.at_calls = vec!["RELAY".into()];
+    p0.at_calls = vec!["RELAY".parse().unwrap()];
 
     let partners = vec![p0];
     let engine = ForwardEngine::new(partners, id("TEST"));

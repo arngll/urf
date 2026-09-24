@@ -963,8 +963,14 @@ fn parse_forward_remote_config(
         ..ForwardRemoteConfig::new(id)
     };
     set_bool!(doc, cfg, enabled);
-    set_string_list!(doc, cfg, to_calls);
-    set_string_list!(doc, cfg, at_calls);
+    cfg.to_calls =
+        kdl_string_list(doc, "to_calls")?.iter().map(|call| call.as_str().into()).collect();
+    cfg.at_calls = kdl_string_list(doc, "at_calls")?
+        .iter()
+        .map(|call| {
+            call.parse().map_err(|e: config::NotAnAtCall| invalid("at_calls", call, e.to_string()))
+        })
+        .collect::<Result<_, _>>()?;
     set_string_list!(doc, cfg, ha_patterns);
     set_string_list!(doc, cfg, ha_patterns_personal);
     if let Some(interval) = kdl_duration(doc, "fwd_interval")? {

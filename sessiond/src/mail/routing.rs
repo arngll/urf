@@ -6,7 +6,7 @@
 
 use crate::mail::ha::Address;
 use crate::store::{profile, wp};
-use crate::types::config::ForwardRemoteConfig;
+use crate::types::config::{AtCall, ForwardRemoteConfig};
 use crate::types::{message, station};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19,8 +19,8 @@ pub(crate) struct Settings {
 
 struct Partner {
     id: station::Id,
-    calls: Vec<String>,
-    bbss: Vec<String>,
+    calls: Vec<message::Recipient>,
+    bbss: Vec<message::At>,
     starts: Vec<String>,
     bulletin_routes: Vec<Address>,
     directed_routes: Vec<Address>,
@@ -29,7 +29,7 @@ struct Partner {
 }
 
 struct Addressed<'a> {
-    to: String,
+    to: &'a message::Recipient,
     area: Option<&'a Address>,
     bbs: &'a str,
     personal: bool,
@@ -54,20 +54,22 @@ impl Partner {
         };
         Some(Self {
             id,
-            calls: upper(&config.to_calls),
-            bbss: upper(
-                &config
-                    .at_calls
-                    .iter()
-                    .filter(|c| !c.contains('*'))
-                    .cloned()
-                    .collect::<Vec<String>>(),
-            ),
+            calls: config.to_calls.clone(),
+            bbss: config
+                .at_calls
+                .iter()
+                .filter_map(|call| match call {
+                    AtCall::Named(at) => Some(at.clone()),
+                    AtCall::Prefix(_) => None,
+                })
+                .collect(),
             starts: config
                 .at_calls
                 .iter()
-                .filter_map(|c| c.split_once('*'))
-                .map(|(start, _)| start.to_ascii_uppercase())
+                .filter_map(|call| match call {
+                    AtCall::Prefix(start) => Some(start.clone()),
+                    AtCall::Named(_) => None,
+                })
                 .collect(),
             bulletin_routes,
             directed_routes,
@@ -81,11 +83,12 @@ impl Partner {
     }
 
     fn named_by(&self, message: &Addressed<'_>) -> bool {
-        self.calls.contains(&message.to) || self.keeps(message.bbs)
+        self.calls.contains(message.to) || self.keeps(message.bbs)
     }
 
     fn keeps(&self, bbs: &str) -> bool {
-        !bbs.is_empty() && (self.id.to_string() == bbs || self.bbss.iter().any(|at| at == bbs))
+        !bbs.is_empty()
+            && (self.id.to_string() == bbs || self.bbss.iter().any(|at| at.is_named(bbs)))
     }
 
     fn floods_to(&self, area: &Address) -> bool {
@@ -103,10 +106,6 @@ impl Partner {
     fn starts_with(&self, bbs: &str) -> Option<usize> {
         self.starts.iter().filter(|start| bbs.starts_with(start.as_str())).map(String::len).max()
     }
-}
-
-fn upper(text: &[String]) -> Vec<String> {
-    text.iter().map(|one| one.to_ascii_uppercase()).collect()
 }
 
 pub(crate) trait History {
@@ -166,7 +165,7 @@ impl Routes {
         history: Option<&dyn History>,
     ) -> Vec<station::Id> {
         let message = Addressed {
-            to: msg.to.to_ascii_uppercase(),
+            to: &msg.to,
             area,
             bbs: area.map_or("", Address::at_bbs),
             personal: msg.msg_type != message::Type::Bulletin,
@@ -223,7 +222,7 @@ impl Routes {
             (true, _) => None,
             (false, true) => Some(found),
             (false, false) => {
-                let dst = if message.bbs.is_empty() { &message.to } else { message.bbs };
+                let dst = if message.bbs.is_empty() { message.to.as_str() } else { message.bbs };
                 let chosen = history
                     .and_then(|history| history.best_partner(dst, &found))
                     .unwrap_or_else(|| found[0].clone());
@@ -239,7 +238,7 @@ impl Routes {
     ) -> Option<Vec<station::Id>> {
         let found = self
             .taking(message)
-            .filter(|partner| partner.calls.contains(&message.to))
+            .filter(|partner| partner.calls.contains(message.to))
             .map(|partner| partner.id.clone())
             .collect();
         self.first_or_all(found, message, history)
@@ -343,7 +342,7 @@ mod tests {
 
         let at_bbs = make_header(message::Type::Personal, "N7LEM", "W1AW", "GB7XYZ");
         let keeps = |call: &str| ForwardRemoteConfig {
-            at_calls: vec!["GB7XYZ".into()],
+            at_calls: vec!["GB7XYZ".parse().unwrap()],
             ..make_partner(call)
         };
         let routes = Routes::new(&[keeps("N1AA"), keeps("N2BB")], &Settings::default());
@@ -377,7 +376,7 @@ mod tests {
 
         // Partner that routes to W1AW via AT match
         let mut p = make_partner("RELAY");
-        p.at_calls = vec!["W1AW".into()];
+        p.at_calls = vec!["W1AW".parse().unwrap()];
 
         // Message to N7LEM with no AT — should find W1AW via WP
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
@@ -402,7 +401,7 @@ mod tests {
         .unwrap();
 
         let mut p = make_partner("RELAY");
-        p.at_calls = vec!["VK2RZ".into()];
+        p.at_calls = vec!["VK2RZ".parse().unwrap()];
 
         // Message with AT already set — WP not consulted
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "VK2RZ");
@@ -419,7 +418,7 @@ mod tests {
         let wp = make_wp_store(&dir, true);
 
         let mut p = make_partner("RELAY");
-        p.at_calls = vec!["W1AW".into()];
+        p.at_calls = vec!["W1AW".parse().unwrap()];
 
         // Message to unknown call — WP has no record
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
@@ -469,7 +468,7 @@ mod tests {
         .unwrap();
 
         let mut p = make_partner("RELAY");
-        p.at_calls = vec!["W1AW".into()];
+        p.at_calls = vec!["W1AW".parse().unwrap()];
 
         let msg = make_header(message::Type::Traffic, "VK2DOT", "N7LEM", "");
         let result =
@@ -480,7 +479,7 @@ mod tests {
     #[test]
     fn wp_none_has_no_effect() {
         let mut p = make_partner("RELAY");
-        p.at_calls = vec!["W1AW".into()];
+        p.at_calls = vec!["W1AW".parse().unwrap()];
 
         // No WP, no AT — can't route
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
@@ -506,7 +505,7 @@ mod tests {
         profiles.put(p).unwrap();
 
         let mut partner = make_partner("RELAY");
-        partner.at_calls = vec!["W1AW".into()];
+        partner.at_calls = vec!["W1AW".parse().unwrap()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result = Routes::new(&[partner], &Settings::default()).for_message(
@@ -544,7 +543,7 @@ mod tests {
 
         // Partner routes to PROFILE_BBS
         let mut partner = make_partner("RELAY");
-        partner.at_calls = vec!["PROFILE_BBS".into()];
+        partner.at_calls = vec!["PROFILE_BBS".parse().unwrap()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result = Routes::new(&[partner], &Settings::default()).for_message(
@@ -578,7 +577,7 @@ mod tests {
         .unwrap();
 
         let mut partner = make_partner("RELAY");
-        partner.at_calls = vec!["WP_BBS".into()];
+        partner.at_calls = vec!["WP_BBS".parse().unwrap()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result = Routes::new(&[partner], &Settings::default()).for_message(
@@ -598,7 +597,7 @@ mod tests {
         let profiles = make_profile_store(&dir);
 
         let mut partner = make_partner("RELAY");
-        partner.at_calls = vec!["W1AW".into()];
+        partner.at_calls = vec!["W1AW".parse().unwrap()];
 
         // No profile, no WP — can't route
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
@@ -710,7 +709,7 @@ mod tests {
         let mut by_call = make_partner("G8BPQ");
         by_call.to_calls = vec!["N7LEM".into()];
         let mut by_bbs = make_partner("W1AW");
-        by_bbs.at_calls = vec!["VK2DOT".into()];
+        by_bbs.at_calls = vec!["VK2DOT".parse().unwrap()];
         let mut shallow = make_partner("DB0FOO");
         shallow.ha_patterns_personal = vec!["OC".into()];
         let mut deep = make_partner("VK3XX");
@@ -763,9 +762,9 @@ mod tests {
     #[test]
     fn a_wildcarded_bbs_is_the_last_word_and_the_longest_wins() {
         let mut short = make_partner("G8BPQ");
-        short.at_calls = vec!["VK*".into()];
+        short.at_calls = vec!["VK*".parse().unwrap()];
         let mut long = make_partner("VK3XX");
-        long.at_calls = vec!["VK2*".into()];
+        long.at_calls = vec!["VK2*".parse().unwrap()];
         let partners = vec![short, long];
         let routes = Routes::new(&partners, &here("W1AW.CT.USA.NA"));
 

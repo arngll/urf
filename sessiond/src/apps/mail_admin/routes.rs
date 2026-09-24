@@ -386,8 +386,8 @@ async fn handle_fwd_detail(
     };
     let detail = pages::FwdPartnerDetail {
         id: remote.to_string(),
-        to_calls: cfg.to_calls.join(","),
-        at_calls: cfg.at_calls.join(","),
+        to_calls: cfg.to_calls.iter().map(ToString::to_string).collect::<Vec<_>>().join(","),
+        at_calls: cfg.at_calls.iter().map(ToString::to_string).collect::<Vec<_>>().join(","),
         ha_patterns: cfg.ha_patterns.join(","),
         fwd_interval: cfg.fwd_interval,
         max_block_size: cfg.max_fbb_block_size,

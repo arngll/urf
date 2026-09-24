@@ -738,7 +738,7 @@ pub(crate) mod tests_support {
         hadr: &crate::store::hadr::Handle,
     ) -> ForwardHandle {
         let remote = crate::types::config::ForwardRemoteConfig {
-            to_calls: vec!["W1AW".to_string()],
+            to_calls: vec!["W1AW".into()],
             ..crate::types::config::ForwardRemoteConfig::new(
                 crate::types::station::Id::try_from("W1AW").unwrap(),
             )

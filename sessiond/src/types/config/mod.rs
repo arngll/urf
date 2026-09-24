@@ -207,6 +207,41 @@ impl TimeBand {
 
 pub(crate) const DEFAULT_MAX_FBB_BLOCK_SIZE: usize = 10_000;
 
+/// A BBS a partner takes mail AT: one by name, or every one whose name
+/// begins as this does (`VK*`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AtCall {
+    Named(crate::types::message::At),
+    Prefix(String),
+}
+
+/// The text of an `at_calls` item names no BBS.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is not a BBS or the start of one")]
+pub struct NotAnAtCall(pub String);
+
+impl std::str::FromStr for AtCall {
+    type Err = NotAnAtCall;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text.split_once('*') {
+            Some((start, _)) => Ok(Self::Prefix(start.to_ascii_uppercase())),
+            None => crate::types::message::At::new(text)
+                .map(Self::Named)
+                .ok_or_else(|| NotAnAtCall(text.to_owned())),
+        }
+    }
+}
+
+impl std::fmt::Display for AtCall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Named(at) => write!(f, "{at}"),
+            Self::Prefix(start) => write!(f, "{start}*"),
+        }
+    }
+}
+
 /// Configuration for a mail forwarding remote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForwardRemoteConfig {
@@ -218,9 +253,9 @@ pub struct ForwardRemoteConfig {
     /// Whether forwarding to this remote is enabled.
     pub enabled: bool,
     /// Callsigns to forward TO (personal messages).
-    pub to_calls: Vec<String>,
-    /// Hierarchical address prefixes to forward AT.
-    pub at_calls: Vec<String>,
+    pub to_calls: Vec<crate::types::message::Recipient>,
+    /// BBSs to forward AT, by name or by the start of one.
+    pub at_calls: Vec<AtCall>,
     /// Hierarchical address patterns for bulletins.
     pub ha_patterns: Vec<String>,
     /// Hierarchical address patterns for personal messages.
