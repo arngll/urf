@@ -203,10 +203,9 @@ impl Connection<'_> {
             Ok(mailboxes) => {
                 let delim = Some(QuotedChar::try_from('/').unwrap());
                 for mb in &mailboxes {
-                    let mbox = if mb == "INBOX" {
-                        Mailbox::Inbox
-                    } else {
-                        Mailbox::try_from(mb.clone()).unwrap_or(Mailbox::Inbox)
+                    let mbox = match mb {
+                        session::Mailbox::Inbox => Mailbox::Inbox,
+                        named => Mailbox::try_from(named.to_string()).unwrap_or(Mailbox::Inbox),
                     };
                     self.server.enqueue_data(Data::List {
                         items: vec![],
@@ -225,7 +224,10 @@ impl Connection<'_> {
 
     fn select(&mut self, tag: Tag, mailbox: &Mailbox<'_>) {
         let Some(operator) = self.authenticated(&tag) else { return };
-        let name = mailbox_name(mailbox);
+        let Ok(name) = mailbox_name(mailbox).parse::<session::Mailbox>() else {
+            enqueue_no(&mut self.server, tag, "No such mailbox");
+            return;
+        };
         let msgs = match session::load_mailbox(self.messages, &operator, &name) {
             Ok(msgs) => msgs,
             Err(e) => {
@@ -374,7 +376,10 @@ impl Connection<'_> {
 
     fn status(&mut self, tag: Tag, mailbox: Mailbox<'static>, item_names: &[StatusDataItemName]) {
         let Some(operator) = self.authenticated(&tag) else { return };
-        let name = mailbox_name(&mailbox);
+        let Ok(name) = mailbox_name(&mailbox).parse::<session::Mailbox>() else {
+            enqueue_no(&mut self.server, tag, "No such mailbox");
+            return;
+        };
         let msgs = match session::load_mailbox(self.messages, &operator, &name) {
             Ok(msgs) => msgs,
             Err(e) => {

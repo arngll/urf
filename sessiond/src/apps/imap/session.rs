@@ -48,10 +48,45 @@ pub(crate) fn unseen(messages: &[MailboxMessage]) -> u32 {
         .unwrap_or(u32::MAX)
 }
 
+/// Where a message is filed, as the tree names it: the caller's inbox
+/// or one bulletin category under Bulletins.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Mailbox {
+    Inbox,
+    Bulletins(String),
+}
+
+impl std::str::FromStr for Mailbox {
+    type Err = NoSuchMailbox;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        if name.eq_ignore_ascii_case("INBOX") {
+            Ok(Self::Inbox)
+        } else if let Some(category) = name.strip_prefix("Bulletins/") {
+            Ok(Self::Bulletins(category.to_owned()))
+        } else {
+            Err(NoSuchMailbox)
+        }
+    }
+}
+
+impl std::fmt::Display for Mailbox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Inbox => f.write_str("INBOX"),
+            Self::Bulletins(category) => write!(f, "Bulletins/{category}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("no such mailbox")]
+pub(crate) struct NoSuchMailbox;
+
 /// IMAP session — tracks authenticated user, selected mailbox, messages.
 pub(crate) struct Session {
     operator: Option<station::Callsign>,
-    mailbox: Option<String>,
+    mailbox: Option<Mailbox>,
     messages: Vec<MailboxMessage>,
 }
 
@@ -81,7 +116,7 @@ impl Session {
     }
 
     /// Select a mailbox, replacing any current selection.
-    pub(crate) fn select(&mut self, mailbox: String, messages: Vec<MailboxMessage>) {
+    pub(crate) fn select(&mut self, mailbox: Mailbox, messages: Vec<MailboxMessage>) {
         self.mailbox = Some(mailbox);
         self.messages = messages;
     }
@@ -156,14 +191,15 @@ impl Session {
 pub(crate) fn load_mailbox(
     messages: &crate::store::message::Handle,
     operator: &station::Callsign,
-    mailbox: &str,
+    mailbox: &Mailbox,
 ) -> Result<Vec<MailboxMessage>, StoreError> {
-    let headers = if mailbox.eq_ignore_ascii_case("INBOX") {
-        messages.list_for_user(operator, message::Id(0), crate::store::message::LIST_LIMIT)?
-    } else if let Some(category) = mailbox.strip_prefix("Bulletins/") {
-        messages.list_bulletins(category, message::Id(0), crate::store::message::LIST_LIMIT)?
-    } else {
-        Vec::new()
+    let headers = match mailbox {
+        Mailbox::Inbox => {
+            messages.list_for_user(operator, message::Id(0), crate::store::message::LIST_LIMIT)?
+        }
+        Mailbox::Bulletins(category) => {
+            messages.list_bulletins(category, message::Id(0), crate::store::message::LIST_LIMIT)?
+        }
     };
 
     Ok(headers
@@ -178,14 +214,12 @@ pub(crate) fn load_mailbox(
 /// List available mailboxes (INBOX + bulletin categories).
 pub(crate) fn list_mailboxes(
     messages: &crate::store::message::Handle,
-) -> Result<Vec<String>, StoreError> {
+) -> Result<Vec<Mailbox>, StoreError> {
     let headers = messages.all_headers()?;
     let categories = crate::apps::ftp::bulletin_categories(&headers);
-    let mut mailboxes = vec!["INBOX".to_string()];
-    for cat in categories {
-        mailboxes.push(format!("Bulletins/{cat}"));
-    }
-    Ok(mailboxes)
+    Ok(std::iter::once(Mailbox::Inbox)
+        .chain(categories.into_iter().map(Mailbox::Bulletins))
+        .collect())
 }
 
 #[cfg(test)]
@@ -260,7 +294,7 @@ mod tests {
     fn select_sets_mailbox() {
         let mut s = Session::new();
         s.authenticate(who("N7LEM"));
-        s.select("INBOX".into(), vec![test_msg(10), test_msg(20)]);
+        s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20)]);
         assert!(s.is_selected());
         assert_eq!(s.messages().len(), 2);
     }
@@ -270,7 +304,7 @@ mod tests {
     #[test]
     fn resolve_set_seq_mode() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20), test_msg(30)]);
         let indices = s.resolve_set(&[(1, 2)], false);
         assert_eq!(indices, vec![0, 1]);
     }
@@ -278,7 +312,7 @@ mod tests {
     #[test]
     fn resolve_set_uid_mode() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20), test_msg(30)]);
         let indices = s.resolve_set(&[(20, 30)], true);
         assert_eq!(indices, vec![1, 2]);
     }
@@ -286,7 +320,7 @@ mod tests {
     #[test]
     fn resolve_set_reversed_range() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10), test_msg(20)]);
+        s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20)]);
         let indices = s.resolve_set(&[(2, 1)], false);
         assert_eq!(indices, vec![0, 1]);
     }
@@ -301,7 +335,7 @@ mod tests {
     #[test]
     fn resolve_set_no_duplicates() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10), test_msg(20)]);
+        s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20)]);
         // Overlapping ranges should not produce duplicate indices.
         let indices = s.resolve_set(&[(1, 2), (1, 1)], false);
         assert_eq!(indices, vec![0, 1]);
@@ -312,14 +346,14 @@ mod tests {
     #[test]
     fn max_value_seq_mode() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20), test_msg(30)]);
         assert_eq!(s.max_value(false), 3);
     }
 
     #[test]
     fn max_value_uid_mode() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20), test_msg(30)]);
         assert_eq!(s.max_value(true), 30);
     }
 
@@ -335,7 +369,7 @@ mod tests {
     #[test]
     fn expunge_removes_deleted_and_renumbers() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20), test_msg(30)]);
         s.set_deleted_at(1, true); // msg 20
 
         let expunged = s.expunge();
@@ -352,7 +386,7 @@ mod tests {
     #[test]
     fn expunge_no_deleted_is_noop() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10), test_msg(20)]);
+        s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20)]);
         let expunged = s.expunge();
         assert!(expunged.is_empty());
         assert_eq!(s.messages().len(), 2);
@@ -361,7 +395,7 @@ mod tests {
     #[test]
     fn expunge_all_deleted() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10), test_msg(20)]);
+        s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20)]);
         s.set_deleted_at(0, true);
         s.set_deleted_at(1, true);
         let expunged = s.expunge();
@@ -375,7 +409,7 @@ mod tests {
     fn close_expunges_and_deselects() {
         let mut s = Session::new();
         s.authenticate(who("N7LEM"));
-        s.select("INBOX".into(), vec![test_msg(10), test_msg(20)]);
+        s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20)]);
         s.set_deleted_at(0, true);
 
         let killed = s.close();
@@ -391,7 +425,7 @@ mod tests {
     #[test]
     fn set_deleted_at_out_of_range_is_noop() {
         let mut s = Session::new();
-        s.select("INBOX".into(), vec![test_msg(10)]);
+        s.select(Mailbox::Inbox, vec![test_msg(10)]);
         s.set_deleted_at(99, true); // out of range
         assert!(!s.messages()[0].deleted);
     }
@@ -405,7 +439,7 @@ mod tests {
         let hdr = test_header(0, "W1AW", "N7LEM", "Hello");
         store.create_message(hdr, "body text").unwrap();
 
-        let msgs = load_mailbox(&store, &who("N7LEM"), "INBOX").unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), &Mailbox::Inbox).unwrap();
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].header.from, "W1AW");
         assert_eq!(msgs[0].header.to, "N7LEM");
@@ -419,16 +453,18 @@ mod tests {
         hdr.msg_type = message::Type::Bulletin;
         store.create_message(hdr, "wx data").unwrap();
 
-        let msgs = load_mailbox(&store, &who("N7LEM"), "Bulletins/WX").unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), &Mailbox::Bulletins("WX".into())).unwrap();
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].header.subject, "Weather report");
     }
 
     #[test]
-    fn load_mailbox_unknown_returns_empty() {
-        let store = crate::store::message::Handle::open(std::path::Path::new(":memory:")).unwrap();
-        let msgs = load_mailbox(&store, &who("N7LEM"), "Nonexistent").unwrap();
-        assert!(msgs.is_empty());
+    fn a_mailbox_is_the_inbox_or_a_bulletin_category_and_nothing_else() {
+        assert_eq!("inbox".parse(), Ok(Mailbox::Inbox));
+        assert_eq!("Bulletins/WX".parse(), Ok(Mailbox::Bulletins("WX".into())));
+        assert_eq!("Nonexistent".parse::<Mailbox>(), Err(NoSuchMailbox));
+        assert_eq!(Mailbox::Bulletins("WX".into()).to_string(), "Bulletins/WX");
+        assert_eq!(Mailbox::Inbox.to_string(), "INBOX");
     }
 
     // ── list_mailboxes ───────────────────────────────────────
@@ -446,13 +482,16 @@ mod tests {
         store.create_message(hdr, "dx").unwrap();
 
         let mailboxes = list_mailboxes(&store).unwrap();
-        assert_eq!(mailboxes, ["INBOX", "Bulletins/DX", "Bulletins/WX"]);
+        assert_eq!(
+            mailboxes,
+            [Mailbox::Inbox, Mailbox::Bulletins("DX".into()), Mailbox::Bulletins("WX".into())]
+        );
     }
 
     #[test]
     fn list_mailboxes_empty_store() {
         let store = crate::store::message::Handle::open(std::path::Path::new(":memory:")).unwrap();
         let mailboxes = list_mailboxes(&store).unwrap();
-        assert_eq!(mailboxes, vec!["INBOX"]);
+        assert_eq!(mailboxes, vec![Mailbox::Inbox]);
     }
 }
