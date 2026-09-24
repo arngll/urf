@@ -114,15 +114,19 @@ fn a_row_registered_elsewhere_is_owned_by_the_session_it_is_given_to() {
 fn apply_listen_mask_sets_field() {
     let mut session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
     assert!(session.listen.is_empty());
-    let text = session.apply_listen(PortSet::default().with(1).unwrap().with(3).unwrap());
-    assert_eq!(session.listen.ports().collect::<Vec<_>>(), [1, 3]);
+    let text =
+        session.apply_listen(PortSet::default().with(port(1)).unwrap().with(port(3)).unwrap());
+    assert_eq!(session.listen.ports().collect::<Vec<_>>(), [port(1), port(3)]);
+    assert!(session.listen.contains(port(3)));
+    assert!(!session.listen.contains(port(17)), "a set holds ports 1 to 16");
+    assert_eq!(PortSet::default().with(port(17)), None);
     assert_eq!(text, "Listen mode ON for port(s): 1, 3\n");
 }
 
 #[test]
 fn apply_listen_mask_off() {
     let mut session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
-    session.listen = PortSet::default().with(8).unwrap();
+    session.listen = PortSet::default().with(port(8)).unwrap();
     let text = session.apply_listen(PortSet::default());
     assert!(session.listen.is_empty());
     assert_eq!(text, "Listen mode OFF\n");
@@ -134,6 +138,10 @@ fn apply_paclen_sets_field() {
     let text = session.apply_paclen(NonZeroU16::new(236).unwrap());
     assert_eq!(session.paclen.get(), NonZeroU16::new(236));
     assert_eq!(text, "Paclen: 236\n");
+}
+
+fn port(n: u16) -> crate::types::port::Num {
+    crate::types::port::Num::new(n).unwrap()
 }
 
 #[test]

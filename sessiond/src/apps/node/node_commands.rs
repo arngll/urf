@@ -21,7 +21,7 @@ use crate::apps::session::mode::Next;
 use crate::apps::session::{IdleLimit, PortSet, State};
 use crate::core::sessions::SessionsView;
 use crate::core::transport::Endpoint;
-use crate::types::station;
+use crate::types::{port, station};
 use async_trait::async_trait;
 
 /// The session's own commands, as definitions.
@@ -117,12 +117,12 @@ fn listen_ports(bound: &Invocation<'_>) -> Result<Option<PortSet>, Diagnostic> {
             if word.eq_ignore_ascii_case("off") || word == "0" {
                 return Ok(Some(PortSet::default()));
             }
-            ports = word.parse::<u8>().ok().and_then(|port| ports.with(port)).ok_or_else(|| {
-                Diagnostic::Malformed {
+            ports = word.parse::<port::Num>().ok().and_then(|port| ports.with(port)).ok_or_else(
+                || Diagnostic::Malformed {
                     verb: "LISTEN".to_owned(),
                     what: format!("{word} is not a port (1-16) or OFF"),
-                }
-            })?;
+                },
+            )?;
         }
     }
     Ok(Some(ports))
@@ -317,8 +317,10 @@ impl Commands for NodeCommands {
 mod tests {
     use super::*;
 
-    fn ports(list: &[u8]) -> PortSet {
-        list.iter().try_fold(PortSet::default(), |set, port| set.with(*port)).unwrap()
+    fn ports(list: &[u16]) -> PortSet {
+        list.iter()
+            .try_fold(PortSet::default(), |set, &n| set.with(port::Num::new(n).unwrap()))
+            .unwrap()
     }
     use crate::apps::command::definitions::Definitions;
     use crate::apps::node::command::CommandStack;

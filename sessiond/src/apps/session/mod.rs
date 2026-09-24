@@ -30,7 +30,7 @@ use tokio::time::Instant;
 
 use crate::core::sessions::{Origin, SessionRecord, Sessions};
 use crate::types::keys::SessionKey;
-use crate::types::station;
+use crate::types::{port, station};
 
 use crate::apps::tty::Tty;
 
@@ -195,20 +195,26 @@ pub(crate) enum IdleLimit {
 pub(crate) struct PortSet(u16);
 
 impl PortSet {
-    pub(crate) fn with(self, port: u8) -> Option<Self> {
-        (1..=16).contains(&port).then(|| Self(self.0 | 1 << (port - 1)))
+    /// The bit a port has in the set; ports past 16 have none.
+    fn bit(port: port::Num) -> Option<u16> {
+        let n = port.get();
+        (1..=16).contains(&n).then(|| 1 << (n - 1))
+    }
+
+    pub(crate) fn with(self, port: port::Num) -> Option<Self> {
+        Self::bit(port).map(|bit| Self(self.0 | bit))
     }
 
     pub(crate) fn is_empty(self) -> bool {
         self.0 == 0
     }
 
-    pub(crate) fn contains(self, port: u8) -> bool {
-        (1..=16).contains(&port) && self.0 & (1 << (port - 1)) != 0
+    pub(crate) fn contains(self, port: port::Num) -> bool {
+        Self::bit(port).is_some_and(|bit| self.0 & bit != 0)
     }
 
-    pub(crate) fn ports(self) -> impl Iterator<Item = u8> {
-        (1..=16).filter(move |port| self.0 & (1 << (port - 1)) != 0)
+    pub(crate) fn ports(self) -> impl Iterator<Item = port::Num> {
+        (1..=16).filter_map(port::Num::new).filter(move |&port| self.contains(port))
     }
 }
 

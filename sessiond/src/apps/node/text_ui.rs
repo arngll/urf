@@ -250,8 +250,7 @@ impl TextUi {
     /// the session listens to.
     fn listened(connector: &dyn Connector, frame: &MonitorFrame, state: &State) -> Option<String> {
         let num = crate::core::transport::numbered(&connector.ports(), &frame.port)?;
-        let port = u8::try_from(num.get()).ok()?;
-        if !state.listen.contains(port) {
+        if !state.listen.contains(num) {
             return None;
         }
         let decoded = crate::core::monitor::decode_frame(
