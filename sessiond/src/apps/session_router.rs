@@ -195,12 +195,7 @@ fn mode_for(
                     Some(Origin::Engine(protocol)),
                     user,
                     &station.my_id,
-                    station
-                        .config
-                        .services
-                        .as_ref()
-                        .and_then(|svc| svc.node.as_ref())
-                        .and_then(|node| node.ax25_callsign()),
+                    station.config.node_ax25_callsign(),
                 ),
             },
             GatewayCall::Netrom { dst } => {

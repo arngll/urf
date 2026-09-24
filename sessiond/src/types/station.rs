@@ -585,6 +585,12 @@ impl Config {
             _ => None,
         })
     }
+
+    /// The callsign the node answers on over AX.25, which is what a call
+    /// it places for a caller goes out as.
+    pub(crate) fn node_ax25_callsign(&self) -> Option<&Id> {
+        self.services.as_ref()?.node.as_ref()?.ax25_callsign()
+    }
 }
 
 #[cfg(test)]

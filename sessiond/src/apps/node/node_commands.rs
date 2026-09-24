@@ -156,12 +156,7 @@ fn calling_as(handles: &NodeHandles, state: &State) -> station::Id {
         state.session_key().and_then(|key| handles.sessions.origin(key)),
         &state.id,
         &handles.my_id,
-        handles
-            .config
-            .services
-            .as_ref()
-            .and_then(|svc| svc.node.as_ref())
-            .and_then(|node| node.ax25_callsign()),
+        handles.config.node_ax25_callsign(),
     )
 }
 
