@@ -43,7 +43,39 @@ impl Handle {
     /// Open a HADR store backed by SQLite at `path`.
     pub(crate) fn open(path: &Path) -> Result<Self, StoreError> {
         let db = DbActor::open(path, schema::HADR_SCHEMA, "hadr-store")?;
-        Ok(Self { db })
+        let store = Self { db };
+        store.nullable_selection()?;
+        Ok(store)
+    }
+
+    /// A store from before the selection was nullable held '' for no
+    /// selection; its table is rebuilt with the column nullable and
+    /// '' as NULL.
+    fn nullable_selection(&self) -> Result<(), StoreError> {
+        self.db.call(|conn| {
+            let not_null: bool = conn
+                .prepare(
+                    "SELECT 1 FROM pragma_table_info('destination_meta') \
+                     WHERE name = 'selected_partner' AND \"notnull\" = 1",
+                )
+                .and_then(|mut stmt| stmt.exists([]))?;
+            if not_null {
+                conn.execute_batch(
+                    "BEGIN;\n\
+                     CREATE TABLE destination_meta_nullable (\
+                         dst TEXT PRIMARY KEY, \
+                         selected_partner TEXT, \
+                         last_auto_select INTEGER NOT NULL DEFAULT 0);\n\
+                     INSERT INTO destination_meta_nullable \
+                         SELECT dst, NULLIF(selected_partner, ''), last_auto_select \
+                         FROM destination_meta;\n\
+                     DROP TABLE destination_meta;\n\
+                     ALTER TABLE destination_meta_nullable RENAME TO destination_meta;\n\
+                     COMMIT;",
+                )?;
+            }
+            Ok::<(), rusqlite::Error>(())
+        })
     }
 }
 
@@ -113,7 +145,7 @@ impl Handle {
     pub(crate) fn plant_for_tests(
         &self,
         dst: &'static str,
-        selected: &'static str,
+        selected: Option<&'static str>,
         partner: &'static str,
     ) -> Result<(), StoreError> {
         self.db.call(move |conn| {
@@ -190,7 +222,7 @@ fn do_record_fwd(
     // Ensure destination_meta row exists.
     conn.execute(
         "INSERT OR IGNORE INTO destination_meta (dst, selected_partner, last_auto_select) \
-         VALUES (?1, '', 0)",
+         VALUES (?1, NULL, 0)",
         params![dst],
     )?;
 
@@ -216,7 +248,7 @@ fn do_select_partner(
     reselect_secs: i64,
 ) -> Result<Option<station::Id>, StoreError> {
     // A choice already made stands until it is due to be made again.
-    let meta: Option<(String, i64)> = conn
+    let meta: Option<(Option<String>, i64)> = conn
         .query_row(
             "SELECT selected_partner, last_auto_select FROM destination_meta WHERE dst = ?1",
             params![dst],
@@ -224,11 +256,10 @@ fn do_select_partner(
         )
         .optional()?;
 
-    if let Some((selected, chosen_at)) = meta
+    if let Some((Some(selected), chosen_at)) = meta
         && now - chosen_at < reselect_secs
-        && let Ok(id) = station::Id::parse(&selected)
     {
-        return Ok(Some(id));
+        return Ok(Some(id_column("destination_meta.selected_partner", &selected)?));
     }
 
     // Score all partners: score = (avg_rtt + hops * 100) / success_rate (lower is better).
@@ -310,7 +341,7 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
 
     let rows: Vec<Row> = stmt
         .query_map([], |row| {
-            let selected: String = row.get(1)?;
+            let selected: Option<String> = row.get(1)?;
             let partner = match row.get::<_, Option<String>>(2)? {
                 None => None,
                 Some(call) => Some(PartnerStats {
@@ -324,8 +355,8 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
             };
             Ok(Row {
                 dst: row.get(0)?,
-                selected_partner: (!selected.is_empty())
-                    .then(|| id_column("destination_meta.selected_partner", &selected))
+                selected_partner: selected
+                    .map(|selected| id_column("destination_meta.selected_partner", &selected))
                     .transpose()?,
                 partner,
             })
@@ -367,7 +398,7 @@ mod tests {
 
     #[test]
     fn a_destination_row_that_will_not_read_is_an_error_not_a_gap() {
-        for (selected, partner) in [("", "not a call"), ("not a call", "W1AW")] {
+        for (selected, partner) in [(None, "not a call"), (Some("not a call"), "W1AW")] {
             let store = open_store();
             store.plant_for_tests("N7LEM", selected, partner).unwrap();
             assert!(
@@ -375,6 +406,39 @@ mod tests {
                 "{selected:?} {partner:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_store_that_wrote_empty_selections_opens_with_none_selected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hadr.db");
+        let old = rusqlite::Connection::open(&path).unwrap();
+        old.execute_batch(
+            "CREATE TABLE destination_meta (dst TEXT PRIMARY KEY, \
+             selected_partner TEXT NOT NULL DEFAULT '', \
+             last_auto_select INTEGER NOT NULL DEFAULT 0);\
+             INSERT INTO destination_meta VALUES ('N7LEM', '', 0), ('VK2DOT', 'W1AW', 5);",
+        )
+        .unwrap();
+        drop(old);
+        let store = Handle::open(&path).unwrap();
+        let selected: Vec<_> = store
+            .destinations()
+            .unwrap()
+            .into_iter()
+            .map(|d| (d.dst, d.selected_partner))
+            .collect();
+        assert_eq!(selected, [("N7LEM".into(), None), ("VK2DOT".into(), Some(partner("W1AW")))]);
+        let nullable: bool = rusqlite::Connection::open(&path)
+            .unwrap()
+            .query_row(
+                "SELECT \"notnull\" = 0 FROM pragma_table_info('destination_meta') \
+                 WHERE name = 'selected_partner'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(nullable, "no selection is NULL, not ''");
     }
 
     #[test]

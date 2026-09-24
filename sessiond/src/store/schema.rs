@@ -136,7 +136,7 @@ CREATE TABLE IF NOT EXISTS partner_stats (
 
 CREATE TABLE IF NOT EXISTS destination_meta (
     dst              TEXT PRIMARY KEY,
-    selected_partner TEXT NOT NULL DEFAULT '',
+    selected_partner TEXT,
     last_auto_select INTEGER NOT NULL DEFAULT 0
 );
 ";
