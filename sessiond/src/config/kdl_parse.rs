@@ -29,7 +29,6 @@ use crate::types::config::{
 use crate::types::message;
 use crate::types::netrom;
 use crate::types::station;
-use strum::VariantNames;
 
 use crate::config::ConfigError;
 
@@ -1052,30 +1051,22 @@ fn parse_lifetime_override_list(
     dash_items(doc, key).filter_map(|n| n.children().map(parse_lifetime_override)).collect()
 }
 
-fn parse_security(
+/// One of an enum's variants named at `key`, when the stanza names
+/// one; `place` is where the stanza is, as an error names it.
+fn variant<T: std::str::FromStr + strum::VariantNames>(
     doc: &KdlDocument,
+    place: &str,
     key: &str,
-    port: u16,
-) -> Result<config::Security, ConfigError> {
-    match kdl_str(doc, key)? {
-        None => Ok(config::Security::for_port(port)),
-        Some(value) => value.parse().map_err(|_| ConfigError::InvalidValue {
-            key: format!("isp > {key}"),
-            reason: format!("{value:?} is not one of {}", config::Security::VARIANTS.join(", ")),
-            value,
-        }),
-    }
-}
-
-fn parse_transmit(doc: &KdlDocument, service: &str) -> Result<config::Transmit, ConfigError> {
-    match kdl_str(doc, "transmit")? {
-        None => Ok(config::Transmit::default()),
-        Some(value) => value.parse().map_err(|_| ConfigError::InvalidValue {
-            key: format!("services > {service} > transmit"),
-            reason: format!("{value:?} is not one of {}", config::Transmit::VARIANTS.join(", ")),
-            value,
-        }),
-    }
+) -> Result<Option<T>, ConfigError> {
+    kdl_str(doc, key)?
+        .map(|value| {
+            value.parse().map_err(|_| ConfigError::InvalidValue {
+                key: format!("{place} > {key}"),
+                reason: format!("{value:?} is not one of {}", T::VARIANTS.join(", ")),
+                value,
+            })
+        })
+        .transpose()
 }
 
 fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
@@ -1096,7 +1087,8 @@ fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
             Some(config::SmtpAccount {
                 host,
                 port,
-                security: parse_security(doc, "smtp_tls", port)?,
+                security: variant(doc, "isp", "smtp_tls")?
+                    .unwrap_or_else(|| config::Security::for_port(port)),
                 login: if kdl_bool(doc, "auth_needed")?.unwrap_or(false) {
                     Some(login_for("auth_needed")?)
                 } else {
@@ -1113,7 +1105,8 @@ fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
             Some(config::Pop3Account {
                 host,
                 port,
-                security: parse_security(doc, "pop3_tls", port)?,
+                security: variant(doc, "isp", "pop3_tls")?
+                    .unwrap_or_else(|| config::Security::for_port(port)),
                 login: login_for("pop3_host")?,
             })
         }
@@ -1147,14 +1140,14 @@ fn parse_services(doc: &KdlDocument) -> Result<config::services::ServicesConfig,
     if let Some(d) = kdl_children(doc, "telnet")
         && let Some(tcp) = parse_tcp_bindings(d)?
     {
-        let transmit = parse_transmit(d, "telnet")?;
+        let transmit = variant(d, "services > telnet", "transmit")?.unwrap_or_default();
         svc.telnet = Some(config::TelnetConfig { tcp, transmit });
     }
     if let Some(d) = kdl_children(doc, "ssh")
         && let Some(tcp) = parse_tcp_bindings(d)?
     {
         let host_key = kdl_str(d, "host_key")?.map(std::path::PathBuf::from);
-        let transmit = parse_transmit(d, "ssh")?;
+        let transmit = variant(d, "services > ssh", "transmit")?.unwrap_or_default();
         svc.ssh = Some(config::SshConfig { tcp, host_key, transmit });
     }
     if let Some(d) = kdl_children(doc, "http")
