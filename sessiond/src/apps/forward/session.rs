@@ -150,7 +150,7 @@ pub(crate) async fn run_forward_session(
                 if flags.text_forwarding {
                     partner.to_mut().forwarding = Forwarding::Mbl { ctrl_z: false };
                 }
-                idle = flags.idle_time.map(|seconds| Duration::from_secs(seconds.into()));
+                idle = flags.idle_time;
                 // Apply msg_filter to TX queue
                 if let Some(ref filter) = flags.msg_filter {
                     tx_queue.retain(|entry| filter.allows(entry.proposal.msg_type));
@@ -340,16 +340,16 @@ async fn run_script_phase(
         running = match running {
             Running::Done(flags) => return Ok(flags),
             Running::Failed(reason) => return Err(Error::Script(reason)),
-            Running::Retry { seconds, script } => {
-                log::info!("Forward[{remote}]: script starts over in {seconds}s");
-                wait(l4, seconds, &mut line_buf).await?;
+            Running::Retry { delay, script } => {
+                log::info!("Forward[{remote}]: script starts over in {}s", delay.as_secs());
+                wait(l4, delay, &mut line_buf).await?;
                 line_buf.clear();
                 let (sends, next) = script.start(now());
                 send_all(l4, sends).await?;
                 next
             }
-            Running::Paused { seconds, then } => {
-                wait(l4, seconds, &mut line_buf).await?;
+            Running::Paused { delay, then } => {
+                wait(l4, delay, &mut line_buf).await?;
                 let (sends, next) = then.elapsed();
                 send_all(l4, sends).await?;
                 next
@@ -396,8 +396,8 @@ async fn send_all<L: Link>(l4: &mut L, sends: Vec<Vec<u8>>) -> Result<(), Error>
     Ok(())
 }
 
-async fn wait(l4: &mut Circuit, seconds: u32, line_buf: &mut Vec<u8>) -> Result<(), Error> {
-    let over = sleep(Duration::from_secs(seconds.into()));
+async fn wait(l4: &mut Circuit, delay: Duration, line_buf: &mut Vec<u8>) -> Result<(), Error> {
+    let over = sleep(delay);
     tokio::pin!(over);
     loop {
         tokio::select! {

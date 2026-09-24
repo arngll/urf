@@ -2,6 +2,8 @@
 
 //! Connect script parser — converts raw script strings into typed commands.
 
+use std::time::Duration;
+
 use crate::mail::script::types::{MsgTypeFilter, ScriptCommand};
 use crate::types::config::TimeBand;
 use winnow::ascii::{Caseless, dec_uint, space1};
@@ -28,7 +30,11 @@ fn word<'a>(input: &mut &'a str) -> ModalResult<&'a str> {
 
 fn command(input: &mut &str) -> ModalResult<ScriptCommand> {
     let keyword = word.parse_next(input)?.to_ascii_uppercase();
-    let seconds = |input: &mut &str| preceded(space1, dec_uint::<_, u32, _>).parse_next(input);
+    let seconds = |input: &mut &str| {
+        preceded(space1, dec_uint::<_, u32, _>)
+            .map(|seconds| Duration::from_secs(seconds.into()))
+            .parse_next(input)
+    };
     match keyword.as_str() {
         "TIMES" => (preceded(space1, word), preceded(space1, word))
             .verify_map(|(start, end)| TimeBand::hhmm(start, end).ok())
@@ -38,9 +44,11 @@ fn command(input: &mut &str) -> ModalResult<ScriptCommand> {
             .map(|call| ScriptCommand::Connect { call: call.to_ascii_uppercase() })
             .parse_next(input),
         "ELSE" => preceded((space1, opt((Caseless("DELAY"), space1))), dec_uint)
-            .map(|seconds| ScriptCommand::ElseDelay { seconds })
+            .map(|seconds: u32| ScriptCommand::ElseDelay {
+                delay: Duration::from_secs(seconds.into()),
+            })
             .parse_next(input),
-        "PAUSE" => seconds(input).map(|seconds| ScriptCommand::Pause { seconds }),
+        "PAUSE" => seconds(input).map(|delay| ScriptCommand::Pause { delay }),
         "MSGTYPE" => rest
             .map(|flags: &str| ScriptCommand::MsgType(MsgTypeFilter::from_letters(flags)))
             .parse_next(input),
@@ -49,7 +57,7 @@ fn command(input: &mut &str) -> ModalResult<ScriptCommand> {
                 .map(|port| ScriptCommand::Interlock { port })
                 .parse_next(input)
         }
-        "IDLETIME" => seconds(input).map(|seconds| ScriptCommand::IdleTime { seconds }),
+        "IDLETIME" => seconds(input).map(|idle| ScriptCommand::IdleTime { idle }),
         "SKIPCON" => eof.value(ScriptCommand::SkipCon).parse_next(input),
         "SKIPPROMPT" => eof.value(ScriptCommand::SkipPrompt).parse_next(input),
         "TEXTFORWARDING" => eof.value(ScriptCommand::TextForwarding).parse_next(input),
@@ -83,19 +91,19 @@ mod tests {
     #[test]
     fn parse_else_delay() {
         let cmds = parse_script(&["ELSE DELAY 300".into()]);
-        assert_eq!(cmds, vec![ScriptCommand::ElseDelay { seconds: 300 }]);
+        assert_eq!(cmds, vec![ScriptCommand::ElseDelay { delay: Duration::from_secs(300) }]);
     }
 
     #[test]
     fn parse_else_short() {
         let cmds = parse_script(&["ELSE 120".into()]);
-        assert_eq!(cmds, vec![ScriptCommand::ElseDelay { seconds: 120 }]);
+        assert_eq!(cmds, vec![ScriptCommand::ElseDelay { delay: Duration::from_secs(120) }]);
     }
 
     #[test]
     fn parse_pause() {
         let cmds = parse_script(&["PAUSE 5".into()]);
-        assert_eq!(cmds, vec![ScriptCommand::Pause { seconds: 5 }]);
+        assert_eq!(cmds, vec![ScriptCommand::Pause { delay: Duration::from_secs(5) }]);
     }
 
     #[test]
@@ -139,7 +147,7 @@ mod tests {
     #[test]
     fn parse_idletime() {
         let cmds = parse_script(&["IDLETIME 300".into()]);
-        assert_eq!(cmds, vec![ScriptCommand::IdleTime { seconds: 300 }]);
+        assert_eq!(cmds, vec![ScriptCommand::IdleTime { idle: Duration::from_secs(300) }]);
     }
 
     #[test]

@@ -5,6 +5,8 @@
 //! Driven by external events (line received, timer expired).
 //! Produces the lines to send and says what it waits for next.
 
+use std::time::Duration;
+
 use jiff::Timestamp;
 
 use crate::mail::script::types::{ScriptCommand, ScriptFlags};
@@ -34,10 +36,10 @@ pub(crate) struct Script {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Running {
     AwaitingLine(AwaitingLine),
-    Paused { seconds: u32, then: Ready },
+    Paused { delay: Duration, then: Ready },
     Interlocked { port: crate::types::port::Num, then: Ready },
     Done(ScriptFlags),
-    Retry { seconds: u32, script: Script },
+    Retry { delay: Duration, script: Script },
     Failed(String),
 }
 
@@ -176,8 +178,8 @@ impl Run {
                     // ELSE DELAY is only triggered on error, skip during normal flow
                 }
 
-                ScriptCommand::Pause { seconds } => {
-                    return (sends, Running::Paused { seconds, then: Ready(self) });
+                ScriptCommand::Pause { delay } => {
+                    return (sends, Running::Paused { delay, then: Ready(self) });
                 }
 
                 ScriptCommand::MsgType(filter) => {
@@ -200,8 +202,8 @@ impl Run {
                     return (sends, Running::Interlocked { port, then: Ready(self) });
                 }
 
-                ScriptCommand::IdleTime { seconds } => {
-                    self.flags.idle_time = Some(seconds);
+                ScriptCommand::IdleTime { idle } => {
+                    self.flags.idle_time = Some(idle);
                 }
 
                 ScriptCommand::NeedLf => {
@@ -237,9 +239,9 @@ impl Run {
             let cmd = &self.commands[self.index];
             self.index += 1;
 
-            if let ScriptCommand::ElseDelay { seconds } = cmd {
+            if let ScriptCommand::ElseDelay { delay } = cmd {
                 return Running::Retry {
-                    seconds: *seconds,
+                    delay: *delay,
                     script: Script { commands: self.commands },
                 };
             }
@@ -314,7 +316,7 @@ mod tests {
         assert_eq!(
             retry,
             Running::Retry {
-                seconds: 300,
+                delay: Duration::from_secs(300),
                 script: script(&["C RELAY", "C W1AW", "ELSE DELAY 300"])
             }
         );
@@ -329,9 +331,10 @@ mod tests {
     #[test]
     fn a_retry_starts_the_script_over() {
         let (_, running) = started(&["C RELAY", "C W1AW", "ELSE DELAY 30"]);
-        let Running::Retry { seconds: 30, script } = waiting(running).line("BUSY").1 else {
+        let Running::Retry { delay, script } = waiting(running).line("BUSY").1 else {
             panic!("no retry")
         };
+        assert_eq!(delay, Duration::from_secs(30));
         let (sends, running) = script.start(NOON);
         assert_eq!(sends, [b"C W1AW\r".to_vec()]);
         assert!(matches!(running, Running::AwaitingLine(_)));
@@ -350,7 +353,9 @@ mod tests {
     fn pause_waits_then_goes_on() {
         let (sends, running) = started(&["C RELAY", "PAUSE 5", "C W1AW"]);
         assert_eq!(sends, Vec::<Vec<u8>>::new());
-        assert!(matches!(running, Running::Paused { seconds: 5, .. }));
+        assert!(
+            matches!(running, Running::Paused { delay, .. } if delay == Duration::from_secs(5))
+        );
         let (sends, running) = ready(running).elapsed();
         assert_eq!(sends, [b"C W1AW\r".to_vec()]);
         assert!(matches!(running, Running::AwaitingLine(_)));
@@ -380,7 +385,7 @@ mod tests {
                 Running::Done(ScriptFlags {
                     text_forwarding: true,
                     msg_filter: Some(MsgTypeFilter::from_letters("BP")),
-                    idle_time: Some(300),
+                    idle_time: Some(Duration::from_secs(300)),
                 })
             )
         );
@@ -451,12 +456,16 @@ mod tests {
             "ELSE DELAY 300",
         ]);
         assert_eq!(sends, Vec::<Vec<u8>>::new());
-        assert!(matches!(running, Running::Paused { seconds: 2, .. }));
+        assert!(
+            matches!(running, Running::Paused { delay, .. } if delay == Duration::from_secs(2))
+        );
         let (sends, running) = ready(running).elapsed();
         assert_eq!(sends, [b"C NODE2\r".to_vec()]);
         let (sends, running) = waiting(running).line("NODE2 CONNECTED to RELAY");
         assert_eq!(sends, Vec::<Vec<u8>>::new());
-        assert!(matches!(running, Running::Paused { seconds: 2, .. }));
+        assert!(
+            matches!(running, Running::Paused { delay, .. } if delay == Duration::from_secs(2))
+        );
         let (sends, running) = ready(running).elapsed();
         assert_eq!(sends, [b"C W1AW\r".to_vec()]);
         assert_eq!(

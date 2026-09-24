@@ -2,6 +2,8 @@
 
 //! Connect script command types.
 
+use std::time::Duration;
+
 use crate::types::config::TimeBand;
 use crate::types::message;
 
@@ -13,9 +15,9 @@ pub(crate) enum ScriptCommand {
     /// Connect to a callsign. First occurrence = L4 target; subsequent = sent as text.
     Connect { call: String },
     /// On error, delay and retry from the beginning.
-    ElseDelay { seconds: u32 },
+    ElseDelay { delay: Duration },
     /// Pause for N seconds before continuing.
-    Pause { seconds: u32 },
+    Pause { delay: Duration },
     /// Message type filter for this session.
     MsgType(MsgTypeFilter),
     /// Skip waiting for "CONNECTED" response.
@@ -27,7 +29,7 @@ pub(crate) enum ScriptCommand {
     /// Interlock: only connect if the specified port is free.
     Interlock { port: crate::types::port::Num },
     /// Set idle timeout for this session.
-    IdleTime { seconds: u32 },
+    IdleTime { idle: Duration },
     /// Remote system needs LF line endings.
     NeedLf,
     /// Raw text to send (anything not recognized as a command).
@@ -39,7 +41,7 @@ pub(crate) enum ScriptCommand {
 pub(crate) struct ScriptFlags {
     pub text_forwarding: bool,
     pub msg_filter: Option<MsgTypeFilter>,
-    pub idle_time: Option<u32>,
+    pub idle_time: Option<Duration>,
 }
 
 /// Message type filter from MSGTYPE command: the kinds a session sends.
