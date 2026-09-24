@@ -195,10 +195,7 @@ impl ForwardEngine {
                 continue;
             }
 
-            let body = match store.read_body(msg_id) {
-                Ok(b) => b.into_bytes(),
-                Err(_) => continue,
-            };
+            let body = store.read_body(msg_id)?.into_bytes();
 
             let proposal = proposal::Message {
                 format: Kind::Binary,

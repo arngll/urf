@@ -303,6 +303,14 @@ impl Handle {
         self.db.call(|conn| conn.execute_batch("DROP TABLE msg_bids"))
     }
 
+    #[cfg(test)]
+    pub(crate) fn drop_body_for_tests(&self, id: message::Id) -> Result<(), StoreError> {
+        self.db.call(move |conn| {
+            conn.execute("DELETE FROM message_bodies WHERE msg_id = ?1", params![i64::from(id.0)])
+                .map(|_| ())
+        })
+    }
+
     /// Check whether a BID already exists.
     pub(crate) fn has_bid(&self, bid: &str) -> Result<bool, StoreError> {
         let bid = bid.to_string();

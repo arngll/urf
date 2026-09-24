@@ -214,6 +214,22 @@ fn build_tx_queue_reads_bodies() {
 }
 
 #[test]
+fn build_tx_queue_reports_a_message_whose_body_is_gone() {
+    let dir = TempDir::new().unwrap();
+    let engine = ForwardEngine::new(vec![make_partner("W1AW", 60)], id("TEST"));
+    let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
+    let hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
+    let msg_id = store.create_message(hdr, "wx data").unwrap();
+    let msg = store.get_header(msg_id).unwrap().unwrap().clone();
+    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
+    store.drop_body_for_tests(msg_id).unwrap();
+    assert!(matches!(
+        ForwardEngine::build_tx_queue(&id("W1AW"), &store),
+        Err(StoreError::NotFound(id)) if id == msg_id
+    ));
+}
+
+#[test]
 fn build_tx_queue_skips_killed() {
     let dir = TempDir::new().unwrap();
     let partners = vec![make_partner("W1AW", 60)];
