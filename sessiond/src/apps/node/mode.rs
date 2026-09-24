@@ -54,7 +54,7 @@ pub(crate) fn factory(
         hadr: stores.hadr.clone(),
         forward: services.forward.clone(),
         aprs: services.aprs.clone(),
-        mail_configured: services.bbs_config.is_some(),
+        mail_configured: services.bbs().is_some(),
         chat_configured: services.chat.is_some(),
         convers_configured: services.convers.is_some(),
         auth: auth.clone(),
@@ -316,6 +316,41 @@ mod tests {
 
         let mut io = MockIo::with_input(vec!["CONVERS"]);
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Convers));
+    }
+
+    /// The node offers BBS only when the BBS mode is registered, and
+    /// that needs the forward task as well as the configuration.
+    #[tokio::test]
+    async fn the_node_offers_the_bbs_only_when_the_bbs_can_run() {
+        let (ts, _cancel) = spawn_station();
+        let stores = ts.store_handles();
+        let config = crate::apps::bbs::controller::tests_support::bbs_config();
+        let forward = crate::apps::bbs::controller::tests_support::forward_for(
+            &stores.messages,
+            &stores.profiles,
+            &stores.wp,
+            &stores.hadr,
+        );
+        for (services, offered) in [
+            (ServiceHandles { bbs_config: Some(config.clone()), ..Default::default() }, false),
+            (
+                ServiceHandles {
+                    bbs_config: Some(config.clone()),
+                    forward: Some(forward.clone()),
+                    ..Default::default()
+                },
+                true,
+            ),
+        ] {
+            let make =
+                factory(&ts.station_view(), &ts.engine_handles(), &stores, &services, &ts.auth);
+            let mut state = test_state();
+            let mut mode = make(&state).await.expect("node factory always succeeds");
+            let mut io = MockIo::with_input(vec!["?"]);
+            mode.run(io.tty(), &mut state).await;
+            let listing = io.take_output().await.concat();
+            assert_eq!(listing.contains("BBS"), offered, "{listing}");
+        }
     }
 
     #[tokio::test]

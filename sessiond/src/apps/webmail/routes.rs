@@ -110,7 +110,7 @@ pub(crate) fn router(http_state: crate::apps::http::HttpState) -> Router {
         profiles: http_state.stores.profiles,
         wp: http_state.stores.wp,
         auth: http_state.auth,
-        bbs: http_state.services.forward.zip(http_state.services.bbs_config),
+        bbs: http_state.services.bbs(),
         secure: http_state.secure,
         sessions: Arc::new(Mutex::new(SessionStore::new(StdRng::from_entropy()))),
     })

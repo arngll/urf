@@ -83,6 +83,14 @@ pub struct ServiceHandles {
     pub bbs_config: Option<BbsConfig>,
 }
 
+impl ServiceHandles {
+    /// The forward task and the BBS configuration, when both are there:
+    /// a BBS that cannot route what it is given would swallow mail.
+    pub(crate) fn bbs(&self) -> Option<(ForwardHandle, BbsConfig)> {
+        self.forward.clone().zip(self.bbs_config.clone())
+    }
+}
+
 // ── Application mode registry assembly ───────────────────────────
 
 /// Chat message channel capacity for one user's chat session.
@@ -100,7 +108,8 @@ const CONVERS_TYPED_CHANNEL_CAPACITY: usize = 32;
 /// Assemble the application mode registry.
 ///
 /// Registers one factory per configured application: Node always
-/// (the mandatory baseline), BBS when `bbs_config` is present, Chat
+/// (the mandatory baseline), BBS when it is configured and the forward
+/// task runs, Chat
 /// when the chat engine is running.  The binary hands the result to
 /// every transport that runs sessions.
 pub fn app_modes(
@@ -112,17 +121,17 @@ pub fn app_modes(
 ) -> AppModes {
     let mut modes = AppModes::new();
     modes.register(Kind::Node, node::mode::factory(station, engine, stores, services, auth));
-    match (services.bbs_config.clone(), services.forward.clone()) {
-        (Some(config), Some(forward)) => {
+    match services.bbs() {
+        Some((forward, config)) => {
             modes.register(Kind::Bbs, bbs::mode::factory(stores, forward, config, auth.clone()));
         }
-        (Some(_), None) => {
+        None if services.bbs_config.is_some() => {
             log::error!(
                 "the BBS is configured but the forward task is not running, so it is not offered: \
                  a BBS that cannot route what it is given would swallow mail"
             );
         }
-        (None, _) => {}
+        None => {}
     }
     if let Some(chat) = services.chat.clone() {
         modes.register(Kind::Chat, chat_mode_factory(chat));
