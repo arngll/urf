@@ -197,56 +197,61 @@ mod tests {
 
     #[test]
     fn serialize_open_reply() {
-        let resp = RhpResponse::open_ok(1, 42);
-        let json = serde_json::to_string(&resp).unwrap();
-        assert!(json.contains("\"openReply\""));
-        assert!(json.contains("\"errCode\":0"));
-        assert!(json.contains("\"handle\":42"));
+        assert_eq!(
+            serde_json::to_string(&RhpResponse::open_ok(1, 42)).unwrap(),
+            r#"{"type":"openReply","id":1,"handle":42,"errCode":0,"errText":""}"#
+        );
     }
 
     #[test]
     fn serialize_send_reply() {
-        let resp = RhpResponse::send_ok(2, 42);
-        let json = serde_json::to_string(&resp).unwrap();
-        assert!(json.contains("\"sendReply\""));
+        assert_eq!(
+            serde_json::to_string(&RhpResponse::send_ok(2, 42)).unwrap(),
+            r#"{"type":"sendReply","id":2,"handle":42,"errCode":0,"errText":"","status":0}"#
+        );
     }
 
     #[test]
     fn serialize_close_reply() {
-        let resp = RhpResponse::close_ok(3, 42);
-        let json = serde_json::to_string(&resp).unwrap();
-        assert!(json.contains("\"closeReply\""));
-        assert!(json.contains("\"errcode\":0"));
+        assert_eq!(
+            serde_json::to_string(&RhpResponse::close_ok(3, 42)).unwrap(),
+            r#"{"type":"closeReply","id":3,"handle":42,"errcode":0,"errtext":""}"#
+        );
     }
 
     #[test]
     fn serialize_recv() {
         let resp = RhpResponse::Recv { seqno: 1, handle: 42, data: "hello".into() };
-        let json = serde_json::to_string(&resp).unwrap();
-        assert!(json.contains("\"recv\""));
-        assert!(json.contains("\"data\":\"hello\""));
+        assert_eq!(
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"type":"recv","seqno":1,"handle":42,"data":"hello"}"#
+        );
     }
 
     #[test]
     fn serialize_status() {
         let resp = RhpResponse::Status { seqno: 1, handle: 42, flags: StatusFlags::CONNECTED };
-        let json = serde_json::to_string(&resp).unwrap();
-        assert!(json.contains("\"status\""));
-        assert!(json.contains("\"flags\":2"));
+        assert_eq!(
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"type":"status","seqno":1,"handle":42,"flags":2}"#
+        );
     }
 
     #[test]
     fn serialize_server_close() {
         let resp = RhpResponse::Close { seqno: 1, handle: 42 };
-        let json = serde_json::to_string(&resp).unwrap();
-        assert!(json.contains("\"close\""));
+        assert_eq!(
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"type":"close","seqno":1,"handle":42}"#
+        );
     }
 
     #[test]
     fn serialize_keepalive_reply() {
-        let resp = RhpResponse::KeepaliveReply;
-        let json = serde_json::to_string(&resp).unwrap();
-        assert!(json.contains("\"keepaliveReply\""));
+        assert_eq!(
+            serde_json::to_string(&RhpResponse::KeepaliveReply).unwrap(),
+            r#"{"type":"keepaliveReply"}"#
+        );
     }
 
     #[test]

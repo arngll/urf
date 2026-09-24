@@ -839,10 +839,11 @@ mod tests {
         let Some(Say::To(_, shown)) = c.typed(1, "/who").into_iter().next() else {
             panic!("who says something");
         };
-        assert!(shown.contains("N7LEM"), "{shown}");
-        assert!(shown.contains("Portland"), "{shown}");
-        assert!(shown.contains("VK2DOT"), "a caller elsewhere is in the conference too");
-        assert!(shown.contains("vk2dot"), "and the host they are on is shown");
+        assert_eq!(
+            shown,
+            "Channel  Name        Host        \n0        N7LEM       kz2x        Portland\n3        VK2DOT      vk2dot      \n",
+            "the caller, the caller elsewhere, and the host each is on"
+        );
     }
 
     #[test]

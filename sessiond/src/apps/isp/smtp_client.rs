@@ -280,22 +280,21 @@ mod tests {
     #[test]
     fn greeting_sends_ehlo() {
         let mut c = make_client();
-        let actions = c.process_line("220 mail.example.com ESMTP");
-        assert_eq!(actions.len(), 1);
-        let Action::Send(s) = &actions[0] else { panic!("expected Send, got {:?}", actions[0]) };
-        assert!(s.starts_with("EHLO"));
+        assert_eq!(
+            c.process_line("220 mail.example.com ESMTP"),
+            vec![Action::Send("EHLO noded.local\r\n".into())]
+        );
     }
 
     #[test]
     fn ehlo_multi_line() {
         let mut c = make_client();
         c.process_line("220 mail.example.com ESMTP");
-        let actions = c.process_line("250-mail.example.com");
-        assert!(actions.is_empty());
-        let actions = c.process_line("250 SIZE 52428800");
-        assert!(!actions.is_empty());
-        let Action::Send(s) = &actions[0] else { panic!("expected Send, got {:?}", actions[0]) };
-        assert!(s.starts_with("AUTH"));
+        assert_eq!(c.process_line("250-mail.example.com"), vec![]);
+        assert_eq!(
+            c.process_line("250 SIZE 52428800"),
+            vec![Action::Send("AUTH LOGIN\r\n".into())]
+        );
     }
 
     #[test]
@@ -303,14 +302,15 @@ mod tests {
         let mut c = make_client();
         c.process_line("220 OK");
         c.process_line("250 OK");
-        let actions = c.process_line("334 VXNlcm5hbWU6");
-        assert_eq!(actions.len(), 1);
-        let actions = c.process_line("334 UGFzc3dvcmQ6");
-        assert_eq!(actions.len(), 1);
-        let actions = c.process_line("235 Authentication successful");
-        assert_eq!(actions.len(), 1);
-        let Action::Send(s) = &actions[0] else { panic!("expected Send, got {:?}", actions[0]) };
-        assert!(s.starts_with("MAIL FROM"));
+        assert_eq!(
+            c.process_line("334 VXNlcm5hbWU6"),
+            vec![Action::Send("dXNlckBleGFtcGxlLmNvbQ==\r\n".into())]
+        );
+        assert_eq!(c.process_line("334 UGFzc3dvcmQ6"), vec![Action::Send("c2VjcmV0\r\n".into())]);
+        assert_eq!(
+            c.process_line("235 Authentication successful"),
+            vec![Action::Send("MAIL FROM:<bbs@example.com>\r\n".into())]
+        );
     }
 
     #[test]
@@ -319,10 +319,10 @@ mod tests {
         smtp.auth_needed = false;
         let mut c = Client::new(smtp, make_account(), make_email());
         c.process_line("220 OK");
-        let actions = c.process_line("250 OK");
-        assert_eq!(actions.len(), 1);
-        let Action::Send(s) = &actions[0] else { panic!("expected Send, got {:?}", actions[0]) };
-        assert!(s.starts_with("MAIL FROM"));
+        assert_eq!(
+            c.process_line("250 OK"),
+            vec![Action::Send("MAIL FROM:<bbs@example.com>\r\n".into())]
+        );
     }
 
     #[test]
@@ -335,12 +335,12 @@ mod tests {
         c.process_line("235 OK");
         c.process_line("250 OK");
         c.process_line("250 OK");
-        let actions = c.process_line("354 Start mail input");
-        assert_eq!(actions.len(), 1);
-        let Action::Send(s) = &actions[0] else { panic!("expected Send, got {:?}", actions[0]) };
-        assert!(s.contains("Subject: Test"));
-        assert!(s.contains("Hello"));
-        assert!(s.ends_with(".\r\n"));
+        assert_eq!(
+            c.process_line("354 Start mail input"),
+            vec![Action::Send(
+                "Message-ID: <42.1700000000@noded.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHello\r\n.\r\n".into()
+            )]
+        );
     }
 
     #[test]
@@ -354,17 +354,18 @@ mod tests {
         c.process_line("250 OK");
         c.process_line("250 OK");
         c.process_line("354 Go");
-        let actions = c.process_line("250 Message accepted");
-        assert!(actions.contains(&Action::Close));
+        assert_eq!(
+            c.process_line("250 Message accepted"),
+            vec![Action::Send("QUIT\r\n".into()), Action::Close]
+        );
         assert!(matches!(c.state(), State::Done));
     }
 
     #[test]
     fn bad_greeting() {
         let mut c = make_client();
-        let actions = c.process_line("550 Go away");
-        assert!(actions.contains(&Action::Close));
-        assert!(matches!(c.state(), State::Error(_)));
+        assert_eq!(c.process_line("550 Go away"), vec![Action::Close]);
+        assert_eq!(*c.state(), State::Error("Bad greeting: 550 Go away".into()));
     }
 
     #[test]
@@ -381,9 +382,12 @@ mod tests {
         c.process_line("235 OK");
         c.process_line("250 OK");
         c.process_line("250 OK");
-        let actions = c.process_line("354 Go");
-        let Action::Send(s) = &actions[0] else { panic!("expected Send, got {:?}", actions[0]) };
-        assert!(s.contains("..leading dot"));
+        assert_eq!(
+            c.process_line("354 Go"),
+            vec![Action::Send(
+                "Message-ID: <42.1700000000@noded.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: dots\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\n..leading dot\r\nnormal line\r\n.\r\n".into()
+            )]
+        );
     }
 
     #[test]
@@ -435,9 +439,7 @@ mod tests {
         let mut smtp = make_smtp();
         smtp.ehlo_name = None;
         let mut c = Client::new(smtp, make_account(), make_email());
-        let actions = c.process_line("220 OK");
-        let Action::Send(s) = &actions[0] else { panic!("expected Send, got {:?}", actions[0]) };
-        assert!(s.contains("noded"));
+        assert_eq!(c.process_line("220 OK"), vec![Action::Send("EHLO noded\r\n".into())]);
     }
 
     #[test]
@@ -445,7 +447,6 @@ mod tests {
         let mut c = make_client();
         c.process_line("550 Go away");
         assert!(matches!(c.state(), State::Error(_)));
-        let actions = c.process_line("220 OK");
-        assert!(actions.is_empty());
+        assert_eq!(c.process_line("220 OK"), vec![]);
     }
 }

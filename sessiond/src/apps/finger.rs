@@ -270,9 +270,10 @@ mod tests {
 
     #[test]
     fn format_users_empty() {
-        let resp = format_users_response(&station::Id::parse("W1AW").unwrap(), &[]);
-        assert!(resp.contains("Online users at W1AW"));
-        assert!(resp.contains("(none)"));
+        assert_eq!(
+            format_users_response(&station::Id::parse("W1AW").unwrap(), &[]),
+            "Online users at W1AW:\r\n  (none)\r\n"
+        );
     }
 
     #[test]
@@ -281,8 +282,9 @@ mod tests {
             OnlineUser { description: "G8BPQ-2 Telnet".into() },
             OnlineUser { description: "M0ABC-1 RF Port 1".into() },
         ];
-        let resp = format_users_response(&station::Id::parse("W1AW").unwrap(), &users);
-        assert!(resp.contains("G8BPQ-2 Telnet"));
-        assert!(resp.contains("M0ABC-1 RF Port 1"));
+        assert_eq!(
+            format_users_response(&station::Id::parse("W1AW").unwrap(), &users),
+            "Online users at W1AW:\r\n  G8BPQ-2 Telnet\r\n  M0ABC-1 RF Port 1\r\n"
+        );
     }
 }

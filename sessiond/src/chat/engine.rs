@@ -1319,8 +1319,10 @@ mod tests {
         let (tx, _rx) = mpsc::channel(16);
         let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
-        let resp = engine.user_input(id, "/H").unwrap();
-        assert!(resp.contains("Chat commands:"));
+        assert_eq!(
+            engine.user_input(id, "/H").unwrap(),
+            "Chat commands:\n  /T[OPIC]      Join a topic, or list them\n  /U[SERS]      List users in this topic\n  /J[OIN]       Join a topic, or list them\n  /S[END]       Send a private message\n  /N[AME]       Show or set your name\n  /Q[TH]        Show or set your QTH\n  /E[CHO]       Toggle echo of your own lines\n  /A[LERT]      Toggle bells\n  /SHOWN[AMES]  Toggle name display\n  /TI[ME]       Toggle timestamps\n  /K[NOWN]      Show known nodes\n  /P[ORTS]      Show link status\n  /HI[STORY]    Show the last so many minutes\n  /F[ORCE]      Force link reconnect\n  /H[ELP]       Show this help\n  /B[YE]        Leave chat\n  /QUIT         Disconnect from the node\n  /?            help\n"
+        );
     }
 
     #[test]
@@ -1360,9 +1362,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel(16);
         let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
-        let resp = engine.user_input(id, "/K").unwrap();
-        assert!(resp.contains("N7LEM"));
-        assert!(resp.contains("*local*"));
+        assert_eq!(engine.user_input(id, "/K").unwrap(), "Known nodes:\n  N7LEM (TEST) *local*\n");
     }
 
     #[test]
@@ -1383,8 +1383,10 @@ mod tests {
         let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
         engine.user_input(id, "Test message");
-        let resp = engine.user_input(id, "/History 5").unwrap();
-        assert!(resp.contains("W1AW: Test message"));
+        assert_eq!(
+            engine.user_input(id, "/History 5").unwrap(),
+            "History (last 5 min):\n*** W1AW (N7LEM) has joined the chat\nW1AW: Test message\n"
+        );
     }
 
     #[test]
@@ -1551,10 +1553,11 @@ mod tests {
         let (tx, _rx) = mpsc::channel(16);
         let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
-        let resp = engine.user_input(id, "/P").unwrap();
-        assert!(resp.contains("VK2DOT"));
         // Links start in Connecting state (immediate connect queued).
-        assert!(resp.contains("Connecting"));
+        assert_eq!(
+            engine.user_input(id, "/P").unwrap(),
+            "Chat links:\n  VK2DOT (RAZOR) \u{2014} Connecting\n"
+        );
     }
 
     #[test]
@@ -1563,8 +1566,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel(16);
         let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
-        let resp = engine.user_input(id, "/S").unwrap();
-        assert!(resp.contains("Usage:"));
+        assert_eq!(engine.user_input(id, "/S").unwrap(), "*** Usage: S[END] call text\n");
     }
 
     #[test]
@@ -1573,8 +1575,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel(16);
         let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
 
-        let resp = engine.user_input(id, "/S NOBODY hello").unwrap();
-        assert!(resp.contains("not found"));
+        assert_eq!(engine.user_input(id, "/S NOBODY hello").unwrap(), "User NOBODY not found\n");
     }
 
     // ====================================================================
@@ -1658,8 +1659,9 @@ mod tests {
         engine.user_input(user, "an old word");
         tokio::time::advance(std::time::Duration::from_secs(6 * 60)).await;
         engine.user_input(user, "a new word");
-        let shown = engine.user_input(user, "/History 5").unwrap();
-        assert!(shown.contains("W1AW: a new word"), "{shown}");
-        assert!(!shown.contains("an old word"), "{shown}");
+        assert_eq!(
+            engine.user_input(user, "/History 5").unwrap(),
+            "History (last 5 min):\nW1AW: a new word\n"
+        );
     }
 }

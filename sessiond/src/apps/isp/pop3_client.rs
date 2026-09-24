@@ -286,9 +286,7 @@ mod tests {
         let mut c = make_client();
         c.process_line("+OK ready");
         c.process_line("+OK user ok");
-        let actions = c.process_line("+OK pass ok");
-        let Action::Send(s) = &actions[0] else { panic!("expected Send, got {:?}", actions[0]) };
-        assert!(s.starts_with("STAT"));
+        assert_eq!(c.process_line("+OK pass ok"), vec![Action::Send("STAT\r\n".into())]);
     }
 
     #[test]
@@ -297,8 +295,7 @@ mod tests {
         c.process_line("+OK ready");
         c.process_line("+OK user ok");
         c.process_line("+OK pass ok");
-        let actions = c.process_line("+OK 0 0");
-        assert!(!actions.is_empty());
+        assert_eq!(c.process_line("+OK 0 0"), vec![Action::Send("QUIT\r\n".into()), Action::Close]);
         assert!(matches!(c.state(), State::Done));
     }
 
@@ -315,17 +312,19 @@ mod tests {
         c.process_line("Subject: Test Message");
         c.process_line("");
         c.process_line("Hello world");
-        let actions = c.process_line(".");
-        let mut found_msg = false;
-        for action in &actions {
-            if let Action::MessageReceived(email) = action {
-                assert_eq!(email.from, "sender@example.com");
-                assert_eq!(email.subject, "Test Message");
-                assert!(email.body.contains("Hello world"));
-                found_msg = true;
-            }
-        }
-        assert!(found_msg);
+        assert_eq!(
+            c.process_line("."),
+            vec![
+                Action::MessageReceived(ReceivedEmail {
+                    from: "sender@example.com".into(),
+                    to: "bbs@local".into(),
+                    subject: "Test Message".into(),
+                    body: "Hello world".into(),
+                    attachments: vec![],
+                }),
+                Action::Send("DELE 1\r\n".into())
+            ]
+        );
     }
 
     #[test]
