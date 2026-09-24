@@ -58,11 +58,17 @@ fn a_key_set_twice_in_a_section_is_reported() {
     assert_eq!(err.lines().last().unwrap().trim(), "line 2: \"id\" is already set in station");
     let err = report("services { bbs { maint { interval \"1h\"\n interval { secs 10 } } } }")
         .expect("duplicate");
-    assert!(err.contains("\"interval\" is already set in services > bbs > maint"), "got: {err}");
+    assert_eq!(
+        err.lines().last().unwrap().trim(),
+        "line 2: \"interval\" is already set in services > bbs > maint"
+    );
     let err =
         report("services { bbs { filters { bad_words { - \"A\" }\n bad_words { - \"B\" } } } }")
             .expect("duplicate");
-    assert!(err.contains("\"bad_words\" is already set in services > bbs > filters"), "got: {err}");
+    assert_eq!(
+        err.lines().last().unwrap().trim(),
+        "line 2: \"bad_words\" is already set in services > bbs > filters"
+    );
 }
 
 #[test]
@@ -364,13 +370,19 @@ fn distance_counts_a_transposition_as_one_slip() {
 #[test]
 fn transposed_key_suggests_the_key_transposed() {
     let err = report("tsl { auto_cert #true }").expect("unknown key");
-    assert!(err.contains(r#"did you mean "tls""#), "got: {err}");
+    assert_eq!(
+        err,
+        "configuration does not match the schema:\n  line 1: unknown key \"tsl\" at the top level (did you mean \"tls\"?)"
+    );
 }
 
 #[test]
 fn truncated_section_suggests_its_completion() {
     let err = report("telem { log_filter \"debug\" }").expect("unknown key");
-    assert!(err.contains(r#"did you mean "telemetry""#), "got: {err}");
+    assert_eq!(
+        err,
+        "configuration does not match the schema:\n  line 1: unknown key \"telem\" at the top level (did you mean \"telemetry\"?)"
+    );
 }
 
 #[test]

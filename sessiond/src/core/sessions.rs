@@ -369,16 +369,14 @@ mod tests {
     #[test]
     fn sessions_debug() {
         let sessions = Sessions::new();
-        let s = format!("{sessions:?}");
-        assert!(s.contains("Sessions"));
+        assert_eq!(format!("{sessions:?}"), "Sessions { .. }");
     }
 
     #[test]
     fn sessions_view_debug() {
         let sessions = Sessions::new();
         let view = sessions.view();
-        let s = format!("{view:?}");
-        assert!(s.contains("SessionsView"));
+        assert_eq!(format!("{view:?}"), "SessionsView { .. }");
     }
     #[test]
     fn what_a_session_is_doing_is_shown_by_its_name() {
