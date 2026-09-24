@@ -308,7 +308,7 @@ fn enqueue_isp_messages(
         let dst = resolve_outbound_email(
             &header.to,
             header.at.as_deref().unwrap_or(""),
-            config.my_domain.as_deref(),
+            &config.my_domain,
             config.remote_email.as_deref(),
         );
         if dst.is_some() {
@@ -351,7 +351,7 @@ fn collect_queued_outbound(
             let Some(dst_email) = resolve_outbound_email(
                 &header.to,
                 header.at.as_deref().unwrap_or(""),
-                config.my_domain.as_deref(),
+                &config.my_domain,
                 config.remote_email.as_deref(),
             ) else {
                 continue;
@@ -390,7 +390,7 @@ fn collect_queued_outbound(
                 })
                 .collect();
 
-            let domain = config.my_domain.as_deref().unwrap_or("noded.local");
+            let domain = &config.my_domain;
             let from_email = format!("{}@{domain}", header.from.to_ascii_lowercase());
 
             entries.push(IspOutbound {
@@ -491,7 +491,7 @@ struct IspOutbound {
 fn resolve_outbound_email(
     to: &str,
     at: &str,
-    my_domain: Option<&str>,
+    my_domain: &str,
     remote_email: Option<&str>,
 ) -> Option<String> {
     // If the AT field contains '@', it's already an email address
@@ -506,8 +506,8 @@ fn resolve_outbound_email(
         return Some(format!("{}@{remote}", to.to_ascii_lowercase()));
     }
 
-    // If my_domain is set and AT matches, it's local — no ISP forwarding needed
-    if my_domain.is_some_and(|domain| at.eq_ignore_ascii_case(domain)) {
+    // If AT is my_domain, it's local — no ISP forwarding needed
+    if at.eq_ignore_ascii_case(my_domain) {
         return None;
     }
 
@@ -706,7 +706,7 @@ mod tests {
             port,
             security: Security::StartTls,
             login: Some(account()),
-            ehlo_name: None,
+            ehlo_name: "noded".into(),
         };
         let outbound = IspOutbound {
             msg_id: message::Id(1),
@@ -795,32 +795,31 @@ mod tests {
 
     #[test]
     fn resolve_outbound_at_has_email() {
-        let result = resolve_outbound_email("N7LEM", "user@example.com", None, None);
+        let result = resolve_outbound_email("N7LEM", "user@example.com", "noded.local", None);
         assert_eq!(result.as_deref(), Some("user@example.com"));
     }
 
     #[test]
     fn resolve_outbound_remote_email_match() {
-        let result =
-            resolve_outbound_email("N7LEM", "AMPR.ORG", Some("noded.local"), Some("ampr.org"));
+        let result = resolve_outbound_email("N7LEM", "AMPR.ORG", "noded.local", Some("ampr.org"));
         assert_eq!(result.as_deref(), Some("n7lem@ampr.org"));
     }
 
     #[test]
     fn resolve_outbound_local_domain_no_fwd() {
-        let result = resolve_outbound_email("N7LEM", "noded.local", Some("noded.local"), None);
+        let result = resolve_outbound_email("N7LEM", "noded.local", "noded.local", None);
         assert_eq!(result, None);
     }
 
     #[test]
     fn resolve_outbound_to_contains_at() {
-        let result = resolve_outbound_email("user@example.com", "", None, None);
+        let result = resolve_outbound_email("user@example.com", "", "noded.local", None);
         assert_eq!(result.as_deref(), Some("user@example.com"));
     }
 
     #[test]
     fn resolve_outbound_no_match() {
-        let result = resolve_outbound_email("N7LEM", "NOAM", Some("noded.local"), Some("ampr.org"));
+        let result = resolve_outbound_email("N7LEM", "NOAM", "noded.local", Some("ampr.org"));
         assert_eq!(result, None);
     }
 }

@@ -57,7 +57,7 @@ pub struct IspConfig {
     /// Enable Gmail-specific workarounds.
     pub gmail_mode: bool,
     /// Local domain for email addresses.
-    pub my_domain: Option<String>,
+    pub my_domain: String,
     /// Interval between POP3 poll cycles.
     pub poll_interval: Duration,
     /// Remote email address for gateway.
@@ -75,7 +75,7 @@ pub struct SmtpAccount {
     /// asked to authenticate.
     pub login: Option<Credentials>,
     /// Hostname to use in EHLO command.
-    pub ehlo_name: Option<String>,
+    pub ehlo_name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

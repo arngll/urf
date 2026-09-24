@@ -151,8 +151,7 @@ impl Client {
     }
 
     fn ehlo(&self) -> Action {
-        let ehlo_name = self.smtp.ehlo_name.as_deref().unwrap_or("noded");
-        Action::Send(format!("EHLO {ehlo_name}\r\n"))
+        Action::Send(format!("EHLO {}\r\n", self.smtp.ehlo_name))
     }
 
     /// Build a MAIL FROM command and transition to WaitMailFrom.
@@ -197,7 +196,7 @@ mod tests {
             port: 587,
             security: Security::None,
             login: Some(Credentials { name: "user@example.com".into(), password: "secret".into() }),
-            ehlo_name: Some("noded.local".into()),
+            ehlo_name: "noded.local".into(),
         }
     }
 
@@ -423,14 +422,6 @@ mod tests {
         assert_eq!(c.process_line("250-mail.example.com"), vec![]);
         assert_eq!(c.process_line("250-SIZE 52428800"), vec![]);
         assert_eq!(c.process_line("250 8BITMIME"), vec![Action::Send("AUTH LOGIN\r\n".into())]);
-    }
-
-    #[test]
-    fn default_ehlo_name() {
-        let mut smtp = make_smtp();
-        smtp.ehlo_name = None;
-        let mut c = Client::new(smtp, make_email());
-        assert_eq!(c.process_line("220 OK"), vec![Action::Send("EHLO noded\r\n".into())]);
     }
 
     #[test]
