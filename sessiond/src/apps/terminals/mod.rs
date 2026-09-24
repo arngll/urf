@@ -91,7 +91,7 @@ struct Live {
     remote: SocketAddr,
     local: SocketAddr,
     user: station::Id,
-    opened_unix_ms: i64,
+    opened: jiff::Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,10 +243,6 @@ fn connection_of<T>(request: &Request<T>) -> Result<Connection, Box<Status>> {
         .ok_or_else(|| Box::new(Status::internal("a request from no connection")))
 }
 
-fn now_unix_ms() -> i64 {
-    jiff::Timestamp::now().as_millisecond()
-}
-
 type Answered = Pin<Box<dyn Stream<Item = Result<FromEngine, Status>> + Send>>;
 
 fn refused(reason: FailureReason, detail: String) -> Response<Answered> {
@@ -371,7 +367,7 @@ impl Sessions for Service {
                 remote: offer.remote,
                 local: offer.local,
                 user: offer.user,
-                opened_unix_ms: now_unix_ms(),
+                opened: jiff::Timestamp::now(),
             },
         );
 
@@ -483,7 +479,7 @@ impl Sessions for Service {
                 remote: Some(wire_socket(live.remote)),
                 local: Some(wire_socket(live.local)),
                 port: None,
-                opened_unix_ms: live.opened_unix_ms,
+                opened_unix_ms: live.opened.as_millisecond(),
                 inbound: true,
                 user: Some(usession::Station::from(&live.user)),
             })
