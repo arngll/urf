@@ -672,6 +672,32 @@ fn usrv_numbers_the_ports_by_the_order_the_engine_reports_them() {
     assert_eq!(offered(&PortsReply { ports: Vec::new() }), BTreeMap::new());
 }
 
+proptest::proptest! {
+    #[test]
+    fn an_offered_port_name_reaches_the_wire_unchanged(name in ".{0,40}") {
+        let ports = offered(&PortsReply {
+            ports: vec![usession::Port {
+                name: name.clone(), station: None, modem: "tw".into(), channel: "ch0".into(),
+            }],
+        });
+        let named = transport::named(&ports, port(1)).unwrap();
+        proptest::prop_assert_eq!(named.to_string(), name.clone());
+        proptest::prop_assert_eq!(transport::numbered(&ports, named), Some(port(1)));
+        let endpoint = transport::Endpoint::Ax25 {
+            port: Some(named.to_owned()),
+            src: station::Id::parse("N7LEM").unwrap(),
+            dst: station::Id::parse("VK2DOT").unwrap(),
+            via: Vec::new(),
+        };
+        proptest::prop_assert_eq!(Endpoint::from(&endpoint), Endpoint {
+            endpoint: Some(endpoint::Endpoint::Ax25(Ax25Endpoint {
+                src: Some(station("N7LEM", 0)), dst: Some(station("VK2DOT", 0)),
+                via: Vec::new(), port: Some(name),
+            })),
+        });
+    }
+}
+
 #[test]
 fn an_arrival_says_whether_the_caller_proved_the_callsign() {
     let telnet = |authenticated| Established {
