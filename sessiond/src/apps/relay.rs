@@ -32,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::fbb::sid::{self, Offer};
 use crate::mail::session::End;
-use crate::types::station;
+use crate::types::{port, station};
 
 use crate::apps::forward::session::{self as forward, Link};
 use crate::apps::serve;
@@ -49,17 +49,22 @@ pub(crate) enum Mode {
     /// PAT gateway mode — `password$port$call` directing a connect to
     /// `remote`, over AX.25 on `port` or over NET/ROM when the port is
     /// `0`.
-    Pat { port: Option<String>, remote: station::Id },
+    Pat { port: Option<port::Num>, remote: station::Id },
 }
 
-/// The text after the second `$` was not a callsign.
+/// A gateway login whose port or station will not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NotACallsign(pub String);
+pub(crate) enum Refusal {
+    /// The text between the `$`s was not a port number.
+    NotAPort(String),
+    /// The text after the second `$` was not a callsign.
+    NotACallsign(String),
+}
 
 /// Read a relay password for PAT gateway mode: `password$port$call`
 /// with both fields present is a gateway login, anything else is a
 /// relay login.
-pub(crate) fn login_mode(password: &str) -> Result<Mode, NotACallsign> {
+pub(crate) fn login_mode(password: &str) -> Result<Mode, Refusal> {
     let mut parts = password.splitn(3, '$');
     let (Some(_), Some(port), Some(call)) = (parts.next(), parts.next(), parts.next()) else {
         return Ok(Mode::Relay);
@@ -68,8 +73,11 @@ pub(crate) fn login_mode(password: &str) -> Result<Mode, NotACallsign> {
         return Ok(Mode::Relay);
     }
     let remote = station::Id::parse(&call.to_ascii_uppercase())
-        .map_err(|_| NotACallsign(call.to_owned()))?;
-    let port = (port != "0").then(|| port.to_owned());
+        .map_err(|_| Refusal::NotACallsign(call.to_owned()))?;
+    let port = match port {
+        "0" => None,
+        number => Some(number.parse().map_err(|_| Refusal::NotAPort(number.to_owned()))?),
+    };
     Ok(Mode::Pat { port, remote })
 }
 
@@ -207,10 +215,17 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
         Ok(Mode::Relay) => {}
         Ok(Mode::Pat { port, remote }) => {
             log::info!("Relay {addr}: PAT gateway {call} → {remote} on {port:?}");
-            return pat_gateway(framed, &call, port.as_deref(), &remote, connector).await;
+            return pat_gateway(framed, &call, port, &remote, connector).await;
         }
-        Err(NotACallsign(text)) => {
+        Err(Refusal::NotACallsign(text)) => {
             framed.get_mut().write_all(format!("{text} is not a callsign\r\n").as_bytes()).await?;
+            return Ok(());
+        }
+        Err(Refusal::NotAPort(text)) => {
+            framed
+                .get_mut()
+                .write_all(format!("{text} is not a port number\r\n").as_bytes())
+                .await?;
             return Ok(());
         }
     }
@@ -228,19 +243,17 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
 async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
     mut framed: Framed<S, LinesCodec>,
     id: &station::Id,
-    port: Option<&str>,
+    port: Option<port::Num>,
     dst: &station::Id,
     connector: &std::sync::Arc<dyn crate::core::transport::Connector>,
 ) -> io::Result<()> {
-    use crate::core::transport::{Endpoint, EngineError};
-    let endpoint = match port {
-        None => Endpoint::Netrom { dst: dst.clone(), user: id.clone() },
-        Some(port) => Endpoint::Ax25 {
-            port: Some(port.to_owned()),
-            dst: dst.clone(),
-            via: Vec::new(),
-            src: id.clone(),
-        },
+    use crate::core::transport::{EngineError, endpoint_for};
+    let endpoint = match endpoint_for(connector.as_ref(), port, id, dst) {
+        Ok(endpoint) => endpoint,
+        Err(e) => {
+            framed.get_mut().write_all(format!("Connect failed: {e}\r\n").as_bytes()).await?;
+            return Ok(());
+        }
     };
     let established = match connector.connect(endpoint).await {
         Ok(established) => established,
@@ -503,7 +516,7 @@ mod tests {
         }
 
         let mut client = TcpStream::connect(free).await.unwrap();
-        client.write_all(b"K1ABC\r\nsecret$vhf0$W1AW\r\n").await.unwrap();
+        client.write_all(b"K1ABC\r\nsecret$7$W1AW\r\n").await.unwrap();
         let (endpoint, mut far) =
             tokio::time::timeout(std::time::Duration::from_secs(5), calls.recv())
                 .await
@@ -512,7 +525,7 @@ mod tests {
         assert_eq!(
             endpoint,
             Endpoint::Ax25 {
-                port: Some("vhf0".to_owned()),
+                port: Some("hf0".to_owned()),
                 dst: id("W1AW"),
                 via: Vec::new(),
                 src: id("K1ABC"),
@@ -708,13 +721,17 @@ mod tests {
     fn a_pat_login_names_the_port_and_the_station_and_port_zero_is_netrom() {
         assert_eq!(
             login_mode("CMSTelnet$2$w1aw"),
-            Ok(Mode::Pat { port: Some("2".into()), remote: station::Id::parse("W1AW").unwrap() })
+            Ok(Mode::Pat { port: port::Num::new(2), remote: station::Id::parse("W1AW").unwrap() })
         );
         assert_eq!(
             login_mode("CMSTelnet$0$W1AW"),
             Ok(Mode::Pat { port: None, remote: station::Id::parse("W1AW").unwrap() })
         );
-        assert_eq!(login_mode("pass$3$W1AW$extra"), Err(NotACallsign("W1AW$extra".into())));
+        assert_eq!(
+            login_mode("pass$3$W1AW$extra"),
+            Err(Refusal::NotACallsign("W1AW$extra".into()))
+        );
+        assert_eq!(login_mode("pass$vhf0$W1AW"), Err(Refusal::NotAPort("vhf0".into())));
     }
 
     // ── Incoming FBB protocol tests ─────────────────────────────────

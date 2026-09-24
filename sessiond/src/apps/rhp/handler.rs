@@ -11,7 +11,7 @@ use tokio_stream::{StreamExt, StreamMap};
 use crate::core::sessions::SessionEvent;
 use std::sync::Arc;
 
-use crate::core::transport::{Connector, Endpoint, spawn_event_shim};
+use crate::core::transport::{Connector, endpoint_for, spawn_event_shim};
 use crate::types::{port, station};
 
 use super::session::RhpConnection;
@@ -114,28 +114,6 @@ async fn process_ws_message(
     vec![response]
 }
 
-fn endpoint_for(
-    port: u32,
-    local: &station::Id,
-    remote: &station::Id,
-    connector: &dyn Connector,
-) -> Result<Endpoint, String> {
-    let Some(num) = u16::try_from(port).ok().and_then(port::Num::new) else {
-        return Ok(Endpoint::Netrom { dst: remote.clone(), user: local.clone() });
-    };
-    let name = connector
-        .ports()
-        .get(&num)
-        .map(|offered| offered.name.clone())
-        .ok_or_else(|| format!("no port {port}"))?;
-    Ok(Endpoint::Ax25 {
-        port: Some(name),
-        dst: remote.clone(),
-        via: Vec::new(),
-        src: local.clone(),
-    })
-}
-
 struct Opening {
     id: u32,
     port: u32,
@@ -164,9 +142,10 @@ async fn open(
             &format!("{local} to {remote} is already open"),
         );
     }
-    let endpoint = match endpoint_for(port, &local, &remote, connector) {
+    let port = u16::try_from(port).ok().and_then(port::Num::new);
+    let endpoint = match endpoint_for(connector, port, &local, &remote) {
         Ok(endpoint) => endpoint,
-        Err(what) => return bad(what),
+        Err(what) => return bad(what.to_string()),
     };
     match connector.connect(endpoint).await {
         Ok(established) => {

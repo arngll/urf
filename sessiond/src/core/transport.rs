@@ -276,6 +276,32 @@ pub(crate) fn named(ports: &BTreeMap<port::Num, Port>, num: port::Num) -> Option
     ports.get(&num).map(|port| port.name.as_str())
 }
 
+/// The engine offers no port by the number a caller named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("no port {0}")]
+pub(crate) struct NoSuchPort(pub port::Num);
+
+/// Where a call placed by port number goes: over NET/ROM when the
+/// caller named no port, over AX.25 on the engine port of that number
+/// otherwise.
+pub(crate) fn endpoint_for(
+    connector: &dyn Connector,
+    port: Option<port::Num>,
+    local: &station::Id,
+    remote: &station::Id,
+) -> Result<Endpoint, NoSuchPort> {
+    let Some(num) = port else {
+        return Ok(Endpoint::Netrom { dst: remote.clone(), user: local.clone() });
+    };
+    let name = named(&connector.ports(), num).ok_or(NoSuchPort(num))?.to_owned();
+    Ok(Endpoint::Ax25 {
+        port: Some(name),
+        dst: remote.clone(),
+        via: Vec::new(),
+        src: local.clone(),
+    })
+}
+
 /// The null backend: no engine attached.
 ///
 /// Every connect and transmit fails with
