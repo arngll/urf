@@ -2677,6 +2677,7 @@ dependencies = [
  "anyhow",
  "jiff",
  "log",
+ "rand 0.8.5",
  "rpassword",
  "russh",
  "tempfile",

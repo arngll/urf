@@ -11,6 +11,7 @@ uaprsd = { path = "../../uaprsd" }
 anyhow = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
+rand = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 rpassword = "7.5.4"

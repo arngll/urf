@@ -5,6 +5,8 @@
 pub mod local;
 pub mod store;
 
+use rand::{CryptoRng, RngCore};
+
 use crate::types::station;
 
 pub use local::{Argon2Hash, Credentials, Local};
@@ -34,10 +36,11 @@ pub enum Role {
 
 pub fn add_sysop(
     store: &store::Handle,
+    rng: &mut (impl CryptoRng + RngCore),
     operator: &station::Callsign,
     password: &str,
 ) -> Result<(), Error> {
-    let credentials = Credentials::new(&mut rand::thread_rng(), operator, password)?;
+    let credentials = Credentials::new(rng, operator, password)?;
     store.update(operator, move |record| record.set(credentials))?;
     store.grant(operator, Role::Sysop)?;
     Ok(())

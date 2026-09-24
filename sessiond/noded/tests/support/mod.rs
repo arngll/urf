@@ -152,5 +152,6 @@ pub fn add_sysop(data_dir: &Path, call: &str, password: &str) {
     std::fs::create_dir_all(data_dir).expect("the data directory");
     let store = usrv::identity::store::Handle::open(&data_dir.join("identity.db"))
         .expect("open the identity database");
-    usrv::identity::add_sysop(&store, &operator, password).expect("write the row");
+    usrv::identity::add_sysop(&store, &mut rand::thread_rng(), &operator, password)
+        .expect("write the row");
 }

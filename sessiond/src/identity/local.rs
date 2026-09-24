@@ -256,7 +256,8 @@ mod tests {
     #[tokio::test]
     async fn the_sysop_a_station_is_set_up_with_can_prove_it_at_the_node() {
         let store = store::Handle::in_memory();
-        crate::identity::add_sysop(&store, &who("kz2x"), "hunter2").unwrap();
+        crate::identity::add_sysop(&store, &mut StdRng::seed_from_u64(5), &who("kz2x"), "hunter2")
+            .unwrap();
 
         let node = Local::new(store.clone());
         assert!(node.is_sysop(&who("KZ2X")).unwrap());
@@ -265,12 +266,16 @@ mod tests {
             Verified::Authenticated { sysop: true }
         );
         assert!(node.has_password(&who("KZ2X")).unwrap());
-        assert!(
-            node.srp_challenge(&who("KZ2X")).unwrap().is_some(),
+        assert_eq!(
+            node.srp_challenge(&who("KZ2X")).unwrap().map(|challenge| challenge.salt),
+            Some(vec![
+                217, 224, 236, 133, 97, 13, 92, 116, 168, 135, 209, 212, 251, 141, 40, 167, 58, 71,
+                95, 64, 25, 38, 134, 191, 235, 87, 24, 134, 18, 188, 146, 93
+            ]),
             "PASSWORD at the node proves by SRP, so the row needs a verifier (usrv-pvl)"
         );
         assert!(matches!(
-            crate::identity::add_sysop(&store, &who("KZ2X"), ""),
+            crate::identity::add_sysop(&store, &mut StdRng::seed_from_u64(5), &who("KZ2X"), ""),
             Err(Error::EmptyPassword)
         ));
     }

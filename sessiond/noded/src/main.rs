@@ -610,7 +610,7 @@ fn add_sysop(
     let path = usrv::store::db_path(sc, "identity.db")?;
     let password = ask_password(&format!("password for {operator}: "))?;
     let store = usrv::identity::store::Handle::open(&path)?;
-    usrv::identity::add_sysop(&store, operator, &password)?;
+    usrv::identity::add_sysop(&store, &mut rand::thread_rng(), operator, &password)?;
     eprintln!("{operator} holds the sysop role in {}", path.display());
     eprintln!("PASSWORD at the node prompt proves it.");
     Ok(())
