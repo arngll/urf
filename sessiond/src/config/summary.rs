@@ -165,15 +165,7 @@ fn bindings(tcp: &[TcpBinding]) -> String {
 }
 
 fn addresses(address: &[Address]) -> String {
-    address
-        .iter()
-        .map(|a| match a {
-            Address::Tcp(b) => b.addr.to_string(),
-            Address::Ax25 { id, .. } => id.to_string(),
-            Address::Netrom { alias, quality } => format!("{alias} (quality {quality})"),
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+    address.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
 }
 
 fn partner(p: &ForwardRemoteConfig) -> String {

@@ -155,6 +155,16 @@ pub enum Address {
     },
 }
 
+impl std::fmt::Display for Address {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Tcp(binding) => write!(f, "{}", binding.addr),
+            Self::Ax25 { id, .. } => write!(f, "{id}"),
+            Self::Netrom { alias, quality } => write!(f, "{alias} (quality {quality})"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Ports {
     #[default]

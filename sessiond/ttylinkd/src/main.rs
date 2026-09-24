@@ -70,7 +70,7 @@ async fn run(config: Arc<Config>) -> anyhow::Result<()> {
         Attached::attach(&config.daemon, Listeners::at(&config.talk.addresses), monitor, datagrams);
     attached.listen(Arc::new(Talk { config: Arc::clone(&config), operators: operators.clone() }));
     for address in &config.talk.addresses {
-        log::info!("ttylinkd answers at {address:?} through {}", config.daemon);
+        log::info!("ttylinkd answers at {address} through {}", config.daemon);
     }
 
     operator_terminals(listener, operators, identity, config).await
