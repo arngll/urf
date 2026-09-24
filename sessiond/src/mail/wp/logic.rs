@@ -366,12 +366,7 @@ mod tests {
             ts(1_705_276_800 + 100),
         )
         .unwrap();
-        assert!(body.contains("N7LEM/U"));
-        assert!(body.contains("@ W1AW"));
-        assert!(body.contains("zip 06111"));
-        assert!(body.contains("Hiram"));
-        assert!(body.contains("Newington"));
-        assert!(body.ends_with("\r\n"));
+        assert_eq!(body, "On 240115 N7LEM/U @ W1AW zip 06111 Hiram Newington\r\n");
     }
 
     #[test]

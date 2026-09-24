@@ -265,24 +265,6 @@ mod tests {
     }
 
     #[test]
-    fn encode_uses_crlf_line_endings() {
-        let encoded = em("CRLF", message::Type::Personal, b"test").encode();
-        let text = String::from_utf8_lossy(&encoded);
-
-        // Every header line should end with \r\n
-        assert!(text.contains("MID: CRLF\r\n"));
-        assert!(text.contains("Type: Private\r\n"));
-        // The blank line separator should be \r\n
-        assert!(text.contains("\r\n\r\n"));
-        // Should NOT contain bare \n (that is not preceded by \r)
-        for (i, b) in encoded.iter().enumerate() {
-            if *b == b'\n' && i > 0 {
-                assert_eq!(encoded[i - 1], b'\r', "bare LF found in header at byte offset {i}");
-            }
-        }
-    }
-
-    #[test]
     fn encode_writes_the_wire_format() {
         let mut em = em("CT", message::Type::Personal, b"body");
         em.files = vec![file("doc.txt", b"ABCDE")];

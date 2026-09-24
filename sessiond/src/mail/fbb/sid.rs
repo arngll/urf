@@ -361,7 +361,6 @@ mod tests {
             ..Default::default()
         };
         let sid = generate_sid("1.0", flags);
-        assert!(sid.contains('D'));
         assert_eq!(sid, "[noded-1.0-FHBD$]");
     }
 
