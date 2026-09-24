@@ -11,10 +11,10 @@
 //! connections and sending unnumbered data.  Per-connection byte
 //! flow uses [`crate::protocol::transport::Circuit`].
 //!
-//! [`Unattached`] is the stand-in until the gRPC client to ukza
-//! exists: every operation fails with [`EngineError::NoBackend`]
-//! and no ports are offered.  Services that render protocol state
-//! show it as absent — never as fabricated zeros.
+//! [`Unattached`] is the connector when the operator names no engine:
+//! every operation fails with [`EngineError::NoBackend`] and no ports
+//! are offered.  Services that render protocol state show it as
+//! absent — never as fabricated zeros.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
