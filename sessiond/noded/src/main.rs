@@ -167,6 +167,7 @@ fn wire(sc: &'static station::Config, cancel: &CancellationToken) -> anyhow::Res
         my_id.operator(),
         my_alias.as_ref(),
         &sc.station.locator,
+        jiff::Timestamp::now(),
     ) {
         log::warn!("recording our own station: {e}");
     }

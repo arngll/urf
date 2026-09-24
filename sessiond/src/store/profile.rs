@@ -214,8 +214,9 @@ pub fn seed_station(
     operator: &station::Callsign,
     alias: Option<&netrom::Alias>,
     locator: &str,
+    now: Timestamp,
 ) -> Result<(), StoreError> {
-    let mut profile = profiles.get_or_create(operator, Timestamp::now())?;
+    let mut profile = profiles.get_or_create(operator, now)?;
     if profile.name.is_empty()
         && let Some(alias) = alias
     {
@@ -249,6 +250,30 @@ mod tests {
         let store = open_memory();
         assert_eq!(store.profile_count().unwrap(), 0);
         assert!(store.get(&who("N0CALL")).unwrap().is_none());
+    }
+
+    #[test]
+    fn seeding_the_station_fills_only_what_the_operator_left_empty() {
+        let store = open_memory();
+        let alias = crate::types::netrom::Alias::parse("LEMHUB").unwrap();
+        seed_station(&store, &who("N7LEM"), Some(&alias), "CN85", now()).unwrap();
+        let seeded = store.get(&who("N7LEM")).unwrap().unwrap();
+        assert_eq!(seeded.created, now());
+        assert_eq!(
+            (seeded.name.as_str(), seeded.homebbs.as_str(), seeded.qth.as_str()),
+            ("LEMHUB", "N7LEM", "CN85")
+        );
+
+        let mut edited = seeded;
+        edited.name = "Hiram".to_owned();
+        edited.qth = String::new();
+        store.put(edited).unwrap();
+        seed_station(&store, &who("N7LEM"), None, "CN87", now()).unwrap();
+        let seeded = store.get(&who("N7LEM")).unwrap().unwrap();
+        assert_eq!(
+            (seeded.name.as_str(), seeded.homebbs.as_str(), seeded.qth.as_str()),
+            ("Hiram", "N7LEM", "CN87")
+        );
     }
 
     #[test]
