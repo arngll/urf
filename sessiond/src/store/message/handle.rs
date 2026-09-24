@@ -209,7 +209,7 @@ impl Handle {
     }
 
     /// Mark a message as delivered (NTS confirmed delivery).
-    pub fn mark_delivered(&self, id: message::Id) -> Result<(), StoreError> {
+    pub(crate) fn mark_delivered(&self, id: message::Id) -> Result<(), StoreError> {
         self.db.call(move |conn| {
             conn.execute(
                 "UPDATE message_headers SET delivered = 1 WHERE id = ?1 AND killed = 0",
@@ -220,7 +220,7 @@ impl Handle {
     }
 
     /// Reverse a kill, restoring the message to its prior state.
-    pub fn unkill_message(&self, id: message::Id) -> Result<(), StoreError> {
+    pub(crate) fn unkill_message(&self, id: message::Id) -> Result<(), StoreError> {
         self.db.call(move |conn| do_unkill(conn, id))
     }
 
@@ -233,7 +233,7 @@ impl Handle {
     /// Override the next message ID counter.
     ///
     /// Rejects values that would collide with existing IDs.
-    pub fn set_next_id(&self, id: message::Id) -> Result<(), StoreError> {
+    pub(crate) fn set_next_id(&self, id: message::Id) -> Result<(), StoreError> {
         self.db.call(move |conn| do_set_next_id(conn, id))
     }
 
@@ -353,7 +353,7 @@ impl Handle {
     }
 
     /// Return the next message ID that will be assigned.
-    pub fn next_id(&self) -> Result<message::Id, StoreError> {
+    pub(crate) fn next_id(&self) -> Result<message::Id, StoreError> {
         self.db.call(do_next_id)
     }
 
