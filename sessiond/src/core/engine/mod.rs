@@ -249,9 +249,7 @@ impl Listeners {
             .map(|ssh| {
                 let host_key = match &ssh.host_key {
                     Some(path) => Some(absolute(path)),
-                    None if config.storage.sqlite_data_dir == std::path::Path::new(":memory:") => {
-                        None
-                    }
+                    None if config.storage.in_memory() => None,
                     None => Some(absolute(&config.storage.sqlite_data_dir.join("ssh_host_key"))),
                 };
                 ssh.tcp

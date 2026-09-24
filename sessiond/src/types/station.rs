@@ -598,6 +598,14 @@ mod config_tests {
     use super::*;
 
     #[test]
+    fn storage_is_in_memory_only_when_it_says_so() {
+        let mut storage = config::StorageConfig::default();
+        assert!(!storage.in_memory());
+        storage.sqlite_data_dir = ":memory:".into();
+        assert!(storage.in_memory());
+    }
+
+    #[test]
     fn a_new_station_config_has_sensible_values() {
         let sc = Config::new(StationConfig::new(Id::parse("N7LEM").unwrap()));
         assert_eq!(sc.station.id.to_string(), "N7LEM");
