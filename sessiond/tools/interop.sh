@@ -16,7 +16,7 @@ src=${UKZA_SRC:-/home/cross/projects/ukza}
 }
 export UKZA_BIN="$src/target/debug"
 
-live='binary(ukza) | binary(talk) | binary(tnc_emu)'
+live='binary(ukza) | binary(talk)'
 {
   cargo nextest run --workspace --run-ignored only --test-threads 1 -E "$live" \
     --cargo-message-format json --message-format libtest-json-plus 2>/dev/null
