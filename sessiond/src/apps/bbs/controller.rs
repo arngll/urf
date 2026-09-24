@@ -21,33 +21,14 @@ use jiff::Timestamp;
 ///
 /// A message goes to the store through the forward task, so either the
 /// store refused it or the task is gone.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub(crate) enum SendError {
     /// The store could not hold it.
-    Store(StoreError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
     /// The forward task is unreachable, so nothing was stored.
-    Forward(ForwardError),
-}
-
-impl std::fmt::Display for SendError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Store(e) => e.fmt(f),
-            Self::Forward(e) => e.fmt(f),
-        }
-    }
-}
-
-impl From<StoreError> for SendError {
-    fn from(e: StoreError) -> Self {
-        Self::Store(e)
-    }
-}
-
-impl From<ForwardError> for SendError {
-    fn from(e: ForwardError) -> Self {
-        Self::Forward(e)
-    }
+    #[error(transparent)]
+    Forward(#[from] ForwardError),
 }
 
 #[derive(Clone)]
