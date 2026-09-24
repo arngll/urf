@@ -170,17 +170,21 @@ impl Operators {
         Self { tx }
     }
 
-    async fn ask<T>(&self, command: impl FnOnce(oneshot::Sender<T>) -> Command, gone: T) -> T {
+    /// The task's answer, or nothing when the task is gone.
+    async fn ask<T>(&self, command: impl FnOnce(oneshot::Sender<T>) -> Command) -> Option<T> {
         let (reply, answer) = oneshot::channel();
-        if self.tx.send(command(reply)).await.is_err() {
-            return gone;
-        }
-        answer.await.unwrap_or(gone)
+        self.tx.send(command(reply)).await.ok()?;
+        answer.await.ok()
     }
 
-    /// An operator attached a terminal; the name it is known by.
-    pub async fn attach(&self, who: station::Callsign, to_terminal: mpsc::Sender<Bytes>) -> Id {
-        self.ask(|reply| Command::Attach { who, to_terminal, reply }, Id(u64::MAX)).await
+    /// An operator attached a terminal; the name it is known by, or
+    /// nothing when there is no task left to hold it.
+    pub async fn attach(
+        &self,
+        who: station::Callsign,
+        to_terminal: mpsc::Sender<Bytes>,
+    ) -> Option<Id> {
+        self.ask(|reply| Command::Attach { who, to_terminal, reply }).await
     }
 
     /// An operator's terminal went away.
@@ -190,11 +194,13 @@ impl Operators {
 
     /// How many terminals are attached.
     pub async fn attached(&self) -> usize {
-        self.ask(|reply| Command::Attached { reply }, 0).await
+        self.ask(|reply| Command::Attached { reply }).await.unwrap_or(0)
     }
 
     pub async fn answer(&self, to_caller: Sender) -> Result<Answered, Unanswered> {
-        self.ask(|reply| Command::Answer { to_caller, reply }, Err(Unanswered::Away)).await
+        self.ask(|reply| Command::Answer { to_caller, reply })
+            .await
+            .unwrap_or(Err(Unanswered::Away))
     }
 
     /// Where what this operator just typed should go, if anywhere.
@@ -202,7 +208,7 @@ impl Operators {
     /// Nowhere when no call is up: what an operator types to an
     /// empty room is theirs.
     pub async fn typed(&self, id: Id) -> Option<Sender> {
-        self.ask(|reply| Command::Typed { id, reply }, None).await
+        self.ask(|reply| Command::Typed { id, reply }).await.flatten()
     }
 
     /// A conversation ended; the operator is idle again.
@@ -301,10 +307,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn with_the_task_gone_nothing_is_attached_or_answered() {
+        let (tx, rx) = mpsc::channel(1);
+        drop(rx);
+        let operators = Operators { tx };
+        assert_eq!(operators.attach(who("KZ2X"), terminal()).await, None);
+        assert_eq!(operators.attached().await, 0);
+        assert_eq!(operators.answer(caller()).await.unwrap_err(), Unanswered::Away);
+        assert!(operators.typed(Id(1)).await.is_none());
+    }
+
+    #[tokio::test]
     async fn the_task_answers_for_the_terminals_it_keeps() {
         let operators = Operators::spawn(NonZeroUsize::MIN);
         assert_eq!(operators.attached().await, 0);
-        let id = operators.attach(who("KZ2X"), terminal()).await;
+        let id = operators.attach(who("KZ2X"), terminal()).await.expect("the task is running");
         assert_eq!(operators.attached().await, 1);
         let answered = operators.answer(caller()).await.expect("idle");
         assert_eq!((answered.id, answered.who.as_str()), (id, "KZ2X"));

@@ -105,7 +105,11 @@ async fn operator_terminals(
                 }
             };
             let (to_terminal, mut out) = mpsc::channel::<Bytes>(QUEUE);
-            let id = operators.attach(who.clone(), to_terminal).await;
+            let Some(id) = operators.attach(who.clone(), to_terminal).await else {
+                log::error!("operator {who} from {from}: no operators task to hold the terminal");
+                let _ = write.write_all(b"ttylinkd: the station is shutting down.\r\n").await;
+                return;
+            };
             log::info!("operator {who} ({id}) attached a terminal from {from}");
             let _ = write
                 .write_all(format!("ttylinkd: {who}, waiting for a call.\r\n").as_bytes())
