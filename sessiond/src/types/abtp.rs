@@ -68,6 +68,18 @@ impl<'de> Deserialize<'de> for Password {
 mod tests {
     use super::*;
 
+    proptest::proptest! {
+        #[test]
+        fn password_serde_agrees_with_construction(text in ".{0,80}") {
+            let decoded = serde_json::from_value::<Password>(serde_json::json!(&text)).map_err(|e| e.to_string());
+            let expected = Password::new(&text).map_err(|e| e.to_string());
+            proptest::prop_assert_eq!(&decoded, &expected);
+            if let Ok(password) = decoded {
+                proptest::prop_assert_eq!(serde_json::to_value(password).unwrap(), serde_json::json!(text));
+            }
+        }
+    }
+
     #[test]
     fn neither_a_key_nor_a_password_is_printed() {
         assert_eq!(format!("{:?}", Key::from([7u8; 32])), "Key(..)");

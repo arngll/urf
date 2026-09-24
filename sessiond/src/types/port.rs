@@ -188,6 +188,18 @@ pub enum NumError {
 mod tests {
     use super::*;
 
+    proptest::proptest! {
+        #[test]
+        fn serde_agrees_with_port_number_conversion(n in proptest::prelude::any::<u16>()) {
+            let decoded = serde_json::from_value::<Num>(serde_json::json!(n)).map_err(|e| e.to_string());
+            let expected = Num::try_from(n).map_err(|e| e.to_string());
+            proptest::prop_assert_eq!(&decoded, &expected);
+            if let Ok(port) = decoded {
+                proptest::prop_assert_eq!(serde_json::to_value(port).unwrap(), serde_json::json!(n));
+            }
+        }
+    }
+
     #[test]
     fn new_valid_range() {
         for n in 1..=65535u16 {

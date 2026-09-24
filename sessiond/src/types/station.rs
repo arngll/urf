@@ -286,6 +286,18 @@ impl<'de> serde::Deserialize<'de> for Id {
 mod tests {
     use super::*;
 
+    proptest::proptest! {
+        #[test]
+        fn station_serde_agrees_with_parsing(text in "[a-zA-Z0-9 -]{0,10}") {
+            let decoded = serde_json::from_value::<Id>(serde_json::json!(&text)).map_err(|e| e.to_string());
+            let expected = Id::parse(&text).map_err(|e| e.to_string());
+            proptest::prop_assert_eq!(&decoded, &expected);
+            if let Ok(station) = decoded {
+                proptest::prop_assert_eq!(serde_json::to_value(&station).unwrap(), serde_json::json!(station.to_string()));
+            }
+        }
+    }
+
     #[test]
     fn a_callsign_fills_the_column_it_is_written_in() {
         assert_eq!(format!("{:<10}|", Callsign::new("N7LEM").unwrap()), "N7LEM     |");
