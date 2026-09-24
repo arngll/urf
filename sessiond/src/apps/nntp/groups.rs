@@ -18,13 +18,13 @@ pub(crate) struct GroupInfo {
     pub high: message::Id,
 }
 
-/// Convert a BBS bulletin category to an NNTP newsgroup name.
-///
-/// `"WX"` → `"bbs.wx"`
 pub(crate) fn is_article(hdr: &message::Header) -> bool {
     hdr.msg_type == message::Type::Bulletin && !hdr.killed
 }
 
+/// Convert a BBS bulletin category to an NNTP newsgroup name.
+///
+/// `"WX"` → `"bbs.wx"`
 pub(crate) fn category_to_group(category: &str) -> String {
     format!("bbs.{}", category.to_ascii_lowercase())
 }
