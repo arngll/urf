@@ -26,8 +26,9 @@ use std::fmt::Write as _;
 
 use winnow::Parser;
 use winnow::binary::{be_u8, le_u16};
+use winnow::combinator::separated;
 use winnow::error::ContextError;
-use winnow::token::take;
+use winnow::token::{take, take_till};
 
 /// Size of the wire header (8 bytes) plus 16-byte MD5 placeholder.
 const WIRE_HEADER_SIZE: usize = 24;
@@ -222,43 +223,40 @@ pub(crate) fn encode_info(fields: &InfoFields) -> Block {
     Block { block_type: BlockType::Info, payload: payload.into_bytes() }
 }
 
+/// The CR-ended lines of a payload.
+fn crlines<'a>(input: &mut &'a str) -> winnow::ModalResult<Vec<&'a str>> {
+    separated(0.., take_till(0.., '\r'), '\r').parse_next(input)
+}
+
+/// The TAG=VALUE records of an INFO or START payload, one to a
+/// CR-ended line; a line without `=` says nothing and is passed over.
+fn records(payload: &[u8]) -> Result<Vec<(&str, &str)>, BlockError> {
+    let text = std::str::from_utf8(payload).map_err(|_| BlockError::InvalidText)?;
+    let lines = crlines.parse(text).map_err(|_| BlockError::InvalidText)?;
+    Ok(lines.into_iter().filter_map(|line| line.trim().split_once('=')).collect())
+}
+
+/// The value of `tag`, parsed as its field is.
+fn field<T: std::str::FromStr>(tag: &'static str, value: &str) -> Result<T, BlockError> {
+    value.parse().map_err(|_| BlockError::InvalidField(tag))
+}
+
 /// Parse an INFO block payload into metadata fields.
 pub(crate) fn decode_info(payload: &[u8]) -> Result<InfoFields, BlockError> {
-    let text = std::str::from_utf8(payload).map_err(|_| BlockError::InvalidText)?;
     let mut filename = None;
     let mut file_size = None;
     let mut file_md5 = None;
     let mut file_date = None;
     let mut protocol_version = None;
 
-    for line in text.split('\r') {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some((tag, value)) = line.split_once('=') {
-            match tag {
-                "FILENAME" => filename = Some(value.to_string()),
-                "FILESIZE" => {
-                    file_size = Some(
-                        value.parse::<u32>().map_err(|_| BlockError::InvalidField("FILESIZE"))?,
-                    );
-                }
-                "FILEMD5" => {
-                    file_md5 =
-                        Some(value.parse().map_err(|_| BlockError::InvalidField("FILEMD5"))?);
-                }
-                "FILEDATE" => {
-                    file_date = Some(
-                        value.parse::<u64>().map_err(|_| BlockError::InvalidField("FILEDATE"))?,
-                    );
-                }
-                "VERSION" => {
-                    protocol_version =
-                        Some(value.parse::<u8>().map_err(|_| BlockError::InvalidField("VERSION"))?);
-                }
-                _ => {} // Ignore unknown tags for forward compatibility.
-            }
+    for (tag, value) in records(payload)? {
+        match tag {
+            "FILENAME" => filename = Some(value.to_owned()),
+            "FILESIZE" => file_size = Some(field("FILESIZE", value)?),
+            "FILEMD5" => file_md5 = Some(field("FILEMD5", value)?),
+            "FILEDATE" => file_date = Some(field("FILEDATE", value)?),
+            "VERSION" => protocol_version = Some(field("VERSION", value)?),
+            _ => {} // Ignore unknown tags for forward compatibility.
         }
     }
 
@@ -283,27 +281,13 @@ pub(crate) fn encode_start(fields: &StartFields) -> Block {
 
 /// Parse a START block payload into resume parameters.
 pub(crate) fn decode_start(payload: &[u8]) -> Result<StartFields, BlockError> {
-    let text = std::str::from_utf8(payload).map_err(|_| BlockError::InvalidText)?;
     let mut offset = None;
     let mut part_md5 = None;
-
-    for line in text.split('\r') {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some((tag, value)) = line.split_once('=') {
-            match tag {
-                "OFFSET" => {
-                    offset =
-                        Some(value.parse::<u32>().map_err(|_| BlockError::InvalidField("OFFSET"))?);
-                }
-                "PARTMD5" => {
-                    part_md5 =
-                        Some(value.parse().map_err(|_| BlockError::InvalidField("PARTMD5"))?);
-                }
-                _ => {}
-            }
+    for (tag, value) in records(payload)? {
+        match tag {
+            "OFFSET" => offset = Some(field("OFFSET", value)?),
+            "PARTMD5" => part_md5 = Some(field("PARTMD5", value)?),
+            _ => {}
         }
     }
 
