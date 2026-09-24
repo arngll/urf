@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use mail_builder::MessageBuilder;
 
 use crate::mail::Attachment;
-use crate::types::config::{Credentials, Security, SmtpAccount};
+use crate::types::config::{Security, SmtpAccount};
 
 /// SMTP client states.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,7 +51,6 @@ pub(crate) struct OutboundEmail {
 pub(crate) struct Client {
     state: State,
     smtp: SmtpAccount,
-    account: Credentials,
     email: OutboundEmail,
     secured: bool,
     /// The reply being read, across the lines of a multi-line one.
@@ -59,11 +58,10 @@ pub(crate) struct Client {
 }
 
 impl Client {
-    pub(crate) fn new(smtp: SmtpAccount, account: Credentials, email: OutboundEmail) -> Self {
+    pub(crate) fn new(smtp: SmtpAccount, email: OutboundEmail) -> Self {
         Self {
             state: State::WaitGreeting,
             smtp,
-            account,
             email,
             secured: false,
             reply: smtp_proto::response::parser::ResponseReceiver::default(),
@@ -91,45 +89,45 @@ impl Client {
             }
         };
         let starttls_next = self.smtp.security == Security::StartTls && !self.secured;
-        match (self.state.clone(), code) {
-            (State::WaitGreeting, 220) => self.advance(State::WaitEhlo, vec![self.ehlo()]),
-            (State::WaitStartTls, 220) => {
+        match (self.state.clone(), code, self.smtp.login.clone()) {
+            (State::WaitGreeting, 220, _) => self.advance(State::WaitEhlo, vec![self.ehlo()]),
+            (State::WaitStartTls, 220, _) => {
                 self.secured = true;
                 self.advance(State::WaitEhlo, vec![Action::StartTls, self.ehlo()])
             }
-            (State::WaitEhlo, 250) if starttls_next => {
+            (State::WaitEhlo, 250, _) if starttls_next => {
                 self.advance(State::WaitStartTls, vec![Action::Send("STARTTLS\r\n".into())])
             }
-            (State::WaitEhlo, 250) if self.smtp.auth_needed => {
+            (State::WaitEhlo, 250, Some(_)) => {
                 self.advance(State::WaitAuthUser, vec![Action::Send("AUTH LOGIN\r\n".into())])
             }
-            (State::WaitEhlo, 250) => self.send_mail_from(),
-            (State::WaitAuthUser, 334) => {
-                let user = base64(&self.account.name);
+            (State::WaitEhlo, 250, None) => self.send_mail_from(),
+            (State::WaitAuthUser, 334, Some(login)) => {
+                let user = base64(&login.name);
                 self.advance(State::WaitAuthPass, vec![Action::Send(format!("{user}\r\n"))])
             }
-            (State::WaitAuthPass, 334) => {
-                let pass = base64(&self.account.password);
+            (State::WaitAuthPass, 334, Some(login)) => {
+                let pass = base64(&login.password);
                 self.advance(State::WaitMailFrom, vec![Action::Send(format!("{pass}\r\n"))])
             }
-            (State::WaitAuthPass | State::WaitMailFrom, 235) => self.send_mail_from(),
-            (State::WaitMailFrom, 250) => {
+            (State::WaitAuthPass | State::WaitMailFrom, 235, _) => self.send_mail_from(),
+            (State::WaitMailFrom, 250, _) => {
                 let to = &self.email.to;
                 let rcpt = format!("RCPT TO:<{to}>\r\n");
                 self.advance(State::WaitRcptTo, vec![Action::Send(rcpt)])
             }
-            (State::WaitRcptTo, 250) => {
+            (State::WaitRcptTo, 250, _) => {
                 self.advance(State::WaitData, vec![Action::Send("DATA\r\n".into())])
             }
-            (State::WaitData, 354) => {
+            (State::WaitData, 354, _) => {
                 let stuffed = self.build_message_body();
                 self.advance(State::WaitBodyAck, vec![Action::Send(stuffed)])
             }
-            (State::WaitBodyAck, 250) => {
+            (State::WaitBodyAck, 250, _) => {
                 self.advance(State::Done, vec![Action::Send("QUIT\r\n".into()), Action::Close])
             }
-            (State::Done | State::Error(_), _) => Vec::new(),
-            (state, _) => {
+            (State::Done | State::Error(_), _, _) => Vec::new(),
+            (state, _, _) => {
                 let what = match state {
                     State::WaitGreeting => "Bad greeting",
                     State::WaitStartTls => "STARTTLS refused",
@@ -191,19 +189,16 @@ fn base64(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::config::Credentials;
 
     fn make_smtp() -> SmtpAccount {
         SmtpAccount {
             host: "mail.example.com".into(),
             port: 587,
             security: Security::None,
-            auth_needed: true,
+            login: Some(Credentials { name: "user@example.com".into(), password: "secret".into() }),
             ehlo_name: Some("noded.local".into()),
         }
-    }
-
-    fn make_account() -> Credentials {
-        Credentials { name: "user@example.com".into(), password: "secret".into() }
     }
 
     fn make_email() -> OutboundEmail {
@@ -237,7 +232,7 @@ mod tests {
 
     #[test]
     fn a_plain_message_is_sent_with_its_id_date_addresses_subject_and_body() {
-        let mut c = Client::new(make_smtp(), make_account(), make_email());
+        let mut c = Client::new(make_smtp(), make_email());
         assert_eq!(
             data_sent(&mut c),
             "Message-ID: <42.1700000000@noded.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHello\r\n.\r\n"
@@ -245,14 +240,14 @@ mod tests {
     }
 
     fn make_client() -> Client {
-        Client::new(make_smtp(), make_account(), make_email())
+        Client::new(make_smtp(), make_email())
     }
 
     #[test]
     fn with_starttls_the_ehlo_is_followed_by_starttls_and_a_second_ehlo() {
         let mut smtp = make_smtp();
         smtp.security = Security::StartTls;
-        let mut c = Client::new(smtp, make_account(), make_email());
+        let mut c = Client::new(smtp, make_email());
         c.process_line("220 mail.example.com ESMTP");
         assert_eq!(c.process_line("250-mail.example.com"), vec![]);
         assert_eq!(c.process_line("250 STARTTLS"), vec![Action::Send("STARTTLS\r\n".into())]);
@@ -270,7 +265,7 @@ mod tests {
     fn a_refused_starttls_ends_the_session_in_the_clear() {
         let mut smtp = make_smtp();
         smtp.security = Security::StartTls;
-        let mut c = Client::new(smtp, make_account(), make_email());
+        let mut c = Client::new(smtp, make_email());
         c.process_line("220 mail.example.com ESMTP");
         c.process_line("250 mail.example.com");
         assert_eq!(c.process_line("454 TLS not available"), vec![Action::Close]);
@@ -316,8 +311,8 @@ mod tests {
     #[test]
     fn no_auth_flow() {
         let mut smtp = make_smtp();
-        smtp.auth_needed = false;
-        let mut c = Client::new(smtp, make_account(), make_email());
+        smtp.login = None;
+        let mut c = Client::new(smtp, make_email());
         c.process_line("220 OK");
         assert_eq!(
             c.process_line("250 OK"),
@@ -370,11 +365,8 @@ mod tests {
 
     #[test]
     fn dot_stuffing() {
-        let mut c = Client::new(
-            make_smtp(),
-            make_account(),
-            email("dots", ".leading dot\nnormal line", Vec::new()),
-        );
+        let mut c =
+            Client::new(make_smtp(), email("dots", ".leading dot\nnormal line", Vec::new()));
         c.process_line("220 OK");
         c.process_line("250 OK");
         c.process_line("334 user");
@@ -394,7 +386,6 @@ mod tests {
     fn an_attachment_is_sent_as_a_named_mime_part_the_receiver_can_decode() {
         let mut c = Client::new(
             make_smtp(),
-            make_account(),
             email(
                 "att",
                 "see attached",
@@ -438,7 +429,7 @@ mod tests {
     fn default_ehlo_name() {
         let mut smtp = make_smtp();
         smtp.ehlo_name = None;
-        let mut c = Client::new(smtp, make_account(), make_email());
+        let mut c = Client::new(smtp, make_email());
         assert_eq!(c.process_line("220 OK"), vec![Action::Send("EHLO noded\r\n".into())]);
     }
 

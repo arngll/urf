@@ -272,6 +272,7 @@ isp {
     smtp_port 587
     pop3_host "pop.example.net"
     pop3_port 995
+    account_name "n7lem"
 }
 "#,
         );

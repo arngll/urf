@@ -529,9 +529,9 @@ the call ends the caller is at the node.
 | `isp.pop3_host` | string | none | The POP3 server; without it no mail is fetched. |
 | `isp.pop3_port` | integer | `110` | Its port. |
 | `isp.pop3_tls` | `"none"`, `"starttls"` or `"tls"` | `"tls"` on port 995, else `"starttls"` | How the POP3 connection is secured. |
-| `isp.account_name` | string | `""` | The account. |
+| `isp.account_name` | string | none | The account; required with `pop3_host`, and with `auth_needed`. |
 | `isp.account_pass` | string | `""` | Its password. |
-| `isp.auth_needed` | bool | `#false` | Authenticate to SMTP. |
+| `isp.auth_needed` | bool | `#false` | Authenticate to SMTP as `account_name`. |
 | `isp.gmail_mode` | bool | `#false` | Address mail the way Gmail expects. |
 | `isp.ehlo_name` | string | `"noded"` | The name sent in EHLO. |
 | `isp.my_domain` | string | `"noded.local"` | The station's mail domain. |

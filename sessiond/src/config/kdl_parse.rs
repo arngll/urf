@@ -1090,6 +1090,16 @@ fn parse_transmit(doc: &KdlDocument, service: &str) -> Result<config::Transmit, 
 }
 
 fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
+    let account = match kdl_str(doc, "account_name")? {
+        None => None,
+        Some(name) => Some(config::Credentials {
+            name,
+            password: kdl_str(doc, "account_pass")?.unwrap_or_default(),
+        }),
+    };
+    let login_for = |what: &str| {
+        account.clone().ok_or_else(|| ConfigError::Missing(format!("isp account_name for {what}")))
+    };
     let smtp = match kdl_str(doc, "smtp_host")? {
         None => None,
         Some(host) => {
@@ -1098,7 +1108,11 @@ fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
                 host,
                 port,
                 security: parse_security(doc, "smtp_tls", port)?,
-                auth_needed: kdl_bool(doc, "auth_needed")?.unwrap_or(false),
+                login: if kdl_bool(doc, "auth_needed")?.unwrap_or(false) {
+                    Some(login_for("auth_needed")?)
+                } else {
+                    None
+                },
                 ehlo_name: kdl_str(doc, "ehlo_name")?,
             })
         }
@@ -1111,6 +1125,7 @@ fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
                 host,
                 port,
                 security: parse_security(doc, "pop3_tls", port)?,
+                login: login_for("pop3_host")?,
             })
         }
     };
@@ -1131,10 +1146,6 @@ fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
     Ok(IspConfig {
         smtp,
         pop3,
-        account: config::Credentials {
-            name: kdl_str(doc, "account_name")?.unwrap_or_default(),
-            password: kdl_str(doc, "account_pass")?.unwrap_or_default(),
-        },
         gmail_mode: kdl_bool(doc, "gmail_mode")?.unwrap_or(false),
         my_domain: kdl_str(doc, "my_domain")?,
         poll_interval,

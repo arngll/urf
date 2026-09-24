@@ -566,7 +566,7 @@ fn the_isp_gateway_is_secured_by_port_unless_told_otherwise() {
     use config::Security;
     let parse = |isp: &str| {
         let doc: KdlDocument = format!(
-            "isp {{\nsmtp_host \"s\"\npop3_host \"p\"\n{isp}\n}}\nstation {{ id \"N7LEM\" }}"
+            "isp {{\nsmtp_host \"s\"\npop3_host \"p\"\naccount_name \"me\"\n{isp}\n}}\nstation {{ id \"N7LEM\" }}"
         )
         .parse()
         .unwrap();
@@ -1298,13 +1298,25 @@ services {
 #[test]
 fn the_isp_is_polled_no_oftener_than_every_thirty_seconds() {
     assert_eq!(
-        value_error("isp { pop3_host \"p\"; poll_interval \"10s\" }"),
+        value_error("isp { pop3_host \"p\"; account_name \"me\"; poll_interval \"10s\" }"),
         "poll_interval = \"10s\": the ISP is polled no oftener than every 30s"
     );
     assert_eq!(
-        accept("isp { pop3_host \"p\"; poll_interval \"30s\" }").isp.unwrap().poll_interval,
+        accept("isp { pop3_host \"p\"; account_name \"me\"; poll_interval \"30s\" }")
+            .isp
+            .unwrap()
+            .poll_interval,
         Duration::from_secs(30)
     );
+}
+
+#[test]
+fn an_isp_login_needs_the_account_it_logs_in_with() {
+    assert_eq!(
+        value_error("isp { smtp_host \"s\"; auth_needed #true }"),
+        "missing isp account_name for auth_needed"
+    );
+    assert_eq!(value_error("isp { pop3_host \"p\" }"), "missing isp account_name for pop3_host");
 }
 
 #[test]
@@ -1317,11 +1329,10 @@ fn an_isp_block_names_an_smtp_or_a_pop3_server() {
                 host: "s".into(),
                 port: 25,
                 security: config::Security::StartTls,
-                auth_needed: false,
+                login: None,
                 ehlo_name: None,
             }),
             pop3: None,
-            account: config::Credentials { name: "me".into(), password: "pw".into() },
             gmail_mode: false,
             my_domain: None,
             poll_interval: Duration::from_secs(300),

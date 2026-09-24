@@ -14,7 +14,7 @@ use winnow::token::{rest, take_till};
 
 use crate::core::services::forward::ForwardHandle;
 use crate::store::StoreError;
-use crate::types::config::{Credentials, IspConfig, Pop3Account, Security, SmtpAccount};
+use crate::types::config::{IspConfig, Pop3Account, Security, SmtpAccount};
 use crate::types::message;
 use crate::types::station;
 use futures_util::StreamExt;
@@ -61,7 +61,7 @@ pub fn start_isp_gateway(
         let interval = config.poll_interval;
         loop {
             if let Some(pop3) = &config.pop3 {
-                match poll_pop3(pop3, &config.account, &tls).await {
+                match poll_pop3(pop3, &tls).await {
                     Ok(emails) => {
                         for email in emails {
                             deliver_inbound(forward.as_ref(), &email, config.gmail_mode).await;
@@ -76,7 +76,7 @@ pub fn start_isp_gateway(
                 enqueue_isp_messages(&messages, &config, &isp_id);
                 let emails = collect_queued_outbound(&messages, &config, &isp_id);
                 for email in &emails {
-                    if let Err(e) = send_smtp(smtp, &config.account, email, &tls).await {
+                    if let Err(e) = send_smtp(smtp, email, &tls).await {
                         log::warn!("ISP SMTP send error for msg {}: {}", email.msg_id, e);
                     } else {
                         confirm_isp_sent(forward.as_ref(), email.msg_id, &isp_id).await;
@@ -175,14 +175,13 @@ async fn start_tls(
 }
 
 /// Poll POP3 server and return received emails.
-async fn poll_pop3(
-    pop3: &Pop3Account,
-    account: &Credentials,
-    tls: &TlsConnector,
-) -> Result<Vec<ReceivedEmail>, Error> {
+async fn poll_pop3(pop3: &Pop3Account, tls: &TlsConnector) -> Result<Vec<ReceivedEmail>, Error> {
     let mut framed = connect("POP3", &pop3.host, pop3.port, pop3.security, tls).await?;
-    let mut client =
-        Pop3Client::new(&account.name, &account.password, pop3.security == Security::StartTls);
+    let mut client = Pop3Client::new(
+        &pop3.login.name,
+        &pop3.login.password,
+        pop3.security == Security::StartTls,
+    );
     let mut emails = Vec::new();
 
     loop {
@@ -440,12 +439,11 @@ async fn confirm_isp_sent(
 /// Send an email via SMTP.
 async fn send_smtp(
     smtp: &SmtpAccount,
-    account: &Credentials,
     outbound: &IspOutbound,
     tls: &TlsConnector,
 ) -> Result<(), Error> {
     let mut framed = connect("SMTP", &smtp.host, smtp.port, smtp.security, tls).await?;
-    let mut client = SmtpClient::new(smtp.clone(), account.clone(), outbound.email.clone());
+    let mut client = SmtpClient::new(smtp.clone(), outbound.email.clone());
 
     loop {
         let line = match framed.next().await {
@@ -569,6 +567,7 @@ pub(crate) fn parse_email_routing(to: &str, gmail_mode: bool) -> EmailRouting {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::config::Credentials;
     use futures_util::SinkExt;
     use tokio::net::TcpListener;
     use tokio_rustls::TlsAcceptor;
@@ -633,7 +632,7 @@ mod tests {
     }
 
     fn pop3(port: u16, security: Security) -> Pop3Account {
-        Pop3Account { host: "127.0.0.1".into(), port, security }
+        Pop3Account { host: "127.0.0.1".into(), port, security, login: account() }
     }
 
     fn account() -> Credentials {
@@ -646,13 +645,10 @@ mod tests {
         script.extend(one_message_after_login());
         let (port, served) = server(script).await;
 
-        let emails = poll_pop3(
-            &pop3(port, Security::Tls),
-            &account(),
-            &crate::apps::tls::testing::trust_anything(),
-        )
-        .await
-        .unwrap();
+        let emails =
+            poll_pop3(&pop3(port, Security::Tls), &crate::apps::tls::testing::trust_anything())
+                .await
+                .unwrap();
 
         assert_eq!(emails.len(), 1);
         assert_eq!(emails[0].subject, "over tls");
@@ -667,7 +663,6 @@ mod tests {
 
         let emails = poll_pop3(
             &pop3(port, Security::StartTls),
-            &account(),
             &crate::apps::tls::testing::trust_anything(),
         )
         .await
@@ -710,7 +705,7 @@ mod tests {
             host: "127.0.0.1".into(),
             port,
             security: Security::StartTls,
-            auth_needed: true,
+            login: Some(account()),
             ehlo_name: None,
         };
         let outbound = IspOutbound {
@@ -726,9 +721,7 @@ mod tests {
             },
         };
 
-        send_smtp(&smtp, &account(), &outbound, &crate::apps::tls::testing::trust_anything())
-            .await
-            .unwrap();
+        send_smtp(&smtp, &outbound, &crate::apps::tls::testing::trust_anything()).await.unwrap();
 
         served.await.unwrap();
     }

@@ -54,8 +54,6 @@ impl Security {
 pub struct IspConfig {
     pub smtp: Option<SmtpAccount>,
     pub pop3: Option<Pop3Account>,
-    /// Account username and password for SMTP/POP3 authentication.
-    pub account: Credentials,
     /// Enable Gmail-specific workarounds.
     pub gmail_mode: bool,
     /// Local domain for email addresses.
@@ -73,8 +71,9 @@ pub struct SmtpAccount {
     /// SMTP server port (typically 25, 465, or 587).
     pub port: u16,
     pub security: Security,
-    /// Whether SMTP AUTH LOGIN is required.
-    pub auth_needed: bool,
+    /// The account AUTH LOGIN names; without one the server is not
+    /// asked to authenticate.
+    pub login: Option<Credentials>,
     /// Hostname to use in EHLO command.
     pub ehlo_name: Option<String>,
 }
@@ -86,6 +85,8 @@ pub struct Pop3Account {
     /// POP3 server port (typically 110 or 995).
     pub port: u16,
     pub security: Security,
+    /// The account the maildrop is opened with.
+    pub login: Credentials,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
