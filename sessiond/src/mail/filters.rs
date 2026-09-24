@@ -13,10 +13,10 @@ use crate::types::station;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Message<'a> {
     pub kind: message::Type,
-    pub from: &'a str,
-    pub to: &'a str,
-    pub at: &'a str,
-    pub bid: &'a str,
+    pub from: &'a message::Sender,
+    pub to: &'a message::Recipient,
+    pub at: Option<&'a message::At>,
+    pub bid: Option<&'a message::Bid>,
     pub subject: &'a str,
     pub body: &'a str,
     pub length: usize,
@@ -28,9 +28,9 @@ impl FbbFilterConfig {
         self.msg_type.is_none_or(|kind| kind == message.kind)
             && named(&self.from, message.from)
             && named(&self.to, message.to)
-            && named(&self.at, message.at)
+            && named(&self.at, message.at.map_or("", message::At::as_str))
             && (self.bid.is_empty()
-                || (!message.bid.is_empty() && wildcard_match(&self.bid, message.bid)))
+                || message.bid.is_some_and(|bid| wildcard_match(&self.bid, bid)))
             && self.max_len.is_none_or(|least| message.length >= least)
     }
 }
@@ -47,15 +47,15 @@ impl MailFilterConfig {
     fn rejects(&self, message: &Message<'_>) -> bool {
         any(&self.rej_from, message.from)
             || any(&self.rej_to, message.to)
-            || any(&self.rej_at, message.at)
-            || (!message.bid.is_empty() && any(&self.rej_bid, message.bid))
+            || any(&self.rej_at, message.at.map_or("", message::At::as_str))
+            || message.bid.is_some_and(|bid| any(&self.rej_bid, bid))
     }
 
     fn holds(&self, message: &Message<'_>) -> bool {
         any(&self.hold_from, message.from)
             || any(&self.hold_to, message.to)
-            || any(&self.hold_at, message.at)
-            || (!message.bid.is_empty() && any(&self.hold_bid, message.bid))
+            || any(&self.hold_at, message.at.map_or("", message::At::as_str))
+            || message.bid.is_some_and(|bid| any(&self.hold_bid, bid))
     }
 
     fn says_a_bad_word(&self, message: &Message<'_>) -> bool {
@@ -65,7 +65,7 @@ impl MailFilterConfig {
 
     fn refuses(&self, message: &Message<'_>) -> bool {
         (self.refuse_bulls && message.kind == message::Type::Bulletin)
-            || (self.filter_wp_bulls && message.to.eq_ignore_ascii_case("WP"))
+            || (self.filter_wp_bulls && message.to.is("WP"))
             || (!self.dont_check_from_call && station::Callsign::new(message.from).is_err())
     }
 
@@ -97,14 +97,21 @@ impl MailFilterConfig {
 mod tests {
     use super::*;
     use message::Type::{Bulletin, Personal, Traffic};
+    use std::sync::LazyLock;
+
+    static N7LEM: LazyLock<message::Sender> = LazyLock::new(|| "N7LEM".into());
+    static W1AW: LazyLock<message::Recipient> = LazyLock::new(|| "W1AW".into());
+    static AT: LazyLock<message::At> =
+        LazyLock::new(|| message::At::new("W1AW.CT.USA.NA").unwrap());
+    static BID: LazyLock<message::Bid> = LazyLock::new(|| message::Bid::new("1234_N7LEM").unwrap());
 
     fn message() -> Message<'static> {
         Message {
             kind: Personal,
-            from: "N7LEM",
-            to: "W1AW",
-            at: "W1AW.CT.USA.NA",
-            bid: "1234_N7LEM",
+            from: &N7LEM,
+            to: &W1AW,
+            at: Some(&AT),
+            bid: Some(&BID),
             subject: "Hello",
             body: "Nothing to see",
             length: 14,
@@ -150,16 +157,17 @@ mod tests {
     fn a_sender_that_is_not_a_callsign_is_refused_unless_the_operator_says_not_to_check() {
         let checking = MailFilterConfig::default();
         for from in ["N7LEM@W1AW", "", "JOHN.DOE", "TOOLONGCALL"] {
-            let message = Message { from, ..message() };
+            let from: message::Sender = from.into();
+            let message = Message { from: &from, ..message() };
             assert_eq!(checking.what_to_do(&message), FilterResult::Reject, "{from:?}");
         }
         assert_eq!(
-            checking.what_to_do(&Message { from: "SYSOP", ..message() }),
+            checking.what_to_do(&Message { from: &"SYSOP".into(), ..message() }),
             FilterResult::Accept
         );
         let not_checking =
             MailFilterConfig { dont_check_from_call: true, ..MailFilterConfig::default() };
-        let message = Message { from: "JOHN.DOE", ..message() };
+        let message = Message { from: &"JOHN.DOE".into(), ..message() };
         assert_eq!(not_checking.what_to_do(&message), FilterResult::Accept);
     }
 
@@ -242,7 +250,7 @@ mod tests {
             ..MailFilterConfig::default()
         };
         assert_eq!(config.what_to_do(&message()), FilterResult::Accept, "the from does not match");
-        let theirs = Message { from: "VK2DOT", ..message() };
+        let theirs = Message { from: &"VK2DOT".into(), ..message() };
         assert_eq!(config.what_to_do(&theirs), FilterResult::Reject);
     }
 
@@ -256,7 +264,7 @@ mod tests {
         assert_eq!(bulletins.what_to_do(&traffic), FilterResult::Accept);
 
         let wp = MailFilterConfig { filter_wp_bulls: true, ..MailFilterConfig::default() };
-        let to_wp = Message { to: "WP", ..message() };
+        let to_wp = Message { to: &"WP".into(), ..message() };
         assert_eq!(wp.what_to_do(&to_wp), FilterResult::Reject);
         assert_eq!(wp.what_to_do(&message()), FilterResult::Accept);
 
@@ -279,7 +287,7 @@ mod tests {
             hold_bid: vec!["*".into()],
             ..MailFilterConfig::default()
         };
-        let without = Message { bid: "", ..message() };
+        let without = Message { bid: None, ..message() };
         assert_eq!(config.what_to_do(&without), FilterResult::Accept);
     }
 
@@ -292,7 +300,7 @@ mod tests {
             }],
             ..MailFilterConfig::default()
         };
-        let without = Message { bid: "", ..message() };
+        let without = Message { bid: None, ..message() };
         assert_eq!(config.what_to_do(&without), FilterResult::Accept);
         assert_eq!(config.what_to_do(&message()), FilterResult::Reject);
     }

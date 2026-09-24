@@ -420,10 +420,10 @@ impl Bbs {
         let Outgoing { kind: msg_type, to, at, bid, subject, body, attachments } = outgoing;
         let filter_result = self.config.filters.what_to_do(&filters::Message {
             kind: msg_type,
-            from: self.operator.as_str(),
-            to: to.as_str(),
-            at: at.as_deref().unwrap_or(""),
-            bid: bid.as_deref().unwrap_or(""),
+            from: &self.operator.as_str().into(),
+            to: &to,
+            at: at.as_ref(),
+            bid: bid.as_ref(),
             subject: &subject,
             body: &body,
             length: body.len(),
