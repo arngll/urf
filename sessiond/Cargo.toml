@@ -14,6 +14,7 @@ async-trait = "0.1"
 bytes = "1"
 jiff = { version = "0.2", features = ["serde"] }
 log = "0.4"
+rand = "0.8"
 russh = "0.57"
 tempfile = "3"
 testkit = { path = "../ukza/testkit" }
@@ -57,7 +58,7 @@ md-5 = "0.10"
 nectar = "0.4"
 num_enum = "0.7"
 prometheus-client = "0.24"
-rand = "0.8"
+rand = { workspace = true }
 rcgen = "0.14"
 rusqlite = { version = "0.38", features = ["bundled"] }
 russh = { workspace = true }
