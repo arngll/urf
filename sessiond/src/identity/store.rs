@@ -93,9 +93,10 @@ impl Handle {
             let mut roles = Vec::new();
             for row in rows {
                 let name = row?;
-                if let Ok(role) = name.parse::<Role>() {
-                    roles.push(role);
-                }
+                roles.push(
+                    name.parse::<Role>()
+                        .map_err(|_| crate::store::error::corrupt(format!("role {name:?}")))?,
+                );
             }
             Ok::<_, rusqlite::Error>(roles)
         })
@@ -214,6 +215,18 @@ mod tests {
         assert_eq!(store.roles(&who("N7LEM")).unwrap(), vec![]);
         store.revoke(&who("KZ2X"), Role::Sysop).unwrap();
         assert_eq!(store.roles(&who("KZ2X")).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn a_role_the_code_does_not_know_is_a_corrupt_row_not_a_missing_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity.db");
+        let store = Handle::open(&path).unwrap();
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute("INSERT INTO roles (call, role) VALUES ('KZ2X', 'wizard')", [])
+            .unwrap();
+        assert!(matches!(store.roles(&who("KZ2X")), Err(StoreError::Database(_))));
     }
 
     #[test]
