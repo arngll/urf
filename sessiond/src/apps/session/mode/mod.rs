@@ -899,6 +899,7 @@ mod tests {
         let mut cache = Cache::new();
         let (maker, modes) = make_station();
         let mut io = MockIo::new();
+        io.hang_up();
         let mut state = test_state();
 
         // First access creates the mode.

@@ -366,6 +366,7 @@ mod tests {
         let mut mode = make_bbs_mode();
         // No input at all — read_line returns Disconnected.
         let mut io = MockIo::new();
+        io.hang_up();
         let mut state = test_state();
 
         let result = mode.run(io.tty(), &mut state).await;
