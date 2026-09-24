@@ -216,7 +216,7 @@ impl Bbs {
             Selection::Status(status) => keep(&|h| h.status() == *status),
             Selection::Bulletins(category) => keep(&|h| {
                 h.msg_type == message::Type::Bulletin
-                    && category.as_ref().is_none_or(|c| h.to.eq_ignore_ascii_case(c))
+                    && category.as_ref().is_none_or(|category| h.to == *category)
             }),
             Selection::OlderThan(days) => {
                 let before = now - jiff::SignedDuration::from_hours(24 * i64::from(*days));

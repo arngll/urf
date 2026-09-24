@@ -451,14 +451,14 @@ pub(crate) enum Selection {
     Ids(Vec<Id>),
     From(Sender),
     To(Recipient),
-    At(String),
+    At(At),
     /// Of one kind: personal, bulletin or traffic.
     Kind(Type),
     /// In one status, by LinBPQ's letter: N unread, Y read, F
     /// forwarded, H held, K killed, D delivered.
     Status(Status),
     /// Bulletins, of one category when given.
-    Bulletins(Option<String>),
+    Bulletins(Option<Recipient>),
     /// Older than this many days.
     OlderThan(u32),
     /// Created on or after this day.

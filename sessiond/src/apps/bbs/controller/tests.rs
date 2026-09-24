@@ -246,7 +246,10 @@ async fn someone_elses_personal_message_is_neither_shown_nor_listed() {
         subjects(bbs.list(&message::Selection::From("W1AW".into())).unwrap()),
         ["Mine in", "Weather"]
     );
-    assert_eq!(subjects(bbs.list(&message::Selection::At("WW".into())).unwrap()), ["Weather"]);
+    assert_eq!(
+        subjects(bbs.list(&message::Selection::At(message::At::new("WW").unwrap())).unwrap()),
+        ["Weather"]
+    );
 }
 
 #[tokio::test]
@@ -516,7 +519,7 @@ async fn list_at_bbs() {
     seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "NOAM", "At NOAM", "body");
     seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "EUR", "At EUR", "body");
 
-    let headers = bbs.list(&message::Selection::At("NOAM".into())).unwrap();
+    let headers = bbs.list(&message::Selection::At(message::At::new("NOAM").unwrap())).unwrap();
     assert_eq!(headers.len(), 1);
     assert_eq!(headers[0].subject, "At NOAM");
 }

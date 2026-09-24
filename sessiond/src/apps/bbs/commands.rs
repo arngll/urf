@@ -261,6 +261,14 @@ fn lookup(bound: &Invocation<'_>) -> Result<Lookup, Diagnostic> {
     }
 }
 
+/// A BBS a selection names, as an AT address reads it.
+fn at_word(bound: &Invocation<'_>, word: &str) -> Result<message::At, Diagnostic> {
+    message::At::new(word).ok_or_else(|| Diagnostic::Malformed {
+        verb: bound.verb.name.clone(),
+        what: format!("{word:?} is not a BBS"),
+    })
+}
+
 fn listed(bound: &Invocation<'_>) -> Result<Selection, Diagnostic> {
     let mut which = selection_opt(bound, "which")?;
     let mut narrow = |by: Selection| {
@@ -277,7 +285,7 @@ fn listed(bound: &Invocation<'_>) -> Result<Selection, Diagnostic> {
     }
     if bound.was_given("bulletin")? {
         let category = match bound.qual("bulletin")? {
-            Some(Value::Word(word)) => Some(word.to_ascii_uppercase()),
+            Some(Value::Word(word)) => Some(word.as_str().into()),
             _ => None,
         };
         narrow(Selection::Bulletins(category));
@@ -289,7 +297,7 @@ fn listed(bound: &Invocation<'_>) -> Result<Selection, Diagnostic> {
         narrow(Selection::From(id.into()));
     }
     if let Some(Value::Word(bbs)) = bound.qual("at")? {
-        narrow(Selection::At(bbs.to_ascii_uppercase()));
+        narrow(Selection::At(at_word(bound, bbs)?));
     }
     let bare = which.is_none() && bound.given.is_empty();
     let mut which = which.unwrap_or(if bare { Selection::New } else { Selection::All });
@@ -648,9 +656,9 @@ impl Bound for BbsCommands {
             "date" => Self::Date { days: bound.int_opt("days")?.unwrap_or(0) },
             "from" => Self::Select(Selection::From((&call(bound)?).into())),
             "to" => Self::Select(Selection::To((&call(bound)?).into())),
-            "at" => Self::Select(Selection::At(bound.word("bbs")?.to_ascii_uppercase())),
+            "at" => Self::Select(Selection::At(at_word(bound, &bound.word("bbs")?)?)),
             "bulletins" => Self::Select(Selection::Bulletins(
-                bound.word_opt("category")?.map(|c| c.to_ascii_uppercase()),
+                bound.word_opt("category")?.map(|category| category.as_str().into()),
             )),
             "and" => Self::Select(Selection::And(
                 Box::new(selection(bound, "a")?),
@@ -802,7 +810,10 @@ mod tests {
         );
         assert_eq!(bound("l> vk2dot"), BbsCommands::List { which: Selection::To("VK2DOT".into()) });
         assert_eq!(bound("l< w1aw"), BbsCommands::List { which: Selection::From("W1AW".into()) });
-        assert_eq!(bound("l@ noam"), BbsCommands::List { which: Selection::At("NOAM".into()) });
+        assert_eq!(
+            bound("l@ noam"),
+            BbsCommands::List { which: Selection::At(message::At::new("NOAM").unwrap()) }
+        );
         assert_eq!(
             bound("lt"),
             BbsCommands::List { which: Selection::Kind(message::Type::Traffic) }
@@ -820,7 +831,10 @@ mod tests {
             BbsCommands::Select(Selection::Since(jiff::civil::Date::new(2026, 9, 1).unwrap()))
         );
         assert_eq!(bound("from w1aw"), BbsCommands::Select(Selection::From("W1AW".into())));
-        assert_eq!(bound("at noam"), BbsCommands::Select(Selection::At("NOAM".into())));
+        assert_eq!(
+            bound("at noam"),
+            BbsCommands::Select(Selection::At(message::At::new("NOAM").unwrap()))
+        );
         assert_eq!(
             bound("SB wx @ noam"),
             BbsCommands::Send {
