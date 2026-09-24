@@ -71,7 +71,8 @@ impl fmt::Display for Name {
 /// assert!(port::Num::new(0).is_none());
 /// assert_eq!(port::Num::new(65535).map(port::Num::get), Some(65535));
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
 pub struct Num(NonZeroU16);
 
 impl Num {
@@ -155,21 +156,6 @@ impl From<Num> for u32 {
 impl From<Num> for usize {
     fn from(n: Num) -> Self {
         Self::from(n.get())
-    }
-}
-
-impl Serialize for Num {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_u16(self.get())
-    }
-}
-
-impl<'de> Deserialize<'de> for Num {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let n = u16::deserialize(deserializer)?;
-        Self::new(n).ok_or_else(|| {
-            serde::de::Error::custom(format!("port number {n} out of range 1..=65535"))
-        })
     }
 }
 

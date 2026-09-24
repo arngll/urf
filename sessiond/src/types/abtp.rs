@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Key([u8; 32]);
@@ -25,12 +25,13 @@ impl fmt::Debug for Key {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Password(String);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("an ABTP password is not empty")]
-pub(crate) struct EmptyPassword;
+pub struct EmptyPassword;
 
 impl Password {
     pub(crate) fn new(password: &str) -> Result<Self, EmptyPassword> {
@@ -51,16 +52,17 @@ impl fmt::Debug for Password {
     }
 }
 
-impl Serialize for Password {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.0)
+impl From<Password> for String {
+    fn from(password: Password) -> Self {
+        password.0
     }
 }
 
-impl<'de> Deserialize<'de> for Password {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        Self::new(&s).map_err(serde::de::Error::custom)
+impl TryFrom<String> for Password {
+    type Error = EmptyPassword;
+
+    fn try_from(password: String) -> Result<Self, Self::Error> {
+        Self::new(&password)
     }
 }
 
