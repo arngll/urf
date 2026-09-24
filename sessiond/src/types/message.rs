@@ -154,6 +154,12 @@ macro_rules! written_word {
             }
         }
 
+        impl From<&station::Id> for $name {
+            fn from(id: &station::Id) -> Self {
+                Self(id.to_string())
+            }
+        }
+
         impl std::ops::Deref for $name {
             type Target = str;
 
@@ -432,8 +438,8 @@ pub(crate) enum Selection {
     Mine,
     /// By number: `1`, `1-5`, `1,3,7-9`.
     Ids(Vec<Id>),
-    From(String),
-    To(String),
+    From(Sender),
+    To(Recipient),
     At(String),
     /// Of one kind: personal, bulletin or traffic.
     Kind(Type),

@@ -122,9 +122,13 @@ impl Bbs {
 
     /// Begin composing a message: SEND has said whom to and of what
     /// kind, and the subject and body follow line by line.
-    pub(crate) fn compose(&mut self, kind: message::Type, to: String, at: String) {
-        self.composing =
-            Some(Composition { kind, to: to.into(), at: message::At::new(&at), subject: None });
+    pub(crate) fn compose(
+        &mut self,
+        kind: message::Type,
+        to: message::Recipient,
+        at: Option<message::At>,
+    ) {
+        self.composing = Some(Composition { kind, to, at, subject: None });
     }
 
     pub(crate) fn reply_to(&mut self, id: message::Id) -> Result<Taken<Composition>, StoreError> {
@@ -223,8 +227,8 @@ impl Bbs {
             Selection::New => keep(&|h| h.id > self.last_listed),
             Selection::Mine => keep(&|h| h.to.eq_ignore_ascii_case(self.operator.as_str())),
             Selection::Ids(ids) => keep(&|h| ids.contains(&h.id)),
-            Selection::From(call) => keep(&|h| h.from.eq_ignore_ascii_case(call)),
-            Selection::To(call) => keep(&|h| h.to.eq_ignore_ascii_case(call)),
+            Selection::From(call) => keep(&|h| h.from == *call),
+            Selection::To(call) => keep(&|h| h.to == *call),
             Selection::At(bbs) => keep(&|h| h.at.as_ref().is_some_and(|at| at.is_named(bbs))),
             Selection::Kind(kind) => keep(&|h| h.msg_type == *kind),
             Selection::Status(status) => keep(&|h| h.status() == *status),

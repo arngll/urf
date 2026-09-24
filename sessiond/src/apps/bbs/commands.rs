@@ -30,8 +30,8 @@ pub(crate) enum BbsCommands {
     Operator,
     Send {
         kind: message::Type,
-        to: String,
-        at: String,
+        to: message::Recipient,
+        at: Option<message::At>,
     },
     Read {
         which: Selection,
@@ -60,7 +60,7 @@ pub(crate) enum BbsCommands {
     },
     Copy {
         which: Selection,
-        to: String,
+        to: station::Id,
     },
     /// A selection command: worth the selection it names.
     Select(Selection),
@@ -283,10 +283,10 @@ fn listed(bound: &Invocation<'_>) -> Result<Selection, Diagnostic> {
         narrow(Selection::Bulletins(category));
     }
     if let Some(Value::Station(id)) = bound.qual("to")? {
-        narrow(Selection::To(id.to_string()));
+        narrow(Selection::To(id.into()));
     }
     if let Some(Value::Station(id)) = bound.qual("from")? {
-        narrow(Selection::From(id.to_string()));
+        narrow(Selection::From(id.into()));
     }
     if let Some(Value::Word(bbs)) = bound.qual("at")? {
         narrow(Selection::At(bbs.to_ascii_uppercase()));
@@ -352,11 +352,11 @@ fn days(bound: &Invocation<'_>) -> Result<u32, Diagnostic> {
 }
 
 /// The route after SEND's station: `@ bbs`, or nothing.
-fn route(bound: &Invocation<'_>) -> Result<String, Diagnostic> {
+fn route(bound: &Invocation<'_>) -> Result<Option<message::At>, Diagnostic> {
     match bound.text_opt("route")? {
-        None => Ok(String::new()),
+        None => Ok(None),
         Some(route) => match route.trim().strip_prefix('@') {
-            Some(at) => Ok(at.trim().to_ascii_uppercase()),
+            Some(at) => Ok(message::At::new(at)),
             None => Err(Diagnostic::Usage(bound.verb.usage())),
         },
     }
@@ -533,7 +533,7 @@ impl BbsCommands {
                 }
             }
             Self::Copy { which, to } => each_chosen(bbs, &which, |bbs, id| {
-                Ok(match bbs.copy_to(id, &to) {
+                Ok(match bbs.copy_to(id, &to.to_string()) {
                     Ok(Taken::Got(sent)) => format::format_send_result(&sent),
                     Ok(Taken::NotFound) => "No such message.\n".to_owned(),
                     Ok(Taken::NotYours) => "That message is not yours.\n".to_owned(),
@@ -605,7 +605,7 @@ impl Bound for BbsCommands {
     }
 
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
-        let call = |bound: &Invocation<'_>| bound.station("call").map(|id| id.to_string());
+        let call = |bound: &Invocation<'_>| bound.station("call");
         Ok(match operation {
             "bye" => Self::Bye,
             "operator" => Self::Operator,
@@ -617,7 +617,7 @@ impl Bound for BbsCommands {
                 } else {
                     message::Type::Personal
                 },
-                to: bound.word("to")?.to_ascii_uppercase(),
+                to: bound.word("to")?.into(),
                 at: route(bound)?,
             },
             "read" => Self::Read { which: selection(bound, "which")? },
@@ -646,8 +646,8 @@ impl Bound for BbsCommands {
             "older" => Self::Select(Selection::OlderThan(days(bound)?)),
             "since" => Self::Select(Selection::Since(date(bound, "date")?)),
             "date" => Self::Date { days: bound.int_opt("days")?.unwrap_or(0) },
-            "from" => Self::Select(Selection::From(call(bound)?)),
-            "to" => Self::Select(Selection::To(call(bound)?)),
+            "from" => Self::Select(Selection::From((&call(bound)?).into())),
+            "to" => Self::Select(Selection::To((&call(bound)?).into())),
             "at" => Self::Select(Selection::At(bound.word("bbs")?.to_ascii_uppercase())),
             "bulletins" => Self::Select(Selection::Bulletins(
                 bound.word_opt("category")?.map(|c| c.to_ascii_uppercase()),
@@ -823,15 +823,15 @@ mod tests {
         assert_eq!(bound("at noam"), BbsCommands::Select(Selection::At("NOAM".into())));
         assert_eq!(
             bound("SB wx @ noam"),
-            BbsCommands::Send { kind: message::Type::Bulletin, to: "WX".into(), at: "NOAM".into() }
+            BbsCommands::Send {
+                kind: message::Type::Bulletin,
+                to: "WX".into(),
+                at: message::At::new("NOAM")
+            }
         );
         assert_eq!(
             bound("s vk2dot"),
-            BbsCommands::Send {
-                kind: message::Type::Personal,
-                to: "VK2DOT".into(),
-                at: String::new()
-            }
+            BbsCommands::Send { kind: message::Type::Personal, to: "VK2DOT".into(), at: None }
         );
         assert_eq!(bound("na John Smith"), BbsCommands::Name(Some("John Smith".into())));
         assert_eq!(bound("dd notes.txt"), BbsCommands::Download { file: "notes.txt".into() });
@@ -890,7 +890,7 @@ mod tests {
         assert_eq!(bound("sr 7"), BbsCommands::Reply { which: ids(&[7]) });
         assert_eq!(
             bound("sc 7 VK2DOT"),
-            BbsCommands::Copy { which: ids(&[7]), to: "VK2DOT".to_owned() }
+            BbsCommands::Copy { which: ids(&[7]), to: station::Id::parse("VK2DOT").unwrap() }
         );
     }
 }
