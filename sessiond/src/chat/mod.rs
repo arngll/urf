@@ -5,11 +5,12 @@
 //! Multi-user chat with inter-node linking via NETROM L4,
 //! gossip-protocol message relay, and duplicate suppression.
 
-pub mod engine;
+pub(crate) mod engine;
 pub(crate) mod message;
-pub mod protocol;
-pub mod types;
+pub(crate) mod protocol;
+pub(crate) mod types;
 
-pub use engine::{Config, Engine, LinkCfg};
+pub use engine::Config;
+pub(crate) use engine::Engine;
 pub(crate) use protocol::LinkMessage;
 pub(crate) use types::{HistoryRecord, Life, LinkId, User, UserId};

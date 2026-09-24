@@ -180,7 +180,7 @@ impl Bound for ChatCommands {
     }
 }
 
-pub struct Engine {
+pub(crate) struct Engine {
     config: Config,
 
     /// All known users, keyed by (id, node).

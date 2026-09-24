@@ -61,7 +61,7 @@ const TIMER_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Commands sent to the chat task.
 #[derive(Debug)]
-pub enum Command {
+pub(crate) enum Command {
     /// A local user joins chat.
     UserLogin {
         id: station::Id,
@@ -100,7 +100,7 @@ pub enum Command {
 /// This is a simplified, owned copy of `Link` state suitable for
 /// sending across task boundaries.
 #[derive(Debug, Clone)]
-pub struct LinkInfo {
+pub(crate) struct LinkInfo {
     /// Current state.
     pub state: Life,
     /// Configured node callsign.
@@ -554,7 +554,7 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::LinkCfg;
+    use crate::chat::engine::LinkCfg;
     use crate::protocol::transport::Circuit;
 
     /// Test connector: every connect() hands the far end of an

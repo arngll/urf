@@ -18,7 +18,7 @@ pub(crate) const FORMAT: u8 = 0x01;
 /// Chat wire protocol frame types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::FromRepr, num_enum::IntoPrimitive)]
 #[repr(u8)]
-pub enum FrameType {
+pub(crate) enum FrameType {
     /// User joined — `^AJ node user name qth`
     Join = b'J',
     /// User left — `^AL node user name qth`
@@ -45,7 +45,7 @@ pub enum FrameType {
 
 /// A parsed chat wire protocol frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Frame {
+pub(crate) struct Frame {
     pub frame_type: FrameType,
     pub node: String,
     pub fields: Vec<String>,
@@ -95,7 +95,7 @@ impl Frame {
 /// The encoding/decoding boundary (`\r`-delimited wire format) lives
 /// in the bridge task, not in the engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LinkMessage {
+pub(crate) enum LinkMessage {
     /// A structured chat protocol frame.
     Frame(Frame),
     /// Handshake text (`*RTL`, `OK`, or connect-script lines).
@@ -233,7 +233,7 @@ pub(crate) fn frame_poll_resp(node: &str, remote: &str) -> Frame {
 }
 
 /// Build a UserInfo frame.
-pub fn frame_user_info(node: &str, user: &str, name: &str, qth: &str) -> Frame {
+pub(crate) fn frame_user_info(node: &str, user: &str, name: &str, qth: &str) -> Frame {
     Frame {
         frame_type: FrameType::UserInfo,
         node: node.to_string(),

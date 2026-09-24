@@ -16,7 +16,7 @@ use crate::types::station;
 /// see only messages in that topic.  The empty topic is the default
 /// ("lobby").
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
-pub struct Topic(String);
+pub(crate) struct Topic(String);
 
 impl Topic {
     /// Create a new topic from a string.

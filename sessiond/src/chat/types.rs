@@ -10,15 +10,15 @@ use crate::chat::message::Topic;
 
 /// Unique identifier for a local chat user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct UserId(pub u32);
+pub(crate) struct UserId(pub u32);
 
 /// Unique identifier for a chat link to a remote node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct LinkId(pub u32);
+pub(crate) struct LinkId(pub u32);
 
 /// A user connected to the chat system (local or remote).
 #[derive(Debug, Clone)]
-pub struct User {
+pub(crate) struct User {
     /// Station ID.
     pub id: station::Id,
     /// Friendly name.
@@ -38,7 +38,7 @@ pub struct User {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Preferences {
+pub(crate) struct Preferences {
     pub echo: bool,
     pub bells: bool,
     pub names: bool,
@@ -53,7 +53,7 @@ impl Default for Preferences {
 
 /// A remote chat node known to this system.
 #[derive(Debug, Clone)]
-pub struct Node {
+pub(crate) struct Node {
     /// Node station ID.
     pub id: station::Id,
     /// Node alias.
@@ -65,16 +65,16 @@ pub struct Node {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Idle;
+pub(crate) struct Idle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Connecting;
+pub(crate) struct Connecting;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Greeting;
+pub(crate) struct Greeting;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Linked;
+pub(crate) struct Linked;
 
 impl Idle {
     pub(crate) fn connect(self) -> Connecting {
@@ -113,7 +113,7 @@ impl Linked {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Life {
+pub(crate) enum Life {
     Idle(Idle),
     Connecting(Connecting),
     Greeting(Greeting),
@@ -184,7 +184,7 @@ impl Life {
 }
 
 #[derive(Debug)]
-pub struct Link {
+pub(crate) struct Link {
     pub id: LinkId,
     pub config_index: usize,
     pub life: Life,
@@ -194,7 +194,7 @@ pub struct Link {
 
 /// A historical chat message for replay.
 #[derive(Debug, Clone)]
-pub struct HistoryRecord {
+pub(crate) struct HistoryRecord {
     /// When this message was recorded.
     pub time: Instant,
     /// The topic this message was in.
