@@ -29,7 +29,7 @@ use login::Refused;
 use operators::{Answered as Taken, Operators, Unanswered};
 use usrv::core::engine::{Attached, Listeners};
 use usrv::core::session::{Answered, Info, Router};
-use usrv::core::transport::Connector;
+use usrv::core::transport::{Address, Connector};
 use usrv::identity;
 use usrv::protocol::transport::{Circuit, Received};
 use usrv::types::config::ttylinkd::Config;
@@ -174,17 +174,14 @@ struct Talk {
 #[async_trait::async_trait]
 impl Router for Talk {
     async fn route(&self, info: Info, circuit: Circuit) -> Answered {
-        let who = match info.user {
-            Some(user) => user.to_string(),
-            None => info.remote.to_string(),
-        };
+        let who = info.user.map_or(info.remote, Address::Station);
         tokio::spawn(serve(Arc::clone(&self.config), self.operators.clone(), who, circuit));
         Answered::Transfer
     }
 }
 
 /// Answer one call: put an operator on it, or say why not.
-async fn serve(config: Arc<Config>, operators: Operators, who: String, mut circuit: Circuit) {
+async fn serve(config: Arc<Config>, operators: Operators, who: Address, mut circuit: Circuit) {
     let Taken { id, who: operator, to_terminal } = match operators.answer(circuit.sender()).await {
         Ok(taken) => taken,
         Err(why) => {
