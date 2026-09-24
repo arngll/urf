@@ -16,7 +16,6 @@ use std::time::Duration;
 use crate::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use crate::types::station;
 use jiff::{SignedDuration, Timestamp};
-use log::error;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::store::error::StoreError;
@@ -108,6 +107,26 @@ impl Handle {
     /// Return all tracked destination histories.
     pub(crate) fn destinations(&self) -> Result<Vec<DestinationHistory>, StoreError> {
         self.db.call(do_destinations)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plant_for_tests(
+        &self,
+        dst: &'static str,
+        selected: &'static str,
+        partner: &'static str,
+    ) -> Result<(), StoreError> {
+        self.db.call(move |conn| {
+            conn.execute(
+                "INSERT INTO destination_meta (dst, selected_partner) VALUES (?1, ?2)",
+                params![dst, selected],
+            )?;
+            conn.execute(
+                "INSERT INTO partner_stats (dst, partner_call) VALUES (?1, ?2)",
+                params![dst, partner],
+            )?;
+            Ok::<(), rusqlite::Error>(())
+        })
     }
 }
 
@@ -222,11 +241,7 @@ fn do_select_partner(
         .query_map(params![dst], |row| {
             let call: String = row.get("partner_call")?;
             Ok(PartnerStats {
-                id: station::Id::parse(&call).map_err(|e| {
-                    crate::store::error::corrupt(format!(
-                        "partner_stats.partner_call {call:?}: {e}"
-                    ))
-                })?,
+                id: id_column("partner_stats.partner_call", &call)?,
                 avg_rtt: Duration::from_millis(
                     row.get::<_, i64>("avg_rtt_ms").and_then(column_u64)?,
                 ),
@@ -271,16 +286,19 @@ fn score(stats: &PartnerStats) -> Option<f64> {
         .then(|| (stats.avg_rtt.as_millis() as f64 + f64::from(stats.hops) * 100.0) / success_rate)
 }
 
+/// A station id read from `column`; one that will not parse is a
+/// corrupt row.
+fn id_column(column: &str, text: &str) -> rusqlite::Result<station::Id> {
+    station::Id::parse(text)
+        .map_err(|e| crate::store::error::corrupt(format!("{column} {text:?}: {e}")))
+}
+
 struct Row {
     dst: String,
-    selected_partner: String,
-    partner_call: Option<String>,
-    avg_rtt: Option<u64>,
-    succ: Option<u32>,
-    fail: Option<u32>,
-    bytes: Option<u64>,
-    hops: Option<u8>,
+    selected_partner: Option<station::Id>,
+    partner: Option<PartnerStats>,
 }
+
 fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreError> {
     let mut stmt = conn.prepare(
         "SELECT m.dst, m.selected_partner, p.partner_call, p.avg_rtt_ms, \
@@ -292,54 +310,35 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
 
     let rows: Vec<Row> = stmt
         .query_map([], |row| {
+            let selected: String = row.get(1)?;
+            let partner = match row.get::<_, Option<String>>(2)? {
+                None => None,
+                Some(call) => Some(PartnerStats {
+                    id: id_column("partner_stats.partner_call", &call)?,
+                    avg_rtt: Duration::from_millis(column_u64(row.get(3)?)?),
+                    success_count: row.get(4)?,
+                    fail_count: row.get(5)?,
+                    total_bytes: column_u64(row.get(6)?)?,
+                    hops: row.get(7)?,
+                }),
+            };
             Ok(Row {
                 dst: row.get(0)?,
-                selected_partner: row.get(1)?,
-                partner_call: row.get(2)?,
-                avg_rtt: row.get::<_, Option<i64>>(3)?.map(column_u64).transpose()?,
-                succ: row.get(4)?,
-                fail: row.get(5)?,
-                bytes: row.get::<_, Option<i64>>(6)?.map(column_u64).transpose()?,
-                hops: row.get(7)?,
+                selected_partner: (!selected.is_empty())
+                    .then(|| id_column("destination_meta.selected_partner", &selected))
+                    .transpose()?,
+                partner,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut result: Vec<DestinationHistory> = Vec::new();
-    for Row { dst, selected_partner, partner_call, avg_rtt, succ, fail, bytes, hops } in rows {
-        // Start a new destination group when the dst changes.
+    for Row { dst, selected_partner, partner } in rows {
         if result.last().is_none_or(|d| d.dst != dst) {
-            let sp = if selected_partner.is_empty() {
-                None
-            } else {
-                match station::Id::parse(&selected_partner) {
-                    Ok(id) => Some(id),
-                    Err(e) => {
-                        error!("HADR invalid selected_partner {selected_partner:?}: {e}");
-                        None
-                    }
-                }
-            };
-            result.push(DestinationHistory { dst, partners: Vec::new(), selected_partner: sp });
+            result.push(DestinationHistory { dst, partners: Vec::new(), selected_partner });
         }
-        // LEFT JOIN produces a NULL partner_call when a destination has no
-        // partners — skip those rows.
-        if let Some(call) = partner_call {
-            match station::Id::parse(&call) {
-                Ok(id) => {
-                    result.last_mut().unwrap().partners.push(PartnerStats {
-                        id,
-                        avg_rtt: Duration::from_millis(avg_rtt.unwrap_or(0)),
-                        success_count: succ.unwrap_or(0),
-                        fail_count: fail.unwrap_or(0),
-                        total_bytes: bytes.unwrap_or(0),
-                        hops: hops.unwrap_or(0),
-                    });
-                }
-                Err(e) => {
-                    error!("HADR invalid partner_call {call:?}: {e}");
-                }
-            }
+        if let (Some(partner), Some(last)) = (partner, result.last_mut()) {
+            last.partners.push(partner);
         }
     }
     Ok(result)
@@ -365,6 +364,18 @@ mod tests {
     }
 
     // ── basic operations ─────────────────────────────────────
+
+    #[test]
+    fn a_destination_row_that_will_not_read_is_an_error_not_a_gap() {
+        for (selected, partner) in [("", "not a call"), ("not a call", "W1AW")] {
+            let store = open_store();
+            store.plant_for_tests("N7LEM", selected, partner).unwrap();
+            assert!(
+                matches!(store.destinations(), Err(StoreError::Database(_))),
+                "{selected:?} {partner:?}"
+            );
+        }
+    }
 
     #[test]
     fn empty_store() {
