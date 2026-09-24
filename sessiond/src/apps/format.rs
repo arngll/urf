@@ -121,9 +121,8 @@ impl ResponseFormat for command::UsersData {
     fn format(&self) -> String {
         let mut out = format!("Sessions: {}\n", self.sessions.len());
         for entry in &self.sessions {
-            let on_for = entry.on_for.map_or_else(String::new, |on| {
-                format_elapsed(jiff::SignedDuration::try_from(on).unwrap_or_default())
-            });
+            let on_for =
+                format_elapsed(jiff::SignedDuration::try_from(entry.on_for).unwrap_or_default());
             let doing = entry.doing.clone().unwrap_or_default();
             match &entry.placed {
                 Some(placed) => {
@@ -497,7 +496,7 @@ mod tests {
                 local: "KZ2X (Telnet 127.0.0.1:42466)".into(),
                 placed: Some("VK2DOT (AX.25 port 1)".into()),
                 doing: Some("call".into()),
-                on_for: Some(std::time::Duration::from_secs(3 * 3600 + 4 * 60 + 5)),
+                on_for: std::time::Duration::from_secs(3 * 3600 + 4 * 60 + 5),
             }],
         };
         assert_eq!(
@@ -514,7 +513,7 @@ mod tests {
                 local: "KZ2X (Telnet 127.0.0.1:42466)".into(),
                 placed: None,
                 doing: Some("BBS".into()),
-                on_for: Some(std::time::Duration::from_secs(61)),
+                on_for: std::time::Duration::from_secs(61),
             }],
         };
         assert_eq!(

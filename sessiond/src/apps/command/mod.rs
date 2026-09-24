@@ -28,7 +28,7 @@ pub(crate) struct UserEntry {
     pub local: String,
     pub placed: Option<String>,
     pub doing: Option<String>,
-    pub on_for: Option<std::time::Duration>,
+    pub on_for: std::time::Duration,
 }
 
 /// Node information (for the `INFO` command).

@@ -98,7 +98,7 @@ pub struct SessionRecord {
     /// Remote address (engine-side sessions).
     pub remote: Option<Address>,
     /// When the session was established.
-    pub connect_time: Option<std::time::Instant>,
+    pub connect_time: std::time::Instant,
     pub placed: Option<Placed>,
     pub circuit: Option<CircuitId>,
     pub port: Option<String>,
@@ -114,7 +114,7 @@ impl SessionRecord {
             my_id,
             origin,
             remote: None,
-            connect_time: Some(std::time::Instant::now()),
+            connect_time: std::time::Instant::now(),
             placed: None,
             circuit: None,
             port: None,
@@ -124,7 +124,7 @@ impl SessionRecord {
 
     /// Create a record for an incoming engine link session.
     #[cfg(test)]
-    pub(crate) fn link(user: Id, my_id: Id, connect_time: Option<std::time::Instant>) -> Self {
+    pub(crate) fn link(user: Id, my_id: Id, connect_time: std::time::Instant) -> Self {
         Self { connect_time, ..Self::new(user, my_id, Origin::Engine(Protocol::Ax25)) }
     }
 
@@ -292,7 +292,7 @@ mod tests {
     }
 
     fn link() -> SessionRecord {
-        SessionRecord::link(id("VK2DOT"), id("W1AW"), None)
+        SessionRecord::link(id("VK2DOT"), id("W1AW"), std::time::Instant::now())
     }
 
     #[test]
@@ -302,14 +302,13 @@ mod tests {
         assert_eq!(record.my_id.to_string(), "W1AW");
         assert_eq!(record.origin, Origin::Engine(Protocol::Ax25));
         assert!(record.remote.is_none());
-        assert!(record.connect_time.is_none());
     }
 
     #[test]
     fn session_record_link_with_connect_time() {
         let now = std::time::Instant::now();
-        let record = SessionRecord::link(id("VK2DOT"), id("W1AW"), Some(now));
-        assert_eq!(record.connect_time, Some(now));
+        let record = SessionRecord::link(id("VK2DOT"), id("W1AW"), now);
+        assert_eq!(record.connect_time, now);
     }
 
     #[test]

@@ -163,12 +163,8 @@ pub(crate) fn page_streams(call: &station::Id, sessions: &[SessionDisplayEntry])
                         Some(remote) => format!("{remote}"),
                         None => "(idle)".into(),
                     };
-                    @let uptime: String = sess.connect_time
-                        .map(|t| {
-                            let s = t.elapsed().as_secs();
-                            format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
-                        })
-                        .unwrap_or_default();
+                    @let s = sess.connect_time.elapsed().as_secs();
+                    @let uptime = format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60);
                     tr {
                         td { (sess.user) }
                         td { (target_str) }
@@ -616,8 +612,11 @@ mod tests {
         use crate::core::sessions::{SessionDisplayEntry, SessionRecord};
         use crate::types::keys::SessionKey;
 
-        let record =
-            SessionRecord::link(Id::parse("K6BP").unwrap(), Id::parse("N7LEM").unwrap(), None);
+        let record = SessionRecord::link(
+            Id::parse("K6BP").unwrap(),
+            Id::parse("N7LEM").unwrap(),
+            std::time::Instant::now(),
+        );
         let entry = SessionDisplayEntry { key: SessionKey::default(), record };
         let body = page_streams(&test_call(), &[entry]).into_string();
         assert!(body.contains("<td>K6BP</td><td>(idle)</td>"), "{body}");
@@ -761,7 +760,7 @@ mod tests {
         let rec = SessionRecord::link(
             Id::parse("W1AW").unwrap(),
             Id::parse("N7LEM").unwrap(),
-            Some(std::time::Instant::now()),
+            std::time::Instant::now(),
         );
 
         let entries = vec![SessionDisplayEntry { key: SessionKey::default(), record: rec }];
