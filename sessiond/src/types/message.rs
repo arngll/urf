@@ -906,6 +906,26 @@ mod selection_tests {
         assert!(At::new("vk2rza").unwrap().is_named("VK2RZA"));
     }
     #[test]
+    #[ignore]
+    fn deserializing_an_at_normalizes_the_bbs_address() {
+        let at: At = serde_json::from_value(serde_json::json!(" w1aw.ct.usa.noam ")).unwrap();
+        assert_eq!(at.as_str(), "W1AW.CT.USA.NOAM");
+        assert_eq!(serde_json::to_value(at).unwrap(), serde_json::json!("W1AW.CT.USA.NOAM"));
+    }
+
+    #[test]
+    #[ignore]
+    fn deserializing_an_at_refuses_absent_or_multiword_addresses() {
+        for text in ["", " ", "W1AW CT", "W1AW\tCT", "W1AW\nCT"] {
+            assert_eq!(
+                serde_json::from_value::<At>(serde_json::json!(text)).map_err(|e| e.to_string()),
+                Err("invalid BBS address".to_owned()),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_recipient_is_the_word_written_in_upper_case_and_answers_to_any_case() {
         let to = Recipient::from(" vk2dot ");
         assert_eq!(to, "VK2DOT");
