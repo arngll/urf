@@ -496,6 +496,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     #[tokio::test]
+    #[ignore = "usrv-6so.187.90: session completion must include route learning"]
     async fn a_partners_hops_are_learned_from_the_route_table_when_a_session_ends() {
         use crate::types::netrom::routing::{Destination, Quality, Tables, Word};
 
@@ -548,20 +549,13 @@ mod tests {
             .await
             .unwrap();
 
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        let hops = loop {
-            let learned = hadr
-                .destinations()
-                .unwrap()
-                .into_iter()
-                .find(|d| d.dst == "VK2DOT")
-                .and_then(|d| d.partners.into_iter().find(|p| p.id == w1aw))
-                .map(|p| p.hops);
-            if learned == Some(3) || tokio::time::Instant::now() > deadline {
-                break learned;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        };
+        let hops = hadr
+            .destinations()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.dst == "VK2DOT")
+            .and_then(|d| d.partners.into_iter().find(|p| p.id == w1aw))
+            .map(|p| p.hops);
         assert_eq!(hops, Some(3), "the hops to W1AW, as INP3 measured them");
         cancel.cancel();
     }
@@ -707,6 +701,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "usrv-6so.187.90: receipt uses the injected clock"]
     async fn fwd_receive_message_via_forward_handle() {
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
@@ -715,7 +710,7 @@ mod tests {
         let fwd_handle = spawn_test_fwd(
             engine,
             HousekeepingConfig::default(),
-            messages,
+            messages.clone(),
             profiles,
             wp,
             hadr,
@@ -732,7 +727,8 @@ mod tests {
                 b"Hello from forward",
             ))
             .await;
-        assert!(result.is_ok());
+        let header = messages.get_header(result.unwrap()).unwrap().unwrap();
+        assert_eq!(header.created, Timestamp::from_second(1_700_000_000).unwrap());
 
         cancel.cancel();
     }
