@@ -117,7 +117,7 @@ impl Kind {
 // ---------------------------------------------------------------------------
 
 /// Transfer direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::TryFromPrimitive)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, num_enum::TryFromPrimitive)]
 #[num_enum(error_type(name = FrameError, constructor = FrameError::InvalidDirection))]
 #[repr(u8)]
 pub enum Direction {
@@ -126,11 +126,12 @@ pub enum Direction {
     /// Receiver → Sender (pull / reply).
     Pull = 0x01,
     /// Bidirectional (interactive stream).
+    #[default]
     Bidirectional = 0x02,
 }
 
 /// Transfer type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::TryFromPrimitive)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, num_enum::TryFromPrimitive)]
 #[num_enum(error_type(name = FrameError, constructor = FrameError::InvalidTransferType))]
 #[repr(u8)]
 pub enum TransferType {
@@ -139,6 +140,7 @@ pub enum TransferType {
     /// Text transfer (line-ending conversion).
     Text = 1,
     /// Interactive stream (no pause/resume).
+    #[default]
     Stream = 2,
     /// Mail message (RFC 5322 format).
     Mail = 3,
@@ -367,6 +369,13 @@ fn compute_hmac(key: &Key, data: &[u8]) -> [u8; HMAC_TAG_LEN] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unknown_direction_or_transfer_type_is_refused() {
+        assert!(matches!(Direction::try_from(9u8), Err(FrameError::InvalidDirection(9))));
+        assert!(matches!(TransferType::try_from(9u8), Err(FrameError::InvalidTransferType(9))));
+        assert_eq!(Direction::try_from(2u8).ok(), Some(Direction::Bidirectional));
+    }
 
     fn test_key() -> Key {
         Key::from([0xAA; 32])

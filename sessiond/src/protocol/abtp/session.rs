@@ -36,7 +36,7 @@ pub(crate) enum State {
 }
 
 /// Transfer metadata for file or stream transfers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Transfer {
     /// Transfer type.
     pub transfer_type: TransferType,
@@ -50,19 +50,6 @@ pub(crate) struct Transfer {
     pub crc32: u32,
     /// Whether payload compression is enabled.
     pub compressed: bool,
-}
-
-impl Default for Transfer {
-    fn default() -> Self {
-        Self {
-            transfer_type: TransferType::Stream,
-            direction: Direction::Bidirectional,
-            filename: String::new(),
-            total_size: 0,
-            crc32: 0,
-            compressed: false,
-        }
-    }
 }
 
 impl Transfer {
