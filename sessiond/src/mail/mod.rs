@@ -12,7 +12,7 @@ pub(crate) mod delivery;
 pub(crate) mod engine;
 pub mod fbb;
 pub(crate) mod filters;
-pub(crate) mod ha;
+pub mod ha;
 pub(crate) mod housekeeping;
 pub(crate) mod rfc822;
 pub(crate) mod routing;

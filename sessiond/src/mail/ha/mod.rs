@@ -9,7 +9,7 @@ pub(crate) mod tables;
 const WORLD: &str = "WW";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Address {
+pub struct Address {
     elements: Vec<String>,
     local: bool,
 }

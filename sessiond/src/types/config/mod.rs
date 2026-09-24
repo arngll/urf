@@ -244,7 +244,7 @@ pub struct ForwardRemoteConfig {
     /// Connect timeout.
     pub con_timeout: Duration,
     /// Hierarchical address of this BBS partner (for routing decisions).
-    pub hierarchical_address: String,
+    pub hierarchical_address: Option<crate::mail::ha::Address>,
     /// Forwarding time bands as strings, e.g. "0000-0600", "1800-2359".
     /// Forwarding only occurs during these time windows (empty = always forward).
     pub fwd_times: Vec<TimeBand>,
@@ -273,7 +273,7 @@ impl ForwardRemoteConfig {
             personal_only: false,
             send_new: false,
             con_timeout: Duration::from_secs(120),
-            hierarchical_address: String::new(),
+            hierarchical_address: None,
             fwd_times: Vec::new(),
             connect_script: Vec::new(),
         }
@@ -593,7 +593,7 @@ pub struct MailConfig {
     pub beacon: Option<MailBeaconConfig>,
     /// This station's own hierarchical address, which says what area a
     /// bulletin has reached.
-    pub hierarchical_address: String,
+    pub hierarchical_address: Option<crate::mail::ha::Address>,
     /// Use 4-character continent codes in hierarchical address routing.
     pub four_char_continents: bool,
     /// Allow personal messages to be forwarded to multiple BBSes.
@@ -625,7 +625,7 @@ impl Default for MailConfig {
             lifetimes: Lifetimes::default(),
             maint: None,
             beacon: None,
-            hierarchical_address: String::new(),
+            hierarchical_address: None,
             four_char_continents: false,
             forward_personal_to_many: false,
             sys_messages_to_sysop: false,

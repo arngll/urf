@@ -12,7 +12,7 @@ use crate::types::{message, station};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Settings {
     pub local: Option<station::Id>,
-    pub hierarchical_address: String,
+    pub hierarchical_address: Option<Address>,
     pub four_char_continents: bool,
     pub forward_personal_to_many: bool,
 }
@@ -71,8 +71,7 @@ impl Partner {
                 .collect(),
             bulletin_routes,
             directed_routes,
-            place: Address::of_route(&config.hierarchical_address, four)
-                .unwrap_or_else(Address::world),
+            place: config.hierarchical_address.clone().unwrap_or_else(Address::world),
             takes_bulletins: !config.personal_only,
         })
     }
@@ -125,8 +124,7 @@ impl Routes {
     pub(crate) fn new(partners: &[ForwardRemoteConfig], settings: &Settings) -> Self {
         Self {
             partners: partners.iter().filter_map(|p| Partner::of(p, settings)).collect(),
-            here: Address::of_route(&settings.hierarchical_address, settings.four_char_continents)
-                .unwrap_or_else(Address::world),
+            here: settings.hierarchical_address.clone().unwrap_or_else(Address::world),
             four_char_continents: settings.four_char_continents,
             to_every_best: settings.forward_personal_to_many,
         }
@@ -615,13 +613,16 @@ mod tests {
 
     fn at_home(call: &str, hierarchical_address: &str) -> ForwardRemoteConfig {
         ForwardRemoteConfig {
-            hierarchical_address: hierarchical_address.into(),
+            hierarchical_address: Address::of_route(hierarchical_address, false),
             ..make_partner(call)
         }
     }
 
     fn here(hierarchical_address: &str) -> Settings {
-        Settings { hierarchical_address: hierarchical_address.into(), ..Settings::default() }
+        Settings {
+            hierarchical_address: Address::of_route(hierarchical_address, false),
+            ..Settings::default()
+        }
     }
 
     fn sent(routes: &Routes, msg: &message::Header) -> Vec<String> {

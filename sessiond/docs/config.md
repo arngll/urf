@@ -353,7 +353,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.lifetime_from.days` | integer | `0` | The lifetime. |
 | `services.bbs.lifetime_to` | list of blocks | none | Lifetime overrides by recipient; the keys of `services.bbs.lifetime_from`. |
 | `services.bbs.lifetime_at` | list of blocks | none | Lifetime overrides by AT address; the keys of `services.bbs.lifetime_from`. |
-| `services.bbs.hierarchical_address` | string | `""` | This station's own hierarchical address, such as `GB7XXX.GBR.EU`: the area a bulletin has reached when its address holds ours. |
+| `services.bbs.hierarchical_address` | string | `""` | This station's own hierarchical address, such as `GB7XXX.GBR.EU`: the area a bulletin has reached when its address holds ours.  One the routing tables cannot read is refused. |
 | `services.bbs.four_char_continents` | bool | `#false` | Match continents by four characters. |
 | `services.bbs.forward_personal_to_many` | bool | `#false` | Send a personal message to every matching route. |
 | `services.bbs.sys_messages_to_sysop` | bool | `#false` | Address the station's own notices to its sysop, such as a message the filters held, to the operator of `station.id` rather than to SYSOP, as LinBPQ's SendSYStoSYSOPCall does. |
@@ -391,7 +391,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.forward_remote.personal_only` | bool | `#false` | Forward personal messages only. |
 | `services.bbs.forward_remote.send_new` | bool | `#false` | Call as soon as a message is queued. |
 | `services.bbs.forward_remote.con_timeout` | duration | `"2m"` | How long the partner has to answer our SID when it calls us, and how long a connect script may run, retries included; a caller no block names has 120 seconds. |
-| `services.bbs.forward_remote.hierarchical_address` | string | `""` | The partner's hierarchical address. |
+| `services.bbs.forward_remote.hierarchical_address` | string | `""` | The partner's hierarchical address, such as `W1AW.CT.USA.NA`.  One the routing tables cannot read is refused. |
 | `services.bbs.forward_remote.fwd_times` | list of strings | none | Bands of the day, `HHMM-HHMM` in UTC, when the timer may call; a band may pass midnight. |
 | `services.bbs.forward_remote.connect_script` | list of strings | none | The connect script, one line per string: `TIMES`, `C`, `ELSE DELAY`, `PAUSE`, `MSGTYPE`, `SKIPCON`, `SKIPPROMPT`, `TEXTFORWARDING`, `INTERLOCK`, `IDLETIME`, `NEEDLF` as LinBPQ spells them, and anything else sent as typed (forward-session.md). |
 | `services.bbs.forward_remote.ax25` | `port=` and `via=` | NET/ROM | Call on this AX.25 port, named as ukza names it, through `via="A,B"`; `port=` is required.  Absent, the partner is reached by NET/ROM. |

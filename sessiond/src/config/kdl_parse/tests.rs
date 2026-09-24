@@ -1575,3 +1575,34 @@ fn a_white_pages_address_with_a_blank_bbs_is_refused() {
         "wp_broadcast_to = \"\": expected TO or TO@BBS"
     );
 }
+
+#[test]
+fn a_hierarchical_address_the_routing_tables_cannot_read_is_refused() {
+    assert_eq!(
+        parse("services { bbs { hierarchical_address \"W1AW.CT.USA.NA\" } }")
+            .unwrap()
+            .mail()
+            .unwrap()
+            .hierarchical_address,
+        crate::mail::ha::Address::of_route("W1AW.CT.USA.NA", false)
+    );
+    assert!(parse("services { bbs { hierarchical_address \"\" } }").is_ok());
+    assert_eq!(
+        value_error("services { bbs { hierarchical_address \"...\" } }"),
+        "hierarchical_address = \"...\": expected a hierarchical address such as W1AW.CT.USA.NA"
+    );
+    let remote = parse(
+        "services { bbs { four_char_continents #true\n forward_remote { id \"VK2DOT\"\n hierarchical_address \"VK2DOT.NSW.AUS.OC\" } } }",
+    )
+    .unwrap();
+    assert_eq!(
+        remote.mail().unwrap().forward_remotes[0].hierarchical_address,
+        crate::mail::ha::Address::of_route("VK2DOT.NSW.AUS.OC", true)
+    );
+    assert_eq!(
+        value_error(
+            "services { bbs { forward_remote { id \"VK2DOT\"\n hierarchical_address \".\" } } }"
+        ),
+        "hierarchical_address = \".\": expected a hierarchical address such as W1AW.CT.USA.NA"
+    );
+}
