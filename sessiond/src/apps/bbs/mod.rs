@@ -16,7 +16,7 @@
 
 pub(crate) mod commands;
 pub(crate) mod controller;
-mod format;
+pub(crate) mod format;
 pub(crate) mod mode;
 
 pub(crate) use controller::{Bbs, Composition, KillResult, Outgoing, Read, SendResult};

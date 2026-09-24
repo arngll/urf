@@ -677,11 +677,7 @@ async fn handle_reply(
         header.from.to_string()
     };
 
-    let subject = if header.subject.to_ascii_uppercase().starts_with("RE:") {
-        header.subject
-    } else {
-        format!("Re: {}", header.subject)
-    };
+    let subject = crate::apps::bbs::format::prefixed(&header.subject, "Re:");
 
     Ok(pages::page_compose(call, &reply_to, &subject, &quoted, Some(id.into()), "P", ""))
 }
@@ -706,11 +702,7 @@ async fn handle_forward(
         header.from, content.body,
     );
 
-    let subject = if header.subject.to_ascii_uppercase().starts_with("FW:") {
-        header.subject.clone()
-    } else {
-        format!("FW: {}", header.subject)
-    };
+    let subject = crate::apps::bbs::format::prefixed(&header.subject, "FW:");
 
     let msg_type = header.msg_type.to_string();
     Ok(pages::page_compose(call, "", &subject, &fwd_body, None, &msg_type, ""))

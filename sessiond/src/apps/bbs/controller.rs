@@ -137,11 +137,7 @@ impl Bbs {
             Read::NotFound => return Ok(Taken::NotFound),
             Read::NotYours => return Ok(Taken::NotYours),
         };
-        let subject = if content.header.subject.to_ascii_uppercase().starts_with("RE:") {
-            content.header.subject.clone()
-        } else {
-            format!("Re: {}", content.header.subject)
-        };
+        let subject = super::format::prefixed(&content.header.subject, "Re:");
         let composition = Composition {
             kind: message::Type::Personal,
             to: content.header.from.as_str().into(),

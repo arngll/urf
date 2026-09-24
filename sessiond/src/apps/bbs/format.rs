@@ -99,6 +99,15 @@ pub(crate) fn format_known(found: &[super::controller::Known]) -> String {
     out
 }
 
+/// `subject` under `tag` (`Re:` or `FW:`), unless it already is.
+pub(crate) fn prefixed(subject: &str, tag: &str) -> String {
+    if subject.get(..tag.len()).is_some_and(|head| head.eq_ignore_ascii_case(tag)) {
+        subject.to_owned()
+    } else {
+        format!("{tag} {subject}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +140,15 @@ mod tests {
     fn kill_result() {
         let result = KillResult::Killed(message::Id(99));
         assert_eq!(format_kill_result(&result), "Message 99 killed.\n");
+    }
+
+    #[test]
+    fn a_subject_is_prefixed_once_whatever_the_case() {
+        assert_eq!(prefixed("Hello", "Re:"), "Re: Hello");
+        assert_eq!(prefixed("re: Hello", "Re:"), "re: Hello");
+        assert_eq!(prefixed("RE:", "Re:"), "RE:");
+        assert_eq!(prefixed("Re", "Re:"), "Re: Re");
+        assert_eq!(prefixed("Fw: Hello", "FW:"), "Fw: Hello");
+        assert_eq!(prefixed("Re: Hello", "FW:"), "FW: Re: Hello");
     }
 }
