@@ -83,8 +83,8 @@ impl Handle {
 
 /// Spawn the conference task and the task for each configured link.
 ///
-/// `host` is the name this conference goes by on the wire; the
-/// station's callsign when the configuration names none.
+/// The conference goes by `config.host` on the wire, or the station's
+/// callsign lowercased when the configuration names none.
 pub fn spawn(
     config: &ConversConfig,
     local: &station::Id,
