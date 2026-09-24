@@ -70,9 +70,7 @@ impl ChatMode {
                             let trimmed = line.trim();
 
                             // Exit commands are handled locally.
-                            if trimmed.eq_ignore_ascii_case("/B")
-                                || trimmed.eq_ignore_ascii_case("/BYE")
-                            {
+                            if super::is_bye(trimmed) {
                                 return Some(Next::Node);
                             }
                             if trimmed.eq_ignore_ascii_case("/QUIT") {

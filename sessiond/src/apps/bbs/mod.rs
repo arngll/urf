@@ -207,7 +207,7 @@ impl TextUi {
         if line.is_empty() {
             return Vec::new();
         }
-        if line.eq_ignore_ascii_case("/b") || line.eq_ignore_ascii_case("/bye") {
+        if crate::apps::session::mode::is_bye(line) {
             return vec![Response::Transition(Next::Node)];
         }
         match self.own.resolve(line) {

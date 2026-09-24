@@ -69,9 +69,7 @@ impl GatewayMode {
                             state.touch();
                             let text = String::from_utf8_lossy(&line);
                             let trimmed = text.trim();
-                            if trimmed.eq_ignore_ascii_case("/B")
-                                || trimmed.eq_ignore_ascii_case("/BYE")
-                            {
+                            if super::is_bye(trimmed) {
                                 self.circuit.disconnect();
                                 log::debug!("gateway relay: user /B → Node");
                                 return Some(Next::Node);

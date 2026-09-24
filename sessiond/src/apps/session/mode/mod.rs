@@ -623,6 +623,13 @@ impl Cache {
     }
 }
 
+/// Whether a line a caller typed asks to go back to the node: `/B` or
+/// `/BYE`, in any case.
+pub(crate) fn is_bye(line: &str) -> bool {
+    let line = line.trim();
+    line.eq_ignore_ascii_case("/B") || line.eq_ignore_ascii_case("/BYE")
+}
+
 // ── Tests ────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -633,6 +640,16 @@ mod tests {
     use crate::apps::test_helpers::spawn_station;
     use crate::core::sessions::{Origin, SessionRecord};
     use crate::types::config::services::{Name, Program, SpawnServiceConfig};
+
+    #[test]
+    fn b_and_bye_in_any_case_go_back_to_the_node_and_nothing_else_does() {
+        for line in ["/B", "/b", " /bye ", "/Bye"] {
+            assert!(is_bye(line), "{line:?}");
+        }
+        for line in ["/BY", "B", "/B x", "/BYEBYE", ""] {
+            assert!(!is_bye(line), "{line:?}");
+        }
+    }
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
