@@ -18,6 +18,10 @@ for absence, and a broadcast's `?` becomes `None` when parsed. An update
 with no home BBS leaves both existing copies alone. Lookup and routing
 use the typed address directly.
 
+Deserializing a standalone `message::At` uses the same constructor:
+it trims and uppercases an address and rejects blank or multiword
+values. Absence belongs to the enclosing optional field.
+
 How good it is has three degrees: a station said it of itself, we
 inferred it from mail, or we guessed it.  A station's own word outranks
 an inference, and an inference outranks a guess.

@@ -83,7 +83,7 @@ impl fmt::Display for Bid {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "String", into = "String")]
 pub struct At(String);
 
 impl At {
@@ -113,6 +113,20 @@ impl std::ops::Deref for At {
 impl From<&station::Callsign> for At {
     fn from(call: &station::Callsign) -> Self {
         Self(call.to_string())
+    }
+}
+
+impl TryFrom<String> for At {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        Self::new(&text).ok_or("invalid BBS address")
+    }
+}
+
+impl From<At> for String {
+    fn from(at: At) -> Self {
+        at.0
     }
 }
 
@@ -906,7 +920,6 @@ mod selection_tests {
         assert!(At::new("vk2rza").unwrap().is_named("VK2RZA"));
     }
     #[test]
-    #[ignore]
     fn deserializing_an_at_normalizes_the_bbs_address() {
         let at: At = serde_json::from_value(serde_json::json!(" w1aw.ct.usa.noam ")).unwrap();
         assert_eq!(at.as_str(), "W1AW.CT.USA.NOAM");
@@ -914,7 +927,6 @@ mod selection_tests {
     }
 
     #[test]
-    #[ignore]
     fn deserializing_an_at_refuses_absent_or_multiword_addresses() {
         for text in ["", " ", "W1AW CT", "W1AW\tCT", "W1AW\nCT"] {
             assert_eq!(
@@ -922,6 +934,14 @@ mod selection_tests {
                 Err("invalid BBS address".to_owned()),
                 "{text:?}"
             );
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn at_deserialization_agrees_with_construction(text in ".{0,80}") {
+            let decoded = serde_json::from_value::<At>(serde_json::json!(&text)).ok();
+            proptest::prop_assert_eq!(decoded, At::new(&text));
         }
     }
 
