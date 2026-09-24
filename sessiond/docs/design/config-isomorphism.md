@@ -167,9 +167,9 @@ of partners and housekeeping is a view of the parsed config; changing
 either is an edit to the file and a restart, so no runtime copy can
 drift from what the file says.
 
-`noded` still leaks the parsed config (`Box::leak`) to hand out
-`&'static station::Config`.  Owning it in `main()` and lending
-`&station::Config` borrows for the run is still to do.
+`noded` owns the parsed config in `main()` as an `Arc<station::Config>`;
+the station view and the command handles share that one copy, and
+everything that runs for the process borrows it.
 
 ## Subsystem configs
 

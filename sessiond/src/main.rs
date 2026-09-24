@@ -21,7 +21,8 @@ async fn main() -> anyhow::Result<()> {
     // Parse config before telemetry so config-file settings take effect.
     // Errors go to stderr via anyhow — no logger needed yet.
     let invocation = Invocation::parse(std::env::args().skip(1), "usrv.kdl", Owner::Daemon)?;
-    let sc: &'static station::Config = Box::leak(invocation.load()?);
+    let sc = invocation.load()?;
+    let sc: &station::Config = &sc;
 
     match invocation.command {
         Command::Run => {}

@@ -299,7 +299,7 @@ impl AppModes {
 pub struct StationView {
     pub my_id: station::Id,
     pub my_alias: Option<crate::types::netrom::Alias>,
-    pub config: &'static station::Config,
+    pub config: Arc<station::Config>,
     pub monitor_log: MonitorLog,
     pub started_at: Timestamp,
 }

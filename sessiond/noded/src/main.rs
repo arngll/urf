@@ -35,12 +35,12 @@ async fn main() -> anyhow::Result<()> {
     // Parse config before telemetry so config-file settings take effect.
     // Errors go to stderr via anyhow — no logger needed yet.
     let invocation = Invocation::parse(std::env::args().skip(1), "noded.kdl", Owner::Node)?;
-    let sc: &'static station::Config = Box::leak(invocation.load()?);
+    let sc: Arc<station::Config> = Arc::from(invocation.load()?);
 
     if let Command::AddSysop(operator) = &invocation.command {
-        return add_sysop(sc, operator);
+        return add_sysop(&sc, operator);
     }
-    if matches!(preflight(&invocation, sc)?, Preflight::Done) {
+    if matches!(preflight(&invocation, &sc)?, Preflight::Done) {
         return Ok(());
     }
 
@@ -48,8 +48,8 @@ async fn main() -> anyhow::Result<()> {
     log::info!("noded starting");
 
     let cancel = CancellationToken::new();
-    let wiring = wire(sc, &cancel)?;
-    let mut server_handles = start_servers(sc, &wiring).await?;
+    let wiring = wire(&sc, &cancel)?;
+    let mut server_handles = start_servers(&sc, &wiring).await?;
 
     if let Some(isp) = &sc.isp {
         server_handles.push(usrv::apps::isp::gateway::start_isp_gateway(
@@ -143,7 +143,7 @@ impl Wiring {
     }
 }
 
-fn wire(sc: &'static station::Config, cancel: &CancellationToken) -> anyhow::Result<Wiring> {
+fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result<Wiring> {
     let my_id = sc.station.id.clone();
     let my_alias = sc.node_alias().cloned();
     let node_id_str = my_id.to_string();
@@ -190,7 +190,7 @@ fn wire(sc: &'static station::Config, cancel: &CancellationToken) -> anyhow::Res
     let identities =
         usrv::identity::store::Handle::open(&usrv::store::db_path(sc, "identity.db")?)?;
     let identity = usrv::identity::Local::new(identities);
-    let auth = auth::AuthService::new(auth::Config::from(sc), identity);
+    let auth = auth::AuthService::new(auth::Config::from(sc.as_ref()), identity);
 
     // Resolve TLS configuration.
     let tls_state = tls::resolve(sc.tls.as_ref(), &node_id_str)
@@ -210,7 +210,7 @@ fn wire(sc: &'static station::Config, cancel: &CancellationToken) -> anyhow::Res
     let station = usrv::apps::session::mode::StationView {
         my_id: my_id.clone(),
         my_alias,
-        config: sc,
+        config: Arc::clone(sc),
         monitor_log,
         started_at: jiff::Timestamp::now(),
     };
@@ -322,7 +322,7 @@ struct Engines {
 }
 
 fn spawn_engines(
-    sc: &'static station::Config,
+    sc: &station::Config,
     my_id: &station::Id,
     connector: &Arc<dyn usrv::core::transport::Connector>,
     stores: &usrv::apps::StoreHandles,

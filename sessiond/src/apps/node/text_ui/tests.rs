@@ -34,7 +34,7 @@ fn make_ui_with_auth() -> (TextUi, crate::apps::auth::AuthService) {
             connector: shared.connector.clone(),
             my_id: shared.my_id.clone(),
             my_alias: shared.my_alias.clone(),
-            config: shared.config,
+            config: std::sync::Arc::clone(&shared.config),
             monitor_log: shared.monitor_log.clone(),
             started_at: jiff::Timestamp::now(),
             sessions: sessions_view.clone(),
@@ -64,7 +64,7 @@ fn make_ui_with_auth() -> (TextUi, crate::apps::auth::AuthService) {
     let ui = TextUi::new(
         shared.auth.clone(),
         super::super::sysop_commands::SysopHandles {
-            config: shared.config,
+            config: std::sync::Arc::clone(&shared.config),
             sessions: shared.sessions.view(),
             hadr: shared.hadr.clone(),
             monitor_tx: monitor_tx.clone(),

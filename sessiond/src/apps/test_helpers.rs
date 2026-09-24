@@ -20,11 +20,6 @@ pub(crate) fn make_mheard() -> crate::store::mheard::Handle {
         .expect("open test mheard")
 }
 
-/// Leak a `station::Config` for test use (`&'static`).
-fn leak_config(config: station::Config) -> &'static station::Config {
-    Box::leak(Box::new(config))
-}
-
 /// Decomposed test station state.
 ///
 /// Plain public fields for direct access in tests.  The connector is
@@ -36,7 +31,7 @@ pub(crate) struct TestStation {
     /// Node alias.
     pub my_alias: Option<crate::types::netrom::Alias>,
     /// Node configuration.
-    pub config: &'static station::Config,
+    pub config: Arc<station::Config>,
     /// Monitor log ring buffer.
     pub monitor_log: MonitorLog,
     /// Timestamp when the station was started.
@@ -68,14 +63,14 @@ pub(crate) fn spawn_station() -> (TestStation, CancellationToken) {
 pub(crate) fn spawn_station_with_config(
     config: station::Config,
 ) -> (TestStation, CancellationToken) {
-    let config = leak_config(config);
+    let config = Arc::new(config);
     let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
-        crate::store::open_stores(config).expect("open test stores");
+        crate::store::open_stores(&config).expect("open test stores");
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
     let identity: crate::identity::Local =
         crate::identity::Local::new(crate::identity::store::Handle::in_memory());
     let auth = crate::apps::auth::AuthService::new(
-        crate::apps::auth::Config::from(config),
+        crate::apps::auth::Config::from(config.as_ref()),
         identity.clone(),
     );
     let monitor_log = MonitorLog::new(crate::core::monitor::MONITOR_LOG_CAPACITY);
@@ -111,7 +106,7 @@ impl TestStation {
         crate::apps::session::mode::StationView {
             my_id: self.my_id.clone(),
             my_alias: self.my_alias.clone(),
-            config: self.config,
+            config: Arc::clone(&self.config),
             monitor_log: self.monitor_log.clone(),
             started_at: self.started_at,
         }

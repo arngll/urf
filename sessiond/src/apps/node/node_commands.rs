@@ -39,7 +39,7 @@ pub(crate) struct NodeHandles {
     pub connector: std::sync::Arc<dyn crate::core::transport::Connector>,
     pub my_id: station::Id,
     pub my_alias: Option<crate::types::netrom::Alias>,
-    pub config: &'static station::Config,
+    pub config: std::sync::Arc<station::Config>,
     pub monitor_log: crate::core::monitor::MonitorLog,
     pub started_at: Timestamp,
     pub sessions: SessionsView,
@@ -147,7 +147,7 @@ fn paclen_of(bound: &Invocation<'_>) -> Result<Option<NonZeroU16>, Diagnostic> {
 /// A call placed to one of them is a call to ourselves, and belongs on
 /// the engine's loopback rather than on the air or in the router.
 fn answers_here(handles: &NodeHandles, dst: &station::Id) -> bool {
-    crate::core::session::Destinations::from_config(handles.config)
+    crate::core::session::Destinations::from_config(&handles.config)
         .is_ok_and(|answering| answering.answers_at(dst))
 }
 
@@ -337,7 +337,7 @@ mod tests {
             connector: std::sync::Arc::new(crate::apps::test_helpers::Double::offering()),
             my_id: ts.my_id.clone(),
             my_alias: ts.my_alias.clone(),
-            config: ts.config,
+            config: std::sync::Arc::clone(&ts.config),
             monitor_log: ts.monitor_log.clone(),
             started_at: ts.started_at,
             sessions: ts.sessions.view(),
@@ -574,7 +574,7 @@ mod tests {
             connector: std::sync::Arc::new(crate::apps::test_helpers::Double::offering()),
             my_id: ts.my_id.clone(),
             my_alias: ts.my_alias.clone(),
-            config: ts.config,
+            config: std::sync::Arc::clone(&ts.config),
             monitor_log: ts.monitor_log.clone(),
             started_at: ts.started_at,
             sessions: ts.sessions.view(),
@@ -636,7 +636,7 @@ mod tests {
             connector: std::sync::Arc::new(crate::apps::test_helpers::Double::offering()),
             my_id: ts.my_id.clone(),
             my_alias: ts.my_alias.clone(),
-            config: ts.config,
+            config: std::sync::Arc::clone(&ts.config),
             monitor_log: ts.monitor_log.clone(),
             started_at: ts.started_at,
             sessions: ts.sessions.view(),

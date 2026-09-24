@@ -407,7 +407,7 @@ mod tests {
         let (mut ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
         ts.connector = Arc::new(crate::apps::test_helpers::Double::answering(calls_tx));
-        let router = router(&ts, Destinations::from_config(ts.config).unwrap());
+        let router = router(&ts, Destinations::from_config(&ts.config).unwrap());
         let (near, mut far) = crate::protocol::transport::pair(16);
         router
             .route(
@@ -627,7 +627,7 @@ mod terminal_tests {
                 &stores.wp,
                 &stores.hadr,
             )),
-            bbs_config: crate::mail::BbsConfig::from_station_config(ts.config),
+            bbs_config: crate::mail::BbsConfig::from_station_config(&ts.config),
 
             ..Default::default()
         };
@@ -667,7 +667,7 @@ mod terminal_tests {
                 )],
             }];
         let (ts, _cancel) = spawn_station_with_config(config);
-        let destinations = Destinations::from_config(ts.config).unwrap();
+        let destinations = Destinations::from_config(&ts.config).unwrap();
         let (near, mut far) = pair(16);
         router(&ts, destinations, ts.app_modes())
             .route(answering(Protocol::Telnet, "K1ABC", "127.0.0.1:8023", "ECHO"), near)

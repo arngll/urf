@@ -41,7 +41,7 @@ pub(crate) fn definitions() -> &'static Definitions {
 /// What the sysop's commands run against.
 #[derive(Clone)]
 pub(crate) struct SysopHandles {
-    pub config: &'static station::Config,
+    pub config: std::sync::Arc<station::Config>,
     pub sessions: crate::core::sessions::SessionsView,
     pub hadr: crate::store::hadr::Handle,
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
@@ -118,7 +118,7 @@ impl Commands for SysopCommands {
     ) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::ConnectText => {
-                Ok(Evaluated::text(crate::apps::commands::cmd_ctext(context.config).format()))
+                Ok(Evaluated::text(crate::apps::commands::cmd_ctext(&context.config).format()))
             }
             Self::MonitorToFile => {
                 let enabled = toggle_mon_to_file(context);
@@ -135,7 +135,7 @@ impl Commands for SysopCommands {
                 None => "Housekeeping error: Mail disabled\n".to_owned(),
             })),
             Self::ForwardStats => Ok(Evaluated::text(if context.config.mail().is_some() {
-                crate::apps::commands::cmd_fwdstat(context.config, &context.hadr).format()
+                crate::apps::commands::cmd_fwdstat(&context.config, &context.hadr).format()
             } else {
                 format!("{}\n", crate::apps::command::error::MailDisabled)
             })),
@@ -175,7 +175,7 @@ mod tests {
         State::new(id.clone(), Proven::Nothing, id)
     }
 
-    fn sysop_stack() -> (CommandStack, &'static station::Config) {
+    fn sysop_stack() -> (CommandStack, std::sync::Arc<station::Config>) {
         sysop_stack_over(crate::core::sessions::Sessions::new()).0
     }
 
@@ -183,13 +183,13 @@ mod tests {
     /// can put a session in it and see what reaches one.
     fn sysop_stack_over(
         sessions: crate::core::sessions::Sessions,
-    ) -> ((CommandStack, &'static station::Config), crate::core::sessions::Sessions) {
+    ) -> ((CommandStack, std::sync::Arc<station::Config>), crate::core::sessions::Sessions) {
         let config = crate::test_util::test_config();
-        let config = Box::leak(Box::new(config));
-        let hadr = crate::store::open_stores(config).expect("open test stores").hadr;
+        let config = std::sync::Arc::new(config);
+        let hadr = crate::store::open_stores(&config).expect("open test stores").hadr;
         let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
         let handles = SysopHandles {
-            config,
+            config: std::sync::Arc::clone(&config),
             sessions: sessions.view(),
             hadr,
             monitor_tx,
@@ -278,7 +278,7 @@ mod tests {
         );
         assert_eq!(
             stack.dispatch("getportctext", &mut state).await,
-            vec![Response::Output(crate::apps::commands::cmd_ctext(config).format())]
+            vec![Response::Output(crate::apps::commands::cmd_ctext(&config).format())]
         );
     }
 }

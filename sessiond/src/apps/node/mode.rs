@@ -88,7 +88,7 @@ impl Wired {
                 connector: self.engine.connector.clone(),
                 my_id: self.station.my_id.clone(),
                 my_alias: self.station.my_alias.clone(),
-                config: self.station.config,
+                config: std::sync::Arc::clone(&self.station.config),
                 monitor_log: self.station.monitor_log.clone(),
                 started_at: self.station.started_at,
                 sessions: self.engine.sessions.view(),
@@ -162,7 +162,7 @@ impl Wired {
         TextUi::new(
             self.auth.clone(),
             SysopHandles {
-                config: self.station.config,
+                config: std::sync::Arc::clone(&self.station.config),
                 sessions: self.engine.sessions.view(),
                 hadr: self.hadr.clone(),
                 monitor_tx: self.engine.monitor_tx.clone(),
