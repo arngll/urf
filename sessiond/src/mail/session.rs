@@ -25,7 +25,7 @@ use crate::mail::fbb::proposal::{self, Checksum, Disposition, Proposal};
 use crate::mail::fbb::sid::{self, SidFlags};
 
 use crate::mail::fbb::transfer;
-use crate::protocol::didadit::block::{Digest, InfoFields};
+use crate::protocol::didadit::block::{InfoFields, TooLarge};
 use crate::protocol::didadit::session::{Action as DidaditAction, DidaditSession};
 use crate::types::config::{DEFAULT_MAX_FBB_BLOCK_SIZE, ForwardRemoteConfig, Forwarding};
 use crate::types::message;
@@ -576,24 +576,20 @@ impl From<ReceivingProposals> for Transition {
 // ---------------------------------------------------------------------------
 
 /// A DIDADIT sender for `entry`, handshake begun.
-fn sender_for(entry: &Proposed) -> DidaditSession {
-    let body = &entry.wire;
-    let info = InfoFields {
-        filename: entry.proposal.bid().map_or_else(String::new, ToString::to_string),
-        file_size: body.len() as u64,
-        file_md5: Digest::of(body),
-        file_date: u64::try_from(entry.created.as_second()).ok(),
-        protocol_version: 1,
-    };
-
+fn sender_for(entry: &Proposed) -> Result<DidaditSession, TooLarge> {
+    let info = InfoFields::for_body(
+        entry.proposal.bid().map_or_else(String::new, ToString::to_string),
+        &entry.wire,
+        u64::try_from(entry.created.as_second()).ok(),
+    )?;
     let mut session = DidaditSession::new_sender(info);
     session.on_connected();
-    session
+    Ok(session)
 }
 
 #[derive(Debug)]
 enum Own {
-    NeedData { offset: u64, length: u32 },
+    NeedData { offset: u32, length: u32 },
     Sent,
     Data(Vec<u8>),
     Received,
@@ -649,7 +645,16 @@ impl SendingDidadit {
         first: usize,
         rest: Queue,
     ) -> (Vec<FwdAction>, Transition) {
-        let didadit = sender_for(&tx_queue[first]);
+        let didadit = match sender_for(&tx_queue[first]) {
+            Ok(didadit) => didadit,
+            Err(e) => {
+                let reason = e.to_string();
+                return (
+                    vec![FwdAction::Error(Error::Didadit { side: "send", reason })],
+                    Transition::Done(End::Disconnect),
+                );
+            }
+        };
         let sending =
             Self { transfer, tx_queue, dispositions, rest, didadit, didadit_tx_idx: first };
         sending.process_data(&[])
@@ -666,8 +671,7 @@ impl SendingDidadit {
                 let end = start.saturating_add(length as usize).min(body.len());
                 let chunk = &body[start..end];
                 session.provide_data(offset, chunk);
-                let info_size = session.info().map_or(0, |i| i.file_size);
-                if (offset + chunk.len() as u64) >= info_size {
+                if end >= body.len() {
                     session.finish_sending();
                 }
                 None
@@ -678,8 +682,17 @@ impl SendingDidadit {
                 match find_next_accepted_tx(dispositions, *didadit_tx_idx + 1) {
                     Some((next_idx, _)) => {
                         *didadit_tx_idx = next_idx;
-                        *session = sender_for(&tx_queue[next_idx]);
-                        None
+                        match sender_for(&tx_queue[next_idx]) {
+                            Ok(next) => {
+                                *session = next;
+                                None
+                            }
+                            Err(e) => {
+                                let reason = e.to_string();
+                                fwd.push(FwdAction::Error(Error::Didadit { side: "send", reason }));
+                                Some(Leave::Failed)
+                            }
+                        }
                     }
                     None => Some(Leave::Finished),
                 }

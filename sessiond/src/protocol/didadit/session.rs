@@ -68,7 +68,7 @@ pub(crate) enum Action {
     /// Send raw bytes to the remote (SLIP-encoded block or handshake text).
     Send(Vec<u8>),
     /// Deliver received file data at the given offset.
-    DeliverData { offset: u64, data: Vec<u8> },
+    DeliverData { offset: u32, data: Vec<u8> },
     /// Transfer complete — file fully received.
     TransferComplete { filename: String, md5: Digest },
     /// Transfer complete — file fully sent and acknowledged.
@@ -76,7 +76,7 @@ pub(crate) enum Action {
     /// Transfer failed.
     Error(String),
     /// Request file data for sending at the given offset and length.
-    NeedData { offset: u64, length: u32 },
+    NeedData { offset: u32, length: u32 },
 }
 
 // ---------------------------------------------------------------------------
@@ -103,11 +103,11 @@ pub(crate) struct DidaditSession {
     handshake_buf: Vec<u8>,
 
     // Sender state.
-    next_send_offset: u64,
+    next_send_offset: u32,
     block_size: u32,
 
     // Receiver state.
-    bytes_received: u64,
+    bytes_received: u32,
     md5_ctx: md5::Md5,
     /// Gaps detected when FIN arrives; the receiver sends REQ for these.
     pending_retransmits: Vec<(u32, u32)>,
@@ -176,13 +176,21 @@ impl DidaditSession {
     }
 
     /// Provide file data that was previously requested via [`Action::NeedData`].
-    pub(crate) fn provide_data(&mut self, offset: u64, data: &[u8]) {
+    pub(crate) fn provide_data(&mut self, offset: u32, data: &[u8]) {
         if self.state != State::Transferring && self.state != State::AwaitFinAck {
             return;
         }
-        let data_block = block::encode_data(u32::try_from(offset).unwrap_or(u32::MAX), data);
+        let Some(end) = u32::try_from(data.len()).ok().and_then(|len| offset.checked_add(len))
+        else {
+            self.actions.push(Action::Error(format!(
+                "DATA at {offset} for {} bytes is past what DIDADIT offsets address",
+                data.len()
+            )));
+            return;
+        };
+        let data_block = block::encode_data(offset, data);
         self.send_block(&data_block);
-        self.next_send_offset = offset + data.len() as u64;
+        self.next_send_offset = end;
     }
 
     /// Signal that all file data has been provided (sender calls after
@@ -200,11 +208,6 @@ impl DidaditSession {
     #[cfg(test)]
     pub(crate) fn state(&self) -> State {
         self.state
-    }
-
-    /// File metadata (available after INFO exchange).
-    pub(crate) fn info(&self) -> Option<&InfoFields> {
-        self.info.as_ref()
     }
 
     /// Drain pending actions for the caller to execute.
@@ -356,17 +359,20 @@ impl DidaditSession {
                     }
                 };
                 let announced = self.info.as_ref().map_or(0, |info| info.file_size);
-                let end = u64::from(offset).saturating_add(data.len() as u64);
-                if end > announced {
+                let Some(end) = u32::try_from(data.len())
+                    .ok()
+                    .and_then(|len| offset.checked_add(len))
+                    .filter(|&end| end <= announced)
+                else {
                     self.actions.push(Action::Error(format!(
                         "DATA at {offset} for {} bytes is past the {announced} bytes announced",
                         data.len()
                     )));
                     return;
-                }
+                };
                 <md5::Md5 as md5::Digest>::update(&mut self.md5_ctx, &data);
-                self.bytes_received += data.len() as u64;
-                self.actions.push(Action::DeliverData { offset: u64::from(offset), data });
+                self.bytes_received = self.bytes_received.saturating_add(end - offset);
+                self.actions.push(Action::DeliverData { offset, data });
             }
             BlockType::Fin => {
                 // Sender says all data sent. Check completeness.
@@ -389,9 +395,8 @@ impl DidaditSession {
                             )));
                         }
                     } else {
-                        let missing_start = u32::try_from(self.bytes_received).unwrap_or(u32::MAX);
-                        let missing_len =
-                            u32::try_from(file_size - self.bytes_received).unwrap_or(u32::MAX);
+                        let missing_start = self.bytes_received;
+                        let missing_len = file_size - self.bytes_received;
                         self.pending_retransmits.push((missing_start, missing_len));
                         let req = block::encode_req(&std::mem::take(&mut self.pending_retransmits));
                         self.send_block(&req);
@@ -415,13 +420,13 @@ impl DidaditSession {
                 if let Ok(entries) = block::decode_req(&block.payload) {
                     let announced = self.info.as_ref().map_or(0, |info| info.file_size);
                     for (offset, length) in entries {
-                        if u64::from(offset).saturating_add(u64::from(length)) > announced {
+                        if offset.checked_add(length).is_none_or(|end| end > announced) {
                             self.actions.push(Action::Error(format!(
                                 "REQ at {offset} for {length} bytes is past the {announced} bytes announced"
                             )));
                             return;
                         }
-                        self.actions.push(Action::NeedData { offset: u64::from(offset), length });
+                        self.actions.push(Action::NeedData { offset, length });
                     }
                     // After retransmitting, send FIN again.
                     self.state = State::Transferring;
@@ -445,8 +450,7 @@ impl DidaditSession {
         if let Some(ref info) = self.info {
             let remaining = info.file_size.saturating_sub(self.next_send_offset);
             if remaining > 0 {
-                let length =
-                    u32::try_from(remaining.min(u64::from(self.block_size))).unwrap_or(u32::MAX);
+                let length = remaining.min(self.block_size);
                 self.actions.push(Action::NeedData { offset: self.next_send_offset, length });
             }
         }
@@ -806,7 +810,7 @@ mod tests {
         let file_data = b"Hello DIDADIT!";
         let info = InfoFields {
             filename: "hello.txt".into(),
-            file_size: file_data.len() as u64,
+            file_size: u32::try_from(file_data.len()).unwrap(),
             file_md5: Digest::of(file_data),
             file_date: Some(1700000000),
             protocol_version: 1,

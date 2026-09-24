@@ -4,7 +4,7 @@ use log::{info, warn};
 
 use crate::core::services::forward::ForwardError;
 use crate::mail::Delivery;
-use crate::protocol::didadit::block::{Digest, InfoFields};
+use crate::protocol::didadit::block::InfoFields;
 use crate::protocol::didadit::session::{Action, DidaditSession};
 use crate::store::StoreError;
 use crate::types::message;
@@ -50,13 +50,8 @@ impl DidaditMode {
         match self.transfer.clone() {
             Transfer::Download { id, name } => {
                 let body = self.mail.messages.read_body(id)?.into_bytes();
-                let info = InfoFields {
-                    filename: name.clone(),
-                    file_size: body.len() as u64,
-                    file_md5: Digest::of(&body),
-                    file_date: None,
-                    protocol_version: 1,
-                };
+                let info = InfoFields::for_body(name.clone(), &body, None)
+                    .map_err(|e| Failed::Protocol(e.to_string()))?;
                 let mut session = DidaditSession::new_sender(info);
                 session.on_connected();
                 send(&mut session, tty, state, &body).await?;

@@ -1242,13 +1242,7 @@ fn didadit_receive_small_message() {
     let Transition::Binary(binary_phase) = next else { panic!("expected Binary phase") };
 
     // Build the DIDADIT sender-side data.
-    let info = InfoFields {
-        filename: "DBID1".into(),
-        file_size: body.len() as u64,
-        file_md5: crate::protocol::didadit::block::Digest::of(body),
-        file_date: None,
-        protocol_version: 1,
-    };
+    let info = InfoFields::for_body("DBID1".into(), body, None).unwrap();
     let mut sender = DidaditSession::new_sender(info);
     sender.on_connected();
 
@@ -1298,8 +1292,7 @@ fn didadit_receive_small_message() {
                     let start = usize::try_from(offset).unwrap_or(usize::MAX);
                     let end = (start + length as usize).min(body.len());
                     sender.provide_data(offset, &body[start..end]);
-                    let file_size = sender.info().map_or(0, |i| i.file_size);
-                    if (offset + (end - start) as u64) >= file_size {
+                    if end >= body.len() {
                         sender.finish_sending();
                     }
                 }

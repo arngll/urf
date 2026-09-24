@@ -167,7 +167,7 @@ pub(crate) struct InfoFields {
     /// Name of the file being transferred.
     pub filename: String,
     /// Total file size in bytes.
-    pub file_size: u64,
+    pub file_size: u32,
     /// MD5 digest of the complete file.
     pub file_md5: Digest,
     /// Unix timestamp of the file (optional).
@@ -176,11 +176,33 @@ pub(crate) struct InfoFields {
     pub protocol_version: u8,
 }
 
+/// A body longer than DIDADIT's 32-bit offsets address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("{0} bytes is more than DIDADIT offsets address")]
+pub(crate) struct TooLarge(pub usize);
+
+impl InfoFields {
+    /// The INFO for sending `body` as `filename`.
+    pub(crate) fn for_body(
+        filename: String,
+        body: &[u8],
+        file_date: Option<u64>,
+    ) -> Result<Self, TooLarge> {
+        Ok(Self {
+            filename,
+            file_size: u32::try_from(body.len()).map_err(|_| TooLarge(body.len()))?,
+            file_md5: Digest::of(body),
+            file_date,
+            protocol_version: 1,
+        })
+    }
+}
+
 /// Resume parameters exchanged in the START block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StartFields {
     /// Byte offset to resume from (0 for a new transfer).
-    pub offset: u64,
+    pub offset: u32,
     /// MD5 of the partial file up to `offset` (for resume validation).
     pub part_md5: Option<Digest>,
 }
@@ -219,7 +241,7 @@ pub(crate) fn decode_info(payload: &[u8]) -> Result<InfoFields, BlockError> {
                 "FILENAME" => filename = Some(value.to_string()),
                 "FILESIZE" => {
                     file_size = Some(
-                        value.parse::<u64>().map_err(|_| BlockError::InvalidField("FILESIZE"))?,
+                        value.parse::<u32>().map_err(|_| BlockError::InvalidField("FILESIZE"))?,
                     );
                 }
                 "FILEMD5" => {
@@ -274,7 +296,7 @@ pub(crate) fn decode_start(payload: &[u8]) -> Result<StartFields, BlockError> {
             match tag {
                 "OFFSET" => {
                     offset =
-                        Some(value.parse::<u64>().map_err(|_| BlockError::InvalidField("OFFSET"))?);
+                        Some(value.parse::<u32>().map_err(|_| BlockError::InvalidField("OFFSET"))?);
                 }
                 "PARTMD5" => {
                     part_md5 =
@@ -425,6 +447,16 @@ pub(crate) fn crc16_thp(data: &[u8]) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_size_or_offset_past_what_data_blocks_address_is_refused() {
+        let info = b"FILENAME=x\rFILESIZE=4294967296\rFILEMD5=D41D8CD98F00B204E9800998ECF8427E\rVERSION=1\r";
+        assert!(matches!(decode_info(info), Err(BlockError::InvalidField("FILESIZE"))));
+        assert!(matches!(
+            decode_start(b"OFFSET=4294967296\r"),
+            Err(BlockError::InvalidField("OFFSET"))
+        ));
+    }
 
     // -- CRC-16 tests --
 
