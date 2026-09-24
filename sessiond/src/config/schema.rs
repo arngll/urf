@@ -787,18 +787,31 @@ fn audit_entries(
         };
         errors.push(format!("line {line}: {what} {place} takes {takes}, got {positional}"));
     }
+    audit_properties(line, node, &what, place, args.properties, errors);
+}
+
+/// Refuse each named entry `properties` does not list, suggesting the
+/// nearest one it does.
+fn audit_properties(
+    line: usize,
+    node: &KdlNode,
+    what: &dyn std::fmt::Display,
+    place: &str,
+    properties: &'static [&'static str],
+    errors: &mut Vec<String>,
+) {
     for entry in node.entries() {
         let Some(property) = entry.name() else { continue };
         let property = property.value();
-        if args.properties.contains(&property) {
+        if properties.contains(&property) {
             continue;
         }
-        if args.properties.is_empty() {
+        if properties.is_empty() {
             errors.push(format!(
                 "line {line}: {what} {place} takes no properties, got \"{property}\""
             ));
         } else {
-            let hint = nearest(property, args.properties)
+            let hint = nearest(property, properties)
                 .map(|near| format!(" (did you mean \"{near}\"?)"))
                 .unwrap_or_default();
             errors.push(format!(
@@ -849,25 +862,7 @@ fn audit_address(
         };
         errors.push(format!("line {line}: {what} {place} takes {takes}, got {positional}"));
     }
-    for entry in node.entries() {
-        let Some(property) = entry.name() else { continue };
-        let property = property.value();
-        if kind.properties.contains(&property) {
-            continue;
-        }
-        if kind.properties.is_empty() {
-            errors.push(format!(
-                "line {line}: {what} {place} takes no properties, got \"{property}\""
-            ));
-        } else {
-            let hint = nearest(property, kind.properties)
-                .map(|near| format!(" (did you mean \"{near}\"?)"))
-                .unwrap_or_default();
-            errors.push(format!(
-                "line {line}: unknown property \"{property}\" on {what} {place}{hint}"
-            ));
-        }
-    }
+    audit_properties(line, node, &what, place, kind.properties, errors);
     match (node.children(), kind.block) {
         (Some(children), Some(block)) => descend(source, children, block, "address", path, errors),
         (Some(_), None) => {
