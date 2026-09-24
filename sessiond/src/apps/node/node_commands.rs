@@ -36,6 +36,7 @@ pub(crate) fn definitions() -> &'static Definitions {
 
 /// What the session's commands run against.
 pub(crate) struct NodeHandles {
+    pub clock: crate::types::time::Clock,
     pub connector: std::sync::Arc<dyn crate::core::transport::Connector>,
     pub my_id: station::Id,
     pub my_alias: Option<crate::types::netrom::Alias>,
@@ -238,7 +239,9 @@ impl NodeCommands {
                 })
             }
             Self::Version => Ok(Evaluated::text(commands::cmd_version())),
-            Self::Date => Ok(Evaluated::text(format!("{}\n", commands::cmd_date()))),
+            Self::Date => {
+                Ok(Evaluated::text(format!("{}\n", commands::cmd_date(handles.clock.now()))))
+            }
             Self::Users => shown(&commands::query_users(&handles.sessions)),
             Self::Info => shown(&commands::cmd_info(
                 &handles.my_id,
@@ -247,7 +250,7 @@ impl NodeCommands {
                 &handles.sessions,
             )),
             Self::Stats => {
-                let up = Timestamp::now().duration_since(handles.started_at);
+                let up = handles.clock.now().duration_since(handles.started_at);
                 shown(&commands::cmd_stats(up.max(jiff::SignedDuration::ZERO), &handles.sessions))
             }
             Self::Dump => shown(&commands::cmd_dump(
@@ -335,12 +338,13 @@ mod tests {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         std::mem::forget(cancel);
         NodeHandles {
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             connector: std::sync::Arc::new(crate::apps::test_helpers::Double::offering()),
             my_id: ts.my_id.clone(),
             my_alias: ts.my_alias.clone(),
             config: std::sync::Arc::clone(&ts.config),
             monitor_log: ts.monitor_log.clone(),
-            started_at: ts.started_at,
+            started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: ts.sessions.view(),
             mheard: crate::apps::test_helpers::make_mheard(),
         }
@@ -465,11 +469,17 @@ mod tests {
             say(&mut stack, &mut state, "version").await,
             vec![Response::Output(format!("noded {}\n", env!("CARGO_PKG_VERSION")))]
         );
-        let [Response::Output(cal)] = &say(&mut stack, &mut state, "date").await[..] else {
-            panic!("date")
-        };
-        assert!(cal.ends_with(" UTC\n"), "{cal}");
-        for line in ["users", "info", "stats", "dump", "linked"] {
+        assert_eq!(
+            say(&mut stack, &mut state, "date").await,
+            vec![Response::Output("14 Nov 2023 22:13:20 UTC\n".into())]
+        );
+        assert_eq!(
+            say(&mut stack, &mut state, "stats").await,
+            vec![Response::Output(
+                "Uptime: 1h 1m 1s\nSessions: 0\nProtocol engine: not attached\n".into()
+            )]
+        );
+        for line in ["users", "info", "dump", "linked"] {
             let responses = say(&mut stack, &mut state, line).await;
             assert!(
                 matches!(&responses[..], [Response::Output(text)] if text.ends_with('\n') && !text.ends_with("\n\n")),
@@ -582,12 +592,13 @@ mod tests {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         std::mem::forget(cancel);
         let handles = NodeHandles {
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             connector: std::sync::Arc::new(crate::apps::test_helpers::Double::offering()),
             my_id: ts.my_id.clone(),
             my_alias: ts.my_alias.clone(),
             config: std::sync::Arc::clone(&ts.config),
             monitor_log: ts.monitor_log.clone(),
-            started_at: ts.started_at,
+            started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: ts.sessions.view(),
             mheard: crate::apps::test_helpers::make_mheard(),
         };
@@ -649,12 +660,13 @@ mod tests {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         std::mem::forget(cancel);
         let handles = NodeHandles {
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             connector: std::sync::Arc::new(crate::apps::test_helpers::Double::offering()),
             my_id: ts.my_id.clone(),
             my_alias: ts.my_alias.clone(),
             config: std::sync::Arc::clone(&ts.config),
             monitor_log: ts.monitor_log.clone(),
-            started_at: ts.started_at,
+            started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: ts.sessions.view(),
             mheard: crate::apps::test_helpers::make_mheard(),
         };

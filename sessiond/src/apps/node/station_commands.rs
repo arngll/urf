@@ -39,6 +39,8 @@ pub(crate) fn definitions() -> &'static Definitions {
 
 /// What the station's commands run against.
 pub(crate) struct StationHandles {
+    pub clock: crate::types::time::Clock,
+    pub timezone: jiff::tz::TimeZone,
     pub connector: Arc<dyn Connector>,
     pub mheard: crate::store::mheard::Handle,
 }
@@ -166,7 +168,7 @@ impl Commands for StationCommands {
             Self::Heard => Ok(Evaluated::text(
                 command::MheardDisplay {
                     entries: commands::cmd_mheard(&context.mheard),
-                    now: jiff::Timestamp::now(),
+                    now: context.clock.now(),
                 }
                 .format(),
             )),
@@ -184,7 +186,7 @@ impl Commands for StationCommands {
                 let entries = commands::cmd_mheard_ext(&context.mheard, named);
                 let tz = match clock {
                     Clock::Utc => jiff::tz::TimeZone::UTC,
-                    Clock::Local => jiff::tz::TimeZone::system(),
+                    Clock::Local => context.timezone.clone(),
                 };
                 Ok(Evaluated::text(command::MheardExtDisplay { entries, tz, verbose }.format()))
             }
@@ -199,7 +201,7 @@ impl Commands for StationCommands {
                 }))
             }
             Self::Links => Ok(Evaluated::text(match context.connector.status().await {
-                Ok(status) => commands::cmd_links(&status, jiff::Timestamp::now()).format(),
+                Ok(status) => commands::cmd_links(&status, context.clock.now()).format(),
                 Err(why) => absent("links", &why),
             })),
             Self::Routes => {
@@ -351,8 +353,12 @@ mod tests {
     }
 
     fn stack(connector: Arc<dyn Connector>) -> CommandStack {
-        let handles =
-            StationHandles { connector, mheard: crate::apps::test_helpers::make_mheard() };
+        let handles = StationHandles {
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_800_000_312, 0)),
+            timezone: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
+            connector,
+            mheard: crate::apps::test_helpers::make_mheard(),
+        };
         let parser = DefinitionsParser::<StationCommands>::new(
             Definitions::parse(DEFINITIONS).unwrap(),
             handles,
@@ -444,17 +450,13 @@ mod tests {
             ask(unattached.clone(), "ports").await,
             said("No ports — protocol engine not attached\n")
         );
-        let empty = command::MheardDisplay {
-            entries: commands::cmd_mheard(&crate::apps::test_helpers::make_mheard()),
-            now: jiff::Timestamp::UNIX_EPOCH,
+        for line in ["mh", "mhu", "mhv", "mhlv"] {
+            assert_eq!(ask(unattached.clone(), line).await, said("MHeard: (none)\n"));
         }
-        .format();
-        assert_eq!(ask(unattached.clone(), "mh").await, said(&empty));
-        for line in ["mhu", "mhl 1", "mhv", "mhuv 2", "mhlv"] {
-            let responses = ask(unattached.clone(), line).await;
-            assert!(
-                matches!(&responses[..], [Response::Output(text)] if text.ends_with('\n')),
-                "{line}: {responses:?}"
+        for (line, port) in [("mhl 1", 1), ("mhuv 2", 2)] {
+            assert_eq!(
+                ask(unattached.clone(), line).await,
+                said(&format!("*** there is no port {port}\n"))
             );
         }
         assert_eq!(
@@ -481,6 +483,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn heard_lists_use_the_supplied_clock_and_timezone() {
+        let mheard = crate::apps::test_helpers::make_mheard();
+        mheard
+            .update(&crate::types::mheard::Heard {
+                id: id("N7LEM"),
+                port: Some("vhf0".into()),
+                mode: crate::types::mheard::Mode::Packet,
+                timestamp: jiff::Timestamp::constant(1_700_000_000, 0),
+                digis: vec![],
+                frequency: None,
+                locator: None,
+            })
+            .unwrap();
+        let mut context = StationHandles {
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
+            timezone: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
+            connector: Arc::new(Unattached),
+            mheard,
+        };
+        let mut state = test_state();
+        for (command, expected) in [
+            (StationCommands::Heard, "MHeard:\n  N7LEM      pkt  Port=vhf0 00:05:12 Pkts=1\n"),
+            (
+                StationCommands::HeardSince { clock: Clock::Utc, verbose: false, port: None },
+                "MHeard (UTC):\n  N7LEM      pkt  Port=vhf0 2023-11-14 22:13:20\n",
+            ),
+            (
+                StationCommands::HeardSince { clock: Clock::Local, verbose: true, port: None },
+                "MHeard (US/Eastern verbose):\n  N7LEM      pkt  Port=vhf0 2023-11-14 17:13:20 Pkts=1\n",
+            ),
+        ] {
+            assert_eq!(command.run(&mut context, &mut state).await, Ok(Evaluated::text(expected)));
+        }
+    }
+
+    #[tokio::test]
     async fn the_engine_is_read_for_nodes_routes_and_links() {
         let knowing: Arc<dyn Connector> = Arc::new(Knowing(tables(), circuits_up()));
         assert_eq!(
@@ -495,10 +533,13 @@ mod tests {
             ask(knowing.clone(), "ROUTES").await,
             said("Routes:\nvhf0 VK2DOT-2 192 3!\nvhf1 VK2ABC 100 1\n")
         );
-        let [Response::Output(links)] = &ask(knowing.clone(), "links").await[..] else {
-            panic!("links")
-        };
-        assert!(links.starts_with("Links:\n7 VK2DOT-2 N7LEM AX.25 P=vhf0 IN "), "{links}");
+        assert_eq!(
+            ask(knowing.clone(), "links").await,
+            said(concat!(
+                "Links:\n7 VK2DOT-2 N7LEM AX.25 P=vhf0 IN 00:05:12\n",
+                "9 VK3XYZ N7LEM NET/ROM U=VK3XYZ-5 OUT 00:04:42\n"
+            ))
+        );
         assert_eq!(ask(knowing.clone(), "nodes a b").await, said("*** Usage: N[ODES] [node]\n"));
         assert_eq!(ask(knowing, "routes VK2DOT-2 1 100").await, said("*** Usage: R[OUTES]\n"));
     }

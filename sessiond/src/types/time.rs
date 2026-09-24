@@ -14,10 +14,10 @@ pub(crate) fn shown(at: Timestamp) -> String {
 /// Where the time of day comes from: the system, or a moment a test
 /// chose.
 #[derive(Clone)]
-pub(crate) struct Clock(std::sync::Arc<dyn Fn() -> Timestamp + Send + Sync>);
+pub struct Clock(std::sync::Arc<dyn Fn() -> Timestamp + Send + Sync>);
 
 impl Clock {
-    pub(crate) fn system() -> Self {
+    pub fn system() -> Self {
         Self(std::sync::Arc::new(Timestamp::now))
     }
 

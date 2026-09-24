@@ -436,6 +436,7 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
         ts.station_view(),
         ts.engine_handles(),
         mode::MailHandles {
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             messages: stores.messages.clone(),
             profiles: stores.profiles.clone(),
             forward: services.forward.clone().expect("just built one"),

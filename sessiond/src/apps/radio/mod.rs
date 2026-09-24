@@ -34,7 +34,7 @@ pub(crate) struct Answered {
 /// the node, the BBS, chat, or an external program, as the
 /// destination callsign decided.
 pub(crate) async fn handle_radio_session(machinery: session::mode::Machinery, answered: Answered) {
-    let session::mode::Machinery { maker, app_modes, sessions, node_id } = machinery;
+    let session::mode::Machinery { maker, app_modes, sessions, node_id, .. } = machinery;
     let Answered { key: session_key, remote, circuit, protocol, local_echo, initial, proven } =
         answered;
     let state = session::State::from_key(remote, proven, node_id, session_key, &sessions);
@@ -139,6 +139,10 @@ mod tests {
             ts.station_view(),
             ts.engine_handles(),
             MailHandles {
+                clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
+                    1_700_000_000,
+                    0,
+                )),
                 messages: ts.messages.clone(),
                 profiles: ts.profiles.clone(),
                 forward: ForwardHandle::new(tx),
@@ -157,6 +161,10 @@ mod tests {
             let _ts = ts;
             handle_radio_session(
                 session::mode::Machinery {
+                    clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
+                        1_700_000_000,
+                        0,
+                    )),
                     maker,
                     app_modes: _ts.app_modes(),
                     sessions: _ts.sessions.clone(),

@@ -30,6 +30,6 @@ pub mod netrom;
 pub mod port;
 pub(crate) mod rose;
 pub mod station;
-pub(crate) mod time;
+pub mod time;
 pub(crate) mod user;
 pub(crate) mod wp;

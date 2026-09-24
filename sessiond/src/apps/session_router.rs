@@ -85,7 +85,7 @@ impl Router for ServiceRouter {
                 id: user.clone(),
                 port: info.port.clone(),
                 mode: crate::types::mheard::Mode::Connected,
-                timestamp: jiff::Timestamp::now(),
+                timestamp: self.machinery.clock.now(),
                 digis: Vec::new(),
                 frequency: None,
                 locator: None,
@@ -235,6 +235,10 @@ mod tests {
         ServiceRouter::new(
             destinations,
             Machinery {
+                clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
+                    1_700_000_000,
+                    0,
+                )),
                 maker: ts.maker(),
                 app_modes: ts.app_modes(),
                 sessions: ts.sessions.clone(),
@@ -260,12 +264,20 @@ mod tests {
             router(&ts, Destinations::default()).route(over(protocol, user), near).await;
         }
 
-        let mut heard: Vec<String> =
-            ts.mheard.all_entries().unwrap().into_iter().map(|e| e.id.to_string()).collect();
+        let mut heard: Vec<_> = ts
+            .mheard
+            .all_entries()
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.id.to_string(), e.last_heard))
+            .collect();
         heard.sort();
         assert_eq!(
             heard,
-            ["G8BPQ-1", "VK2DOT-7"],
+            [
+                ("G8BPQ-1".to_owned(), jiff::Timestamp::constant(1_700_000_000, 0)),
+                ("VK2DOT-7".to_owned(), jiff::Timestamp::constant(1_700_000_000, 0))
+            ],
             "a circuit says who called; an AX.25 caller is heard on the air, where the monitor has it"
         );
     }
@@ -539,6 +551,10 @@ mod terminal_tests {
         ServiceRouter::new(
             destinations,
             Machinery {
+                clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
+                    1_700_000_000,
+                    0,
+                )),
                 maker: ts.maker(),
                 app_modes,
                 sessions: ts.sessions.clone(),

@@ -291,7 +291,6 @@ async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
 }
 
 #[tokio::test]
-#[ignore]
 async fn since_without_a_year_uses_the_bbs_clock() {
     let mut ui = make_text_ui();
     compose(&mut ui, "VK2DOT", "Test", "body").await;

@@ -64,6 +64,7 @@ pub(crate) enum BbsCommands {
     },
     /// A selection command: worth the selection it names.
     Select(Selection),
+    Since(DateSpec),
     Date {
         days: i64,
     },
@@ -323,19 +324,17 @@ fn selection_opt(bound: &Invocation<'_>, name: &str) -> Result<Option<Selection>
     }
 }
 
-/// The date declared as `name`, this year when the user gave none.
-fn date(bound: &Invocation<'_>, name: &str) -> Result<jiff::civil::Date, Diagnostic> {
+fn date(bound: &Invocation<'_>, name: &str) -> Result<DateSpec, Diagnostic> {
     let bad = |got: String| Diagnostic::BadValue {
         verb: bound.verb.name.clone(),
         place: name.to_owned(),
         expected: ValueType::Date.expected().to_owned(),
         got,
     };
-    let Value::Date(DateSpec { year, month, day }) = bound.required(name)? else {
+    let Value::Date(date) = bound.required(name)? else {
         return Err(bad(bound.required(name)?.to_string()));
     };
-    let year = year.map_or_else(|| jiff::Zoned::now().year(), |y| y);
-    jiff::civil::Date::new(year, *month, *day).map_err(|_| bad(format!("{month:02}{day:02}")))
+    Ok(*date)
 }
 
 /// The status a letter names; the definition restricts the letters.
@@ -553,6 +552,17 @@ impl BbsCommands {
             }),
             Self::Info(lookup) => look_up(bbs, lookup),
             Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
+            Self::Since(DateSpec { year, month, day }) => {
+                let date =
+                    jiff::civil::Date::new(year.unwrap_or_else(|| bbs.today().year()), month, day)
+                        .map_err(|_| Diagnostic::BadValue {
+                            verb: "SINCE".to_owned(),
+                            place: "date".to_owned(),
+                            expected: ValueType::Date.expected().to_owned(),
+                            got: format!("{month:02}{day:02}"),
+                        })?;
+                Ok(Evaluated::value(Value::MsgList(Selection::Since(date))))
+            }
             Self::Date { days } => today_plus(bbs.today(), days),
             Self::Node => Ok(Evaluated::then(Control::Transition(Next::Node))),
             Self::Chat => Ok(Evaluated::then(Control::Transition(Next::Chat))),
@@ -652,7 +662,7 @@ impl Bound for BbsCommands {
                 Box::new(selection_opt(bound, "of")?.unwrap_or(Selection::All)),
             )),
             "older" => Self::Select(Selection::OlderThan(days(bound)?)),
-            "since" => Self::Select(Selection::Since(date(bound, "date")?)),
+            "since" => Self::Since(date(bound, "date")?),
             "date" => Self::Date { days: bound.int_opt("days")?.unwrap_or(0) },
             "from" => Self::Select(Selection::From((&call(bound)?).into())),
             "to" => Self::Select(Selection::To((&call(bound)?).into())),
@@ -828,7 +838,7 @@ mod tests {
         assert_eq!(bound("older 30"), BbsCommands::Select(Selection::OlderThan(30)));
         assert_eq!(
             bound("since 20260901"),
-            BbsCommands::Select(Selection::Since(jiff::civil::Date::new(2026, 9, 1).unwrap()))
+            BbsCommands::Since(DateSpec { year: Some(2026), month: 9, day: 1 })
         );
         assert_eq!(bound("from w1aw"), BbsCommands::Select(Selection::From("W1AW".into())));
         assert_eq!(

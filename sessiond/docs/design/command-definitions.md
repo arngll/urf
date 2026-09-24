@@ -199,6 +199,11 @@ the line is read, so an operation never re-checks it:
 | `msglist` | a message selection, kept as its text until the query it stands for exists |
 | `bool` | `yes` or `no`; a flag |
 
+`SINCE` resolves an omitted year when it executes, using the BBS
+controller's current UTC date. Command binding does not read the clock.
+Node and station commands receive a clock through their contexts; local
+heard-list times use the timezone supplied by the application wiring.
+
 - **Flags are `bool`.**  `/mine` is `/mine=yes`; `/mine=no` has a
   second spelling, `/nomine`, CDU's negated qualifier: a word
   beginning with `/no` that names no qualifier, whose remainder names

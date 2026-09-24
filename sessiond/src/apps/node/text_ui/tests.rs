@@ -31,12 +31,13 @@ fn make_ui_with_auth() -> (TextUi, crate::apps::auth::AuthService) {
     let node = DefinitionsParser::<NodeCommands>::new(
         Definitions::parse(super::super::node_commands::DEFINITIONS).unwrap(),
         NodeHandles {
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             connector: shared.connector.clone(),
             my_id: shared.my_id.clone(),
             my_alias: shared.my_alias.clone(),
             config: std::sync::Arc::clone(&shared.config),
             monitor_log: shared.monitor_log.clone(),
-            started_at: jiff::Timestamp::now(),
+            started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: sessions_view.clone(),
             mheard: mheard.clone(),
         },
@@ -44,7 +45,12 @@ fn make_ui_with_auth() -> (TextUi, crate::apps::auth::AuthService) {
     .unwrap();
     let station = DefinitionsParser::<StationCommands>::new(
         Definitions::parse(super::super::station_commands::DEFINITIONS).unwrap(),
-        StationHandles { connector: shared.connector.clone(), mheard: mheard.clone() },
+        StationHandles {
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            timezone: jiff::tz::TimeZone::UTC,
+            connector: shared.connector.clone(),
+            mheard: mheard.clone(),
+        },
     )
     .unwrap();
     let wp = DefinitionsParser::<WpCommands>::new(

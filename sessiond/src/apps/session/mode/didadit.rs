@@ -46,6 +46,24 @@ impl DidaditMode {
         Self { mail, transfer }
     }
 
+    fn uploaded(&self, state: &State, filename: String, received: Vec<u8>) -> Delivery {
+        let operator = state.id.operator();
+        Delivery {
+            msg_type: message::Type::Personal,
+            from: operator.as_str().into(),
+            to: operator.as_str().into(),
+            at_bbs: None,
+            bid: message::Bid::new(&format!(
+                "{}_DIDADIT_{}",
+                state.node_id(),
+                self.mail.clock.now().as_millisecond()
+            )),
+            subject: filename,
+            body: bytes::Bytes::from(received),
+            attachments: Vec::new(),
+        }
+    }
+
     async fn run_inner(&self, tty: &mut Tty, state: &State) -> Result<String, Failed> {
         match self.transfer.clone() {
             Transfer::Download { id, name } => {
@@ -61,21 +79,7 @@ impl DidaditMode {
                 let mut session = DidaditSession::new_receiver();
                 session.on_connected();
                 let (filename, received) = receive(&mut session, tty, state).await?;
-                let operator = state.id.operator().to_string();
-                let delivery = Delivery {
-                    msg_type: message::Type::Personal,
-                    from: operator.as_str().into(),
-                    to: operator.into(),
-                    at_bbs: None,
-                    bid: crate::types::message::Bid::new(&format!(
-                        "{}_DIDADIT_{}",
-                        state.node_id(),
-                        jiff::Timestamp::now().as_millisecond()
-                    )),
-                    subject: filename.clone(),
-                    body: bytes::Bytes::from(received),
-                    attachments: Vec::new(),
-                };
+                let delivery = self.uploaded(state, filename.clone(), received);
                 let stored = self.mail.forward.receive_message(delivery).await?;
                 Ok(format!("stored {filename} as message {stored}"))
             }
@@ -210,6 +214,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_upload_names_its_bid_with_the_mail_clock() {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let (tx, _rx) = mpsc::channel(4);
+        let mode = DidaditMode::new(
+            MailHandles {
+                clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
+                    1_700_000_000,
+                    123_000_000,
+                )),
+                messages: ts.messages.clone(),
+                profiles: ts.profiles.clone(),
+                forward: ForwardHandle::new(tx),
+                identity: ts.identity.clone(),
+            },
+            Transfer::Upload,
+        );
+        let state = State::new(id("VK2DOT-7"), Proven::Nothing, id("N7LEM"));
+        assert_eq!(
+            mode.uploaded(&state, "notes.txt".into(), b"notes".to_vec()),
+            Delivery {
+                msg_type: message::Type::Personal,
+                from: "VK2DOT".into(),
+                to: "VK2DOT".into(),
+                at_bbs: None,
+                bid: message::Bid::new("N7LEM_DIDADIT_1700000000123"),
+                subject: "notes.txt".into(),
+                body: Bytes::from_static(b"notes"),
+                attachments: Vec::new(),
+            }
+        );
+    }
+
+    #[tokio::test]
     async fn a_download_delivers_the_message_body_to_a_didadit_receiver() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let stored = ts
@@ -228,6 +265,7 @@ mod tests {
             .unwrap();
         let (forward_tx, _forward_rx) = mpsc::channel(4);
         let mail = MailHandles {
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             messages: ts.messages.clone(),
             profiles: ts.profiles.clone(),
             forward: ForwardHandle::new(forward_tx),

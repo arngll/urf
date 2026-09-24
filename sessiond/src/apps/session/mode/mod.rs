@@ -365,6 +365,7 @@ pub struct Maker {
 
 #[derive(Clone)]
 pub struct Machinery {
+    pub clock: crate::types::time::Clock,
     pub maker: Maker,
     pub app_modes: Arc<AppModes>,
     pub sessions: crate::core::sessions::Sessions,
@@ -374,6 +375,7 @@ pub struct Machinery {
 /// What a mail session needs of the station.
 #[derive(Clone)]
 pub struct MailHandles {
+    pub clock: crate::types::time::Clock,
     pub messages: crate::store::message::Handle,
     pub profiles: crate::store::profile::Handle,
     pub forward: crate::core::services::forward::ForwardHandle,
@@ -1091,6 +1093,10 @@ mod tests {
             ts.station_view(),
             ts.engine_handles(),
             MailHandles {
+                clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
+                    1_700_000_000,
+                    0,
+                )),
                 messages: ts.messages.clone(),
                 profiles: ts.profiles.clone(),
                 forward: ForwardHandle::new(tx),

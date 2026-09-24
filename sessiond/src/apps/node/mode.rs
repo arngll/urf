@@ -85,6 +85,7 @@ impl Wired {
         let node = DefinitionsParser::<NodeCommands>::new(
             node_commands::definitions().clone(),
             NodeHandles {
+                clock: crate::types::time::Clock::system(),
                 connector: self.engine.connector.clone(),
                 my_id: self.station.my_id.clone(),
                 my_alias: self.station.my_alias.clone(),
@@ -99,6 +100,8 @@ impl Wired {
         let station_tables = DefinitionsParser::<StationCommands>::new(
             station_commands::definitions().clone(),
             StationHandles {
+                clock: crate::types::time::Clock::system(),
+                timezone: jiff::tz::TimeZone::system(),
                 connector: self.engine.connector.clone(),
                 mheard: self.mheard.clone(),
             },
