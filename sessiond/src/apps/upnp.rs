@@ -15,7 +15,7 @@ use igd_next::{PortMappingProtocol, SearchOptions};
 use tokio_util::sync::CancellationToken;
 
 use crate::types::config::services::ServicesConfig;
-use crate::types::station;
+use crate::types::{port, station};
 
 /// Default lease duration in seconds (1 hour). An infinite lease (0) would
 /// be rejected by many consumer gateways, so 3600 is safer.  Callers
@@ -28,7 +28,7 @@ const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
 /// A UPnP port mapping request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Mapping {
-    pub port: u16,
+    pub port: port::Num,
     pub protocol: PortMappingProtocol,
     /// Description for the mapping.
     pub description: String,
@@ -47,9 +47,11 @@ pub(crate) fn mappings(
     for (name, bindings) in listeners {
         for binding in bindings.into_iter().flat_map(|tcp| tcp.iter()) {
             let ip = binding.addr.ip();
-            let port = binding.addr.port();
             let reachable = ip.is_unspecified() || ip == local;
-            if reachable && !mappings.iter().any(|m| m.port == port) {
+            if let Some(port) = port::Num::new(binding.addr.port())
+                && reachable
+                && !mappings.iter().any(|m| m.port == port)
+            {
                 mappings.push(Mapping {
                     port,
                     protocol: PortMappingProtocol::TCP,
@@ -124,7 +126,7 @@ impl Mapped {
         let mut mapped = Self { gateway, local, mappings: Vec::new() };
         for mapping in requested {
             log::info!(
-                "UPnP: mapping {:?} {} ext:{} -> {}",
+                "UPnP: mapping {} {} ext:{} -> {}",
                 mapping.protocol,
                 mapping.description,
                 mapping.port,
@@ -153,14 +155,14 @@ impl Mapped {
     }
 
     fn local_addr(&self, mapping: &Mapping) -> SocketAddr {
-        SocketAddr::new(self.local, mapping.port)
+        SocketAddr::new(self.local, mapping.port.get())
     }
 
     async fn add_port(&self, mapping: &Mapping) -> Result<(), igd_next::AddPortError> {
         self.gateway
             .add_port(
                 mapping.protocol,
-                mapping.port,
+                mapping.port.get(),
                 self.local_addr(mapping),
                 DEFAULT_LEASE_SECS,
                 &mapping.description,
@@ -189,12 +191,12 @@ impl Mapped {
     pub(crate) async fn release(self) {
         for mapping in &self.mappings {
             log::info!(
-                "UPnP: removing {:?} {} ext:{}",
+                "UPnP: removing {} {} ext:{}",
                 mapping.protocol,
                 mapping.description,
                 mapping.port
             );
-            if let Err(e) = self.gateway.remove_port(mapping.protocol, mapping.port).await {
+            if let Err(e) = self.gateway.remove_port(mapping.protocol, mapping.port.get()).await {
                 log::warn!(
                     "UPnP: failed to remove {} ext:{}: {e}",
                     mapping.description,
@@ -227,7 +229,20 @@ mod tests {
     }
 
     fn tcp(port: u16, description: &str) -> Mapping {
-        Mapping { port, protocol: PortMappingProtocol::TCP, description: description.into() }
+        Mapping {
+            port: port::Num::new(port).unwrap(),
+            protocol: PortMappingProtocol::TCP,
+            description: description.into(),
+        }
+    }
+
+    #[test]
+    fn a_listener_on_an_ephemeral_port_has_no_port_to_map_yet() {
+        let services = services(vec![TcpBinding::any(0)], vec![TcpBinding::any(8010)]);
+        assert_eq!(
+            mappings(&services, &crate::test_util::test_call(), "192.0.2.1".parse().unwrap()),
+            [tcp(8010, "N7LEM Telnet")]
+        );
     }
 
     #[test]
