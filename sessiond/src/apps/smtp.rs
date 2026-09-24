@@ -554,6 +554,19 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn an_invalid_callsign_fails_before_credentials_are_verified() {
+        for name in ["", "TOOLONG", "N7LEM-1", "N7 LEM", "é", "a@b"] {
+            let mut session = connected();
+            assert_eq!(session.process_line("AUTH LOGIN"), reply("334 VXNlcm5hbWU6"));
+            assert_eq!(session.process_line(&b64(name.as_bytes())), reply("334 UGFzc3dvcmQ6"));
+            assert_eq!(session.process_line(&b64(b"secret")), reply("535 Authentication failed"));
+            assert_eq!(*session.state(), State::Ready);
+            assert_eq!(session.authenticated_call(), None);
+        }
+    }
+
+    #[test]
     fn an_empty_name_or_password_fails_before_anything_is_verified() {
         let mut session = connected();
         session.process_line("AUTH LOGIN");
