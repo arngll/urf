@@ -86,13 +86,13 @@ pub(crate) struct LogFileInfo {
     pub size: u64,
 }
 
-/// Format a file size for display.
 fn href(name: &str) -> String {
     const KEPT: &percent_encoding::AsciiSet =
         &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'/');
     format!("/logs/{}", percent_encoding::utf8_percent_encode(name, KEPT))
 }
 
+/// Format a file size for display.
 pub(crate) fn format_size(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
