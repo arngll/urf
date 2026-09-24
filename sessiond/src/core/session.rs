@@ -80,6 +80,22 @@ pub(crate) enum Service {
     Abtp,
 }
 
+impl Service {
+    /// What the service is called, as the destinations table enters it
+    /// and a conflict report names it.
+    pub(crate) fn name(&self) -> config::services::Name {
+        match self {
+            Self::Node => config::services::Name::given("the node"),
+            Self::Bbs => config::services::Name::given("the BBS"),
+            Self::Chat => config::services::Name::given("chat"),
+            Self::Convers => config::services::Name::given("the conference"),
+            Self::Spawn(cfg) => cfg.name.clone(),
+            Self::Gateway(cfg) => cfg.name.clone(),
+            Self::Abtp => config::services::Name::given("ABTP"),
+        }
+    }
+}
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum Error {
     /// Two services cannot answer to the same station ID.
@@ -132,56 +148,31 @@ impl Destinations {
         let Some(services) = &config.services else { return Ok(table) };
 
         if let Some(mail) = &services.bbs {
-            table.add(
-                &config::services::Name::given("the BBS"),
-                &mail.address,
-                &Service::Bbs,
-                None,
-            )?;
+            table.add(&mail.address, &Service::Bbs, None)?;
             if let Some(abtp) = &mail.abtp {
-                table.add(
-                    &config::services::Name::given("ABTP"),
-                    &abtp.address,
-                    &Service::Abtp,
-                    None,
-                )?;
+                table.add(&abtp.address, &Service::Abtp, None)?;
             }
         }
         if let Some(chat) = &services.chat {
-            table.add(
-                &config::services::Name::given("chat"),
-                &chat.address,
-                &Service::Chat,
-                None,
-            )?;
+            table.add(&chat.address, &Service::Chat, None)?;
         }
         if let Some(convers) = &services.convers {
-            table.add(
-                &config::services::Name::given("the conference"),
-                &convers.address,
-                &Service::Convers,
-                None,
-            )?;
+            table.add(&convers.address, &Service::Convers, None)?;
         }
         for spawn in &services.spawn {
             let service = Service::Spawn(Arc::new(spawn.clone()));
-            table.add(&spawn.name, &spawn.address, &service, None)?;
+            table.add(&spawn.address, &service, None)?;
         }
         for gateway in &services.gateway {
             let service = Service::Gateway(Arc::new(gateway.clone()));
-            table.add(&gateway.name, &gateway.address, &service, None)?;
+            table.add(&gateway.address, &service, None)?;
         }
         // The node's aliases reach the station ID NET/ROM circuits are
         // addressed to, which no address block need name.
         if let Some(node) = &services.node {
             let circuits =
                 config.netrom.as_ref().map_or(&config.station.id, |netrom| &netrom.id).clone();
-            table.add(
-                &config::services::Name::given("the node"),
-                &node.address,
-                &Service::Node,
-                Some(circuits),
-            )?;
+            table.add(&node.address, &Service::Node, Some(circuits))?;
         }
         Ok(table)
     }
@@ -191,11 +182,11 @@ impl Destinations {
     /// names none.
     fn add(
         &mut self,
-        name: &config::services::Name,
         addresses: &[config::services::Address],
         service: &Service,
         reaching: Option<station::Id>,
     ) -> Result<(), Error> {
+        let name = &service.name();
         let mut reaching = reaching;
         for address in addresses {
             match address {
@@ -203,7 +194,7 @@ impl Destinations {
                     if let Some(existing) = self.by_id.get(id) {
                         return Err(Error::Conflict {
                             id: id.clone(),
-                            first: describe(existing),
+                            first: existing.name().to_string(),
                             second: name.to_string(),
                         });
                     }
@@ -217,8 +208,8 @@ impl Destinations {
                     if let Some(existing) = self.by_name.get(name) {
                         return Err(Error::NameConflict {
                             name: name.to_string(),
-                            first: describe(existing),
-                            second: describe(service),
+                            first: existing.name().to_string(),
+                            second: service.name().to_string(),
                         });
                     }
                     self.by_name.insert(name.clone(), service.clone());
@@ -306,19 +297,6 @@ impl Destinations {
     /// anything unclaimed.
     pub(crate) fn ids(&self) -> impl Iterator<Item = (&station::Id, &config::services::Ports)> {
         self.ports.iter()
-    }
-}
-
-/// How a service is named in a conflict report.
-fn describe(service: &Service) -> String {
-    match service {
-        Service::Node => "the node".to_string(),
-        Service::Bbs => "the BBS".to_string(),
-        Service::Chat => "chat".to_string(),
-        Service::Convers => "the conference".to_string(),
-        Service::Spawn(cfg) => cfg.name.to_string(),
-        Service::Gateway(cfg) => cfg.name.to_string(),
-        Service::Abtp => "ABTP".to_string(),
     }
 }
 
