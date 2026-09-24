@@ -21,7 +21,7 @@ pub mod abtp;
 pub(crate) mod arngll;
 pub mod config;
 pub mod crypto;
-pub(crate) mod duration;
+pub mod duration;
 pub mod fwd_history;
 pub(crate) mod keys;
 pub mod message;

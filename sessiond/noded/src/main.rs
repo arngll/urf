@@ -406,7 +406,7 @@ fn spawn_beacons(
             cancel.child_token(),
         )
     {
-        log::info!("mail beacons every {:?}", beacon.every);
+        log::info!("mail beacons every {}", usrv::types::duration::friendly(beacon.every));
     }
 }
 
