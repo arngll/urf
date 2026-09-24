@@ -320,8 +320,7 @@ async fn run_disconnect_command() {
     let mut io = MockIo::with_input(vec!["BYE"]);
     let mut session = make_session_parts(&mut io);
     session.run().await;
-    let output = io.take_output().await;
-    assert!(output.iter().any(|s| s.contains("73 de noded")));
+    assert_eq!(io.take_output().await, ["N7LEM > ", "73 de noded\n"]);
 }
 
 #[tokio::test]
@@ -353,10 +352,17 @@ async fn run_multiple_commands() {
     let mut io = MockIo::with_input(vec!["PORTS", "NODES", "BYE"]);
     let mut session = make_session_parts(&mut io);
     session.run().await;
-    let output = io.take_output().await;
-    assert!(output.contains(&"No ports \u{2014} protocol engine not attached\n".to_owned()));
-    assert!(output.contains(&"No nodes \u{2014} protocol engine not attached\n".to_owned()));
-    assert!(output.iter().any(|s| s.contains("73 de noded")));
+    assert_eq!(
+        io.take_output().await,
+        [
+            "N7LEM > ",
+            "No ports \u{2014} protocol engine not attached\n",
+            "N7LEM > ",
+            "No nodes \u{2014} protocol engine not attached\n",
+            "N7LEM > ",
+            "73 de noded\n"
+        ]
+    );
 }
 
 // ── BBS mode tests ──────────────────────────────────────────────
@@ -472,33 +478,39 @@ async fn maint_requires_sysop_auth() {
     let mut io = MockIo::with_input(vec!["MAINT"]);
     let mut session = make_session_parts(&mut io);
     let () = session.run().await;
-    let output = io.take_output().await;
-    assert!(
-        output.iter().any(|s| s.contains("Unknown command")),
-        "expected unknown command for non-sysop session, got: {output:?}"
+    assert_eq!(
+        io.take_output().await,
+        ["N7LEM > ", "*** Unknown command: MAINT\n", "N7LEM > "],
+        "a non-sysop session has no MAINT"
     );
 }
 
 // ── Gateway survival tests ──────────────────────────────────
 
-/// Session survives a gateway connect that the user aborts.
+/// Session survives a gateway connect the engine refuses.
 ///
-/// The user types `C G8BPQ` → GatewayMode setup → user sends `/B`
-/// to abort → session returns to NodeMode → user types `BYE` →
-/// clean disconnect.  The session must NOT die during the gateway
-/// transition.
+/// The user types `C G8BPQ` → the unattached engine refuses it before
+/// the user's `/B` arrives, so the node reads `/B` as a command →
+/// user types `BYE` → clean disconnect.  The session must NOT die
+/// during the gateway transition.
 #[tokio::test]
 async fn session_survives_gateway_abort() {
     let mut io = MockIo::with_input(vec!["C G8BPQ", "/B", "BYE"]);
     let mut session = make_session_parts(&mut io);
     session.run().await;
 
-    let output = io.take_output().await;
-    // The session should survive the gateway abort and reach the
-    // BYE command, proving the session loop continued.
-    assert!(
-        output.iter().any(|s| s.contains("73 de noded")),
-        "session should survive gateway abort and process BYE: {output:?}",
+    assert_eq!(
+        io.take_output().await,
+        [
+            "N7LEM > ",
+            "Connecting to G8BPQ...\n",
+            "No protocol engine attached\n",
+            "N7LEM > ",
+            "*** Unknown command: /B\n",
+            "N7LEM > ",
+            "73 de noded\n"
+        ],
+        "the session survives the gateway abort and reaches BYE"
     );
 }
 
@@ -514,17 +526,17 @@ async fn session_survives_gateway_abort_then_commands() {
     let mut session = make_session_parts(&mut io);
     session.run().await;
 
-    let output = io.take_output().await;
-    assert!(
-        output.iter().any(|s| s.contains("No protocol engine attached")),
-        "connect should be refused by the unattached engine: {output:?}",
-    );
-    assert!(
-        output.iter().any(|s| s.contains("protocol engine not attached")),
-        "session should process PORTS after the refused connect: {output:?}",
-    );
-    assert!(
-        output.iter().any(|s| s.contains("73 de noded")),
-        "session should process BYE after gateway abort: {output:?}",
+    assert_eq!(
+        io.take_output().await,
+        [
+            "N7LEM > ",
+            "Connecting to G8BPQ...\n",
+            "No protocol engine attached\n",
+            "N7LEM > ",
+            "No ports \u{2014} protocol engine not attached\n",
+            "N7LEM > ",
+            "73 de noded\n"
+        ],
+        "the refused connect, then PORTS, then BYE"
     );
 }

@@ -156,16 +156,13 @@ mod tests {
         let result = mode.run(io.tty(), &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output().await;
-        // First output should be the welcome (contains SID).
-        assert!(output[0].contains("[noded-"), "expected SID in welcome, got: {}", output[0]);
-        assert!(
-            output[0].contains("Welcome to the BBS"),
-            "expected welcome text, got: {}",
-            output[0]
+        assert_eq!(
+            io.take_output().await,
+            [
+                "[noded-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
+                "N7LEM BBS> "
+            ]
         );
-        // Second output should be the prompt.
-        assert_eq!(output[1], "N7LEM BBS> ");
     }
 
     #[tokio::test]
@@ -182,15 +179,10 @@ mod tests {
         let mut io = MockIo::with_input(vec!["/B"]);
         let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, Some(Next::Node));
-        let output = io.take_output().await;
-        // On resume, no welcome — should NOT contain SID.
-        for line in &output {
-            assert!(!line.contains("[noded-"), "resume should not re-send welcome, got: {line}");
-        }
         assert_eq!(
-            output.first().map(String::as_str),
-            Some("N7LEM BBS> "),
-            "a caller coming back from the node is prompted before it reads: {output:?}"
+            io.take_output().await,
+            ["N7LEM BBS> "],
+            "a caller coming back from the node is prompted before it reads, and not welcomed again"
         );
     }
 
@@ -201,13 +193,17 @@ mod tests {
         let mut io =
             MockIo::with_input(vec!["S VK2DOT", "Hello there", "Line 1", "Line 2", "/EX", "/B"]);
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
-        let output = io.take_output().await.join("");
-        assert!(output.contains("Subject:\n"), "the subject was never asked for: {output:?}");
-        assert!(
-            output.contains("Enter message body. /EX to send, /ABORT to cancel.\n"),
-            "the body was never asked for: {output:?}"
+        assert_eq!(
+            io.take_output().await,
+            [
+                "[noded-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
+                "N7LEM BBS> ",
+                "Subject:\n",
+                "Enter message body. /EX to send, /ABORT to cancel.\n",
+                "Message 1 saved.\n",
+                "N7LEM BBS> "
+            ]
         );
-        assert!(output.contains("saved"), "the message was not stored: {output:?}");
     }
 
     #[tokio::test]
@@ -217,9 +213,16 @@ mod tests {
         let mut io =
             MockIo::with_input(vec!["S VK2DOT", "Subject", "Line 1", "Line 2", "/EX", "/B"]);
         mode.run(io.tty(), &mut state).await;
-        let prompts = io.take_output().await.iter().filter(|s| *s == "N7LEM BBS> ").count();
         assert_eq!(
-            prompts, 2,
+            io.take_output().await,
+            [
+                "[noded-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
+                "N7LEM BBS> ",
+                "Subject:\n",
+                "Enter message body. /EX to send, /ABORT to cancel.\n",
+                "Message 1 saved.\n",
+                "N7LEM BBS> "
+            ],
             "one prompt for SEND and one for the line after the message, and none between"
         );
     }
@@ -230,9 +233,17 @@ mod tests {
         let mut state = test_state();
         let mut io = MockIo::with_input(vec!["S VK2DOT", "Subject", "Some text", "/ABORT", "/B"]);
         mode.run(io.tty(), &mut state).await;
-        let output = io.take_output().await.join("");
-        assert!(output.contains("Message aborted.\n"), "{output:?}");
-        assert!(!output.contains("saved"), "an abandoned message was stored: {output:?}");
+        assert_eq!(
+            io.take_output().await,
+            [
+                "[noded-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
+                "N7LEM BBS> ",
+                "Subject:\n",
+                "Enter message body. /EX to send, /ABORT to cancel.\n",
+                "Message aborted.\n",
+                "N7LEM BBS> "
+            ]
+        );
     }
 
     #[tokio::test]
@@ -241,9 +252,19 @@ mod tests {
         let mut state = test_state();
         let mut io = MockIo::with_input(vec!["S VK2DOT", "", "Real subject", "Body", "/EX", "/B"]);
         mode.run(io.tty(), &mut state).await;
-        let output = io.take_output().await.join("");
-        assert!(output.contains("Subject cannot be empty\n"), "{output:?}");
-        assert!(output.contains("saved"), "the message was not stored: {output:?}");
+        assert_eq!(
+            io.take_output().await,
+            [
+                "[noded-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
+                "N7LEM BBS> ",
+                "Subject:\n",
+                "Subject cannot be empty\n",
+                "Subject:\n",
+                "Enter message body. /EX to send, /ABORT to cancel.\n",
+                "Message 1 saved.\n",
+                "N7LEM BBS> "
+            ]
+        );
     }
 
     // ── Mode transition tests ───────────────────────────────────
@@ -324,11 +345,14 @@ mod tests {
         let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, Some(Next::Node));
 
-        let output = io.take_output().await;
-        // After welcome + initial prompt, empty line produces another prompt.
-        // welcome, prompt, prompt (from empty line), then exit.
-        let prompt_count = output.iter().filter(|s| *s == "N7LEM BBS> ").count();
-        assert!(prompt_count >= 2, "expected at least 2 prompts, got {prompt_count}");
+        assert_eq!(
+            io.take_output().await,
+            [
+                "[noded-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
+                "N7LEM BBS> ",
+                "N7LEM BBS> "
+            ]
+        );
     }
 
     #[tokio::test]
