@@ -97,6 +97,23 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore]
+    fn broadcast_homebbs_is_normalized_at_parsing() {
+        assert_eq!(
+            parse_wp_message("On 260101 N7LEM/U @ w1aw.ct.usa.noam zip 06001 John Connecticut"),
+            vec![WpUpdateEntry {
+                callsign: station::Callsign::new("N7LEM").unwrap(),
+                wp_type: wp::Type::User,
+                homebbs: "W1AW.CT.USA.NOAM".into(),
+                zip: "06001".into(),
+                name: "John".into(),
+                qth: "Connecticut".into(),
+                timestamp: Some(Timestamp::constant(1767225600, 0)),
+            }]
+        );
+    }
+
+    #[test]
     fn parse_single_entry() {
         let body = "On 260101 N7LEM/U @ W1AW zip 06001 John Connecticut\n";
         let entries = parse_wp_message(body);

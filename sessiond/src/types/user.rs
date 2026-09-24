@@ -96,6 +96,16 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn profile_homebbs_is_normalized_at_deserialization() {
+        let profile = Profile::new(&who("N7LEM"), ts(1000));
+        let mut json = serde_json::to_value(profile).unwrap();
+        json["homebbs"] = serde_json::json!("w1aw.ct.usa.noam");
+        let parsed: Profile = serde_json::from_value(json).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap()["homebbs"], "W1AW.CT.USA.NOAM");
+    }
+
+    #[test]
     fn serde_roundtrip() {
         let mut p = Profile::new(&who("N7LEM"), ts(1000));
         p.name = "Test User".into();
