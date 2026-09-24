@@ -73,7 +73,6 @@ macro_rules! set_usize {
     };
 }
 
-/// Set an `Option<station::Id>` field from KDL if present.
 /// Set a `Vec<String>` field from KDL dash-children if present.
 macro_rules! set_string_list {
     ($doc:expr, $cfg:expr, $field:ident) => {
@@ -285,10 +284,6 @@ fn parse_tcp_bindings(
         .collect::<Result<Vec<_>, _>>()?;
     Ok(config::services::Bindings::new(bindings))
 }
-
-// ---------------------------------------------------------------------------
-// Complex type parsers
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Per-struct parsers
@@ -600,12 +595,12 @@ fn parse_autofwd_config(doc: &KdlDocument) -> Result<config::AutofwdConfig, Conf
 // Array-element parsers
 // ---------------------------------------------------------------------------
 
-/// Parse a `spawn "NAME" { command "prog" "arg"; address ... }` node.
 fn service_name(node: &KdlNode, kind: &str) -> Result<config::services::Name, ConfigError> {
     let text = node.get(0).and_then(KdlValue::as_string).unwrap_or_default();
     config::services::Name::parse(text).map_err(|e| invalid(kind, text, e.to_string()))
 }
 
+/// Parse a `spawn "NAME" { command "prog" "arg"; address ... }` node.
 fn parse_spawn_service(
     name: config::services::Name,
     doc: &KdlDocument,
