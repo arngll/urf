@@ -334,7 +334,7 @@ mod tests {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         std::mem::forget(cancel);
         NodeHandles {
-            connector: std::sync::Arc::new(crate::apps::test_helpers::Offering),
+            connector: std::sync::Arc::new(crate::apps::test_helpers::Double::offering()),
             my_id: ts.my_id.clone(),
             my_alias: ts.my_alias.clone(),
             config: ts.config,
@@ -571,7 +571,7 @@ mod tests {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         std::mem::forget(cancel);
         let handles = NodeHandles {
-            connector: std::sync::Arc::new(crate::apps::test_helpers::Offering),
+            connector: std::sync::Arc::new(crate::apps::test_helpers::Double::offering()),
             my_id: ts.my_id.clone(),
             my_alias: ts.my_alias.clone(),
             config: ts.config,
@@ -633,7 +633,7 @@ mod tests {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         std::mem::forget(cancel);
         let handles = NodeHandles {
-            connector: std::sync::Arc::new(crate::apps::test_helpers::Offering),
+            connector: std::sync::Arc::new(crate::apps::test_helpers::Double::offering()),
             my_id: ts.my_id.clone(),
             my_alias: ts.my_alias.clone(),
             config: ts.config,

@@ -651,7 +651,7 @@ mod tests {
     async fn a_placed_call_is_paired_with_the_session_that_placed_it_until_it_ends() {
         let (mut ts, _cancel) = spawn_station();
         let (far_tx, mut far_rx) = tokio::sync::mpsc::channel(1);
-        ts.connector = Arc::new(crate::apps::test_helpers::Answering(far_tx));
+        ts.connector = Arc::new(crate::apps::test_helpers::Double::answering(far_tx));
         let (maker, app_modes) = (ts.maker(), ts.app_modes());
         let record = SessionRecord {
             remote: Some(Address::Socket("127.0.0.1:42466".parse().unwrap())),

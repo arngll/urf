@@ -406,7 +406,7 @@ mod tests {
         }];
         let (mut ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
-        ts.connector = Arc::new(crate::apps::test_helpers::Answering(calls_tx));
+        ts.connector = Arc::new(crate::apps::test_helpers::Double::answering(calls_tx));
         let router = router(&ts, Destinations::from_config(ts.config).unwrap());
         let (near, mut far) = crate::protocol::transport::pair(16);
         router

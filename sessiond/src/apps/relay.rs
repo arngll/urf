@@ -481,7 +481,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let id = |s: &str| station::Id::parse(s).unwrap();
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
-        let connector = std::sync::Arc::new(crate::apps::test_helpers::Answering(calls_tx));
+        let connector = std::sync::Arc::new(crate::apps::test_helpers::Double::answering(calls_tx));
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let cancel = CancellationToken::new();
         let server = start_relay_server(free, false, Login::Open, connector, None, cancel.clone())
