@@ -191,6 +191,13 @@ macro_rules! written_word {
 written_word!(Recipient);
 written_word!(Sender);
 
+/// A reply goes to whoever sent the message.
+impl From<&Sender> for Recipient {
+    fn from(sender: &Sender) -> Self {
+        Self(sender.0.clone())
+    }
+}
+
 pub trait Word: Sized {
     fn new(text: &str) -> Option<Self>;
     fn as_str(&self) -> &str;

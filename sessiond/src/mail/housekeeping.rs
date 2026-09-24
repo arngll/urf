@@ -241,7 +241,7 @@ fn non_delivery_report(h: &message::Header, now: Timestamp) -> (message::Header,
         h.id, h.to, h.subject, h.created,
     );
     sysop::from_system(
-        h.from.to_string(),
+        (&h.from).into(),
         format!("NDR: Message {} to {} undelivered", h.id, h.to),
         body,
         now,

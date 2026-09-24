@@ -157,7 +157,7 @@ pub(crate) fn broadcast_message(
 ) -> (message::Header, String) {
     let header = message::Header {
         msg_type: message::Type::Bulletin,
-        from: from.to_string().into(),
+        from: from.into(),
         to: to.to.clone(),
         at: to.at.clone(),
         subject: "WP Update".into(),

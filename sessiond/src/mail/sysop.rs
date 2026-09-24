@@ -29,15 +29,15 @@ impl Address {
 
     fn notice(&self, subject: String, body: String, now: Timestamp) -> (message::Header, String) {
         let to = match self {
-            Self::Mailbox => "SYSOP".to_owned(),
-            Self::Operator(operator) => operator.to_string(),
+            Self::Mailbox => message::Recipient::from("SYSOP"),
+            Self::Operator(operator) => message::Recipient::from(operator.as_str()),
         };
         from_system(to, subject, body, now)
     }
 }
 
 pub(crate) fn from_system(
-    to: String,
+    to: message::Recipient,
     subject: String,
     body: String,
     now: Timestamp,
@@ -46,7 +46,7 @@ pub(crate) fn from_system(
         id: message::Id(0),
         msg_type: message::Type::Personal,
         from: SYSTEM.into(),
-        to: to.into(),
+        to,
         at: None,
         bid: None,
         subject,
