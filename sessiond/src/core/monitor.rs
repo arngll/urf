@@ -11,7 +11,7 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::take;
 
-use crate::types::station;
+use crate::types::{port, station};
 use bytes::Bytes;
 use jiff::Timestamp;
 
@@ -21,7 +21,7 @@ use crate::core::events::Direction;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonitorFrame {
     /// The port the frame was sent or received on, by name.
-    pub port: String,
+    pub port: port::Name,
     /// Whether the frame was received or transmitted.
     pub direction: Direction,
     /// Raw AX.25 frame bytes.
@@ -38,7 +38,7 @@ pub(crate) struct DecodedFrame {
     pub frame_type: String,
     pub body: String,
     pub full_text: String,
-    pub port: String,
+    pub port: port::Name,
     pub direction: Direction,
 }
 
@@ -355,7 +355,7 @@ fn said_lines(parsed: &Parsed) -> Vec<String> {
 
 pub(crate) fn decode_frame(
     raw: &[u8],
-    port: &str,
+    port: &port::Name,
     direction: Direction,
     timestamp: Timestamp,
 ) -> Option<DecodedFrame> {
@@ -682,7 +682,7 @@ mod tests {
     }
 
     fn heard(raw: &[u8]) -> DecodedFrame {
-        decode_frame(raw, "vhf0", Direction::Rx, at(45296)).unwrap()
+        decode_frame(raw, &"vhf0".into(), Direction::Rx, at(45296)).unwrap()
     }
 
     #[test]
@@ -800,14 +800,14 @@ mod tests {
 
     #[test]
     fn a_frame_that_is_not_a_frame_is_not_decoded() {
-        assert!(decode_frame(&[0x00; 10], "vhf0", Direction::Rx, at(0)).is_none());
-        assert!(decode_frame(&[], "vhf0", Direction::Rx, at(0)).is_none());
+        assert!(decode_frame(&[0x00; 10], &"vhf0".into(), Direction::Rx, at(0)).is_none());
+        assert!(decode_frame(&[], &"vhf0".into(), Direction::Rx, at(0)).is_none());
     }
 
     #[test]
     fn what_is_sent_says_so() {
         let raw = frame("N7LEM", "W1AW", &[], 0x03, &[0xF0, b'x']);
-        let decoded = decode_frame(&raw, "udp0", Direction::Tx, at(45296)).unwrap();
+        let decoded = decode_frame(&raw, &"udp0".into(), Direction::Tx, at(45296)).unwrap();
         assert_eq!(decoded.full_text, "12:34:56 tx udp0  N7LEM>W1AW  UI pid=F0 len=1\n    x");
     }
 

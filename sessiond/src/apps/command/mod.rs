@@ -16,7 +16,7 @@ pub(crate) mod macros;
 pub(crate) mod read;
 
 use crate::types::netrom::{self, routing};
-use crate::types::{fwd_history, station};
+use crate::types::{fwd_history, port, station};
 use jiff::Timestamp;
 
 // ── Query data types ─────────────────────────────────────────────────
@@ -49,8 +49,8 @@ pub(crate) struct InfoData {
 pub(crate) struct MheardEntry {
     /// Source station identity.
     pub id: station::Id,
-    /// Port number the station was heard on.
-    pub port: Option<String>,
+    /// Port name the station was heard on.
+    pub port: Option<port::Name>,
     /// When the station was last heard.
     pub last_heard: Timestamp,
     /// Number of frames received from this station.
@@ -144,7 +144,7 @@ pub(crate) struct AprsStation {
     /// Number of packets received.
     pub packet_count: u32,
     /// Port the station was last heard on.
-    pub last_port: String,
+    pub last_port: port::Name,
 }
 
 /// System and per-port statistics (for the `STATS` command).

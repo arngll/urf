@@ -184,7 +184,7 @@ mod tests {
             remote: Some(crate::core::transport::Address::Station(
                 station::Id::parse("KZ2X-7").unwrap(),
             )),
-            port: Some("vhf1".to_owned()),
+            port: Some("vhf1".into()),
             ..crate::core::sessions::SessionRecord::new(
                 station::Id::parse("KZ2X").unwrap(),
                 station::Id::parse("N7LEM").unwrap(),

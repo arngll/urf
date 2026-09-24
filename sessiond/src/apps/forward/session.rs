@@ -417,7 +417,7 @@ async fn port_busy(connector: &dyn Connector, port: crate::types::port::Num) -> 
         Ok(status) => status.circuits.iter().any(|circuit| {
             circuit
                 .port
-                .as_deref()
+                .as_ref()
                 .and_then(|name| crate::core::transport::numbered(&ports, name))
                 .is_some_and(|num| num == port)
         }),

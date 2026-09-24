@@ -1043,7 +1043,7 @@ services {
     assert_eq!(
         remotes[0].via,
         ForwardVia::Ax25 {
-            port: "vhf0".to_owned(),
+            port: "vhf0".into(),
             via: vec![
                 station::Id::try_from("G8BPQ-1").unwrap(),
                 station::Id::try_from("RELAY-7").unwrap(),
@@ -1399,7 +1399,7 @@ services {
             GatewayServiceConfig {
                 name: Name::parse("RMS").unwrap(),
                 call: GatewayCall::Ax25 {
-                    port: "hf0".to_owned(),
+                    port: "hf0".into(),
                     dst: id("GB7XYZ-10"),
                     via: vec![id("RELAY"), id("WIDE1-1")],
                 },
@@ -1432,7 +1432,7 @@ fn an_ax25_address_may_answer_on_some_ports_only() {
         sc.services.unwrap().spawn[0].address,
         vec![Address::Ax25 {
             id: station::Id::parse("N7LEM-3").unwrap(),
-            ports: Ports::Only(vec!["vhf0".to_owned(), "udp0".to_owned()]),
+            ports: Ports::Only(vec!["vhf0".into(), "udp0".into()]),
         }]
     );
     let err = parse(
@@ -1530,7 +1530,7 @@ fn the_beacon_block_is_parsed_on_its_own() {
         parse_mail_beacon(&doc).unwrap(),
         config::MailBeaconConfig {
             every: Duration::from_secs(30 * 60),
-            ports: vec!["2m".to_string(), "70cm".to_string()],
+            ports: vec!["2m".into(), "70cm".into()],
             headers: false,
             mail_for: true,
         }

@@ -525,7 +525,7 @@ mod tests {
         assert_eq!(
             endpoint,
             Endpoint::Ax25 {
-                port: Some("hf0".to_owned()),
+                port: Some("hf0".into()),
                 dst: id("W1AW"),
                 via: Vec::new(),
                 src: id("K1ABC"),

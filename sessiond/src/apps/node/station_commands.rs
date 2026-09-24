@@ -254,7 +254,7 @@ mod tests {
 
         async fn send_ui(
             &self,
-            _: &str,
+            _: &port::Name,
             _: station::Id,
             _: station::Id,
             _: &[station::Id],
@@ -291,7 +291,7 @@ mod tests {
             neighbor: id(via),
             quality: quality(q),
             word: routing::Word::Netrom { obsolescence: 6 },
-            port: on.to_owned(),
+            port: on.into(),
         }
     }
 
@@ -308,13 +308,13 @@ mod tests {
             neighbors: vec![
                 routing::Neighbor {
                     station: id("VK2ABC"),
-                    port: "vhf1".to_owned(),
+                    port: "vhf1".into(),
                     quality: quality(100),
                     locked: false,
                 },
                 routing::Neighbor {
                     station: id("VK2DOT-2"),
-                    port: "vhf0".to_owned(),
+                    port: "vhf0".into(),
                     quality: quality(192),
                     locked: true,
                 },
@@ -344,7 +344,7 @@ mod tests {
                     remote: Address::Station(id("VK2DOT-2")),
                     local: Address::Station(id("N7LEM")),
                     user: None,
-                    port: Some("vhf0".to_owned()),
+                    port: Some("vhf0".into()),
                     opened,
                     inbound: true,
                 },

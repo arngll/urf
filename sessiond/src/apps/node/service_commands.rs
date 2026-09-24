@@ -333,7 +333,7 @@ async fn status(handles: &AprsHandles) -> command::AprsData {
                 pos: st.pos.map(|p| (p.lat, p.lon)),
                 range: position.zip(st.pos).map(|(here, there)| uaprsd::geo::range(&here, &there)),
                 packet_count: st.packet_count,
-                last_port: st.last_port,
+                last_port: st.last_port.into(),
             })
         })
         .collect();

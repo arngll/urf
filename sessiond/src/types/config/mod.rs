@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::types::message;
-use crate::types::station;
+use crate::types::{port, station};
 pub(crate) use uaprsd::types::Position;
 
 /// Per-sender/recipient/BBS lifetime override for bulletin housekeeping.
@@ -157,7 +157,7 @@ pub enum ForwardVia {
     /// there are any.
     Ax25 {
         /// The port to call on.
-        port: String,
+        port: port::Name,
         /// Digipeaters to route through, in order.
         via: Vec<station::Id>,
     },
@@ -523,7 +523,7 @@ pub struct AprsConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailBeaconConfig {
     pub every: Duration,
-    pub ports: Vec<String>,
+    pub ports: Vec<port::Name>,
     pub headers: bool,
     pub mail_for: bool,
 }

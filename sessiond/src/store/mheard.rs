@@ -23,7 +23,7 @@ use winnow::prelude::*;
 use winnow::token::{any, take_while};
 
 use crate::types::mheard;
-use crate::types::station;
+use crate::types::{port, station};
 use jiff::Timestamp;
 use rusqlite::{Connection, params};
 
@@ -67,7 +67,10 @@ impl Handle {
 
     /// Load the newest `keep` entries for a specific port, most recently
     /// heard first.
-    pub(crate) fn entries_for_port(&self, port: &str) -> Result<Vec<mheard::Entry>, StoreError> {
+    pub(crate) fn entries_for_port(
+        &self,
+        port: &port::Name,
+    ) -> Result<Vec<mheard::Entry>, StoreError> {
         let port = port.to_owned();
         let keep = self.keep;
         self.db.call(move |conn| do_entries_for_port(conn, &port, keep))
@@ -153,7 +156,7 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<mheard::Entry> {
     Ok(mheard::Entry {
         id: station::Id::parse(&station)
             .map_err(|_| corrupt(format!("bad station ID: {station}")))?,
-        port: (!port.is_empty()).then_some(port),
+        port: (!port.is_empty()).then(|| port.into()),
         count: row.get("count")?,
         last_heard: last_heard
             .parse::<Timestamp>()
@@ -234,7 +237,7 @@ mod tests {
     fn heard(port: &str, call_str: &str, mode: mheard::Mode, when: Timestamp) -> mheard::Heard {
         mheard::Heard {
             id: call(call_str),
-            port: Some(port.to_owned()),
+            port: Some(port.into()),
             mode,
             timestamp: when,
             digis: Vec::new(),
@@ -248,7 +251,7 @@ mod tests {
         let store = open_memory();
         store.update(&heard("vhf0", "N7LEM", mheard::Mode::Packet, ts(1000))).unwrap();
 
-        let entries = store.entries_for_port("vhf0").unwrap();
+        let entries = store.entries_for_port(&"vhf0".into()).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].id, call("N7LEM"));
         assert_eq!(entries[0].count, 1);
@@ -263,7 +266,7 @@ mod tests {
         store.update(&heard("vhf0", "N7LEM", mheard::Mode::Packet, ts(2000))).unwrap();
         store.update(&heard("vhf0", "N7LEM", mheard::Mode::Packet, ts(3000))).unwrap();
 
-        let entries = store.entries_for_port("vhf0").unwrap();
+        let entries = store.entries_for_port(&"vhf0".into()).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].count, 3);
         assert_eq!(entries[0].last_heard, ts(3000));
@@ -275,7 +278,7 @@ mod tests {
         store.update(&heard("vhf0", "N7LEM", mheard::Mode::Packet, ts(1000))).unwrap();
         store.update(&heard("vhf0", "N7LEM", mheard::Mode::Connected, ts(2000))).unwrap();
 
-        let entries = store.entries_for_port("vhf0").unwrap();
+        let entries = store.entries_for_port(&"vhf0".into()).unwrap();
         assert_eq!(entries.len(), 2);
     }
 
@@ -286,8 +289,8 @@ mod tests {
         store.update(&heard("vhf1", "BB2BB", mheard::Mode::Packet, ts(2000))).unwrap();
         store.update(&heard("vhf0", "CC3CC", mheard::Mode::Packet, ts(3000))).unwrap();
 
-        assert_eq!(store.entries_for_port("vhf0").unwrap().len(), 2);
-        assert_eq!(store.entries_for_port("vhf1").unwrap().len(), 1);
+        assert_eq!(store.entries_for_port(&"vhf0".into()).unwrap().len(), 2);
+        assert_eq!(store.entries_for_port(&"vhf1".into()).unwrap().len(), 1);
     }
 
     #[test]
@@ -311,7 +314,7 @@ mod tests {
         store.update(&heard("vhf0", "BB2BB", mheard::Mode::Packet, ts(3000))).unwrap();
         store.update(&heard("vhf0", "CC3CC", mheard::Mode::Packet, ts(2000))).unwrap();
 
-        let entries = store.entries_for_port("vhf0").unwrap();
+        let entries = store.entries_for_port(&"vhf0".into()).unwrap();
         assert_eq!(entries[0].id, call("BB2BB")); // most recent
         assert_eq!(entries[1].id, call("CC3CC"));
         assert_eq!(entries[2].id, call("AA1AA")); // oldest
@@ -325,7 +328,7 @@ mod tests {
         h.digis = digis;
         store.update(&h).unwrap();
 
-        let entries = store.entries_for_port("vhf0").unwrap();
+        let entries = store.entries_for_port(&"vhf0".into()).unwrap();
         assert_eq!(entries[0].digis.len(), 2);
         assert_eq!(entries[0].digis[0], call("W1AW"));
         assert_eq!(entries[0].digis[1], call("K1ABC"));
@@ -335,7 +338,7 @@ mod tests {
     fn a_station_heard_with_no_frequency_or_locator_reads_back_with_none() {
         let store = open_memory();
         store.update(&heard("vhf0", "N7LEM", mheard::Mode::Heard, ts(1000))).unwrap();
-        let entries = store.entries_for_port("vhf0").unwrap();
+        let entries = store.entries_for_port(&"vhf0".into()).unwrap();
         assert_eq!((entries[0].frequency.as_deref(), entries[0].locator.as_deref()), (None, None));
     }
 
@@ -347,7 +350,7 @@ mod tests {
         h.locator = Some("FN20".into());
         store.update(&h).unwrap();
 
-        let entries = store.entries_for_port("vhf0").unwrap();
+        let entries = store.entries_for_port(&"vhf0".into()).unwrap();
         assert_eq!(entries[0].frequency.as_deref(), Some("14.076500"));
         assert_eq!(entries[0].locator.as_deref(), Some("FN20"));
         assert_eq!(entries[0].mode, mheard::Mode::Heard);
@@ -366,7 +369,7 @@ mod tests {
         h2.locator = Some("EM48".into());
         store.update(&h2).unwrap();
 
-        let entries = store.entries_for_port("vhf0").unwrap();
+        let entries = store.entries_for_port(&"vhf0".into()).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].count, 2);
         assert_eq!(entries[0].frequency.as_deref(), Some("7.038"));
@@ -394,7 +397,7 @@ mod tests {
         let when = "2026-03-04T14:30:00Z".parse::<Timestamp>().unwrap();
         store.update(&heard("vhf0", "N7LEM", mheard::Mode::Packet, when)).unwrap();
 
-        let entries = store.entries_for_port("vhf0").unwrap();
+        let entries = store.entries_for_port(&"vhf0".into()).unwrap();
         assert_eq!(entries[0].last_heard, when);
     }
 
@@ -408,8 +411,12 @@ mod tests {
 
         assert_eq!(store.count().unwrap(), 15, "nothing is deleted as a station is heard");
 
-        let shown: Vec<String> =
-            store.entries_for_port("vhf0").unwrap().iter().map(|e| e.id.to_string()).collect();
+        let shown: Vec<String> = store
+            .entries_for_port(&"vhf0".into())
+            .unwrap()
+            .iter()
+            .map(|e| e.id.to_string())
+            .collect();
         assert_eq!(shown.len(), 10);
         assert!(shown.contains(&"AA15X".to_owned()), "the newest are the ones shown");
         assert!(!shown.contains(&"AA5X".to_owned()), "the oldest are not: {shown:?}");

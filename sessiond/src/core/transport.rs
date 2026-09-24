@@ -51,7 +51,7 @@ pub enum Endpoint {
         /// the choice to the engine, which is what a call to an
         /// address this station answers at needs: it is served over
         /// the loopback and no port transmits it.
-        port: Option<String>,
+        port: Option<port::Name>,
         /// The station being called.
         dst: station::Id,
         /// Digipeaters to route through, in order.
@@ -91,7 +91,7 @@ impl std::fmt::Display for CircuitId {
 pub struct Established {
     pub id: CircuitId,
     pub protocol: Protocol,
-    pub port: Option<String>,
+    pub port: Option<port::Name>,
     pub circuit: Circuit,
 }
 
@@ -100,7 +100,7 @@ pub const DATAGRAM_BROADCAST_CAPACITY: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Datagram {
     Ui {
-        port: String,
+        port: port::Name,
         src: station::Id,
         dst: station::Id,
         via: Vec<station::Id>,
@@ -109,7 +109,7 @@ pub enum Datagram {
         at: jiff::Timestamp,
     },
     Arngll {
-        port: String,
+        port: port::Name,
         src: arngll::Address,
         dst: arngll::Address,
         relay: Option<(arngll::Address, arngll::Direction)>,
@@ -170,7 +170,7 @@ impl std::fmt::Display for Address {
 pub struct ListenerStatus {
     pub protocol: Protocol,
     pub address: Option<Address>,
-    pub ports: Vec<String>,
+    pub ports: Vec<port::Name>,
     pub backlog: u32,
     pub pending: u32,
 }
@@ -182,7 +182,7 @@ pub struct CircuitStatus {
     pub remote: Address,
     pub local: Address,
     pub user: Option<station::Id>,
-    pub port: Option<String>,
+    pub port: Option<port::Name>,
     pub opened: jiff::Timestamp,
     pub inbound: bool,
 }
@@ -233,7 +233,7 @@ pub trait Connector: Send + Sync {
     /// broadcasts like NODES originate inside the engine.
     async fn send_ui(
         &self,
-        port: &str,
+        port: &port::Name,
         src: station::Id,
         dst: station::Id,
         path: &[station::Id],
@@ -261,19 +261,19 @@ pub trait Connector: Send + Sync {
 /// channel it is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Port {
-    pub name: String,
+    pub name: port::Name,
     pub num: port::Num,
     pub station: Option<station::Id>,
     pub modem: String,
     pub channel: String,
 }
 
-pub(crate) fn numbered(ports: &BTreeMap<port::Num, Port>, name: &str) -> Option<port::Num> {
-    ports.values().find(|port| port.name == name).map(|port| port.num)
+pub(crate) fn numbered(ports: &BTreeMap<port::Num, Port>, name: &port::Name) -> Option<port::Num> {
+    ports.values().find(|port| &port.name == name).map(|port| port.num)
 }
 
-pub(crate) fn named(ports: &BTreeMap<port::Num, Port>, num: port::Num) -> Option<&str> {
-    ports.get(&num).map(|port| port.name.as_str())
+pub(crate) fn named(ports: &BTreeMap<port::Num, Port>, num: port::Num) -> Option<&port::Name> {
+    ports.get(&num).map(|port| &port.name)
 }
 
 /// The engine offers no port by the number a caller named.
@@ -319,7 +319,7 @@ impl Connector for Unattached {
 
     async fn send_ui(
         &self,
-        _port: &str,
+        _port: &port::Name,
         _src: station::Id,
         dst: station::Id,
         _path: &[station::Id],
@@ -404,7 +404,8 @@ mod tests {
         let c = Unattached;
         let dst = station::Id::parse("BEACON").unwrap();
         let src = station::Id::parse("N0CALL").unwrap();
-        let err = c.send_ui("vhf0", src, dst, &[], Bytes::from_static(b"hi")).await.unwrap_err();
+        let err =
+            c.send_ui(&"vhf0".into(), src, dst, &[], Bytes::from_static(b"hi")).await.unwrap_err();
         assert_eq!(err, EngineError::NoBackend);
     }
 
@@ -421,7 +422,7 @@ mod tests {
     fn a_call_reads_back_as_the_operator_dialled_it() {
         assert_eq!(
             Endpoint::Ax25 {
-                port: Some("udp0".to_owned()),
+                port: Some("udp0".into()),
                 dst: id("VK2DOT"),
                 via: Vec::new(),
                 src: id("N7LEM")
@@ -431,7 +432,7 @@ mod tests {
         );
         assert_eq!(
             Endpoint::Ax25 {
-                port: Some("udp0".to_owned()),
+                port: Some("udp0".into()),
                 dst: id("VK2DOT"),
                 via: vec![id("N1CALL"), id("N2CALL")],
                 src: id("N7LEM"),

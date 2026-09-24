@@ -92,7 +92,7 @@ pub fn spawn(
     messages: message_store::Handle,
     cancel: CancellationToken,
 ) -> bool {
-    let on: Vec<String> = if config.ports.is_empty() {
+    let on: Vec<port::Name> = if config.ports.is_empty() {
         offered.values().map(|port| port.name.clone()).collect()
     } else {
         config
@@ -120,7 +120,7 @@ pub fn spawn(
 async fn run(
     config: MailBeaconConfig,
     src: station::Id,
-    ports: Vec<String>,
+    ports: Vec<port::Name>,
     connector: Arc<dyn Connector>,
     messages: message_store::Handle,
     cancel: CancellationToken,
@@ -248,7 +248,7 @@ mod tests {
             "5      K    100 B             A      040324 Subject\r5      !!\r"
         );
     }
-    struct Recording(tokio::sync::mpsc::UnboundedSender<(String, station::Id, Vec<u8>)>);
+    struct Recording(tokio::sync::mpsc::UnboundedSender<(port::Name, station::Id, Vec<u8>)>);
 
     #[async_trait::async_trait]
     impl Connector for Recording {
@@ -262,7 +262,7 @@ mod tests {
 
         async fn send_ui(
             &self,
-            port: &str,
+            port: &port::Name,
             _src: station::Id,
             dst: station::Id,
             _path: &[station::Id],
@@ -307,7 +307,7 @@ mod tests {
             num,
             Port {
                 num,
-                name: "2m".to_owned(),
+                name: "2m".into(),
                 station: None,
                 modem: "tw".to_owned(),
                 channel: "2m".to_owned(),
@@ -332,14 +332,14 @@ mod tests {
         let fbb = station::Id::parse("FBB").unwrap();
         let mail = station::Id::parse("MAIL").unwrap();
         let header = "1      N      4 WX            N7LEM  040324 Storm\r1      !!\r";
-        assert_eq!(heard.recv().await.unwrap(), ("2m".to_owned(), fbb, header.as_bytes().to_vec()));
+        assert_eq!(heard.recv().await.unwrap(), ("2m".into(), fbb, header.as_bytes().to_vec()));
         assert_eq!(
             heard.recv().await.unwrap(),
-            ("2m".to_owned(), mail.clone(), b"Mail for: K1ABC\r".to_vec())
+            ("2m".into(), mail.clone(), b"Mail for: K1ABC\r".to_vec())
         );
         assert_eq!(
             heard.recv().await.unwrap(),
-            ("2m".to_owned(), mail, b"Mail for: K1ABC\r".to_vec()),
+            ("2m".into(), mail, b"Mail for: K1ABC\r".to_vec()),
             "the next beacon repeats who has mail and says nothing of the bulletin already announced"
         );
         cancel.cancel();

@@ -10,7 +10,7 @@ use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::core::transport::{Address, CircuitId, Protocol};
 use crate::types::keys::SessionKey;
-use crate::types::station::Id;
+use crate::types::{port, station::Id};
 use bytes::Bytes;
 
 /// Events delivered from the transport layer to an application session.
@@ -101,7 +101,7 @@ pub struct SessionRecord {
     pub connect_time: std::time::Instant,
     pub placed: Option<Placed>,
     pub circuit: Option<CircuitId>,
-    pub port: Option<String>,
+    pub port: Option<port::Name>,
     pub doing: Option<Doing>,
 }
 
@@ -147,7 +147,7 @@ impl SessionRecord {
 pub struct Placed {
     pub protocol: Protocol,
     pub called: Address,
-    pub port: Option<String>,
+    pub port: Option<port::Name>,
     pub circuit: CircuitId,
 }
 

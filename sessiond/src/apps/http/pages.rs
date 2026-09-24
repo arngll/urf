@@ -87,8 +87,8 @@ fn engine_circuit(session: &SessionRecord) -> String {
     session.circuit.map(|c| c.to_string()).unwrap_or_default()
 }
 
-fn engine_port(session: &SessionRecord) -> String {
-    session.port.clone().unwrap_or_default()
+fn engine_port(session: &SessionRecord) -> &str {
+    session.port.as_deref().unwrap_or_default()
 }
 
 pub(crate) fn page_mheard(call: &station::Id, all: &[mheard::Entry], now: Timestamp) -> Markup {
@@ -438,7 +438,7 @@ mod tests {
     fn heard(id: &str, port: &str, digis: Vec<Id>) -> crate::types::mheard::Heard {
         crate::types::mheard::Heard {
             id: Id::parse(id).unwrap(),
-            port: Some(port.to_owned()),
+            port: Some(port.into()),
             mode: crate::types::mheard::Mode::Packet,
             timestamp: Timestamp::constant(1_700_000_000, 0),
             digis,
@@ -713,7 +713,7 @@ mod tests {
             frame_type: "I".into(),
             body: String::new(),
             full_text: "W1AW>N7LEM [P/F]".into(),
-            port: "vhf0".to_owned(),
+            port: "vhf0".into(),
             direction: Direction::Rx,
         };
         let body = page_monitor(&test_call(), &[frame]).into_string();

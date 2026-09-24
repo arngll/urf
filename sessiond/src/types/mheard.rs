@@ -12,7 +12,7 @@
 
 use jiff::Timestamp;
 
-use crate::types::station;
+use crate::types::{port, station};
 
 /// How a station was heard.
 ///
@@ -72,7 +72,7 @@ pub(crate) struct Heard {
     /// Source station identifier.
     pub id: station::Id,
     /// The port the station was heard on, by name, if there was one.
-    pub port: Option<String>,
+    pub port: Option<port::Name>,
     /// How the station was heard.
     pub mode: Mode,
     /// When the station was heard.
@@ -91,7 +91,7 @@ pub struct Entry {
     /// Source station identifier.
     pub id: station::Id,
     /// The port the station was heard on, by name, if there was one.
-    pub port: Option<String>,
+    pub port: Option<port::Name>,
     /// Number of frames received from this station.
     pub count: u32,
     /// When this station was last heard.

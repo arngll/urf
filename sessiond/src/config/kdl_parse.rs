@@ -549,7 +549,7 @@ fn parse_mail_beacon(doc: &KdlDocument) -> Result<config::MailBeaconConfig, Conf
     Ok(config::MailBeaconConfig {
         every,
         ports: match kdl_node(doc, "port") {
-            Some(_) => positional_strings(doc, "port")?,
+            Some(_) => positional_strings(doc, "port")?.into_iter().map(Into::into).collect(),
             None => Vec::new(),
         },
         headers: kdl_bool(doc, "headers")?.unwrap_or(true),
@@ -650,7 +650,7 @@ fn parse_gateway_service(
                 Some(list) => station_list("gateway call via", list)?,
                 None => Vec::new(),
             };
-            GatewayCall::Ax25 { port, dst: callsign(dst)?, via }
+            GatewayCall::Ax25 { port: port.into(), dst: callsign(dst)?, via }
         }
         ["netrom", dst] => GatewayCall::Netrom { dst: callsign(dst)? },
         _ => {
@@ -776,7 +776,8 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Addres
                 let ports = match node.get("ports").and_then(KdlValue::as_string) {
                     None => config::services::Ports::Every,
                     Some(list) => {
-                        let named: Vec<String> = comma_list(list).map(str::to_owned).collect();
+                        let named: Vec<_> =
+                            comma_list(list).map(crate::types::port::Name::from).collect();
                         if named.is_empty() {
                             return Err(invalid(
                                 &format!("address ax25 {id} ports"),
@@ -844,8 +845,8 @@ fn parse_beacons(doc: &KdlDocument) -> Result<Vec<config::services::BeaconConfig
             Some(path) => station_list("beacon via", &path)?,
             None => Vec::new(),
         };
-        let ports: Vec<String> = match named("port") {
-            Some(named) => comma_list(&named).map(str::to_owned).collect(),
+        let ports = match named("port") {
+            Some(named) => comma_list(&named).map(crate::types::port::Name::from).collect(),
             None => Vec::new(),
         };
         let every = named("every")
@@ -917,7 +918,7 @@ fn parse_forward_via(doc: &KdlDocument) -> Result<ForwardVia, ConfigError> {
         None => Vec::new(),
         Some(value) => station_list("ax25 via", &string_of("ax25 via", value)?)?,
     };
-    Ok(ForwardVia::Ax25 { port, via })
+    Ok(ForwardVia::Ax25 { port: port.into(), via })
 }
 
 fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<config::AbtpPartner>, ConfigError> {

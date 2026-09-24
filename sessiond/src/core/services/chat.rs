@@ -586,7 +586,7 @@ mod tests {
 
         async fn send_ui(
             &self,
-            _port: &str,
+            _port: &crate::types::port::Name,
             _src: station::Id,
             _dst: station::Id,
             _path: &[station::Id],
@@ -639,7 +639,7 @@ mod tests {
 
         async fn send_ui(
             &self,
-            _port: &str,
+            _port: &crate::types::port::Name,
             _src: station::Id,
             _dst: station::Id,
             _path: &[station::Id],

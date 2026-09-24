@@ -407,7 +407,7 @@ mod tests {
         config.services.get_or_insert_with(Default::default).gateway = vec![GatewayServiceConfig {
             name: crate::types::config::services::Name::parse("RMS").unwrap(),
             call: GatewayCall::Ax25 {
-                port: "hf0".to_owned(),
+                port: "hf0".into(),
                 dst: id("GB7XYZ-10"),
                 via: vec![id("RELAY")],
             },
@@ -436,7 +436,7 @@ mod tests {
         assert_eq!(
             endpoint,
             crate::core::transport::Endpoint::Ax25 {
-                port: Some("hf0".to_owned()),
+                port: Some("hf0".into()),
                 dst: id("GB7XYZ-10"),
                 via: vec![id("RELAY")],
                 src: id("VK2DOT-15"),

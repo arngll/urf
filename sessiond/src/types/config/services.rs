@@ -15,7 +15,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use crate::types::netrom;
-use crate::types::station;
+use crate::types::{port, station};
 
 // Re-export parent module types used in ServicesConfig.
 use super::{ChatConfig, FingerConfig, HttpConfig, SshConfig, TelnetConfig, Transmit};
@@ -169,7 +169,7 @@ impl std::fmt::Display for Address {
 pub enum Ports {
     #[default]
     Every,
-    Only(Vec<String>),
+    Only(Vec<port::Name>),
 }
 
 /// The node's command interface: where it answers besides the station
@@ -206,7 +206,7 @@ pub struct BeaconConfig {
     pub from: Option<station::Id>,
     pub to: station::Id,
     pub via: Vec<station::Id>,
-    pub ports: Vec<String>,
+    pub ports: Vec<port::Name>,
     pub every: std::time::Duration,
     pub text: String,
 }
@@ -283,7 +283,7 @@ pub struct GatewayServiceConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GatewayCall {
-    Ax25 { port: String, dst: station::Id, via: Vec<station::Id> },
+    Ax25 { port: port::Name, dst: station::Id, via: Vec<station::Id> },
     Netrom { dst: station::Id },
 }
 

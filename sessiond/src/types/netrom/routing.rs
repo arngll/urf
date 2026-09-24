@@ -6,7 +6,7 @@
 //! configuration.  NODES broadcast parsing/encoding lives in the
 //! protocol engine (ukza), not here.
 
-use crate::types::{netrom::Alias, station};
+use crate::types::{netrom::Alias, port, station};
 
 /// NET/ROM route quality (1–255).
 ///
@@ -57,7 +57,7 @@ pub struct Destination {
     pub neighbor: station::Id,
     pub quality: Quality,
     pub word: Word,
-    pub port: String,
+    pub port: port::Name,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +69,7 @@ pub enum Word {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Neighbor {
     pub station: station::Id,
-    pub port: String,
+    pub port: port::Name,
     pub quality: Quality,
     pub locked: bool,
 }

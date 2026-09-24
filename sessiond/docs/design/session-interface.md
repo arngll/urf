@@ -122,6 +122,13 @@ which try; one that asked and got none fails.
 configuration names them.  Each says its name, the callsign it
 answers on, and the modem and channel it is on; none says a number.
 
+Within usrv, `port::Name` identifies an engine port and `port::Num`
+is its position in the offered list, starting at one. Names are opaque
+and case-sensitive, as in ukza; conversion does not trim or normalize
+them. Configuration, gRPC replies and stored records convert names at
+their boundaries. Sessions, routing, monitoring and beacons retain the
+type until a wire, storage or display boundary needs text.
+
 **`Monitor`** reports what the station hears rather than what it
 converses with — stations heard and frames passing — filtered by
 port, by protocol, and by station, so a monitor of one frequency

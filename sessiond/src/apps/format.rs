@@ -620,7 +620,7 @@ mod tests {
     fn mheard_entry(call: &str, port: &str) -> command::MheardEntry {
         command::MheardEntry {
             id: id(call),
-            port: Some(port.to_owned()),
+            port: Some(port.into()),
             last_heard: "2026-03-04T14:30:00Z".parse::<jiff::Timestamp>().unwrap(),
             count: 42,
             mode: crate::types::mheard::Mode::Packet,

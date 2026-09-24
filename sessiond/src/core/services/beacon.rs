@@ -21,7 +21,7 @@ pub fn spawn(
 ) -> usize {
     let mut running = 0;
     for beacon in beacons {
-        let on: Vec<String> = if beacon.ports.is_empty() {
+        let on: Vec<port::Name> = if beacon.ports.is_empty() {
             offered.values().map(|port| port.name.clone()).collect()
         } else {
             beacon
@@ -55,7 +55,7 @@ pub fn spawn(
 async fn run(
     beacon: BeaconConfig,
     src: station::Id,
-    ports: Vec<String>,
+    ports: Vec<port::Name>,
     connector: Arc<dyn Connector>,
     cancel: CancellationToken,
 ) {
@@ -99,7 +99,7 @@ mod tests {
             from: Some(id("KZ2X-1")),
             to: id("ID"),
             via: Vec::new(),
-            ports: ports.iter().map(|p| (*p).to_owned()).collect(),
+            ports: ports.iter().map(|p| (*p).into()).collect(),
             every: std::time::Duration::from_secs(1800),
             text: "KZ2X-1/N".into(),
         }
@@ -112,7 +112,7 @@ mod tests {
                 num,
                 crate::core::transport::Port {
                     num,
-                    name: name.to_owned(),
+                    name: name.into(),
                     station: None,
                     modem: "tw".to_owned(),
                     channel: name.to_owned(),

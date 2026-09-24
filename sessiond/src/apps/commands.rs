@@ -93,7 +93,7 @@ pub(crate) fn cmd_mheard(mheard: &mheard_store::Handle) -> Vec<MheardEntry> {
 
 pub(crate) fn cmd_mheard_ext(
     mheard: &mheard_store::Handle,
-    port_filter: Option<&str>,
+    port_filter: Option<&crate::types::port::Name>,
 ) -> Vec<MheardEntry> {
     let entries = match port_filter {
         Some(port) => mheard.entries_for_port(port),
@@ -291,7 +291,7 @@ mod tests {
             ));
             sessions.insert(SessionRecord {
                 remote: Some(Address::Station(id("N7LEM"))),
-                port: Some("vhf0".to_owned()),
+                port: Some("vhf0".into()),
                 ..SessionRecord::new(
                     id("N7LEM"),
                     id("VK2DOT"),

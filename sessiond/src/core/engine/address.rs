@@ -124,7 +124,7 @@ impl TryFrom<&ListenerStatus> for transport::ListenerStatus {
         Ok(Self {
             protocol: protocol(listener.protocol)?,
             address: listener.address.as_ref().map(TryInto::try_into).transpose()?,
-            ports: listener.ports.clone(),
+            ports: listener.ports.iter().cloned().map(Into::into).collect(),
             backlog: listener.backlog,
             pending: listener.pending,
         })
@@ -141,7 +141,7 @@ impl TryFrom<&CircuitStatus> for transport::CircuitStatus {
             remote: circuit.remote.as_ref().ok_or(Error::Absent("remote"))?.try_into()?,
             local: circuit.local.as_ref().ok_or(Error::Absent("local"))?.try_into()?,
             user: circuit.user.as_ref().map(station::Id::try_from).transpose()?,
-            port: circuit.port.clone(),
+            port: circuit.port.clone().map(Into::into),
             opened: at_unix_ms(circuit.opened_unix_ms)?,
             inbound: circuit.inbound,
         })
@@ -162,7 +162,7 @@ impl TryFrom<&usession::Message> for Datagram {
     type Error = Error;
 
     fn try_from(received: &usession::Message) -> Result<Self, Error> {
-        let port = received.port.clone();
+        let port = received.port.clone().into();
         let at = at_unix_ms(received.at_unix_ms)?;
         let payload = bytes::Bytes::from(received.payload.clone());
         match received.addressing.as_ref() {
@@ -222,7 +222,7 @@ impl TryFrom<&MonitoredFrame> for MonitorFrame {
 
     fn try_from(frame: &MonitoredFrame) -> Result<Self, Error> {
         Ok(Self {
-            port: frame.port.clone(),
+            port: frame.port.clone().into(),
             direction: if frame.transmitted { Direction::Tx } else { Direction::Rx },
             raw: bytes::Bytes::from(frame.frame.clone()),
             timestamp: at_unix_ms(frame.at_unix_ms)?,
@@ -283,7 +283,7 @@ impl TryFrom<&Destination> for routing::Destination {
             neighbor: dest.neighbor.as_ref().ok_or(Error::Absent("neighbor"))?.try_into()?,
             quality: quality(dest.quality)?,
             word,
-            port: dest.port.clone(),
+            port: dest.port.clone().into(),
         })
     }
 }
@@ -294,7 +294,7 @@ impl TryFrom<&Neighbor> for routing::Neighbor {
     fn try_from(neighbor: &Neighbor) -> Result<Self, Error> {
         Ok(Self {
             station: neighbor.station.as_ref().ok_or(Error::Absent("neighbor"))?.try_into()?,
-            port: neighbor.port.clone(),
+            port: neighbor.port.clone().into(),
             quality: quality(neighbor.quality)?,
             locked: neighbor.locked,
         })
@@ -336,7 +336,7 @@ impl From<&transport::Endpoint> for Endpoint {
                     dst: Some(dst.into()),
                     src: Some(src.into()),
                     via: via.iter().map(Station::from).collect(),
-                    port: port.clone(),
+                    port: port.as_ref().map(ToString::to_string),
                 })
             }
             transport::Endpoint::Netrom { dst, user } => {
@@ -386,8 +386,8 @@ pub(super) fn spoken(established: &Established) -> Result<transport::Protocol, E
     transport::Protocol::try_from(protocol)
 }
 
-pub(super) fn settled_on(established: &Established) -> Option<String> {
-    established.port.clone()
+pub(super) fn settled_on(established: &Established) -> Option<port::Name> {
+    established.port.clone().map(Into::into)
 }
 
 impl TryFrom<&Established> for Info {
@@ -439,7 +439,7 @@ pub(crate) fn offered(reply: &PortsReply) -> BTreeMap<port::Num, transport::Port
             Some((
                 num,
                 transport::Port {
-                    name: p.name.clone(),
+                    name: p.name.clone().into(),
                     num,
                     station,
                     modem: p.modem.clone(),

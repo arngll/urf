@@ -356,7 +356,7 @@ impl State {
                 env.push(("REMOTE", remote.to_string()));
             }
             if let Some(port) = &record.port {
-                env.push(("PORT", port.clone()));
+                env.push(("PORT", port.to_string()));
             }
         }
         env

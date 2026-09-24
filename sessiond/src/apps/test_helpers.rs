@@ -204,14 +204,14 @@ impl Connector for Double {
         Ok(crate::core::transport::Established {
             id: crate::core::transport::CircuitId(9),
             protocol: crate::core::transport::Protocol::Ax25,
-            port: Some("vhf0".to_owned()),
+            port: Some("vhf0".into()),
             circuit: near,
         })
     }
 
     async fn send_ui(
         &self,
-        port: &str,
+        port: &crate::types::port::Name,
         src: station::Id,
         dst: station::Id,
         path: &[station::Id],
@@ -257,7 +257,7 @@ pub(crate) fn ports_named(
                 num,
                 crate::core::transport::Port {
                     num,
-                    name: name.to_owned(),
+                    name: name.into(),
                     station: None,
                     modem: "test".to_owned(),
                     channel: name.to_owned(),

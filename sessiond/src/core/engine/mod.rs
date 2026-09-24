@@ -290,7 +290,7 @@ impl Listeners {
                                     false
                                 }
                             })
-                            .cloned()
+                            .map(ToString::to_string)
                             .collect();
                         if named.is_empty() {
                             log::warn!("{what}: no port to answer on");
@@ -494,14 +494,14 @@ impl Connector for Attached {
 
     async fn send_ui(
         &self,
-        port: &str,
+        port: &port::Name,
         src: station::Id,
         dst: station::Id,
         path: &[station::Id],
         payload: Bytes,
     ) -> Result<(), EngineError> {
         let request = SendMsgRequest {
-            port: port.to_owned(),
+            port: port.to_string(),
             addressing: Some(send_msg_request::Addressing::Ax25(Ax25Datagram {
                 src: Some((&src).into()),
                 dst: Some((&dst).into()),
