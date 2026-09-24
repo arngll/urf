@@ -194,6 +194,16 @@ fn station_id_of(key: &str, s: &str) -> Result<station::Id, ConfigError> {
     station::Id::parse(s).map_err(|e| invalid(key, s, format!("not a callsign: {e}")))
 }
 
+/// The items of a comma-separated list, trimmed, with empty ones dropped.
+fn comma_list(text: &str) -> impl Iterator<Item = &str> {
+    text.split(',').map(str::trim).filter(|item| !item.is_empty())
+}
+
+/// A comma-separated list of station IDs, each read as `key` says.
+fn station_list(key: &str, text: &str) -> Result<Vec<station::Id>, ConfigError> {
+    comma_list(text).map(|call| station_id_of(key, call)).collect()
+}
+
 /// Parse a `station::Id` from a string-valued node.
 fn kdl_station_id(doc: &KdlDocument, key: &str) -> Result<Option<station::Id>, ConfigError> {
     kdl_str(doc, key)?.map(|s| station_id_of(key, &s)).transpose()
@@ -629,10 +639,7 @@ fn parse_gateway_service(
         .filter(|e| e.name().is_none())
         .filter_map(|e| e.value().as_string())
         .collect();
-    let callsign = |text: &str| {
-        station::Id::parse(&text.to_ascii_uppercase())
-            .map_err(|e| invalid("gateway call", text, e.to_string()))
-    };
+    let callsign = |text: &str| station_id_of("gateway call", text);
     let call = match positional.as_slice() {
         ["ax25", dst] => {
             let port = node
@@ -641,9 +648,7 @@ fn parse_gateway_service(
                 .ok_or_else(|| invalid("gateway call ax25", *dst, "needs port=\"name\""))?
                 .to_owned();
             let via = match node.get("via").and_then(KdlValue::as_string) {
-                Some(list) => {
-                    list.split(',').map(|digi| callsign(digi.trim())).collect::<Result<_, _>>()?
-                }
+                Some(list) => station_list("gateway call via", list)?,
                 None => Vec::new(),
             };
             GatewayCall::Ax25 { port, dst: callsign(dst)?, via }
@@ -772,12 +777,7 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Addres
                 let ports = match node.get("ports").and_then(KdlValue::as_string) {
                     None => config::services::Ports::Every,
                     Some(list) => {
-                        let named: Vec<String> = list
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|name| !name.is_empty())
-                            .map(str::to_owned)
-                            .collect();
+                        let named: Vec<String> = comma_list(list).map(str::to_owned).collect();
                         if named.is_empty() {
                             return Err(invalid(
                                 &format!("address ax25 {id} ports"),
@@ -842,17 +842,11 @@ fn parse_beacons(doc: &KdlDocument) -> Result<Vec<config::services::BeaconConfig
         };
         let to = call("to")?.ok_or_else(|| ConfigError::Missing("beacon to".into()))?;
         let via = match named("via") {
-            Some(path) => path
-                .split(',')
-                .map(|hop| {
-                    station::Id::parse(hop.trim())
-                        .map_err(|e| invalid("beacon via", hop, e.to_string()))
-                })
-                .collect::<Result<_, _>>()?,
+            Some(path) => station_list("beacon via", &path)?,
             None => Vec::new(),
         };
         let ports: Vec<String> = match named("port") {
-            Some(named) => named.split(',').map(|p| p.trim().to_owned()).collect(),
+            Some(named) => comma_list(&named).map(str::to_owned).collect(),
             None => Vec::new(),
         };
         let every = named("every")
@@ -922,12 +916,7 @@ fn parse_forward_via(doc: &KdlDocument) -> Result<ForwardVia, ConfigError> {
     };
     let via = match node.get("via") {
         None => Vec::new(),
-        Some(value) => string_of("ax25 via", value)?
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|call| station_id_of("ax25 via", call))
-            .collect::<Result<Vec<_>, _>>()?,
+        Some(value) => station_list("ax25 via", &string_of("ax25 via", value)?)?,
     };
     Ok(ForwardVia::Ax25 { port, via })
 }

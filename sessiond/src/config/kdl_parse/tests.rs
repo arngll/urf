@@ -1617,3 +1617,16 @@ fn a_hierarchical_address_the_routing_tables_cannot_read_is_refused() {
         "hierarchical_address = \".\": expected a hierarchical address such as W1AW.CT.USA.NA"
     );
 }
+
+#[test]
+fn a_comma_list_is_trimmed_and_its_empty_items_dropped() {
+    assert_eq!(comma_list(" vhf0, ,vhf1,").collect::<Vec<_>>(), ["vhf0", "vhf1"]);
+    assert_eq!(
+        station_list("via", "w1aw, k1abc-2").unwrap(),
+        [station::Id::parse("W1AW").unwrap(), station::Id::parse("K1ABC-2").unwrap()]
+    );
+    assert_eq!(
+        station_list("via", "W1AW,not a call").map_err(|e| e.to_string()).unwrap_err(),
+        "invalid value for via: 'not a call' (not a callsign: callsign base too long (max 6 characters): not a call)"
+    );
+}
