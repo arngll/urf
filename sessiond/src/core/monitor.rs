@@ -101,9 +101,8 @@ fn address_field(input: &mut &[u8]) -> ModalResult<(station::Id, u8)> {
                 .map(|byte| char::from(byte >> 1))
                 .filter(|c| *c != ' ')
                 .collect();
-            let ssid = (last >> 1) & 0x0F;
-            let id = station::Id::parse(&if ssid == 0 { call } else { format!("{call}-{ssid}") })
-                .ok()?;
+            let ssid = station::Ssid::from_repr((last >> 1) & 0x0F)?;
+            let id = station::Id::new(&call, ssid).ok()?;
             Some((id, last))
         })
         .parse_next(input)
