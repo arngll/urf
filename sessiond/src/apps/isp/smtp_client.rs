@@ -54,11 +54,20 @@ pub(crate) struct Client {
     account: Credentials,
     email: OutboundEmail,
     secured: bool,
+    /// The reply being read, across the lines of a multi-line one.
+    reply: smtp_proto::response::parser::ResponseReceiver,
 }
 
 impl Client {
     pub(crate) fn new(smtp: SmtpAccount, account: Credentials, email: OutboundEmail) -> Self {
-        Self { state: State::WaitGreeting, smtp, account, email, secured: false }
+        Self {
+            state: State::WaitGreeting,
+            smtp,
+            account,
+            email,
+            secured: false,
+            reply: smtp_proto::response::parser::ResponseReceiver::default(),
+        }
     }
 
     pub(crate) fn state(&self) -> &State {
@@ -69,9 +78,18 @@ impl Client {
     ///
     /// Returns actions for the caller to execute (send data or close).
     pub(crate) fn process_line(&mut self, line: &str) -> Vec<Action> {
-        let code = parse_reply_code(line);
-        // Multi-line responses have '-' after the code; wait for final line
-        let continued = line.len() > 3 && line.as_bytes()[3] == b'-';
+        let wire = format!("{line}\r\n");
+        let code = match self.reply.parse(&mut wire.as_bytes().iter()) {
+            Ok(reply) => {
+                self.reply = smtp_proto::response::parser::ResponseReceiver::default();
+                reply.code
+            }
+            Err(smtp_proto::Error::NeedsMoreData { .. }) => return Vec::new(),
+            Err(_) => {
+                self.reply = smtp_proto::response::parser::ResponseReceiver::default();
+                0
+            }
+        };
         let starttls_next = self.smtp.security == Security::StartTls && !self.secured;
         match (self.state.clone(), code) {
             (State::WaitGreeting, 220) => self.advance(State::WaitEhlo, vec![self.ehlo()]),
@@ -79,7 +97,6 @@ impl Client {
                 self.secured = true;
                 self.advance(State::WaitEhlo, vec![Action::StartTls, self.ehlo()])
             }
-            (State::WaitEhlo, 250) if continued => Vec::new(),
             (State::WaitEhlo, 250) if starttls_next => {
                 self.advance(State::WaitStartTls, vec![Action::Send("STARTTLS\r\n".into())])
             }
@@ -166,14 +183,9 @@ impl Client {
     }
 }
 
-/// Parse the 3-digit reply code from an SMTP response line.
 fn base64(text: &str) -> String {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.encode(text.as_bytes())
-}
-
-fn parse_reply_code(line: &str) -> u16 {
-    line.get(..3).and_then(|code| code.parse().ok()).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -406,11 +418,16 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_code_is_the_first_three_digits_or_nothing() {
-        assert_eq!(parse_reply_code("250 ok"), 250);
-        assert_eq!(parse_reply_code("354"), 354);
-        assert_eq!(parse_reply_code("25"), 0);
-        assert_eq!(parse_reply_code("ok 250"), 0);
+    fn a_line_that_is_no_reply_ends_the_session_and_a_multi_line_reply_is_read_whole() {
+        let mut c = make_client();
+        assert_eq!(c.process_line("ok 250"), vec![Action::Close]);
+        assert_eq!(*c.state(), State::Error("Bad greeting: ok 250".into()));
+
+        let mut c = make_client();
+        c.process_line("220 mail.example.com ESMTP");
+        assert_eq!(c.process_line("250-mail.example.com"), vec![]);
+        assert_eq!(c.process_line("250-SIZE 52428800"), vec![]);
+        assert_eq!(c.process_line("250 8BITMIME"), vec![Action::Send("AUTH LOGIN\r\n".into())]);
     }
 
     #[test]
