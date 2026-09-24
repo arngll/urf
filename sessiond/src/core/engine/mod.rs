@@ -376,10 +376,12 @@ impl Listeners {
 
 pub fn dial(address: &config::tnc::Address) -> tonic::transport::Channel {
     match address {
-        config::tnc::Address::Tcp(uri) => tonic::transport::Endpoint::from(uri.clone())
-            .connect_timeout(CONNECT_TIMEOUT)
-            .initial_stream_window_size(WINDOW)
-            .connect_lazy(),
+        config::tnc::Address::Tcp { scheme, authority } => {
+            tonic::transport::Endpoint::from(config::tnc::Address::tcp_uri(scheme, authority))
+                .connect_timeout(CONNECT_TIMEOUT)
+                .initial_stream_window_size(WINDOW)
+                .connect_lazy()
+        }
         config::tnc::Address::Unix(path) => {
             // The URI names nothing the connector uses; HTTP/2
             // wants an authority all the same.

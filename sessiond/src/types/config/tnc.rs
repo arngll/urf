@@ -27,7 +27,7 @@ pub enum Error {
 /// TCP, or a Unix domain socket on this host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Address {
-    Tcp(http::Uri),
+    Tcp { scheme: http::uri::Scheme, authority: http::uri::Authority },
     Unix(std::path::PathBuf),
 }
 
@@ -42,20 +42,32 @@ impl Address {
         }
         let uri: http::Uri =
             s.parse().map_err(|e: http::uri::InvalidUri| Error::Malformed(e.to_string()))?;
-        if uri.scheme().is_none() || uri.authority().is_none() {
+        let parts = uri.into_parts();
+        let (Some(scheme), Some(authority)) = (parts.scheme, parts.authority) else {
             return Err(Error::Incomplete);
-        }
-        Ok(Self::Tcp(uri))
+        };
+        Ok(Self::Tcp { scheme, authority })
+    }
+
+    /// The URI a TCP address is dialed at: its scheme and authority,
+    /// at the root.
+    pub(crate) fn tcp_uri(
+        scheme: &http::uri::Scheme,
+        authority: &http::uri::Authority,
+    ) -> http::Uri {
+        http::Uri::builder()
+            .scheme(scheme.clone())
+            .authority(authority.clone())
+            .path_and_query("/")
+            .build()
+            .expect("a scheme, an authority and the root path are a URI")
     }
 }
 
 impl fmt::Display for Address {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Tcp(uri) => match (uri.scheme_str(), uri.authority()) {
-                (Some(scheme), Some(authority)) => write!(f, "{scheme}://{authority}"),
-                _ => write!(f, "{uri}"),
-            },
+            Self::Tcp { scheme, authority } => write!(f, "{scheme}://{authority}"),
             Self::Unix(path) => write!(f, "unix:{}", path.display()),
         }
     }
@@ -83,7 +95,11 @@ mod tests {
     fn an_address_names_a_scheme_and_a_host() {
         let address = Address::parse(" http://127.0.0.1:50052 ").unwrap();
         assert_eq!(address.to_string(), "http://127.0.0.1:50052");
-        assert!(matches!(&address, Address::Tcp(uri) if uri.port_u16() == Some(50052)));
+        assert!(
+            matches!(&address, Address::Tcp { authority, .. } if authority.port_u16() == Some(50052))
+        );
+        let Address::Tcp { scheme, authority } = &address else { panic!("{address:?}") };
+        assert_eq!(Address::tcp_uri(scheme, authority).to_string(), "http://127.0.0.1:50052/");
         assert_eq!(Address::parse("http://engine:1/").unwrap().to_string(), "http://engine:1");
     }
 
