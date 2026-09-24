@@ -100,7 +100,7 @@ impl AuthService {
         })
     }
 
-    pub fn set_ssh_keys(
+    pub(crate) fn set_ssh_keys(
         &self,
         operator: &station::Callsign,
         keys: &str,
@@ -115,7 +115,7 @@ impl AuthService {
         })
     }
 
-    pub fn set_flags(
+    pub(crate) fn set_flags(
         &self,
         operator: &station::Callsign,
         flags: Flags,
