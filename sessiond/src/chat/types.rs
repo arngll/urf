@@ -2,7 +2,7 @@
 
 //! Core data types for the BPQ Chat system.
 
-use std::time::Instant;
+use tokio::time::Instant;
 
 use crate::types::station;
 

@@ -16,7 +16,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::num::NonZeroUsize;
-use std::time::Instant;
+use tokio::time::Instant;
 
 use tokio::sync::mpsc;
 
@@ -1653,5 +1653,27 @@ mod tests {
         let engine = Engine::new(test_config_with_link());
         let links: Vec<_> = engine.links().collect();
         assert_eq!(links, vec![(LinkId(0), &station::Id::parse("VK2DOT").unwrap())]);
+    }
+    #[tokio::test(start_paused = true)]
+    async fn a_repeated_message_is_a_duplicate_only_within_its_ttl() {
+        let mut engine = Engine::new(test_config());
+        assert!(!engine.is_duplicate(&id("W1AW"), "Hello"));
+        tokio::time::advance(std::time::Duration::from_secs(DUP_TTL_SECS)).await;
+        assert!(engine.is_duplicate(&id("W1AW"), "Hello"), "still within the ttl");
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        assert!(!engine.is_duplicate(&id("W1AW"), "Hello"), "the ttl has passed");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_history_shows_only_the_minutes_asked_for() {
+        let mut engine = Engine::new(test_config());
+        let (tx, _rx) = mpsc::channel(16);
+        let (user, _) = engine.user_login(&id("W1AW"), "Hiram", tx);
+        engine.user_input(user, "an old word");
+        tokio::time::advance(std::time::Duration::from_secs(6 * 60)).await;
+        engine.user_input(user, "a new word");
+        let shown = engine.user_input(user, "/History 5").unwrap();
+        assert!(shown.contains("W1AW: a new word"), "{shown}");
+        assert!(!shown.contains("an old word"), "{shown}");
     }
 }

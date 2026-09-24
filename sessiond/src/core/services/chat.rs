@@ -31,7 +31,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::time::Instant;
+use tokio::time::Instant;
 
 use bytes::Bytes;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -446,7 +446,7 @@ async fn backoff_sleep(
     force_reconnect: &Notify,
 ) {
     let delay = backoff.next();
-    let deadline = tokio::time::Instant::now() + delay;
+    let deadline = Instant::now() + delay;
 
     loop {
         tokio::select! {

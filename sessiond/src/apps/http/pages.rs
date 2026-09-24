@@ -739,7 +739,7 @@ mod tests {
     #[test]
     fn chat_messages_are_shown_oldest_first() {
         let record = |formatted: &str| HistoryRecord {
-            time: std::time::Instant::now(),
+            time: tokio::time::Instant::now(),
             topic: Topic::new("DX"),
             formatted: formatted.into(),
         };

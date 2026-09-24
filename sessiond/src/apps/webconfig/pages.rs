@@ -5,7 +5,7 @@
 //! Each function returns a `maud::Markup` value rendered via compile-time maud templates.
 //! Escaping is handled automatically by maud.
 
-use std::time::Instant;
+use tokio::time::Instant;
 
 use maud::{Markup, PreEscaped, html};
 

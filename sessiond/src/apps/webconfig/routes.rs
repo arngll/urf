@@ -9,7 +9,7 @@
 //! deliberately left behind.  Chat status/disconnect is the one
 //! live admin page.
 
-use std::time::Instant;
+use tokio::time::Instant;
 
 use axum::Router;
 use axum::extract::State;
