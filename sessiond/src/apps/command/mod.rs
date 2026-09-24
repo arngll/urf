@@ -109,7 +109,7 @@ pub(crate) struct WpRecord {
     /// Station identity.
     pub id: station::Id,
     /// WP record type.
-    pub wp_type: String,
+    pub wp_type: crate::types::wp::Type,
     /// Operator name.
     pub name: String,
     /// Home BBS.

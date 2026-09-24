@@ -128,7 +128,7 @@ pub(crate) fn cmd_wp(
     };
     Ok(WpResult::Found(WpRecord {
         id: rec.callsign.into(),
-        wp_type: rec.wp_type.as_char().to_string(),
+        wp_type: rec.wp_type,
         name: rec.name.clone(),
         homebbs: rec.first_homebbs.clone(),
         qth: rec.first_qth.clone(),
