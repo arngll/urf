@@ -563,7 +563,7 @@ fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
     let ax25: Vec<Ax25Listen> = Listeners::new(&id("N7LEM"), None, &destinations)
         .requests(&offering(&["vhf0", "vhf1", "udp0"]))
         .into_iter()
-        .filter_map(|request| match request.listen {
+        .filter_map(|wanted| match wanted.request.listen {
             Some(listen_request::Listen::Ax25(listen)) => Some(listen),
             _ => None,
         })
@@ -584,7 +584,7 @@ fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
     let ax25: Vec<Ax25Listen> = Listeners::new(&id("N7LEM"), None, &destinations)
         .requests(&offering(&["vhf1"]))
         .into_iter()
-        .filter_map(|request| match request.listen {
+        .filter_map(|wanted| match wanted.request.listen {
             Some(listen_request::Listen::Ax25(listen)) => Some(listen),
             _ => None,
         })
@@ -1285,8 +1285,14 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
         })),
         backlog: None,
     };
+    let wanted = Listeners::terminals(&config).requests(&offering(&[]));
     assert_eq!(
-        Listeners::terminals(&config).requests(&offering(&[])),
+        wanted.iter().map(|w| w.service.as_ref().map(ToString::to_string)).collect::<Vec<_>>(),
+        [Some("telnet".into()), Some("telnet".into()), Some("WX".into()), Some("ssh".into())],
+        "each terminal listener is answered by the service that asked for it"
+    );
+    assert_eq!(
+        wanted.into_iter().map(|w| w.request).collect::<Vec<_>>(),
         vec![
             telnet("telnet", "127.0.0.1:8010", None),
             telnet("telnet", "[::]:8443", Some(("/etc/usrv/cert.pem", "/etc/usrv/key.pem"))),
@@ -1306,7 +1312,7 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
     config.services.as_mut().unwrap().bbs.as_mut().unwrap().srp = false;
     let requests = Listeners::terminals(&config).requests(&offering(&[]));
     assert_eq!(
-        requests[0],
+        requests[0].request,
         ListenRequest {
             listen: Some(listen_request::Listen::Telnet(usession::TelnetListen {
                 address: Some(usession::Socket { address: "127.0.0.1:8010".into() }),

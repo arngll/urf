@@ -129,6 +129,14 @@ pub struct Listeners {
     ssh: Vec<Ssh>,
 }
 
+/// A listener to ask the engine for, and the service that answers
+/// what it accepts.
+#[derive(Debug, Clone, PartialEq)]
+struct Wanted {
+    request: ListenRequest,
+    service: Option<config::services::Name>,
+}
+
 fn advertisements(advertise: &[(netrom::Alias, netrom::routing::Quality)]) -> Vec<Advertisement> {
     advertise
         .iter()
@@ -265,7 +273,7 @@ impl Listeners {
     /// none when it answers on whichever of the engine's ports a caller
     /// arrives on.  No listener names a backlog, so the engine's own is
     /// what holds callers.
-    fn requests(&self, offered: &BTreeMap<port::Num, transport::Port>) -> Vec<ListenRequest> {
+    fn requests(&self, offered: &BTreeMap<port::Num, transport::Port>) -> Vec<Wanted> {
         let mut requests: Vec<ListenRequest> = self
             .ax25
             .iter()
@@ -325,8 +333,10 @@ impl Listeners {
                 backlog: None,
             });
         }
+        let mut requests: Vec<Wanted> =
+            requests.into_iter().map(|request| Wanted { request, service: None }).collect();
         for telnet in &self.telnet {
-            requests.push(ListenRequest {
+            let request = ListenRequest {
                 listen: Some(listen_request::Listen::Telnet(usession::TelnetListen {
                     address: Some(usession::Socket { address: telnet.address.to_string() }),
                     tls: telnet.tls.as_ref().map(|tls| match tls {
@@ -342,10 +352,11 @@ impl Listeners {
                     service: telnet.service.to_string(),
                 })),
                 backlog: None,
-            });
+            };
+            requests.push(Wanted { request, service: Some(telnet.service.clone()) });
         }
         for ssh in &self.ssh {
-            requests.push(ListenRequest {
+            let request = ListenRequest {
                 listen: Some(listen_request::Listen::Ssh(usession::SshListen {
                     address: Some(usession::Socket { address: ssh.address.to_string() }),
                     host_key: ssh
@@ -356,7 +367,8 @@ impl Listeners {
                     service: ssh.service.to_string(),
                 })),
                 backlog: None,
-            });
+            };
+            requests.push(Wanted { request, service: Some(ssh.service.clone()) });
         }
         requests
     }
@@ -628,16 +640,15 @@ async fn attach(
 /// usrv to come back round.
 async fn answer(
     sessions: &mut Interface,
-    requests: Vec<ListenRequest>,
+    requests: Vec<Wanted>,
     watching: &mut JoinSet<Result<Watch, Box<tonic::Status>>>,
     router: &Arc<dyn session::Router>,
     registered: &mut Vec<u64>,
 ) -> Result<(), Box<tonic::Status>> {
     let mut accepts = JoinSet::new();
     let mut answering: BTreeMap<u64, config::services::Name> = BTreeMap::new();
-    for request in requests {
+    for Wanted { request, service } in requests {
         let what = describe(&request);
-        let service = answers_for(&request);
         match sessions.listen(request).await {
             Ok(reply) => {
                 let listener = reply.into_inner().listener;
@@ -793,15 +804,6 @@ async fn heartbeat(mut sessions: Interface) -> Result<Watch, Box<tonic::Status>>
 }
 
 /// Name a listener as an operator would recognize it.
-fn answers_for(request: &ListenRequest) -> Option<config::services::Name> {
-    let service = match &request.listen {
-        Some(listen_request::Listen::Telnet(telnet)) => &telnet.service,
-        Some(listen_request::Listen::Ssh(ssh)) => &ssh.service,
-        _ => return None,
-    };
-    config::services::Name::parse(service).ok()
-}
-
 fn describe(request: &ListenRequest) -> String {
     match &request.listen {
         Some(listen_request::Listen::Ax25(ax25)) => match &ax25.station {
