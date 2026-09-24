@@ -25,7 +25,8 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tokio::time::Instant;
 
 use crate::core::sessions::{Origin, SessionRecord, Sessions};
 use crate::types::keys::SessionKey;
@@ -371,22 +372,15 @@ impl State {
         self.idle_timeout.unwrap_or(Self::DEFAULT_IDLE_TIMEOUT)
     }
 
-    /// Return the remaining time before the idle timeout expires.
-    ///
-    /// Returns [`Duration::ZERO`] if the session has already timed out.
-    pub(crate) fn remaining_idle_time(&self) -> Duration {
-        self.idle_limit().saturating_sub(self.last_activity.elapsed())
-    }
-
     /// When the idle timeout falls due, as a mode's select waits for it.
-    pub(crate) fn idle_deadline(&self) -> tokio::time::Instant {
-        tokio::time::Instant::now() + self.remaining_idle_time()
+    pub(crate) fn idle_deadline(&self) -> Instant {
+        self.last_activity + self.idle_limit()
     }
 
     /// Check if the session has exceeded its idle timeout.
     #[cfg(test)]
     pub(crate) fn idle_timeout(&self) -> bool {
-        self.remaining_idle_time().is_zero()
+        Instant::now() >= self.idle_deadline()
     }
 
     /// Apply a listen mask update and return a formatted confirmation.

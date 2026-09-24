@@ -365,7 +365,7 @@ mod tests {
     fn expired_state() -> State {
         let mut state = test_state();
         state.idle_timeout = Some(Duration::from_secs(1));
-        state.last_activity = std::time::Instant::now() - Duration::from_secs(2);
+        state.last_activity = tokio::time::Instant::now() - Duration::from_secs(2);
         state
     }
 

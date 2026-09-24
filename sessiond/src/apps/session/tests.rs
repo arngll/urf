@@ -46,6 +46,18 @@ fn idle_timeout_fresh() {
     assert!(!session.idle_timeout());
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_session_goes_idle_at_its_limit_and_activity_starts_the_count_again() {
+    let mut session = State::new(id("N7LEM"), Proven::Sysop, id("N7LEM"));
+    session.idle_timeout = Some(Duration::from_secs(10));
+    tokio::time::advance(Duration::from_secs(9)).await;
+    assert!(!session.idle_timeout());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert!(session.idle_timeout());
+    session.touch();
+    assert!(!session.idle_timeout());
+}
+
 #[test]
 fn touch_resets_activity() {
     let mut session = State::new(id("N7LEM"), Proven::Sysop, id("N7LEM"));
