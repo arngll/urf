@@ -297,7 +297,7 @@ fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, Conf
                 .ok_or_else(|| ConfigError::Missing("station.id".to_string()))?,
         )
     };
-    set_str!(doc, cfg, ctext);
+    cfg.ctext = kdl_str(doc, "ctext")?.filter(|text| !text.is_empty());
     set_str!(doc, cfg, info);
     set_str!(doc, cfg, locator);
     Ok(cfg)

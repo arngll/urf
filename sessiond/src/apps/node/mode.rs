@@ -170,7 +170,7 @@ impl Wired {
                 capture: self.engine.capture.clone(),
             },
             self.stack(),
-            Some(self.station.config.station.ctext.clone()).filter(|text| !text.is_empty()),
+            self.station.config.station.ctext.clone(),
             self.engine.monitor_tx.clone(),
             self.engine.connector.clone(),
         )
@@ -260,7 +260,7 @@ mod tests {
     #[tokio::test]
     async fn entering_the_node_greets_with_the_connect_text_and_returning_prompts() {
         let mut config = crate::test_util::test_config();
-        config.station.ctext = "Welcome to N7LEM\n".into();
+        config.station.ctext = Some("Welcome to N7LEM\n".into());
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         let services = ServiceHandles::default();
         let make = factory(

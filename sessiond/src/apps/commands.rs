@@ -249,8 +249,7 @@ pub(crate) fn cmd_links(
 
 /// Returns the node-global CTEXT.
 pub(crate) fn cmd_ctext(cfg: &station::Config) -> NodeCtext {
-    let ctext = if cfg.station.ctext.is_empty() { None } else { Some(cfg.station.ctext.clone()) };
-    NodeCtext { ctext }
+    NodeCtext { ctext: cfg.station.ctext.clone() }
 }
 
 /// FWDSTAT command — returns HADR forwarding statistics.

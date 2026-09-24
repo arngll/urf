@@ -234,7 +234,7 @@ station {
         cfg.station,
         config::StationConfig {
             id: station::Id::parse("N7LEM").unwrap(),
-            ctext: "Welcome\r".into(),
+            ctext: Some("Welcome\r".into()),
             info: "A node in a shed".into(),
             locator: "FN20xx".into(),
             position: None,
@@ -867,7 +867,7 @@ services {
     assert_eq!(sc.station.id.to_string(), "N7LEM");
     assert_eq!(sc.services.as_ref().unwrap().telnet.as_ref().unwrap().tcp[0].addr.port(), 9000);
     assert_eq!(sc.services.as_ref().unwrap().http.as_ref().unwrap().tcp[0].addr.port(), 9080);
-    assert_eq!(sc.station.ctext, "Welcome to N7LEM!\r\n");
+    assert_eq!(sc.station.ctext.as_deref(), Some("Welcome to N7LEM!\r\n"));
     let chat = sc.services.as_ref().unwrap().chat.as_ref().unwrap();
     assert_eq!(chat.welcome, "Welcome to chat!");
     assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));

@@ -346,7 +346,7 @@ services {
         assert_eq!(svc.bbs.as_ref().unwrap().lifetimes.personal, 60);
 
         // Beacons
-        assert_eq!(sc.station.ctext, "Welcome to N7LEM!\r\n");
+        assert_eq!(sc.station.ctext.as_deref(), Some("Welcome to N7LEM!\r\n"));
 
         // Chat (now in services)
         let chat = svc.chat.as_ref().unwrap();

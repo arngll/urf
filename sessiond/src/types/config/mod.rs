@@ -295,8 +295,8 @@ pub struct NetromStation {
 pub struct StationConfig {
     /// The station's ID.
     pub id: station::Id,
-    /// The connect text sent to a caller.
-    pub ctext: String,
+    /// The connect text sent to a caller, when there is one.
+    pub ctext: Option<String>,
     /// What the INFO command shows.
     pub info: String,
     /// The Maidenhead locator.
@@ -306,13 +306,7 @@ pub struct StationConfig {
 
 impl StationConfig {
     pub(crate) fn new(id: station::Id) -> Self {
-        Self {
-            id,
-            ctext: String::new(),
-            info: String::new(),
-            locator: String::new(),
-            position: None,
-        }
+        Self { id, ctext: None, info: String::new(), locator: String::new(), position: None }
     }
 }
 

@@ -371,7 +371,7 @@ mod tests {
     async fn a_radio_caller_at_the_node_hears_the_connect_text_then_the_prompt() {
         for protocol in [Protocol::Ax25, Protocol::Netrom] {
             let mut config = crate::test_util::test_config();
-            config.station.ctext = "Welcome to N7LEM\n".into();
+            config.station.ctext = Some("Welcome to N7LEM\n".into());
             let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
             let router = router(&ts, Destinations::default());
             let (near, mut far) = crate::protocol::transport::pair(16);
@@ -569,7 +569,7 @@ mod terminal_tests {
     #[tokio::test]
     async fn a_telnet_caller_hears_the_connect_text_and_the_prompt_in_crlf_and_their_own_typing() {
         let mut config = crate::test_util::test_config();
-        config.station.ctext = "Welcome to N7LEM\n".into();
+        config.station.ctext = Some("Welcome to N7LEM\n".into());
         let (ts, _cancel) = spawn_station_with_config(config);
         let (near, mut far) = pair(16);
         router(&ts, Destinations::default(), ts.app_modes())
