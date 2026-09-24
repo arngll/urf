@@ -280,7 +280,12 @@ mod tests {
         {
             sessions.insert(SessionRecord {
                 remote: Some(Address::Socket("127.0.0.1:42466".parse().unwrap())),
-                ..SessionRecord::new(id("KZ2X"), id("N7LEM"), Origin::Engine(Protocol::Telnet))
+                ..SessionRecord::new(
+                    id("KZ2X"),
+                    id("N7LEM"),
+                    Origin::Engine(Protocol::Telnet),
+                    std::time::Instant::now(),
+                )
             });
             sessions.insert(SessionRecord::circuit(
                 id("KZ2X"),
@@ -291,7 +296,12 @@ mod tests {
             sessions.insert(SessionRecord {
                 remote: Some(Address::Station(id("N7LEM"))),
                 port: Some("vhf0".to_owned()),
-                ..SessionRecord::new(id("N7LEM"), id("VK2DOT"), Origin::Engine(Protocol::Ax25))
+                ..SessionRecord::new(
+                    id("N7LEM"),
+                    id("VK2DOT"),
+                    Origin::Engine(Protocol::Ax25),
+                    std::time::Instant::now(),
+                )
             });
             sessions.insert(SessionRecord::circuit(
                 id("VK2DOT-7"),
@@ -299,7 +309,12 @@ mod tests {
                 Address::X121(crate::types::rose::Address::parse("2080110001").unwrap()),
                 Protocol::Rose,
             ));
-            sessions.insert(SessionRecord::new(id("N7LEM"), id("N7LEM"), Origin::Terminal));
+            sessions.insert(SessionRecord::new(
+                id("N7LEM"),
+                id("N7LEM"),
+                Origin::Terminal,
+                std::time::Instant::now(),
+            ));
         }
         let entries = build_user_entries(&sessions.view());
         assert_eq!(

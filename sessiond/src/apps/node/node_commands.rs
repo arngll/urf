@@ -586,7 +586,12 @@ mod tests {
         )
         .unwrap();
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
-        let record = SessionRecord::new(id("N7LEM"), id("N7LEM"), Origin::Terminal);
+        let record = SessionRecord::new(
+            id("N7LEM"),
+            id("N7LEM"),
+            Origin::Terminal,
+            std::time::Instant::now(),
+        );
         let key = ts.sessions.insert(record);
         let mut state = State::from_key(
             id("N7LEM"),
@@ -659,7 +664,8 @@ mod tests {
             (Origin::Engine(Protocol::Rose), "KZ2X-7", "KZ2X-8"),
             (Origin::Engine(Protocol::Telnet), "N7LEM", "N7LEM-5"),
         ] {
-            let record = SessionRecord::new(id(user), id("N7LEM"), origin);
+            let record =
+                SessionRecord::new(id(user), id("N7LEM"), origin, std::time::Instant::now());
             let key = ts.sessions.insert(record);
             let mut state =
                 State::from_key(id(user), Proven::Nothing, id("N7LEM"), key, &ts.sessions);

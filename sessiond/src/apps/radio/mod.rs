@@ -145,8 +145,12 @@ mod tests {
                 identity: ts.identity.clone(),
             },
         );
-        let record =
-            SessionRecord::new(id("N7LEM"), id("VK2DOT-3"), Origin::Engine(Protocol::Ax25));
+        let record = SessionRecord::new(
+            id("N7LEM"),
+            id("VK2DOT-3"),
+            Origin::Engine(Protocol::Ax25),
+            std::time::Instant::now(),
+        );
         let key = ts.sessions.insert(record);
         let (near, far) = pair(8);
         let session = tokio::spawn(async move {

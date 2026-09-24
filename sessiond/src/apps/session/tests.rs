@@ -86,7 +86,12 @@ fn a_session_row_goes_when_its_task_panics() {
 fn a_row_registered_elsewhere_is_owned_by_the_session_it_is_given_to() {
     let sessions = Sessions::new();
     let view = sessions.view();
-    let key = sessions.insert(SessionRecord::new(id("N7LEM"), id("N7LEM"), Origin::Terminal));
+    let key = sessions.insert(SessionRecord::new(
+        id("N7LEM"),
+        id("N7LEM"),
+        Origin::Terminal,
+        std::time::Instant::now(),
+    ));
     let session = State::from_key(id("N7LEM"), Proven::Nothing, id("N7LEM"), key, &sessions);
     assert_eq!(view.len(), 1);
     drop(session);
@@ -226,8 +231,12 @@ async fn a_session_is_told_something_by_key_while_it_waits_in_a_read() {
         // The session registers the write half, as a live one does.
         let sessions = Sessions::new();
         let id = station::Id::parse("W1AW").unwrap();
-        let key =
-            sessions.insert(SessionRecord::new(id.clone(), id, Origin::Engine(Protocol::Ax25)));
+        let key = sessions.insert(SessionRecord::new(
+            id.clone(),
+            id,
+            Origin::Engine(Protocol::Ax25),
+            std::time::Instant::now(),
+        ));
         sessions.tell_through(key, std::sync::Arc::new(io.tty().writer()));
 
         let mut tty = io.take_tty();
@@ -263,7 +272,12 @@ async fn a_session_with_no_terminal_is_not_told_anything() {
 
     let sessions = Sessions::new();
     let id = station::Id::parse("W1AW").unwrap();
-    let key = sessions.insert(SessionRecord::new(id.clone(), id, Origin::Engine(Protocol::Ax25)));
+    let key = sessions.insert(SessionRecord::new(
+        id.clone(),
+        id,
+        Origin::Engine(Protocol::Ax25),
+        std::time::Instant::now(),
+    ));
 
     // Registered, but nothing registered a way to reach it.
     assert_eq!(sessions.view().tell(key, "hello\n").await, None);

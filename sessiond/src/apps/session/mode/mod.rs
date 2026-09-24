@@ -659,6 +659,7 @@ mod tests {
                 id("KZ2X"),
                 id("N7LEM"),
                 Origin::Engine(crate::core::transport::Protocol::Telnet),
+                std::time::Instant::now(),
             )
         };
         let key = ts.sessions.insert(record);

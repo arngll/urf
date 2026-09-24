@@ -225,8 +225,12 @@ mod tests {
         );
 
         let who = station::Id::parse("W1AW").unwrap();
-        let key =
-            sessions.insert(SessionRecord::new(who.clone(), who, Origin::Engine(Protocol::Ax25)));
+        let key = sessions.insert(SessionRecord::new(
+            who.clone(),
+            who,
+            Origin::Engine(Protocol::Ax25),
+            std::time::Instant::now(),
+        ));
         let mut io = MockIo::new();
         let written = io.output_handle();
         sessions.tell_through(key, std::sync::Arc::new(io.tty().writer()));

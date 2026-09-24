@@ -131,7 +131,12 @@ impl Router for ServiceRouter {
             remote: Some(info.remote.clone()),
             circuit: Some(info.circuit),
             port: info.port.clone(),
-            ..SessionRecord::new(user.clone(), my_id, Origin::Engine(info.protocol))
+            ..SessionRecord::new(
+                user.clone(),
+                my_id,
+                Origin::Engine(info.protocol),
+                std::time::Instant::now(),
+            )
         };
         let session_key = self.machinery.sessions.insert(record);
         let proven = if info.authenticated {

@@ -189,6 +189,7 @@ mod tests {
                 station::Id::parse("KZ2X").unwrap(),
                 station::Id::parse("N7LEM").unwrap(),
                 crate::core::sessions::Origin::Engine(crate::core::transport::Protocol::Netrom),
+                std::time::Instant::now(),
             )
         };
         let key = sessions.insert(record);

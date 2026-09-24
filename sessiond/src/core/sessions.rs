@@ -107,14 +107,19 @@ pub struct SessionRecord {
 
 impl SessionRecord {
     /// Create a record for a session of the given origin.
-    pub(crate) fn new(user: Id, my_id: Id, origin: Origin) -> Self {
+    pub(crate) fn new(
+        user: Id,
+        my_id: Id,
+        origin: Origin,
+        connect_time: std::time::Instant,
+    ) -> Self {
         Self {
             tell: None,
             user,
             my_id,
             origin,
             remote: None,
-            connect_time: std::time::Instant::now(),
+            connect_time,
             placed: None,
             circuit: None,
             port: None,
@@ -125,13 +130,16 @@ impl SessionRecord {
     /// Create a record for an incoming engine link session.
     #[cfg(test)]
     pub(crate) fn link(user: Id, my_id: Id, connect_time: std::time::Instant) -> Self {
-        Self { connect_time, ..Self::new(user, my_id, Origin::Engine(Protocol::Ax25)) }
+        Self::new(user, my_id, Origin::Engine(Protocol::Ax25), connect_time)
     }
 
     /// Create a record for an incoming network circuit session.
     #[cfg(test)]
     pub(crate) fn circuit(user: Id, my_id: Id, remote: Address, protocol: Protocol) -> Self {
-        Self { remote: Some(remote), ..Self::new(user, my_id, Origin::Engine(protocol)) }
+        Self {
+            remote: Some(remote),
+            ..Self::new(user, my_id, Origin::Engine(protocol), std::time::Instant::now())
+        }
     }
 }
 

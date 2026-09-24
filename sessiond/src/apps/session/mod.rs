@@ -289,7 +289,12 @@ impl State {
         node_id: station::Id,
         sessions: &Sessions,
     ) -> Self {
-        let record = SessionRecord::new(id.clone(), node_id.clone(), Origin::Terminal);
+        let record = SessionRecord::new(
+            id.clone(),
+            node_id.clone(),
+            Origin::Terminal,
+            std::time::Instant::now(),
+        );
         let session_key = sessions.insert(record);
         log::info!("Session opened: {id}");
         Self::from_key(id, proven, node_id, session_key, sessions)
