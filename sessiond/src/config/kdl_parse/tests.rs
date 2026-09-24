@@ -1205,6 +1205,24 @@ services {
 }
 
 #[test]
+#[ignore]
+fn an_fbb_rule_names_its_minimum_length_and_empty_patterns_mean_any() {
+    let sc = accept(
+        r#"services { bbs { filters {
+        fbb_filter { action "R"; min_len 1000; from ""; to ""; at ""; bid "" }
+    } } }"#,
+    );
+    assert_eq!(
+        sc.mail().unwrap().filters.fbb_filters,
+        vec![FbbFilterConfig {
+            action: FilterResult::Reject,
+            max_len: Some(1000),
+            ..Default::default()
+        }]
+    );
+}
+
+#[test]
 fn a_rule_is_typed_at_the_boundary() {
     let sc = accept(
         r#"
