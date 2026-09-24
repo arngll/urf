@@ -291,6 +291,21 @@ async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
 }
 
 #[tokio::test]
+#[ignore]
+async fn since_without_a_year_uses_the_bbs_clock() {
+    let mut ui = make_text_ui();
+    compose(&mut ui, "VK2DOT", "Test", "body").await;
+    assert_eq!(
+        say(&mut ui, "l [since 0101]").await,
+        said(concat!(
+            "   ID Typ Stat From       To         Subject\n",
+            "    1 P   N    N7LEM      VK2DOT     Test\n",
+        ))
+    );
+    assert_eq!(say(&mut ui, "l [since 1231]").await, said("No messages.\n"));
+}
+
+#[tokio::test]
 async fn list_commands() {
     let mut ui = make_text_ui();
     let empty = say(&mut ui, "L").await;
