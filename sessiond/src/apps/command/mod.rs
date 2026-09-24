@@ -100,7 +100,7 @@ pub(crate) enum WpResult {
     /// Record found.
     Found(WpRecord),
     /// Callsign not found.
-    NotFound { query: String },
+    NotFound { call: station::Callsign },
 }
 
 /// A White Pages record.

@@ -104,27 +104,24 @@ pub(crate) fn cmd_mheard_ext(
 
 pub(crate) fn cmd_wp(
     wp: &crate::store::wp::Handle,
-    query: &str,
+    call: Option<&station::Callsign>,
 ) -> Result<WpResult, crate::apps::command::error::WpDisabled> {
     if !wp.enabled() {
         return Err(crate::apps::command::error::WpDisabled);
     }
-    if query.is_empty() {
+    let Some(call) = call else {
         let record_count = wp.record_count().unwrap_or_else(|e| {
             log::error!("WP record_count error: {e}");
             0
         });
         return Ok(WpResult::Summary { record_count });
-    }
-    let call = query.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
-    let found = station::Callsign::of(&call).ok().and_then(|call| {
-        wp.lookup(&call).unwrap_or_else(|e| {
-            log::error!("WP lookup error: {e}");
-            None
-        })
+    };
+    let found = wp.lookup(call).unwrap_or_else(|e| {
+        log::error!("WP lookup error: {e}");
+        None
     });
     let Some(rec) = found else {
-        return Ok(WpResult::NotFound { query: call });
+        return Ok(WpResult::NotFound { call: call.clone() });
     };
     Ok(WpResult::Found(WpRecord {
         id: rec.callsign.into(),

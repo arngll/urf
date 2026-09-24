@@ -260,8 +260,8 @@ impl ResponseFormat for command::WpResult {
                 let _ = writeln!(out, "  Seen: {} times", rec.seen_count);
                 out
             }
-            Self::NotFound { query } => {
-                format!("WP: {query} not found\n")
+            Self::NotFound { call } => {
+                format!("WP: {call} not found\n")
             }
         }
     }
@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn wp_not_found() {
-        let data = command::WpResult::NotFound { query: "N0CALL".into() };
+        let data = command::WpResult::NotFound { call: station::Callsign::of("N0CALL").unwrap() };
         let text = data.format();
         assert!(text.contains("N0CALL not found"));
     }

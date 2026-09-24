@@ -10,7 +10,7 @@
 
 use crate::apps::command;
 use crate::apps::command::definitions::Definitions;
-use crate::apps::command::definitions::{Diagnostic, Invocation, ValueType};
+use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
 use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
@@ -48,7 +48,7 @@ parsed_once!(aprs_definitions, APRS);
 
 const WP_SIGNATURES: &[Signature] = &[Signature {
     operation: "wp",
-    params: &[Reads::optional("query", ValueType::Text)],
+    params: &[Reads::optional("call", ValueType::Station)],
     quals: &[],
 }];
 
@@ -59,7 +59,7 @@ pub(crate) struct WpHandles {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WpCommands {
-    Lookup { query: Option<String> },
+    Lookup { call: Option<station::Callsign> },
 }
 
 impl Bound for WpCommands {
@@ -71,7 +71,12 @@ impl Bound for WpCommands {
 
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
-            "wp" => Ok(Self::Lookup { query: bound.text_opt("query")? }),
+            "wp" => Ok(Self::Lookup {
+                call: match bound.param("call")? {
+                    Some(Value::Station(id)) => Some(id.operator().clone()),
+                    _ => None,
+                },
+            }),
             other => Err(Diagnostic::unknown(other)),
         }
     }
@@ -86,8 +91,8 @@ impl Commands for WpCommands {
         context: &mut Self::Context,
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
-        let Self::Lookup { query } = self;
-        Ok(Evaluated::text(match commands::cmd_wp(&context.wp, query.as_deref().unwrap_or("")) {
+        let Self::Lookup { call } = self;
+        Ok(Evaluated::text(match commands::cmd_wp(&context.wp, call.as_ref()) {
             Ok(data) => data.format(),
             Err(e) => format!("{e}\n"),
         }))
@@ -380,7 +385,7 @@ mod tests {
         assert_eq!(mail.command("bb").unwrap().bind, "bbs");
         assert!(mail.command("ma").is_none());
         assert!(mail.command("m").is_none());
-        assert_eq!(defs(WP).command("wp").unwrap().usage(), "WP [query]");
+        assert_eq!(defs(WP).command("wp").unwrap().usage(), "WP [call]");
         assert_eq!(
             DefinitionsParser::<ChatCommands>::new(defs(MAIL), ()).err(),
             Some("the definitions bind MailCommands, not ChatCommands".to_owned())
@@ -456,11 +461,14 @@ mod tests {
             stack.dispatch("flmsg", &mut state).await,
             vec![Response::Output("FLMSG: not configured\n".into())]
         );
-        let summary = crate::apps::commands::cmd_wp(&shared.wp, "")
+        let summary = crate::apps::commands::cmd_wp(&shared.wp, None)
             .map_or_else(|e| format!("{e}\n"), |data| data.format());
         assert_eq!(stack.dispatch("wp", &mut state).await, vec![Response::Output(summary)]);
-        let looked_up = crate::apps::commands::cmd_wp(&shared.wp, "K1ABC")
-            .map_or_else(|e| format!("{e}\n"), |data| data.format());
+        let looked_up = crate::apps::commands::cmd_wp(
+            &shared.wp,
+            Some(&station::Callsign::of("K1ABC").unwrap()),
+        )
+        .map_or_else(|e| format!("{e}\n"), |data| data.format());
         assert_eq!(stack.dispatch("wp k1abc", &mut state).await, vec![Response::Output(looked_up)]);
     }
 }
