@@ -1033,12 +1033,13 @@ fn parse_fbb_filter_config(doc: &KdlDocument) -> Result<FbbFilterConfig, ConfigE
             ),
         };
     }
-    set_str!(doc, cfg, from);
-    set_str!(doc, cfg, at);
-    set_str!(doc, cfg, to);
-    set_str!(doc, cfg, bid);
-    if let Some(len) = kdl_usize(doc, "max_len")? {
-        cfg.max_len = (len > 0).then_some(len);
+    let pattern = |key| kdl_str(doc, key).map(|value| value.filter(|s| !s.is_empty()));
+    cfg.from = pattern("from")?;
+    cfg.at = pattern("at")?;
+    cfg.to = pattern("to")?;
+    cfg.bid = pattern("bid")?;
+    if let Some(len) = kdl_usize(doc, "min_len")? {
+        cfg.min_len = (len > 0).then_some(len);
     }
     Ok(cfg)
 }

@@ -1205,7 +1205,6 @@ services {
 }
 
 #[test]
-#[ignore]
 fn an_fbb_rule_names_its_minimum_length_and_empty_patterns_mean_any() {
     let sc = accept(
         r#"services { bbs { filters {
@@ -1216,7 +1215,7 @@ fn an_fbb_rule_names_its_minimum_length_and_empty_patterns_mean_any() {
         sc.mail().unwrap().filters.fbb_filters,
         vec![FbbFilterConfig {
             action: FilterResult::Reject,
-            max_len: Some(1000),
+            min_len: Some(1000),
             ..Default::default()
         }]
     );
@@ -1229,8 +1228,8 @@ fn a_rule_is_typed_at_the_boundary() {
 services {
     bbs {
         filters {
-            fbb_filter { action "h"; msg_type "B"; from "VK*"; max_len 0 }
-            fbb_filter { action "R"; msg_type "*"; max_len 5000 }
+            fbb_filter { action "h"; msg_type "B"; from "VK*"; to "W1AW"; at "*.USA.*"; bid "?_*"; min_len 0 }
+            fbb_filter { action "R"; msg_type "*"; min_len 5000 }
             fbb_filter { }
         }
     }
@@ -1243,13 +1242,16 @@ services {
         FbbFilterConfig {
             action: FilterResult::Hold,
             msg_type: Some(message::Type::Bulletin),
-            from: "VK*".to_owned(),
+            from: Some("VK*".to_owned()),
+            to: Some("W1AW".to_owned()),
+            at: Some("*.USA.*".to_owned()),
+            bid: Some("?_*".to_owned()),
             ..FbbFilterConfig::default()
         }
     );
     assert_eq!(
         rules[1],
-        FbbFilterConfig { action: FilterResult::Reject, max_len: Some(5000), ..Default::default() }
+        FbbFilterConfig { action: FilterResult::Reject, min_len: Some(5000), ..Default::default() }
     );
     assert_eq!(rules[2], FbbFilterConfig::default());
     assert_eq!(

@@ -24,14 +24,18 @@ pub(crate) struct Message<'a> {
 
 impl FbbFilterConfig {
     fn matches(&self, message: &Message<'_>) -> bool {
-        let named = |pattern: &str, text: &str| pattern.is_empty() || wildcard_match(pattern, text);
+        let named = |pattern: &Option<String>, text: &str| {
+            pattern.as_ref().is_none_or(|pattern| wildcard_match(pattern, text))
+        };
         self.msg_type.is_none_or(|kind| kind == message.kind)
             && named(&self.from, message.from)
             && named(&self.to, message.to)
             && named(&self.at, message.at.map_or("", message::At::as_str))
-            && (self.bid.is_empty()
-                || message.bid.is_some_and(|bid| wildcard_match(&self.bid, bid)))
-            && self.max_len.is_none_or(|least| message.length >= least)
+            && self
+                .bid
+                .as_ref()
+                .is_none_or(|pattern| message.bid.is_some_and(|bid| wildcard_match(pattern, bid)))
+            && self.min_len.is_none_or(|least| message.length >= least)
     }
 }
 
@@ -209,7 +213,7 @@ mod tests {
 
         let accept_first = MailFilterConfig {
             fbb_filters: vec![
-                FbbFilterConfig { from: "N7LEM".into(), ..rule(FilterResult::Accept, None) },
+                FbbFilterConfig { from: Some("N7LEM".into()), ..rule(FilterResult::Accept, None) },
                 rule(FilterResult::Reject, None),
             ],
             rej_to: vec!["W1AW".into()],
@@ -226,7 +230,7 @@ mod tests {
     fn a_rule_that_names_a_length_is_for_messages_at_least_that_long() {
         let config = MailFilterConfig {
             fbb_filters: vec![FbbFilterConfig {
-                max_len: Some(1000),
+                min_len: Some(1000),
                 ..rule(FilterResult::Reject, None)
             }],
             ..MailFilterConfig::default()
@@ -243,8 +247,8 @@ mod tests {
     fn a_rule_matches_only_where_every_field_it_names_matches() {
         let config = MailFilterConfig {
             fbb_filters: vec![FbbFilterConfig {
-                from: "VK*".into(),
-                to: "W1AW".into(),
+                from: Some("VK*".into()),
+                to: Some("W1AW".into()),
                 ..rule(FilterResult::Reject, Some(Personal))
             }],
             ..MailFilterConfig::default()
@@ -295,7 +299,7 @@ mod tests {
     fn a_rule_naming_a_bid_does_not_match_a_message_without_one() {
         let config = MailFilterConfig {
             fbb_filters: vec![FbbFilterConfig {
-                bid: "*".into(),
+                bid: Some("*".into()),
                 ..rule(FilterResult::Reject, None)
             }],
             ..MailFilterConfig::default()

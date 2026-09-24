@@ -420,7 +420,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.filters.fbb_filter.at` | string | `""` | The AT pattern. |
 | `services.bbs.filters.fbb_filter.to` | string | `""` | The recipient pattern. |
 | `services.bbs.filters.fbb_filter.bid` | string | `""` | The BID pattern. |
-| `services.bbs.filters.fbb_filter.max_len` | integer | `0` | The rule applies to messages at least this long; `0` is any length. |
+| `services.bbs.filters.fbb_filter.min_len` | integer | `0` | The rule applies to messages at least this long; `0` is any length. |
 
 ### `services.bbs.autofwd`
 

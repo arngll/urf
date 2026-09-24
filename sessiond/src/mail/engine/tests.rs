@@ -779,7 +779,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
         fbb_filters: vec![crate::types::config::FbbFilterConfig {
             action: FilterResult::Reject,
             msg_type: Some(message::Type::Bulletin),
-            max_len: Some(5000),
+            min_len: Some(5000),
             ..Default::default()
         }],
         ..MailFilterConfig::default()

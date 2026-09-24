@@ -19,7 +19,11 @@ subject, its body and its length.
 - **Bad words**, which hold a message whose subject or body says one.
 - **Rules** in the FBB style: an action (refuse, hold, accept), a kind
   or `*` for any, patterns for from, at, to and bid, where an empty
-  pattern means any, and a length.
+  pattern means any, and a minimum length (`min_len`). Missing or empty
+  patterns become `None` at the configuration boundary; matching does
+  not interpret empty strings. A zero or omitted `min_len` means any
+  length. The former `max_len` key is now named `min_len` to match its
+  meaning.
 - **Refusals** outright: all bulletins, or anything addressed to `WP`.
 - **The sender's callsign** is checked: a message whose sender is not
   a callsign (up to six letters and digits) is refused, unless the

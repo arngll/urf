@@ -313,7 +313,7 @@ static FBB_FILTER: Section = Section {
         key("at", Type::Value),
         key("to", Type::Value),
         key("bid", Type::Value),
-        key("max_len", Type::Value),
+        key("min_len", Type::Value),
     ],
 };
 

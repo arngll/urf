@@ -126,11 +126,11 @@ pub enum FilterResult {
 pub struct FbbFilterConfig {
     pub action: FilterResult,
     pub msg_type: Option<message::Type>,
-    pub from: String,
-    pub at: String,
-    pub to: String,
-    pub bid: String,
-    pub max_len: Option<usize>,
+    pub from: Option<String>,
+    pub at: Option<String>,
+    pub to: Option<String>,
+    pub bid: Option<String>,
+    pub min_len: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
