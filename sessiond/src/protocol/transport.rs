@@ -54,17 +54,10 @@ impl std::fmt::Display for Reset {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
 pub enum ResetReason {
+    #[strum(serialize = "by remote")]
     Remote,
-}
-
-impl std::fmt::Display for ResetReason {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Remote => "by remote",
-        })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,27 +82,20 @@ impl std::fmt::Display for Close {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
 pub enum Reason {
+    #[strum(serialize = "by remote")]
     Normal,
+    #[strum(serialize = "remote busy")]
     RemoteBusy,
+    #[strum(serialize = "timeout")]
     Timeout,
+    #[strum(serialize = "link failure")]
     LinkFailure,
+    #[strum(serialize = "engine shutdown")]
     EngineShutdown,
+    #[strum(serialize = "engine failure")]
     EngineFailure,
-}
-
-impl std::fmt::Display for Reason {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Normal => "by remote",
-            Self::RemoteBusy => "remote busy",
-            Self::Timeout => "timeout",
-            Self::LinkFailure => "link failure",
-            Self::EngineShutdown => "engine shutdown",
-            Self::EngineFailure => "engine failure",
-        })
-    }
 }
 
 #[derive(Debug, Clone)]
