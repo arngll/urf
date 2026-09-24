@@ -35,7 +35,7 @@ pub(crate) enum Response {
     /// Send a reply line to the client.
     Reply(String),
     /// Verify credentials with the server wiring layer.
-    VerifyAuth { username: String, password: String },
+    VerifyAuth { operator: station::Callsign, password: String },
     /// Store a complete message.
     StoreMessage {
         from: station::Callsign,
@@ -227,13 +227,16 @@ impl Session {
             return vec![Response::Reply("501 Invalid base64".into())];
         };
 
-        if username.is_empty() || password.is_empty() {
+        let Ok(operator) = station::Callsign::new(&username) else {
+            return vec![Response::Reply("535 Authentication failed".into())];
+        };
+        if password.is_empty() {
             return vec![Response::Reply("535 Authentication failed".into())];
         }
 
         // Return VerifyAuth for the server wiring layer to check credentials.
         // The caller must then call confirm_auth() with the result.
-        vec![Response::VerifyAuth { username: username.to_ascii_uppercase(), password }]
+        vec![Response::VerifyAuth { operator, password }]
     }
 
     /// Confirm or reject authentication after VerifyAuth.
@@ -391,23 +394,18 @@ where
     for action in actions {
         match action {
             Response::Reply(text) => lines.line(text).await?,
-            Response::VerifyAuth { username, password } => {
-                let operator = crate::types::station::Callsign::new(username);
-                let accepted = match &operator {
-                    Err(_) => false,
-                    Ok(operator) => matches!(
-                        auth.verify_password(operator, password).await,
-                        crate::identity::Verified::Authenticated { .. }
-                    ),
-                };
+            Response::VerifyAuth { operator, password } => {
+                let accepted = matches!(
+                    auth.verify_password(operator, password).await,
+                    crate::identity::Verified::Authenticated { .. }
+                );
 
                 if accepted {
-                    log::info!("SMTP: auth success for {username}");
+                    log::info!("SMTP: auth success for {operator}");
                 } else {
-                    log::info!("SMTP: auth failed for {username}");
+                    log::info!("SMTP: auth failed for {operator}");
                 }
-                let confirm_actions =
-                    session.confirm_auth(operator.as_ref().ok().filter(|_| accepted));
+                let confirm_actions = session.confirm_auth(accepted.then_some(operator));
                 send_smtp_responses(lines, &confirm_actions).await?;
             }
             Response::StoreMessage { from, to, subject, body } => {
@@ -508,7 +506,7 @@ mod tests {
         assert_eq!(session.process_line(&b64(b"sysop")), reply("334 UGFzc3dvcmQ6"));
         assert_eq!(
             session.process_line(&b64(b"secret")),
-            vec![Response::VerifyAuth { username: "SYSOP".into(), password: "secret".into() }]
+            vec![Response::VerifyAuth { operator: sysop(), password: "secret".into() }]
         );
         assert_eq!(session.confirm_auth(Some(&sysop())), reply("235 Authentication successful"));
         session
@@ -546,7 +544,7 @@ mod tests {
         assert_eq!(session.process_line(&b64(b"sysop")), reply("334 UGFzc3dvcmQ6"));
         assert_eq!(
             session.process_line(&b64(b"secret")),
-            vec![Response::VerifyAuth { username: "SYSOP".into(), password: "secret".into() }]
+            vec![Response::VerifyAuth { operator: sysop(), password: "secret".into() }]
         );
         assert_eq!(session.confirm_auth(Some(&sysop())), reply("235 Authentication successful"));
         assert_eq!(session.authenticated_call(), Some("SYSOP"));
@@ -554,7 +552,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_invalid_callsign_fails_before_credentials_are_verified() {
         for name in ["", "TOOLONG", "N7LEM-1", "N7 LEM", "é", "a@b"] {
             let mut session = connected();
@@ -589,7 +586,7 @@ mod tests {
         session.process_line(&b64(b"sysop"));
         assert_eq!(
             session.process_line(&b64(b"wrongpass")),
-            vec![Response::VerifyAuth { username: "SYSOP".into(), password: "wrongpass".into() }]
+            vec![Response::VerifyAuth { operator: sysop(), password: "wrongpass".into() }]
         );
         assert_eq!(session.confirm_auth(None), reply("535 Authentication failed"));
         assert_eq!(session.authenticated_call(), None);

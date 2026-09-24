@@ -42,6 +42,11 @@ Two independent, composable axes:
 Each transport consults the **credential store** for whatever credential
 types it supports.  The store is the single source of truth.
 
+SMTP parses the AUTH LOGIN name into a `station::Callsign` before
+requesting credential verification. An invalid callsign or empty password
+receives `535 Authentication failed`. A parsed callsign and nonempty password
+reach credential verification as `VerifyAuth { operator, password }`.
+
 ## The identity database
 
 Credentials are not profile data, and they are not a service either
