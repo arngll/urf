@@ -137,7 +137,7 @@ impl Bbs {
     pub(crate) fn copy_to(
         &mut self,
         id: message::Id,
-        to: &str,
+        to: &station::Id,
     ) -> Result<Taken<SendResult>, SendError> {
         let content = match self.read(id)? {
             Read::Message(content) => content,
@@ -146,8 +146,8 @@ impl Bbs {
         };
         let sent = self.store(Outgoing::text(
             message::Type::Personal,
-            to,
-            "",
+            to.into(),
+            None,
             &content.header.subject,
             &content.body,
         ))?;
@@ -621,11 +621,17 @@ pub(crate) struct Outgoing {
 }
 
 impl Outgoing {
-    pub(crate) fn text(kind: message::Type, to: &str, at: &str, subject: &str, body: &str) -> Self {
+    pub(crate) fn text(
+        kind: message::Type,
+        to: message::Recipient,
+        at: Option<message::At>,
+        subject: &str,
+        body: &str,
+    ) -> Self {
         Self {
             kind,
-            to: to.into(),
-            at: message::At::new(at),
+            to,
+            at,
             bid: None,
             subject: subject.to_owned(),
             body: body.to_owned(),

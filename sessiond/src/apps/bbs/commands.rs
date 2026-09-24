@@ -533,7 +533,7 @@ impl BbsCommands {
                 }
             }
             Self::Copy { which, to } => each_chosen(bbs, &which, |bbs, id| {
-                Ok(match bbs.copy_to(id, &to.to_string()) {
+                Ok(match bbs.copy_to(id, &to) {
                     Ok(Taken::Got(sent)) => format::format_send_result(&sent),
                     Ok(Taken::NotFound) => "No such message.\n".to_owned(),
                     Ok(Taken::NotYours) => "That message is not yours.\n".to_owned(),
