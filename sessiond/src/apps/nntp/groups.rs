@@ -33,8 +33,8 @@ pub(crate) fn category_to_group(category: &str) -> String {
 ///
 /// `"bbs.wx"` → `Some("WX")`
 /// `"alt.test"` → `None`
-pub(crate) fn group_to_category(group: &str) -> Option<String> {
-    group.strip_prefix("bbs.").map(str::to_ascii_uppercase)
+pub(crate) fn group_to_category(group: &str) -> Option<message::Recipient> {
+    group.strip_prefix("bbs.").filter(|category| !category.is_empty()).map(message::Recipient::from)
 }
 
 /// List active groups from message headers.

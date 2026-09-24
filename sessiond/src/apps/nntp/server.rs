@@ -142,12 +142,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         Ok(send_nntp_replies(&mut self.lines, &confirmed).await?)
     }
 
-    async fn fetch_group(&mut self, group: &str) -> Result<(), Error> {
+    async fn fetch_group(&mut self, category: &message::Recipient) -> Result<(), Error> {
+        let group = groups::category_to_group(category);
         log::debug!("NNTP: GROUP {group}");
-        let category =
-            groups::group_to_category(group).unwrap_or_else(|| group.to_ascii_uppercase());
         let listed = self.messages.list_bulletins(
-            &category,
+            category,
             message::Id(0),
             crate::store::message::LIST_LIMIT,
         );
@@ -165,7 +164,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         parts: ArticleParts,
         article_num: usize,
     ) -> Result<(), Error> {
-        let group = self.session.current_group().unwrap_or("bbs.misc").to_string();
+        let group = self
+            .session
+            .current_group()
+            .map_or_else(|| "bbs.misc".to_owned(), |category| groups::category_to_group(category));
         let found = self.messages.get_header(id).and_then(|header| match header {
             Some(h) if groups::is_article(&h) => Ok(Some((h, self.messages.read_body(id)?))),
             _ => Ok(None),
@@ -199,7 +201,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
 
     async fn fetch_xover(
         &mut self,
-        category: &str,
+        category: &message::Recipient,
         range: std::ops::RangeInclusive<usize>,
     ) -> Result<(), Error> {
         let listed = self.messages.list_bulletins(

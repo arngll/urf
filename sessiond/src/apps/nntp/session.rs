@@ -44,13 +44,13 @@ pub(crate) enum Response {
     /// Verify credentials with the server wiring layer.
     VerifyAuth { call: station::Callsign, password: String },
     /// Fetch a newsgroup (populate article list).
-    FetchGroup(String),
+    FetchGroup(message::Recipient),
     /// Fetch an article (caller retrieves and formats).
     FetchArticle { msg_id: message::Id, parts: ArticleParts, article_num: usize },
     /// Fetch the overview of the articles numbered `low..=high` in
     /// the selected group; the numbers are the group's, as GROUP
     /// reported them, not message ids.
-    FetchXover { category: String, low: usize, high: usize },
+    FetchXover { category: message::Recipient, low: usize, high: usize },
     /// Post a bulletin message.
     PostMessage {
         category: message::Recipient,
@@ -72,7 +72,7 @@ pub(crate) struct Session {
     /// Node callsign (used in greeting).
     node_id: station::Id,
     /// Currently selected group.
-    current_group: Option<String>,
+    current_group: Option<message::Recipient>,
     /// Current article number within the group.
     current_article: Option<usize>,
     /// Message IDs for the current group (set by caller after FetchGroup).
@@ -102,9 +102,9 @@ impl Session {
         &self.state
     }
 
-    /// Get the currently selected group.
-    pub(crate) fn current_group(&self) -> Option<&str> {
-        self.current_group.as_deref()
+    /// The category of the currently selected group.
+    pub(crate) fn current_group(&self) -> Option<&message::Recipient> {
+        self.current_group.as_ref()
     }
 
     /// Set the article IDs for the current group (called after FetchGroup).
@@ -209,10 +209,7 @@ impl Session {
         if group_name.is_empty() {
             return vec![Response::Reply("501 Group name required".into())];
         }
-        self.current_group = Some(group_name.to_ascii_lowercase());
-        self.current_article = None;
-        self.article_ids.clear();
-        vec![Response::FetchGroup(group_name.to_ascii_lowercase())]
+        self.select_group(group_name)
     }
 
     fn handle_article(&mut self, arg: &str, parts: ArticleParts) -> Vec<Response> {
@@ -257,10 +254,9 @@ impl Session {
     }
 
     fn handle_xover(&self, range: &str) -> Vec<Response> {
-        let Some(g) = &self.current_group else {
+        let Some(category) = self.current_group.clone() else {
             return vec![Response::Reply("412 No newsgroup selected".into())];
         };
-        let category = super::groups::group_to_category(g).unwrap_or_default();
 
         // Parse range: "1-10" or "1-" or just "1"
         let (low, high) = match range.split_once('-') {
@@ -295,11 +291,17 @@ impl Session {
             };
         }
 
-        // Switch to the specified group (same as GROUP command)
-        self.current_group = Some(group_arg.to_ascii_lowercase());
+        self.select_group(group_arg)
+    }
+
+    fn select_group(&mut self, name: &str) -> Vec<Response> {
+        let Some(category) = super::groups::group_to_category(&name.to_ascii_lowercase()) else {
+            return vec![Response::Reply("411 No such newsgroup".into())];
+        };
+        self.current_group = Some(category.clone());
         self.current_article = None;
         self.article_ids.clear();
-        vec![Response::FetchGroup(group_arg.to_ascii_lowercase())]
+        vec![Response::FetchGroup(category)]
     }
 
     fn handle_xhdr(&self, header: &str, _range: &str) -> Vec<Response> {
@@ -335,9 +337,8 @@ impl Session {
             }
         }
 
-        let category = message::Recipient::from(
-            super::groups::group_to_category(&newsgroups).as_deref().unwrap_or(&newsgroups),
-        );
+        let category = super::groups::group_to_category(&newsgroups)
+            .unwrap_or_else(|| message::Recipient::from(newsgroups.as_str()));
 
         let from = match &self.state {
             State::Authenticated { operator } => operator.as_str().into(),
@@ -424,10 +425,7 @@ mod tests {
 
     fn make_group_session() -> Session {
         let mut s = make_session();
-        assert_eq!(
-            s.process_line("GROUP bbs.wx", NOW),
-            vec![Response::FetchGroup("bbs.wx".into())]
-        );
+        assert_eq!(s.process_line("GROUP bbs.wx", NOW), vec![Response::FetchGroup("WX".into())]);
         s.set_article_ids(vec![message::Id(10), message::Id(20), message::Id(30)]);
         s
     }
@@ -441,13 +439,26 @@ mod tests {
     }
 
     #[test]
+    fn a_group_outside_the_bbs_hierarchy_is_no_such_newsgroup() {
+        let mut session = make_session();
+        for command in ["GROUP alt.test", "LISTGROUP alt.test", "GROUP bbs."] {
+            assert_eq!(
+                session.process_line(command, NOW),
+                reply("411 No such newsgroup"),
+                "{command}"
+            );
+            assert_eq!(session.process_line("XOVER 1-10", NOW), reply("412 No newsgroup selected"));
+        }
+    }
+
+    #[test]
     fn group_selects_a_group_by_its_lowercased_name() {
         let mut session = make_session();
         assert_eq!(
             session.process_line("GROUP BBS.WX", NOW),
-            vec![Response::FetchGroup("bbs.wx".into())]
+            vec![Response::FetchGroup("WX".into())]
         );
-        assert_eq!(session.current_group(), Some("bbs.wx"));
+        assert_eq!(session.current_group().map(|c| c.as_str()), Some("WX"));
         assert_eq!(session.process_line("GROUP", NOW), reply("501 Group name required"));
     }
 
@@ -605,16 +616,13 @@ mod tests {
     #[test]
     fn listgroup_names_the_selected_group_or_selects_the_one_given() {
         let mut session = make_group_session();
-        assert_eq!(
-            session.process_line("LISTGROUP", NOW),
-            vec![Response::FetchGroup("bbs.wx".into())]
-        );
+        assert_eq!(session.process_line("LISTGROUP", NOW), vec![Response::FetchGroup("WX".into())]);
         let mut session = make_session();
         assert_eq!(
             session.process_line("LISTGROUP bbs.dx", NOW),
-            vec![Response::FetchGroup("bbs.dx".into())]
+            vec![Response::FetchGroup("DX".into())]
         );
-        assert_eq!(session.current_group(), Some("bbs.dx"));
+        assert_eq!(session.current_group().map(|c| c.as_str()), Some("DX"));
     }
 
     #[test]
