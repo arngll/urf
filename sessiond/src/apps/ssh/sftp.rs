@@ -29,7 +29,7 @@ use crate::apps::ftp;
 
 /// State for an open SFTP handle.
 enum OpenHandle {
-    /// An open directory with cached file entries and read position.
+    /// An open directory with cached file entries.
     Dir { entries: Vec<File>, done: bool },
     /// An open file with rendered content.
     File { data: Vec<u8> },
