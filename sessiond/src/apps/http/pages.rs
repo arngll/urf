@@ -163,8 +163,9 @@ pub(crate) fn page_streams(call: &station::Id, sessions: &[SessionDisplayEntry])
                         Some(remote) => format!("{remote}"),
                         None => "(idle)".into(),
                     };
-                    @let s = sess.connect_time.elapsed().as_secs();
-                    @let uptime = format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60);
+                    @let uptime = crate::apps::format::format_elapsed(
+                        jiff::SignedDuration::try_from(sess.connect_time.elapsed()).unwrap_or_default(),
+                    );
                     tr {
                         td { (sess.user) }
                         td { (target_str) }
