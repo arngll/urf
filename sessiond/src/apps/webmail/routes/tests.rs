@@ -377,7 +377,7 @@ fn a_list_filter_is_read_as_the_pages_spell_it_and_written_back_the_same() {
     ] {
         let read: ListFilter = serde_json::from_value(serde_json::json!(spelled)).unwrap();
         assert_eq!(read, filter, "{spelled}");
-        assert_eq!(filter.as_str(), spelled);
+        assert_eq!(<&str>::from(filter), spelled);
     }
     let read: ListFilter = serde_json::from_value(serde_json::json!("nonsense")).unwrap();
     assert_eq!(read, ListFilter::All);

@@ -282,34 +282,29 @@ struct ListParams {
     r#type: ListFilter,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, strum::EnumString, strum::IntoStaticStr)]
 enum ListFilter {
     B,
     P,
     T,
     Mine,
-    #[serde(rename = "toMe")]
+    #[strum(serialize = "toMe")]
     ToMe,
-    #[serde(rename = "fromMe")]
+    #[strum(serialize = "fromMe")]
     FromMe,
     #[default]
-    #[serde(other)]
+    #[strum(serialize = "")]
     All,
 }
 
-impl ListFilter {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::All => "",
-            Self::B => "B",
-            Self::P => "P",
-            Self::T => "T",
-            Self::Mine => "Mine",
-            Self::ToMe => "toMe",
-            Self::FromMe => "fromMe",
-        }
+impl<'de> serde::Deserialize<'de> for ListFilter {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Ok(text.parse().unwrap_or_default())
     }
+}
 
+impl ListFilter {
     fn admits(self, h: &message::Header, caller: &str) -> bool {
         match self {
             Self::All => true,
@@ -378,7 +373,7 @@ async fn handle_list(
                 page,
                 total_pages,
                 &params.filter,
-                params.r#type.as_str(),
+                params.r#type.into(),
             )
             .into_string())
         } else {
@@ -388,7 +383,7 @@ async fn handle_list(
                 page,
                 total_pages,
                 &params.filter,
-                params.r#type.as_str(),
+                params.r#type.into(),
             )
             .into_string())
         }
