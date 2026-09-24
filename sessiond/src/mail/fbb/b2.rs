@@ -83,25 +83,6 @@ pub(crate) enum Error {
     BadFile(String),
 }
 
-/// Convert a message::Type to the B2 type string.
-fn type_string(mt: message::Type) -> &'static str {
-    match mt {
-        message::Type::Personal => "Private",
-        message::Type::Bulletin => "Bulletin",
-        message::Type::Traffic => "Traffic",
-    }
-}
-
-/// Parse a B2 type string to a message::Type.
-fn parse_type(s: &str) -> Result<message::Type, Error> {
-    match s.trim() {
-        "Private" => Ok(message::Type::Personal),
-        "Bulletin" => Ok(message::Type::Bulletin),
-        "Traffic" => Ok(message::Type::Traffic),
-        other => Err(Error::UnknownType(other.to_owned())),
-    }
-}
-
 const DATE_LAYOUT: &str = "%Y/%m/%d %H:%M";
 
 fn parse_date(text: &str) -> Option<Timestamp> {
@@ -151,7 +132,10 @@ impl Em {
                 "Date" => {
                     date = Some(parse_date(value).ok_or_else(|| Error::BadDate(value.to_owned()))?)
                 }
-                "Type" => msg_type = Some(parse_type(value)?),
+                "Type" => {
+                    msg_type =
+                        Some(value.parse().map_err(|_| Error::UnknownType(value.to_owned()))?);
+                }
                 "From" => em.from = value.into(),
                 "To" => em.to = value.into(),
                 "Subject" => em.subject = value.to_owned(),
@@ -194,7 +178,7 @@ impl Em {
         let mut out = String::new();
         let _ = write!(out, "MID: {}\r\n", self.mid.as_deref().unwrap_or(""));
         let _ = write!(out, "Date: {}\r\n", crate::types::time::utc(self.date, DATE_LAYOUT));
-        let _ = write!(out, "Type: {}\r\n", type_string(self.msg_type));
+        let _ = write!(out, "Type: {}\r\n", <&str>::from(self.msg_type));
         let _ = write!(out, "From: {}\r\n", self.from);
         let _ = write!(out, "To: {}\r\n", self.to);
         let _ = write!(out, "Subject: {}\r\n", self.subject);
@@ -221,15 +205,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn type_string_roundtrip() {
-        assert_eq!(type_string(message::Type::Personal), "Private");
-        assert_eq!(type_string(message::Type::Bulletin), "Bulletin");
-        assert_eq!(type_string(message::Type::Traffic), "Traffic");
-
-        assert_eq!(parse_type("Private"), Ok(message::Type::Personal));
-        assert_eq!(parse_type("Bulletin"), Ok(message::Type::Bulletin));
-        assert_eq!(parse_type("Traffic"), Ok(message::Type::Traffic));
-        assert_eq!(parse_type("Unknown"), Err(Error::UnknownType("Unknown".into())));
+    fn a_type_the_b2_header_does_not_name_is_refused() {
+        assert_eq!(
+            Em::parse(b"MID: X\r\nDate: 2024/01/01 00:00\r\nType: Personal\r\nBody: 0\r\n\r\n"),
+            Err(Error::UnknownType("Personal".into()))
+        );
     }
 
     fn at(year: i16, month: i8, day: i8, hour: i8, minute: i8) -> Timestamp {

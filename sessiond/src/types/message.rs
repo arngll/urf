@@ -225,9 +225,13 @@ pub mod blank_or {
 }
 
 /// Message type: Personal, Bulletin, or Traffic.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+///
+/// The strum names are the B2 header spellings, where a personal
+/// message is "Private".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, strum::EnumString, strum::IntoStaticStr)]
 pub enum Type {
     #[default]
+    #[strum(serialize = "Private")]
     Personal,
     Bulletin,
     Traffic,
