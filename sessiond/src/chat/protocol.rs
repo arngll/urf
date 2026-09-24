@@ -7,6 +7,7 @@
 //! Uses the `^A` + type byte wire format.
 
 /// Format marker byte (SOH / ^A).
+use crate::types::station;
 use winnow::ascii::multispace0;
 use winnow::binary::u8 as byte;
 use winnow::combinator::{alt, opt, preceded};
@@ -47,7 +48,7 @@ pub(crate) enum FrameType {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Frame {
     pub frame_type: FrameType,
-    pub node: String,
+    pub node: station::Id,
     pub fields: Vec<String>,
 }
 
@@ -70,7 +71,8 @@ impl Frame {
         .parse_next(&mut input)
         .ok()?;
         let fields = fields.map(|fields| fields.split(' ').map(str::to_owned).collect());
-        Some(Self { frame_type, node: node.to_owned(), fields: fields.unwrap_or_default() })
+        let node = station::Id::parse(node).ok()?;
+        Some(Self { frame_type, node, fields: fields.unwrap_or_default() })
     }
 
     /// Encode this frame to wire format (without trailing \r).
@@ -79,7 +81,7 @@ impl Frame {
         out.push(FORMAT);
         out.push(u8::from(self.frame_type));
         out.push(b' ');
-        out.extend_from_slice(self.node.as_bytes());
+        out.extend_from_slice(self.node.to_string().as_bytes());
         for field in &self.fields {
             out.push(b' ');
             out.extend_from_slice(field.as_bytes());
@@ -152,91 +154,102 @@ impl LinkMessage {
 }
 
 /// Build a Join frame.
-pub(crate) fn frame_join(node: &str, user: &str, name: &str, qth: &str) -> Frame {
+pub(crate) fn frame_join(node: &station::Id, user: &station::Id, name: &str, qth: &str) -> Frame {
     Frame {
         frame_type: FrameType::Join,
-        node: node.to_string(),
+        node: node.clone(),
         fields: vec![user.to_string(), name.to_string(), qth.to_string()],
     }
 }
 
 /// Build a Leave frame.
-pub(crate) fn frame_leave(node: &str, user: &str, name: &str, qth: &str) -> Frame {
+pub(crate) fn frame_leave(node: &station::Id, user: &station::Id, name: &str, qth: &str) -> Frame {
     Frame {
         frame_type: FrameType::Leave,
-        node: node.to_string(),
+        node: node.clone(),
         fields: vec![user.to_string(), name.to_string(), qth.to_string()],
     }
 }
 
 /// Build a Data (chat message) frame.
-pub(crate) fn frame_data(node: &str, user: &str, text: &str) -> Frame {
+pub(crate) fn frame_data(node: &station::Id, user: &station::Id, text: &str) -> Frame {
     Frame {
         frame_type: FrameType::Data,
-        node: node.to_string(),
+        node: node.clone(),
         fields: vec![user.to_string(), text.to_string()],
     }
 }
 
 /// Build a Send (private message) frame.
-pub(crate) fn frame_send(node: &str, from: &str, to: &str, text: &str) -> Frame {
+pub(crate) fn frame_send(
+    node: &station::Id,
+    from: &station::Id,
+    to: &station::Id,
+    text: &str,
+) -> Frame {
     Frame {
         frame_type: FrameType::Send,
-        node: node.to_string(),
+        node: node.clone(),
         fields: vec![from.to_string(), to.to_string(), text.to_string()],
     }
 }
 
 /// Build a Topic change frame.
-pub(crate) fn frame_topic(node: &str, user: &str, topic: &str) -> Frame {
+pub(crate) fn frame_topic(node: &station::Id, user: &station::Id, topic: &str) -> Frame {
     Frame {
         frame_type: FrameType::Topic,
-        node: node.to_string(),
+        node: node.clone(),
         fields: vec![user.to_string(), topic.to_string()],
     }
 }
 
 /// Build a NodeLink frame.
-pub(crate) fn frame_node_link(node: &str, remote: &str, alias: &str, version: &str) -> Frame {
+pub(crate) fn frame_node_link(
+    node: &station::Id,
+    remote: &station::Id,
+    alias: &str,
+    version: &str,
+) -> Frame {
     let mut fields = vec![remote.to_string(), alias.to_string()];
     if !version.is_empty() {
         fields.push(version.to_string());
     }
-    Frame { frame_type: FrameType::NodeLink, node: node.to_string(), fields }
+    Frame { frame_type: FrameType::NodeLink, node: node.clone(), fields }
 }
 
 /// Build a NodeUnlink frame.
-pub(crate) fn frame_node_unlink(node: &str, remote: &str) -> Frame {
+pub(crate) fn frame_node_unlink(node: &station::Id, remote: &station::Id) -> Frame {
     Frame {
         frame_type: FrameType::NodeUnlink,
-        node: node.to_string(),
+        node: node.clone(),
         fields: vec![remote.to_string()],
     }
 }
 
 /// Build a Keepalive frame.
-pub(crate) fn frame_keepalive(node: &str, remote: &str, version: &str) -> Frame {
+pub(crate) fn frame_keepalive(node: &station::Id, remote: &station::Id, version: &str) -> Frame {
     Frame {
         frame_type: FrameType::Keepalive,
-        node: node.to_string(),
+        node: node.clone(),
         fields: vec![remote.to_string(), version.to_string()],
     }
 }
 
 /// Build a PollResp frame.
-pub(crate) fn frame_poll_resp(node: &str, remote: &str) -> Frame {
-    Frame {
-        frame_type: FrameType::PollResp,
-        node: node.to_string(),
-        fields: vec![remote.to_string()],
-    }
+pub(crate) fn frame_poll_resp(node: &station::Id, remote: &station::Id) -> Frame {
+    Frame { frame_type: FrameType::PollResp, node: node.clone(), fields: vec![remote.to_string()] }
 }
 
 /// Build a UserInfo frame.
-pub(crate) fn frame_user_info(node: &str, user: &str, name: &str, qth: &str) -> Frame {
+pub(crate) fn frame_user_info(
+    node: &station::Id,
+    user: &station::Id,
+    name: &str,
+    qth: &str,
+) -> Frame {
     Frame {
         frame_type: FrameType::UserInfo,
-        node: node.to_string(),
+        node: node.clone(),
         fields: vec![user.to_string(), name.to_string(), qth.to_string()],
     }
 }
@@ -245,12 +258,16 @@ pub(crate) fn frame_user_info(node: &str, user: &str, name: &str, qth: &str) -> 
 mod tests {
     use super::*;
 
+    fn id(text: &str) -> station::Id {
+        station::Id::parse(text).unwrap()
+    }
+
     #[test]
     fn parse_join_frame() {
         let data = b"\x01J MYNODE USER1 John Sydney";
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::Join);
-        assert_eq!(frame.node, "MYNODE");
+        assert_eq!(frame.node.to_string(), "MYNODE");
         assert_eq!(frame.fields, vec!["USER1", "John", "Sydney"]);
     }
 
@@ -259,7 +276,7 @@ mod tests {
         let data = b"\x01L MYNODE USER1 John Sydney";
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::Leave);
-        assert_eq!(frame.node, "MYNODE");
+        assert_eq!(frame.node.to_string(), "MYNODE");
     }
 
     #[test]
@@ -267,7 +284,7 @@ mod tests {
         let data = b"\x01D MYNODE USER1 Hello world!";
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::Data);
-        assert_eq!(frame.node, "MYNODE");
+        assert_eq!(frame.node.to_string(), "MYNODE");
         assert_eq!(frame.fields, vec!["USER1", "Hello", "world!"]);
     }
 
@@ -335,16 +352,16 @@ mod tests {
     #[test]
     fn encode_roundtrip_all_types() {
         let frames = vec![
-            frame_join("N1", "U1", "Name", "QTH"),
-            frame_leave("N1", "U1", "Name", "QTH"),
-            frame_data("N1", "U1", "hello"),
-            frame_send("N1", "FROM", "TO", "msg"),
-            frame_topic("N1", "U1", "General"),
-            frame_node_link("N1", "N2", "ALIAS", "v1.0"),
-            frame_node_unlink("N1", "N2"),
-            frame_keepalive("N1", "N2", "v1.0"),
-            frame_poll_resp("N1", "N2"),
-            frame_user_info("N1", "U1", "Name", "QTH"),
+            frame_join(&id("N1"), &id("U1"), "Name", "QTH"),
+            frame_leave(&id("N1"), &id("U1"), "Name", "QTH"),
+            frame_data(&id("N1"), &id("U1"), "hello"),
+            frame_send(&id("N1"), &id("FROM"), &id("TO"), "msg"),
+            frame_topic(&id("N1"), &id("U1"), "General"),
+            frame_node_link(&id("N1"), &id("N2"), "ALIAS", "v1.0"),
+            frame_node_unlink(&id("N1"), &id("N2")),
+            frame_keepalive(&id("N1"), &id("N2"), "v1.0"),
+            frame_poll_resp(&id("N1"), &id("N2")),
+            frame_user_info(&id("N1"), &id("U1"), "Name", "QTH"),
         ];
 
         for original in &frames {

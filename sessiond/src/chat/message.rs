@@ -146,7 +146,7 @@ impl Message {
     pub(crate) fn parse(frame: &crate::chat::protocol::Frame) -> Option<Self> {
         use crate::chat::protocol::FrameType;
 
-        let node = station::Id::parse(&frame.node).ok()?;
+        let node = frame.node.clone();
         match (frame.frame_type, frame.fields.as_slice()) {
             (FrameType::Data, [origin, text @ ..]) if !text.is_empty() => {
                 let origin = station::Id::parse(origin).ok()?;
@@ -203,21 +203,20 @@ impl Message {
 
 impl From<&Message> for crate::chat::protocol::Frame {
     fn from(msg: &Message) -> Self {
-        let node = msg.node.to_string();
-        let origin = msg.origin.to_string();
+        let (node, origin) = (&msg.node, &msg.origin);
         match &msg.body {
-            MessageBody::Text(text) => crate::chat::protocol::frame_data(&node, &origin, text),
+            MessageBody::Text(text) => crate::chat::protocol::frame_data(node, origin, text),
             MessageBody::Private { dst, text } => {
-                crate::chat::protocol::frame_send(&node, &origin, &dst.to_string(), text)
+                crate::chat::protocol::frame_send(node, origin, dst, text)
             }
             MessageBody::Join { name, qth } => {
-                crate::chat::protocol::frame_join(&node, &origin, name, qth)
+                crate::chat::protocol::frame_join(node, origin, name, qth)
             }
             MessageBody::Leave { name, qth } => {
-                crate::chat::protocol::frame_leave(&node, &origin, name, qth)
+                crate::chat::protocol::frame_leave(node, origin, name, qth)
             }
             MessageBody::TopicChange { new_topic } => {
-                crate::chat::protocol::frame_topic(&node, &origin, new_topic.as_str())
+                crate::chat::protocol::frame_topic(node, origin, new_topic.as_str())
             }
         }
     }
@@ -336,7 +335,7 @@ mod tests {
         };
         let frame = crate::chat::protocol::Frame::from(&msg);
         assert_eq!(frame.frame_type, crate::chat::protocol::FrameType::Data);
-        assert_eq!(frame.node, "N7LEM");
+        assert_eq!(frame.node.to_string(), "N7LEM");
         assert_eq!(frame.fields[0], "W1AW");
         assert_eq!(frame.fields[1], "Hello world");
 
@@ -409,7 +408,8 @@ mod tests {
 
     #[test]
     fn non_message_frame_returns_none() {
-        let frame = crate::chat::protocol::frame_keepalive("N7LEM", "VK2DOT", "v1.0");
+        let frame =
+            crate::chat::protocol::frame_keepalive(&test_id("N7LEM"), &test_id("VK2DOT"), "v1.0");
         assert!(Message::parse(&frame).is_none());
     }
 }

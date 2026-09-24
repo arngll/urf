@@ -497,12 +497,8 @@ impl Engine {
 
     fn tell_links_who(&mut self, user_id: UserId) {
         let Some(user) = self.find_local_user(user_id) else { return };
-        let frame = protocol::frame_user_info(
-            &self.config.node_id.to_string(),
-            &user.id.to_string(),
-            &user.name,
-            &user.qth,
-        );
+        let frame =
+            protocol::frame_user_info(&self.config.node_id, &user.id, &user.name, &user.qth);
         self.send_to_all_links(None, &frame);
     }
 
@@ -652,8 +648,7 @@ impl Engine {
             self.nodes.remove(&cfg_id);
 
             // Broadcast unlink to other links
-            let node_str = self.config.node_id.to_string();
-            let frame = protocol::frame_node_unlink(&node_str, &cfg_id.to_string());
+            let frame = protocol::frame_node_unlink(&self.config.node_id, &cfg_id);
             self.send_to_all_links(Some(link_id), &frame);
         }
 
@@ -707,8 +702,7 @@ impl Engine {
         );
 
         // Broadcast link notification to other links
-        let node_str = self.config.node_id.to_string();
-        let frame = protocol::frame_node_link(&node_str, &cfg_id.to_string(), &cfg_alias, VERSION);
+        let frame = protocol::frame_node_link(&self.config.node_id, &cfg_id, &cfg_alias, VERSION);
         self.send_to_all_links(Some(link_id), &frame);
 
         log::info!("Chat: linked to {cfg_id}");
@@ -731,8 +725,7 @@ impl Engine {
 
     fn process_control_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         // Loop prevention: ignore frames where node == our_node
-        let node_str = self.config.node_id.to_string();
-        if frame.node.eq_ignore_ascii_case(&node_str) {
+        if frame.node == self.config.node_id {
             return;
         }
 
@@ -892,8 +885,7 @@ impl Engine {
         }
 
         // Send poll response
-        let node_str = self.config.node_id.to_string();
-        let resp = protocol::frame_poll_resp(&node_str, &frame.node);
+        let resp = protocol::frame_poll_resp(&self.config.node_id, &frame.node);
         self.send_to_link(origin_link, &resp);
     }
 
@@ -902,8 +894,7 @@ impl Engine {
             link.last_heard = Instant::now();
         }
 
-        let node_str = self.config.node_id.to_string();
-        let resp = protocol::frame_poll_resp(&node_str, &frame.node);
+        let resp = protocol::frame_poll_resp(&self.config.node_id, &frame.node);
         self.send_to_link(origin_link, &resp);
     }
 
@@ -918,8 +909,8 @@ impl Engine {
             return;
         };
 
-        if let (Ok(call), Ok(node)) = (station::Id::parse(call), station::Id::parse(&frame.node))
-            && let Some(user) = self.users.get_mut(&(call, node))
+        if let Ok(call) = station::Id::parse(call)
+            && let Some(user) = self.users.get_mut(&(call, frame.node.clone()))
         {
             user.name = name.clone();
             user.qth = qth.clone();
@@ -935,14 +926,11 @@ impl Engine {
 
     /// On new link establishment, send full state to the new link.
     fn state_tell(&mut self, link_id: LinkId) {
-        let node_str = self.config.node_id.to_string();
-
         // Send id_link for each known node
         for (_, node) in self.nodes.clone() {
-            let node_id_str = node.id.to_string();
             let frame = protocol::frame_node_link(
-                &node_str,
-                &node_id_str,
+                &self.config.node_id,
+                &node.id,
                 &node.alias,
                 node.version.as_deref().unwrap_or(""),
             );
@@ -951,14 +939,11 @@ impl Engine {
 
         // Send id_join + id_topic for each known user
         for (_, user) in self.users.clone() {
-            let user_node_str = user.node.to_string();
-            let user_id_str = user.id.to_string();
-            let frame = protocol::frame_join(&user_node_str, &user_id_str, &user.name, &user.qth);
+            let frame = protocol::frame_join(&user.node, &user.id, &user.name, &user.qth);
             self.send_to_link(link_id, &frame);
 
             if !user.topic.is_default() {
-                let frame =
-                    protocol::frame_topic(&user_node_str, &user_id_str, user.topic.as_str());
+                let frame = protocol::frame_topic(&user.node, &user.id, user.topic.as_str());
                 self.send_to_link(link_id, &frame);
             }
         }
@@ -978,7 +963,6 @@ impl Engine {
 
     /// Send keepalives to all linked nodes.
     fn send_keepalives(&mut self) {
-        let our_node = self.config.node_id.to_string();
         let linked: Vec<(LinkId, usize)> = self
             .links
             .iter()
@@ -987,8 +971,7 @@ impl Engine {
             .collect();
         for (link_id, config_index) in linked {
             let cfg = &self.config.links[config_index];
-            let cfg_id_str = cfg.id.to_string();
-            let frame = protocol::frame_keepalive(&our_node, &cfg_id_str, VERSION);
+            let frame = protocol::frame_keepalive(&self.config.node_id, &cfg.id, VERSION);
             self.send_to_link(link_id, &frame);
         }
     }
@@ -1192,6 +1175,10 @@ mod tests {
 
     fn at(call: &str, node: &str) -> (station::Id, station::Id) {
         (station::Id::parse(call).unwrap(), station::Id::parse(node).unwrap())
+    }
+
+    fn id(text: &str) -> station::Id {
+        station::Id::parse(text).unwrap()
     }
 
     fn test_config() -> Config {
@@ -1450,14 +1437,19 @@ mod tests {
         engine.user_input(user, "/name Hiram Percy");
         assert_eq!(
             link_rx.try_recv().unwrap(),
-            LinkMessage::Frame(protocol::frame_user_info("N7LEM", "W1AW", "Hiram Percy", ""))
+            LinkMessage::Frame(protocol::frame_user_info(
+                &id("N7LEM"),
+                &id("W1AW"),
+                "Hiram Percy",
+                ""
+            ))
         );
         engine.user_input(user, "/qth Hartford");
         assert_eq!(
             link_rx.try_recv().unwrap(),
             LinkMessage::Frame(protocol::frame_user_info(
-                "N7LEM",
-                "W1AW",
+                &id("N7LEM"),
+                &id("W1AW"),
                 "Hiram Percy",
                 "Hartford"
             ))
@@ -1505,7 +1497,7 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(16);
         engine.set_link_tx(LinkId(0), tx);
 
-        let frame = protocol::frame_data("N7LEM", "W1AW", "Hello");
+        let frame = protocol::frame_data(&id("N7LEM"), &id("W1AW"), "Hello");
         engine.link_message_received(LinkId(0), LinkMessage::Frame(frame));
         // Should not generate any relay actions (node == our_node)
         assert!(rx.try_recv().is_err());
@@ -1535,7 +1527,7 @@ mod tests {
         engine.set_link_tx(LinkId(0), tx0);
         engine.set_link_tx(LinkId(1), tx1);
 
-        let frame = protocol::frame_data("VK2DOT", "W1AW", "Hello");
+        let frame = protocol::frame_data(&id("VK2DOT"), &id("W1AW"), "Hello");
         engine.link_message_received(LinkId(0), LinkMessage::Frame(frame));
 
         // Should relay to link 1 (not back to link 0)

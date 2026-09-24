@@ -843,7 +843,8 @@ mod tests {
     }
 
     fn test_link_msg(text: &str) -> LinkMessage {
-        LinkMessage::Frame(crate::chat::protocol::frame_data("W1AW", "VK2DOT", text))
+        let id = |text: &str| station::Id::parse(text).unwrap();
+        LinkMessage::Frame(crate::chat::protocol::frame_data(&id("W1AW"), &id("VK2DOT"), text))
     }
 
     #[tokio::test(start_paused = true)]
