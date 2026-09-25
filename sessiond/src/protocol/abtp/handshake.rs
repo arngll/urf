@@ -176,6 +176,8 @@ pub(crate) fn key(session_key: &[u8]) -> Result<Key, Error> {
 
 #[cfg(test)]
 mod tests {
+    mod properties;
+
     use super::*;
     use crate::types::crypto::srp;
     use crate::types::crypto::srp::ServerSession;
