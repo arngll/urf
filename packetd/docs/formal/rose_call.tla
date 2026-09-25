@@ -59,12 +59,12 @@ VARIABLES
     timer,          \* the state's timer runs: T1, T2, T3 or the hold-back
     rejects,        \* REJ-driven resends in a row with nothing acknowledged since
     vr,             \* V(R): the next expected from the far end
-    peer_vs,        \* the far end has sent 0..peer_vs-1
+    vl,             \* V(L): the last N(R) we sent
     written,        \* pieces the session has written, a ghost
     events
 
 vars == <<state, vs, va, outbox, peer_busy, own_busy, ack_pending, timer,
-          rejects, goodbye, vr, peer_vs, written, events>>
+          rejects, goodbye, vr, vl, written, events>>
 
 Hold == vs - va
 
@@ -82,7 +82,7 @@ Init ==
     /\ timer = (state = "AwaitingCallAccepted")
     /\ goodbye = FALSE
     /\ rejects = 0
-    /\ vr = 0 /\ peer_vs = 0
+    /\ vr = 0 /\ vl = 0
     /\ written = 0
     /\ events = 0
 
@@ -101,11 +101,12 @@ Clearing ==
     /\ outbox' = 0 /\ vs' = va /\ ack_pending' = FALSE
     /\ timer' = TRUE
     /\ goodbye' = FALSE
-    /\ UNCHANGED <<va, peer_busy, own_busy, vr, peer_vs>>
+    /\ UNCHANGED <<va, peer_busy, own_busy, vr, vl>>
 
 \* Send from the outbox while the window has room (kick), in state
 \* `st` with the far end busy or not as `pb`, from `queued` pieces
-\* with `hold` unacknowledged; the hold-back stops with data to ride on.
+\* with `hold` unacknowledged; the hold-back stops with data to ride
+\* on, and what goes says V(R), which is then V(L).
 KickIn(st, pb, queued, hold) ==
     IF st = "DataTransfer" /\ ~pb
     THEN LET room == Window - hold IN
@@ -114,9 +115,10 @@ KickIn(st, pb, queued, hold) ==
          /\ outbox' = queued - n
          /\ ack_pending' = (ack_pending /\ n = 0)
          /\ timer' = (ack_pending /\ n = 0)
+         /\ vl' = IF n > 0 THEN vr ELSE vl
     ELSE /\ vs' = va + hold
          /\ outbox' = queued
-         /\ UNCHANGED <<ack_pending, timer>>
+         /\ UNCHANGED <<ack_pending, timer, vl>>
 
 \* --- the session ---
 
@@ -125,7 +127,7 @@ Accept ==
     /\ Tick
     /\ state' = "DataTransfer"
     /\ KickIn("DataTransfer", peer_busy, outbox, Hold)
-    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr, peer_vs>>
+    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr>>
     /\ UNCHANGED rejects
 
 Clear ==
@@ -143,7 +145,7 @@ Goodbye ==
     /\ IF state \in {"DataTransfer", "AwaitingResetConfirmation"} /\ Owed > 0
        THEN /\ goodbye' = TRUE
             /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy,
-                           ack_pending, timer, vr, peer_vs>>
+                           ack_pending, timer, vr, vl>>
        ELSE Clearing
     /\ UNCHANGED rejects
 
@@ -162,7 +164,7 @@ SessionSend ==
     /\ Tick
     /\ KickIn(state, peer_busy, outbox + 1, Hold)
     /\ written' = written + 1
-    /\ UNCHANGED <<state, va, peer_busy, own_busy, goodbye, vr, peer_vs>>
+    /\ UNCHANGED <<state, va, peer_busy, own_busy, goodbye, vr>>
     /\ UNCHANGED rejects
 
 Room ==
@@ -173,7 +175,8 @@ Room ==
         /\ own_busy' = ~has_room
     /\ ack_pending' = FALSE
     /\ timer' = FALSE
-    /\ UNCHANGED <<state, vs, va, outbox, peer_busy, goodbye, vr, peer_vs>>
+    /\ vl' = vr
+    /\ UNCHANGED <<state, vs, va, outbox, peer_busy, goodbye, vr>>
     /\ UNCHANGED rejects
 
 \* --- the far end ---
@@ -183,21 +186,21 @@ PeerAccept ==
     /\ Tick
     /\ state' = "DataTransfer"
     /\ KickIn("DataTransfer", peer_busy, outbox, Hold)
-    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr, peer_vs>>
+    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr>>
     /\ UNCHANGED rejects
 
 PeerClear ==
     /\ state # "Ready"
     /\ Tick
     /\ End
-    /\ UNCHANGED <<va, vr, peer_vs>>
+    /\ UNCHANGED <<va, vr, vl>>
     /\ UNCHANGED rejects
 
 PeerClearConfirm ==
     /\ state = "AwaitingClearConfirmation"
     /\ Tick
     /\ End
-    /\ UNCHANGED <<va, vr, peer_vs>>
+    /\ UNCHANGED <<va, vr, vl>>
     /\ UNCHANGED rejects
 
 \* RR or RNR naming something we sent, or the next number.
@@ -215,26 +218,28 @@ PeerAck ==
                 /\ outbox' = outbox - n
                 /\ ack_pending' = (ack_pending /\ n = 0)
                 /\ timer' = (ack_pending /\ n = 0)
-           ELSE UNCHANGED <<vs, outbox, ack_pending, timer>>
-    /\ UNCHANGED <<state, own_busy, goodbye, vr, peer_vs>>
+                /\ vl' = IF n > 0 THEN vr ELSE vl
+           ELSE UNCHANGED <<vs, outbox, ack_pending, timer, vl>>
+    /\ UNCHANGED <<state, own_busy, goodbye, vr>>
 
 \* The far end's next frame, in order, with an acknowledgment on it.
 PeerData ==
     /\ state = "DataTransfer"
     /\ Tick
-    /\ peer_vs' = peer_vs + 1
     /\ vr' = vr + 1
     /\ \E nr \in va..vs : va' = nr /\ rejects' = (IF nr > va THEN 0 ELSE rejects)
     /\ peer_busy' = FALSE
-    \* The window full is acknowledged now, else on the hold-back.
-    /\ LET owed == (vr' - vr) IN
-       IF owed >= Window
-       THEN ack_pending' = FALSE /\ timer' = FALSE
-       ELSE ack_pending' = TRUE /\ timer' = TRUE
-    /\ LET room == Window - (vs - va') IN
+    \* The window full since V(L) is acknowledged now, else on the
+    \* hold-back.
+    /\ LET full == vr' - vl = Window IN
+       LET room == Window - (vs - va') IN
        LET n == IF outbox < room THEN outbox ELSE room IN
+       /\ IF full
+          THEN ack_pending' = FALSE /\ timer' = FALSE
+          ELSE ack_pending' = TRUE /\ timer' = TRUE
        /\ vs' = vs + n
        /\ outbox' = outbox - n
+       /\ vl' = IF full \/ n > 0 THEN vr' ELSE vl
     /\ UNCHANGED <<state, own_busy, goodbye>>
 
 \* An N(R) that acknowledges nothing: our reset, T2.
@@ -246,7 +251,8 @@ BadNr ==
     /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
     /\ timer' = TRUE
     /\ rejects' = 0
-    /\ UNCHANGED <<va, goodbye, vr, peer_vs>>
+    /\ vl' = vr
+    /\ UNCHANGED <<va, goodbye, vr>>
 
 \* A REJ naming something we sent, or the next number: what is not
 \* acknowledged goes again, at once as far as the window allows.  At
@@ -264,6 +270,7 @@ PeerRej ==
              /\ rejects' = 0
              /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
              /\ timer' = TRUE
+             /\ vl' = vr
         ELSE LET queued == outbox + (vs - nr) IN
              LET n == IF queued < Window THEN queued ELSE Window IN
              /\ va' = nr /\ vs' = nr + n /\ outbox' = queued - n
@@ -271,8 +278,9 @@ PeerRej ==
              /\ peer_busy' = FALSE
              /\ ack_pending' = (ack_pending /\ n = 0)
              /\ timer' = (ack_pending /\ n = 0)
+             /\ vl' = IF n > 0 THEN vr ELSE vl
              /\ UNCHANGED <<state, own_busy>>
-    /\ UNCHANGED <<goodbye, vr, peer_vs>>
+    /\ UNCHANGED <<goodbye, vr>>
 
 \* The far end's reset while we are in Data Transfer: confirmed,
 \* everything unacknowledged goes again, at once as far as the
@@ -287,7 +295,8 @@ PeerReset ==
     /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
     /\ timer' = FALSE
     /\ rejects' = 0
-    /\ UNCHANGED <<state, va, goodbye, vr, peer_vs>>
+    /\ vl' = vr
+    /\ UNCHANGED <<state, va, goodbye, vr>>
 
 \* Our reset is confirmed, or the far end resets too: Data Transfer,
 \* and what waited goes.
@@ -301,7 +310,8 @@ PeerResetConfirm ==
     /\ ack_pending' = FALSE
     /\ timer' = FALSE
     /\ rejects' = 0
-    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr, peer_vs>>
+    /\ vl' = vr
+    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr>>
 
 \* --- the timers ---
 
@@ -313,12 +323,13 @@ TimerExpired ==
             Clearing
          [] state = "AwaitingClearConfirmation" ->
             /\ End
-            /\ UNCHANGED <<va, vr, peer_vs>>
+            /\ UNCHANGED <<va, vr, vl>>
          [] state = "DataTransfer" ->
             /\ ack_pending' = FALSE
             /\ timer' = FALSE
+            /\ vl' = vr
             /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy, goodbye,
-                           vr, peer_vs>>
+                           vr>>
     /\ UNCHANGED rejects
 
 Next ==
@@ -348,7 +359,7 @@ TypeOK ==
     /\ state \in States
     /\ vs \in Nat /\ va \in Nat /\ va <= vs
     /\ outbox \in Nat
-    /\ vr \in Nat /\ peer_vs \in Nat /\ vr = peer_vs
+    /\ vr \in Nat /\ vl \in Nat /\ vl <= vr
     /\ peer_busy \in BOOLEAN /\ own_busy \in BOOLEAN
     /\ ack_pending \in BOOLEAN /\ timer \in BOOLEAN
     /\ goodbye \in BOOLEAN
