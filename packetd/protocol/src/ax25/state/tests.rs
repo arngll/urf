@@ -103,7 +103,8 @@ fn a_poll_is_answered_at_once_with_rr_final_at_vr() {
         !conn.conditions.ack_pending,
         "the answer is the acknowledgment T2 owed"
     );
-    assert_eq!(conn.on_t2_expired(&ctx), Effects::EMPTY);
+    conn.on_t2_expired(&ctx);
+    assert_eq!(conn.take_frames(), vec![]);
 }
 
 #[test]
@@ -131,7 +132,7 @@ fn an_i_frame_with_p_set_is_answered_at_once() {
     };
 
     let effects = conn.on_s_frame(&ctx, &frame);
-    assert_eq!(effects, Effects::EMPTY, "an I-frame is not an S-frame");
+    assert_eq!(effects, WindowEffects::NONE, "an I-frame is not an S-frame");
     let _effects = conn.on_i_frame(&ctx, &frame);
     // The frame is ours, whether or not the session has taken it,
     // so V(R) is 1 and the answer says so.
@@ -164,13 +165,12 @@ fn t2_acknowledges_what_the_window_holds() {
     let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
     let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
 
-    let _effects = conn.on_t2_expired(&ctx);
+    conn.on_t2_expired(&ctx);
     assert_eq!(conn.take_frames(), vec![rr_response(&ctx, 2)]);
     assert!(!conn.conditions.ack_pending);
 
     // Nothing more is owed, so T2 again says nothing.
-    let effects = conn.on_t2_expired(&ctx);
-    assert_eq!(effects, Effects::EMPTY);
+    conn.on_t2_expired(&ctx);
     assert_eq!(conn.take_frames(), vec![]);
 }
 
@@ -192,7 +192,8 @@ fn an_i_frame_out_satisfies_the_acknowledgment_t2_was_waiting_to_send() {
     let frames = conn.take_frames();
     assert_eq!(frames.len(), 1);
     assert!(matches!(frames[0].control, ControlField::I { nr, .. } if nr.value() == 1));
-    assert_eq!(conn.on_t2_expired(&ctx), Effects::EMPTY);
+    conn.on_t2_expired(&ctx);
+    assert_eq!(conn.take_frames(), vec![]);
 }
 
 #[test]
@@ -228,7 +229,7 @@ fn the_rr_that_clears_busy_acknowledges_only_what_it_names() {
         let _ = conn.take_rx_data(&ctx).expect("more");
         assert_eq!(conn.take_frames(), vec![]);
     }
-    let _ = conn.on_t2_expired(&ctx);
+    conn.on_t2_expired(&ctx);
     assert_eq!(conn.take_frames(), vec![]);
 }
 
@@ -1845,9 +1846,9 @@ fn recv_window_above_window_not_full_sends_rej() {
     let effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"c"));
     assert_eq!(
         effects,
-        Effects {
+        WindowEffects {
             indications: vec![Indication::Error { code: ErrorCode::P }],
-            ..Effects::EMPTY
+            ..WindowEffects::NONE
         }
     );
     assert_eq!(conn.take_frames(), vec![]);
@@ -1991,10 +1992,10 @@ fn recv_window_srej_not_repeated_for_known_gap() {
     assert_eq!(conn.take_frames().len(), 1);
 
     // Frame 2 arrives — no NEW gap (0 already SREJ'd, 1 already received).
-    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
 
     // No transmit — no new gaps to report.
-    assert!(effects.transmit.is_empty());
+    assert_eq!(conn.take_frames(), vec![]);
 }
 
 #[test]
@@ -2034,12 +2035,12 @@ fn recv_window_srej_gap_fill_no_spurious_reject() {
     );
 
     // Frame 1 fills part of the gap — should be silent.
-    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
-    assert!(effects.transmit.is_empty());
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+    assert_eq!(conn.take_frames(), vec![]);
 
     // Frame 0 fills the rest — should also be silent.
-    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
-    assert!(effects.transmit.is_empty());
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    assert_eq!(conn.take_frames(), vec![]);
 }
 
 #[test]
@@ -2094,8 +2095,8 @@ fn recv_window_srej_window4_gap_fill() {
     );
 
     // Fill the gap with frame 1 — silent.
-    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
-    assert!(effects.transmit.is_empty());
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+    assert_eq!(conn.take_frames(), vec![]);
 }
 
 #[test]
@@ -2468,7 +2469,6 @@ fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
     conn.windows.tx.take_frames();
     let tr = TimerRecovery { inner: conn };
     let (mut back, effects) = tr.on_final_response(&ctx, &rr_response_final(&ctx, 1));
-    assert!(effects.transmit.is_empty());
     assert_eq!(
         effects.timers,
         Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout)
@@ -2493,13 +2493,14 @@ fn timer_recovery_t1_sends_enquiry() {
     let tr = TimerRecovery { inner: conn };
     let result = tr.on_t1_expired(&ctx);
 
-    let Retry::Again(next, effects) = result else {
+    let Retry::Again(mut next, effects) = result else {
         panic!("expected Retry");
     };
     assert_eq!(next.inner.conditions.retry_count, 1);
 
     // RR P=1 enquiry (command).
-    let [ref rr] = effects.transmit[..] else {
+    let frames = next.inner.windows.tx.take_frames();
+    let [ref rr] = frames[..] else {
         panic!("expected Send");
     };
     assert!(rr.path.dst.c_or_h); // command
@@ -2888,7 +2889,7 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
     );
     xid.info = Bytes::from(super::super::xid::XidParams::from_params(&proposed).encode());
 
-    let effects = conn.on_xid_command(&mut ctx, &xid);
+    conn.on_xid_command(&mut ctx, &xid);
     assert_eq!(ctx.params.window_size.get(), 2, "the smaller window");
     assert_eq!(ctx.params.max_info_len, 128, "the smaller I-field");
     assert_eq!(ctx.params.modulus, Modulus::Mod128);
@@ -2897,7 +2898,8 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
         2,
         "windows that held nothing are made again at the window agreed"
     );
-    let [answer] = &effects.transmit[..] else {
+    let frames = conn.take_frames();
+    let [answer] = &frames[..] else {
         panic!("an XID response");
     };
     assert_eq!(
@@ -2916,7 +2918,6 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
             .get(),
         2
     );
-    assert!(effects.indications.is_empty(), "the link was already up");
 }
 
 #[test]
@@ -3388,9 +3389,9 @@ fn an_i_frame_of_exactly_n1_octets_is_taken() {
     let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, &[0xAA; 256]));
     assert_eq!(
         effects,
-        Effects {
+        WindowEffects {
             timers: Timers::start(TimerId::T2, Duration::from_millis(500)),
-            ..Effects::EMPTY
+            ..WindowEffects::NONE
         }
     );
     assert_eq!(
@@ -3413,12 +3414,12 @@ fn an_i_frame_acknowledging_the_timed_frame_ends_its_round_trip() {
     let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 1, b"a"));
     assert_eq!(
         effects,
-        Effects {
+        WindowEffects {
             timers: Timers::start(TimerId::T2, Duration::from_millis(500)),
             round_trip: RoundTrip::End {
                 allowance: Duration::ZERO
             },
-            ..Effects::EMPTY
+            ..WindowEffects::NONE
         }
     );
 }
@@ -3441,9 +3442,9 @@ fn an_srej_sends_its_frame_again_and_measures_nothing() {
     let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Srej, 0, false));
     assert_eq!(
         effects,
-        Effects {
+        WindowEffects {
             round_trip: RoundTrip::Discard,
-            ..Effects::EMPTY
+            ..WindowEffects::NONE
         }
     );
     let [ref again] = conn.take_frames()[..] else {
@@ -3483,12 +3484,12 @@ fn an_enquirys_answer_that_leaves_a_frame_outstanding_still_measures_the_channel
         recovering.on_final_response(&ctx, &final_response(&ctx, SupervisoryKind::Rr, 0));
     assert_eq!(
         effects,
-        Effects {
+        WindowEffects {
             timers: Timers::start(TimerId::T1, Duration::from_millis(3680)).and_stop(TimerId::T3),
             round_trip: RoundTrip::End {
                 allowance: Duration::from_millis(4180)
             },
-            ..Effects::EMPTY
+            ..WindowEffects::NONE
         }
     );
     let [ref again] = conn.take_frames()[..] else {
@@ -3504,7 +3505,7 @@ fn a_frame_the_window_ahead_is_a_stale_copy_answered_with_rr() {
     let ctx = test_ctx();
     let mut conn = default_connected();
     let effects = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"4"));
-    assert_eq!(effects, Effects::EMPTY);
+    assert_eq!(effects, WindowEffects::NONE);
     assert_eq!(conn.take_frames(), vec![rr_response(&ctx, 0)]);
     assert!(!conn.conditions.reject_exception);
     assert_eq!(conn.windows.rx.occupancy(), 0);
@@ -3617,7 +3618,7 @@ fn an_xid_command_asking_for_another_modulus_gets_the_defaults_at_the_links_own(
     );
     xid.info = Bytes::from(super::super::xid::XidParams::from_params(&proposed).encode());
 
-    let effects = conn.on_xid_command(&mut ctx, &xid);
+    conn.on_xid_command(&mut ctx, &xid);
     assert_eq!(
         ctx.params,
         NegotiatedParams {
@@ -3633,7 +3634,8 @@ fn an_xid_command_asking_for_another_modulus_gets_the_defaults_at_the_links_own(
             compression: false,
         }
     );
-    let [answer] = &effects.transmit[..] else {
+    let frames = conn.take_frames();
+    let [answer] = &frames[..] else {
         panic!("an XID response");
     };
     let said = super::super::xid::XidParams::parse(&answer.info).unwrap();

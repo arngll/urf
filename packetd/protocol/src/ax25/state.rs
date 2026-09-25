@@ -399,6 +399,41 @@ impl Effects {
     };
 }
 
+/// The effects of a transition on a link that is up, whose frames go
+/// into its send window rather than out with the effects: the link
+/// drains the window when it may transmit, and [`Effects`] is made
+/// from these where it does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use = "ignoring effects loses timer updates and indications"]
+pub(crate) struct WindowEffects {
+    /// Timer start/stop/restart operations.
+    pub(crate) timers: Timers,
+    /// What the upper layer is told, in order.
+    pub(crate) indications: Vec<Indication>,
+    /// Where a round trip the link is timing begins or ends.
+    pub(crate) round_trip: RoundTrip,
+}
+
+impl WindowEffects {
+    /// No timer changes, nothing told, nothing timed.
+    pub(crate) const NONE: Self = Self {
+        timers: Timers::NONE,
+        indications: Vec::new(),
+        round_trip: RoundTrip::None,
+    };
+}
+
+impl From<WindowEffects> for Effects {
+    fn from(effects: WindowEffects) -> Self {
+        Self {
+            transmit: Vec::new(),
+            timers: effects.timers,
+            indications: effects.indications,
+            round_trip: effects.round_trip,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // NegotiatedParams
 // ---------------------------------------------------------------------------
@@ -947,7 +982,7 @@ impl Connected {
     /// The lifetime timer expired: the acknowledgments the guard
     /// counts move an epoch on, and the timer runs on while anything is
     /// outstanding or still counted.
-    pub(crate) fn on_lifetime_expired(&mut self, ctx: &LinkContext) -> Effects {
+    pub(crate) fn on_lifetime_expired(&mut self, ctx: &LinkContext) -> WindowEffects {
         let timers = match ctx
             .frame_lifetime
             .filter(|_| self.windows.tx.turn_lifetime_epoch())
@@ -955,14 +990,14 @@ impl Connected {
             Some(lifetime) => Timers::start(TimerId::Lifetime, lifetime),
             None => Timers::NONE,
         };
-        Effects {
+        WindowEffects {
             timers,
-            ..Effects::EMPTY
+            ..WindowEffects::NONE
         }
     }
 
     /// T2 expired — send pending acknowledgment if one is due.
-    pub(crate) fn on_t2_expired(&mut self, ctx: &LinkContext) -> Effects {
+    pub(crate) fn on_t2_expired(&mut self, ctx: &LinkContext) {
         if self.conditions.ack_pending {
             self.conditions.ack_pending = false;
             self.windows.tx.push(Frame::response_s(
@@ -973,7 +1008,6 @@ impl Connected {
                 Final::NotFinal,
             ));
         }
-        Effects::EMPTY
     }
 
     /// T3 expired — idle supervision.  Send enquiry (RR P=1) to check
@@ -981,7 +1015,7 @@ impl Connected {
     pub(crate) fn on_t3_expired(
         mut self,
         ctx: &LinkContext,
-    ) -> (super::state::TimerRecovery, Effects) {
+    ) -> (super::state::TimerRecovery, WindowEffects) {
         let rr = Frame::command_s(
             ctx.remote_id,
             ctx.local_id,
@@ -991,10 +1025,10 @@ impl Connected {
         );
         self.conditions.timed = Some(Timed::Poll);
         self.windows.tx.push(rr);
-        let effects = Effects {
+        let effects = WindowEffects {
             timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.timing.t1()),
             round_trip: RoundTrip::Begin,
-            ..Effects::EMPTY
+            ..WindowEffects::NONE
         };
         (TimerRecovery { inner: self }, effects)
     }
@@ -1014,7 +1048,7 @@ impl Connected {
         ctx: &LinkContext,
         pid: super::Pid,
         data: Bytes,
-    ) -> Result<Effects, Bytes> {
+    ) -> Result<WindowEffects, Bytes> {
         // A caller holds its data until the answer settles the window
         // and the I field it may fill.  The station that answered a
         // SABME holds nothing: its own defaults are what a v2.0 link
@@ -1048,30 +1082,30 @@ impl Connected {
         } else {
             RoundTrip::None
         };
-        Ok(Effects {
+        Ok(WindowEffects {
             timers,
             round_trip,
-            ..Effects::EMPTY
+            ..WindowEffects::NONE
         })
     }
 
     /// Received a supervisory frame (RR, RNR, REJ, SREJ) from the peer.
-    pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
+    pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
         let ControlField::S { kind, nr, .. } = frame.control else {
-            return Effects::EMPTY;
+            return WindowEffects::NONE;
         };
 
         // Validate and advance V(A), drain acknowledged frames.
         if !nr.in_window(self.va(), self.vs()) {
-            return Effects {
+            return WindowEffects {
                 indications: vec![Indication::Error { code: ErrorCode::J }],
-                ..Effects::EMPTY
+                ..WindowEffects::NONE
             };
         }
         let ended = self.acknowledge_up_to(nr);
 
         let out = self.on_s_kind(ctx, kind, nr);
-        let out = Effects {
+        let out = WindowEffects {
             round_trip: ended.or(out.round_trip),
             ..out
         };
@@ -1108,21 +1142,21 @@ impl Connected {
     /// the medium delivers after the RR that withdrew it would
     /// otherwise leave a link with nothing outstanding silent
     /// (ukza-831.51).  With frames outstanding T1 runs already.
-    fn peer_busy(&mut self, ctx: &LinkContext) -> Effects {
+    fn peer_busy(&mut self, ctx: &LinkContext) -> WindowEffects {
         self.enter_tx_busy();
         let timers = if self.va() == self.vs() {
             Timers::start(TimerId::T1, ctx.timing.t1())
         } else {
             Timers::NONE
         };
-        Effects {
+        WindowEffects {
             timers,
-            ..Effects::EMPTY
+            ..WindowEffects::NONE
         }
     }
 
     /// What an S-frame's kind does once its N(R) is taken.
-    fn on_s_kind(&mut self, ctx: &LinkContext, kind: SupervisoryKind, nr: Seq) -> Effects {
+    fn on_s_kind(&mut self, ctx: &LinkContext, kind: SupervisoryKind, nr: Seq) -> WindowEffects {
         match kind {
             SupervisoryKind::Rr => {
                 self.exit_tx_busy();
@@ -1131,9 +1165,9 @@ impl Connected {
                 } else {
                     Timers::NONE
                 };
-                Effects {
+                WindowEffects {
                     timers,
-                    ..Effects::EMPTY
+                    ..WindowEffects::NONE
                 }
             }
             SupervisoryKind::Rnr => self.peer_busy(ctx),
@@ -1151,7 +1185,7 @@ impl Connected {
                 // nothing acknowledged since, the burst waits for T1,
                 // and recovery gives up as it always did (ukza-1nl.25).
                 if self.conditions.rejects >= ctx.params.max_retries {
-                    return Effects::EMPTY;
+                    return WindowEffects::NONE;
                 }
                 self.conditions.rejects += 1;
                 self.windows.tx.retransmit_from(
@@ -1160,9 +1194,9 @@ impl Connected {
                     self.windows.rx.vr(),
                     nr,
                 );
-                Effects {
+                WindowEffects {
                     round_trip: self.sent_again(),
-                    ..Effects::EMPTY
+                    ..WindowEffects::NONE
                 }
             }
             SupervisoryKind::Srej => {
@@ -1172,9 +1206,9 @@ impl Connected {
                     self.windows.rx.vr(),
                     nr,
                 );
-                Effects {
+                WindowEffects {
                     round_trip: self.sent_again(),
-                    ..Effects::EMPTY
+                    ..WindowEffects::NONE
                 }
             }
         }
@@ -1184,8 +1218,8 @@ impl Connected {
     ///
     /// Inserts the frame into the receive window and sends the
     /// appropriate protocol response.  Data delivery is NOT through
-    /// `Effects` — the session pulls via `ReceiveWindow::take_next()`.
-    pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
+    /// `WindowEffects` — the session pulls via `ReceiveWindow::take_next()`.
+    pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
         self.conditions.heard_information = true;
         let out = self.on_i_content(ctx, frame);
         if frame.is_poll() {
@@ -1196,37 +1230,37 @@ impl Connected {
 
     /// What an I-frame's numbers and text do, before any enquiry it
     /// makes is answered.
-    fn on_i_content(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
+    fn on_i_content(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
         // Extract sequence numbers from the I-frame control field.
         let ControlField::I { ns, nr, .. } = frame.control else {
-            return Effects::EMPTY;
+            return WindowEffects::NONE;
         };
 
         // Error O: I-frame exceeds maximum allowed length.
         if frame.info.len() > ctx.params.max_info_len as usize {
-            return Effects {
+            return WindowEffects {
                 indications: vec![Indication::Error { code: ErrorCode::O }],
-                ..Effects::EMPTY
+                ..WindowEffects::NONE
             };
         }
 
         // Process N(R): acknowledge our frames up to N(R).
         if !nr.in_window(self.va(), self.vs()) {
-            return Effects {
+            return WindowEffects {
                 indications: vec![Indication::Error { code: ErrorCode::J }],
-                ..Effects::EMPTY
+                ..WindowEffects::NONE
             };
         }
         let ended = self.acknowledge_up_to(nr);
         let out = self.on_i_ns(ctx, frame, ns);
-        Effects {
+        WindowEffects {
             round_trip: ended.or(out.round_trip),
             ..out
         }
     }
 
     /// What an I-frame's N(S) and text do, its N(R) taken.
-    fn on_i_ns(&mut self, ctx: &LinkContext, frame: &Frame, ns: Seq) -> Effects {
+    fn on_i_ns(&mut self, ctx: &LinkContext, frame: &Frame, ns: Seq) -> WindowEffects {
         // Check N(S) against the receive window, whose room is
         // measured from what the session has not taken.
         let read = self.windows.rx.read();
@@ -1239,7 +1273,7 @@ impl Connected {
         // boundary overlaps the window boundary).
         if self.windows.rx.is_full() {
             self.enter_rx_busy(ctx);
-            return Effects::EMPTY;
+            return WindowEffects::NONE;
         }
 
         // A frame ahead by a is told from one behind by b only while
@@ -1260,7 +1294,7 @@ impl Connected {
                     .tx
                     .push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
             }
-            return Effects::EMPTY;
+            return WindowEffects::NONE;
         }
 
         if distance >= window_size {
@@ -1272,7 +1306,7 @@ impl Connected {
                 self.windows
                     .tx
                     .push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
-                return Effects::EMPTY;
+                return WindowEffects::NONE;
             }
             // Above window — peer skipped sequence numbers (Error P).
             // Sequencing error, not flow control.  Trigger reject
@@ -1283,9 +1317,9 @@ impl Connected {
                     .tx
                     .push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
             }
-            return Effects {
+            return WindowEffects {
                 indications: vec![Indication::Error { code: ErrorCode::P }],
-                ..Effects::EMPTY
+                ..WindowEffects::NONE
             };
         }
 
@@ -1295,7 +1329,7 @@ impl Connected {
         let pid = frame.pid.unwrap_or(super::Pid::NoLayer3);
         if !self.windows.rx.insert(ns, (pid, frame.info.clone())) {
             // Duplicate — slot already occupied.
-            return Effects::EMPTY;
+            return WindowEffects::NONE;
         }
 
         // Received is acknowledged: V(R) has moved, and the peer is
@@ -1312,12 +1346,12 @@ impl Connected {
         // how a session that has stopped reading stops the peer.
         if self.windows.rx.is_full() {
             self.enter_rx_busy(ctx);
-            return Effects::EMPTY;
+            return WindowEffects::NONE;
         }
 
-        Effects {
+        WindowEffects {
             timers: Timers::start(TimerId::T2, ctx.params.resp_delay),
-            ..Effects::EMPTY
+            ..WindowEffects::NONE
         }
     }
 
@@ -1477,11 +1511,10 @@ impl Connected {
 
     /// A copy of the SABM(E) this link answered: answered again, since
     /// the peer may be waiting on it, and nothing else.
-    pub(crate) fn answer_again(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
+    pub(crate) fn answer_again(&mut self, ctx: &LinkContext, frame: &Frame) {
         self.windows
             .tx
             .push(response_u_echoing(ctx, UnnumberedKind::Ua, frame));
-        Effects::EMPTY
     }
 
     /// SABM(E) received while connected: the peer starts the link over
@@ -1519,7 +1552,7 @@ impl Connected {
     /// same.  The modulus is not reopened: SABM(E) settled it, and a
     /// proposal that disagrees with it, or cannot be read, gets the
     /// defaults at it.
-    pub(crate) fn on_xid_command(&mut self, ctx: &mut LinkContext, frame: &Frame) -> Effects {
+    pub(crate) fn on_xid_command(&mut self, ctx: &mut LinkContext, frame: &Frame) {
         let modulus = ctx.params.modulus;
         let our_xid = super::xid::XidParams::from_params(&ctx.params);
         let agreed = match super::xid::XidParams::parse(&frame.info) {
@@ -1551,10 +1584,7 @@ impl Connected {
         }
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
         answer.info = Bytes::from(super::xid::XidParams::from_params(&ctx.params).encode());
-        Effects {
-            transmit: vec![answer],
-            ..Effects::EMPTY
-        }
+        self.windows.tx.push(answer);
     }
 }
 
@@ -1575,7 +1605,7 @@ impl TimerRecovery {
     /// On give-up, distinguishes:
     /// - Error T: no response to enquiry (peer silent)
     /// - Error U: extended peer busy (peer sent RNR, never cleared)
-    pub(crate) fn on_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self> {
+    pub(crate) fn on_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self, WindowEffects> {
         if self.inner.conditions.retry_count >= ctx.params.max_retries {
             // Distinguish T (no response) from U (extended peer busy).
             let code = if self.inner.flow.contains(Busy::TX) {
@@ -1597,18 +1627,18 @@ impl TimerRecovery {
             self.inner.windows.rx.vr(),
             Poll::Poll,
         );
-        let effects = Effects {
-            transmit: vec![rr],
+        self.inner.windows.tx.push(rr);
+        let effects = WindowEffects {
             timers: Timers::start(TimerId::T1, ctx.timing.t1()),
             round_trip: self.inner.sent_again(),
-            ..Effects::EMPTY
+            ..WindowEffects::NONE
         };
         Retry::Again(self, effects)
     }
 
     /// Ending in Connected: T1 ran out with something unanswered, and the
     /// enquiry recovery sends is a fresh command, timed.
-    pub(crate) fn on_first_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self> {
+    pub(crate) fn on_first_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self, WindowEffects> {
         self.inner.conditions.timed = None;
         match self.on_t1_expired(ctx) {
             Retry::Again(mut recovering, mut effects) => {
@@ -1625,7 +1655,7 @@ impl TimerRecovery {
         mut self,
         ctx: &LinkContext,
         frame: &Frame,
-    ) -> (Connected, Effects) {
+    ) -> (Connected, WindowEffects) {
         // The enquiry's answer, and the round trip it measures: an
         // enquiry is short and answered at once, so a data frame's
         // allowance is added.
@@ -1654,11 +1684,11 @@ impl TimerRecovery {
         if all_acknowledged {
             return (
                 self.inner,
-                Effects {
+                WindowEffects {
                     timers: Timers::stop(TimerId::T1)
                         .and_start(TimerId::T3, ctx.params.idle_timeout),
                     round_trip,
-                    ..Effects::EMPTY
+                    ..WindowEffects::NONE
                 },
             );
         }
@@ -1671,10 +1701,10 @@ impl TimerRecovery {
         );
         (
             self.inner,
-            Effects {
+            WindowEffects {
                 timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
                 round_trip,
-                ..Effects::EMPTY
+                ..WindowEffects::NONE
             },
         )
     }
@@ -1684,9 +1714,9 @@ impl TimerRecovery {
     /// Only the F=1 response ends timer recovery, and T1 running out
     /// is what asks for it again; stopped here, the link would wait in
     /// recovery with nothing to wake it.
-    pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
+    pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
         let out = self.inner.on_s_frame(ctx, frame);
-        Effects {
+        WindowEffects {
             timers: Timers {
                 t1: None,
                 ..out.timers
@@ -1696,16 +1726,16 @@ impl TimerRecovery {
     }
 
     /// Received an I-frame during timer recovery — delegate to Connected.
-    pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
+    pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
         self.inner.on_i_frame(ctx, frame)
     }
 }
 
 /// What T1 running out with something unanswered comes to: the same
 /// again from state `S`, or, at N2, giving up.
-pub enum Retry<S> {
+pub enum Retry<S, E = Effects> {
     /// Asked again, and T1 restarted.
-    Again(S, Effects),
+    Again(S, E),
     /// N2 attempts and no answer.
     GiveUp(Disconnected, Effects),
 }

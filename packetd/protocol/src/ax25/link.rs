@@ -606,18 +606,18 @@ impl Connected {
             Event::FrameReceived(frame) => match frame.control {
                 ControlField::I { .. } => {
                     let out = s.on_i_frame(ctx, &frame);
-                    (Link::Connected(s), out)
+                    (Link::Connected(s), out.into())
                 }
                 ControlField::S { .. } => {
                     let out = s.on_s_frame(ctx, &frame);
-                    (Link::Connected(s), out)
+                    (Link::Connected(s), out.into())
                 }
                 ControlField::U { kind, .. } => {
                     unnumbered_on(s, ctx, &frame, kind, Link::Connected)
                 }
             },
             Event::DataRequest(pid, data) => match s.on_data_request(ctx, pid, data) {
-                Ok(out) => (Link::Connected(s), out),
+                Ok(out) => (Link::Connected(s), out.into()),
                 Err(data) => (Link::Connected(s), handed_back(pid, data)),
             },
             Event::DisconnectRequest => {
@@ -632,16 +632,16 @@ impl Connected {
                 retried(tr.on_first_t1_expired(ctx), Link::TimerRecovery)
             }
             Event::T2Expired => {
-                let out = s.on_t2_expired(ctx);
-                (Link::Connected(s), out)
+                s.on_t2_expired(ctx);
+                (Link::Connected(s), Effects::EMPTY)
             }
             Event::LifetimeExpired => {
                 let out = s.on_lifetime_expired(ctx);
-                (Link::Connected(s), out)
+                (Link::Connected(s), out.into())
             }
             Event::T3Expired => {
                 let (tr, out) = s.on_t3_expired(ctx);
-                (Link::TimerRecovery(tr), out)
+                (Link::TimerRecovery(tr), out.into())
             }
             Event::ConnectRequest | Event::Polled => (Link::Connected(s), Effects::EMPTY),
         }
@@ -655,7 +655,7 @@ impl TimerRecovery {
             Event::FrameReceived(frame) => match frame.control {
                 ControlField::I { .. } => {
                     let out = tr.on_i_frame(ctx, &frame);
-                    (Link::TimerRecovery(tr), out)
+                    (Link::TimerRecovery(tr), out.into())
                 }
                 ControlField::S { poll_final, .. }
                     if poll_final.is_set()
@@ -663,13 +663,13 @@ impl TimerRecovery {
                 {
                     // F=1 response — recovery complete.
                     let (connected, out) = tr.on_final_response(ctx, &frame);
-                    (Link::Connected(connected), out)
+                    (Link::Connected(connected), out.into())
                 }
                 ControlField::S { .. } => {
                     // Any other S-frame during recovery: process the
                     // ack, and answer it if it is the peer's enquiry.
                     let out = tr.on_s_frame(ctx, &frame);
-                    (Link::TimerRecovery(tr), out)
+                    (Link::TimerRecovery(tr), out.into())
                 }
                 ControlField::U { kind, .. } => {
                     unnumbered_on(tr.inner, ctx, &frame, kind, recovering)
@@ -684,7 +684,7 @@ impl TimerRecovery {
             Event::T1Expired => retried(tr.on_t1_expired(ctx), Link::TimerRecovery),
             Event::LifetimeExpired => {
                 let out = tr.inner.on_lifetime_expired(ctx);
-                (Link::TimerRecovery(tr), out)
+                (Link::TimerRecovery(tr), out.into())
             }
             event => unanswered(Link::TimerRecovery(tr), event),
         }
@@ -725,8 +725,8 @@ fn unnumbered_on(
             // Nothing of ours is ever out here: 6.3.2 has
             // the negotiation happen before the connection
             // is made, and XidSent is where it happens.
-            let out = connected.on_xid_command(ctx, frame);
-            (stay(connected), out)
+            connected.on_xid_command(ctx, frame);
+            (stay(connected), Effects::EMPTY)
         }
         // A UA on a link that is already the answer to a
         // request: error C, "unexpected UA in states 3, 4 or
@@ -757,8 +757,8 @@ fn sabm_on(
     stay: fn(Connected) -> Link,
 ) -> (Link, Effects) {
     if connected.repeats(kind) {
-        let out = connected.answer_again(ctx, frame);
-        return (stay(connected), out);
+        connected.answer_again(ctx, frame);
+        return (stay(connected), Effects::EMPTY);
     }
     let reset = connected.on_sabm_while_connected(ctx, frame);
     let (next, out) = crate::ax25::state::answering(reset, ctx, ctx.params.modulus);
@@ -795,9 +795,9 @@ fn handed_back(pid: super::Pid, data: Bytes) -> Effects {
 
 /// A state's answer to T1 as the link: the state `again` wraps, or
 /// disconnected.
-fn retried<S>(retry: Retry<S>, again: fn(S) -> Link) -> (Link, Effects) {
+fn retried<S, E: Into<Effects>>(retry: Retry<S, E>, again: fn(S) -> Link) -> (Link, Effects) {
     match retry {
-        Retry::Again(next, out) => (again(next), out),
+        Retry::Again(next, out) => (again(next), out.into()),
         Retry::GiveUp(next, out) => (Link::Disconnected(next), out),
     }
 }

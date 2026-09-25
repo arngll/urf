@@ -408,16 +408,22 @@ impl Connected {
 ```
 
 **In-state operations** use `&mut self` and return only effects,
-because the state type does not change:
+because the state type does not change.  A link that is up puts
+every frame it composes into its send window, which `Link` drains
+when it may transmit, so these return `WindowEffects` -- timers,
+indications and the round trip, with no frames -- and `Link`
+makes the full `Effects` from them.  One that sets none of these
+returns nothing:
 
 ```rust
 impl Connected {
     pub fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame)
-        -> Effects
+        -> WindowEffects
     pub fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame)
-        -> Effects
+        -> WindowEffects
     pub fn on_data_request(&mut self, ctx: &LinkContext, data: Bytes)
-        -> Result<Effects, Bytes>
+        -> Result<WindowEffects, Bytes>
+    pub fn on_t2_expired(&mut self, ctx: &LinkContext)
 }
 ```
 
@@ -439,11 +445,15 @@ pub enum XidSentT1Result {
 
 /// T1 with something unanswered, from any state that asks again:
 /// SabmSent, SabmeSent, AwaitingRelease and TimerRecovery answer it.
-pub enum Retry<S> {
-    Again(S, Effects),
+pub enum Retry<S, E = Effects> {
+    Again(S, E),
     GiveUp(Disconnected, Effects),
 }
 ```
+
+TimerRecovery answers it with `Retry<TimerRecovery, WindowEffects>`:
+the enquiry goes into its send window like every other frame of a
+link that is up.
 
 The `Link` enum in `ax25::link` dispatches events to these typed
 methods at runtime.
