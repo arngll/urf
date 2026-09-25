@@ -40,6 +40,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::num::NonZeroUsize;
+use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -535,6 +536,20 @@ impl Circuit {
         effects
     }
 
+    /// The far end has no such circuit: it is over.  Asked to end it,
+    /// the end is ours; otherwise it is the far end's.
+    fn on_reset(&mut self) -> Effects {
+        let mut effects = Effects::default();
+        match self.state {
+            State::AwaitingDisconnectAck { .. } => self.close(&mut effects, Closed::Local),
+            State::Connected { .. } | State::AwaitingAccept { .. } => {
+                self.close(&mut effects, Closed::Peer);
+            }
+            State::AwaitingAck { .. } | State::Closed => {}
+        }
+        effects
+    }
+
     /// Bring the circuit down: at once, or once the far end has taken
     /// everything the session wrote.
     pub fn disconnect(&mut self) -> Effects {
@@ -966,6 +981,13 @@ impl Circuit {
 // Demultiplexing
 // ---------------------------------------------------------------------------
 
+/// The reset that tells a far end it has named `pair`, which is no
+/// circuit here: the pair in the index and id bytes and, as LinBPQ has
+/// it, in the sequence bytes, TX the index and RX the id.
+fn reset(pair: CircuitId) -> TransportHeader {
+    TransportHeader::new(pair.index, pair.id, pair.index, pair.id, Opcode::Reset)
+}
+
 /// A node's circuits, by our name for each.
 #[derive(Debug, Clone, Default)]
 pub struct Circuits {
@@ -978,8 +1000,15 @@ pub struct Circuits {
 pub enum Demuxed {
     /// The circuit named, and what the frame did.
     On(CircuitId, Effects),
-    /// No circuit answers to the name.
-    Unknown(CircuitId),
+    /// No circuit answers to the name: the far end is told so with a
+    /// reset naming it, unless what it sent was a reset, which is never
+    /// answered, or a connect request that does not parse.
+    Unknown {
+        /// The circuit the frame named.
+        named: CircuitId,
+        /// What goes back to the far end.
+        reset: Option<TransportHeader>,
+    },
 }
 
 impl Circuits {
@@ -1009,30 +1038,74 @@ impl Circuits {
         params: &Params,
     ) -> Demuxed {
         let named = CircuitId::new(header.circuit_index(), header.circuit_id());
-        let local = if header.opcode() == Opcode::ConnectRequest {
-            let Ok(request) = ConnectRequestInfo::parse(&info) else {
-                return Demuxed::Unknown(named);
-            };
-            let again = self
-                .circuits
-                .values()
-                .find(|c| c.remote_node == origin && c.remote() == Some(named) && !c.is_closed())
-                .map(Circuit::local);
-            if let Some(local) = again {
-                local
-            } else {
-                let local = self.names.allocate();
-                let (circuit, effects) =
-                    Circuit::answer(local, origin, header, &request, params.clone());
-                self.circuits.insert(local, circuit);
-                return Demuxed::On(local, effects);
-            }
-        } else {
-            named
+        let local = match header.opcode() {
+            Opcode::Reset => return self.on_reset(origin, named, header),
+            Opcode::ConnectRequest => match self.requested(origin, named, header, &info, params) {
+                ControlFlow::Continue(local) => local,
+                ControlFlow::Break(demuxed) => return demuxed,
+            },
+            _ => named,
         };
         match self.drive(local, |c| c.on_frame(now, header, info)) {
             Some(effects) => Demuxed::On(local, effects),
-            None => Demuxed::Unknown(named),
+            None => Demuxed::Unknown {
+                named,
+                reset: Some(reset(named)),
+            },
+        }
+    }
+
+    /// A connect request: the circuit it asked for before, if this is
+    /// it again, to take it as any frame is; otherwise a new circuit,
+    /// answered, or none if the request does not parse.
+    fn requested(
+        &mut self,
+        origin: station::Id,
+        named: CircuitId,
+        header: &TransportHeader,
+        info: &Bytes,
+        params: &Params,
+    ) -> ControlFlow<Demuxed, CircuitId> {
+        let Ok(request) = ConnectRequestInfo::parse(info) else {
+            return ControlFlow::Break(Demuxed::Unknown { named, reset: None });
+        };
+        let again = self
+            .circuits
+            .values()
+            .find(|c| c.remote_node == origin && c.remote() == Some(named) && !c.is_closed())
+            .map(Circuit::local);
+        if let Some(local) = again {
+            return ControlFlow::Continue(local);
+        }
+        let local = self.names.allocate();
+        let (circuit, effects) = Circuit::answer(local, origin, header, &request, params.clone());
+        self.circuits.insert(local, circuit);
+        ControlFlow::Break(Demuxed::On(local, effects))
+    }
+
+    /// A reset from `origin`: it has no circuit by the pair the reset
+    /// names, so ours to it by that pair is over.  LinBPQ puts the pair
+    /// in the sequence bytes, TX the index and RX the id, and leaves it
+    /// in the index and id bytes too; either finds the circuit.
+    fn on_reset(
+        &mut self,
+        origin: station::Id,
+        named: CircuitId,
+        header: &TransportHeader,
+    ) -> Demuxed {
+        let pair = CircuitId::new(header.tx_seq(), header.rx_seq());
+        let local = self
+            .circuits
+            .values()
+            .find(|c| {
+                c.remote_node == origin
+                    && (c.remote() == Some(named) || c.remote() == Some(pair))
+                    && !c.is_closed()
+            })
+            .map(Circuit::local);
+        match local.and_then(|local| Some((local, self.drive(local, Circuit::on_reset)?))) {
+            Some((local, effects)) => Demuxed::On(local, effects),
+            None => Demuxed::Unknown { named, reset: None },
         }
     }
 

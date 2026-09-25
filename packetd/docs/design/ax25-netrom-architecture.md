@@ -1293,7 +1293,9 @@ Transport header (5 bytes):
 
 Opcodes: connect request (0x01), connect ack (0x02), disconnect
 request (0x03), disconnect ack (0x04), information (0x05),
-information ack (0x06).
+information ack (0x06), and reset (0x07), Paula's extension in
+Xrouter, which LinBPQ and Linux send for a frame naming a circuit
+they do not have.
 
 The choke flag (bit 7) has dual meaning: in information/info-ack it
 means "stop sending"; in connect-ack it means "connection refused."
@@ -1445,7 +1447,12 @@ indications), and the router owns the timers.  Model:
   Connected, AwaitingDisconnectAck, Closed.  The circuit is gone
   exactly when `Indication::Closed` has been given, with why:
   `Refused`, `Peer`, `Local`, `Timeout`.  A retransmitted connect
-  request gets its acknowledgment again.
+  request gets its acknowledgment again.  A frame naming no circuit
+  here, other than a reset or a connect request, is answered with a
+  reset naming its pair in the index and id bytes and, as LinBPQ has
+  it, the sequence bytes; a reset from a circuit's far node naming
+  its far pair either way closes it, `Local` if ours was asking to
+  disconnect and `Peer` otherwise (ukza-831.55).
 - **Window.**  V(S), V(A), V(R) mod 256 under a `Window` of 1 to 127,
   the smaller of what was proposed and ours.  `send` splits at
   paclen with more-follows on every piece but the last, sends what

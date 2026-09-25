@@ -810,10 +810,30 @@ impl Router {
             Demuxed::On(id, effects) => {
                 self.apply(id, origin, Some(dialled), effects, Some(port));
             }
-            Demuxed::Unknown(named) => {
-                debug!(from = %origin, circuit = %named, "frame for no circuit of ours");
-            }
+            Demuxed::Unknown { named, reset } => self.unknown(origin, dialled, named, reset),
         }
+    }
+
+    /// A frame from `origin` named `named`, no circuit of ours: it is
+    /// told so, when there is a reset to tell it with, from what it
+    /// dialled, back the way frames to it go.
+    fn unknown(
+        &mut self,
+        origin: station::Id,
+        dialled: station::Id,
+        named: CircuitId,
+        reset: Option<TransportHeader>,
+    ) {
+        debug!(from = %origin, circuit = %named, "frame for no circuit of ours");
+        let Some(transport) = reset else {
+            return;
+        };
+        let frame = Frame {
+            network: NetworkHeader::new(dialled.into(), origin.into(), self.ttl),
+            transport,
+            info: Bytes::new(),
+        };
+        self.send_to(origin, &frame);
     }
 
     /// A NODES broadcast heard: a NET/ROM UI frame to the NODES

@@ -307,7 +307,9 @@ Disconnect ==
                    vr, last_acked, reseq, peer_vs, misdelivered>>
 
 \* on_frame DisconnectRequest: acknowledged and closed, wherever the
-\* circuit was but Closed and AwaitingAck.
+\* circuit was but Closed and AwaitingAck.  A reset, the far end
+\* having no such circuit, closes it in the same states and is not
+\* answered, which the model does not tell apart.
 PeerDisconnectRequest ==
     /\ state \in {"Connected", "AwaitingAccept", "AwaitingDisconnectAck"}
     /\ Tick

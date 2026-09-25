@@ -963,7 +963,13 @@ fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
     assert_eq!(other, CircuitId::new(3, 3));
     // A request that does not parse names nothing.
     let broken = circuits.on_frame(t0(), id("W1AW"), &header, Bytes::new(), &params());
-    assert_eq!(broken, Demuxed::Unknown(CircuitId::new(7, 9)));
+    assert_eq!(
+        broken,
+        Demuxed::Unknown {
+            named: CircuitId::new(7, 9),
+            reset: None
+        }
+    );
 
     let effects = circuits.drive(theirs, Circuit::accept).unwrap();
     assert_eq!(effects.transmit[0].header.tx_seq(), theirs.index);
@@ -983,7 +989,10 @@ fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
     let stranger = hdr(CircuitId::new(9, 9), 0, 0, Opcode::Information);
     assert_eq!(
         circuits.on_frame(t0(), id("N7LEM"), &stranger, Bytes::new(), &params()),
-        Demuxed::Unknown(CircuitId::new(9, 9))
+        Demuxed::Unknown {
+            named: CircuitId::new(9, 9),
+            reset: Some(reset(CircuitId::new(9, 9)))
+        }
     );
 }
 
@@ -1630,4 +1639,104 @@ mod paired {
             }
         }
     }
+}
+
+// --- resets: the far end does not have the circuit (ukza-831.55) ---
+
+/// Our circuit to N7LEM, made: its far end is REMOTE.
+fn made(circuits: &mut Circuits) -> CircuitId {
+    let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
+    let ack = hdr(ours, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
+    let Demuxed::On(_, effects) =
+        circuits.on_frame(t0(), id("N7LEM"), &ack, Bytes::from_static(&[4]), &params())
+    else {
+        panic!("our circuit");
+    };
+    assert!(matches!(
+        effects.indications[..],
+        [Indication::Connected { .. }]
+    ));
+    ours
+}
+
+fn reset(pair: CircuitId) -> TransportHeader {
+    TransportHeader::new(pair.index, pair.id, pair.index, pair.id, Opcode::Reset)
+}
+
+#[test]
+fn a_frame_for_no_circuit_is_answered_with_a_reset_naming_the_pair_it_named() {
+    let mut circuits = Circuits::default();
+    let named = CircuitId::new(9, 7);
+    for opcode in [
+        Opcode::Information,
+        Opcode::InformationAck,
+        Opcode::DisconnectRequest,
+        Opcode::DisconnectAck,
+        Opcode::ConnectAck,
+    ] {
+        let header = hdr(named, 3, 4, opcode);
+        assert_eq!(
+            circuits.on_frame(t0(), id("N7LEM"), &header, Bytes::new(), &params()),
+            Demuxed::Unknown {
+                named,
+                reset: Some(reset(named)),
+            },
+            "{opcode:?}"
+        );
+    }
+}
+
+#[test]
+fn a_reset_for_no_circuit_is_not_answered() {
+    let mut circuits = Circuits::default();
+    let named = CircuitId::new(9, 7);
+    assert_eq!(
+        circuits.on_frame(t0(), id("N7LEM"), &reset(named), Bytes::new(), &params()),
+        Demuxed::Unknown { named, reset: None }
+    );
+}
+
+#[test]
+fn a_reset_closes_the_circuit_whose_far_end_it_names() {
+    let mut circuits = Circuits::default();
+    let ours = made(&mut circuits);
+    // From another node, or naming another pair, it is not ours.
+    assert_eq!(
+        circuits.on_frame(t0(), id("W1AW"), &reset(REMOTE), Bytes::new(), &params()),
+        Demuxed::Unknown {
+            named: REMOTE,
+            reset: None
+        }
+    );
+    let other = CircuitId::new(11, 21);
+    assert_eq!(
+        circuits.on_frame(t0(), id("N7LEM"), &reset(other), Bytes::new(), &params()),
+        Demuxed::Unknown {
+            named: other,
+            reset: None
+        }
+    );
+    let Demuxed::On(closed, effects) =
+        circuits.on_frame(t0(), id("N7LEM"), &reset(REMOTE), Bytes::new(), &params())
+    else {
+        panic!("our circuit");
+    };
+    assert_eq!(closed, ours);
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Peer)]);
+    assert_eq!(effects.transmit, vec![]);
+    assert_eq!(circuits.len(), 0);
+}
+
+#[test]
+fn a_reset_while_disconnecting_is_the_disconnect_done() {
+    let mut circuits = Circuits::default();
+    let ours = made(&mut circuits);
+    let _ = circuits.drive(ours, Circuit::disconnect);
+    let Demuxed::On(_, effects) =
+        circuits.on_frame(t0(), id("N7LEM"), &reset(REMOTE), Bytes::new(), &params())
+    else {
+        panic!("our circuit");
+    };
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Local)]);
+    assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
 }

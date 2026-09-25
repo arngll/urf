@@ -234,6 +234,12 @@ pub enum Opcode {
     Information = 0x05,
     /// Information acknowledge (0x06).
     InformationAck = 0x06,
+    /// Reset (0x07): the sender has no circuit by the pair this names.
+    /// Not in the NET/ROM specification: Paula's extension, in G8PZT's
+    /// Xrouter, which LinBPQ sends for a frame naming a circuit it does
+    /// not have (L4RESET, asmstrucs.h) and Linux too, behind
+    /// netrom_reset_circuit.
+    Reset = 0x07,
 }
 
 /// A protocol family and id, which is what the circuit index and id

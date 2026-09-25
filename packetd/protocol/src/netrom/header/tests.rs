@@ -137,6 +137,7 @@ fn transport_header_roundtrip_all_opcodes() {
         Opcode::DisconnectAck,
         Opcode::Information,
         Opcode::InformationAck,
+        Opcode::Reset,
     ] {
         let hdr = TransportHeader {
             circuit_index: 0,
@@ -336,11 +337,11 @@ fn connect_request_and_ack_info_roundtrip() {
 }
 
 #[test]
-fn transport_header_unknown_opcode_seven() {
-    let bytes = [0, 0, 0, 0, 0x07]; // Opcode 7 doesn't exist.
+fn transport_header_opcode_seven_is_a_reset() {
+    let bytes = [1, 2, 1, 2, 0x07];
     assert_eq!(
         TransportHeader::parse(&bytes),
-        Err(Error::UnknownOpcode(0x07))
+        Ok(TransportHeader::new(1, 2, 1, 2, Opcode::Reset))
     );
 }
 
