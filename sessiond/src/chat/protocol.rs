@@ -10,7 +10,7 @@
 use crate::types::station;
 use winnow::ascii::multispace0;
 use winnow::binary::u8 as byte;
-use winnow::combinator::{alt, opt, preceded};
+use winnow::combinator::{opt, preceded};
 use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{rest, take_till};
@@ -138,16 +138,9 @@ impl LinkMessage {
         if data.is_empty() {
             return None;
         }
-        let mut input = data;
-        let handshake = alt::<_, _, ContextError, _>((
-            b"*RTL".value(Self::Handshake("*RTL".to_owned())),
-            b"OK".value(Self::Handshake("OK".to_owned())),
-        ))
-        .parse_next(&mut input)
-        .ok();
         Some(
-            handshake
-                .or_else(|| Frame::parse(data).map(LinkMessage::Frame))
+            Frame::parse(data)
+                .map(LinkMessage::Frame)
                 .unwrap_or_else(|| Self::Handshake(String::from_utf8_lossy(data).into_owned())),
         )
     }

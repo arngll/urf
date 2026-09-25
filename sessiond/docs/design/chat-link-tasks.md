@@ -88,6 +88,13 @@ Both are per-link, derived from chat config.
 
 ### Data flow
 
+The bridge strips the CR line delimiter before decoding a `LinkMessage`.
+Empty lines produce no message. Structured chat frames are decoded as
+frames; other lines retain their complete text as handshake messages.
+Only the exact handshake strings `OK` and `*RTL` advance the engine's
+handshake state. A line beginning with either string and additional text
+must not be shortened into a successful handshake.
+
 ```
 Engine ──send_to_link──▸ mpsc::Sender ──▸ Link Task
                                             │
