@@ -1,6 +1,8 @@
 #!/bin/sh
 # interop.sh — build LinBPQ, then run the tests that stand one up.
-# Emits the same JSON shape as test.sh. Exit 0 = clean, 2 = blocked.
+# Emits the same JSON shape as test.sh, nextest's status included.
+# Exit 0 = clean, 2 = blocked: an error, a failed test, no test run,
+# or nextest exiting nonzero.
 #
 # These tests are `#[ignore]`d, so `cargo nextest run` reports them as
 # ignored rather than counting them as passed.  Nothing ran them, and a
@@ -53,8 +55,15 @@ else
   export LINBPQ_BIN="$build"
 fi
 
-cargo nextest run --workspace --run-ignored only -E 'not test(/^sim::/)' --test-threads 1 \
-  --cargo-message-format json --message-format libtest-json-plus 2>/dev/null | jq -s '
+log=$(mktemp) || exit 2
+trap 'rm -f "$log"' EXIT HUP INT TERM
+
+{
+  cargo nextest run --workspace --run-ignored only -E 'not test(/^sim::/)' --test-threads 1 \
+    --cargo-message-format json --message-format libtest-json-plus 2>"$log"
+  printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
+    "$(tail -n 30 "$log" | jq -Rs .)"
+} | jq -s '
   { linbpq: env.LINBPQ_BIN,
     errors: [.[] | select(.reason == "compiler-message") | .message
         | select(.level == "warning" or .level == "error")
@@ -70,7 +79,10 @@ cargo nextest run --workspace --run-ignored only -E 'not test(/^sim::/)' --test-
       passed:   [.[] | select(.type == "test" and .event == "ok")]      | length,
       failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,
       failures: [.[] | select(.type == "test" and .event == "failed")
-                      | {name, exec_time, stdout}]}
+                      | {name, exec_time, stdout}]},
+    nextest: ([.[] | select(.reason == "nextest")] | first
+              | if .status == 0 then {status} else {status, stderr} end)
   } | .tests.ran = (.tests.passed + .tests.failed)
-    | .blocked = ((.errors | length) > 0 or .tests.failed > 0 or .tests.ran == 0)
+    | .blocked = ((.errors | length) > 0 or .tests.failed > 0 or .tests.ran == 0
+                  or .nextest.status != 0)
     | ., if .blocked then "" | halt_error(2) else empty end'

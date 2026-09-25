@@ -286,7 +286,10 @@ decision, rationale, target architecture, examples.
 `verify-build.sh` does not run the `#[ignore]`d tests that stand a
 real LinBPQ up; it names them under `not_run`, so a clean report is
 not a complete one.  `interop.sh` builds LinBPQ and runs them, and
-is the only thing that does.
+is the only thing that does.  It blocks when nextest exits nonzero,
+whose status it records under `nextest`; `tools/interop-test.sh`
+specifies it without starting LinBPQ or ukza, and `verify-build.sh`
+runs it.
 
 The tests run on after a failure (`fail-fast = false` in
 `.config/nextest.toml`), so a red report counts and lists every test,
