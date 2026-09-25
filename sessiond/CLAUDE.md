@@ -219,3 +219,7 @@ detailed usage references.
     report is not a complete one.
   - `interop.sh`: builds ukza and runs the `#[ignore]`d tests that
     stand a live one up.  Nothing else runs them.
+  - `coverage.sh`: the tests under `cargo llvm-cov`; totals and
+    per-file line, function and region coverage, least covered first.
+    It blocks only when a test fails, never on the numbers.  The
+    quality sweeps read it: [quality-sweeps](/docs/design/quality-sweeps.md).
