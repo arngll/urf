@@ -63,7 +63,7 @@ pub(crate) enum ForwardCommand {
     },
     SessionEnded {
         remote: station::Id,
-        destinations: Vec<String>,
+        destinations: Vec<message::At>,
         outcome: Outcome,
         reply: oneshot::Sender<()>,
     },
@@ -200,7 +200,7 @@ impl ForwardHandle {
     pub(crate) async fn session_ended(
         &self,
         remote: &station::Id,
-        destinations: Vec<String>,
+        destinations: Vec<message::At>,
         outcome: Outcome,
     ) -> Result<(), ForwardError> {
         let (reply, completed) = oneshot::channel();

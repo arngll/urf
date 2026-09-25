@@ -240,7 +240,7 @@ async fn handle_login_submit(
     axum::Form(form): axum::Form<LoginForm>,
 ) -> impl IntoResponse {
     let node_id = &state.node_id;
-    let call = form.call.trim().to_ascii_uppercase();
+    let call = form.call.trim();
     let password = form.password.clone();
 
     if call.is_empty() {
@@ -248,7 +248,7 @@ async fn handle_login_submit(
     }
 
     // Verify credentials via the unified auth service.
-    let Ok(operator) = crate::types::station::Callsign::new(&call) else {
+    let Ok(operator) = crate::types::station::Callsign::new(call) else {
         return pages::page_login(node_id, Some("Invalid callsign or password")).into_response();
     };
     match state.auth.verify_password(&operator, &password).await {
@@ -352,8 +352,7 @@ async fn handle_list(
                     true
                 } else {
                     let f = filter.to_ascii_uppercase();
-                    h.from.to_ascii_uppercase().contains(&f)
-                        || h.to.to_ascii_uppercase().contains(&f)
+                    h.from.contains(&f) || h.to.contains(&f)
                 }
             })
             .collect();

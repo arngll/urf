@@ -272,7 +272,7 @@ impl ForwardTask {
     fn session_ended(
         &self,
         remote: station::Id,
-        destinations: Vec<String>,
+        destinations: Vec<message::At>,
         outcome: crate::types::fwd_history::Outcome,
         reply: tokio::sync::oneshot::Sender<()>,
     ) {
@@ -553,7 +553,7 @@ mod tests {
         handle
             .session_ended(
                 &w1aw,
-                vec!["VK2DOT".into()],
+                vec![message::At::new("VK2DOT").unwrap()],
                 crate::types::fwd_history::Outcome::Delivered {
                     rtt: Duration::from_millis(500),
                     bytes: 10,

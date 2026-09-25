@@ -47,7 +47,7 @@ pub(crate) fn list_active_groups(headers: &[message::Header]) -> Vec<GroupInfo> 
     let mut groups: HashMap<String, (message::Id, message::Id)> = HashMap::new();
 
     for hdr in headers.iter().filter(|hdr| is_article(hdr)) {
-        let category = hdr.to.to_ascii_uppercase();
+        let category = hdr.to.to_string();
         let entry = groups.entry(category).or_insert((hdr.id, hdr.id));
         if hdr.id < entry.0 {
             entry.0 = hdr.id;

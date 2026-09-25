@@ -267,7 +267,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let Some(headers) = self.loaded(all).await? else { return Ok(()) };
         self.line("230 List of new articles follows").await?;
         for hdr in headers.into_iter().filter(groups::is_article) {
-            let group = groups::category_to_group(&hdr.to.to_ascii_uppercase());
+            let group = groups::category_to_group(&hdr.to);
             if hdr.created >= since && wildmat_matches(wildmat, &group) {
                 self.line(&crate::mail::rfc822::message_id(hdr.id, self.node_id)).await?;
             }

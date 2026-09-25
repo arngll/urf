@@ -237,14 +237,13 @@ async fn handle_chat_send(
     State(state): State<HttpState>,
     axum::Form(form): axum::Form<ChatSendForm>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let callsign = form.callsign.trim().to_uppercase();
+    let callsign = form.callsign.trim();
     let text = form.text.trim().to_string();
     let topic = form.topic.clone();
 
     if !callsign.is_empty() && !text.is_empty() {
-        let name = callsign.clone();
-        let id =
-            crate::types::station::Id::parse(&callsign).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let id = crate::types::station::Id::parse(callsign).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let name = id.to_string();
         if let Some(ref chat) = state.services.chat {
             let (chat_tx, _chat_rx) = tokio::sync::mpsc::channel(64);
             if let Ok((user_id, _welcome)) = chat.user_login(id, name, chat_tx).await {

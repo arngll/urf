@@ -72,8 +72,7 @@ pub(crate) fn login_mode(password: &str) -> Result<Mode, Refusal> {
     if port.is_empty() || call.is_empty() {
         return Ok(Mode::Relay);
     }
-    let remote = station::Id::parse(&call.to_ascii_uppercase())
-        .map_err(|_| Refusal::NotACallsign(call.to_owned()))?;
+    let remote = station::Id::parse(call).map_err(|_| Refusal::NotACallsign(call.to_owned()))?;
     let port = match port {
         "0" => None,
         number => Some(number.parse().map_err(|_| Refusal::NotAPort(number.to_owned()))?),

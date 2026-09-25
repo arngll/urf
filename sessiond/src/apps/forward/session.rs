@@ -47,20 +47,20 @@ pub(crate) enum Error {
 
 pub(crate) struct Ledger {
     started: tokio::time::Instant,
-    destinations: Vec<String>,
+    destinations: Vec<message::At>,
     sizes: std::collections::HashMap<message::Id, u64>,
     delivered: u64,
 }
 
 impl Ledger {
     pub(crate) fn open(tx_queue: &[TxEntry]) -> Self {
-        let mut destinations: Vec<String> = tx_queue
+        let mut destinations: Vec<message::At> = tx_queue
             .iter()
             .map(|entry| {
                 let proposal = &entry.proposal;
                 proposal.at_bbs.as_deref().unwrap_or(&proposal.to)
             })
-            .map(str::to_ascii_uppercase)
+            .filter_map(message::At::new)
             .collect();
         destinations.sort();
         destinations.dedup();
@@ -664,7 +664,7 @@ mod tests {
         assert_eq!(partner.recv().await, Ok(Received::Closed(Close::normal())));
     }
 
-    fn carrying(msg_id: u32, to: &str, at_bbs: &str, size: usize) -> TxEntry {
+    fn queued(msg_id: u32, to: &str, at_bbs: &str, size: usize) -> TxEntry {
         TxEntry {
             proposal: crate::mail::fbb::proposal::Message {
                 format: crate::mail::fbb::proposal::Kind::Binary,
@@ -685,12 +685,15 @@ mod tests {
     #[test]
     fn the_ledger_names_each_destination_once_and_counts_what_the_partner_took() {
         let queue = [
-            carrying(1, "W1AW", "gb7xyz", 100),
-            carrying(2, "K1ABC", "GB7XYZ", 250),
-            carrying(3, "VK2DOT", "", 40),
+            queued(1, "W1AW", "gb7xyz", 100),
+            queued(2, "K1ABC", "GB7XYZ", 250),
+            queued(3, "VK2DOT", "", 40),
         ];
         let mut ledger = Ledger::open(&queue);
-        assert_eq!(ledger.destinations, ["GB7XYZ", "VK2DOT"]);
+        assert_eq!(
+            ledger.destinations,
+            [message::At::new("GB7XYZ").unwrap(), message::At::new("VK2DOT").unwrap()]
+        );
         ledger.taken(message::Id(2));
         ledger.taken(message::Id(3));
         ledger.taken(message::Id(9));

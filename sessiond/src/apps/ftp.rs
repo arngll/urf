@@ -325,7 +325,7 @@ pub(crate) fn bulletin_categories(headers: &[crate::types::message::Header]) -> 
     let mut cats: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for hdr in headers {
         if hdr.msg_type == crate::types::message::Type::Bulletin && !hdr.to.is_empty() {
-            cats.insert(hdr.to.to_ascii_uppercase());
+            cats.insert(hdr.to.to_string());
         }
     }
     cats.into_iter().collect()
