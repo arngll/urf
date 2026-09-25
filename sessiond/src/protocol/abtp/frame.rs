@@ -374,8 +374,8 @@ mod tests {
 
     #[test]
     fn an_unknown_direction_or_transfer_type_is_refused() {
-        assert!(matches!(Direction::try_from(9u8), Err(FrameError::InvalidDirection(9))));
-        assert!(matches!(TransferType::try_from(9u8), Err(FrameError::InvalidTransferType(9))));
+        assert_eq!(Direction::try_from(9u8), Err(FrameError::InvalidDirection(9)));
+        assert_eq!(TransferType::try_from(9u8), Err(FrameError::InvalidTransferType(9)));
         assert_eq!(Direction::try_from(2u8).ok(), Some(Direction::Bidirectional));
     }
 
@@ -480,7 +480,7 @@ mod tests {
         let key = test_key();
         let encoded = frame.encode(&key);
         let wrong_key = Key::from([0xBB; 32]);
-        assert!(matches!(Frame::decode(&encoded, &wrong_key), Err(FrameError::HmacMismatch)));
+        assert_eq!(Frame::decode(&encoded, &wrong_key), Err(FrameError::HmacMismatch));
     }
 
     #[test]
@@ -490,7 +490,7 @@ mod tests {
         let mut encoded = frame.encode(&key);
         // Tamper with the payload area (after header, before HMAC).
         encoded[HEADER_LEN] ^= 0xFF;
-        assert!(matches!(Frame::decode(&encoded, &key), Err(FrameError::HmacMismatch)));
+        assert_eq!(Frame::decode(&encoded, &key), Err(FrameError::HmacMismatch));
     }
 
     #[test]
@@ -500,14 +500,14 @@ mod tests {
         let mut encoded = frame.encode(&key);
         // Tamper with the flags byte.
         encoded[0] ^= 0xFF;
-        assert!(matches!(Frame::decode(&encoded, &key), Err(FrameError::HmacMismatch)));
+        assert_eq!(Frame::decode(&encoded, &key), Err(FrameError::HmacMismatch));
     }
 
     #[test]
     fn decode_too_short() {
         let key = test_key();
-        assert!(matches!(Frame::decode(&[0u8; 10], &key), Err(FrameError::TooShort(_))));
-        assert!(matches!(Frame::decode(&[], &key), Err(FrameError::TooShort(_))));
+        assert_eq!(Frame::decode(&[0u8; 10], &key), Err(FrameError::TooShort(10)));
+        assert_eq!(Frame::decode(&[], &key), Err(FrameError::TooShort(0)));
     }
 
     #[test]
