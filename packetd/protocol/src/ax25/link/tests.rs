@@ -1730,6 +1730,24 @@ fn timer_recovery_unhandled_frame_is_noop() {
     assert_eq!(effects, Effects::EMPTY);
 }
 
+/// Nothing of ours is out on a live link, so an XID response while
+/// recovering answers nothing and settles nothing, as when connected
+/// (ukza-831.67).
+#[test]
+fn an_xid_response_while_recovering_is_answered_with_nothing() {
+    let mut ctx = test_ctx();
+    let link = timer_recovery_link(&mut ctx);
+    let before = ctx.clone();
+
+    let (link, effects) = link.handle(
+        &mut ctx,
+        Event::FrameReceived(inbound_response(UnnumberedKind::Xid, Final::Final)),
+    );
+    assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+    assert_eq!(effects, Effects::EMPTY);
+    assert_eq!(ctx, before, "nothing negotiated");
+}
+
 #[test]
 fn timer_recovery_t1_expired_retry() {
     let mut ctx = test_ctx();

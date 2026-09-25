@@ -580,59 +580,9 @@ impl Connected {
                     let out = s.on_s_frame(ctx, &frame);
                     (Link::Connected(s), out)
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Disc,
-                    ..
-                } => {
-                    let (next, out) = s.on_disc(ctx, &frame);
-                    (Link::Disconnected(next), out)
+                ControlField::U { kind, .. } => {
+                    unnumbered_on(s, ctx, &frame, kind, Link::Connected)
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Dm,
-                    ..
-                } => {
-                    let (next, out) = s.on_peer_dm(ctx);
-                    (Link::Disconnected(next), out)
-                }
-                ControlField::U {
-                    kind: UnnumberedKind::Sabme,
-                    ..
-                } if !ctx.version.speaks_v22() => {
-                    let (next, out) = s.refuse_connection(ctx, &frame);
-                    (Link::Disconnected(next), out)
-                }
-                ControlField::U {
-                    kind: kind @ (UnnumberedKind::Sabm | UnnumberedKind::Sabme),
-                    ..
-                } => sabm_on(s, ctx, &frame, kind, Link::Connected),
-                ControlField::U {
-                    kind: UnnumberedKind::Xid,
-                    ..
-                } if frame.command_response() == CommandResponse::Command => {
-                    // The peer's proposal on a live link, answered.
-                    // Nothing of ours is ever out here: 6.3.2 has
-                    // the negotiation happen before the connection
-                    // is made, and XidSent is where it happens.
-                    let out = s.on_xid_command(ctx, &frame);
-                    (Link::Connected(s), out)
-                }
-                // A UA on a link that is already the answer to a
-                // request: error C, "unexpected UA in states 3, 4 or
-                // 5", which is reported and nothing else.  A
-                // packet-switched network duplicates and reorders,
-                // so the link is not renumbered and no connection is
-                // established that is established already -- acting
-                // on the duplicate is what takes JNOS2 into the
-                // firestorm its own lapb.c describes.  What a
-                // repeated UA cannot show is a material difference,
-                // since it says nothing but yes; the difference that
-                // matters shows up as the first frame that will not
-                // read at this modulus, which is error J.
-                ControlField::U {
-                    kind: UnnumberedKind::Ua,
-                    ..
-                } => (Link::Connected(s), unexpected_ua()),
-                _ => (Link::Connected(s), Effects::EMPTY),
             },
             Event::DataRequest(pid, data) => match s.on_data_request(ctx, pid, data) {
                 Ok(out) => (Link::Connected(s), out),
@@ -689,48 +639,9 @@ impl TimerRecovery {
                     let out = tr.on_s_frame(ctx, &frame);
                     (Link::TimerRecovery(tr), out)
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Disc,
-                    ..
-                } => {
-                    let (next, out) = tr.inner.on_disc(ctx, &frame);
-                    (Link::Disconnected(next), out)
+                ControlField::U { kind, .. } => {
+                    unnumbered_on(tr.inner, ctx, &frame, kind, recovering)
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Dm,
-                    ..
-                } => {
-                    let (next, out) = tr.inner.on_peer_dm(ctx);
-                    (Link::Disconnected(next), out)
-                }
-                ControlField::U {
-                    kind: UnnumberedKind::Sabme,
-                    ..
-                } if !ctx.version.speaks_v22() => {
-                    let (next, out) = tr.inner.refuse_connection(ctx, &frame);
-                    (Link::Disconnected(next), out)
-                }
-                // A reset while recovering is a reset, unless it is a
-                // copy of the SABM(E) that brought the link up.
-                ControlField::U {
-                    kind: kind @ (UnnumberedKind::Sabm | UnnumberedKind::Sabme),
-                    ..
-                } => sabm_on(tr.inner, ctx, &frame, kind, recovering),
-                // XID is answered while recovering as when connected.
-                ControlField::U {
-                    kind: UnnumberedKind::Xid,
-                    ..
-                } => {
-                    let out = tr.inner.on_xid_command(ctx, &frame);
-                    (Link::TimerRecovery(tr), out)
-                }
-                // As in Connected, and state 4 is named in the same
-                // error: reported, and nothing acted on.
-                ControlField::U {
-                    kind: UnnumberedKind::Ua,
-                    ..
-                } => (Link::TimerRecovery(tr), unexpected_ua()),
-                _ => (Link::TimerRecovery(tr), Effects::EMPTY),
             },
             // A session that hangs up while the link is recovering
             // still hangs up: DISC goes as from Connected.
@@ -751,6 +662,55 @@ impl TimerRecovery {
 /// A link in timer recovery, as it was.
 fn recovering(inner: Connected) -> Link {
     Link::TimerRecovery(TimerRecovery { inner })
+}
+
+/// An unnumbered frame on a link that is up, Connected or recovering,
+/// which both answer alike: where the link stays up, it stays as `stay`
+/// has it.
+fn unnumbered_on(
+    mut connected: Connected,
+    ctx: &mut LinkContext,
+    frame: &Frame,
+    kind: UnnumberedKind,
+    stay: fn(Connected) -> Link,
+) -> (Link, Effects) {
+    match kind {
+        UnnumberedKind::Disc => {
+            let (next, out) = connected.on_disc(ctx, frame);
+            (Link::Disconnected(next), out)
+        }
+        UnnumberedKind::Dm => {
+            let (next, out) = connected.on_peer_dm(ctx);
+            (Link::Disconnected(next), out)
+        }
+        UnnumberedKind::Sabme if !ctx.version.speaks_v22() => {
+            let (next, out) = connected.refuse_connection(ctx, frame);
+            (Link::Disconnected(next), out)
+        }
+        UnnumberedKind::Sabm | UnnumberedKind::Sabme => sabm_on(connected, ctx, frame, kind, stay),
+        UnnumberedKind::Xid if frame.command_response() == CommandResponse::Command => {
+            // The peer's proposal on a live link, answered.
+            // Nothing of ours is ever out here: 6.3.2 has
+            // the negotiation happen before the connection
+            // is made, and XidSent is where it happens.
+            let out = connected.on_xid_command(ctx, frame);
+            (stay(connected), out)
+        }
+        // A UA on a link that is already the answer to a
+        // request: error C, "unexpected UA in states 3, 4 or
+        // 5", which is reported and nothing else.  A
+        // packet-switched network duplicates and reorders,
+        // so the link is not renumbered and no connection is
+        // established that is established already -- acting
+        // on the duplicate is what takes JNOS2 into the
+        // firestorm its own lapb.c describes.  What a
+        // repeated UA cannot show is a material difference,
+        // since it says nothing but yes; the difference that
+        // matters shows up as the first frame that will not
+        // read at this modulus, which is error J.
+        UnnumberedKind::Ua => (stay(connected), unexpected_ua()),
+        _ => (stay(connected), Effects::EMPTY),
+    }
 }
 
 /// A SABM(E) of `kind` on a link that is up.  A copy of the one that
