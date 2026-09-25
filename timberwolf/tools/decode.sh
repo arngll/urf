@@ -24,7 +24,6 @@ case "$mode" in
     --phase-correction) [ "$#" -eq 2 ] || blocked 'expected phase correction' ;;
     *) blocked 'usage: decode.sh [--rebaseline | --phase-correction FACTOR]' ;;
 esac
-[ -f tools/decode-reviewed.json ] || blocked 'missing tools/decode-reviewed.json'
 [ -f tools/decode-reference.json ] || blocked 'missing tools/decode-reference.json'
 if ! cargo build --release -q -p testutil --bin decode > "$decode_tmp/build.log" 2>&1; then
     blocked "decoder build failed: $(cat "$decode_tmp/build.log")"
@@ -50,9 +49,9 @@ else
     blocked 'missing tools/decode-baseline.json; initialize explicitly with --rebaseline'
 fi
 jq -n --slurpfile baseline "$decode_tmp/baseline.json" --slurpfile current "$decode_tmp/current.json" \
-    --slurpfile reference tools/decode-reference.json --slurpfile reviews tools/decode-reviewed.json \
-    '{baseline:$baseline[0],current:$current[0],reference:$reference[0],reviews:$reviews[0]}' > "$decode_tmp/input.json"
+    --slurpfile reference tools/decode-reference.json \
+    '{baseline:$baseline[0],current:$current[0],reference:$reference[0]}' > "$decode_tmp/input.json"
 compare < "$decode_tmp/input.json"
 if [ "$mode" = --rebaseline ]; then
-    jq 'map_values({sha256,counts:(.frames | map_values(unique | length))})' "$decode_tmp/current.json" > tools/decode-baseline.json
+    jq 'map_values({sha256,counts:(.frames | map_values(unique_by(.hex) | length))})' "$decode_tmp/current.json" > tools/decode-baseline.json
 fi

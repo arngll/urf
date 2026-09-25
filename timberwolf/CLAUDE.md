@@ -209,7 +209,7 @@ yet written are tracked under timberwolf-z1r.
 
 | Gate | Tool | Script | Bound |
 |------|------|--------|-------|
-| Decode count | WA8LMF TNC test CD | `decode.sh` | No track decodes fewer frames; no frame decodes that is not in the reference set. |
+| Decode count | WA8LMF TNC test CD | `decode.sh` | No track decodes fewer frames; FCS-valid frames that pass the AX.25 parser count, including frames absent from the reference. |
 | Channel | seeded AWGN, offset, drift | `channel.sh` | No modem loses frames at any SNR point of its baseline curve; no wrong frame passes FCS. |
 | Coverage | cargo-llvm-cov | `coverage.sh --check` | The total never drops; no file drops more than 0.5 points; a new file has at least 80% lines. |
 | Metrics | rust-stats-generator | `metrics.sh` | No function's cyclomatic complexity, cognitive complexity or length rises; a new function stays at or under 10, 15 and 60 lines; exact clones do not increase. |

@@ -7,10 +7,25 @@ use twl2::hdlc::HdlcDecoder;
 use twmodem::nrzi::NrziDecoder;
 use twmodem::pipeline::{Pipeline, afsk_diversity_specs};
 
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd, serde::Serialize)]
+struct Decoded {
+    hex: String,
+    well_formed: bool,
+}
+
+impl Decoded {
+    fn parse(bytes: &[u8]) -> Self {
+        Self {
+            hex: bytes.iter().map(|b| format!("{b:02x}")).collect(),
+            well_formed: protocol::ax25::Frame::parse(bytes).is_ok(),
+        }
+    }
+}
+
 struct Frames {
     nrzi: NrziDecoder,
     hdlc: HdlcDecoder,
-    unique: BTreeSet<String>,
+    unique: BTreeSet<Decoded>,
     buffer: [u8; 4096],
 }
 
@@ -29,8 +44,7 @@ impl Frames {
             let bit = self.nrzi.decode(symbol);
             match self.hdlc.push_bit(bit, &mut self.buffer) {
                 Ok(Some(frame)) => {
-                    self.unique
-                        .insert(frame.iter().map(|b| format!("{b:02x}")).collect());
+                    self.unique.insert(Decoded::parse(&frame));
                 }
                 Ok(None) => {}
                 Err(_) => self.hdlc = HdlcDecoder::new(),
@@ -42,7 +56,7 @@ impl Frames {
 fn decode(
     path: &Path,
     phase: Option<f32>,
-) -> Result<BTreeMap<String, BTreeSet<String>>, Box<dyn Error>> {
+) -> Result<BTreeMap<String, BTreeSet<Decoded>>, Box<dyn Error>> {
     let mut reader = WavReader::open(path)?;
     let spec = reader.spec();
     if spec.bits_per_sample != 16
