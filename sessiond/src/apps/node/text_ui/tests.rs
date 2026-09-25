@@ -86,6 +86,49 @@ fn make_ui_with_auth() -> (TextUi, crate::apps::auth::AuthService) {
     (ui, shared.auth.clone())
 }
 
+const NODE_HELP: &str = concat!(
+    "Session:\n",
+    "  B[YE]       Disconnect from node\n",
+    "  C[ONNECT]   Connect to a station or X.121 address\n",
+    "  EX[IT]      Disconnect from node\n",
+    "  IDLE[TIME]  Set idle timeout\n",
+    "  LIS[TEN]    Set listen ports\n",
+    "  PAC[LEN]    Set packet length\n",
+    "  PASS[WORD]  Authenticate as sysop\n",
+    "  Q[UIT]      Disconnect from node\n",
+    "Info:\n",
+    "  ?           List the command names\n",
+    "  DATE        Current date and time\n",
+    "  DUMP        Diagnostic dump\n",
+    "  H[ELP]      Display available commands\n",
+    "  I[NFO]      Node information\n",
+    "  LINKED      Gateway sessions\n",
+    "  S[TATS]     Port statistics\n",
+    "  U[SERS]     Active sessions\n",
+    "  V[ERSION]   Software version\n",
+    "NET/ROM:\n",
+    "  L[INKS]     Live links and circuits\n",
+    "  N[ODES]     NET/ROM nodes\n",
+    "  R[OUTES]    NET/ROM neighbors\n",
+    "Ports:\n",
+    "  MHL         Heard stations (local time)\n",
+    "  MHLV        Heard stations (verbose, local time)\n",
+    "  MHU         Heard stations (UTC)\n",
+    "  MHUV        Heard stations (verbose, UTC)\n",
+    "  MHV         Heard stations (verbose, local time)\n",
+    "  M[HEARD]    Heard stations list\n",
+    "  P[ORTS]     Configured ports\n",
+    "Services:\n",
+    "  CMS         CMS server status\n",
+    "  FLMSG       FLMSG integration status\n",
+    "  WP          White Pages lookup\n",
+    "Abbreviations:\n",
+    "  CAL         date\n",
+    "  NC          connect\n",
+    "  TIME        date\n",
+    "  WHO         users\n",
+);
+
 fn test_state() -> State {
     State::new(
         station::Id::parse("N7LEM").unwrap(),
@@ -131,19 +174,7 @@ async fn help_returns_categorized_output() {
     let mut ui = make_ui();
     let mut state = test_state();
     let responses = ui.process_line("HELP", &mut state).await;
-    assert_eq!(responses.len(), 1);
-    let text = match &responses[0] {
-        Response::Output(s) => s.clone(),
-        other => panic!("expected Output, got {other:?}"),
-    };
-    // Categorized help should have category headers.
-    assert!(text.contains("Session:\n"), "should have Session category");
-    assert!(text.contains("Info:\n"), "should have Info category");
-    assert!(text.contains("Ports:\n"), "should have Ports category");
-    // Commands should appear under their categories.
-    assert!(text.contains("B[YE]"), "should list BYE");
-    assert!(text.contains("H[ELP]"), "should list HELP");
-    assert!(text.contains("P[ORTS]"), "should list PORTS");
+    assert_eq!(responses, vec![Response::Output(NODE_HELP.into())]);
 }
 
 #[tokio::test]
@@ -161,9 +192,7 @@ async fn the_ui_defines_help_its_question_mark_and_password() {
     let mut state = test_state();
     let help = ui.process_line("HELP", &mut state).await;
     assert_eq!(ui.process_line("h", &mut state).await, help);
-    let Response::Output(text) = &help[0] else { panic!("help") };
-    assert!(text.contains("  H[ELP]"), "{text}");
-    assert!(text.contains("  PASS[WORD]"), "{text}");
+    assert_eq!(help, vec![Response::Output(NODE_HELP.into())]);
     assert_eq!(
         ui.process_line("help me", &mut state).await,
         vec![Response::Output("*** Usage: H[ELP]\n".into())]
@@ -200,8 +229,7 @@ async fn unknown_command_shows_error() {
     let mut ui = make_ui();
     let mut state = test_state();
     let responses = ui.process_line("XYZZY", &mut state).await;
-    assert_eq!(responses.len(), 1);
-    assert!(matches!(&responses[0], Response::Output(s) if s.contains("Unknown command")));
+    assert_eq!(responses, vec![Response::Output("*** Unknown command: XYZZY\n".into())]);
 }
 
 #[tokio::test]
@@ -211,8 +239,7 @@ async fn chat_unknown_when_not_configured() {
     let mut ui = make_ui();
     let mut state = test_state();
     let responses = ui.process_line("CHAT", &mut state).await;
-    assert_eq!(responses.len(), 1);
-    assert!(matches!(&responses[0], Response::Output(s) if s.contains("Unknown")));
+    assert_eq!(responses, vec![Response::Output("*** Unknown command: CHAT\n".into())]);
 }
 
 #[tokio::test]
@@ -222,8 +249,7 @@ async fn bbs_unknown_when_not_configured() {
     let mut ui = make_ui();
     let mut state = test_state();
     let responses = ui.process_line("BBS", &mut state).await;
-    assert_eq!(responses.len(), 1);
-    assert!(matches!(&responses[0], Response::Output(s) if s.contains("Unknown")));
+    assert_eq!(responses, vec![Response::Output("*** Unknown command: BBS\n".into())]);
 }
 
 #[tokio::test]
@@ -231,13 +257,16 @@ async fn connect_returns_transition() {
     let mut ui = make_ui();
     let mut state = test_state();
     let responses = ui.process_line("C N0CALL", &mut state).await;
-    // Should have output message then transition.
-    assert_eq!(responses.len(), 2);
-    assert!(matches!(&responses[0], Response::Output(s) if s.contains("Connecting")));
-    assert!(matches!(
-        &responses[1],
-        Response::Transition(Next::Call(crate::core::transport::Endpoint::Netrom { .. }))
-    ));
+    assert_eq!(
+        responses,
+        vec![
+            Response::Output("Connecting to N0CALL...\n".into()),
+            Response::Transition(Next::Call(Endpoint::Netrom {
+                dst: id("N0CALL"),
+                user: id("N7LEM"),
+            })),
+        ]
+    );
 }
 
 /// The one line a station with the caller's password would send
@@ -343,8 +372,18 @@ async fn ports_returns_output() {
     let mut ui = make_ui();
     let mut state = test_state();
     let responses = ui.process_line("PORTS", &mut state).await;
-    assert_eq!(responses.len(), 1);
-    assert!(matches!(&responses[0], Response::Output(_)));
+    assert_eq!(
+        responses,
+        vec![Response::Output(
+            concat!(
+                "Ports:\n",
+                "  1 vhf0     -         test:vhf0\n",
+                "  2 vhf1     -         test:vhf1\n",
+                "  3 udp0     -         test:udp0\n",
+            )
+            .into()
+        )]
+    );
 }
 
 #[tokio::test]
@@ -352,8 +391,7 @@ async fn paclen_show() {
     let mut ui = make_ui();
     let mut state = test_state();
     let responses = ui.process_line("PACLEN", &mut state).await;
-    assert_eq!(responses.len(), 1);
-    assert!(matches!(&responses[0], Response::Output(s) if s.contains("Paclen")));
+    assert_eq!(responses, vec![Response::Output("Paclen: default\n".into())]);
 }
 
 #[tokio::test]
@@ -361,8 +399,7 @@ async fn paclen_set() {
     let mut ui = make_ui();
     let mut state = test_state();
     let responses = ui.process_line("PACLEN 128", &mut state).await;
-    assert_eq!(responses.len(), 1);
-    assert!(matches!(&responses[0], Response::Output(_)));
+    assert_eq!(responses, vec![Response::Output("Paclen: 128\n".into())]);
     assert_eq!(state.paclen.get(), std::num::NonZeroU16::new(128));
 }
 
