@@ -58,7 +58,6 @@ fn receive(signal: &[f32], chunk: usize) -> Vec<Vec<u8>> {
 }
 
 #[test]
-#[ignore]
 fn dsss_recovers_the_exact_frame_at_every_chip_phase() {
     for offset in 0..32 {
         assert_eq!(
@@ -70,7 +69,6 @@ fn dsss_recovers_the_exact_frame_at_every_chip_phase() {
 }
 
 #[test]
-#[ignore]
 fn dsss_recovers_the_exact_frame_across_iq_chunks_and_sample_phases() {
     for offset in 0..3 {
         assert_eq!(

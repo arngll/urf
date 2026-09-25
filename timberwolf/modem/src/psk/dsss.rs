@@ -12,6 +12,8 @@
 //! produces/consumes chips) and the L2 layer (which produces/consumes
 //! bytes).
 
+pub mod receiver;
+
 /// The 16 spreading sequences from IEEE 802.15.4, Table 22.
 /// Each sequence is 32 chips, stored as a u32 (LSB first).
 const CHIP_SEQUENCES: [u32; 16] = [

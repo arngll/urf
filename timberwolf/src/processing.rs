@@ -484,7 +484,8 @@ fn run_psk(
     } else {
         None
     };
-    let mut chip_buf: Vec<f32> = Vec::new();
+    let mut dsss_receiver = dsss::receiver::Receiver::default();
+    let mut ieee_buf = [0u8; 256];
 
     let mut fec_decoder: Option<ViterbiDecoder> = match psk_config.fec {
         config::FecType::ViterbiK7 => Some(ViterbiDecoder::new()),
@@ -563,30 +564,25 @@ fn run_psk(
 
         // 802.15.4 DSSS path.
         if let Some(ref mut ieee_dec) = ieee_decoder {
-            for sym in soft_symbols {
-                for b in 0..sym.num_bits {
-                    let bit = (sym.bits >> (sym.num_bits - 1 - b)) & 1;
-                    let soft = if bit != 0 {
-                        sym.llr[b as usize]
-                    } else {
-                        -sym.llr[b as usize]
-                    };
-                    chip_buf.push(soft);
-                }
-            }
-
-            while chip_buf.len() >= 64 {
-                let low_chips: [f32; 32] = chip_buf[..32].try_into().unwrap();
-                let high_chips: [f32; 32] = chip_buf[32..64].try_into().unwrap();
-                chip_buf.drain(..64);
-
-                let (low_nibble, _) = dsss::despread_soft(&low_chips);
-                let (high_nibble, _) = dsss::despread_soft(&high_chips);
-                let byte = (high_nibble << 4) | low_nibble;
-
-                let mut ieee_buf = [0u8; 256];
+            for chip in soft_symbols.iter().flat_map(|symbol| {
+                symbol.llr[..usize::from(symbol.num_bits)]
+                    .iter()
+                    .map(|llr| -llr)
+            }) {
+                let Some(event) = dsss_receiver.push(chip) else {
+                    continue;
+                };
+                let byte = match event {
+                    dsss::receiver::Event::Start => {
+                        *ieee_dec = Ieee802154Decoder::new();
+                        let _ = ieee_dec.push_byte(0, &mut ieee_buf);
+                        0xa7
+                    }
+                    dsss::receiver::Event::Byte(byte) => byte,
+                };
                 match ieee_dec.push_byte(byte, &mut ieee_buf) {
                     Ok(Some(frame)) => {
+                        dsss_receiver.reset();
                         emitter
                             .pending_frames
                             .push((config::Framing::Ieee802154, mod_type, 0));
@@ -605,6 +601,7 @@ fn run_psk(
                     }
                     Ok(None) => {}
                     Err(_) => {
+                        dsss_receiver.reset();
                         emitter
                             .pending_failures
                             .push((config::Framing::Ieee802154, mod_type));

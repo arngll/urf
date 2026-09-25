@@ -115,7 +115,27 @@ The transmit regression captures the actual request through in-memory audio
 and compares every sample with modulation of literal chip words. It checks
 spreading and ordering under the current framing codec; it does not certify
 IEEE over-air interoperability. DSSS receive acquisition and soft-chip sign
-handling are tracked separately in timberwolf-z1r.17.
+handling are specified separately in timberwolf-z1r.17.
+
+### DSSS receive acquisition
+
+The modem DSSS receiver retains a sliding 32-chip window. During acquisition,
+each of the 32 possible chip phases tracks preamble zero nibbles followed
+by delimiter nibbles 7 and A. After acquiring the delimiter, the receiver
+emits a start event and combines successive low/high nibbles into bytes at
+the acquired phase. It does not restart acquisition inside an active frame.
+
+The daemon converts demapper LLRs by negation: the demapper uses positive
+for zero, while the despreader uses positive for one. Confidence magnitude
+is preserved. A start event initializes byte framing; the caller-owned
+frame buffer persists across bytes and audio chunks. A completed frame or
+a framing/FCS error resets chip acquisition for the next frame.
+
+Regressions assert exact frame bytes through the actual receive path at
+all 32 initial chip offsets and all three sample phases at 16 ksymbols/s,
+including chunks containing one I/Q sample. Modem tests separately check
+literal byte events, reset at a different chip phase, and no output for
+silence or a preamble without its delimiter.
 
 ### Constellation demapper
 
