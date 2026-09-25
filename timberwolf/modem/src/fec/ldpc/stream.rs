@@ -23,29 +23,33 @@ pub fn encode_bits(bits: &[bool]) -> Vec<bool> {
 }
 
 enum State {
-    Search { marker: u64, bits: u8 },
+    Search,
     Block { bytes: [u8; 64], bits: usize },
 }
 
 pub struct Receiver {
+    marker: u64,
+    bits: u8,
     state: State,
 }
 
 impl Default for Receiver {
     fn default() -> Self {
         Self {
-            state: State::Search { marker: 0, bits: 0 },
+            marker: 0,
+            bits: 0,
+            state: State::Search,
         }
     }
 }
 
 impl Receiver {
     pub fn push(&mut self, bit: bool) -> Option<Vec<u8>> {
+        self.marker = (self.marker << 1) | u64::from(bit);
+        self.bits = (self.bits + 1).min(64);
         match &mut self.state {
-            State::Search { marker, bits } => {
-                *marker = (*marker << 1) | u64::from(bit);
-                *bits = (*bits + 1).min(64);
-                if *bits == 64 && *marker == MARKER {
+            State::Search => {
+                if self.bits == 64 && self.marker == MARKER {
                     self.state = State::Block {
                         bytes: [0; 64],
                         bits: 0,
@@ -60,7 +64,7 @@ impl Receiver {
                     return None;
                 }
                 let decoded = decode(LDPCCode::TC512, bytes, 100);
-                *self = Self::default();
+                self.state = State::Search;
                 decoded
             }
         }
@@ -79,7 +83,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn marker_prefix_survives_the_previous_block_boundary() {
         let mut wire = encode_bits(&bits(&[0x55; 32]));
         wire.truncate(64 + 512 - 2);

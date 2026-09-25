@@ -171,13 +171,11 @@ fn ldpc_il2p(oqpsk: bool, rate: f32) {
 }
 
 #[test]
-#[ignore]
 fn finite_oqpsk1600_ldpc_il2p_recovers_exact_first_frame() {
     ldpc_il2p(true, 1600.0);
 }
 
 #[test]
-#[ignore]
 fn finite_qpsk16000_ldpc_il2p_recovers_exact_first_frame() {
     ldpc_il2p(false, 16000.0);
 }

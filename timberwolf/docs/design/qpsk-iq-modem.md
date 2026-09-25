@@ -242,7 +242,12 @@ It does not interpret marker patterns inside a codeword. The existing
 bit-flipping decoder gets at most 100 iterations; a converged codeword
 emits its 256 information bits, and a failed codeword emits none.
 Both outcomes return to marker acquisition. Acquisition and partial-block
-storage persist across audio chunks.
+storage persist across audio chunks. The rolling 64-bit marker history
+also advances during codeword collection and survives its completion.
+After a symbol slip, a codeword can consume the opening bits of the next
+marker. Preserving those bits permits the exact complete marker to be
+recognized as its remaining bits arrive. A marker inside a codeword never
+restarts collection; the receiver only accepts markers while searching.
 
 This is a local stream format using the TC512 code and the LDPC start
 sequence from [CCSDS 231.0-B-4](https://ccsds.org/Pubs/231x0b4e1.pdf);
