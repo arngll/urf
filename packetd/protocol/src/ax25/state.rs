@@ -1523,7 +1523,7 @@ impl Connected {
         self,
         ctx: &mut LinkContext,
         frame: &Frame,
-    ) -> (Connected, Effects) {
+    ) -> (Connected, WindowEffects) {
         let modulus = match frame.control {
             ControlField::U {
                 kind: UnnumberedKind::Sabme,
@@ -1536,8 +1536,7 @@ impl Connected {
         let mut connected = Connected::initial(modulus, RejectMode::Rej, ctx.params.window_size);
         connected.windows.guard_lifetime(ctx);
         connected.windows.tx.push(ua);
-        let effects = Effects {
-            transmit: Vec::new(),
+        let effects = WindowEffects {
             timers: Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout),
             indications: vec![Indication::Error { code: ErrorCode::F }],
             round_trip: RoundTrip::None,
@@ -1983,12 +1982,20 @@ impl Disconnected {
     }
 
     /// Peer sends SABM — accept v2.0 connection.
-    pub(crate) fn on_sabm(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
+    pub(crate) fn on_sabm(
+        self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+    ) -> (Connected, WindowEffects) {
         accepted(ctx, frame, Modulus::Mod8)
     }
 
     /// Peer sends SABME — accept v2.2 connection.
-    pub(crate) fn on_sabme(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
+    pub(crate) fn on_sabme(
+        self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+    ) -> (Connected, WindowEffects) {
         accepted(ctx, frame, Modulus::Mod128)
     }
 
@@ -2098,15 +2105,14 @@ fn accept_connection(
     frame: &Frame,
     modulus: Modulus,
     reject_mode: RejectMode,
-) -> (Connected, Effects) {
+) -> (Connected, WindowEffects) {
     ctx.params.modulus = modulus;
     ctx.params.reject_mode = reject_mode;
     let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
     let mut connected = Connected::initial(modulus, reject_mode, ctx.params.window_size);
     connected.windows.guard_lifetime(ctx);
     connected.windows.tx.push(ua);
-    let effects = Effects {
-        transmit: Vec::new(),
+    let effects = WindowEffects {
         timers: Timers::start(TimerId::T3, ctx.params.idle_timeout),
         indications: vec![Indication::Connect {
             remote: ctx.remote_id,
@@ -2124,7 +2130,11 @@ fn accept_connection(
 /// was to be settled was settled before the request went out, which is
 /// what section 6.3.2 has a station do.  `answer` is the UA, for a
 /// link that came up by the peer's request rather than its own.
-fn came_up(ctx: &mut LinkContext, modulus: Modulus, answer: Option<Frame>) -> (Connected, Effects) {
+fn came_up(
+    ctx: &mut LinkContext,
+    modulus: Modulus,
+    answer: Option<Frame>,
+) -> (Connected, WindowEffects) {
     let reject_mode = match modulus {
         Modulus::Mod128 => ctx.params.reject_mode,
         Modulus::Mod8 => RejectMode::Rej,
@@ -2135,10 +2145,10 @@ fn came_up(ctx: &mut LinkContext, modulus: Modulus, answer: Option<Frame>) -> (C
     if let Some(answer) = answer {
         connected.windows.tx.push(answer);
     }
-    let effects = Effects {
+    let effects = WindowEffects {
         timers: Timers::stop(TimerId::T1),
         indications: vec![Indication::ConnectConfirm],
-        ..Effects::EMPTY
+        ..WindowEffects::NONE
     };
     (connected, effects)
 }
@@ -2171,14 +2181,18 @@ fn collided_differently(ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effe
 /// request we answer is the link and our own is abandoned rather than
 /// retransmitted, which also brings the pair up after a lost SABM(E)
 /// without waiting out a T1 (ukza-7fy.9.31).
-fn collided_alike(ctx: &mut LinkContext, frame: &Frame, modulus: Modulus) -> (Connected, Effects) {
+fn collided_alike(
+    ctx: &mut LinkContext,
+    frame: &Frame,
+    modulus: Modulus,
+) -> (Connected, WindowEffects) {
     let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
     answering(came_up(ctx, modulus, Some(ua)), ctx, modulus)
 }
 
 /// A connection accepted at `modulus` from the peer's SABM(E), which
 /// the link remembers for a frame lifetime.
-fn accepted(ctx: &mut LinkContext, frame: &Frame, modulus: Modulus) -> (Connected, Effects) {
+fn accepted(ctx: &mut LinkContext, frame: &Frame, modulus: Modulus) -> (Connected, WindowEffects) {
     let link = accept_connection(ctx, frame, modulus, RejectMode::Rej);
     answering(link, ctx, modulus)
 }
@@ -2186,10 +2200,10 @@ fn accepted(ctx: &mut LinkContext, frame: &Frame, modulus: Modulus) -> (Connecte
 /// A link that answered a SABM(E) at `modulus`, remembering it for a
 /// frame lifetime so that a copy of it is not a reset (ukza-831.49).
 pub(crate) fn answering(
-    (mut connected, mut effects): (Connected, Effects),
+    (mut connected, mut effects): (Connected, WindowEffects),
     ctx: &LinkContext,
     modulus: Modulus,
-) -> (Connected, Effects) {
+) -> (Connected, WindowEffects) {
     effects.timers = connected.windows.answered(ctx, modulus, effects.timers);
     (connected, effects)
 }
@@ -2302,7 +2316,11 @@ impl XidSent {
     /// The peer opened a link while we were still asking.  Nothing of
     /// ours is out to collide with it, so it is taken as it stands and
     /// at the modulus it asks for.
-    pub(crate) fn on_peer_sabm(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
+    pub(crate) fn on_peer_sabm(
+        self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+    ) -> (Connected, WindowEffects) {
         collided_alike(ctx, frame, Modulus::Mod8)
     }
 
@@ -2311,7 +2329,7 @@ impl XidSent {
         self,
         ctx: &mut LinkContext,
         frame: &Frame,
-    ) -> (Connected, Effects) {
+    ) -> (Connected, WindowEffects) {
         collided_alike(ctx, frame, Modulus::Mod128)
     }
 
@@ -2363,7 +2381,11 @@ fn gave_up() -> (Disconnected, Effects) {
 impl<M: Asked> Asking<M> {
     /// The peer's same command while ours is out: both come up at the
     /// modulus it asks for, the UA answering its frame.
-    pub(crate) fn on_peer_same(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
+    pub(crate) fn on_peer_same(
+        self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+    ) -> (Connected, WindowEffects) {
         collided_alike(ctx, frame, M::MODULUS)
     }
 
@@ -2374,7 +2396,7 @@ impl<M: Asked> Asking<M> {
 
     /// UA received -- the link is up at the modulus asked for, 4.3.3.2
     /// making the UA to a SABME acceptance of it.
-    pub(crate) fn on_ua(self, ctx: &mut LinkContext, _frame: &Frame) -> (Connected, Effects) {
+    pub(crate) fn on_ua(self, ctx: &mut LinkContext, _frame: &Frame) -> (Connected, WindowEffects) {
         came_up(ctx, M::MODULUS, None)
     }
 

@@ -366,7 +366,7 @@ impl Disconnected {
                     ..
                 } => {
                     let (next, out) = s.on_sabm(ctx, &frame);
-                    (Link::Connected(next), out)
+                    (Link::Connected(next), out.into())
                 }
                 ControlField::U {
                     kind: UnnumberedKind::Sabme,
@@ -380,7 +380,7 @@ impl Disconnected {
                     ..
                 } => {
                     let (next, out) = s.on_sabme(ctx, &frame);
-                    (Link::Connected(next), out)
+                    (Link::Connected(next), out.into())
                 }
                 ControlField::U {
                     kind: UnnumberedKind::Ui,
@@ -425,7 +425,7 @@ impl SabmSent {
                     ..
                 } => {
                     let (next, out) = s.on_ua(ctx, &frame);
-                    (Link::Connected(next), out)
+                    (Link::Connected(next), out.into())
                 }
                 // Both called at once, and asked for the same thing:
                 // the request we answer is the link (6.3.6.2).
@@ -434,7 +434,7 @@ impl SabmSent {
                     ..
                 } => {
                     let (next, out) = s.on_peer_same(ctx, &frame);
-                    (Link::Connected(next), out)
+                    (Link::Connected(next), out.into())
                 }
                 // Different things: both ends start over (6.3.6.2).
                 ControlField::U {
@@ -478,14 +478,14 @@ impl SabmeSent {
                     ..
                 } => {
                     let (next, out) = s.on_ua(ctx, &frame);
-                    (Link::Connected(next), out)
+                    (Link::Connected(next), out.into())
                 }
                 ControlField::U {
                     kind: UnnumberedKind::Sabme,
                     ..
                 } => {
                     let (next, out) = s.on_peer_same(ctx, &frame);
-                    (Link::Connected(next), out)
+                    (Link::Connected(next), out.into())
                 }
                 ControlField::U {
                     kind: UnnumberedKind::Sabm,
@@ -551,14 +551,14 @@ impl XidSent {
                     ..
                 } => {
                     let (next, out) = s.on_peer_sabm(ctx, &frame);
-                    (Link::Connected(next), out)
+                    (Link::Connected(next), out.into())
                 }
                 ControlField::U {
                     kind: UnnumberedKind::Sabme,
                     ..
                 } => {
                     let (next, out) = s.on_peer_sabme(ctx, &frame);
-                    (Link::Connected(next), out)
+                    (Link::Connected(next), out.into())
                 }
                 _ => (Link::XidSent(s), Effects::EMPTY),
             },
@@ -762,7 +762,7 @@ fn sabm_on(
     }
     let reset = connected.on_sabm_while_connected(ctx, frame);
     let (next, out) = crate::ax25::state::answering(reset, ctx, ctx.params.modulus);
-    (Link::Connected(next), out)
+    (Link::Connected(next), out.into())
 }
 
 /// Error C: an unexpected UA in states 3, 4 or 5, reported and

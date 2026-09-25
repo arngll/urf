@@ -668,9 +668,13 @@ fn v20_plus_asks_a_station_that_answers_no_xid_nothing() {
         UnnumberedKind::Ua,
         Final::Final,
     );
-    let (connected, effects) = state.on_ua(&mut ctx, &ua);
+    let (mut connected, effects) = state.on_ua(&mut ctx, &ua);
     assert_eq!(connected.modulus(), Modulus::Mod128);
-    assert!(effects.transmit.is_empty(), "no XID follows the UA");
+    assert_eq!(
+        connected.windows.tx.take_frames(),
+        vec![],
+        "no XID follows the UA"
+    );
     assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
 }
 
@@ -834,7 +838,7 @@ fn awaiting_mod128_on_ua_connects() {
         retry_count: 0,
         asked: PhantomData,
     };
-    let (connected, effects) = state.on_ua(&mut ctx, &ua_frame());
+    let (mut connected, effects) = state.on_ua(&mut ctx, &ua_frame());
 
     assert_eq!(connected.modulus(), Modulus::Mod128);
     assert_eq!(connected.vs().value(), 0);
@@ -844,7 +848,7 @@ fn awaiting_mod128_on_ua_connects() {
     // The UA is the whole of it.  Whatever was to be negotiated
     // was negotiated before the SABME went out, so nothing is
     // asked here and the link is up at once.
-    assert!(effects.transmit.is_empty());
+    assert_eq!(connected.windows.tx.take_frames(), vec![]);
     assert_eq!(effects.timers, Timers::stop(TimerId::T1));
     assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
 }

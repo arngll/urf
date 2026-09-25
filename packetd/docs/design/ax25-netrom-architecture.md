@@ -389,14 +389,17 @@ Two method patterns:
 
 **State-changing transitions** consume `self` and return
 `(NextState, Effects)`.  The return type documents which state the
-transition leads to:
+transition leads to.  One that ends on a link that is up has put its
+frames, the UA among them, into the new state's send window, and
+returns `WindowEffects` in place of `Effects`, as the in-state
+operations below do:
 
 ```rust
 impl Disconnected {
     pub fn on_connect_request(self, ctx: &mut LinkContext)
         -> ConnectRequestResult
     pub fn on_sabm(self, ctx: &mut LinkContext, frame: &Frame)
-        -> (Connected, Effects)
+        -> (Connected, WindowEffects)
 }
 
 impl Connected {
