@@ -202,6 +202,8 @@ impl Em {
 
 #[cfg(test)]
 mod tests {
+    mod properties;
+
     use super::*;
 
     #[test]
