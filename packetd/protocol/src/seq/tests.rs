@@ -423,3 +423,25 @@ fn slot_no_aliasing_when_capacity_not_dividing_modulus() {
     assert_eq!(delivered[1], "seven");
     assert_eq!(delivered[2], "zero");
 }
+
+#[test]
+fn peek_borrows_the_head_without_consuming_it_across_wrap() {
+    let mut w = window(3, seq8(7));
+    assert_eq!(w.peek(), None);
+    assert!(w.insert(seq8(0), "zero"));
+    assert_eq!(w.peek(), None);
+    assert!(w.insert(seq8(7), "seven"));
+    assert_eq!(w.peek(), Some(&"seven"));
+    assert_eq!(w.peek(), Some(&"seven"));
+    assert_eq!(w.read(), seq8(7));
+    assert_eq!(w.vr(), seq8(1));
+    assert_eq!(w.occupancy(), 2);
+    assert_eq!(w.take_next(), Some("seven"));
+    assert_eq!(w.peek(), Some(&"zero"));
+    assert_eq!(w.read(), seq8(0));
+    assert_eq!(w.occupancy(), 1);
+    assert_eq!(w.take_next(), Some("zero"));
+    assert_eq!(w.peek(), None);
+    assert_eq!(w.read(), seq8(1));
+    assert_eq!(w.occupancy(), 0);
+}

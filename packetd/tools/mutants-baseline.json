@@ -96,8 +96,6 @@
     "protocol/src/rose/state.rs: replace Call::zero with ()",
     "protocol/src/rose/state.rs: replace || with && in Call::room",
     "protocol/src/rose/state.rs: replace || with && in Call::send",
-    "protocol/src/seq.rs: replace > with >= in ReceiveWindow<M, T>::insert",
-    "protocol/src/seq.rs: replace ReceiveWindow<M, T>::peek -> Option<&T> with None",
     "protocol/src/station.rs: replace Ssid::get -> u8 with 0",
     "protocol/src/station.rs: replace Ssid::get -> u8 with 1"
   ],
