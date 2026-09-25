@@ -38,3 +38,30 @@ fn an_address_is_spelled_for_a_config_a_client_and_a_listener() {
     assert_eq!(tcp.url(), "http://127.0.0.1:9100");
     assert_eq!(tcp.listen(), "127.0.0.1:9100");
 }
+
+#[test]
+fn a_station_says_its_callsign() {
+    let modem = Address::Unix(PathBuf::from("/tmp/ether.sock"));
+    assert_eq!(Station::new("N7LEM", &modem).callsign(), "N7LEM");
+}
+
+#[test]
+#[should_panic(expected = "/nonexistent/ukza-bins holds no built ukza; run tools/interop.sh")]
+fn binaries_that_are_not_built_are_refused() {
+    let _ = Bins::at(PathBuf::from("/nonexistent/ukza-bins"));
+}
+
+#[test]
+fn the_sessions_socket_is_read_from_the_sessions_block_alone() {
+    let modem = Address::Unix(PathBuf::from("/tmp/ether.sock"));
+    let at_socket = Station::new("N7LEM", &modem).sessions_at(Path::new("/tmp/a.sock"));
+    assert_eq!(
+        sessions_socket(&at_socket.to_kdl()),
+        Some(PathBuf::from("/tmp/a.sock"))
+    );
+    assert_eq!(
+        sessions_socket(&Station::new("N7LEM", &modem).to_kdl()),
+        None
+    );
+    assert_eq!(sessions_socket("node {\n}\n"), None);
+}

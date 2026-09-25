@@ -72,3 +72,40 @@ fn polled_gives_what_arrives_within_the_time_and_nothing_after_it() {
     assert_eq!(got, Some("here"));
     assert_eq!(polled(Duration::from_millis(20), || None::<()>), None);
 }
+
+/// The message a panic in `f` was raised with.
+fn panic_message(f: impl FnOnce() + std::panic::UnwindSafe) -> String {
+    let payload = std::panic::catch_unwind(f).expect_err("it panics");
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .expect("a formatted message")
+}
+
+#[test]
+fn waiting_on_a_port_nothing_answers_names_it() {
+    let [port] = crate::free_ports::<1>();
+    assert_eq!(
+        panic_message(|| wait_for_port("the modem", port, Duration::from_millis(60))),
+        format!(
+            "the modem is not listening on port {port} after 60ms: Connection refused (os error 111)"
+        )
+    );
+    assert_eq!(
+        panic_message(|| drop(connect(port, Duration::from_millis(60)))),
+        format!("no listener on port {port} within 60ms: Connection refused (os error 111)")
+    );
+}
+
+#[test]
+fn waiting_on_a_socket_nothing_answers_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("modem.sock");
+    assert_eq!(
+        panic_message(|| wait_for_socket("the modem", &socket, Duration::from_millis(60))),
+        format!(
+            "the modem is not listening at {} after 60ms: No such file or directory (os error 2)",
+            socket.display()
+        )
+    );
+}

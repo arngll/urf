@@ -277,16 +277,7 @@ impl Ukza {
     /// logging beside it; ready when the session interface the file
     /// names answers.
     pub fn start_kdl(bins: &Bins, dir: &Path, name: &str, kdl: &str) -> Self {
-        // The socket the sessions block names, if it names one: the
-        // modem may be at a socket too, so only that block is read.
-        let socket = kdl
-            .split("sessions {")
-            .nth(1)
-            .and_then(|block| block.split('}').next())
-            .and_then(|block| block.split("address unix \"").nth(1))
-            .and_then(|rest| rest.split('"').next())
-            .map(PathBuf::from);
-        Self::launch(bins, dir, name, kdl, socket.as_deref())
+        Self::launch(bins, dir, name, kdl, sessions_socket(kdl).as_deref())
     }
 
     fn launch(bins: &Bins, dir: &Path, name: &str, kdl: &str, socket: Option<&Path>) -> Self {
@@ -305,6 +296,17 @@ impl Ukza {
         };
         Self { child, sessions }
     }
+}
+
+/// The socket the sessions block of `kdl` names, if it names one: the
+/// modem may be at a socket too, so only that block is read.
+fn sessions_socket(kdl: &str) -> Option<PathBuf> {
+    kdl.split("sessions {")
+        .nth(1)
+        .and_then(|block| block.split('}').next())
+        .and_then(|block| block.split("address unix \"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .map(PathBuf::from)
 }
 
 #[cfg(test)]

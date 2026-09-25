@@ -49,3 +49,38 @@ fn what_arrives_with_an_answer_is_the_start_of_the_next() {
     );
     server.join().unwrap();
 }
+
+#[test]
+fn a_line_said_is_terminated_and_a_closed_line_ends_the_conversation() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut heard = [0u8; 7];
+        stream.read_exact(&mut heard).unwrap();
+        stream.write_all(&heard).unwrap();
+    });
+    let mut telnet = Telnet::connect(port, Duration::from_secs(5));
+    telnet.say("hello");
+    assert_eq!(
+        telnet.try_expect("bye", Duration::from_secs(5)),
+        Err("telnet closed before \"bye\"; the conversation:\nhello\r\n".to_owned())
+    );
+    server.join().unwrap();
+}
+
+#[test]
+#[should_panic(expected = "no \"bye\" within 100ms; the conversation so far:\n\nhello")]
+fn what_does_not_arrive_in_time_fails_the_test_with_the_conversation() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let _server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.write_all(b"hello").unwrap();
+        finished.recv().ok();
+    });
+    let mut telnet = Telnet::connect(port, Duration::from_secs(5));
+    let _done = done;
+    telnet.expect("bye", Duration::from_millis(100));
+}
