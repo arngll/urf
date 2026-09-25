@@ -9,6 +9,7 @@
 # with the comparison under `inventory`; exit 0 = every listed model
 # ran and held, exit 2 = blocked.  A tools/test.sh that exits
 # nonzero blocks, and one that emits no report says so under `error`.
+# A listing that fails names no model, so every listed one is missing.
 cd "$(dirname "$0")/.." || exit 1
 
 export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg ukza_loom"
@@ -16,9 +17,9 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/loom}"
 filter='test(/::loom_models::/)'
 
 names=$(cargo nextest list --workspace -E "$filter" --message-format json 2>/dev/null |
-  jq -c '[."rust-suites"[] | .["binary-id"] as $binary | .testcases | to_entries[]
-          | select(.value["filter-match"].status == "matches")
-          | "\($binary) \(.key)"]') || names='[]'
+  jq -sc '[.[]."rust-suites"[] | .["binary-id"] as $binary | .testcases | to_entries[]
+           | select(.value["filter-match"].status == "matches")
+           | "\($binary) \(.key)"]')
 
 report=$(tools/test.sh --workspace -E "$filter")
 status=$?

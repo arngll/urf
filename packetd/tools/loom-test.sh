@@ -4,7 +4,8 @@
 # of the listed models passes.  It runs this repo's loom.sh and
 # inventory.jq on a fixture crate with one loom model, listed in the
 # fixture's loom.json, beside a tools/test.sh that prints $REPORT and
-# exits $STATUS.
+# exits $STATUS; then with a fixture that does not build, so the
+# listing fails.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
@@ -43,8 +44,12 @@ run() {
 silent=$(run 1 '')
 clean=$(run 0 '{"errors": [], "blocked": false, "nextest": {"status": 0},
   "tests": {"passed": 1, "failed": 0, "ignored": 0, "failures": []}}')
+echo 'compile_error!("broken");' >>"$fixture/src/lib.rs"
+unlisted=$(run 0 '{"errors": [], "blocked": false, "nextest": {"status": 0},
+  "tests": {"passed": 1, "failed": 0, "ignored": 0, "failures": []}}')
 
-report=$(jq -nc --argjson silent "$silent" --argjson clean "$clean" '
+report=$(jq -nc --argjson silent "$silent" --argjson clean "$clean" \
+  --argjson unlisted "$unlisted" '
   def outcome: {status, blocked: .report.blocked, error: .report.error,
                 inventory: .report.inventory};
   [
@@ -56,6 +61,12 @@ report=$(jq -nc --argjson silent "$silent" --argjson clean "$clean" '
      got: ($clean | outcome),
      want: {status: 0, blocked: false, error: null,
             inventory: {blocked: false, listed: 1, missing: [],
+                        unlisted: [], failed: []}}},
+    {name: "a listing that fails blocks with every listed model missing",
+     got: ($unlisted | outcome),
+     want: {status: 2, blocked: true, error: null,
+            inventory: {blocked: true, listed: 1,
+                        missing: ["fixture model::loom_models::holds"],
                         unlisted: [], failed: []}}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
