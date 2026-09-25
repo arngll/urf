@@ -936,10 +936,10 @@ impl Service {
 
     /// Send an ARNGLL data frame as `info` has it on `mac`'s port,
     /// sealed when the port is secured.  One to a station asks for a
-    /// MAC-level acknowledgment and goes again, sealed anew, while none
-    /// comes, as the port's retry policy says; unanswered on its last
-    /// try, the send fails as unavailable.  Broadcast and multicast go
-    /// once and are not acknowledged.
+    /// MAC-level acknowledgment in that station's name and goes again,
+    /// sealed anew, while none comes, as the port's retry policy says;
+    /// unanswered on its last try, the send fails as unavailable.
+    /// Broadcast and multicast go once and are not acknowledged.
     async fn send_arngll(
         &self,
         port_id: port::Id,
@@ -948,30 +948,30 @@ impl Service {
         payload: &[u8],
     ) -> Result<Response<SendMsgReply>, Status> {
         let sealed = || mac.arngll_frame(info, payload).map_err(|e| not_sent(&e));
-        let dst = info.dst();
-        if !info.ack_requested() {
+        let Some(from) = protocol::arngll::relay::acknowledger(info) else {
             self.switch.transmit_on_port(port_id, sealed()?);
             return Ok(Response::new(SendMsgReply {
                 acknowledged: false,
                 tries: 1,
             }));
-        }
-        self.send_arngll_until_acknowledged(port_id, dst, mac.arngll().retry, sealed)
+        };
+        self.send_arngll_until_acknowledged(port_id, from, mac.arngll().retry, sealed)
             .await
     }
 
-    /// Send what `sealed` seals, to `dst` on `port_id`, and again,
-    /// sealed anew, while no acknowledgment comes, as `retry` says.
+    /// Send what `sealed` seals on `port_id`, and again, sealed anew,
+    /// while no acknowledgment comes `from` its station, as `retry`
+    /// says.
     async fn send_arngll_until_acknowledged(
         &self,
         port_id: port::Id,
-        dst: HamAddr,
+        from: HamAddr,
         retry: protocol::arngll::retry::Policy,
         sealed: impl Fn() -> Result<Bytes, Status>,
     ) -> Result<Response<SendMsgReply>, Status> {
         let mut transmit = protocol::arngll::retry::Transmit::first(retry);
         loop {
-            let unanswered = match self.try_arngll(port_id, dst, transmit, sealed()?).await {
+            let unanswered = match self.try_arngll(port_id, from, transmit, sealed()?).await {
                 Ok(tries) => {
                     return Ok(Response::new(SendMsgReply {
                         acknowledged: true,
@@ -986,38 +986,42 @@ impl Service {
                     crate::metrics::record_frame_dropped("arngll_unacknowledged");
                     return Err(Status::unavailable(format!(
                         "no acknowledgment from {} after {tries} tries",
-                        dst.to_callsign()
+                        from.to_callsign()
                     )));
                 }
             }
         }
     }
 
-    /// Put `frame`, sent to `dst`, on `port_id` as `transmit`'s try,
-    /// and await its acknowledgment: the tries the send took, or the
-    /// try unanswered.
+    /// Put `frame` on `port_id` as `transmit`'s try, and await its
+    /// acknowledgment `from` the station it names: the tries the send
+    /// took, or the try unanswered.
     async fn try_arngll(
         &self,
         port_id: port::Id,
-        dst: HamAddr,
+        from: HamAddr,
         transmit: protocol::arngll::retry::Transmit,
         frame: Bytes,
     ) -> Result<std::num::NonZeroU32, protocol::arngll::retry::Awaiting> {
-        let crc = protocol::arngll::relay::acknowledgment(&frame);
-        let awaited = self.switch.acks().expect(port_id, crc);
+        let ack = protocol::arngll::relay::Ack {
+            acs: protocol::arngll::relay::acknowledgment(&frame),
+            from,
+        };
+        let awaited = self.switch.acks().expect(port_id, ack);
         self.switch.transmit_on_port(port_id, frame);
         let awaiting = transmit.sent();
         tokio::select! {
-            Ok(from) = awaited => {
+            biased;
+            Ok(()) = awaited => {
                 let tries = awaiting.acknowledged();
-                info!(port = %port_id, to = %dst.to_callsign(), from = %from.to_callsign(),
-                    tries = tries.get(), "ARNGLL: acknowledged");
+                info!(port = %port_id, from = %from.to_callsign(), tries = tries.get(),
+                    "ARNGLL: acknowledged");
                 return Ok(tries);
             }
             () = self.ack_timer.elapse(awaiting.ack_timeout()) => {}
         }
-        self.switch.acks().forget(port_id, crc);
-        debug!(port = %port_id, to = %dst.to_callsign(), attempt = transmit.tries().get(),
+        self.switch.acks().forget(port_id, ack);
+        debug!(port = %port_id, from = %from.to_callsign(), attempt = transmit.tries().get(),
             "ARNGLL: no acknowledgment");
         Err(awaiting)
     }

@@ -1,8 +1,10 @@
 //! ARNGLL relay and MAC-layer acknowledgment.
 //!
 //! `relay` flips the direction bit when a frame's relay address matches
-//! one of our addresses.  `generate_ack` produces an Ack frame when
-//! `ack_requested` is set.
+//! one of our addresses.  An `Ack` is what a frame with `ack_requested`
+//! set asks for: its checksum, in the name of the station it was sent
+//! to, or of its relay once relayed.  `generate_ack` produces that Ack
+//! frame, and a sender awaits it.
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
@@ -35,6 +37,63 @@ pub fn acknowledgment(raw_frame: &[u8]) -> u16 {
     crate::fcs::X25.checksum(raw_frame)
 }
 
+/// The station in whose name `frame` is acknowledged: its destination,
+/// or its relay once the relay has sent it on; none when it asks for no
+/// acknowledgment.
+#[must_use]
+pub fn acknowledger(frame: &FrameInfo) -> Option<HamAddr> {
+    if !frame.ack_requested {
+        return None;
+    }
+    Some(match frame.relay {
+        Some((relay, Direction::Outbound)) => relay,
+        Some((_, Direction::Inbound)) | None => frame.dst,
+    })
+}
+
+/// A MAC-level acknowledgment: the checksum of the frame it answers,
+/// and the station it names as its source.  A sender awaits the one its
+/// frame asks for, and only that one acknowledges it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Ack {
+    /// The acknowledgment checksum of the frame answered.
+    pub acs: u16,
+    /// The station the Ack names as its source.
+    pub from: HamAddr,
+}
+
+impl Ack {
+    /// The Ack that `frame`, as `raw` has it on the air, asks for; none
+    /// when it asks for no acknowledgment.
+    #[must_use]
+    pub fn asked_by(frame: &FrameInfo, raw: &[u8]) -> Option<Self> {
+        acknowledger(frame).map(|from| Self {
+            acs: acknowledgment(raw),
+            from,
+        })
+    }
+
+    /// The Ack that `frame` is, when it is an Ack frame.
+    #[must_use]
+    pub fn heard(frame: &FrameInfo) -> Option<Self> {
+        (frame.frame_type == FrameType::Ack).then_some(Self {
+            acs: frame.ack_crc,
+            from: frame.src,
+        })
+    }
+
+    /// The Ack frame that says this.
+    #[must_use]
+    pub fn frame(self) -> FrameInfo {
+        FrameInfo {
+            frame_type: FrameType::Ack,
+            src: self.from,
+            ack_crc: self.acs,
+            ..FrameInfo::EMPTY
+        }
+    }
+}
+
 /// Generate a MAC-layer Ack frame if `ack_requested` is set on the input frame.
 ///
 /// The Ack frame's source is the destination of the original frame (or the
@@ -42,20 +101,7 @@ pub fn acknowledgment(raw_frame: &[u8]) -> u16 {
 /// implementation has it.  `raw_frame` is the original frame bytes
 /// used to compute the ack CRC.
 pub fn generate_ack(frame: &FrameInfo, raw_frame: &[u8]) -> Option<FrameInfo> {
-    if !frame.ack_requested {
-        return None;
-    }
-    let src = if let Some((relay, Direction::Outbound)) = frame.relay {
-        relay
-    } else {
-        frame.dst
-    };
-    Some(FrameInfo {
-        frame_type: FrameType::Ack,
-        src,
-        ack_crc: acknowledgment(raw_frame),
-        ..FrameInfo::EMPTY
-    })
+    Ack::asked_by(frame, raw_frame).map(Ack::frame)
 }
 
 #[cfg(test)]

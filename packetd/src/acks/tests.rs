@@ -1,37 +1,56 @@
 // SPDX-License-Identifier: MIT
 
+use protocol::hamaddr::HamAddr;
+
 use super::*;
 
 fn addr(s: &str) -> HamAddr {
     HamAddr::try_from_callsign(s).unwrap()
 }
 
+fn ack(acs: u16, from: &str) -> Ack {
+    Ack {
+        acs,
+        from: addr(from),
+    }
+}
+
 #[test]
-fn an_ack_heard_reaches_whoever_awaited_its_checksum_on_that_port() {
+fn an_ack_heard_reaches_whoever_awaited_it_on_that_port() {
     let awaited = Awaited::default();
-    let mut one = awaited.expect(port::num(1), 0xBEEF);
-    let mut other_port = awaited.expect(port::num(2), 0xBEEF);
+    let mut one = awaited.expect(port::num(1), ack(0xBEEF, "N7LEM"));
+    let mut other_port = awaited.expect(port::num(2), ack(0xBEEF, "N7LEM"));
     assert!(
-        !awaited.heard(port::num(1), 0xCAFE, addr("N7LEM")),
+        !awaited.heard(port::num(1), ack(0xCAFE, "N7LEM")),
         "nobody waits for that"
     );
-    assert!(awaited.heard(port::num(1), 0xBEEF, addr("N7LEM")));
-    assert_eq!(one.try_recv(), Ok(addr("N7LEM")));
+    assert!(awaited.heard(port::num(1), ack(0xBEEF, "N7LEM")));
+    assert_eq!(one.try_recv(), Ok(()));
     assert!(other_port.try_recv().is_err(), "port 2 heard nothing");
     assert!(
-        !awaited.heard(port::num(1), 0xBEEF, addr("N7LEM")),
+        !awaited.heard(port::num(1), ack(0xBEEF, "N7LEM")),
         "told once"
     );
 }
 
 #[test]
+fn an_ack_in_another_stations_name_reaches_nobody() {
+    let awaited = Awaited::default();
+    let mut waiting = awaited.expect(port::num(1), ack(0xBEEF, "N7LEM"));
+    assert!(!awaited.heard(port::num(1), ack(0xBEEF, "W1AW")));
+    assert!(waiting.try_recv().is_err(), "W1AW's ack is not N7LEM's");
+    assert!(awaited.heard(port::num(1), ack(0xBEEF, "N7LEM")));
+    assert_eq!(waiting.try_recv(), Ok(()));
+}
+
+#[test]
 fn a_sender_that_gave_up_is_forgotten() {
     let awaited = Awaited::default();
-    let gone = awaited.expect(port::num(1), 0x0001);
+    let gone = awaited.expect(port::num(1), ack(0x0001, "N7LEM"));
     drop(gone);
-    awaited.forget(port::num(1), 0x0001);
+    awaited.forget(port::num(1), ack(0x0001, "N7LEM"));
     assert!(awaited.lock().is_empty());
-    assert!(!awaited.heard(port::num(1), 0x0001, addr("N7LEM")));
+    assert!(!awaited.heard(port::num(1), ack(0x0001, "N7LEM")));
 }
 
 #[tokio::test]

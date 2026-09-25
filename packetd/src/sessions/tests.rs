@@ -2820,6 +2820,61 @@ async fn a_secured_port_hears_and_acknowledges_what_opens_once_and_nothing_unsec
     assert!(engine.wire.try_recv().is_err());
 }
 
+/// Send `request` on an engine with the default policy, name its
+/// first try's checksum `in_the_name_of` another, and then of
+/// `dst`: only the second acknowledges the send, on its second try.
+async fn acknowledged_only_in_the_name_of_its_destination(
+    request: SendMsgRequest,
+    in_the_name_of: &str,
+) {
+    let mut engine = arngll_engine(crate::config::PortArngll::default()).await;
+    let mut client = client(&engine).await;
+    let sending = tokio::spawn(async move { client.send_msg(request).await });
+    let (sent, _, raw) = arngll_on_wire(&engine.wire);
+    let (_, expire) = started(&mut engine.timers).await;
+    let acs = protocol::arngll::relay::acknowledgment(&raw);
+    let other = protocol::arngll::relay::Ack {
+        acs,
+        from: HamAddr::try_from_callsign(in_the_name_of).unwrap(),
+    };
+    engine.switch.route_frame(VHF, &other.frame().to_vec(&[]));
+    expire.send(()).expect("still awaiting an acknowledgment");
+    let (_, _, again) = arngll_on_wire(&engine.wire);
+    assert_eq!(again, raw, "sent again");
+    let (_, _pending) = started(&mut engine.timers).await;
+    let from_dst = protocol::arngll::relay::Ack {
+        acs,
+        from: sent.dst(),
+    };
+    engine
+        .switch
+        .route_frame(VHF, &from_dst.frame().to_vec(&[]));
+    let reply = sending.await.unwrap().expect("acknowledged").into_inner();
+    assert_eq!(
+        reply,
+        SendMsgReply {
+            acknowledged: true,
+            tries: 2
+        }
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ack_in_another_stations_name_does_not_acknowledge_a_send() {
+    acknowledged_only_in_the_name_of_its_destination(arngll_send("N7LEM", b"hello"), "W1AW").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_through_a_relay_is_acknowledged_in_its_destinations_name() {
+    let mut request = arngll_send("N7LEM", b"through");
+    if let Some(usession::send_msg_request::Addressing::Arngll(arngll)) = &mut request.addressing {
+        arngll.relay = Some(usession::HamAddress {
+            address: "W1AW".into(),
+        });
+    }
+    acknowledged_only_in_the_name_of_its_destination(request, "W1AW").await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_secured_port_seals_each_try_anew_and_sends_nothing_it_has_no_key_for() {
     let dir = tempfile::tempdir().unwrap();

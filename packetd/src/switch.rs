@@ -1042,10 +1042,8 @@ impl Handle {
                 return;
             }
         };
-        if info.frame_type() == FrameType::Ack {
-            if self.shared.acks.heard(port_id, info.ack_crc(), info.src()) {
-                tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(), "ARNGLL: ack matched");
-            }
+        if let Some(ack) = protocol::arngll::relay::Ack::heard(info) {
+            self.hand_over(port_id, mac, ack);
             return;
         }
         let ours = mac.hamaddrs().contains(&info.dst());
@@ -1075,6 +1073,13 @@ impl Handle {
             );
         }
         self.relay_and_acknowledge(port_id, mac, info, &payload, raw, ours);
+    }
+
+    /// An Ack heard on `port_id` goes to whoever awaits it there.
+    fn hand_over(&self, port_id: port::Id, mac: &port::Mac, ack: protocol::arngll::relay::Ack) {
+        if self.shared.acks.heard(port_id, ack) {
+            tracing::debug!(port = %mac.name(), from = %ack.from.to_callsign(), "ARNGLL: ack matched");
+        }
     }
 
     /// A beacon request to us, or to all nodes, is answered: at once,

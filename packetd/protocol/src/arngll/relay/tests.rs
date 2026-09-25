@@ -95,3 +95,69 @@ fn no_ack_when_not_requested() {
     };
     assert!(generate_ack(&frame, &[]).is_none());
 }
+
+#[test]
+fn a_frame_to_a_station_asks_for_an_ack_in_that_stations_name() {
+    let frame = FrameInfo::data(addr("VK3XX"), addr("HUXLEY"), None).with_ack_requested(true);
+    let raw = frame.to_vec(b"test");
+    assert_eq!(
+        Ack::asked_by(&frame, &raw),
+        Some(Ack {
+            acs: 0x10C9,
+            from: addr("VK3XX"),
+        })
+    );
+}
+
+#[test]
+fn a_frame_sent_toward_its_relay_asks_for_an_ack_in_its_destinations_name() {
+    let frame = data_frame_with_relay(addr("VK3XX"), Direction::Inbound).with_ack_requested(true);
+    let raw = frame.to_vec(b"relay");
+    assert_eq!(
+        Ack::asked_by(&frame, &raw),
+        Some(Ack {
+            acs: 0xB653,
+            from: addr("X1X"),
+        })
+    );
+}
+
+#[test]
+fn a_frame_the_relay_sent_on_asks_for_an_ack_in_the_relays_name() {
+    let frame = data_frame_with_relay(addr("VK3XX"), Direction::Outbound).with_ack_requested(true);
+    let raw = frame.to_vec(b"relay");
+    assert_eq!(
+        Ack::asked_by(&frame, &raw),
+        Some(Ack {
+            acs: 0xE697,
+            from: addr("VK3XX"),
+        })
+    );
+}
+
+#[test]
+fn a_frame_asking_for_no_acknowledgment_asks_for_no_ack() {
+    let frame = FrameInfo::data(addr("VK3XX"), addr("HUXLEY"), None);
+    assert_eq!(Ack::asked_by(&frame, &frame.to_vec(b"test")), None);
+}
+
+#[test]
+fn an_ack_frame_heard_is_the_ack_it_names() {
+    let ack = Ack {
+        acs: 0xBEEF,
+        from: addr("HUXLEY"),
+    };
+    let raw = ack.frame().to_vec(&[]);
+    let (heard, payload) = FrameInfo::parse(&raw).unwrap();
+    assert_eq!(
+        (heard.frame_type, heard.src, heard.ack_crc, payload),
+        (FrameType::Ack, addr("HUXLEY"), 0xBEEF, &[][..])
+    );
+    assert_eq!(Ack::heard(&heard), Some(ack));
+}
+
+#[test]
+fn a_data_frame_is_no_ack() {
+    let frame = FrameInfo::data(addr("VK3XX"), addr("HUXLEY"), None);
+    assert_eq!(Ack::heard(&frame), None);
+}

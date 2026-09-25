@@ -1774,20 +1774,20 @@ fn a_beacon_request_is_answered_at_once_when_to_us_and_after_a_backoff_when_to_a
 }
 
 #[test]
-fn an_ack_heard_reaches_the_sender_awaiting_its_checksum() {
+fn an_ack_heard_reaches_the_sender_awaiting_it() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let us = HamAddr::try_from_callsign("NJ7P").unwrap();
     let them = HamAddr::try_from_callsign("N7LEM").unwrap();
     let sent = protocol::arngll::FrameInfo::data(them, us, None)
         .with_ack_requested(true)
         .to_vec(b"hello");
-    let crc = protocol::arngll::relay::acknowledgment(&sent);
-    let mut awaited = handle.acks().expect(VHF, crc);
-
     let (info, _) = protocol::arngll::FrameInfo::parse(&sent).unwrap();
+    let asked = protocol::arngll::relay::Ack::asked_by(&info, &sent).unwrap();
+    let mut awaited = handle.acks().expect(VHF, asked);
+
     let ack = protocol::arngll::relay::generate_ack(&info, &sent).unwrap();
     handle.route_frame(VHF, &ack.to_vec(&[]));
-    assert_eq!(awaited.try_recv(), Ok(them));
+    assert_eq!(awaited.try_recv(), Ok(()));
     assert!(port_rx.try_recv().is_err(), "an ack is answered by nothing");
 }
 

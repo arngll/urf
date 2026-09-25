@@ -2991,9 +2991,17 @@ a `Transmit` is a try to put on the air and an `Awaiting` one on it,
 and the caller reports that the try went, that its Ack came, or that
 its timeout passed, so the machine keeps no clock.  The session
 server measures each timeout with an `acks::Timer`, Tokio's clock,
-which its tests replace to end each timeout themselves.  The senders
-waiting are `acks::Awaited`, keyed by port and checksum, and the
-switch hands an Ack it hears to them; the `SendMsg` succeeds once
+which its tests replace to end each timeout themselves.  An Ack names
+the station the frame was for, or its relay once the relay has sent
+it on (`arngll::relay::acknowledger`), so a sender's Ack names the
+frame's destination whether it went direct or through a relay: the
+relay, and the destination hearing it direct, acknowledge the frame
+as sent, toward the relay.  The Ack in the relay's name answers the
+frame the relay sent on, whose checksum the sender never sent.  The
+senders waiting are `acks::Awaited`, keyed by port and the
+`arngll::relay::Ack` they await, its checksum and the station it
+names, and the switch hands an Ack it hears to them, and one in any
+other station's name to nobody; the `SendMsg` succeeds once
 acknowledged, which is what `call --msg` reports, and fails as
 unavailable after the last try.  The switch acknowledges only what
 was sent to one of the port's
