@@ -41,6 +41,18 @@ body, including blank lines and comments. The total number of exact clone
 blocks may not exceed the baseline. Documentation coverage is excluded,
 pending the decision in `usrv-6so.167`.
 
+The stock analyzer's clone detection reads every line of a file, test
+modules included, and extends each match as far as the lines agree, so
+the closing braces at the end of a file's code joined to its
+`#[cfg(test)] mod tests { use super::*;` header count as a clone of
+every other file that ends the same way (`usrv-6so.189.16`). The
+wrapper finds each `#[cfg(test)]` module with `ast-grep`, maps its lines
+to the analyzer's numbering, which omits blank and `//` lines, and
+counts an exact clone pair only when six consecutive lines of it stay,
+in each file, inside one test module or outside all of them, and none of
+the six is a test module's attribute or `mod` line. A duplicated block
+of test code counts; a match that only reaches across a header does not.
+
 An ordinary check never writes the baseline. `tools/metrics.sh --rebaseline`
 creates the initial snapshot, or, after a passing comparison, records
 improvements, removes deleted functions and includes new functions within

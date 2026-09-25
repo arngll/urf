@@ -6,7 +6,7 @@ trap 'rm -rf "$metrics_test_tmp"' EXIT HUP INT TERM
 jq -n -L tools -f tools/metrics-tests.jq >"$metrics_test_tmp/unit.json"
 mkdir -p "$metrics_test_tmp/project/tools" "$metrics_test_tmp/project/src" \
     "$metrics_test_tmp/project/noded/src" "$metrics_test_tmp/project/ttylinkd/src"
-cp -f tools/metrics.sh tools/metrics.jq tools/metrics-scopes.yml "$metrics_test_tmp/project/tools/"
+cp -f tools/metrics.sh tools/metrics.jq tools/metrics-scopes.yml tools/metrics-test-modules.yml "$metrics_test_tmp/project/tools/"
 printf 'fn main() {}\n' >"$metrics_test_tmp/project/noded/src/main.rs"
 printf 'fn main() {}\n' >"$metrics_test_tmp/project/ttylinkd/src/main.rs"
 printf 'fn existing() {\n    let _ = 1;\n}\n' >"$metrics_test_tmp/project/src/lib.rs"
@@ -112,4 +112,79 @@ expect 'one implementor grows while another shrinks' 2 sh "$metrics_script"
 jq -e '[.violations[] | {scope:.function.containing_type,metric}] ==
     [{scope:"impl Show for A",metric:"cognitive_complexity"},
      {scope:"impl Show for A",metric:"cyclomatic_complexity"}]' "$metrics_test_tmp/result.json" >/dev/null
+clone_files() {
+    cat >"$metrics_test_tmp/project/src/alpha.rs" <<EOF
+${1}pub fn alpha() {
+    for _ in 0..1 {
+        if true {
+            let _ = 1;
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+${3-}
+    #[test]
+    fn alpha_runs() {
+        alpha();
+    }
+${2}}
+EOF
+    cat >"$metrics_test_tmp/project/src/beta.rs" <<EOF
+${1}pub(crate) fn beta() {
+    while false {
+        loop {
+            break;
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+${3-}
+    const TIMES: usize = 2;
+    #[test]
+    fn beta_runs() {
+        for _ in 0..TIMES {
+            beta();
+        }
+    }
+${2}}
+EOF
+}
+exact_clones() {
+    rm -f "$metrics_test_tmp/project/tools/metrics-baseline.json"
+    expect "$1" 0 sh "$metrics_script" --rebaseline
+    if ! jq -e --argjson count "$2" '.exact_clone_blocks == $count' \
+        "$metrics_test_tmp/project/tools/metrics-baseline.json" >/dev/null; then
+        jq -n --arg case "$1" --argjson expected "$2" \
+            --slurpfile baseline "$metrics_test_tmp/project/tools/metrics-baseline.json" \
+            '{blocked:true, case:$case, expected:$expected, actual:$baseline[0].exact_clone_blocks}'
+        exit 2
+    fi
+}
+shared='pub fn shared() -> u8 {
+    let a = 1;
+    let b = 2;
+    let c = a + b;
+    c
+}
+'
+checked='    #[test]
+    fn checked() {
+        let a = 1;
+        let b = 2;
+        assert_eq!(a + b, 3);
+    }
+'
+clone_files '' ''
+exact_clones 'a shared tail into a test module is no clone' 0
+clone_files "$shared" ''
+exact_clones 'a duplicated production block is a clone' 1
+clone_files '' "$checked"
+exact_clones 'a duplicated block in two test modules is a clone' 1
+clone_files '' '' "$checked"
+exact_clones 'a duplicated block just inside two test modules is a clone' 1
+rm -f "$metrics_test_tmp/project/src/alpha.rs" "$metrics_test_tmp/project/src/beta.rs"
 jq --argjson integration "$metrics_cases" '. + {integration_passed:$integration}' "$metrics_test_tmp/unit.json"

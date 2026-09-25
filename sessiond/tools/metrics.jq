@@ -83,12 +83,45 @@ def qualify($scopes):
       end
     end];
 
-def snapshot($analyzer; $scopes):
+def test_modules($matches; $dropped):
+  ($dropped | split("\n") | map(select(length > 0) | split(":") |
+    {file: (.[0] | sub("^\\./"; "")), line: (.[1] | tonumber)}) |
+    group_by(.file) | map({key: .[0].file, value: map(.line)}) | from_entries) as $blank |
+  $matches | map(.file |= sub("^\\./"; "")) | group_by(.file) | map(
+    .[0].file as $file |
+    ($blank[$file] // []) as $gone |
+    def kept($raw): $raw - ([$gone[] | select(. < $raw)] | length);
+    ([.[] | select(.ruleId == "test_attribute") | .range.start.line + 1] | sort) as $attributes |
+    {key: $file, value: [.[] | select(.ruleId == "test_module") |
+      (.range.start.line + 1) as $header |
+      ([$attributes[] | select(. < $header)] | last) as $attribute |
+      {attribute: kept($attribute), header: kept($header), end: kept(.range.end.line + 1)}]}) |
+  from_entries;
+
+def region($modules; $file; $line):
+  first(($modules[$file] // [])[] | select(.attribute <= $line and $line <= .end) |
+    if $line <= .header then "header" else .header end) // "outside";
+
+def clone_lines($modules):
+  . as $pair |
+  reduce (range(0; .similar_lines) |
+    [region($modules; $pair.file1; $pair.line1 + .), region($modules; $pair.file2; $pair.line2 + .)])
+    as $sides ({run: 0, longest: 0, sides: null};
+      if any($sides[]; . == "header") then .run = 0 | .sides = null
+      elif $sides == .sides then .run += 1
+      else .run = 1 | .sides = $sides end |
+      .longest = ([.longest, .run] | max)) |
+  .longest;
+
+def exact_clone_blocks($modules):
+  [.duplication.clone_pairs[] | select(.clone_type == 1 and clone_lines($modules) >= 6)] | length;
+
+def snapshot($analyzer; $scopes; $modules):
   if .file_count != (.files | length) or (.functions | type != "array")
     then error("incomplete analyzer report") else . end |
   qualify($scopes) |
   {schema:1, analyzer:$analyzer, roots:["src", "noded", "ttylinkd"],
-   exact_clone_blocks:.duplication.type1_clones,
+   exact_clone_blocks:exact_clone_blocks($modules),
    functions:[.functions[] |
      (.file | split("/")) as $path |
      {root:$path[0], file:($path[1:] | join("/")), containing_type, name,

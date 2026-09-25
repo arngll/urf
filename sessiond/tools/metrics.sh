@@ -54,9 +54,25 @@ if ! (cd "$metrics_tmp/sources" && ast-grep scan --rule "$metrics_project/tools/
     --json=compact .) >"$metrics_tmp/scopes.json" 2>"$metrics_tmp/error"; then
     fail "cannot identify functions: $(cat "$metrics_tmp/error")"
 fi
+if ! (cd "$metrics_tmp/sources" && ast-grep scan --rule "$metrics_project/tools/metrics-test-modules.yml" \
+    --json=compact .) >"$metrics_tmp/test-modules.json" 2>"$metrics_tmp/error"; then
+    fail "cannot identify test modules: $(cat "$metrics_tmp/error")"
+fi
+if ! jq -r '[.[].file] | unique[]' "$metrics_tmp/test-modules.json" \
+    >"$metrics_tmp/test-files" 2>"$metrics_tmp/error"; then
+    fail "invalid test module report: $(cat "$metrics_tmp/error")"
+fi
+: >"$metrics_tmp/blank-lines"
+while IFS= read -r file; do
+    (cd "$metrics_tmp/sources" && rg -n -H --no-heading '^\s*(//.*)?$' "$file") \
+        >>"$metrics_tmp/blank-lines" 2>"$metrics_tmp/error" ||
+        [ $? -eq 1 ] || fail "cannot find blank lines in $file: $(cat "$metrics_tmp/error")"
+done <"$metrics_tmp/test-files"
 if ! jq -s -S -L tools --arg analyzer "$version" \
     --slurpfile scopes "$metrics_tmp/scopes.json" \
-    'include "metrics"; if length != 1 then error("expected one report") else .[0] | snapshot($analyzer; $scopes[0]) end' \
+    --slurpfile modules "$metrics_tmp/test-modules.json" \
+    --rawfile blank "$metrics_tmp/blank-lines" \
+    'include "metrics"; if length != 1 then error("expected one report") else .[0] | snapshot($analyzer; $scopes[0]; test_modules($modules[0]; $blank)) end' \
     "$metrics_tmp/report.json" >"$metrics_tmp/current.json" 2>"$metrics_tmp/error"; then
     fail "invalid analysis: $(cat "$metrics_tmp/error")"
 fi
