@@ -161,4 +161,53 @@ mod classify_tests {
             Err(ClassifyError::Unrecognized)
         );
     }
+
+    #[test]
+    fn odd_second_octet_prefers_arngll_when_both_parsers_accept() {
+        let raw = [
+            0x60, 0x61, 0x9C, 0x94, 0x6E, 0xA0, 0xE0, 0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61,
+            0x3E, 0xF0,
+        ];
+        let info = arngll::FrameInfo {
+            version: 1,
+            frame_type: arngll::FrameType::Ack,
+            ack_requested: false,
+            network_id: None,
+            dst: hamaddr::HamAddr::EMPTY,
+            src: hamaddr::HamAddr::try_from_callsign("OX1").unwrap(),
+            relay: None,
+            security: None,
+            ack_crc: 0x946E,
+        };
+        let payload = [
+            0xA0, 0xE0, 0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61, 0x3E, 0xF0,
+        ];
+        assert!(ax25::Addressed::parse(&raw).is_ok());
+        assert_eq!(
+            arngll::FrameInfo::parse(&raw),
+            Ok((info.clone(), payload.as_slice()))
+        );
+        assert_eq!(
+            classify(&raw),
+            Ok(LinkFrame::Arngll(info, payload.to_vec()))
+        );
+    }
+
+    #[test]
+    fn even_second_octet_prefers_ax25_when_both_parsers_accept() {
+        let raw = [
+            0x60, 0x60, 0x9C, 0x94, 0x6E, 0xA0, 0xE0, 0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61,
+            0x3E, 0xF0,
+        ];
+        let addressed = ax25::Addressed {
+            path: ax25::frame::Path::command(
+                station::Id::try_from("00NJ7P").unwrap(),
+                station::Id::try_from("N7LEM").unwrap(),
+            ),
+            rest: bytes::Bytes::from_static(&[0x3E, 0xF0]),
+        };
+        assert!(arngll::FrameInfo::parse(&raw).is_ok());
+        assert_eq!(ax25::Addressed::parse(&raw), Ok(addressed.clone()));
+        assert_eq!(classify(&raw), Ok(LinkFrame::Ax25(addressed)));
+    }
 }
