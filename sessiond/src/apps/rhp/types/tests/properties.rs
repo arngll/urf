@@ -94,27 +94,23 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore]
     fn request_round_trip(value in request()) {
         let bytes = serde_json::to_vec(&value).unwrap();
         prop_assert_eq!(serde_json::from_slice::<RhpRequest>(&bytes).unwrap(), value);
     }
 
     #[test]
-    #[ignore]
     fn request_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = serde_json::from_slice::<RhpRequest>(&input);
     }
 
     #[test]
-    #[ignore]
     fn response_round_trip(value in response()) {
         let bytes = serde_json::to_vec(&value).unwrap();
         prop_assert_eq!(serde_json::from_slice::<RhpResponse>(&bytes).unwrap(), value);
     }
 
     #[test]
-    #[ignore]
     fn response_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = serde_json::from_slice::<RhpResponse>(&input);
     }
