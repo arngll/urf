@@ -2985,11 +2985,18 @@ acknowledgment the specification defines, an Ack frame naming the
 checksum of the frame as it went on the air
 (`arngll::relay::acknowledgment`), and goes again while none comes:
 `retries` times, `ack-timeout` apart, from the port block's `arngll
-{ ack-timeout; retries }` (3000 ms and 3).  The senders waiting are
-`acks::Awaited`, keyed by port and checksum, and the switch hands an
-Ack it hears to them; the `SendMsg` succeeds once acknowledged, which
-is what `call --msg` reports, and fails as unavailable after the last
-try.  The switch acknowledges only what was sent to one of the port's
+{ ack-timeout; retries }` (3000 ms and 3).  Which try a send is on,
+and whether it goes again or gives up, is `protocol::arngll::retry`:
+a `Transmit` is a try to put on the air and an `Awaiting` one on it,
+and the caller reports that the try went, that its Ack came, or that
+its timeout passed, so the machine keeps no clock.  The session
+server measures each timeout with an `acks::Timer`, Tokio's clock,
+which its tests replace to end each timeout themselves.  The senders
+waiting are `acks::Awaited`, keyed by port and checksum, and the
+switch hands an Ack it hears to them; the `SendMsg` succeeds once
+acknowledged, which is what `call --msg` reports, and fails as
+unavailable after the last try.  The switch acknowledges only what
+was sent to one of the port's
 addresses, or through it as relay: not a frame for another station,
 nor its own echo off the ether.  A data frame to all nodes or to a
 multicast group is heard like one for us, and acknowledged by

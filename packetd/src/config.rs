@@ -300,10 +300,9 @@ pub(crate) struct PortConfig {
 /// beacons when told how often, and answers beacon requests always.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PortArngll {
-    /// How long an acknowledgment is waited for.  Default 3000 ms.
-    pub(crate) ack_timeout: Duration,
-    /// How many times a frame goes again unacknowledged.  Default 3.
-    pub(crate) retries: u8,
+    /// How a unicast frame awaits its acknowledgment: 3000 ms a try,
+    /// and 3 retries, by default.
+    pub(crate) retry: protocol::arngll::retry::Policy,
     /// How often a beacon goes out; none when unset.
     pub(crate) beacon_interval: Option<Duration>,
     /// The network protocol number the beacons say.  Default 1,
@@ -317,11 +316,17 @@ pub(crate) struct PortArngll {
     pub(crate) security: Option<ArngllSecurity>,
 }
 
+/// How a port's unicast ARNGLL frames await acknowledgment when its
+/// `arngll` block does not say.
+const DEFAULT_ARNGLL_RETRY: protocol::arngll::retry::Policy = protocol::arngll::retry::Policy {
+    ack_timeout: Duration::from_millis(3000),
+    retries: 3,
+};
+
 impl Default for PortArngll {
     fn default() -> Self {
         Self {
-            ack_timeout: Duration::from_millis(3000),
-            retries: 3,
+            retry: DEFAULT_ARNGLL_RETRY,
             beacon_interval: None,
             protocol: 1,
             network_name: None,
@@ -1473,10 +1478,10 @@ fn parse_port_arngll(doc: &kdl::KdlDocument, parent: &str) -> Result<PortArngll,
     let mut policy = PortArngll::default();
     if let Some(children) = node.children() {
         if let Some(d) = opt_duration(children, &label, "ack-timeout", Bare::Milliseconds)? {
-            policy.ack_timeout = d;
+            policy.retry.ack_timeout = d;
         }
         if let Some(v) = opt_int(children, "retries") {
-            policy.retries = to_u8(v, &label, "retries")?;
+            policy.retry.retries = to_u8(v, &label, "retries")?;
         }
         if let Some(v) = opt_int(children, "beacon-interval") {
             let seconds = bounded(v, &label, "beacon-interval", "1..", |v| {

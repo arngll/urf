@@ -677,8 +677,10 @@ fn parse_full_config() {
     assert_eq!(
         vhf.arngll,
         PortArngll {
-            ack_timeout: Duration::from_millis(500),
-            retries: 1,
+            retry: protocol::arngll::retry::Policy {
+                ack_timeout: Duration::from_millis(500),
+                retries: 1,
+            },
             beacon_interval: Some(Duration::from_secs(600)),
             protocol: 90,
             network_name: Some("9AM-TALK".into()),
@@ -773,8 +775,10 @@ fn parse_full_config() {
     assert_eq!(
         vhf.arngll,
         PortArngll {
-            ack_timeout: Duration::from_millis(500),
-            retries: 1,
+            retry: protocol::arngll::retry::Policy {
+                ack_timeout: Duration::from_millis(500),
+                retries: 1,
+            },
             beacon_interval: Some(Duration::from_secs(600)),
             protocol: 90,
             network_name: Some("9AM-TALK".into()),

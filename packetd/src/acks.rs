@@ -8,10 +8,12 @@
 //! checksum here before transmitting and waits on the receiver it
 //! gets; the switch, hearing an Ack on that port, hands it over.  A
 //! sender that stops waiting takes its entry with it.
+//! How long it waits is measured by a [`Timer`].
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use protocol::hamaddr::HamAddr;
 use tokio::sync::oneshot;
@@ -67,6 +69,32 @@ impl Awaited {
         self.waiting
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// What measures a sender's acknowledgment timeout: Tokio's clock, or,
+/// under test, the test.
+pub(crate) enum Timer {
+    /// Tokio's clock.
+    Tokio,
+    /// Each timeout started goes to the test, with its length and the
+    /// trigger that ends it, fired or dropped.
+    #[cfg(test)]
+    Manual(tokio::sync::mpsc::UnboundedSender<(Duration, oneshot::Sender<()>)>),
+}
+
+impl Timer {
+    /// Returns once `after` has passed.
+    pub(crate) async fn elapse(&self, after: Duration) {
+        match self {
+            Self::Tokio => tokio::time::sleep(after).await,
+            #[cfg(test)]
+            Self::Manual(started) => {
+                let (trigger, fired) = oneshot::channel();
+                started.send((after, trigger)).ok();
+                fired.await.ok();
+            }
+        }
     }
 }
 

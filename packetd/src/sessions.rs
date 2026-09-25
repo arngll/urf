@@ -244,6 +244,8 @@ pub(crate) struct Inner {
     listeners: std::sync::Mutex<BTreeMap<(Connection, u64), ListenerEntry>>,
     circuits: std::sync::Mutex<BTreeMap<u64, Live>>,
     next_circuit: AtomicU64,
+    /// What measures how long an ARNGLL send awaits its acknowledgment.
+    ack_timer: crate::acks::Timer,
 }
 
 struct ListenerEntry {
@@ -263,6 +265,16 @@ impl Service {
         router: Option<router::Handle>,
         rose: Option<rose::Handle>,
     ) -> Self {
+        Self::with_ack_timer(switch, router, rose, crate::acks::Timer::Tokio)
+    }
+
+    /// A service whose ARNGLL sends are timed by `ack_timer`.
+    pub(crate) fn with_ack_timer(
+        switch: switch::Handle,
+        router: Option<router::Handle>,
+        rose: Option<rose::Handle>,
+        ack_timer: crate::acks::Timer,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 switch,
@@ -271,6 +283,7 @@ impl Service {
                 listeners: std::sync::Mutex::new(BTreeMap::new()),
                 circuits: std::sync::Mutex::new(BTreeMap::new()),
                 next_circuit: AtomicU64::new(1),
+                ack_timer,
             }),
         }
     }
@@ -923,10 +936,10 @@ impl Service {
 
     /// Send an ARNGLL data frame as `info` has it on `mac`'s port,
     /// sealed when the port is secured.  One to a station asks for a
-    /// MAC-level acknowledgment and goes again, sealed anew, the port's
-    /// `retries` times while none comes within its `ack_timeout`;
-    /// unanswered after that, the send fails as unavailable.  Broadcast
-    /// and multicast go once and are not acknowledged.
+    /// MAC-level acknowledgment and goes again, sealed anew, while none
+    /// comes, as the port's retry policy says; unanswered on its last
+    /// try, the send fails as unavailable.  Broadcast and multicast go
+    /// once and are not acknowledged.
     async fn send_arngll(
         &self,
         port_id: port::Id,
@@ -934,7 +947,6 @@ impl Service {
         info: &protocol::arngll::FrameInfo,
         payload: &[u8],
     ) -> Result<Response<SendMsgReply>, Status> {
-        let policy = mac.arngll();
         let sealed = || mac.arngll_frame(info, payload).map_err(|e| not_sent(&e));
         let dst = info.dst();
         if !info.ack_requested() {
@@ -944,28 +956,70 @@ impl Service {
                 tries: 1,
             }));
         }
-        let tries = u32::from(policy.retries) + 1;
-        for attempt in 1..=tries {
-            let frame = sealed()?;
-            let crc = protocol::arngll::relay::acknowledgment(&frame);
-            let awaited = self.switch.acks().expect(port_id, crc);
-            self.switch.transmit_on_port(port_id, frame);
-            if let Ok(Ok(from)) = tokio::time::timeout(policy.ack_timeout, awaited).await {
-                info!(port = %port_id, to = %dst.to_callsign(), from = %from.to_callsign(),
-                    tries = attempt, "ARNGLL: acknowledged");
-                return Ok(Response::new(SendMsgReply {
-                    acknowledged: true,
-                    tries: attempt,
-                }));
+        self.send_arngll_until_acknowledged(port_id, dst, mac.arngll().retry, sealed)
+            .await
+    }
+
+    /// Send what `sealed` seals, to `dst` on `port_id`, and again,
+    /// sealed anew, while no acknowledgment comes, as `retry` says.
+    async fn send_arngll_until_acknowledged(
+        &self,
+        port_id: port::Id,
+        dst: HamAddr,
+        retry: protocol::arngll::retry::Policy,
+        sealed: impl Fn() -> Result<Bytes, Status>,
+    ) -> Result<Response<SendMsgReply>, Status> {
+        let mut transmit = protocol::arngll::retry::Transmit::first(retry);
+        loop {
+            let unanswered = match self.try_arngll(port_id, dst, transmit, sealed()?).await {
+                Ok(tries) => {
+                    return Ok(Response::new(SendMsgReply {
+                        acknowledged: true,
+                        tries: tries.get(),
+                    }));
+                }
+                Err(unanswered) => unanswered,
+            };
+            match unanswered.expired() {
+                protocol::arngll::retry::Expired::Again(again) => transmit = again,
+                protocol::arngll::retry::Expired::GaveUp { tries } => {
+                    crate::metrics::record_frame_dropped("arngll_unacknowledged");
+                    return Err(Status::unavailable(format!(
+                        "no acknowledgment from {} after {tries} tries",
+                        dst.to_callsign()
+                    )));
+                }
             }
-            self.switch.acks().forget(port_id, crc);
-            debug!(port = %port_id, to = %dst.to_callsign(), attempt, "ARNGLL: no acknowledgment");
         }
-        crate::metrics::record_frame_dropped("arngll_unacknowledged");
-        Err(Status::unavailable(format!(
-            "no acknowledgment from {} after {tries} tries",
-            dst.to_callsign()
-        )))
+    }
+
+    /// Put `frame`, sent to `dst`, on `port_id` as `transmit`'s try,
+    /// and await its acknowledgment: the tries the send took, or the
+    /// try unanswered.
+    async fn try_arngll(
+        &self,
+        port_id: port::Id,
+        dst: HamAddr,
+        transmit: protocol::arngll::retry::Transmit,
+        frame: Bytes,
+    ) -> Result<std::num::NonZeroU32, protocol::arngll::retry::Awaiting> {
+        let crc = protocol::arngll::relay::acknowledgment(&frame);
+        let awaited = self.switch.acks().expect(port_id, crc);
+        self.switch.transmit_on_port(port_id, frame);
+        let awaiting = transmit.sent();
+        tokio::select! {
+            Ok(from) = awaited => {
+                let tries = awaiting.acknowledged();
+                info!(port = %port_id, to = %dst.to_callsign(), from = %from.to_callsign(),
+                    tries = tries.get(), "ARNGLL: acknowledged");
+                return Ok(tries);
+            }
+            () = self.ack_timer.elapse(awaiting.ack_timeout()) => {}
+        }
+        self.switch.acks().forget(port_id, crc);
+        debug!(port = %port_id, to = %dst.to_callsign(), attempt = transmit.tries().get(),
+            "ARNGLL: no acknowledgment");
+        Err(awaiting)
     }
 }
 

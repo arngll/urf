@@ -124,6 +124,23 @@ struct Engine {
     switch: switch::Handle,
     wire: crossbeam_channel::Receiver<Bytes>,
     address: String,
+    /// The acknowledgment timeouts its ARNGLL sends start.
+    timers: Started,
+}
+
+/// Each timeout an ARNGLL send starts: its length, and the trigger
+/// that ends it.
+type Started = tokio::sync::mpsc::UnboundedReceiver<(Duration, tokio::sync::oneshot::Sender<()>)>;
+
+/// A service whose ARNGLL sends' timeouts the test ends.
+fn timed(
+    switch: switch::Handle,
+    router: Option<crate::router::Handle>,
+    rose: Option<crate::rose::Handle>,
+) -> (Service, Started) {
+    let (started, timers) = tokio::sync::mpsc::unbounded_channel();
+    let timer = crate::acks::Timer::Manual(started);
+    (Service::with_ack_timer(switch, router, rose, timer), timers)
 }
 
 async fn engine() -> Engine {
@@ -164,12 +181,14 @@ async fn engine_with_mac(
     let mgmt = switch.clone();
     std::thread::spawn(move || switch::run_management(&mgmt_rx, mgmt));
 
-    let address = served(Service::new(switch.clone(), None, None)).await;
+    let (service, timers) = timed(switch.clone(), None, None);
+    let address = served(service).await;
 
     Engine {
         switch,
         wire,
         address,
+        timers,
     }
 }
 
@@ -210,11 +229,13 @@ async fn rose_engine(call: &str, address: &str, routes: Vec<(&str, &str)>) -> En
         tap: tap_rx,
     })
     .unwrap();
-    let address = served(Service::new(switch.clone(), None, Some(rose))).await;
+    let (service, timers) = timed(switch.clone(), None, Some(rose));
+    let address = served(service).await;
     Engine {
         switch,
         wire,
         address,
+        timers,
     }
 }
 
@@ -268,12 +289,14 @@ async fn netrom_engine_with(
     })
     .unwrap();
 
-    let address = served(Service::new(switch.clone(), Some(router), None)).await;
+    let (service, timers) = timed(switch.clone(), Some(router), None);
+    let address = served(service).await;
 
     Engine {
         switch,
         wire,
         address,
+        timers,
     }
 }
 
@@ -2664,14 +2687,18 @@ fn arngll_send(dst: &str, payload: &[u8]) -> SendMsgRequest {
     }
 }
 
+/// The next acknowledgment timeout an ARNGLL send starts: its length,
+/// and the trigger that ends it.
+async fn started(timers: &mut Started) -> (Duration, tokio::sync::oneshot::Sender<()>) {
+    tokio::time::timeout(Duration::from_secs(5), timers.recv())
+        .await
+        .expect("a timeout started")
+        .expect("the service is running")
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_arngll_message_to_a_station_is_sent_again_until_acknowledged() {
-    let engine = arngll_engine(crate::config::PortArngll {
-        ack_timeout: Duration::from_millis(300),
-        retries: 1,
-        ..crate::config::PortArngll::default()
-    })
-    .await;
+    let mut engine = arngll_engine(crate::config::PortArngll::default()).await;
     let mut client = client(&engine).await;
     let them = HamAddr::try_from_callsign("N7LEM").unwrap();
 
@@ -2685,8 +2712,13 @@ async fn an_arngll_message_to_a_station_is_sent_again_until_acknowledged() {
     assert!(first.ack_requested());
     assert_eq!(first.dst(), them);
     assert_eq!(payload, b"hello");
+    let (after, expire) = started(&mut engine.timers).await;
+    assert_eq!(after, Duration::from_millis(3000));
+    expire.send(()).unwrap();
     let (again, _, raw_again) = arngll_on_wire(&engine.wire);
     assert_eq!(raw_again, raw, "the same frame goes again");
+    let (after, _pending) = started(&mut engine.timers).await;
+    assert_eq!(after, Duration::from_millis(3000));
     let ack = protocol::arngll::relay::generate_ack(&again, &raw).unwrap();
     engine.switch.route_frame(VHF, &ack.to_vec(&[]));
     let reply = sending.await.unwrap().expect("acknowledged").into_inner();
@@ -2702,19 +2734,27 @@ async fn an_arngll_message_to_a_station_is_sent_again_until_acknowledged() {
         "nothing more after the ack"
     );
 
-    // Never answered: two tries, then the send fails as unavailable.
-    let failed = client
-        .send_msg(arngll_send("N7LEM", b"anyone?"))
-        .await
-        .unwrap_err();
+    // Never answered: four tries, each awaited 3000 ms, then the send
+    // fails as unavailable.
+    let sending =
+        tokio::spawn(async move { client.send_msg(arngll_send("N7LEM", b"anyone?")).await });
+    let (_, _, one) = arngll_on_wire(&engine.wire);
+    for _ in 1..4 {
+        let (after, expire) = started(&mut engine.timers).await;
+        assert_eq!(after, Duration::from_millis(3000));
+        expire.send(()).unwrap();
+        let (_, _, again) = arngll_on_wire(&engine.wire);
+        assert_eq!(again, one);
+    }
+    let (after, expire) = started(&mut engine.timers).await;
+    assert_eq!(after, Duration::from_millis(3000));
+    expire.send(()).unwrap();
+    let failed = sending.await.unwrap().unwrap_err();
     assert_eq!(failed.code(), tonic::Code::Unavailable);
     assert_eq!(
         failed.message(),
-        "no acknowledgment from N7LEM after 2 tries"
+        "no acknowledgment from N7LEM after 4 tries"
     );
-    let (_, _, one) = arngll_on_wire(&engine.wire);
-    let (_, _, two) = arngll_on_wire(&engine.wire);
-    assert_eq!(one, two);
     assert!(engine.wire.try_recv().is_err());
 }
 
@@ -2784,14 +2824,10 @@ async fn a_secured_port_hears_and_acknowledges_what_opens_once_and_nothing_unsec
 async fn a_secured_port_seals_each_try_anew_and_sends_nothing_it_has_no_key_for() {
     let dir = tempfile::tempdir().unwrap();
     let key = protocol::arngll::security::Key::new(*b"n7lem-nj7p key!!");
-    let engine = secured_engine(
+    let mut engine = secured_engine(
         crate::config::ArngllSecurity::keyless(dir.path().join("nj7p"))
             .sharing("N7LEM", key.clone()),
-        crate::config::PortArngll {
-            ack_timeout: Duration::from_millis(300),
-            retries: 1,
-            ..crate::config::PortArngll::default()
-        },
+        crate::config::PortArngll::default(),
     )
     .await;
     let n7lem = crate::security::Port::start(
@@ -2805,7 +2841,10 @@ async fn a_secured_port_seals_each_try_anew_and_sends_nothing_it_has_no_key_for(
         async move { client.send_msg(arngll_send("N7LEM", b"hello")).await }
     });
     let (first, first_payload, first_raw) = arngll_on_wire(&engine.wire);
+    let (_, expire) = started(&mut engine.timers).await;
+    expire.send(()).unwrap();
     let (again, again_payload, again_raw) = arngll_on_wire(&engine.wire);
+    let (_, _pending) = started(&mut engine.timers).await;
     let sealed =
         |info: &protocol::arngll::FrameInfo| info.security().map(|s| (s.key(), s.counter()));
     assert_eq!(
