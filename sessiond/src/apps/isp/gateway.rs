@@ -825,6 +825,14 @@ mod tests {
         assert_eq!(r.msg_type, message::Type::Personal);
     }
 
+    #[test]
+    #[ignore]
+    fn parse_routing_bracketed_address() {
+        let r = parse_email_routing("<n7lem@ampr.org>", false);
+        assert_eq!(r.dst, "N7LEM");
+        assert_eq!(r.msg_type, message::Type::Personal);
+    }
+
     fn received(from: &str, subject: &str, body: &str) -> ReceivedEmail {
         ReceivedEmail {
             from: from.into(),
