@@ -1516,11 +1516,15 @@ mod tests {
         engine.set_link_tx(LinkId(1), tx1);
 
         let frame = protocol::frame_data(&id("VK2DOT"), &id("W1AW"), "Hello");
-        engine.link_message_received(LinkId(0), LinkMessage::Frame(frame));
+        engine.link_message_received(LinkId(0), LinkMessage::Frame(frame.clone()));
 
-        // Should relay to link 1 (not back to link 0)
-        assert!(rx1.try_recv().is_ok(), "expected relay to link 1");
-        assert!(rx0.try_recv().is_err(), "should not relay back to source link");
+        assert_eq!(rx1.try_recv(), Ok(LinkMessage::Frame(frame)), "expected relay to link 1");
+        assert_eq!(rx1.try_recv(), Err(mpsc::error::TryRecvError::Empty));
+        assert_eq!(
+            rx0.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty),
+            "should not relay back to source link"
+        );
     }
 
     #[test]
@@ -1534,17 +1538,11 @@ mod tests {
 
         engine.state_tell(LinkId(0));
 
-        // Should have sent a Join frame for W1AW
-        let mut found_join = false;
-        while let Ok(msg) = link_rx.try_recv() {
-            if let LinkMessage::Frame(ref f) = msg
-                && f.frame_type == FrameType::Join
-            {
-                found_join = true;
-                break;
-            }
-        }
-        assert!(found_join, "expected Join frame for W1AW");
+        assert_eq!(
+            link_rx.try_recv(),
+            Ok(LinkMessage::Frame(protocol::frame_join(&id("N7LEM"), &id("W1AW"), "Hiram", "")))
+        );
+        assert_eq!(link_rx.try_recv(), Err(mpsc::error::TryRecvError::Empty));
     }
 
     #[test]

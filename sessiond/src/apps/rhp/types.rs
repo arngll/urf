@@ -153,50 +153,48 @@ mod tests {
     #[test]
     fn deserialize_open() {
         let json = r#"{"type":"open","id":1,"pfam":0,"mode":0,"port":0,"local":"N7LEM","remote":"W1AW","flags":0}"#;
-        let req: RhpRequest = serde_json::from_str(json).unwrap();
-        match req {
-            RhpRequest::Open { id, local, remote, .. } => {
-                assert_eq!(id, 1);
-                assert_eq!(local, "N7LEM");
-                assert_eq!(remote, "W1AW");
+        assert_eq!(
+            serde_json::from_str::<RhpRequest>(json).unwrap(),
+            RhpRequest::Open {
+                id: 1,
+                port: 0,
+                local: "N7LEM".to_owned(),
+                remote: "W1AW".to_owned(),
             }
-            _ => panic!("wrong variant"),
-        }
+        );
     }
 
     #[test]
     fn deserialize_send() {
         let json = r#"{"type":"send","id":2,"handle":1,"data":"hello\r"}"#;
-        let req: RhpRequest = serde_json::from_str(json).unwrap();
-        match req {
-            RhpRequest::Send { id, handle, data } => {
-                assert_eq!(id, 2);
-                assert_eq!(handle, 1);
-                assert_eq!(data, "hello\r");
-            }
-            _ => panic!("wrong variant"),
-        }
+        assert_eq!(
+            serde_json::from_str::<RhpRequest>(json).unwrap(),
+            RhpRequest::Send { id: 2, handle: 1, data: "hello\r".to_owned() }
+        );
     }
 
     #[test]
     fn deserialize_close() {
         let json = r#"{"type":"close","id":3,"handle":1}"#;
-        let req: RhpRequest = serde_json::from_str(json).unwrap();
-        assert!(matches!(req, RhpRequest::Close { id: 3, handle: 1 }));
+        assert_eq!(
+            serde_json::from_str::<RhpRequest>(json).unwrap(),
+            RhpRequest::Close { id: 3, handle: 1 }
+        );
     }
 
     #[test]
     fn deserialize_status() {
         let json = r#"{"type":"status","handle":1}"#;
-        let req: RhpRequest = serde_json::from_str(json).unwrap();
-        assert!(matches!(req, RhpRequest::Status { handle: 1 }));
+        assert_eq!(
+            serde_json::from_str::<RhpRequest>(json).unwrap(),
+            RhpRequest::Status { handle: 1 }
+        );
     }
 
     #[test]
     fn deserialize_keepalive() {
         let json = r#"{"type":"keepalive"}"#;
-        let req: RhpRequest = serde_json::from_str(json).unwrap();
-        assert!(matches!(req, RhpRequest::Keepalive));
+        assert_eq!(serde_json::from_str::<RhpRequest>(json).unwrap(), RhpRequest::Keepalive);
     }
 
     #[test]
@@ -260,27 +258,23 @@ mod tests {
 
     #[test]
     fn open_err_response() {
-        let resp = RhpResponse::open_err(1, ErrCode::NoResource, "no route");
-        match &resp {
-            RhpResponse::OpenReply { err_code, err_text, .. } => {
-                assert_eq!(*err_code, ErrCode::NoResource);
-                assert_eq!(err_text, "no route");
+        assert_eq!(
+            RhpResponse::open_err(1, ErrCode::NoResource, "no route"),
+            RhpResponse::OpenReply {
+                id: 1,
+                handle: 0,
+                err_code: ErrCode::NoResource,
+                err_text: "no route".to_owned(),
             }
-            _ => panic!("wrong variant"),
-        }
+        );
     }
 
     #[test]
     fn roundtrip_open() {
         let json = r#"{"type":"open","id":5,"remote":"TEST"}"#;
-        let req: RhpRequest = serde_json::from_str(json).unwrap();
-        match req {
-            RhpRequest::Open { id, remote, port, .. } => {
-                assert_eq!(id, 5);
-                assert_eq!(remote, "TEST");
-                assert_eq!(port, 0); // default
-            }
-            _ => panic!("wrong variant"),
-        }
+        assert_eq!(
+            serde_json::from_str::<RhpRequest>(json).unwrap(),
+            RhpRequest::Open { id: 5, port: 0, local: String::new(), remote: "TEST".to_owned() }
+        );
     }
 }

@@ -174,22 +174,23 @@ mod tests {
         let mut conn = RhpConnection::new();
         let h = conn.open_session(dummy_sender(), id("N7LEM"), id("W1AW"));
 
-        assert!(matches!(
-            conn.event(h, SessionEvent::Connected).as_slice(),
-            [RhpResponse::Status { seqno: 1, handle, flags: StatusFlags::CONNECTED }] if *handle == h
-        ));
+        assert_eq!(
+            conn.event(h, SessionEvent::Connected),
+            [RhpResponse::Status { seqno: 1, handle: h, flags: StatusFlags::CONNECTED }]
+        );
         assert!(conn.get_session(h).unwrap().connected);
-        assert!(matches!(
-            conn.event(h, SessionEvent::Data(bytes::Bytes::from_static(b"hi\r"))).as_slice(),
-            [RhpResponse::Recv { seqno: 2, handle, data }] if *handle == h && data == "hi\r"
-        ));
-        assert!(matches!(
-            conn.event(h, SessionEvent::Disconnected(Close::normal())).as_slice(),
-            [RhpResponse::Close { seqno: 3, handle }] if *handle == h
-        ));
+        assert_eq!(
+            conn.event(h, SessionEvent::Data(bytes::Bytes::from_static(b"hi\r"))),
+            [RhpResponse::Recv { seqno: 2, handle: h, data: "hi\r".to_owned() }]
+        );
+        assert_eq!(
+            conn.event(h, SessionEvent::Disconnected(Close::normal())),
+            [RhpResponse::Close { seqno: 3, handle: h }]
+        );
         assert!(conn.get_session(h).is_none());
-        assert!(
-            conn.event(h, SessionEvent::Connected).is_empty(),
+        assert_eq!(
+            conn.event(h, SessionEvent::Connected),
+            Vec::<RhpResponse>::new(),
             "an event for a handle no longer open says nothing"
         );
     }

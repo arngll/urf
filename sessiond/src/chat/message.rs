@@ -64,7 +64,7 @@ impl PartialEq<&str> for Topic {
 /// Produced by the engine for local delivery and history recording.
 /// Consumed by local user output formatting and by the bridge task
 /// for wire encoding.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Message {
     /// The station that originated this message.
     pub origin: station::Id,
@@ -77,7 +77,7 @@ pub(crate) struct Message {
 }
 
 /// The payload of a chat [`Message`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MessageBody {
     /// A regular chat message broadcast to the topic.
     Text(String),
@@ -339,10 +339,7 @@ mod tests {
         assert_eq!(frame.fields[0], "W1AW");
         assert_eq!(frame.fields[1], "Hello world");
 
-        let roundtrip = Message::parse(&frame).unwrap();
-        assert_eq!(roundtrip.origin, msg.origin);
-        assert_eq!(roundtrip.node, msg.node);
-        assert!(matches!(roundtrip.body, MessageBody::Text(ref t) if t == "Hello world"));
+        assert_eq!(Message::parse(&frame), Some(msg));
     }
 
     #[test]
@@ -356,14 +353,7 @@ mod tests {
         let frame = crate::chat::protocol::Frame::from(&msg);
         assert_eq!(frame.frame_type, crate::chat::protocol::FrameType::Send);
 
-        let roundtrip = Message::parse(&frame).unwrap();
-        assert_eq!(roundtrip.origin, msg.origin);
-        if let MessageBody::Private { dst, text } = &roundtrip.body {
-            assert_eq!(*dst, test_id("N7LEM-2"));
-            assert_eq!(text, "Secret");
-        } else {
-            panic!("expected Private");
-        }
+        assert_eq!(Message::parse(&frame), Some(msg));
     }
 
     #[test]
@@ -377,14 +367,7 @@ mod tests {
         let frame = crate::chat::protocol::Frame::from(&msg);
         assert_eq!(frame.frame_type, crate::chat::protocol::FrameType::Join);
 
-        let roundtrip = Message::parse(&frame).unwrap();
-        assert_eq!(roundtrip.origin, msg.origin);
-        if let MessageBody::Join { name, qth } = &roundtrip.body {
-            assert_eq!(name, "Hiram");
-            assert_eq!(qth, "CT");
-        } else {
-            panic!("expected Join");
-        }
+        assert_eq!(Message::parse(&frame), Some(msg));
     }
 
     #[test]
@@ -398,18 +381,13 @@ mod tests {
         let frame = crate::chat::protocol::Frame::from(&msg);
         assert_eq!(frame.frame_type, crate::chat::protocol::FrameType::Topic);
 
-        let roundtrip = Message::parse(&frame).unwrap();
-        if let MessageBody::TopicChange { new_topic } = &roundtrip.body {
-            assert_eq!(*new_topic, "DX");
-        } else {
-            panic!("expected TopicChange");
-        }
+        assert_eq!(Message::parse(&frame), Some(msg));
     }
 
     #[test]
     fn non_message_frame_returns_none() {
         let frame =
             crate::chat::protocol::frame_keepalive(&test_id("N7LEM"), &test_id("VK2DOT"), "v1.0");
-        assert!(Message::parse(&frame).is_none());
+        assert_eq!(Message::parse(&frame), None);
     }
 }
