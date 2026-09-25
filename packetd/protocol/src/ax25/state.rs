@@ -788,6 +788,10 @@ pub(crate) struct Conditions {
     /// What is being timed for T1, while something is: the first
     /// frame out, or an enquiry.
     pub(crate) timed: Option<Timed>,
+    /// The peer has sent an I frame on this link.  Until it has, a
+    /// SABM(E) of the kind that made the link is the peer asking again,
+    /// the UA having been lost, as LinBPQ takes it (ukza-831.57).
+    pub(crate) heard_information: bool,
 }
 
 /// What a link times a round trip of.
@@ -1222,13 +1226,11 @@ impl Connected {
     /// appropriate protocol response.  Data delivery is NOT through
     /// `Effects` — the session pulls via `ReceiveWindow::take_next()`.
     pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
-        let out = self.on_i_content(ctx, frame);
+        self.conditions.heard_information = true;
+        let mut out = self.on_i_content(ctx, frame);
         if frame.is_poll() {
             self.answer_poll(ctx);
-            return Effects {
-                transmit: Vec::new(),
-                ..out
-            };
+            out.transmit.clear();
         }
         out
     }
@@ -1528,10 +1530,22 @@ impl Connected {
         (Disconnected, effects)
     }
 
-    /// Whether a SABM(E) of `kind` may be a copy of the one this link
-    /// answered, which the medium can still deliver (ukza-831.49).
+    /// Whether a SABM(E) of `kind` repeats the one that made this link:
+    /// a copy of the one it answered, which the medium can still
+    /// deliver (ukza-831.49), or, before the peer's first I frame, one
+    /// of the link's own kind sent again because the UA was lost
+    /// (ukza-831.57).
     pub(crate) fn repeats(&self, kind: UnnumberedKind) -> bool {
         self.windows.tx.repeats(kind)
+            || (!self.conditions.heard_information && kind == self.made_by())
+    }
+
+    /// The SABM(E) that makes a link at this link's modulus.
+    fn made_by(&self) -> UnnumberedKind {
+        match self.modulus() {
+            Modulus::Mod128 => UnnumberedKind::Sabme,
+            Modulus::Mod8 => UnnumberedKind::Sabm,
+        }
     }
 
     /// A copy of the SABM(E) this link answered: answered again, since

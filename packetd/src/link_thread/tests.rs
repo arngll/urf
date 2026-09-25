@@ -1875,6 +1875,17 @@ fn a_peer_asking_for_v22_on_a_v20_only_link_ends_it_and_the_session_hears() {
 fn a_peer_starting_the_link_over_tells_the_session_it_was_reset() {
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(Received::Connected));
+    // The peer has spoken on the link, so a SABM now is no repeat of
+    // the one that made it (ukza-831.57).
+    frame_tx.send(&i_frame(0, b"before")).unwrap();
+    assert!(lt.process_one());
+    assert_eq!(
+        session.try_recv(),
+        Some(Received::Data {
+            pid: Pid::NoLayer3,
+            data: Bytes::from_static(b"before"),
+        })
+    );
 
     // The peer's SABM on a link that is up starts it over (AX.25
     // 6.3.1).  The link answers UA and stays up; the session is

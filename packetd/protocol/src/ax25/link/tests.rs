@@ -512,6 +512,8 @@ fn a_copy_of_the_sabm_a_link_answered_does_not_reset_it_within_the_lifetime() {
         effects.timers,
         Timers::start(TimerId::T3, ctx.params.idle_timeout).and_start(TimerId::Lifetime, lifetime)
     );
+    // The peer has spoken: from here only the lifetime tells a copy.
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(first_i_frame()));
 
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
     assert!(matches!(link, Link::Connected(_)));
@@ -777,6 +779,8 @@ fn connected_disc_received_disconnects() {
 fn connected_sabm_resets_link() {
     let mut ctx = test_ctx();
     let link = connected_link(&mut ctx);
+    // The peer has spoken on the link: a SABM now is no repeat.
+    let (link, _effects) = link.handle(&mut ctx, Event::FrameReceived(first_i_frame()));
 
     // Send data to advance state.
     let (link, _effects) = link.handle(
@@ -2198,4 +2202,81 @@ fn a_recovering_link_hands_a_piece_back() {
     let (link, effects) = send(link, &mut ctx);
     assert!(matches!(link, Link::TimerRecovery(_)));
     assert_eq!(effects, handed_back());
+}
+
+// --- A SABM repeated before the peer's first I frame (ukza-831.57) ---
+
+/// The peer's first I frame on a link at modulus 8.
+fn first_i_frame() -> Frame {
+    Frame::command_i(
+        local_id(),
+        remote_id(),
+        Seq::zero(Modulus::Mod8),
+        Seq::zero(Modulus::Mod8),
+        Poll::NoPoll,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"data"),
+    )
+}
+
+/// A link that answered the peer's SABM and has sent a frame of its
+/// own, which the peer, not having heard the UA, has not taken.
+fn answered_and_sending(ctx: &mut LinkContext) -> Link {
+    let (link, _) =
+        Link::Disconnected(Disconnected).handle(ctx, Event::FrameReceived(sabm_command()));
+    let (link, effects) = send(link, ctx);
+    assert!(matches!(link, Link::Connected(_)));
+    assert_eq!(effects.transmit.len(), 1, "the I frame");
+    link
+}
+
+#[test]
+fn a_sabm_repeated_before_the_peers_first_i_frame_is_answered_again() {
+    let mut ctx = test_ctx();
+    let link = answered_and_sending(&mut ctx);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert!(matches!(link, Link::Connected(_)), "no reset");
+    assert_eq!(effects.indications, vec![], "no error F");
+    let [ref ua] = effects.transmit[..] else {
+        panic!("the UA again");
+    };
+    assert_eq!(
+        ua.control,
+        ControlField::U {
+            kind: UnnumberedKind::Ua,
+            poll_final: PollFinal::Final(Final::Final),
+        }
+    );
+    assert_eq!(
+        link.outstanding(),
+        1,
+        "the I frame is still out, to send again"
+    );
+}
+
+#[test]
+fn a_sabm_repeated_before_the_peers_first_i_frame_leaves_a_recovering_link_recovering() {
+    let mut ctx = test_ctx();
+    let link = answered_and_sending(&mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+    assert!(matches!(link, Link::TimerRecovery(_)));
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert!(matches!(link, Link::TimerRecovery(_)), "still recovering");
+    assert_eq!(effects.indications, vec![], "no error F");
+}
+
+#[test]
+fn a_sabm_after_the_peers_first_i_frame_resets_the_link() {
+    let mut ctx = test_ctx();
+    let link = answered_and_sending(&mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(first_i_frame()));
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert!(matches!(link, Link::Connected(_)));
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Error {
+            code: super::super::state::ErrorCode::F,
+        }]
+    );
+    assert_eq!(link.outstanding(), 0, "started over");
 }

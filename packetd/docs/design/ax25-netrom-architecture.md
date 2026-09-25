@@ -2506,9 +2506,13 @@ answer where both ends have it.  A port that declares none runs as before.
 guard TLC finds the loss, and it showed the bound must be strictly
 less than the modulus.  A copy of the SABM(E) that
 brought a link up is answered again and does not start it over, for
-two turns of the lifetime timer (ukza-831.49).  What a later reset
-does to copies from before it is not covered: the counts start again
-with the windows.
+two turns of the lifetime timer (ukza-831.49).  Whatever the port, a
+SABM(E) of the link's own kind before the peer's first I frame is the
+peer asking again because the UA was lost, as LinBPQ takes it
+(L2Code.c, a SABM on an existing session, case 4): it is answered
+again and nothing is reset, the peer having acknowledged and sent
+nothing (ukza-831.57).  What a later reset does to copies from before
+it is not covered: the counts start again with the windows.
 
 #### Session consumption
 

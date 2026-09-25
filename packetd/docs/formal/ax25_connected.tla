@@ -840,7 +840,10 @@ PeerSabmeRefused ==
                     delivered>>
     /\ UNCHANGED rejects
 
-\* Connected: peer sends SABM — link reset (Error F).
+\* Connected: peer sends SABM — link reset (Error F).  A copy within
+\* the frame lifetime, or a repeat before the peer's first I frame, is
+\* answered again and changes nothing checked here (ukza-831.49,
+\* ukza-831.57), so the model has no action for it.
 \* Creates a new Connected with fresh state (potentially different modulus/window).
 PeerSabmWhileConnected ==
     /\ link_state = "Connected"
