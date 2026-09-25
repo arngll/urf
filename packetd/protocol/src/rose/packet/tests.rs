@@ -419,3 +419,11 @@ fn a_call_request_is_truncated_at_thirteen_bytes_and_whole_at_fourteen() {
     call[3] = 0xBB;
     assert_eq!(Packet::parse(&call[..13]), Err(Error::CallRequestTruncated));
 }
+
+/// A channel displays as its number, and debugs with its type name.
+#[test]
+fn an_lci_displays_as_its_number() {
+    let lci = Lci::try_from(0x5A3).unwrap();
+    assert_eq!(format!("{lci}"), "1443");
+    assert_eq!(format!("{lci:?}"), "Lci(1443)");
+}

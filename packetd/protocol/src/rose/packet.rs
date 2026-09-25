@@ -132,7 +132,7 @@ impl Lci {
 
     /// The channel the header's twelve bits name.
     const fn from_wire(hi_nibble: u8, lo: u8) -> Self {
-        Self((hi_nibble as u16) << 8 | lo as u16)
+        Self(u16::from_be_bytes([hi_nibble, lo]))
     }
 
     /// The high four bits, for the header's first byte.
