@@ -310,7 +310,7 @@ impl Link {
 
     /// Dispatch an event to the current state, returning the new state
     /// and any effects.  Each state answers for itself; an event a
-    /// state has no answer for leaves it as it is.
+    /// state has no answer for is [`unanswered`].
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
         match self {
             Link::Disconnected(s) => s.dispatch(ctx, event),
@@ -378,7 +378,7 @@ impl Disconnected {
                 }
                 _ => (Link::Disconnected(s), Effects::EMPTY),
             },
-            _ => (Link::Disconnected(s), Effects::EMPTY),
+            event => unanswered(Link::Disconnected(s), event),
         }
     }
 }
@@ -431,7 +431,7 @@ impl SabmSent {
                 _ => (Link::SabmSent(s), Effects::EMPTY),
             },
             Event::T1Expired => retried(s.on_t1_expired(ctx), Link::SabmSent),
-            _ => (Link::SabmSent(s), Effects::EMPTY),
+            event => unanswered(Link::SabmSent(s), event),
         }
     }
 }
@@ -479,7 +479,7 @@ impl SabmeSent {
                 _ => (Link::SabmeSent(s), Effects::EMPTY),
             },
             Event::T1Expired => retried(s.on_t1_expired(ctx), Link::SabmeSent),
-            _ => (Link::SabmeSent(s), Effects::EMPTY),
+            event => unanswered(Link::SabmeSent(s), event),
         }
     }
 }
@@ -535,7 +535,7 @@ impl XidSent {
                 XidSentT1Result::Asked(result) => asked(result),
                 XidSentT1Result::GiveUp(next, out) => (Link::Disconnected(next), out),
             },
-            _ => (Link::XidSent(s), Effects::EMPTY),
+            event => unanswered(Link::XidSent(s), event),
         }
     }
 }
@@ -562,7 +562,7 @@ impl AwaitingRelease {
                 _ => (Link::AwaitingRelease(s), Effects::EMPTY),
             },
             Event::T1Expired => retried(s.on_t1_expired(ctx), Link::AwaitingRelease),
-            _ => (Link::AwaitingRelease(s), Effects::EMPTY),
+            event => unanswered(Link::AwaitingRelease(s), event),
         }
     }
 }
@@ -636,13 +636,7 @@ impl Connected {
             },
             Event::DataRequest(pid, data) => match s.on_data_request(ctx, pid, data) {
                 Ok(out) => (Link::Connected(s), out),
-                Err(data) => (
-                    Link::Connected(s),
-                    Effects {
-                        indications: vec![Indication::DataRequestRejected { pid, data }],
-                        ..Effects::EMPTY
-                    },
-                ),
+                Err(data) => (Link::Connected(s), handed_back(pid, data)),
             },
             Event::DisconnectRequest => {
                 let (next, out) = s.on_disconnect_request(ctx);
@@ -749,13 +743,11 @@ impl TimerRecovery {
                 let out = tr.inner.on_lifetime_expired(ctx);
                 (Link::TimerRecovery(tr), out)
             }
-            _ => (Link::TimerRecovery(tr), Effects::EMPTY),
+            event => unanswered(Link::TimerRecovery(tr), event),
         }
     }
 }
 
-/// Error C: an unexpected UA in states 3, 4 or 5, reported and
-/// nothing else.
 /// A link in timer recovery, as it was.
 fn recovering(inner: Connected) -> Link {
     Link::TimerRecovery(TimerRecovery { inner })
@@ -781,9 +773,30 @@ fn sabm_on(
     (Link::Connected(next), out)
 }
 
+/// Error C: an unexpected UA in states 3, 4 or 5, reported and
+/// nothing else.
 fn unexpected_ua() -> Effects {
     Effects {
         indications: vec![Indication::Error { code: ErrorCode::C }],
+        ..Effects::EMPTY
+    }
+}
+
+/// An event a state has no answer for: the state stays as it is, and
+/// a piece it was handed goes back to the caller.
+fn unanswered(link: Link, event: Event) -> (Link, Effects) {
+    match event {
+        Event::DataRequest(pid, data) => (link, handed_back(pid, data)),
+        _ => (link, Effects::EMPTY),
+    }
+}
+
+/// A piece this state cannot take, handed back to the caller to offer
+/// again: the link is not up or is recovering, or its window is full or
+/// the peer busy.
+fn handed_back(pid: super::Pid, data: Bytes) -> Effects {
+    Effects {
+        indications: vec![Indication::DataRequestRejected { pid, data }],
         ..Effects::EMPTY
     }
 }

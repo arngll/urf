@@ -808,20 +808,6 @@ fn connected_sabm_resets_link() {
     );
 }
 
-// --- DataRequest when not Connected → no-op ---
-
-#[test]
-fn data_request_when_disconnected_is_noop() {
-    let mut ctx = test_ctx();
-    let link = Link::Disconnected(Disconnected);
-    let (link, effects) = link.handle(
-        &mut ctx,
-        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"ignored")),
-    );
-    assert!(matches!(link, Link::Disconnected(_)));
-    assert_eq!(effects, Effects::EMPTY);
-}
-
 // --- A command with no link to act on (SDL state 0) ---
 
 fn stray(frame: Frame) -> Effects {
@@ -2137,4 +2123,79 @@ fn a_link_and_an_event_display_as_their_state_and_kind() {
     assert_eq!(Link::Disconnected(Disconnected).to_string(), "Disconnected");
     assert_eq!(Event::T1Expired.to_string(), "T1Expired");
     assert_eq!(Event::Polled.to_string(), "Polled");
+}
+
+// --- A piece a link cannot take goes back to the caller (ukza-831.21) ---
+
+fn handed_back() -> Effects {
+    Effects {
+        indications: vec![Indication::DataRequestRejected {
+            pid: super::super::Pid::NoLayer3,
+            data: Bytes::from_static(b"line"),
+        }],
+        ..Effects::EMPTY
+    }
+}
+
+#[test]
+fn a_disconnected_link_hands_a_piece_back() {
+    let mut ctx = test_ctx();
+    let (link, effects) = send(Link::Disconnected(Disconnected), &mut ctx);
+    assert!(matches!(link, Link::Disconnected(_)));
+    assert_eq!(effects, handed_back());
+}
+
+#[test]
+fn a_link_negotiating_hands_a_piece_back() {
+    let mut ctx = test_ctx();
+    let (link, _) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
+    assert!(matches!(link, Link::XidSent(_)));
+    let (link, effects) = send(link, &mut ctx);
+    assert!(matches!(link, Link::XidSent(_)));
+    assert_eq!(effects, handed_back());
+}
+
+#[test]
+fn a_link_asking_with_sabm_hands_a_piece_back() {
+    let mut ctx = test_ctx();
+    let (link, _) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
+    let dm = inbound_response(UnnumberedKind::Dm, Final::Final);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(dm));
+    assert!(matches!(link, Link::SabmSent(_)));
+    let (link, effects) = send(link, &mut ctx);
+    assert!(matches!(link, Link::SabmSent(_)));
+    assert_eq!(effects, handed_back());
+}
+
+#[test]
+fn a_link_asking_with_sabme_hands_a_piece_back() {
+    let mut ctx = test_ctx();
+    ctx.version = Version::V20Plus;
+    let (link, _) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
+    assert!(matches!(link, Link::SabmeSent(_)));
+    let (link, effects) = send(link, &mut ctx);
+    assert!(matches!(link, Link::SabmeSent(_)));
+    assert_eq!(effects, handed_back());
+}
+
+#[test]
+fn a_link_being_released_hands_a_piece_back() {
+    let mut ctx = test_ctx();
+    let link = connected_link(&mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::DisconnectRequest);
+    assert!(matches!(link, Link::AwaitingRelease(_)));
+    let (link, effects) = send(link, &mut ctx);
+    assert!(matches!(link, Link::AwaitingRelease(_)));
+    assert_eq!(effects, handed_back());
+}
+
+#[test]
+fn a_recovering_link_hands_a_piece_back() {
+    let mut ctx = test_ctx();
+    let link = connected_link(&mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::T3Expired);
+    assert!(matches!(link, Link::TimerRecovery(_)));
+    let (link, effects) = send(link, &mut ctx);
+    assert!(matches!(link, Link::TimerRecovery(_)));
+    assert_eq!(effects, handed_back());
 }

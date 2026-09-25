@@ -220,8 +220,9 @@ pub enum Indication {
         /// Which error, by the specification's letter.
         code: ErrorCode,
     },
-    /// DL-DATA Request rejected: window full or peer busy.
-    /// Returns the piece to the caller, PID and all, to offer again.
+    /// DL-DATA Request rejected: the link is not up or is recovering,
+    /// or its window is full or the peer busy.  Returns the piece to
+    /// the caller, PID and all, to offer again.
     DataRequestRejected {
         /// The piece's protocol id.
         pid: super::Pid,
