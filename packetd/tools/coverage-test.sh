@@ -1,0 +1,73 @@
+#!/bin/sh
+# coverage-test.sh — specification for the coverage ratchet in
+# coverage.jq.  Each case states the exact result.  Emits JSON;
+# exit 0 = every case holds, exit 2 = blocked.
+cd "$(dirname "$0")/.." || exit 1
+
+report=$(jq -nc -L tools '
+  include "coverage";
+  def snap($total; $files): {lines: $total, files: $files};
+  [
+    {name: "unchanged",
+     got: compare(snap(894; {"src/a.rs": [900, 850]});
+                  snap(894; {"src/a.rs": [900, 850]})),
+     want: {blocked: false, violations: []}},
+
+    {name: "the total drops a tenth",
+     got: compare(snap(894; {}); snap(893; {})),
+     want: {blocked: true, violations: [
+       {file: null, metric: "lines", limit: 89.4, current: 89.3}]}},
+
+    {name: "a file drops half a point",
+     got: compare(snap(894; {"src/a.rs": [900, 850]});
+                  snap(894; {"src/a.rs": [895, 845]})),
+     want: {blocked: false, violations: []}},
+
+    {name: "a file drops more than half a point",
+     got: compare(snap(894; {"src/a.rs": [900, 850]});
+                  snap(894; {"src/a.rs": [894, 840]})),
+     want: {blocked: true, violations: [
+       {file: "src/a.rs", metric: "lines", limit: 89.5, current: 89.4},
+       {file: "src/a.rs", metric: "functions", limit: 84.5, current: 84}]}},
+
+    {name: "a file improves",
+     got: compare(snap(894; {"src/a.rs": [900, 850]});
+                  snap(900; {"src/a.rs": [1000, 1000]})),
+     want: {blocked: false, violations: []}},
+
+    {name: "new files meet 80 under src and 90 under protocol/src",
+     got: compare(snap(894; {});
+                  snap(894; {"src/new.rs": [799, 1000],
+                             "src/ok.rs": [800, 0],
+                             "protocol/src/new.rs": [899, 1000],
+                             "protocol/src/ok.rs": [900, 0],
+                             "testkit/src/new.rs": [100, 100]})),
+     want: {blocked: true, violations: [
+       {file: "protocol/src/new.rs", metric: "lines", limit: 90, current: 89.9},
+       {file: "src/new.rs", metric: "lines", limit: 80, current: 79.9}]}},
+
+    {name: "a removed file",
+     got: compare(snap(894; {"src/a.rs": [900, 850]}); snap(894; {})),
+     want: {blocked: false, violations: []}},
+
+    {name: "the snapshot keeps lines and functions in tenths",
+     got: snapshot({totals: {lines: {percent: 89.4}},
+                    files: [{file: "src/a.rs", lines: {percent: 90},
+                             functions: {percent: 84.5}},
+                            {file: "protocol/src/b.rs", lines: {percent: 97.2},
+                             functions: {percent: 100}}]}),
+     want: {lines: 894, files: {"protocol/src/b.rs": [972, 1000],
+                                "src/a.rs": [900, 845]}}}
+  ]
+  | map(select(.got != .want) | {name, got, want}) as $failures
+  | {cases: length, failed: ($failures | length), failures: $failures,
+     blocked: ($failures | length > 0)}
+  | ., if .blocked then "" | halt_error(2) else empty end
+' 2>&1)
+status=$?
+if printf '%s' "$report" | jq -e 'objects' >/dev/null 2>&1; then
+  printf '%s\n' "$report"
+  exit $status
+fi
+jq -nc --arg error "$report" '{blocked: true, error: $error}'
+exit 2
