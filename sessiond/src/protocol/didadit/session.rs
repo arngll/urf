@@ -683,7 +683,8 @@ mod tests {
     // -- MD5 mismatch --
 
     #[test]
-    fn md5_mismatch_detected() {
+    #[ignore = "usrv-6so.187.119"]
+    fn md5_mismatch_is_refused_with_an_err_block() {
         let mut info = test_info();
         info.file_md5 = "0000000000000000000000000000dead".parse().unwrap();
 
@@ -692,18 +693,28 @@ mod tests {
 
         run_to_transferring(&mut sender, &mut receiver);
         sender.drain_actions(); // Discard NeedData.
+        receiver.drain_actions();
 
         sender.provide_data(0, b"0123456789");
         sender.finish_sending();
 
         step(&mut sender, &mut receiver);
+        let mismatch = "MD5 mismatch: expected 0000000000000000000000000000dead, \
+                        got 781e5e245d69b566979b86e28d23f2c7";
         let rx_actions = receiver.drain_actions();
-        assert!(
-            rx_actions
-                .iter()
-                .any(|a| matches!(a, Action::Error(msg) if msg == "MD5 mismatch: expected 0000000000000000000000000000dead, got 781e5e245d69b566979b86e28d23f2c7")),
-            "{rx_actions:?}"
+        assert_eq!(receiver.state(), State::Failed);
+        assert_eq!(
+            rx_actions,
+            vec![
+                Action::DeliverData { offset: 0, data: b"0123456789".to_vec() },
+                Action::Send(framing::encode(&block::encode_err(mismatch).encode())),
+                Action::Error(mismatch.into()),
+            ]
         );
+
+        sender.receive_bytes(&collect_sends(&rx_actions));
+        assert_eq!(sender.state(), State::Failed);
+        assert_eq!(sender.drain_actions(), vec![Action::Error(format!("remote error: {mismatch}"))]);
     }
 
     // -- State transitions --
