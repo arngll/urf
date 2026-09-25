@@ -25,6 +25,7 @@ pub struct BbsConfig {
     /// answers at.  `None` when the station runs none, and O then
     /// says so rather than placing a call nothing takes.
     pub operator: Option<crate::types::station::Id>,
+    pub password_hash: crate::identity::Params,
 }
 
 impl Default for BbsConfig {
@@ -36,6 +37,7 @@ impl Default for BbsConfig {
             session_timeout: Duration::from_secs(30 * 60),
             sysop: crate::mail::sysop::Address::default(),
             operator: None,
+            password_hash: crate::identity::Params::DEFAULT,
         }
     }
 }
@@ -52,6 +54,7 @@ impl BbsConfig {
             filters: mail.filters.clone(),
             sysop: crate::mail::sysop::Address::from_station_config(config),
             operator: mail.operator.clone(),
+            password_hash: config.station.password_hash.clone(),
             ..Self::default()
         })
     }

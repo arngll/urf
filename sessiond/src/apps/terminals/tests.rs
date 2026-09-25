@@ -19,6 +19,7 @@ use usession::{
 use super::{Service, serve};
 use crate::apps::auth::{AuthService, Config};
 use crate::identity::{Local, store};
+use crate::test_util::password_hash;
 use crate::types::config::sessions;
 
 type Client = SessionsClient<tonic::transport::Channel>;
@@ -57,7 +58,7 @@ impl Serving {
 async fn auth_with(users: &[(&str, &str)]) -> AuthService {
     let local = Local::new(store::Handle::in_memory());
     for (call, password) in users {
-        local.set_password(&crate::test_util::who(call), password).await.unwrap();
+        local.set_password(&password_hash(), &crate::test_util::who(call), password).await.unwrap();
     }
     AuthService::new(Config::for_tests(), local)
 }

@@ -53,6 +53,17 @@ fn each_binary_refuses_the_keys_the_other_reads_and_says_where_they_go() {
 }
 
 #[test]
+fn the_password_hash_work_factor_belongs_to_noded() {
+    let kdl = "station {\n    id \"N7LEM\"\n    password_hash {\n        passes 3\n    }\n}\n";
+    let doc: KdlDocument = kdl.parse().unwrap();
+    assert_eq!(
+        misplaced(kdl, &doc, Owner::Daemon),
+        ["line 3: password_hash in station belongs in noded's config (noded.kdl)"]
+    );
+    assert_eq!(misplaced(kdl, &doc, Owner::Node), Vec::<String>::new());
+}
+
+#[test]
 fn a_key_set_twice_in_a_section_is_reported() {
     let err = report("station { id \"A\"\n id \"B\" }").expect("duplicate");
     assert_eq!(err.lines().last().unwrap().trim(), "line 2: \"id\" is already set in station");

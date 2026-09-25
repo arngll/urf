@@ -348,7 +348,10 @@ async fn handle_user_save(
         state.auth.revoke(&operator, identity::Role::Sysop)?;
     }
     if !form.password.is_empty() {
-        state.auth.set_password(&operator, &form.password).await?;
+        state
+            .auth
+            .set_password(&state.station.config.station.password_hash, &operator, &form.password)
+            .await?;
     }
     let mut flags = identity::Flags::empty();
     flags.set(identity::Flags::DISABLED, form.disabled.is_some());

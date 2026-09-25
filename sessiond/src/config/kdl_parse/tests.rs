@@ -238,9 +238,37 @@ station {
             info: "A node in a shed".into(),
             locator: "FN20xx".into(),
             position: None,
+            password_hash: crate::identity::Params::DEFAULT,
         }
     );
     assert_eq!(cfg.storage.sqlite_data_dir, std::path::Path::new("/var/lib/noded"));
+}
+
+#[test]
+fn the_station_names_the_work_factor_it_hashes_passwords_at() {
+    let parsed = |block: &str| {
+        let doc: KdlDocument =
+            format!("station {{\n    id \"N7LEM\"\n    password_hash {{ {block} }}\n}}\n")
+                .parse()
+                .unwrap();
+        parse_station_config(&doc).map(|cfg| cfg.station.password_hash)
+    };
+    assert_eq!(
+        parsed("memory_kib 8; passes 1; lanes 1").unwrap(),
+        crate::identity::Params::new(8, 1, 1, None).unwrap()
+    );
+    assert_eq!(
+        parsed("passes 3").unwrap(),
+        crate::identity::Params::new(19456, 3, 1, None).unwrap()
+    );
+    assert_eq!(
+        parsed("memory_kib 8; lanes 2").unwrap_err().to_string(),
+        "invalid value for station.password_hash: 'm=8,t=2,p=2' (memory cost is too small)"
+    );
+    assert_eq!(
+        parsed("passes 0").unwrap_err().to_string(),
+        "invalid value for station.password_hash: 'm=19456,t=0,p=1' (time cost is too small)"
+    );
 }
 
 #[test]

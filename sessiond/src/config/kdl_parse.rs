@@ -301,15 +301,29 @@ fn parse_tcp_bindings(
 fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, ConfigError> {
     let mut cfg = config::StationConfig {
         position: parse_position(doc)?,
-        ..config::StationConfig::new(
-            kdl_station_id(doc, "id")?
-                .ok_or_else(|| ConfigError::Missing("station.id".to_string()))?,
-        )
+        password_hash: parse_password_hash(doc)?,
+        ..config::StationConfig::new(parse_station_id(doc)?)
     };
     cfg.ctext = kdl_str(doc, "ctext")?.filter(|text| !text.is_empty());
     set_str!(doc, cfg, info);
     set_str!(doc, cfg, locator);
     Ok(cfg)
+}
+
+fn parse_station_id(doc: &KdlDocument) -> Result<station::Id, ConfigError> {
+    kdl_station_id(doc, "id")?.ok_or_else(|| ConfigError::Missing("station.id".to_string()))
+}
+
+fn parse_password_hash(station: &KdlDocument) -> Result<crate::identity::Params, ConfigError> {
+    use crate::identity::Params;
+    let Some(doc) = kdl_children(station, "password_hash") else {
+        return Ok(Params::DEFAULT);
+    };
+    let m = kdl_u32(doc, "memory_kib")?.unwrap_or(Params::DEFAULT_M_COST);
+    let t = kdl_u32(doc, "passes")?.unwrap_or(Params::DEFAULT_T_COST);
+    let p = kdl_u32(doc, "lanes")?.unwrap_or(Params::DEFAULT_P_COST);
+    Params::new(m, t, p, None)
+        .map_err(|e| invalid("station.password_hash", format!("m={m},t={t},p={p}"), e.to_string()))
 }
 
 fn parse_chat_config(doc: &KdlDocument) -> Result<config::ChatConfig, ConfigError> {

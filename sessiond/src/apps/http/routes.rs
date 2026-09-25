@@ -505,6 +505,7 @@ async fn handle_404(State(state): State<HttpState>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::password_hash;
     use axum::http::Request;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
@@ -553,7 +554,7 @@ mod tests {
     async fn mail_admin_creates_a_profile_at_the_http_time() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let operator = crate::test_util::who("N7LEM");
-        ts.identity.set_password(&operator, "secret").await.unwrap();
+        ts.identity.set_password(&password_hash(), &operator, "secret").await.unwrap();
         ts.auth.grant(&operator, crate::identity::Role::Sysop).unwrap();
         let req = Request::builder()
             .method("POST")

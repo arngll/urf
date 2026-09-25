@@ -88,6 +88,7 @@ where
 mod tests {
     use super::*;
     use crate::identity::{Local, store};
+    use crate::test_util::password_hash;
     use crate::test_util::who;
 
     #[derive(Clone)]
@@ -110,7 +111,7 @@ mod tests {
         let local = Local::new(store::Handle::in_memory());
         let auth = AuthService::new(crate::apps::auth::Config::for_tests(), local);
         if !password.is_empty() {
-            auth.set_password(&who("N7LEM"), password).await.unwrap();
+            auth.set_password(&password_hash(), &who("N7LEM"), password).await.unwrap();
             auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).unwrap();
         }
         Configured { auth, id: crate::test_util::test_call() }
@@ -153,7 +154,7 @@ mod tests {
     #[tokio::test]
     async fn a_user_who_is_not_sysop_is_refused_even_with_the_right_password() {
         let state = configured("secret").await;
-        state.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        state.auth.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         assert_eq!(
             sysop_status(&state, Some("Basic SzFBQkM6aHVudGVyMg==")).await,
             StatusCode::UNAUTHORIZED

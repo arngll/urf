@@ -13,8 +13,15 @@ use std::time::{Duration, Instant};
 
 pub use testkit::{ChildGuard, connect, free_ports, write_file};
 
+pub fn password_hash() -> usrv::identity::Params {
+    usrv::identity::Params::new(8, 1, 1, None).unwrap()
+}
+
 pub fn station(storage: &Path) -> String {
-    format!("station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\n", storage.display())
+    format!(
+        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n    password_hash {{\n        memory_kib 8\n        passes 1\n        lanes 1\n    }}\n}}\n",
+        storage.display()
+    )
 }
 
 pub fn write_config(dir: &Path, contents: &str) -> PathBuf {
@@ -152,6 +159,12 @@ pub fn add_sysop(data_dir: &Path, call: &str, password: &str) {
     std::fs::create_dir_all(data_dir).expect("the data directory");
     let store = usrv::identity::store::Handle::open(&data_dir.join("identity.db"))
         .expect("open the identity database");
-    usrv::identity::add_sysop(&store, &mut rand::thread_rng(), &operator, password)
-        .expect("write the row");
+    usrv::identity::add_sysop(
+        &store,
+        &mut rand::thread_rng(),
+        &password_hash(),
+        &operator,
+        password,
+    )
+    .expect("write the row");
 }

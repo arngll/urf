@@ -67,6 +67,18 @@ verifier are.  `roles` says what a callsign may do; `sysop` is a
 role, and the only one so far.  A callsign is granted it by a row,
 `("KZ2X", "sysop")`, which the mail admin's checkbox writes.
 
+Argon2id is slow on purpose, and how slow is its work factor: the
+memory it fills, the passes it makes over it, and the lanes it splits
+it into.  noded hashes a new password — the BBS's `PASSWORD`, the mail
+admin's user form, `--add-sysop` — at the factor `station.password_hash`
+names, or Argon2's own default (19456 KiB, 2 passes, 1 lane) when it
+names none.  The factor is written into the hash, so checking a
+password costs what hashing it did, in whichever program checks it;
+usrv and ttylinkd only check, and name no factor.  Tests hash at the
+least factor Argon2 allows (8 KiB, 1 pass, 1 lane), so a test waits on
+the event it names and not on seconds of hashing that a loaded machine
+stretches past its deadline (usrv-6so.189.23).
+
 There is no station sysop password.  A sysop is a user who proves
 themselves and holds the role; nothing about being one is a secret the
 station keeps, and no password appears in the configuration.  The

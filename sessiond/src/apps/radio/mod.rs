@@ -72,6 +72,7 @@ pub(crate) async fn handle_radio_session(machinery: session::mode::Machinery, an
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::{password_hash, who};
     use tokio::sync::mpsc;
 
     use crate::apps::session::mode::{MailHandles, Maker, Next};
@@ -111,7 +112,7 @@ mod tests {
         config.station.id = id("VK2DOT");
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         if let Some(password) = registered {
-            ts.identity.set_password(&crate::test_util::who("N7LEM"), password).await.unwrap();
+            ts.identity.set_password(&password_hash(), &who("N7LEM"), password).await.unwrap();
         }
         let (tx, mut rx) = mpsc::channel(4);
         let stored = tokio::spawn(async move {

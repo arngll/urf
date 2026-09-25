@@ -720,13 +720,11 @@ impl Commands for BbsCommands {
         state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         if let Self::SetPassword(password) = &self {
-            let operator = context
-                .bbs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .operator()
-                .clone();
-            context.identity.set_password(&operator, password).await.map_err(|e| {
+            let (operator, params) = {
+                let bbs = context.bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                (bbs.operator().clone(), bbs.password_hash().clone())
+            };
+            context.identity.set_password(&params, &operator, password).await.map_err(|e| {
                 Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() }
             })?;
         }

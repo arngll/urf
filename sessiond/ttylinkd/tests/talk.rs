@@ -35,8 +35,13 @@ fn a_caller_reaches_an_operator_at_the_keyboard() {
 
     let identity = dir.join("identity.db");
     let kz2x = station::Callsign::new("KZ2X").unwrap();
-    let credentials =
-        usrv::identity::Credentials::new(&mut rand::thread_rng(), &kz2x, "secret").unwrap();
+    let credentials = usrv::identity::Credentials::new(
+        &mut rand::thread_rng(),
+        &usrv::identity::Params::new(8, 1, 1, None).unwrap(),
+        &kz2x,
+        "secret",
+    )
+    .unwrap();
     usrv::identity::store::Handle::open(&identity)
         .unwrap()
         .update(&kz2x, move |record| record.set(credentials))

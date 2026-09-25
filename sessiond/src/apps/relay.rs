@@ -379,6 +379,7 @@ async fn send_line<S: AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::{password_hash, who};
 
     use crate::core::services::forward::ForwardCommand;
     use crate::mail::fbb::proposal::Disposition;
@@ -449,7 +450,7 @@ mod tests {
     async fn a_relay_that_checks_passwords_refuses_a_wrong_one_and_admits_the_right_one() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (ts, _stations) = crate::apps::test_helpers::spawn_station();
-        ts.identity.set_password(&crate::test_util::who("K1ABC"), "hunter2").await.unwrap();
+        ts.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let cancel = CancellationToken::new();
         let login = Login::Checked(ts.auth.clone());

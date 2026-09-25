@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::test_util::password_hash;
 use crate::test_util::who;
 use std::fmt::Write as _;
 use tower::ServiceExt;
@@ -97,7 +98,7 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
         (true, "; HttpOnly; SameSite=Strict; Secure; Path=/webmail"),
     ] {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
-        ts.identity.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        ts.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let router = routes(WebMailState {
             clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             node_id: crate::test_util::test_call(),

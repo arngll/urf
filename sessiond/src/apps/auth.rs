@@ -87,10 +87,11 @@ impl AuthService {
 
     pub(crate) async fn set_password(
         &self,
+        params: &identity::Params,
         operator: &station::Callsign,
         plain: &str,
     ) -> Result<(), identity::Error> {
-        self.identity.set_password(operator, plain).await
+        self.identity.set_password(params, operator, plain).await
     }
 
     pub(crate) fn ssh_keys(&self, operator: &station::Callsign) -> String {
@@ -147,6 +148,7 @@ impl AuthService {
 mod tests {
     use super::*;
     use crate::identity::{Local, store};
+    use crate::test_util::password_hash;
     use crate::types::station;
 
     fn who(text: &str) -> station::Callsign {
@@ -156,7 +158,7 @@ mod tests {
     async fn service() -> AuthService {
         let local = Local::new(store::Handle::in_memory());
         let auth = AuthService::new(Config::from(&station_named("N7LEM")), local);
-        auth.set_password(&who("N7LEM"), "s3cret").await.unwrap();
+        auth.set_password(&password_hash(), &who("N7LEM"), "s3cret").await.unwrap();
         auth.grant(&who("N7LEM"), Role::Sysop).unwrap();
         auth
     }
@@ -170,7 +172,7 @@ mod tests {
         );
         assert_eq!(auth.verify_password(&who("N7LEM"), "nope").await, Verified::Failed);
         assert!(auth.is_sysop(&who("N7LEM")));
-        auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        auth.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         assert_eq!(
             auth.verify_password(&who("K1ABC"), "hunter2").await,
             Verified::Authenticated { sysop: false }

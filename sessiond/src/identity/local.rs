@@ -11,7 +11,7 @@ use rand::rngs::StdRng;
 use rand::{CryptoRng, Rng, RngCore, SeedableRng};
 use tokio::time::Instant;
 
-use super::{Challenge, Error, Flags, Proven, Role, Token, Verified, store};
+use super::{Challenge, Error, Flags, Params, Proven, Role, Token, Verified, store};
 use crate::types::crypto::srp;
 use crate::types::station;
 
@@ -21,10 +21,14 @@ pub(crate) const CHALLENGE_TTL: Duration = Duration::from_secs(60);
 pub struct Argon2Hash(pub(crate) String);
 
 impl Argon2Hash {
-    pub(crate) fn of(rng: &mut (impl CryptoRng + RngCore), plain: &str) -> Result<Self, Error> {
+    pub(crate) fn of(
+        rng: &mut (impl CryptoRng + RngCore),
+        params: &Params,
+        plain: &str,
+    ) -> Result<Self, Error> {
         use argon2::{Argon2, PasswordHasher, password_hash::SaltString};
         let salt = SaltString::generate(rng);
-        Argon2::default()
+        Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params.clone())
             .hash_password(plain.as_bytes(), &salt)
             .map(|hash| Self(hash.to_string()))
             .map_err(Error::Hashing)
@@ -54,6 +58,7 @@ pub struct Credentials {
 impl Credentials {
     pub fn new(
         rng: &mut (impl CryptoRng + RngCore),
+        params: &Params,
         operator: &station::Callsign,
         password: &str,
     ) -> Result<Self, Error> {
@@ -61,7 +66,7 @@ impl Credentials {
             return Err(Error::EmptyPassword);
         }
         Ok(Self {
-            hash: Argon2Hash::of(rng, password)?,
+            hash: Argon2Hash::of(rng, params, password)?,
             srp: srp::register(rng, operator.as_bytes(), password.as_bytes()),
         })
     }
@@ -128,6 +133,7 @@ impl Local {
 
     pub(crate) async fn set_password(
         &self,
+        params: &Params,
         operator: &station::Callsign,
         password: &str,
     ) -> Result<(), Error> {
@@ -136,10 +142,12 @@ impl Local {
         }
         let password = password.to_string();
         let username = operator.clone();
+        let params = params.clone();
         let mut rng = StdRng::from_seed(self.rng().r#gen());
-        let credentials =
-            tokio::task::spawn_blocking(move || Credentials::new(&mut rng, &username, &password))
-                .await??;
+        let credentials = tokio::task::spawn_blocking(move || {
+            Credentials::new(&mut rng, &params, &username, &password)
+        })
+        .await??;
         Ok(self.store.update(operator, move |r| r.set(credentials))?)
     }
 
@@ -204,6 +212,8 @@ impl Local {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::add_sysop;
+    use crate::test_util::password_hash;
 
     fn local() -> Local {
         Local::with_rng(store::Handle::in_memory(), StdRng::seed_from_u64(1))
@@ -225,7 +235,7 @@ mod tests {
     #[tokio::test]
     async fn a_set_password_verifies_and_an_empty_one_clears_it() {
         let local = local();
-        local.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        local.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         assert!(local.has_password(&who("K1ABC")).unwrap());
         assert_eq!(
             local.verify(&who("K1ABC"), "hunter2").await.unwrap(),
@@ -238,7 +248,7 @@ mod tests {
         assert_eq!(local.verify(&who("K1ABC"), "hunter3").await.unwrap(), Verified::Failed);
         assert_eq!(local.verify(&who("K1ABC"), "").await.unwrap(), Verified::Failed);
         assert_eq!(local.flags(&who("K1ABC")).unwrap(), Flags::empty());
-        local.set_password(&who("K1ABC"), "").await.unwrap();
+        local.set_password(&password_hash(), &who("K1ABC"), "").await.unwrap();
         assert!(!local.has_password(&who("K1ABC")).unwrap());
         assert_eq!(local.verify(&who("K1ABC"), "hunter2").await.unwrap(), Verified::Failed);
         assert!(local.srp_challenge(&who("K1ABC")).unwrap().is_none());
@@ -247,7 +257,7 @@ mod tests {
     #[tokio::test]
     async fn a_callsign_with_the_sysop_role_is_one_and_a_disabled_account_is_told_so() {
         let local = local();
-        local.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        local.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         assert!(!local.is_sysop(&who("K1ABC")).unwrap());
         local.grant(&who("K1ABC"), Role::Sysop).unwrap();
         assert!(local.is_sysop(&who("K1ABC")).unwrap());
@@ -264,7 +274,7 @@ mod tests {
     #[tokio::test]
     async fn the_sysop_a_station_is_set_up_with_can_prove_it_at_the_node() {
         let store = store::Handle::in_memory();
-        crate::identity::add_sysop(&store, &mut StdRng::seed_from_u64(5), &who("kz2x"), "hunter2")
+        add_sysop(&store, &mut StdRng::seed_from_u64(5), &password_hash(), &who("kz2x"), "hunter2")
             .unwrap();
 
         let node = Local::new(store.clone());
@@ -283,7 +293,7 @@ mod tests {
             "PASSWORD at the node proves by SRP, so the row needs a verifier (usrv-pvl)"
         );
         assert!(matches!(
-            crate::identity::add_sysop(&store, &mut StdRng::seed_from_u64(5), &who("KZ2X"), ""),
+            add_sysop(&store, &mut StdRng::seed_from_u64(5), &password_hash(), &who("KZ2X"), ""),
             Err(Error::EmptyPassword)
         ));
     }
@@ -292,7 +302,7 @@ mod tests {
     async fn a_row_one_program_writes_is_the_row_another_reads() {
         let store = store::Handle::in_memory();
         let noded = Local::new(store.clone());
-        noded.set_password(&who("N7LEM"), "s3cret").await.unwrap();
+        noded.set_password(&password_hash(), &who("N7LEM"), "s3cret").await.unwrap();
         noded.grant(&who("N7LEM"), Role::Sysop).unwrap();
 
         let usrv = Local::new(store.clone());
@@ -307,7 +317,7 @@ mod tests {
     #[tokio::test]
     async fn srp_proves_a_user_and_refuses_a_wrong_proof() {
         let local = local();
-        local.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        local.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let challenge = local.srp_challenge(&who("K1ABC")).unwrap().unwrap();
         let client = srp::ClientSession::new(&mut StdRng::seed_from_u64(2), b"K1ABC", b"hunter2");
         let a_pub = client.public_ephemeral().to_vec();
@@ -331,7 +341,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_challenge_not_answered_within_its_ttl_is_forgotten() {
         let local = local();
-        local.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        local.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let challenge = local.srp_challenge(&who("K1ABC")).unwrap().unwrap();
         let client = srp::ClientSession::new(&mut StdRng::seed_from_u64(4), b"K1ABC", b"hunter2");
         let a_pub = client.public_ephemeral().to_vec();
@@ -341,9 +351,34 @@ mod tests {
         assert!(local.srp_prove(challenge.token, &a_pub, &m1).is_none());
     }
 
+    #[tokio::test]
+    async fn a_password_is_hashed_at_the_work_factor_it_is_given() {
+        let least = Params::new(8, 1, 1, None).unwrap();
+        let store = store::Handle::in_memory();
+        add_sysop(&store, &mut StdRng::seed_from_u64(5), &least, &who("KZ2X"), "s3cret").unwrap();
+        let local = Local::with_rng(store.clone(), StdRng::seed_from_u64(1));
+        local.set_password(&least, &who("K1ABC"), "hunter2").await.unwrap();
+
+        let factor = |call: &str| {
+            let hash = store.get(&who(call)).unwrap().unwrap().password_hash.unwrap();
+            hash.as_str().split('$').take(4).map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(factor("KZ2X"), ["", "argon2id", "v=19", "m=8,t=1,p=1"]);
+        assert_eq!(factor("K1ABC"), ["", "argon2id", "v=19", "m=8,t=1,p=1"]);
+        assert_eq!(
+            local.verify(&who("K1ABC"), "hunter2").await.unwrap(),
+            Verified::Authenticated { sysop: false }
+        );
+        assert_eq!(
+            local.verify(&who("KZ2X"), "s3cret").await.unwrap(),
+            Verified::Authenticated { sysop: true }
+        );
+    }
+
     #[test]
     fn an_argon2_hash_verifies_its_password_only() {
-        let hash = Argon2Hash::of(&mut StdRng::seed_from_u64(5), "hunter2").unwrap();
+        let hash =
+            Argon2Hash::of(&mut StdRng::seed_from_u64(5), &password_hash(), "hunter2").unwrap();
         assert!(hash.verifies("hunter2"));
         assert!(!hash.verifies("hunter3"));
         assert!(!hash.verifies(""));

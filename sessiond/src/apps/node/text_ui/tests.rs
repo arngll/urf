@@ -5,6 +5,7 @@ use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType
 use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
 use crate::apps::session::Proven;
 use crate::apps::session::mode::Next;
+use crate::test_util::password_hash;
 use crate::test_util::who;
 use async_trait::async_trait;
 
@@ -283,7 +284,7 @@ async fn a_station_with_no_credential_is_told_there_is_nothing_to_prove() {
 #[tokio::test]
 async fn a_proven_station_holding_the_role_becomes_sysop() {
     let (mut ui, auth) = make_ui_with_auth();
-    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+    auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
     auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).unwrap();
     let mut state = test_state();
 
@@ -298,7 +299,7 @@ async fn a_proven_station_holding_the_role_becomes_sysop() {
 #[tokio::test]
 async fn a_proven_station_without_the_role_is_no_sysop() {
     let (mut ui, auth) = make_ui_with_auth();
-    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+    auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
     let mut state = test_state();
 
     let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
@@ -312,7 +313,7 @@ async fn a_proven_station_without_the_role_is_no_sysop() {
 #[tokio::test]
 async fn a_wrong_password_proves_nothing() {
     let (mut ui, auth) = make_ui_with_auth();
-    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+    auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
     auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).unwrap();
     let mut state = test_state();
 
@@ -327,7 +328,7 @@ async fn a_wrong_password_proves_nothing() {
 #[tokio::test]
 async fn a_line_that_is_no_proof_at_all_proves_nothing() {
     let (mut ui, auth) = make_ui_with_auth();
-    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+    auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
     let mut state = test_state();
 
     ui.process_line("PASSWORD", &mut state).await;
@@ -689,7 +690,7 @@ async fn a_step_that_fails_ends_every_body_around_it() {
 #[tokio::test]
 async fn proving_a_callsign_authenticates_the_session() {
     let (mut ui, auth) = make_ui_with_auth();
-    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+    auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
     let mut state = test_state();
     assert!(
         !state.proven.authenticated(),
@@ -708,7 +709,7 @@ async fn proving_a_callsign_authenticates_the_session() {
 #[tokio::test]
 async fn a_failed_proof_authenticates_nothing() {
     let (mut ui, auth) = make_ui_with_auth();
-    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+    auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
     let mut state = test_state();
 
     let challenge = said(&ui.process_line("PASSWORD", &mut state).await);

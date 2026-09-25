@@ -170,6 +170,10 @@ impl Bbs {
         self.config.operator.as_ref()
     }
 
+    pub(crate) fn password_hash(&self) -> &crate::identity::Params {
+        &self.config.password_hash
+    }
+
     pub(crate) fn call(&self) -> &str {
         self.operator.as_str()
     }
@@ -681,6 +685,7 @@ pub(crate) enum SendResult {
 #[cfg(test)]
 pub(crate) mod tests_support {
     use super::*;
+    use crate::test_util::password_hash;
 
     pub(crate) struct TestBbs {
         pub(crate) bbs: Bbs,
@@ -724,6 +729,7 @@ pub(crate) mod tests_support {
             filters: crate::types::config::MailFilterConfig::default(),
             session_timeout: std::time::Duration::from_secs(300),
             sysop: crate::mail::sysop::Address::default(),
+            password_hash: password_hash(),
         }
     }
 

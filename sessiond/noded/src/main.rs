@@ -18,6 +18,8 @@
 
 use std::sync::Arc;
 
+use rand::thread_rng;
+
 use tokio_util::sync::CancellationToken;
 
 use usrv::apps::auth;
@@ -28,6 +30,7 @@ use usrv::config::summary::summary;
 use usrv::config::{Command, Invocation};
 use usrv::core::services::{chat, mail_timer};
 use usrv::core::transport::Unattached;
+use usrv::identity;
 use usrv::types::station;
 
 #[tokio::main]
@@ -613,8 +616,8 @@ fn add_sysop(
 ) -> anyhow::Result<()> {
     let path = usrv::store::db_path(sc, "identity.db")?;
     let password = ask_password(&format!("password for {operator}: "))?;
-    let store = usrv::identity::store::Handle::open(&path)?;
-    usrv::identity::add_sysop(&store, &mut rand::thread_rng(), operator, &password)?;
+    let store = identity::store::Handle::open(&path)?;
+    identity::add_sysop(&store, &mut thread_rng(), &sc.station.password_hash, operator, &password)?;
     eprintln!("{operator} holds the sysop role in {}", path.display());
     eprintln!("PASSWORD at the node prompt proves it.");
     Ok(())

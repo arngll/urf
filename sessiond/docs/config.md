@@ -147,6 +147,10 @@ Each binary refuses a section the other one reads.
 | `station.info` | string | `""` | What the `INFO` command shows (noded). |
 | `station.locator` | string | `""` | The Maidenhead locator (noded). |
 | `station.position` | latitude and longitude | none | Where the station is, in decimal degrees; what the APRS beacon reports (noded). |
+| `station.password_hash` | block | the three below | How hard a new password is to hash: the Argon2id work factor noded hashes passwords and `--add-sysop` with (noded).  A hash keeps the factor it was made with. |
+| `station.password_hash.memory_kib` | integer, 8 × `lanes` or more | `19456` | The memory each hash takes, in KiB. |
+| `station.password_hash.passes` | integer, 1 or more | `2` | The passes over that memory. |
+| `station.password_hash.lanes` | integer, 1 or more | `1` | The lanes the memory is split into. |
 
 ## `tnc` (both)
 

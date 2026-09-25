@@ -24,6 +24,10 @@ pub(crate) fn who(text: &str) -> station::Callsign {
     station::Callsign::of(text).unwrap()
 }
 
+pub(crate) fn password_hash() -> crate::identity::Params {
+    crate::identity::Params::new(8, 1, 1, None).unwrap()
+}
+
 /// Build a minimal [`station::Config`] with in-memory SQLite databases.
 ///
 /// SQLite stores use `:memory:` for speed and to avoid stray WAL

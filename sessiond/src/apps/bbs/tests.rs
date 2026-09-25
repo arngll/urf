@@ -9,7 +9,11 @@ use crate::types::{message, station};
 use super::*;
 
 fn make_bbs_config() -> BbsConfig {
-    BbsConfig { data_dir: std::path::PathBuf::from(":memory:"), ..Default::default() }
+    BbsConfig {
+        data_dir: std::path::PathBuf::from(":memory:"),
+        password_hash: crate::test_util::password_hash(),
+        ..Default::default()
+    }
 }
 
 fn who(text: &str) -> station::Callsign {

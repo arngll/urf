@@ -444,6 +444,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::{password_hash, who};
 
     fn reply(text: &str) -> Vec<Response> {
         vec![Response::Reply(text.to_owned())]
@@ -468,10 +469,7 @@ mod tests {
         assert_eq!(session.process_line("USER N7LEM"), reply("+OK User N7LEM accepted"));
         assert_eq!(
             session.process_line("PASS secret"),
-            vec![Response::FetchMailbox {
-                call: crate::test_util::who("N7LEM"),
-                password: "secret".into()
-            }]
+            vec![Response::FetchMailbox { call: who("N7LEM"), password: "secret".into() }]
         );
         assert_eq!(
             session.confirm_auth(Some(make_mailbox())),
@@ -492,16 +490,9 @@ mod tests {
         assert_eq!(session.process_line("USER n7lem"), reply("+OK User n7lem accepted"));
         assert_eq!(
             session.process_line("PASS mypassword"),
-            vec![Response::FetchMailbox {
-                call: crate::test_util::who("N7LEM"),
-                password: "mypassword".into()
-            }]
+            vec![Response::FetchMailbox { call: who("N7LEM"), password: "mypassword".into() }]
         );
-        assert_eq!(
-            *session.state(),
-            State::UserGiven(crate::test_util::who("N7LEM")),
-            "not proved yet"
-        );
+        assert_eq!(*session.state(), State::UserGiven(who("N7LEM")), "not proved yet");
 
         assert_eq!(session.confirm_auth(None), "-ERR Authentication failed");
         assert_eq!(*session.state(), State::Authorization);
@@ -512,7 +503,7 @@ mod tests {
             session.confirm_auth(Some(Vec::new())),
             "+OK Maildrop has 0 messages (0 octets)"
         );
-        assert_eq!(*session.state(), State::Transaction { call: crate::test_util::who("N7LEM") });
+        assert_eq!(*session.state(), State::Transaction { call: who("N7LEM") });
     }
 
     #[test]
@@ -652,7 +643,7 @@ mod tests {
     #[tokio::test]
     async fn the_transcript_of_a_login_a_deletion_and_a_quit_and_the_message_is_killed() {
         let (station, id) = a_station_with_one_message_for_k1abc();
-        station.identity.set_password(&crate::test_util::who("K1ABC"), "hunter2").await.unwrap();
+        station.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
         let server = handle_pop3_connection(near, &station.auth, &station.my_id, &station.messages);
         let client = async move {
@@ -677,7 +668,7 @@ mod tests {
     #[tokio::test]
     async fn a_deletion_is_forgotten_when_the_client_hangs_up_without_a_quit() {
         let (station, id) = a_station_with_one_message_for_k1abc();
-        station.identity.set_password(&crate::test_util::who("K1ABC"), "hunter2").await.unwrap();
+        station.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
         let server = handle_pop3_connection(near, &station.auth, &station.my_id, &station.messages);
         let client = async move {

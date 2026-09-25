@@ -214,7 +214,12 @@ static STATION_STANZA: Section = Section {
         owned(key("locator", Type::Value), Owner::Node),
         with("position", Type::Value, values(2)),
         key("storage", Type::Value),
+        owned(key("password_hash", Type::Block(&PASSWORD_HASH)), Owner::Node),
     ],
+};
+
+static PASSWORD_HASH: Section = Section {
+    keys: &[key("memory_kib", Type::Value), key("passes", Type::Value), key("lanes", Type::Value)],
 };
 
 static NETROM_STATION: Section = Section { keys: &[key("id", Type::Value)] };

@@ -337,11 +337,19 @@ pub struct StationConfig {
     /// The Maidenhead locator.
     pub locator: String,
     pub position: Option<Position>,
+    pub password_hash: crate::identity::Params,
 }
 
 impl StationConfig {
     pub(crate) fn new(id: station::Id) -> Self {
-        Self { id, ctext: None, info: String::new(), locator: String::new(), position: None }
+        Self {
+            id,
+            ctext: None,
+            info: String::new(),
+            locator: String::new(),
+            position: None,
+            password_hash: crate::identity::Params::DEFAULT,
+        }
     }
 }
 
