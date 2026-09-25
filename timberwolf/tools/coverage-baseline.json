@@ -49,7 +49,7 @@
     },
     "l2/src/il2p.rs": {
       "count": 346,
-      "covered": 333
+      "covered": 334
     },
     "l2/src/il2p/header.rs": {
       "count": 113,
@@ -105,7 +105,7 @@
     },
     "modem/src/channel/receive/frames.rs": {
       "count": 43,
-      "covered": 41
+      "covered": 43
     },
     "modem/src/channel/receive/mod.rs": {
       "count": 32,
@@ -124,8 +124,8 @@
       "covered": 77
     },
     "modem/src/fec/ldpc.rs": {
-      "count": 93,
-      "covered": 90
+      "count": 88,
+      "covered": 87
     },
     "modem/src/fec/ldpc/stream.rs": {
       "count": 90,
@@ -136,8 +136,8 @@
       "covered": 185
     },
     "modem/src/fec/turbo.rs": {
-      "count": 240,
-      "covered": 236
+      "count": 265,
+      "covered": 261
     },
     "modem/src/framing.rs": {
       "count": 87,
@@ -293,23 +293,23 @@
     },
     "testutil/src/bin/channel/impairment.rs": {
       "count": 81,
-      "covered": 0
+      "covered": 79
     },
     "testutil/src/bin/channel/main.rs": {
       "count": 21,
-      "covered": 0
+      "covered": 20
     },
     "testutil/src/bin/channel/matrix.rs": {
       "count": 100,
-      "covered": 0
+      "covered": 100
     },
     "testutil/src/bin/channel/measure.rs": {
       "count": 115,
-      "covered": 0
+      "covered": 113
     },
     "testutil/src/bin/channel/medium.rs": {
       "count": 28,
-      "covered": 0
+      "covered": 28
     },
     "testutil/src/bin/decode.rs": {
       "count": 95,
