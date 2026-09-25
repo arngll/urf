@@ -103,3 +103,12 @@ fn a_digit_is_zero_to_nine() {
     assert_eq!(Digit::try_from(9), Ok(Digit(9)));
     assert_eq!(Digit::try_from(0xA), Err(ParseError::BadNibble(0xA)));
 }
+
+/// Debug names the type round the address as it displays.
+#[test]
+fn debug_names_the_type_round_the_displayed_address() {
+    assert_eq!(
+        format!("{:?}", RoseAddress([0x20, 0x80, 0x93, 0x12, 0x14])),
+        "RoseAddress(2080-931214)"
+    );
+}

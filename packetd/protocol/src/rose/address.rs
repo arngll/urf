@@ -68,7 +68,7 @@ impl RoseAddress {
     pub(crate) fn from_nibbles(digits: [Digit; 10]) -> Self {
         let mut bytes = [0u8; 5];
         for (byte, pair) in bytes.iter_mut().zip(digits.chunks(2)) {
-            *byte = (pair[0].0 << 4) | pair[1].0;
+            *byte = pair[0].0 * 16 + pair[1].0;
         }
         Self(bytes)
     }
