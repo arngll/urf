@@ -249,6 +249,38 @@ fn a_reject_for_every_resend_is_a_reset_after_a_windowful_of_them() {
         PacketBody::ResetRequest { .. }
     ));
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
+
+    // What the rejects kept sending goes once more, from zero, when
+    // the reset is confirmed.
+    let again = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::ResetConfirmation,
+    });
+    assert_eq!(
+        again.transmit,
+        vec![
+            Packet {
+                lci: lci(1),
+                body: PacketBody::Data {
+                    ns: seq(0),
+                    nr: seq(0),
+                    q: false,
+                    more: false,
+                    data: Bytes::from_static(b"one")
+                }
+            },
+            Packet {
+                lci: lci(1),
+                body: PacketBody::Data {
+                    ns: seq(1),
+                    nr: seq(0),
+                    q: false,
+                    more: false,
+                    data: Bytes::from_static(b"two")
+                }
+            },
+        ]
+    );
 }
 
 #[test]
@@ -502,6 +534,56 @@ fn a_reset_sends_again_from_zero_what_was_not_acknowledged() {
     assert_eq!(a.state(), State::DataTransfer);
 }
 
+/// The far end's RESET REQUEST in Data Transfer is confirmed, and
+/// what was sent and not acknowledged goes again at once, from zero.
+#[test]
+fn the_far_ends_reset_sends_again_from_zero_what_was_not_acknowledged() {
+    let (mut a, _b) = connected_with(Params {
+        idle: Some(Duration::from_secs(60)),
+        ..Params::default()
+    });
+    let _ = a.send(Bytes::from_static(b"one"), false);
+    let _ = a.send(Bytes::from_static(b"two"), false);
+    let _ = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::Rr { nr: seq(1) },
+    });
+
+    let reset = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::ResetRequest {
+            cause: Cause::DteOriginated,
+            diagnostic: 0,
+        },
+    });
+    assert_eq!(
+        reset,
+        Effects {
+            transmit: vec![
+                Packet {
+                    lci: lci(1),
+                    body: PacketBody::ResetConfirmation
+                },
+                Packet {
+                    lci: lci(1),
+                    body: PacketBody::Data {
+                        ns: seq(0),
+                        nr: seq(0),
+                        q: false,
+                        more: false,
+                        data: Bytes::from_static(b"two")
+                    }
+                },
+            ],
+            timers: Timers {
+                timer: Some(TimerChange::Stop),
+                idle: Some(TimerChange::Start(Duration::from_secs(60)))
+            },
+            indications: vec![],
+        }
+    );
+    assert_eq!(a.state(), State::DataTransfer);
+}
 /// Our clear, or the far end's, drops what waits and what is out.
 #[test]
 fn a_clear_either_way_drops_what_waits_and_what_is_out() {

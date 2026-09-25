@@ -654,7 +654,6 @@ impl Call {
 
     /// The reset is confirmed either way: back to Data Transfer.
     fn reset_done(&mut self, out: &mut Effects) {
-        self.requeue();
         self.zero();
         self.state = State::DataTransfer;
         out.timers.timer = Some(TimerChange::Stop);
