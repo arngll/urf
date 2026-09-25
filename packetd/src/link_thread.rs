@@ -432,7 +432,7 @@ impl LinkThread {
             (Some(kill_timeout), Some(last)) if self.is_up() => Some(last + kill_timeout),
             _ => None,
         };
-        [self.timing.timers.next(), retry, kill]
+        [self.timing.timers.next_but(self.held()), retry, kill]
             .into_iter()
             .flatten()
             .min()
@@ -1475,15 +1475,19 @@ impl LinkThread {
         }
     }
 
-    fn fire_expired_timers(&mut self) {
-        // T1 is paused while carrier is detected: it stays due, and
-        // is pushed back by the pause when the channel clears.
-        let held: &[TimerId] = if self.timing.dcd.is_some() {
+    /// The timers that do not run out now.  T1 is paused while carrier
+    /// is detected: it stays due, and is pushed back by the pause when
+    /// the channel clears.
+    fn held(&self) -> &'static [TimerId] {
+        if self.timing.dcd.is_some() {
             &[TimerId::T1]
         } else {
             &[]
-        };
-        for timer_id in self.timing.timers.expired(self.timing.now, held) {
+        }
+    }
+
+    fn fire_expired_timers(&mut self) {
+        for timer_id in self.timing.timers.expired(self.timing.now, self.held()) {
             crate::metrics::record_timer_fire(&self.port_name, timer_id);
             debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,

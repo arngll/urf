@@ -510,6 +510,15 @@ fn dcd_active_suppresses_t1_firing() {
         lt.timing.timers.at(TimerId::T1).is_some(),
         "T1 should still be pending"
     );
+    // Held, T1 is no deadline: the link waits for the carrier to
+    // clear, not for a time that has passed (ukza-831.48).  The kill
+    // timer is all it waits for.
+    assert_eq!(
+        lt.deadline(),
+        lt.timing
+            .last_data
+            .map(|last| last + Duration::from_secs(600))
+    );
 }
 
 #[test]
@@ -588,7 +597,7 @@ fn dcd_duplicate_edges_ignored() {
 
     // DCD duration should be 1000ms (from first edge), not 990ms.
     assert_eq!(
-        lt.timing.timers.next(),
+        lt.timing.timers.next_but(&[]),
         Some(now + Duration::from_millis(1100))
     );
 }

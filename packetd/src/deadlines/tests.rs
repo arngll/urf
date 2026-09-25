@@ -14,7 +14,7 @@ fn a_timer_started_again_has_the_new_deadline_and_no_other() {
     deadlines.set(TimerId::T1, now + ms(300));
     assert_eq!(deadlines.len(), 1);
     assert_eq!(deadlines.at(TimerId::T1), Some(now + ms(300)));
-    assert_eq!(deadlines.next(), Some(now + ms(300)));
+    assert_eq!(deadlines.next_but(&[]), Some(now + ms(300)));
 
     assert_eq!(
         deadlines.expired(now + ms(150), &[]),
@@ -32,7 +32,7 @@ fn what_is_due_fires_earliest_first_and_the_rest_keep_running() {
     deadlines.set(TimerId::T3, now + ms(50));
     deadlines.set(TimerId::T1, now + ms(100));
     deadlines.set(TimerId::T2, now + ms(500));
-    assert_eq!(deadlines.next(), Some(now + ms(50)));
+    assert_eq!(deadlines.next_but(&[]), Some(now + ms(50)));
     assert_eq!(
         deadlines.expired(now + ms(100), &[]),
         vec![TimerId::T3, TimerId::T1],
@@ -98,5 +98,5 @@ fn canceling_and_clearing() {
     deadlines.cancel(TimerId::T1);
     deadlines.clear();
     assert!(deadlines.is_empty());
-    assert_eq!(deadlines.next(), None);
+    assert_eq!(deadlines.next_but(&[]), None);
 }

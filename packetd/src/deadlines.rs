@@ -64,9 +64,13 @@ impl Deadlines {
         self.0.iter().flatten().count()
     }
 
-    /// The earliest deadline, while any timer runs.
-    pub(crate) fn next(&self) -> Option<Instant> {
-        self.0.iter().flatten().min().copied()
+    /// The earliest deadline of a timer that runs and is not `held`.
+    pub(crate) fn next_but(&self, held: &[TimerId]) -> Option<Instant> {
+        TIMERS
+            .into_iter()
+            .filter(|id| !held.contains(id))
+            .filter_map(|id| self.at(id))
+            .min()
     }
 
     /// Push `id`'s deadline back by `by`, if it runs: a timer paused
