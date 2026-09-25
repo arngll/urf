@@ -1708,9 +1708,12 @@ with TLC: the window holds; a piece waits only when the window is
 full or the far end is busy; the state's timer runs exactly in the
 states that have one, and the hold-back exactly while an
 acknowledgment is owed; data goes only in Data Transfer; a closed
-call has no timer and nothing queued; and a goodbye waits only while
-a call is up, taking nothing further from the session, so what it
-waits on only shrinks and the CLEAR REQUEST is reached.
+call has no timer and nothing queued; a reset loses nothing the
+session wrote, where with the requeue taken out
+(`rose_call_unrequeued.cfg`) TLC finds a reset that does; and a
+goodbye waits only while a call is up, taking nothing further from
+the session, so what it waits on only shrinks and the CLEAR REQUEST
+is reached.
 
 ### Daemon Crate Design
 

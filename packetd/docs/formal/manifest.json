@@ -20,5 +20,6 @@
   "digipeat.cfg": {"spec":"digipeat","expect":"holds"},
   "netrom_circuit.cfg": {"spec":"netrom_circuit","expect":"holds"},
   "rose_call.cfg": {"spec":"rose_call","expect":"holds"},
+  "rose_call_unrequeued.cfg": {"spec":"rose_call","expect":"violates","invariant":"ResetLosesNothing"},
   "rose_transit.cfg": {"spec":"rose_transit","expect":"holds"}
 }

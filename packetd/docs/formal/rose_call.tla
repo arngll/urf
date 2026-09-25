@@ -16,9 +16,12 @@
 \* timer runs exactly in the states that have one, and the hold-back
 \* exactly while an acknowledgment is owed; data goes only in Data
 \* Transfer; a closed call has no timer and nothing queued; a reset
-\* leaves nothing unacknowledged; and what the session wrote before
-\* its goodbye is never added to, so the CLEAR REQUEST the goodbye
-\* waits on is reached.
+\* loses nothing the session wrote, sending again what was
+\* unacknowledged; and what the session wrote before its goodbye is
+\* never added to, so the CLEAR REQUEST the goodbye waits on is
+\* reached.  With Requeue FALSE a reset drops what was unacknowledged,
+\* as the code did before ukza-831.71, and rose_call_unrequeued.cfg
+\* shows ResetLosesNothing fails.
 \*
 \* The goodbye's own clear is an action of its own here, where the
 \* code sends it in the same step as the acknowledgment that empties
@@ -33,11 +36,13 @@ EXTENDS Integers, FiniteSets
 CONSTANTS
     Window,     \* frames unacknowledged at once, 1 to 7
     MaxEvents,  \* bound on total events
-    MaxRejects  \* REJs in a row with nothing acknowledged before a reset
+    MaxRejects, \* REJs in a row with nothing acknowledged before a reset
+    Requeue     \* whether a reset sends again what was unacknowledged
 
 ASSUME Window >= 1 /\ Window <= 7
 ASSUME MaxEvents >= 1
 ASSUME MaxRejects >= 1
+ASSUME Requeue \in BOOLEAN
 
 States == {"Ready", "AwaitingCallAccepted", "AwaitingClearConfirmation",
            "DataTransfer", "AwaitingResetConfirmation", "DeferredCallAcceptance"}
@@ -55,15 +60,20 @@ VARIABLES
     rejects,        \* REJ-driven resends in a row with nothing acknowledged since
     vr,             \* V(R): the next expected from the far end
     peer_vs,        \* the far end has sent 0..peer_vs-1
+    written,        \* pieces the session has written, a ghost
     events
 
 vars == <<state, vs, va, outbox, peer_busy, own_busy, ack_pending, timer,
-          rejects, goodbye, vr, peer_vs, events>>
+          rejects, goodbye, vr, peer_vs, written, events>>
 
 Hold == vs - va
 
 \* What the far end has yet to acknowledge, queued and sent alike.
 Owed == outbox + Hold
+
+\* What a reset puts back of `n` unacknowledged: all of it, or with
+\* Requeue FALSE none.
+Requeued(n) == IF Requeue THEN n ELSE 0
 
 Init ==
     /\ state \in {"AwaitingCallAccepted", "DataTransfer", "DeferredCallAcceptance"}
@@ -73,6 +83,7 @@ Init ==
     /\ goodbye = FALSE
     /\ rejects = 0
     /\ vr = 0 /\ peer_vs = 0
+    /\ written = 0
     /\ events = 0
 
 Tick == events' = events + 1 /\ events < MaxEvents
@@ -150,6 +161,7 @@ SessionSend ==
     /\ state \in {"AwaitingCallAccepted", "DataTransfer", "AwaitingResetConfirmation", "DeferredCallAcceptance"}
     /\ Tick
     /\ KickIn(state, peer_busy, outbox + 1, Hold)
+    /\ written' = written + 1
     /\ UNCHANGED <<state, va, peer_busy, own_busy, goodbye, vr, peer_vs>>
     /\ UNCHANGED rejects
 
@@ -230,7 +242,7 @@ BadNr ==
     /\ state = "DataTransfer"
     /\ Tick
     /\ state' = "AwaitingResetConfirmation"
-    /\ outbox' = outbox + Hold /\ vs' = va
+    /\ outbox' = outbox + Requeued(Hold) /\ vs' = va
     /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
     /\ timer' = TRUE
     /\ rejects' = 0
@@ -248,7 +260,7 @@ PeerRej ==
         LET r == IF nr > va THEN 0 ELSE rejects IN
         IF r >= MaxRejects
         THEN /\ state' = "AwaitingResetConfirmation"
-             /\ va' = nr /\ vs' = nr /\ outbox' = outbox + (vs - nr)
+             /\ va' = nr /\ vs' = nr /\ outbox' = outbox + Requeued(vs - nr)
              /\ rejects' = 0
              /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
              /\ timer' = TRUE
@@ -268,7 +280,7 @@ PeerRej ==
 PeerReset ==
     /\ state = "DataTransfer"
     /\ Tick
-    /\ LET queued == outbox + Hold IN
+    /\ LET queued == outbox + Requeued(Hold) IN
        LET n == IF queued < Window THEN queued ELSE Window IN
        /\ vs' = va + n
        /\ outbox' = queued - n
@@ -310,22 +322,23 @@ TimerExpired ==
     /\ UNCHANGED rejects
 
 Next ==
-    \/ Accept
-    \/ Clear
-    \/ Goodbye
-    \/ GoodbyeClears
     \/ SessionSend
-    \/ Room
-    \/ PeerAccept
-    \/ PeerClear
-    \/ PeerClearConfirm
-    \/ PeerAck
-    \/ PeerData
-    \/ PeerRej
-    \/ BadNr
-    \/ PeerReset
-    \/ PeerResetConfirm
-    \/ TimerExpired
+    \/ /\ \/ Accept
+          \/ Clear
+          \/ Goodbye
+          \/ GoodbyeClears
+          \/ Room
+          \/ PeerAccept
+          \/ PeerClear
+          \/ PeerClearConfirm
+          \/ PeerAck
+          \/ PeerData
+          \/ PeerRej
+          \/ BadNr
+          \/ PeerReset
+          \/ PeerResetConfirm
+          \/ TimerExpired
+       /\ UNCHANGED written
 
 Spec == Init /\ [][Next]_vars
 
@@ -340,6 +353,7 @@ TypeOK ==
     /\ ack_pending \in BOOLEAN /\ timer \in BOOLEAN
     /\ goodbye \in BOOLEAN
     /\ rejects \in 0..MaxRejects
+    /\ written \in Nat
 
 WindowHolds == Hold <= Window
 
@@ -371,6 +385,11 @@ GoodbyeOnlyWhileACallIsUp ==
 NothingIsTakenAfterAGoodbye ==
     [][goodbye => outbox' + (vs' - va') <= Owed]_vars
 
+\* A reset loses nothing: what the session wrote is acknowledged, out
+\* or queued, while the call is up.
+ResetLosesNothing ==
+    state \in {"DataTransfer", "AwaitingResetConfirmation"} => va + Owed = written
+
 SafetyInvariant ==
     /\ TypeOK
     /\ RejectsBounded
@@ -380,5 +399,6 @@ SafetyInvariant ==
     /\ QueueOnlyWhenBlocked
     /\ TimerFitsState
     /\ ClosedIsFinal
+    /\ ResetLosesNothing
 
 ====
