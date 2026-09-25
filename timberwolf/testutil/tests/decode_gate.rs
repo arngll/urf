@@ -144,3 +144,20 @@ fn review_without_evidence_does_not_allow_frame() {
     data["reviews"][0]["evidence"] = json!("");
     compare(data, 2, json!(["track/single: unknown frame ff"]));
 }
+
+#[test]
+#[ignore]
+fn well_formed_extra_is_an_improvement() {
+    let frame = "a666aaaab0a860968a6ca4b2b4e0a48a9882b24060ae92888a40406103f0602e5b4a6c21683e2f5d2234507d0d";
+    let mut data = input();
+    data["current"]["track"]["frames"]["single"] = json!(["01", frame]);
+    compare(data, 0, json!([]));
+}
+
+#[test]
+#[ignore]
+fn malformed_extra_header_blocks() {
+    let mut data = input();
+    data["current"]["track"]["frames"]["single"] = json!(["01", "ff"]);
+    compare(data, 2, json!(["track/single: malformed AX.25 frame ff"]));
+}
