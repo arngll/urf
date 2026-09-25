@@ -295,6 +295,7 @@ fn flags_for(lead: Option<std::time::Duration>, bit_rate: f64, whole_flags: usiz
 mod tests {
     mod dsss;
     mod ldpc;
+    mod legacy;
     mod oqpsk;
 
     use super::*;
