@@ -479,10 +479,14 @@ mod paired {
         Write(bool),
         /// The oldest packet in flight to that end arrives.
         Deliver(bool),
-        /// That end's timer runs out, if running.
+        /// That end's hold-back runs out, if running.  T1, T2 and T3 run
+        /// out only on a far end minutes silent, which a link that loses
+        /// nothing does not make.
         Expire(bool),
         /// That end's session has room, or has none.
         Room(bool, bool),
+        /// B's session takes a call it deferred.
+        Accept,
     }
 
     fn step() -> impl Strategy<Value = Step> {
@@ -491,16 +495,18 @@ mod paired {
             6 => any::<bool>().prop_map(Step::Deliver),
             1 => any::<bool>().prop_map(Step::Expire),
             1 => (any::<bool>(), any::<bool>()).prop_map(|(at_a, room)| Step::Room(at_a, room)),
+            1 => Just(Step::Accept),
         ]
     }
 
     /// One end: its call, whether its timer runs, what its session
-    /// wrote and what it was handed.
+    /// wrote, what it was handed, and how its call ended.
     struct End {
         call: Call,
         timing: bool,
         written: Vec<u32>,
         delivered: Vec<u32>,
+        closed: Option<Closed>,
     }
 
     impl End {
@@ -510,6 +516,7 @@ mod paired {
                 timing: false,
                 written: Vec::new(),
                 delivered: Vec::new(),
+                closed: None,
             }
         }
 
@@ -519,53 +526,66 @@ mod paired {
                 self.timing = matches!(change, TimerChange::Start(_));
             }
             for indication in effects.indications {
-                if let Indication::Data { data, .. } = indication {
-                    self.delivered
-                        .push(u32::from_be_bytes(data[..].try_into().expect("four bytes")));
+                match indication {
+                    Indication::Data { data, .. } => self
+                        .delivered
+                        .push(u32::from_be_bytes(data[..].try_into().expect("four bytes"))),
+                    Indication::Closed(why) => self.closed = Some(why),
+                    Indication::Connected => {}
                 }
             }
             effects.transmit
         }
     }
 
-    /// A and B on one call, each end's packets in flight to the other
-    /// in order, as the AX.25 link below them keeps them.
+    /// A placing a call to B, each end's packets in flight to the
+    /// other in order, as the AX.25 link below them keeps them.  B's
+    /// call exists once A's CALL REQUEST reaches it.
     struct Pair {
+        params: Params,
+        defer: bool,
         a: End,
-        b: End,
+        b: Option<End>,
         to_a: VecDeque<Packet>,
         to_b: VecDeque<Packet>,
         next: u32,
     }
 
     impl Pair {
-        fn new(window: u8) -> Self {
+        fn new(window: u8, defer: bool) -> Self {
             let params = Params {
                 window: Window::new(window).expect("one to seven"),
                 ..Params::default()
             };
-            let (a, b) = connected_with(params);
+            let (call, effects) = Call::request(lci(1), facilities(), params);
+            let mut a = End::new(call);
+            a.timing = true;
             Self {
-                a: End::new(a),
-                b: End::new(b),
+                params,
+                defer,
+                a,
+                b: None,
                 to_a: VecDeque::new(),
-                to_b: VecDeque::new(),
+                to_b: effects.transmit.into(),
                 next: 0,
             }
         }
 
-        /// Hand the end `at_a` names `act`, and put what it sends in
-        /// flight to the other.  A reliable link never gives either
-        /// end cause to reset or clear the call.
+        /// Hand the end `at_a` names `act`, if it exists, and put what
+        /// it sends in flight to the other.  A reliable link never
+        /// gives either end cause to reset or clear the call.
         fn act(
             &mut self,
             at_a: bool,
             act: impl FnOnce(&mut Call) -> Effects,
         ) -> Result<(), TestCaseError> {
             let (end, air) = if at_a {
-                (&mut self.a, &mut self.to_b)
+                (Some(&mut self.a), &mut self.to_b)
             } else {
-                (&mut self.b, &mut self.to_a)
+                (self.b.as_mut(), &mut self.to_a)
+            };
+            let Some(end) = end else {
+                return Ok(());
             };
             for packet in end.act(act) {
                 prop_assert!(
@@ -581,48 +601,88 @@ mod paired {
             Ok(())
         }
 
-        fn end(&mut self, at_a: bool) -> &mut End {
-            if at_a { &mut self.a } else { &mut self.b }
+        fn end(&mut self, at_a: bool) -> Option<&mut End> {
+            if at_a {
+                Some(&mut self.a)
+            } else {
+                self.b.as_mut()
+            }
+        }
+
+        /// The CALL REQUEST reaching B: its call, taken at once or
+        /// deferred.
+        fn answer(&mut self, request: &Packet) -> Result<(), TestCaseError> {
+            let PacketBody::CallRequest { facilities, .. } = &request.body else {
+                prop_assert!(
+                    false,
+                    "B's first packet is a CALL REQUEST: {:?}",
+                    request.body
+                );
+                return Ok(());
+            };
+            let (facilities, _) = Facilities::parse(facilities).expect("the facilities A sent");
+            let (call, effects) = Call::incoming(request.lci, facilities, self.params, self.defer);
+            self.b = Some(End::new(call));
+            self.act(false, |_| effects)
         }
 
         fn step(&mut self, step: &Step) -> Result<(), TestCaseError> {
             match *step {
                 Step::Write(at_a) => {
-                    let piece = Bytes::copy_from_slice(&self.next.to_be_bytes());
                     let n = self.next;
-                    self.end(at_a).written.push(n);
+                    let Some(end) = self.end(at_a) else {
+                        return Ok(());
+                    };
+                    end.written.push(n);
                     self.next += 1;
+                    let piece = Bytes::copy_from_slice(&n.to_be_bytes());
                     self.act(at_a, |c| c.send(piece, false))
                 }
                 Step::Deliver(to_a) => {
                     let air = if to_a { &mut self.to_a } else { &mut self.to_b };
                     match air.pop_front() {
+                        Some(packet) if !to_a && self.b.is_none() => self.answer(&packet),
                         Some(packet) => self.act(to_a, |c| c.on_packet(&packet)),
                         None => Ok(()),
                     }
                 }
                 Step::Expire(at_a) => {
-                    if std::mem::take(&mut self.end(at_a).timing) {
+                    let holding = self.end(at_a).is_some_and(|end| {
+                        end.call.state() == State::DataTransfer && std::mem::take(&mut end.timing)
+                    });
+                    if holding {
                         self.act(at_a, Call::timer_expired)
                     } else {
                         Ok(())
                     }
                 }
                 Step::Room(at_a, has_room) => self.act(at_a, |c| c.room(has_room)),
+                Step::Accept => self.act(false, Call::accept),
             }
         }
 
-        /// Pass everything in flight, and end the timers that hold
-        /// acknowledgments back, until nothing is left to do.
+        /// Pass everything in flight, B taking the call if it deferred
+        /// it, and end the timers that hold acknowledgments back,
+        /// until nothing is left to do.
         fn settle(&mut self) -> Result<(), TestCaseError> {
             for _ in 0..10_000 {
+                let b_timing = self
+                    .b
+                    .as_ref()
+                    .is_some_and(|b| b.timing && b.call.state() == State::DataTransfer);
+                let deferred = self
+                    .b
+                    .as_ref()
+                    .is_some_and(|b| b.call.state() == State::DeferredCallAcceptance);
                 let next = if !self.to_b.is_empty() {
                     Step::Deliver(false)
                 } else if !self.to_a.is_empty() {
                     Step::Deliver(true)
-                } else if self.a.timing {
+                } else if deferred {
+                    Step::Accept
+                } else if self.a.timing && self.a.call.state() == State::DataTransfer {
                     Step::Expire(true)
-                } else if self.b.timing {
+                } else if b_timing {
                     Step::Expire(false)
                 } else {
                     return Ok(());
@@ -631,35 +691,59 @@ mod paired {
             }
             panic!("the link never went quiet");
         }
+
+        /// What each end has been handed is what the other has written
+        /// so far, in order.
+        fn check(&self) -> Result<(), TestCaseError> {
+            let Some(b) = &self.b else {
+                return Ok(());
+            };
+            prop_assert_eq!(&b.delivered[..], &self.a.written[..b.delivered.len()]);
+            prop_assert_eq!(&self.a.delivered[..], &b.written[..self.a.delivered.len()]);
+            Ok(())
+        }
     }
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
 
-        /// Two ends of a call over a link that loses nothing, driven
-        /// through random schedules of writes, deliveries, timer
-        /// expiries and room: each end hands its session exactly what
-        /// the other wrote so far, in order, neither resets or clears
-        /// the call, and once both have room and the link is left to
-        /// run, everything written has arrived.
+        /// A calls B over a link that loses nothing, and random
+        /// schedules of writes, deliveries, timer expiries, room and
+        /// B's acceptance run while the call is set up and used: each
+        /// end hands its session exactly what the other wrote so far,
+        /// in order, and neither resets or clears the call.  Once both
+        /// have room and the link is left to run, everything written
+        /// has arrived; A's goodbye then clears the call at both ends.
         #[test]
-        fn two_ends_of_a_call_deliver_what_was_written_in_order(
+        fn a_call_set_up_used_and_cleared_delivers_what_was_written_in_order(
             steps in prop::collection::vec(step(), 0..120),
             window in 1u8..=7,
+            defer in any::<bool>(),
         ) {
-            let mut pair = Pair::new(window);
+            let mut pair = Pair::new(window, defer);
             for step in &steps {
                 pair.step(step)?;
-                prop_assert_eq!(&pair.b.delivered[..], &pair.a.written[..pair.b.delivered.len()]);
-                prop_assert_eq!(&pair.a.delivered[..], &pair.b.written[..pair.a.delivered.len()]);
+                pair.check()?;
             }
             pair.step(&Step::Room(true, true))?;
             pair.step(&Step::Room(false, true))?;
             pair.settle()?;
-            prop_assert_eq!(&pair.b.delivered, &pair.a.written);
-            prop_assert_eq!(&pair.a.delivered, &pair.b.written);
+            let b = pair.b.as_ref().expect("B answered");
+            prop_assert_eq!(&b.delivered, &pair.a.written);
+            prop_assert_eq!(&pair.a.delivered, &b.written);
             prop_assert_eq!(pair.a.call.state(), State::DataTransfer);
-            prop_assert_eq!(pair.b.call.state(), State::DataTransfer);
+            prop_assert_eq!(b.call.state(), State::DataTransfer);
+
+            let goodbye = pair.a.act(Call::goodbye);
+            pair.to_b.extend(goodbye);
+            pair.settle()?;
+            let b = pair.b.as_ref().expect("B answered");
+            prop_assert_eq!(pair.a.closed, Some(Closed::Local));
+            prop_assert_eq!(
+                b.closed,
+                Some(Closed::Peer { cause: Cause::DteOriginated, diagnostic: 0 })
+            );
+            prop_assert!(pair.a.call.is_closed() && b.call.is_closed());
         }
     }
 }
