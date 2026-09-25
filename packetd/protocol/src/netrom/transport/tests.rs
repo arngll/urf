@@ -389,7 +389,6 @@ fn a_nak_for_every_resend_is_answered_at_once_only_n2_times() {
 }
 
 #[test]
-#[ignore = "ukza-831.47"]
 fn a_choke_with_a_piece_queued_and_nothing_outstanding_runs_t1() {
     let mut c = connected(params());
     let _ = c.on_frame(t0(), &iack(0).with_flags(false, false, true), Bytes::new());
@@ -1313,7 +1312,7 @@ mod theorems {
                 prop_assert_eq!(c.unacked.vs().distance_from(c.unacked.va()), c.unacked.outstanding());
                 prop_assert!(c.outstanding() <= window);
                 prop_assert!(c.queued() == 0 || c.outstanding() == window || c.peer_choked());
-                prop_assert_eq!(c.t1_running, !c.unacked.is_empty());
+                prop_assert_eq!(c.t1_running, !c.unacked.is_empty() || (c.peer_choked() && c.queued() > 0));
                 prop_assert_eq!(c.reseq.vr().value(), delivered, "delivered in order, once");
                 prop_assert_eq!(c.reseq.read(), c.reseq.vr(), "every frame taken as it arrives");
                 for seq in c.reseq.kept() {

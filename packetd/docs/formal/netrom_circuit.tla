@@ -161,7 +161,7 @@ SessionSend ==
     /\ LET k == IF peer_choked THEN 0 ELSE Min(outbox + 1, Window - Hold)
        IN /\ vs' = vs + k
           /\ outbox' = outbox + 1 - k
-          /\ t1' = (Hold + k > 0)
+          /\ t1' = (Hold + k > 0 \/ (peer_choked /\ outbox + 1 - k > 0))
           /\ IF k > 0 THEN Piggyback ELSE UNCHANGED <<last_acked, t2>>
     /\ UNCHANGED <<state, va, peer_choked, choked, retries, naks, vr, reseq, peer_vs, misdelivered>>
 
@@ -187,7 +187,7 @@ PeerAck ==
            /\ peer_choked' = choke
            /\ vs' = vs + k
            /\ outbox' = outbox - k
-           /\ t1' = (hold1 + k > 0)
+           /\ t1' = (hold1 + k > 0 \/ (choke /\ outbox - k > 0))
     /\ UNCHANGED <<state, choked, vr, reseq, peer_vs, misdelivered>>
 
 \* t1_expired in Connected: give up at N2 with a disconnect request;
@@ -368,9 +368,10 @@ WindowHolds == Hold <= Window
 QueueOnlyWhenBlocked ==
     (state = "Connected" /\ outbox > 0) => (Hold = Window \/ peer_choked)
 
-\* T1 runs exactly while something is unacknowledged, or a request is out.
-T1RunsWithHold ==
-    /\ (state = "Connected" => (t1 <=> Hold > 0))
+\* T1 runs exactly while something is unacknowledged, or the far end's
+\* choke holds a piece back, or a request is out.
+T1RunsWhileWaiting ==
+    /\ (state = "Connected" => (t1 <=> (Hold > 0 \/ (peer_choked /\ outbox > 0))))
     /\ (state \in {"AwaitingAck", "AwaitingDisconnectAck"} => t1)
 
 \* What is kept is ahead of V(R), within the window, and was sent.
@@ -402,7 +403,7 @@ SafetyInvariant ==
     /\ TypeOK
     /\ WindowHolds
     /\ QueueOnlyWhenBlocked
-    /\ T1RunsWithHold
+    /\ T1RunsWhileWaiting
     /\ ReseqAhead
     /\ AckOwedIsTimed
     /\ NoMisdelivery

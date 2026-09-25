@@ -722,14 +722,24 @@ impl Circuit {
             }
             self.send_information(effects, remote, seq, &held);
         }
-        if was_idle && !self.unacked.is_empty() {
-            self.restart_t1(effects, self.rto());
-        }
+        self.time_sending(effects, was_idle);
         // The last acknowledgment the session's goodbye was waiting on.
         if matches!(self.state, State::Connected { goodbye: true, .. })
             && self.owed_to_the_far_end() == 0
         {
             self.ask_to_disconnect(effects, remote);
+        }
+    }
+
+    /// T1 after sending: started afresh when a window that was idle
+    /// has frames out again, and running while the far end's choke
+    /// holds pieces back with nothing out.  In that case T1 is still
+    /// what stops waiting on a choke whose withdrawal was lost, as
+    /// LinBPQ runs its session timer while choked with data queued.
+    fn time_sending(&mut self, effects: &mut Effects, was_idle: bool) {
+        let choked_with_a_queue = self.peer_choked && !self.outbox.is_empty();
+        if (was_idle && !self.unacked.is_empty()) || (choked_with_a_queue && !self.t1_running) {
+            self.restart_t1(effects, self.rto());
         }
     }
 
