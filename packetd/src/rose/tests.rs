@@ -113,17 +113,140 @@ fn a_refusal_says_the_call_failed_at_this_node() {
 }
 
 const HERE: &str = "2043651001";
+/// VK2DOT's address: a neighbor's in the thread tests, beyond R in the
+/// switching tests.
 const THERE: &str = "2043651002";
 const HEARD_WITHIN: Duration = Duration::from_secs(5);
 
+fn address(digits: &str) -> RoseAddress {
+    RoseAddress::parse_str(digits).expect("an address")
+}
+
+fn lci(n: u16) -> Lci {
+    Lci::try_from(n).expect("a channel")
+}
+
+/// This node's callsign.
+fn node() -> station::Id {
+    station::Id::try_from("NJ7P-3").expect("a station")
+}
+
+/// Where this node's refusals say the call failed.
+fn here() -> Failed {
+    Failed {
+        call: node(),
+        address: address(HERE),
+    }
+}
+
+fn clear_request(cause: Cause) -> PacketBody {
+    PacketBody::ClearRequest {
+        cause,
+        diagnostic: 0,
+        facilities: bytes::Bytes::new(),
+    }
+}
+
+/// A neighbor this node has a link with: where it is, and the far end
+/// of that link, which reads what the ROSE thread sends it.
+struct Neighbor {
+    via: super::Via<crate::port::Id>,
+    link: crate::session::Attachment,
+}
+
+impl Neighbor {
+    /// `call` on port 1, and the thread's end of its link, which goes
+    /// with the first frame off it.
+    fn new(call: &str) -> (Self, crate::session::Session) {
+        let via = super::Via {
+            id: station::Id::try_from(call).expect("a station"),
+            port: crate::port::Id::num(1),
+        };
+        let (link, session) = crate::session::attach();
+        (Self { via, link }, session)
+    }
+
+    /// `call`'s link, adopted by `rose` with its first frame, a
+    /// RESTART REQUEST, whose confirmation is read off.
+    fn linked(rose: &mut super::Rose, call: &str) -> Self {
+        let (neighbor, session) = Self::new(call);
+        rose.on_tapped(neighbor.tapped(Some(session), &restart_request()));
+        assert_eq!(neighbor.heard(), vec![restart_confirmation()]);
+        neighbor
+    }
+
+    /// `packet` off this neighbor's link, with the link itself the
+    /// first time.
+    fn tapped(
+        &self,
+        session: Option<crate::session::Session>,
+        packet: &Packet,
+    ) -> crate::switch::Tapped {
+        crate::switch::Tapped {
+            key: (self.via.id, node()),
+            port: self.via.port,
+            data: packet.encode().into(),
+            session,
+        }
+    }
+
+    /// The neighbor sends `rose` `packet`.
+    fn sends(&self, rose: &mut super::Rose, packet: &Packet) {
+        rose.on_tapped(self.tapped(None, packet));
+    }
+
+    /// What the ROSE thread has sent this neighbor since last asked.
+    fn heard(&self) -> Vec<Packet> {
+        self.link
+            .requests()
+            .try_iter()
+            .map(|request| {
+                let crate::session::Request::Data { data, .. } = request else {
+                    panic!("ROSE asked for {request:?}");
+                };
+                Packet::parse(&data).expect("ROSE's own packet")
+            })
+            .collect()
+    }
+
+    /// The next packet a running ROSE thread sends this neighbor.
+    fn next_heard(&self) -> Packet {
+        match self.link.requests().recv_timeout(HEARD_WITHIN) {
+            Ok(crate::session::Request::Data { data, .. }) => {
+                Packet::parse(&data).expect("a ROSE packet")
+            }
+            other => panic!("expected a packet for {}, got {other:?}", self.via.id),
+        }
+    }
+}
+
+/// A neighbor's RESTART REQUEST on its link.
+fn restart_request() -> Packet {
+    Packet {
+        lci: Lci::ZERO,
+        body: PacketBody::RestartRequest {
+            cause: Cause::DteOriginated,
+            diagnostic: 0,
+        },
+    }
+}
+
+fn restart_confirmation() -> Packet {
+    Packet {
+        lci: Lci::ZERO,
+        body: PacketBody::RestartConfirmation,
+    }
+}
+
+// --- a running thread with one neighbor ---
+
 /// A ROSE thread at [`HERE`], VK2DOT at [`THERE`] its neighbor: the
-/// thread, where VK2DOT's link sends it ROSE, and VK2DOT's end of
-/// that link.
+/// thread, where VK2DOT's link sends it ROSE, and VK2DOT.
 struct Neighbored {
     rose: super::Handle,
     thread: std::thread::JoinHandle<()>,
     tap: crossbeam_channel::Sender<crate::switch::Tapped>,
-    link: crate::session::Attachment,
+    vk2dot: Neighbor,
 }
 
 impl Neighbored {
@@ -138,28 +261,15 @@ impl Neighbored {
             std::num::NonZeroUsize::new(4).unwrap(),
         );
         let (rose, thread) = super::start(setup).expect("the ROSE thread");
-        let (link, link_session) = crate::session::attach();
+        let (vk2dot, link_session) = Neighbor::new("VK2DOT");
         let neighbored = Self {
             rose,
             thread,
             tap,
-            link,
+            vk2dot,
         };
-        neighbored.tapped(
-            Some(link_session),
-            Lci::ZERO,
-            PacketBody::RestartRequest {
-                cause: Cause::DteOriginated,
-                diagnostic: 0,
-            },
-        );
-        assert_eq!(
-            neighbored.heard(),
-            Packet {
-                lci: Lci::ZERO,
-                body: PacketBody::RestartConfirmation
-            }
-        );
+        neighbored.tapped(Some(link_session), &restart_request());
+        assert_eq!(neighbored.vk2dot.next_heard(), restart_confirmation());
         let party = |at: &str, call: &str| Party {
             address: address(at),
             call: station::Id::try_from(call).expect("a station"),
@@ -177,9 +287,9 @@ impl Neighbored {
             facilities: bytes::Bytes::from(facilities.encode()),
         });
         assert_eq!(
-            neighbored.heard(),
+            neighbored.vk2dot.next_heard(),
             Packet {
-                lci: channel_one(),
+                lci: lci(1),
                 body: PacketBody::CallAccepted
             }
         );
@@ -191,56 +301,23 @@ impl Neighbored {
 
     /// `body` on channel 1 off VK2DOT's link.
     fn vk2dot_sends(&self, body: PacketBody) {
-        self.tapped(None, channel_one(), body);
+        self.tapped(None, &Packet { lci: lci(1), body });
     }
 
-    /// `body` on `lci` off VK2DOT's link, with the link itself the
-    /// first time.
-    fn tapped(&self, session: Option<crate::session::Session>, lci: Lci, body: PacketBody) {
+    /// `packet` off VK2DOT's link to the running thread, with the link
+    /// itself the first time.
+    fn tapped(&self, session: Option<crate::session::Session>, packet: &Packet) {
         self.tap
-            .send(crate::switch::Tapped {
-                key: (
-                    station::Id::try_from("VK2DOT").expect("a station"),
-                    station::Id::try_from("NJ7P-3").expect("a station"),
-                ),
-                port: crate::port::Id::num(1),
-                data: bytes::Bytes::from(Packet { lci, body }.encode()),
-                session,
-            })
+            .send(self.vk2dot.tapped(session, packet))
             .expect("the ROSE thread is running");
     }
 
-    /// The next packet the thread sends VK2DOT.
-    fn heard(&self) -> Packet {
-        match self.link.requests().recv_timeout(HEARD_WITHIN) {
-            Ok(crate::session::Request::Data { data, .. }) => {
-                Packet::parse(&data).expect("a ROSE packet")
-            }
-            other => panic!("expected a packet for VK2DOT, got {other:?}"),
-        }
-    }
-
-    /// Stop the thread and wait for it to finish.
+    /// Stop the thread and wait for it to finish: VK2DOT's end of its
+    /// link.
     fn stop(self) -> crate::session::Attachment {
         self.rose.shutdown();
         self.thread.join().expect("the ROSE thread ends cleanly");
-        self.link
-    }
-}
-
-fn address(digits: &str) -> RoseAddress {
-    RoseAddress::parse_str(digits).expect("an address")
-}
-
-fn channel_one() -> Lci {
-    Lci::try_from(1).expect("a channel")
-}
-
-fn clear_request(cause: Cause) -> PacketBody {
-    PacketBody::ClearRequest {
-        cause,
-        diagnostic: 0,
-        facilities: bytes::Bytes::new(),
+        self.vk2dot.link
     }
 }
 
@@ -253,18 +330,18 @@ fn a_session_that_goes_clears_its_call_and_the_confirmation_ends_it() {
     let (neighbored, session) = Neighbored::call_taken();
     drop(session);
     assert_eq!(
-        neighbored.heard(),
+        neighbored.vk2dot.next_heard(),
         Packet {
-            lci: channel_one(),
+            lci: lci(1),
             body: clear_request(Cause::DteOriginated)
         }
     );
     neighbored.vk2dot_sends(PacketBody::ClearConfirmation);
     neighbored.vk2dot_sends(clear_request(Cause::DteOriginated));
     assert_eq!(
-        neighbored.heard(),
+        neighbored.vk2dot.next_heard(),
         Packet {
-            lci: channel_one(),
+            lci: lci(1),
             body: PacketBody::ClearConfirmation
         }
     );
@@ -288,7 +365,7 @@ fn shutdown_clears_a_call_and_tells_its_session() {
             pid: protocol::ax25::Pid::X25Plp,
             data: bytes::Bytes::from(
                 Packet {
-                    lci: channel_one(),
+                    lci: lci(1),
                     body: clear_request(Cause::DteOriginated)
                 }
                 .encode()
@@ -306,4 +383,164 @@ fn shutdown_clears_a_call_and_tells_its_session() {
             crate::session::Closed::EngineShutdown
         )))
     );
+}
+
+// --- switching between two neighbors, driven step by step ---
+
+/// A ROSE thread at `HERE` with neighbors L and R linked, `THERE`
+/// routed through R and then L.
+fn switching() -> (super::Rose, Neighbor, Neighbor) {
+    let (mut rose, _switch) = rose_at(HERE);
+    let l = Neighbor::linked(&mut rose, "N0L");
+    let r = Neighbor::linked(&mut rose, "N0R");
+    let all = protocol::rose::route::Mask::new(10).expect("a mask");
+    rose.routes.add(address(THERE), all, r.via);
+    rose.routes.add(address(THERE), all, l.via);
+    (rose, l, r)
+}
+
+/// A CALL REQUEST on `on` from `user` at `from` to VK2DOT at `THERE`.
+fn call_request(on: Lci, from: &str, user: &str) -> Packet {
+    let facilities = Facilities {
+        called: Party {
+            address: address(THERE),
+            call: station::Id::try_from("VK2DOT").expect("a station"),
+            digis: vec![],
+        },
+        calling: Party {
+            address: address(from),
+            call: station::Id::try_from(user).expect("a station"),
+            digis: vec![],
+        },
+        rand: None,
+        failed: None,
+    };
+    Packet {
+        lci: on,
+        body: PacketBody::CallRequest {
+            dest: address(THERE),
+            src: address(from),
+            facilities: facilities.encode().into(),
+        },
+    }
+}
+
+/// `packet` again on channel `on`, as a switched call's packets go.
+fn switched(packet: &Packet, on: Lci) -> Packet {
+    Packet {
+        lci: on,
+        body: packet.body.clone(),
+    }
+}
+
+/// A channel whose other side's link went is held until the neighbor
+/// confirms the CLEAR REQUEST this node sent it, as Linux holds the
+/// half route: a call switched onto it before then would be ended by
+/// that confirmation.
+#[test]
+fn a_channel_cleared_for_a_lost_link_is_not_reused_until_confirmed() {
+    let (mut rose, l, r) = switching();
+    let first = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &first);
+    assert_eq!(r.heard(), vec![switched(&first, lci(1))]);
+
+    rose.link_lost(l.via);
+    assert_eq!(
+        r.heard(),
+        vec![refused_here(lci(1), Cause::OutOfOrder, &here())]
+    );
+
+    let l = Neighbor::linked(&mut rose, "N0L");
+    let second = call_request(lci(7), "2080123456", "KE7XO");
+    l.sends(&mut rose, &second);
+    assert_eq!(r.heard(), vec![switched(&second, lci(2))]);
+
+    r.sends(
+        &mut rose,
+        &Packet {
+            lci: lci(1),
+            body: PacketBody::ClearConfirmation,
+        },
+    );
+    assert_eq!(l.heard(), vec![], "the confirmation ends nothing live");
+    let third = call_request(lci(6), "2080123456", "W1AW");
+    l.sends(&mut rose, &third);
+    assert_eq!(
+        r.heard(),
+        vec![switched(&third, lci(1))],
+        "the confirmed channel is free again"
+    );
+}
+
+/// A channel this node refused a call on is held until the neighbor
+/// confirms the refusal, as a channel cleared for a lost link is.
+#[test]
+fn a_channel_a_call_was_refused_on_is_not_reused_until_confirmed() {
+    let (mut rose, l, r) = switching();
+    r.sends(
+        &mut rose,
+        &Packet {
+            lci: lci(1),
+            body: PacketBody::CallRequest {
+                dest: address(THERE),
+                src: address("2080123456"),
+                facilities: bytes::Bytes::from_static(&[0x01]),
+            },
+        },
+    );
+    assert_eq!(
+        r.heard(),
+        vec![refused_here(lci(1), Cause::InvalidFacility, &here())]
+    );
+
+    let first = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &first);
+    assert_eq!(r.heard(), vec![switched(&first, lci(2))]);
+
+    r.sends(
+        &mut rose,
+        &Packet {
+            lci: lci(1),
+            body: PacketBody::ClearConfirmation,
+        },
+    );
+    assert_eq!(l.heard(), vec![]);
+    let second = call_request(lci(6), "2080123456", "KE7XO");
+    l.sends(&mut rose, &second);
+    assert_eq!(r.heard(), vec![switched(&second, lci(1))]);
+}
+
+/// A switched call whose clear is out when a link goes is not sent a
+/// second: the channel is held for the one out, and one confirmation
+/// frees it.
+#[test]
+fn a_clear_already_out_is_not_sent_again_when_the_link_goes() {
+    let (mut rose, l, r) = switching();
+    let first = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &first);
+    assert_eq!(r.heard(), vec![switched(&first, lci(1))]);
+    let clear = Packet {
+        lci: lci(7),
+        body: clear_request(Cause::DteOriginated),
+    };
+    l.sends(&mut rose, &clear);
+    assert_eq!(r.heard(), vec![switched(&clear, lci(1))]);
+
+    rose.link_lost(l.via);
+    assert_eq!(r.heard(), vec![], "a clear is out already");
+
+    let l = Neighbor::linked(&mut rose, "N0L");
+    let second = call_request(lci(7), "2080123456", "KE7XO");
+    l.sends(&mut rose, &second);
+    assert_eq!(r.heard(), vec![switched(&second, lci(2))]);
+    r.sends(
+        &mut rose,
+        &Packet {
+            lci: lci(1),
+            body: PacketBody::ClearConfirmation,
+        },
+    );
+    let third = call_request(lci(6), "2080123456", "W1AW");
+    l.sends(&mut rose, &third);
+    assert_eq!(r.heard(), vec![switched(&third, lci(1))]);
 }
