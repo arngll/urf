@@ -316,7 +316,10 @@ built in `protocol/src/strategy.rs`, beside every other codec's.
 more than one thread or task changes takes its locks and atomics from
 `crate::sync`, and a change to it runs `tools/loom.sh` before commit.
 The models that run are held to `tools/loom.json`: one deleted,
-renamed or failing blocks, and a new one is listed there.
+renamed or failing blocks, and a new one is listed there.  It and
+`sim.sh` block when `tools/test.sh` exits nonzero, and say so when it
+emits no report; `tools/loom-test.sh` and `tools/sim-test.sh` specify
+them and `verify-build.sh` runs them.
 
 `kani.sh` runs the Kani proof harnesses (`#[cfg(kani)] mod proofs`
 beside the code in `protocol/`): for every input within its bound,

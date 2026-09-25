@@ -7,7 +7,8 @@
 # tools/inventory.jq: one deleted, renamed or failing blocks, and so
 # does a new one until it is listed.  Emits JSON as tools/test.sh does,
 # with the comparison under `inventory`; exit 0 = every listed model
-# ran and held, exit 2 = blocked.
+# ran and held, exit 2 = blocked.  A tools/test.sh that exits
+# nonzero blocks, and one that emits no report says so under `error`.
 cd "$(dirname "$0")/.." || exit 1
 
 export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg ukza_loom"
@@ -19,12 +20,19 @@ names=$(cargo nextest list --workspace -E "$filter" --message-format json 2>/dev
           | select(.value["filter-match"].status == "matches")
           | "\($binary) \(.key)"]') || names='[]'
 
-tools/test.sh --workspace -E "$filter" |
-  jq -c -L tools --argjson names "$names" --slurpfile listed tools/loom.json '
+report=$(tools/test.sh --workspace -E "$filter")
+status=$?
+printf '%s' "$report" |
+  jq -sc -L tools --argjson names "$names" --argjson status "$status" \
+    --slurpfile listed tools/loom.json '
     include "inventory";
-    [.tests.failures[].name] as $failed
-    | .inventory = compare($listed[0];
-        [$names[] | (split(" ")[1]) as $path
-         | {name: ., ok: ($failed | any(endswith("$" + $path)) | not)}])
-    | .blocked = (.blocked or .inventory.blocked)
+    if length == 0 then
+      {error: "tools/test.sh exited \($status) with no report", blocked: true}
+    else .[0]
+      | [.tests.failures[].name] as $failed
+      | .inventory = compare($listed[0];
+          [$names[] | (split(" ")[1]) as $path
+           | {name: ., ok: ($failed | any(endswith("$" + $path)) | not)}])
+      | .blocked = (.blocked or .inventory.blocked or $status != 0)
+    end
     | ., if .blocked then "" | halt_error(2) else empty end'

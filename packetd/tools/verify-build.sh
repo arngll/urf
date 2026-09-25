@@ -54,7 +54,7 @@ gate() {
 }
 
 {
-  for gate in metrics-test coverage-test tla-test proptests-test inventory-test quality-test test-test metrics tla proptests; do
+  for gate in metrics-test coverage-test tla-test proptests-test inventory-test quality-test test-test sim-test loom-test metrics tla proptests; do
     gate "$gate" "tools/$gate.sh"
   done
   gate inline-tests tools/coverage.sh --inline-tests
@@ -104,6 +104,8 @@ gate() {
     inventory_spec: gate("inventory-test"),
     quality_spec: gate("quality-test"),
     test_spec: gate("test-test"),
+    sim_spec: gate("sim-test"),
+    loom_spec: gate("loom-test"),
     nextest: ([.[] | select(.reason == "nextest")] | first
               | if .status == 0 then {status} else . end)
   } | .tests.ignored = ([.tests.not_run[].ignored] | add // 0)
@@ -121,5 +123,7 @@ gate() {
                   or .proptests_spec.blocked != false
                   or .inventory_spec.blocked != false
                   or .quality_spec.blocked != false
-                  or .test_spec.blocked != false)
+                  or .test_spec.blocked != false
+                  or .sim_spec.blocked != false
+                  or .loom_spec.blocked != false)
     | ., if .blocked then "" | halt_error(2) else empty end'

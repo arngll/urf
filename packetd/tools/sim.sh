@@ -6,21 +6,30 @@
 # its seed, and SIM_FIRST=<seed> SIM_SEEDS=1 runs it alone; SIM_TRACE=1
 # shows each frame as it is sent and heard (with tools/test.sh, whose
 # report quotes the failing test's output).
+# A tools/test.sh that exits nonzero blocks, and one that emits no
+# report says so under `error`.
 # Emits JSON; exit 0 = every seed held, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
 export SIM_FIRST="${SIM_FIRST:-0}"
 export SIM_SEEDS="${SIM_SEEDS:-500}"
 
-tools/test.sh -p ukza -E 'test(=sim::tests::seeds)' --run-ignored all |
-  jq -c --argjson first "$SIM_FIRST" --argjson seeds "$SIM_SEEDS" '
-    {first: $first, seeds: $seeds,
-     errors: [.errors[]? | .message],
-     nextest: .nextest,
-     failure: ([.tests.failures[]?.stdout
-                | capture("seed (?<seed>[0-9]+): (?<why>[^\n]*)")?]
-               | first)}
-    + {ran: (.tests.passed + .tests.failed)}
-    | .blocked = ((.errors | length) > 0 or .ran != 1 or .failure != null
-                  or .nextest.status != 0)
+report=$(tools/test.sh -p ukza -E 'test(=sim::tests::seeds)' --run-ignored all)
+status=$?
+printf '%s' "$report" |
+  jq -sc --argjson first "$SIM_FIRST" --argjson seeds "$SIM_SEEDS" \
+    --argjson status "$status" '
+    if length == 0 then
+      {error: "tools/test.sh exited \($status) with no report", blocked: true}
+    else .[0]
+      | {first: $first, seeds: $seeds,
+         errors: [.errors[]? | .message],
+         nextest: .nextest,
+         failure: ([.tests.failures[]?.stdout
+                    | capture("seed (?<seed>[0-9]+): (?<why>[^\n]*)")?]
+                   | first)}
+      + {ran: (.tests.passed + .tests.failed)}
+      | .blocked = ((.errors | length) > 0 or .ran != 1 or .failure != null
+                    or .nextest.status != 0 or $status != 0)
+    end
     | ., if .blocked then "" | halt_error(2) else empty end'
