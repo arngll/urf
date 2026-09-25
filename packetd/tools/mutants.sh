@@ -1,0 +1,71 @@
+#!/bin/sh
+# mutants.sh — mutation testing of the protocol crate: how much of what
+# the code does would the tests notice changing.  Property tests draw
+# a fixed seed, so that caught means caught and not a lucky draw.
+#
+# With no arguments it is the gate for a change: only the lines the
+# working change touches are mutated, and a mutant the tests miss
+# blocks unless tools/mutants-allowed.json names it with the reason
+# it is let stand.
+#
+# `--run` mutates the whole crate (hours; run it detached) and blocks
+# when the share caught falls below tools/mutants-baseline.json or a
+# mutant missed is neither in the baseline's missed list nor allowed.
+# `--rebaseline` records a whole run as the baseline, in a commit of
+# its own.
+#
+# A mutant is named as cargo-mutants names it, less its line and
+# column, so that edits elsewhere in a file do not rename it.
+# Emits JSON; exit 0 = clean, exit 2 = blocked.
+cd "$(dirname "$0")/.." || exit 1
+
+export PROPTEST_RNG_SEED="${PROPTEST_RNG_SEED:-0}"
+baseline=tools/mutants-baseline.json
+allowed=tools/mutants-allowed.json
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+mode=${1:-change}
+case $mode in
+  change)
+    jj diff --no-pager --git -r @ >"$scratch/diff"
+    set -- --in-diff "$scratch/diff" ;;
+  --run|--rebaseline) set -- ;;
+  *) jq -nc '{blocked: true, error: "usage: tools/mutants.sh [--run | --rebaseline]"}'; exit 2 ;;
+esac
+
+cargo mutants -p protocol --jobs "${MUTANTS_JOBS:-8}" --output "$scratch" "$@" \
+  >"$scratch/log" 2>&1
+status=$?
+
+names() {
+  [ -f "$scratch/mutants.out/$1.txt" ] || { echo '[]'; return; }
+  sed -E 's/:[0-9]+:[0-9]+:/:/' "$scratch/mutants.out/$1.txt" | jq -R -s -c 'split("\n") | map(select(length > 0)) | sort'
+}
+caught=$(names caught)
+missed=$(names missed)
+timeout=$(names timeout)
+[ -f "$allowed" ] || echo '{}' >"$allowed"
+
+if [ "$mode" = --rebaseline ]; then
+  jq -n --argjson caught "$caught" --argjson missed "$missed" --argjson timeout "$timeout" '
+    {caught: ($caught | length), missed: $missed, timeout: ($timeout | length)}' >"$baseline"
+  jq -c '{rebaselined: true, caught, missed: (.missed | length)}' "$baseline"
+  exit 0
+fi
+
+jq -nc --arg mode "$mode" --argjson status "$status" \
+  --argjson caught "$caught" --argjson missed "$missed" --argjson timeout "$timeout" \
+  --slurpfile allowed "$allowed" --slurpfile base "$( [ -f "$baseline" ] && echo "$baseline" || echo /dev/null)" '
+  ($base[0] // {caught: 0, missed: []}) as $b
+  | ($caught | length) as $c | ($missed | length) as $m
+  | {mode: $mode, caught: $c, missed: $m, timeout: ($timeout | length),
+     unexplained: [$missed[] | select(. as $name | ($allowed[0] | has($name)) or
+                                      ($mode == "--run" and ($b.missed | index($name))) | not)]}
+  | .ratio = (if ($c + $m) > 0 then ($c * 1000 / ($c + $m) | round / 10) else null end)
+  | .baseline_ratio = (if ($b.caught + ($b.missed | length)) > 0
+                       then ($b.caught * 1000 / ($b.caught + ($b.missed | length)) | round / 10) else null end)
+  | .blocked = ((.unexplained | length) > 0
+                or ($mode == "--run" and .baseline_ratio != null and .ratio < .baseline_ratio)
+                or ($status != 0 and $status != 2 and $status != 3))
+  | ., if .blocked then "" | halt_error(2) else empty end'

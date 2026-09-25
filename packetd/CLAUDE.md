@@ -277,6 +277,7 @@ decision, rationale, target architecture, examples.
 | Loom models | `tools/loom.sh` |
 | Kani proofs | `tools/kani.sh` |
 | Fuzzing | `tools/fuzz.sh` (nightly; `FUZZ_RUNS` executions per target) |
+| Mutation testing | `tools/mutants.sh` (the change); `--run`, `--rebaseline` (the crate) |
 
 `verify-build.sh` does not run the `#[ignore]`d tests that stand a
 real LinBPQ up; it names them under `not_run`, so a clean report is
@@ -314,6 +315,12 @@ the public decoders of `protocol`) for a fixed number of executions
 from a fixed seed, starting from a copy of `fuzz/corpus/`.  A crash
 leaves its input in `fuzz/artifacts/`; it becomes a regression test
 before the fix, and a new decoder gets a target.
+
+`mutants.sh` with no arguments mutates the lines the working change
+touches in `protocol/`; a mutant the tests miss is a missing test, or
+an entry in `tools/mutants-allowed.json` with the reason it stands.
+`--run` mutates the whole crate (hours, detached) against
+`tools/mutants-baseline.json`.
 
 All emit compact JSON; exit 0 = clean, exit 2 = blocked.
 Each diagnostic: `{level, code, message, file, line, col, src, fix}`.
