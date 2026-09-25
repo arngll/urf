@@ -675,7 +675,8 @@ mod tests {
         assert!(
             actions
                 .iter()
-                .any(|a| matches!(a, Action::Error(msg) if msg.contains("file rejected")))
+                .any(|a| matches!(a, Action::Error(msg) if msg == "remote error: file rejected")),
+            "{actions:?}"
         );
     }
 
@@ -700,7 +701,8 @@ mod tests {
         assert!(
             rx_actions
                 .iter()
-                .any(|a| matches!(a, Action::Error(msg) if msg.contains("MD5 mismatch")))
+                .any(|a| matches!(a, Action::Error(msg) if msg == "MD5 mismatch: expected 0000000000000000000000000000dead, got 781e5e245d69b566979b86e28d23f2c7")),
+            "{rx_actions:?}"
         );
     }
 

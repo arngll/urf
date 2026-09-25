@@ -716,9 +716,11 @@ mod tests {
         let (tx, _rx) = mpsc::channel(16);
         let result =
             handle.user_login(station::Id::parse("N7LEM").unwrap(), "Test".to_string(), tx).await;
-        assert!(result.is_ok());
         let (user_id, welcome) = result.unwrap();
-        assert!(welcome.contains("Welcome"));
+        assert_eq!(
+            welcome,
+            "Welcome to chat\nHello N7LEM, welcome to W1AW chat\nType /H for help\nUsers:\n  N7LEM\n"
+        );
 
         cancel.cancel();
         // Ensure cleanup
@@ -980,8 +982,7 @@ mod tests {
         else {
             panic!("data should arrive at the far end");
         };
-        let text = String::from_utf8_lossy(&data);
-        assert!(text.contains("hello bridge"));
+        assert_eq!(&data[..], b"\x01D W1AW VK2DOT hello bridge\r");
 
         cancel.cancel();
         let disconnected = bridge.await.unwrap();
