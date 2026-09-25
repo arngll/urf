@@ -1033,6 +1033,15 @@ fn a_chat_link_without_a_remote_is_refused() {
 }
 
 #[test]
+#[ignore]
+fn a_chat_link_alias_is_a_netrom_alias() {
+    assert_eq!(
+        value_error("services { chat { link { remote \"VK2DOT\"; alias \"HUB-1\" } } }"),
+        "link.alias = \"HUB-1\": invalid character in alias: -"
+    );
+}
+
+#[test]
 fn an_address_that_cannot_be_parsed_is_reported() {
     let err = parse(
         r#"

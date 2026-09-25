@@ -1390,6 +1390,27 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn history_takes_a_number_of_minutes_and_five_without_one() {
+        let mut engine = Engine::new(test_config());
+        let (tx, _rx) = mpsc::channel(16);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+
+        assert_eq!(
+            engine.user_input(id, "/History many").unwrap(),
+            "*** HISTORY: minutes takes an integer, not \"many\"\n"
+        );
+        assert_eq!(
+            engine.user_input(id, "/History").unwrap(),
+            "History (last 5 min):\n*** W1AW (N7LEM) has joined the chat\n"
+        );
+        assert_eq!(
+            engine.user_input(id, "/History 4294967295").unwrap(),
+            "History (last 4294967295 min):\n*** W1AW (N7LEM) has joined the chat\n"
+        );
+    }
+
+    #[test]
     fn link_state_machine() {
         let engine = Engine::new(test_config_with_link());
         assert_eq!(engine.links.len(), 1);
