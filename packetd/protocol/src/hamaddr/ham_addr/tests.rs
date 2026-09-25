@@ -249,7 +249,7 @@ mod properties {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::strategy;
+    use crate::tests::strategy;
 
     /// A callsign as HAM-64 writes one: letters, digits, `/` and
     /// `-`, whose first chunk makes it a station's address.

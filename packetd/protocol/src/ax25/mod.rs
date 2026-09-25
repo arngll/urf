@@ -18,12 +18,12 @@ pub(crate) mod tx_window;
 pub(crate) mod xid;
 
 #[cfg(test)]
+mod connected_tests;
+#[cfg(test)]
 #[path = "paired/tests.rs"]
 mod paired;
 #[cfg(test)]
-mod properties;
-#[cfg(test)]
-mod proptest_connected;
+mod property_tests;
 
 pub use frame::{
     Addressed, CommandResponse, ControlField, Error, Final, Frame, Modulus, Path, Pid, Poll,

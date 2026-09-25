@@ -215,7 +215,10 @@ A test is a specification.  Write the answer down.
 * A module's tests live in a file of their own (`#[cfg(test)] mod
   tests;`, the body in `tests.rs` or `name_tests.rs`), never inline,
   so the coverage gate measures the code and not the tests beside it.
-  `tools/coverage.sh --inline-tests` blocks an inline one, and
+  A test-only module that is not a test module (a harness, a
+  simulation, shared strategies) is named the same way or sits under
+  a `tests/` directory.  `tools/coverage.sh --inline-tests` blocks an
+  inline one and one in a file of any other name, and
   `verify-build.sh` runs it.
 
 ### Quality gates
@@ -303,7 +306,8 @@ and per-file line, function and region coverage, least covered first.
 `--check` holds a whole-workspace run to `tools/coverage-baseline.json`;
 `verify-build.sh` runs its tests under `cargo llvm-cov` once and
 applies the same check.  `--inline-tests` names, as file:line, each
-`#[cfg(test)]` module with an inline body (`tools/coverage-inline.yml`).
+`#[cfg(test)]` module with an inline body, and each in a file
+cargo-llvm-cov measures (`tools/coverage-inline.yml`).
 
 `metrics.sh` and `coverage.sh --check` are the metrics and coverage
 gates in the table above.  `verify-build.sh` runs both, and their
@@ -312,7 +316,7 @@ specifications `tools/metrics-test.sh` and `tools/coverage-test.sh`.
 `proptests.sh` holds every codec to its properties.  A type that reads
 or writes bytes goes into `tools/proptests.json` with a round-trip and
 a never-panic property at `strategy::CASES`; its valid values are
-built in `protocol/src/strategy.rs`, beside every other codec's.
+built in `protocol/src/tests/strategy.rs`, beside every other codec's.
 
 `loom.sh` runs the loom models (`loom_models` modules) against
 `src/sync.rs`'s primitives built with `--cfg ukza_loom`.  State that
@@ -337,7 +341,7 @@ from a fixed seed, starting from a copy of `fuzz/corpus/`.  A crash
 leaves its input in `fuzz/artifacts/`; it becomes a regression test
 before the fix, and a new decoder gets a target.
 
-`sim.sh` runs the deterministic simulation (`src/sim.rs`,
+`sim.sh` runs the deterministic simulation (`src/sim_tests.rs`,
 [docs/design/simulation.md](docs/design/simulation.md)): two stations
 over seeded faulty air, their links stepped on one thread at virtual
 times, each seed checked for in-order, exactly-once delivery and for

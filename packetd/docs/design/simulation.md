@@ -75,9 +75,9 @@ drawn through the same injection the simulation seeds.
   non-blocking wait and `deadline` its next timer or probe; `run` is
   `begin`, then the wait, `Instant::now()` and `step`.  ROSE gets the
   same shape.
-- `src/sim/` (test only): a station is a switch, its ports as channels,
-  and the components the switch started; the channel between two
-  stations' ports takes a seed and draws each frame's fate from it
+- `src/sim_tests.rs` (test only): a station is a switch, its ports as
+  channels, and the components the switch started; the channel between
+  two stations' ports takes a seed and draws each frame's fate from it
   (lost, corrupted, duplicated, delayed by up to a bound, which
   reorders), and at seeded moments resets a port as a modem coming back
   does.  Sessions attach through `session::attach`, as the link-thread

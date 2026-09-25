@@ -22,3 +22,47 @@ rule:
           - kind: attribute_item
           - kind: line_comment
           - kind: block_comment
+---
+# A module under #[cfg(test)] in a file of its own that cargo-llvm-cov
+# measures: its file is neither tests.rs nor name_tests.rs, nor under a
+# tests/ directory, by its name or by a #[path] attribute.  A test file
+# may declare what modules it likes, since everything under it is
+# test code.
+id: measured-test-module
+language: Rust
+ignores:
+  - '**/tests.rs'
+  - '**/*_tests.rs'
+  - '**/*-tests.rs'
+  - '**/tests/**'
+  - '**/examples/**'
+  - '**/benches/**'
+utils:
+  decoration:
+    any:
+      - kind: attribute_item
+      - kind: line_comment
+      - kind: block_comment
+  path-attribute:
+    kind: attribute_item
+    regex: '^#\[path = '
+  test-path-attribute:
+    kind: attribute_item
+    regex: '^#\[path = "([^"]*/)?((tests|examples|benches)/[^"]*|tests\.rs|[0-9a-zA-Z_-]+[_-]tests\.rs)"\]$'
+rule:
+  kind: mod_item
+  not:
+    has:
+      field: body
+      kind: declaration_list
+  follows:
+    kind: attribute_item
+    regex: '^#\[cfg\(test\)\]$'
+    stopBy: {not: {matches: decoration}}
+  any:
+    - all:
+        - not: {has: {field: name, regex: '^(tests|[0-9a-zA-Z_]+_tests)$'}}
+        - not: {follows: {matches: path-attribute, stopBy: {not: {matches: decoration}}}}
+    - all:
+        - follows: {matches: path-attribute, stopBy: {not: {matches: decoration}}}
+        - not: {follows: {matches: test-path-attribute, stopBy: {not: {matches: decoration}}}}

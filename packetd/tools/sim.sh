@@ -1,6 +1,6 @@
 #!/bin/sh
 # sim.sh — the simulation gate: SIM_SEEDS seeds (default 500), from
-# SIM_FIRST (default 0), of the deterministic simulation in src/sim.rs,
+# SIM_FIRST (default 0), of the deterministic simulation in src/sim_tests.rs,
 # each a run of two stations over a faulty channel, checked for its
 # properties.  A seed runs the same way every time, so a failure names
 # its seed, and SIM_FIRST=<seed> SIM_SEEDS=1 runs it alone; SIM_TRACE=1
@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.." || exit 1
 export SIM_FIRST="${SIM_FIRST:-0}"
 export SIM_SEEDS="${SIM_SEEDS:-500}"
 
-report=$(tools/test.sh -p ukza -E 'test(=sim::tests::seeds)' --run-ignored all)
+report=$(tools/test.sh -p ukza -E 'test(=sim_tests::tests::seeds)' --run-ignored all)
 status=$?
 printf '%s' "$report" |
   jq -sc --argjson first "$SIM_FIRST" --argjson seeds "$SIM_SEEDS" \

@@ -6,7 +6,7 @@ use proptest::prelude::*;
 
 use super::beacon::{Beacon, MacCommand};
 use super::frame::FrameInfo;
-use crate::strategy;
+use crate::tests::strategy;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]

@@ -1446,7 +1446,7 @@ mod theorems {
 
 mod paired {
     use super::*;
-    use crate::strategy;
+    use crate::tests::strategy;
     use proptest::prelude::*;
 
     /// What the schedule does next; `true` names A, `false` B.

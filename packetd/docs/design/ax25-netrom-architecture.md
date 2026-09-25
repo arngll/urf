@@ -60,7 +60,7 @@ ukza/
 │       │   ├── tx_window.rs
 │       │   ├── xid.rs, compress.rs, segment.rs, timer.rs
 │       │   ├── digipeat.rs
-│       │   └── proptest_connected.rs
+│       │   └── connected_tests.rs
 │       ├── arngll/
 │       │   ├── mod.rs
 │       │   ├── frame.rs   # FrameInfo, Direction, FCF, NetworkId, frame types

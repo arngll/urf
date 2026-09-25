@@ -4,8 +4,6 @@
 //! (`docs/formal/ax25_connected.tla`).  Random event sequences exercise
 //! the state machine and check invariants after every transition.
 
-#![cfg(test)]
-
 use std::num::NonZeroU32;
 
 use bytes::Bytes;

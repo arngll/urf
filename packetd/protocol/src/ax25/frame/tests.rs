@@ -1618,7 +1618,7 @@ mod properties {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::strategy;
+    use crate::tests::strategy;
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]

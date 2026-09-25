@@ -14,7 +14,7 @@ trap 'rm -rf "$scratch"' EXIT
 
 ast-grep scan --rule tools/proptests-codecs.yml --json=stream protocol/src src \
     2>"$scratch/error" |
-  jq -s -c '[.[] | select(.file | test("(^|/)(tests|properties|strategy)\\.rs$|proptest_") | not)
+  jq -s -c '[.[] | select(.file | test("(^|/)(tests/|(tests|[0-9a-zA-Z_-]+[_-]tests)\\.rs$)") | not)
              | "\(.file)::\(.metaVariables.single.T.text)"] | unique' >"$scratch/codecs"
 
 if ! cargo nextest list --workspace --message-format json >"$scratch/list" 2>>"$scratch/error"; then
@@ -24,7 +24,7 @@ fi
 jq -c '[."rust-suites" | to_entries[] | .key as $binary
         | .value.testcases | keys[] | "\($binary) \(.)"]' "$scratch/list" >"$scratch/tests"
 
-cases=$(sed -En 's/^pub\(crate\) const CASES: u32 = ([0-9_]+);$/\1/p' protocol/src/strategy.rs | tr -d _)
+cases=$(sed -En 's/^pub\(crate\) const CASES: u32 = ([0-9_]+);$/\1/p' protocol/src/tests/strategy.rs | tr -d _)
 rg --no-heading -o -r '$1' --glob '*.rs' 'with_cases\(([^)]*)\)' protocol/src src |
   jq -R -s -c --argjson strategy "${cases:-0}" '
     split("\n") | map(select(length > 0) | capture("^(?<file>[^:]+):(?<value>.*)$")

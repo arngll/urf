@@ -10,7 +10,7 @@ use proptest::prelude::*;
 use super::compress::{CompressSession, DecompressResult};
 use super::frame::Pid;
 use super::segment::{Error, ReassembleResult, SegmentSession};
-use crate::strategy;
+use crate::tests::strategy;
 
 /// Data a session might send: random bytes, which do not compress,
 /// and runs of a short pattern, which do.

@@ -3,7 +3,7 @@
 use proptest::prelude::*;
 
 use super::*;
-use crate::strategy;
+use crate::tests::strategy;
 
 fn tries(n: u32) -> NonZeroU32 {
     NonZeroU32::new(n).unwrap()

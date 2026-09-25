@@ -10,7 +10,7 @@ use super::header::{
 };
 use super::inp3::{Rif, RttMessage};
 use super::routing::Nodes;
-use crate::strategy;
+use crate::tests::strategy;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]

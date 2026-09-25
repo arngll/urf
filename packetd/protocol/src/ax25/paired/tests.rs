@@ -20,8 +20,9 @@ use proptest::prelude::*;
 use super::frame::{CommandResponse, ControlField, Final, Frame, Pid, UnnumberedKind};
 use super::link::{Event, Link};
 use super::state::{Disconnected, Effects, Indication, LinkContext, NegotiatedParams, Version};
+use crate::station;
+use crate::tests::strategy;
 use crate::timers::TimerChange;
-use crate::{station, strategy};
 
 /// What a station speaks: its version and what it offers, and whether
 /// it knows XID at all.

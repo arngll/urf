@@ -9,6 +9,6 @@ pub mod frame;
 pub mod header;
 pub mod inp3;
 #[cfg(test)]
-mod properties;
+mod property_tests;
 pub mod routing;
 pub mod transport;

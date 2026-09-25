@@ -9,7 +9,7 @@ pub mod beacon;
 pub mod counter;
 pub mod frame;
 #[cfg(test)]
-mod properties;
+mod property_tests;
 pub mod relay;
 pub mod retry;
 pub mod security;

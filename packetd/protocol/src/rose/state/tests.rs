@@ -757,7 +757,7 @@ fn nothing_is_queued_on_a_call_clearing_or_gone() {
 
 mod paired {
     use super::*;
-    use crate::strategy;
+    use crate::tests::strategy;
     use proptest::prelude::*;
 
     /// What the schedule does next; `true` names A, `false` B.

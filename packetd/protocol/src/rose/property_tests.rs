@@ -7,7 +7,7 @@ use proptest::prelude::*;
 use super::address::RoseAddress;
 use super::facility::{Facilities, Failed};
 use super::packet::Packet;
-use crate::strategy;
+use crate::tests::strategy;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]

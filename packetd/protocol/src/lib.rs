@@ -27,8 +27,6 @@ pub mod ax25;
 pub mod netrom;
 pub mod rose;
 pub mod seq;
-#[cfg(test)]
-mod strategy;
 
 pub mod fcs;
 pub mod hamaddr;
@@ -98,4 +96,4 @@ pub fn classify(raw: &[u8]) -> Result<LinkFrame, ClassifyError> {
 }
 
 #[cfg(test)]
-mod classify_tests;
+mod tests;
