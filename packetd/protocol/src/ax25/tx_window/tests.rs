@@ -494,6 +494,27 @@ fn a_window_with_a_frame_waiting_is_not_untouched() {
     assert!(!tw.untouched());
 }
 
+/// Guarding a frame lifetime, a window is full once the frames
+/// outstanding, the window and those acknowledged reach the modulus.
+#[test]
+fn a_guarded_window_counts_what_was_acknowledged() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    tw.guard_lifetime();
+    for _ in 0..4 {
+        tw.send(
+            local(),
+            remote(),
+            seq(0),
+            Pid::NoLayer3,
+            Bytes::from_static(b"a"),
+        )
+        .unwrap();
+    }
+    tw.acknowledge_up_to(seq(1));
+    assert_eq!(tw.outstanding(), 3);
+    assert!(tw.is_full(), "3 + 4 + 1 reaches 8");
+}
+
 // =========================================================================
 // Property-based tests
 // =========================================================================
