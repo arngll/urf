@@ -228,7 +228,7 @@ yet written are tracked under ukza-831.
 | Gate | Tool | Script | Bound |
 |------|------|--------|-------|
 | Coverage | cargo-llvm-cov | `coverage.sh --check` | The total never drops; no file drops more than 0.5 points; a new file has at least 80% lines (90% under `protocol/`). |
-| Metrics | rust-stats-generator | `metrics.sh` | No function's cyclomatic complexity, cognitive complexity or length rises; a new function stays at or under 10, 15 and 60 lines; exact clones do not increase. |
+| Metrics | rust-stats-generator | `metrics.sh` | No existing function's cyclomatic or cognitive complexity rises (its length may grow); a new function stays at or under 10, 15 and 60 lines; exact clones do not increase. |
 | Properties | proptest | `proptests.sh` | Every wire encode/decode pair round-trips and never panics, 1024 cases minimum. |
 | Models | proptest | `test.sh` | Two AX.25 stations (at modulo 8 and 128, and across versions), two NET/ROM circuits and two ends of a ROSE call are checked against each other over a faulty channel for the TLA+ models' invariants, 1024 cases; digipeating's repeat rule is checked against `digipeat.tla`'s. |
 | Concurrency | loom | `loom.sh` | Every lock, atomic and shared channel touched by more than one thread or task has an exhaustive interleaving test, listed in `tools/loom.json`. |

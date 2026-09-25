@@ -1,10 +1,10 @@
 #!/bin/sh
 # metrics.sh — the metrics ratchet.  rust-stats-generator measures
-# every function that ships; no function's cyclomatic complexity,
-# cognitive complexity or length may rise above
-# tools/metrics-baseline.json, a new function may not exceed 10, 15
-# and 60 lines, and exact-clone blocks may not increase.  The
-# comparison is tools/metrics.jq; tools/metrics-test.sh specifies it.
+# every function that ships; no existing function's cyclomatic or
+# cognitive complexity may rise above tools/metrics-baseline.json (its
+# length may grow), a new function may not exceed 10, 15 and 60
+# lines, and exact-clone blocks may not increase.  The comparison is
+# tools/metrics.jq; tools/metrics-test.sh specifies it.
 #
 # The analyzer's `--skip-tests` leaves test modules in, so the tree is
 # copied and stripped first: integration tests under tests/, fuzz

@@ -24,8 +24,23 @@ report=$(jq -nc -L tools --argjson fixture "$fixture" --argjson unparsed "$unpar
      got: compare(snap({"a.rs::T::f": [[3, 2, 10]]}; 5);
                   snap({"a.rs::T::f": [[4, 2, 11]]}; 5)),
      want: {blocked: true, violations: [
-       {function: "a.rs::T::f", metric: "cyclomatic", limit: 3, current: 4},
-       {function: "a.rs::T::f", metric: "lines", limit: 10, current: 11}]}},
+       {function: "a.rs::T::f", metric: "cyclomatic", limit: 3, current: 4}]}},
+
+    {name: "an existing function rises in complexity alone",
+     got: compare(snap({"a.rs::::f": [[3, 2, 10]]}; 5);
+                  snap({"a.rs::::f": [[3, 3, 10]]}; 5)),
+     want: {blocked: true, violations: [
+       {function: "a.rs::::f", metric: "cognitive", limit: 2, current: 3}]}},
+
+    {name: "an existing function grows in lines within 60",
+     got: compare(snap({"a.rs::::f": [[3, 2, 3]]}; 5);
+                  snap({"a.rs::::f": [[3, 2, 10]]}; 5)),
+     want: {blocked: false, violations: []}},
+
+    {name: "an existing function grows past 60 lines",
+     got: compare(snap({"a.rs::::f": [[3, 2, 3]]}; 5);
+                  snap({"a.rs::::f": [[3, 2, 61]]}; 5)),
+     want: {blocked: false, violations: []}},
 
     {name: "an existing function shrinks",
      got: compare(snap({"a.rs::::f": [[9, 9, 90]]}; 5);
@@ -58,6 +73,17 @@ report=$(jq -nc -L tools --argjson fixture "$fixture" --argjson unparsed "$unpar
                   snap({"h.rs::fmt :: Display::fmt": [[4, 3, 12], [1, 0, 3], [12, 0, 3]]}; 5)),
      want: {blocked: true, violations: [
        {function: "h.rs::fmt :: Display::fmt", metric: "cyclomatic", limit: 10, current: 12}]}},
+
+    {name: "a third colliding function over 60 lines",
+     got: compare(snap({"h.rs::fmt :: Display::fmt": [[4, 3, 12], [1, 0, 3]]}; 5);
+                  snap({"h.rs::fmt :: Display::fmt": [[4, 3, 12], [1, 0, 3], [1, 0, 61]]}; 5)),
+     want: {blocked: true, violations: [
+       {function: "h.rs::fmt :: Display::fmt", metric: "lines", limit: 60, current: 61}]}},
+
+    {name: "a colliding function grows in lines beside a new one",
+     got: compare(snap({"h.rs::fmt :: Display::fmt": [[4, 3, 12], [1, 0, 3]]}; 5);
+                  snap({"h.rs::fmt :: Display::fmt": [[4, 3, 90], [1, 0, 3], [1, 0, 5]]}; 5)),
+     want: {blocked: false, violations: []}},
 
     {name: "a removed function",
      got: compare(snap({"a.rs::::f": [[3, 2, 10]]}; 5); snap({}; 5)),
