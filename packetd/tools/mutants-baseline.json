@@ -59,8 +59,6 @@
     "protocol/src/ax25/link.rs: replace match guard frame.command_response() == CommandResponse::Command with false in Connected::dispatch",
     "protocol/src/ax25/link.rs: replace match guard frame.command_response() == CommandResponse::Command with true in Connected::dispatch",
     "protocol/src/ax25/link.rs: replace match guard matches!(frame.command_response(), CommandResponse::Response) with true in XidSent::dispatch",
-    "protocol/src/ax25/segment.rs: replace > with >= in SegmentSession::cut",
-    "protocol/src/ax25/segment.rs: replace || with && in SegmentSession::cut",
     "protocol/src/ax25/state.rs: delete field indications from struct Effects expression in Connected::on_i_ns",
     "protocol/src/ax25/state.rs: delete field modulus from struct NegotiatedParams expression in no_negotiation",
     "protocol/src/ax25/state.rs: delete field round_trip from struct Effects expression in Connected::on_i_content",
