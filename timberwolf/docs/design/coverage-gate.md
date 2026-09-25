@@ -53,18 +53,20 @@ coverage target, LLVM_PROFILE_FILE points into it, and the report merges the
 debug test objects with the release helper objects. cargo-llvm-cov splits
 LLVM_COV_FLAGS on whitespace, so the repository path must not contain spaces.
 
-Gate scripts run the executable cargo reports for the build they just ran,
-read from --message-format=json-render-diagnostics, rather than a fixed path
-under target/. They honor CARGO_TARGET_DIR and never run a stale binary.
+Gate scripts, tools/channel.sh and tools/decode.sh, run the executable cargo
+reports for the build they just ran, read from
+--message-format=json-render-diagnostics, rather than a fixed path under
+target/. They honor CARGO_TARGET_DIR and never run a stale binary.
 
 tools/coverage-test.sh specifies this on a fixture workspace with a stale
-target/release/channel planted: a test runs the helper channel.sh just built,
-coverage reports the helper's source as 3/3 lines, the planted file is left
-untouched, no profile exists outside target/llvm-cov-target, workspace
-coverage reports both the root package and testutil, and a plain run
-after coverage runs a helper without __llvm_prf symbols and leaves no
-profile in the root. tools/verify-build.sh runs it and blocks when it does
-not hold.
+target/release/channel and target/release/decode planted: decode.sh passes
+with the fixed frame its fixture decoder prints, a test runs the helper
+channel.sh just built, coverage reports the helper's source as 3/3 lines,
+the planted channel is left untouched, no profile exists outside
+target/llvm-cov-target, workspace coverage reports the root package and
+testutil, and a plain run after coverage runs a helper without __llvm_prf
+symbols and leaves no profile in the root. tools/verify-build.sh runs it and
+blocks when it does not hold.
 
 A checkout that ran coverage before this change may hold an instrumented
 target/release/channel that cargo still considers fresh. Remove it once with

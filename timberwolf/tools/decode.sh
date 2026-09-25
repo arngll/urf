@@ -25,16 +25,20 @@ case "$mode" in
     *) blocked 'usage: decode.sh [--rebaseline | --phase-correction FACTOR]' ;;
 esac
 [ -f tools/decode-reference.json ] || blocked 'missing tools/decode-reference.json'
-if ! cargo build --release -q -p testutil --bin decode > "$decode_tmp/build.log" 2>&1; then
+if ! cargo build --release -q -p testutil --bin decode --message-format=json-render-diagnostics \
+    > "$decode_tmp/build.json" 2> "$decode_tmp/build.log"; then
     blocked "decoder build failed: $(cat "$decode_tmp/build.log")"
 fi
+decoder=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "decode") | .executable' \
+    "$decode_tmp/build.json")
+[ -n "$decoder" ] || blocked 'decoder build reported no executable'
 for track in 01 02 03 04 05 06 07; do
     file="testdata/audio/wa8lmf${track}.wav"
     [ -f "$file" ] || blocked "missing $file"
     if [ "$mode" = --phase-correction ]; then
-        target/release/decode "$file" --phase-correction "$2" > "$decode_tmp/frames.json" || blocked "decode failed: $file"
+        "$decoder" "$file" --phase-correction "$2" > "$decode_tmp/frames.json" || blocked "decode failed: $file"
     else
-        target/release/decode "$file" > "$decode_tmp/frames.json" || blocked "decode failed: $file"
+        "$decoder" "$file" > "$decode_tmp/frames.json" || blocked "decode failed: $file"
     fi
     digest=$(sha256sum "$file" | cut -d ' ' -f 1)
     jq -cn --arg track "wa8lmf$track" --arg sha256 "$digest" --slurpfile frames "$decode_tmp/frames.json" \

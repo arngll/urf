@@ -21,6 +21,8 @@ Frames absent from `tools/decode-reference.json` are improvements when
 their FCS and AX.25 parse succeed. The report lists them under `improvements`.
 The JSON report contains no wall-clock measurements. Missing inputs, failed
 builds and decoding errors block the gate with exit status 2.
+It runs the decoder executable cargo reports for the build it just ran, not a
+fixed path under target/; the coverage gate describes why.
 
 The reference contains raw frame bytes decoded by the installed stock
 Dire Wolf `atest`, with `-h -F 0 -0` and the recorded profile for each track.

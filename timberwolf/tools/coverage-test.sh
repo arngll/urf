@@ -1,13 +1,15 @@
 #!/bin/sh
 # coverage-test.sh — specification for the helper binaries the gates
-# build: a test runs the helper tools/channel.sh just built, coverage
-# reports the helper's source and every workspace package, and an
-# instrumented helper and its profiles stay under the coverage target.
-# It runs this repo's channel.sh, coverage.sh and test.sh on a fixture
-# workspace with a root package and a testutil package whose channel
-# helper a test runs through channel.sh, with a stale
-# target/release/channel planted first and a stub tools/metrics.sh
-# that names the executable sources.
+# build: a test runs the helper tools/channel.sh just built,
+# tools/decode.sh runs the decoder it just built, coverage reports the
+# helper's source and every workspace package, and an instrumented
+# helper and its profiles stay under the coverage target.
+# It runs this repo's channel.sh, decode.sh, coverage.sh and test.sh on
+# a fixture workspace with a root package and a testutil package whose
+# channel helper a test runs through channel.sh and whose decode helper
+# prints one fixed frame, with stale target/release/channel and
+# target/release/decode planted first and a stub tools/metrics.sh that
+# names the executable sources.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
@@ -16,8 +18,9 @@ fixture=$(mktemp -d) || exit 2
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 
 mkdir -p "$fixture/tools" "$fixture/src" "$fixture/testutil/src/bin" "$fixture/testutil/tests" \
-  "$fixture/target/release"
-cp tools/channel.sh tools/coverage.sh tools/coverage.jq tools/test.sh "$fixture/tools/"
+  "$fixture/target/release" "$fixture/testdata/audio"
+cp tools/channel.sh tools/decode.sh tools/decode.jq \
+  tools/coverage.sh tools/coverage.jq tools/test.sh "$fixture/tools/"
 cat >"$fixture/Cargo.toml" <<'EOF'
 [package]
 name = "fixture"
@@ -57,6 +60,22 @@ EOF
 printf '#!/bin/sh\necho %s\n' "'{\"stale\":true}'" >"$fixture/target/release/channel"
 chmod +x "$fixture/target/release/channel"
 cp "$fixture/target/release/channel" "$fixture/stale-channel"
+cat >"$fixture/testutil/src/bin/decode.rs" <<'EOF'
+fn main() {
+    println!("{{\"single\":[{{\"hex\":\"01\",\"well_formed\":true}}]}}");
+}
+EOF
+printf '#!/bin/sh\necho %s\n' "'{\"single\":[]}'" >"$fixture/target/release/decode"
+chmod +x "$fixture/target/release/decode"
+empty=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+for track in 01 02 03 04 05 06 07; do
+  : >"$fixture/testdata/audio/wa8lmf$track.wav"
+  jq -cn --arg track "wa8lmf$track" --arg sha256 "$empty" \
+    '{($track): {sha256: $sha256, frames: ["01"]}}' >>"$fixture/reference.jsonl"
+done
+jq -s 'add' "$fixture/reference.jsonl" >"$fixture/tools/decode-reference.json"
+jq 'map_values({sha256, counts: {single: 1}})' "$fixture/tools/decode-reference.json" \
+  >"$fixture/tools/decode-baseline.json"
 git -C "$fixture" init -q
 
 tests() {
@@ -66,6 +85,9 @@ tests() {
 
 plain=$(cd "$fixture" && CARGO_TARGET_DIR="$fixture/plain" tools/test.sh 2>/dev/null)
 plain=$(printf '%s' "$plain" | tests "$?")
+
+decode=$(cd "$fixture" && CARGO_TARGET_DIR="$fixture/plain" tools/decode.sh 2>/dev/null)
+decode=$(printf '%s' "$decode" | jq -c --argjson status "$?" '{status: $status, blocked, violations}')
 
 (cd "$fixture" && tools/coverage.sh -p testutil >"$fixture/coverage.json" 2>/dev/null)
 coverage=$(jq -c --argjson status "$?" '{status: $status,
@@ -92,7 +114,8 @@ root_profiles=$(cd "$fixture" && find . -maxdepth 1 -name '*.profraw' \
   | sed 's|^\./||' | sort | jq -Rsc 'split("\n") | map(select(length > 0))')
 symbols=$(nm "$fixture/target/release/channel" 2>/dev/null | grep -c __llvm_prf)
 
-report=$(jq -nc --argjson plain "$plain" --argjson coverage "$coverage" \
+report=$(jq -nc --argjson plain "$plain" --argjson decode "$decode" \
+  --argjson coverage "$coverage" \
   --argjson helpers "$helpers" --argjson planted "$planted" \
   --argjson profiles "$profiles" --argjson workspace "$workspace" \
   --argjson after "$after" \
@@ -101,6 +124,9 @@ report=$(jq -nc --argjson plain "$plain" --argjson coverage "$coverage" \
     {name: "a test runs the helper channel.sh just built",
      got: $plain,
      want: {status: 0, blocked: false, passed: 1, failed: 0}},
+    {name: "decode.sh runs the decoder it just built",
+     got: $decode,
+     want: {status: 0, blocked: false, violations: []}},
     {name: "coverage reports the helper source",
      got: $coverage,
      want: {status: 0, helper: {covered: 3, count: 3}}},
@@ -115,7 +141,8 @@ report=$(jq -nc --argjson plain "$plain" --argjson coverage "$coverage" \
      want: []},
     {name: "workspace coverage reports every package",
      got: $workspace,
-     want: {status: 0, files: ["src/lib.rs", "testutil/src/bin/channel.rs"]}},
+     want: {status: 0, files: ["src/lib.rs", "testutil/src/bin/channel.rs",
+                               "testutil/src/bin/decode.rs"]}},
     {name: "a test after coverage runs an uninstrumented helper and writes no profile",
      got: ($after + {root_profiles: $root_profiles, instrumented_symbols: $symbols}),
      want: {status: 0, blocked: false, passed: 1, failed: 0,
