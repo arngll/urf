@@ -91,6 +91,8 @@ pub(crate) fn crc16(data: &[u8]) -> u16 {
 
 #[cfg(test)]
 mod tests {
+    mod properties;
+
     use super::*;
 
     #[test]
