@@ -207,6 +207,30 @@ fn a_connect_request_goes_again_on_t1_with_backoff_and_is_given_up_at_n2() {
 }
 
 #[test]
+fn the_connect_requests_retries_are_forgotten_once_connected() {
+    let (mut c, _) = connecting(params());
+    let _ = c.t1_expired(t0());
+    let _ = c.t1_expired(t0());
+    let ack = hdr(LOCAL, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
+    let _ = c.on_frame(t0(), &ack, Bytes::from_static(&[4]));
+    let effects = c.send(t0(), Bytes::from_static(b"a"));
+    assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO)));
+    for after in [6, 12, 24] {
+        let effects = c.t1_expired(t0());
+        assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b"a"[..])]);
+        assert_eq!(
+            effects.timers.t1,
+            Some(TimerChange::Start(Duration::from_secs(after)))
+        );
+    }
+    let effects = c.t1_expired(t0());
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Closed(Closed::Timeout)]
+    );
+}
+
+#[test]
 fn giving_up_while_connecting_closes_without_a_word() {
     let (mut c, _) = connecting(params());
     let effects = c.disconnect();

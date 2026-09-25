@@ -109,18 +109,21 @@ Piggyback ==
 \* Connecting
 \* ================================================================
 
-\* on_frame ConnectAck in AwaitingAck: connected, and what the session
-\* wrote while connecting sent as the window takes it, on T1.
+\* on_frame ConnectAck in AwaitingAck: connected, the connect request's
+\* retries forgotten (as Linux nr_in.c and LinBPQ L4Code.c do), and
+\* what the session wrote while connecting sent as the window takes
+\* it, on T1.
 PeerConnectAck ==
     /\ state = "AwaitingAck"
     /\ Tick
     /\ state' = "Connected"
+    /\ retries' = 0
     /\ LET k == Min(outbox, Window)
        IN /\ vs' = vs + k
           /\ outbox' = outbox - k
           /\ t1' = (k > 0)
           /\ IF k > 0 THEN Piggyback ELSE UNCHANGED <<last_acked, t2>>
-    /\ UNCHANGED <<va, peer_choked, choked, retries, naks,
+    /\ UNCHANGED <<va, peer_choked, choked, naks,
                    vr, reseq, peer_vs, misdelivered>>
 
 \* on_frame ConnectAck with choke in AwaitingAck: refused.

@@ -556,6 +556,7 @@ impl Circuit {
                     self.close(&mut effects, Closed::Refused);
                     return effects;
                 }
+                self.retries = 0;
                 let window = ConnectAckInfo::parse(&info)
                     .ok()
                     .and_then(|ack| Window::new(ack.window))
