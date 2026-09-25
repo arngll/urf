@@ -2135,6 +2135,25 @@ fn an_inp3_block_may_be_empty_and_sets_its_rtt_retries() {
     );
 }
 
+#[test]
+#[ignore = "ukza-831.89"]
+fn a_refused_node_is_quoted_as_written_without_the_text_around_it() {
+    assert_eq!(
+        refusal(&config_with_ax25("netrom { enabled \"no\"; }")),
+        "invalid value \"enabled \"no\"\" for 'enabled' in node 'port \"vhf\" netrom': expected #true or #false"
+    );
+    assert_eq!(
+        refusal(&port_with(
+            "modulation \"AFSK1200\"\n    framing \"HDLC\"\n    arngll { security { counter-file \"c\"; key \"000102030405060708090a0b0c0d0e0f\"; } }"
+        )),
+        "invalid value \"key \"000102030405060708090a0b0c0d0e0f\"\" for 'key' in node 'port \"axip\" arngll security': a key names a peer= or an index=, and not both"
+    );
+    assert_eq!(
+        refusal(&MINIMAL_CONFIG.replace("framing \"HDLC\"\n}", "framing \"HDLC\" \"FX25\"; }")),
+        "invalid value \"framing \"HDLC\" \"FX25\"\" for 'framing' in node 'port \"vhf\"': one value: a port transmits one way, and hears every way its modem does"
+    );
+}
+
 mod properties {
     use proptest::prelude::*;
 
