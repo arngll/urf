@@ -29,8 +29,12 @@ scopes that the stock report does not distinguish. Its function inventory
 must match the analyzer's names and traversal order in each file before
 the records can be compared.
 
-Existing functions may not exceed their baseline cyclomatic complexity,
-cognitive complexity or length. New functions may have at most 10
+Existing functions may not exceed their baseline cyclomatic complexity or
+cognitive complexity. Their length is recorded but not limited: a function
+may grow in lines when growing makes sense, as when rustfmt breaks a struct
+literal onto one line per field after a field is added. The gate is for
+growth for its own sake, which complexity measures better than length
+(Dan's ruling, `usrv-6so.189.26`). New functions may have at most 10
 cyclomatic complexity, 15 cognitive complexity and 60 body lines.
 Length is the analyzer's `code_lines` field: this version counts the whole
 body, including blank lines and comments. The total number of exact clone
@@ -40,7 +44,7 @@ pending the decision in `usrv-6so.167`.
 An ordinary check never writes the baseline. `tools/metrics.sh --rebaseline`
 creates the initial snapshot, or, after a passing comparison, records
 improvements, removes deleted functions and includes new functions within
-their limits. It refuses metric increases even when explicitly rebaselining.
+their limits. It refuses complexity increases even when explicitly rebaselining.
 The baseline is replaced atomically and its diff must be reviewed and
 committed with the source change. Both modes emit JSON and exit 2 on a
 violation or a failed analysis.

@@ -15,22 +15,20 @@ def result($before; $after):
 def check($name; $actual; $expected):
   {name: $name, actual: $actual, expected: $expected} | .passed = (.actual == .expected);
 
-def existing_lines($base):
-  [check("existing code_lines within 60";
-     result($base | .functions[0].code_lines = 3; $base | .functions[0].code_lines = 10);
-     {blocked:false, metrics:[]}),
-   check("existing code_lines past 60";
-     result($base | .functions[0].code_lines = 3; $base | .functions[0].code_lines = 61);
-     {blocked:false, metrics:[]})];
-
 baseline as $base |
 [
   check("unchanged"; result($base; $base); {blocked:false, metrics:[]}),
   check("lower metrics"; result($base; $base | .functions[0].code_lines = 11);
     {blocked:false, metrics:[]}),
-  (["cyclomatic_complexity", "cognitive_complexity", "code_lines"][] as $metric |
+  (["cyclomatic_complexity", "cognitive_complexity"][] as $metric |
     check("existing " + $metric; result($base; $base | .functions[0][$metric] += 1);
       {blocked:true, metrics:[$metric]})),
+  check("existing code_lines within 60";
+    result($base | .functions[0].code_lines = 3; $base | .functions[0].code_lines = 10);
+    {blocked:false, metrics:[]}),
+  check("existing code_lines past 60";
+    result($base | .functions[0].code_lines = 3; $base | .functions[0].code_lines = 61);
+    {blocked:false, metrics:[]}),
   check("new at limits";
     result($base; $base | .functions += [.functions[0] | .name = "new" |
       .cyclomatic_complexity = 10 | .cognitive_complexity = 15 | .code_lines = 60]);

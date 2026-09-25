@@ -33,8 +33,10 @@ def compare($baseline; $current):
   [ $now.functions[] as $function |
     ($function | identity) as $id |
     $before[$id] as $old |
-    ($limits | keys[]) as $metric |
-    (if $old == null then $limits[$metric] else $old[$metric] end) as $limit |
+    (if $old == null then $limits
+     else $old | {cyclomatic_complexity, cognitive_complexity} end) as $bounds |
+    ($bounds | keys[]) as $metric |
+    $bounds[$metric] as $limit |
     select($function[$metric] > $limit) |
     {function: ($function | {root, file, containing_type, name}), metric: $metric,
      kind: (if $old == null then "new" else "existing" end),
