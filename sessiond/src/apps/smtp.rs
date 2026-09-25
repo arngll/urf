@@ -42,6 +42,7 @@ pub(crate) enum Response {
         to: Vec<message::Recipient>,
         subject: String,
         body: String,
+        attachments: Vec<crate::mail::Attachment>,
     },
     /// Close the connection.
     Close,
@@ -258,8 +259,9 @@ impl Session {
     ) -> Vec<Response> {
         if line.trim() == "." {
             // End of data — extract the message
-            let (subject, body) = parse_email_data(&lines);
-            vec![Response::StoreMessage { from, to, subject, body }]
+            let crate::mail::rfc822::Content { subject, body, attachments } =
+                crate::mail::rfc822::Content::parse(&lines.join("\r\n"));
+            vec![Response::StoreMessage { from, to, subject, body, attachments }]
         } else {
             // Accumulate line
             lines.push(crate::mail::wire::unstuffed(line).to_owned());
@@ -269,41 +271,9 @@ impl Session {
     }
 }
 
-/// Parse collected DATA lines into (subject, body).
-///
-/// Extracts `Subject:` from email headers. Body starts after the first
-/// blank line.
-fn parse_email_data(lines: &[String]) -> (String, String) {
-    let text = lines.join("\n");
-    let mut input = text.as_str();
-    let headers: Vec<&str> = repeat(
-        0..,
-        terminated(take_till::<_, _, ContextError>(1.., '\n'), alt(('\n'.void(), eof.void()))),
-    )
-    .parse_next(&mut input)
-    .unwrap_or_default();
-    let blank = opt::<_, _, ContextError, _>('\n').parse_next(&mut input).unwrap_or(None);
-    let subject = headers
-        .iter()
-        .find_map(|header| {
-            preceded(Caseless("Subject:"), rest::<_, ContextError>).parse(*header).ok()
-        })
-        .map(|subject| subject.trim().to_owned())
-        .unwrap_or_default();
-    if blank.is_none() && subject.is_empty() {
-        return (String::new(), text);
-    }
-    (subject, input.to_owned())
-}
-
 // --- Server wiring ---
 
 use std::borrow::Cow;
-use winnow::ascii::Caseless;
-use winnow::combinator::{alt, eof, opt, preceded, repeat, terminated};
-use winnow::error::ContextError;
-use winnow::prelude::*;
-use winnow::token::{rest, take_till};
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -411,7 +381,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                     let confirm_actions = self.session.confirm_auth(accepted.then_some(operator));
                     send_smtp_responses(&mut self.lines, &confirm_actions).await?;
                 }
-                Response::StoreMessage { from, to, subject, body } => {
+                Response::StoreMessage { from, to, subject, body, attachments } => {
                     log::debug!("SMTP: message from {from} to {to:?} subject={subject:?}");
                     let Some(fwd) = self.forward else {
                         self.lines.line("451 Forwarding not configured").await?;
@@ -431,7 +401,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                             bid: Some(bid),
                             subject: subject.clone(),
                             body: body.clone(),
-                            attachments: Vec::new(),
+                            attachments: attachments.clone(),
                         };
                         if let Err(e) = fwd.receive_message(delivery).await {
                             log::error!("SMTP: failed to forward message to {recipient}: {e}");
@@ -504,6 +474,7 @@ mod tests {
             to: vec!["N7LEM".into()],
             subject: "Clock".into(),
             body: "A message".into(),
+            attachments: Vec::new(),
         }])
         .await
         .unwrap();
@@ -660,6 +631,7 @@ mod tests {
                 to: vec!["VK2DOT".into()],
                 subject: "Test".into(),
                 body: "Body text".into(),
+                attachments: Vec::new(),
             }]
         );
     }
@@ -720,13 +692,13 @@ mod tests {
                 to: vec!["VK2DOT".into()],
                 subject: "Hello World".into(),
                 body: "This is the body\nSecond line".into(),
+                attachments: Vec::new(),
             }]
         );
         assert_eq!(*session.state(), State::Ready);
     }
 
     #[test]
-    #[ignore]
     fn a_mime_message_stores_its_text_part() {
         let mut session = authenticated();
         session.process_line("MAIL FROM:<sysop@bbs.local>");
@@ -757,6 +729,11 @@ mod tests {
                 to: vec!["VK2DOT".into()],
                 subject: "Report".into(),
                 body: "See the file.".into(),
+                attachments: vec![crate::mail::Attachment::new(
+                    "wx.txt".into(),
+                    "text/plain".into(),
+                    b"Sunny".to_vec(),
+                )],
             }]
         );
     }
@@ -796,6 +773,7 @@ mod tests {
                 to: vec!["DST".into()],
                 subject: "Dots".into(),
                 body: ".leading dot\nnormal line".into(),
+                attachments: Vec::new(),
             }]
         );
     }

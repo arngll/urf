@@ -6,6 +6,11 @@ use mail_builder::headers::address::Address;
 use mail_builder::headers::date::Date;
 use mail_builder::headers::message_id::MessageId;
 use mail_builder::headers::text::Text;
+use mail_parser::{MessageParser, MimeHeaders};
+use winnow::combinator::terminated;
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::take_while;
 
 use crate::types::message;
 use crate::types::station;
@@ -21,6 +26,49 @@ pub(crate) fn local_part(addr: &str) -> &str {
     let addr = addr.strip_prefix('<').unwrap_or(addr);
     let addr = addr.strip_suffix('>').unwrap_or(addr);
     addr.split_once('@').map_or(addr, |(local, _)| local).trim()
+}
+
+pub(crate) struct Content {
+    pub subject: String,
+    pub body: String,
+    pub attachments: Vec<crate::mail::Attachment>,
+}
+
+impl Content {
+    pub(crate) fn parse(raw: &str) -> Self {
+        let mut input = raw;
+        let field_name = take_while(1.., |c: char| c.is_ascii_graphic() && c != ':');
+        let header: Result<&str, ContextError> = terminated(field_name, ':').parse_next(&mut input);
+        if header.is_err() {
+            return Self::unparsed(raw);
+        }
+        MessageParser::default().parse(raw).map_or_else(|| Self::unparsed(raw), |m| Self::of(&m))
+    }
+
+    pub(crate) fn unparsed(raw: &str) -> Self {
+        Self { subject: String::new(), body: raw.replace("\r\n", "\n"), attachments: Vec::new() }
+    }
+
+    pub(crate) fn of(message: &mail_parser::Message<'_>) -> Self {
+        Self {
+            subject: message.subject().unwrap_or_default().to_string(),
+            body: message.body_text(0).map(|text| text.replace("\r\n", "\n")).unwrap_or_default(),
+            attachments: message
+                .attachments()
+                .filter_map(|part| {
+                    let name = part.attachment_name()?.to_string();
+                    let content_type = match part
+                        .content_type()
+                        .and_then(|ct| Some((ct.ctype(), ct.subtype()?)))
+                    {
+                        Some((kind, sub)) => format!("{kind}/{sub}"),
+                        None => mime_guess::from_path(&name).first_or_octet_stream().to_string(),
+                    };
+                    Some(crate::mail::Attachment::new(name, content_type, part.contents().to_vec()))
+                })
+                .collect(),
+        }
+    }
 }
 
 /// The operator an address names, when its local part is a callsign.
@@ -163,5 +211,14 @@ mod tests {
         let mut header = header();
         header.subject = "Übung".into();
         assert_eq!(headers(&header, &node()).lines().nth(2), Some("Subject: =?utf-8?B?w5xidW5n?="));
+    }
+
+    #[test]
+    fn a_message_without_headers_is_all_body() {
+        let content = Content::parse("Just text\r\nmore");
+        assert_eq!(
+            (content.subject.as_str(), content.body.as_str(), content.attachments.len()),
+            ("", "Just text\nmore", 0)
+        );
     }
 }

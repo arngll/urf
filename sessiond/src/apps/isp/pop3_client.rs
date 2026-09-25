@@ -6,7 +6,7 @@
 //! and executes the returned [`Action`] values (send commands, process
 //! received emails, close socket).
 
-use mail_parser::{Address, MessageParser, MimeHeaders};
+use mail_parser::{Address, MessageParser};
 
 /// POP3 client states.
 #[derive(Debug, PartialEq)]
@@ -45,13 +45,9 @@ pub(crate) struct ReceivedEmail {
 impl ReceivedEmail {
     fn parse(raw: &str) -> Self {
         let Some(message) = MessageParser::default().parse(raw) else {
-            return Self {
-                from: String::new(),
-                to: String::new(),
-                subject: String::new(),
-                body: raw.replace("\r\n", "\n"),
-                attachments: Vec::new(),
-            };
+            let crate::mail::rfc822::Content { subject, body, attachments } =
+                crate::mail::rfc822::Content::unparsed(raw);
+            return Self { from: String::new(), to: String::new(), subject, body, attachments };
         };
         let address = |address: Option<&Address>| {
             address
@@ -60,25 +56,14 @@ impl ReceivedEmail {
                 .unwrap_or_default()
                 .to_string()
         };
+        let crate::mail::rfc822::Content { subject, body, attachments } =
+            crate::mail::rfc822::Content::of(&message);
         Self {
             from: address(message.from()),
             to: address(message.to()),
-            subject: message.subject().unwrap_or_default().to_string(),
-            body: message.body_text(0).map(|text| text.replace("\r\n", "\n")).unwrap_or_default(),
-            attachments: message
-                .attachments()
-                .filter_map(|part| {
-                    let name = part.attachment_name()?.to_string();
-                    let content_type = match part
-                        .content_type()
-                        .and_then(|ct| Some((ct.ctype(), ct.subtype()?)))
-                    {
-                        Some((kind, sub)) => format!("{kind}/{sub}"),
-                        None => mime_guess::from_path(&name).first_or_octet_stream().to_string(),
-                    };
-                    Some(crate::mail::Attachment::new(name, content_type, part.contents().to_vec()))
-                })
-                .collect(),
+            subject,
+            body,
+            attachments,
         }
     }
 }

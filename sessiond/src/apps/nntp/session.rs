@@ -306,37 +306,23 @@ impl Session {
     }
 
     fn finish_post(operator: &station::Callsign, lines: &[String]) -> Vec<Response> {
-        // Parse headers and body
-        let mut newsgroups = String::new();
-        let mut subject = String::new();
-        let mut in_headers = true;
-        let mut body_lines = Vec::new();
+        let raw = lines.join("\r\n");
+        let article = mail_parser::MessageParser::default().parse(&raw);
+        let newsgroups = article
+            .as_ref()
+            .and_then(|article| article.header("Newsgroups"))
+            .and_then(mail_parser::HeaderValue::as_text)
+            .unwrap_or_default()
+            .trim();
+        let crate::mail::rfc822::Content { subject, body, .. } = article.as_ref().map_or_else(
+            || crate::mail::rfc822::Content::unparsed(&raw),
+            crate::mail::rfc822::Content::of,
+        );
 
-        for line in lines {
-            if in_headers {
-                if line.is_empty() {
-                    in_headers = false;
-                    continue;
-                }
-                if let Some(value) = header_value(line, "Newsgroups:") {
-                    newsgroups = value.to_string();
-                } else if let Some(value) = header_value(line, "Subject:") {
-                    subject = value.to_string();
-                }
-            } else {
-                body_lines.push(line.as_str());
-            }
-        }
+        let category = super::groups::group_to_category(newsgroups)
+            .unwrap_or_else(|| message::Recipient::from(newsgroups));
 
-        let category = super::groups::group_to_category(&newsgroups)
-            .unwrap_or_else(|| message::Recipient::from(newsgroups.as_str()));
-
-        vec![Response::PostMessage {
-            category,
-            subject,
-            body: body_lines.join("\n"),
-            from: operator.as_str().into(),
-        }]
+        vec![Response::PostMessage { category, subject, body, from: operator.as_str().into() }]
     }
 
     /// NEWNEWS wildmat date time — list article IDs newer than date/time.
@@ -349,11 +335,6 @@ impl Session {
         let since = parse_nntp_datetime(date_str, time_str, now).unwrap_or(Timestamp::UNIX_EPOCH);
         vec![Response::FetchNewNews { wildmat: wildmat.to_string(), since }]
     }
-}
-
-fn header_value<'a>(line: &'a str, name: &str) -> Option<&'a str> {
-    let (head, value) = line.split_at_checked(name.len())?;
-    head.eq_ignore_ascii_case(name).then(|| value.trim())
 }
 
 /// Convert a timestamp to NNTP DATE format: YYYYMMDDHHMMSS.
@@ -555,7 +536,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_folded_subject_is_one_line() {
         let mut session = make_auth_session();
         session.process_line("POST", NOW);
