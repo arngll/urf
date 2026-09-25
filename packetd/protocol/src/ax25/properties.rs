@@ -9,7 +9,7 @@ use proptest::prelude::*;
 
 use super::compress::{CompressSession, DecompressResult};
 use super::frame::Pid;
-use super::segment::{ReassembleResult, SegmentSession};
+use super::segment::{Error, ReassembleResult, SegmentSession};
 use crate::strategy;
 
 /// Data a session might send: random bytes, which do not compress,
@@ -31,7 +31,12 @@ proptest! {
         max_info_len in 3u16..=512,
         pid in any::<u8>().prop_map(Pid::from_byte),
     ) {
-        let Ok(segments) = SegmentSession::new().segment_outbound(pid, &data, max_info_len) else {
+        let segmented = SegmentSession::new().segment_outbound(pid, &data, max_info_len);
+        if pid == Pid::SegmentationFragment {
+            prop_assert_eq!(segmented, Err(Error::FragmentPid));
+            return Ok(());
+        }
+        let Ok(segments) = segmented else {
             return Ok(());
         };
         prop_assert!(segments.iter().all(|(_, s)| s.len() <= usize::from(max_info_len)));

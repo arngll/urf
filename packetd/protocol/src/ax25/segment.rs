@@ -49,6 +49,10 @@ pub enum Error {
     /// Segment count mismatch (received more segments than expected).
     #[error("segment count mismatch")]
     CountMismatch,
+    /// A data unit whose own PID is the segment PID, which the
+    /// receiver would take for a segment.
+    #[error("a data unit cannot have the segment PID")]
+    FragmentPid,
     /// Data unit too large to segment (would exceed 127 segments).
     #[error("data unit too large to segment")]
     TooLarge,
@@ -107,12 +111,23 @@ impl SegmentSession {
     /// Returns one or more `(Pid, Bytes)` pairs.  If the data fits in
     /// a single frame, returns it unchanged.  Otherwise, splits into
     /// segments with PID 0x08 and the 2-byte segment header.
+    /// A unit whose own PID is the segment PID is refused: the
+    /// receiver would take it for a segment.
     pub fn segment_outbound(
         &self,
         pid: Pid,
         data: &[u8],
         max_info_len: u16,
     ) -> Result<Vec<(Pid, Bytes)>, Error> {
+        if pid == Pid::SegmentationFragment {
+            return Err(Error::FragmentPid);
+        }
+        Self::cut(pid, data, max_info_len)
+    }
+
+    /// The unit as it goes out: whole when it fits, in segments when
+    /// it does not.
+    fn cut(pid: Pid, data: &[u8], max_info_len: u16) -> Result<Vec<(Pid, Bytes)>, Error> {
         let max = max_info_len as usize;
         if data.len() <= max {
             return Ok(vec![(pid, Bytes::copy_from_slice(data))]);
