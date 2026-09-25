@@ -4,16 +4,24 @@
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
-fixture=$(tools/metrics.sh --functions tools/testdata/metrics 2>/dev/null |
-  jq -c 'keys' 2>/dev/null)
-[ -n "$fixture" ] || fixture='"metrics.sh --functions failed"'
-unparsed=$(tools/metrics.sh --functions tools/testdata/metrics-unparsed 2>/dev/null |
+fixture=$(tools/metrics.sh --snapshot tools/testdata/metrics 2>/dev/null |
+  jq -c '{functions: (.functions | keys), clones}' 2>/dev/null)
+[ -n "$fixture" ] || fixture='"metrics.sh --snapshot failed"'
+unparsed=$(tools/metrics.sh --snapshot tools/testdata/metrics-unparsed 2>/dev/null |
   jq -c '{blocked, unmeasured}' 2>/dev/null)
-[ -n "$unparsed" ] || unparsed='"metrics.sh --functions printed no report"'
+[ -n "$unparsed" ] || unparsed='"metrics.sh --snapshot printed no report"'
 
 report=$(jq -nc -L tools --argjson fixture "$fixture" --argjson unparsed "$unparsed" '
   include "metrics";
   def snap($f; $c): {functions: $f, clones: $c};
+  def declared($rule; $start; $end; $name):
+    {ruleId: $rule, file: "src/x.rs",
+     range: {byteOffset: {start: $start, end: $end}},
+     metaVariables: {single: {NAME: {text: $name}}}};
+  def measured($name; $type; $metrics):
+    {file: "src/x.rs", containing_type: $type, name: $name,
+     cyclomatic_complexity: $metrics[0], cognitive_complexity: $metrics[1],
+     code_lines: $metrics[2]};
   [
     {name: "unchanged",
      got: compare(snap({"a.rs::::f": [[3, 2, 10]]}; 5);
@@ -89,21 +97,37 @@ report=$(jq -nc -L tools --argjson fixture "$fixture" --argjson unparsed "$unpar
      got: compare(snap({"a.rs::::f": [[3, 2, 10]]}; 5); snap({}; 5)),
      want: {blocked: false, violations: []}},
 
-    {name: "the snapshot keys by file, type and name",
-     got: snapshot({
-       functions: [
-         {file: "src/x.rs", containing_type: "Port", name: "open",
-          cyclomatic_complexity: 3, cognitive_complexity: 2, code_lines: 14},
-         {file: "src/x.rs", containing_type: "", name: "main",
-          cyclomatic_complexity: 1, cognitive_complexity: 0, code_lines: 4}],
-       duplication: {type1_clones: 7}}),
+    {name: "the snapshot keys by file, type and name, less test items",
+     got: snapshot(
+       {files: [{path: "src/x.rs"}],
+        functions: [measured("open"; "Port"; [3, 2, 14]),
+                    measured("probe"; "Port"; [2, 1, 5]),
+                    measured("main"; ""; [1, 0, 4])],
+        duplication: {clone_pairs: []}};
+       [declared("function"; 10; 40; "open"),
+        declared("function"; 50; 70; "probe"),
+        declared("function"; 80; 90; "main"),
+        declared("test-item"; 45; 75; null)];
+       ["src/x.rs"]),
      want: {functions: {"src/x.rs::::main": [[1, 0, 4]],
                         "src/x.rs::Port::open": [[3, 2, 14]]},
-            clones: 7}},
+            clones: 0}},
+
+    {name: "the analyzer and the source disagree on the functions in a file",
+     got: (try snapshot(
+             {files: [{path: "src/x.rs"}],
+              functions: [measured("open"; "Port"; [3, 2, 14])],
+              duplication: {clone_pairs: []}};
+             [declared("function"; 10; 40; "close")];
+             ["src/x.rs"])
+           catch .),
+     want: "the analyzer and the source disagree on the functions in src/x.rs"},
 
     {name: "test modules, test files and cfg(test) items are not measured",
      got: $fixture,
-     want: ["lib.rs::::open", "lib.rs::Port::close", "link.rs::::dial"]},
+     want: {functions: ["again.rs::::twice", "lib.rs::::open", "lib.rs::Port::close",
+                        "link.rs::::dial", "once.rs::::twice"],
+            clones: 1}},
 
     {name: "a file the analyzer cannot parse blocks rather than vanishing",
      got: $unparsed,

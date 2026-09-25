@@ -1,0 +1,75 @@
+# metrics-scopes.yml — the ast-grep rules whose matches metrics.sh
+# reads beside rust-stats-generator's report of the tree.  The analyzer
+# reports a file's functions in source order without their lines, so
+# `function` names each one where it stands; the `test-*` rules find
+# the test code whose functions and clones the snapshot leaves out.
+id: function
+language: Rust
+rule:
+  any:
+    - kind: function_item
+    - kind: function_signature_item
+      inside:
+        kind: trait_item
+        stopBy: end
+  has:
+    field: name
+    pattern: $NAME
+---
+# An item under #[cfg(test)], #[cfg(kani)] or #[cfg(all(test, ...))].
+# Doc comments and other attributes may sit between the attribute and
+# its item.
+id: test-item
+language: Rust
+rule:
+  any:
+    - kind: mod_item
+    - kind: function_item
+    - kind: impl_item
+    - kind: const_item
+  follows:
+    kind: attribute_item
+    regex: '^#\[cfg\((test|kani|all\(test, [a-z_]+\))\)\]$'
+    stopBy:
+      not:
+        any:
+          - kind: attribute_item
+          - kind: line_comment
+          - kind: block_comment
+---
+# A module under such an attribute whose body is a file of its own,
+# name.rs beside the declaring module.
+id: test-module-file
+language: Rust
+rule:
+  kind: mod_item
+  has:
+    field: name
+    pattern: $NAME
+  not:
+    has:
+      field: body
+      kind: declaration_list
+  follows:
+    kind: attribute_item
+    regex: '^#\[cfg\((test|kani|all\(test, [a-z_]+\))\)\]$'
+    stopBy:
+      not:
+        any:
+          - kind: attribute_item
+          - kind: line_comment
+          - kind: block_comment
+---
+# A file that is test code throughout.
+id: test-crate
+language: Rust
+rule:
+  kind: inner_attribute_item
+  regex: '^#!\[cfg\(test\)\]$'
+---
+# The text of every file, whose lines the analyzer counts in its clone
+# pairs.
+id: source
+language: Rust
+rule:
+  kind: source_file

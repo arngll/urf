@@ -54,3 +54,7 @@ mod proofs;
 #[cfg(test)]
 #[path = "pathed/tests.rs"]
 mod pathed;
+
+#[cfg(test)]
+/// Checks only the tests build.
+mod checks;
