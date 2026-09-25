@@ -1,0 +1,24 @@
+# coverage-inline.yml — the ast-grep rule `coverage.sh --inline-tests`
+# applies: a module under #[cfg(test)], #[cfg(kani)] or
+# #[cfg(all(test, ...))], as tools/metrics-strip.yml reads them, with
+# its body inline.  cargo-llvm-cov measures such a body as the code
+# of the file around it; a module's tests belong in a file of their
+# own (tests.rs or name_tests.rs), which it does not measure.  Doc
+# comments and other attributes may sit between the attribute and the
+# module.
+id: inline-test-module
+language: Rust
+rule:
+  kind: mod_item
+  has:
+    field: body
+    kind: declaration_list
+  follows:
+    kind: attribute_item
+    regex: '^#\[cfg\((test|kani|all\(test, [a-z_]+\))\)\]$'
+    stopBy:
+      not:
+        any:
+          - kind: attribute_item
+          - kind: line_comment
+          - kind: block_comment

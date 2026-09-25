@@ -213,8 +213,10 @@ A test is a specification.  Write the answer down.
   see it pass.
 * Doc tests keep documentation in sync.
 * A module's tests live in a file of their own (`#[cfg(test)] mod
-  tests;`, the body in `tests.rs`), never inline, so the coverage
-  gate measures the code and not the tests beside it.
+  tests;`, the body in `tests.rs` or `name_tests.rs`), never inline,
+  so the coverage gate measures the code and not the tests beside it.
+  `tools/coverage.sh --inline-tests` blocks an inline one, and
+  `verify-build.sh` runs it.
 
 ### Quality gates
 
@@ -297,7 +299,8 @@ records under `nextest`; `tools/test-test.sh` specifies it and
 and per-file line, function and region coverage, least covered first.
 `--check` holds a whole-workspace run to `tools/coverage-baseline.json`;
 `verify-build.sh` runs its tests under `cargo llvm-cov` once and
-applies the same check.
+applies the same check.  `--inline-tests` names, as file:line, each
+`#[cfg(test)]` module with an inline body (`tools/coverage-inline.yml`).
 
 `metrics.sh` and `coverage.sh --check` are the metrics and coverage
 gates in the table above.  `verify-build.sh` runs both, and their

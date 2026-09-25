@@ -1,10 +1,22 @@
 #!/bin/sh
 # coverage-test.sh — specification for the coverage ratchet in
-# coverage.jq.  Each case states the exact result.  Emits JSON;
+# coverage.jq, and for the check that a test module has a file of its
+# own.  Each case states the exact result.  Emits JSON;
 # exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
-report=$(jq -nc -L tools '
+# The report of `coverage.sh --inline-tests` on a fixture, with its exit
+# status.
+inline_tests() {
+  out=$(tools/coverage.sh --inline-tests "$1" 2>/dev/null)
+  status=$?
+  printf '%s' "$out" | jq -ec --argjson status "$status" '{blocked, inline, status: $status}' \
+    2>/dev/null || jq -nc --arg out "$out" '"coverage.sh --inline-tests printed \($out)"'
+}
+inline=$(inline_tests tools/testdata/coverage/inline.rs)
+outline=$(inline_tests tools/testdata/coverage/outline.rs)
+
+report=$(jq -nc -L tools --argjson inline "$inline" --argjson outline "$outline" '
   include "coverage";
   def snap($total; $files): {lines: $total, files: $files};
   [
@@ -92,7 +104,17 @@ report=$(jq -nc -L tools '
           | check({lines: 894, files: {"src/a.rs": [900, 850]}}),
      want: {blocked: true,
             violations: [{file: null, metric: "lines", limit: 89.4, current: 89.3}],
-            lines: {baseline: 89.4, current: 89.3}}}
+            lines: {baseline: 89.4, current: 89.3}}},
+
+    {name: "a test module with an inline body blocks, named by file and line",
+     got: $inline,
+     want: {blocked: true, status: 2,
+            inline: ["tools/testdata/coverage/inline.rs:6",
+                     "tools/testdata/coverage/inline.rs:16"]}},
+
+    {name: "an out-of-line test module and a cfg(not(test)) module are clean",
+     got: $outline,
+     want: {blocked: false, status: 0, inline: []}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,

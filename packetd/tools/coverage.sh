@@ -15,6 +15,13 @@
 # tools/coverage-test.sh specifies it, and verify-build.sh applies the
 # same check to its own test run.  `--rebaseline` rewrites the
 # baseline, one file per line, in a commit of its own.
+#
+# `--inline-tests [path ...]` names, as file:line, each #[cfg(test)]
+# module with an inline body (tools/coverage-inline.yml; default the
+# workspace, less tools/testdata), and blocks when there is one.
+# cargo-llvm-cov leaves tests.rs and *_tests.rs out, so a test module
+# in a file of its own is not measured; an inline one is measured as
+# the code around it.
 cd "$(dirname "$0")/.." || exit 1
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
@@ -32,6 +39,21 @@ case $1 in
         '{blocked: true, error: "--\($mode) measures the whole workspace and takes no other arguments"}'
       exit 2
     fi ;;
+  --inline-tests)
+    shift
+    if [ $# -eq 0 ]; then set -- . --globs '!tools/testdata'; fi
+    found=$(mktemp)
+    error=$(mktemp)
+    trap 'rm -f "$found" "$error"' EXIT
+    ast-grep scan --rule tools/coverage-inline.yml --json=stream "$@" \
+      </dev/null >"$found" 2>"$error"
+    jq -sc --rawfile error "$error" '
+      if $error != "" then {blocked: true, error: $error}
+      else sort_by(.file, .range.start.line)
+           | map("\(.file):\(.range.start.line + 1)")
+           | {blocked: (length > 0), inline: .} end
+      | ., if .blocked then "" | halt_error(2) else empty end' "$found"
+    exit ;;
 esac
 if [ $# -eq 0 ]; then set -- --workspace; fi
 baseline=tools/coverage-baseline.json

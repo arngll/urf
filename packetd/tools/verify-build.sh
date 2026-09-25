@@ -22,7 +22,10 @@
 # property gate (tools/proptests.sh) and the specifications of the
 # gates run first.  The tests run once, under cargo-llvm-cov, and
 # their coverage is held to tools/coverage-baseline.json as
-# `tools/coverage.sh --check` holds its own run.  Any gate blocking
+# `tools/coverage.sh --check` holds its own run.  With the gates,
+# `tools/coverage.sh --inline-tests` blocks a test module whose body
+# is inline, which the coverage gate would measure as the code around
+# it.  Any gate blocking
 # blocks the build.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
@@ -40,13 +43,21 @@ build_log=$(mktemp)
 coverage=$(mktemp)
 trap 'rm -f "$build_log" "$coverage"' EXIT
 
+# The report of the gate named $1, run as the rest of the arguments.
+gate() {
+  name=$1
+  shift
+  "$@" >"$build_log" 2>&1
+  jq -nc --arg gate "$name" --arg status "$?" --rawfile out "$build_log" \
+    '{reason: $gate, status: ($status | tonumber),
+      report: ($out | fromjson? // {blocked: true, error: $out})}'
+}
+
 {
   for gate in metrics-test coverage-test tla-test proptests-test inventory-test quality-test test-test metrics tla proptests; do
-    tools/$gate.sh >"$build_log" 2>&1
-    jq -nc --arg gate "$gate" --arg status "$?" --rawfile out "$build_log" \
-      '{reason: $gate, status: ($status | tonumber),
-        report: ($out | fromjson? // {blocked: true, error: $out})}'
+    gate "$gate" "tools/$gate.sh"
   done
+  gate inline-tests tools/coverage.sh --inline-tests
   cargo clippy -q --workspace --all-targets --message-format=json 2>/dev/null
   RUSTDOCFLAGS='-D warnings' cargo doc -q --no-deps --workspace --message-format=json 2>/dev/null
   cargo llvm-cov nextest --json --summary-only --output-path "$coverage" \
@@ -85,6 +96,7 @@ trap 'rm -f "$build_log" "$coverage"' EXIT
     metrics_spec: gate("metrics-test"),
     coverage: gate("coverage"),
     coverage_spec: gate("coverage-test"),
+    inline_tests: gate("inline-tests"),
     tla: gate("tla"),
     tla_spec: gate("tla-test"),
     proptests: gate("proptests"),
@@ -102,6 +114,7 @@ trap 'rm -f "$build_log" "$coverage"' EXIT
                   or .metrics_spec.blocked != false
                   or .coverage.blocked != false
                   or .coverage_spec.blocked != false
+                  or .inline_tests.blocked != false
                   or .tla.blocked != false
                   or .tla_spec.blocked != false
                   or .proptests.blocked != false
