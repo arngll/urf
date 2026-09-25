@@ -100,14 +100,11 @@ impl Session {
                 _ => vec![Response::Reply("-ERR Unknown command".into())],
             },
 
-            State::UserGiven(_) => match cmd.as_str() {
+            State::UserGiven(call) => match cmd.as_str() {
                 "PASS" => {
                     if arg.is_empty() {
                         return vec![Response::Reply("-ERR Missing password".into())];
                     }
-                    let State::UserGiven(call) = &self.state else {
-                        return vec![Response::Reply("-ERR Bad sequence of commands".into())];
-                    };
                     // Return FetchMailbox with credentials for the server wiring to verify.
                     // The caller must call confirm_auth() with the result.
                     vec![Response::FetchMailbox { call: call.clone(), password: arg.to_string() }]
@@ -136,12 +133,12 @@ impl Session {
 
     /// Confirm or reject authentication after FetchMailbox: the
     /// operator's maildrop, or nothing.
-    pub(crate) fn confirm_auth(&mut self, mailbox: Option<Vec<MailboxEntry>>) -> String {
-        let State::UserGiven(call) = &self.state else {
-            return String::new();
-        };
-        if let Some(entries) = mailbox {
-            self.state = State::Transaction { call: call.clone() };
+    pub(crate) fn confirm_auth(
+        &mut self,
+        maildrop: Option<(station::Callsign, Vec<MailboxEntry>)>,
+    ) -> String {
+        if let Some((call, entries)) = maildrop {
+            self.state = State::Transaction { call };
             self.mailbox = entries;
             let count = self.active_count();
             let size = self.active_size();
@@ -338,7 +335,7 @@ where
                     }
                 }
                 Response::FetchMailbox { call, password } => {
-                    conn.login(&call, &password).await?;
+                    conn.login(call, &password).await?;
                 }
                 Response::RetrieveMessage(id) => conn.retrieve(id, None).await?,
                 Response::RetrieveTop { id, lines } => conn.retrieve(id, Some(lines)).await?,
@@ -365,9 +362,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         self.lines.line(text).await
     }
 
-    async fn login(&mut self, operator: &station::Callsign, password: &str) -> Result<(), Error> {
+    async fn login(&mut self, operator: station::Callsign, password: &str) -> Result<(), Error> {
         let accepted = matches!(
-            self.auth.verify_password(operator, password).await,
+            self.auth.verify_password(&operator, password).await,
             crate::identity::Verified::Authenticated { .. }
         );
         if !accepted {
@@ -377,7 +374,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         }
         log::info!("POP3: auth success for {operator}");
         let entries = match self.messages.list_for_user(
-            operator,
+            &operator,
             message::Id(0),
             crate::store::message::LIST_LIMIT,
         ) {
@@ -391,7 +388,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 return Ok(self.line("-ERR [SYS/TEMP] Server error").await?);
             }
         };
-        let answer = self.session.confirm_auth(Some(entries));
+        let answer = self.session.confirm_auth(Some((operator, entries)));
         Ok(self.line(&answer).await?)
     }
 
@@ -472,7 +469,7 @@ mod tests {
             vec![Response::FetchMailbox { call: who("N7LEM"), password: "secret".into() }]
         );
         assert_eq!(
-            session.confirm_auth(Some(make_mailbox())),
+            session.confirm_auth(Some((crate::test_util::who("N7LEM"), make_mailbox()))),
             "+OK Maildrop has 3 messages (950 octets)"
         );
         session
@@ -500,7 +497,7 @@ mod tests {
         session.process_line("USER n7lem");
         session.process_line("PASS mypassword");
         assert_eq!(
-            session.confirm_auth(Some(Vec::new())),
+            session.confirm_auth(Some((crate::test_util::who("N7LEM"), Vec::new()))),
             "+OK Maildrop has 0 messages (0 octets)"
         );
         assert_eq!(*session.state(), State::Transaction { call: who("N7LEM") });

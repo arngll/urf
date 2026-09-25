@@ -81,13 +81,14 @@ impl Session {
 
     /// Process one line of input from the client.
     pub(crate) fn process_line(&mut self, line: &str) -> Vec<Response> {
-        match &self.state {
-            State::Init | State::Ready | State::MailFrom(_) | State::RcptTo { .. } => {
+        match std::mem::replace(&mut self.state, State::Ready) {
+            state @ (State::Init | State::Ready | State::MailFrom(_) | State::RcptTo { .. }) => {
+                self.state = state;
                 self.command(line)
             }
             State::AuthUser => self.handle_auth_user(line),
-            State::AuthPass(_) => self.handle_auth_pass(line),
-            State::Data { .. } => self.handle_data_line(line),
+            State::AuthPass(username) => Self::handle_auth_pass(&username, line),
+            State::Data { from, to, lines } => self.handle_data_line(from, to, lines, line),
         }
     }
 
@@ -213,12 +214,8 @@ impl Session {
         vec![Response::Reply("334 UGFzc3dvcmQ6".into())]
     }
 
-    fn handle_auth_pass(&mut self, line: &str) -> Vec<Response> {
+    fn handle_auth_pass(username: &str, line: &str) -> Vec<Response> {
         use base64::Engine;
-        let State::AuthPass(username) = std::mem::replace(&mut self.state, State::Ready) else {
-            unreachable!()
-        };
-
         let Some(password) = base64::engine::general_purpose::STANDARD
             .decode(line.trim())
             .ok()
@@ -227,7 +224,7 @@ impl Session {
             return vec![Response::Reply("501 Invalid base64".into())];
         };
 
-        let Ok(operator) = station::Callsign::new(&username) else {
+        let Ok(operator) = station::Callsign::new(username) else {
             return vec![Response::Reply("535 Authentication failed".into())];
         };
         if password.is_empty() {
@@ -252,21 +249,21 @@ impl Session {
         }
     }
 
-    fn handle_data_line(&mut self, line: &str) -> Vec<Response> {
+    fn handle_data_line(
+        &mut self,
+        from: station::Callsign,
+        to: Vec<message::Recipient>,
+        mut lines: Vec<String>,
+        line: &str,
+    ) -> Vec<Response> {
         if line.trim() == "." {
             // End of data — extract the message
-            match std::mem::replace(&mut self.state, State::Ready) {
-                State::Data { from, to, lines } => {
-                    let (subject, body) = parse_email_data(&lines);
-                    vec![Response::StoreMessage { from, to, subject, body }]
-                }
-                _ => unreachable!(),
-            }
+            let (subject, body) = parse_email_data(&lines);
+            vec![Response::StoreMessage { from, to, subject, body }]
         } else {
             // Accumulate line
-            if let State::Data { lines, .. } = &mut self.state {
-                lines.push(crate::mail::wire::unstuffed(line).to_owned());
-            }
+            lines.push(crate::mail::wire::unstuffed(line).to_owned());
+            self.state = State::Data { from, to, lines };
             Vec::new()
         }
     }
