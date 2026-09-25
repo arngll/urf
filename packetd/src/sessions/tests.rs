@@ -1323,8 +1323,24 @@ fn serving_the_session_interface_says_the_address_it_bound() {
         0,
         "port 0 asks the kernel for one; what it gave is what a client must reach"
     );
-    assert!(
-        std::net::TcpStream::connect(address).is_ok(),
+    let answer = runtime.block_on(async {
+        let channel = tonic::transport::Endpoint::from_shared(format!("http://{address}"))
+            .expect("an address")
+            .connect()
+            .await
+            .expect("the reported address takes a connection");
+        let mut health = tonic_health::pb::health_client::HealthClient::new(channel);
+        health
+            .check(tonic_health::pb::HealthCheckRequest {
+                service: String::new(),
+            })
+            .await
+            .expect("the server there answers")
+            .into_inner()
+    });
+    assert_eq!(
+        answer.status(),
+        tonic_health::pb::health_check_response::ServingStatus::Serving,
         "the address it reported is the one it is serving on"
     );
 }
