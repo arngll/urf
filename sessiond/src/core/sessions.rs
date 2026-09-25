@@ -21,6 +21,7 @@ pub enum SessionEvent {
     /// Data received from the remote end.
     Data(Bytes),
     Reset(crate::protocol::transport::Reset),
+    Lost(crate::protocol::transport::Loss),
     /// The session has been disconnected.
     Disconnected(crate::protocol::transport::Close),
 }

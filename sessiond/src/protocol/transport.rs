@@ -8,7 +8,7 @@
 //! engine's gRPC stream).  The session owns it and calls `send`/`recv`
 //! on it.
 //!
-//! - `recv().await` — blocks until data, a reset or a close arrives
+//! - `recv().await` — blocks until data, a reset, a loss or a close arrives
 //!   from the wire.
 //! - `send().await` — blocks until the transport accepts the data.
 //!   Backpressure from a slow link is felt here naturally.
@@ -35,6 +35,7 @@ pub enum Error {
 pub enum Received {
     Data(Bytes),
     Reset(Reset),
+    Lost(Loss),
     Closed(Close),
 }
 
@@ -46,11 +47,7 @@ pub struct Reset {
 
 impl std::fmt::Display for Reset {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.detail.is_empty() {
-            write!(f, "{}", self.reason)
-        } else {
-            write!(f, "{}: {}", self.reason, self.detail)
-        }
+        reason_and_detail(f, &self.reason, &self.detail)
     }
 }
 
@@ -58,6 +55,30 @@ impl std::fmt::Display for Reset {
 pub enum ResetReason {
     #[strum(serialize = "by remote")]
     Remote,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loss {
+    pub reason: LossReason,
+    pub detail: String,
+}
+
+impl std::fmt::Display for Loss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        reason_and_detail(f, &self.reason, &self.detail)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+pub enum LossReason {
+    #[strum(serialize = "decompression failed")]
+    Decompression,
+    #[strum(serialize = "bound exceeded")]
+    BoundExceeded,
+    #[strum(serialize = "batch interleaved")]
+    Interleaved,
+    #[strum(serialize = "reassembly failed")]
+    Reassembly,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,11 +95,7 @@ impl Close {
 
 impl std::fmt::Display for Close {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.detail.is_empty() {
-            write!(f, "{}", self.reason)
-        } else {
-            write!(f, "{}: {}", self.reason, self.detail)
-        }
+        reason_and_detail(f, &self.reason, &self.detail)
     }
 }
 
@@ -96,6 +113,14 @@ pub enum Reason {
     EngineShutdown,
     #[strum(serialize = "engine failure")]
     EngineFailure,
+}
+
+fn reason_and_detail(
+    f: &mut std::fmt::Formatter<'_>,
+    reason: &dyn std::fmt::Display,
+    detail: &str,
+) -> std::fmt::Result {
+    if detail.is_empty() { write!(f, "{reason}") } else { write!(f, "{reason}: {detail}") }
 }
 
 #[derive(Debug, Clone)]
@@ -204,7 +229,7 @@ where
                         break;
                     }
                 }
-                Ok(Received::Reset(_)) => {}
+                Ok(Received::Reset(_) | Received::Lost(_)) => {}
                 Ok(Received::Closed(_)) | Err(_) => break,
             }
         }

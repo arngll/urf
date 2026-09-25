@@ -303,7 +303,7 @@ async fn open(
                         }
                     }
                 }
-                Ok(Received::Reset(_) | Received::Closed(_)) | Err(_) => break,
+                Ok(Received::Reset(_) | Received::Lost(_) | Received::Closed(_)) | Err(_) => break,
             },
         }
     }

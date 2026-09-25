@@ -425,7 +425,7 @@ async fn bridge_loop(
                             }
                         }
                     }
-                    Ok(Received::Reset(_) | Received::Closed(_)) | Err(_) => return true,
+                    Ok(Received::Reset(_) | Received::Lost(_) | Received::Closed(_)) | Err(_) => return true,
                 }
             }
         }

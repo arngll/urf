@@ -56,6 +56,8 @@ pub enum Error {
     Direction(i32),
     #[error("the engine named reset reason {0}, which is not one")]
     ResetReason(i32),
+    #[error("the engine named loss reason {0}, which is not one")]
+    LossReason(i32),
     /// The engine did not say which protocol the circuit is on.
     #[error("the engine did not say which protocol the circuit is on")]
     NoProtocol,
@@ -214,6 +216,23 @@ impl TryFrom<&usession::Reset> for crate::protocol::transport::Reset {
             Err(_) => return Err(Error::ResetReason(reset.reason)),
         };
         Ok(Self { reason, detail: reset.detail.clone() })
+    }
+}
+
+impl TryFrom<&usession::Loss> for crate::protocol::transport::Loss {
+    type Error = Error;
+
+    fn try_from(loss: &usession::Loss) -> Result<Self, Error> {
+        use crate::protocol::transport::LossReason;
+        let reason = match usession::LossReason::try_from(loss.reason) {
+            Ok(usession::LossReason::Decompression) => LossReason::Decompression,
+            Ok(usession::LossReason::BoundExceeded) => LossReason::BoundExceeded,
+            Ok(usession::LossReason::Interleaved) => LossReason::Interleaved,
+            Ok(usession::LossReason::Reassembly) => LossReason::Reassembly,
+            Ok(usession::LossReason::Unspecified) => return Err(Error::Absent("loss reason")),
+            Err(_) => return Err(Error::LossReason(loss.reason)),
+        };
+        Ok(Self { reason, detail: loss.detail.clone() })
     }
 }
 

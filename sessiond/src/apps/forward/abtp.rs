@@ -162,6 +162,8 @@ pub(crate) enum Gone {
     Silent(Duration),
     #[error("link reset {0}")]
     Reset(String),
+    #[error("data lost ({0})")]
+    Lost(String),
     #[error("the partner hung up")]
     HungUp,
     #[error("{0}")]
@@ -196,6 +198,7 @@ impl Frames {
             match received {
                 Ok(Received::Data(data)) => self.buf.extend_from_slice(&data),
                 Ok(Received::Reset(reset)) => return Err(Gone::Reset(reset.to_string())),
+                Ok(Received::Lost(loss)) => return Err(Gone::Lost(loss.to_string())),
                 Ok(Received::Closed(_)) | Err(_) => return Err(Gone::HungUp),
             }
         }

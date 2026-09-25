@@ -67,3 +67,22 @@ pub(crate) fn header(
         ..Default::default()
     }
 }
+
+pub(crate) struct Scripted(
+    pub(crate)  tokio::sync::mpsc::Receiver<
+        Result<crate::protocol::transport::Received, crate::protocol::transport::Error>,
+    >,
+);
+
+#[async_trait::async_trait]
+impl crate::protocol::transport::Reader for Scripted {
+    async fn recv(
+        &mut self,
+    ) -> Result<crate::protocol::transport::Received, crate::protocol::transport::Error> {
+        self.0.recv().await.unwrap_or(Err(crate::protocol::transport::Error::Disconnected))
+    }
+}
+
+pub(crate) type Script = tokio::sync::mpsc::Sender<
+    Result<crate::protocol::transport::Received, crate::protocol::transport::Error>,
+>;

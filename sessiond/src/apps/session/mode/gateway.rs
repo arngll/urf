@@ -111,6 +111,7 @@ impl GatewayMode {
                                 return None;
                             }
                         }
+                        Ok(Received::Lost(_)) => {}
                         Ok(Received::Closed(close)) => {
                             let _ = tty.send(&disconnected(&close)).await;
                             log::debug!("gateway relay: Disconnected → Node");
@@ -179,7 +180,8 @@ mod tests {
 
     use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
-    use crate::protocol::transport::{Reader, ResetReason, Sender, pair};
+    use crate::protocol::transport::{Loss, LossReason, ResetReason, Sender, pair};
+    use crate::test_util::{Script, Scripted};
     use crate::types::station;
 
     fn id(s: &str) -> station::Id {
@@ -189,17 +191,6 @@ mod tests {
     fn test_state() -> State {
         State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"))
     }
-
-    struct Scripted(mpsc::Receiver<Result<Received, transport::Error>>);
-
-    #[async_trait]
-    impl Reader for Scripted {
-        async fn recv(&mut self) -> Result<Received, transport::Error> {
-            self.0.recv().await.unwrap_or(Err(transport::Error::Disconnected))
-        }
-    }
-
-    type Script = mpsc::Sender<Result<Received, transport::Error>>;
 
     fn scripted() -> (GatewayMode, CancellationToken, Script, mpsc::Receiver<Bytes>) {
         let (script, received) = mpsc::channel(16);
@@ -333,6 +324,33 @@ mod tests {
         assert_eq!(
             io.take_output().await,
             ["Connected\n", "Reset by remote\n", "still here\n", "Disconnected by remote\n"]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_loss_tells_the_operator_and_the_relay_goes_on() {
+        let (mut mode, _far, script, _collected) = scripted();
+        let mut io = MockIo::new();
+        let _user = io.feed();
+        tokio::spawn(async move {
+            after(10).await;
+            let loss = Loss { reason: LossReason::BoundExceeded, detail: String::new() };
+            script.send(Ok(Received::Lost(loss))).await.unwrap();
+            script.send(Ok(Received::Data(Bytes::from("still here\n")))).await.unwrap();
+            script.send(Ok(Received::Closed(Close::normal()))).await.unwrap();
+        });
+        let mut state = test_state();
+
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(
+            io.take_output().await,
+            [
+                "Connected\n",
+                "Data lost: bound exceeded\n",
+                "still here\n",
+                "Disconnected by remote\n"
+            ]
         );
     }
 

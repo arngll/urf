@@ -88,6 +88,10 @@ impl RhpConnection {
                 log::info!("RHP handle {handle}: link reset {reset}");
                 Vec::new()
             }
+            SessionEvent::Lost(loss) => {
+                log::warn!("RHP handle {handle}: data lost, {loss}");
+                Vec::new()
+            }
             SessionEvent::Disconnected(close) => {
                 log::info!("RHP handle {handle}: closed, {close}");
                 let seqno = session.seqno + 1;

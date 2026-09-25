@@ -382,7 +382,7 @@ impl Sessions for Service {
                 loop {
                     let message = match reader.recv().await {
                         Ok(Received::Data(data)) => from_engine::Message::Data(data.to_vec()),
-                        Ok(Received::Reset(_)) => continue,
+                        Ok(Received::Reset(_) | Received::Lost(_)) => continue,
                         Ok(Received::Closed(_)) | Err(_) => {
                             let close = usession::Close {
                                 reason: usession::CloseReason::Normal as i32,

@@ -22,7 +22,7 @@ use crate::mail::script::{Script, ScriptFlags, parse_script};
 use crate::mail::session::{
     AwaitingSid, BinaryPhase, End, FwdAction, LinePhase, Transition, TxEntry,
 };
-use crate::protocol::transport::{self, Circuit, Received, Reset};
+use crate::protocol::transport::{self, Circuit, Loss, Received, Reset};
 use crate::types::config::{ForwardRemoteConfig, Forwarding};
 use crate::types::fwd_history::Outcome;
 use crate::types::{message, station};
@@ -39,6 +39,8 @@ pub(crate) enum Error {
     Script(String),
     #[error("link reset {0} during script")]
     ScriptReset(Reset),
+    #[error("data lost ({0}) during script")]
+    ScriptLost(Loss),
     #[error("disconnected during script")]
     ScriptDisconnected,
     #[error("the script did not finish within {0:?}")]
@@ -283,6 +285,10 @@ async fn run_phases<L: Link>(
                 log::warn!("Forward[{remote}]: link reset {reset}; the transfer cannot go on");
                 return Ok(End::Disconnect);
             }
+            Ok(Received::Lost(loss)) => {
+                log::warn!("Forward[{remote}]: data lost ({loss}); the transfer cannot go on");
+                return Ok(End::Disconnect);
+            }
             Ok(Received::Closed(_)) | Err(_) => return Ok(End::Disconnect),
         }
 
@@ -380,6 +386,9 @@ async fn run_script_phase(
                     Ok(Received::Reset(reset)) => {
                         return Err(Error::ScriptReset(reset));
                     }
+                    Ok(Received::Lost(loss)) => {
+                        return Err(Error::ScriptLost(loss));
+                    }
                     Ok(Received::Closed(_)) | Err(_) => {
                         return Err(Error::ScriptDisconnected);
                     }
@@ -405,6 +414,7 @@ async fn wait(l4: &mut Circuit, delay: Duration, line_buf: &mut Vec<u8>) -> Resu
             received = l4.recv() => match received {
                 Ok(Received::Data(data)) => line_buf.extend_from_slice(&data),
                 Ok(Received::Reset(reset)) => return Err(Error::ScriptReset(reset)),
+                Ok(Received::Lost(loss)) => return Err(Error::ScriptLost(loss)),
                 Ok(Received::Closed(_)) | Err(_) => return Err(Error::ScriptDisconnected),
             },
         }

@@ -373,6 +373,11 @@ pub(crate) fn spawn_event_shim(
                         break;
                     }
                 }
+                Ok(Received::Lost(loss)) => {
+                    if event_tx.send(SessionEvent::Lost(loss)).await.is_err() {
+                        break;
+                    }
+                }
                 Ok(Received::Closed(close)) => {
                     let _ = event_tx.send(SessionEvent::Disconnected(close)).await;
                     break;

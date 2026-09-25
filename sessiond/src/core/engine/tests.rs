@@ -18,9 +18,9 @@ use tonic::{Request, Response, Status};
 use usession::sessions_server::{Sessions, SessionsServer};
 use usession::{
     Address, Ax25Endpoint, Close, CloseListenerReply, CloseReason, Event, Failed, FailureReason,
-    FromEngine, Inp3Listen, ListenReply, MonitorRequest, Port, PortsReply, Protocol,
-    RecvMsgRequest, Reset, ResetReason, RoutesReply, RoutesRequest, SendMsgReply, Station,
-    StatusReply, StatusRequest, endpoint, from_engine,
+    FromEngine, Inp3Listen, ListenReply, Loss, LossReason, MonitorRequest, Port, PortsReply,
+    Protocol, RecvMsgRequest, Reset, ResetReason, RoutesReply, RoutesRequest, SendMsgReply,
+    Station, StatusReply, StatusRequest, endpoint, from_engine,
 };
 
 use super::*;
@@ -52,6 +52,7 @@ enum Answer {
     Talkative(Established),
     Hangup(Established, Close),
     Interrupt(Established, Reset),
+    Lose(Established, Loss),
 }
 
 /// What the engine heard from the client.
@@ -228,6 +229,14 @@ impl Sessions for Double {
                 let _ =
                     tx.send(Ok(engine_says(from_engine::Message::Data(GREETING.to_vec())))).await;
                 let _ = tx.send(Ok(engine_says(from_engine::Message::Reset(reset)))).await;
+                let _ = tx.send(Ok(engine_says(from_engine::Message::Data(b"B\r".to_vec())))).await;
+            }
+            Answer::Lose(established, loss) => {
+                let _ =
+                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
+                let _ =
+                    tx.send(Ok(engine_says(from_engine::Message::Data(GREETING.to_vec())))).await;
+                let _ = tx.send(Ok(engine_says(from_engine::Message::Loss(loss)))).await;
                 let _ = tx.send(Ok(engine_says(from_engine::Message::Data(b"B\r".to_vec())))).await;
             }
             Answer::Talkative(established) => {
@@ -817,6 +826,47 @@ async fn a_reset_the_engine_does_not_explain_is_the_engine_failing() {
         Ok(Received::Closed(transport::Close {
             reason: transport::Reason::EngineFailure,
             detail: "the engine named no reset reason".to_owned(),
+        }))
+    );
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_loss_on_a_circuit_is_read_as_one_and_the_circuit_goes_on() {
+    let loss = Loss { reason: LossReason::BoundExceeded as i32, detail: "65537 bytes".to_owned() };
+    let (double, _overheard) =
+        Double::new(Answer::Lose(established("N7LEM", "VK2DOT", Some("port1")), loss), &[1]);
+    let engine = attach(double).await;
+
+    let mut circuit =
+        engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").circuit;
+    assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(GREETING))));
+    assert_eq!(
+        circuit.recv().await,
+        Ok(Received::Lost(transport::Loss {
+            reason: transport::LossReason::BoundExceeded,
+            detail: "65537 bytes".to_owned(),
+        }))
+    );
+    assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(b"B\r"))));
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_loss_the_engine_does_not_explain_is_the_engine_failing() {
+    let loss = Loss { reason: LossReason::Unspecified as i32, detail: String::new() };
+    let (double, _overheard) =
+        Double::new(Answer::Lose(established("N7LEM", "VK2DOT", Some("port1")), loss), &[1]);
+    let engine = attach(double).await;
+
+    let mut circuit =
+        engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").circuit;
+    assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(GREETING))));
+    assert_eq!(
+        circuit.recv().await,
+        Ok(Received::Closed(transport::Close {
+            reason: transport::Reason::EngineFailure,
+            detail: "the engine named no loss reason".to_owned(),
         }))
     );
 }
