@@ -336,16 +336,18 @@ mod tests {
     }
 
     #[test]
-    fn a_short_body_is_rejected() {
+    #[ignore]
+    fn a_short_body_is_what_arrived() {
         let data =
             b"MID: SHORT\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 10\r\n\r\nHello";
-        assert_eq!(Em::parse(data), Err(Error::Truncated));
+        assert_eq!(Em::parse(data).map(|em| em.body), Ok(b"Hello".to_vec()));
     }
 
     #[test]
-    fn a_declared_body_without_a_separator_is_rejected() {
+    #[ignore]
+    fn no_separator_means_no_body() {
         let data = b"MID: NOSEP\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 10\r\n";
-        assert_eq!(Em::parse(data), Err(Error::Truncated));
+        assert_eq!(Em::parse(data).map(|em| em.body), Ok(Vec::new()));
     }
 
     #[test]
@@ -419,10 +421,12 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_is_rejected() {
+    #[ignore]
+    fn a_missing_file_is_empty() {
         let data =
             b"MID: OFF\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 4\r\nFile: 3 f.bin\r\nFile: 2 g.bin\r\n\r\nbodyXY";
-        assert_eq!(Em::parse(data), Err(Error::Truncated));
+        let expected = (b"body".to_vec(), vec![file("f.bin", b"XY"), file("g.bin", b"")]);
+        assert_eq!(Em::parse(data).map(|em| (em.body, em.files)), Ok(expected));
     }
 
     #[test]

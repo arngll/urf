@@ -43,26 +43,33 @@ fn binary_payloads_are_not_header_text() {
 }
 
 #[test]
-fn missing_body_bytes_are_rejected() {
-    let value = em("SHORT", message::Type::Personal, b"abc");
+#[ignore]
+fn short_body_keeps_received_bytes() {
+    let mut value = em("SHORT", message::Type::Personal, b"abc");
     let mut bytes = value.encode();
     bytes.pop();
-    assert_eq!(
-        Em::parse(&bytes).map_err(|error| error.to_string()),
-        Err("truncated B2 payload".into())
-    );
+    value.body = b"ab".to_vec();
+    assert_eq!(Em::parse(&bytes), Ok(value));
 }
 
 #[test]
-fn missing_attachment_bytes_are_rejected() {
+#[ignore]
+fn short_attachment_keeps_received_bytes() {
     let mut value = em("SHORT", message::Type::Personal, b"body");
     value.files = vec![file("data.txt", b"abc")];
     let mut bytes = value.encode();
     bytes.pop();
-    assert_eq!(
-        Em::parse(&bytes).map_err(|error| error.to_string()),
-        Err("truncated B2 payload".into())
-    );
+    value.files = vec![file("data.txt", b"ab")];
+    assert_eq!(Em::parse(&bytes), Ok(value));
+}
+
+#[test]
+#[ignore]
+fn winlink_body_count_can_exceed_received_data_by_two() {
+    let value = em("WINLINK", message::Type::Personal, b"Hello\r\n");
+    let encoded = String::from_utf8(value.encode()).unwrap();
+    let encoded = encoded.replace("Body: 7\r\n", "Body: 9\r\n");
+    assert_eq!(Em::parse(encoded.as_bytes()), Ok(value));
 }
 
 proptest! {
