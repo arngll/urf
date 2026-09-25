@@ -58,5 +58,9 @@ and lists every test rather than those that finished before the first
 failure. tools/test-test.sh runs tools/test.sh on a fixture crate with one
 passing and two failing tests, one thread at a time, and requires passed 1
 and failed 2. With a filter that matches nothing and with a config nextest
-rejects, no test runs, and it requires a blocked report.
+rejects, no test runs, and it requires a blocked report. tools/test.sh
+records nextest's exit status under `nextest`, with the last lines of its
+stderr when nonzero, and blocks on nonzero; the specification requires 100
+for the red run, 4 when nothing matches, 96 for the rejected config with its
+reason, and 137 for a nextest killed after one test passed.
 tools/verify-build.sh runs it and blocks when it does not hold.
