@@ -62,16 +62,7 @@
     "protocol/src/rose/neighbor.rs: replace Neighbor::waiting -> usize with 1",
     "protocol/src/rose/packet.rs: replace <impl fmt::Debug for Lci>::fmt -> fmt::Result with Ok(Default::default())",
     "protocol/src/rose/packet.rs: replace <impl fmt::Display for Lci>::fmt -> fmt::Result with Ok(Default::default())",
-    "protocol/src/rose/packet.rs: replace | with ^ in Lci::from_wire",
-    "protocol/src/rose/state.rs: delete match arm PacketBody::ClearRequest{..} in Call::on_packet",
-    "protocol/src/rose/state.rs: delete match arm PacketBody::ClearRequest{cause, diagnostic, ..} in Call::on_packet",
-    "protocol/src/rose/state.rs: delete match arm PacketBody::ResetRequest{..} in Call::on_packet",
-    "protocol/src/rose/state.rs: delete match arm State::Ready | State::AwaitingClearConfirmation in Call::clear_now",
-    "protocol/src/rose/state.rs: replace <impl fmt::Display for Closed>::fmt -> fmt::Result with Ok(Default::default())",
-    "protocol/src/rose/state.rs: replace Call::is_closed -> bool with true",
-    "protocol/src/rose/state.rs: replace Call::zero with ()",
-    "protocol/src/rose/state.rs: replace || with && in Call::room",
-    "protocol/src/rose/state.rs: replace || with && in Call::send"
+    "protocol/src/rose/packet.rs: replace | with ^ in Lci::from_wire"
   ],
   "timeout": 16
 }

@@ -84,6 +84,7 @@ fn connected_with(params: Params) -> (Call, Call) {
 #[test]
 fn a_call_is_placed_taken_spoken_on_and_cleared() {
     let (mut a, mut b) = connected();
+    assert!(!a.is_closed());
 
     // A sends; B takes it in order and owes an acknowledgment on
     // the hold-back; B's answer acknowledges it.
@@ -141,6 +142,7 @@ fn a_call_is_placed_taken_spoken_on_and_cleared() {
     // A clears; B confirms and is told; A is told on the confirmation.
     let clearing = a.clear(Cause::DteOriginated, 0);
     assert_eq!(a.state(), State::AwaitingClearConfirmation);
+    assert!(!a.is_closed(), "not until the far end confirms");
     assert_eq!(
         clearing.timers.timer,
         Some(TimerChange::Start(Duration::from_secs(180)))
@@ -549,6 +551,206 @@ fn an_idle_call_is_cleared_when_asked_for() {
     let cleared = b.idle_expired();
     assert_eq!(b.state(), State::AwaitingClearConfirmation);
     assert_eq!(cleared.timers.idle, Some(TimerChange::Stop));
+}
+
+/// A clear crossing ours is confirmed, and the call ends as ours.
+#[test]
+fn a_clear_crossing_ours_is_confirmed_and_ends_the_call() {
+    let (mut a, _b) = connected();
+    let _ = a.clear(Cause::DteOriginated, 0);
+    let crossed = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::ClearRequest {
+            cause: Cause::NumberBusy,
+            diagnostic: 0,
+            facilities: Bytes::new(),
+        },
+    });
+    assert_eq!(
+        crossed,
+        Effects {
+            transmit: vec![Packet {
+                lci: lci(1),
+                body: PacketBody::ClearConfirmation
+            }],
+            timers: Timers {
+                timer: Some(TimerChange::Stop),
+                idle: Some(TimerChange::Stop)
+            },
+            indications: vec![Indication::Closed(Closed::Local)],
+        }
+    );
+    assert_eq!(crossed.transmit[0].encode(), [0x10, 0x01, 0x17]);
+    assert!(a.is_closed());
+}
+
+/// The far end's clear while our reset waits is confirmed and ends
+/// the call with its cause.
+#[test]
+fn the_far_ends_clear_during_our_reset_ends_the_call() {
+    let (mut a, _b) = connected();
+    let _ = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::Rr { nr: seq(5) },
+    });
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+    let cleared = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::ClearRequest {
+            cause: Cause::NetworkCongestion,
+            diagnostic: 0x21,
+            facilities: Bytes::new(),
+        },
+    });
+    assert_eq!(
+        cleared,
+        Effects {
+            transmit: vec![Packet {
+                lci: lci(1),
+                body: PacketBody::ClearConfirmation
+            }],
+            timers: Timers {
+                timer: Some(TimerChange::Stop),
+                idle: Some(TimerChange::Stop)
+            },
+            indications: vec![Indication::Closed(Closed::Peer {
+                cause: Cause::NetworkCongestion,
+                diagnostic: 0x21
+            })],
+        }
+    );
+    assert_eq!(cleared.transmit[0].encode(), [0x10, 0x01, 0x17]);
+    assert!(a.is_closed());
+}
+
+/// A reset crossing ours is confirmed, and both are back in Data
+/// Transfer.
+#[test]
+fn a_reset_crossing_ours_is_confirmed_into_data_transfer() {
+    let (mut a, _b) = connected_with(Params {
+        idle: Some(Duration::from_secs(60)),
+        ..Params::default()
+    });
+    let _ = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::Rr { nr: seq(5) },
+    });
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+    let crossed = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::ResetRequest {
+            cause: Cause::DteOriginated,
+            diagnostic: 0,
+        },
+    });
+    assert_eq!(
+        crossed,
+        Effects {
+            transmit: vec![Packet {
+                lci: lci(1),
+                body: PacketBody::ResetConfirmation
+            }],
+            timers: Timers {
+                timer: Some(TimerChange::Stop),
+                idle: Some(TimerChange::Start(Duration::from_secs(60)))
+            },
+            indications: vec![],
+        }
+    );
+    assert_eq!(crossed.transmit[0].encode(), [0x10, 0x01, 0x1F]);
+    assert_eq!(a.state(), State::DataTransfer);
+}
+
+/// A call already clearing, or gone, is not cleared again.
+#[test]
+fn a_clear_on_a_call_clearing_or_gone_does_nothing() {
+    let (mut a, _b) = connected();
+    let _ = a.clear(Cause::DteOriginated, 0);
+    assert_eq!(a.clear(Cause::AccessBarred, 0), Effects::default());
+    assert_eq!(a.goodbye(), Effects::default());
+    assert_eq!(a.state(), State::AwaitingClearConfirmation);
+
+    let _ = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::ClearConfirmation,
+    });
+    assert_eq!(a.clear(Cause::AccessBarred, 0), Effects::default());
+    assert_eq!(a.idle_expired(), Effects::default());
+    assert_eq!(a.state(), State::Ready);
+}
+
+/// Why a call closed, as the log line gives it.
+#[test]
+fn why_a_call_closed_reads_as_text() {
+    assert_eq!(
+        Closed::Refused {
+            cause: Cause::AccessBarred,
+            diagnostic: 0
+        }
+        .to_string(),
+        "refused (AccessBarred, diagnostic 0)"
+    );
+    assert_eq!(
+        Closed::Peer {
+            cause: Cause::NetworkCongestion,
+            diagnostic: 33
+        }
+        .to_string(),
+        "cleared by the far end (NetworkCongestion, diagnostic 33)"
+    );
+    assert_eq!(Closed::Local.to_string(), "cleared");
+    assert_eq!(Closed::Timeout.to_string(), "timed out");
+}
+
+/// The far end hears of our room only when it changes, and only in
+/// Data Transfer.
+#[test]
+fn room_speaks_only_when_it_changes_and_only_in_data_transfer() {
+    let (_a, mut b) = connected();
+    assert_eq!(b.room(true), Effects::default());
+    let busy = b.room(false);
+    assert_eq!(
+        busy,
+        Effects {
+            transmit: vec![Packet {
+                lci: lci(1),
+                body: PacketBody::Rnr { nr: seq(0) }
+            }],
+            timers: Timers {
+                timer: Some(TimerChange::Stop),
+                idle: None
+            },
+            indications: vec![],
+        }
+    );
+    assert_eq!(busy.transmit[0].encode(), [0x10, 0x01, 0x05]);
+    assert_eq!(b.room(false), Effects::default());
+
+    let (mut c, _) = Call::incoming(lci(2), facilities(), Params::default(), true);
+    assert_eq!(c.room(false), Effects::default());
+}
+
+/// Nothing is queued on a call clearing or gone.
+#[test]
+fn nothing_is_queued_on_a_call_clearing_or_gone() {
+    let (mut a, _b) = connected();
+    let _ = a.clear(Cause::DteOriginated, 0);
+    assert_eq!(
+        a.send(Bytes::from_static(b"late"), false),
+        Effects::default()
+    );
+    assert_eq!(a.queued(), 0);
+
+    let _ = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::ClearConfirmation,
+    });
+    assert!(a.is_closed());
+    assert_eq!(
+        a.send(Bytes::from_static(b"later"), false),
+        Effects::default()
+    );
+    assert_eq!(a.queued(), 0);
 }
 
 // --- two calls over their link ---
