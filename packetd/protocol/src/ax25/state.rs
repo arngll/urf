@@ -1912,13 +1912,6 @@ impl Version {
     pub fn speaks_v22(self) -> bool {
         !matches!(self, Self::V20)
     }
-
-    /// Whether a call to this station opens with an XID command, which
-    /// is what the 2017 revision of section 6.3.2 has a station do:
-    /// parameter negotiation before the connection is made.
-    pub fn negotiates_first(self) -> bool {
-        matches!(self, Self::Auto | Self::V22)
-    }
 }
 
 // ---------------------------------------------------------------------------

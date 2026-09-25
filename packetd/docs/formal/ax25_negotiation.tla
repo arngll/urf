@@ -77,7 +77,8 @@ vars == <<version, state, modulus, agreed, settled, retries, events>>
 \* Whether a link under `v` speaks v2.2 (Version::speaks_v22).
 SpeaksV22(v) == v # "V20"
 
-\* Whether a call under `v` opens with an XID (Version::negotiates_first).
+\* Whether a call under `v` opens with an XID (the match in
+\* Disconnected::on_connect_request).
 NegotiatesFirst(v) == v \in {"Auto", "V22"}
 
 Init ==

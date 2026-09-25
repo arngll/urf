@@ -295,7 +295,7 @@ fn v2_0_defaults_window_size_is_4() {
 
 #[test]
 fn v2_0_defaults_max_info_len_is_256() {
-    assert_eq!(NegotiatedParams::v2_0_defaults().max_info_len, 256);
+    assert_eq!(NegotiatedParams::v2_0_defaults().max_info_len(), 256);
 }
 
 #[test]
@@ -566,10 +566,8 @@ fn a_call_to_an_unknown_station_asks_before_it_connects() {
     };
     assert_eq!(
         waited,
-        ctx.timing.t1_for(
-            U_FRAME_OCTETS + frame.info.len() as u32,
-            ctx.params.resp_delay
-        )
+        Duration::from_millis(1140),
+        "48 octets both ways at 1200 baud, and the peer's 500 ms"
     );
     assert!(waited < t1 / 2, "and it is a fraction of T1: {waited:?}");
 }
@@ -2889,6 +2887,11 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
     assert_eq!(ctx.params.window_size.get(), 2, "the smaller window");
     assert_eq!(ctx.params.max_info_len, 128, "the smaller I-field");
     assert_eq!(ctx.params.modulus, Modulus::Mod128);
+    assert_eq!(
+        conn.windows.rx.capacity(),
+        2,
+        "windows that held nothing are made again at the window agreed"
+    );
     let [answer] = &effects.transmit[..] else {
         panic!("an XID response");
     };
@@ -3546,4 +3549,116 @@ fn the_next_frames_pid_is_told_before_it_is_taken() {
     assert_eq!(conn.next_rx_pid(), Some(super::super::Pid::NetRom));
     let _ = conn.take_rx_data(&ctx).expect("the frame");
     assert_eq!(conn.next_rx_pid(), None);
+}
+
+// --- Parameters and negotiation, as a mutation run asks (ukza-831.30) ---
+
+/// A link context between NJ7P and N7LEM at 1200 baud with `params`.
+fn ctx_with(params: NegotiatedParams) -> LinkContext {
+    LinkContext::new(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        params,
+        NonZeroU32::new(1200).unwrap(),
+    )
+}
+
+/// The peer's XID response, saying `params`.
+fn xid_response_saying(params: &NegotiatedParams) -> Frame {
+    let mut answer = Frame::response_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Xid,
+        Final::Final,
+    );
+    answer.info = Bytes::from(super::super::xid::XidParams::capabilities(params, true).encode());
+    answer
+}
+
+/// XID has no field for our T2, T3 or XID retry count, so a settled
+/// negotiation keeps ours.
+#[test]
+fn a_settled_negotiation_keeps_our_own_t2_t3_and_xid_retries() {
+    let mut ctx = ctx_with(NegotiatedParams::from(Configured {
+        t2: Duration::from_millis(250),
+        t3: Duration::from_secs(60),
+        xid_retries: 3,
+        ..Configured::default()
+    }));
+    let answer = xid_response_saying(&NegotiatedParams::v2_0_defaults());
+    let _ = XidSent { retry_count: 0 }.on_xid_response(&mut ctx, &answer);
+    assert_eq!(ctx.params.resp_delay, Duration::from_millis(250));
+    assert_eq!(ctx.params.idle_timeout, Duration::from_secs(60));
+    assert_eq!(ctx.params.xid_max_retries, 3);
+}
+
+/// A peer's XID command on a modulo-128 link that asks for modulo 8
+/// does not reopen the modulus: the link takes the defaults at 128,
+/// whose window is 32.
+#[test]
+fn an_xid_command_asking_for_another_modulus_gets_the_defaults_at_the_links_own() {
+    let mut ctx = ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128));
+    let mut conn = Connected::initial(Modulus::Mod128, RejectMode::Rej, ctx.params.window_size);
+    let proposed = NegotiatedParams::from(Configured {
+        window_size: WindowSize::new(2, Modulus::Mod8).unwrap(),
+        max_info_len: NonZeroU16::new(128).unwrap(),
+        ..Configured::default()
+    });
+    let mut xid = Frame::command_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Xid,
+        Poll::Poll,
+    );
+    xid.info = Bytes::from(super::super::xid::XidParams::from_params(&proposed).encode());
+
+    let effects = conn.on_xid_command(&mut ctx, &xid);
+    assert_eq!(
+        ctx.params,
+        NegotiatedParams {
+            modulus: Modulus::Mod128,
+            window_size: WindowSize::new(32, Modulus::Mod128).unwrap(),
+            max_info_len: 256,
+            ack_timeout: Duration::from_secs(3),
+            resp_delay: Duration::from_millis(500),
+            idle_timeout: Duration::from_secs(180),
+            max_retries: 10,
+            xid_max_retries: 1,
+            reject_mode: RejectMode::Rej,
+            compression: false,
+        }
+    );
+    let [answer] = &effects.transmit[..] else {
+        panic!("an XID response");
+    };
+    let said = super::super::xid::XidParams::parse(&answer.info).unwrap();
+    assert!(said.supports_mod128(), "the answer says modulo 128");
+}
+
+/// T1 starts at a longest frame's time both ways, 276 octets each
+/// way at 1200 baud, and lengthens to what the channel is measured
+/// to need, at most four times that.
+#[test]
+fn t1_lengthens_to_the_round_trips_the_link_measures() {
+    let mut ctx = test_ctx();
+    assert_eq!(ctx.t1(), Duration::from_millis(3680));
+    ctx.measured(Duration::from_secs(10));
+    assert_eq!(ctx.t1(), Duration::from_millis(14720));
+}
+
+/// How much one I-field may hold, and whether the link compresses,
+/// are what the negotiation settled.
+#[test]
+fn a_link_fills_and_compresses_as_its_negotiation_settled() {
+    let mut ctx = ctx_with(NegotiatedParams::v2_0_defaults().with_compression(true));
+    assert_eq!(ctx.max_info_len(), 256);
+    assert!(ctx.compression());
+
+    let peer = NegotiatedParams::from(Configured {
+        max_info_len: NonZeroU16::new(128).unwrap(),
+        ..Configured::default()
+    });
+    let _ = XidSent { retry_count: 0 }.on_xid_response(&mut ctx, &xid_response_saying(&peer));
+    assert_eq!(ctx.max_info_len(), 128);
+    assert!(!ctx.compression(), "the peer does not compress");
 }
