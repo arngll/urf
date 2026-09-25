@@ -67,10 +67,7 @@ async fn main() -> anyhow::Result<()> {
         log::info!("ISP gateway started");
     }
 
-    // Mail maintenance timer.
-    if sc.mail().is_some() {
-        tokio::spawn(mail_timer::run_mail_timer(wiring.stores.wp.clone(), cancel.child_token()));
-    }
+    start_mail_timer(&sc, &wiring, &cancel);
 
     let station_label = &wiring.station_label;
     match &sc.tnc {
@@ -96,6 +93,17 @@ async fn shut_down(
     }
 
     log::info!("Shutdown complete.");
+}
+
+fn start_mail_timer(sc: &station::Config, wiring: &Wiring, cancel: &CancellationToken) {
+    // Mail maintenance timer.
+    if sc.mail().is_some() {
+        tokio::spawn(mail_timer::run_mail_timer(
+            wiring.stores.wp.clone(),
+            usrv::types::time::Clock::system(),
+            cancel.child_token(),
+        ));
+    }
 }
 
 enum Preflight {
