@@ -20,6 +20,8 @@ pub enum Error {
     Crc { expected: u16, got: u16 },
     #[error("the body would be {0} bytes, more than is allowed")]
     TooLarge(u32),
+    #[error("expanded body has {actual} bytes, header declares {expected}")]
+    ExpandedSize { expected: u32, actual: usize },
     #[error("the compressed body does not decompress: {0}")]
     Corrupt(String),
     #[error("the body does not compress: {0}")]
@@ -60,16 +62,27 @@ pub(crate) fn decompress(data: &[u8], framing: Framing, limit: usize) -> Result<
             rest
         }
     };
-    let [a, b, c, d, stream @ ..] = body else { return Err(Error::Truncated) };
+    let [a, b, c, d, ..] = body else { return Err(Error::Truncated) };
     let size = u32::from_le_bytes([*a, *b, *c, *d]);
     if usize::try_from(size).map_or(true, |size| size > limit) {
         return Err(Error::TooLarge(size));
     }
-    if size == 0 || stream.is_empty() {
+    if size == 0 {
         return Ok(Vec::new());
     }
-    lzss_huff::expand_slice(body, &options(limit.max(body.len())))
-        .map_err(|e| Error::Corrupt(e.to_string()))
+    expand(body, size, limit)
+}
+
+fn expand(body: &[u8], size: u32, limit: usize) -> Result<Vec<u8>, Error> {
+    let output = lzss_huff::expand_slice(body, &options(limit.max(body.len())))
+        .map_err(|e| Error::Corrupt(e.to_string()))?;
+    match output.len().cmp(&(size as usize)) {
+        std::cmp::Ordering::Less => Err(Error::Truncated),
+        std::cmp::Ordering::Equal => Ok(output),
+        std::cmp::Ordering::Greater => {
+            Err(Error::ExpandedSize { expected: size, actual: output.len() })
+        }
+    }
 }
 
 fn frame(out: Vec<u8>, framing: Framing) -> Vec<u8> {
@@ -168,21 +181,19 @@ mod tests {
     #[test]
     fn a_stream_that_is_not_a_body_is_refused_rather_than_panicking() {
         let junk = [0x04, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff];
-        assert!(matches!(
-            decompress(&junk, Framing::B0, 1024),
-            Ok(_) | Err(Error::Corrupt(_) | Error::TooLarge(_))
-        ));
+        assert_eq!(decompress(&junk, Framing::B0, 1024), Err(Error::Truncated));
         assert_eq!(decompress(&[0x01], Framing::B0, 1024), Err(Error::Truncated));
         assert_eq!(decompress(&[], Framing::B1, 1024), Err(Error::Truncated));
     }
 
     proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config::with_cases(1024))]
         #[test]
         fn what_is_compressed_comes_back_as_it_was(body in proptest::collection::vec(0u8..=255, 0..4096)) {
             for framing in [Framing::B0, Framing::B1] {
                 let compressed = compress(&body, framing).unwrap();
                 proptest::prop_assert_eq!(
-                    decompress(&compressed, framing, 1 << 20).unwrap(),
+                    decompress(&compressed, framing, body.len()).unwrap(),
                     body.clone()
                 );
             }

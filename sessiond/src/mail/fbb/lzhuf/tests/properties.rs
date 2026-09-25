@@ -4,7 +4,6 @@ use super::*;
 use proptest::prelude::*;
 
 #[test]
-#[ignore]
 fn nonempty_body_requires_a_compressed_stream() {
     for framing in [Framing::B0, Framing::B1] {
         let input = frame(3u32.to_le_bytes().to_vec(), framing);
@@ -16,7 +15,6 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore]
     fn arbitrary_input(
         input in prop::collection::vec(any::<u8>(), 0..4096),
         limit in 0usize..8192,
@@ -29,7 +27,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn arbitrary_stream_with_valid_header(
         stream in prop::collection::vec(any::<u8>(), 0..4096),
         size in 0u32..8192,
@@ -44,7 +41,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn size_limit_is_enforced(
         body in prop::collection::vec(any::<u8>(), 1..4096),
         position in any::<usize>(),

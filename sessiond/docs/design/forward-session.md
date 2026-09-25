@@ -369,3 +369,9 @@ matching LinBPQ's seven-byte field. A title's NUL terminates the title, so it
 cannot also occur inside it. These checks happen before header bytes are
 returned; the caller receives a transfer error instead of a malformed frame.
 Titles remain limited to 247 bytes and a restart cannot exceed the body length.
+
+LZHUF decompression checks the expanded byte count against the declared size.
+The compression library can return a short body after reaching EOF or finish
+a back-reference beyond the declared size. The wrapper rejects either result:
+short output is truncated; excess output is a size mismatch. The declared size
+must also fit the caller's limit before decompression starts.
