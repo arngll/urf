@@ -317,8 +317,7 @@ async fn run_empty_line_shows_prompt() {
     let mut io = MockIo::with_input(vec![""]);
     let mut session = make_session_parts(&mut io);
     let () = session.run().await;
-    let output = io.take_output().await;
-    assert!(output.iter().any(|s| s.contains("N7LEM > ")));
+    assert_eq!(io.take_output().await, ["N7LEM > ", "N7LEM > "]);
 }
 
 #[tokio::test]
@@ -326,8 +325,10 @@ async fn run_parse_error_shows_error() {
     let mut io = MockIo::with_input(vec!["XYZNOTACMD"]);
     let mut session = make_session_parts(&mut io);
     let () = session.run().await;
-    let output = io.take_output().await;
-    assert!(output.iter().any(|s| s.contains("N7LEM > ")));
+    assert_eq!(
+        io.take_output().await,
+        ["N7LEM > ", "*** Unknown command: XYZNOTACMD\n", "N7LEM > "]
+    );
 }
 
 #[tokio::test]
@@ -335,9 +336,10 @@ async fn run_nodes_command() {
     let mut io = MockIo::with_input(vec!["NODES"]);
     let mut session = make_session_parts(&mut io);
     let () = session.run().await;
-    let output = io.take_output().await;
-    assert!(output.contains(&"No nodes \u{2014} protocol engine not attached\n".to_owned()));
-    assert!(output.iter().any(|s| s.contains("N7LEM > ")));
+    assert_eq!(
+        io.take_output().await,
+        ["N7LEM > ", "No nodes \u{2014} protocol engine not attached\n", "N7LEM > "]
+    );
 }
 
 #[tokio::test]
@@ -345,8 +347,10 @@ async fn run_ports_command() {
     let mut io = MockIo::with_input(vec!["PORTS"]);
     let mut session = make_session_parts(&mut io);
     let () = session.run().await;
-    let output = io.take_output().await;
-    assert!(output.iter().any(|s| s.contains("protocol engine not attached")));
+    assert_eq!(
+        io.take_output().await,
+        ["N7LEM > ", "No ports \u{2014} protocol engine not attached\n", "N7LEM > "]
+    );
 }
 
 #[tokio::test]
@@ -447,37 +451,102 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
 }
 
 #[tokio::test]
-async fn bbs_welcome_includes_sid() {
-    // Enter BBS, first line is a normal command (not a SID).
-    let mut io = MockIo::with_input(vec!["BBS", "H", "B"]);
-    let mut session = make_bbs_session(&mut io);
-    let () = session.run().await;
-    let output = io.take_output().await;
-
-    // The welcome should include our SID.
-    assert!(
-        output.iter().any(|s| s.contains("[noded-")),
-        "BBS welcome should include SID, got: {output:?}"
-    );
-    // And the BBS welcome text.
-    assert!(
-        output.iter().any(|s| s.contains("Welcome to the BBS")),
-        "BBS welcome text missing, got: {output:?}"
-    );
-}
-
-#[tokio::test]
 async fn bbs_normal_command_after_welcome() {
     // Enter BBS, send a HELP command (not a SID).
     let mut io = MockIo::with_input(vec!["BBS", "H", "B"]);
     let mut session = make_bbs_session(&mut io);
     let () = session.run().await;
-    let output = io.take_output().await;
-
-    // Should see help output from the BBS.
-    assert!(
-        output.iter().any(|s| s.contains("  S[END]") && s.contains("  R[EAD]")),
-        "expected help output, got: {output:?}"
+    assert_eq!(
+        io.take_output().await,
+        [
+            "N7LEM > ".to_owned(),
+            format!(
+                "[noded-{}-FHB$]\nWelcome to the BBS, W1AW.\n0 messages, 0 new for you.\n",
+                env!("CARGO_PKG_VERSION")
+            ),
+            "W1AW BBS>\n".to_owned(),
+            concat!(
+                "BBS:\n",
+                "  B[YE]        Disconnect\n",
+                "  CH[AT]       Go to chat\n",
+                "  EX[IT]       Disconnect\n",
+                "  H[ELP]       Show this help\n",
+                "  NODE         Return to the node\n",
+                "  O[PERATOR]   Ask for a person\n",
+                "  QUI[T]       Disconnect\n",
+                "  U[SERS]      Active sessions\n",
+                "  V[ERSION]    Software version\n",
+                "Mail:\n",
+                "  COPY         Copy messages to another station\n",
+                "  DELIV[ERED]  Mark traffic delivered\n",
+                "  K[ILL]       Kill messages\n",
+                "  LC           List the bulletin categories on offer\n",
+                "  L[IST]       List messages\n",
+                "  REPLY        Reply to a message\n",
+                "  R[EAD]       Read messages\n",
+                "  S[END]       Send a message: personal to a station, a bulletin to a category, or traffic\n",
+                "  UNK[ILL]     Restore killed messages\n",
+                "Selections:\n",
+                "  ALL          Every message you may see\n",
+                "  AND          Messages in both selections\n",
+                "  AT           Messages for a BBS\n",
+                "  BUL[LETINS]  Bulletins, of one category when given\n",
+                "  DATE         Today, or so many days from it\n",
+                "  FROM         Messages from a station\n",
+                "  LAST         The last so many of a selection\n",
+                "  MINE         Messages to you\n",
+                "  NEW          Messages since the last listing\n",
+                "  NOT          Messages outside a selection\n",
+                "  OLDER        Messages older than so many days\n",
+                "  OR           Messages in either selection\n",
+                "  PERSONAL     Personal messages\n",
+                "  SINCE        Messages on or after a date\n",
+                "  STATUS       Messages in a status: N unread, Y read, F forwarded, H held, K killed, D delivered\n",
+                "  TO           Messages to a station\n",
+                "  TRAFFIC      Traffic\n",
+                "Profile:\n",
+                "  HO[MEBBS]    Show or set your home BBS\n",
+                "  I[NFO]       Look a station up in the White Pages\n",
+                "  N[AME]       Show or set your name\n",
+                "  PA[SSWORD]   Set your password\n",
+                "  PR[OFILE]    View your profile\n",
+                "  Q[TH]        Show or set your QTH\n",
+                "  Z[IP]        Show or set your postal code\n",
+                "Files:\n",
+                "  DD           DIDADIT download\n",
+                "  DDU          DIDADIT upload\n",
+                "Abbreviations:\n",
+                "  ?            help\n",
+                "  I@           info /at\n",
+                "  IH           info /home\n",
+                "  IZ           info /zip\n",
+                "  KM           kill [and [mine] [status Y]]\n",
+                "  L<           list /from\n",
+                "  L>           list /to\n",
+                "  L@           list /at\n",
+                "  LB           list /bulletin\n",
+                "  LD           list [status D]\n",
+                "  LF           list [status F]\n",
+                "  LH           list [status H]\n",
+                "  LK           list [status K]\n",
+                "  LL           list /last\n",
+                "  LM           list [mine]\n",
+                "  LN           list [status N]\n",
+                "  LP           list /personal\n",
+                "  LR           list /reverse\n",
+                "  LT           list /traffic\n",
+                "  LY           list [status Y]\n",
+                "  RM           read [and [mine] [status N]]\n",
+                "  SB           send /bulletin\n",
+                "  SC           copy\n",
+                "  SP           send /personal\n",
+                "  SR           reply\n",
+                "  ST           send /traffic\n",
+            )
+            .to_owned(),
+            "W1AW BBS>\n".to_owned(),
+            "73 de noded\n".to_owned(),
+        ]
     );
 }
 
@@ -496,13 +565,18 @@ async fn a_sid_at_the_bbs_enters_the_forwarding_protocol() {
     let mut session = make_bbs_session(&mut io);
     session.run().await;
 
-    let output = io.take_output().await;
-    let sid_at = output.iter().position(|s| s.contains("[noded-")).expect("our SID goes out");
-    assert_eq!(output[sid_at + 1], "W1AW BBS>\n", "the prompt follows the SID: {output:?}");
     assert_eq!(
-        output[sid_at + 2..],
-        ["FQ\r".to_owned()],
-        "nothing until the partner's FF, then FQ: {output:?}"
+        io.take_output().await,
+        [
+            "N7LEM > ".to_owned(),
+            format!(
+                "[noded-{}-FHB$]\nWelcome to the BBS, W1AW.\n0 messages, 0 new for you.\n",
+                env!("CARGO_PKG_VERSION")
+            ),
+            "W1AW BBS>\n".to_owned(),
+            "FQ\r".to_owned(),
+        ],
+        "our SID, then the prompt, then nothing until the partner's FF, then FQ"
     );
 }
 

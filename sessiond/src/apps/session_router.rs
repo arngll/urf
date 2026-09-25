@@ -602,10 +602,54 @@ mod terminal_tests {
         );
 
         far.send(bytes::Bytes::from_static(b"HELP\r")).await.unwrap();
-        let text = heard_until(&mut far, b"N7LEM > ").await;
-        let text = String::from_utf8_lossy(&text);
-        assert!(text.starts_with("HELP\r\n"), "the caller's typing is echoed in CRLF: {text:?}");
-        assert!(text.contains("B[YE]"), "{text:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&heard_until(&mut far, b"N7LEM > ").await),
+            concat!(
+                "HELP\r\n",
+                "Session:\r\n",
+                "  B[YE]       Disconnect from node\r\n",
+                "  C[ONNECT]   Connect to a station or X.121 address\r\n",
+                "  EX[IT]      Disconnect from node\r\n",
+                "  IDLE[TIME]  Set idle timeout\r\n",
+                "  LIS[TEN]    Set listen ports\r\n",
+                "  PAC[LEN]    Set packet length\r\n",
+                "  PASS[WORD]  Authenticate as sysop\r\n",
+                "  Q[UIT]      Disconnect from node\r\n",
+                "Info:\r\n",
+                "  ?           List the command names\r\n",
+                "  DATE        Current date and time\r\n",
+                "  DUMP        Diagnostic dump\r\n",
+                "  H[ELP]      Display available commands\r\n",
+                "  I[NFO]      Node information\r\n",
+                "  LINKED      Gateway sessions\r\n",
+                "  S[TATS]     Port statistics\r\n",
+                "  U[SERS]     Active sessions\r\n",
+                "  V[ERSION]   Software version\r\n",
+                "NET/ROM:\r\n",
+                "  L[INKS]     Live links and circuits\r\n",
+                "  N[ODES]     NET/ROM nodes\r\n",
+                "  R[OUTES]    NET/ROM neighbors\r\n",
+                "Ports:\r\n",
+                "  MHL         Heard stations (local time)\r\n",
+                "  MHLV        Heard stations (verbose, local time)\r\n",
+                "  MHU         Heard stations (UTC)\r\n",
+                "  MHUV        Heard stations (verbose, UTC)\r\n",
+                "  MHV         Heard stations (verbose, local time)\r\n",
+                "  M[HEARD]    Heard stations list\r\n",
+                "  P[ORTS]     Configured ports\r\n",
+                "Services:\r\n",
+                "  CMS         CMS server status\r\n",
+                "  FLMSG       FLMSG integration status\r\n",
+                "  WP          White Pages lookup\r\n",
+                "Abbreviations:\r\n",
+                "  CAL         date\r\n",
+                "  NC          connect\r\n",
+                "  TIME        date\r\n",
+                "  WHO         users\r\n",
+                "N7LEM > ",
+            ),
+            "the caller's typing is echoed in CRLF"
+        );
 
         far.send(bytes::Bytes::from_static(b"BYE\r")).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -689,8 +733,10 @@ mod terminal_tests {
             .route(answering(Protocol::Telnet, "K1ABC", "127.0.0.1:8023", "ECHO"), near)
             .await;
         far.send(bytes::Bytes::from_static(b"hello\r")).await.unwrap();
-        let heard = heard_until(&mut far, b"hello\r\nhello\r\n").await;
-        assert!(heard.ends_with(b"hello\r\nhello\r\n"), "{:?}", String::from_utf8_lossy(&heard));
+        assert_eq!(
+            String::from_utf8_lossy(&heard_until(&mut far, b"hello\r\nhello\r\n").await),
+            "hello\r\nhello\r\n"
+        );
     }
 
     #[tokio::test]

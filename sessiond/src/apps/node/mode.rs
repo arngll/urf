@@ -314,8 +314,19 @@ mod tests {
 
         let mut io = MockIo::with_input(vec!["?"]);
         mode.run(io.tty(), &mut state).await;
-        let listing = io.take_output().await.concat();
-        assert!(listing.contains("CONVERS"), "the conference is named at the prompt: {listing}");
+        assert_eq!(
+            io.take_output().await,
+            [
+                "N7LEM > ",
+                concat!(
+                    "BYE CMS CONNECT CONVERS DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS\n",
+                    "LISTEN MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT ROUTES\n",
+                    "STATS USERS VERSION WP\n",
+                ),
+                "N7LEM > ",
+            ],
+            "the conference is named at the prompt"
+        );
 
         let mut io = MockIo::with_input(vec!["CONVERS"]);
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Convers));
@@ -334,15 +345,26 @@ mod tests {
             &stores.wp,
             &stores.hadr,
         );
-        for (services, offered) in [
-            (ServiceHandles { bbs_config: Some(config.clone()), ..Default::default() }, false),
+        for (services, listing) in [
+            (
+                ServiceHandles { bbs_config: Some(config.clone()), ..Default::default() },
+                concat!(
+                    "BYE CMS CONNECT DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN\n",
+                    "MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT ROUTES STATS\n",
+                    "USERS VERSION WP\n",
+                ),
+            ),
             (
                 ServiceHandles {
                     bbs_config: Some(config.clone()),
                     forward: Some(forward.clone()),
                     ..Default::default()
                 },
-                true,
+                concat!(
+                    "BBS BYE CMS CONNECT DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN\n",
+                    "MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT ROUTES STATS\n",
+                    "USERS VERSION WP\n",
+                ),
             ),
         ] {
             let make =
@@ -351,8 +373,7 @@ mod tests {
             let mut mode = make(&state).await.expect("node factory always succeeds");
             let mut io = MockIo::with_input(vec!["?"]);
             mode.run(io.tty(), &mut state).await;
-            let listing = io.take_output().await.concat();
-            assert_eq!(listing.contains("BBS"), offered, "{listing}");
+            assert_eq!(io.take_output().await, ["N7LEM > ", listing, "N7LEM > "]);
         }
     }
 
@@ -406,8 +427,6 @@ mod tests {
         // when IO is exhausted.
         let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, None);
-        // Should have printed the prompt.
-        let output = io.take_output().await;
-        assert!(output.iter().any(|s| s.contains("N7LEM > ")), "expected prompt, got: {output:?}");
+        assert_eq!(io.take_output().await, ["N7LEM > ", "N7LEM > "]);
     }
 }
