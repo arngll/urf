@@ -28,7 +28,12 @@ report. This distinguishes identically named methods and nested functions
 without modifying the analyzer. Ambiguous identities block rather than
 merging measurements.
 
-Existing functions may not increase any recorded metric. New functions
+Existing functions may not increase in cyclomatic or cognitive complexity.
+Their code lines are recorded but not limited: a function may grow in lines
+when growing makes sense, as when rustfmt breaks a struct literal onto one
+line per field after a field is added. The gate is for growth for its own
+sake, which complexity measures better than length (Dan's ruling,
+timberwolf-z1r.35). New functions
 must stay at or below cyclomatic complexity 10, cognitive complexity 15 and
 60 code lines. Exact-clone blocks may not increase. Source reordering does
 not change identity; removing a function does not increase other functions'
@@ -40,7 +45,7 @@ an existing baseline before replacing it atomically. The first baseline
 records existing measurements, including preexisting functions above new-code
 limits. Baselines have their own commits. The normal check never updates one.
 
-The fixture suite specifies 23 comparator outcomes and 24 stock-analyzer
+The fixture suite specifies 24 comparator outcomes and 25 stock-analyzer
 cases: per-crate and build-script completeness, test exclusion, workspace
 membership, identity stability, metric regressions, and refusal to
 rebaseline regressions. The same scope adapter and comparison rules are

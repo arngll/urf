@@ -212,7 +212,7 @@ yet written are tracked under timberwolf-z1r.
 | Decode count | WA8LMF TNC test CD | `decode.sh` | No track decodes fewer frames; FCS-valid frames that pass the AX.25 parser count, including frames absent from the reference. |
 | Channel | seeded AWGN, offset, drift | `channel.sh` | No modem loses frames at any SNR point of its baseline curve; no wrong frame passes FCS. |
 | Coverage | cargo-llvm-cov | `coverage.sh --check` | The total never drops; no file drops more than 0.5 points; a new file has at least 80% lines. |
-| Metrics | rust-stats-generator | `metrics.sh` | No function's cyclomatic complexity, cognitive complexity or length rises; a new function stays at or under 10, 15 and 60 lines; exact clones do not increase. |
+| Metrics | rust-stats-generator | `metrics.sh` | No existing function's cyclomatic or cognitive complexity rises (its length may grow); a new function stays at or under 10, 15 and 60 lines; exact clones do not increase. |
 | Properties | proptest | `proptests.sh` | Every framing and FEC encode/decode pair round-trips and never panics, 1024 cases minimum; DSP blocks match their references within a stated tolerance. |
 | GPU | wgpu | `gpu.sh` | Every shader agrees with its CPU implementation; no adapter reports skipped, not passed. |
 | Concurrency | loom | `loom.sh` | Every lock, atomic and shared channel between the audio, DSP and TX threads has an exhaustive interleaving test. |

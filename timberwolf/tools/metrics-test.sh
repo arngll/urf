@@ -196,8 +196,11 @@ jq -e '.functions[] | select(.root == ".") | .code_lines == 1' \
     "$metrics_test_tmp/project/tools/metrics-baseline.json" >/dev/null
 cp -f "$metrics_test_tmp/project/tools/metrics-baseline.json" "$metrics_test_tmp/baseline.json"
 printf 'fn existing() {\n    let _ = 1;\n}\n' >"$metrics_test_tmp/project/src/lib.rs"
+expect 'longer existing function' 0 sh "$metrics_script"
+cmp -s "$metrics_test_tmp/baseline.json" "$metrics_test_tmp/project/tools/metrics-baseline.json"
+printf 'fn existing() { if true { let _ = 1; } }\n' >"$metrics_test_tmp/project/src/lib.rs"
 expect regression 2 sh "$metrics_script"
-jq -e '[.violations[].metric] == ["code_lines"]' "$metrics_test_tmp/result.json" >/dev/null
+jq -e '[.violations[].metric] == ["cognitive_complexity","cyclomatic_complexity"]' "$metrics_test_tmp/result.json" >/dev/null
 expect 'rebaseline refuses increases' 2 sh "$metrics_script" --rebaseline
 cmp -s "$metrics_test_tmp/baseline.json" "$metrics_test_tmp/project/tools/metrics-baseline.json"
 printf 'fn invalid(\n' >"$metrics_test_tmp/project/src/lib.rs"
@@ -210,7 +213,7 @@ struct A;
 struct B;
 impl Show for A { fn same() {} }
 impl Show for B { fn same() {
-    let _ = 1;
+    if true {}
 } }
 mod a { fn same() {} }
 mod b { fn same() {} }
@@ -223,7 +226,7 @@ struct B;
 struct A;
 trait Show { fn same(); }
 impl Show for B { fn same() {
-    let _ = 1;
+    if true {}
 } }
 impl Show for A { fn same() {} }
 EOF
@@ -236,10 +239,11 @@ struct A;
 trait Show { fn same(); }
 impl Show for B { fn same() {} }
 impl Show for A { fn same() {
-    let _ = 1;
+    if true {}
 } }
 EOF
 expect 'one implementor grows while another shrinks' 2 sh "$metrics_script"
 jq -e '[.violations[] | {scope:.function.containing_type,metric}] ==
-    [{scope:"impl Show for A",metric:"code_lines"}]' "$metrics_test_tmp/result.json" >/dev/null
+    [{scope:"impl Show for A",metric:"cognitive_complexity"},
+     {scope:"impl Show for A",metric:"cyclomatic_complexity"}]' "$metrics_test_tmp/result.json" >/dev/null
 jq --argjson integration "$metrics_cases" '. + {integration_passed:$integration}' "$metrics_test_tmp/unit.json"
