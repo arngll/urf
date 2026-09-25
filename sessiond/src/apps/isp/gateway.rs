@@ -686,8 +686,16 @@ mod tests {
                 .await
                 .unwrap();
 
-        assert_eq!(emails.len(), 1);
-        assert_eq!(emails[0].subject, "over tls");
+        assert_eq!(
+            emails,
+            [ReceivedEmail {
+                from: "a@example.com".into(),
+                to: String::new(),
+                subject: "over tls".into(),
+                body: "hello".into(),
+                attachments: Vec::new(),
+            }]
+        );
         served.await.unwrap();
     }
 
@@ -704,7 +712,16 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(emails.len(), 1);
+        assert_eq!(
+            emails,
+            [ReceivedEmail {
+                from: "a@example.com".into(),
+                to: String::new(),
+                subject: "over tls".into(),
+                body: "hello".into(),
+                attachments: Vec::new(),
+            }]
+        );
         served.await.unwrap();
     }
 

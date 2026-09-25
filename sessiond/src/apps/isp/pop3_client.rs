@@ -272,10 +272,10 @@ mod tests {
     #[test]
     fn greeting_sends_user() {
         let mut c = make_client();
-        let actions = c.process_line("+OK POP3 server ready");
-        assert_eq!(actions.len(), 1);
-        let Action::Send(s) = &actions[0] else { panic!("expected Send, got {:?}", actions[0]) };
-        assert!(s.starts_with("USER"));
+        assert_eq!(
+            c.process_line("+OK POP3 server ready"),
+            vec![Action::Send("USER user@example.com\r\n".into())]
+        );
     }
 
     #[test]
@@ -293,7 +293,7 @@ mod tests {
         c.process_line("+OK user ok");
         c.process_line("+OK pass ok");
         assert_eq!(c.process_line("+OK 0 0"), vec![Action::Send("QUIT\r\n".into()), Action::Close]);
-        assert!(matches!(c.state(), State::Done));
+        assert_eq!(*c.state(), State::Done);
     }
 
     #[test]
@@ -337,12 +337,22 @@ mod tests {
         c.process_line("Subject: First");
         c.process_line("");
         c.process_line("Body 1");
-        let actions = c.process_line(".");
-        assert!(!actions.is_empty());
+        assert_eq!(
+            c.process_line("."),
+            vec![
+                Action::MessageReceived(ReceivedEmail {
+                    from: "a@b.com".into(),
+                    to: String::new(),
+                    subject: "First".into(),
+                    body: "Body 1".into(),
+                    attachments: vec![],
+                }),
+                Action::Send("DELE 1\r\n".into())
+            ]
+        );
 
         // DELE response
-        let actions = c.process_line("+OK deleted");
-        assert!(!actions.is_empty());
+        assert_eq!(c.process_line("+OK deleted"), vec![Action::Send("RETR 2\r\n".into())]);
 
         // Second message
         c.process_line("+OK msg2");
@@ -350,15 +360,19 @@ mod tests {
         c.process_line("Subject: Second");
         c.process_line("");
         c.process_line("Body 2");
-        let actions = c.process_line(".");
-        let mut found = false;
-        for a in &actions {
-            if let Action::MessageReceived(e) = a {
-                assert_eq!(e.subject, "Second");
-                found = true;
-            }
-        }
-        assert!(found);
+        assert_eq!(
+            c.process_line("."),
+            vec![
+                Action::MessageReceived(ReceivedEmail {
+                    from: "c@d.com".into(),
+                    to: String::new(),
+                    subject: "Second".into(),
+                    body: "Body 2".into(),
+                    attachments: vec![],
+                }),
+                Action::Send("DELE 2\r\n".into())
+            ]
+        );
     }
 
     #[test]
@@ -374,19 +388,26 @@ mod tests {
         c.process_line("");
         c.process_line("..leading dot");
         c.process_line("normal");
-        let actions = c.process_line(".");
-        for a in &actions {
-            if let Action::MessageReceived(e) = a {
-                assert!(e.body.contains(".leading dot"));
-            }
-        }
+        assert_eq!(
+            c.process_line("."),
+            vec![
+                Action::MessageReceived(ReceivedEmail {
+                    from: "a@b.com".into(),
+                    to: String::new(),
+                    subject: "dots".into(),
+                    body: ".leading dot\nnormal".into(),
+                    attachments: vec![],
+                }),
+                Action::Send("DELE 1\r\n".into())
+            ]
+        );
     }
 
     #[test]
     fn bad_greeting() {
         let mut c = make_client();
-        let _actions = c.process_line("-ERR go away");
-        assert!(matches!(c.state(), State::Error(_)));
+        assert_eq!(c.process_line("-ERR go away"), vec![Action::Close]);
+        assert_eq!(*c.state(), State::Error("Greeting error: -ERR go away".into()));
     }
 
     #[test]
@@ -394,8 +415,8 @@ mod tests {
         let mut c = make_client();
         c.process_line("+OK ready");
         c.process_line("+OK user ok");
-        let _actions = c.process_line("-ERR bad password");
-        assert!(matches!(c.state(), State::Error(_)));
+        assert_eq!(c.process_line("-ERR bad password"), vec![Action::Close]);
+        assert_eq!(*c.state(), State::Error("PASS rejected: -ERR bad password".into()));
     }
 
     #[test]
@@ -420,19 +441,21 @@ mod tests {
         c.process_line("");
         c.process_line("AQID");
         c.process_line("--BOUND--");
-        let actions = c.process_line(".");
         assert_eq!(
-            actions[0],
-            Action::MessageReceived(ReceivedEmail {
-                from: "a@b.com".into(),
-                to: String::new(),
-                subject: "MIME test".into(),
-                body: "text body".into(),
-                attachments: vec![crate::mail::Attachment::octet_stream(
-                    "file.bin".into(),
-                    vec![1, 2, 3]
-                )],
-            })
+            c.process_line("."),
+            vec![
+                Action::MessageReceived(ReceivedEmail {
+                    from: "a@b.com".into(),
+                    to: String::new(),
+                    subject: "MIME test".into(),
+                    body: "text body".into(),
+                    attachments: vec![crate::mail::Attachment::octet_stream(
+                        "file.bin".into(),
+                        vec![1, 2, 3]
+                    )],
+                }),
+                Action::Send("DELE 1\r\n".into())
+            ]
         );
     }
 
@@ -440,7 +463,7 @@ mod tests {
     fn error_on_bad_user() {
         let mut c = make_client();
         c.process_line("+OK ready");
-        let _actions = c.process_line("-ERR unknown user");
-        assert!(matches!(c.state(), State::Error(_)));
+        assert_eq!(c.process_line("-ERR unknown user"), vec![Action::Close]);
+        assert_eq!(*c.state(), State::Error("USER rejected: -ERR unknown user".into()));
     }
 }
