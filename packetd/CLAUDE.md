@@ -289,7 +289,8 @@ is the only thing that does.
 The tests run on after a failure (`fail-fast = false` in
 `.config/nextest.toml`), so a red report counts and lists every test,
 and `test.sh` blocks when no test ran (a filter that matches nothing,
-a config nextest rejects); `tools/test-test.sh` specifies it and
+a config nextest rejects) or nextest exited nonzero, whose status it
+records under `nextest`; `tools/test-test.sh` specifies it and
 `verify-build.sh` runs it.
 
 `coverage.sh` runs the tests under `cargo llvm-cov` and reports totals

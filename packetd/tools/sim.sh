@@ -16,9 +16,11 @@ tools/test.sh -p ukza -E 'test(=sim::tests::seeds)' --run-ignored all |
   jq -c --argjson first "$SIM_FIRST" --argjson seeds "$SIM_SEEDS" '
     {first: $first, seeds: $seeds,
      errors: [.errors[]? | .message],
+     nextest: .nextest,
      failure: ([.tests.failures[]?.stdout
                 | capture("seed (?<seed>[0-9]+): (?<why>[^\n]*)")?]
                | first)}
     + {ran: (.tests.passed + .tests.failed)}
-    | .blocked = ((.errors | length) > 0 or .ran != 1 or .failure != null)
+    | .blocked = ((.errors | length) > 0 or .ran != 1 or .failure != null
+                  or .nextest.status != 0)
     | ., if .blocked then "" | halt_error(2) else empty end'
