@@ -86,7 +86,7 @@ fn a_nibble_above_nine_is_not_a_digit() {
 #[test]
 fn the_ten_digits_pack_into_five_bytes_and_back() {
     let digits = [2, 0, 8, 0, 9, 3, 1, 2, 1, 4];
-    let addr = RoseAddress::from_nibbles(digits);
+    let addr = RoseAddress::from_nibbles(digits.map(Digit));
     assert_eq!(addr.0, [0x20, 0x80, 0x93, 0x12, 0x14]);
     assert_eq!(addr.nibbles(), digits);
     assert_eq!(addr.dnic(), 2080);
@@ -94,4 +94,12 @@ fn the_ten_digits_pack_into_five_bytes_and_back() {
         RoseAddress::from_bytes([0x20, 0x8A, 0, 0, 0]),
         Err(ParseError::BadNibble(0xA))
     );
+}
+
+/// A digit is zero to nine, and a nibble above nine is none.
+#[test]
+fn a_digit_is_zero_to_nine() {
+    assert_eq!(Digit::try_from(0), Ok(Digit(0)));
+    assert_eq!(Digit::try_from(9), Ok(Digit(9)));
+    assert_eq!(Digit::try_from(0xA), Err(ParseError::BadNibble(0xA)));
 }

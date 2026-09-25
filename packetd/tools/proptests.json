@@ -22,6 +22,7 @@
   "protocol/src/netrom/inp3.rs::RttMessage": {"round_trip":"protocol netrom::properties::an_rtt_message_parses_back","never_panics":"protocol netrom::properties::any_bytes_parse_or_are_refused_and_what_parses_displays"},
   "protocol/src/netrom/routing.rs::Nodes": {"round_trip":"protocol netrom::properties::a_nodes_broadcast_parses_back","never_panics":"protocol netrom::properties::any_bytes_parse_or_are_refused_and_what_parses_displays"},
   "protocol/src/netrom/routing.rs::NodesEntry": {"covered_by":"protocol/src/netrom/routing.rs::Nodes"},
+  "protocol/src/rose/address.rs::Digit": {"covered_by":"protocol/src/rose/address.rs::RoseAddress"},
   "protocol/src/rose/address.rs::RoseAddress": {"round_trip":"protocol rose::properties::an_address_reads_back_as_it_displays","never_panics":"protocol rose::properties::any_bytes_parse_or_are_refused_and_what_parses_displays"},
   "protocol/src/rose/facility.rs::Facilities": {"round_trip":"protocol rose::properties::facilities_parse_back","never_panics":"protocol rose::properties::any_bytes_parse_or_are_refused_and_what_parses_displays"},
   "protocol/src/rose/facility.rs::Failed": {"round_trip":"protocol rose::properties::a_failed_station_parses_back","never_panics":"protocol rose::properties::any_bytes_parse_or_are_refused_and_what_parses_displays"},

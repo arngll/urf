@@ -18,6 +18,10 @@ use winnow::token::{one_of, take_while};
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RoseAddress([u8; 5]);
 
+/// One decimal digit of an address: zero to nine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Digit(u8);
+
 /// Error parsing a ROSE address.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError {
@@ -46,13 +50,13 @@ impl RoseAddress {
     /// Ten digits, hyphens between them dropped, to the end of the
     /// text.
     fn parser(input: &mut &str) -> Result<Self, ParseError> {
-        let digit = preceded(take_while(0.., '-'), one_of('0'..='9'));
-        let digits: Vec<u8> = repeat(0.., digit.map(|c: char| c as u8 - b'0')).parse_next(input)?;
+        let digit = preceded(take_while(0.., '-'), Digit::parser);
+        let digits: Vec<Digit> = repeat(0.., digit).parse_next(input)?;
         take_while::<_, _, ParseError>(0.., '-').parse_next(input)?;
         if let Some(c) = input.chars().next() {
             return Err(ParseError::BadDigit(c));
         }
-        let digits: [u8; 10] = digits
+        let digits: [Digit; 10] = digits
             .as_slice()
             .try_into()
             .map_err(|_| ParseError::BadLength(digits.len()))?;
@@ -61,10 +65,10 @@ impl RoseAddress {
 
     /// Five bytes from ten digits, two to a byte, the first in the
     /// high nibble.
-    pub(crate) fn from_nibbles(digits: [u8; 10]) -> Self {
+    pub(crate) fn from_nibbles(digits: [Digit; 10]) -> Self {
         let mut bytes = [0u8; 5];
         for (byte, pair) in bytes.iter_mut().zip(digits.chunks(2)) {
-            *byte = (pair[0] << 4) | pair[1];
+            *byte = (pair[0].0 << 4) | pair[1].0;
         }
         Self(bytes)
     }
@@ -90,10 +94,7 @@ impl RoseAddress {
 
     /// The five BCD bytes off the wire, every nibble a digit.
     pub(crate) fn from_bytes(bytes: [u8; 5]) -> Result<Self, ParseError> {
-        match Self(bytes).nibbles().into_iter().find(|nibble| *nibble > 9) {
-            Some(nibble) => Err(ParseError::BadNibble(nibble)),
-            None => Ok(Self(bytes)),
-        }
+        Digit::all(Self(bytes).nibbles()).map(Self::from_nibbles)
     }
 
     /// The raw 5-byte BCD representation.
@@ -123,6 +124,36 @@ impl<'a> ParserError<&'a str> for ParseError {
 
     fn into_inner(self) -> Result<Self, Self> {
         Ok(self)
+    }
+}
+
+impl Digit {
+    /// One decimal digit character.
+    fn parser(input: &mut &str) -> Result<Self, ParseError> {
+        one_of('0'..='9')
+            .map(|c: char| Self(c as u8 - b'0'))
+            .parse_next(input)
+    }
+
+    /// Ten nibbles as digits, or the first that is not one.
+    fn all(nibbles: [u8; 10]) -> Result<[Self; 10], ParseError> {
+        let mut digits = [Self(0); 10];
+        for (digit, nibble) in digits.iter_mut().zip(nibbles) {
+            *digit = Self::try_from(nibble)?;
+        }
+        Ok(digits)
+    }
+}
+
+impl TryFrom<u8> for Digit {
+    type Error = ParseError;
+
+    fn try_from(nibble: u8) -> Result<Self, Self::Error> {
+        if nibble <= 9 {
+            Ok(Self(nibble))
+        } else {
+            Err(ParseError::BadNibble(nibble))
+        }
     }
 }
 

@@ -20,7 +20,7 @@ use crate::netrom::header::{
 };
 use crate::netrom::inp3::{Flags, Rif, Rip, RipOption, RttMessage, TargetTime};
 use crate::netrom::routing::{Alias, Nodes, NodesEntry, Quality};
-use crate::rose::address::RoseAddress;
+use crate::rose::address::{Digit, RoseAddress};
 use crate::rose::facility::{Facilities, Failed, MAX_DIGIS, Party};
 use crate::rose::packet::{Cause, Lci, Packet, PacketBody};
 use crate::seq::{Mod8, Seq};
@@ -348,7 +348,9 @@ pub(crate) fn rtt_message() -> impl Strategy<Value = RttMessage> {
 
 /// Ten decimal digits.
 pub(crate) fn rose_address() -> impl Strategy<Value = RoseAddress> {
-    any::<[u8; 10]>().prop_map(|digits| RoseAddress::from_nibbles(digits.map(|d| d % 10)))
+    prop::array::uniform10(0u8..10).prop_map(|digits| {
+        RoseAddress::from_nibbles(digits.map(|d| Digit::try_from(d).expect("under ten")))
+    })
 }
 
 fn lci() -> impl Strategy<Value = Lci> {
