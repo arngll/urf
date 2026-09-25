@@ -7,7 +7,6 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore]
     fn capabilities_round_trip(bits in any::<[bool; 6]>(), version in (any::<u16>(), any::<u16>(), any::<u16>())) {
         let [blocked, hierarchical, compressed, b1, b2, didadit] = bits;
         let flags = SidFlags { blocked, hierarchical, compressed, b1, b2, didadit };
@@ -16,13 +15,11 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = parse_sid(&String::from_utf8_lossy(&input));
     }
 
     #[test]
-    #[ignore]
     fn arbitrary_capability_text(input in any::<String>()) {
         let _ = parse_sid(&format!("[noded-1.0-{input}$]"));
     }
