@@ -38,20 +38,21 @@ expect 'missing baseline' 2 sh "$metrics_script"
 expect initialize 0 sh "$metrics_script" --rebaseline
 cp -f "$metrics_test_tmp/project/tools/metrics-baseline.json" "$metrics_test_tmp/baseline.json"
 expect unchanged 0 sh "$metrics_script"
-if [ "${METRICS_COMPLETENESS_SPEC:-0}" = 1 ]; then
-    printf 'const BROKEN: = 1;\n' >"$metrics_test_tmp/project/src/unparsable.rs"
-    expect 'unmeasured source blocks' 2 sh "$metrics_script"
-    if ! jq -e '.unmeasured == ["src/unparsable.rs"]' "$metrics_test_tmp/result.json" >/dev/null; then
-        cat "$metrics_test_tmp/result.json"
-        exit 2
-    fi
-    expect 'unmeasured source blocks rebaseline' 2 sh "$metrics_script" --rebaseline
-    cmp -s "$metrics_test_tmp/baseline.json" "$metrics_test_tmp/project/tools/metrics-baseline.json"
-    rm -f "$metrics_test_tmp/project/src/unparsable.rs"
-    mkdir -p "$metrics_test_tmp/project/noded/tests"
-    printf 'const BROKEN: = 1;\n' >"$metrics_test_tmp/project/noded/tests/unparsable.rs"
-    expect 'integration tests are excluded' 0 sh "$metrics_script"
+printf 'const BROKEN: = 1;\n' >"$metrics_test_tmp/project/src/unparsable.rs"
+expect 'unmeasured source blocks' 2 sh "$metrics_script"
+if ! jq -e '.unmeasured == ["src/unparsable.rs"]' "$metrics_test_tmp/result.json" >/dev/null; then
+    cat "$metrics_test_tmp/result.json"
+    exit 2
 fi
+expect 'unmeasured source blocks rebaseline' 2 sh "$metrics_script" --rebaseline
+cmp -s "$metrics_test_tmp/baseline.json" "$metrics_test_tmp/project/tools/metrics-baseline.json"
+rm -f "$metrics_test_tmp/project/src/unparsable.rs"
+mkdir -p "$metrics_test_tmp/project/noded/tests"
+printf 'const BROKEN: = 1;\n' >"$metrics_test_tmp/project/noded/tests/unparsable.rs"
+expect 'integration tests are excluded' 0 sh "$metrics_script"
+mkdir -p "$metrics_test_tmp/project/src/module/tests"
+printf 'const BROKEN: = 1;\n' >"$metrics_test_tmp/project/src/module/tests/unparsable.rs"
+expect 'nested test directories are excluded' 0 sh "$metrics_script"
 cmp -s "$metrics_test_tmp/baseline.json" "$metrics_test_tmp/project/tools/metrics-baseline.json"
 printf 'fn existing() { let _ = 1; }\n' >"$metrics_test_tmp/project/src/lib.rs"
 expect improvement 0 sh "$metrics_script"

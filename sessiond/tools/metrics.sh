@@ -36,6 +36,20 @@ if ! "$analyzer" analyze "$metrics_tmp/sources" --skip-tests --format json \
     --output "$metrics_tmp/report.json" >"$metrics_tmp/stdout" 2>"$metrics_tmp/error"; then
     fail "analysis failed: $(cat "$metrics_tmp/error")"
 fi
+if ! jq -s --rawfile sources "$metrics_tmp/files" --rawfile error "$metrics_tmp/error" '
+    if length != 1 or (.[0].files | type) != "array" then error("expected source file inventory")
+    else .[0] |
+      ($sources | split("\n") | map(select(length > 0 and
+        (test("(^|/)tests/") | not)))) as $expected |
+      ($expected - [.files[].path] | sort) as $unmeasured |
+      {blocked:($unmeasured | length > 0), unmeasured:$unmeasured, error:$error}
+    end' "$metrics_tmp/report.json" >"$metrics_tmp/completeness.json" 2>"$metrics_tmp/completeness-error"; then
+    fail "invalid source inventory: $(cat "$metrics_tmp/completeness-error")"
+fi
+if jq -e '.blocked' "$metrics_tmp/completeness.json" >/dev/null; then
+    cat "$metrics_tmp/completeness.json"
+    exit 2
+fi
 if ! (cd "$metrics_tmp/sources" && ast-grep scan --rule "$metrics_project/tools/metrics-scopes.yml" \
     --json=compact .) >"$metrics_tmp/scopes.json" 2>"$metrics_tmp/error"; then
     fail "cannot identify functions: $(cat "$metrics_tmp/error")"

@@ -12,6 +12,13 @@ clones between crates. Build output directories are excluded. Measurements
 come from the installed stock analyzer, with its `--skip-tests` behavior.
 It parses source without expanding macros or selecting platform features.
 
+Before comparing functions, the wrapper compares the copied source inventory
+with the report's file paths. An omitted source blocks both ordinary checks
+and rebaselining, with its path in `unmeasured` and the analyzer's stderr in
+`error`. Files under directories named `tests` are the only inventory
+exceptions, matching the stock tool's `--skip-tests` exclusion. This includes
+integration-test roots and nested unit/property-test directories.
+
 `tools/metrics-baseline.json` contains sorted, timestamp-free records.
 A function is identified by source root, relative file, enclosing modules
 and functions, impl self type and trait, and function name. Ambiguous
