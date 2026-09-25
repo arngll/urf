@@ -2,7 +2,7 @@
 
 use twl2::{hdlc::HdlcDecoder, hdlc_encode::hdlc_encode};
 use twmodem::iq::Iq;
-use twmodem::psk::{OqpskDemod, tx::QpskTx};
+use twmodem::psk::{OqpskDemod, tx::Tx};
 
 const FRAME: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0Recover PSK";
 
@@ -17,7 +17,7 @@ fn signal(phase: f32, frequency: f32, delay: usize) -> Vec<Iq> {
         .iter()
         .flat_map(|b| (0..8).rev().map(move |n| b & (1 << n) != 0))
         .collect();
-    let mut tx = QpskTx::new(1600.0, 48000.0, 0.25, 65, false);
+    let mut tx = Tx::new(1600.0, 48000.0, 0.25, 65, false);
     std::iter::repeat_n(Iq::default(), delay)
         .chain(
             tx.modulate(&bits)

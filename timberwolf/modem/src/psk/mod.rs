@@ -2,13 +2,12 @@
 //!
 //! Design: [QPSK/I/Q Modem](../../docs/design/qpsk-iq-modem.md)
 //!
-//! The demodulator is parameterized on Q-channel offset: 0.0 for QPSK,
-//! 0.5 (half symbol) for O-QPSK.  Everything else is identical.
-//!
 //! Pipeline: I/Q samples → RRC matched filter → Costas loop → Gardner TED → demapper.
 //!
 //! Output is a batch of `SoftSymbol`s suitable for direct consumption
 //! by a soft-input FEC decoder (e.g. GPU Viterbi).
+
+mod delay;
 
 pub mod constellation;
 pub mod costas;
@@ -23,12 +22,26 @@ use constellation::{Constellation, SoftSymbol, demap};
 use costas::CostasLoop;
 use gardner::GardnerTed;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Qpsk,
+    Oqpsk,
+}
+
+impl Mode {
+    fn delay(self, samples_per_symbol: f32) -> f32 {
+        match self {
+            Self::Qpsk => 0.0,
+            Self::Oqpsk => samples_per_symbol / 2.0,
+        }
+    }
+}
+
 /// Builder for the O-QPSK/QPSK demodulator.
 pub struct OqpskDemodBuilder {
     symbol_rate: f32,
     sample_rate: f32,
-    /// Q-channel offset in symbol periods (0.0 = QPSK, 0.5 = O-QPSK).
-    q_offset: f32,
+    mode: Mode,
     /// RRC roll-off factor.
     rrc_alpha: f32,
     /// RRC filter tap count.
@@ -45,7 +58,7 @@ impl OqpskDemodBuilder {
         Self {
             symbol_rate,
             sample_rate,
-            q_offset: 0.0,
+            mode: Mode::Qpsk,
             rrc_alpha: 0.25,
             rrc_taps: 65,
             costas_bw: 0.04,
@@ -53,9 +66,8 @@ impl OqpskDemodBuilder {
         }
     }
 
-    /// Set Q-channel offset (0.0 = QPSK, 0.5 = O-QPSK).
-    pub fn q_offset(mut self, offset: f32) -> Self {
-        self.q_offset = offset;
+    pub fn mode(mut self, mode: Mode) -> Self {
+        self.mode = mode;
         self
     }
 
@@ -102,7 +114,8 @@ impl OqpskDemodBuilder {
             ),
             costas: CostasLoop::new(Constellation::Qpsk, self.costas_bw),
             ted: GardnerTed::new(sps, self.ted_bw),
-            q_offset: self.q_offset,
+            mode: self.mode,
+            i_delay: delay::Delay::new(self.mode.delay(sps)),
             samples_per_symbol: sps,
             symbol_buf: Vec::new(),
         }
@@ -124,10 +137,8 @@ pub struct OqpskDemod {
     costas: CostasLoop,
     /// Gardner TED for symbol timing.
     ted: GardnerTed,
-    /// Q-channel offset in symbol periods (0.0 = QPSK, 0.5 = O-QPSK).
-    /// Used when O-QPSK timing split is implemented.
-    pub q_offset: f32,
-    /// Samples per symbol (for reference).
+    mode: Mode,
+    i_delay: delay::Delay,
     samples_per_symbol: f32,
     /// Reusable output buffer.
     symbol_buf: Vec<SoftSymbol>,
@@ -137,18 +148,14 @@ impl OqpskDemod {
     /// Create a QPSK demodulator with default settings.
     pub fn qpsk(symbol_rate: f32, sample_rate: f32) -> Self {
         OqpskDemodBuilder::new(symbol_rate, sample_rate)
-            .q_offset(0.0)
+            .mode(Mode::Qpsk)
             .build()
     }
 
     /// Create an O-QPSK demodulator with default settings.
-    ///
-    /// **Note:** The half-symbol Q-channel timing offset that distinguishes
-    /// O-QPSK from QPSK is not yet implemented. This currently behaves
-    /// identically to QPSK. See timberwolf-aop.19 for tracking.
     pub fn oqpsk(symbol_rate: f32, sample_rate: f32) -> Self {
         OqpskDemodBuilder::new(symbol_rate, sample_rate)
-            .q_offset(0.5)
+            .mode(Mode::Oqpsk)
             .build()
     }
 
@@ -168,9 +175,8 @@ impl OqpskDemod {
             let corrected = self.costas.correct(filtered);
 
             // Symbol timing recovery.
-            // TODO: for O-QPSK, sample I and Q at different instants
-            // (offset by q_offset * sps samples). For now, treat as QPSK.
-            if let Some(symbol_sample) = self.ted.push(corrected) {
+            let aligned = iq(self.i_delay.push(corrected.re), corrected.im);
+            if let Some(symbol_sample) = self.ted.push(aligned) {
                 self.costas.track(symbol_sample, self.samples_per_symbol);
                 let soft = demap(Constellation::Qpsk, symbol_sample);
                 self.symbol_buf.push(soft);
@@ -193,6 +199,10 @@ impl OqpskDemod {
             }
         }
         bits
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
     }
 
     /// Current Costas loop phase estimate (radians).
@@ -290,14 +300,14 @@ mod tests {
     #[test]
     fn builder_configures_correctly() {
         let demod = OqpskDemodBuilder::new(16000.0, 48000.0)
-            .q_offset(0.5)
+            .mode(Mode::Oqpsk)
             .rrc_alpha(0.25)
             .rrc_taps(33)
             .costas_bw(0.02)
             .ted_bw(0.02)
             .build();
 
-        assert!((demod.q_offset - 0.5).abs() < 1e-6);
+        assert_eq!(demod.mode(), Mode::Oqpsk);
     }
 
     #[test]
@@ -309,7 +319,7 @@ mod tests {
 
         // TX: modulate known data.
         let data: Vec<bool> = (0..128).map(|i| (i * 7 + 3) % 5 < 2).collect();
-        let mut modulator = tx::QpskTx::new(sym_rate, samp_rate, alpha, taps, false);
+        let mut modulator = tx::Tx::new(sym_rate, samp_rate, alpha, taps, false);
         let signal = modulator.modulate(&data).to_vec();
 
         // Add preamble settling time (zeros before signal).
@@ -355,7 +365,7 @@ mod tests {
 
         // TX: modulate with FEC.
         let data: Vec<bool> = (0..64).map(|i| (i * 11 + 5) % 7 < 3).collect();
-        let mut modulator = tx::QpskTx::new(sym_rate, samp_rate, alpha, taps, true);
+        let mut modulator = tx::Tx::new(sym_rate, samp_rate, alpha, taps, true);
         let signal = modulator.modulate(&data).to_vec();
 
         let preamble = vec![Iq::default(); 2000];

@@ -1,28 +1,27 @@
 //! QPSK transmit modulator.
 //!
-//! Note: O-QPSK half-symbol Q-channel delay is not yet implemented.
-//! This modulator produces standard QPSK regardless of offset setting.
-//!
 //! Maps data bits through optional convolutional encoding,
 //! constellation mapping, and RRC pulse shaping to produce
 //! complex baseband I/Q samples ready for the audio adapter.
 
 use super::constellation::Constellation;
 use super::viterbi::ConvEncoder;
+use super::{Mode, delay::Delay};
 use crate::g3ruh::rrc_filter::RrcFilter;
 use crate::iq::{Iq, iq};
 
 /// QPSK transmit modulator.
-pub struct QpskTx {
+pub struct Tx {
     constellation: Constellation,
     rrc_i: RrcFilter,
     rrc_q: RrcFilter,
     samples_per_symbol: usize,
     fec: Option<ConvEncoder>,
     output_buf: Vec<Iq>,
+    q_delay: Delay,
 }
 
-impl QpskTx {
+impl Tx {
     /// Create a QPSK transmitter.
     ///
     /// If `use_fec` is true, applies rate-1/2 K=7 convolutional encoding
@@ -46,7 +45,13 @@ impl QpskTx {
                 None
             },
             output_buf: Vec::new(),
+            q_delay: Delay::new(0.0),
         }
+    }
+
+    pub fn mode(mut self, mode: Mode) -> Self {
+        self.q_delay = Delay::new(mode.delay(self.samples_per_symbol as f32));
+        self
     }
 
     /// Modulate data bits into complex baseband samples.
@@ -91,12 +96,13 @@ impl QpskTx {
             // Upsample: one symbol sample, then sps-1 zeros → RRC shapes it.
             let shaped_i = self.rrc_i.process(point.re);
             let shaped_q = self.rrc_q.process(point.im);
-            self.output_buf.push(iq(shaped_i, shaped_q));
+            self.output_buf
+                .push(iq(shaped_i, self.q_delay.push(shaped_q)));
 
             for _ in 1..self.samples_per_symbol {
                 let si = self.rrc_i.process(0.0);
                 let sq = self.rrc_q.process(0.0);
-                self.output_buf.push(iq(si, sq));
+                self.output_buf.push(iq(si, self.q_delay.push(sq)));
             }
         }
 
@@ -110,7 +116,7 @@ mod tests {
 
     #[test]
     fn modulate_produces_samples() {
-        let mut tx = QpskTx::new(1600.0, 48000.0, 0.25, 65, false);
+        let mut tx = Tx::new(1600.0, 48000.0, 0.25, 65, false);
         let bits: Vec<bool> = (0..32).map(|i| i % 3 == 0).collect();
         let samples = tx.modulate(&bits);
         // 32 bits / 2 bits per QPSK symbol = 16 symbols.
@@ -122,10 +128,10 @@ mod tests {
     fn modulate_with_fec_produces_more_samples() {
         let bits: Vec<bool> = (0..32).map(|i| i % 3 == 0).collect();
 
-        let mut tx_no_fec = QpskTx::new(1600.0, 48000.0, 0.25, 65, false);
+        let mut tx_no_fec = Tx::new(1600.0, 48000.0, 0.25, 65, false);
         let no_fec_len = tx_no_fec.modulate(&bits).len();
 
-        let mut tx_fec = QpskTx::new(1600.0, 48000.0, 0.25, 65, true);
+        let mut tx_fec = Tx::new(1600.0, 48000.0, 0.25, 65, true);
         let fec_len = tx_fec.modulate(&bits).len();
 
         // Rate 1/2 FEC doubles the channel bits + tail bits.
@@ -139,7 +145,7 @@ mod tests {
 
     #[test]
     fn output_has_energy() {
-        let mut tx = QpskTx::new(1600.0, 48000.0, 0.25, 65, false);
+        let mut tx = Tx::new(1600.0, 48000.0, 0.25, 65, false);
         let bits: Vec<bool> = (0..64).map(|i| i % 2 == 0).collect();
         let samples = tx.modulate(&bits);
 

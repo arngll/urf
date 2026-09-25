@@ -80,21 +80,28 @@ impl PskDemod {
 
 ### QPSK / O-QPSK unification
 
-O-QPSK is QPSK with a half-symbol offset on the Q channel. The demod
-is parameterized on this offset:
+O-QPSK delays Q by half a symbol relative to I. Both transmitter and
+receiver select `psk::Mode::Qpsk` or `psk::Mode::Oqpsk`; the daemon
+maps its modulation configuration to that mode at both boundaries.
 
-```rust
-pub struct PskDemodBuilder {
-    symbol_rate: f32,
-    sample_rate: f32,
-    q_offset: f32,        // 0.0 = QPSK, 0.5 = O-QPSK
-    constellation: Constellation,  // QPSK, 8PSK, etc.
-    rrc_alpha: f32,       // pulse shaping rolloff
-}
-```
+The shared transmitter applies the delay to shaped Q samples. The receiver
+delays carrier-corrected I by the same amount before Gardner timing recovery,
+so the decision sample contains the I and Q components of the same symbol.
+QPSK uses zero delay. Delay state persists across input chunks and starts
+with zeros.
 
-Internally, the only difference is where the Q channel is sampled
-relative to I in the timing recovery. Everything else is identical.
+At an odd number of samples per symbol, half a symbol falls between samples.
+The delay uses linear interpolation: for delay D = k + f, output at n is
+(1-f) x[n-k] + f x[n-k-1]. Thus the configured 3-sample symbol uses a
+1.5-sample delay rather than rounding to one or two samples.
+
+Configured-transmitter regressions check the exact unchanged I waveform
+and interpolated Q delay at 3, 4 and 30 samples per symbol, including
+chunk boundaries. Receiver regressions independently stagger a QPSK
+waveform by 15 samples at 30 samples per symbol and require the literal
+AX.25 frame, including when input arrives one sample at a time. A direct
+transmitter-to-receiver regression also checks waveform equality with the
+independent reference and exact decoded bytes.
 
 ### Constellation demapper
 

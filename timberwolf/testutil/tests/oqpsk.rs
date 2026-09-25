@@ -2,23 +2,26 @@
 
 use twl2::{hdlc::HdlcDecoder, hdlc_encode::hdlc_encode};
 use twmodem::iq::{Iq, iq};
-use twmodem::psk::{OqpskDemod, tx::QpskTx};
+use twmodem::psk::{Mode, OqpskDemod, tx::Tx};
 
 const FRAME: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0Offset QPSK";
 
-fn independent_signal() -> Vec<Iq> {
+fn bits() -> Vec<bool> {
     let mut bytes = [0; 1024];
     let len = hdlc_encode(FRAME, &mut bytes).unwrap();
     let packet: Vec<u8> = std::iter::repeat_n(0x7e, 128)
         .chain(bytes[..len].iter().copied())
         .chain(std::iter::repeat_n(0x7e, 32))
         .collect();
-    let bits: Vec<bool> = packet
+    packet
         .iter()
         .flat_map(|b| (0..8).rev().map(move |n| b & (1 << n) != 0))
-        .collect();
-    let mut tx = QpskTx::new(1600.0, 48000.0, 0.25, 65, false);
-    let aligned = tx.modulate(&bits);
+        .collect()
+}
+
+fn independent_signal() -> Vec<Iq> {
+    let mut tx = Tx::new(1600.0, 48000.0, 0.25, 65, false);
+    let aligned = tx.modulate(&bits());
     aligned
         .iter()
         .enumerate()
@@ -44,14 +47,20 @@ fn receive(signal: &[Iq], chunk_size: usize) -> Vec<Vec<u8>> {
 }
 
 #[test]
-#[ignore]
 fn independently_staggered_signal_decodes_the_exact_frame() {
     let signal = independent_signal();
     assert_eq!(receive(&signal, signal.len()), vec![FRAME.to_vec()]);
 }
 
 #[test]
-#[ignore]
 fn staggered_receive_survives_single_sample_chunks() {
     assert_eq!(receive(&independent_signal(), 1), vec![FRAME.to_vec()]);
+}
+
+#[test]
+fn offset_transmitter_and_receiver_recover_the_exact_frame() {
+    let mut tx = Tx::new(1600.0, 48000.0, 0.25, 65, false).mode(Mode::Oqpsk);
+    let signal = tx.modulate(&bits());
+    assert_eq!(signal, independent_signal());
+    assert_eq!(receive(signal, 1), vec![FRAME.to_vec()]);
 }

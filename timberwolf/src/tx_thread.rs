@@ -12,7 +12,7 @@ use twaudio::backend::AudioOutput;
 use twaudio::iq_adapter::{IqAdapter, IqMode};
 use twmodem::afsk::tx::Afsk1200Tx;
 use twmodem::g3ruh::tx::G3ruh9600Tx;
-use twmodem::psk::tx::QpskTx;
+use twmodem::psk::tx::Tx;
 
 use crate::config::{self, Modulation, ModulationConfig};
 use crate::processing::l2_encode;
@@ -44,7 +44,7 @@ enum TxEncoder {
     Afsk(Afsk1200Tx),
     G3ruh(G3ruh9600Tx),
     Psk {
-        modulator: QpskTx,
+        modulator: Tx,
         iq_adapter: IqAdapter,
     },
 }
@@ -92,8 +92,12 @@ fn build_encoders(
             }
             ModulationConfig::Qpsk(psk) | ModulationConfig::Oqpsk(psk) => {
                 let use_fec = matches!(psk.fec, config::FecType::ViterbiK7);
-                let modulator =
-                    QpskTx::new(psk.symbol_rate, sample_rate, psk.rrc_alpha, 65, use_fec);
+                let modulator = Tx::new(psk.symbol_rate, sample_rate, psk.rrc_alpha, 65, use_fec)
+                    .mode(if matches!(m, ModulationConfig::Oqpsk(_)) {
+                        twmodem::psk::Mode::Oqpsk
+                    } else {
+                        twmodem::psk::Mode::Qpsk
+                    });
                 let iq_mode = match &psk.baseband {
                     config::BasebandMode::Direct => IqMode::Direct,
                     config::BasebandMode::Carrier { carrier_hz } => IqMode::Carrier {

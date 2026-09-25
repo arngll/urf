@@ -21,7 +21,6 @@ fn encoder(oqpsk: bool, sps: usize) -> TxEncoder {
 }
 
 #[test]
-#[ignore]
 fn oqpsk_delays_q_by_half_a_symbol() {
     let bits: Vec<bool> = (0..256).map(|i| (i * 7 + 3) % 11 < 5).collect();
     for sps in [3, 4, 30] {
@@ -40,7 +39,6 @@ fn oqpsk_delays_q_by_half_a_symbol() {
 }
 
 #[test]
-#[ignore]
 fn oqpsk_offset_survives_encode_boundaries() {
     let bits: Vec<bool> = (0..256).map(|i| (i * 7 + 3) % 11 < 5).collect();
     for sps in [3, 4, 30] {

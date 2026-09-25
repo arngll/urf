@@ -248,16 +248,16 @@ pub fn run_channel(
             );
         }
         config::ModulationConfig::Qpsk(ref psk) | config::ModulationConfig::Oqpsk(ref psk) => {
-            let q_offset = match &modulation {
-                config::ModulationConfig::Oqpsk(_) => 0.5,
-                _ => 0.0,
+            let mode = match &modulation {
+                config::ModulationConfig::Oqpsk(_) => twmodem::psk::Mode::Oqpsk,
+                _ => twmodem::psk::Mode::Qpsk,
             };
             run_psk(
                 channel_id,
                 framings,
                 sample_rate,
                 psk.clone(),
-                q_offset,
+                mode,
                 modulation.modulation_type(),
                 audio_rx,
                 frame_tx,
@@ -445,7 +445,7 @@ fn run_psk(
     framings: Vec<config::Framing>,
     sample_rate: u32,
     psk_config: config::PskConfig,
-    q_offset: f32,
+    mode: twmodem::psk::Mode,
     mod_type: config::Modulation,
     audio_rx: crossbeam_channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<proto::Frame>,
@@ -466,7 +466,7 @@ fn run_psk(
 
     // O-QPSK/QPSK demodulator.
     let mut demod = OqpskDemodBuilder::new(psk_config.symbol_rate, sr)
-        .q_offset(q_offset)
+        .mode(mode)
         .rrc_alpha(psk_config.rrc_alpha)
         .build();
 
