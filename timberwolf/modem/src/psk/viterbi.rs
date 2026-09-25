@@ -7,6 +7,9 @@
 //! via traceback.  The batch-oriented API is designed so the inner ACS
 //! (add-compare-select) loop can be offloaded to a GPU compute shader.
 
+mod stream;
+pub use stream::Stream;
+
 /// Generator polynomial G1 (octal 171).
 const G1: u8 = 0o171;
 /// Generator polynomial G2 (octal 133).

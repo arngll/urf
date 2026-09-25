@@ -285,6 +285,23 @@ Same code as Voyager, widely used in amateur satellite work.
 The Viterbi sits between the demapper and L2. If FEC is disabled,
 the demapper's hard decisions go directly to L2.
 
+Live reception retains the 64 path metrics and a 35-row survivor ring
+across input chunks. Each received LLR pair advances the trellis and
+normalizes metrics against the best state. The first 35 pairs produce no
+output; thereafter each pair produces one bit from a traceback starting at
+the current best state. Empty chunks leave all decoder state unchanged.
+Memory use is independent of burst length.
+
+The complete-block decoder remains available for callers that know block
+boundaries. Live audio chunks are not codeword boundaries and never reset
+the streaming decoder. [Continuous Viterbi decoding](https://www.mathworks.com/help/comm/ref/vitdec.html)
+requires this state persistence and has an explicit traceback delay.
+
+Literal wire-vector tests require identical delayed bits for chunks of
+1, 7, 31 and 128 symbols, including empty calls between chunks. Configured
+QPSK and O-QPSK tests require exact FCS-validated frames at 1600 and 16000
+symbols/s, including single-IQ-sample chunks at the higher rate.
+
 ## Audio crate: two paths
 
 The audio crate adapts between the I/Q modem and the physical audio

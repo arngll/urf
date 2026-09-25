@@ -65,7 +65,6 @@ fn receive(mode: Mode, rate: f32, chunk: usize) -> Vec<Vec<u8>> {
 }
 
 #[test]
-#[ignore]
 fn configured_viterbi_recovers_the_exact_frame_across_blocks() {
     for mode in [Mode::Qpsk, Mode::Oqpsk] {
         for rate in [1600.0, 16000.0] {
@@ -79,7 +78,6 @@ fn configured_viterbi_recovers_the_exact_frame_across_blocks() {
 }
 
 #[test]
-#[ignore]
 fn configured_viterbi_recovers_with_single_iq_sample_chunks() {
     for mode in [Mode::Qpsk, Mode::Oqpsk] {
         assert_eq!(

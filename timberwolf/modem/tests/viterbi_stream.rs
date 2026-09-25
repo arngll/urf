@@ -34,7 +34,6 @@ fn expected() -> Vec<bool> {
 }
 
 #[test]
-#[ignore]
 fn live_viterbi_output_is_exact_across_chunk_boundaries() {
     let symbols = symbols();
     for chunk in [1, 7, 31, 128] {
@@ -48,7 +47,6 @@ fn live_viterbi_output_is_exact_across_chunk_boundaries() {
 }
 
 #[test]
-#[ignore]
 fn empty_chunks_preserve_traceback_and_metrics() {
     let symbols = symbols();
     let mut decoder = Code::ViterbiK7.decoder();

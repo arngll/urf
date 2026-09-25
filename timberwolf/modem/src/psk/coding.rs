@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::constellation::SoftSymbol;
-use super::viterbi::{ConvEncoder, ViterbiDecoder};
+use super::viterbi::{ConvEncoder, Stream};
 use crate::fec::ldpc::stream;
 
 #[derive(Clone, Copy)]
@@ -41,7 +41,7 @@ impl Code {
 
 pub enum Decoder {
     None,
-    Viterbi(Box<ViterbiDecoder>),
+    Viterbi(Box<Stream>),
     Ldpc(stream::Receiver),
 }
 
@@ -57,18 +57,11 @@ impl Decoder {
     pub fn decode(&mut self, symbols: &[SoftSymbol]) -> Vec<bool> {
         match self {
             Self::None => hard_bits(symbols).collect(),
-            Self::Viterbi(decoder) => {
-                let pairs: Vec<_> = symbols
-                    .iter()
-                    .filter(|s| s.num_bits == 2)
-                    .map(|s| (s.llr[0], s.llr[1]))
-                    .collect();
-                if pairs.is_empty() {
-                    Vec::new()
-                } else {
-                    decoder.decode(&pairs)
-                }
-            }
+            Self::Viterbi(decoder) => symbols
+                .iter()
+                .filter(|symbol| symbol.num_bits == 2)
+                .filter_map(|symbol| decoder.push(symbol.llr[0], symbol.llr[1]))
+                .collect(),
             Self::Ldpc(decoder) => hard_bits(symbols)
                 .filter_map(|bit| decoder.push(bit))
                 .flatten()
