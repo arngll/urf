@@ -36,7 +36,6 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore]
     fn frame_round_trip(
         header in header(), payload in prop::collection::vec(any::<u8>(), 0..=MAX_PAYLOAD_LEN),
         bytes in any::<[u8; 32]>(),
@@ -47,13 +46,11 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn frame_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096), bytes in any::<[u8; 32]>()) {
         let _ = Frame::decode(&input, &Key::from(bytes));
     }
 
     #[test]
-    #[ignore]
     fn authenticated_arbitrary_input(mut input in prop::collection::vec(any::<u8>(), 0..4096), bytes in any::<[u8; 32]>()) {
         let key = Key::from(bytes);
         let tag = compute_hmac(&key, &input);
@@ -62,7 +59,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn changed_frame_is_rejected(
         header in header(), payload in prop::collection::vec(any::<u8>(), 0..4096),
         bytes in any::<[u8; 32]>(), position in any::<usize>(), bit in 0u8..8,
@@ -75,13 +71,11 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn retransmit_round_trip(sequences in prop::collection::vec(any::<u16>(), 0..1024)) {
         prop_assert_eq!(decode_retransmit_request(&encode_retransmit_request(&sequences)), Ok(sequences));
     }
 
     #[test]
-    #[ignore]
     fn retransmit_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = decode_retransmit_request(&input);
     }
