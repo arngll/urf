@@ -1504,7 +1504,10 @@ indications), and the router owns the timers.  Model:
   retransmitted frame's round trip is not measured (Karn).  After N2
   expiries the circuit closes with `Timeout`, with a disconnect
   request as courtesy when connected.  T1 runs exactly while
-  something is unacknowledged or a request is out.
+  something is unacknowledged, a request is out, or the far end's
+  choke holds a piece back, so a choke whose withdrawal was lost is
+  not waited on forever, as LinBPQ runs its session timer while
+  choked with data queued (ukza-831.96.59).
 - **`Circuits`** finds a frame's circuit by our index and id, a
   connect request's by the origin node and the requester's pair, and
   forgets a circuit that closed.
