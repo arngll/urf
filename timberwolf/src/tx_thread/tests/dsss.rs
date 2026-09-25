@@ -4,7 +4,6 @@ use super::*;
 use twaudio::backend::{AudioInput, loopback_pair};
 
 #[test]
-#[ignore]
 fn ieee802154_request_spreads_every_byte_before_modulation() {
     let modulation = ModulationConfig::Oqpsk(config::PskConfig {
         symbol_rate: 16000.0,

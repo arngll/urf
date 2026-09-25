@@ -103,6 +103,20 @@ AX.25 frame, including when input arrives one sample at a time. A direct
 transmitter-to-receiver regression also checks waveform equality with the
 independent reference and exact decoded bytes.
 
+### DSSS transmit boundary
+
+For IEEE 802.15.4 framing, the TX thread expands every encoded byte into
+64 chips using the modem DSSS codec before O-QPSK modulation. This includes
+the preamble, SFD, length, payload and FCS. Each byte sends its low nibble
+first; each nibble selects a 32-chip sequence. Other framings retain their
+existing bit serialization and flag preambles.
+
+The transmit regression captures the actual request through in-memory audio
+and compares every sample with modulation of literal chip words. It checks
+spreading and ordering under the current framing codec; it does not certify
+IEEE over-air interoperability. DSSS receive acquisition and soft-chip sign
+handling are tracked separately in timberwolf-z1r.17.
+
 ### Constellation demapper
 
 Maps I/Q samples to symbol decisions. For QPSK, this is quadrant

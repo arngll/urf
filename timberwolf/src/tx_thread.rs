@@ -216,9 +216,17 @@ pub fn run_tx(
                 bits.push((0x7E >> bit_idx) & 1 != 0);
             }
         }
-        for &byte in &encoded_bytes {
-            for bit_idx in (0..8).rev() {
-                bits.push((byte >> bit_idx) & 1 != 0);
+        if req.framing == config::Framing::Ieee802154 {
+            bits.extend(
+                encoded_bytes
+                    .iter()
+                    .flat_map(|&byte| twmodem::psk::dsss::spread_byte(byte)),
+            );
+        } else {
+            for &byte in &encoded_bytes {
+                for bit_idx in (0..8).rev() {
+                    bits.push((byte >> bit_idx) & 1 != 0);
+                }
             }
         }
         for _ in 0..tail_count {
