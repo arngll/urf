@@ -662,15 +662,10 @@ impl Path {
         })
     }
 
-    /// How many bytes [`encode`](Self::encode) gives.
-    fn encoded_len(&self) -> usize {
-        (2 + self.digipeaters.len()) * 7
-    }
-
     /// The address field as it goes on the wire: the extension bit
     /// set on the last address only.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.encoded_len());
+        let mut out = Vec::new();
         out.extend_from_slice(&self.dst.encode(false));
         out.extend_from_slice(&self.src.encode(self.digipeaters.is_empty()));
         for (i, digi) in self.digipeaters.iter().enumerate() {
@@ -794,8 +789,7 @@ impl Frame {
 
     /// Encode the frame back to bytes.
     pub fn encode(&self) -> Bytes {
-        let mut out = Vec::with_capacity(self.path.encoded_len() + 2 + self.info.len());
-        out.extend_from_slice(&self.path.encode());
+        let mut out = self.path.encode();
         out.extend_from_slice(self.control.encode().as_bytes());
         if let Some(pid) = self.pid {
             out.push(pid.to_byte());

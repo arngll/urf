@@ -1,11 +1,6 @@
 {
   "caught": 1618,
   "missed": [
-    "protocol/src/ax25/frame.rs: replace * with + in Path::encoded_len",
-    "protocol/src/ax25/frame.rs: replace * with / in Path::encoded_len",
-    "protocol/src/ax25/frame.rs: replace + with * in Path::encoded_len",
-    "protocol/src/ax25/frame.rs: replace Path::encoded_len -> usize with 0",
-    "protocol/src/ax25/frame.rs: replace Path::encoded_len -> usize with 1",
     "protocol/src/ax25/state.rs: delete field indications from struct Effects expression in Connected::on_i_ns",
     "protocol/src/ax25/state.rs: delete field modulus from struct NegotiatedParams expression in no_negotiation",
     "protocol/src/ax25/state.rs: delete field round_trip from struct Effects expression in Connected::on_i_content",
