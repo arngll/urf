@@ -15,6 +15,14 @@ def result($before; $after):
 def check($name; $actual; $expected):
   {name: $name, actual: $actual, expected: $expected} | .passed = (.actual == .expected);
 
+def existing_lines($base):
+  [check("existing code_lines within 60";
+     result($base | .functions[0].code_lines = 3; $base | .functions[0].code_lines = 10);
+     {blocked:false, metrics:[]}),
+   check("existing code_lines past 60";
+     result($base | .functions[0].code_lines = 3; $base | .functions[0].code_lines = 61);
+     {blocked:false, metrics:[]})];
+
 baseline as $base |
 [
   check("unchanged"; result($base; $base); {blocked:false, metrics:[]}),
