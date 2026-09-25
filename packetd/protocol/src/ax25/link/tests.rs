@@ -552,6 +552,39 @@ fn a_copy_of_the_sabm_leaves_a_recovering_link_recovering() {
     assert_eq!(effects.indications, vec![], "a copy is not a reset");
 }
 
+/// A peer that says it is busy is asked again when T1 runs out, even
+/// with nothing outstanding: an RNR that arrives after the RR that
+/// withdrew it would otherwise leave the link silent (ukza-831.51).
+#[test]
+fn a_busy_peer_is_asked_again_when_nothing_is_outstanding() {
+    let mut ctx = test_ctx();
+    let link = connected_link(&mut ctx);
+    let rnr = Frame::response_s(
+        local_id(),
+        remote_id(),
+        super::super::SupervisoryKind::Rnr,
+        super::super::Seq::zero(super::super::Modulus::Mod8),
+        Final::NotFinal,
+    );
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rnr));
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
+
+    let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
+    assert!(matches!(link, Link::TimerRecovery(_)));
+    assert_eq!(
+        effects
+            .transmit
+            .iter()
+            .map(|f| f.control)
+            .collect::<Vec<_>>(),
+        vec![ControlField::S {
+            kind: super::super::SupervisoryKind::Rr,
+            nr: super::super::Seq::zero(super::super::Modulus::Mod8),
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }]
+    );
+}
+
 #[test]
 fn without_a_frame_lifetime_nothing_waits_for_acknowledgments_to_age() {
     let mut ctx = test_ctx();

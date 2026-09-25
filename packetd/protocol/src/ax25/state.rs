@@ -1131,6 +1131,25 @@ impl Connected {
         ));
     }
 
+    /// The peer is busy: nothing more goes until it says otherwise, and
+    /// T1 runs so that the link asks again if it never does, as the
+    /// AX.25 2.2 SDL's check of acknowledged I-frames has it.  An RNR
+    /// the medium delivers after the RR that withdrew it would
+    /// otherwise leave a link with nothing outstanding silent
+    /// (ukza-831.51).  With frames outstanding T1 runs already.
+    fn peer_busy(&mut self, ctx: &LinkContext) -> Effects {
+        self.enter_tx_busy();
+        let timers = if self.va() == self.vs() {
+            Timers::start(TimerId::T1, ctx.timing.t1())
+        } else {
+            Timers::NONE
+        };
+        Effects {
+            timers,
+            ..Effects::EMPTY
+        }
+    }
+
     /// What an S-frame's kind does once its N(R) is taken.
     fn on_s_kind(&mut self, ctx: &LinkContext, kind: SupervisoryKind, nr: Seq) -> Effects {
         match kind {
@@ -1146,10 +1165,7 @@ impl Connected {
                     ..Effects::EMPTY
                 }
             }
-            SupervisoryKind::Rnr => {
-                self.enter_tx_busy();
-                Effects::EMPTY
-            }
+            SupervisoryKind::Rnr => self.peer_busy(ctx),
             SupervisoryKind::Rej => {
                 self.exit_tx_busy();
                 self.reject_exception = false;
