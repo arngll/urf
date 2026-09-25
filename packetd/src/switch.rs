@@ -385,16 +385,7 @@ pub(crate) enum Command {
     /// A new link needs to be created.  The placeholder [`LinkEntry`]
     /// is already inserted -- management spawns the thread with
     /// the receiver end of the placeholder's channel.
-    NewLink {
-        key: LinkKey,
-        port: port::Id,
-        inbox: Inbox,
-        link_params: LinkParams,
-        /// Whether the link answers a call or places one.
-        origin: Origin,
-        /// Who it is made for.
-        served: Served,
-    },
+    NewLink(Born),
     /// A link has been torn down.
     LinkDown { key: LinkKey },
     /// A modem's receive stream is back after going away: every link
@@ -412,14 +403,12 @@ pub(crate) enum Command {
 impl std::fmt::Debug for Command {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NewLink {
-                key, port, origin, ..
-            } => f
+            Self::NewLink(born) => f
                 .debug_struct("NewLink")
-                .field("remote", &key.0)
-                .field("local", &key.1)
-                .field("port", &port.0)
-                .field("origin", origin)
+                .field("remote", &born.key.0)
+                .field("local", &born.key.1)
+                .field("port", &born.port.0)
+                .field("origin", &born.origin)
                 .finish_non_exhaustive(),
             Self::LinkDown { key } => f
                 .debug_struct("LinkDown")
@@ -1287,18 +1276,18 @@ impl Handle {
         // offers one to the listener when its first text frame
         // arrives, and a link that only moves NET/ROM needs none.
         let _ = link_tx.try_send(frame);
-        self.request_new_link(
+        self.request_new_link(Born {
             key,
-            port_id,
-            Inbox {
+            port: port_id,
+            inbox: Inbox {
                 frames: link_rx,
                 attach: attach_rx,
                 control: control_rx,
             },
-            Self::link_params_for(mac, &key),
-            Origin::Inbound { via, admitted },
-            Served::Nobody,
-        );
+            link_params: Self::link_params_for(mac, &key),
+            origin: Origin::Inbound { via, admitted },
+            served: Served::Nobody,
+        });
     }
 
     /// The negotiated parameters a link with `key` starts from.
@@ -1399,18 +1388,18 @@ impl Handle {
             }
             InsertOutcome::AtCapacity => return Err(CallRefused::AtCapacity),
         }
-        self.request_new_link(
+        self.request_new_link(Born {
             key,
-            port_id,
-            Inbox {
+            port: port_id,
+            inbox: Inbox {
                 frames: link_rx,
                 attach: attach_rx,
                 control: control_rx,
             },
-            Self::link_params_for(mac, &key),
-            Origin::Outbound { via },
-            serve(attachment),
-        );
+            link_params: Self::link_params_for(mac, &key),
+            origin: Origin::Outbound { via },
+            served: serve(attachment),
+        });
         Ok(session)
     }
 
@@ -1420,23 +1409,9 @@ impl Handle {
     /// via [`get_or_insert_link`](Handle::get_or_insert_link) and queued
     /// the initial frame.  This sends the spawn request to the management
     /// thread.
-    pub(crate) fn request_new_link(
-        &self,
-        key: LinkKey,
-        port: port::Id,
-        inbox: Inbox,
-        link_params: LinkParams,
-        origin: Origin,
-        served: Served,
-    ) {
-        if let Err(e) = self.mgmt.try_send(Command::NewLink {
-            key,
-            port,
-            inbox,
-            link_params,
-            origin,
-            served,
-        }) {
+    pub(crate) fn request_new_link(&self, born: Born) {
+        let key = born.key;
+        if let Err(e) = self.mgmt.try_send(Command::NewLink(born)) {
             warn!(remote = %key.0, local = %key.1, error = %e,
                 "management channel full or disconnected");
         }
@@ -1490,6 +1465,69 @@ impl Handle {
     /// it spawns and then drop, so the channel closes once they exit.
     fn into_management(self) -> (Arc<Shared>, Sender<Command>) {
         (self.shared, self.mgmt)
+    }
+}
+
+/// What the management loop holds: see [`Handle::into_management`].
+pub(crate) struct Management {
+    shared: Arc<Shared>,
+    tx: Sender<Command>,
+}
+
+/// Where management's links run: a thread each in the daemon, stepped
+/// in place by the simulation (docs/design/simulation.md).
+pub(crate) trait Links {
+    /// Start `born`, which reaches the switch through `switch`; false
+    /// when it could not be started.
+    fn start(&mut self, born: Born, switch: Handle) -> bool;
+    /// `key` is down and gone from the link table.
+    fn down(&mut self, key: &LinkKey);
+    /// The links on the ports named.
+    fn on(&self, ports: &[port::Name]) -> Vec<LinkKey>;
+}
+
+impl Management {
+    /// Management of the switch `handle` reaches.
+    pub(crate) fn new(handle: Handle) -> Self {
+        let (shared, tx) = handle.into_management();
+        Self { shared, tx }
+    }
+
+    /// Act on `command` with `links`.  False once told to shut down,
+    /// with the link table cleared: every link's frame channel is
+    /// closed, so they come down.
+    pub(crate) fn manage(&self, links: &mut impl Links, command: Command) -> bool {
+        match command {
+            Command::NewLink(born) => {
+                let key = born.key;
+                if !links.start(born, self.shared.link_handle(&self.tx)) {
+                    self.shared.remove_link(&key);
+                }
+            }
+            Command::LinkDown { key } => {
+                self.shared.remove_link(&key);
+                links.down(&key);
+            }
+            Command::ModemReconnected { modem, ports } => {
+                let affected = links.on(&ports);
+                tracing::info!(
+                    modem = %modem, links = affected.len(),
+                    "modem came back; disconnecting its links"
+                );
+                for key in affected {
+                    self.shared.disconnect_link(&key);
+                }
+            }
+            Command::Shutdown => {
+                tracing::info!("management shutdown requested");
+                let cleared = self.shared.clear_links();
+                if cleared > 0 {
+                    tracing::info!(count = cleared, "cleared link table for shutdown");
+                }
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -1567,56 +1605,16 @@ const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// threads' `frame_rx` channels), drops the internal sender, then
 /// drains `LinkDown` messages with a timeout before joining threads.
 pub(crate) fn run_management(rx: &crossbeam_channel::Receiver<Command>, handle: Handle) {
-    // Management holds the shared state without a sender; link threads
-    // get full Handles built from the sender.  After Shutdown the
-    // sender is dropped so the channel closes once link threads exit.
-    let (mgmt, tx) = handle.into_management();
+    let management = Management::new(handle);
     let mut threads = LinkThreads::default();
-
-    while let Ok(cmd) = rx.recv() {
-        match cmd {
-            Command::NewLink {
-                key,
-                port,
-                inbox,
-                link_params,
-                origin,
-                served,
-            } => {
-                threads.spawn(
-                    &mgmt,
-                    &tx,
-                    Born {
-                        key,
-                        port,
-                        inbox,
-                        link_params,
-                        origin,
-                        served,
-                    },
-                );
-            }
-            Command::LinkDown { key } => {
-                mgmt.remove_link(&key);
-                threads.join(&key, "link thread joined");
-            }
-            Command::ModemReconnected { modem, ports } => threads.modem_back(&mgmt, &modem, &ports),
-            Command::Shutdown => {
-                tracing::info!("management shutdown requested");
-                // Clear the link table first — drops all LinkEntry.tx
-                // senders, disconnecting link threads' frame_rx channels
-                // so they can exit.
-                let cleared = mgmt.clear_links();
-                if cleared > 0 {
-                    tracing::info!(count = cleared, "cleared link table for shutdown");
-                }
-                // Drop our sender so the channel closes once all link
-                // threads finish and drop their Handle senders.
-                drop(tx);
-                break;
-            }
+    while let Ok(command) = rx.recv() {
+        if !management.manage(&mut threads, command) {
+            break;
         }
     }
+    // Drop our sender so the channel closes once all link threads
+    // finish and drop their Handle senders.
+    drop(management);
     threads.drain(rx);
 }
 
@@ -1627,7 +1625,9 @@ pub(crate) struct Born {
     pub(crate) port: port::Id,
     pub(crate) inbox: Inbox,
     pub(crate) link_params: LinkParams,
+    /// Whether the link answers a call or places one.
     pub(crate) origin: Origin,
+    /// Who it is made for.
     pub(crate) served: Served,
 }
 
@@ -1636,16 +1636,13 @@ pub(crate) struct Born {
 #[derive(Default)]
 struct LinkThreads(BTreeMap<LinkKey, (crate::port::Name, std::thread::JoinHandle<()>)>);
 
-impl LinkThreads {
-    /// Spawn the thread for a new link, or take the link back out of
-    /// the table when the thread cannot be built.
-    fn spawn(&mut self, mgmt: &Arc<Shared>, tx: &Sender<Command>, born: Born) {
+impl Links for LinkThreads {
+    /// Spawn the thread for a new link.
+    fn start(&mut self, born: Born, switch: Handle) -> bool {
         let key = born.key;
-        let port_name = mgmt.ports.get(&born.port).map_or_else(
-            || crate::port::Name::of_unknown(born.port),
-            |m| m.name().clone(),
-        );
-        let switch = mgmt.link_handle(tx);
+        let port_name = switch
+            .port_name(born.port)
+            .unwrap_or(crate::port::Name::of_unknown(born.port));
         let thread_name = format!("link-{}-{}", key.0, key.1);
         let spawned = std::thread::Builder::new()
             .name(thread_name)
@@ -1662,43 +1659,35 @@ impl LinkThreads {
                     "link thread spawned"
                 );
                 self.0.insert(key, (port_name, jh));
+                true
             }
             Err(e) => {
                 tracing::error!(error = %e, "failed to spawn link thread");
-                mgmt.remove_link(&key);
+                false
             }
         }
     }
 
+    fn down(&mut self, key: &LinkKey) {
+        self.join(key, "link thread joined");
+    }
+
+    fn on(&self, ports: &[port::Name]) -> Vec<LinkKey> {
+        self.0
+            .iter()
+            .filter(|(_, (port_name, _))| ports.contains(port_name))
+            .map(|(key, _)| *key)
+            .collect()
+    }
+}
+
+impl LinkThreads {
     /// Join the thread of a link that is down, and count the teardown.
     fn join(&mut self, key: &LinkKey, said: &'static str) {
         if let Some((port_name, jh)) = self.0.remove(key) {
             let _ = jh.join();
             tracing::info!(port = %port_name, remote = %key.0, local = %key.1, said);
             crate::metrics::record_link_torn_down(&port_name);
-        }
-    }
-
-    /// A modem came back: every link on its ports is stale and is
-    /// disconnected.
-    fn modem_back(
-        &self,
-        mgmt: &Arc<Shared>,
-        modem: &crate::config::ModemName,
-        ports: &[port::Name],
-    ) {
-        let affected: Vec<LinkKey> = self
-            .0
-            .iter()
-            .filter(|(_, (port_name, _))| ports.contains(port_name))
-            .map(|(key, _)| *key)
-            .collect();
-        tracing::info!(
-            modem = %modem, links = affected.len(),
-            "modem came back; disconnecting its links"
-        );
-        for key in affected {
-            mgmt.disconnect_link(&key);
         }
     }
 

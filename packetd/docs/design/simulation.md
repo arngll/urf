@@ -64,8 +64,11 @@ drawn through the same injection the simulation seeds.
   `Instant::now()` + `step`.  `LinkThread::build` builds what management
   was told to build (`switch::Born`), attached and called as a spawned
   thread's is.
-- The switch takes the link spawner; its own clock reads move into the
-  steps that call them.
+- Management acts on each command through `Management::manage`, and
+  starts links through `switch::Links`: `LinkThreads` spawns a thread
+  running each link in the daemon, and the simulation keeps each link
+  to step.  The switch's own clock reads move into the steps that call
+  them.
 - The router and ROSE get the same shape: `step(woke, now)`, `run`
   around it.
 - `src/sim/` (test only): a station is a switch, its ports as channels,

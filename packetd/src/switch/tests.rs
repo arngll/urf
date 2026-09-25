@@ -36,6 +36,80 @@ fn the_shutdown_drain_joins_what_reports_down_and_leaves_what_does_not() {
     assert_eq!(threads.0.keys().copied().collect::<Vec<_>>(), vec![key(2)]);
 }
 
+/// A link table that runs nothing and remembers what management told
+/// it: the links started, with the port each is on, and those taken
+/// down.
+#[derive(Default)]
+struct Recorded {
+    started: BTreeMap<LinkKey, port::Name>,
+    down: Vec<LinkKey>,
+}
+
+impl Links for Recorded {
+    fn start(&mut self, born: Born, switch: Handle) -> bool {
+        let port = switch.port_name(born.port).expect("a test port");
+        self.started.insert(born.key, port);
+        true
+    }
+
+    fn down(&mut self, key: &LinkKey) {
+        self.down.push(*key);
+    }
+
+    fn on(&self, ports: &[port::Name]) -> Vec<LinkKey> {
+        self.started
+            .iter()
+            .filter(|(_, port)| ports.contains(port))
+            .map(|(key, _)| *key)
+            .collect()
+    }
+}
+
+/// Management starts the links it is told of in whatever runs them,
+/// takes down the ones that report down, and stops when told to shut
+/// down.
+#[test]
+fn management_acts_on_each_command_through_the_links_it_is_given() {
+    let (handle, mgmt_rx, _port_rxs) = test_handle(&["vhf", "uhf"]);
+    let key = |call: &str| (test_id(call), test_id("NJ7P"));
+    for (call, port) in [("N7LEM", VHF), ("VK2DOT", UHF)] {
+        let (_frame_tx, frames) = crossbeam_channel::bounded(1);
+        handle.request_new_link(Born {
+            key: key(call),
+            port,
+            inbox: Inbox {
+                frames,
+                attach: crossbeam_channel::never(),
+                control: crossbeam_channel::never(),
+            },
+            link_params: test_link_params(),
+            origin: Origin::Inbound {
+                via: vec![],
+                admitted: Admitted::TextService,
+            },
+            served: Served::Nobody,
+        });
+    }
+    let management = Management::new(handle);
+    let mut links = Recorded::default();
+
+    for command in mgmt_rx.try_iter() {
+        assert!(management.manage(&mut links, command));
+    }
+    assert_eq!(
+        links.started,
+        BTreeMap::from([
+            (key("N7LEM"), port::Name::from("vhf")),
+            (key("VK2DOT"), port::Name::from("uhf")),
+        ])
+    );
+
+    assert!(management.manage(&mut links, Command::LinkDown { key: key("N7LEM") }));
+    assert_eq!(links.down, vec![key("N7LEM")]);
+
+    assert!(!management.manage(&mut links, Command::Shutdown));
+}
+
 fn test_id(call: &str) -> station::Id {
     station::Id::try_from(call).unwrap()
 }
@@ -191,21 +265,21 @@ fn management_new_link_spawns_thread() {
 
     // Request link creation via typed method.
     let (attachment, _session) = session::attach();
-    handle.request_new_link(
+    handle.request_new_link(Born {
         key,
-        VHF,
-        Inbox {
+        port: VHF,
+        inbox: Inbox {
             frames: link_rx,
             attach: crossbeam_channel::never(),
             control: crossbeam_channel::never(),
         },
-        test_link_params(),
-        Origin::Inbound {
+        link_params: test_link_params(),
+        origin: Origin::Inbound {
             via: vec![],
             admitted: Admitted::TextService,
         },
-        Served::Session(attachment),
-    );
+        served: Served::Session(attachment),
+    });
 
     // The spawned link thread should process the SABM and emit UA
     // on the port channel.
@@ -249,21 +323,21 @@ fn handle_request_new_link_sends_command() {
     let (_link_tx, link_rx) = crossbeam_channel::bounded(64);
 
     let (attachment, _session) = session::attach();
-    handle.request_new_link(
+    handle.request_new_link(Born {
         key,
-        VHF,
-        Inbox {
+        port: VHF,
+        inbox: Inbox {
             frames: link_rx,
             attach: crossbeam_channel::never(),
             control: crossbeam_channel::never(),
         },
-        test_link_params(),
-        Origin::Inbound {
+        link_params: test_link_params(),
+        origin: Origin::Inbound {
             via: vec![],
             admitted: Admitted::TextService,
         },
-        Served::Session(attachment),
-    );
+        served: Served::Session(attachment),
+    });
 
     let cmd = mgmt_rx
         .try_recv()
@@ -271,7 +345,7 @@ fn handle_request_new_link_sends_command() {
     assert!(
         matches!(
             cmd,
-            Command::NewLink { key: k, port: p, .. }
+            Command::NewLink(Born { key: k, port: p, .. })
             if k == key && p == VHF
         ),
         "expected NewLink with correct key and port, got {cmd:?}"
@@ -490,21 +564,21 @@ fn shutdown_with_active_link_completes() {
 
     // Request link creation — spawns a real link thread.
     let (attachment, _session) = session::attach();
-    handle.request_new_link(
+    handle.request_new_link(Born {
         key,
-        VHF,
-        Inbox {
+        port: VHF,
+        inbox: Inbox {
             frames: link_rx,
             attach: crossbeam_channel::never(),
             control: crossbeam_channel::never(),
         },
-        test_link_params(),
-        Origin::Inbound {
+        link_params: test_link_params(),
+        origin: Origin::Inbound {
             via: vec![],
             admitted: Admitted::TextService,
         },
-        Served::Session(attachment),
-    );
+        served: Served::Session(attachment),
+    });
 
     // Wait for the link thread to respond with UA.
     let _ua = vhf_rx
@@ -692,7 +766,7 @@ fn route_frame_ax25_for_us_creates_link() {
 
     // A NewLink command should have been sent.
     let cmd = mgmt_rx.try_recv().expect("expected NewLink command");
-    assert!(matches!(cmd, Command::NewLink { .. }));
+    assert!(matches!(cmd, Command::NewLink(Born { .. })));
 }
 
 #[test]
@@ -835,7 +909,7 @@ fn a_node_that_does_netrom_answers_a_sabm_to_its_own_callsign_with_no_listener()
     handle.route_frame(VHF, &sabm("NJ7P").encode());
     assert!(port_rx.try_recv().is_err(), "no DM");
     assert!(
-        matches!(mgmt_rx.try_recv(), Ok(Command::NewLink { .. })),
+        matches!(mgmt_rx.try_recv(), Ok(Command::NewLink(Born { .. }))),
         "a link thread is asked for"
     );
     // An alias the port digipeats as is not the node: refused as
@@ -1033,7 +1107,7 @@ fn a_ui_frame_belongs_to_no_link() {
     );
     handle.route_frame(VHF, &sabm.encode());
     let frame_rx = match mgmt_rx.try_recv().expect("a NewLink for the call") {
-        Command::NewLink { inbox, .. } => inbox.frames,
+        Command::NewLink(Born { inbox, .. }) => inbox.frames,
         other => panic!("expected NewLink, got {other:?}"),
     };
     assert!(frame_rx.try_recv().is_ok(), "the SABM is the link's");
@@ -1129,7 +1203,7 @@ fn calling_out_builds_a_link_that_places_the_call() {
     assert_eq!(handle.link_count(), 1);
 
     match mgmt_rx.try_recv().expect("a NewLink for the outbound call") {
-        Command::NewLink { origin, key, .. } => {
+        Command::NewLink(Born { origin, key, .. }) => {
             assert_eq!(
                 origin,
                 Origin::Outbound { via: vec![] },
@@ -1165,7 +1239,7 @@ fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
     // listener for RELAY that its first text frame will be offered
     // to; nothing is offered at SABM.
     match mgmt_rx.try_recv().expect("a NewLink for the call") {
-        Command::NewLink { key, served, .. } => {
+        Command::NewLink(Born { key, served, .. }) => {
             assert_eq!(key, (test_id("N7LEM"), test_id("RELAY")));
             assert!(
                 matches!(served, Served::Nobody),
@@ -1185,7 +1259,7 @@ fn calling_a_station_we_are_already_linked_to_rides_the_link_there_is() {
     let first = handle
         .call(test_id("W1AW"), local, vec![])
         .expect("the first call");
-    let Command::NewLink { inbox, .. } = mgmt_rx.try_recv().expect("one link thread") else {
+    let Command::NewLink(Born { inbox, .. }) = mgmt_rx.try_recv().expect("one link thread") else {
         panic!("a NewLink");
     };
     let attach_rx = inbox.attach;
@@ -1241,7 +1315,7 @@ fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port
     );
     handle.route_frame(two, &sabm.encode());
     match mgmt_rx.try_recv().expect("a NewLink") {
-        Command::NewLink { port, key, .. } => {
+        Command::NewLink(Born { port, key, .. }) => {
             assert_eq!(port, two);
             assert_eq!(key, (test_id("N7LEM"), test_id("NJ7P")));
         }
@@ -1280,10 +1354,10 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
         );
         handle.route_frame(VHF, &sabm.encode());
         match mgmt_rx.try_recv().expect("a NewLink") {
-            Command::NewLink {
+            Command::NewLink(Born {
                 origin: Origin::Inbound { admitted, .. },
                 ..
-            } => admitted,
+            }) => admitted,
             other => panic!("expected an inbound NewLink, got {other:?}"),
         }
     };
@@ -1315,9 +1389,9 @@ fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
         .call(test_id("W1AW"), from, vec![])
         .expect("room for the link");
     let frames = match mgmt_rx.try_recv().expect("a NewLink for the call") {
-        Command::NewLink {
+        Command::NewLink(Born {
             key, port, inbox, ..
-        } => {
+        }) => {
             assert_eq!((key, port), ((test_id("W1AW"), test_id("KZ2X")), VHF));
             inbox.frames
         }
@@ -1435,7 +1509,7 @@ fn route_frame_ax25_digipeat_self_test_no_retransmit() {
     );
     // Should create a link (frame delivered to us).
     let cmd = mgmt_rx.try_recv().expect("expected NewLink for self-test");
-    assert!(matches!(cmd, Command::NewLink { .. }));
+    assert!(matches!(cmd, Command::NewLink(Born { .. })));
 }
 
 #[test]
