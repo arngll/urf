@@ -18,6 +18,9 @@ pub(crate) mod tx_window;
 pub(crate) mod xid;
 
 #[cfg(test)]
+#[path = "paired/tests.rs"]
+mod paired;
+#[cfg(test)]
 mod properties;
 #[cfg(test)]
 mod proptest_connected;
