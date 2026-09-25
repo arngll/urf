@@ -1,5 +1,9 @@
 # Agent Instructions
 
+Project rules, tools and quality gates are in [CLAUDE.md](CLAUDE.md).  Read
+it in full before starting any task; it overrides the generic guidance
+below.
+
 This project uses **bd** (beads) for issue tracking. Run `bd onboard` to get started.
 
 ## Quick Reference

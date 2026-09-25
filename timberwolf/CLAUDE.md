@@ -200,6 +200,32 @@ A test is a specification.  Write the answer down.
   see it pass.
 * Doc tests keep documentation in sync.
 
+### Quality gates
+
+Every gate is a deterministic, measured bound.  A change may not make
+any of them worse.  Each is a `tools/` script that emits JSON and
+exits 2 when blocked; `tools/quality.sh` runs them all.  Scripts not
+yet written are tracked under timberwolf-z1r.
+
+| Gate | Tool | Script | Bound |
+|------|------|--------|-------|
+| Decode count | WA8LMF TNC test CD | `decode.sh` | No track decodes fewer frames; no frame decodes that is not in the reference set. |
+| Channel | seeded AWGN, offset, drift | `channel.sh` | No modem loses frames at any SNR point of its baseline curve; no wrong frame passes FCS. |
+| Coverage | cargo-llvm-cov | `coverage.sh --check` | The total never drops; no file drops more than 0.5 points; a new file has at least 80% lines. |
+| Metrics | rust-stats-generator | `metrics.sh` | No function's cyclomatic complexity, cognitive complexity or length rises; a new function stays at or under 10, 15 and 60 lines; exact clones do not increase. |
+| Properties | proptest | `proptests.sh` | Every framing and FEC encode/decode pair round-trips and never panics, 1024 cases minimum; DSP blocks match their references within a stated tolerance. |
+| GPU | wgpu | `gpu.sh` | Every shader agrees with its CPU implementation; no adapter reports skipped, not passed. |
+| Concurrency | loom | `loom.sh` | Every lock, atomic and shared channel between the audio, DSP and TX threads has an exhaustive interleaving test. |
+| Proofs | Kani | `kani.sh` | Every proof harness verifies. |
+| Fuzzing | cargo-fuzz | `fuzz.sh` | Every decoder runs 1e6 seeded executions without a crash, hang or OOM. |
+| Specifications | TLA+ (`tlc`) | `tla.sh` | Every spec gives its expected outcome. |
+| Mutation | cargo-mutants | `mutants.sh` | The caught ratio never drops; a missed mutant is a bead or an allow-file entry with a reason. |
+| Real time | criterion | `bench.sh` | No demodulator's real-time margin regresses more than 10% on the reference machine. |
+
+Baselines move only through an explicit `--rebaseline`, in a commit
+of its own.  Never lower a bound, widen an allow list, or delete a
+property, harness or invariant to get a gate to pass.
+
 ### Design documents
 
 Significant design work → `docs/design/`.  The problem, options,
@@ -229,6 +255,11 @@ decision, rationale, target architecture, examples.
 | Lint | `tools/lint.sh` |
 | Test | `tools/test.sh [-p crate]` |
 | Full validation | `tools/verify-build.sh` |
+| Test coverage | `tools/coverage.sh [-p crate]` |
+
+`coverage.sh` runs the tests under `cargo llvm-cov` and reports totals
+and per-file line, function and region coverage, least covered first;
+it blocks only when a test fails, never on the numbers.
 
 All emit compact JSON; exit 0 = clean, exit 2 = blocked.
 Each diagnostic: `{level, code, message, file, line, col, src, fix}`.
