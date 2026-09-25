@@ -368,6 +368,8 @@ fn compute_hmac(key: &Key, data: &[u8]) -> [u8; HMAC_TAG_LEN] {
 
 #[cfg(test)]
 mod tests {
+    mod properties;
+
     use super::*;
 
     #[test]

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+mod properties;
+
 use super::*;
 
 fn test_key() -> Key {
