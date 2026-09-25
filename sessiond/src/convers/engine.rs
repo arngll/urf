@@ -99,8 +99,8 @@ impl Conference {
         // A user leaving is a channel change to nowhere, which is how
         // the wire says it.
         said.push(Say::Hosts(Host::User {
-            user: gone.name.to_string(),
-            host: self.host.to_string(),
+            user: gone.name,
+            host: self.host.clone(),
             timestamp: self.at(),
             from: gone.channel,
             to: gone.channel,
@@ -166,7 +166,7 @@ impl Conference {
     }
 
     fn greeting(&self) -> Host {
-        Host::Hello { name: self.host.to_string(), revision: REVISION.to_owned() }
+        Host::Hello { name: self.host.clone(), revision: REVISION.to_owned() }
     }
 
     /// What a caller typed.
@@ -227,8 +227,8 @@ impl Conference {
                 format!("*** {name} has joined channel {channel}.\n"),
             ));
             said.push(Say::Hosts(Host::User {
-                user: name.to_string(),
-                host: self.host.to_string(),
+                user: name,
+                host: self.host.clone(),
                 timestamp: self.at(),
                 from: channel,
                 to: channel,
@@ -262,8 +262,8 @@ impl Conference {
             Say::To(id, format!("*** Now on channel {to}.\n")),
             Say::Channel(to, Some(id), format!("*** {name} has joined channel {to}.\n")),
             Say::Hosts(Host::User {
-                user: name.to_string(),
-                host: self.host.to_string(),
+                user: name,
+                host: self.host.clone(),
                 timestamp: self.at(),
                 from,
                 to,
@@ -278,7 +278,7 @@ impl Conference {
         let (name, channel) = (member.name.clone(), member.channel);
         vec![
             Say::Channel(channel, Some(id), format!("<{name}> {text}\n")),
-            Say::Hosts(Host::Channel { user: name.to_string(), channel, text: text.to_owned() }),
+            Say::Hosts(Host::Channel { user: name, channel, text: text.to_owned() }),
         ]
     }
 
@@ -291,11 +291,7 @@ impl Conference {
         if let Some(there) = self.local_id(&to) {
             said.push(Say::To(there, format!("*{from}* {text}\n")));
         } else if self.remote.contains_key(&to) {
-            said.push(Say::Hosts(Host::Personal {
-                from: from.to_string(),
-                to: to.to_string(),
-                text: text.to_owned(),
-            }));
+            said.push(Say::Hosts(Host::Personal { from, to, text: text.to_owned() }));
         } else {
             return vec![Say::To(id, format!("*** Nobody here is {to}.\n"))];
         }
@@ -316,7 +312,7 @@ impl Conference {
         } else if self.remote.contains_key(&to) {
             vec![
                 Say::To(id, format!("*** Invited {to} to channel {channel}.\n")),
-                Say::Hosts(Host::Invite { from: from.to_string(), to: to.to_string(), channel }),
+                Say::Hosts(Host::Invite { from, to, channel }),
             ]
         } else {
             vec![Say::To(id, format!("*** Nobody here is {to}.\n"))]
@@ -341,12 +337,11 @@ impl Conference {
     /// What another host told us.
     pub(crate) fn told(&mut self, link: Id, message: Host) -> Vec<Say> {
         match message {
-            Host::Hello { name, .. } if Name::new(&name) == self.host => {
+            Host::Hello { name, .. } if name == self.host => {
                 // Our own name coming back is a cycle.
-                vec![Say::Hosts(Host::Loop { host: self.host.to_string() })]
+                vec![Say::Hosts(Host::Loop { host: self.host.clone() })]
             }
             Host::Hello { name, .. } => {
-                let name = Name::new(&name);
                 // Two stations that each link to the other end up with
                 // two circuits between them, and everything said would
                 // cross both.  One of them goes: the link the
@@ -369,8 +364,7 @@ impl Conference {
             Host::Loop { .. } => Vec::new(),
             Host::Pong => Vec::new(),
             Host::Ping => vec![Say::Hosts(Host::Pong)],
-            Host::User { user, host, from, to, .. } => {
-                let name = Name::new(&user);
+            Host::User { user: name, host, from, to, .. } => {
                 if from == to && self.remote.contains_key(&name) {
                     // Said the same twice: they left.
                     self.remote.remove(&name);
@@ -382,12 +376,7 @@ impl Conference {
                 }
                 let known = self.remote.insert(
                     name.clone(),
-                    Member {
-                        name: name.clone(),
-                        host: Name::new(&host),
-                        channel: to,
-                        personal: String::new(),
-                    },
+                    Member { name: name.clone(), host, channel: to, personal: String::new() },
                 );
                 let mut said = Vec::new();
                 if let Some(was) = known.filter(|m| m.channel != to) {
@@ -403,19 +392,19 @@ impl Conference {
             Host::Channel { user, channel, text } => {
                 vec![Say::Channel(channel, None, format!("<{user}> {text}\n"))]
             }
-            Host::Personal { from, to, text } => match self.local_id(&Name::new(&to)) {
+            Host::Personal { from, to, text } => match self.local_id(&to) {
                 Some(id) => vec![Say::To(id, format!("*{from}* {text}\n"))],
                 None => Vec::new(),
             },
-            Host::Invite { from, to, channel } => match self.local_id(&Name::new(&to)) {
+            Host::Invite { from, to, channel } => match self.local_id(&to) {
                 Some(id) => {
                     vec![Say::To(id, format!("*** {from} invites you to channel {channel}.\n"))]
                 }
                 None => Vec::new(),
             },
             Host::Data { user, host, text } => {
-                if let Some(member) = self.remote.get_mut(&Name::new(&user)) {
-                    member.host = Name::new(&host);
+                if let Some(member) = self.remote.get_mut(&user) {
+                    member.host = host;
                     member.personal = text;
                 }
                 Vec::new()
@@ -496,7 +485,7 @@ mod tests {
 
     /// The other host greets us, which is how we learn its name.
     fn greeted(c: &mut Conference, host: &str) {
-        c.told(LINK, Host::Hello { name: host.to_owned(), revision: "1.0".to_owned() });
+        c.told(LINK, Host::Hello { name: Name::new(host), revision: "1.0".to_owned() });
     }
 
     fn named_caller(c: &mut Conference, id: Id, name: &str) {
@@ -522,8 +511,8 @@ mod tests {
         let said = c.typed(Id(1), "/name N7LEM");
         assert!(said.contains(&Say::To(Id(1), "*** You are N7LEM on channel 0.\n".to_owned())));
         assert!(said.contains(&Say::Hosts(Host::User {
-            user: "N7LEM".to_owned(),
-            host: "kz2x".to_owned(),
+            user: Name::new("N7LEM"),
+            host: Name::new("kz2x"),
             timestamp: 1_700_000_000,
             from: Channel(0),
             to: Channel(0),
@@ -552,7 +541,7 @@ mod tests {
             vec![
                 Say::Channel(Channel(0), Some(Id(1)), "<N7LEM> how copy?\n".to_owned()),
                 Say::Hosts(Host::Channel {
-                    user: "N7LEM".to_owned(),
+                    user: Name::new("N7LEM"),
                     channel: Channel(0),
                     text: "how copy?".to_owned()
                 })
@@ -622,8 +611,8 @@ mod tests {
         c.told(
             LINK,
             Host::User {
-                user: "VK2DOT".to_owned(),
-                host: "vk2dot".to_owned(),
+                user: Name::new("VK2DOT"),
+                host: Name::new("vk2dot"),
                 timestamp: 0,
                 from: Channel(0),
                 to: Channel(0),
@@ -632,8 +621,8 @@ mod tests {
 
         let said = c.typed(Id(1), "/msg VK2DOT are you there?");
         assert!(said.contains(&Say::Hosts(Host::Personal {
-            from: "N7LEM".to_owned(),
-            to: "VK2DOT".to_owned(),
+            from: Name::new("N7LEM"),
+            to: Name::new("VK2DOT"),
             text: "are you there?".to_owned()
         })));
     }
@@ -654,7 +643,7 @@ mod tests {
         let said = c.told(
             LINK,
             Host::Channel {
-                user: "VK2DOT".to_owned(),
+                user: Name::new("VK2DOT"),
                 channel: Channel(3),
                 text: "hello".to_owned(),
             },
@@ -668,8 +657,8 @@ mod tests {
         c.told(
             LINK,
             Host::User {
-                user: "VK2DOT".to_owned(),
-                host: "vk2dot".to_owned(),
+                user: Name::new("VK2DOT"),
+                host: Name::new("vk2dot"),
                 timestamp: 0,
                 from: Channel(0),
                 to: Channel(0),
@@ -678,8 +667,8 @@ mod tests {
         let said = c.told(
             LINK,
             Host::User {
-                user: "VK2DOT".to_owned(),
-                host: "vk2dot".to_owned(),
+                user: Name::new("VK2DOT"),
+                host: Name::new("vk2dot"),
                 timestamp: 0,
                 from: Channel(0),
                 to: Channel(3),
@@ -702,8 +691,8 @@ mod tests {
         c.told(
             LINK,
             Host::User {
-                user: "VK2DOT".to_owned(),
-                host: "vk2dot".to_owned(),
+                user: Name::new("VK2DOT"),
+                host: Name::new("vk2dot"),
                 timestamp: 0,
                 from: Channel(0),
                 to: Channel(0),
@@ -741,7 +730,7 @@ mod tests {
         c.arrived(LINK);
         assert_eq!(c.hosts(), Vec::<Id>::new(), "a circuit is a person until it says otherwise");
 
-        let hello = Host::Hello { name: "vk2dot".to_owned(), revision: "1.0".to_owned() };
+        let hello = Host::Hello { name: Name::new("vk2dot"), revision: "1.0".to_owned() };
         let said = c.arrived_on(LINK, &hello.encode());
 
         assert_eq!(c.hosts(), vec![LINK]);
@@ -749,7 +738,7 @@ mod tests {
             said,
             vec![Say::ToHost(
                 LINK,
-                Host::Hello { name: "kz2x".to_owned(), revision: "1.0".to_owned() }
+                Host::Hello { name: Name::new("kz2x"), revision: "1.0".to_owned() }
             )],
             "they called us, so they are told our name in answer"
         );
@@ -764,13 +753,13 @@ mod tests {
             c.linked(LINK),
             vec![Say::ToHost(
                 LINK,
-                Host::Hello { name: "kz2x".to_owned(), revision: "1.0".to_owned() }
+                Host::Hello { name: Name::new("kz2x"), revision: "1.0".to_owned() }
             )]
         );
         assert_eq!(c.hosts(), vec![LINK], "what happens here goes to it from now on");
 
         // Their greeting back names them, and is not answered.
-        let theirs = Host::Hello { name: "vk2dot".to_owned(), revision: "1.0".to_owned() };
+        let theirs = Host::Hello { name: Name::new("vk2dot"), revision: "1.0".to_owned() };
         assert_eq!(c.arrived_on(LINK, &theirs.encode()), Vec::new());
     }
 
@@ -780,7 +769,7 @@ mod tests {
     /// choose the same one without asking each other.
     #[test]
     fn the_spare_of_two_links_to_one_host_falls_silent_at_both_ends() {
-        let hello = |name: &str| Host::Hello { name: name.to_owned(), revision: "1.0".to_owned() };
+        let hello = |name: &str| Host::Hello { name: Name::new(name), revision: "1.0".to_owned() };
 
         // Here at kz2x: we opened link 1, and vk2dot called us on 2.
         let mut here = conference();
@@ -818,8 +807,8 @@ mod tests {
     fn our_own_name_coming_back_is_a_cycle() {
         let mut c = conference();
         let said =
-            c.told(LINK, Host::Hello { name: "kz2x".to_owned(), revision: "1.0".to_owned() });
-        assert_eq!(said, vec![Say::Hosts(Host::Loop { host: "kz2x".to_owned() })]);
+            c.told(LINK, Host::Hello { name: Name::new("kz2x"), revision: "1.0".to_owned() });
+        assert_eq!(said, vec![Say::Hosts(Host::Loop { host: Name::new("kz2x") })]);
     }
 
     #[test]
@@ -836,8 +825,8 @@ mod tests {
         c.told(
             LINK,
             Host::User {
-                user: "VK2DOT".to_owned(),
-                host: "vk2dot".to_owned(),
+                user: Name::new("VK2DOT"),
+                host: Name::new("vk2dot"),
                 timestamp: 0,
                 from: Channel(0),
                 to: Channel(3),

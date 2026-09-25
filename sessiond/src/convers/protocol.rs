@@ -43,44 +43,44 @@ impl std::str::FromStr for Channel {
 pub(crate) enum Host {
     /// The greeting: who the peer is.  Only the name is required.
     Hello {
-        name: String,
+        name: Name,
         revision: String,
     },
     /// A user appeared, moved, or left.  `from` and `to` say which.
     User {
-        user: String,
-        host: String,
+        user: Name,
+        host: Name,
         timestamp: u64,
         from: Channel,
         to: Channel,
     },
     /// What a user said to everyone on a channel.
     Channel {
-        user: String,
+        user: Name,
         channel: Channel,
         text: String,
     },
     /// What a user said to one other user.
     Personal {
-        from: String,
-        to: String,
+        from: Name,
+        to: Name,
         text: String,
     },
     /// A user's personal data, for `/who` elsewhere.
     Data {
-        user: String,
-        host: String,
+        user: Name,
+        host: Name,
         text: String,
     },
     /// An invitation to a channel.
     Invite {
-        from: String,
-        to: String,
+        from: Name,
+        to: Name,
         channel: Channel,
     },
     /// A host that sees its own name has found a cycle.
     Loop {
-        host: String,
+        host: Name,
     },
     /// Asked, and answered with `Pong`.
     Ping,
@@ -205,39 +205,43 @@ pub(crate) fn host(line: &[u8]) -> Option<Host> {
     let word = |f: &mut std::str::SplitWhitespace<'_>| f.next().unwrap_or_default().to_owned();
 
     Some(match verb.to_ascii_lowercase().as_str() {
-        "host" => Host::Hello { name: word(&mut field), revision: word(&mut field) },
+        "host" => Host::Hello { name: next_name(&mut field), revision: word(&mut field) },
         "user" => Host::User {
-            user: word(&mut field),
-            host: word(&mut field),
+            user: next_name(&mut field),
+            host: next_name(&mut field),
             timestamp: field.next().and_then(|t| t.parse().ok()).unwrap_or(0),
             from: field.next().and_then(|c| c.parse().ok()).unwrap_or_default(),
             to: field.next().and_then(|c| c.parse().ok()).unwrap_or_default(),
         },
         "cmsg" => {
-            let user = word(&mut field);
+            let user = next_name(&mut field);
             let channel = field.next().and_then(|c| c.parse().ok()).unwrap_or_default();
             Host::Channel { user, channel, text: after(tail, 2).to_owned() }
         }
         "umsg" => Host::Personal {
-            from: word(&mut field),
-            to: word(&mut field),
+            from: next_name(&mut field),
+            to: next_name(&mut field),
             text: after(tail, 2).to_owned(),
         },
         "udat" => Host::Data {
-            user: word(&mut field),
-            host: word(&mut field),
+            user: next_name(&mut field),
+            host: next_name(&mut field),
             text: after(tail, 2).to_owned(),
         },
         "invi" => Host::Invite {
-            from: word(&mut field),
-            to: word(&mut field),
+            from: next_name(&mut field),
+            to: next_name(&mut field),
             channel: field.next().and_then(|c| c.parse().ok()).unwrap_or_default(),
         },
-        "loop" => Host::Loop { host: word(&mut field) },
+        "loop" => Host::Loop { host: next_name(&mut field) },
         "ping" => Host::Ping,
         "pong" => Host::Pong,
         _ => return None,
     })
+}
+
+fn next_name(field: &mut std::str::SplitWhitespace<'_>) -> Name {
+    Name::new(field.next().unwrap_or_default())
 }
 
 /// What follows the first `fields` whitespace-separated words.
@@ -322,23 +326,15 @@ impl Host {
 
     fn body(&self) -> String {
         match self {
-            Self::Hello { name, revision } => format!("HOST {} {revision}", Name::new(name)),
+            Self::Hello { name, revision } => format!("HOST {name} {revision}"),
             Self::User { user, host, timestamp, from, to } => {
-                format!("USER {} {} {timestamp} {from} {to}", Name::new(user), Name::new(host))
+                format!("USER {user} {host} {timestamp} {from} {to}")
             }
-            Self::Channel { user, channel, text } => {
-                format!("CMSG {} {channel} {text}", Name::new(user))
-            }
-            Self::Personal { from, to, text } => {
-                format!("UMSG {} {} {text}", Name::new(from), Name::new(to))
-            }
-            Self::Data { user, host, text } => {
-                format!("UDAT {} {} {text}", Name::new(user), Name::new(host))
-            }
-            Self::Invite { from, to, channel } => {
-                format!("INVI {} {} {channel}", Name::new(from), Name::new(to))
-            }
-            Self::Loop { host } => format!("LOOP {}", Name::new(host)),
+            Self::Channel { user, channel, text } => format!("CMSG {user} {channel} {text}"),
+            Self::Personal { from, to, text } => format!("UMSG {from} {to} {text}"),
+            Self::Data { user, host, text } => format!("UDAT {user} {host} {text}"),
+            Self::Invite { from, to, channel } => format!("INVI {from} {to} {channel}"),
+            Self::Loop { host } => format!("LOOP {host}"),
             Self::Ping => "PING".to_owned(),
             Self::Pong => "PONG -1".to_owned(),
         }
@@ -413,7 +409,7 @@ mod tests {
     fn a_host_line_needs_the_two_bytes_no_terminal_sends() {
         assert_eq!(
             host(&line("HOST kz2x 1.0")),
-            Some(Host::Hello { name: "kz2x".to_owned(), revision: "1.0".to_owned() })
+            Some(Host::Hello { name: Name::new("kz2x"), revision: "1.0".to_owned() })
         );
         assert_eq!(host(b"/HOST kz2x 1.0"), None, "a user typing /HOST is not another host");
     }
@@ -423,8 +419,8 @@ mod tests {
         assert_eq!(
             host(&line("USER n7lem kz2x 1700000000 0 3")),
             Some(Host::User {
-                user: "n7lem".to_owned(),
-                host: "kz2x".to_owned(),
+                user: Name::new("n7lem"),
+                host: Name::new("kz2x"),
                 timestamp: 1_700_000_000,
                 from: Channel(0),
                 to: Channel(3)
@@ -437,7 +433,7 @@ mod tests {
         assert_eq!(
             host(&line("CMSG n7lem 3 hello everyone, how copy?")),
             Some(Host::Channel {
-                user: "n7lem".to_owned(),
+                user: Name::new("n7lem"),
                 channel: Channel(3),
                 text: "hello everyone, how copy?".to_owned()
             })
@@ -449,8 +445,8 @@ mod tests {
         assert_eq!(
             host(&line("UMSG n7lem vk2dot are you there?")),
             Some(Host::Personal {
-                from: "n7lem".to_owned(),
-                to: "vk2dot".to_owned(),
+                from: Name::new("n7lem"),
+                to: Name::new("vk2dot"),
                 text: "are you there?".to_owned()
             })
         );
@@ -465,22 +461,22 @@ mod tests {
     #[test]
     fn what_is_written_is_what_is_read() {
         let sent = [
-            Host::Hello { name: "kz2x".to_owned(), revision: "1.0".to_owned() },
+            Host::Hello { name: Name::new("kz2x"), revision: "1.0".to_owned() },
             Host::User {
-                user: "n7lem".to_owned(),
-                host: "kz2x".to_owned(),
+                user: Name::new("n7lem"),
+                host: Name::new("kz2x"),
                 timestamp: 17,
                 from: Channel(0),
                 to: Channel(3),
             },
             Host::Channel {
-                user: "n7lem".to_owned(),
+                user: Name::new("n7lem"),
                 channel: Channel(3),
                 text: "hello".to_owned(),
             },
-            Host::Personal { from: "a".to_owned(), to: "b".to_owned(), text: "hi".to_owned() },
-            Host::Invite { from: "a".to_owned(), to: "b".to_owned(), channel: Channel(9) },
-            Host::Loop { host: "kz2x".to_owned() },
+            Host::Personal { from: Name::new("a"), to: Name::new("b"), text: "hi".to_owned() },
+            Host::Invite { from: Name::new("a"), to: Name::new("b"), channel: Channel(9) },
+            Host::Loop { host: Name::new("kz2x") },
             Host::Ping,
         ];
         for message in sent {
