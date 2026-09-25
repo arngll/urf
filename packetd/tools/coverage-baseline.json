@@ -55,7 +55,7 @@
   "src/mqtt.rs": [412,588],
   "src/neighbor.rs": [892,947],
   "src/port.rs": [957,955],
-  "src/rose.rs": [606,737],
+  "src/rose.rs": [650,772],
   "src/router.rs": [875,937],
   "src/security.rs": [970,938],
   "src/served.rs": [913,1000],
