@@ -98,3 +98,50 @@ fn clean_measurements_are_repeatable_and_recover_all_sent_frames() {
         assert_eq!(decoded, sent, "{name}");
     }
 }
+
+#[test]
+#[ignore]
+fn full_impairment_measurements_cover_the_matrix_and_repeat_exactly() {
+    let matrix: Value = serde_json::from_slice(&run("--matrix")).unwrap();
+    let first = run("--measure");
+    assert_eq!(first, run("--measure"));
+    let report: Value = serde_json::from_slice(&first).unwrap();
+    assert_eq!(report["seed"], 42);
+    let cases = report["cases"].as_object().unwrap();
+    assert_eq!(cases.len(), 918);
+    assert_eq!(
+        cases.keys().collect::<Vec<_>>(),
+        matrix["cases"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>()
+    );
+    let expected = [
+        "82a0a4a64040609c60868298986103f000a15b5d39b5bf90ae88917925c63f45f38c53b6c508b7716d52671658f9b29a",
+        "82a0a4a64040609c60868298986103f001b042b6bcd849e1499e825da45bb463261413875001bfdb4e8428122a0d9bca",
+        "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
+        "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db",
+    ];
+    for (name, case) in cases {
+        assert_eq!(case["parameters"], matrix["cases"][name], "{name}");
+        assert_eq!(case["sent"], serde_json::json!(expected), "{name}");
+        let decoded: BTreeSet<_> = case["decoded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            decoded.len(),
+            case["decoded"].as_array().unwrap().len(),
+            "{name}"
+        );
+        for frame in &decoded {
+            assert!(expected.contains(frame), "{name}: unknown frame {frame}");
+        }
+        if case["parameters"]["snr_db"].is_null() {
+            assert_eq!(decoded, expected.into_iter().collect(), "{name}");
+        }
+    }
+}
