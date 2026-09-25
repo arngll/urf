@@ -457,3 +457,78 @@ fn a_lone_dollar_among_the_flags_is_no_flag() {
         }
     );
 }
+
+#[test]
+fn ip_and_unknown_options_include_their_length_and_type_octets() {
+    let mut rip = Rip {
+        node: id("N7LEM"),
+        hops: 1,
+        time: TargetTime::new(150),
+        options: vec![RipOption::Ip {
+            address: [44, 1, 2, 3],
+            mask: 24,
+        }],
+    };
+    assert_eq!(rip.encoded_len(), 18);
+    rip.options = vec![RipOption::Other {
+        kind: 10,
+        data: vec![1, 2, 3],
+    }];
+    assert_eq!(rip.encoded_len(), 16);
+}
+
+#[test]
+fn rips_that_exactly_fill_paclen_stay_in_one_nonempty_frame() {
+    let rip = Rip {
+        node: id("N7LEM"),
+        hops: 1,
+        time: TargetTime::new(150),
+        options: vec![],
+    };
+    assert_eq!(
+        Rif::framed(vec![rip.clone()], 12),
+        vec![Rif {
+            rips: vec![rip.clone()]
+        }]
+    );
+    assert_eq!(
+        Rif::framed(vec![rip.clone(), rip.clone()], 23),
+        vec![Rif {
+            rips: vec![rip.clone(), rip]
+        }]
+    );
+}
+
+#[test]
+fn a_round_trip_at_the_maximum_establishes_the_link() {
+    let t0 = Instant::now();
+    let mut probe = Probe::new(params(), t0);
+    let message = sent(&probe.tick(t0));
+    assert_eq!(
+        probe.reflected(t0 + Duration::from_secs(60), &message),
+        Some(Measured::Established)
+    );
+    assert_eq!(probe.phase(), Phase::Established);
+    assert_eq!(probe.srtt(), Some(6000));
+    assert_eq!(probe.transport_time(), 3000);
+}
+
+#[test]
+fn a_transport_time_change_of_exactly_100_ms_is_not_announced() {
+    let t0 = Instant::now();
+    let mut probe = Probe::new(params(), t0);
+    let first = sent(&probe.tick(t0));
+    assert_eq!(
+        probe.reflected(t0 + Duration::from_millis(200), &first),
+        Some(Measured::Established)
+    );
+    assert_eq!(probe.srtt(), Some(20));
+    assert_eq!(probe.transport_time(), 10);
+    let second = sent(&probe.tick(t0 + Duration::from_secs(60)));
+    assert_eq!(
+        probe.reflected(t0 + Duration::from_millis(61_200), &second),
+        Some(Measured::Same)
+    );
+    assert_eq!(probe.srtt(), Some(40));
+    assert_eq!(probe.transport_time(), 20);
+}
