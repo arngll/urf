@@ -1750,11 +1750,12 @@ fn parse_rose_route(
     ports: &BTreeMap<port::Name, PortConfig>,
 ) -> Result<RoseRoute, ConfigError> {
     let prefix_str = first_str(route, "rose route", "prefix (first argument)")?;
-    let digits = u8::try_from(prefix_str.len())
+    let parsed = u8::try_from(prefix_str.len())
         .ok()
         .and_then(Mask::new)
-        .filter(|mask| mask.digits() > 0 && prefix_str.bytes().all(|b| b.is_ascii_digit()));
-    let Some(digits) = digits else {
+        .filter(|mask| mask.digits() > 0)
+        .zip(RoseAddress::parse_str(&format!("{prefix_str:0<10}")).ok());
+    let Some((digits, prefix)) = parsed else {
         return Err(ConfigError::InvalidValue {
             node: "rose route".into(),
             field: "prefix",
@@ -1762,13 +1763,6 @@ fn parse_rose_route(
             reason: "1 to 10 digits".into(),
         });
     };
-    let padded = format!("{prefix_str:0<10}");
-    let prefix = RoseAddress::parse_str(&padded).map_err(|e| ConfigError::InvalidValue {
-        node: "rose route".into(),
-        field: "prefix",
-        value: prefix_str.to_owned(),
-        reason: e.to_string(),
-    })?;
     let mask = match route.get("mask").and_then(kdl::KdlValue::as_integer) {
         Some(m) => {
             Mask::new(to_u8(m, "rose route", "mask")?).ok_or_else(|| ConfigError::InvalidValue {

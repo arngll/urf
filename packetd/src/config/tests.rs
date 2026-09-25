@@ -2083,6 +2083,22 @@ fn a_rose_stanza_with_a_bad_address_prefix_neighbor_port_or_window_is_refused() 
         "invalid value \"20X0\" for 'prefix' in node 'rose route': 1 to 10 digits"
     );
     assert_eq!(
+        route("route \"20-8\" via=\"VK2RZA\" port=\"vhf\""),
+        "invalid value \"20-8\" for 'prefix' in node 'rose route': 1 to 10 digits"
+    );
+    assert_eq!(
+        route("route \"2080-931214\" via=\"VK2RZA\" port=\"vhf\""),
+        "invalid value \"2080-931214\" for 'prefix' in node 'rose route': 1 to 10 digits"
+    );
+    assert_eq!(
+        route("route \"\" via=\"VK2RZA\" port=\"vhf\""),
+        "invalid value \"\" for 'prefix' in node 'rose route': 1 to 10 digits"
+    );
+    assert_eq!(
+        route("route \"20809312140\" via=\"VK2RZA\" port=\"vhf\""),
+        "invalid value \"20809312140\" for 'prefix' in node 'rose route': 1 to 10 digits"
+    );
+    assert_eq!(
         route("route \"2080\" via=\"TOOLONG7\" port=\"vhf\""),
         "invalid value \"TOOLONG7\" for 'via' in node 'rose route': invalid callsign: callsign must not exceed 6 characters"
     );
