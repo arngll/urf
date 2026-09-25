@@ -414,7 +414,7 @@ impl TransportHeader {
         // a number up in.  Naming it is what lets the refusal say so
         // (usrv-vpx.5).
         if byte.opcode() == SERVICE_BY_NUMBER {
-            let service = u16::from(rx_seq) << 8 | u16::from(tx_seq);
+            let service = u16::from_be_bytes([rx_seq, tx_seq]);
             return Err(Error::ServiceByNumber { service });
         }
         let opcode = Opcode::from_repr(byte.opcode()).ok_or(Error::UnknownOpcode(byte.opcode()))?;

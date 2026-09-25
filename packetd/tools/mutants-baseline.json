@@ -53,7 +53,6 @@
     "protocol/src/ax25/state.rs: replace Windows::outstanding -> u8 with 1",
     "protocol/src/ax25/state.rs: replace Windows::untouched -> bool with false",
     "protocol/src/ax25/state.rs: replace match guard agreed.modulus == modulus with true in Connected::on_xid_command",
-    "protocol/src/netrom/header.rs: replace | with ^ in TransportHeader::parser",
     "protocol/src/netrom/routing.rs: delete ! in Table<P>::heard_rif",
     "protocol/src/netrom/routing.rs: delete ! in rip_for",
     "protocol/src/netrom/routing.rs: replace && with || in Table<P>::heard_rif",
