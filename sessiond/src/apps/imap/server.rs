@@ -652,16 +652,12 @@ mod tests {
     use super::*;
     use crate::types::message;
 
-    #[tokio::test]
-    async fn imap_records_read_at_the_connection_time() {
-        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
-        let id =
-            ts.messages.create_message(test_header(0, "N7LEM", "W1AW", "Clock"), "text").unwrap();
+    const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 500_000_000);
+    const EARLIER: jiff::Timestamp = jiff::Timestamp::constant(1_600_000_000, 0);
+
+    fn connection(ts: &crate::apps::test_helpers::TestStation) -> Connection<'_> {
         let mut conn = Connection {
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
-                1_700_000_000,
-                500_000_000,
-            )),
+            clock: crate::types::time::Clock::fixed(NOW),
             server: Server::new(Options::default(), Greeting::ok(None, "ready").unwrap()),
             session: Session::new(),
             auth: &ts.auth,
@@ -670,6 +666,45 @@ mod tests {
         };
         conn.session.authenticate(crate::test_util::who("W1AW"));
         conn.select("A1".try_into().unwrap(), &Mailbox::Inbox);
+        conn
+    }
+
+    fn store_first(conn: &mut Connection<'_>, kind: StoreType, flags: &[Flag<'_>]) {
+        conn.store(
+            "A2".try_into().unwrap(),
+            &SequenceSet::from(NonZeroU32::MIN),
+            kind,
+            StoreResponse::Answer,
+            flags,
+            false,
+        );
+    }
+
+    fn selected_flags(conn: &Connection<'_>) -> Vec<FlagFetch<'static>> {
+        current_flags(&conn.session.messages()[0])
+    }
+
+    fn reselected_flags(conn: &mut Connection<'_>) -> Vec<FlagFetch<'static>> {
+        conn.select("A3".try_into().unwrap(), &Mailbox::Inbox);
+        selected_flags(conn)
+    }
+
+    fn create_message(ts: &crate::apps::test_helpers::TestStation) -> message::Id {
+        ts.messages.create_message(test_header(0, "N7LEM", "W1AW", "Clock"), "text").unwrap()
+    }
+
+    fn read_at(
+        ts: &crate::apps::test_helpers::TestStation,
+        id: message::Id,
+    ) -> Option<jiff::Timestamp> {
+        ts.messages.get_header(id).unwrap().unwrap().read_at
+    }
+
+    #[tokio::test]
+    async fn imap_records_read_at_the_connection_time() {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let id = create_message(&ts);
+        let mut conn = connection(&ts);
         conn.store(
             "A2".try_into().unwrap(),
             &SequenceSet::from(NonZeroU32::MIN),
@@ -678,10 +713,70 @@ mod tests {
             &[Flag::Seen],
             false,
         );
-        assert_eq!(
-            ts.messages.get_header(id).unwrap().unwrap().read_at,
-            Some(jiff::Timestamp::constant(1_700_000_000, 500_000_000))
-        );
+        assert_eq!(read_at(&ts, id), Some(NOW));
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6so.187.118"]
+    async fn store_add_seen_reports_seen() {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let id = create_message(&ts);
+        let mut conn = connection(&ts);
+        store_first(&mut conn, StoreType::Add, &[Flag::Seen]);
+        assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Seen)]);
+        assert_eq!(read_at(&ts, id), Some(NOW));
+        assert_eq!(reselected_flags(&mut conn), vec![FlagFetch::Flag(Flag::Seen)]);
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6so.187.118"]
+    async fn store_add_seen_keeps_the_first_read_time() {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let id = create_message(&ts);
+        ts.messages.mark_read(id, EARLIER).unwrap();
+        let mut conn = connection(&ts);
+        store_first(&mut conn, StoreType::Add, &[Flag::Seen]);
+        assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Seen)]);
+        assert_eq!(read_at(&ts, id), Some(EARLIER));
+        assert_eq!(reselected_flags(&mut conn), vec![FlagFetch::Flag(Flag::Seen)]);
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6so.187.118"]
+    async fn store_remove_seen_marks_unread() {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let id = create_message(&ts);
+        ts.messages.mark_read(id, EARLIER).unwrap();
+        let mut conn = connection(&ts);
+        store_first(&mut conn, StoreType::Remove, &[Flag::Seen]);
+        assert_eq!(selected_flags(&conn), vec![]);
+        assert_eq!(read_at(&ts, id), None);
+        assert_eq!(reselected_flags(&mut conn), vec![]);
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6so.187.118"]
+    async fn store_replace_without_seen_marks_unread() {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let id = create_message(&ts);
+        ts.messages.mark_read(id, EARLIER).unwrap();
+        let mut conn = connection(&ts);
+        store_first(&mut conn, StoreType::Replace, &[Flag::Deleted]);
+        assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Deleted)]);
+        assert_eq!(read_at(&ts, id), None);
+        assert_eq!(reselected_flags(&mut conn), vec![]);
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6so.187.118"]
+    async fn store_replace_with_seen_marks_read() {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let id = create_message(&ts);
+        let mut conn = connection(&ts);
+        store_first(&mut conn, StoreType::Replace, &[Flag::Seen]);
+        assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Seen)]);
+        assert_eq!(read_at(&ts, id), Some(NOW));
+        assert_eq!(reselected_flags(&mut conn), vec![FlagFetch::Flag(Flag::Seen)]);
     }
 
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
