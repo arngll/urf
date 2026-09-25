@@ -767,6 +767,14 @@ pub struct Connected {
     pub(crate) reject_mode: RejectMode,
     /// Flow control sub-state.
     pub(crate) flow: Busy,
+    /// Its flags and counts, all clear when it comes up.
+    pub(crate) conditions: Conditions,
+}
+
+/// A connected link's flags and counts, as AX.25's SDL keeps them
+/// and ukza adds to them: all clear when the link comes up.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Conditions {
     /// The peer is owed N(R) for what the session has taken.  T2 sends
     /// it, unless a frame with N(R) goes out first.
     pub(crate) ack_pending: bool,
@@ -807,11 +815,7 @@ impl Connected {
             windows: Box::new(Windows::new(window_size, modulus)),
             reject_mode,
             flow: Busy::empty(),
-            ack_pending: false,
-            reject_exception: false,
-            retry_count: 0,
-            rejects: 0,
-            timed: None,
+            conditions: Conditions::default(),
         }
     }
 
@@ -857,7 +861,7 @@ impl Connected {
         self.windows
             .tx
             .push(response_s(ctx, SupervisoryKind::Rnr, self.windows.rx.vr()));
-        self.ack_pending = false;
+        self.conditions.ack_pending = false;
         Effects {
             transmit: Vec::new(),
             ..Effects::EMPTY
@@ -898,7 +902,7 @@ impl Connected {
             self.windows
                 .tx
                 .push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
-            self.ack_pending = false;
+            self.conditions.ack_pending = false;
             self.windows.tx.take_frames()
         } else {
             Vec::new()
@@ -942,12 +946,12 @@ impl Connected {
         let advanced = nr != self.va();
         if advanced {
             // A frame got through in sequence: not a REJ storm.
-            self.rejects = 0;
+            self.conditions.rejects = 0;
         }
         self.windows.tx.acknowledge_up_to(nr);
-        self.retry_count = 0;
-        if advanced && self.timed == Some(Timed::Frame) {
-            self.timed = None;
+        self.conditions.retry_count = 0;
+        if advanced && self.conditions.timed == Some(Timed::Frame) {
+            self.conditions.timed = None;
             return RoundTrip::End {
                 allowance: Duration::ZERO,
             };
@@ -958,7 +962,7 @@ impl Connected {
     /// What was being timed goes out again: Karn's rule discards it,
     /// an answer being to either copy.
     fn sent_again(&mut self) -> RoundTrip {
-        match self.timed.take() {
+        match self.conditions.timed.take() {
             Some(_) => RoundTrip::Discard,
             None => RoundTrip::None,
         }
@@ -983,8 +987,8 @@ impl Connected {
 
     /// T2 expired — send pending acknowledgment if one is due.
     pub(crate) fn on_t2_expired(&mut self, ctx: &LinkContext) -> Effects {
-        if self.ack_pending {
-            self.ack_pending = false;
+        if self.conditions.ack_pending {
+            self.conditions.ack_pending = false;
             self.windows.tx.push(Frame::response_s(
                 ctx.remote_id,
                 ctx.local_id,
@@ -1013,7 +1017,7 @@ impl Connected {
             self.windows.rx.vr(),
             Poll::Poll,
         );
-        self.timed = Some(Timed::Poll);
+        self.conditions.timed = Some(Timed::Poll);
         self.windows.tx.push(rr);
         let effects = Effects {
             transmit: Vec::new(),
@@ -1053,7 +1057,7 @@ impl Connected {
         self.windows
             .tx
             .send(ctx.local_id, ctx.remote_id, self.windows.rx.vr(), pid, data)?;
-        self.ack_pending = false;
+        self.conditions.ack_pending = false;
 
         // Start T1 if this is the first outstanding frame, and the
         // lifetime timer if it is not running.
@@ -1068,7 +1072,7 @@ impl Connected {
             timers = timers.and_start(TimerId::Lifetime, lifetime);
         }
         let round_trip = if was_idle {
-            self.timed = Some(Timed::Frame);
+            self.conditions.timed = Some(Timed::Frame);
             RoundTrip::Begin
         } else {
             RoundTrip::None
@@ -1122,7 +1126,7 @@ impl Connected {
         } else {
             SupervisoryKind::Rr
         };
-        self.ack_pending = false;
+        self.conditions.ack_pending = false;
         self.windows.tx.push(Frame::response_s(
             ctx.remote_id,
             ctx.local_id,
@@ -1169,7 +1173,7 @@ impl Connected {
             SupervisoryKind::Rnr => self.peer_busy(ctx),
             SupervisoryKind::Rej => {
                 self.exit_tx_busy();
-                self.reject_exception = false;
+                self.conditions.reject_exception = false;
                 // A REJ has the rest sent again at once, which is its
                 // point: recovery from one frame lost or out of order
                 // without waiting for T1.  A peer that answers every
@@ -1180,10 +1184,10 @@ impl Connected {
                 // a REJ counts as a T1 expiry does; past N2 with
                 // nothing acknowledged since, the burst waits for T1,
                 // and recovery gives up as it always did (ukza-1nl.25).
-                if self.rejects >= ctx.params.max_retries {
+                if self.conditions.rejects >= ctx.params.max_retries {
                     return Effects::EMPTY;
                 }
-                self.rejects += 1;
+                self.conditions.rejects += 1;
                 self.windows.tx.retransmit_from(
                     ctx.local_id,
                     ctx.remote_id,
@@ -1288,8 +1292,8 @@ impl Connected {
         let modulus = self.modulus().value() as usize;
         let ahead = ns.distance_from(self.windows.rx.vr()) as usize;
         if ahead >= modulus - window_size && ahead < window_size {
-            if !self.reject_exception {
-                self.reject_exception = true;
+            if !self.conditions.reject_exception {
+                self.conditions.reject_exception = true;
                 self.windows
                     .tx
                     .push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
@@ -1318,8 +1322,8 @@ impl Connected {
             // Above window — peer skipped sequence numbers (Error P).
             // Sequencing error, not flow control.  Trigger reject
             // recovery (REJ per §4.3.2.4), not RxBusy.
-            if !self.reject_exception {
-                self.reject_exception = true;
+            if !self.conditions.reject_exception {
+                self.conditions.reject_exception = true;
                 self.windows
                     .tx
                     .push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
@@ -1349,7 +1353,7 @@ impl Connected {
         // goes out first.  Acknowledging only what the session has
         // read would look, to the peer, exactly like the frame having
         // been lost.
-        self.ack_pending = true;
+        self.conditions.ack_pending = true;
 
         // Check for gaps requiring reject.
         let out = self.reject_response(ctx, ns, old_high);
@@ -1383,8 +1387,8 @@ impl Connected {
 
         match self.reject_mode {
             RejectMode::Rej => {
-                if !self.reject_exception && self.windows.rx.has_gap() {
-                    self.reject_exception = true;
+                if !self.conditions.reject_exception && self.windows.rx.has_gap() {
+                    self.conditions.reject_exception = true;
                     self.windows.tx.push(response_s(
                         ctx,
                         SupervisoryKind::Rej,
@@ -1416,7 +1420,7 @@ impl Connected {
                 // Large gap → fall back to REJ.
                 let window_size = self.windows.rx.capacity();
                 if gap_len > window_size / 2 || gap_len > 8 {
-                    self.reject_exception = true;
+                    self.conditions.reject_exception = true;
                     self.windows.tx.push(response_s(
                         ctx,
                         SupervisoryKind::Rej,
@@ -1631,7 +1635,7 @@ impl TimerRecovery {
     /// - Error T: no response to enquiry (peer silent)
     /// - Error U: extended peer busy (peer sent RNR, never cleared)
     pub(crate) fn on_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self> {
-        if self.inner.retry_count >= ctx.params.max_retries {
+        if self.inner.conditions.retry_count >= ctx.params.max_retries {
             // Distinguish T (no response) from U (extended peer busy).
             let code = if self.inner.flow.contains(Busy::TX) {
                 ErrorCode::U
@@ -1644,7 +1648,7 @@ impl TimerRecovery {
             };
             return Retry::GiveUp(Disconnected, effects);
         }
-        self.inner.retry_count += 1;
+        self.inner.conditions.retry_count += 1;
         let rr = Frame::command_s(
             ctx.remote_id,
             ctx.local_id,
@@ -1664,10 +1668,10 @@ impl TimerRecovery {
     /// Ending in Connected: T1 ran out with something unanswered, and the
     /// enquiry recovery sends is a fresh command, timed.
     pub(crate) fn on_first_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self> {
-        self.inner.timed = None;
+        self.inner.conditions.timed = None;
         match self.on_t1_expired(ctx) {
             Retry::Again(mut recovering, mut effects) => {
-                recovering.inner.timed = Some(Timed::Poll);
+                recovering.inner.conditions.timed = Some(Timed::Poll);
                 effects.round_trip = RoundTrip::Begin;
                 Retry::Again(recovering, effects)
             }
@@ -1684,7 +1688,7 @@ impl TimerRecovery {
         // The enquiry's answer, and the round trip it measures: an
         // enquiry is short and answered at once, so a data frame's
         // allowance is added.
-        let round_trip = match self.inner.timed.take() {
+        let round_trip = match self.inner.conditions.timed.take() {
             Some(Timed::Poll) => RoundTrip::End {
                 allowance: ctx.timing.poll_allowance(ctx.params.resp_delay),
             },

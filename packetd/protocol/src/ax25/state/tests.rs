@@ -80,7 +80,7 @@ fn a_poll_is_answered_at_once_with_rr_final_at_vr() {
     let mut conn = default_connected();
     let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
     let _ = conn.take_rx_data(&ctx).expect("a");
-    assert!(conn.ack_pending);
+    assert!(conn.conditions.ack_pending);
 
     let _effects = conn.on_s_frame(&ctx, &poll(&ctx, 0));
     assert_eq!(
@@ -88,7 +88,7 @@ fn a_poll_is_answered_at_once_with_rr_final_at_vr() {
         vec![final_response(&ctx, SupervisoryKind::Rr, 1)]
     );
     assert!(
-        !conn.ack_pending,
+        !conn.conditions.ack_pending,
         "the answer is the acknowledgment T2 owed"
     );
     assert_eq!(conn.on_t2_expired(&ctx), Effects::EMPTY);
@@ -138,7 +138,7 @@ fn a_frame_that_arrives_starts_t2_and_taking_it_says_nothing() {
     // says when that word goes if no frame takes it first.
     let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
     assert_eq!(effects.timers, t2_restart(&ctx));
-    assert!(conn.ack_pending);
+    assert!(conn.conditions.ack_pending);
 
     // Taking it tells the peer nothing it does not know.
     let (_pid, _data, effects) = conn.take_rx_data(&ctx).expect("the frame");
@@ -154,7 +154,7 @@ fn t2_acknowledges_what_the_window_holds() {
 
     let _effects = conn.on_t2_expired(&ctx);
     assert_eq!(conn.take_frames(), vec![rr_response(&ctx, 2)]);
-    assert!(!conn.ack_pending);
+    assert!(!conn.conditions.ack_pending);
 
     // Nothing more is owed, so T2 again says nothing.
     let effects = conn.on_t2_expired(&ctx);
@@ -168,13 +168,13 @@ fn an_i_frame_out_satisfies_the_acknowledgment_t2_was_waiting_to_send() {
     let mut conn = default_connected();
     let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
     let _ = conn.take_rx_data(&ctx).expect("a");
-    assert!(conn.ack_pending);
+    assert!(conn.conditions.ack_pending);
 
     let _ = conn
         .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
         .expect("room to send");
     assert!(
-        !conn.ack_pending,
+        !conn.conditions.ack_pending,
         "the I-frame's N(R) is the acknowledgment"
     );
     let frames = conn.take_frames();
@@ -203,13 +203,13 @@ fn the_rr_that_clears_busy_acknowledges_only_what_it_names() {
         Final::NotFinal,
     );
     assert_eq!(conn.take_frames(), vec![rnr.clone(), rnr]);
-    assert!(!conn.ack_pending);
+    assert!(!conn.conditions.ack_pending);
 
     // The first take makes room and withdraws the RNR at once,
     // with the same N(R): the peer may send again.
     let (_pid, _data, effects) = conn.take_rx_data(&ctx).expect("first");
     assert_eq!(effects.transmit, vec![rr_response(&ctx, 4)]);
-    assert!(!conn.ack_pending);
+    assert!(!conn.conditions.ack_pending);
 
     // The rest are read in silence: the peer knows we have them.
     for _ in 0..3 {
@@ -328,10 +328,10 @@ fn connected_initial_flags_are_clear() {
     let conn = default_connected();
     assert!(!conn.flow.contains(Busy::TX));
     assert!(!conn.flow.contains(Busy::RX));
-    assert!(!conn.ack_pending);
-    assert!(!conn.reject_exception);
+    assert!(!conn.conditions.ack_pending);
+    assert!(!conn.conditions.reject_exception);
     assert!(!conn.srej_enabled());
-    assert_eq!(conn.retry_count, 0);
+    assert_eq!(conn.conditions.retry_count, 0);
 }
 
 #[test]
@@ -1367,7 +1367,7 @@ fn connected_receive_i_frame() {
         .expect("frame should be in window");
     assert_eq!(data, Bytes::from_static(b"payload"));
     assert!(
-        conn.ack_pending,
+        conn.conditions.ack_pending,
         "the peer is owed word of a frame we have, read or not"
     );
 }
@@ -1587,7 +1587,7 @@ fn recv_window_in_order_frame_inserts_no_data_indication() {
         .expect("frame should be in window");
     assert_eq!(data, Bytes::from_static(b"hello"));
     assert!(
-        conn.ack_pending,
+        conn.conditions.ack_pending,
         "the peer is owed word of a frame we have, read or not"
     );
 }
@@ -1614,7 +1614,7 @@ fn recv_window_out_of_order_buffered_rej() {
             poll_final: PollFinal::Final(Final::NotFinal),
         }
     );
-    assert!(conn.reject_exception);
+    assert!(conn.conditions.reject_exception);
 }
 
 #[test]
@@ -1827,7 +1827,10 @@ fn recv_window_above_window_not_full_sends_rej() {
         !conn.flow.contains(Busy::RX),
         "above-window should not enter RxBusy"
     );
-    assert!(conn.reject_exception, "reject_exception should be set");
+    assert!(
+        conn.conditions.reject_exception,
+        "reject_exception should be set"
+    );
     // Error P: N(S) out of window.
     assert_eq!(
         effects.indications,
@@ -2458,7 +2461,7 @@ fn timer_recovery_t1_sends_enquiry() {
     let Retry::Again(next, effects) = result else {
         panic!("expected Retry");
     };
-    assert_eq!(next.inner.retry_count, 1);
+    assert_eq!(next.inner.conditions.retry_count, 1);
 
     // RR P=1 enquiry (command).
     let [ref rr] = effects.transmit[..] else {
@@ -2482,7 +2485,7 @@ fn timer_recovery_t1_sends_enquiry() {
 fn timer_recovery_t1_gives_up() {
     let ctx = test_ctx();
     let mut conn = default_connected();
-    conn.retry_count = ctx.params.max_retries;
+    conn.conditions.retry_count = ctx.params.max_retries;
     let tr = TimerRecovery { inner: conn };
     let result = tr.on_t1_expired(&ctx);
 
@@ -2500,7 +2503,7 @@ fn timer_recovery_t1_gives_up() {
 fn timer_recovery_t1_expired_peer_busy_gives_error_u() {
     let ctx = test_ctx();
     let mut conn = default_connected();
-    conn.retry_count = ctx.params.max_retries;
+    conn.conditions.retry_count = ctx.params.max_retries;
     // Set TxBusy to simulate extended peer busy.
     conn.flow = super::Busy::TX;
     let tr = TimerRecovery { inner: conn };
@@ -2547,7 +2550,7 @@ fn timer_recovery_final_response_recovers() {
 
     let (connected, effects) = tr.on_final_response(&ctx, &rr_response);
     assert_eq!(connected.va().value(), 1);
-    assert_eq!(connected.retry_count, 0);
+    assert_eq!(connected.conditions.retry_count, 0);
     // T1 stopped since all acked, T3 started.
     assert_eq!(
         effects.timers,
@@ -2572,7 +2575,7 @@ fn timer_recovery_delegates_i_frame() {
         .expect("frame should be in window");
     assert_eq!(data, Bytes::from_static(b"during_recovery"));
     assert!(
-        tr.inner.ack_pending,
+        tr.inner.conditions.ack_pending,
         "the peer is owed word of a frame we have, read or not"
     );
 }

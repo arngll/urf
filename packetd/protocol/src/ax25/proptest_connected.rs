@@ -767,9 +767,9 @@ fn check_link_invariants(state: &LinkTestState, ctx: &LinkContext) {
             check_all_invariants(&tr.inner, ctx);
             // TLA+ RetryBounded.
             assert!(
-                tr.inner.retry_count <= ctx.params.max_retries,
+                tr.inner.conditions.retry_count <= ctx.params.max_retries,
                 "RetryBounded: retry_count={} > max_retries={}",
-                tr.inner.retry_count,
+                tr.inner.conditions.retry_count,
                 ctx.params.max_retries
             );
         }
@@ -830,7 +830,7 @@ proptest! {
             }
             check_all_invariants(&tr.inner, &ctx);
             assert!(
-                tr.inner.retry_count <= ctx.params.max_retries,
+                tr.inner.conditions.retry_count <= ctx.params.max_retries,
                 "RetryBounded"
             );
         }
