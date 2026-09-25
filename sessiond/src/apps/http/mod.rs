@@ -21,7 +21,7 @@ pub(crate) mod ws_io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::SignedDuration;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio::time::Duration;
@@ -53,6 +53,7 @@ impl Default for Config {
 /// (both for the terminal WebSocket), and auth.
 #[derive(Clone)]
 pub struct HttpState {
+    pub clock: crate::types::time::Clock,
     /// Station identity and infrastructure.
     pub station: session::mode::StationView,
     /// Engine seam and shared session state.
@@ -73,7 +74,7 @@ pub struct HttpState {
 impl HttpState {
     /// Station uptime, derived from wall-clock time.
     pub(crate) fn uptime(&self) -> SignedDuration {
-        Timestamp::now().duration_since(self.station.started_at).max(SignedDuration::ZERO)
+        self.clock.now().duration_since(self.station.started_at).max(SignedDuration::ZERO)
     }
 }
 

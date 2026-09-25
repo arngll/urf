@@ -347,17 +347,23 @@ async fn handle_smtp_connection<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut session = Session::new(node_id.clone());
+    let mut conn = Connection {
+        lines: Lines::new(stream),
+        session: Session::new(node_id.clone()),
+        auth,
+        node_id,
+        forward,
+        clock: crate::types::time::Clock::system(),
+    };
 
     // Send greeting
-    let mut lines = Lines::new(stream);
-    let actions = session.on_connect();
-    send_smtp_responses(&mut lines, &actions).await?;
+    let actions = conn.session.on_connect();
+    send_smtp_responses(&mut conn.lines, &actions).await?;
 
-    while let Some(result) = lines.next().await {
+    while let Some(result) = conn.lines.next().await {
         let line = result?;
-        let actions = session.process_line(&line);
-        execute_smtp_actions(&mut lines, &mut session, &actions, auth, node_id, forward).await?;
+        let actions = conn.session.process_line(&line);
+        conn.execute(&actions).await?;
     }
 
     Ok(())
@@ -378,88 +384,91 @@ where
     Ok(())
 }
 
-/// Execute SMTP response actions, handling side-effects for VerifyAuth and
-/// StoreMessage in addition to sending Reply text.
-async fn execute_smtp_actions<S>(
-    lines: &mut Lines<S>,
-    session: &mut Session,
-    actions: &[Response],
-    auth: &auth::AuthService,
-    node_id: &station::Id,
-    forward: Option<&ForwardHandle>,
-) -> Result<(), Error>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    for action in actions {
-        match action {
-            Response::Reply(text) => lines.line(text).await?,
-            Response::VerifyAuth { operator, password } => {
-                let accepted = matches!(
-                    auth.verify_password(operator, password).await,
-                    crate::identity::Verified::Authenticated { .. }
-                );
+struct Connection<'a, S> {
+    lines: Lines<S>,
+    session: Session,
+    auth: &'a auth::AuthService,
+    node_id: &'a station::Id,
+    forward: Option<&'a ForwardHandle>,
+    clock: crate::types::time::Clock,
+}
 
-                if accepted {
-                    log::info!("SMTP: auth success for {operator}");
-                } else {
-                    log::info!("SMTP: auth failed for {operator}");
-                }
-                let confirm_actions = session.confirm_auth(accepted.then_some(operator));
-                send_smtp_responses(lines, &confirm_actions).await?;
-            }
-            Response::StoreMessage { from, to, subject, body } => {
-                log::debug!("SMTP: message from {from} to {to:?} subject={subject:?}");
-                let Some(fwd) = forward else {
-                    lines.line("451 Forwarding not configured").await?;
-                    continue;
-                };
-                let received_at = jiff::Timestamp::now();
-                let body = bytes::Bytes::copy_from_slice(body.as_bytes());
-                let mut succeeded = 0u32;
-                let mut failed_recipients = Vec::new();
-                for (idx, recipient) in to.iter().enumerate() {
-                    let bid = bid(node_id, received_at, idx);
-                    let delivery = crate::mail::Delivery {
-                        msg_type: message::Type::Personal,
-                        from: from.as_str().into(),
-                        to: recipient.clone(),
-                        at_bbs: None,
-                        bid: Some(bid),
-                        subject: subject.clone(),
-                        body: body.clone(),
-                        attachments: Vec::new(),
-                    };
-                    if let Err(e) = fwd.receive_message(delivery).await {
-                        log::error!("SMTP: failed to forward message to {recipient}: {e}");
-                        failed_recipients.push(recipient.as_str());
+impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
+    /// Execute SMTP response actions, handling side-effects for VerifyAuth and
+    /// StoreMessage in addition to sending Reply text.
+    async fn execute(&mut self, actions: &[Response]) -> Result<(), Error> {
+        for action in actions {
+            match action {
+                Response::Reply(text) => self.lines.line(text).await?,
+                Response::VerifyAuth { operator, password } => {
+                    let accepted = matches!(
+                        self.auth.verify_password(operator, password).await,
+                        crate::identity::Verified::Authenticated { .. }
+                    );
+
+                    if accepted {
+                        log::info!("SMTP: auth success for {operator}");
                     } else {
-                        succeeded += 1;
+                        log::info!("SMTP: auth failed for {operator}");
+                    }
+                    let confirm_actions = self.session.confirm_auth(accepted.then_some(operator));
+                    send_smtp_responses(&mut self.lines, &confirm_actions).await?;
+                }
+                Response::StoreMessage { from, to, subject, body } => {
+                    log::debug!("SMTP: message from {from} to {to:?} subject={subject:?}");
+                    let Some(fwd) = self.forward else {
+                        self.lines.line("451 Forwarding not configured").await?;
+                        continue;
+                    };
+                    let received_at = self.clock.now();
+                    let body = bytes::Bytes::copy_from_slice(body.as_bytes());
+                    let mut succeeded = 0u32;
+                    let mut failed_recipients = Vec::new();
+                    for (idx, recipient) in to.iter().enumerate() {
+                        let bid = bid(self.node_id, received_at, idx);
+                        let delivery = crate::mail::Delivery {
+                            msg_type: message::Type::Personal,
+                            from: from.as_str().into(),
+                            to: recipient.clone(),
+                            at_bbs: None,
+                            bid: Some(bid),
+                            subject: subject.clone(),
+                            body: body.clone(),
+                            attachments: Vec::new(),
+                        };
+                        if let Err(e) = fwd.receive_message(delivery).await {
+                            log::error!("SMTP: failed to forward message to {recipient}: {e}");
+                            failed_recipients.push(recipient.as_str());
+                        } else {
+                            succeeded += 1;
+                        }
+                    }
+                    if succeeded > 0 {
+                        // At least one recipient was delivered.  Respond 250
+                        // so the client does not retry already-committed
+                        // messages.  BID dedup handles retries safely.
+                        if !failed_recipients.is_empty() {
+                            log::warn!(
+                                "SMTP: partial delivery — {succeeded} OK, {} failed: {}",
+                                failed_recipients.len(),
+                                failed_recipients.join(", "),
+                            );
+                        }
+                        self.lines.line("250 OK Message accepted").await?;
+                    } else {
+                        // Nothing was committed — safe for the client to retry.
+                        self.lines
+                            .line("451 Requested action aborted: local error in processing")
+                            .await?;
                     }
                 }
-                if succeeded > 0 {
-                    // At least one recipient was delivered.  Respond 250
-                    // so the client does not retry already-committed
-                    // messages.  BID dedup handles retries safely.
-                    if !failed_recipients.is_empty() {
-                        log::warn!(
-                            "SMTP: partial delivery — {succeeded} OK, {} failed: {}",
-                            failed_recipients.len(),
-                            failed_recipients.join(", "),
-                        );
-                    }
-                    lines.line("250 OK Message accepted").await?;
-                } else {
-                    // Nothing was committed — safe for the client to retry.
-                    lines.line("451 Requested action aborted: local error in processing").await?;
+                Response::Close => {
+                    return Ok(());
                 }
-            }
-            Response::Close => {
-                return Ok(());
             }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 fn bid(node: &station::Id, at: jiff::Timestamp, idx: usize) -> message::Bid {
@@ -470,9 +479,9 @@ fn bid(node: &station::Id, at: jiff::Timestamp, idx: usize) -> message::Bid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine;
 
     #[tokio::test]
-    #[ignore = "usrv-6so.187.90: SMTP receipt uses the connection clock"]
     async fn smtp_stores_the_bid_at_the_connection_time() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let forward = crate::apps::bbs::controller::tests_support::forward_for(
@@ -482,29 +491,29 @@ mod tests {
             &ts.hadr,
         );
         let (stream, _peer) = tokio::io::duplex(4096);
-        let mut lines = Lines::new(stream);
-        let mut session = Session::new(ts.my_id.clone());
-        execute_smtp_actions(
-            &mut lines,
-            &mut session,
-            &[Response::StoreMessage {
-                from: crate::test_util::who("W1AW"),
-                to: vec!["N7LEM".into()],
-                subject: "Clock".into(),
-                body: "A message".into(),
-            }],
-            &ts.auth,
-            &ts.my_id,
-            Some(&forward),
-        )
+        let mut conn = Connection {
+            lines: Lines::new(stream),
+            session: Session::new(ts.my_id.clone()),
+            auth: &ts.auth,
+            node_id: &ts.my_id,
+            forward: Some(&forward),
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
+                1_700_000_000,
+                500_000_000,
+            )),
+        };
+        conn.execute(&[Response::StoreMessage {
+            from: crate::test_util::who("W1AW"),
+            to: vec!["N7LEM".into()],
+            subject: "Clock".into(),
+            body: "A message".into(),
+        }])
         .await
         .unwrap();
         let headers = ts.messages.all_headers().unwrap();
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].bid.as_ref().unwrap().as_str(), "N7LEM_SMTP_1700000000500_0");
     }
-    use base64::Engine;
-
     #[test]
     fn a_received_messages_bid_names_the_station_the_millisecond_and_the_recipient() {
         let node = station::Id::parse("N7LEM").unwrap();

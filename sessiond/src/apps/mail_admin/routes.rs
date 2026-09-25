@@ -332,7 +332,7 @@ async fn handle_user_save(
     Path(operator): Path<station::Callsign>,
     axum::Form(form): axum::Form<UserSaveForm>,
 ) -> Page {
-    let now = jiff::Timestamp::now();
+    let now = state.clock.now();
     let mut p = state.stores.profiles.get_or_create(&operator, now)?;
     p.name = form.name;
     p.homebbs = message::At::new(&form.homebbs);

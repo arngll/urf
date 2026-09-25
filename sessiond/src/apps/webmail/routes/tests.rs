@@ -55,6 +55,7 @@ fn webmail_station(
     let key = sessions.lock().unwrap().create(&who(caller), proven);
     let auth = ts.auth.clone();
     let router = routes(WebMailState {
+        clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
         node_id: crate::test_util::test_call(),
         data_dir: std::path::PathBuf::new(),
         messages: ts.messages.clone(),
@@ -90,7 +91,6 @@ async fn request(router: &Router, method: &str, uri: &str, cookie: &str) -> (Sta
 }
 
 #[tokio::test]
-#[ignore = "usrv-6so.187.90: webmail login uses the state clock"]
 async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
     for (secure, expected) in [
         (false, "; HttpOnly; SameSite=Strict; Path=/webmail"),
@@ -99,6 +99,7 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         ts.identity.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let router = routes(WebMailState {
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             node_id: crate::test_util::test_call(),
             data_dir: std::path::PathBuf::new(),
             messages: ts.messages.clone(),

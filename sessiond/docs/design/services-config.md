@@ -313,6 +313,19 @@ Address uniqueness is validated at config build time.  Two services
 claiming the same address is a fatal configuration error — the
 station refuses to start.
 
+## Application clocks
+
+SMTP, NNTP and IMAP connections own a `types::time::Clock`. HTTP state
+owns one too, shared with webmail and its BBS controller. The production
+entry points use the system clock; tests inject fixed moments into the
+same state. Message identifiers, read times, profile creation and login
+times, uptime and displayed ages derive from these clocks. The ISP task
+samples its clock once for each outbound queue scan and passes that
+timestamp to the queue operation.
+
+Protocol state machines and stores receive timestamps as values. Network
+timeouts and webmail session expiry use monotonic time separately.
+
 ## Relation to other work
 
 - **config-isomorphism.md**: This extends the isomorphism principle

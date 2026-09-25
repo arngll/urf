@@ -103,7 +103,7 @@ async fn handle_mheard(State(state): State<HttpState>) -> Result<Markup, StatusC
         log::error!("store error: {e}");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    Ok(pages::page_mheard(call, &heard, jiff::Timestamp::now()))
+    Ok(pages::page_mheard(call, &heard, state.clock.now()))
 }
 
 async fn handle_stats(State(state): State<HttpState>) -> Markup {
@@ -169,8 +169,8 @@ async fn handle_aprs(State(state): State<HttpState>) -> Result<Markup, StatusCod
     Ok(pages::page_aprs_overview(call, &stations[..stations.len().min(200)]))
 }
 
-fn unix_now() -> u64 {
-    u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or(0)
+fn unix_seconds(now: jiff::Timestamp) -> u64 {
+    u64::try_from(now.as_second()).unwrap_or(0)
 }
 
 /// The APRS page when there is no APRS service.
@@ -337,7 +337,7 @@ async fn handle_aprs_station(
     let station = aprs.station(&station_call).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
 
     Ok(match station {
-        Some(st) => aprs_pages::page_aprs_station(&st, unix_now(), call),
+        Some(st) => aprs_pages::page_aprs_station(&st, unix_seconds(state.clock.now()), call),
         None => aprs_station_not_found(call, &station_call),
     })
 }
@@ -369,7 +369,7 @@ async fn handle_aprs_stations(
 
     let filter = params.filter;
     let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let now = unix_now();
+    let now = unix_seconds(state.clock.now());
     let here = state.station.config.station.position;
     let in_grid = |st: &&Station| match (&filter, st.pos) {
         (Some(grid), Some(pos)) => {
@@ -527,6 +527,7 @@ mod tests {
         let auth_svc = ts.auth.clone();
         let services = crate::apps::ServiceHandles::default();
         HttpState {
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             station: ts.station_view(),
             engine: ts.engine_handles(),
             stores: ts.store_handles(),
@@ -539,7 +540,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6so.187.90: HTTP uptime uses the state clock"]
     async fn uptime_is_elapsed_time_at_the_http_clock() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let mut state = state_for(&ts);
@@ -550,7 +550,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6so.187.90: mail admin creates profiles at the HTTP clock"]
     async fn mail_admin_creates_a_profile_at_the_http_time() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let operator = crate::test_util::who("N7LEM");

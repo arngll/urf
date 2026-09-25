@@ -77,6 +77,7 @@ async fn run_imap_session(
 ) -> Result<(), Error> {
     let greeting = Greeting::ok(None, &format!("{node_id} IMAP4rev1 ready"))?.into_static();
     let mut conn = Connection {
+        clock: crate::types::time::Clock::system(),
         server: Server::new(Options::default(), greeting),
         session: Session::new(),
         auth,
@@ -144,6 +145,7 @@ async fn run_imap_session(
 }
 
 struct Connection<'a> {
+    clock: crate::types::time::Clock,
     server: Server,
     session: Session,
     auth: &'a auth::AuthService,
@@ -338,7 +340,7 @@ impl Connection<'_> {
             let msg = &self.session.messages()[idx];
             if has_seen
                 && !matches!(kind, StoreType::Remove)
-                && let Err(e) = self.messages.mark_read(msg.header.id, jiff::Timestamp::now())
+                && let Err(e) = self.messages.mark_read(msg.header.id, self.clock.now())
             {
                 log::error!("IMAP mark read error: {e}");
             }
@@ -651,12 +653,15 @@ mod tests {
     use crate::types::message;
 
     #[tokio::test]
-    #[ignore = "usrv-6so.187.90: IMAP STORE uses the connection clock"]
     async fn imap_records_read_at_the_connection_time() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let id =
             ts.messages.create_message(test_header(0, "N7LEM", "W1AW", "Clock"), "text").unwrap();
         let mut conn = Connection {
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
+                1_700_000_000,
+                500_000_000,
+            )),
             server: Server::new(Options::default(), Greeting::ok(None, "ready").unwrap()),
             session: Session::new(),
             auth: &ts.auth,

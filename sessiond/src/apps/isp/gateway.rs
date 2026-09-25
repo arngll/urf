@@ -57,6 +57,7 @@ pub fn start_isp_gateway(
     }
 
     let tls = client_connector();
+    let clock = crate::types::time::Clock::system();
     tokio::spawn(async move {
         let interval = config.poll_interval;
         loop {
@@ -73,7 +74,7 @@ pub fn start_isp_gateway(
 
             if let Some(smtp) = &config.smtp {
                 let isp_id = isp_remote_id();
-                enqueue_isp_messages(&messages, &config, &isp_id);
+                enqueue_isp_messages(&messages, &config, &isp_id, clock.now());
                 let emails = collect_queued_outbound(&messages, &config, &isp_id);
                 for email in &emails {
                     if let Err(e) = send_smtp(smtp, email, &tls).await {
@@ -291,6 +292,7 @@ fn enqueue_isp_messages(
     messages: &crate::store::message::Handle,
     config: &IspConfig,
     isp_id: &station::Id,
+    now: jiff::Timestamp,
 ) {
     let mut to_enqueue = Vec::new();
 
@@ -317,9 +319,7 @@ fn enqueue_isp_messages(
     }
 
     for msg_id in to_enqueue {
-        if let Err(e) =
-            messages.enqueue_for_remotes(msg_id, vec![isp_id.clone()], jiff::Timestamp::now())
-        {
+        if let Err(e) = messages.enqueue_for_remotes(msg_id, vec![isp_id.clone()], now) {
             log::error!("ISP enqueue_for_remotes({msg_id}): {e}");
         }
     }
@@ -573,7 +573,6 @@ mod tests {
     use tokio_rustls::TlsAcceptor;
 
     #[test]
-    #[ignore = "usrv-6so.187.90: ISP queue uses the poll timestamp"]
     fn isp_queue_records_the_poll_time() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.db");
@@ -596,7 +595,12 @@ mod tests {
             poll_interval: std::time::Duration::from_secs(60),
             remote_email: None,
         };
-        enqueue_isp_messages(&messages, &config, &isp_remote_id());
+        enqueue_isp_messages(
+            &messages,
+            &config,
+            &isp_remote_id(),
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
         assert_eq!(messages.pending_for_remote(&isp_remote_id()).unwrap(), vec![id]);
         let db = rusqlite::Connection::open(&path).unwrap();
         let created: String =

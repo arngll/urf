@@ -62,6 +62,7 @@ impl IntoResponse for Error {
 /// Shared application state for webmail routes.
 #[derive(Clone)]
 struct WebMailState {
+    clock: crate::types::time::Clock,
     node_id: station::Id,
     data_dir: std::path::PathBuf,
     messages: crate::store::message::Handle,
@@ -85,7 +86,7 @@ impl WebMailState {
                 wp: self.wp.clone(),
                 forward: forward.clone(),
                 config: config.clone(),
-                clock: crate::types::time::Clock::system(),
+                clock: self.clock.clone(),
             },
         )?))
     }
@@ -104,6 +105,7 @@ const PAGE_SIZE: usize = 35;
 /// at the appropriate path prefix.
 pub(crate) fn router(http_state: crate::apps::http::HttpState) -> Router {
     routes(WebMailState {
+        clock: http_state.clock,
         node_id: http_state.station.my_id.clone(),
         data_dir: http_state.station.config.storage.data_dir.clone(),
         messages: http_state.stores.messages,
@@ -254,7 +256,7 @@ async fn handle_login_submit(
             let proven = if sysop { Proven::Sysop } else { Proven::Callsign };
             let session_key = if let Ok(mut store) = state.sessions.lock() {
                 store.expire();
-                let _ = state.profiles.record_login(&operator, jiff::Timestamp::now());
+                let _ = state.profiles.record_login(&operator, state.clock.now());
                 store.create(&operator, proven)
             } else {
                 return pages::page_login(node_id, Some("Internal server error")).into_response();

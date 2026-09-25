@@ -444,6 +444,7 @@ async fn start_servers(
             http::start_http_server(
                 http::Config { addr },
                 http::HttpState {
+                    clock: usrv::types::time::Clock::system(),
                     station: w.station.clone(),
                     engine: w.engine.clone(),
                     stores: w.stores.clone(),

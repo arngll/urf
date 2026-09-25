@@ -51,6 +51,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut conn = Connection {
+        clock: crate::types::time::Clock::system(),
         lines: Lines::new(stream),
         session: Session::new(node_id.clone()),
         auth,
@@ -63,7 +64,7 @@ where
 
     while let Some(result) = conn.lines.next().await {
         let line = result?;
-        for action in conn.session.process_line(&line, jiff::Timestamp::now()) {
+        for action in conn.session.process_line(&line, conn.clock.now()) {
             match action {
                 Response::Reply(text) => conn.line(&text).await?,
                 Response::MultiLine(lines) => {
@@ -97,6 +98,7 @@ where
 }
 
 struct Connection<'a, S> {
+    clock: crate::types::time::Clock,
     lines: Lines<S>,
     session: Session,
     auth: &'a auth::AuthService,
@@ -235,7 +237,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             from,
             to: category,
             at_bbs: None,
-            bid: Some(bid(self.node_id, jiff::Timestamp::now())),
+            bid: Some(bid(self.node_id, self.clock.now())),
             subject,
             body: bytes::Bytes::from(body),
             attachments: Vec::new(),
@@ -312,7 +314,6 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    #[ignore = "usrv-6so.187.90: NNTP posting uses the connection clock"]
     async fn nntp_stores_the_bid_at_the_connection_time() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let forward = crate::apps::bbs::controller::tests_support::forward_for(
@@ -323,6 +324,10 @@ mod tests {
         );
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
+                1_700_000_000,
+                500_000_000,
+            )),
             lines: Lines::new(stream),
             session: Session::new(ts.my_id.clone()),
             auth: &ts.auth,
