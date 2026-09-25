@@ -52,3 +52,9 @@ fail the build gate even when Rust tests pass. The reducer also requires
 successful clippy and nextest process results and at least one executed
 test; an aborted build cannot appear green merely because no test failures
 were emitted. A fixture test specifies these failure combinations.
+
+`.config/nextest.toml` turns off nextest's fail-fast, so a red run counts
+and lists every test rather than those that finished before the first
+failure. tools/test-test.sh runs tools/test.sh on a fixture crate with one
+passing and two failing tests, one thread at a time, and requires passed 1
+and failed 2; tools/verify-build.sh runs it and blocks when it does not hold.

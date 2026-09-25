@@ -13,6 +13,9 @@ build_log=$(mktemp) || exit 1
 trap 'rm -f "$build_log"' EXIT HUP INT TERM
 
 {
+  tools/test-test.sh >"$build_log" 2>&1
+  jq -n --argjson status "$?" --rawfile output "$build_log" \
+    '{reason:"test_tests",status:$status,report:($output | fromjson? // {error:$output})}'
   tools/metrics.sh >"$build_log" 2>&1
   jq -n --argjson status "$?" --rawfile output "$build_log" \
     '{reason:"metrics",status:$status,report:($output | fromjson? // {error:$output})}'
