@@ -286,6 +286,10 @@ real LinBPQ up; it names them under `not_run`, so a clean report is
 not a complete one.  `interop.sh` builds LinBPQ and runs them, and
 is the only thing that does.
 
+The tests run on after a failure (`fail-fast = false` in
+`.config/nextest.toml`), so a red report counts and lists every test;
+`tools/test-test.sh` specifies it and `verify-build.sh` runs it.
+
 `coverage.sh` runs the tests under `cargo llvm-cov` and reports totals
 and per-file line, function and region coverage, least covered first.
 `--check` holds a whole-workspace run to `tools/coverage-baseline.json`;

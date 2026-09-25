@@ -1,3 +1,8 @@
+[profile.default]
+# A red run reports every test, not only those before the first
+# failure; tools/test-test.sh specifies it.
+fail-fast = false
+
 # How many tests that stand stations up -- a real LinBPQ, or three or
 # four ukza on one ether -- run at once.
 #

@@ -41,7 +41,7 @@ coverage=$(mktemp)
 trap 'rm -f "$build_log" "$coverage"' EXIT
 
 {
-  for gate in metrics-test coverage-test tla-test proptests-test inventory-test quality-test metrics tla proptests; do
+  for gate in metrics-test coverage-test tla-test proptests-test inventory-test quality-test test-test metrics tla proptests; do
     tools/$gate.sh >"$build_log" 2>&1
     jq -nc --arg gate "$gate" --arg status "$?" --rawfile out "$build_log" \
       '{reason: $gate, status: ($status | tonumber),
@@ -91,6 +91,7 @@ trap 'rm -f "$build_log" "$coverage"' EXIT
     proptests_spec: gate("proptests-test"),
     inventory_spec: gate("inventory-test"),
     quality_spec: gate("quality-test"),
+    test_spec: gate("test-test"),
     nextest: ([.[] | select(.reason == "nextest")] | first
               | if .status == 0 then {status} else . end)
   } | .tests.ignored = ([.tests.not_run[].ignored] | add // 0)
@@ -106,5 +107,6 @@ trap 'rm -f "$build_log" "$coverage"' EXIT
                   or .proptests.blocked != false
                   or .proptests_spec.blocked != false
                   or .inventory_spec.blocked != false
-                  or .quality_spec.blocked != false)
+                  or .quality_spec.blocked != false
+                  or .test_spec.blocked != false)
     | ., if .blocked then "" | halt_error(2) else empty end'
