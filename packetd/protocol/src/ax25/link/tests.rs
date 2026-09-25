@@ -1536,7 +1536,6 @@ fn timer_recovery_s_frame_no_f_stays_in_recovery() {
 }
 
 #[test]
-#[ignore = "ukza-831.20"]
 fn an_rr_without_final_leaves_t1_running_through_timer_recovery() {
     let mut ctx = test_ctx();
     let link = timer_recovery_link(&mut ctx);

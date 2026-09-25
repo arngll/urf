@@ -1683,6 +1683,22 @@ impl TimerRecovery {
         )
     }
 
+    /// An S-frame that does not end recovery: its N(R) and kind are
+    /// taken as in Connected, but T1 runs on whatever it acknowledges.
+    /// Only the F=1 response ends timer recovery, and T1 running out
+    /// is what asks for it again; stopped here, the link would wait in
+    /// recovery with nothing to wake it.
+    pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
+        let out = self.inner.on_s_frame(ctx, frame);
+        Effects {
+            timers: Timers {
+                t1: None,
+                ..out.timers
+            },
+            ..out
+        }
+    }
+
     /// Received an I-frame during timer recovery — delegate to Connected.
     pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
         self.inner.on_i_frame(ctx, frame)

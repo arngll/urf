@@ -695,7 +695,7 @@ impl TimerRecovery {
                 ControlField::S { .. } => {
                     // Any other S-frame during recovery: process the
                     // ack, and answer it if it is the peer's enquiry.
-                    let out = tr.inner.on_s_frame(ctx, &frame);
+                    let out = tr.on_s_frame(ctx, &frame);
                     (Link::TimerRecovery(tr), out)
                 }
                 ControlField::U {
