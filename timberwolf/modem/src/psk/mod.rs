@@ -2,12 +2,12 @@
 //!
 //! Design: [QPSK/I/Q Modem](../../docs/design/qpsk-iq-modem.md)
 //!
-//! Pipeline: I/Q samples → RRC matched filter → Costas loop → Gardner TED → demapper.
 //!
 //! Output is a batch of `SoftSymbol`s suitable for direct consumption
 //! by a soft-input FEC decoder (e.g. GPU Viterbi).
 
 mod delay;
+mod timing;
 
 pub mod coding;
 pub mod constellation;
@@ -22,7 +22,7 @@ use crate::g3ruh::rrc_filter::RrcFilter;
 use crate::iq::{Iq, iq};
 use constellation::{Constellation, SoftSymbol, demap};
 use costas::CostasLoop;
-use gardner::GardnerTed;
+use timing::Recovery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -50,7 +50,6 @@ pub struct OqpskDemodBuilder {
     rrc_taps: usize,
     /// Costas loop bandwidth (normalized).
     costas_bw: f32,
-    /// Gardner TED loop bandwidth (normalized).
     ted_bw: f32,
 }
 
@@ -91,7 +90,6 @@ impl OqpskDemodBuilder {
         self
     }
 
-    /// Set Gardner TED loop bandwidth.
     pub fn ted_bw(mut self, bw: f32) -> Self {
         self.ted_bw = bw;
         self
@@ -115,7 +113,7 @@ impl OqpskDemodBuilder {
                 self.rrc_taps,
             ),
             costas: CostasLoop::new(Constellation::Qpsk, self.costas_bw),
-            ted: GardnerTed::new(sps, self.ted_bw),
+            ted: Recovery::new(sps, self.ted_bw),
             mode: self.mode,
             i_delay: delay::Delay::new(self.mode.delay(sps)),
             samples_per_symbol: sps,
@@ -137,8 +135,7 @@ pub struct OqpskDemod {
     rrc_q: RrcFilter,
     /// Costas loop for carrier/phase recovery.
     costas: CostasLoop,
-    /// Gardner TED for symbol timing.
-    ted: GardnerTed,
+    ted: Recovery,
     mode: Mode,
     i_delay: delay::Delay,
     samples_per_symbol: f32,

@@ -120,7 +120,6 @@ fn acquired_header(mode: Mode, rate: f32) -> usize {
 }
 
 #[test]
-#[ignore]
 fn qpsk_acquires_the_literal_header_after_coded_flags() {
     assert_eq!(acquired_header(Mode::Qpsk, 16000.0), 1);
 }

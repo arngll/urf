@@ -85,7 +85,7 @@ receiver select `psk::Mode::Qpsk` or `psk::Mode::Oqpsk`; the daemon
 maps its modulation configuration to that mode at both boundaries.
 
 The shared transmitter applies the delay to shaped Q samples. The receiver
-delays carrier-corrected I by the same amount before Gardner timing recovery,
+delays carrier-corrected I by the same amount before decision-directed timing recovery,
 so the decision sample contains the I and Q components of the same symbol.
 QPSK uses zero delay. Delay state persists across input chunks and starts
 with zeros.
@@ -187,26 +187,33 @@ or by differential encoding.
 
 ### Symbol timing recovery
 
-The Gardner detector uses successive complex symbol samples and their
-interpolated midpoint:
+The receiver uses a Mueller–Muller detector after carrier correction and
+O-QPSK component alignment. With component-wise sign decisions `d(y)`,
+the timing error is:
 
 ```
-e = Re((y[n] - y[n-1]) * conj(y_mid))
+e = Re(conj(d(previous)) * current - conj(d(current)) * previous)
 ```
 
-where `y_mid` is the sample at the midpoint between symbols. The timing
-controller schedules a variable interval between decisions and interpolates
-both the midpoint and the decision sample. Its PI gains are converted from
-symbol units to samples by multiplying by samples per symbol. The
-integrator estimates the symbol-period correction; the proportional term
-corrects the next interval, rather than accumulating another phase integral.
+A positive error lengthens the next decision interval; a negative error
+shortens it. The controller linearly interpolates each decision sample.
+Its PI gains convert symbol units to samples using samples per symbol.
+The integrator estimates period correction and is bounded to a quarter
+of the nominal period in either direction. The proportional correction
+applies to the next interval. The first symbol establishes history.
 
-For this error convention, positive error shortens the next interval. For
-example, a late sample on a transition from +1 to -1 gives a negative
-midpoint and a negative current-minus-previous value: their product is
-positive, so the next decision must move earlier. The period integrator
-is bounded to a quarter of the nominal period in either direction; initial
-phase acquisition is not clipped to a quarter-symbol window.
+The previous Gardner detector did not acquire the configured coded-flag
+preamble at 16000 symbols/s. On the fixed waveform, its mean timing error
+had multiple zero crossings within a symbol interval, and the live loop
+drifted through the header despite zero imposed frequency or clock offset.
+The decision-directed detector uses the constellation information available
+after carrier correction. The configured bandwidths, pulse shape, preamble
+and transmitted bits remain unchanged.
+
+[The MathWorks symbol synchronizer reference](https://www.mathworks.com/help/comm/ref/comm.symbolsynchronizer-system-object.html)
+defines this detector and describes its narrowband suitability and carrier
+recovery requirement. Tests check literal detector errors, the exact HDLC
+address header after coded flags, and the existing complete-frame cases.
 
 The exact-frame regressions exercise clean QPSK, a 0.3-radian phase offset
 with frequency offsets of -0.0002, 0 and +0.0002 radians per sample, all
@@ -351,7 +358,7 @@ code serves here, operating on complex samples instead of real.
 3. **Costas loop carrier recovery** — decision-directed PLL for phase
    tracking.
 
-4. **Symbol timing recovery** — Gardner TED on complex samples.
+4. **Symbol timing recovery** — Mueller–Muller TED on corrected complex samples.
 
 5. **Viterbi decoder** — K=7 rate-1/2, 64-state trellis, soft input.
    The existing GPU shader structure applies directly.
@@ -367,7 +374,7 @@ code serves here, operating on complex samples instead of real.
 
 - **RRC filter**: reuse `modem/src/g3ruh/rrc_filter.rs`, extend for
   complex samples or run two instances (I and Q independently).
-- **DPLL / Gardner TED**: adapt from G3RUH clock recovery.
+- **Timing recovery**: decision-directed Mueller–Muller loop in the modem crate.
 - **Viterbi**: the GPU compute shader (`gpu/src/viterbi_scrambler.wgsl`)
   is the wrong trellis (scrambler, not convolutional code), but the
   dispatch structure applies. New shader for the K=7 convolutional code.
