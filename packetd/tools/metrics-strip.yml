@@ -13,7 +13,7 @@ rule:
     - kind: const_item
   follows:
     kind: attribute_item
-    regex: '^#\[cfg\(test\)\]$'
+    regex: '^#\[cfg\((test|all\(test, [a-z_]+\))\)\]$'
     stopBy:
       not:
         any:
@@ -26,7 +26,7 @@ id: cfg-test-attribute
 language: Rust
 rule:
   kind: attribute_item
-  regex: '^#\[cfg\(test\)\]$'
+  regex: '^#\[cfg\((test|all\(test, [a-z_]+\))\)\]$'
 fix: ''
 ---
 id: cfg-test-doc
@@ -36,7 +36,7 @@ rule:
   regex: '^///'
   precedes:
     kind: attribute_item
-    regex: '^#\[cfg\(test\)\]$'
+    regex: '^#\[cfg\((test|all\(test, [a-z_]+\))\)\]$'
     stopBy:
       not:
         any:

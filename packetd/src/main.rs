@@ -42,6 +42,7 @@ mod session;
 mod sessions;
 mod subscribers;
 mod switch;
+mod sync;
 mod timers;
 
 // tonic returns Result<Response<T>, Status>, and Status is large.

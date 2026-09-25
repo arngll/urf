@@ -41,3 +41,9 @@ mod inline {
     #[test]
     fn opens() {}
 }
+
+#[cfg(all(test, some_model))]
+mod models;
+
+#[cfg(all(test, some_model))]
+fn modelled() {}

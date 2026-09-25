@@ -8,7 +8,9 @@
 //! that is not listening loses a frame on the air.  The loss is
 //! counted.
 
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
+
+use crate::sync::RwLock;
 
 /// What a subscriber wants of what is published.
 pub(crate) trait Wants<T> {
@@ -92,6 +94,9 @@ impl<F: Wants<T>, T: Clone> Subscribers<F, T> {
         }
     }
 }
+
+#[cfg(all(test, ukza_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests {

@@ -12,12 +12,12 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
 
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 use protocol::hamaddr::HamAddr;
 use tokio::sync::oneshot;
 
 use crate::port;
+use crate::sync::{Mutex, MutexGuard};
 
 /// The senders waiting, by port and the checksum they await.
 type Waiting = HashMap<(port::Id, u16), Vec<oneshot::Sender<HamAddr>>>;
@@ -63,12 +63,15 @@ impl Awaited {
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Waiting> {
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
         self.waiting
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
+
+#[cfg(all(test, ukza_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests {

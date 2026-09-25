@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -26,6 +26,7 @@ use protocol::station;
 use crate::listener::Listeners;
 use crate::port;
 use crate::session;
+use crate::sync::RwLock;
 
 /// Whether this frame is asking to open a link.
 ///
@@ -1761,6 +1762,9 @@ impl LinkThreads {
         }
     }
 }
+
+#[cfg(all(test, ukza_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests;

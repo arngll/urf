@@ -73,3 +73,11 @@ proptest.workspace = true
 
 [build-dependencies]
 tonic-build = "0.12"
+
+# loom stands in for std::sync when the loom models run
+# (RUSTFLAGS='--cfg ukza_loom', tools/loom.sh); src/sync.rs picks one.
+[target.'cfg(ukza_loom)'.dependencies]
+loom = "0.7.2"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ukza_loom)"] }

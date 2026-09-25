@@ -16,13 +16,13 @@
 //!
 //! Design: [arngll-security](../docs/design/arngll-security.md)
 
+use crate::sync::Mutex;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::num::NonZeroU32;
 use std::path::Path;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use protocol::arngll::beacon::{Beacon, MacCommand, Nonce};
@@ -335,6 +335,9 @@ fn reserve(file: &Path, reservation: u32) -> io::Result<()> {
     partial.persist(file).map_err(|e| e.error)?;
     File::open(dir)?.sync_all()
 }
+
+#[cfg(all(test, ukza_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests {

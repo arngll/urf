@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use protocol::rose::address::RoseAddress;
 use protocol::station;
@@ -30,6 +30,7 @@ use protocol::station;
 use crate::port;
 use crate::session::Session;
 use crate::switch::LinkKey;
+use crate::sync::{AtomicU64, RwLock};
 
 /// Names one registered listener.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -328,7 +329,7 @@ pub(crate) struct Description {
 #[derive(Clone, Default)]
 pub(crate) struct Listeners {
     registered: Arc<RwLock<BTreeMap<Id, Registered>>>,
-    next: Arc<std::sync::atomic::AtomicU64>,
+    next: Arc<AtomicU64>,
 }
 
 impl Listeners {
@@ -501,6 +502,9 @@ impl Registered {
         address + ports
     }
 }
+
+#[cfg(all(test, ukza_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests {

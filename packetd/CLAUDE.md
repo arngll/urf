@@ -271,6 +271,7 @@ decision, rationale, target architecture, examples.
 | Metrics ratchet | `tools/metrics.sh [--rebaseline]` |
 | TLA+ gate | `tools/tla.sh`; `tools/tla.sh --run [config.cfg ...]` |
 | Codec properties | `tools/proptests.sh` |
+| Loom models | `tools/loom.sh` |
 
 `verify-build.sh` does not run the `#[ignore]`d tests that stand a
 real LinBPQ up; it names them under `not_run`, so a clean report is
@@ -291,6 +292,11 @@ specifications `tools/metrics-test.sh` and `tools/coverage-test.sh`.
 or writes bytes goes into `tools/proptests.json` with a round-trip and
 a never-panic property at `strategy::CASES`; its valid values are
 built in `protocol/src/strategy.rs`, beside every other codec's.
+
+`loom.sh` runs the loom models (`loom_models` modules) against
+`src/sync.rs`'s primitives built with `--cfg ukza_loom`.  State that
+more than one thread or task changes takes its locks and atomics from
+`crate::sync`, and a change to it runs `tools/loom.sh` before commit.
 
 All emit compact JSON; exit 0 = clean, exit 2 = blocked.
 Each diagnostic: `{level, code, message, file, line, col, src, fix}`.

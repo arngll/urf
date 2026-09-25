@@ -31,7 +31,7 @@ trap 'rm -rf "$scratch"' EXIT
 # directory named for any other file.
 test_files() {
   rg -U --no-heading -o -r '$1' --glob '*.rs' \
-      '#\[cfg\(test\)\]\s*\n\s*mod (\w+);' . |
+      '#\[cfg\((?:test|all\(test, [a-z_]+\))\)\]\s*\n\s*mod (\w+);' . |
     sed -E 's~^\./~~; s~(^|/)(lib|main|mod)\.rs:~\1~; s~\.rs:~/~; s~$~.rs~'
   rg -l --glob '*.rs' '^#!\[cfg\(test\)\]' . | sed 's~^\./~~'
 }

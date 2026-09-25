@@ -13,7 +13,6 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
 
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use protocol::arngll::beacon::{Beacon, Caps, Nonce, Param};
@@ -21,6 +20,7 @@ use protocol::arngll::{FrameInfo, FrameType, NetworkId};
 use protocol::hamaddr::HamAddr;
 
 use crate::config::PortArngll;
+use crate::sync::{Mutex, MutexGuard};
 
 /// The most a station waits before answering a request to all nodes:
 /// the specification's MAX_MCAST_RESPONSE_BACKOFF.
@@ -128,7 +128,7 @@ impl Beacons {
         (frame, beacon.encode())
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, When> {
+    fn lock(&self) -> MutexGuard<'_, When> {
         self.when
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -144,6 +144,9 @@ pub(crate) fn backoff(request: u16, ours: HamAddr) -> Duration {
         % (u32::try_from(MAX_BACKOFF.as_millis()).unwrap_or(u32::MAX) + 1);
     Duration::from_millis(u64::from(spread))
 }
+
+#[cfg(all(test, ukza_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests {
