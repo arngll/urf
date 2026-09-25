@@ -218,6 +218,13 @@ impl From<&Sender> for Recipient {
     }
 }
 
+/// Parse the `@bbs` part from a "CALL@BBS" To field.
+/// Returns (call, at_bbs).
+pub(crate) fn parse_to_at(to: &str) -> (Recipient, Option<At>) {
+    let (call, at) = to.split_once('@').unwrap_or((to, ""));
+    (call.into(), At::new(at))
+}
+
 pub trait Word: Sized {
     fn new(text: &str) -> Option<Self>;
     fn as_str(&self) -> &str;
@@ -963,5 +970,26 @@ mod selection_tests {
         let from = Sender::from("n7lem");
         assert!(from.is("n7lem"));
         assert_eq!(format!("{from:<6}|"), "N7LEM |");
+    }
+
+    #[test]
+    fn the_to_field_is_a_recipient_and_the_bbs_after_the_sign() {
+        let at = |text: &str| At::new(text);
+        let parsed = |text: &str| {
+            let (call, at) = parse_to_at(text);
+            (call.to_string(), at)
+        };
+        assert_eq!(parsed("VK2DOT"), ("VK2DOT".to_owned(), None));
+        assert_eq!(
+            parsed("VK2DOT@VK2RZA.#SYD.NSW.AUS.OC"),
+            ("VK2DOT".to_owned(), at("VK2RZA.#SYD.NSW.AUS.OC"))
+        );
+        assert_eq!(
+            parsed("n7lem@w1aw"),
+            ("N7LEM".to_owned(), at("W1AW")),
+            "upper case, as the words are"
+        );
+        assert_eq!(parsed(""), (String::new(), None));
+        assert_eq!(parsed("@BBS"), (String::new(), at("BBS")));
     }
 }

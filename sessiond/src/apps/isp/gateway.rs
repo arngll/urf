@@ -230,14 +230,7 @@ async fn poll_pop3(pop3: &Pop3Account, tls: &TlsConnector) -> Result<Vec<Receive
 async fn deliver_inbound(forward: Option<&ForwardHandle>, email: &ReceivedEmail, gmail_mode: bool) {
     let routing = parse_email_routing(&email.to, gmail_mode);
 
-    let from_call = crate::mail::rfc822::local_part(&email.from).to_ascii_uppercase();
-
-    // Split dst at '@' for hierarchical addressing (call@bbs)
-    let (to, at_bbs) = if let Some(pos) = routing.dst.find('@') {
-        (routing.dst[..pos].to_string(), routing.dst[pos + 1..].to_string())
-    } else {
-        (routing.dst.clone(), String::new())
-    };
+    let from_call = message::Sender::from(crate::mail::rfc822::local_part(&email.from));
 
     // Generate a BID from the email's message-id or subject hash
     let bid = isp_bid(email);
@@ -247,8 +240,8 @@ async fn deliver_inbound(forward: Option<&ForwardHandle>, email: &ReceivedEmail,
     log::info!(
         "ISP: delivering inbound from={} to={} at={} subject='{}' type={}",
         from_call,
-        to,
-        at_bbs,
+        routing.to,
+        routing.at.as_deref().unwrap_or_default(),
         email.subject,
         routing.msg_type,
     );
@@ -260,9 +253,9 @@ async fn deliver_inbound(forward: Option<&ForwardHandle>, email: &ReceivedEmail,
 
     let delivery = crate::mail::Delivery {
         msg_type: routing.msg_type,
-        from: from_call.into(),
-        to: to.into(),
-        at_bbs: crate::types::message::At::new(&at_bbs),
+        from: from_call,
+        to: routing.to,
+        at_bbs: routing.at,
         bid: Some(bid),
         subject: email.subject.clone(),
         body: bytes::Bytes::copy_from_slice(email.body.as_bytes()),
@@ -526,10 +519,10 @@ fn isp_bid(email: &ReceivedEmail) -> crate::types::message::Bid {
 }
 
 /// Parsed routing information from an email address.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EmailRouting {
-    /// Destination callsign or BBS address.
-    pub dst: String,
+    pub to: message::Recipient,
+    pub at: Option<message::At>,
     pub msg_type: message::Type,
 }
 
@@ -540,9 +533,11 @@ pub(crate) struct EmailRouting {
 /// - `nts/` prefix → NTS traffic
 /// - Default → personal
 pub(crate) fn parse_email_routing(to: &str, gmail_mode: bool) -> EmailRouting {
-    let mut input = to;
-    let local = take_till::<_, _, ContextError>(0.., '@').parse_next(&mut input).unwrap_or(to);
-    let routed = |dst: &str, msg_type| EmailRouting { dst: dst.to_ascii_uppercase(), msg_type };
+    let local = crate::mail::rfc822::local_part(to);
+    let routed = |dst: &str, msg_type| {
+        let (to, at) = message::parse_to_at(dst);
+        EmailRouting { to, at, msg_type }
+    };
     let mut input = local;
     if gmail_mode
         && let Ok(target) =
@@ -776,61 +771,72 @@ mod tests {
         served.await.unwrap();
     }
 
+    fn routed(to: &str, at: &str, msg_type: message::Type) -> EmailRouting {
+        EmailRouting { to: to.into(), at: message::At::new(at), msg_type }
+    }
+
     #[test]
     fn parse_routing_simple() {
-        let r = parse_email_routing("n7lem@ampr.org", false);
-        assert_eq!(r.dst, "N7LEM");
-        assert_eq!(r.msg_type, message::Type::Personal);
+        assert_eq!(
+            parse_email_routing("n7lem@ampr.org", false),
+            routed("N7LEM", "", message::Type::Personal)
+        );
     }
 
     #[test]
     fn parse_routing_gmail_mode() {
-        let r = parse_email_routing("sysop+n7lem@gmail.com", true);
-        assert_eq!(r.dst, "N7LEM");
-        assert_eq!(r.msg_type, message::Type::Personal);
+        assert_eq!(
+            parse_email_routing("sysop+n7lem@gmail.com", true),
+            routed("N7LEM", "", message::Type::Personal)
+        );
     }
 
     #[test]
     fn parse_routing_gmail_with_via() {
-        let r = parse_email_routing("sysop+n7lem|noam@gmail.com", true);
-        assert_eq!(r.dst, "N7LEM@NOAM");
-        assert_eq!(r.msg_type, message::Type::Personal);
+        assert_eq!(
+            parse_email_routing("sysop+n7lem|noam@gmail.com", true),
+            routed("N7LEM", "NOAM", message::Type::Personal)
+        );
     }
 
     #[test]
     fn parse_routing_bulletin_prefix() {
-        let r = parse_email_routing("bull/allusa@ampr.org", false);
-        assert_eq!(r.dst, "ALLUSA");
-        assert_eq!(r.msg_type, message::Type::Bulletin);
+        assert_eq!(
+            parse_email_routing("bull/allusa@ampr.org", false),
+            routed("ALLUSA", "", message::Type::Bulletin)
+        );
     }
 
     #[test]
     fn parse_routing_nts_prefix() {
-        let r = parse_email_routing("nts/w1aw@ampr.org", false);
-        assert_eq!(r.dst, "W1AW");
-        assert_eq!(r.msg_type, message::Type::Traffic);
+        assert_eq!(
+            parse_email_routing("nts/w1aw@ampr.org", false),
+            routed("W1AW", "", message::Type::Traffic)
+        );
     }
 
     #[test]
     fn parse_routing_no_at() {
-        let r = parse_email_routing("N7LEM", false);
-        assert_eq!(r.dst, "N7LEM");
-        assert_eq!(r.msg_type, message::Type::Personal);
+        assert_eq!(
+            parse_email_routing("N7LEM", false),
+            routed("N7LEM", "", message::Type::Personal)
+        );
     }
 
     #[test]
     fn parse_routing_gmail_no_plus() {
-        let r = parse_email_routing("user@gmail.com", true);
-        assert_eq!(r.dst, "USER");
-        assert_eq!(r.msg_type, message::Type::Personal);
+        assert_eq!(
+            parse_email_routing("user@gmail.com", true),
+            routed("USER", "", message::Type::Personal)
+        );
     }
 
     #[test]
-    #[ignore]
     fn parse_routing_bracketed_address() {
-        let r = parse_email_routing("<n7lem@ampr.org>", false);
-        assert_eq!(r.dst, "N7LEM");
-        assert_eq!(r.msg_type, message::Type::Personal);
+        assert_eq!(
+            parse_email_routing("<n7lem@ampr.org>", false),
+            routed("N7LEM", "", message::Type::Personal)
+        );
     }
 
     fn received(from: &str, subject: &str, body: &str) -> ReceivedEmail {

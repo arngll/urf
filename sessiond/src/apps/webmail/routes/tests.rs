@@ -204,27 +204,6 @@ async fn reading_a_bulletin_does_not_mark_it_read() {
     assert_eq!(ts.messages.get_header(message::Id(2)).unwrap().unwrap().read_at, None);
 }
 
-#[test]
-fn the_to_field_is_a_recipient_and_the_bbs_after_the_sign() {
-    let at = |text: &str| message::At::new(text);
-    let parsed = |text: &str| {
-        let (call, at) = parse_to_at(text);
-        (call.to_string(), at)
-    };
-    assert_eq!(parsed("VK2DOT"), ("VK2DOT".to_owned(), None));
-    assert_eq!(
-        parsed("VK2DOT@VK2RZA.#SYD.NSW.AUS.OC"),
-        ("VK2DOT".to_owned(), at("VK2RZA.#SYD.NSW.AUS.OC"))
-    );
-    assert_eq!(
-        parsed("n7lem@w1aw"),
-        ("N7LEM".to_owned(), at("W1AW")),
-        "upper case, as the words are"
-    );
-    assert_eq!(parsed(""), (String::new(), None));
-    assert_eq!(parsed("@BBS"), (String::new(), at("BBS")));
-}
-
 /// Build a raw multipart/form-data body from a list of parts.
 ///
 /// Each part is `(field_name, optional_filename, data)`.

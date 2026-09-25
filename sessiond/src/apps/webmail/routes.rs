@@ -209,13 +209,6 @@ fn session_cookie(state: &WebMailState, key: String) -> Cookie<'static> {
         .build()
 }
 
-/// Parse the `@bbs` part from a "CALL@BBS" To field.
-/// Returns (call, at_bbs).
-fn parse_to_at(to: &str) -> (message::Recipient, Option<message::At>) {
-    let (call, at) = to.split_once('@').unwrap_or((to, ""));
-    (call.into(), message::At::new(at))
-}
-
 // -- Route handlers --
 
 async fn handle_root() -> Redirect {
@@ -604,7 +597,7 @@ async fn handle_compose_submit(
         }
     };
 
-    let (to, at_bbs) = parse_to_at(&fields.to);
+    let (to, at_bbs) = message::parse_to_at(&fields.to);
     let subject = fields.subject;
     let body = fields.body;
     let bid = message::Bid::new(&fields.bid);
