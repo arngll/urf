@@ -427,9 +427,7 @@ impl LinkThread {
             None
         };
         let kill = match (self.timing.kill_timeout, self.timing.last_data) {
-            (Some(kill_timeout), Some(last)) if !matches!(self.link, Link::Disconnected(_)) => {
-                Some(last + kill_timeout)
-            }
+            (Some(kill_timeout), Some(last)) if self.is_up() => Some(last + kill_timeout),
             _ => None,
         };
         [self.timing.timers.next(), tap, kill]
@@ -1231,7 +1229,7 @@ impl LinkThread {
         let Some(kill_timeout) = self.timing.kill_timeout else {
             return;
         };
-        if matches!(self.link, Link::Disconnected(_)) {
+        if !self.is_up() {
             return;
         }
         let stale = match self.timing.last_data {

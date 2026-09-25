@@ -1177,7 +1177,8 @@ fn a_link_whose_session_only_writes_is_not_reaped() {
     assert_eq!(controls(&port_rx), vec![], "a link in use is not reaped");
 
     // Past the kill timeout from the write: the link is reaped.
-    lt.reap_if_idle_at(written_at + kill + Duration::from_secs(1));
+    let reaped_at = written_at + kill + Duration::from_secs(1);
+    lt.reap_if_idle_at(reaped_at);
     assert_eq!(
         controls(&port_rx),
         vec![ControlField::U {
@@ -1186,6 +1187,10 @@ fn a_link_whose_session_only_writes_is_not_reaped() {
         }],
         "an idle link is reaped"
     );
+    // Coming down, it waits for the DISC's answer, not for a kill
+    // timer that has already done its work.
+    assert_eq!(lt.deadline(), lt.timing.timers.at(TimerId::T1));
+    assert!(lt.deadline() > Some(reaped_at));
 }
 
 #[test]
