@@ -1,0 +1,36 @@
+# Workspace metrics ratchet
+
+tools/metrics.sh runs the installed rust-stats-generator analyze --skip-tests
+on temporary copies of Rust sources. The inventory includes the daemon,
+audio, gpu, l2, modem and testutil crates, plus the root build script. Cargo
+workspace metadata must agree with that inventory; a newly added member
+blocks until the source scope is updated. Missing production-file
+measurements also block. Test directories and inline test modules use the
+stock analyzer's exclusion behavior.
+
+The normalized snapshot retains analyzer version, crate roots, relative
+file paths, lexical function identities, cyclomatic complexity, cognitive
+complexity, code lines and exact-clone count. ast-grep identifies module,
+trait, impl and enclosing-function scopes in the analyzer's prepared source
+copies. Its declaration order and function count must agree with the stock
+report. This distinguishes identically named methods and nested functions
+without modifying the analyzer. Ambiguous identities block rather than
+merging measurements.
+
+Existing functions may not increase any recorded metric. New functions
+must stay at or below cyclomatic complexity 10, cognitive complexity 15 and
+60 code lines. Exact-clone blocks may not increase. Source reordering does
+not change identity; removing a function does not increase other functions'
+allowances. Invalid snapshots and analyzer-version changes block.
+
+--measure emits a normalized snapshot without modifying a baseline.
+--rebaseline is the only baseline writer and must pass comparison against
+an existing baseline before replacing it atomically. The first baseline
+records existing measurements, including preexisting functions above new-code
+limits. Baselines have their own commits. The normal check never updates one.
+
+The fixture suite specifies 23 comparator outcomes and 24 stock-analyzer
+cases: per-crate and build-script completeness, test exclusion, workspace
+membership, identity stability, metric regressions, and refusal to
+rebaseline regressions. The same scope adapter and comparison rules are
+used by the established usrv metrics gate.

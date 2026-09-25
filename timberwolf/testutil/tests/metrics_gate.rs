@@ -3,7 +3,6 @@
 use std::process::Command;
 
 #[test]
-#[ignore]
 fn metrics_comparator_specifies_all_ratchet_bounds() {
     let result = Command::new("jq")
         .args(["-n", "-L", "tools", "-f", "tools/metrics-tests.jq"])
@@ -23,7 +22,6 @@ fn metrics_comparator_specifies_all_ratchet_bounds() {
 }
 
 #[test]
-#[ignore]
 fn stock_metrics_tool_measures_every_crate_and_preserves_identity() {
     let result = Command::new("sh")
         .arg(concat!(
