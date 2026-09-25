@@ -150,6 +150,8 @@ pub(crate) fn generate_sid(version: &str, flags: SidFlags) -> String {
 mod tests {
     use super::*;
 
+    mod properties;
+
     #[test]
     fn parse_bpq_sid() {
         let flags = parse_sid("[noded-5.0.0-FHB$]").unwrap();
