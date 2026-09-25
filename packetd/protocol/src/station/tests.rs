@@ -125,6 +125,13 @@ fn wireid_decode_destination_with_ssid_7() {
     assert!(!ext);
 }
 
+/// A decoded SSID is the number in bits 1–4 of the SSID byte.
+#[test]
+fn a_decoded_ssid_is_the_number_in_bits_one_to_four() {
+    let (wire, _) = WireId::decode(DST7_BYTES).unwrap();
+    assert_eq!(wire.id.ssid().get(), 7);
+}
+
 #[test]
 fn wireid_encode_destination() {
     let wire = WireId::new(Id::try_from("NJ7P-0").unwrap(), true);
