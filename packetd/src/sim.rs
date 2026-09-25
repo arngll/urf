@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use protocol::ax25::Pid;
+use protocol::ax25::{Addressed, Frame, Modulus, Pid};
 use protocol::hamaddr::HamAddr;
 use protocol::station;
 use ukza::fault::{Impairments, draw};
@@ -113,6 +113,11 @@ impl Stepped {
         {
             switch.link_down(key);
         }
+    }
+
+    /// The modulus of the link to `key`, if there is one.
+    fn modulus(&self, key: &LinkKey) -> Option<Modulus> {
+        self.links.get(key).map(|(_, link, _)| link.modulus())
     }
 
     fn deadline(&self) -> Option<Instant> {
@@ -478,21 +483,13 @@ struct Run {
 const TALK: Duration = Duration::from_secs(3600);
 const CLEAR: Duration = Duration::from_secs(3600);
 
-/// Run `plan` under `seed`.
+/// Run `plan` under `seed`, showing each frame when SIM_TRACE is set.
 pub(crate) fn run(seed: u64, plan: Plan) -> Outcome {
-    let mut run = Run::new(seed, plan);
-    let talk = run.start + TALK;
-    run.call();
-    run.until(talk, Run::talked);
-    run.hang_up();
-    run.until(talk + CLEAR, Run::over);
-    run.shut_down();
-    run.until(talk + CLEAR + CLEAR, Run::quiet);
-    run.outcome()
+    Run::new(seed, plan, std::env::var_os("SIM_TRACE").is_some()).play()
 }
 
 impl Run {
-    fn new(seed: u64, plan: Plan) -> Self {
+    fn new(seed: u64, plan: Plan, shown: bool) -> Self {
         let start = Instant::now();
         let reset_at = |station: u64| {
             let chance = draw(seed, RESETS + station, 0, 0);
@@ -517,12 +514,24 @@ impl Run {
             resets: [reset_at(0), reset_at(1)],
             modem_resets: 0,
             trace: DefaultHasher::new(),
-            shown: std::env::var_os("SIM_TRACE").is_some(),
+            shown,
         };
         for station in &mut run.stations {
             station.begin();
         }
         run
+    }
+
+    /// The call, the talk, the hang-up and the quiet after.
+    fn play(mut self) -> Outcome {
+        let talk = self.start + TALK;
+        self.call();
+        self.until(talk, Self::talked);
+        self.hang_up();
+        self.until(talk + CLEAR, Self::over);
+        self.shut_down();
+        self.until(talk + CLEAR + CLEAR, Self::quiet);
+        self.outcome()
     }
 
     /// N7LEM calls NJ7P: its station, or its node.
@@ -644,7 +653,7 @@ impl Run {
     fn deliver(&mut self) -> bool {
         let mut delivered = false;
         while let Some((to, frame)) = self.air.due(self.now) {
-            self.note("arrived", to, &frame);
+            self.note(Passage::Arrived, to, &frame);
             self.stations[to].switch.route_frame(PORT, &frame);
             delivered = true;
         }
@@ -656,7 +665,7 @@ impl Run {
         for from in 0..2 {
             let frames: Vec<Bytes> = self.stations[from].wire.try_iter().collect();
             for frame in frames {
-                self.note("sent", from, &frame);
+                self.note(Passage::Sent, from, &frame);
                 self.air.send(from, &frame, self.now);
                 sent = true;
             }
@@ -720,18 +729,32 @@ impl Run {
             .min()
     }
 
+    /// The modulus of the link `frame` belongs to.
+    fn modulus(&self, station: usize, passage: Passage, frame: &Addressed) -> Modulus {
+        let (dst, src) = (*frame.dst_id(), *frame.src_id());
+        let key = match passage {
+            Passage::Sent => (dst, src),
+            Passage::Arrived => (src, dst),
+        };
+        self.stations[station]
+            .links
+            .modulus(&key)
+            .or_else(|| self.stations[1 - station].links.modulus(&(key.1, key.0)))
+            .unwrap_or(Modulus::Mod8)
+    }
+
     /// Record that `station` sent or heard `frame`, and show it when
     /// the run was asked to.
-    fn note(&mut self, what: &str, station: usize, frame: &Bytes) {
+    fn note(&mut self, passage: Passage, station: usize, frame: &Bytes) {
+        let at = self.now - self.start;
         if self.shown {
-            let at = (self.now - self.start).as_secs_f64();
             let name = ["N7LEM", "NJ7P"][station];
-            match protocol::ax25::Frame::parse(frame) {
-                Ok(frame) => eprintln!("{at:>8.3} {what:7} {name} {frame:?}"),
-                Err(e) => eprintln!("{at:>8.3} {what:7} {name} unreadable: {e:?}"),
-            }
+            let modulus = Addressed::parse(frame).map_or(Modulus::Mod8, |addressed| {
+                self.modulus(station, passage, &addressed)
+            });
+            eprintln!("{}", shown(at, passage, name, frame, modulus));
         }
-        (self.now - self.start, what, station, frame).hash(&mut self.trace);
+        (at, passage.as_str(), station, frame).hash(&mut self.trace);
     }
 
     fn outcome(self) -> Outcome {
@@ -748,6 +771,34 @@ impl Run {
             left: [left(&self.stations[0]), left(&self.stations[1])],
             trace: self.trace.finish(),
         }
+    }
+}
+
+/// Whether a station sent a frame or one arrived at it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Passage {
+    Sent,
+    Arrived,
+}
+
+impl Passage {
+    /// The word the trace shows and hashes.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Sent => "sent",
+            Self::Arrived => "arrived",
+        }
+    }
+}
+
+/// The trace line for `frame`, which `name` sent or heard `at` into
+/// the run, read at `modulus`.
+fn shown(at: Duration, passage: Passage, name: &str, frame: &[u8], modulus: Modulus) -> String {
+    let at = at.as_secs_f64();
+    let what = passage.as_str();
+    match Frame::parse_with_modulus(frame, modulus) {
+        Ok(frame) => format!("{at:>8.3} {what:7} {name} {frame:?}"),
+        Err(e) => format!("{at:>8.3} {what:7} {name} unreadable: {e:?}"),
     }
 }
 

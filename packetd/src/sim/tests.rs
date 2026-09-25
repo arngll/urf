@@ -220,3 +220,58 @@ fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
         }
     }
 }
+
+/// An I-frame from N7LEM to NJ7P at modulo 128: N(S) 5, N(R) 3, no
+/// poll, no layer 3, and the piece 1.
+const MOD128_I: [u8; 21] = [
+    0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0, 0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61, 0x0A, 0x06,
+    0xF0, 0x00, 0x00, 0x00, 0x01,
+];
+
+#[test]
+fn a_frame_is_shown_at_the_modulus_given() {
+    assert_eq!(
+        shown(
+            Duration::from_millis(1500),
+            Passage::Sent,
+            "N7LEM",
+            &MOD128_I,
+            Modulus::Mod128
+        ),
+        "   1.500 sent    N7LEM Frame { path: Path { \
+         dst: WireId { id: Id { call: Callsign([78, 74, 55, 80, 0, 0]), ssid: Ssid(0) }, c_or_h: true, reserved: 3 }, \
+         src: WireId { id: Id { call: Callsign([78, 55, 76, 69, 77, 0]), ssid: Ssid(0) }, c_or_h: false, reserved: 3 }, \
+         digipeaters: [] }, \
+         control: I { ns: Seq { value: 5, modulus: Mod128 }, nr: Seq { value: 3, modulus: Mod128 }, poll: NoPoll }, \
+         pid: Some(NoLayer3), info: b\"\\0\\0\\0\\x01\" }"
+    );
+}
+
+#[test]
+fn a_frame_is_shown_at_its_links_modulus() {
+    let mut run = Run::new(7, clean(1), false);
+    run.call();
+    run.until(run.start + TALK, Run::talked);
+    let frame = Addressed::parse(&MOD128_I).expect("an addressed frame");
+    assert_eq!(run.modulus(0, Passage::Sent, &frame), Modulus::Mod128);
+    assert_eq!(run.modulus(1, Passage::Arrived, &frame), Modulus::Mod128);
+    let unlinked = Addressed::parse(
+        &Frame::command_u(
+            station::Id::try_from("W1AW").expect("a callsign"),
+            station::Id::try_from("N7LEM").expect("a callsign"),
+            protocol::ax25::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        )
+        .encode(),
+    )
+    .expect("an addressed frame");
+    assert_eq!(run.modulus(0, Passage::Sent, &unlinked), Modulus::Mod8);
+}
+
+#[test]
+fn showing_the_frames_leaves_the_trace_alone() {
+    assert_eq!(
+        Run::new(3, faulty(40), true).play().trace,
+        Run::new(3, faulty(40), false).play().trace
+    );
+}

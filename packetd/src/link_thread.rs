@@ -396,6 +396,12 @@ impl LinkThread {
         }
     }
 
+    /// The link's modulus: 8, or 128 once it came up with SABME.
+    #[cfg(test)]
+    pub(crate) fn modulus(&self) -> Modulus {
+        self.ctx.modulus()
+    }
+
     /// One wake's work, done at `now`: `Timeout` when a deadline came
     /// and nothing else did.  False when the link is finished with.
     pub(crate) fn step(&mut self, woke: Woke, now: Instant) -> bool {

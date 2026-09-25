@@ -117,7 +117,11 @@ call to be over, stopping both routers, which lets their links go,
 and waiting for quiet.  A failure names its seed and the protocol,
 `SIM_FIRST=<seed> SIM_SEEDS=1` runs that seed alone, and
 `SIM_TRACE=1` shows every frame each station sends and hears, with
-the time.  Sixteen seeds of each run in every build.
+the time.  Each frame is read at the modulus of its link, found by
+its address pair in the stations' link tables: 128 when the link came
+up with SABME, and 8 when it came up with SABM or when neither
+station has a link for that pair.  Sixteen seeds of each run in every
+build.
 
 ## Phases
 
