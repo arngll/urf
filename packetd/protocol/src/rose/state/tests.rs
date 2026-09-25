@@ -304,6 +304,56 @@ fn a_goodbye_waits_for_the_window_to_hand_over_what_it_holds() {
     );
 }
 
+/// A goodbye given while a reset awaits confirmation waits, as in
+/// Data Transfer, for what the reset put back to be sent again and
+/// acknowledged.
+#[test]
+fn a_goodbye_during_a_reset_waits_for_what_the_session_wrote() {
+    let (mut a, _b) = connected();
+    let _ = a.send(Bytes::from_static(b"one"), false);
+    let _ = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::Rr { nr: seq(5) },
+    });
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+
+    assert_eq!(a.goodbye(), Effects::default());
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+
+    let again = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::ResetConfirmation,
+    });
+    assert_eq!(
+        again.transmit,
+        vec![Packet {
+            lci: lci(1),
+            body: PacketBody::Data {
+                ns: seq(0),
+                nr: seq(0),
+                q: false,
+                more: false,
+                data: Bytes::from_static(b"one")
+            }
+        }]
+    );
+    let clearing = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::Rr { nr: seq(1) },
+    });
+    assert_eq!(
+        clearing.transmit,
+        vec![Packet {
+            lci: lci(1),
+            body: PacketBody::ClearRequest {
+                cause: Cause::DteOriginated,
+                diagnostic: 0,
+                facilities: Bytes::new(),
+            }
+        }]
+    );
+    assert_eq!(a.state(), State::AwaitingClearConfirmation);
+}
 #[test]
 fn a_goodbye_with_nothing_owed_clears_at_once() {
     let (mut a, _b) = connected();

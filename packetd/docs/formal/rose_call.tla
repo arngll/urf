@@ -129,7 +129,7 @@ Goodbye ==
     /\ ~goodbye
     /\ state \in {"AwaitingCallAccepted", "DataTransfer", "AwaitingResetConfirmation", "DeferredCallAcceptance"}
     /\ Tick
-    /\ IF state = "DataTransfer" /\ Owed > 0
+    /\ IF state \in {"DataTransfer", "AwaitingResetConfirmation"} /\ Owed > 0
        THEN /\ goodbye' = TRUE
             /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy,
                            ack_pending, timer, vr, peer_vs>>

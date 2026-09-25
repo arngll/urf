@@ -301,7 +301,8 @@ impl Call {
 
     /// The session has said goodbye: the CLEAR REQUEST waits on what
     /// the session wrote, and goes when the far end has acknowledged
-    /// it all.
+    /// it all, across a reset that is not yet confirmed as in Data
+    /// Transfer.
     ///
     /// X.25 clears an SVC abruptly and says undelivered data may go
     /// with it, which is why the D bit exists; the session interface
@@ -312,7 +313,11 @@ impl Call {
     /// data itself: the idle timer where the operator set one, and the
     /// restart when the link comes back.
     pub fn goodbye(&mut self) -> Effects {
-        if self.state == State::DataTransfer && self.owed() > 0 {
+        if matches!(
+            self.state,
+            State::DataTransfer | State::AwaitingResetConfirmation
+        ) && self.owed() > 0
+        {
             self.goodbye = true;
             return Effects::default();
         }

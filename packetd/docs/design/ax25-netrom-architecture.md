@@ -1620,7 +1620,8 @@ of ours as `Local`.  Defaults are Linux's: T1 200 s, T2 and T3
 
 The session's goodbye is `goodbye`, not `clear`, and it waits: the
 CLEAR REQUEST goes when the far end has acknowledged everything the
-session wrote, queued and sent alike, and nothing the session writes
+session wrote, queued and sent alike, a reset awaiting confirmation
+no different from Data Transfer, and nothing the session writes
 after it is taken, or the clear would wait for ever.  X.25 clears an
 SVC abruptly and says undelivered data may go with it, which is what
 the D bit is for and what Linux and FPAC do; the session interface
