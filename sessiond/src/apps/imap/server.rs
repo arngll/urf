@@ -16,7 +16,7 @@ use imap_next::imap_types::command::CommandBody;
 use imap_next::imap_types::core::{IString, Literal, NString, QuotedChar, Vec1};
 use imap_next::imap_types::envelope::{Address, Envelope};
 use imap_next::imap_types::fetch::{
-    Macro as FetchMacro, MacroOrMessageDataItemNames, MessageDataItem, MessageDataItemName,
+    MacroOrMessageDataItemNames, MessageDataItem, MessageDataItemName,
 };
 use imap_next::imap_types::flag::{Flag, FlagFetch, FlagPerm, StoreResponse, StoreType};
 use imap_next::imap_types::mailbox::Mailbox;
@@ -506,46 +506,28 @@ enum FetchItem {
 struct Unsupported;
 
 fn expand_fetch_items(m: &MacroOrMessageDataItemNames<'_>) -> Result<Vec<FetchItem>, Unsupported> {
-    Ok(match m {
-        MacroOrMessageDataItemNames::Macro(mac) => match mac {
-            FetchMacro::All => vec![
-                FetchItem::Flags,
-                FetchItem::InternalDate,
-                FetchItem::Rfc822Size,
-                FetchItem::Envelope,
-            ],
-            FetchMacro::Fast => {
-                vec![FetchItem::Flags, FetchItem::InternalDate, FetchItem::Rfc822Size]
-            }
-            FetchMacro::Full => vec![
-                FetchItem::Flags,
-                FetchItem::InternalDate,
-                FetchItem::Rfc822Size,
-                FetchItem::Envelope,
-                FetchItem::Body,
-            ],
-            _ => vec![FetchItem::Flags, FetchItem::Uid],
-        },
+    match m {
+        MacroOrMessageDataItemNames::Macro(mac) => mac.expand().iter().map(fetch_item).collect(),
         MacroOrMessageDataItemNames::MessageDataItemNames(names) => {
-            let slice: &[MessageDataItemName<'_>] = names.as_ref();
-            slice
-                .iter()
-                .map(|n| match n {
-                    MessageDataItemName::Flags => FetchItem::Flags,
-                    MessageDataItemName::Envelope => FetchItem::Envelope,
-                    MessageDataItemName::InternalDate => FetchItem::InternalDate,
-                    MessageDataItemName::Rfc822Size => FetchItem::Rfc822Size,
-                    MessageDataItemName::Rfc822 | MessageDataItemName::Rfc822Text => {
-                        FetchItem::Rfc822
-                    }
-                    MessageDataItemName::Body => FetchItem::Body,
-                    MessageDataItemName::BodyExt { .. } => FetchItem::Body,
-                    MessageDataItemName::Uid => FetchItem::Uid,
-                    _ => FetchItem::Uid,
-                })
-                .collect()
+            names.iter().map(fetch_item).collect()
         }
-    })
+    }
+}
+
+fn fetch_item(name: &MessageDataItemName<'_>) -> Result<FetchItem, Unsupported> {
+    match name {
+        MessageDataItemName::Flags => Ok(FetchItem::Flags),
+        MessageDataItemName::Envelope => Ok(FetchItem::Envelope),
+        MessageDataItemName::InternalDate => Ok(FetchItem::InternalDate),
+        MessageDataItemName::Rfc822Size => Ok(FetchItem::Rfc822Size),
+        MessageDataItemName::Rfc822 | MessageDataItemName::Rfc822Text => Ok(FetchItem::Rfc822),
+        MessageDataItemName::Body | MessageDataItemName::BodyExt { .. } => Ok(FetchItem::Body),
+        MessageDataItemName::Uid => Ok(FetchItem::Uid),
+        MessageDataItemName::BodyStructure
+        | MessageDataItemName::Rfc822Header
+        | MessageDataItemName::Binary { .. }
+        | MessageDataItemName::BinarySize { .. } => Err(Unsupported),
+    }
 }
 
 fn is_body_item(item: FetchItem) -> bool {
@@ -673,6 +655,7 @@ fn string_to_nstring(s: &str) -> NString<'static> {
 mod tests {
     use super::*;
     use crate::types::message;
+    use imap_next::imap_types::fetch::Macro as FetchMacro;
 
     const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 500_000_000);
     const EARLIER: jiff::Timestamp = jiff::Timestamp::constant(1_600_000_000, 0);
@@ -908,7 +891,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.187.100"]
     fn expand_fetch_refuses_items_it_does_not_serve() {
         for name in [
             MessageDataItemName::BodyStructure,
