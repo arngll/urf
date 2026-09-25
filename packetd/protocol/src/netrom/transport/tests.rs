@@ -509,6 +509,29 @@ fn a_round_trip_is_measured_on_the_first_frame_and_not_after_a_retransmit() {
     );
 }
 
+/// An acknowledgment short of the frame being timed measures nothing.
+#[test]
+fn an_ack_short_of_the_timed_frame_measures_nothing() {
+    let mut c = connected(params());
+    let start = t0();
+    let _ = c.send(start, Bytes::from_static(b"a"));
+    let _ = c.send(start, Bytes::from_static(b"b"));
+    let _ = c.on_frame(start + Duration::from_secs(2), &iack(1), Bytes::new());
+    let _ = c.send(start + Duration::from_secs(2), Bytes::from_static(b"c"));
+    let effects = c.on_frame(start + Duration::from_secs(12), &iack(2), Bytes::new());
+    assert_eq!(
+        effects.timers.t1,
+        Some(TimerChange::Start(Duration::from_secs(6)))
+    );
+    let effects = c.on_frame(start + Duration::from_secs(12), &iack(3), Bytes::new());
+    assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
+    let effects = c.send(start, Bytes::from_static(b"d"));
+    assert_eq!(
+        effects.timers.t1,
+        Some(TimerChange::Start(Duration::from_secs(14)))
+    );
+}
+
 #[test]
 fn sequence_numbers_wrap() {
     let mut c = connected(windowed(2));
@@ -539,6 +562,14 @@ fn data_is_split_at_paclen_with_more_follows() {
         vec![(true, &b"0123"[..]), (true, b"4567"), (false, b"89")]
     );
     assert_eq!(c.send(t0(), Bytes::new()), Effects::default());
+    let effects = c.send(t0(), Bytes::from_static(b"abcd"));
+    let pieces: Vec<(bool, &[u8])> = effects
+        .transmit
+        .iter()
+        .map(|o| (o.header.more_follows(), &o.info[..]))
+        .collect();
+    assert_eq!(pieces, vec![(false, &b"abcd"[..])], "exactly paclen");
+    assert_eq!(c.queued(), 0);
 }
 
 #[test]
@@ -864,6 +895,33 @@ fn disconnect_asks_and_the_ack_closes_and_t1_asks_again() {
     assert_eq!(c.disconnect(), Effects::default());
 }
 
+/// Our disconnect request goes again on T1, backing off, and is given
+/// up at N2.
+#[test]
+fn a_disconnect_request_goes_again_on_t1_with_backoff_and_is_given_up_at_n2() {
+    let mut c = connected(Params { n2: 2, ..params() });
+    let first = c.disconnect();
+    assert_eq!(
+        sent(&first),
+        vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]
+    );
+    assert_eq!(first.timers.t1, Some(TimerChange::Start(RTO)));
+    let effects = c.t1_expired(t0());
+    assert_eq!(effects.transmit, first.transmit);
+    assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO * 2)));
+    let effects = c.t1_expired(t0());
+    assert_eq!(effects.transmit, first.transmit);
+    assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO * 4)));
+    let effects = c.t1_expired(t0());
+    assert_eq!(effects.transmit, vec![]);
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Closed(Closed::Timeout)]
+    );
+    assert_eq!(effects.timers.t1, None, "it was not running");
+    assert!(c.is_closed());
+}
+
 #[test]
 fn the_far_ends_disconnect_request_is_acknowledged_and_closes() {
     let request = hdr(LOCAL, 0, 0, Opcode::DisconnectRequest);
@@ -1000,6 +1058,7 @@ fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
 fn a_closed_circuit_is_forgotten() {
     let mut circuits = Circuits::default();
     let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
+    assert!(!circuits.is_empty());
     let refused = hdr(ours, 0, 0, Opcode::ConnectAck).with_flags(false, false, true);
     let Demuxed::On(_, effects) =
         circuits.on_frame(t0(), id("N7LEM"), &refused, Bytes::new(), &params())
@@ -1739,4 +1798,26 @@ fn a_reset_while_disconnecting_is_the_disconnect_done() {
     };
     assert_eq!(effects.indications, vec![Indication::Closed(Closed::Local)]);
     assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
+}
+
+/// A reset naming the far end's pair only in its sequence bytes, or
+/// only in its index and id bytes, closes the circuit.
+#[test]
+fn a_reset_naming_the_pair_in_either_place_closes_the_circuit() {
+    for header in [
+        TransportHeader::new(0, 0, REMOTE.index, REMOTE.id, Opcode::Reset),
+        TransportHeader::new(REMOTE.index, REMOTE.id, 0, 0, Opcode::Reset),
+    ] {
+        let mut circuits = Circuits::default();
+        let ours = made(&mut circuits);
+        let Demuxed::On(closed, effects) =
+            circuits.on_frame(t0(), id("N7LEM"), &header, Bytes::new(), &params())
+        else {
+            panic!("our circuit: {header:?}");
+        };
+        assert_eq!(closed, ours);
+        assert_eq!(effects.indications, vec![Indication::Closed(Closed::Peer)]);
+        assert_eq!(effects.transmit, vec![]);
+        assert_eq!(circuits.len(), 0);
+    }
 }
