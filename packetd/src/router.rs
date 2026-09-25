@@ -55,7 +55,7 @@ use protocol::netrom::routing::{
     inp3_quality,
 };
 use protocol::netrom::transport::{
-    self, Circuit, CircuitId, Circuits, Demuxed, Effects, Indication,
+    self, Asked, Circuit, CircuitId, Circuits, Demuxed, Effects, Indication,
 };
 use protocol::station;
 use tracing::{debug, info, warn};
@@ -796,16 +796,34 @@ impl Router {
     fn on_local(&mut self, port: port::Id, frame: Frame) {
         let origin = frame.network.origin().id();
         let dialled = frame.network.destination().id();
-        let now = self.now;
-        match self
-            .circuits
-            .on_frame(now, origin, &frame.transport, frame.info, &self.params)
-        {
-            Demuxed::On(id, effects) => {
-                self.apply(id, origin, Some(dialled), effects, Some(port));
-            }
+        let demuxed =
+            self.circuits
+                .on_frame(self.now, origin, &frame.transport, frame.info, &self.params);
+        self.demuxed(port, origin, dialled, demuxed);
+    }
+
+    /// What a frame from `origin`, heard on `port` for `dialled`, found.
+    fn demuxed(
+        &mut self,
+        port: port::Id,
+        origin: station::Id,
+        dialled: station::Id,
+        demuxed: Demuxed,
+    ) {
+        match demuxed {
+            Demuxed::Asked(id, asked) => self.asked(id, port, dialled, asked),
+            Demuxed::On(id, effects) => self.apply(id, origin, effects),
             Demuxed::Unknown { named, reset } => self.unknown(origin, dialled, named, reset),
         }
+    }
+
+    /// A node's request for a circuit, heard on `port` for `dialled`:
+    /// offered to the listeners.
+    fn asked(&mut self, id: CircuitId, port: port::Id, dialled: station::Id, asked: Asked) {
+        let Asked { node, user, window } = asked;
+        info!(circuit = %id, %node, %user, %window, %dialled, "circuit asked for");
+        let by_inp3 = matches!(self.table.hop(node), Some(Hop::Inp3(_)));
+        self.offer(id, port, node, user, dialled, by_inp3);
     }
 
     /// A frame from `origin` named `named`, no circuit of ours: it is
@@ -914,7 +932,7 @@ impl Router {
                         .connect(node, user, self.node, self.params.clone());
                 self.served.insert(id, Served::new(session));
                 info!(circuit = %id, %node, %user, "circuit requested");
-                self.apply(id, node, None, effects, None);
+                self.apply(id, node, effects);
             }
             Command::Advertise {
                 callsign,
@@ -987,7 +1005,7 @@ impl Router {
             return;
         };
         if let Some(effects) = self.circuits.drive(id, act) {
-            self.apply(id, remote, None, effects, None);
+            self.apply(id, remote, effects);
         }
     }
 
@@ -995,14 +1013,7 @@ impl Router {
     /// to its session.  The node stays active in the table while any
     /// circuit to it is open, so a full table does not evict the route
     /// the circuit is using.
-    fn apply(
-        &mut self,
-        id: CircuitId,
-        remote: station::Id,
-        dialled: Option<station::Id>,
-        effects: Effects,
-        heard_on: Option<port::Id>,
-    ) {
+    fn apply(&mut self, id: CircuitId, remote: station::Id, effects: Effects) {
         let now = self.now;
         debug!(
             circuit = %id, %remote, frames = effects.transmit.len(),
@@ -1021,18 +1032,6 @@ impl Router {
         self.timers.change(Timer::T2(id), effects.timers.t2, now);
         for indication in effects.indications {
             match indication {
-                Indication::ConnectRequest { node, user, window } => {
-                    info!(circuit = %id, %node, %user, %window, dialled = ?dialled, "circuit asked for");
-                    let hop = self.table.hop(node);
-                    let by_inp3 = matches!(hop, Some(Hop::Inp3(_)));
-                    // The port its frames arrived on; failing that,
-                    // the port this node answers it on.
-                    let Some(port) = heard_on.or_else(|| hop.map(|h| h.via().port)) else {
-                        warn!(circuit = %id, %node, "a circuit from a node on no port");
-                        continue;
-                    };
-                    self.offer(id, port, node, user, dialled.unwrap_or(self.node), by_inp3);
-                }
                 Indication::Connected { window } => {
                     info!(circuit = %id, %remote, %window, "circuit up");
                     self.tell(id, Received::Connected);

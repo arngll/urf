@@ -172,18 +172,20 @@ pub enum Closed {
     Timeout,
 }
 
+/// A node's user asks for a circuit; `accept` or `refuse` answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asked {
+    /// The node asking.
+    pub node: station::Id,
+    /// The user asking.
+    pub user: station::Id,
+    /// The window proposed.
+    pub window: Window,
+}
+
 /// What the session is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Indication {
-    /// A node's user asks for a circuit; `accept` or `refuse` answers.
-    ConnectRequest {
-        /// The node asking.
-        node: station::Id,
-        /// The user asking.
-        user: station::Id,
-        /// The window proposed.
-        window: Window,
-    },
     /// Our request was taken, at this window.
     Connected {
         /// The window agreed.
@@ -370,7 +372,7 @@ impl Circuit {
         header: &TransportHeader,
         request: &ConnectRequestInfo,
         params: Params,
-    ) -> (Self, Effects) {
+    ) -> (Self, Asked) {
         let proposed = Window::new(request.window)
             .map_or(params.window, |proposed| proposed.min(params.window));
         let remote = CircuitId::new(header.circuit_index(), header.circuit_id());
@@ -380,13 +382,12 @@ impl Circuit {
             State::AwaitingAccept { remote, proposed },
             params,
         );
-        let mut effects = Effects::default();
-        effects.tell(Indication::ConnectRequest {
+        let asked = Asked {
             node: request.node,
             user: request.user,
             window: proposed,
-        });
-        (circuit, effects)
+        };
+        (circuit, asked)
     }
 
     /// This end's name for the circuit.
@@ -1013,6 +1014,9 @@ pub struct Circuits {
 /// A frame's circuit, found or made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Demuxed {
+    /// A new circuit, a node's request for it: `accept` or `refuse`
+    /// answers.
+    Asked(CircuitId, Asked),
     /// The circuit named, and what the frame did.
     On(CircuitId, Effects),
     /// No circuit answers to the name: the far end is told so with a
@@ -1093,9 +1097,9 @@ impl Circuits {
             return ControlFlow::Continue(local);
         }
         let local = self.names.allocate();
-        let (circuit, effects) = Circuit::answer(local, origin, header, &request, params.clone());
+        let (circuit, asked) = Circuit::answer(local, origin, header, &request, params.clone());
         self.circuits.insert(local, circuit);
-        ControlFlow::Break(Demuxed::On(local, effects))
+        ControlFlow::Break(Demuxed::Asked(local, asked))
     }
 
     /// A reset from `origin`: it has no circuit by the pair the reset

@@ -253,18 +253,17 @@ fn request(window: u8) -> (TransportHeader, ConnectRequestInfo) {
 }
 
 #[test]
-fn a_request_from_the_far_end_is_an_indication_and_accept_answers_it() {
+fn a_request_from_the_far_end_is_asked_and_accept_answers_it() {
     let (header, info) = request(3);
-    let (mut c, effects) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+    let (mut c, asked) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
     assert_eq!(
-        effects.indications,
-        vec![Indication::ConnectRequest {
+        asked,
+        Asked {
             node: id("N7LEM"),
             user: id("N7LEM-3"),
             window: Window::new(3).unwrap(),
-        }]
+        }
     );
-    assert_eq!(effects.transmit, vec![]);
     assert_eq!(c.remote(), Some(CircuitId::new(7, 9)));
     assert!(!c.is_connected());
 
@@ -297,11 +296,8 @@ fn a_request_from_the_far_end_is_an_indication_and_accept_answers_it() {
 fn a_proposed_window_of_zero_or_too_big_is_ours() {
     for proposed in [0, 200] {
         let (header, info) = request(proposed);
-        let (_, effects) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
-        assert!(matches!(
-            effects.indications[0],
-            Indication::ConnectRequest { window, .. } if window == Window::new(4).unwrap()
-        ));
+        let (_, asked) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+        assert_eq!(asked.window, Window::new(4).unwrap());
     }
 }
 
@@ -1107,16 +1103,20 @@ fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
     assert_eq!(ours, CircuitId::new(1, 1));
     let (header, info) = request(4);
     let request_bytes = Bytes::copy_from_slice(&info.encode());
-    let Demuxed::On(theirs, effects) =
+    let Demuxed::Asked(theirs, asked) =
         circuits.on_frame(t0(), id("N7LEM"), &header, request_bytes.clone(), &params())
     else {
         panic!("a new circuit");
     };
     assert_eq!(theirs, CircuitId::new(2, 2));
-    assert!(matches!(
-        effects.indications[..],
-        [Indication::ConnectRequest { .. }]
-    ));
+    assert_eq!(
+        asked,
+        Asked {
+            node: id("N7LEM"),
+            user: id("N7LEM-3"),
+            window: Window::new(4).unwrap(),
+        }
+    );
     assert_eq!(circuits.len(), 2);
     // The same request again finds the same circuit.
     let Demuxed::On(again, effects) =
@@ -1127,7 +1127,7 @@ fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
     assert_eq!(again, theirs);
     assert_eq!(effects, Effects::default(), "still waiting on the session");
     // From another node it is another circuit.
-    let Demuxed::On(other, _) =
+    let Demuxed::Asked(other, _) =
         circuits.on_frame(t0(), id("W1AW"), &header, request_bytes.clone(), &params())
     else {
         panic!("a new circuit");
@@ -1301,22 +1301,21 @@ fn two_circuits_connect_exchange_data_with_a_lost_frame_choke_and_disconnect() {
     let (mut a, to_b) = End::new(a_circuit, effects);
     let request = &to_b[0];
     let info = ConnectRequestInfo::parse(&request.info).unwrap();
-    let (b_circuit, effects) = Circuit::answer(
+    let (b_circuit, asked) = Circuit::answer(
         CircuitId::new(7, 7),
         id("A"),
         &request.header,
         &info,
         windowed(4),
     );
-    let (mut b, to_a) = End::new(b_circuit, effects);
-    assert!(to_a.is_empty());
+    let (mut b, _) = End::new(b_circuit, Effects::default());
     assert_eq!(
-        b.take(),
-        vec![Indication::ConnectRequest {
+        asked,
+        Asked {
             node: id("A"),
             user: id("A-5"),
             window: Window::new(2).unwrap(),
-        }]
+        }
     );
     let to_a = b.act(Circuit::accept);
     exchange(&mut a, &mut b, now, vec![], to_a, &mut lose_nothing);
@@ -1413,18 +1412,18 @@ fn a_lost_acknowledgment_is_recovered_by_t1() {
     );
     let (mut a, to_b) = End::new(a_circuit, effects);
     let info = ConnectRequestInfo::parse(&to_b[0].info).unwrap();
-    let (b_circuit, effects) = Circuit::answer(
+    let (b_circuit, _) = Circuit::answer(
         CircuitId::new(7, 7),
         id("A"),
         &to_b[0].header,
         &info,
         windowed(2),
     );
-    let (mut b, _) = End::new(b_circuit, effects);
+    let (mut b, _) = End::new(b_circuit, Effects::default());
     let to_a = b.act(Circuit::accept);
     exchange(&mut a, &mut b, now, vec![], to_a, &mut |_| false);
     assert_eq!(a.take().len(), 1);
-    assert_eq!(b.take().len(), 1);
+    assert_eq!(b.take(), vec![]);
 
     // B's acknowledgment is lost.  A's T1 sends the frame again;
     // B, behind, acknowledges again; A is clear.
@@ -1620,7 +1619,7 @@ mod paired {
                         .delivered
                         .push(u32::from_be_bytes(data[..].try_into().expect("four bytes"))),
                     Indication::Closed(_) => self.closed = true,
-                    Indication::ConnectRequest { .. } | Indication::Connected { .. } => {}
+                    Indication::Connected { .. } => {}
                 }
             }
             out
@@ -1654,14 +1653,14 @@ mod paired {
             );
             let (mut a, to_b) = End::new(a_circuit, effects);
             let request = ConnectRequestInfo::parse(&to_b[0].info).expect("a connect request");
-            let (b_circuit, effects) = Circuit::answer(
+            let (b_circuit, _) = Circuit::answer(
                 CircuitId::new(7, 7),
                 id("A"),
                 &to_b[0].header,
                 &request,
                 params,
             );
-            let (mut b, _) = End::new(b_circuit, effects);
+            let (mut b, _) = End::new(b_circuit, Effects::default());
             let to_a = b.act(Circuit::accept);
             exchange(&mut a, &mut b, now, vec![], to_a, &mut |_| false);
             a.take();

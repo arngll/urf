@@ -1510,7 +1510,11 @@ indications), and the router owns the timers.  Model:
   choked with data queued (ukza-831.96.59).
 - **`Circuits`** finds a frame's circuit by our index and id, a
   connect request's by the origin node and the requester's pair, and
-  forgets a circuit that closed.
+  forgets a circuit that closed.  A new request comes back as
+  `Demuxed::Asked`, not as an indication, with the node, user and
+  window it asks for; the router offers it to the listeners on the
+  port it was heard on, and accepts or refuses it in the same step, so
+  AwaitingAccept has no timer (ukza-831.96.61).
 
 #### `rose` — X.25 PLP over AX.25 (ROSE)
 
