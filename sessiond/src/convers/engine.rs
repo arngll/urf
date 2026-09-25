@@ -486,12 +486,12 @@ mod tests {
     use super::*;
 
     /// The link the tests' other host is on.
-    const LINK: Id = 9;
+    const LINK: Id = Id(9);
 
     const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 0);
 
     fn conference() -> Conference {
-        Conference::new("kz2x", BTreeMap::from([("wx".to_owned(), 3)]), Clock::fixed(NOW))
+        Conference::new("kz2x", BTreeMap::from([("wx".to_owned(), Channel(3))]), Clock::fixed(NOW))
     }
 
     /// The other host greets us, which is how we learn its name.
@@ -507,53 +507,53 @@ mod tests {
     #[test]
     fn a_caller_is_asked_who_they_are_before_they_may_speak() {
         let mut c = conference();
-        c.arrived(1);
-        let said = c.typed(1, "hello everyone");
+        c.arrived(Id(1));
+        let said = c.typed(Id(1), "hello everyone");
         assert_eq!(
             said,
-            vec![Say::To(1, "*** Tell me who you are first: /name <yours>.\n".to_owned())]
+            vec![Say::To(Id(1), "*** Tell me who you are first: /name <yours>.\n".to_owned())]
         );
     }
 
     #[test]
     fn naming_yourself_joins_the_channel_and_tells_the_other_hosts() {
         let mut c = conference();
-        c.arrived(1);
-        let said = c.typed(1, "/name N7LEM");
-        assert!(said.contains(&Say::To(1, "*** You are N7LEM on channel 0.\n".to_owned())));
+        c.arrived(Id(1));
+        let said = c.typed(Id(1), "/name N7LEM");
+        assert!(said.contains(&Say::To(Id(1), "*** You are N7LEM on channel 0.\n".to_owned())));
         assert!(said.contains(&Say::Hosts(Host::User {
             user: "N7LEM".to_owned(),
             host: "kz2x".to_owned(),
             timestamp: 1_700_000_000,
-            from: 0,
-            to: 0,
+            from: Channel(0),
+            to: Channel(0),
         })));
     }
 
     #[test]
     fn a_name_someone_already_has_is_refused() {
         let mut c = conference();
-        named_caller(&mut c, 1, "N7LEM");
-        c.arrived(2);
-        let said = c.typed(2, "/name N7LEM");
+        named_caller(&mut c, Id(1), "N7LEM");
+        c.arrived(Id(2));
+        let said = c.typed(Id(2), "/name N7LEM");
         assert_eq!(
             said,
-            vec![Say::To(2, "*** N7LEM is taken here.  Choose another.\n".to_owned())]
+            vec![Say::To(Id(2), "*** N7LEM is taken here.  Choose another.\n".to_owned())]
         );
     }
 
     #[test]
     fn what_a_caller_says_goes_to_their_channel_and_to_the_hosts() {
         let mut c = conference();
-        named_caller(&mut c, 1, "N7LEM");
-        let said = c.typed(1, "how copy?");
+        named_caller(&mut c, Id(1), "N7LEM");
+        let said = c.typed(Id(1), "how copy?");
         assert_eq!(
             said,
             vec![
-                Say::Channel(0, Some(1), "<N7LEM> how copy?\n".to_owned()),
+                Say::Channel(Channel(0), Some(Id(1)), "<N7LEM> how copy?\n".to_owned()),
                 Say::Hosts(Host::Channel {
                     user: "N7LEM".to_owned(),
-                    channel: 0,
+                    channel: Channel(0),
                     text: "how copy?".to_owned()
                 })
             ]
@@ -563,35 +563,35 @@ mod tests {
     #[test]
     fn a_channel_may_be_joined_by_name_or_by_number() {
         let mut c = conference();
-        named_caller(&mut c, 1, "N7LEM");
+        named_caller(&mut c, Id(1), "N7LEM");
 
-        let said = c.typed(1, "/channel wx");
-        assert!(said.contains(&Say::To(1, "*** Now on channel 3.\n".to_owned())));
-        assert_eq!(c.on(3), vec![1]);
+        let said = c.typed(Id(1), "/channel wx");
+        assert!(said.contains(&Say::To(Id(1), "*** Now on channel 3.\n".to_owned())));
+        assert_eq!(c.on(Channel(3)), vec![Id(1)]);
 
-        c.typed(1, "/channel 5");
-        assert_eq!(c.on(5), vec![1]);
-        assert!(c.on(3).is_empty());
+        c.typed(Id(1), "/channel 5");
+        assert_eq!(c.on(Channel(5)), vec![Id(1)]);
+        assert!(c.on(Channel(3)).is_empty());
     }
 
     #[test]
     fn moving_to_the_channel_you_are_on_says_so() {
         let mut c = conference();
-        named_caller(&mut c, 1, "N7LEM");
+        named_caller(&mut c, Id(1), "N7LEM");
         assert_eq!(
-            c.typed(1, "/channel 0"),
-            vec![Say::To(1, "*** Already on channel 0.\n".to_owned())]
+            c.typed(Id(1), "/channel 0"),
+            vec![Say::To(Id(1), "*** Already on channel 0.\n".to_owned())]
         );
     }
 
     #[test]
     fn a_personal_message_reaches_a_caller_here_without_troubling_the_hosts() {
         let mut c = conference();
-        named_caller(&mut c, 1, "N7LEM");
-        named_caller(&mut c, 2, "VK2DOT");
+        named_caller(&mut c, Id(1), "N7LEM");
+        named_caller(&mut c, Id(2), "VK2DOT");
 
-        let said = c.typed(1, "/msg VK2DOT are you there?");
-        assert!(said.contains(&Say::To(2, "*N7LEM* are you there?\n".to_owned())));
+        let said = c.typed(Id(1), "/msg VK2DOT are you there?");
+        assert!(said.contains(&Say::To(Id(2), "*N7LEM* are you there?\n".to_owned())));
         assert!(
             !said.iter().any(|s| matches!(s, Say::Hosts(_))),
             "both are here, so no host needs telling"
@@ -601,15 +601,15 @@ mod tests {
     #[test]
     fn a_caller_is_found_whatever_case_the_name_is_typed_in() {
         let mut c = conference();
-        named_caller(&mut c, 1, "n7lem");
-        named_caller(&mut c, 2, "VK2DOT");
+        named_caller(&mut c, Id(1), "n7lem");
+        named_caller(&mut c, Id(2), "VK2DOT");
 
-        let said = c.typed(1, "/msg vk2dot are you there?");
+        let said = c.typed(Id(1), "/msg vk2dot are you there?");
         assert_eq!(
             said,
             vec![
-                Say::To(1, "*** To vk2dot: are you there?\n".to_owned()),
-                Say::To(2, "*n7lem* are you there?\n".to_owned()),
+                Say::To(Id(1), "*** To vk2dot: are you there?\n".to_owned()),
+                Say::To(Id(2), "*n7lem* are you there?\n".to_owned()),
             ],
             "found, and each name shown as it was given"
         );
@@ -618,19 +618,19 @@ mod tests {
     #[test]
     fn a_personal_message_to_a_caller_elsewhere_goes_to_the_hosts() {
         let mut c = conference();
-        named_caller(&mut c, 1, "N7LEM");
+        named_caller(&mut c, Id(1), "N7LEM");
         c.told(
             LINK,
             Host::User {
                 user: "VK2DOT".to_owned(),
                 host: "vk2dot".to_owned(),
                 timestamp: 0,
-                from: 0,
-                to: 0,
+                from: Channel(0),
+                to: Channel(0),
             },
         );
 
-        let said = c.typed(1, "/msg VK2DOT are you there?");
+        let said = c.typed(Id(1), "/msg VK2DOT are you there?");
         assert!(said.contains(&Say::Hosts(Host::Personal {
             from: "N7LEM".to_owned(),
             to: "VK2DOT".to_owned(),
@@ -641,10 +641,10 @@ mod tests {
     #[test]
     fn a_message_to_nobody_says_so() {
         let mut c = conference();
-        named_caller(&mut c, 1, "N7LEM");
+        named_caller(&mut c, Id(1), "N7LEM");
         assert_eq!(
-            c.typed(1, "/msg W1AW hello"),
-            vec![Say::To(1, "*** Nobody here is W1AW.\n".to_owned())]
+            c.typed(Id(1), "/msg W1AW hello"),
+            vec![Say::To(Id(1), "*** Nobody here is W1AW.\n".to_owned())]
         );
     }
 
@@ -653,9 +653,13 @@ mod tests {
         let mut c = conference();
         let said = c.told(
             LINK,
-            Host::Channel { user: "VK2DOT".to_owned(), channel: 3, text: "hello".to_owned() },
+            Host::Channel {
+                user: "VK2DOT".to_owned(),
+                channel: Channel(3),
+                text: "hello".to_owned(),
+            },
         );
-        assert_eq!(said, vec![Say::Channel(3, None, "<VK2DOT> hello\n".to_owned())]);
+        assert_eq!(said, vec![Say::Channel(Channel(3), None, "<VK2DOT> hello\n".to_owned())]);
     }
 
     #[test]
@@ -667,8 +671,8 @@ mod tests {
                 user: "VK2DOT".to_owned(),
                 host: "vk2dot".to_owned(),
                 timestamp: 0,
-                from: 0,
-                to: 0,
+                from: Channel(0),
+                to: Channel(0),
             },
         );
         let said = c.told(
@@ -677,15 +681,15 @@ mod tests {
                 user: "VK2DOT".to_owned(),
                 host: "vk2dot".to_owned(),
                 timestamp: 0,
-                from: 0,
-                to: 3,
+                from: Channel(0),
+                to: Channel(3),
             },
         );
         assert_eq!(
             said,
             vec![
-                Say::Channel(0, None, "*** VK2DOT has left channel 0.\n".to_owned()),
-                Say::Channel(3, None, "*** VK2DOT has joined channel 3.\n".to_owned())
+                Say::Channel(Channel(0), None, "*** VK2DOT has left channel 0.\n".to_owned()),
+                Say::Channel(Channel(3), None, "*** VK2DOT has joined channel 3.\n".to_owned())
             ]
         );
     }
@@ -693,7 +697,7 @@ mod tests {
     #[test]
     fn a_host_going_unreachable_takes_its_members_with_it() {
         let mut c = conference();
-        named_caller(&mut c, 1, "N7LEM");
+        named_caller(&mut c, Id(1), "N7LEM");
         greeted(&mut c, "vk2dot");
         c.told(
             LINK,
@@ -701,8 +705,8 @@ mod tests {
                 user: "VK2DOT".to_owned(),
                 host: "vk2dot".to_owned(),
                 timestamp: 0,
-                from: 0,
-                to: 0,
+                from: Channel(0),
+                to: Channel(0),
             },
         );
 
@@ -710,7 +714,7 @@ mod tests {
         assert_eq!(
             said,
             vec![Say::Channel(
-                0,
+                Channel(0),
                 None,
                 "*** VK2DOT has left channel 0 (vk2dot is unreachable).\n".to_owned()
             )]
@@ -718,17 +722,17 @@ mod tests {
 
         // And they are out of the conference, not merely quiet.
         assert_eq!(
-            c.typed(1, "/msg VK2DOT hello"),
-            vec![Say::To(1, "*** Nobody here is VK2DOT.\n".to_owned())]
+            c.typed(Id(1), "/msg VK2DOT hello"),
+            vec![Say::To(Id(1), "*** Nobody here is VK2DOT.\n".to_owned())]
         );
     }
 
     #[test]
     fn a_link_going_down_leaves_our_own_callers_alone() {
         let mut c = conference();
-        named_caller(&mut c, 1, "N7LEM");
+        named_caller(&mut c, Id(1), "N7LEM");
         assert!(c.unlinked(LINK).is_empty());
-        assert_eq!(c.on(0), vec![1], "our caller is still here");
+        assert_eq!(c.on(Channel(0)), vec![Id(1)], "our caller is still here");
     }
 
     #[test]
@@ -780,28 +784,32 @@ mod tests {
 
         // Here at kz2x: we opened link 1, and vk2dot called us on 2.
         let mut here = conference();
-        here.linked(1);
-        here.arrived_on(1, &hello("vk2dot").encode());
-        here.arrived_on(2, &hello("vk2dot").encode());
+        here.linked(Id(1));
+        here.arrived_on(Id(1), &hello("vk2dot").encode());
+        here.arrived_on(Id(2), &hello("vk2dot").encode());
 
         // There at vk2dot, the same two circuits the other way about.
         let mut there = Conference::new("vk2dot", BTreeMap::new(), Clock::fixed(NOW));
-        there.linked(2);
-        there.arrived_on(2, &hello("kz2x").encode());
-        there.arrived_on(1, &hello("kz2x").encode());
+        there.linked(Id(2));
+        there.arrived_on(Id(2), &hello("kz2x").encode());
+        there.arrived_on(Id(1), &hello("kz2x").encode());
 
-        assert_eq!(here.hosts(), vec![1], "kz2x is the lower name, so the link it opened speaks");
-        assert_eq!(there.hosts(), vec![1], "and the far end says the same of the same circuit");
+        assert_eq!(
+            here.hosts(),
+            vec![Id(1)],
+            "kz2x is the lower name, so the link it opened speaks"
+        );
+        assert_eq!(there.hosts(), vec![Id(1)], "and the far end says the same of the same circuit");
     }
 
     #[test]
     fn what_a_caller_types_reaches_the_conference_through_the_same_door() {
         let (mut door, mut direct) = (conference(), conference());
-        door.arrived(1);
-        direct.arrived(1);
+        door.arrived(Id(1));
+        direct.arrived(Id(1));
         assert_eq!(
-            door.arrived_on(1, b"/name N7LEM"),
-            direct.typed(1, "/name N7LEM"),
+            door.arrived_on(Id(1), b"/name N7LEM"),
+            direct.typed(Id(1), "/name N7LEM"),
             "a line with no mark is what someone typed"
         );
     }
@@ -823,20 +831,20 @@ mod tests {
     #[test]
     fn who_shows_the_conference_here_and_elsewhere() {
         let mut c = conference();
-        named_caller(&mut c, 1, "N7LEM");
-        c.typed(1, "/personal Portland");
+        named_caller(&mut c, Id(1), "N7LEM");
+        c.typed(Id(1), "/personal Portland");
         c.told(
             LINK,
             Host::User {
                 user: "VK2DOT".to_owned(),
                 host: "vk2dot".to_owned(),
                 timestamp: 0,
-                from: 0,
-                to: 3,
+                from: Channel(0),
+                to: Channel(3),
             },
         );
 
-        let Some(Say::To(_, shown)) = c.typed(1, "/who").into_iter().next() else {
+        let Some(Say::To(_, shown)) = c.typed(Id(1), "/who").into_iter().next() else {
             panic!("who says something");
         };
         assert_eq!(
@@ -849,10 +857,10 @@ mod tests {
     #[test]
     fn leaving_tells_the_channel_and_the_hosts() {
         let mut c = conference();
-        named_caller(&mut c, 1, "N7LEM");
-        let said = c.left(1);
+        named_caller(&mut c, Id(1), "N7LEM");
+        let said = c.left(Id(1));
         assert!(said.contains(&Say::Channel(
-            0,
+            Channel(0),
             None,
             "*** N7LEM has left channel 0.\n".to_owned()
         )));
@@ -862,7 +870,7 @@ mod tests {
     #[test]
     fn a_caller_who_never_gave_a_name_leaves_quietly() {
         let mut c = conference();
-        c.arrived(1);
-        assert!(c.left(1).is_empty(), "nobody was told they arrived");
+        c.arrived(Id(1));
+        assert!(c.left(Id(1)).is_empty(), "nobody was told they arrived");
     }
 }

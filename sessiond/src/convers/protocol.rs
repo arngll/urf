@@ -8,19 +8,35 @@
 //! four-letter verb.  Those two bytes are what separates a host
 //! command from a user typing `/who`: no terminal sends them.
 
-/// The two bytes that mark a line as a host's, not a user's.
 use winnow::ascii::multispace0;
 use winnow::combinator::{opt, preceded};
 use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{one_of, rest, take_till};
+
+/// The two bytes that mark a line as a host's, not a user's.
 pub(crate) const MARK: [u8; 2] = [0xFF, 0x80];
 
 /// How long a name or a host may be on the wire.
 pub(crate) const NAMELEN: usize = 10;
 
 /// A channel, which is a number.
-pub(crate) type Channel = u32;
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Channel(pub(crate) u32);
+
+impl std::fmt::Display for Channel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::str::FromStr for Channel {
+    type Err = std::num::ParseIntError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse().map(Self)
+    }
+}
 
 /// What one host tells another.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,12 +210,12 @@ pub(crate) fn host(line: &[u8]) -> Option<Host> {
             user: word(&mut field),
             host: word(&mut field),
             timestamp: field.next().and_then(|t| t.parse().ok()).unwrap_or(0),
-            from: field.next().and_then(|c| c.parse().ok()).unwrap_or(0),
-            to: field.next().and_then(|c| c.parse().ok()).unwrap_or(0),
+            from: field.next().and_then(|c| c.parse().ok()).unwrap_or_default(),
+            to: field.next().and_then(|c| c.parse().ok()).unwrap_or_default(),
         },
         "cmsg" => {
             let user = word(&mut field);
-            let channel = field.next().and_then(|c| c.parse().ok()).unwrap_or(0);
+            let channel = field.next().and_then(|c| c.parse().ok()).unwrap_or_default();
             Host::Channel { user, channel, text: after(tail, 2).to_owned() }
         }
         "umsg" => Host::Personal {
@@ -215,7 +231,7 @@ pub(crate) fn host(line: &[u8]) -> Option<Host> {
         "invi" => Host::Invite {
             from: word(&mut field),
             to: word(&mut field),
-            channel: field.next().and_then(|c| c.parse().ok()).unwrap_or(0),
+            channel: field.next().and_then(|c| c.parse().ok()).unwrap_or_default(),
         },
         "loop" => Host::Loop { host: word(&mut field) },
         "ping" => Host::Ping,
@@ -410,8 +426,8 @@ mod tests {
                 user: "n7lem".to_owned(),
                 host: "kz2x".to_owned(),
                 timestamp: 1_700_000_000,
-                from: 0,
-                to: 3
+                from: Channel(0),
+                to: Channel(3)
             })
         );
     }
@@ -422,7 +438,7 @@ mod tests {
             host(&line("CMSG n7lem 3 hello everyone, how copy?")),
             Some(Host::Channel {
                 user: "n7lem".to_owned(),
-                channel: 3,
+                channel: Channel(3),
                 text: "hello everyone, how copy?".to_owned()
             })
         );
@@ -454,12 +470,16 @@ mod tests {
                 user: "n7lem".to_owned(),
                 host: "kz2x".to_owned(),
                 timestamp: 17,
-                from: 0,
-                to: 3,
+                from: Channel(0),
+                to: Channel(3),
             },
-            Host::Channel { user: "n7lem".to_owned(), channel: 3, text: "hello".to_owned() },
+            Host::Channel {
+                user: "n7lem".to_owned(),
+                channel: Channel(3),
+                text: "hello".to_owned(),
+            },
             Host::Personal { from: "a".to_owned(), to: "b".to_owned(), text: "hi".to_owned() },
-            Host::Invite { from: "a".to_owned(), to: "b".to_owned(), channel: 9 },
+            Host::Invite { from: "a".to_owned(), to: "b".to_owned(), channel: Channel(9) },
             Host::Loop { host: "kz2x".to_owned() },
             Host::Ping,
         ];

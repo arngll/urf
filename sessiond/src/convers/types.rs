@@ -7,10 +7,11 @@
 use super::protocol::{Channel, Host, Name};
 
 /// Names one caller this host is holding.
-pub(crate) type Id = u64;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Id(pub(crate) u64);
 
 /// The channel a caller lands on before they move.
-pub(crate) const DEFAULT: Channel = 0;
+pub(crate) const DEFAULT: Channel = Channel(0);
 
 /// Someone in the conference, here or at another host.
 #[derive(Debug, Clone, PartialEq, Eq)]

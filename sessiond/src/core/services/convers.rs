@@ -23,6 +23,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::convers::protocol::Channel;
 use crate::convers::{Conference, Id, Say};
 use crate::core::transport::{Connector, Endpoint, EngineError};
 use crate::protocol::transport::{Received, lines};
@@ -40,7 +41,7 @@ const RELINK: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Commands sent to the conference task.
 #[derive(Debug)]
-pub enum Command {
+enum Command {
     /// A circuit arrived, reachable on `to_them`.
     Arrived { to_them: mpsc::Sender<Bytes>, reply: oneshot::Sender<Id> },
     /// A whole line off a circuit, from a caller or from a host.
@@ -93,14 +94,14 @@ pub fn spawn(
 ) -> Handle {
     let host =
         config.host.clone().unwrap_or_else(|| local.operator().to_string().to_ascii_lowercase());
-    let conference =
-        Conference::new(&host, config.channels.clone(), crate::types::time::Clock::system());
+    let names = channel_names(&config.channels);
+    let conference = Conference::new(&host, names, crate::types::time::Clock::system());
 
     let (cmd_tx, cmd_rx) = mpsc::channel(CMD_CHANNEL_CAPACITY);
 
     // Links are named first, so a caller never takes a link's name.
     for (which, dst) in config.links.iter().enumerate() {
-        let link = which as Id + 1;
+        let link = Id(which as u64 + 1);
         tokio::spawn(run_link(
             link,
             dst.clone(),
@@ -110,11 +111,15 @@ pub fn spawn(
             cancel.clone(),
         ));
     }
-    let first_caller = config.links.len() as Id + 1;
+    let first_caller = Id(config.links.len() as u64 + 1);
 
     tokio::spawn(run(conference, cmd_rx, first_caller, cancel));
 
     Handle { cmd_tx }
+}
+
+fn channel_names(numbers: &BTreeMap<String, u32>) -> BTreeMap<String, Channel> {
+    numbers.iter().map(|(name, &number)| (name.clone(), Channel(number))).collect()
 }
 
 /// The conference task.
@@ -141,7 +146,7 @@ async fn run(
         match command {
             Command::Arrived { to_them, reply } => {
                 let id = next;
-                next += 1;
+                next = Id(next.0 + 1);
                 reach.insert(id, to_them);
                 if reply.send(id).is_err() {
                     reach.remove(&id);
