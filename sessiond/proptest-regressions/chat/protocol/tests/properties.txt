@@ -5,3 +5,5 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc ffb07c65cc86a9035f0f907b4ece2226f351d4a0e78f6aae68acb6c65112a07b # shrinks to prefix = "OK", suffix = "\0"
+cc e600841e4504b4cd2e0b6f7b9f4f5448fc8f68d0f8a02c0d01698068d69f95ee # shrinks to original = Frame { frame_type: Join, node: Id { call: Callsign("A"), ssid: S0 }, fields: ["0", "a", " "] }
+cc 39dd2f6b35c4170a3ccf948018104775e7303f0d0dbfd3cdcaaf6d4f9260a41f # shrinks to frame = Frame { frame_type: Join, node: Id { call: Callsign("A"), ssid: S0 }, fields: ["A", "A", " "] }
