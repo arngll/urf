@@ -185,3 +185,36 @@ fn a_digipeater_list_that_is_not_whole_addresses_or_has_too_many_is_refused() {
     crowded[0] = (crowded.len() - 1) as u8;
     assert_eq!(Failed::parse(&crowded), Err(Error::BadDigis));
 }
+
+/// An unknown national item of each class is stepped over by its
+/// class's length: one, two or three bytes, or a length and that many.
+#[test]
+fn an_unknown_item_of_each_class_is_stepped_over_by_its_class_length() {
+    let items: [&[u8]; 4] = [
+        &[0x01, 0x30],
+        &[0x41, 0x30, 0x30],
+        &[0x81, 0x30, 0x30, 0x30],
+        &[0xC1, 0x02, 0x30, 0x30],
+    ];
+    for item in items {
+        let mut bytes = vec![0x00, 0x00];
+        bytes.extend(item);
+        bytes.extend(&linux_plain()[1..]);
+        bytes.insert(0, bytes.len() as u8);
+        assert_eq!(
+            Facilities::parse(&bytes),
+            Ok((plain(), &[][..])),
+            "{item:02X?}"
+        );
+    }
+}
+
+/// A block that does not open with a zero byte and a family says
+/// nothing.
+#[test]
+fn a_block_not_opening_with_a_zero_byte_is_read_no_further() {
+    let mut bytes = linux_plain();
+    bytes[1] = 0x01;
+    assert_eq!(Facilities::parse(&bytes), Err(Error::NoParty));
+    assert_eq!(Failed::parse(&bytes), Ok(None));
+}
