@@ -273,7 +273,10 @@ impl Connection<'_> {
         if !self.selected(&tag) {
             return;
         }
-        let item_names = expand_fetch_items(names);
+        let Ok(item_names) = expand_fetch_items(names) else {
+            enqueue_bad(&mut self.server, tag, "FETCH item not supported");
+            return;
+        };
         let ranges = sequence_set_to_ranges(sequence_set, self.session.max_value(uid));
         let needs_body = item_names.iter().copied().any(is_body_item);
         for idx in self.session.resolve_set(&ranges, uid) {
@@ -499,8 +502,11 @@ enum FetchItem {
     Uid,
 }
 
-fn expand_fetch_items(m: &MacroOrMessageDataItemNames<'_>) -> Vec<FetchItem> {
-    match m {
+#[derive(Debug, PartialEq, Eq)]
+struct Unsupported;
+
+fn expand_fetch_items(m: &MacroOrMessageDataItemNames<'_>) -> Result<Vec<FetchItem>, Unsupported> {
+    Ok(match m {
         MacroOrMessageDataItemNames::Macro(mac) => match mac {
             FetchMacro::All => vec![
                 FetchItem::Flags,
@@ -539,7 +545,7 @@ fn expand_fetch_items(m: &MacroOrMessageDataItemNames<'_>) -> Vec<FetchItem> {
                 })
                 .collect()
         }
-    }
+    })
 }
 
 fn is_body_item(item: FetchItem) -> bool {
@@ -860,7 +866,7 @@ mod tests {
     fn expand_fetch_all() {
         let items = expand_fetch_items(&MacroOrMessageDataItemNames::Macro(FetchMacro::All));
         assert_eq!(
-            items,
+            items.unwrap(),
             vec![
                 FetchItem::Flags,
                 FetchItem::InternalDate,
@@ -873,14 +879,17 @@ mod tests {
     #[test]
     fn expand_fetch_fast() {
         let items = expand_fetch_items(&MacroOrMessageDataItemNames::Macro(FetchMacro::Fast));
-        assert_eq!(items, vec![FetchItem::Flags, FetchItem::InternalDate, FetchItem::Rfc822Size]);
+        assert_eq!(
+            items.unwrap(),
+            vec![FetchItem::Flags, FetchItem::InternalDate, FetchItem::Rfc822Size]
+        );
     }
 
     #[test]
     fn expand_fetch_full() {
         let items = expand_fetch_items(&MacroOrMessageDataItemNames::Macro(FetchMacro::Full));
         assert_eq!(
-            items,
+            items.unwrap(),
             vec![
                 FetchItem::Flags,
                 FetchItem::InternalDate,
@@ -895,7 +904,21 @@ mod tests {
     fn expand_fetch_individual_flags() {
         let names = MacroOrMessageDataItemNames::from(vec![MessageDataItemName::Flags]);
         let items = expand_fetch_items(&names);
-        assert_eq!(items, vec![FetchItem::Flags]);
+        assert_eq!(items.unwrap(), vec![FetchItem::Flags]);
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.187.100"]
+    fn expand_fetch_refuses_items_it_does_not_serve() {
+        for name in [
+            MessageDataItemName::BodyStructure,
+            MessageDataItemName::Rfc822Header,
+            MessageDataItemName::Binary { section: vec![], partial: None, peek: false },
+            MessageDataItemName::BinarySize { section: vec![] },
+        ] {
+            let names = MacroOrMessageDataItemNames::from(vec![MessageDataItemName::Flags, name]);
+            assert_eq!(expand_fetch_items(&names), Err(Unsupported));
+        }
     }
 
     // ── current_flags ────────────────────────────────────────
