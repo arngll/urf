@@ -325,25 +325,17 @@ impl Connection<'_> {
         if !self.selected(&tag) {
             return;
         }
-        let has_deleted = flags.iter().any(|f| matches!(f, Flag::Deleted));
-        let has_seen = flags.iter().any(|f| matches!(f, Flag::Seen));
+        let deleted = stored(kind, flags.iter().any(|f| matches!(f, Flag::Deleted)));
+        let seen = stored(kind, flags.iter().any(|f| matches!(f, Flag::Seen)));
         let ranges = sequence_set_to_ranges(sequence_set, self.session.max_value(uid));
         for idx in self.session.resolve_set(&ranges, uid) {
-            let deleted = match kind {
-                StoreType::Add => has_deleted.then_some(true),
-                StoreType::Remove => has_deleted.then_some(false),
-                StoreType::Replace => Some(has_deleted),
-            };
             if let Some(deleted) = deleted {
                 self.session.set_deleted_at(idx, deleted);
             }
-            let msg = &self.session.messages()[idx];
-            if has_seen
-                && !matches!(kind, StoreType::Remove)
-                && let Err(e) = self.messages.mark_read(msg.header.id, self.clock.now())
-            {
-                log::error!("IMAP mark read error: {e}");
+            if let Some(seen) = seen {
+                self.store_seen(idx, seen);
             }
+            let msg = &self.session.messages()[idx];
             if response == StoreResponse::Answer
                 && let Ok(items) = Vec1::try_from(vec![MessageDataItem::Flags(current_flags(msg))])
             {
@@ -351,6 +343,22 @@ impl Connection<'_> {
             }
         }
         enqueue_ok(&mut self.server, tag, "STORE completed");
+    }
+
+    fn store_seen(&mut self, idx: usize, seen: bool) {
+        let header = &self.session.messages()[idx].header;
+        if header.read() == seen {
+            return;
+        }
+        let read_at = seen.then(|| self.clock.now());
+        let persisted = match read_at {
+            Some(at) => self.messages.mark_read(header.id, at),
+            None => self.messages.mark_unread(header.id),
+        };
+        match persisted {
+            Ok(()) => self.session.set_read_at(idx, read_at),
+            Err(e) => log::error!("IMAP STORE \\Seen error: {e}"),
+        }
     }
 
     fn close(&mut self, tag: Tag) {
@@ -585,6 +593,14 @@ fn build_fetch_response(
     result
 }
 
+fn stored(kind: StoreType, named: bool) -> Option<bool> {
+    match kind {
+        StoreType::Add => named.then_some(true),
+        StoreType::Remove => named.then_some(false),
+        StoreType::Replace => Some(named),
+    }
+}
+
 fn current_flags(msg: &MailboxMessage) -> Vec<FlagFetch<'static>> {
     let mut flags = Vec::new();
     if msg.header.read() {
@@ -717,7 +733,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6so.187.118"]
     async fn store_add_seen_reports_seen() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let id = create_message(&ts);
@@ -729,7 +744,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6so.187.118"]
     async fn store_add_seen_keeps_the_first_read_time() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let id = create_message(&ts);
@@ -742,7 +756,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6so.187.118"]
     async fn store_remove_seen_marks_unread() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let id = create_message(&ts);
@@ -755,7 +768,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6so.187.118"]
     async fn store_replace_without_seen_marks_unread() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let id = create_message(&ts);
@@ -768,7 +780,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6so.187.118"]
     async fn store_replace_with_seen_marks_read() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let id = create_message(&ts);

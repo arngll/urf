@@ -133,6 +133,12 @@ impl Session {
         }
     }
 
+    pub(crate) fn set_read_at(&mut self, idx: usize, read_at: Option<jiff::Timestamp>) {
+        if let Some(msg) = self.messages.get_mut(idx) {
+            msg.header.read_at = read_at;
+        }
+    }
+
     /// Remove deleted messages, returning (sequence_number, message_id) pairs.
     pub(crate) fn expunge(&mut self) -> Vec<(NonZeroU32, message::Id)> {
         let mut expunged = Vec::new();

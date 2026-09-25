@@ -208,6 +208,16 @@ impl Handle {
         })
     }
 
+    pub(crate) fn mark_unread(&self, id: message::Id) -> Result<(), StoreError> {
+        self.db.call(move |conn| {
+            conn.execute(
+                "UPDATE message_headers SET read_at = NULL WHERE id = ?1",
+                params![i64::from(id.0)],
+            )
+            .map(|_| ())
+        })
+    }
+
     /// Mark a message as delivered (NTS confirmed delivery).
     pub(crate) fn mark_delivered(&self, id: message::Id) -> Result<(), StoreError> {
         self.db.call(move |conn| {
