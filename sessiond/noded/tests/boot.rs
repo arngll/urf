@@ -278,7 +278,6 @@ services {
 }
 
 #[test]
-#[ignore]
 fn check_reports_the_work_factor_passwords_are_hashed_at() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(

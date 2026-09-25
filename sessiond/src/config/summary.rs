@@ -51,7 +51,19 @@ fn station_lines(sc: &station::Config) -> Vec<String> {
         }
         None => {}
     }
+    out.extend(password_hash(&sc.station.password_hash));
     out
+}
+
+fn password_hash(params: &crate::identity::Params) -> Option<String> {
+    (*params != crate::identity::Params::DEFAULT).then(|| {
+        format!(
+            "password_hash: memory_kib {}, passes {}, lanes {}",
+            params.m_cost(),
+            params.t_cost(),
+            params.p_cost()
+        )
+    })
 }
 
 fn bound(name: &str, tcp: Option<&[TcpBinding]>) -> Option<String> {
