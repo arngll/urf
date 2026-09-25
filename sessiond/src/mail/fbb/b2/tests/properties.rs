@@ -36,7 +36,6 @@ fn message() -> impl Strategy<Value = Em> {
 }
 
 #[test]
-#[ignore]
 fn binary_payloads_are_not_header_text() {
     let mut value = em("BINARY", message::Type::Personal, &[0xff, 0]);
     value.files = vec![file("bytes.bin", &[0xfe, 0x80])];
@@ -44,7 +43,6 @@ fn binary_payloads_are_not_header_text() {
 }
 
 #[test]
-#[ignore]
 fn missing_body_bytes_are_rejected() {
     let value = em("SHORT", message::Type::Personal, b"abc");
     let mut bytes = value.encode();
@@ -56,7 +54,6 @@ fn missing_body_bytes_are_rejected() {
 }
 
 #[test]
-#[ignore]
 fn missing_attachment_bytes_are_rejected() {
     let mut value = em("SHORT", message::Type::Personal, b"body");
     value.files = vec![file("data.txt", b"abc")];
@@ -72,13 +69,11 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore]
     fn container_round_trip(value in message()) {
         prop_assert_eq!(Em::parse(&value.encode()), Ok(value));
     }
 
     #[test]
-    #[ignore]
     fn arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = Em::parse(&input);
     }

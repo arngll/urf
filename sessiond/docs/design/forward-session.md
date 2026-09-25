@@ -375,3 +375,8 @@ The compression library can return a short body after reaching EOF or finish
 a back-reference beyond the declared size. The wrapper rejects either result:
 short output is truncated; excess output is a size mismatch. The declared size
 must also fit the caller's limit before decompression starts.
+
+The B2 container parses header lines as UTF-8 and treats the body and file
+attachments as bytes. Each payload must contain its declared number of bytes;
+a short body or attachment rejects the container as truncated. Binary data in
+a body or attachment does not affect header text decoding.

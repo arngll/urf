@@ -81,6 +81,8 @@ pub(crate) enum Error {
     BadBody(String),
     #[error("bad File header {0:?}")]
     BadFile(String),
+    #[error("truncated B2 payload")]
+    Truncated,
 }
 
 const DATE_LAYOUT: &str = "%Y/%m/%d %H:%M";
@@ -90,8 +92,23 @@ fn parse_date(text: &str) -> Option<Timestamp> {
     Some(civil.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp())
 }
 
-fn header_lines<'a>(input: &mut &'a str) -> ModalResult<Vec<&'a str>> {
-    repeat(0.., terminated(take_till(1.., ['\r', '\n']), alt((line_ending, eof)))).parse_next(input)
+fn headers(data: &[u8]) -> Result<(Vec<&str>, &[u8]), Error> {
+    let mut input = data;
+    let lines: Vec<&[u8]> = repeat(
+        0..,
+        terminated(take_till(1.., *b"\r\n"), alt((line_ending::<_, ContextError>, eof))),
+    )
+    .parse_next(&mut input)
+    .unwrap_or_default();
+    let _ = line_ending::<_, ContextError>.parse_next(&mut input);
+    let lines = lines.into_iter().map(std::str::from_utf8).collect::<Result<_, _>>()?;
+    Ok((lines, input))
+}
+
+fn payload(input: &mut &[u8], size: usize) -> Result<Vec<u8>, Error> {
+    let (taken, rest) = input.split_at_checked(size).ok_or(Error::Truncated)?;
+    *input = rest;
+    Ok(taken.to_vec())
 }
 
 struct Entry {
@@ -104,11 +121,7 @@ impl Em {
     ///
     /// Handles both `\r\n` (C wire format) and `\n` (legacy) line endings.
     pub(crate) fn parse(data: &[u8]) -> Result<Self, Error> {
-        let text = std::str::from_utf8(data)?;
-        let mut input = text;
-        let headers = header_lines(&mut input).unwrap_or_default();
-        let _ = line_ending::<_, ContextError>.parse_next(&mut input);
-        let mut rest = &data[text.len() - input.len()..];
+        let (headers, rest) = headers(data)?;
 
         let mut em = Self {
             mid: None,
@@ -155,17 +168,21 @@ impl Em {
         em.msg_type = msg_type.ok_or(Error::MissingType)?;
         em.date = date.ok_or(Error::MissingDate)?;
 
-        let mut take = |size: usize| {
-            let (taken, after) = rest.split_at(size.min(rest.len()));
-            rest = after;
-            taken.to_vec()
-        };
-        em.body = take(body_size);
-        em.files = entries
+        em.read_payloads(rest, body_size, entries)
+    }
+
+    fn read_payloads(
+        mut self,
+        mut input: &[u8],
+        body_size: usize,
+        entries: Vec<Entry>,
+    ) -> Result<Self, Error> {
+        self.body = payload(&mut input, body_size)?;
+        self.files = entries
             .into_iter()
-            .map(|entry| File { data: take(entry.size), name: entry.name })
-            .collect();
-        Ok(em)
+            .map(|entry| Ok(File { data: payload(&mut input, entry.size)?, name: entry.name }))
+            .collect::<Result<_, Error>>()?;
+        Ok(self)
     }
 
     /// Encode a B2 encapsulated message.
@@ -319,16 +336,16 @@ mod tests {
     }
 
     #[test]
-    fn a_short_body_is_what_arrived() {
+    fn a_short_body_is_rejected() {
         let data =
             b"MID: SHORT\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 10\r\n\r\nHello";
-        assert_eq!(Em::parse(data).unwrap().body, b"Hello");
+        assert_eq!(Em::parse(data), Err(Error::Truncated));
     }
 
     #[test]
-    fn no_separator_means_no_body() {
+    fn a_declared_body_without_a_separator_is_rejected() {
         let data = b"MID: NOSEP\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 10\r\n";
-        assert_eq!(Em::parse(data).unwrap().body, b"");
+        assert_eq!(Em::parse(data), Err(Error::Truncated));
     }
 
     #[test]
@@ -402,11 +419,10 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_is_empty() {
+    fn a_missing_file_is_rejected() {
         let data =
             b"MID: OFF\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 4\r\nFile: 3 f.bin\r\nFile: 2 g.bin\r\n\r\nbodyXY";
-        let em = Em::parse(data).unwrap();
-        assert_eq!(em.files, vec![file("f.bin", b"XY"), file("g.bin", b"")]);
+        assert_eq!(Em::parse(data), Err(Error::Truncated));
     }
 
     #[test]
