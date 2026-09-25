@@ -78,7 +78,7 @@ pub(crate) struct Session {
     /// Message IDs for the current group (set by caller after FetchGroup).
     article_ids: Vec<message::Id>,
     /// Lines collected during POST.
-    post_lines: Option<Vec<String>>,
+    post: Option<(station::Callsign, Vec<String>)>,
     /// Username from AUTHINFO USER (waiting for PASS).
     pending_user: Option<station::Callsign>,
 }
@@ -91,7 +91,7 @@ impl Session {
             current_group: None,
             current_article: None,
             article_ids: Vec::new(),
-            post_lines: None,
+            post: None,
             pending_user: None,
         }
     }
@@ -123,13 +123,12 @@ impl Session {
     /// Process one line of input from the client.
     pub(crate) fn process_line(&mut self, line: &str, now: Timestamp) -> Vec<Response> {
         // Handle POST data collection
-        if let Some(ref mut lines) = self.post_lines {
+        if let Some((operator, mut lines)) = self.post.take() {
             if line.trim() == "." {
-                let collected = std::mem::take(lines);
-                self.post_lines = None;
-                return self.finish_post(&collected);
+                return Self::finish_post(&operator, &lines);
             }
             lines.push(crate::mail::wire::unstuffed(line).to_owned());
+            self.post = Some((operator, lines));
             return Vec::new();
         }
 
@@ -275,10 +274,10 @@ impl Session {
     }
 
     fn handle_post(&mut self) -> Vec<Response> {
-        if !matches!(self.state, State::Authenticated { .. }) {
+        let State::Authenticated { operator } = &self.state else {
             return vec![Response::Reply("480 Authentication required".into())];
-        }
-        self.post_lines = Some(Vec::new());
+        };
+        self.post = Some((operator.clone(), Vec::new()));
         vec![Response::Reply("340 Send article to be posted".into())]
     }
 
@@ -314,7 +313,7 @@ impl Session {
         ]
     }
 
-    fn finish_post(&self, lines: &[String]) -> Vec<Response> {
+    fn finish_post(operator: &station::Callsign, lines: &[String]) -> Vec<Response> {
         // Parse headers and body
         let mut newsgroups = String::new();
         let mut subject = String::new();
@@ -340,12 +339,12 @@ impl Session {
         let category = super::groups::group_to_category(&newsgroups)
             .unwrap_or_else(|| message::Recipient::from(newsgroups.as_str()));
 
-        let from = match &self.state {
-            State::Authenticated { operator } => operator.as_str().into(),
-            _ => "ANONYMOUS".into(),
-        };
-
-        vec![Response::PostMessage { category, subject, body: body_lines.join("\n"), from }]
+        vec![Response::PostMessage {
+            category,
+            subject,
+            body: body_lines.join("\n"),
+            from: operator.as_str().into(),
+        }]
     }
 
     /// NEWNEWS wildmat date time — list article IDs newer than date/time.
