@@ -2,6 +2,13 @@
 
 use super::*;
 
+impl JacobsonKarels {
+    /// Current smoothed RTT.
+    pub fn srtt(&self) -> Duration {
+        Duration::from_micros(self.srtt_us)
+    }
+}
+
 fn baud(rate: u32) -> NonZeroU32 {
     NonZeroU32::new(rate).unwrap()
 }

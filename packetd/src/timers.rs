@@ -87,12 +87,6 @@ impl<T: Copy + Ord> Timers<T> {
         }
         fired
     }
-
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        debug_assert_eq!(self.by_deadline.len(), self.of.len());
-        self.by_deadline.len()
-    }
 }
 
 #[cfg(test)]

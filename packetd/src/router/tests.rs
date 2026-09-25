@@ -2,6 +2,13 @@
 
 use super::*;
 
+impl Router {
+    /// What is ready now, without waiting.
+    pub(crate) fn poll(&self) -> Picked<Tapped, Command, CircuitId> {
+        self.pick(Duration::ZERO)
+    }
+}
+
 fn test_mac(
     name: &str,
     max_info_len: u16,

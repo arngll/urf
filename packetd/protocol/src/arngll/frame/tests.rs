@@ -2,6 +2,22 @@
 
 use super::*;
 
+impl Mic {
+    /// The MIC `octets` are, when there are 4, 8, 12 or 16 of them.
+    pub(crate) fn from_octets(octets: &[u8]) -> Option<Self> {
+        let len = match octets.len() {
+            4 => MicLen::Octets4,
+            8 => MicLen::Octets8,
+            12 => MicLen::Octets12,
+            16 => MicLen::Octets16,
+            _ => return None,
+        };
+        let mut mic = Self::unsealed(len);
+        mic.octets[..octets.len()].copy_from_slice(octets);
+        Some(mic)
+    }
+}
+
 fn addr(s: &str) -> HamAddr {
     HamAddr::try_from_callsign(s).unwrap()
 }

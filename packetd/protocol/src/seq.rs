@@ -282,14 +282,6 @@ impl<M: Modulo, T> Unacknowledged<M, T> {
         self.vs = self.va;
         self.held.clear();
     }
-
-    /// Start counting from `seq`, for a test that wants the wrap.
-    #[cfg(test)]
-    pub(crate) fn skip_to(&mut self, seq: Seq<M>) {
-        debug_assert!(self.held.is_empty());
-        self.va = seq;
-        self.vs = seq;
-    }
 }
 
 /// The receive window: what arrived out of order, kept until the gap
@@ -399,20 +391,6 @@ impl<M: Modulo, T> ReceiveWindow<M, T> {
         self.head = (self.head + 1) % self.buf.len();
         self.read = self.read.next();
         Some(item)
-    }
-
-    /// How many slots are occupied.
-    #[cfg(test)]
-    pub(crate) fn occupancy(&self) -> usize {
-        self.held
-    }
-
-    /// The sequence numbers held, for a test to check against V(R).
-    #[cfg(test)]
-    pub(crate) fn kept(&self) -> impl Iterator<Item = Seq<M>> + '_ {
-        (0..self.buf.len())
-            .filter(|&k| self.buf[(self.head + k) % self.buf.len()].is_some())
-            .map(|k| self.read.advance(k as u8))
     }
 
     /// True if there is no room for another frame, which is what RNR

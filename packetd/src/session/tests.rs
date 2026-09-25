@@ -2,6 +2,41 @@
 
 use super::*;
 
+impl Session {
+    /// Take whatever the link has already said, without waiting.
+    pub(crate) fn try_recv(&mut self) -> Option<Received> {
+        self.up.try_recv().ok()
+    }
+
+    /// Ask the link to put `data` on the wire.
+    ///
+    /// Blocks while the link is not ready for it, which is the
+    /// backpressure a writer should feel.  Call it off the async
+    /// runtime.
+    pub(crate) fn send(&self, pid: Pid, data: Bytes) -> Result<(), Gone> {
+        self.down
+            .send(Request::Data { pid, data })
+            .map_err(|_| Gone)
+    }
+
+    /// Ask the link to come down.
+    pub(crate) fn disconnect(&self) -> Result<(), Gone> {
+        self.down.send(Request::Disconnect).map_err(|_| Gone)
+    }
+}
+
+impl Writer {
+    /// Ask the link to come down, unless it has all it can hold: false
+    /// then, and the asking is to be done again.  For a writer that
+    /// must never wait on a link.
+    pub(crate) fn try_disconnect(&self) -> bool {
+        !matches!(
+            self.0.try_send(Request::Disconnect),
+            Err(crossbeam_channel::TrySendError::Full(_))
+        )
+    }
+}
+
 /// A data message, as the link passes it up.
 fn data(info: &'static [u8]) -> Received {
     Received::Data {

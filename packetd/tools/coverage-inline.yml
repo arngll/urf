@@ -1,5 +1,5 @@
-# coverage-inline.yml — the ast-grep rule `coverage.sh --inline-tests`
-# applies: a module under #[cfg(test)], #[cfg(kani)] or
+# coverage-inline.yml — the ast-grep rules `coverage.sh --inline-tests`
+# applies.  This one: a module under #[cfg(test)], #[cfg(kani)] or
 # #[cfg(all(test, ...))], as tools/metrics-strip.yml reads them, with
 # its body inline.  cargo-llvm-cov measures such a body as the code
 # of the file around it; a module's tests belong in a file of their
@@ -66,3 +66,43 @@ rule:
     - all:
         - follows: {matches: path-attribute, stopBy: {not: {matches: decoration}}}
         - not: {follows: {matches: test-path-attribute, stopBy: {not: {matches: decoration}}}}
+---
+# Any other item under #[cfg(test)] in a file cargo-llvm-cov measures:
+# a helper, an impl block, a constant or an import.  It belongs in the
+# module's tests file, which as a child module may hold impl blocks and
+# see private items.
+id: test-item
+language: Rust
+ignores:
+  - '**/tests.rs'
+  - '**/*_tests.rs'
+  - '**/*-tests.rs'
+  - '**/tests/**'
+  - '**/examples/**'
+  - '**/benches/**'
+utils:
+  decoration:
+    any:
+      - kind: attribute_item
+      - kind: line_comment
+      - kind: block_comment
+rule:
+  any:
+    - kind: const_item
+    - kind: enum_item
+    - kind: extern_crate_declaration
+    - kind: foreign_mod_item
+    - kind: function_item
+    - kind: impl_item
+    - kind: macro_definition
+    - kind: macro_invocation
+    - kind: static_item
+    - kind: struct_item
+    - kind: trait_item
+    - kind: type_item
+    - kind: union_item
+    - kind: use_declaration
+  follows:
+    kind: attribute_item
+    regex: '^#\[cfg\(test\)\]$'
+    stopBy: {not: {matches: decoration}}

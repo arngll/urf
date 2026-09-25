@@ -23,6 +23,79 @@ use super::*;
 use crate::port;
 use crate::switch::LinkParams;
 
+impl LinkThread {
+    /// How much the session has handed us that the transmit window has
+    /// not taken yet.
+    pub(crate) fn held_for_transmit(&self) -> usize {
+        self.queued.held.len()
+    }
+
+    /// The port this link is associated with.
+    pub(crate) fn port_name(&self) -> &crate::port::Name {
+        &self.port_name
+    }
+
+    /// The (remote, local) key identifying this link.
+    pub(crate) fn key(&self) -> &LinkKey {
+        &self.key
+    }
+
+    /// What woke the link, if anything has, without waiting: the
+    /// simulation's wait, where the run loop blocks.
+    pub(crate) fn poll(&self) -> Option<Woke> {
+        match self.wait(Duration::ZERO) {
+            Woke::Timeout => None,
+            woke => Some(woke),
+        }
+    }
+
+    /// The link's modulus: 8, or 128 once it came up with SABME.
+    pub(crate) fn modulus(&self) -> Modulus {
+        self.ctx.modulus()
+    }
+
+    /// Process one event (non-blocking), at the time on the clock.
+    /// Returns `false` if the frame channel is disconnected.  Intended
+    /// for tests.
+    fn process_one(&mut self) -> bool {
+        self.timing.now = Instant::now();
+        match self.inbox.frames.try_recv() {
+            Ok(frame) => {
+                self.handle_frame(frame);
+                self.drain_to_session();
+                self.offer_held();
+                self.disconnect_if_sent();
+                true
+            }
+            Err(crossbeam_channel::TryRecvError::Empty) => true,
+            Err(crossbeam_channel::TryRecvError::Disconnected) => false,
+        }
+    }
+
+    /// Take everything the session has asked for.
+    ///
+    /// Test entry point for the `session_rx` arm of [`run`].
+    ///
+    /// [`run`]: LinkThread::run
+    pub(crate) fn process_requests(&mut self) {
+        let Some(rx) = self.session.as_ref().map(|a| a.requests().clone()) else {
+            return;
+        };
+        loop {
+            self.drain_to_session();
+            self.offer_held();
+            self.disconnect_if_sent();
+            if !self.queued.held.is_empty() || self.queued.disconnect_when_sent {
+                return;
+            }
+            match rx.try_recv() {
+                Ok(request) => self.handle_request(request),
+                Err(_) => return,
+            }
+        }
+    }
+}
+
 fn test_id(call: &str) -> station::Id {
     station::Id::try_from(call).unwrap()
 }
@@ -109,7 +182,7 @@ fn test_link_thread_speaking(
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
-    ports.insert(port::num(1), test_mac(port_tx));
+    ports.insert(port::Id::num(1), test_mac(port_tx));
     let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
     let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
     let frame_tx = FrameTx(frame_tx);
@@ -118,7 +191,7 @@ fn test_link_thread_speaking(
     let lt = LinkThread::build(
         switch::Born {
             key,
-            port: port::num(1),
+            port: port::Id::num(1),
             inbox: switch::Inbox {
                 frames: frame_rx,
                 attach: crossbeam_channel::never(),
@@ -176,7 +249,7 @@ fn link_thread_construction() {
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::bounded(16);
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
-    ports.insert(port::num(1), test_mac(port_tx));
+    ports.insert(port::Id::num(1), test_mac(port_tx));
     let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
     let (_frame_tx, frame_rx) = crossbeam_channel::bounded(16);
     let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
@@ -184,7 +257,7 @@ fn link_thread_construction() {
     let lt = LinkThread::build(
         switch::Born {
             key,
-            port: port::num(1),
+            port: port::Id::num(1),
             inbox: switch::Inbox {
                 frames: frame_rx,
                 attach: crossbeam_channel::never(),
@@ -1457,7 +1530,7 @@ fn a_netrom_frame_reaches_its_tap_while_text_waits_for_the_session() {
         (tapped.key, tapped.port, &tapped.data[..]),
         (
             (test_id("N7LEM"), test_id("NJ7P")),
-            port::num(1),
+            port::Id::num(1),
             &b"nodes"[..]
         )
     );
@@ -2001,7 +2074,7 @@ fn a_call_through_a_digipeater_is_addressed_through_it() {
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
-    ports.insert(port::num(1), test_mac(port_tx));
+    ports.insert(port::Id::num(1), test_mac(port_tx));
     let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
     let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
     let frame_tx = FrameTx(frame_tx);
@@ -2013,7 +2086,7 @@ fn a_call_through_a_digipeater_is_addressed_through_it() {
     let mut lt = LinkThread::build(
         switch::Born {
             key,
-            port: port::num(1),
+            port: port::Id::num(1),
             inbox: switch::Inbox {
                 frames: frame_rx,
                 attach: crossbeam_channel::never(),

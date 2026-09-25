@@ -35,7 +35,7 @@ use crate::switch::{self, Born, Command, LinkKey, Links, Management, Taps};
 use crate::{config, port};
 
 /// The one port each station has.
-const PORT: port::Id = port::num(1);
+const PORT: port::Id = port::Id::num(1);
 
 /// What a run draws from its seed besides each frame's fate, each
 /// its own channel of draws so that no decision moves another.

@@ -71,19 +71,6 @@ pub(crate) const LOCAL_NAME: &str = "LOCAL";
 /// check that it did not.
 pub(crate) const HIGHEST: u16 = u16::MAX - 1;
 
-/// The port numbered `n`, for a number known not to be zero.
-///
-/// A zero panics.  Where the compiler evaluates the call -- a const
-/// context -- that panic is a compile error; anywhere else it is the
-/// test failing at the call, which is the point either way.
-#[cfg(test)]
-pub(crate) const fn num(n: u16) -> Id {
-    match Id::new(n) {
-        Some(id) => id,
-        None => panic!("ports are numbered from one"),
-    }
-}
-
 impl std::fmt::Display for Id {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
@@ -265,107 +252,10 @@ impl Mac {
         })
     }
 
-    /// A Mac on modem `tw`, channel `2m`, at 1200 baud with a 600 s
-    /// kill timeout and v2.0 defaults, for tests; what a test varies
-    /// it sets with the `with_` methods.
-    #[cfg(test)]
-    pub(crate) fn for_tests(
-        name: &str,
-        local_id: station::Id,
-        tx: crossbeam_channel::Sender<Bytes>,
-    ) -> Self {
-        Self {
-            name: name.into(),
-            modem: "tw".into(),
-            channel: "2m".into(),
-            local_id,
-            hamaddrs: Vec::new(),
-            digipeat_ids: Vec::new(),
-            digipeat_to: None,
-            default_params: NegotiatedParams::v2_0_defaults(),
-            baud_rate: NonZeroU32::new(1200).unwrap(),
-            kill_timeout: Some(Duration::from_secs(600)),
-            frame_lifetime: None,
-            peer_versions: BTreeMap::new(),
-            tx,
-            dcd: std::sync::atomic::AtomicBool::new(false),
-            beacons: crate::beacon::Beacons::new(&PortArngll::default(), Instant::now()),
-            arngll: PortArngll::default(),
-            dama_slave: false,
-            security: None,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_hamaddrs(mut self, hamaddrs: Vec<HamAddr>) -> Self {
-        self.hamaddrs = hamaddrs;
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_frame_lifetime(mut self, lifetime: Duration) -> Self {
-        self.frame_lifetime = Some(lifetime);
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_digipeat(mut self, ids: Vec<station::Id>, to: Option<Id>) -> Self {
-        self.digipeat_ids = ids;
-        self.digipeat_to = to;
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_params(mut self, params: NegotiatedParams) -> Self {
-        self.default_params = params;
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_kill_timeout(mut self, kill_timeout: Option<Duration>) -> Self {
-        self.kill_timeout = kill_timeout;
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_peer_versions(
-        mut self,
-        peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
-    ) -> Self {
-        self.peer_versions = peer_versions;
-        self
-    }
-
-    /// The same Mac, doing ARNGLL as `arngll` says (for tests).
-    #[cfg(test)]
-    pub(crate) fn with_arngll(self, arngll: PortArngll) -> Self {
-        Self {
-            beacons: crate::beacon::Beacons::new(&arngll, Instant::now()),
-            arngll,
-            ..self
-        }
-    }
-
-    /// The same Mac, on a port that is a DAMA slave (for tests).
-    #[cfg(test)]
-    pub(crate) fn with_dama_slave(mut self) -> Self {
-        self.dama_slave = true;
-        self
-    }
-
     /// Whether the port is a DAMA slave: a master coordinates the
     /// channel and a link sends only when polled (ukza-aqi.23).
     pub(crate) fn dama_slave(&self) -> bool {
         self.dama_slave
-    }
-
-    /// The same Mac, secured as `security` says (for tests).
-    #[cfg(test)]
-    pub(crate) fn with_security(self, security: crate::security::Port) -> Self {
-        Self {
-            security: Some(security),
-            ..self
-        }
     }
 
     /// An ARNGLL frame this port sends: `payload` in the frame `info`

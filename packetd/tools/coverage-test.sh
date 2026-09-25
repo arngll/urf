@@ -10,16 +10,18 @@ cd "$(dirname "$0")/.." || exit 1
 inline_tests() {
   out=$(tools/coverage.sh --inline-tests "$1" 2>/dev/null)
   status=$?
-  printf '%s' "$out" | jq -ec --argjson status "$status" '{blocked, inline, measured, status: $status}' \
+  printf '%s' "$out" | jq -ec --argjson status "$status" '{blocked, inline, measured, items, status: $status}' \
     2>/dev/null || jq -nc --arg out "$out" '"coverage.sh --inline-tests printed \($out)"'
 }
 inline=$(inline_tests tools/testdata/coverage/inline.rs)
 outline=$(inline_tests tools/testdata/coverage/outline.rs)
 measured=$(inline_tests tools/testdata/coverage/measured.rs)
 harness=$(inline_tests tools/testdata/coverage/parity/tests.rs)
+items=$(inline_tests tools/testdata/coverage/items.rs)
 
 report=$(jq -nc -L tools --argjson inline "$inline" --argjson outline "$outline" \
-  --argjson measured "$measured" --argjson harness "$harness" '
+  --argjson measured "$measured" --argjson harness "$harness" \
+  --argjson items "$items" '
   include "coverage";
   def snap($total; $files): {lines: $total, files: $files};
   [
@@ -114,21 +116,30 @@ report=$(jq -nc -L tools --argjson inline "$inline" --argjson outline "$outline"
      want: {blocked: true, status: 2,
             inline: ["tools/testdata/coverage/inline.rs:6",
                      "tools/testdata/coverage/inline.rs:16"],
-            measured: []}},
+            measured: [], items: []}},
 
     {name: "an out-of-line test module and a cfg(not(test)) module are clean",
      got: $outline,
-     want: {blocked: false, status: 0, inline: [], measured: []}},
+     want: {blocked: false, status: 0, inline: [], measured: [], items: []}},
 
     {name: "a test module in a file llvm-cov measures blocks, named by file and line",
      got: $measured,
      want: {blocked: true, status: 2, inline: [],
             measured: ["tools/testdata/coverage/measured.rs:6",
-                       "tools/testdata/coverage/measured.rs:10"]}},
+                       "tools/testdata/coverage/measured.rs:10"],
+            items: []}},
 
-    {name: "a test file declares its own modules freely",
+    {name: "a test file declares its own modules and items freely",
      got: $harness,
-     want: {blocked: false, status: 0, inline: [], measured: []}}
+     want: {blocked: false, status: 0, inline: [], measured: [], items: []}},
+
+    {name: "a test item in a production file blocks, named by file and line",
+     got: $items,
+     want: {blocked: true, status: 2, inline: [], measured: [],
+            items: ["tools/testdata/coverage/items.rs:11",
+                    "tools/testdata/coverage/items.rs:18",
+                    "tools/testdata/coverage/items.rs:25",
+                    "tools/testdata/coverage/items.rs:28"]}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,

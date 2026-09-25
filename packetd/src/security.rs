@@ -160,15 +160,6 @@ impl Port {
         nonce
     }
 
-    /// How many asks stand.
-    #[cfg(test)]
-    fn outstanding(&self) -> usize {
-        self.asked
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .len()
-    }
-
     /// Whether `payload` is a beacon echoing the nonce this station
     /// asked `peer` with, which says where the peer's counter is now.
     /// The nonce is spent, so the same beacon again is a replay.

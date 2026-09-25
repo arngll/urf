@@ -167,12 +167,6 @@ impl JacobsonKarels {
         let rto_us = self.srtt_us + g.max(self.rttvar_us * 4);
         Duration::from_micros(rto_us.min(self.max_rto_us))
     }
-
-    /// Current smoothed RTT.
-    #[cfg(test)]
-    pub fn srtt(&self) -> Duration {
-        Duration::from_micros(self.srtt_us)
-    }
 }
 
 #[cfg(test)]

@@ -487,19 +487,6 @@ struct Shared {
 }
 
 impl Handle {
-    /// Create a new switch handle with the default link limit.
-    ///
-    /// Builds the identity-to-port map from all ports' local IDs and
-    /// digipeat aliases.
-    #[cfg(test)]
-    pub(crate) fn new(
-        ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
-        node: station::Id,
-        mgmt: Sender<Command>,
-    ) -> Self {
-        Self::with_max_links(ports, node, mgmt, DEFAULT_MAX_LINKS)
-    }
-
     /// Create a new switch handle with an explicit link limit.
     pub(crate) fn with_max_links(
         ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
@@ -614,17 +601,6 @@ impl Handle {
         table.get(key).map(|entry| entry.tx.clone())
     }
 
-    /// Insert a link entry into the routing table.
-    #[cfg(test)]
-    pub(crate) fn insert_link(&self, key: LinkKey, entry: LinkEntry) {
-        let mut table = self
-            .shared
-            .links
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.insert(key, entry);
-    }
-
     /// Atomically look up or insert a link entry, respecting the link limit.
     ///
     /// Holds a single write lock across lookup, capacity check, and insert
@@ -643,17 +619,6 @@ impl Handle {
         }
         table.insert(key, entry);
         InsertOutcome::Inserted
-    }
-
-    #[cfg(test)]
-    /// Remove a link entry from the routing table.
-    pub(crate) fn remove_link(&self, key: &LinkKey) {
-        let mut table = self
-            .shared
-            .links
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.remove(key);
     }
 
     /// A DAMA master polled `key` on `port`: the port's other links
@@ -819,23 +784,6 @@ impl Handle {
             .ports
             .contains_key(&port)
             .then_some(Identity { id, port })
-    }
-
-    /// Number of active links in the routing table.
-    #[cfg(test)]
-    pub(crate) fn link_count(&self) -> usize {
-        let table = self
-            .shared
-            .links
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.len()
-    }
-
-    /// Returns `true` if the link table is empty.
-    #[cfg(test)]
-    pub(crate) fn has_no_links(&self) -> bool {
-        self.link_count() == 0
     }
 
     // -- Frame routing ---------------------------------------------------

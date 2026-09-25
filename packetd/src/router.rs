@@ -489,12 +489,6 @@ impl Router {
         served::pick(&self.tap, &self.commands, &requests, timeout)
     }
 
-    /// What is ready now, without waiting.
-    #[cfg(test)]
-    pub(crate) fn poll(&self) -> Picked<Tapped, Command, CircuitId> {
-        self.pick(Duration::ZERO)
-    }
-
     /// The next time the router has something to do unwoken: a timer,
     /// or a probe.
     pub(crate) fn deadline(&self) -> Option<Instant> {

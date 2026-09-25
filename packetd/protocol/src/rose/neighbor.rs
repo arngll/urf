@@ -101,12 +101,6 @@ impl Neighbor {
         self.waiting.len()
     }
 
-    /// Whether the link has been restarted and takes packets.
-    #[cfg(test)]
-    pub(crate) fn is_restarted(&self) -> bool {
-        self.restarted
-    }
-
     /// The link came up, or is used for the first time: ask for a
     /// restart unless one is already asked for.
     pub fn restart(&mut self) -> Effects {

@@ -2,6 +2,26 @@
 
 use super::*;
 
+impl Chunk {
+    /// The number of significant (non-NUL) characters in this chunk.
+    pub const fn len(self) -> usize {
+        if self.0[0].is_nul() {
+            0
+        } else if self.0[1].is_nul() {
+            1
+        } else if self.0[2].is_nul() {
+            2
+        } else {
+            3
+        }
+    }
+
+    /// True if all three characters are NUL.
+    pub const fn is_empty(self) -> bool {
+        self.0[0].is_nul()
+    }
+}
+
 // --- HamChar: character set mapping ---
 
 #[test]

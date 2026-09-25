@@ -7,7 +7,7 @@ use protocol::station;
 fn via() -> Via<port::Id> {
     Via {
         id: station::Id::try_from("N7LEM").unwrap(),
-        port: port::num(1),
+        port: port::Id::num(1),
     }
 }
 

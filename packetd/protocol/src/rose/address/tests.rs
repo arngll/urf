@@ -2,6 +2,11 @@
 
 use super::*;
 
+impl RoseAddress {
+    /// The null address (all zeros).
+    pub const NULL: Self = Self([0; 5]);
+}
+
 #[test]
 fn parse_10_digits() {
     let addr = RoseAddress::parse_str("2080931214").unwrap();

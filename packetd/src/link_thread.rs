@@ -293,25 +293,6 @@ impl LinkThread {
         );
         self.handle_event(Event::ConnectRequest);
     }
-
-    /// How much the session has handed us that the transmit window has
-    /// not taken yet.
-    #[cfg(test)]
-    pub(crate) fn held_for_transmit(&self) -> usize {
-        self.queued.held.len()
-    }
-
-    /// The port this link is associated with.
-    #[cfg(test)]
-    pub(crate) fn port_name(&self) -> &crate::port::Name {
-        &self.port_name
-    }
-
-    /// The (remote, local) key identifying this link.
-    #[cfg(test)]
-    pub(crate) fn key(&self) -> &LinkKey {
-        &self.key
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -384,22 +365,6 @@ impl LinkThread {
             recv(rose_rx) -> result => Woke::Owner(Owner::Rose, result),
             default(patience) => Woke::Timeout,
         }
-    }
-
-    /// What woke the link, if anything has, without waiting: the
-    /// simulation's wait, where the run loop blocks.
-    #[cfg(test)]
-    pub(crate) fn poll(&self) -> Option<Woke> {
-        match self.wait(Duration::ZERO) {
-            Woke::Timeout => None,
-            woke => Some(woke),
-        }
-    }
-
-    /// The link's modulus: 8, or 128 once it came up with SABME.
-    #[cfg(test)]
-    pub(crate) fn modulus(&self) -> Modulus {
-        self.ctx.modulus()
     }
 
     /// One wake's work, done at `now`: `Timeout` when a deadline came
@@ -512,25 +477,6 @@ impl LinkThread {
     fn finished(&self) -> bool {
         self.session.is_none() && matches!(self.link, Link::Disconnected(_))
     }
-
-    /// Process one event (non-blocking), at the time on the clock.
-    /// Returns `false` if the frame channel is disconnected.  Intended
-    /// for tests.
-    #[cfg(test)]
-    fn process_one(&mut self) -> bool {
-        self.timing.now = Instant::now();
-        match self.inbox.frames.try_recv() {
-            Ok(frame) => {
-                self.handle_frame(frame);
-                self.drain_to_session();
-                self.offer_held();
-                self.disconnect_if_sent();
-                true
-            }
-            Err(crossbeam_channel::TryRecvError::Empty) => true,
-            Err(crossbeam_channel::TryRecvError::Disconnected) => false,
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -599,30 +545,6 @@ impl LinkThread {
 
         self.link = new_link;
         self.process_effects(effects);
-    }
-
-    /// Take everything the session has asked for.
-    ///
-    /// Test entry point for the `session_rx` arm of [`run`].
-    ///
-    /// [`run`]: LinkThread::run
-    #[cfg(test)]
-    pub(crate) fn process_requests(&mut self) {
-        let Some(rx) = self.session.as_ref().map(|a| a.requests().clone()) else {
-            return;
-        };
-        loop {
-            self.drain_to_session();
-            self.offer_held();
-            self.disconnect_if_sent();
-            if !self.queued.held.is_empty() || self.queued.disconnect_when_sent {
-                return;
-            }
-            match rx.try_recv() {
-                Ok(request) => self.handle_request(request),
-                Err(_) => return,
-            }
-        }
     }
 
     /// Do what the session asked.

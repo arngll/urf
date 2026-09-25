@@ -17,12 +17,13 @@
 # baseline, one file per line, in a commit of its own.
 #
 # `--inline-tests [path ...]` names, as file:line, each #[cfg(test)]
-# module with an inline body, and each whose file of its own
-# cargo-llvm-cov measures (tools/coverage-inline.yml; default the
-# workspace, less tools/testdata), and blocks when there is one.
-# cargo-llvm-cov leaves tests.rs, *_tests.rs and tests/ out, so a test
-# module in a file so named is not measured; an inline one is measured
-# as the code around it, and one in any other file as production code.
+# module with an inline body (inline), each whose file of its own
+# cargo-llvm-cov measures (measured), and each other #[cfg(test)] item
+# in a file it measures (items), by tools/coverage-inline.yml (default
+# the workspace, less tools/testdata), and blocks when there is one.
+# cargo-llvm-cov leaves tests.rs, *_tests.rs and tests/ out, so test
+# code in a file so named is not measured; anywhere else it is
+# measured as production code.
 cd "$(dirname "$0")/.." || exit 1
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
@@ -54,8 +55,9 @@ case $1 in
            | def named($rule):
                map(select(.ruleId == $rule) | "\(.file):\(.range.start.line + 1)");
              {inline: named("inline-test-module"),
-              measured: named("measured-test-module")}
-           | {blocked: (.inline + .measured | length > 0)} + . end
+              measured: named("measured-test-module"),
+              items: named("test-item")}
+           | {blocked: (.inline + .measured + .items | length > 0)} + . end
       | ., if .blocked then "" | halt_error(2) else empty end' "$found"
     exit ;;
 esac

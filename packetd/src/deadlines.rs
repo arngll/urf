@@ -52,18 +52,6 @@ impl Deadlines {
         self.0[Self::slot(id)]
     }
 
-    /// Whether any timer runs.
-    #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.iter().all(Option::is_none)
-    }
-
-    /// How many timers run.
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.0.iter().flatten().count()
-    }
-
     /// The earliest deadline of a timer that runs and is not `held`.
     pub(crate) fn next_but(&self, held: &[TimerId]) -> Option<Instant> {
         TIMERS

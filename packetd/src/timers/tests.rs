@@ -2,6 +2,13 @@
 
 use super::*;
 
+impl<T: Copy + Ord> Timers<T> {
+    fn len(&self) -> usize {
+        debug_assert_eq!(self.by_deadline.len(), self.of.len());
+        self.by_deadline.len()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Timer {
     T1(u8),

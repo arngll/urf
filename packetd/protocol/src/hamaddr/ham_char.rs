@@ -93,28 +93,6 @@ pub(crate) struct Chunk(pub(crate) [HamChar; 3]);
 #[error("invalid ARNCE chunk value")]
 pub(crate) struct InvalidChunk;
 
-impl Chunk {
-    /// The number of significant (non-NUL) characters in this chunk.
-    #[cfg(test)]
-    pub const fn len(self) -> usize {
-        if self.0[0].is_nul() {
-            0
-        } else if self.0[1].is_nul() {
-            1
-        } else if self.0[2].is_nul() {
-            2
-        } else {
-            3
-        }
-    }
-
-    /// True if all three characters are NUL.
-    #[cfg(test)]
-    pub const fn is_empty(self) -> bool {
-        self.0[0].is_nul()
-    }
-}
-
 impl From<Chunk> for u16 {
     fn from(c: Chunk) -> Self {
         u16::from(c.0[0].index()) * BASE_SQUARED

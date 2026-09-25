@@ -231,12 +231,6 @@ impl Calls {
     pub(crate) fn waiting(&self) -> usize {
         self.0.len()
     }
-
-    /// The next call, if one is waiting.
-    #[cfg(test)]
-    pub(crate) fn try_take(&self) -> Option<Incoming> {
-        self.0.try_recv().ok()
-    }
 }
 
 /// An address a listener answers, or a circuit's end.
@@ -387,16 +381,6 @@ impl Listeners {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         table.remove(&id).is_some()
-    }
-
-    /// How many listeners are registered.
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        let table = self
-            .registered
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.len()
     }
 
     /// Whether anyone would answer an AX.25 call to `dialled` on

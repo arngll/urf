@@ -11,6 +11,55 @@ use protocol::ax25::Modulus;
 use protocol::hamaddr::HamAddr;
 use std::time::Duration;
 
+impl Handle {
+    /// Create a new switch handle with the default link limit.
+    ///
+    /// Builds the identity-to-port map from all ports' local IDs and
+    /// digipeat aliases.
+    pub(crate) fn new(
+        ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
+        node: station::Id,
+        mgmt: Sender<Command>,
+    ) -> Self {
+        Self::with_max_links(ports, node, mgmt, DEFAULT_MAX_LINKS)
+    }
+
+    /// Insert a link entry into the routing table.
+    pub(crate) fn insert_link(&self, key: LinkKey, entry: LinkEntry) {
+        let mut table = self
+            .shared
+            .links
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.insert(key, entry);
+    }
+
+    /// Remove a link entry from the routing table.
+    pub(crate) fn remove_link(&self, key: &LinkKey) {
+        let mut table = self
+            .shared
+            .links
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.remove(key);
+    }
+
+    /// Number of active links in the routing table.
+    pub(crate) fn link_count(&self) -> usize {
+        let table = self
+            .shared
+            .links
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.len()
+    }
+
+    /// Returns `true` if the link table is empty.
+    pub(crate) fn has_no_links(&self) -> bool {
+        self.link_count() == 0
+    }
+}
+
 /// Shutdown joins each link thread as its LinkDown arrives and
 /// gives up on the rest at the timeout, so a stuck thread cannot
 /// hold the daemon.
@@ -114,8 +163,8 @@ fn test_id(call: &str) -> station::Id {
     station::Id::try_from(call).unwrap()
 }
 
-const VHF: port::Id = port::num(1);
-const UHF: port::Id = port::num(2);
+const VHF: port::Id = port::Id::num(1);
+const UHF: port::Id = port::Id::num(2);
 
 /// Build a Mac for test use with a port name and its transmit channel.
 fn test_mac(name: &str, tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
@@ -139,7 +188,7 @@ fn test_handle(
     let mut ports = BTreeMap::new();
     let mut port_rxs = BTreeMap::new();
     for (i, &name) in port_names.iter().enumerate() {
-        let id = port::num(i as u16 + 1);
+        let id = port::Id::num(i as u16 + 1);
         let (tx, rx) = crossbeam_channel::unbounded();
         ports.insert(id, test_mac(name, tx));
         port_rxs.insert(id, rx);
@@ -825,7 +874,7 @@ fn a_port_that_repeats_to_another_sends_the_frame_out_that_one() {
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let (vhf_tx, vhf_rx) = crossbeam_channel::unbounded();
     let (uhf_tx, uhf_rx) = crossbeam_channel::unbounded();
-    let uhf = port::num(2);
+    let uhf = port::Id::num(2);
     let mut ports = BTreeMap::new();
     ports.insert(
         VHF,
@@ -1281,8 +1330,8 @@ fn calling_a_station_we_are_already_linked_to_rides_the_link_there_is() {
 #[test]
 fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port_that_heard_it() {
     let (handle, mgmt_rx, port_rxs) = test_handle(&["NJ7P", "NJ7P"]);
-    let one = port::num(1);
-    let two = port::num(2);
+    let one = port::Id::num(1);
+    let two = port::Id::num(2);
     // Either port is an identity for the callsign when named; unnamed,
     // one of them is.
     assert_eq!(
@@ -1369,7 +1418,7 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
 #[test]
 fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
     let (handle, mgmt_rx, port_rxs) = test_handle(&["NJ7P"]);
-    assert_eq!(handle.operator(test_id("KZ2X"), port::num(2)), None);
+    assert_eq!(handle.operator(test_id("KZ2X"), port::Id::num(2)), None);
     let from = handle
         .operator(test_id("KZ2X"), VHF)
         .expect("an operator on a port there is");
@@ -1431,7 +1480,7 @@ fn an_identity_is_an_address_on_the_port_that_answers_to_it() {
         "an address of nobody's"
     );
     assert_eq!(
-        handle.identity(test_id("NJ7P"), Some(port::num(2))),
+        handle.identity(test_id("NJ7P"), Some(port::Id::num(2))),
         None,
         "our address, but not that port's"
     );

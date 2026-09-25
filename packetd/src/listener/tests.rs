@@ -3,6 +3,24 @@
 use super::*;
 use crate::session;
 
+impl Calls {
+    /// The next call, if one is waiting.
+    pub(crate) fn try_take(&self) -> Option<Incoming> {
+        self.0.try_recv().ok()
+    }
+}
+
+impl Listeners {
+    /// How many listeners are registered.
+    pub(crate) fn len(&self) -> usize {
+        let table = self
+            .registered
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.len()
+    }
+}
+
 fn id(call: &str) -> station::Id {
     station::Id::try_from(call).unwrap()
 }
@@ -43,8 +61,8 @@ fn nobody_answers_a_call_to_a_callsign_no_one_registered() {
         Ports::Every,
         backlog(4),
     );
-    assert!(!listeners.answers(id("W1AW"), port::num(1)));
-    assert!(listeners.offer(call_to("W1AW", port::num(1))).is_err());
+    assert!(!listeners.answers(id("W1AW"), port::Id::num(1)));
+    assert!(listeners.offer(call_to("W1AW", port::Id::num(1))).is_err());
 }
 
 #[test]
@@ -56,8 +74,8 @@ fn a_listener_answers_the_callsign_it_registered() {
         Ports::Every,
         backlog(4),
     );
-    assert!(listeners.answers(id("NJ7P"), port::num(1)));
-    assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
+    assert!(listeners.answers(id("NJ7P"), port::Id::num(1)));
+    assert!(listeners.offer(call_to("NJ7P", port::Id::num(1))).is_ok());
     assert_eq!(calls.try_take().map(|c| key_of(&c).1), Some(id("NJ7P")));
 }
 
@@ -74,7 +92,7 @@ fn calls_waiting_are_counted_even_while_an_accept_waits_for_one() {
     let mut pending = std::pin::pin!(calls.take());
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     assert!(pending.as_mut().poll(&mut cx).is_pending());
-    assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
+    assert!(listeners.offer(call_to("NJ7P", port::Id::num(1))).is_ok());
     assert_eq!(
         calls.waiting(),
         1,
@@ -87,7 +105,7 @@ fn calls_waiting_are_counted_even_while_an_accept_waits_for_one() {
 fn circuit_to(dialled: &str, by_inp3: bool) -> Incoming {
     let (_attachment, session) = session::attach();
     Incoming::Circuit {
-        port: port::num(1),
+        port: port::Id::num(1),
         node: id("N7LEM"),
         user: id("N7LEM-5"),
         dialled: id(dialled),
@@ -151,8 +169,8 @@ fn a_circuit_goes_to_the_listener_of_its_routes_kind_first_and_the_other_kind_se
 fn a_wildcard_listener_answers_whatever_is_dialled() {
     let listeners = Listeners::new();
     let (_id, calls) = listeners.register(Kind::Ax25, Address::Any, Ports::Every, backlog(4));
-    assert!(listeners.answers(id("W1AW"), port::num(4)));
-    assert!(listeners.offer(call_to("W1AW", port::num(4))).is_ok());
+    assert!(listeners.answers(id("W1AW"), port::Id::num(4)));
+    assert!(listeners.offer(call_to("W1AW", port::Id::num(4))).is_ok());
     assert_eq!(calls.try_take().map(|c| key_of(&c).1), Some(id("W1AW")));
 }
 
@@ -162,11 +180,11 @@ fn a_listener_bound_to_a_port_ignores_the_others() {
     listeners.register(
         Kind::Ax25,
         Address::Station(id("NJ7P")),
-        Ports::named([port::num(2)]),
+        Ports::named([port::Id::num(2)]),
         backlog(4),
     );
-    assert!(listeners.answers(id("NJ7P"), port::num(2)));
-    assert!(!listeners.answers(id("NJ7P"), port::num(1)));
+    assert!(listeners.answers(id("NJ7P"), port::Id::num(2)));
+    assert!(!listeners.answers(id("NJ7P"), port::Id::num(1)));
 }
 
 #[test]
@@ -179,14 +197,14 @@ fn a_listener_that_names_the_address_is_offered_the_call_before_one_that_answers
         Ports::Every,
         backlog(4),
     );
-    assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
+    assert!(listeners.offer(call_to("NJ7P", port::Id::num(1))).is_ok());
     assert_eq!(own.try_take().map(|c| key_of(&c).1), Some(id("NJ7P")));
     assert!(
         any.try_take().is_none(),
         "the wildcard registered first does not shadow it"
     );
     // What nobody names goes to the wildcard.
-    assert!(listeners.offer(call_to("W1AW", port::num(1))).is_ok());
+    assert!(listeners.offer(call_to("W1AW", port::Id::num(1))).is_ok());
     assert_eq!(any.try_take().map(|c| key_of(&c).1), Some(id("W1AW")));
 }
 
@@ -202,24 +220,27 @@ fn a_listener_that_names_the_port_is_offered_the_call_before_one_on_every_port()
     let (_only, only) = listeners.register(
         Kind::Ax25,
         Address::Station(id("NJ7P")),
-        Ports::named([port::num(2)]),
+        Ports::named([port::Id::num(2)]),
         backlog(4),
     );
-    assert!(listeners.offer(call_to("NJ7P", port::num(2))).is_ok());
-    assert_eq!(only.try_take().map(|c| port_of(&c)), Some(port::num(2)));
+    assert!(listeners.offer(call_to("NJ7P", port::Id::num(2))).is_ok());
+    assert_eq!(only.try_take().map(|c| port_of(&c)), Some(port::Id::num(2)));
     assert!(every.try_take().is_none());
-    assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
-    assert_eq!(every.try_take().map(|c| port_of(&c)), Some(port::num(1)));
+    assert!(listeners.offer(call_to("NJ7P", port::Id::num(1))).is_ok());
+    assert_eq!(
+        every.try_take().map(|c| port_of(&c)),
+        Some(port::Id::num(1))
+    );
 }
 
 #[test]
 fn no_ports_named_is_every_port() {
     assert_eq!(Ports::named([]), Ports::Every);
     assert_eq!(
-        Ports::named([port::num(2), port::num(1)])
+        Ports::named([port::Id::num(2), port::Id::num(1)])
             .iter()
             .collect::<Vec<_>>(),
-        vec![port::num(1), port::num(2)]
+        vec![port::Id::num(1), port::Id::num(2)]
     );
 }
 
@@ -232,9 +253,9 @@ fn a_full_backlog_refuses_rather_than_queueing_without_bound() {
         Ports::Every,
         backlog(1),
     );
-    assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
+    assert!(listeners.offer(call_to("NJ7P", port::Id::num(1))).is_ok());
     // The one slot is taken and nobody has accepted it yet.
-    assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_err());
+    assert!(listeners.offer(call_to("NJ7P", port::Id::num(1))).is_err());
 }
 
 #[test]
@@ -246,9 +267,9 @@ fn a_removed_listener_stops_answering() {
         Ports::Every,
         backlog(4),
     );
-    assert!(listeners.answers(id("NJ7P"), port::num(1)));
+    assert!(listeners.answers(id("NJ7P"), port::Id::num(1)));
     assert!(listeners.remove(listener));
-    assert!(!listeners.answers(id("NJ7P"), port::num(1)));
+    assert!(!listeners.answers(id("NJ7P"), port::Id::num(1)));
     assert_eq!(listeners.len(), 0);
     // Removing it twice is not an error the caller can act on.
     assert!(!listeners.remove(listener));

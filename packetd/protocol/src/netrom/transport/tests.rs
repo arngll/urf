@@ -4,6 +4,26 @@
 
 use super::*;
 
+impl Circuit {
+    fn is_connected(&self) -> bool {
+        matches!(self.state, State::Connected { .. })
+    }
+
+    fn window(&self) -> Window {
+        self.window
+    }
+
+    /// The far end said stop.
+    fn peer_choked(&self) -> bool {
+        self.peer_choked
+    }
+
+    /// We said stop.
+    fn choked(&self) -> bool {
+        self.choked
+    }
+}
+
 fn id(s: &str) -> station::Id {
     station::Id::try_from(s).unwrap()
 }

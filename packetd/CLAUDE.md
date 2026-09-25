@@ -217,9 +217,10 @@ A test is a specification.  Write the answer down.
   so the coverage gate measures the code and not the tests beside it.
   A test-only module that is not a test module (a harness, a
   simulation, shared strategies) is named the same way or sits under
-  a `tests/` directory.  `tools/coverage.sh --inline-tests` blocks an
-  inline one and one in a file of any other name, and
-  `verify-build.sh` runs it.
+  a `tests/` directory, and a test helper, impl block or constant goes
+  in the module's tests file, which as a child module may hold impl
+  blocks and see private items.  `tools/coverage.sh --inline-tests`
+  blocks test code anywhere else, and `verify-build.sh` runs it.
 
 ### Quality gates
 
@@ -306,8 +307,9 @@ and per-file line, function and region coverage, least covered first.
 `--check` holds a whole-workspace run to `tools/coverage-baseline.json`;
 `verify-build.sh` runs its tests under `cargo llvm-cov` once and
 applies the same check.  `--inline-tests` names, as file:line, each
-`#[cfg(test)]` module with an inline body, and each in a file
-cargo-llvm-cov measures (`tools/coverage-inline.yml`).
+`#[cfg(test)]` module with an inline body, each in a file
+cargo-llvm-cov measures, and each other `#[cfg(test)]` item in a file
+it measures (`tools/coverage-inline.yml`).
 
 `metrics.sh` and `coverage.sh --check` are the metrics and coverage
 gates in the table above.  `verify-build.sh` runs both, and their

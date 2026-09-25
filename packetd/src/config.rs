@@ -353,48 +353,6 @@ pub(crate) struct ArngllSecurity {
     pub(crate) send_key: Option<(u8, protocol::arngll::security::Key)>,
 }
 
-#[cfg(test)]
-impl ArngllSecurity {
-    /// Security with its counter in `counter_file`, an 8-octet MIC and
-    /// no keys (for tests).
-    pub(crate) fn keyless(counter_file: std::path::PathBuf) -> Self {
-        Self {
-            mic: protocol::arngll::MicLen::Octets8,
-            counter_file,
-            pair_keys: std::collections::HashMap::new(),
-            index_keys: BTreeMap::new(),
-            send_key: None,
-        }
-    }
-
-    /// The same, with MICs of `mic` octets (for tests).
-    pub(crate) fn with_mic(mut self, mic: protocol::arngll::MicLen) -> Self {
-        self.mic = mic;
-        self
-    }
-
-    /// The same, sharing `key` with `peer` (for tests).
-    pub(crate) fn sharing(mut self, peer: &str, key: protocol::arngll::security::Key) -> Self {
-        self.pair_keys
-            .insert(HamAddr::try_from_callsign(peer).unwrap(), key);
-        self
-    }
-
-    /// The same, holding `key` as index `index` (for tests).
-    pub(crate) fn indexing(mut self, index: u8, key: protocol::arngll::security::Key) -> Self {
-        self.index_keys.insert(index, key);
-        self
-    }
-
-    /// The same, holding `key` as index `index` and sealing with it
-    /// what has no pair key (for tests).
-    pub(crate) fn sending_by(self, index: u8, key: protocol::arngll::security::Key) -> Self {
-        let mut security = self.indexing(index, key.clone());
-        security.send_key = Some((index, key));
-        security
-    }
-}
-
 /// A port's NET/ROM policy: the `netrom` block in a port block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PortNetrom {

@@ -19,15 +19,15 @@ fn forgetting_one_sender_never_loses_another() {
             from: HamAddr::try_from_callsign("N7LEM").expect("a callsign"),
         };
         let awaited = loom::sync::Arc::new(Awaited::default());
-        let gave_up = awaited.expect(port::num(1), ack);
+        let gave_up = awaited.expect(port::Id::num(1), ack);
         drop(gave_up);
         let forgetting = {
             let awaited = loom::sync::Arc::clone(&awaited);
-            loom::thread::spawn(move || awaited.forget(port::num(1), ack))
+            loom::thread::spawn(move || awaited.forget(port::Id::num(1), ack))
         };
-        let mut waiting = awaited.expect(port::num(1), ack);
+        let mut waiting = awaited.expect(port::Id::num(1), ack);
         forgetting.join().expect("the forgetting thread");
-        assert!(awaited.heard(port::num(1), ack));
+        assert!(awaited.heard(port::Id::num(1), ack));
         assert_eq!(waiting.try_recv(), Ok(()));
     });
 }

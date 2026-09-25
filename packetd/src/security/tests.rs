@@ -9,6 +9,16 @@ use protocol::arngll::{FrameType, KeyId, MicLen};
 
 use super::*;
 
+impl Port {
+    /// How many asks stand.
+    fn outstanding(&self) -> usize {
+        self.asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+}
+
 fn addr(call: &str) -> HamAddr {
     HamAddr::try_from_callsign(call).unwrap()
 }

@@ -823,12 +823,6 @@ impl Connected {
         }
     }
 
-    /// Drain all frames from the transmit window for transmission.
-    #[cfg(test)]
-    pub(crate) fn take_frames(&mut self) -> Vec<Frame> {
-        self.windows.tx.take_frames()
-    }
-
     /// Operational modulus.
     pub(crate) fn modulus(&self) -> Modulus {
         self.windows.rx.vr().modulus()
@@ -927,12 +921,6 @@ impl Connected {
         std::iter::from_fn(|| self.windows.rx.take_next())
             .map(|(pid, data)| Indication::Data { pid, data })
             .collect()
-    }
-
-    /// Whether SREJ mode is enabled for this link.
-    #[cfg(test)]
-    pub(crate) fn srej_enabled(&self) -> bool {
-        self.reject_mode == RejectMode::Srej
     }
 
     /// Advance V(A) to `nr` and drain acknowledged frames.

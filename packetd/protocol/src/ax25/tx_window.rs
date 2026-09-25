@@ -271,24 +271,6 @@ impl TransmitWindow {
             })
     }
 
-    /// N(S) for the pending frame at the given index from V(A).
-    #[cfg(test)]
-    pub(crate) fn pending_ns(&self, index: usize) -> Seq {
-        self.unacked.va().advance(index as u8)
-    }
-
-    /// Read the pending data at the given index from V(A).
-    #[cfg(test)]
-    pub(crate) fn pending_data(&self, index: usize) -> Option<&Bytes> {
-        self.unacked.held().nth(index).map(|(_, (_, data))| data)
-    }
-
-    /// Window capacity.
-    #[cfg(test)]
-    pub(crate) fn capacity(&self) -> usize {
-        usize::from(self.unacked.at_once().get())
-    }
-
     // ---------------------------------------------------------------
     // Output queue (outbox) with S-frame suppression
     // ---------------------------------------------------------------
@@ -381,16 +363,6 @@ impl TransmitWindow {
     }
 
     // -- Test helpers --
-
-    #[cfg(test)]
-    fn rr_count(&self) -> usize {
-        self.outbox.iter().filter(|f| is_rr(f)).count()
-    }
-
-    #[cfg(test)]
-    fn outbox_len(&self) -> usize {
-        self.outbox.len()
-    }
 
     /// Frames waiting to go out.
     pub(crate) fn holding(&self) -> bool {

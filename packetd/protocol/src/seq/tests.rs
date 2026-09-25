@@ -2,6 +2,29 @@
 
 use super::*;
 
+impl<M: Modulo, T> Unacknowledged<M, T> {
+    /// Start counting from `seq`, for a test that wants the wrap.
+    pub(crate) fn skip_to(&mut self, seq: Seq<M>) {
+        debug_assert!(self.held.is_empty());
+        self.va = seq;
+        self.vs = seq;
+    }
+}
+
+impl<M: Modulo, T> ReceiveWindow<M, T> {
+    /// How many slots are occupied.
+    pub(crate) fn occupancy(&self) -> usize {
+        self.held
+    }
+
+    /// The sequence numbers held, for a test to check against V(R).
+    pub(crate) fn kept(&self) -> impl Iterator<Item = Seq<M>> + '_ {
+        (0..self.buf.len())
+            .filter(|&k| self.buf[(self.head + k) % self.buf.len()].is_some())
+            .map(|k| self.read.advance(k as u8))
+    }
+}
+
 fn seq8(value: u8) -> Seq<Mod8> {
     Seq::at(value).unwrap()
 }

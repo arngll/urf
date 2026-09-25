@@ -5,6 +5,31 @@ use crate::ax25::frame::*;
 use crate::station;
 use proptest::prelude::*;
 
+impl TransmitWindow {
+    /// N(S) for the pending frame at the given index from V(A).
+    pub(crate) fn pending_ns(&self, index: usize) -> Seq {
+        self.unacked.va().advance(index as u8)
+    }
+
+    /// Read the pending data at the given index from V(A).
+    pub(crate) fn pending_data(&self, index: usize) -> Option<&Bytes> {
+        self.unacked.held().nth(index).map(|(_, (_, data))| data)
+    }
+
+    /// Window capacity.
+    pub(crate) fn capacity(&self) -> usize {
+        usize::from(self.unacked.at_once().get())
+    }
+
+    fn rr_count(&self) -> usize {
+        self.outbox.iter().filter(|f| is_rr(f)).count()
+    }
+
+    fn outbox_len(&self) -> usize {
+        self.outbox.len()
+    }
+}
+
 fn test_id(call: &str) -> station::Id {
     station::Id::try_from(call).unwrap()
 }

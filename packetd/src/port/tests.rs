@@ -11,18 +11,121 @@ use crate::config::Ax25Params;
 use protocol::ax25::frame::UnnumberedKind;
 use protocol::station;
 
+impl Mac {
+    /// A Mac on modem `tw`, channel `2m`, at 1200 baud with a 600 s
+    /// kill timeout and v2.0 defaults, for tests; what a test varies
+    /// it sets with the `with_` methods.
+    pub(crate) fn for_tests(
+        name: &str,
+        local_id: station::Id,
+        tx: crossbeam_channel::Sender<Bytes>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            modem: "tw".into(),
+            channel: "2m".into(),
+            local_id,
+            hamaddrs: Vec::new(),
+            digipeat_ids: Vec::new(),
+            digipeat_to: None,
+            default_params: NegotiatedParams::v2_0_defaults(),
+            baud_rate: NonZeroU32::new(1200).unwrap(),
+            kill_timeout: Some(Duration::from_secs(600)),
+            frame_lifetime: None,
+            peer_versions: BTreeMap::new(),
+            tx,
+            dcd: std::sync::atomic::AtomicBool::new(false),
+            beacons: crate::beacon::Beacons::new(&PortArngll::default(), Instant::now()),
+            arngll: PortArngll::default(),
+            dama_slave: false,
+            security: None,
+        }
+    }
+
+    pub(crate) fn with_hamaddrs(mut self, hamaddrs: Vec<HamAddr>) -> Self {
+        self.hamaddrs = hamaddrs;
+        self
+    }
+
+    pub(crate) fn with_frame_lifetime(mut self, lifetime: Duration) -> Self {
+        self.frame_lifetime = Some(lifetime);
+        self
+    }
+
+    pub(crate) fn with_digipeat(mut self, ids: Vec<station::Id>, to: Option<Id>) -> Self {
+        self.digipeat_ids = ids;
+        self.digipeat_to = to;
+        self
+    }
+
+    pub(crate) fn with_params(mut self, params: NegotiatedParams) -> Self {
+        self.default_params = params;
+        self
+    }
+
+    pub(crate) fn with_kill_timeout(mut self, kill_timeout: Option<Duration>) -> Self {
+        self.kill_timeout = kill_timeout;
+        self
+    }
+
+    pub(crate) fn with_peer_versions(
+        mut self,
+        peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
+    ) -> Self {
+        self.peer_versions = peer_versions;
+        self
+    }
+
+    /// The same Mac, doing ARNGLL as `arngll` says (for tests).
+    pub(crate) fn with_arngll(self, arngll: PortArngll) -> Self {
+        Self {
+            beacons: crate::beacon::Beacons::new(&arngll, Instant::now()),
+            arngll,
+            ..self
+        }
+    }
+
+    /// The same Mac, on a port that is a DAMA slave (for tests).
+    pub(crate) fn with_dama_slave(mut self) -> Self {
+        self.dama_slave = true;
+        self
+    }
+
+    /// The same Mac, secured as `security` says (for tests).
+    pub(crate) fn with_security(self, security: crate::security::Port) -> Self {
+        Self {
+            security: Some(security),
+            ..self
+        }
+    }
+}
+
+impl Id {
+    /// The port numbered `n`, for a number known not to be zero.
+    ///
+    /// A zero panics.  Where the compiler evaluates the call -- a const
+    /// context -- that panic is a compile error; anywhere else it is the
+    /// test failing at the call, which is the point either way.
+    pub(crate) const fn num(n: u16) -> Self {
+        match Self::new(n) {
+            Some(id) => id,
+            None => panic!("ports are numbered from one"),
+        }
+    }
+}
+
 // -- port::Id --
 
 #[test]
 fn port_id_display() {
-    let id = super::num(42);
+    let id = Id::num(42);
     assert_eq!(format!("{id}"), "42");
 }
 
 #[test]
 fn port_id_copy_eq_ord() {
-    let a = super::num(1);
-    let b = super::num(2);
+    let a = Id::num(1);
+    let b = Id::num(2);
     let a2 = a; // Copy
     assert_eq!(a, a2);
     assert_ne!(a, b);
@@ -32,10 +135,10 @@ fn port_id_copy_eq_ord() {
 #[test]
 fn port_id_btree_key() {
     let mut map = BTreeMap::new();
-    map.insert(super::num(1), "vhf");
-    map.insert(super::num(2), "uhf");
-    assert_eq!(map[&super::num(1)], "vhf");
-    assert_eq!(map[&super::num(2)], "uhf");
+    map.insert(Id::num(1), "vhf");
+    map.insert(Id::num(2), "uhf");
+    assert_eq!(map[&Id::num(1)], "vhf");
+    assert_eq!(map[&Id::num(2)], "uhf");
 }
 
 fn test_id(s: &str) -> station::Id {
@@ -71,11 +174,11 @@ impl Running {
             .unwrap(),
         );
         let mut ports = BTreeMap::new();
-        ports.insert(num(1), Arc::clone(&mac));
+        ports.insert(Id::num(1), Arc::clone(&mac));
         let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
         let shutdown = Arc::new(AtomicBool::new(false));
         let mut port = Port::new(
-            num(1),
+            Id::num(1),
             mac,
             config,
             PortHandle {
@@ -211,7 +314,7 @@ fn test_port_config(name: &str, callsign: Option<&str>) -> PortConfig {
     PortConfig {
         digipeat_to: None,
         name: name.into(),
-        number: num(1),
+        number: Id::num(1),
         modem: "tw".into(),
         channel: "ch".into(),
         callsign: callsign.map(test_id),
@@ -338,7 +441,7 @@ fn test_port_channels() -> (Port, TestChannels) {
     let config = PortConfig {
         digipeat_to: None,
         name: "test".into(),
-        number: num(1),
+        number: Id::num(1),
         modem: "tw".into(),
         channel: "test-ch".into(),
         callsign: Some(test_id("VK3XX-1")),
@@ -365,7 +468,7 @@ fn test_port_channels() -> (Port, TestChannels) {
     );
 
     let mut ports = BTreeMap::new();
-    ports.insert(num(1), Arc::clone(&mac));
+    ports.insert(Id::num(1), Arc::clone(&mac));
     let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
 
     let switch_port = SwitchPort {
@@ -373,7 +476,7 @@ fn test_port_channels() -> (Port, TestChannels) {
         port_rx,
     };
     let port = Port::new(
-        num(1),
+        Id::num(1),
         mac,
         &config,
         PortHandle {
@@ -536,9 +639,9 @@ fn a_configured_framing_is_the_proto_value_of_the_same_name() {
 fn a_mac_says_the_modem_and_channel_it_is_on() {
     let (port, _ch) = test_port_channels();
     assert_eq!(
-        port.mac.description(num(1)),
+        port.mac.description(Id::num(1)),
         Description {
-            id: num(1),
+            id: Id::num(1),
             name: "test".into(),
             station: test_id("VK3XX-1"),
             modem: "tw".into(),
@@ -564,7 +667,7 @@ fn port_new_falls_back_to_node_id() {
     let config = PortConfig {
         digipeat_to: None,
         name: "fallback".into(),
-        number: num(1),
+        number: Id::num(1),
         modem: "tw".into(),
         channel: "ch".into(),
         callsign: None,
@@ -592,7 +695,7 @@ fn port_new_falls_back_to_node_id() {
 
     let switch_port = SwitchPort { switch, port_rx };
     let port = Port::new(
-        num(1),
+        Id::num(1),
         mac,
         &config,
         PortHandle {
@@ -618,7 +721,7 @@ fn run_loop_processes_frame_from_channel() {
     let config = PortConfig {
         digipeat_to: None,
         name: "run-test".into(),
-        number: num(1),
+        number: Id::num(1),
         modem: "tw".into(),
         channel: "ch".into(),
         callsign: Some(test_id("VK3XX-1")),
@@ -646,7 +749,7 @@ fn run_loop_processes_frame_from_channel() {
 
     // Register the Mac in the switch so route_frame can find it.
     let mut ports = BTreeMap::new();
-    ports.insert(num(1), Arc::clone(&mac));
+    ports.insert(Id::num(1), Arc::clone(&mac));
     let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
     // The node answers only calls a listener registered for.
     let (_listener, _calls) = switch.listeners().register(
@@ -661,7 +764,7 @@ fn run_loop_processes_frame_from_channel() {
         port_rx,
     };
     let mut port = Port::new(
-        num(1),
+        Id::num(1),
         mac,
         &config,
         PortHandle {

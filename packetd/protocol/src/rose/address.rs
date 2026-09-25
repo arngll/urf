@@ -37,10 +37,6 @@ pub enum ParseError {
 }
 
 impl RoseAddress {
-    /// The null address (all zeros).
-    #[cfg(test)]
-    pub const NULL: Self = Self([0; 5]);
-
     /// Parse from a 10-character decimal string (with optional hyphen
     /// after the 4th digit for readability).
     pub fn parse_str(s: &str) -> Result<Self, ParseError> {

@@ -11,6 +11,18 @@ use bytes::Bytes;
 
 use crate::timers::TimerChange;
 
+impl Connected {
+    /// Drain all frames from the transmit window for transmission.
+    pub(crate) fn take_frames(&mut self) -> Vec<Frame> {
+        self.windows.tx.take_frames()
+    }
+
+    /// Whether SREJ mode is enabled for this link.
+    pub(crate) fn srej_enabled(&self) -> bool {
+        self.reject_mode == RejectMode::Srej
+    }
+}
+
 fn default_connected() -> Connected {
     Connected::initial(
         Modulus::Mod8,

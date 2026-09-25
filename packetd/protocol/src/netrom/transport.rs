@@ -409,19 +409,9 @@ impl Circuit {
         self.remote_node
     }
 
-    #[cfg(test)]
-    fn is_connected(&self) -> bool {
-        matches!(self.state, State::Connected { .. })
-    }
-
     /// Gone: a `Closed` indication was given.
     pub fn is_closed(&self) -> bool {
         self.state == State::Closed
-    }
-
-    #[cfg(test)]
-    fn window(&self) -> Window {
-        self.window
     }
 
     /// Pieces waiting for the window.
@@ -432,18 +422,6 @@ impl Circuit {
     /// Frames sent and not acknowledged.
     pub fn outstanding(&self) -> u8 {
         self.unacked.outstanding()
-    }
-
-    /// The far end said stop.
-    #[cfg(test)]
-    fn peer_choked(&self) -> bool {
-        self.peer_choked
-    }
-
-    /// We said stop.
-    #[cfg(test)]
-    fn choked(&self) -> bool {
-        self.choked
     }
 
     // --- what the session does ---

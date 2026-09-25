@@ -4,6 +4,47 @@
 
 use super::*;
 
+impl ArngllSecurity {
+    /// Security with its counter in `counter_file`, an 8-octet MIC and
+    /// no keys (for tests).
+    pub(crate) fn keyless(counter_file: std::path::PathBuf) -> Self {
+        Self {
+            mic: protocol::arngll::MicLen::Octets8,
+            counter_file,
+            pair_keys: std::collections::HashMap::new(),
+            index_keys: BTreeMap::new(),
+            send_key: None,
+        }
+    }
+
+    /// The same, with MICs of `mic` octets (for tests).
+    pub(crate) fn with_mic(mut self, mic: protocol::arngll::MicLen) -> Self {
+        self.mic = mic;
+        self
+    }
+
+    /// The same, sharing `key` with `peer` (for tests).
+    pub(crate) fn sharing(mut self, peer: &str, key: protocol::arngll::security::Key) -> Self {
+        self.pair_keys
+            .insert(HamAddr::try_from_callsign(peer).unwrap(), key);
+        self
+    }
+
+    /// The same, holding `key` as index `index` (for tests).
+    pub(crate) fn indexing(mut self, index: u8, key: protocol::arngll::security::Key) -> Self {
+        self.index_keys.insert(index, key);
+        self
+    }
+
+    /// The same, holding `key` as index `index` and sealing with it
+    /// what has no pair key (for tests).
+    pub(crate) fn sending_by(self, index: u8, key: protocol::arngll::security::Key) -> Self {
+        let mut security = self.indexing(index, key.clone());
+        security.send_key = Some((index, key));
+        security
+    }
+}
+
 #[test]
 fn every_modulation_says_its_baud_rate_and_how_it_is_spelled() {
     for (modulation, baud, spelled) in [
@@ -645,13 +686,13 @@ fn parse_full_config() {
         vec![
             StaticRoute {
                 neighbor: station::Id::try_from("VK2RZA").unwrap(),
-                port: port::num(1),
+                port: port::Id::num(1),
                 quality: Quality::new(200).unwrap(),
                 inp3: false,
             },
             StaticRoute {
                 neighbor: station::Id::try_from("VK3ABC").unwrap(),
-                port: port::num(2),
+                port: port::Id::num(2),
                 quality: Quality::new(150).unwrap(),
                 inp3: true,
             },
@@ -743,13 +784,13 @@ fn parse_full_config() {
         vec![
             StaticRoute {
                 neighbor: station::Id::try_from("VK2RZA").unwrap(),
-                port: port::num(1),
+                port: port::Id::num(1),
                 quality: Quality::new(200).unwrap(),
                 inp3: false,
             },
             StaticRoute {
                 neighbor: station::Id::try_from("VK3ABC").unwrap(),
-                port: port::num(2),
+                port: port::Id::num(2),
                 quality: Quality::new(150).unwrap(),
                 inp3: true,
             },
@@ -803,13 +844,13 @@ fn parse_full_config() {
                 prefix: RoseAddress::parse_str("2080000000").unwrap(),
                 mask: Mask::new(4).unwrap(),
                 neighbor: station::Id::try_from("VK2RZA").unwrap(),
-                port: port::num(1),
+                port: port::Id::num(1),
             },
             RoseRoute {
                 prefix: RoseAddress::parse_str("3020123456").unwrap(),
                 mask: Mask::new(6).unwrap(),
                 neighbor: station::Id::try_from("VK3ABC").unwrap(),
-                port: port::num(2),
+                port: port::Id::num(2),
             },
         ]
     );
@@ -1029,8 +1070,8 @@ port "vhf" {
 }
 "#;
     let cfg = Config::parse(config).unwrap();
-    assert_eq!(cfg.ports["uhf"].number, port::num(1), "written first");
-    assert_eq!(cfg.ports["vhf"].number, port::num(2), "written second");
+    assert_eq!(cfg.ports["uhf"].number, port::Id::num(1), "written first");
+    assert_eq!(cfg.ports["vhf"].number, port::Id::num(2), "written second");
 }
 
 #[test]
@@ -1065,12 +1106,12 @@ port "uhf" {
     let cfg = Config::parse(config).unwrap();
     assert_eq!(
         cfg.ports["vhf"].number,
-        port::num(1),
+        port::Id::num(1),
         "the first written is port 1"
     );
     assert_eq!(
         cfg.ports["uhf"].number,
-        port::num(2),
+        port::Id::num(2),
         "the second is port 2"
     );
 }
@@ -1838,7 +1879,7 @@ fn the_rose_routes_make_a_route_table_longest_mask_first() {
                 mask: Mask::new(6).unwrap(),
                 neighbors: vec![protocol::netrom::routing::Via {
                     id: station::Id::try_from("VK3ABC").unwrap(),
-                    port: port::num(2),
+                    port: port::Id::num(2),
                 }],
             },
             protocol::rose::route::Route {
@@ -1846,7 +1887,7 @@ fn the_rose_routes_make_a_route_table_longest_mask_first() {
                 mask: Mask::new(4).unwrap(),
                 neighbors: vec![protocol::netrom::routing::Via {
                     id: station::Id::try_from("VK2RZA").unwrap(),
-                    port: port::num(1),
+                    port: port::Id::num(1),
                 }],
             },
         ]
@@ -1925,7 +1966,7 @@ fn a_port_with_a_bad_callsign_hamaddr_or_modulation_is_refused() {
 #[test]
 fn a_port_names_the_port_it_digipeats_to() {
     let cfg = Config::parse(&config_with_ax25("digipeat-to 2")).unwrap();
-    assert_eq!(cfg.ports["vhf"].digipeat_to, Some(port::num(2)));
+    assert_eq!(cfg.ports["vhf"].digipeat_to, Some(port::Id::num(2)));
     assert_eq!(
         refusal(&config_with_ax25("digipeat-to 0")),
         "value 0 for 'digipeat-to' in node 'port \"vhf\"' out of range (1..=65535)"

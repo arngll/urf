@@ -33,10 +33,10 @@ fn a_subscriber_hears_what_its_filter_admits_and_nothing_else() {
     });
     let mut port_two = subscribers.subscribe(Filter {
         protocols: BTreeSet::new(),
-        ports: Ports::named([port::num(2)]),
+        ports: Ports::named([port::Id::num(2)]),
     });
-    subscribers.publish(&ui(port::num(1)), "test");
-    assert_eq!(everything.try_recv().ok(), Some(ui(port::num(1))));
+    subscribers.publish(&ui(port::Id::num(1)), "test");
+    assert_eq!(everything.try_recv().ok(), Some(ui(port::Id::num(1))));
     assert!(arngll_only.try_recv().is_err(), "a UI frame is not ARNGLL");
     assert!(port_two.try_recv().is_err(), "port 1 is not port 2");
 }
@@ -49,6 +49,6 @@ fn a_subscriber_that_went_away_is_forgotten() {
         ports: Ports::Every,
     });
     drop(gone);
-    subscribers.publish(&ui(port::num(1)), "test");
+    subscribers.publish(&ui(port::Id::num(1)), "test");
     assert!(!subscribers.any());
 }

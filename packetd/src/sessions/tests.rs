@@ -30,7 +30,7 @@ use protocol::hamaddr::HamAddr;
 
 use usession::sessions_client::SessionsClient;
 
-const VHF: port::Id = port::num(1);
+const VHF: port::Id = port::Id::num(1);
 
 /// Kilobyte messages the engine holds on the way to the link when
 /// the peer never acknowledges: the transmit window's four frames,
