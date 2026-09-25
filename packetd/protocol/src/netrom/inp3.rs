@@ -122,6 +122,17 @@ pub enum RipOption {
     },
 }
 
+/// `text` as an alias option carries one: one to six characters,
+/// padded with spaces.
+fn padded(text: &[u8]) -> Option<Alias> {
+    let mut alias = [b' '; 6];
+    alias
+        .get_mut(..text.len())
+        .filter(|_| !text.is_empty())?
+        .copy_from_slice(text);
+    Alias::try_from(alias).ok()
+}
+
 impl RipOption {
     const ALIAS: u8 = 0x00;
     const IP: u8 = 0x01;
@@ -131,19 +142,26 @@ impl RipOption {
     /// otherwise.
     fn of(kind: u8, data: &[u8]) -> Self {
         match (kind, data) {
-            (Self::ALIAS, text) if !text.is_empty() && text.len() <= 6 => {
-                let mut alias = [b' '; 6];
-                alias[..text.len()].copy_from_slice(text);
-                Self::Alias(Alias::from(alias))
-            }
+            (Self::ALIAS, text) => Self::alias(text),
             (Self::IP, &[a, b, c, d, mask]) => Self::Ip {
                 address: [a, b, c, d],
                 mask,
             },
-            _ => Self::Other {
-                kind,
-                data: data.to_vec(),
-            },
+            _ => Self::other(kind, data),
+        }
+    }
+
+    /// An alias option: the alias, or the bytes as they came when
+    /// they are not one.
+    fn alias(text: &[u8]) -> Self {
+        padded(text).map_or_else(|| Self::other(Self::ALIAS, text), Self::Alias)
+    }
+
+    /// The option of type `kind` as it came.
+    fn other(kind: u8, data: &[u8]) -> Self {
+        Self::Other {
+            kind,
+            data: data.to_vec(),
         }
     }
 
@@ -400,7 +418,7 @@ fn message(input: &mut Input<'_>) -> Result<RttMessage, NotRtt> {
         srtt: terminated(stamp, b' '),
         last: terminated(stamp, b' '),
         id: terminated(stamp, b' '),
-        alias: wire::array::<6, _>.map(Alias::from),
+        alias: wire::array::<6, _>.try_map(Alias::try_from),
         _: token::take(13usize),
         software: wire::array::<9, _>,
         flags: token::take(20usize).and_then(Flags::parser),

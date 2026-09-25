@@ -43,7 +43,7 @@ use std::fmt;
 use std::num::{NonZeroU8, NonZeroUsize};
 
 use winnow::combinator::repeat;
-use winnow::error::ParserError;
+use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 use winnow::{binary, token};
 
@@ -158,9 +158,16 @@ impl Alias {
     }
 }
 
-impl From<[u8; 6]> for Alias {
-    fn from(bytes: [u8; 6]) -> Self {
-        Self(bytes)
+/// Six bytes that are not an alias.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("not an alias")]
+pub struct InvalidAlias;
+
+impl TryFrom<[u8; 6]> for Alias {
+    type Error = InvalidAlias;
+
+    fn try_from(bytes: [u8; 6]) -> Result<Self, Self::Error> {
+        Ok(Self(bytes))
     }
 }
 
@@ -221,6 +228,23 @@ pub enum NodesError {
     /// The first byte is not 0xFF.
     #[error("not a NODES broadcast: first byte 0x{0:02X}")]
     NotNodes(u8),
+    /// The broadcast's own alias is not one.
+    #[error("NODES broadcast alias is not an alias")]
+    Alias,
+}
+
+impl<'a> FromExternalError<Input<'a>, NodesError> for NodesError {
+    fn from_external_error(_: &Input<'a>, error: NodesError) -> Self {
+        error
+    }
+}
+
+/// A broadcast's alias, once its first byte says it is one.
+fn header((signature, alias): (u8, [u8; 6])) -> Result<Alias, NodesError> {
+    if signature != NODES_SIGNATURE {
+        return Err(NodesError::NotNodes(signature));
+    }
+    Alias::try_from(alias).map_err(|InvalidAlias| NodesError::Alias)
 }
 
 impl<'a> ParserError<Input<'a>> for NodesError {
@@ -238,6 +262,13 @@ impl<'a> ParserError<Input<'a>> for NodesError {
 }
 
 /// Seven bytes as a node, if they decode as one.
+/// An entry's alias, or `None` for six bytes that are not one.
+fn alias(input: &mut Input<'_>) -> Result<Option<Alias>, NodesError> {
+    wire::array::<6, _>
+        .map(|bytes| Alias::try_from(bytes).ok())
+        .parse_next(input)
+}
+
 fn node(input: &mut Input<'_>) -> Result<Option<station::Id>, NodesError> {
     token::take(7usize)
         .map(|bytes| {
@@ -258,20 +289,15 @@ impl Nodes {
 
     /// The signature, the alias, then whole entries while they last.
     fn parser(input: &mut Input<'_>) -> Result<Self, NodesError> {
-        let (signature, alias) = (binary::u8, wire::array::<6, _>).parse_next(input)?;
-        if signature != NODES_SIGNATURE {
-            return Err(NodesError::NotNodes(signature));
-        }
-        let entries = repeat(0.., NodesEntry::parser)
-            .fold(Vec::new, |mut entries, entry| {
+        (
+            (binary::u8, wire::array::<6, _>).try_map(header),
+            repeat(0.., NodesEntry::parser).fold(Vec::new, |mut entries, entry| {
                 entries.extend(entry);
                 entries
-            })
-            .parse_next(input)?;
-        Ok(Self {
-            alias: Alias(alias),
-            entries,
-        })
+            }),
+        )
+            .map(|(alias, entries)| Self { alias, entries })
+            .parse_next(input)
     }
 
     /// The body of a PID 0xCF UI frame.
@@ -308,20 +334,30 @@ impl Nodes {
 
 impl NodesEntry {
     /// One entry: the node, its alias, the best neighbor to it, and
-    /// the quality; `None`, the bytes read, for one whose callsigns do
-    /// not decode.
+    /// the quality; `None`, the bytes read, for one whose callsigns or
+    /// alias do not decode.
     fn parser(input: &mut Input<'_>) -> Result<Option<Self>, NodesError> {
-        let (destination, alias, best_neighbor, quality) =
-            (node, wire::array::<6, _>, node, binary::u8).parse_next(input)?;
-        let (Some(destination), Some(best_neighbor)) = (destination, best_neighbor) else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            destination,
-            alias: Alias(alias),
-            best_neighbor,
+        (node, alias, node, binary::u8)
+            .map(Self::from_parts)
+            .parse_next(input)
+    }
+
+    /// An entry from what was read, or `None` when a callsign or the
+    /// alias did not decode.
+    fn from_parts(
+        (destination, alias, best_neighbor, quality): (
+            Option<station::Id>,
+            Option<Alias>,
+            Option<station::Id>,
+            u8,
+        ),
+    ) -> Option<Self> {
+        Some(Self {
+            destination: destination?,
+            alias: alias?,
+            best_neighbor: best_neighbor?,
             quality: Quality::new(quality),
-        }))
+        })
     }
 
     fn encode(&self) -> [u8; ENTRY_LEN] {

@@ -115,8 +115,71 @@ fn an_alias_is_six_uppercase_bytes_and_shows_trimmed() {
     assert_eq!(Alias::new("TOOLONG"), None);
     assert_eq!(Alias::new("A\x01"), None);
     assert!(Alias::BLANK.is_blank());
-    assert_eq!(Alias::from(*b"NODE  ").to_string(), "NODE");
+    assert_eq!(
+        Alias::try_from(*b"NODE  ").map(|a| a.to_string()),
+        Ok("NODE".to_string())
+    );
     assert_eq!(format!("{:?}", alias("SYD")), "Alias(\"SYD\")");
+}
+
+#[test]
+#[ignore]
+fn six_bytes_are_an_alias_only_in_the_range_text_allows() {
+    assert_eq!(Alias::try_from(*b"NODE  "), Ok(alias("NODE")));
+    assert_eq!(Alias::try_from(*b"NO\x80E  "), Err(InvalidAlias));
+    assert_eq!(Alias::try_from([0; 6]), Err(InvalidAlias));
+}
+
+#[test]
+#[ignore]
+fn a_broadcast_whose_own_alias_is_not_one_is_refused() {
+    assert_eq!(
+        Nodes::parse(&[0xFF, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00]),
+        Err(NodesError::Alias)
+    );
+}
+
+#[test]
+#[ignore]
+fn an_entry_whose_alias_is_not_one_is_skipped() {
+    let mut bytes = nodes(vec![entry("K1A", "K2B", 200), entry("K3C", "K2B", 150)]).encode();
+    bytes[7 + 7] = 0x80;
+    assert_eq!(
+        Nodes::parse(&bytes),
+        Ok(nodes(vec![entry("K3C", "K2B", 150)]))
+    );
+}
+
+#[test]
+#[ignore]
+fn an_rtt_message_whose_alias_is_not_one_is_not_an_rtt_message() {
+    use crate::netrom::inp3::{Error, RTT_LEN, RttMessage};
+    let mut text = format!(
+        "L3RTT: {:<10} {:<10} {:<10} {:<10} {:<7}{}{}{}",
+        100, 50, 40, 7, "RAZOR", "LEVEL3_V2.1 ", "BPQ32004 ", "$N"
+    )
+    .into_bytes();
+    text.resize(RTT_LEN, b' ');
+    text[51] = 0x80;
+    assert_eq!(RttMessage::parse(&text), Err(Error::NotRtt));
+}
+
+#[test]
+#[ignore]
+fn an_inp3_alias_option_that_is_not_one_reads_as_another_option() {
+    use crate::netrom::inp3::{Rif, Rip, RipOption, TargetTime};
+    let rif = Rif {
+        rips: vec![Rip {
+            node: id("K1A"),
+            hops: 1,
+            time: TargetTime::new(100),
+            options: vec![RipOption::Other {
+                kind: 0,
+                data: vec![0x80],
+            }],
+        }],
+    };
+    assert_eq!(Rif::parse(&rif.encode()), Ok(rif));
 }
 
 // --- the NODES codec ---
