@@ -46,6 +46,17 @@ fn the_smallest_beacon_is_its_protocol_number() {
 }
 
 #[test]
+fn a_zero_tsa_is_sent_with_no_value_bytes() {
+    let beacon = Beacon {
+        protocol: 1,
+        params: vec![Param::Tsa(0)],
+        nonce: None,
+    };
+    assert_eq!(beacon.encode(), vec![0x01, 0x60]);
+    assert_eq!(Beacon::parse(&[0x01, 0x60]), Ok(beacon));
+}
+
+#[test]
 fn the_protocol_number_is_a_variable_integer_of_at_most_three_bytes() {
     let big = Beacon {
         protocol: MAX_PROTOCOL,
@@ -81,6 +92,24 @@ fn a_defined_parameter_of_the_wrong_shape_is_kept_as_it_came() {
         vec![Param::Other {
             number: 8,
             value: vec![0x10]
+        }]
+    );
+    // A TSA is at most two bytes.
+    let bytes = [0x01, 0x63, 0x01, 0x02, 0x03];
+    assert_eq!(
+        Beacon::parse(&bytes).unwrap().params,
+        vec![Param::Other {
+            number: 6,
+            value: vec![0x01, 0x02, 0x03]
+        }]
+    );
+    // A network name is at most 16 bytes; this one is 17.
+    let bytes = [&[0x01, 0x4D, 0x04][..], b"ABCDEFGHIJKLMNOPQ"].concat();
+    assert_eq!(
+        Beacon::parse(&bytes).unwrap().params,
+        vec![Param::Other {
+            number: 4,
+            value: b"ABCDEFGHIJKLMNOPQ".to_vec()
         }]
     );
 }

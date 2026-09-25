@@ -1,12 +1,6 @@
 {
   "caught": 1618,
   "missed": [
-    "protocol/src/arngll/beacon.rs: delete match arm 0 in uint",
-    "protocol/src/arngll/beacon.rs: replace match guard bytes.len() <= 2 with true in Param::of",
-    "protocol/src/arngll/beacon.rs: replace match guard text.len() <= 16 with true in Param::of",
-    "protocol/src/arngll/beacon.rs: replace | with ^ in Beacon::encode",
-    "protocol/src/arngll/beacon.rs: replace | with ^ in be_u16",
-    "protocol/src/arngll/beacon.rs: replace | with ^ in put_varint",
     "protocol/src/arngll/frame.rs: delete field ack_requested from struct Self expression in FrameInfo::with_ack_requested",
     "protocol/src/arngll/frame.rs: delete field frame_type from struct Self expression in FrameInfo::as_type",
     "protocol/src/arngll/frame.rs: delete field frame_type from struct Self expression in FrameInfo::data",
