@@ -544,3 +544,41 @@ fn a_clear_already_out_is_not_sent_again_when_the_link_goes() {
     l.sends(&mut rose, &third);
     assert_eq!(r.heard(), vec![switched(&third, lci(1))]);
 }
+
+/// A switched call that comes back on its own paired channel is a
+/// loop: it is refused not obtainable and the pairing kept, as Linux
+/// checks `rose_same_call` first, and not switched again.
+#[test]
+fn a_call_back_on_its_own_paired_channel_is_refused_and_the_pairing_kept() {
+    let (mut rose, l, r) = switching();
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
+
+    r.sends(&mut rose, &switched(&call, lci(1)));
+    assert_eq!(
+        r.heard(),
+        vec![refused_here(lci(1), Cause::NotObtainable, &here())]
+    );
+    assert_eq!(l.heard(), vec![], "not switched again");
+
+    let data = Packet {
+        lci: lci(7),
+        body: PacketBody::Data {
+            ns: protocol::seq::Seq::zero(protocol::seq::Mod8),
+            nr: protocol::seq::Seq::zero(protocol::seq::Mod8),
+            q: false,
+            more: false,
+            data: bytes::Bytes::from_static(b"73"),
+        },
+    };
+    l.sends(&mut rose, &data);
+    assert_eq!(r.heard(), vec![switched(&data, lci(1))], "still paired");
+
+    let confirmed = Packet {
+        lci: lci(1),
+        body: PacketBody::ClearConfirmation,
+    };
+    r.sends(&mut rose, &confirmed);
+    assert_eq!(l.heard(), vec![switched(&confirmed, lci(7))]);
+}

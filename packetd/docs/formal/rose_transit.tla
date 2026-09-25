@@ -12,12 +12,13 @@
 \* A channel this node has sent a CLEAR REQUEST on is not free until
 \* the neighbor confirms it, or the confirmation would end whatever
 \* call was placed on the channel since.  A paired channel a clear has
-\* been forwarded across is clearing; a channel with a clear out and
-\* no pairing, a refusal or the other side of a call whose link went,
-\* is held, as Linux holds the half route.  X.25 has a DCE awaiting a
-\* clear confirmation drop the rest, and this node drops everything
-\* else that arrives on either, a CALL REQUEST included, and sends no
-\* second clear on a channel that has one out.
+\* gone to, forwarded across the pairing or this node's refusal of the
+\* call come back on it, is clearing; a channel with a clear out and
+\* no pairing, a refusal or the other side of a pairing that ended
+\* with its clear out, is held, as Linux holds the half route.  X.25
+\* has a DCE awaiting a clear confirmation drop the rest, and this
+\* node drops everything else that arrives on either, a CALL REQUEST
+\* included, and sends no second clear on a channel that has one out.
 \*
 \* What is checked is safety: a pairing is symmetric, joins a channel
 \* on one neighbor to a channel on the other, and never doubles a
@@ -27,11 +28,11 @@
 \* down leaves no pairing on it and the partner of each has a CLEAR
 \* REQUEST out by the end of the step; and a pairing ends only when a
 \* CLEAR CONFIRMATION crosses it, a CALL REQUEST lands on it, or a
-\* link goes.  And liveness: once a CLEAR REQUEST has been forwarded
-\* across a pairing, the pairing ends, and a held channel is freed,
-\* given that a neighbor answers a clear it is sent and reads what it
-\* is sent.  A neighbor's CLEAR CONFIRMATION on a held or clearing
-\* channel is its answer, Answers; it sends none there otherwise.
+\* link goes.  And liveness: once a CLEAR REQUEST is out on a paired
+\* channel, the pairing ends, and a held channel is freed, given that
+\* a neighbor answers a clear it is sent and reads what it is sent.  A
+\* neighbor's CLEAR CONFIRMATION on a held or clearing channel is its
+\* answer, Answers; it sends none there otherwise.
 \*
 \* The neighbors' answers do not count as events, so the count that
 \* bounds the state space bounds what the neighbors start, not what
@@ -62,7 +63,7 @@ VARIABLES
     pair,       \* each channel's partner, or NoKey
     up,         \* whether each neighbor's link is up
     out,        \* what has been sent to each neighbor, oldest first
-    clearing,   \* the paired channels a CLEAR REQUEST has been forwarded to
+    clearing,   \* the paired channels a CLEAR REQUEST is out to
     held,       \* the channels with a CLEAR REQUEST out and no pairing
     events
 
@@ -119,9 +120,20 @@ Refuse(s, ch) ==
     /\ held' = held \cup {KeyOf(s, ch)}
     /\ UNCHANGED <<pair, up, clearing>>
 
-\* A CALL REQUEST on a paired channel no clear is out on: the old
-\* pairing is over (F6FBB), and the request is a new call, the next
-\* step's Switch or Refuse.
+\* The very call a pairing was made for, back on one of its channels
+\* with no clear out: a loop, refused not obtainable with the pairing
+\* kept (Linux rose_same_call); the channel is clearing.
+LoopOnPaired(s, ch) ==
+    LET k == KeyOf(s, ch) IN
+    /\ Paired(k)
+    /\ k \notin clearing
+    /\ Sent(s, ch, "ClearRequest")
+    /\ clearing' = clearing \cup {k}
+    /\ UNCHANGED <<pair, up, held>>
+
+\* Any other CALL REQUEST on a paired channel no clear is out on: the
+\* old pairing is over (F6FBB), and the request is a new call, the
+\* next step's Switch or Refuse.
 CallOnPaired(s, ch) ==
     LET k == KeyOf(s, ch) IN
     /\ Paired(k)
@@ -238,6 +250,7 @@ Starts ==
             \/ \E ch2 \in Chan: Switch(s, ch, ch2)
             \/ Refuse(s, ch)
             \/ CallOnPaired(s, ch)
+            \/ LoopOnPaired(s, ch)
             \/ \E kind \in Kinds: Forward(s, ch, kind)
             \/ ClearForNoCall(s, ch)
             \/ \E kind \in Kinds: Dropped(s, ch, kind)
@@ -304,8 +317,7 @@ EndsOnlyOnClearOrCallOrLoss ==
                  /\ out'[t][Len(out'[t])].kind = "ClearConfirmation"
             \/ out' = out]_vars
 
-\* Once a CLEAR REQUEST has been forwarded across a pairing, the
-\* pairing ends.
+\* Once a CLEAR REQUEST is out on a paired channel, the pairing ends.
 ClearedEnds == \A k \in Key: [](k \in clearing => <>(~Paired(k)))
 
 \* A held channel is freed.

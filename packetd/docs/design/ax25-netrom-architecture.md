@@ -1657,37 +1657,38 @@ try them; `neighbors_for` gives them longest mask first
 
 A call for another node is switched, as `rose_route.c` switches it
 (`rose_route_frame`).  The ROSE thread keeps a transit table beside
-its calls: a CALL REQUEST whose called address is not ours is
-checked against the table for a call looping back (the same calling
-address, callsigns and random number, cleared not obtainable), given
-a fresh channel on the first neighbor the routes name for the
-address other than the one it came from (none: not obtainable; a
-link that cannot be placed: out of order; no free channel: network
-congestion), sent on with that channel, and the two (neighbor,
-channel) keys are paired both ways.  A packet on a paired key is not
-a call of ours: it is re-encoded with the other side's channel and
-handed to that neighbor's restart machine, so it waits as any
-packet does until the link is restarted.  A CLEAR CONFIRMATION
-crossing ends the pairing; a CALL REQUEST on a paired channel drops
-the old pairing first, as F6FBB's kernel patch does; a neighbor's
-link going down clears the other side of every pairing on it as out
-of order, saying the call failed here.  A channel this node has sent
+its calls: a CALL REQUEST whose called address is not ours is checked
+against the table for a call looping back (the same calling address,
+callsigns and random number, cleared not obtainable), given a fresh
+channel on the first neighbor the routes name for the address other
+than the one it came from (none: not obtainable; a link that cannot
+be placed: out of order; no free channel: network congestion),
+sent on with that channel, and the two (neighbor, channel) keys are
+paired both ways.  A packet on a paired key is not a call of ours:
+it is re-encoded with the other side's channel and handed to that
+neighbor's restart machine, so it waits as any packet does until the
+link is restarted.  A CLEAR CONFIRMATION crossing ends the pairing;
+a CALL REQUEST on a paired channel that is the very call switched
+there is a loop, refused not obtainable with the pairing kept,
+as Linux checks `rose_same_call` first, and any other drops the
+old pairing first, as F6FBB's kernel patch does; a neighbor's link
+going down clears the other side of every pairing on it as out of
+order, saying the call failed here.  A channel this node has sent
 a CLEAR REQUEST on is not free until the neighbor confirms it, or
 the confirmation would end whatever call was placed on the channel
 since: a paired channel a clear has gone to is clearing, and one
-with a clear out and no pairing, a refusal or the other side of a
-pairing that ended while its clear was out, is held, as Linux holds
-the half route of a pairing whose link went.  X.25 has a DCE
+with a clear out and no pairing, a refusal or the other side of
+a pairing that ended while its clear was out, is held, as Linux
+holds the half route of a pairing whose link went.  X.25 has a DCE
 awaiting a clear confirmation drop what else arrives, and so does
-this node on a held channel, and for a CALL REQUEST or a second
-CLEAR REQUEST on a clearing one: no channel has two clears out at
-once, and a link going down sends none to a partner with one out
-already.  A transit has no timer of its own, as Linux has none: the
-ends' timers and the links bound it, a held channel included.
-What a far end's clear means to the session follows its cause: out
-of order is a link failure, not obtainable is no route, a busy
-number or a congested network is busy, and the rest is the far end
-hanging up.
+this node on a held channel, and for a CALL REQUEST or a second CLEAR
+REQUEST on a clearing one: no channel has two clears out at once,
+and a link going down sends none to a partner with one out already.
+A transit has no timer of its own, as Linux has none: the ends'
+timers and the links bound it, a held channel included.  What a far
+end's clear means to the session follows its cause: out of order
+is a link failure, not obtainable is no route, a busy number or a
+congested network is busy, and the rest is the far end hanging up.
 
 The pairing is modeled in `docs/formal/rose_transit.tla`, checked
 with TLC: two neighbors that may send anything on any channel, and

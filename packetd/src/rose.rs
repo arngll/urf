@@ -150,13 +150,26 @@ type CallKey = (Via<port::Id>, Lci);
 #[derive(Debug, Clone)]
 struct Transit {
     other: CallKey,
-    /// A CLEAR REQUEST from the other side has gone to this side's
-    /// neighbor and is not yet confirmed.
+    /// A CLEAR REQUEST has gone to this side's neighbor, forwarded
+    /// from the other side or this node's refusal of the call come
+    /// back, and is not yet confirmed.
     clearing: bool,
     calling_address: RoseAddress,
     calling_call: station::Id,
     called_call: station::Id,
     rand: Option<u16>,
+}
+
+impl Transit {
+    /// Whether a CALL REQUEST from `src` saying `facilities` is the
+    /// call this pairing was made for: the same calling address,
+    /// callsigns and random number (Linux `rose_same_call`).
+    fn same_call(&self, src: &RoseAddress, facilities: &Facilities) -> bool {
+        self.rand == facilities.rand
+            && self.calling_address == *src
+            && self.calling_call == facilities.calling.call
+            && self.called_call == facilities.called.call
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -364,7 +377,9 @@ impl Rose {
 
     /// A CALL REQUEST on a switched channel: dropped while a clear is
     /// out on the channel, as X.25 has a DCE awaiting a clear
-    /// confirmation drop it; else the old pairing is over, and the
+    /// confirmation drop it; the very call switched there, come back,
+    /// refused not obtainable with the pairing kept, as Linux checks
+    /// `rose_same_call` first; else the old pairing is over, and the
     /// call is given back to be placed.
     fn call_on_switched(&mut self, key: CallKey, clearing: bool, packet: Packet) -> Option<Packet> {
         if clearing {
@@ -372,9 +387,35 @@ impl Rose {
                 "ROSE: a call on a switched channel being cleared; dropped");
             return None;
         }
+        if self.comes_back(key, &packet.body) {
+            info!(neighbor = %key.0.id, lci = %key.1,
+                "ROSE: a call back on its own switched channel; not obtainable");
+            self.send_on(key.0, self.refusal(key.1, Cause::NotObtainable));
+            self.transits
+                .entry(key)
+                .and_modify(|transit| transit.clearing = true);
+            return None;
+        }
         info!(neighbor = %key.0.id, lci = %key.1, "ROSE: a call on a switched channel");
         self.end_transit(key);
         Some(packet)
+    }
+
+    /// Whether `body` is the CALL REQUEST the pairing on `key` was
+    /// made for.
+    fn comes_back(&self, key: CallKey, body: &PacketBody) -> bool {
+        let PacketBody::CallRequest {
+            src, facilities, ..
+        } = body
+        else {
+            return false;
+        };
+        let Ok((facilities, _)) = Facilities::parse(facilities) else {
+            return false;
+        };
+        self.transits
+            .get(&key)
+            .is_some_and(|transit| transit.same_call(src, &facilities))
     }
 
     /// A packet across a pairing, to the other side under its
@@ -464,16 +505,20 @@ impl Rose {
         }
     }
 
-    /// Refuse the call on `key` with a CLEAR REQUEST that says it
-    /// failed here, this node being the one refusing it, and hold the
-    /// channel until the neighbor confirms.
-    fn refuse(&mut self, key: CallKey, cause: Cause) {
-        let (via, lci) = key;
+    /// A CLEAR REQUEST that says the call failed here, this node
+    /// being the one refusing it.
+    fn refusal(&self, lci: Lci, cause: Cause) -> Packet {
         let at = Failed {
             call: self.node,
             address: self.address,
         };
-        self.send_on(via, refused_here(lci, cause, &at));
+        refused_here(lci, cause, &at)
+    }
+
+    /// Refuse the call on `key`, and hold the channel until the
+    /// neighbor confirms.
+    fn refuse(&mut self, key: CallKey, cause: Cause) {
+        self.send_on(key.0, self.refusal(key.1, cause));
         self.held.insert(key);
     }
 
@@ -536,12 +581,10 @@ impl Rose {
         raw: Bytes,
     ) {
         let (via, lci) = key;
-        let looping = self.transits.values().any(|t| {
-            t.rand == facilities.rand
-                && t.calling_address == src
-                && t.calling_call == facilities.calling.call
-                && t.called_call == facilities.called.call
-        });
+        let looping = self
+            .transits
+            .values()
+            .any(|t| t.same_call(&src, facilities));
         if looping {
             info!(neighbor = %via.id, %lci, called = %dest, "ROSE: a call looping back; not obtainable");
             self.refuse(key, Cause::NotObtainable);
