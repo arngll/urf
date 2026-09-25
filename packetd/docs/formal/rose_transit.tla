@@ -36,7 +36,9 @@
 \*
 \* The neighbors' answers do not count as events, so the count that
 \* bounds the state space bounds what the neighbors start, not what
-\* they must finish.
+\* they must finish.  It bounds what waits for a link too: a start
+\* sends at most N packets and an answer only moves one, so no
+\* constraint on what waits cuts a behavior short.
 \*
 \* To check: tlc -deadlock -config rose_transit.cfg rose_transit
 
@@ -44,10 +46,9 @@ EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS
     N,          \* channels per neighbor
-    MaxOut,     \* the most packets waiting for one neighbor's link
     MaxEvents   \* bound on what the neighbors and the links start
 
-ASSUME N >= 1 /\ MaxOut >= 1 /\ MaxEvents >= 1
+ASSUME N >= 1 /\ MaxEvents >= 1
 
 Sides == {"L", "R"}
 Other(s) == IF s = "L" THEN "R" ELSE "L"
@@ -274,8 +275,6 @@ Spec ==
     /\ Init
     /\ [][Next]_vars
     /\ \A s \in Sides: WF_vars(Answers(s)) /\ WF_vars(Reads(s))
-
-OutBounded == \A s \in Sides: Len(out[s]) <= MaxOut
 
 \* --- what is checked --------------------------------------------------
 
