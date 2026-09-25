@@ -360,3 +360,12 @@ A partner whose block has `abtp` is called by
 same TX queue; the sans-IO sequencer is `mail::abtp::Outbound` over
 `protocol::abtp::AbtpSession`, and the runner follows the same event
 loop pattern.  See [abtp-wiring.md](abtp-wiring.md).
+
+## FBB transfer headers
+
+The binary transfer codec rejects titles containing NUL and restart offsets
+above 999999. Its header reserves six ASCII digits and a NUL for the offset,
+matching LinBPQ's seven-byte field. A title's NUL terminates the title, so it
+cannot also occur inside it. These checks happen before header bytes are
+returned; the caller receives a transfer error instead of a malformed frame.
+Titles remain limited to 247 bytes and a restart cannot exceed the body length.

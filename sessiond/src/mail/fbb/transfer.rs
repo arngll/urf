@@ -62,6 +62,10 @@ pub enum TransferError {
     /// The title exceeds `MAX_TITLE_LEN` bytes.
     #[error("title exceeds {MAX_TITLE_LEN} bytes")]
     TitleTooLong,
+    #[error("transfer title contains NUL")]
+    TitleContainsNul,
+    #[error("restart offset {0} exceeds six decimal digits")]
+    RestartTooLarge(usize),
     /// The partner asked to restart past the end of the body.
     #[error("restart at {offset} is past the end of a {len} byte body")]
     RestartPastEnd {
@@ -96,27 +100,10 @@ pub(crate) struct Body {
 /// - Data blocks: `[0x02] [len: u8, 0=256] [data bytes..]`
 /// - End: `[0x04] [checksum]` where checksum is `(-(sum of all data bytes)) & 0xFF`.
 pub fn encode(title: &str, body: &[u8], offset: usize) -> Result<Vec<u8>, TransferError> {
-    let title_bytes = title.as_bytes();
-    if title_bytes.len() > MAX_TITLE_LEN {
-        return Err(TransferError::TitleTooLong);
-    }
+    let mut out = header(title, offset)?;
     let Some(rest) = body.get(offset..) else {
         return Err(TransferError::RestartPastEnd { offset, len: body.len() });
     };
-
-    let mut out = Vec::new();
-
-    // Header frame: [0x01] [header_len] [title..NUL] [6-digit ASCII offset + NUL]
-    // header_len = strlen(title) + 8 (title bytes + NUL + 7 offset bytes)
-    out.push(MARKER_HEADER);
-    let header_len = title_bytes.len() + 8; // title + NUL + "%06d" (6 digits + NUL = 7 bytes)
-    out.push(u8::try_from(header_len).map_err(|_| TransferError::TitleTooLong)?);
-    out.extend_from_slice(title_bytes);
-    out.push(0x00); // NUL terminator for title
-    // 7-byte ASCII offset: sprintf("%06d", offset) + NUL
-    let offset_str = format!("{offset:06}");
-    out.extend_from_slice(offset_str.as_bytes());
-    out.push(0x00); // NUL terminator for offset
 
     // Running checksum across ALL data bytes in the session
     let mut session_checksum: u8 = 0;
@@ -139,6 +126,33 @@ pub fn encode(title: &str, body: &[u8], offset: usize) -> Result<Vec<u8>, Transf
     out.push(MARKER_END);
     out.push(session_checksum.wrapping_neg());
 
+    Ok(out)
+}
+
+fn header(title: &str, offset: usize) -> Result<Vec<u8>, TransferError> {
+    let title_bytes = title.as_bytes();
+    if title_bytes.len() > MAX_TITLE_LEN {
+        return Err(TransferError::TitleTooLong);
+    }
+    if title_bytes.contains(&0) {
+        return Err(TransferError::TitleContainsNul);
+    }
+    if offset > 999_999 {
+        return Err(TransferError::RestartTooLarge(offset));
+    }
+    let mut out = Vec::new();
+
+    // Header frame: [0x01] [header_len] [title..NUL] [6-digit ASCII offset + NUL]
+    // header_len = strlen(title) + 8 (title bytes + NUL + 7 offset bytes)
+    out.push(MARKER_HEADER);
+    let header_len = title_bytes.len() + 8; // title + NUL + "%06d" (6 digits + NUL = 7 bytes)
+    out.push(u8::try_from(header_len).map_err(|_| TransferError::TitleTooLong)?);
+    out.extend_from_slice(title_bytes);
+    out.push(0x00); // NUL terminator for title
+    // 7-byte ASCII offset: sprintf("%06d", offset) + NUL
+    let offset_str = format!("{offset:06}");
+    out.extend_from_slice(offset_str.as_bytes());
+    out.push(0x00); // NUL terminator for offset
     Ok(out)
 }
 
