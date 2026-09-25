@@ -1450,7 +1450,10 @@ indications), and the router owns the timers.  Model:
   the smaller of what was proposed and ours.  `send` splits at
   paclen with more-follows on every piece but the last, sends what
   the window and the far end's choke allow, and queues the rest; an
-  acknowledgment or a withdrawn choke sends more.  A frame ahead
+  acknowledgment or a withdrawn choke sends more.  While our request
+  is out, `send` queues all of it, to go on the connect
+  acknowledgment, and a goodbye with pieces queued waits for them as
+  it does once connected (ukza-831.54).  A frame ahead
   within the window is kept for resequencing and answered at once
   with a NAK, which asks for the oldest unacknowledged frame only; a
   frame behind is an old duplicate, answered with an acknowledgment

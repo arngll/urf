@@ -542,10 +542,55 @@ fn data_is_split_at_paclen_with_more_follows() {
 }
 
 #[test]
-fn a_send_on_a_circuit_that_is_not_connected_does_nothing() {
+fn a_send_while_connecting_is_held_and_goes_when_the_circuit_is_made() {
     let (mut c, _) = connecting(params());
     assert_eq!(c.send(t0(), Bytes::from_static(b"a")), Effects::default());
+    assert_eq!(c.queued(), 1);
     assert_eq!(c.t2_expired(), Effects::default());
+
+    let ack = hdr(LOCAL, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
+    let effects = c.on_frame(t0(), &ack, Bytes::from_static(&[4]));
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Connected {
+            window: Window::new(4).unwrap()
+        }]
+    );
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b"a"[..])]);
+    assert_eq!(c.queued(), 0);
+    assert_eq!(c.outstanding(), 1);
+}
+
+#[test]
+fn a_goodbye_while_connecting_waits_for_what_was_held() {
+    let (mut c, _) = connecting(params());
+    let _ = c.send(t0(), Bytes::from_static(b"greeting"));
+    assert_eq!(c.disconnect(), Effects::default());
+    assert!(!c.is_closed());
+
+    let ack = hdr(LOCAL, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
+    let effects = c.on_frame(t0(), &ack, Bytes::from_static(&[4]));
+    assert_eq!(
+        sent(&effects),
+        vec![(0, 0, Opcode::Information, &b"greeting"[..])]
+    );
+    let effects = c.on_frame(t0(), &iack(1), Bytes::new());
+    assert_eq!(
+        sent(&effects),
+        vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]
+    );
+}
+
+#[test]
+fn a_goodbye_while_connecting_with_nothing_held_closes_at_once() {
+    let (mut c, _) = connecting(params());
+    let effects = c.disconnect();
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Local)]);
+    assert!(c.is_closed());
+}
+
+#[test]
+fn a_send_on_a_circuit_not_yet_accepted_does_nothing() {
     let (header, info) = request(4);
     let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
     assert_eq!(c.send(t0(), Bytes::from_static(b"a")), Effects::default());

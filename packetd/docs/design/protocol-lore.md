@@ -135,3 +135,6 @@ and what it wrote was lost or answered with a disconnect.
 only on the CONNECT ACK (`transport.rs`, `connected` in its tests),
 and the session interface's `Established` follows that; the same
 holds for a ROSE call's CALL ACCEPTED and an AX.25 link's UA.
+What a caller writes before then is held by the circuit and sent on
+the acknowledgment, as a link thread holds what it is given before
+the UA (ukza-831.54).

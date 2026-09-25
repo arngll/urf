@@ -99,18 +99,29 @@ Close ==
     /\ outbox' = 0
     /\ reseq' = {}
 
+\* What goes out once a frame is sent: V(R) rides on it, so nothing
+\* is owed and T2 is off.
+Piggyback ==
+    /\ last_acked' = vr
+    /\ t2' = FALSE
+
 \* ================================================================
 \* Connecting
 \* ================================================================
 
-\* on_frame ConnectAck in AwaitingAck: connected, T1 off.
+\* on_frame ConnectAck in AwaitingAck: connected, and what the session
+\* wrote while connecting sent as the window takes it, on T1.
 PeerConnectAck ==
     /\ state = "AwaitingAck"
     /\ Tick
     /\ state' = "Connected"
-    /\ t1' = FALSE
-    /\ UNCHANGED <<vs, va, outbox, peer_choked, choked, retries, naks, t2,
-                   vr, last_acked, reseq, peer_vs, misdelivered>>
+    /\ LET k == Min(outbox, Window)
+       IN /\ vs' = vs + k
+          /\ outbox' = outbox - k
+          /\ t1' = (k > 0)
+          /\ IF k > 0 THEN Piggyback ELSE UNCHANGED <<last_acked, t2>>
+    /\ UNCHANGED <<va, peer_choked, choked, retries, naks,
+                   vr, reseq, peer_vs, misdelivered>>
 
 \* on_frame ConnectAck with choke in AwaitingAck: refused.
 PeerRefuse ==
@@ -136,9 +147,11 @@ Refuse ==
     /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks,
                    vr, last_acked, peer_vs, misdelivered>>
 
-\* disconnect() in AwaitingAck: given up on.
+\* disconnect() in AwaitingAck with nothing held: given up on.  With
+\* pieces held it waits for them, as a goodbye does when connected.
 GiveUp ==
     /\ state = "AwaitingAck"
+    /\ outbox = 0
     /\ Tick
     /\ Close
     /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks,
@@ -148,11 +161,13 @@ GiveUp ==
 \* Sending
 \* ================================================================
 
-\* What goes out once a frame is sent: V(R) rides on it, so nothing
-\* is owed and T2 is off.
-Piggyback ==
-    /\ last_acked' = vr
-    /\ t2' = FALSE
+\* send() while the connect request is out: held until connected.
+SessionSendConnecting ==
+    /\ state = "AwaitingAck"
+    /\ Tick
+    /\ outbox' = outbox + 1
+    /\ UNCHANGED <<state, vs, va, peer_choked, choked, retries, naks, t1, t2,
+                   vr, last_acked, reseq, peer_vs, misdelivered>>
 
 \* send(): one more piece, and pump().
 SessionSend ==
@@ -326,6 +341,7 @@ Next ==
     \/ Accept
     \/ Refuse
     \/ GiveUp
+    \/ SessionSendConnecting
     \/ SessionSend
     \/ PeerAck
     \/ T1Connected
