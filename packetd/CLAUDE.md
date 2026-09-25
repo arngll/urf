@@ -212,6 +212,9 @@ A test is a specification.  Write the answer down.
 * **Test-first, always.**  Write test → see it fail → implement →
   see it pass.
 * Doc tests keep documentation in sync.
+* A module's tests live in a file of their own (`#[cfg(test)] mod
+  tests;`, the body in `tests.rs`), never inline, so the coverage
+  gate measures the code and not the tests beside it.
 
 ### Quality gates
 

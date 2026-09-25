@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: MIT
+
+use super::*;
+
+fn test_mac(
+    name: &str,
+    max_info_len: u16,
+) -> (
+    std::sync::Arc<port::Mac>,
+    crossbeam_channel::Receiver<Bytes>,
+) {
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let mac = std::sync::Arc::new(
+        port::Mac::for_tests(
+            name,
+            station::Id::try_from("NJ7P-1").expect("a station"),
+            tx,
+        )
+        .with_params(protocol::ax25::state::NegotiatedParams::from(
+            protocol::ax25::state::Configured {
+                max_info_len: std::num::NonZeroU16::new(max_info_len)
+                    .expect("a frame holds something"),
+                ..Default::default()
+            },
+        )),
+    );
+    (mac, rx)
+}
+
+/// A router whose two ports hold 60 and 500 bytes of information,
+/// with NET/ROM told 236, and four neighbors on the small port so
+/// that what it has to say will not fit one frame.
+fn test_router() -> (
+    Router,
+    port::Id,
+    port::Id,
+    crossbeam_channel::Receiver<Bytes>,
+) {
+    test_router_holding(400)
+}
+
+/// [`test_router`], with room for `max_destinations`.
+fn test_router_holding(
+    max_destinations: u16,
+) -> (
+    Router,
+    port::Id,
+    port::Id,
+    crossbeam_channel::Receiver<Bytes>,
+) {
+    let small = port::Id::new(1).expect("a port");
+    let large = port::Id::new(2).expect("a port");
+    let (small_mac, small_rx) = test_mac("hf", 60);
+    let (large_mac, _large_rx) = test_mac("vhf", 500);
+    let ports: BTreeMap<port::Id, std::sync::Arc<port::Mac>> =
+        BTreeMap::from([(small, small_mac), (large, large_mac)]);
+    let (mgmt, _mgmt_rx) = crossbeam_channel::unbounded();
+    let switch = switch::Handle::new(
+        std::sync::Arc::new(ports),
+        station::Id::try_from("NJ7P-1").expect("a station"),
+        mgmt,
+    );
+    let (_commands, commands_rx) = crossbeam_channel::unbounded();
+    let (_nodes, nodes_rx) = tokio::sync::mpsc::channel(1);
+    let setup = Setup {
+        switch,
+        node: station::Id::try_from("NJ7P-1").expect("a station"),
+        alias: Alias::BLANK,
+        config: NetromConfig {
+            callsign: None,
+            quality: Quality::new(192).expect("a quality"),
+            broadcast_interval: Duration::from_secs(300),
+            ttl: 7,
+            min_quality: 10,
+            max_destinations: std::num::NonZeroU16::new(max_destinations).expect("room for one"),
+            obsolescence_init: 6,
+            window: protocol::netrom::transport::Window::new(4).expect("a window"),
+            paclen: std::num::NonZeroU16::new(236).unwrap(),
+            n2: 5,
+            ack_delay: Duration::from_millis(1000),
+            routes: ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"]
+                .into_iter()
+                .map(|call| crate::config::StaticRoute {
+                    neighbor: station::Id::try_from(call).expect("a station"),
+                    port: small,
+                    quality: Quality::new(200).expect("a quality"),
+                    inp3: false,
+                })
+                .collect(),
+            inp3: None,
+        },
+        ports: BTreeMap::from([
+            (small, PortNetrom::default()),
+            (large, PortNetrom::default()),
+        ]),
+        tap: crossbeam_channel::never(),
+    };
+    (
+        Router::new(setup, commands_rx, nodes_rx),
+        small,
+        large,
+        small_rx,
+    )
+}
+
+#[test]
+fn a_destination_with_a_circuit_up_is_not_evicted_from_a_full_table() {
+    // Four locked neighbors and room for two more: a better node
+    // heard must push one out, and it is not the one in use.
+    let (mut router, small, _large, _frames) = test_router_holding(6);
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let via = Via {
+        id: call("VK2AAA"),
+        port: small,
+    };
+    let policy = PortPolicy {
+        quality: Quality::new(200).expect("a quality"),
+        normalize: false,
+    };
+    let heard = |router: &mut Router, entries: &[(&str, u8)]| {
+        let nodes = Nodes {
+            alias: Alias::BLANK,
+            entries: entries
+                .iter()
+                .map(|&(node, quality)| protocol::netrom::routing::NodesEntry {
+                    destination: call(node),
+                    alias: Alias::BLANK,
+                    best_neighbor: via.id,
+                    quality: Some(Quality::new(quality).expect("a quality")),
+                })
+                .collect(),
+        };
+        router.table.heard_nodes(via, policy, &nodes);
+    };
+    heard(&mut router, &[("W1AW", 50), ("K1ABC", 150)]);
+    let (session, _user_end) = session::attach();
+    let (routing, _routed) = tokio::sync::oneshot::channel();
+    router.on_command(Command::Connect {
+        node: call("W1AW"),
+        user: call("N7LEM"),
+        session,
+        routing,
+    });
+
+    heard(&mut router, &[("N0NEW", 250)]);
+
+    let known = |node: &str| router.table.find(node).is_some();
+    assert_eq!(
+        (known("W1AW"), known("K1ABC"), known("N0NEW")),
+        (true, false, true)
+    );
+}
+
+/// A session that lets go of its circuit brings the circuit down.
+/// An integration test reaches this only when its caller happens
+/// to go before its circuit does, so it is asserted here.
+#[test]
+fn a_session_that_lets_go_of_its_circuit_brings_it_down() {
+    let (mut router, small, _large, _frames) = test_router();
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let via = Via {
+        id: call("VK2AAA"),
+        port: small,
+    };
+    let policy = PortPolicy {
+        quality: Quality::new(200).expect("a quality"),
+        normalize: false,
+    };
+    let nodes = Nodes {
+        alias: Alias::BLANK,
+        entries: vec![protocol::netrom::routing::NodesEntry {
+            destination: call("W1AW"),
+            alias: Alias::BLANK,
+            best_neighbor: via.id,
+            quality: Some(Quality::new(150).expect("a quality")),
+        }],
+    };
+    router.table.heard_nodes(via, policy, &nodes);
+    let (session, user_end) = session::attach();
+    let (routing, _routed) = tokio::sync::oneshot::channel();
+    router.on_command(Command::Connect {
+        node: call("W1AW"),
+        user: call("N7LEM"),
+        session,
+        routing,
+    });
+    let id = *router.served.keys().next().expect("the circuit is served");
+
+    drop(user_end);
+    assert_eq!(
+        router.served[&id].attachment().requests().try_recv(),
+        Err(crossbeam_channel::TryRecvError::Disconnected),
+        "the session is gone"
+    );
+    router.session_gone(id);
+
+    assert!(!router.served.contains_key(&id), "served no more");
+    assert!(
+        router.circuits.get(id).is_none(),
+        "a circuit still waiting for its ack closes and is dropped"
+    );
+}
+
+/// A circuit to a callsign this node answers at is served here.
+///
+/// It used to be refused as "no route": the connect path only ever
+/// asked the table for a hop, and a local callsign has none.
+#[test]
+fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let (mut router, _small, _large, _frames) = test_router();
+    // A service of ours, advertised as this node answers for it.
+    router.table.advertise(
+        call("NJ7P-2"),
+        Alias::new("CHAT").expect("an alias"),
+        Quality::new(200).expect("a quality"),
+    );
+    let (_listener, calls) = router.switch.listeners().register(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(call("NJ7P-2")),
+        crate::listener::Ports::Every,
+        std::num::NonZeroUsize::new(4).unwrap(),
+    );
+
+    let (session, mut caller) = session::attach();
+    let (routing, routed) = tokio::sync::oneshot::channel();
+    router.on_command(Command::Connect {
+        node: call("NJ7P-2"),
+        user: call("N7LEM"),
+        session,
+        routing,
+    });
+
+    assert_eq!(
+        routed.blocking_recv().expect("the caller is answered"),
+        Ok(Routing::Netrom),
+        "a loopback circuit is a NET/ROM circuit like any other"
+    );
+
+    let crate::listener::Incoming::Circuit {
+        port,
+        node,
+        user,
+        dialled,
+        ..
+    } = calls.try_take().expect("offered to the service's listener")
+    else {
+        panic!("a circuit over the loopback is a Circuit");
+    };
+    assert_eq!(port, port::LOCAL, "it arrived on the loopback");
+    assert_eq!(node, call("NJ7P-1"), "this node is the one asking");
+    assert_eq!(user, call("N7LEM"));
+    assert_eq!(dialled, call("NJ7P-2"));
+
+    // And the caller is connected, not refused.
+    let connected = testkit::polled(std::time::Duration::from_secs(5), || caller.try_recv())
+        .expect("nothing said");
+    assert_eq!(connected, session::Received::Connected);
+}
+
+/// A service that answers on no advertised alias is still ours.
+///
+/// The table holds what this node advertises; a process attached
+/// over the session interface registers a listener and advertises
+/// nothing, so a circuit to it used to be refused as "no route"
+/// even though the station answers there.
+#[test]
+fn a_circuit_to_a_service_we_answer_for_but_do_not_advertise_is_served_here() {
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let (mut router, _small, _large, _frames) = test_router();
+    assert!(
+        !router.table.is_local(call("NJ7P-4")),
+        "nothing advertises it, which is the point"
+    );
+    let (_listener, calls) = router.switch.listeners().register(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(call("NJ7P-4")),
+        crate::listener::Ports::Every,
+        std::num::NonZeroUsize::new(4).unwrap(),
+    );
+
+    let (session, _caller) = session::attach();
+    let (routing, _routed) = tokio::sync::oneshot::channel();
+    router.on_command(Command::Connect {
+        node: call("NJ7P-4"),
+        user: call("N7LEM"),
+        session,
+        routing,
+    });
+
+    let crate::listener::Incoming::Circuit { port, dialled, .. } = calls
+        .try_take()
+        .expect("offered to the listener that answers there")
+    else {
+        panic!("a circuit over the loopback is a Circuit");
+    };
+    assert_eq!(port, port::LOCAL);
+    assert_eq!(dialled, call("NJ7P-4"));
+}
+
+#[test]
+fn a_broadcast_is_framed_at_the_smaller_of_the_ports_room_and_netroms() {
+    // A NODES or RIF frame is neither the port's to overrun nor
+    // NET/ROM's, so it is framed at whichever says less.  The
+    // splitters honor what they are given, which routing.rs
+    // asserts; this is what they are given.
+    let (router, small, large, _frames) = test_router();
+    assert_eq!(router.broadcast_paclen(small), 60, "the port says less");
+    assert_eq!(router.broadcast_paclen(large), 236, "NET/ROM says less");
+    let gone = port::Id::new(9).expect("a port");
+    assert_eq!(
+        router.broadcast_paclen(gone),
+        236,
+        "a port that has gone leaves NET/ROM's own"
+    );
+}
+
+#[test]
+fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
+    // What the port says beats what NET/ROM says, and it is the
+    // frames on the air that must fit, not only the number the
+    // splitter was handed.
+    let (mut router, small, _large, frames) = test_router();
+    router.broadcast();
+    let sent: std::vec::Vec<protocol::ax25::Frame> = frames
+        .try_iter()
+        .map(|bytes| protocol::ax25::Frame::parse(&bytes).expect("a frame"))
+        .collect();
+    assert!(
+        sent.len() > 1,
+        "four neighbors do not fit one 60-byte frame: {} frames",
+        sent.len()
+    );
+    for frame in &sent {
+        assert_eq!(frame.pid(), Some(Pid::NetRom));
+        assert!(
+            frame.info().len() <= router.broadcast_paclen(small),
+            "a NODES frame of {} bytes on a port that holds 60",
+            frame.info().len()
+        );
+    }
+}

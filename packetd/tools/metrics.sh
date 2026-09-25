@@ -8,7 +8,7 @@
 #
 # The analyzer's `--skip-tests` leaves test modules in, so the tree is
 # copied and stripped first: integration tests under tests/, fuzz
-# targets under fuzz/, test module files and files marked
+# targets under fuzz/, every tests.rs, test module files and files marked
 # `#![cfg(test)]` are dropped, and tools/metrics-strip.yml removes every
 # `#[cfg(test)]` item from the rest.  A file the analyzer cannot parse
 # drops out of its report without a word, so every file left in the
@@ -38,7 +38,7 @@ test_files() {
 
 snapshot() (
   cd "$1" || exit 1
-  rg --files --glob '*.rs' --glob '!tools/testdata' --glob '!tests/' --glob '!fuzz/' | tar -cf - -T - | tar -xf - -C "$scratch/tree" &&
+  rg --files --glob '*.rs' --glob '!tools/testdata' --glob '!tests/' --glob '!fuzz/' --glob '!tests.rs' | tar -cf - -T - | tar -xf - -C "$scratch/tree" &&
   test_files | (cd "$scratch/tree" && xargs -r rm -f) &&
   ast-grep scan --rule "$tools/metrics-strip.yml" -U "$scratch/tree" >/dev/null 2>"$scratch/error" &&
   rust-stats-generator analyze --format json --skip-tests "$scratch/tree" \

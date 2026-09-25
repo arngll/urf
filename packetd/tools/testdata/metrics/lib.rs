@@ -50,3 +50,7 @@ fn modelled() {}
 
 #[cfg(kani)]
 mod proofs;
+
+#[cfg(test)]
+#[path = "pathed/tests.rs"]
+mod pathed;

@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MIT
+
+use super::*;
+
+fn id(s: &str) -> station::Id {
+    station::Id::try_from(s).unwrap()
+}
+
+fn x121(s: &str) -> RoseAddress {
+    RoseAddress::parse_str(s).unwrap()
+}
+
+fn plain() -> Facilities {
+    Facilities {
+        called: Party {
+            address: x121("2080931214"),
+            call: id("VK2DOT"),
+            digis: vec![],
+        },
+        calling: Party {
+            address: x121("2080123456"),
+            call: id("N7LEM-5"),
+            digis: vec![],
+        },
+        rand: None,
+        failed: None,
+    }
+}
+
+/// What rose_create_facilities writes for a call from N7LEM-5 at
+/// 2080123456 to VK2DOT at 2080931214, with no digipeaters.
+fn linux_plain() -> Vec<u8> {
+    [
+        &[0x27][..],
+        &[0x00, 0x0F],
+        &[
+            0xC9, 0x10, 0x1E, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x93, 0x12, 0x14,
+        ],
+        b"VK2DOT",
+        &[
+            0xCB, 0x11, 0x20, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x12, 0x34, 0x56,
+        ],
+        b"N7LEM-5",
+    ]
+    .concat()
+}
+
+#[test]
+fn a_call_request_s_facilities_are_linux_s_byte_for_byte_and_parse_back() {
+    assert_eq!(plain().encode(), linux_plain());
+    let mut bytes = linux_plain();
+    bytes.extend(b"user data");
+    assert_eq!(Facilities::parse(&bytes), Ok((plain(), &b"user data"[..])));
+}
+
+#[test]
+fn digipeaters_go_in_the_national_family_the_calling_side_marked_with_h() {
+    let mut with = plain();
+    with.calling.digis = vec![id("RELAY"), id("WIDE1-1")];
+    with.called.digis = vec![id("GATE")];
+    with.rand = Some(0xBEEF);
+    let bytes = with.encode();
+    let relay_h = WireId::new(id("RELAY"), true).encode(false);
+    let wide_h = WireId::new(id("WIDE1-1"), true).encode(false);
+    let gate = WireId::new(id("GATE"), false).encode(false);
+    let relay = WireId::new(id("RELAY"), false).encode(false);
+    let expected_national: Vec<u8> = [
+        &[0x00, 0x00][..],
+        &[0x7F, 0xBE, 0xEF],
+        &[0xEF, 21],
+        &relay_h,
+        &wide_h,
+        &gate,
+        &[0xEB, 7],
+        &relay,
+        &[0xE9, 7],
+        &gate,
+    ]
+    .concat();
+    assert_eq!(
+        &bytes[1..1 + expected_national.len()],
+        &expected_national[..]
+    );
+    assert_eq!(bytes[0] as usize, bytes.len() - 1);
+    assert_eq!(Facilities::parse(&bytes), Ok((with, &[][..])));
+}
+
+#[test]
+fn the_older_one_per_side_items_count_only_without_a_list() {
+    // The compatibility items alone.
+    let relay = WireId::new(id("RELAY"), false).encode(false);
+    let gate = WireId::new(id("GATE"), false).encode(false);
+    let mut bytes = vec![0x00, 0x00, 0xEB, 7];
+    bytes.extend(relay);
+    bytes.extend([0xE9, 7]);
+    bytes.extend(gate);
+    bytes.extend(&linux_plain()[1..]);
+    bytes.insert(0, (bytes.len()) as u8);
+    let (parsed, _) = Facilities::parse(&bytes).unwrap();
+    assert_eq!(parsed.calling.digis, vec![id("RELAY")]);
+    assert_eq!(parsed.called.digis, vec![id("GATE")]);
+}
+
+#[test]
+fn where_a_call_failed_is_said_and_read() {
+    let mut with = plain();
+    with.failed = Some(Failed {
+        call: id("VK2XYZ"),
+        address: x121("2080999999"),
+    });
+    let bytes = with.encode();
+    assert_eq!(Facilities::parse(&bytes), Ok((with, &[][..])));
+}
+
+#[test]
+fn a_clears_own_block_says_where_the_call_failed_and_names_nobody_else() {
+    // A clear names no parties, the call having got no further
+    // than the node that clears it, so the call parser refuses the
+    // block and Failed::parse is what reads it.
+    let failed = Failed {
+        call: id("VK2XYZ"),
+        address: x121("2080999999"),
+    };
+    let bytes = failed.encode();
+    assert_eq!(Failed::parse(&bytes), Ok(Some(failed)));
+    assert_eq!(Facilities::parse(&bytes), Err(Error::NoParty));
+
+    // A call's block says it too, and a block that does not say it
+    // is not an error.
+    let mut with = plain();
+    with.failed = Some(Failed {
+        call: id("VK2XYZ"),
+        address: x121("2080999999"),
+    });
+    assert_eq!(Failed::parse(&with.encode()), Ok(with.failed));
+    assert_eq!(Failed::parse(&plain().encode()), Ok(None));
+}
+
+#[test]
+fn what_is_not_a_block_is_refused_with_why() {
+    assert_eq!(Facilities::parse(&[]), Err(Error::BadLength(0)));
+    assert_eq!(Facilities::parse(&[0x00]), Err(Error::BadLength(0)));
+    assert_eq!(
+        Facilities::parse(&[0x05, 0x00, 0x0F]),
+        Err(Error::BadLength(5))
+    );
+    // A block with no party in it.
+    assert_eq!(Facilities::parse(&[0x02, 0x00, 0x0F]), Err(Error::NoParty));
+    // An NSAP item shorter than the wrapper allows.
+    assert_eq!(
+        Facilities::parse(&[0x04, 0x00, 0x0F, 0xC9, 0x05]),
+        Err(Error::BadNsapLength(5))
+    );
+    // One that ends early.
+    assert_eq!(
+        Facilities::parse(&[0x05, 0x00, 0x0F, 0xC9, 0x10, 0x1E]),
+        Err(Error::Truncated)
+    );
+    // A callsign that is not one.
+    let mut bad = linux_plain();
+    let at = bad.len() - 7;
+    bad[at..].copy_from_slice(b"N7L*M-5");
+    assert_eq!(
+        Facilities::parse(&bad),
+        Err(Error::BadCallsign("N7L*M-5".into()))
+    );
+    // An unknown family and item are stepped over.
+    let mut odd = vec![0x00, 0x07, 0x41, 0x01, 0x02];
+    odd.extend(&linux_plain()[1..]);
+    odd.insert(0, odd.len() as u8);
+    assert_eq!(Facilities::parse(&odd).map(|(f, _)| f), Ok(plain()));
+}
+
+#[test]
+fn a_digipeater_list_that_is_not_whole_addresses_or_has_too_many_is_refused() {
+    let mut ragged = vec![0x00, 0x00, NATIONAL, NATIONAL_DIGIS, 8];
+    ragged.extend_from_slice(&WireId::new(id("N7LEM"), true).encode(false));
+    ragged.push(0);
+    ragged[0] = (ragged.len() - 1) as u8;
+    assert_eq!(Failed::parse(&ragged), Err(Error::BadDigis));
+    let mut crowded = vec![0x00, 0x00, NATIONAL, NATIONAL_DIGIS, 7 * 7];
+    for _ in 0..7 {
+        crowded.extend_from_slice(&WireId::new(id("N7LEM"), true).encode(false));
+    }
+    crowded[0] = (crowded.len() - 1) as u8;
+    assert_eq!(Failed::parse(&crowded), Err(Error::BadDigis));
+}

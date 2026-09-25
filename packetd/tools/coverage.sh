@@ -18,6 +18,9 @@
 cd "$(dirname "$0")/.." || exit 1
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
+# The property tests draw the same cases on every run here, as in
+# tools/verify-build.sh, so that a run measures the code, not the draw.
+export PROPTEST_RNG_SEED="${PROPTEST_RNG_SEED:-0}"
 
 mode=report
 case $1 in

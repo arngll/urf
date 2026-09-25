@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: MIT
+
+use super::*;
+
+fn v22_negotiated() -> NegotiatedParams {
+    NegotiatedParams {
+        modulus: Modulus::Mod128,
+        window_size: WindowSize::new(7, Modulus::Mod128).unwrap(),
+        max_info_len: 256,
+        ack_timeout: Duration::from_millis(3000),
+        resp_delay: Duration::from_millis(500),
+        idle_timeout: Duration::from_secs(180),
+        max_retries: 10,
+        xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
+        reject_mode: RejectMode::Rej,
+        compression: false,
+    }
+}
+
+fn v22_params() -> XidParams {
+    XidParams::from_params(&v22_negotiated())
+}
+
+#[test]
+fn roundtrip() {
+    let original = v22_params();
+    let encoded = original.encode();
+    let parsed = XidParams::parse(&encoded).unwrap();
+    assert_eq!(parsed, original);
+}
+
+#[test]
+fn parse_header_validation() {
+    assert_eq!(XidParams::parse(&[]), Err(Error::TooShort));
+    assert_eq!(
+        XidParams::parse(&[0x00, 0x80, 0x00, 0x00]),
+        Err(Error::BadFormatIdentifier(0x00))
+    );
+    assert_eq!(
+        XidParams::parse(&[0x82, 0x00, 0x00, 0x00]),
+        Err(Error::BadGroupIdentifier(0x00))
+    );
+}
+
+#[test]
+fn parse_truncated() {
+    // GL says 10 bytes but only 2 follow.
+    assert_eq!(
+        XidParams::parse(&[0x82, 0x80, 0x00, 0x0A, 0x00, 0x00]),
+        Err(Error::Truncated)
+    );
+}
+
+#[test]
+fn parse_unknown_parameters_skipped() {
+    let mut data = vec![0x82, 0x80, 0x00, 0x00];
+    // Unknown PI 0xFF with 2 bytes of value.
+    data.extend_from_slice(&[0xFF, 0x02, 0xAA, 0xBB]);
+    // Known PI 0x08 (window size).
+    data.extend_from_slice(&[PI_WINDOW_SIZE_RX, 0x01, 0x05]);
+    // Fix group length.
+    let gl = (data.len() - 4) as u16;
+    data[2..4].copy_from_slice(&gl.to_be_bytes());
+
+    let parsed = XidParams::parse(&data).unwrap();
+    assert_eq!(parsed.window_size_rx, 5);
+}
+
+#[test]
+fn an_item_that_runs_past_the_group_ends_the_reading_and_what_came_before_counts() {
+    let mut data = vec![0x82, 0x80, 0x00, 0x00];
+    data.extend_from_slice(&[PI_WINDOW_SIZE_RX, 0x01, 0x05]);
+    // Retries claims five bytes; one follows.
+    data.extend_from_slice(&[PI_RETRIES, 0x05, 0x09]);
+    let gl = (data.len() - 4) as u16;
+    data[2..4].copy_from_slice(&gl.to_be_bytes());
+    let parsed = XidParams::parse(&data).unwrap();
+    assert_eq!((parsed.window_size_rx, parsed.retries), (5, 10));
+}
+
+#[test]
+fn from_params_mod128() {
+    let xid = v22_params();
+    assert!(xid.supports_mod128());
+    assert!(!xid.supports_srej());
+    assert_eq!(xid.i_field_length_rx, 256);
+    assert_eq!(xid.window_size_rx, 7);
+    assert_eq!(xid.ack_timer_ms, 3000);
+    assert_eq!(xid.retries, 10);
+}
+
+#[test]
+fn negotiate_uses_min_window() {
+    let ours = XidParams {
+        window_size_rx: 7,
+        ..v22_params()
+    };
+    let theirs = XidParams {
+        window_size_rx: 2,
+        ..v22_params()
+    };
+    let result = ours.negotiate(&theirs);
+    assert_eq!(result.window_size.get(), 2);
+}
+
+#[test]
+fn negotiate_uses_min_i_field() {
+    let ours = XidParams {
+        i_field_length_rx: 256,
+        ..v22_params()
+    };
+    let theirs = XidParams {
+        i_field_length_rx: 128,
+        ..v22_params()
+    };
+    let result = ours.negotiate(&theirs);
+    assert_eq!(result.max_info_len, 128);
+}
+
+#[test]
+fn negotiate_mod128_requires_both() {
+    let mod128 = v22_params();
+    let mut mod8_only = v22_params();
+    mod8_only.hdlc_options.remove(HdlcOptions::MOD128);
+    mod8_only.hdlc_options.insert(HdlcOptions::MOD8);
+
+    let result = mod128.negotiate(&mod8_only);
+    assert_eq!(result.modulus, Modulus::Mod8);
+}
+
+#[test]
+fn the_option_bits_are_the_figures_and_unknown_ones_are_kept_as_they_came() {
+    assert_eq!(HdlcOptions::ALWAYS.bits(), 0x0002_A080);
+    assert_eq!(Classes::all().bits(), 0x0021);
+    let odd =
+        XidParams::parse(&[0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x86, 0xA8, 0x42]).unwrap();
+    assert_eq!(odd.hdlc_options.bits(), 0x0042_A886);
+    assert!(
+        odd.hdlc_options
+            .contains(HdlcOptions::ALWAYS | HdlcOptions::MOD128)
+    );
+    assert_eq!(odd.encode()[10..13], [0x86, 0xA8, 0x42]);
+}
+
+/// Every bit of the two fields figure 4.5 pins down, checked
+/// against the figure rather than against ourselves.  Getting these
+/// wrong is invisible between two ukza, which read the same table,
+/// and is what LinBPQ rejected with FRMR (ukza-7fy.22).
+#[test]
+fn the_negotiable_fields_are_the_bits_figure_4_5_names() {
+    let mod128 = XidParams::from_params(&NegotiatedParams {
+        modulus: Modulus::Mod128,
+        reject_mode: RejectMode::Rej,
+        ..v22_negotiated()
+    });
+    // Classes: bit 0 balanced ABM and bit 5 half duplex, nothing else.
+    assert_eq!(mod128.classes.bits(), 0b0010_0001);
+    // HDLC: bits 7, 13, 15, 17 always one, bit 1 implicit reject,
+    // bit 11 modulo 128, and bit 10 modulo 8 reset.
+    assert_eq!(mod128.hdlc_options.bits(), 0x02_A882);
+    assert!(mod128.supports_mod128());
+    assert!(!mod128.supports_srej());
+
+    let mod8 = XidParams::from_params(&NegotiatedParams {
+        modulus: Modulus::Mod8,
+        reject_mode: RejectMode::Rej,
+        ..v22_negotiated()
+    });
+    assert_eq!(mod8.hdlc_options.bits(), 0x02_A482, "modulo 8 is bit 10");
+    assert!(!mod8.supports_mod128());
+
+    let srej = XidParams::from_params(&NegotiatedParams {
+        modulus: Modulus::Mod128,
+        reject_mode: RejectMode::Srej,
+        ..v22_negotiated()
+    });
+    assert_eq!(
+        srej.hdlc_options.bits(),
+        0x02_A884,
+        "selective reject is bit 2"
+    );
+    assert!(srej.supports_srej());
+
+    // Nothing figure 4.5 marks as always zero is ever set.
+    let always_zero: u32 = !(0x02_A880 | (1 << 1) | (1 << 2) | (1 << 10)) & 0x00FF_FFFF;
+    for params in [&mod128, &mod8, &srej] {
+        assert_eq!(
+            params.hdlc_options.bits() & always_zero,
+            0,
+            "a bit the figure has at zero: {:#08x}",
+            params.hdlc_options.bits()
+        );
+    }
+}
+
+/// Figure 4.6's worked example, read as the figure reads it: the
+/// lowest-numbered bits are in the first octet.  Getting this
+/// backwards is a separate mistake from getting the bit numbers
+/// wrong, and this is the assertion that catches it (ukza-7fy.22).
+#[test]
+fn the_octets_go_out_lowest_bits_first() {
+    let ours = XidParams::from_params(&NegotiatedParams {
+        modulus: Modulus::Mod128,
+        reject_mode: RejectMode::Rej,
+        ..v22_negotiated()
+    });
+    let encoded = ours.encode();
+    let at = encoded
+        .windows(2)
+        .position(|w| w == [PI_HDLC_OPTIONS, 3])
+        .expect("the HDLC optional functions are in there");
+    assert_eq!(
+        &encoded[at + 2..at + 5],
+        &[0x82, 0xA8, 0x02],
+        "extended address and reject first, then FCS, TEST and modulo 128, then sync"
+    );
+    let classes_at = encoded
+        .windows(2)
+        .position(|w| w == [PI_CLASSES, 2])
+        .expect("the classes are in there");
+    assert_eq!(&encoded[classes_at + 2..classes_at + 4], &[0x21, 0x00]);
+
+    // The figure's own example: SREJ/REJ and modulo 128.
+    let figure = XidParams::parse(&[0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x86, 0xA8, 0x02])
+        .expect("figure 4.6's field");
+    assert!(figure.supports_mod128());
+    assert!(figure.supports_srej());
+
+    // LinBPQ reverses the octets.  Read either way, since it sends
+    // an XID before its SABM and nothing else makes sense of it.
+    let linbpq = XidParams::parse(&[0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x22, 0xA4, 0x80])
+        .expect("what LinBPQ sends");
+    assert!(!linbpq.supports_mod128(), "it offers modulo 8");
+    assert_eq!(
+        linbpq.hdlc_options & HdlcOptions::ALWAYS,
+        HdlcOptions::ALWAYS,
+        "and read the other way round it is well formed"
+    );
+}
+
+#[test]
+fn negotiate_srej_requires_both() {
+    let mut with_srej = v22_params();
+    with_srej.hdlc_options.insert(HdlcOptions::SREJ);
+
+    let without_srej = v22_params();
+    assert_eq!(
+        with_srej.negotiate(&without_srej).reject_mode,
+        RejectMode::Rej
+    );
+
+    let mut both_srej = v22_params();
+    both_srej.hdlc_options.insert(HdlcOptions::SREJ);
+    assert_eq!(
+        with_srej.negotiate(&both_srej).reject_mode,
+        RejectMode::Srej
+    );
+}
+
+#[test]
+fn negotiate_uses_max_timer() {
+    let ours = XidParams {
+        ack_timer_ms: 3000,
+        ..v22_params()
+    };
+    let theirs = XidParams {
+        ack_timer_ms: 5000,
+        ..v22_params()
+    };
+    let result = ours.negotiate(&theirs);
+    assert_eq!(result.ack_timeout, Duration::from_millis(5000));
+}
+
+#[test]
+fn roundtrip_with_compression() {
+    let original = XidParams {
+        can_compress: true,
+        ..v22_params()
+    };
+    let encoded = original.encode();
+    let parsed = XidParams::parse(&encoded).unwrap();
+    assert!(parsed.can_compress);
+    assert_eq!(parsed, original);
+}
+
+#[test]
+fn negotiate_compression_requires_both() {
+    let with = XidParams {
+        can_compress: true,
+        ..v22_params()
+    };
+    let without = v22_params();
+    assert!(!without.can_compress);
+
+    // One side only — no compression.
+    assert!(!with.negotiate(&without).compression);
+    assert!(!without.negotiate(&with).compression);
+
+    // Both sides — compression enabled.
+    let both = XidParams {
+        can_compress: true,
+        ..v22_params()
+    };
+    assert!(with.negotiate(&both).compression);
+}
+
+#[test]
+fn parse_linbpq_compression_pi() {
+    // Hand-craft XID with PI 0x10 (can_compress), length 0.
+    let mut data = vec![0x82, 0x80, 0x00, 0x00];
+    data.extend_from_slice(&[PI_CAN_COMPRESS, 0x00]);
+    // Fix group length.
+    let gl = (data.len() - 4) as u16;
+    data[2..4].copy_from_slice(&gl.to_be_bytes());
+
+    let parsed = XidParams::parse(&data).unwrap();
+    assert!(parsed.can_compress);
+}
+
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::strategy;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+
+        #[test]
+        fn xid_parameters_parse_back(params in strategy::xid_params()) {
+            prop_assert_eq!(XidParams::parse(&params.encode()), Ok(params));
+        }
+
+        #[test]
+        fn any_info_parses_or_is_refused(
+            bytes in prop::collection::vec(any::<u8>(), 0..96),
+        ) {
+            let _ = XidParams::parse(&bytes);
+        }
+    }
+}

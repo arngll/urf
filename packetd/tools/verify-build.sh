@@ -27,6 +27,10 @@
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
+# The property tests draw the same cases on every run here, so that
+# what the coverage gate measures is the code and not the draw;
+# tools/test.sh leaves them random to keep exploring.
+export PROPTEST_RNG_SEED="${PROPTEST_RNG_SEED:-0}"
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 
 cargo fmt

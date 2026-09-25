@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: MIT
+
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Timer {
+    T1(u8),
+    T2(u8),
+    Broadcast,
+}
+
+fn secs(n: u64) -> Duration {
+    Duration::from_secs(n)
+}
+
+#[test]
+fn the_time_until_the_earliest_timer_is_measured_from_now_and_never_negative() {
+    let now = Instant::now();
+    let mut timers = Timers::default();
+    assert_eq!(timers.until_next(now), None);
+    timers.set(Timer::T1(1), now + secs(5));
+    timers.set(Timer::Broadcast, now + secs(9));
+    assert_eq!(timers.until_next(now + secs(2)), Some(secs(3)));
+    assert_eq!(timers.until_next(now + secs(7)), Some(Duration::ZERO));
+}
+
+#[test]
+fn timers_fire_in_deadline_order_and_one_set_again_is_moved_or_stopped() {
+    let mut timers = Timers::default();
+    let now = Instant::now();
+    timers.set(Timer::Broadcast, now + secs(10));
+    timers.set(Timer::T1(1), now + secs(3));
+    timers.set(Timer::T2(1), now + secs(1));
+    assert_eq!(timers.next(), Some(now + secs(1)));
+    timers.set(Timer::T1(1), now + secs(2));
+    assert_eq!(timers.len(), 3, "set again: moved, not doubled");
+    timers.change(Timer::T2(1), Some(TimerChange::Stop), now);
+    assert_eq!(timers.len(), 2);
+    assert_eq!(timers.expired(now + secs(5)), vec![Timer::T1(1)]);
+    assert_eq!(timers.next(), Some(now + secs(10)));
+    timers.change(Timer::Broadcast, Some(TimerChange::Stop), now);
+    assert_eq!(timers.next(), None);
+    assert_eq!(timers.len(), 0);
+}
+
+#[test]
+fn two_due_at_once_fire_in_the_order_they_were_set() {
+    let mut timers = Timers::default();
+    let now = Instant::now();
+    timers.change(Timer::T2(2), Some(TimerChange::Start(secs(1))), now);
+    timers.change(Timer::T1(2), Some(TimerChange::Start(secs(1))), now);
+    timers.change(Timer::Broadcast, None, now);
+    assert_eq!(
+        timers.expired(now + secs(1)),
+        vec![Timer::T2(2), Timer::T1(2)]
+    );
+    assert_eq!(
+        timers.expired(now + secs(1)),
+        vec![],
+        "fired, so no longer running"
+    );
+}
+
+#[test]
+fn stopping_a_timer_that_does_not_run_is_nothing() {
+    let mut timers: Timers<Timer> = Timers::default();
+    timers.cancel(Timer::Broadcast);
+    timers.change(Timer::T1(3), Some(TimerChange::Stop), Instant::now());
+    assert_eq!(timers.len(), 0);
+}
