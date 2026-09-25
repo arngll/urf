@@ -229,14 +229,14 @@ PeerData ==
     /\ vr' = vr + 1
     /\ \E nr \in va..vs : va' = nr /\ rejects' = (IF nr > va THEN 0 ELSE rejects)
     /\ peer_busy' = FALSE
-    \* The window full since V(L) is acknowledged now, else on the
-    \* hold-back.
+    \* The window full since V(L) is acknowledged now; else data that
+    \* goes in the same step (the tail's kick) says it, and failing
+    \* both, it waits on the hold-back.
     /\ LET full == vr' - vl = Window IN
        LET room == Window - (vs - va') IN
        LET n == IF outbox < room THEN outbox ELSE room IN
-       /\ IF full
-          THEN ack_pending' = FALSE /\ timer' = FALSE
-          ELSE ack_pending' = TRUE /\ timer' = TRUE
+       /\ ack_pending' = (~full /\ n = 0)
+       /\ timer' = (~full /\ n = 0)
        /\ vs' = vs + n
        /\ outbox' = outbox - n
        /\ vl' = IF full \/ n > 0 THEN vr' ELSE vl
