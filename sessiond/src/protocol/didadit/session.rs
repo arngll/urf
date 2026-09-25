@@ -382,17 +382,16 @@ impl DidaditSession {
                     self.info.as_ref().map(|i| (i.file_size, i.filename.clone(), i.file_md5));
                 if let Some((file_size, filename, expected_md5)) = fin_info {
                     if self.bytes_received >= file_size {
-                        let fin_ack = block::encode_fin_ack();
-                        self.send_block(&fin_ack);
                         let md5_digest = Digest::finish(self.md5_ctx.clone());
-                        self.state = State::Complete;
                         if md5_digest == expected_md5 {
+                            self.send_block(&block::encode_fin_ack());
+                            self.state = State::Complete;
                             self.actions
                                 .push(Action::TransferComplete { filename, md5: md5_digest });
                         } else {
-                            self.actions.push(Action::Error(format!(
+                            self.refuse(format!(
                                 "MD5 mismatch: expected {expected_md5}, got {md5_digest}"
-                            )));
+                            ));
                         }
                     } else {
                         let missing_start = self.bytes_received;
@@ -439,6 +438,12 @@ impl DidaditSession {
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
+
+    fn refuse(&mut self, why: String) {
+        self.send_block(&block::encode_err(&why));
+        self.state = State::Failed;
+        self.actions.push(Action::Error(why));
+    }
 
     fn send_block(&mut self, block: &Block) {
         let wire = block.encode();
@@ -683,7 +688,6 @@ mod tests {
     // -- MD5 mismatch --
 
     #[test]
-    #[ignore = "usrv-6so.187.119"]
     fn md5_mismatch_is_refused_with_an_err_block() {
         let mut info = test_info();
         info.file_md5 = "0000000000000000000000000000dead".parse().unwrap();
@@ -714,7 +718,10 @@ mod tests {
 
         sender.receive_bytes(&collect_sends(&rx_actions));
         assert_eq!(sender.state(), State::Failed);
-        assert_eq!(sender.drain_actions(), vec![Action::Error(format!("remote error: {mismatch}"))]);
+        assert_eq!(
+            sender.drain_actions(),
+            vec![Action::Error(format!("remote error: {mismatch}"))]
+        );
     }
 
     // -- State transitions --
