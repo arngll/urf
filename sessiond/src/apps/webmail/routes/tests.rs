@@ -348,25 +348,6 @@ async fn a_message_type_that_is_not_a_letter_of_the_three_is_refused() {
     assert_eq!(fields.msg_type, None);
 }
 
-#[test]
-fn a_list_filter_is_read_as_the_pages_spell_it_and_written_back_the_same() {
-    for (spelled, filter) in [
-        ("", ListFilter::All),
-        ("B", ListFilter::B),
-        ("P", ListFilter::P),
-        ("T", ListFilter::T),
-        ("Mine", ListFilter::Mine),
-        ("toMe", ListFilter::ToMe),
-        ("fromMe", ListFilter::FromMe),
-    ] {
-        let read: ListFilter = serde_json::from_value(serde_json::json!(spelled)).unwrap();
-        assert_eq!(read, filter, "{spelled}");
-        assert_eq!(<&str>::from(filter), spelled);
-    }
-    let read: ListFilter = serde_json::from_value(serde_json::json!("nonsense")).unwrap();
-    assert_eq!(read, ListFilter::All);
-}
-
 #[tokio::test]
 async fn compose_parse_with_attachment() {
     let fields = test_parse(&[

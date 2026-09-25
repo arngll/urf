@@ -18,6 +18,65 @@ pub(crate) fn date(at: jiff::Timestamp) -> String {
     crate::types::time::shown(at)
 }
 
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    strum::EnumString,
+    strum::IntoStaticStr,
+    strum::Display,
+    strum::VariantArray,
+)]
+pub(crate) enum ListFilter {
+    #[default]
+    #[strum(serialize = "")]
+    All,
+    P,
+    B,
+    T,
+    Mine,
+    #[strum(serialize = "toMe")]
+    ToMe,
+    #[strum(serialize = "fromMe")]
+    FromMe,
+}
+
+impl<'de> serde::Deserialize<'de> for ListFilter {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Ok(text.parse().unwrap_or_default())
+    }
+}
+
+impl ListFilter {
+    pub(crate) fn admits(self, h: &message::Header, caller: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::B => h.msg_type == message::Type::Bulletin,
+            Self::P => h.msg_type == message::Type::Personal,
+            Self::T => h.msg_type == message::Type::Traffic,
+            Self::Mine => h.from.eq_ignore_ascii_case(caller) || h.to.eq_ignore_ascii_case(caller),
+            Self::ToMe => h.to.eq_ignore_ascii_case(caller),
+            Self::FromMe => h.from.eq_ignore_ascii_case(caller),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::P => "Personal",
+            Self::B => "Bulletins",
+            Self::T => "Traffic",
+            Self::Mine => "Mine",
+            Self::ToMe => "To Me",
+            Self::FromMe => "From Me",
+        }
+    }
+}
+
 /// Module-specific CSS rules for WebMail pages.
 const EXTRA_CSS: &str = r#"
 table { width: 100%; }
@@ -132,7 +191,7 @@ pub(crate) fn page_list(
     page_num: u32,
     total: u32,
     filter: &str,
-    type_filter: &str,
+    type_filter: ListFilter,
 ) -> Markup {
     let body = html! {
         h2 { "Messages" }
@@ -153,36 +212,27 @@ pub(crate) fn list_content(
     page_num: u32,
     total: u32,
     filter: &str,
-    type_filter: &str,
+    type_filter: ListFilter,
 ) -> Markup {
-    let type_tabs: &[(&str, &str)] = &[
-        ("", "All"),
-        ("P", "Personal"),
-        ("B", "Bulletins"),
-        ("T", "Traffic"),
-        ("Mine", "Mine"),
-        ("toMe", "To Me"),
-        ("fromMe", "From Me"),
-    ];
-
-    let tab = |kind: &str| link("/webmail/list", &[("type", kind), ("filter", filter)]);
+    let tab =
+        |kind: ListFilter| link("/webmail/list", &[("type", kind.into()), ("filter", filter)]);
     let page = |n: u32| {
         link(
             "/webmail/list",
-            &[("page", &n.to_string()), ("filter", filter), ("type", type_filter)],
+            &[("page", &n.to_string()), ("filter", filter), ("type", type_filter.into())],
         )
     };
     html! {
         div.type-tabs style="margin:8px 0;" {
-            @for (val, label) in type_tabs {
-                @if *val == type_filter {
-                    strong { "[" (label) "]" }
+            @for &kind in <ListFilter as strum::VariantArray>::VARIANTS {
+                @if kind == type_filter {
+                    strong { "[" (kind.label()) "]" }
                     " "
                 } @else {
-                    a href=(tab(val))
-                        hx-get=(tab(val))
+                    a href=(tab(kind))
+                        hx-get=(tab(kind))
                         hx-target="#message-list"
-                        hx-push-url="true" { (label) }
+                        hx-push-url="true" { (kind.label()) }
                     " "
                 }
             }
@@ -253,8 +303,8 @@ pub(crate) fn page_read(
     header: &message::Header,
     body: &str,
     attachments: &[String],
-    prev_id: Option<u32>,
-    next_id: Option<u32>,
+    prev_id: Option<message::Id>,
+    next_id: Option<message::Id>,
 ) -> Markup {
     let confirm_msg = format!("return confirm('Delete message #{}?')", header.id);
 
@@ -311,8 +361,8 @@ pub(crate) fn page_compose(
     to: &str,
     subject: &str,
     body: &str,
-    reply_id: Option<u32>,
-    msg_type: &str,
+    reply_id: Option<message::Id>,
+    msg_type: message::Type,
     bid: &str,
 ) -> Markup {
     let content = html! {
@@ -323,9 +373,9 @@ pub(crate) fn page_compose(
             }
             label { "Type:" }
             select name="msg_type" {
-                option value="P" selected[msg_type == "P"] { "Personal" }
-                option value="B" selected[msg_type == "B"] { "Bulletin" }
-                option value="T" selected[msg_type == "T"] { "NTS Traffic" }
+                option value="P" selected[msg_type == message::Type::Personal] { "Personal" }
+                option value="B" selected[msg_type == message::Type::Bulletin] { "Bulletin" }
+                option value="T" selected[msg_type == message::Type::Traffic] { "NTS Traffic" }
             }
             label { "To:" }
             input type="text" name="to" value=(to) required;
@@ -382,7 +432,7 @@ mod tests {
 
     #[test]
     fn list_page_empty() {
-        let html = page_list(&test_call(), &[], 1, 1, "", "").into_string();
+        let html = page_list(&test_call(), &[], 1, 1, "", ListFilter::All).into_string();
         assert!(html.contains("(no messages)"));
         assert!(html.contains("Messages"));
     }
@@ -393,8 +443,9 @@ mod tests {
             header(1, message::Type::Personal, "N7LEM", "VK2DOT", "Hello", ON),
             header(2, message::Type::Bulletin, "W1AW", "WX", "Weather", ON),
         ];
-        let html = page_list(&test_call(), &headers.iter().collect::<Vec<_>>(), 1, 1, "", "")
-            .into_string();
+        let html =
+            page_list(&test_call(), &headers.iter().collect::<Vec<_>>(), 1, 1, "", ListFilter::All)
+                .into_string();
         assert!(html.contains("N7LEM"));
         assert!(html.contains("VK2DOT"));
         assert!(html.contains("Hello"));
@@ -404,7 +455,7 @@ mod tests {
 
     #[test]
     fn list_page_pagination() {
-        let html = page_list(&test_call(), &[], 2, 5, "", "").into_string();
+        let html = page_list(&test_call(), &[], 2, 5, "", ListFilter::All).into_string();
         assert!(html.contains("Page 2 of 5"));
         assert!(html.contains("Previous"));
         assert!(html.contains("Next"));
@@ -412,14 +463,14 @@ mod tests {
 
     #[test]
     fn list_page_first_page_no_previous() {
-        let html = page_list(&test_call(), &[], 1, 3, "", "").into_string();
+        let html = page_list(&test_call(), &[], 1, 3, "", ListFilter::All).into_string();
         assert!(!html.contains("Previous"));
         assert!(html.contains("Next"));
     }
 
     #[test]
     fn list_page_last_page_no_next() {
-        let html = page_list(&test_call(), &[], 3, 3, "", "").into_string();
+        let html = page_list(&test_call(), &[], 3, 3, "", ListFilter::All).into_string();
         assert!(html.contains("Previous"));
         assert!(!html.contains("Next"));
     }
@@ -449,7 +500,8 @@ mod tests {
 
     #[test]
     fn compose_page_empty() {
-        let html = page_compose(&test_call(), "", "", "", None, "P", "").into_string();
+        let html =
+            page_compose(&test_call(), "", "", "", None, message::Type::Personal, "").into_string();
         assert!(html.contains("Compose Message"));
         assert!(html.contains("name=\"to\""));
         assert!(html.contains("name=\"subject\""));
@@ -461,9 +513,16 @@ mod tests {
 
     #[test]
     fn compose_page_reply_prefilled() {
-        let html =
-            page_compose(&test_call(), "VK2DOT", "Re: Hello", "quoted text", Some(5), "P", "")
-                .into_string();
+        let html = page_compose(
+            &test_call(),
+            "VK2DOT",
+            "Re: Hello",
+            "quoted text",
+            Some(message::Id(5)),
+            message::Type::Personal,
+            "",
+        )
+        .into_string();
         assert!(html.contains("value=\"VK2DOT\""));
         assert!(html.contains("value=\"Re: Hello\""));
         assert!(html.contains("quoted text"));
@@ -480,8 +539,16 @@ mod tests {
 
     #[test]
     fn compose_page_with_type_and_bid() {
-        let html = page_compose(&test_call(), "WX", "Bulletin", "", None, "B", "N7LEM_WX001")
-            .into_string();
+        let html = page_compose(
+            &test_call(),
+            "WX",
+            "Bulletin",
+            "",
+            None,
+            message::Type::Bulletin,
+            "N7LEM_WX001",
+        )
+        .into_string();
         assert!(html.contains("selected>Bulletin"));
         assert!(html.contains("name=\"msg_type\""));
         assert!(html.contains("N7LEM_WX001"));
@@ -491,7 +558,15 @@ mod tests {
     #[test]
     fn read_page_with_nav_links() {
         let header = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON);
-        let html = page_read(&test_call(), &header, "body", &[], Some(41), Some(43)).into_string();
+        let html = page_read(
+            &test_call(),
+            &header,
+            "body",
+            &[],
+            Some(message::Id(41)),
+            Some(message::Id(43)),
+        )
+        .into_string();
         assert!(html.contains("/webmail/read/41"));
         assert!(html.contains("/webmail/read/43"));
         assert!(html.contains("Previous"));
@@ -501,7 +576,8 @@ mod tests {
     #[test]
     fn read_page_no_prev_link() {
         let header = header(1, message::Type::Personal, "N7LEM", "VK2DOT", "First", ON);
-        let html = page_read(&test_call(), &header, "body", &[], None, Some(2)).into_string();
+        let html =
+            page_read(&test_call(), &header, "body", &[], None, Some(message::Id(2))).into_string();
         assert!(!html.contains("Previous"));
         assert!(html.contains("Next"));
     }
@@ -533,7 +609,7 @@ mod tests {
 
     #[test]
     fn list_page_type_filter_tabs() {
-        let html = page_list(&test_call(), &[], 1, 1, "", "B").into_string();
+        let html = page_list(&test_call(), &[], 1, 1, "", ListFilter::B).into_string();
         assert!(html.contains("<strong>[Bulletins]</strong>"));
         assert!(html.contains(">All</a>"));
         assert!(html.contains(">Personal</a>"));
@@ -541,7 +617,7 @@ mod tests {
 
     #[test]
     fn list_page_type_filter_all_selected() {
-        let html = page_list(&test_call(), &[], 1, 1, "", "").into_string();
+        let html = page_list(&test_call(), &[], 1, 1, "", ListFilter::All).into_string();
         assert!(html.contains("<strong>[All]</strong>"));
         assert!(html.contains(">Bulletins</a>"));
         assert!(html.contains(">Personal</a>"));
@@ -549,25 +625,26 @@ mod tests {
 
     #[test]
     fn list_page_preserves_type_in_pager() {
-        let html = page_list(&test_call(), &[], 2, 5, "", "P").into_string();
+        let html = page_list(&test_call(), &[], 2, 5, "", ListFilter::P).into_string();
         assert!(html.contains("type=P"));
     }
 
     #[test]
     fn list_page_preserves_type_in_filter_form() {
-        let html = page_list(&test_call(), &[], 1, 1, "", "Mine").into_string();
+        let html = page_list(&test_call(), &[], 1, 1, "", ListFilter::Mine).into_string();
         assert!(html.contains("name=\"type\" value=\"Mine\""));
     }
 
     #[test]
     fn webscript_js_included() {
-        let html = page_list(&test_call(), &[], 1, 1, "", "").into_string();
+        let html = page_list(&test_call(), &[], 1, 1, "", ListFilter::All).into_string();
         assert!(html.contains("webscript.js"));
     }
 
     #[test]
     fn compose_page_has_file_input() {
-        let html = page_compose(&test_call(), "", "", "", None, "P", "").into_string();
+        let html =
+            page_compose(&test_call(), "", "", "", None, message::Type::Personal, "").into_string();
         assert!(html.contains("type=\"file\""));
         assert!(html.contains("multipart/form-data"));
         assert!(html.contains("multiple"));
@@ -591,20 +668,20 @@ mod tests {
 
     #[test]
     fn list_page_has_auto_refresh_meta() {
-        let html = page_list(&test_call(), &[], 1, 1, "", "").into_string();
+        let html = page_list(&test_call(), &[], 1, 1, "", ListFilter::All).into_string();
         assert!(html.contains("http-equiv=\"refresh\""));
         assert!(html.contains("content=\"300\""));
     }
 
     #[test]
     fn list_page_includes_htmx() {
-        let html = page_list(&test_call(), &[], 1, 1, "", "").into_string();
+        let html = page_list(&test_call(), &[], 1, 1, "", ListFilter::All).into_string();
         assert!(html.contains("htmx.org"));
     }
 
     #[test]
     fn list_page_has_htmx_attributes() {
-        let html = page_list(&test_call(), &[], 2, 5, "N7LEM", "P").into_string();
+        let html = page_list(&test_call(), &[], 2, 5, "N7LEM", ListFilter::P).into_string();
         assert!(html.contains("hx-get="));
         assert!(html.contains("hx-target=\"#message-list\""));
         assert!(html.contains("hx-push-url=\"true\""));
@@ -612,7 +689,7 @@ mod tests {
 
     #[test]
     fn list_content_is_partial() {
-        let html = list_content(&[], 1, 1, "", "").into_string();
+        let html = list_content(&[], 1, 1, "", ListFilter::All).into_string();
         // Partial: no DOCTYPE, no <html>, no <head>
         assert!(!html.contains("<!DOCTYPE"));
         assert!(!html.contains("<html>"));
@@ -624,14 +701,15 @@ mod tests {
     #[test]
     fn list_content_has_inline_delete() {
         let headers = [header(7, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON)];
-        let html = list_content(&headers.iter().collect::<Vec<_>>(), 1, 1, "", "").into_string();
+        let html = list_content(&headers.iter().collect::<Vec<_>>(), 1, 1, "", ListFilter::All)
+            .into_string();
         assert!(html.contains("hx-post=\"/webmail/delete/7\""));
         assert!(html.contains("hx-confirm="));
         assert!(html.contains("id=\"msg-7\""));
     }
     #[test]
     fn the_pager_and_the_tabs_keep_a_filter_that_looks_like_a_query() {
-        let html = list_content(&[], 2, 3, "a&type=B", "P").into_string();
+        let html = list_content(&[], 2, 3, "a&type=B", ListFilter::P).into_string();
         for expected in [
             "href=\"/webmail/list?page=1&amp;filter=a%26type%3DB&amp;type=P\"",
             "hx-get=\"/webmail/list?page=3&amp;filter=a%26type%3DB&amp;type=P\"",
@@ -645,5 +723,23 @@ mod tests {
         assert_eq!(date(jiff::Timestamp::UNIX_EPOCH), "---");
         assert_eq!(date(ON), "2024-01-15 00:00");
         assert_eq!(date(jiff::Timestamp::constant(86_400, 0)), "1970-01-02 00:00");
+    }
+    #[test]
+    fn a_list_filter_is_read_as_the_pages_spell_it_and_written_back_the_same() {
+        for (spelled, filter) in [
+            ("", ListFilter::All),
+            ("B", ListFilter::B),
+            ("P", ListFilter::P),
+            ("T", ListFilter::T),
+            ("Mine", ListFilter::Mine),
+            ("toMe", ListFilter::ToMe),
+            ("fromMe", ListFilter::FromMe),
+        ] {
+            let read: ListFilter = serde_json::from_value(serde_json::json!(spelled)).unwrap();
+            assert_eq!(read, filter, "{spelled}");
+            assert_eq!(<&str>::from(filter), spelled);
+        }
+        let read: ListFilter = serde_json::from_value(serde_json::json!("nonsense")).unwrap();
+        assert_eq!(read, ListFilter::All);
     }
 }

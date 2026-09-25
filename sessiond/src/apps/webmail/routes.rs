@@ -275,43 +275,7 @@ struct ListParams {
     filter: String,
     /// Type filter: B=bulletins, P=personal, T=traffic, Mine=my msgs, toMe, fromMe
     #[serde(default)]
-    r#type: ListFilter,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, strum::EnumString, strum::IntoStaticStr)]
-enum ListFilter {
-    B,
-    P,
-    T,
-    Mine,
-    #[strum(serialize = "toMe")]
-    ToMe,
-    #[strum(serialize = "fromMe")]
-    FromMe,
-    #[default]
-    #[strum(serialize = "")]
-    All,
-}
-
-impl<'de> serde::Deserialize<'de> for ListFilter {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        Ok(text.parse().unwrap_or_default())
-    }
-}
-
-impl ListFilter {
-    fn admits(self, h: &message::Header, caller: &str) -> bool {
-        match self {
-            Self::All => true,
-            Self::B => h.msg_type == message::Type::Bulletin,
-            Self::P => h.msg_type == message::Type::Personal,
-            Self::T => h.msg_type == message::Type::Traffic,
-            Self::Mine => h.from.eq_ignore_ascii_case(caller) || h.to.eq_ignore_ascii_case(caller),
-            Self::ToMe => h.to.eq_ignore_ascii_case(caller),
-            Self::FromMe => h.from.eq_ignore_ascii_case(caller),
-        }
-    }
+    r#type: pages::ListFilter,
 }
 
 fn default_page() -> u32 {
@@ -363,14 +327,8 @@ async fn handle_list(
             visible.iter().copied().skip(skip).take(PAGE_SIZE).collect();
 
         if htmx {
-            Ok(pages::list_content(
-                &page_headers,
-                page,
-                total_pages,
-                &params.filter,
-                params.r#type.into(),
-            )
-            .into_string())
+            Ok(pages::list_content(&page_headers, page, total_pages, &params.filter, params.r#type)
+                .into_string())
         } else {
             Ok(pages::page_list(
                 call,
@@ -378,7 +336,7 @@ async fn handle_list(
                 page,
                 total_pages,
                 &params.filter,
-                params.r#type.into(),
+                params.r#type,
             )
             .into_string())
         }
@@ -407,8 +365,8 @@ async fn handle_read(
         let visible_ids: Vec<message::Id> =
             bbs.select(&message::Selection::All)?.iter().rev().map(|h| h.id).collect();
         let pos = visible_ids.iter().position(|&mid| mid == id);
-        let prev_id = pos.and_then(|p| if p > 0 { Some(visible_ids[p - 1].into()) } else { None });
-        let next_id = pos.and_then(|p| visible_ids.get(p + 1).map(|&id| id.into()));
+        let prev_id = pos.and_then(|p| if p > 0 { Some(visible_ids[p - 1]) } else { None });
+        let next_id = pos.and_then(|p| visible_ids.get(p + 1).copied());
 
         Ok(pages::page_read(call, &content.header, &content.body, &att_names, prev_id, next_id)
             .into_string())
@@ -445,7 +403,7 @@ async fn handle_compose_page(
     State(state): State<WebMailState>,
     _caller: Caller,
 ) -> Result<Markup, Error> {
-    Ok(pages::page_compose(&state.node_id, "", "", "", None, "P", ""))
+    Ok(pages::page_compose(&state.node_id, "", "", "", None, message::Type::Personal, ""))
 }
 
 /// Maximum size of a single attachment in bytes (2 MiB).
@@ -669,7 +627,15 @@ async fn handle_reply(
 
     let subject = crate::apps::bbs::format::prefixed(&header.subject, "Re:");
 
-    Ok(pages::page_compose(call, &reply_to, &subject, &quoted, Some(id.into()), "P", ""))
+    Ok(pages::page_compose(
+        call,
+        &reply_to,
+        &subject,
+        &quoted,
+        Some(id),
+        message::Type::Personal,
+        "",
+    ))
 }
 
 /// Forward a message — pre-fills compose with original body and "FW:" subject.
@@ -694,8 +660,7 @@ async fn handle_forward(
 
     let subject = crate::apps::bbs::format::prefixed(&header.subject, "FW:");
 
-    let msg_type = header.msg_type.to_string();
-    Ok(pages::page_compose(call, "", &subject, &fwd_body, None, &msg_type, ""))
+    Ok(pages::page_compose(call, "", &subject, &fwd_body, None, header.msg_type, ""))
 }
 
 /// Display a message as raw text (no HTML formatting).
