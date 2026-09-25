@@ -433,9 +433,6 @@ modes.
   `StationHandle`.
 - Raw mode toggle needed on transport for forwarding/ABTP (telnet
   stops IAC processing; NOP on SSH).
-- FbbMailRelay mode IS the incoming B2F path; `ForwardSession`
-  (`mail/src/session.rs`) is currently outgoing only and needs an
-  incoming variant.
 - `RelayAPPL` is always "BBS" in practice; configurable but never
   set to anything else.
 
