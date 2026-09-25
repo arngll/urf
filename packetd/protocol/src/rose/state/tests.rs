@@ -464,3 +464,202 @@ fn an_idle_call_is_cleared_when_asked_for() {
     assert_eq!(b.state(), State::AwaitingClearConfirmation);
     assert_eq!(cleared.timers.idle, Some(TimerChange::Stop));
 }
+
+// --- two calls over their link ---
+
+mod paired {
+    use super::*;
+    use crate::strategy;
+    use proptest::prelude::*;
+
+    /// What the schedule does next; `true` names A, `false` B.
+    #[derive(Debug, Clone)]
+    enum Step {
+        /// That end's session writes its next piece.
+        Write(bool),
+        /// The oldest packet in flight to that end arrives.
+        Deliver(bool),
+        /// That end's timer runs out, if running.
+        Expire(bool),
+        /// That end's session has room, or has none.
+        Room(bool, bool),
+    }
+
+    fn step() -> impl Strategy<Value = Step> {
+        prop_oneof![
+            3 => any::<bool>().prop_map(Step::Write),
+            6 => any::<bool>().prop_map(Step::Deliver),
+            1 => any::<bool>().prop_map(Step::Expire),
+            1 => (any::<bool>(), any::<bool>()).prop_map(|(at_a, room)| Step::Room(at_a, room)),
+        ]
+    }
+
+    /// One end: its call, whether its timer runs, what its session
+    /// wrote and what it was handed.
+    struct End {
+        call: Call,
+        timing: bool,
+        written: Vec<u32>,
+        delivered: Vec<u32>,
+    }
+
+    impl End {
+        fn new(call: Call) -> Self {
+            Self {
+                call,
+                timing: false,
+                written: Vec::new(),
+                delivered: Vec::new(),
+            }
+        }
+
+        fn act(&mut self, act: impl FnOnce(&mut Call) -> Effects) -> Vec<Packet> {
+            let effects = act(&mut self.call);
+            if let Some(change) = effects.timers.timer {
+                self.timing = matches!(change, TimerChange::Start(_));
+            }
+            for indication in effects.indications {
+                if let Indication::Data { data, .. } = indication {
+                    self.delivered
+                        .push(u32::from_be_bytes(data[..].try_into().expect("four bytes")));
+                }
+            }
+            effects.transmit
+        }
+    }
+
+    /// A and B on one call, each end's packets in flight to the other
+    /// in order, as the AX.25 link below them keeps them.
+    struct Pair {
+        a: End,
+        b: End,
+        to_a: VecDeque<Packet>,
+        to_b: VecDeque<Packet>,
+        next: u32,
+    }
+
+    impl Pair {
+        fn new(window: u8) -> Self {
+            let params = Params {
+                window: Window::new(window).expect("one to seven"),
+                ..Params::default()
+            };
+            let (a, b) = connected_with(params);
+            Self {
+                a: End::new(a),
+                b: End::new(b),
+                to_a: VecDeque::new(),
+                to_b: VecDeque::new(),
+                next: 0,
+            }
+        }
+
+        /// Hand the end `at_a` names `act`, and put what it sends in
+        /// flight to the other.  A reliable link never gives either
+        /// end cause to reset or clear the call.
+        fn act(
+            &mut self,
+            at_a: bool,
+            act: impl FnOnce(&mut Call) -> Effects,
+        ) -> Result<(), TestCaseError> {
+            let (end, air) = if at_a {
+                (&mut self.a, &mut self.to_b)
+            } else {
+                (&mut self.b, &mut self.to_a)
+            };
+            for packet in end.act(act) {
+                prop_assert!(
+                    !matches!(
+                        packet.body,
+                        PacketBody::ResetRequest { .. } | PacketBody::ClearRequest { .. }
+                    ),
+                    "{:?}",
+                    packet.body
+                );
+                air.push_back(packet);
+            }
+            Ok(())
+        }
+
+        fn end(&mut self, at_a: bool) -> &mut End {
+            if at_a { &mut self.a } else { &mut self.b }
+        }
+
+        fn step(&mut self, step: &Step) -> Result<(), TestCaseError> {
+            match *step {
+                Step::Write(at_a) => {
+                    let piece = Bytes::copy_from_slice(&self.next.to_be_bytes());
+                    let n = self.next;
+                    self.end(at_a).written.push(n);
+                    self.next += 1;
+                    self.act(at_a, |c| c.send(piece, false))
+                }
+                Step::Deliver(to_a) => {
+                    let air = if to_a { &mut self.to_a } else { &mut self.to_b };
+                    match air.pop_front() {
+                        Some(packet) => self.act(to_a, |c| c.on_packet(&packet)),
+                        None => Ok(()),
+                    }
+                }
+                Step::Expire(at_a) => {
+                    if std::mem::take(&mut self.end(at_a).timing) {
+                        self.act(at_a, Call::timer_expired)
+                    } else {
+                        Ok(())
+                    }
+                }
+                Step::Room(at_a, has_room) => self.act(at_a, |c| c.room(has_room)),
+            }
+        }
+
+        /// Pass everything in flight, and end the timers that hold
+        /// acknowledgments back, until nothing is left to do.
+        fn settle(&mut self) -> Result<(), TestCaseError> {
+            for _ in 0..10_000 {
+                let next = if !self.to_b.is_empty() {
+                    Step::Deliver(false)
+                } else if !self.to_a.is_empty() {
+                    Step::Deliver(true)
+                } else if self.a.timing {
+                    Step::Expire(true)
+                } else if self.b.timing {
+                    Step::Expire(false)
+                } else {
+                    return Ok(());
+                };
+                self.step(&next)?;
+            }
+            panic!("the link never went quiet");
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+
+        /// Two ends of a call over a link that loses nothing, driven
+        /// through random schedules of writes, deliveries, timer
+        /// expiries and room: each end hands its session exactly what
+        /// the other wrote so far, in order, neither resets or clears
+        /// the call, and once both have room and the link is left to
+        /// run, everything written has arrived.
+        #[test]
+        fn two_ends_of_a_call_deliver_what_was_written_in_order(
+            steps in prop::collection::vec(step(), 0..120),
+            window in 1u8..=7,
+        ) {
+            let mut pair = Pair::new(window);
+            for step in &steps {
+                pair.step(step)?;
+                prop_assert_eq!(&pair.b.delivered[..], &pair.a.written[..pair.b.delivered.len()]);
+                prop_assert_eq!(&pair.a.delivered[..], &pair.b.written[..pair.a.delivered.len()]);
+            }
+            pair.step(&Step::Room(true, true))?;
+            pair.step(&Step::Room(false, true))?;
+            pair.settle()?;
+            prop_assert_eq!(&pair.b.delivered, &pair.a.written);
+            prop_assert_eq!(&pair.a.delivered, &pair.b.written);
+            prop_assert_eq!(pair.a.call.state(), State::DataTransfer);
+            prop_assert_eq!(pair.b.call.state(), State::DataTransfer);
+        }
+    }
+}
