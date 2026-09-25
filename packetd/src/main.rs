@@ -40,6 +40,8 @@ mod security;
 mod served;
 mod session;
 mod sessions;
+#[cfg(test)]
+mod sim;
 mod subscribers;
 mod switch;
 mod sync;

@@ -303,6 +303,12 @@ impl Mac {
     }
 
     #[cfg(test)]
+    pub(crate) fn with_frame_lifetime(mut self, lifetime: Duration) -> Self {
+        self.frame_lifetime = Some(lifetime);
+        self
+    }
+
+    #[cfg(test)]
     pub(crate) fn with_digipeat(mut self, ids: Vec<station::Id>, to: Option<Id>) -> Self {
         self.digipeat_ids = ids;
         self.digipeat_to = to;

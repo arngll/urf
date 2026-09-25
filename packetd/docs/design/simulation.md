@@ -90,6 +90,26 @@ drawn through the same injection the simulation seeds.
 - At quiescence, every component the switch started has finished and
   the link table is empty: nothing is left running.
 
+## The channel
+
+The air between the stations is `ukza::fault::Impairments`, the
+`ether` modem's: each frame lost, repeated, and delayed by a seeded
+share of the jitter, so frames overtake one another.  Corruption is
+not passed on: a modem checks the FCS and drops a frame that fails it,
+so a corrupted frame is a lost one, and handing a link the bits a
+modem would have dropped would test a fault the station cannot have.
+Each station's port has the longest a copy is held (delay and jitter)
+as its frame lifetime, as an operator sets one on a medium that holds
+copies.  A station's modem goes away and comes back at a seeded time
+in some runs.
+
+## Running it
+
+`tools/sim.sh` runs 500 seeds from `SIM_FIRST`; a failure names its
+seed, `SIM_FIRST=<seed> SIM_SEEDS=1` runs that one alone, and
+`SIM_TRACE=1` shows every frame each station sends and hears, with
+the time.  Sixteen seeds run in every build.
+
 ## Phases
 
 1. AX.25: link threads and the switch, sessions on both ends.

@@ -1,0 +1,24 @@
+#!/bin/sh
+# sim.sh — the simulation gate: SIM_SEEDS seeds (default 500), from
+# SIM_FIRST (default 0), of the deterministic simulation in src/sim.rs,
+# each a run of two stations over a faulty channel, checked for its
+# properties.  A seed runs the same way every time, so a failure names
+# its seed, and SIM_FIRST=<seed> SIM_SEEDS=1 runs it alone; SIM_TRACE=1
+# shows each frame as it is sent and heard (with tools/test.sh, whose
+# report quotes the failing test's output).
+# Emits JSON; exit 0 = every seed held, exit 2 = blocked.
+cd "$(dirname "$0")/.." || exit 1
+
+export SIM_FIRST="${SIM_FIRST:-0}"
+export SIM_SEEDS="${SIM_SEEDS:-500}"
+
+tools/test.sh -p ukza -E 'test(=sim::tests::seeds)' --run-ignored all |
+  jq -c --argjson first "$SIM_FIRST" --argjson seeds "$SIM_SEEDS" '
+    {first: $first, seeds: $seeds,
+     errors: [.errors[]? | .message],
+     failure: ([.tests.failures[]?.stdout
+                | capture("seed (?<seed>[0-9]+): (?<why>[^\n]*)")?]
+               | first)}
+    + {ran: (.tests.passed + .tests.failed)}
+    | .blocked = ((.errors | length) > 0 or .ran != 1 or .failure != null)
+    | ., if .blocked then "" | halt_error(2) else empty end'

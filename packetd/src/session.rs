@@ -292,6 +292,17 @@ impl Writer {
     pub(crate) fn disconnect(&self) -> Result<(), Gone> {
         self.0.send(Request::Disconnect).map_err(|_| Gone)
     }
+
+    /// Ask the link to come down, unless it has all it can hold: false
+    /// then, and the asking is to be done again.  For a writer that
+    /// must never wait on a link.
+    #[cfg(test)]
+    pub(crate) fn try_disconnect(&self) -> bool {
+        !matches!(
+            self.0.try_send(Request::Disconnect),
+            Err(crossbeam_channel::TrySendError::Full(_))
+        )
+    }
 }
 
 /// Why a write was not taken without waiting.

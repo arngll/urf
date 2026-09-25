@@ -278,6 +278,7 @@ decision, rationale, target architecture, examples.
 | Kani proofs | `tools/kani.sh` |
 | Fuzzing | `tools/fuzz.sh` (nightly; `FUZZ_RUNS` executions per target) |
 | Mutation testing | `tools/mutants.sh` (the change); `--run`, `--rebaseline` (the crate) |
+| Simulation | `tools/sim.sh` (`SIM_FIRST`, `SIM_SEEDS`; `SIM_TRACE=1` shows the frames) |
 | Every gate at once | `tools/quality.sh` (fuzzing short, mutation of the change) |
 
 `verify-build.sh` does not run the `#[ignore]`d tests that stand a
@@ -319,6 +320,12 @@ the public decoders of `protocol`) for a fixed number of executions
 from a fixed seed, starting from a copy of `fuzz/corpus/`.  A crash
 leaves its input in `fuzz/artifacts/`; it becomes a regression test
 before the fix, and a new decoder gets a target.
+
+`sim.sh` runs the deterministic simulation (`src/sim.rs`,
+[docs/design/simulation.md](docs/design/simulation.md)): two stations
+over seeded faulty air, their links stepped on one thread at virtual
+times, each seed checked for in-order, exactly-once delivery and for
+nothing left running.  A failing seed is a bead with its trace.
 
 `mutants.sh` with no arguments mutates the lines the working change
 touches in `protocol/`; a mutant the tests miss is a missing test, or
