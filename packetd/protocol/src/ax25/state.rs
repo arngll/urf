@@ -685,7 +685,7 @@ bitflags! {
 /// Held by [`Connected`], and so by [`TimerRecovery`], which are the
 /// only states either can be non-empty in.  Boxed there, so a state
 /// that is consumed and produced moves one word.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct Windows {
     /// Receive-side resequencing buffer for I-frames.
     pub(crate) rx: crate::seq::ReceiveWindow<Modulus, (super::Pid, Bytes)>,
@@ -758,7 +758,7 @@ impl Windows {
 /// Holds the I/O windows, which exist for exactly as long as this
 /// state and [`TimerRecovery`] do: boxed, so that consume-and-produce
 /// moves one word rather than the windows themselves.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Connected {
     /// What has been sent and not acknowledged, and what has arrived
     /// and not been taken.
@@ -773,7 +773,7 @@ pub struct Connected {
 
 /// A connected link's flags and counts, as AX.25's SDL keeps them
 /// and ukza adds to them: all clear when the link comes up.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Conditions {
     /// The peer is owed N(R) for what the session has taken.  T2 sends
     /// it, unless a frame with N(R) goes out first.
@@ -1636,7 +1636,7 @@ impl Connected {
 /// Wraps `Connected`, which it is with the peer being asked: what
 /// the peer sent before is still the session's, so the link reaches
 /// the `Connected` inside through [`Link::connected`](super::link::Link::connected).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct TimerRecovery {
     /// The underlying connected state.
     pub(crate) inner: Connected,

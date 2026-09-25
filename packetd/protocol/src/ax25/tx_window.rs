@@ -28,7 +28,7 @@ use crate::station;
 /// An acknowledgment counted is forgotten no sooner than a lifetime
 /// after it was taken, since it moves to the older epoch when its own
 /// ends and goes when that one does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct Recent {
     epochs: [u16; 2],
     /// The SABM(E) this link answered, while the medium may still hold
@@ -68,15 +68,6 @@ pub(crate) struct TransmitWindow {
     /// Output queue with S-frame suppression.
     outbox: Vec<Frame>,
 }
-
-// PartialEq/Eq: compare only the protocol-significant state, not outbox
-// (outbox is transient output, drained between events).
-impl PartialEq for TransmitWindow {
-    fn eq(&self, other: &Self) -> bool {
-        self.unacked == other.unacked && self.recent == other.recent
-    }
-}
-impl Eq for TransmitWindow {}
 
 impl TransmitWindow {
     /// An empty window holding at most `at_once` pieces, which a
