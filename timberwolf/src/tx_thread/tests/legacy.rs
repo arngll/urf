@@ -6,13 +6,17 @@ use twaudio::backend::{AudioInput, loopback_pair};
 const PAYLOAD: &[u8] =
     b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0legacy wire regression";
 
-fn transmit(modulation: ModulationConfig, framing: config::Framing) -> Vec<f32> {
+fn transmit(
+    modulation: ModulationConfig,
+    framing: config::Framing,
+    payload: &'static [u8],
+) -> Vec<f32> {
     let (output, mut input) = loopback_pair(131072);
     let (requests, receiver) = std::sync::mpsc::channel();
     let (reply, mut response) = tokio::sync::oneshot::channel();
     requests
         .send(TxRequest {
-            payload: bytes::Bytes::from_static(PAYLOAD),
+            payload: bytes::Bytes::from_static(payload),
             framing,
             modulation: modulation.modulation_type(),
             reply,
@@ -40,7 +44,15 @@ fn transmit(modulation: ModulationConfig, framing: config::Framing) -> Vec<f32> 
 }
 
 fn recovers(modulation: ModulationConfig, framing: config::Framing) {
-    let samples = transmit(modulation.clone(), framing);
+    recovers_payload(modulation, framing, PAYLOAD);
+}
+
+fn recovers_payload(
+    modulation: ModulationConfig,
+    framing: config::Framing,
+    payload: &'static [u8],
+) {
+    let samples = transmit(modulation.clone(), framing, payload);
     let sizes = match modulation {
         ModulationConfig::Qpsk(_) | ModulationConfig::Oqpsk(_) => [2, 1024],
         _ => [1, 1024],
@@ -70,7 +82,7 @@ fn recovers(modulation: ModulationConfig, framing: config::Framing) {
         }
         assert_eq!(
             frames,
-            vec![PAYLOAD.to_vec()],
+            vec![payload.to_vec()],
             "{modulation:?}/{framing:?}, chunk={chunk_size}"
         );
     }
@@ -141,4 +153,31 @@ fn finite_dsss_packet_recovers_without_another_transmission() {
         psk(true, config::FecType::None),
         config::Framing::Ieee802154,
     );
+}
+
+fn ldpc_il2p(oqpsk: bool, rate: f32) {
+    let psk = config::PskConfig {
+        symbol_rate: rate,
+        rrc_alpha: 0.25,
+        fec: config::FecType::LdpcTc512,
+        baseband: config::BasebandMode::Direct,
+    };
+    let modulation = if oqpsk {
+        ModulationConfig::Oqpsk(psk)
+    } else {
+        ModulationConfig::Qpsk(psk)
+    };
+    recovers_payload(modulation, config::Framing::Il2p, b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0\x00\xa1\x5b\x5d\x39\xb5\xbf\x90\xae\x88\x91\x79\x25\xc6\x3f\x45\xf3\x8c\x53\xb6\xc5\x08\xb7\x71\x6d\x52\x67\x16\x58\xf9\xb2\x9a");
+}
+
+#[test]
+#[ignore]
+fn finite_oqpsk1600_ldpc_il2p_recovers_exact_first_frame() {
+    ldpc_il2p(true, 1600.0);
+}
+
+#[test]
+#[ignore]
+fn finite_qpsk16000_ldpc_il2p_recovers_exact_first_frame() {
+    ldpc_il2p(false, 16000.0);
 }
