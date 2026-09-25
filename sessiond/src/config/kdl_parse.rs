@@ -208,6 +208,16 @@ fn kdl_station_id(doc: &KdlDocument, key: &str) -> Result<Option<station::Id>, C
     kdl_str(doc, key)?.map(|s| station_id_of(key, &s)).transpose()
 }
 
+fn kdl_netrom_alias(
+    doc: &KdlDocument,
+    key: &str,
+    name: &str,
+) -> Result<Option<netrom::Alias>, ConfigError> {
+    kdl_str(doc, key)?
+        .map(|s| netrom::Alias::parse(&s).map_err(|e| invalid(name, &s, e.to_string())))
+        .transpose()
+}
+
 fn dash_items<'a>(doc: &'a KdlDocument, key: &str) -> impl Iterator<Item = &'a KdlNode> {
     kdl_children(doc, key).map(|c| nodes_named(c, "-")).into_iter().flatten()
 }
@@ -914,7 +924,7 @@ fn parse_tcp_binding_node(node: &KdlNode) -> Result<config::services::TcpBinding
 fn parse_chat_link_config(doc: &KdlDocument) -> Result<ChatLinkConfig, ConfigError> {
     let remote = kdl_station_id(doc, "remote")?
         .ok_or_else(|| ConfigError::Missing("link.remote".to_string()))?;
-    let alias = kdl_str(doc, "alias")?.unwrap_or_default();
+    let alias = kdl_netrom_alias(doc, "alias", "link.alias")?;
     Ok(ChatLinkConfig { remote, alias })
 }
 

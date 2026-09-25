@@ -680,7 +680,7 @@ mod tests {
         Config {
             enabled: true,
             node_id: station::Id::parse("W1AW").unwrap(),
-            node_alias: "TEST".to_string(),
+            node_alias: Some(crate::types::netrom::Alias::parse("TEST").unwrap()),
             welcome_msg: "Welcome to chat".to_string(),
             links: vec![],
         }
@@ -690,11 +690,11 @@ mod tests {
         Config {
             enabled: true,
             node_id: station::Id::parse("W1AW").unwrap(),
-            node_alias: "TEST".to_string(),
+            node_alias: Some(crate::types::netrom::Alias::parse("TEST").unwrap()),
             welcome_msg: "Welcome to chat".to_string(),
             links: vec![LinkCfg {
                 id: station::Id::parse("VK2DOT").unwrap(),
-                alias: "DOT".to_string(),
+                alias: Some(crate::types::netrom::Alias::parse("DOT").unwrap()),
             }],
         }
     }

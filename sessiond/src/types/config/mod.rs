@@ -101,7 +101,7 @@ pub struct ChatLinkConfig {
     /// Remote station callsign.
     pub remote: station::Id,
     /// Local alias for this link.
-    pub alias: String,
+    pub alias: Option<crate::types::netrom::Alias>,
 }
 
 /// Configuration for the relay port (Winlink/PAT gateway service).

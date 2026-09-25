@@ -4,7 +4,7 @@
 
 use tokio::time::Instant;
 
-use crate::types::station;
+use crate::types::{netrom, station};
 
 use crate::chat::message::Topic;
 
@@ -57,7 +57,7 @@ pub(crate) struct Node {
     /// Node station ID.
     pub id: station::Id,
     /// Node alias.
-    pub alias: String,
+    pub alias: Option<netrom::Alias>,
     /// Node software version (if reported).
     pub version: Option<String>,
     /// Reference count — how many links report this node.

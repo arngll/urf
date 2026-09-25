@@ -27,7 +27,7 @@ use crate::apps::command::eval::{Bound, Reads, Signature};
 use crate::chat::message::{Message, MessageBody, Topic};
 use crate::chat::protocol::{self, Frame, FrameType, LinkMessage};
 use crate::chat::types::*;
-use crate::types::station;
+use crate::types::{netrom, station};
 
 /// Version string sent in keepalives and link handshakes.
 const VERSION: &str = "noded";
@@ -46,7 +46,7 @@ const DUP_TTL_SECS: u64 = 5;
 pub struct Config {
     pub enabled: bool,
     pub node_id: station::Id,
-    pub node_alias: String,
+    pub node_alias: Option<netrom::Alias>,
     pub welcome_msg: String,
     pub links: Vec<LinkCfg>,
 }
@@ -61,7 +61,7 @@ impl Config {
         Self {
             enabled: chat_cfg.is_some(),
             node_id: my_id.clone(),
-            node_alias: config.node_alias().map_or_else(String::new, ToString::to_string),
+            node_alias: config.node_alias().cloned(),
             welcome_msg: chat_cfg.map_or_else(String::new, |c| c.welcome.clone()),
             links: chat_cfg
                 .map(|c| &c.links)
@@ -77,7 +77,7 @@ impl Config {
 #[derive(Debug, Clone)]
 pub struct LinkCfg {
     pub id: station::Id,
-    pub alias: String,
+    pub alias: Option<netrom::Alias>,
 }
 
 /// The chat engine. Owns all chat state.
@@ -94,7 +94,7 @@ pub(crate) enum ChatCommands {
     Time,
     Known,
     Ports,
-    History(String),
+    History(u32),
     Force,
     Help,
     Bye,
@@ -130,7 +130,7 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "ports", params: &[], quals: &[] },
     Signature {
         operation: "history",
-        params: &[Reads::optional("minutes", ValueType::Word)],
+        params: &[Reads::optional("minutes", ValueType::Int)],
         quals: &[],
     },
     Signature { operation: "force", params: &[], quals: &[] },
@@ -170,7 +170,7 @@ impl Bound for ChatCommands {
             "time" => Self::Time,
             "known" => Self::Known,
             "ports" => Self::Ports,
-            "history" => Self::History(word("minutes")?),
+            "history" => Self::History(minutes(bound)?),
             "force" => Self::Force,
             "help" => Self::Help,
             "bye" => Self::Bye,
@@ -178,6 +178,16 @@ impl Bound for ChatCommands {
             other => return Err(Diagnostic::Unknown(other.to_owned())),
         })
     }
+}
+
+fn minutes(bound: &Invocation<'_>) -> Result<u32, Diagnostic> {
+    let n = bound.int("minutes")?;
+    u32::try_from(n).map_err(|_| Diagnostic::BadValue {
+        verb: bound.verb.name.clone(),
+        place: "minutes".to_owned(),
+        expected: "minutes".to_owned(),
+        got: n.to_string(),
+    })
 }
 
 pub(crate) struct Engine {
@@ -391,7 +401,7 @@ impl Engine {
             ChatCommands::Time => Some(self.toggle(user_id, |p| &mut p.times, "Show Time")),
             ChatCommands::Known => Some(self.cmd_known_nodes()),
             ChatCommands::Ports => Some(self.cmd_ports()),
-            ChatCommands::History(minutes) => Some(self.cmd_history(&minutes)),
+            ChatCommands::History(minutes) => Some(self.cmd_history(minutes)),
             ChatCommands::Force => Some(self.cmd_force_links()),
             ChatCommands::Help => Some(self.cmd_help()),
             ChatCommands::Bye | ChatCommands::Quit => None,
@@ -532,10 +542,21 @@ impl Engine {
     fn cmd_known_nodes(&self) -> String {
         let mut out = String::from("Known nodes:\n");
         // Our node
-        let _ = writeln!(out, "  {} ({}) *local*", self.config.node_id, self.config.node_alias);
+        let _ = writeln!(
+            out,
+            "  {} ({}) *local*",
+            self.config.node_id,
+            self.config.node_alias.as_ref().map_or("", netrom::Alias::as_str)
+        );
         for node in self.nodes.values() {
             let ver = node.version.as_deref().unwrap_or("?");
-            let _ = writeln!(out, "  {} ({}) v{}", node.id, node.alias, ver);
+            let _ = writeln!(
+                out,
+                "  {} ({}) v{}",
+                node.id,
+                node.alias.as_ref().map_or("", netrom::Alias::as_str),
+                ver
+            );
         }
         out
     }
@@ -549,19 +570,24 @@ impl Engine {
         for link in &self.links {
             let cfg = &self.config.links[link.config_index];
             let state_str = link.life.name();
-            let _ = writeln!(out, "  {} ({}) — {}", cfg.id, cfg.alias, state_str);
+            let _ = writeln!(
+                out,
+                "  {} ({}) — {}",
+                cfg.id,
+                cfg.alias.as_ref().map_or("", netrom::Alias::as_str),
+                state_str
+            );
         }
         out
     }
 
-    fn cmd_history(&self, args: &str) -> String {
-        let minutes: usize = args.parse().unwrap_or(5);
-        let cutoff = Instant::now() - std::time::Duration::from_secs(minutes as u64 * 60);
+    fn cmd_history(&self, minutes: u32) -> String {
+        let span = std::time::Duration::from_secs(u64::from(minutes) * 60);
 
         let mut out = format!("History (last {minutes} min):\n");
         let mut count = 0;
         for record in &self.history {
-            if record.time >= cutoff {
+            if record.time.elapsed() <= span {
                 out.push_str(&record.formatted);
                 count += 1;
             }
@@ -682,7 +708,7 @@ impl Engine {
         self.state_tell(link_id);
 
         let (cfg_id, cfg_alias) = self.find_link(link_id).map_or_else(
-            || (self.config.node_id.clone(), String::new()),
+            || (self.config.node_id.clone(), None),
             |l| {
                 let cfg = &self.config.links[l.config_index];
                 (cfg.id.clone(), cfg.alias.clone())
@@ -701,7 +727,8 @@ impl Engine {
         );
 
         // Broadcast link notification to other links
-        let frame = protocol::frame_node_link(&self.config.node_id, &cfg_id, &cfg_alias, VERSION);
+        let frame =
+            protocol::frame_node_link(&self.config.node_id, &cfg_id, cfg_alias.as_ref(), VERSION);
         self.send_to_all_links(Some(link_id), &frame);
 
         log::info!("Chat: linked to {cfg_id}");
@@ -831,7 +858,8 @@ impl Engine {
         let Some(remote_node_str) = frame.fields.first() else {
             return;
         };
-        let alias = frame.fields.get(1).map_or("", std::string::String::as_str);
+        let alias =
+            frame.fields.get(1).map(String::as_str).map(netrom::Alias::parse).and_then(Result::ok);
         let version = frame.fields.get(2).cloned();
 
         let Ok(remote_id) = station::Id::parse(remote_node_str) else { return };
@@ -844,12 +872,7 @@ impl Engine {
                     n.version = Some(v.clone());
                 }
             })
-            .or_insert_with(|| Node {
-                id: remote_id,
-                alias: alias.to_string(),
-                version,
-                links_reporting: 1,
-            });
+            .or_insert_with(|| Node { id: remote_id, alias, version, links_reporting: 1 });
 
         // Relay
         self.send_to_all_links(Some(origin_link), frame);
@@ -930,7 +953,7 @@ impl Engine {
             let frame = protocol::frame_node_link(
                 &self.config.node_id,
                 &node.id,
-                &node.alias,
+                node.alias.as_ref(),
                 node.version.as_deref().unwrap_or(""),
             );
             self.send_to_link(link_id, &frame);
@@ -1172,7 +1195,7 @@ mod tests {
         Config {
             enabled: true,
             node_id: station::Id::parse("N7LEM").unwrap(),
-            node_alias: "TEST".to_string(),
+            node_alias: Some(netrom::Alias::parse("TEST").unwrap()),
             welcome_msg: "Welcome!".to_string(),
             links: vec![],
         }
@@ -1182,11 +1205,11 @@ mod tests {
         Config {
             enabled: true,
             node_id: station::Id::parse("N7LEM").unwrap(),
-            node_alias: "TEST".to_string(),
+            node_alias: Some(netrom::Alias::parse("TEST").unwrap()),
             welcome_msg: "Welcome!".to_string(),
             links: vec![LinkCfg {
                 id: station::Id::parse("VK2DOT").unwrap(),
-                alias: "RAZOR".to_string(),
+                alias: Some(netrom::Alias::parse("RAZOR").unwrap()),
             }],
         }
     }
@@ -1390,7 +1413,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn history_takes_a_number_of_minutes_and_five_without_one() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
@@ -1521,7 +1543,7 @@ mod tests {
         // Add a second link
         engine.config.links.push(LinkCfg {
             id: station::Id::parse("VK2RZA").unwrap(),
-            alias: "RAZOR2".to_string(),
+            alias: Some(netrom::Alias::parse("RAZOR2").unwrap()),
         });
         engine.links.push(Link {
             id: LinkId(1),

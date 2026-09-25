@@ -1033,12 +1033,14 @@ fn a_chat_link_without_a_remote_is_refused() {
 }
 
 #[test]
-#[ignore]
 fn a_chat_link_alias_is_a_netrom_alias() {
     assert_eq!(
         value_error("services { chat { link { remote \"VK2DOT\"; alias \"HUB-1\" } } }"),
         "link.alias = \"HUB-1\": invalid character in alias: -"
     );
+    let sc = parse("services { chat { link { remote \"VK2DOT\"; alias \"razor\" } } }").unwrap();
+    let links = &sc.services.unwrap().chat.unwrap().links;
+    assert_eq!(links[0].alias, Some(netrom::Alias::parse("RAZOR").unwrap()));
 }
 
 #[test]

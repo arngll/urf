@@ -302,7 +302,7 @@ Every listening service takes these.
 | `services.chat.welcome` | string | `""` | The text shown on joining. |
 | `services.chat.link` | blocks | none | A link to another chat node. |
 | `services.chat.link.remote` | station ID | required | The node to link to. |
-| `services.chat.link.alias` | string | `""` | Its alias. |
+| `services.chat.link.alias` | NET/ROM alias | none | Its alias. |
 
 ### `services.convers`
 

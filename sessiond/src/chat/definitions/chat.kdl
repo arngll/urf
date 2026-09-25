@@ -34,7 +34,7 @@ command "k*nown" category="Info" help="Show known nodes" returns="text"
 command "p*orts" category="Info" help="Show link status" returns="text"
 command "hi*story" category="Info" help="Show the last so many minutes" returns="text" {
     args {
-        param "minutes" type="word" min=0
+        param "minutes" type="int" default=5
     }
 }
 command "f*orce" category="Info" help="Force link reconnect" returns="text"

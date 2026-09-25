@@ -6,14 +6,15 @@
 //!
 //! Uses the `^A` + type byte wire format.
 
-/// Format marker byte (SOH / ^A).
-use crate::types::station;
+use crate::types::{netrom, station};
 use winnow::ascii::multispace0;
 use winnow::binary::u8 as byte;
 use winnow::combinator::{opt, preceded};
 use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{rest, take_till};
+
+/// Format marker byte (SOH / ^A).
 pub(crate) const FORMAT: u8 = 0x01;
 
 /// Chat wire protocol frame types.
@@ -211,10 +212,10 @@ pub(crate) fn frame_topic(node: &station::Id, user: &station::Id, topic: &str) -
 pub(crate) fn frame_node_link(
     node: &station::Id,
     remote: &station::Id,
-    alias: &str,
+    alias: Option<&netrom::Alias>,
     version: &str,
 ) -> Frame {
-    let mut fields = vec![remote.to_string(), alias.to_string()];
+    let mut fields = vec![remote.to_string(), alias.map_or_else(String::new, ToString::to_string)];
     if !version.is_empty() {
         fields.push(version.to_string());
     }
@@ -363,7 +364,12 @@ mod tests {
             frame_data(&id("N1"), &id("U1"), "hello"),
             frame_send(&id("N1"), &id("FROM"), &id("TO"), "msg"),
             frame_topic(&id("N1"), &id("U1"), "General"),
-            frame_node_link(&id("N1"), &id("N2"), "ALIAS", "v1.0"),
+            frame_node_link(
+                &id("N1"),
+                &id("N2"),
+                Some(&netrom::Alias::parse("ALIAS").unwrap()),
+                "v1.0",
+            ),
             frame_node_unlink(&id("N1"), &id("N2")),
             frame_keepalive(&id("N1"), &id("N2"), "v1.0"),
             frame_poll_resp(&id("N1"), &id("N2")),
