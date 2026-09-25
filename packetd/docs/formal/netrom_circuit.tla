@@ -14,12 +14,22 @@
 \*
 \* What is checked is safety: the window holds; a piece waits only
 \* when the window is full or the far end said stop; T1 runs exactly
-\* while something is unacknowledged; an acknowledgment owed is on T2
+\* while something is unacknowledged, a request is out, or the far
+\* end's choke holds a piece back; an acknowledgment owed is on T2
 \* or already sent; the far end is never more than a window past what
 \* it was told; retries are bounded; the disconnect request waits
 \* until the far end has taken everything the session wrote, and a
 \* goodbye waits only while something is owed; a closed circuit has
 \* no timers and nothing queued.
+\*
+\* Left out, as not bearing on what is checked: the window is agreed
+\* (the smaller of the far end's and ours, from the connect request or
+\* its acknowledgment) before anything is sent, so the model has one
+\* Window; the session's data is split at paclen, and a piece here is
+\* one frame's worth; a connect request repeated while connected is
+\* answered with the connect acknowledgment again, which changes
+\* nothing; and room() outside Connected records our choke without
+\* sending it, so Room is only in Connected.
 \*
 \* To check: tlc -deadlock -config netrom_circuit.cfg netrom_circuit
 
@@ -224,22 +234,20 @@ PeerAck ==
                       ELSE UNCHANGED <<last_acked, t2>>
     /\ UNCHANGED <<choked, vr, reseq, peer_vs, misdelivered, goodbye>>
 
-\* t1_expired in Connected: give up at N2 with a disconnect request;
-\* otherwise everything unacknowledged again (which acknowledges),
-\* the far end's choke no longer waited on, and pump().
+\* t1_expired in Connected: the far end's choke no longer waited on
+\* either way; give up at N2 with a disconnect request; otherwise
+\* everything unacknowledged again (which acknowledges), and pump().
 T1Connected ==
     /\ state = "Connected" /\ t1
     /\ Tick
+    /\ retries' = retries + 1
+    /\ naks' = naks
+    /\ peer_choked' = FALSE
     /\ IF retries + 1 > MaxRetries
        THEN /\ Close
-            /\ retries' = retries + 1
-            /\ naks' = naks
-            /\ UNCHANGED <<vs, va, peer_choked, last_acked>>
+            /\ UNCHANGED <<vs, va, last_acked>>
        ELSE LET k == Min(outbox, Window - Hold)
-            IN /\ retries' = retries + 1
-               /\ naks' = naks
-               /\ peer_choked' = FALSE
-               /\ vs' = vs + k
+            IN /\ vs' = vs + k
                /\ outbox' = outbox - k
                /\ t1' = (Hold + k > 0)
                /\ Piggyback
