@@ -1386,7 +1386,7 @@ fn peer_i_frames(pieces: &[(Pid, Bytes)], modulus: Modulus) -> Vec<Frame> {
             Frame::command_i(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
-                Seq::new(n as u8, modulus).unwrap(),
+                Seq::new((n % usize::from(modulus.value())) as u8, modulus).unwrap(),
                 Seq::zero(modulus),
                 Poll::NoPoll,
                 *pid,
@@ -1488,6 +1488,72 @@ fn compressed_frames_off_the_wire_reach_the_session_decompressed() {
         })
     );
     assert_eq!(session.try_recv(), None);
+}
+
+/// `len` bytes of the decimal numbers from 0, one to a line.
+fn counted_lines(len: usize) -> Bytes {
+    (0..)
+        .flat_map(|n: u32| format!("{n}\r").into_bytes())
+        .take(len)
+        .collect()
+}
+
+/// `data` as a peer sends one compressed batch: its PID and `data`
+/// deflated, in I-fields of 256 with PID 0xF2 on all but the last.
+fn compressed_batch(data: &[u8]) -> Vec<(Pid, Bytes)> {
+    let mut plaintext = vec![Pid::NoLayer3.to_byte()];
+    plaintext.extend_from_slice(data);
+    let deflated = protocol::ax25::compress::compress(&plaintext).expect("counted lines compress");
+    let last = deflated.len().div_ceil(256) - 1;
+    deflated
+        .chunks(256)
+        .enumerate()
+        .map(|(n, piece)| {
+            let pid = if n == last {
+                Pid::CompressedFinal
+            } else {
+                Pid::CompressedMore
+            };
+            (pid, Bytes::copy_from_slice(piece))
+        })
+        .collect()
+}
+
+/// What the session reads after the peer sends `data` as one
+/// compressed batch of `frames` I-frames.
+fn read_after_batch(data: &Bytes, frames: usize) -> Vec<Received> {
+    let (mut lt, frame_tx, _port_rx, mut session) = connected_at(Modulus::Mod128, true);
+    let pieces = compressed_batch(data);
+    assert_eq!(pieces.len(), frames);
+    for frame in peer_i_frames(&pieces, Modulus::Mod128) {
+        frame_tx.send(&frame).unwrap();
+        assert!(lt.process_one());
+    }
+    std::iter::from_fn(|| session.try_recv()).collect()
+}
+
+#[test]
+fn a_batch_over_several_frames_inflating_past_4096_reaches_the_session() {
+    let data = counted_lines(20_000);
+    assert_eq!(
+        read_after_batch(&data, 37),
+        vec![Received::Data {
+            pid: Pid::NoLayer3,
+            data
+        }]
+    );
+}
+
+#[test]
+fn a_batch_inflating_to_the_decompression_bound_reaches_the_session() {
+    let data = counted_lines(65_535);
+    assert_eq!(
+        read_after_batch(&data, 115),
+        vec![Received::Data {
+            pid: Pid::NoLayer3,
+            data
+        }]
+    );
 }
 
 /// An I-frame from N7LEM with `pid` and `info` as sequence `ns`.
