@@ -3,7 +3,6 @@
 use twmodem::fec::turbo::turbo_decode;
 
 #[test]
-#[ignore]
 fn mismatched_stream_lengths_return_exact_errors() {
     for (systematic, parity1, parity2, expected) in [
         (
@@ -56,7 +55,6 @@ fn mismatched_stream_lengths_return_exact_errors() {
 }
 
 #[test]
-#[ignore]
 fn matched_streams_preserve_empty_clean_and_zero_iteration_results() {
     assert_eq!(format!("{:?}", turbo_decode(&[], &[], &[], 6)), "Ok([])");
     assert_eq!(

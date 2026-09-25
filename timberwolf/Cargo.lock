@@ -3724,6 +3724,7 @@ dependencies = [
  "labrador-ldpc",
  "num-complex",
  "pulp",
+ "thiserror 2.0.18",
  "twl2",
 ]
 

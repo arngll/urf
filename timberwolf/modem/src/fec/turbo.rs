@@ -223,6 +223,86 @@ fn log_sum_exp(a: f32, b: f32) -> f32 {
     max + (1.0 + (-(a - b).abs()).exp()).ln()
 }
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "turbo stream lengths differ: systematic {systematic}, parity1 {parity1}, parity2 {parity2}"
+)]
+pub struct LengthMismatch {
+    pub systematic: usize,
+    pub parity1: usize,
+    pub parity2: usize,
+}
+
+struct Streams<'a> {
+    sys_llr: &'a [f32],
+    par1_llr: &'a [f32],
+    par2_llr: &'a [f32],
+}
+
+impl<'a> Streams<'a> {
+    fn new(
+        sys_llr: &'a [f32],
+        par1_llr: &'a [f32],
+        par2_llr: &'a [f32],
+    ) -> Result<Self, LengthMismatch> {
+        if par1_llr.len() != sys_llr.len() || par2_llr.len() != sys_llr.len() {
+            return Err(LengthMismatch {
+                systematic: sys_llr.len(),
+                parity1: par1_llr.len(),
+                parity2: par2_llr.len(),
+            });
+        }
+        Ok(Self {
+            sys_llr,
+            par1_llr,
+            par2_llr,
+        })
+    }
+
+    fn decode(self, iterations: usize) -> Vec<bool> {
+        let Self {
+            sys_llr,
+            par1_llr,
+            par2_llr,
+        } = self;
+        let n = sys_llr.len();
+        let interleaver = build_interleaver(n);
+        // Build deinterleaver (inverse permutation).
+        let mut deinterleaver = vec![0usize; n];
+        for (i, &pi) in interleaver.iter().enumerate() {
+            deinterleaver[pi] = i;
+        }
+
+        // Interleaved systematic LLRs for decoder 2.
+        let sys_llr_interleaved: Vec<f32> = interleaver.iter().map(|&i| sys_llr[i]).collect();
+
+        let mut extrinsic1 = vec![0.0f32; n];
+        let mut extrinsic2 = vec![0.0f32; n];
+
+        for _ in 0..iterations {
+            // Decoder 1: systematic order.
+            // A priori = deinterleaved extrinsic from decoder 2.
+            let apriori1: Vec<f32> = deinterleaver.iter().map(|&i| extrinsic2[i]).collect();
+            extrinsic1 = bcjr_decode(sys_llr, par1_llr, &apriori1, n);
+
+            // Decoder 2: interleaved order.
+            // A priori = interleaved extrinsic from decoder 1.
+            let apriori2: Vec<f32> = interleaver.iter().map(|&i| extrinsic1[i]).collect();
+            extrinsic2 = bcjr_decode(&sys_llr_interleaved, par2_llr, &apriori2, n);
+        }
+
+        // Final decision: systematic LLR + extrinsic from both decoders.
+        let final_extrinsic2: Vec<f32> = deinterleaver.iter().map(|&i| extrinsic2[i]).collect();
+
+        (0..n)
+            .map(|i| {
+                let total = sys_llr[i] + extrinsic1[i] + final_extrinsic2[i];
+                total < 0.0 // negative total LLR → bit is 1
+            })
+            .collect()
+    }
+}
+
 /// Iterative turbo decoder.
 ///
 /// Takes channel LLRs for systematic, parity1, and parity2 streams.
@@ -232,45 +312,8 @@ pub fn turbo_decode(
     par1_llr: &[f32],
     par2_llr: &[f32],
     iterations: usize,
-) -> Vec<bool> {
-    let n = sys_llr.len();
-    assert_eq!(par1_llr.len(), n);
-    assert_eq!(par2_llr.len(), n);
-
-    let interleaver = build_interleaver(n);
-    // Build deinterleaver (inverse permutation).
-    let mut deinterleaver = vec![0usize; n];
-    for (i, &pi) in interleaver.iter().enumerate() {
-        deinterleaver[pi] = i;
-    }
-
-    // Interleaved systematic LLRs for decoder 2.
-    let sys_llr_interleaved: Vec<f32> = interleaver.iter().map(|&i| sys_llr[i]).collect();
-
-    let mut extrinsic1 = vec![0.0f32; n];
-    let mut extrinsic2 = vec![0.0f32; n];
-
-    for _ in 0..iterations {
-        // Decoder 1: systematic order.
-        // A priori = deinterleaved extrinsic from decoder 2.
-        let apriori1: Vec<f32> = deinterleaver.iter().map(|&i| extrinsic2[i]).collect();
-        extrinsic1 = bcjr_decode(sys_llr, par1_llr, &apriori1, n);
-
-        // Decoder 2: interleaved order.
-        // A priori = interleaved extrinsic from decoder 1.
-        let apriori2: Vec<f32> = interleaver.iter().map(|&i| extrinsic1[i]).collect();
-        extrinsic2 = bcjr_decode(&sys_llr_interleaved, par2_llr, &apriori2, n);
-    }
-
-    // Final decision: systematic LLR + extrinsic from both decoders.
-    let final_extrinsic2: Vec<f32> = deinterleaver.iter().map(|&i| extrinsic2[i]).collect();
-
-    (0..n)
-        .map(|i| {
-            let total = sys_llr[i] + extrinsic1[i] + final_extrinsic2[i];
-            total < 0.0 // negative total LLR → bit is 1
-        })
-        .collect()
+) -> Result<Vec<bool>, LengthMismatch> {
+    Streams::new(sys_llr, par1_llr, par2_llr).map(|streams| streams.decode(iterations))
 }
 
 #[cfg(test)]
@@ -313,7 +356,7 @@ mod tests {
         let par1_llr = bits_to_llr(&encoded.parity1);
         let par2_llr = bits_to_llr(&encoded.parity2);
 
-        let decoded = turbo_decode(&sys_llr, &par1_llr, &par2_llr, 6);
+        let decoded = turbo_decode(&sys_llr, &par1_llr, &par2_llr, 6).unwrap();
 
         assert_eq!(decoded, data, "clean decode should match input exactly");
     }
@@ -336,7 +379,7 @@ mod tests {
             par1_llr[i] = -par1_llr[i] * 0.5;
         }
 
-        let decoded = turbo_decode(&sys_llr, &par1_llr, &par2_llr, 8);
+        let decoded = turbo_decode(&sys_llr, &par1_llr, &par2_llr, 8).unwrap();
 
         let errors: usize = decoded.iter().zip(&data).filter(|(a, b)| a != b).count();
         let ber = errors as f64 / data.len() as f64;
@@ -387,8 +430,8 @@ mod tests {
             *llr += noise;
         }
 
-        let decoded_1 = turbo_decode(&sys_llr, &par1_llr, &par2_llr, 1);
-        let decoded_8 = turbo_decode(&sys_llr, &par1_llr, &par2_llr, 8);
+        let decoded_1 = turbo_decode(&sys_llr, &par1_llr, &par2_llr, 1).unwrap();
+        let decoded_8 = turbo_decode(&sys_llr, &par1_llr, &par2_llr, 8).unwrap();
 
         let errors_1: usize = decoded_1.iter().zip(&data).filter(|(a, b)| a != b).count();
         let errors_8: usize = decoded_8.iter().zip(&data).filter(|(a, b)| a != b).count();
