@@ -122,6 +122,9 @@ impl fmt::Display for Quality {
     }
 }
 
+/// What an alias may hold: printable ASCII up to `z`.
+const ALIAS_BYTES: std::ops::RangeInclusive<u8> = 0x20..=0x7A;
+
 /// A node's alias: six bytes, space padded, as it is on the wire.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Alias([u8; 6]);
@@ -139,7 +142,7 @@ impl Alias {
         }
         let mut alias = [b' '; 6];
         for (slot, b) in alias.iter_mut().zip(bytes) {
-            if !(0x20..=0x7A).contains(b) {
+            if !ALIAS_BYTES.contains(b) {
                 return None;
             }
             *slot = b.to_ascii_uppercase();
@@ -167,7 +170,11 @@ impl TryFrom<[u8; 6]> for Alias {
     type Error = InvalidAlias;
 
     fn try_from(bytes: [u8; 6]) -> Result<Self, Self::Error> {
-        Ok(Self(bytes))
+        if bytes.iter().all(|b| ALIAS_BYTES.contains(b)) {
+            Ok(Self(bytes))
+        } else {
+            Err(InvalidAlias)
+        }
     }
 }
 

@@ -123,7 +123,6 @@ fn an_alias_is_six_uppercase_bytes_and_shows_trimmed() {
 }
 
 #[test]
-#[ignore]
 fn six_bytes_are_an_alias_only_in_the_range_text_allows() {
     assert_eq!(Alias::try_from(*b"NODE  "), Ok(alias("NODE")));
     assert_eq!(Alias::try_from(*b"NO\x80E  "), Err(InvalidAlias));
@@ -131,7 +130,6 @@ fn six_bytes_are_an_alias_only_in_the_range_text_allows() {
 }
 
 #[test]
-#[ignore]
 fn a_broadcast_whose_own_alias_is_not_one_is_refused() {
     assert_eq!(
         Nodes::parse(&[0xFF, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00]),
@@ -140,7 +138,6 @@ fn a_broadcast_whose_own_alias_is_not_one_is_refused() {
 }
 
 #[test]
-#[ignore]
 fn an_entry_whose_alias_is_not_one_is_skipped() {
     let mut bytes = nodes(vec![entry("K1A", "K2B", 200), entry("K3C", "K2B", 150)]).encode();
     bytes[7 + 7] = 0x80;
@@ -151,7 +148,6 @@ fn an_entry_whose_alias_is_not_one_is_skipped() {
 }
 
 #[test]
-#[ignore]
 fn an_rtt_message_whose_alias_is_not_one_is_not_an_rtt_message() {
     use crate::netrom::inp3::{Error, RTT_LEN, RttMessage};
     let mut text = format!(
@@ -165,7 +161,6 @@ fn an_rtt_message_whose_alias_is_not_one_is_not_an_rtt_message() {
 }
 
 #[test]
-#[ignore]
 fn an_inp3_alias_option_that_is_not_one_reads_as_another_option() {
     use crate::netrom::inp3::{Rif, Rip, RipOption, TargetTime};
     let rif = Rif {
