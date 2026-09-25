@@ -855,21 +855,17 @@ impl Connected {
     }
 
     // ---------------------------------------------------------------
-    // Flow control transitions — each produces the correct Effects.
+    // Flow control transitions.
     // ---------------------------------------------------------------
 
     /// Transition to RxBusy: our receiver is full, send RNR.  RNR
     /// names N(R), so nothing is owed after it.
-    fn enter_rx_busy(&mut self, ctx: &LinkContext) -> Effects {
+    fn enter_rx_busy(&mut self, ctx: &LinkContext) {
         self.flow.insert(Busy::RX);
         self.windows
             .tx
             .push(response_s(ctx, SupervisoryKind::Rnr, self.windows.rx.vr()));
         self.conditions.ack_pending = false;
-        Effects {
-            transmit: Vec::new(),
-            ..Effects::EMPTY
-        }
     }
 
     /// Transition: peer sent RNR — we cannot transmit.
@@ -1000,10 +996,6 @@ impl Connected {
                 self.windows.rx.vr(),
                 Final::NotFinal,
             ));
-            return Effects {
-                transmit: Vec::new(),
-                ..Effects::EMPTY
-            };
         }
         Effects::EMPTY
     }
@@ -1024,7 +1016,6 @@ impl Connected {
         self.conditions.timed = Some(Timed::Poll);
         self.windows.tx.push(rr);
         let effects = Effects {
-            transmit: Vec::new(),
             timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.timing.t1()),
             round_trip: RoundTrip::Begin,
             ..Effects::EMPTY
@@ -1082,7 +1073,6 @@ impl Connected {
             RoundTrip::None
         };
         Ok(Effects {
-            transmit: Vec::new(),
             timers,
             round_trip,
             ..Effects::EMPTY
@@ -1113,10 +1103,6 @@ impl Connected {
             // An enquiry: answered at once with F set, whatever else
             // the frame did.
             self.answer_poll(ctx);
-            return Effects {
-                transmit: Vec::new(),
-                ..out
-            };
         }
         out
     }
@@ -1199,7 +1185,6 @@ impl Connected {
                     nr,
                 );
                 Effects {
-                    transmit: Vec::new(),
                     round_trip: self.sent_again(),
                     ..Effects::EMPTY
                 }
@@ -1212,7 +1197,6 @@ impl Connected {
                     nr,
                 );
                 Effects {
-                    transmit: Vec::new(),
                     round_trip: self.sent_again(),
                     ..Effects::EMPTY
                 }
@@ -1227,10 +1211,9 @@ impl Connected {
     /// `Effects` — the session pulls via `ReceiveWindow::take_next()`.
     pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
         self.conditions.heard_information = true;
-        let mut out = self.on_i_content(ctx, frame);
+        let out = self.on_i_content(ctx, frame);
         if frame.is_poll() {
             self.answer_poll(ctx);
-            out.transmit.clear();
         }
         out
     }
@@ -1279,7 +1262,8 @@ impl Connected {
         // past the window edge is ambiguous (the modulus-distance
         // boundary overlaps the window boundary).
         if self.windows.rx.is_full() {
-            return self.enter_rx_busy(ctx);
+            self.enter_rx_busy(ctx);
+            return Effects::EMPTY;
         }
 
         // A frame ahead by a is told from one behind by b only while
@@ -1299,10 +1283,6 @@ impl Connected {
                 self.windows
                     .tx
                     .push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
-                return Effects {
-                    transmit: Vec::new(),
-                    ..Effects::EMPTY
-                };
             }
             return Effects::EMPTY;
         }
@@ -1316,10 +1296,7 @@ impl Connected {
                 self.windows
                     .tx
                     .push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
-                return Effects {
-                    transmit: Vec::new(),
-                    ..Effects::EMPTY
-                };
+                return Effects::EMPTY;
             }
             // Above window — peer skipped sequence numbers (Error P).
             // Sequencing error, not flow control.  Trigger reject
@@ -1329,11 +1306,6 @@ impl Connected {
                 self.windows
                     .tx
                     .push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
-                return Effects {
-                    transmit: Vec::new(),
-                    indications: vec![Indication::Error { code: ErrorCode::P }],
-                    ..Effects::EMPTY
-                };
             }
             return Effects {
                 indications: vec![Indication::Error { code: ErrorCode::P }],
@@ -1358,21 +1330,22 @@ impl Connected {
         self.conditions.ack_pending = true;
 
         // Check for gaps requiring reject.
-        let out = self.reject_response(ctx, ns, old_high);
+        self.reject_response(ctx, ns, old_high);
 
         // Nowhere to put another: that is what RNR says, and it is
         // how a session that has stopped reading stops the peer.
         if self.windows.rx.is_full() {
-            return self.enter_rx_busy(ctx);
+            self.enter_rx_busy(ctx);
+            return Effects::EMPTY;
         }
 
         Effects {
             timers: Timers::start(TimerId::T2, ctx.params.resp_delay),
-            ..out
+            ..Effects::EMPTY
         }
     }
 
-    /// Compute reject response after inserting a frame into the window.
+    /// Send what a gap calls for, after inserting a frame into the window.
     ///
     /// In REJ mode: send REJ(V(R)) if any gap exists and no REJ is
     /// already outstanding.
@@ -1384,7 +1357,7 @@ impl Connected {
     /// The extent arithmetic is measured from the read cursor, which
     /// is what the buffer is indexed by; V(R) is what the frames it
     /// sends name, since that is the first one missing.
-    fn reject_response(&mut self, ctx: &LinkContext, ns: Seq, old_high: Seq) -> Effects {
+    fn reject_response(&mut self, ctx: &LinkContext, ns: Seq, old_high: Seq) {
         let read = self.windows.rx.read();
 
         match self.reject_mode {
@@ -1396,12 +1369,6 @@ impl Connected {
                         SupervisoryKind::Rej,
                         self.windows.rx.vr(),
                     ));
-                    Effects {
-                        transmit: Vec::new(),
-                        ..Effects::EMPTY
-                    }
-                } else {
-                    Effects::EMPTY
                 }
             }
             RejectMode::Srej => {
@@ -1416,7 +1383,7 @@ impl Connected {
                 };
 
                 if gap_len == 0 {
-                    return Effects::EMPTY;
+                    return;
                 }
 
                 // Large gap → fall back to REJ.
@@ -1428,10 +1395,7 @@ impl Connected {
                         SupervisoryKind::Rej,
                         self.windows.rx.vr(),
                     ));
-                    return Effects {
-                        transmit: Vec::new(),
-                        ..Effects::EMPTY
-                    };
+                    return;
                 }
 
                 // Send SREJ for each sequence in the gap range.
@@ -1447,10 +1411,6 @@ impl Connected {
                             old_high.advance(u8::try_from(i).unwrap_or(u8::MAX)),
                         ));
                     }
-                }
-                Effects {
-                    transmit: Vec::new(),
-                    ..Effects::EMPTY
                 }
             }
         }
@@ -1745,7 +1705,6 @@ impl TimerRecovery {
         (
             self.inner,
             Effects {
-                transmit: Vec::new(),
                 timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
                 round_trip,
                 ..Effects::EMPTY
@@ -2279,10 +2238,7 @@ fn ask_xid(ctx: &LinkContext) -> Effects {
 /// What an unanswered, refused or unreadable negotiation leaves: the
 /// v2.0 defaults of section 6.3.2, and the connection made with SABM.
 fn no_negotiation(ctx: &mut LinkContext) -> ConnectRequestResult {
-    ctx.params = ctx.params.settled(NegotiatedParams {
-        modulus: Modulus::Mod8,
-        ..NegotiatedParams::v2_0_defaults()
-    });
+    ctx.params = ctx.params.settled(NegotiatedParams::v2_0_defaults());
     ConnectRequestResult::Sabm(
         SabmSent {
             retry_count: 0,
