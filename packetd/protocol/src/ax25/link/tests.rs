@@ -491,6 +491,67 @@ fn the_lifetime_timer_runs_on_while_a_frame_is_outstanding() {
     assert_eq!(effects.timers, Timers::NONE);
 }
 
+/// On a port whose medium repeats frames, a copy of the SABM a link
+/// answered, arriving within the lifetime, is answered again and does
+/// not start the link over (ukza-831.49).  Once the lifetime has gone
+/// by, a SABM does, as 6.3.1 says.
+#[test]
+fn a_copy_of_the_sabm_a_link_answered_does_not_reset_it_within_the_lifetime() {
+    let lifetime = Duration::from_millis(450);
+    let mut ctx = test_ctx().with_frame_lifetime(lifetime);
+    let answer = |effects: &Effects| {
+        effects
+            .transmit
+            .iter()
+            .map(|frame| frame.control)
+            .collect::<Vec<_>>()
+    };
+    let ua = ControlField::U {
+        kind: UnnumberedKind::Ua,
+        poll_final: PollFinal::Final(Final::Final),
+    };
+    let (link, effects) =
+        Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert!(matches!(link, Link::Connected(_)));
+    assert_eq!(
+        effects.timers,
+        Timers::start(TimerId::T3, ctx.params.idle_timeout).and_start(TimerId::Lifetime, lifetime)
+    );
+
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert!(matches!(link, Link::Connected(_)));
+    assert_eq!(effects.indications, vec![], "a copy is not a reset");
+    assert_eq!(answer(&effects), vec![ua]);
+
+    let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
+    assert_eq!(effects.timers, Timers::start(TimerId::Lifetime, lifetime));
+    let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
+    assert_eq!(effects.timers, Timers::NONE, "two turns: no copy is left");
+
+    let (_, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Error { code: ErrorCode::F }]
+    );
+    assert_eq!(answer(&effects), vec![ua]);
+}
+
+/// A copy arriving while the link polls in timer recovery is answered
+/// again, and the link goes on recovering.
+#[test]
+fn a_copy_of_the_sabm_leaves_a_recovering_link_recovering() {
+    let lifetime = Duration::from_millis(450);
+    let mut ctx = test_ctx().with_frame_lifetime(lifetime);
+    let (link, _) =
+        Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    let (link, _) = link.handle(&mut ctx, Event::T3Expired);
+    assert!(matches!(link, Link::TimerRecovery(_)));
+
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert!(matches!(link, Link::TimerRecovery(_)), "still recovering");
+    assert_eq!(effects.indications, vec![], "a copy is not a reset");
+}
+
 #[test]
 fn without_a_frame_lifetime_nothing_waits_for_acknowledgments_to_age() {
     let mut ctx = test_ctx();

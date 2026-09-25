@@ -602,12 +602,9 @@ impl Connected {
                     (Link::Disconnected(next), out)
                 }
                 ControlField::U {
-                    kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
+                    kind: kind @ (UnnumberedKind::Sabm | UnnumberedKind::Sabme),
                     ..
-                } => {
-                    let (next, out) = s.on_sabm_while_connected(ctx, &frame);
-                    (Link::Connected(next), out)
-                }
+                } => sabm_on(s, ctx, &frame, kind, Link::Connected),
                 ControlField::U {
                     kind: UnnumberedKind::Xid,
                     ..
@@ -719,14 +716,12 @@ impl TimerRecovery {
                     let (next, out) = tr.inner.refuse_connection(ctx, &frame);
                     (Link::Disconnected(next), out)
                 }
-                // A reset while recovering is a reset.
+                // A reset while recovering is a reset, unless it is a
+                // copy of the SABM(E) that brought the link up.
                 ControlField::U {
-                    kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
+                    kind: kind @ (UnnumberedKind::Sabm | UnnumberedKind::Sabme),
                     ..
-                } => {
-                    let (next, out) = tr.inner.on_sabm_while_connected(ctx, &frame);
-                    (Link::Connected(next), out)
-                }
+                } => sabm_on(tr.inner, ctx, &frame, kind, recovering),
                 // XID is answered while recovering as when connected.
                 ControlField::U {
                     kind: UnnumberedKind::Xid,
@@ -761,6 +756,31 @@ impl TimerRecovery {
 
 /// Error C: an unexpected UA in states 3, 4 or 5, reported and
 /// nothing else.
+/// A link in timer recovery, as it was.
+fn recovering(inner: Connected) -> Link {
+    Link::TimerRecovery(TimerRecovery { inner })
+}
+
+/// A SABM(E) of `kind` on a link that is up.  A copy of the one that
+/// brought it up, which the medium can still deliver, is answered again
+/// and the link stays as `stay` has it (ukza-831.49); any other starts
+/// the link over, as 6.3.1 says.
+fn sabm_on(
+    mut connected: Connected,
+    ctx: &mut LinkContext,
+    frame: &Frame,
+    kind: UnnumberedKind,
+    stay: fn(Connected) -> Link,
+) -> (Link, Effects) {
+    if connected.repeats(kind) {
+        let out = connected.answer_again(ctx, frame);
+        return (stay(connected), out);
+    }
+    let reset = connected.on_sabm_while_connected(ctx, frame);
+    let (next, out) = crate::ax25::state::answering(reset, ctx, ctx.params.modulus);
+    (Link::Connected(next), out)
+}
+
 fn unexpected_ua() -> Effects {
     Effects {
         indications: vec![Indication::Error { code: ErrorCode::C }],

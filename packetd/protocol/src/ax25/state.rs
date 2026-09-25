@@ -709,6 +709,26 @@ impl Windows {
         }
     }
 
+    /// A SABM(E) answered for a link at `modulus`: on a port with a
+    /// frame lifetime a copy of it is not a reset for a lifetime
+    /// (ukza-831.49).  `timers`, and the lifetime timer started if it
+    /// must be for that.
+    pub(crate) fn answered(
+        &mut self,
+        ctx: &LinkContext,
+        modulus: Modulus,
+        timers: Timers,
+    ) -> Timers {
+        let kind = match modulus {
+            Modulus::Mod128 => UnnumberedKind::Sabme,
+            Modulus::Mod8 => UnnumberedKind::Sabm,
+        };
+        match ctx.frame_lifetime.filter(|_| self.tx.answered(kind)) {
+            Some(lifetime) => timers.and_start(TimerId::Lifetime, lifetime),
+            None => timers,
+        }
+    }
+
     /// Reset windows for parameter renegotiation (XID).
     pub fn reset(&mut self, window_size: WindowSize, modulus: Modulus) {
         *self = Self::new(window_size, modulus);
@@ -1487,6 +1507,21 @@ impl Connected {
         (Disconnected, effects)
     }
 
+    /// Whether a SABM(E) of `kind` may be a copy of the one this link
+    /// answered, which the medium can still deliver (ukza-831.49).
+    pub(crate) fn repeats(&self, kind: UnnumberedKind) -> bool {
+        self.windows.tx.repeats(kind)
+    }
+
+    /// A copy of the SABM(E) this link answered: answered again, since
+    /// the peer may be waiting on it, and nothing else.
+    pub(crate) fn answer_again(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
+        self.windows
+            .tx
+            .push(response_u_echoing(ctx, UnnumberedKind::Ua, frame));
+        Effects::EMPTY
+    }
+
     /// SABM(E) received while connected: the peer starts the link over
     /// at the modulus it asks for, and the reset is reported (error F).
     pub(crate) fn on_sabm_while_connected(
@@ -1965,12 +2000,12 @@ impl Disconnected {
 
     /// Peer sends SABM — accept v2.0 connection.
     pub(crate) fn on_sabm(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
-        accept_connection(ctx, frame, Modulus::Mod8, RejectMode::Rej)
+        accepted(ctx, frame, Modulus::Mod8)
     }
 
     /// Peer sends SABME — accept v2.2 connection.
     pub(crate) fn on_sabme(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
-        accept_connection(ctx, frame, Modulus::Mod128, RejectMode::Rej)
+        accepted(ctx, frame, Modulus::Mod128)
     }
 
     /// Peer sends SABME but this link does not do v2.2 — respond DM.
@@ -2154,7 +2189,25 @@ fn collided_differently(ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effe
 /// without waiting out a T1 (ukza-7fy.9.31).
 fn collided_alike(ctx: &mut LinkContext, frame: &Frame, modulus: Modulus) -> (Connected, Effects) {
     let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
-    came_up(ctx, modulus, Some(ua))
+    answering(came_up(ctx, modulus, Some(ua)), ctx, modulus)
+}
+
+/// A connection accepted at `modulus` from the peer's SABM(E), which
+/// the link remembers for a frame lifetime.
+fn accepted(ctx: &mut LinkContext, frame: &Frame, modulus: Modulus) -> (Connected, Effects) {
+    let link = accept_connection(ctx, frame, modulus, RejectMode::Rej);
+    answering(link, ctx, modulus)
+}
+
+/// A link that answered a SABM(E) at `modulus`, remembering it for a
+/// frame lifetime so that a copy of it is not a reset (ukza-831.49).
+pub(crate) fn answering(
+    (mut connected, mut effects): (Connected, Effects),
+    ctx: &LinkContext,
+    modulus: Modulus,
+) -> (Connected, Effects) {
+    effects.timers = connected.windows.answered(ctx, modulus, effects.timers);
+    (connected, effects)
 }
 
 /// What an unnumbered frame costs on the air beside its information:

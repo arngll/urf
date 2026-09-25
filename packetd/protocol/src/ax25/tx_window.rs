@@ -17,7 +17,7 @@ use std::num::NonZeroU8;
 
 use bytes::Bytes;
 
-use super::frame::{Frame, Modulus, Pid, Poll, Seq, SupervisoryKind};
+use super::frame::{Frame, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
 use crate::seq::Unacknowledged;
 use crate::station;
 
@@ -31,10 +31,26 @@ use crate::station;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct Recent {
     epochs: [u16; 2],
+    /// The SABM(E) this link answered, while the medium may still hold
+    /// a copy of it, and the epochs turned since (ukza-831.49).
+    answered: Option<(UnnumberedKind, u8)>,
     running: bool,
 }
 
 impl Recent {
+    /// A lifetime has gone by: the epochs turn, an answered SABM(E)
+    /// is a turn older, and whether the timer runs on, which it does
+    /// while anything is outstanding, still counted, or still answered.
+    fn turn(&mut self, outstanding: u8) -> bool {
+        self.epochs = [0, self.epochs[0]];
+        self.answered = match self.answered {
+            Some((kind, 0)) => Some((kind, 1)),
+            _ => None,
+        };
+        self.running = self.epochs[1] > 0 || outstanding > 0 || self.answered.is_some();
+        self.running
+    }
+
     fn acknowledged(self) -> usize {
         usize::from(self.epochs[0]) + usize::from(self.epochs[1])
     }
@@ -142,16 +158,32 @@ impl TransmitWindow {
     }
 
     /// The lifetime timer expired: the epochs turn, and whether the
-    /// timer runs on, which it does while anything is outstanding or
-    /// still counted.
+    /// timer runs on, which it does while anything is outstanding,
+    /// still counted, or still answered.
     pub(crate) fn turn_lifetime_epoch(&mut self) -> bool {
         let outstanding = self.outstanding();
         let Some(recent) = &mut self.recent else {
             return false;
         };
-        recent.epochs = [0, recent.epochs[0]];
-        recent.running = recent.epochs[1] > 0 || outstanding > 0;
-        recent.running
+        recent.turn(outstanding)
+    }
+
+    /// A SABM(E) of `kind` was answered: a copy of it is not a reset
+    /// until two epochs have turned, which is a lifetime at least.
+    /// Whether the lifetime timer must be started for it.
+    pub(crate) fn answered(&mut self, kind: UnnumberedKind) -> bool {
+        let Some(recent) = &mut self.recent else {
+            return false;
+        };
+        recent.answered = Some((kind, 0));
+        !std::mem::replace(&mut recent.running, true)
+    }
+
+    /// Whether a SABM(E) of `kind` may be a copy of the one answered.
+    pub(crate) fn repeats(&self, kind: UnnumberedKind) -> bool {
+        self.recent
+            .and_then(|recent| recent.answered)
+            .is_some_and(|(answered, _)| answered == kind)
     }
 
     /// Acknowledge frames up to `nr`, which the caller has checked
