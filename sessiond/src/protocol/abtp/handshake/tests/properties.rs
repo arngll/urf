@@ -8,7 +8,6 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore]
     fn handshake_round_trip(
         name in "[A-Z][0-9][A-Z]{1,3}", ssid in 0u8..16,
         password in "[!-~]{1,32}", seed in any::<[u8; 32]>(),
@@ -31,13 +30,11 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn hello_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = hello(&input);
     }
 
     #[test]
-    #[ignore]
     fn proof_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = proof(&input);
         let mut tagged = vec![PROOF];
@@ -46,7 +43,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn challenge_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..512), seed in any::<[u8; 32]>()) {
         let mut rng = rand::rngs::StdRng::from_seed(seed);
         let _ = Caller::new(&mut rng, &n7lem(), "test").on_challenge(&input);
@@ -56,14 +52,12 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn refusal_round_trip(reason in any::<String>()) {
         let frame = refusal(&reason);
         prop_assert_eq!(expect(&frame, CHALLENGE), Err(Error::Refused(reason)));
     }
 
     #[test]
-    #[ignore]
     fn refusal_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = expect(&input, CHALLENGE);
         let _ = expect(&input, CONFIRMATION);
