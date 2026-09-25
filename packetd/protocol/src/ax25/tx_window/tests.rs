@@ -428,6 +428,72 @@ fn drain_empties_outbox() {
     assert!(tw.take_frames().is_empty());
 }
 
+/// An I-frame supersedes a queued RR that names the same N(R).
+#[test]
+fn an_iframe_supersedes_an_rr_naming_the_same_nr() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    tw.push(make_rr(2));
+    tw.push(make_iframe(0, 2));
+    assert_eq!(tw.take_frames(), std::vec![make_iframe(0, 2)]);
+}
+
+/// An RR that acknowledges more than a later I-frame stands.
+#[test]
+fn an_rr_ahead_of_an_iframes_nr_stands() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    tw.push(make_rr(3));
+    tw.push(make_iframe(0, 2));
+    assert_eq!(tw.take_frames(), std::vec![make_rr(3), make_iframe(0, 2)]);
+}
+
+/// A window holds only what waits to go out.
+#[test]
+fn a_window_holds_only_what_waits() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    assert!(!tw.holding());
+    tw.push(make_rr(1));
+    assert!(tw.holding());
+    tw.take_frames();
+    assert!(!tw.holding());
+}
+
+// =========================================================================
+// Untouched: what a new window may replace without loss
+// =========================================================================
+
+/// A new window is untouched.
+#[test]
+fn a_new_window_is_untouched() {
+    let tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    assert!(tw.untouched());
+}
+
+/// A window that has sent is not untouched, outstanding or acknowledged.
+#[test]
+fn a_window_that_has_sent_is_not_untouched() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    tw.send(
+        local(),
+        remote(),
+        seq(0),
+        Pid::NoLayer3,
+        Bytes::from_static(b"a"),
+    )
+    .unwrap();
+    assert_eq!(tw.take_frames().len(), 1);
+    assert!(!tw.untouched(), "one frame outstanding");
+    tw.acknowledge_up_to(seq(1));
+    assert!(!tw.untouched(), "V(A) is 1");
+}
+
+/// A window with a frame waiting to go out is not untouched.
+#[test]
+fn a_window_with_a_frame_waiting_is_not_untouched() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    tw.push(make_rr(0));
+    assert!(!tw.untouched());
+}
+
 // =========================================================================
 // Property-based tests
 // =========================================================================
