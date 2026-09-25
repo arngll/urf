@@ -8,6 +8,7 @@ fn records() -> Value {
     json!([
         {"reason":"metrics","status":0,"report":{"blocked":false}},
         {"reason":"test_tests","status":0,"report":{"blocked":false}},
+        {"reason":"coverage_tests","status":0,"report":{"blocked":false}},
         {"reason":"clippy_status","status":0},
         {"reason":"nextest","status":0},
         {"type":"test","event":"ok"}
@@ -46,7 +47,7 @@ fn check(input: Value, blocked: bool) {
 #[test]
 fn verification_requires_successful_gates_and_build_processes() {
     check(records(), false);
-    for index in 0..2 {
+    for index in 0..3 {
         for (status, report) in [
             (2, json!({"blocked":true})),
             (2, json!({"blocked":false})),
@@ -59,12 +60,12 @@ fn verification_requires_successful_gates_and_build_processes() {
             check(input, true);
         }
     }
-    for index in 0..4 {
+    for index in 0..5 {
         let mut input = records();
         input.as_array_mut().unwrap().remove(index);
         check(input, true);
     }
-    for index in 2..4 {
+    for index in 3..5 {
         let mut input = records();
         input[index]["status"] = json!(2);
         check(input, true);

@@ -28,6 +28,49 @@ Filtered reports have no baseline snapshot. --check and --rebaseline reject
 additional arguments before running tests, so partial runs cannot update or
 satisfy the workspace baseline.
 
+## Helper binaries and profiles
+
+Some tests run a gate script that builds its own release helper with cargo,
+such as tools/channel.sh building the channel binary. cargo-llvm-cov
+instruments through RUSTC_WRAPPER and sets no target directory for child
+processes, and cargo's fingerprint ignores the wrapper. Under a plain
+cargo llvm-cov nextest, such a helper is therefore built instrumented into
+target/release; its release objects are missing from the report, and a later
+plain test run reuses the instrumented binary, which writes default_*.profraw
+into its working directory.
+
+tools/coverage.sh collects in cargo-llvm-cov's external-binary mode instead.
+In one subshell it exports CARGO_TARGET_DIR=target/llvm-cov-target, evaluates
+cargo llvm-cov show-env, runs cargo llvm-cov clean --workspace and
+cargo nextest run, then runs cargo llvm-cov report with one -object for every
+executable at the top of target/llvm-cov-target/release in LLVM_COV_FLAGS.
+The report subcommand has no --workspace; without a package selection it
+reports only the root package. The workspace measurement passes -p for every
+package cargo metadata lists, and a filtered measurement passes its own
+arguments, so those must be package selections both nextest and report accept.
+Every process under the tests, helper builds included, builds into the
+coverage target, LLVM_PROFILE_FILE points into it, and the report merges the
+debug test objects with the release helper objects. cargo-llvm-cov splits
+LLVM_COV_FLAGS on whitespace, so the repository path must not contain spaces.
+
+Gate scripts run the executable cargo reports for the build they just ran,
+read from --message-format=json-render-diagnostics, rather than a fixed path
+under target/. They honor CARGO_TARGET_DIR and never run a stale binary.
+
+tools/coverage-test.sh specifies this on a fixture workspace with a stale
+target/release/channel planted: a test runs the helper channel.sh just built,
+coverage reports the helper's source as 3/3 lines, the planted file is left
+untouched, no profile exists outside target/llvm-cov-target, workspace
+coverage reports both the root package and testutil, and a plain run
+after coverage runs a helper without __llvm_prf symbols and leaves no
+profile in the root. tools/verify-build.sh runs it and blocks when it does
+not hold.
+
+A checkout that ran coverage before this change may hold an instrumented
+target/release/channel that cargo still considers fresh. Remove it once with
+cargo clean --release -p testutil. A direct cargo llvm-cov nextest still
+builds helpers into target/release; timberwolf-z1r.34 tracks that.
+
 ## Exact bounds
 
 A schema-1 snapshot records workspace-cpu scope, the GPU exclusion, source paths

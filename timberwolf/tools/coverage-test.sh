@@ -1,11 +1,13 @@
 #!/bin/sh
 # coverage-test.sh — specification for the helper binaries the gates
 # build: a test runs the helper tools/channel.sh just built, coverage
-# reports the helper's source, and an instrumented helper and its
-# profiles stay under the coverage target.
+# reports the helper's source and every workspace package, and an
+# instrumented helper and its profiles stay under the coverage target.
 # It runs this repo's channel.sh, coverage.sh and test.sh on a fixture
-# workspace whose testutil package has a channel helper and a test that
-# runs channel.sh, with a stale target/release/channel planted first.
+# workspace with a root package and a testutil package whose channel
+# helper a test runs through channel.sh, with a stale
+# target/release/channel planted first and a stub tools/metrics.sh
+# that names the executable sources.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
@@ -13,10 +15,15 @@ unset GIT_DIR GIT_WORK_TREE CARGO_TARGET_DIR
 fixture=$(mktemp -d) || exit 2
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 
-mkdir -p "$fixture/tools" "$fixture/testutil/src/bin" "$fixture/testutil/tests" \
+mkdir -p "$fixture/tools" "$fixture/src" "$fixture/testutil/src/bin" "$fixture/testutil/tests" \
   "$fixture/target/release"
 cp tools/channel.sh tools/coverage.sh tools/coverage.jq tools/test.sh "$fixture/tools/"
 cat >"$fixture/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.0.0"
+edition = "2021"
+
 [workspace]
 members = ["testutil"]
 resolver = "2"
@@ -27,6 +34,11 @@ name = "testutil"
 version = "0.0.0"
 edition = "2021"
 EOF
+printf 'pub fn root() -> u8 {\n    1\n}\n' >"$fixture/src/lib.rs"
+printf '#!/bin/sh\necho %s\n' \
+  "'{\"functions\":[{\"file\":\"src/lib.rs\"},{\"file\":\"testutil/src/bin/channel.rs\"}]}'" \
+  >"$fixture/tools/metrics.sh"
+chmod +x "$fixture/tools/metrics.sh"
 cat >"$fixture/testutil/src/bin/channel.rs" <<'EOF'
 fn main() {
     println!("{{\"seed\":42}}");
@@ -70,6 +82,10 @@ fi
 profiles=$(cd "$fixture" && find . -name '*.profraw' ! -path './target/llvm-cov-target/*' \
   | sed 's|^\./||' | sort | jq -Rsc 'split("\n") | map(select(length > 0))')
 
+(cd "$fixture" && tools/coverage.sh >"$fixture/workspace.json" 2>/dev/null)
+workspace=$(jq -c --argjson status "$?" '{status: $status, files: ([.files[]?.file] | sort)}' \
+  "$fixture/workspace.json" 2>/dev/null || jq -Rsc '{error: .}' "$fixture/workspace.json")
+
 after=$(cd "$fixture" && tools/test.sh 2>/dev/null)
 after=$(printf '%s' "$after" | tests "$?")
 root_profiles=$(cd "$fixture" && find . -maxdepth 1 -name '*.profraw' \
@@ -78,7 +94,8 @@ symbols=$(nm "$fixture/target/release/channel" 2>/dev/null | grep -c __llvm_prf)
 
 report=$(jq -nc --argjson plain "$plain" --argjson coverage "$coverage" \
   --argjson helpers "$helpers" --argjson planted "$planted" \
-  --argjson profiles "$profiles" --argjson after "$after" \
+  --argjson profiles "$profiles" --argjson workspace "$workspace" \
+  --argjson after "$after" \
   --argjson root_profiles "$root_profiles" --argjson symbols "$symbols" '
   [
     {name: "a test runs the helper channel.sh just built",
@@ -96,6 +113,9 @@ report=$(jq -nc --argjson plain "$plain" --argjson coverage "$coverage" \
     {name: "profiles stay under the coverage output directory",
      got: $profiles,
      want: []},
+    {name: "workspace coverage reports every package",
+     got: $workspace,
+     want: {status: 0, files: ["src/lib.rs", "testutil/src/bin/channel.rs"]}},
     {name: "a test after coverage runs an uninstrumented helper and writes no profile",
      got: ($after + {root_profiles: $root_profiles, instrumented_symbols: $symbols}),
      want: {status: 0, blocked: false, passed: 1, failed: 0,

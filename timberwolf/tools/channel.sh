@@ -25,14 +25,18 @@ case "$mode" in
     check|--rebaseline) [ "$#" -le 1 ] || blocked 'unexpected arguments' ;;
     *) blocked 'usage: channel.sh [--compare | --rebaseline]' ;;
 esac
-if ! cargo build --release -q -p testutil --bin channel > "$channel_tmp/build.log" 2>&1; then
+if ! cargo build --release -q -p testutil --bin channel --message-format=json-render-diagnostics \
+    > "$channel_tmp/build.json" 2> "$channel_tmp/build.log"; then
     blocked "channel build failed: $(cat "$channel_tmp/build.log")"
 fi
+channel=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "channel") | .executable' \
+    "$channel_tmp/build.json")
+[ -n "$channel" ] || blocked 'channel build reported no executable'
 if [ "$mode" = --matrix ] || [ "$mode" = --measure-clean ] || [ "$mode" = --measure ]; then
-    target/release/channel "$mode" || blocked 'channel measurement failed'
+    "$channel" "$mode" || blocked 'channel measurement failed'
     exit 0
 fi
-target/release/channel > "$channel_tmp/current.json" || blocked 'channel measurement failed'
+"$channel" > "$channel_tmp/current.json" || blocked 'channel measurement failed'
 if [ -f tools/channel-baseline.json ]; then
     cp -f tools/channel-baseline.json "$channel_tmp/baseline.json"
 elif [ "$mode" = --rebaseline ]; then

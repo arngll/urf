@@ -37,9 +37,26 @@ else
     scope=filtered
 fi
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
+coverage_target=$PWD/target/llvm-cov-target
 status=0
-cargo llvm-cov nextest --include-build-script --json --summary-only \
-    --output-path "$coverage_tmp/raw.json" "$@" >"$coverage_tmp/log" 2>&1 || status=$?
+(
+    export CARGO_TARGET_DIR="$coverage_target" &&
+    coverage_env=$(cargo llvm-cov show-env --export-prefix) &&
+    eval "$coverage_env" &&
+    cargo llvm-cov clean --workspace &&
+    cargo nextest run "$@" &&
+    if [ "$scope" = workspace-cpu ]; then
+        set -- $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | "-p", .name')
+    fi &&
+    LLVM_COV_FLAGS= &&
+    if [ -d "$coverage_target/release" ]; then
+        LLVM_COV_FLAGS=$(find "$coverage_target/release" -maxdepth 1 -type f -perm -u+x \
+            -printf '-object=%p ')
+    fi &&
+    export LLVM_COV_FLAGS &&
+    cargo llvm-cov report --include-build-script --json --summary-only \
+        --output-path "$coverage_tmp/raw.json" "$@"
+) >"$coverage_tmp/log" 2>&1 || status=$?
 if [ "$status" -ne 0 ] || [ ! -s "$coverage_tmp/raw.json" ]; then
     fail "coverage collection failed (status $status): $(tail -n 30 "$coverage_tmp/log")"
 fi

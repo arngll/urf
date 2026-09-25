@@ -10,6 +10,7 @@
       | unique),
     metrics: ([.[] | select(.reason == "metrics")] | first | del(.reason)),
     test_tests: ([.[] | select(.reason == "test_tests")] | first | del(.reason)),
+    coverage_tests: ([.[] | select(.reason == "coverage_tests")] | first | del(.reason)),
     clippy_process: ([.[] | select(.reason == "clippy_status")] | first | del(.reason)),
     nextest: ([.[] | select(.reason == "nextest")] | first | del(.reason)),
     tests: {
@@ -21,6 +22,7 @@
   } | .blocked = ((.clippy | length) > 0 or .tests.failed > 0
       or .metrics.status != 0 or .metrics.report.blocked != false
       or .test_tests.status != 0 or .test_tests.report.blocked != false
+      or .coverage_tests.status != 0 or .coverage_tests.report.blocked != false
       or .clippy_process.status != 0 or .nextest.status != 0
       or (.tests.passed + .tests.failed) == 0)
     | ., if .blocked then "" | halt_error(2) else empty end
