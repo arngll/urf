@@ -6,7 +6,7 @@ use twmodem::psk::{Mode, tx::Tx};
 const FRAME: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0Quadrants preserve exact payloads.";
 
 fn signal(mode: Mode, rate: f32, quadrant: usize, corrupt: bool) -> Vec<f32> {
-    let mut encoded = l2_encode(FRAME, config::Framing::Hdlc).unwrap();
+    let mut encoded = twmodem::framing::encode(FRAME, config::Framing::Hdlc).unwrap();
     if corrupt {
         encoded[10] ^= 1;
     }

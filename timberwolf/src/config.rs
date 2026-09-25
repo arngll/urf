@@ -177,6 +177,23 @@ pub enum ModulationConfig {
 }
 
 impl ModulationConfig {
+    pub(crate) fn modem(&self) -> twmodem::channel::Modulation {
+        match self {
+            Self::Afsk1200(_) => twmodem::channel::Modulation::Afsk1200,
+            Self::G3ruh9600 => twmodem::channel::Modulation::G3ruh9600,
+            Self::Qpsk(psk) | Self::Oqpsk(psk) => twmodem::channel::Modulation::Psk {
+                mode: if matches!(self, Self::Oqpsk(_)) {
+                    twmodem::psk::Mode::Oqpsk
+                } else {
+                    twmodem::psk::Mode::Qpsk
+                },
+                symbol_rate: psk.symbol_rate,
+                rrc_alpha: psk.rrc_alpha,
+                coding: psk.fec.into(),
+            },
+        }
+    }
+
     /// Bits a second this modulation sends.
     pub fn bit_rate(&self) -> f64 {
         match self {
@@ -199,14 +216,7 @@ impl ModulationConfig {
     }
 }
 
-/// Framing type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Framing {
-    Hdlc,
-    Fx25,
-    Il2p,
-    Ieee802154,
-}
+pub use twmodem::framing::Framing;
 
 impl DaemonConfig {
     /// Parse a KDL configuration string.

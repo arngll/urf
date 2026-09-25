@@ -21,7 +21,6 @@ fn run(mode: &str) -> Vec<u8> {
 }
 
 #[test]
-#[ignore]
 fn matrix_contains_every_modem_framing_and_coding_profile() {
     let report: Value = serde_json::from_slice(&run("--matrix")).unwrap();
     let cases = report["cases"].as_object().unwrap();
@@ -73,7 +72,6 @@ fn matrix_contains_every_modem_framing_and_coding_profile() {
 }
 
 #[test]
-#[ignore]
 fn clean_measurements_are_repeatable_and_recover_all_sent_frames() {
     let first = run("--measure-clean");
     let second = run("--measure-clean");
@@ -100,7 +98,6 @@ fn clean_measurements_are_repeatable_and_recover_all_sent_frames() {
 }
 
 #[test]
-#[ignore]
 fn full_impairment_measurements_cover_the_matrix_and_repeat_exactly() {
     let matrix: Value = serde_json::from_slice(&run("--matrix")).unwrap();
     let first = run("--measure");

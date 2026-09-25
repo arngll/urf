@@ -57,29 +57,14 @@ use tokio::sync::broadcast;
 
 use twaudio::backend::AudioInput;
 use twaudio::iq_adapter::{IqAdapter, IqMode};
-use twl2::fx25::Fx25Decoder;
-use twl2::fx25_encode::fx25_encode;
-use twl2::hdlc::HdlcDecoder;
-use twl2::hdlc_encode::hdlc_encode;
-use twl2::ieee802154::{Ieee802154Decoder, Ieee802154Encoder};
-use twl2::il2p::Il2pDecoder;
-use twl2::il2p_encode::il2p_encode;
-use twmodem::g3ruh::G3ruh9600Demod;
-use twmodem::g3ruh::descrambler::G3ruhDescrambler;
 use twmodem::iq::Iq;
-use twmodem::nrzi::NrziDecoder;
-use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec, afsk_diversity_specs};
-use twmodem::psk::dsss;
-use twmodem::psk::quadrants::Quadrants;
-
-use twl2::DecodedFrame;
+use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, TimingSpec, afsk_diversity_specs};
 
 use crate::config;
 use crate::proto;
 use crate::telemetry::ChannelTelemetry;
 
 const CHUNK_SIZE: usize = 1024;
-const HDLC_BUF_SIZE: usize = 4096;
 
 /// Convert user-configured AFSK paths to pipeline PathSpecs.
 fn afsk_paths_to_specs(paths: &[config::AfskPathConfig], sample_rate: f32) -> Vec<PathSpec> {
@@ -102,108 +87,38 @@ fn afsk_paths_to_specs(paths: &[config::AfskPathConfig], sample_rate: f32) -> Ve
         .collect()
 }
 
-/// Per-path L2 decoder state.
-struct PathDecoders {
-    nrzi: NrziDecoder,
-    hdlc: Option<HdlcDecoder>,
-    fx25: Option<Fx25Decoder>,
-    il2p: Option<Il2pDecoder>,
-    hdlc_buf: [u8; HDLC_BUF_SIZE],
-}
-
-impl PathDecoders {
-    fn new(framings: &[config::Framing]) -> Self {
-        Self {
-            nrzi: NrziDecoder::new(),
-            hdlc: framings
-                .contains(&config::Framing::Hdlc)
-                .then(HdlcDecoder::new),
-            fx25: framings
-                .contains(&config::Framing::Fx25)
-                .then(Fx25Decoder::new),
-            il2p: framings
-                .contains(&config::Framing::Il2p)
-                .then(Il2pDecoder::new),
-            hdlc_buf: [0u8; HDLC_BUF_SIZE],
-        }
-    }
-
-    /// Feed a decoded bit through all configured L2 decoders.
-    ///
-    /// `nrzi_bit` is fed to HDLC and FX.25 (post-NRZI decode).
-    /// `raw_bit` is fed to IL2P (pre-NRZI, or the same as nrzi_bit for PSK).
-    fn feed_bit(
-        &mut self,
-        nrzi_bit: bool,
-        raw_bit: bool,
-        heard: Heard,
-        channel_id: &str,
-        emitter: &mut FrameEmitter,
-    ) {
-        let modulation = heard.modulation;
-        if let Some(ref mut h) = self.hdlc {
-            match h.push_bit(nrzi_bit, &mut self.hdlc_buf) {
-                Ok(Some(frame)) => {
-                    emitter
-                        .pending_frames
-                        .push((config::Framing::Hdlc, modulation, 0));
-                    emitter.emit(proto::Framing::Hdlc, frame, 0, heard);
-                }
-                Ok(None) => {}
-                Err(_) => {
-                    emitter
-                        .pending_failures
-                        .push((config::Framing::Hdlc, modulation));
-                    crate::metrics::record_failed(channel_id, "Hdlc", &format!("{:?}", modulation));
-                    *h = HdlcDecoder::new();
-                }
+fn emit_events(
+    events: Vec<twmodem::channel::receive::Event>,
+    heard: Heard,
+    channel_id: &str,
+    emitter: &mut FrameEmitter,
+) {
+    use twmodem::channel::receive::Event;
+    emitter.pending_frames.clear();
+    emitter.pending_failures.clear();
+    for event in events {
+        match event {
+            Event::Decoded {
+                framing,
+                payload,
+                corrections,
+            } => {
+                emitter
+                    .pending_frames
+                    .push((framing, heard.modulation, corrections));
+                emitter.emit(framing.into(), payload, corrections, heard);
             }
-        }
-
-        if let Some(ref mut f) = self.fx25 {
-            match f.push_bit(nrzi_bit) {
-                Ok(Some(frame)) => {
-                    let rs = frame.rs_corrections();
-                    emitter
-                        .pending_frames
-                        .push((config::Framing::Fx25, modulation, rs));
-                    emitter.emit(proto::Framing::Fx25, frame.data, rs, heard);
-                }
-                Ok(None) => {}
-                Err(_) => {
-                    emitter
-                        .pending_failures
-                        .push((config::Framing::Fx25, modulation));
-                    crate::metrics::record_failed(channel_id, "Fx25", &format!("{:?}", modulation));
-                }
-            }
-        }
-
-        if let Some(ref mut i) = self.il2p {
-            match i.push_bit(raw_bit) {
-                Ok(Some(frame)) => {
-                    emitter.pending_frames.push((
-                        config::Framing::Il2p,
-                        modulation,
-                        frame.rs_corrections,
-                    ));
-                    emitter.emit(
-                        proto::Framing::Il2p,
-                        frame.data,
-                        frame.rs_corrections,
-                        heard,
-                    );
-                }
-                Ok(None) => {}
-                Err(_) => {
-                    emitter
-                        .pending_failures
-                        .push((config::Framing::Il2p, modulation));
-                    crate::metrics::record_failed(channel_id, "Il2p", &format!("{:?}", modulation));
-                }
+            Event::Rejected(framing) => {
+                emitter.pending_failures.push((framing, heard.modulation));
+                crate::metrics::record_failed(
+                    channel_id,
+                    framing_name(framing.into()),
+                    &format!("{:?}", heard.modulation),
+                );
             }
         }
     }
+    emitter.flush_telemetry();
 }
 
 /// Run the RX processing loop for one channel and one modulation.
@@ -291,13 +206,7 @@ fn run_afsk_pipeline(
     } else {
         afsk_paths_to_specs(custom_paths, sr)
     };
-    let mut pipeline = Pipeline::from_specs(&specs, sr);
-    let num_paths = pipeline.num_paths();
-
-    // Per-path L2 decoders.
-    let mut paths: Vec<PathDecoders> = (0..num_paths)
-        .map(|_| PathDecoders::new(&framings))
-        .collect();
+    let mut receiver = twmodem::channel::receive::Afsk::new(&specs, sr, &framings);
 
     let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
 
@@ -311,7 +220,7 @@ fn run_afsk_pipeline(
         };
         let samples = &*chunk;
 
-        let path_syms = pipeline.process(samples);
+        let events = receiver.process(samples);
 
         let (sig_rms, noise_rms) = {
             let t = shared_telemetry.lock().unwrap();
@@ -320,31 +229,18 @@ fn run_afsk_pipeline(
 
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
-        emitter.pending_frames.clear();
-        emitter.pending_failures.clear();
-
-        for (path_idx, syms) in path_syms.iter().enumerate() {
-            let pd = &mut paths[path_idx];
-
-            for &sym in syms {
-                let nrzi_bit = pd.nrzi.decode(sym);
-                pd.feed_bit(
-                    nrzi_bit,
-                    sym,
-                    Heard {
-                        modulation: config::Modulation::Afsk1200,
-                        proto_mod: proto::Modulation::Afsk1200,
-                        sig_rms,
-                        noise_rms,
-                        timestamp_ns,
-                    },
-                    &channel_id,
-                    &mut emitter,
-                );
-            }
-        }
-
-        emitter.flush_telemetry();
+        emit_events(
+            events,
+            Heard {
+                modulation: config::Modulation::Afsk1200,
+                proto_mod: proto::Modulation::Afsk1200,
+                sig_rms,
+                noise_rms,
+                timestamp_ns,
+            },
+            &channel_id,
+            &mut emitter,
+        );
     }
 }
 
@@ -362,9 +258,7 @@ fn run_g3ruh(
     let sr = sample_rate as f32;
     let modulation = config::Modulation::G3ruh9600;
 
-    let mut demod = G3ruh9600Demod::new(sr);
-    let mut descrambler = G3ruhDescrambler::new();
-    let mut pd = PathDecoders::new(&framings);
+    let mut receiver = twmodem::channel::receive::G3ruh::new(sr, &framings);
     let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
 
     loop {
@@ -377,7 +271,7 @@ fn run_g3ruh(
         };
         let samples = &*chunk;
 
-        let symbols = demod.process(samples);
+        let events = receiver.process(samples);
 
         let (sig_rms, noise_rms) = {
             let t = shared_telemetry.lock().unwrap();
@@ -386,76 +280,18 @@ fn run_g3ruh(
 
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
-        emitter.pending_frames.clear();
-        emitter.pending_failures.clear();
-
-        for sym in symbols {
-            let descrambled = descrambler.descramble_bit(sym);
-            let nrzi_bit = pd.nrzi.decode(descrambled);
-            pd.feed_bit(
-                nrzi_bit,
-                sym,
-                Heard {
-                    modulation,
-                    proto_mod: proto::Modulation::G3ruh9600,
-                    sig_rms,
-                    noise_rms,
-                    timestamp_ns,
-                },
-                &channel_id,
-                &mut emitter,
-            );
-        }
-
-        emitter.flush_telemetry();
-    }
-}
-
-/// L2 encode a payload with the given framing type.
-/// Returns the encoded bytes ready for bit conversion and modulation.
-pub(crate) fn l2_encode(payload: &[u8], framing: config::Framing) -> Result<Vec<u8>, String> {
-    match framing {
-        config::Framing::Hdlc => {
-            let mut buf = [0u8; 8192];
-            hdlc_encode(payload, &mut buf)
-                .map(|len| buf[..len].to_vec())
-                .map_err(|e| format!("HDLC encode: {}", e))
-        }
-        config::Framing::Fx25 => {
-            let mut hdlc_buf = [0u8; 8192];
-            let hdlc_len = hdlc_encode(payload, &mut hdlc_buf)
-                .map_err(|e| format!("HDLC encode for FX.25: {}", e))?;
-            fx25_encode(&hdlc_buf[..hdlc_len]).map_err(|e| format!("FX.25 encode: {}", e))
-        }
-        config::Framing::Il2p => il2p_encode(payload).map_err(|e| format!("IL2P encode: {}", e)),
-        config::Framing::Ieee802154 => {
-            let mut buf = [0u8; 256];
-            Ieee802154Encoder::encode(payload, &mut buf)
-                .map(|len| buf[..len].to_vec())
-                .map_err(|e| format!("802.15.4 encode: {}", e))
-        }
-    }
-}
-
-struct PskPath {
-    pd: PathDecoders,
-    ieee_decoder: Option<Ieee802154Decoder>,
-    dsss_receiver: dsss::receiver::Receiver,
-    ieee_buf: [u8; 256],
-    fec_decoder: twmodem::psk::coding::Decoder,
-}
-
-impl PskPath {
-    fn new(framings: &[config::Framing], code: twmodem::psk::coding::Code) -> Self {
-        Self {
-            pd: PathDecoders::new(framings),
-            ieee_decoder: framings
-                .contains(&config::Framing::Ieee802154)
-                .then(Ieee802154Decoder::new),
-            dsss_receiver: dsss::receiver::Receiver::default(),
-            ieee_buf: [0; 256],
-            fec_decoder: code.decoder(),
-        }
+        emit_events(
+            events,
+            Heard {
+                modulation,
+                proto_mod: proto::Modulation::G3ruh9600,
+                sig_rms,
+                noise_rms,
+                timestamp_ns,
+            },
+            &channel_id,
+            &mut emitter,
+        );
     }
 }
 
@@ -485,10 +321,15 @@ fn run_psk(
     };
     let mut iq_adapter = IqAdapter::new(iq_mode, sr);
 
-    let mut demod = Quadrants::new(mode, psk_config.symbol_rate, sr, psk_config.rrc_alpha);
+    let mut receiver = twmodem::channel::receive::Psk::new(
+        mode,
+        psk_config.symbol_rate,
+        sr,
+        psk_config.rrc_alpha,
+        psk_config.fec.into(),
+        &framings,
+    );
     let proto_mod: proto::Modulation = mod_type.into();
-    let mut paths: [PskPath; 4] =
-        std::array::from_fn(|_| PskPath::new(&framings, psk_config.fec.into()));
     let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
     let mut iq_buf = vec![Iq::default(); CHUNK_SIZE * 2];
 
@@ -505,6 +346,8 @@ fn run_psk(
         let num_iq = iq_adapter.to_iq(samples, &mut iq_buf);
         let iq_samples = &iq_buf[..num_iq];
 
+        let events = receiver.process(iq_samples);
+
         let (sig_rms, noise_rms) = {
             let t = shared_telemetry.lock().unwrap();
             (t.signal_rms, t.noise_rms)
@@ -512,89 +355,18 @@ fn run_psk(
 
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
-        emitter.pending_frames.clear();
-        emitter.pending_failures.clear();
-        demod.process(iq_samples, |quadrant, soft_symbols| {
-            let PskPath {
-                pd,
-                ieee_decoder,
-                dsss_receiver,
-                ieee_buf,
-                fec_decoder,
-            } = &mut paths[quadrant];
-            let decoded_bits = fec_decoder.decode(soft_symbols);
-
-            for &bit in &decoded_bits {
-                // PSK: no NRZI, IL2P gets the same decoded bit.
-                pd.feed_bit(
-                    bit,
-                    bit,
-                    Heard {
-                        modulation: mod_type,
-                        proto_mod,
-                        sig_rms,
-                        noise_rms,
-                        timestamp_ns,
-                    },
-                    &channel_id,
-                    &mut emitter,
-                );
-            }
-
-            // 802.15.4 DSSS path.
-            if let Some(ieee_dec) = ieee_decoder {
-                for chip in soft_symbols.iter().flat_map(|symbol| {
-                    symbol.llr[..usize::from(symbol.num_bits)]
-                        .iter()
-                        .map(|llr| -llr)
-                }) {
-                    let Some(event) = dsss_receiver.push(chip) else {
-                        continue;
-                    };
-                    let byte = match event {
-                        dsss::receiver::Event::Start => {
-                            *ieee_dec = Ieee802154Decoder::new();
-                            let _ = ieee_dec.push_byte(0, ieee_buf);
-                            0xa7
-                        }
-                        dsss::receiver::Event::Byte(byte) => byte,
-                    };
-                    match ieee_dec.push_byte(byte, ieee_buf) {
-                        Ok(Some(frame)) => {
-                            dsss_receiver.reset();
-                            emitter
-                                .pending_frames
-                                .push((config::Framing::Ieee802154, mod_type, 0));
-                            emitter.emit(
-                                proto::Framing::Ieee802154,
-                                frame,
-                                0,
-                                Heard {
-                                    modulation: mod_type,
-                                    proto_mod,
-                                    sig_rms,
-                                    noise_rms,
-                                    timestamp_ns,
-                                },
-                            );
-                        }
-                        Ok(None) => {}
-                        Err(_) => {
-                            dsss_receiver.reset();
-                            emitter
-                                .pending_failures
-                                .push((config::Framing::Ieee802154, mod_type));
-                            crate::metrics::record_failed(
-                                &channel_id,
-                                "Ieee802154",
-                                &format!("{:?}", mod_type),
-                            );
-                        }
-                    }
-                }
-            }
-        });
-        emitter.flush_telemetry();
+        emit_events(
+            events,
+            Heard {
+                modulation: mod_type,
+                proto_mod,
+                sig_rms,
+                noise_rms,
+                timestamp_ns,
+            },
+            &channel_id,
+            &mut emitter,
+        );
     }
 }
 

@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: MIT
+
+use twl2::fx25_encode::fx25_encode;
+use twl2::hdlc_encode::hdlc_encode;
+use twl2::ieee802154::Ieee802154Encoder;
+use twl2::il2p_encode::il2p_encode;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Framing {
+    Hdlc,
+    Fx25,
+    Il2p,
+    Ieee802154,
+}
+
+pub fn encode(payload: &[u8], framing: Framing) -> Result<Vec<u8>, String> {
+    match framing {
+        Framing::Hdlc => {
+            let mut buf = [0u8; 8192];
+            hdlc_encode(payload, &mut buf)
+                .map(|len| buf[..len].to_vec())
+                .map_err(|e| format!("HDLC encode: {}", e))
+        }
+        Framing::Fx25 => {
+            let mut hdlc_buf = [0u8; 8192];
+            let hdlc_len = hdlc_encode(payload, &mut hdlc_buf)
+                .map_err(|e| format!("HDLC encode for FX.25: {}", e))?;
+            fx25_encode(&hdlc_buf[..hdlc_len]).map_err(|e| format!("FX.25 encode: {}", e))
+        }
+        Framing::Il2p => il2p_encode(payload).map_err(|e| format!("IL2P encode: {}", e)),
+        Framing::Ieee802154 => {
+            let mut buf = [0u8; 256];
+            Ieee802154Encoder::encode(payload, &mut buf)
+                .map(|len| buf[..len].to_vec())
+                .map_err(|e| format!("802.15.4 encode: {}", e))
+        }
+    }
+}
+
+pub fn bits(
+    payload: &[u8],
+    framing: Framing,
+    bit_rate: f64,
+    tx_delay: Option<std::time::Duration>,
+    tx_tail: Option<std::time::Duration>,
+) -> Result<Vec<bool>, String> {
+    let encoded_bytes = encode(payload, framing)?;
+    let filler = match framing {
+        Framing::Hdlc | Framing::Fx25 => Some(0x7e),
+        Framing::Il2p => Some(0x55),
+        Framing::Ieee802154 => None,
+    };
+    let preamble_count = if filler.is_some() {
+        flags_for(tx_delay, bit_rate, 32)
+    } else {
+        0
+    };
+    let tail_count = if filler.is_some() {
+        flags_for(tx_tail, bit_rate, 4)
+    } else {
+        0
+    };
+    let mut bits =
+        Vec::with_capacity(preamble_count * 8 + encoded_bytes.len() * 8 + tail_count * 8);
+    for _ in 0..preamble_count {
+        for bit_idx in (0..8).rev() {
+            bits.push((filler.unwrap_or(0) >> bit_idx) & 1 != 0);
+        }
+    }
+    if framing == Framing::Ieee802154 {
+        bits.extend(
+            encoded_bytes
+                .iter()
+                .flat_map(|&byte| crate::psk::dsss::spread_byte(byte)),
+        );
+    } else {
+        for &byte in &encoded_bytes {
+            for bit_idx in (0..8).rev() {
+                let shift = if framing == Framing::Fx25 {
+                    7 - bit_idx
+                } else {
+                    bit_idx
+                };
+                bits.push((byte >> shift) & 1 != 0);
+            }
+        }
+    }
+    for _ in 0..tail_count {
+        for bit_idx in (0..8).rev() {
+            bits.push((filler.unwrap_or(0) >> bit_idx) & 1 != 0);
+        }
+    }
+
+    Ok(bits)
+}
+
+fn flags_for(lead: Option<std::time::Duration>, bit_rate: f64, whole_flags: usize) -> usize {
+    let Some(lead) = lead else { return whole_flags };
+    if lead.is_zero() {
+        return 0;
+    }
+    let flags = (lead.as_secs_f64() * bit_rate / 8.0).round() as usize;
+    flags.max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_channel_that_says_nothing_keys_up_for_as_long_as_it_always_did() {
+        assert_eq!(flags_for(None, 1200.0, 32), 32);
+        assert_eq!(flags_for(None, 9600.0, 4), 4);
+    }
+
+    #[test]
+    fn a_lead_in_milliseconds_is_as_many_flags_as_the_rate_sends() {
+        // 32 flags at 1200 baud is what the constant was worth: 213ms.
+        assert_eq!(flags_for(Some(Duration::from_millis(213)), 1200.0, 32), 32);
+        assert_eq!(flags_for(Some(Duration::from_millis(27)), 1200.0, 4), 4);
+        // The same milliseconds at 9600 are eight times the flags.
+        assert_eq!(flags_for(Some(Duration::from_millis(213)), 9600.0, 32), 256);
+        assert_eq!(flags_for(Some(Duration::from_millis(100)), 1200.0, 32), 15);
+    }
+
+    #[test]
+    fn a_lead_of_nothing_sends_no_flags_and_any_lead_at_all_sends_one() {
+        assert_eq!(flags_for(Some(Duration::ZERO), 1200.0, 32), 0);
+        assert_eq!(flags_for(Some(Duration::from_millis(1)), 1200.0, 32), 1);
+    }
+}

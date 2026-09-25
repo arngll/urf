@@ -38,13 +38,11 @@ fn compare(data: Value, status: i32, violations: Value) {
 }
 
 #[test]
-#[ignore]
 fn identical_channel_measurements_pass() {
     compare(input(), 0, json!([]));
 }
 
 #[test]
-#[ignore]
 fn duplicate_decodes_do_not_hide_frame_loss() {
     let mut data = input();
     data["current"]["cases"]["qpsk/hdlc/12"]["decoded"] = json!(["01", "01"]);
@@ -52,7 +50,6 @@ fn duplicate_decodes_do_not_hide_frame_loss() {
 }
 
 #[test]
-#[ignore]
 fn wrong_decoded_bytes_block_even_when_count_increases() {
     let mut data = input();
     data["current"]["cases"]["qpsk/hdlc/12"]["decoded"] = json!(["01", "02", "ff"]);
@@ -60,7 +57,6 @@ fn wrong_decoded_bytes_block_even_when_count_increases() {
 }
 
 #[test]
-#[ignore]
 fn changed_seed_blocks() {
     let mut data = input();
     data["current"]["seed"] = json!(43);
@@ -68,7 +64,6 @@ fn changed_seed_blocks() {
 }
 
 #[test]
-#[ignore]
 fn changed_impairment_blocks() {
     let mut data = input();
     data["current"]["cases"]["qpsk/hdlc/12"]["parameters"]["snr_db"] = json!(20);
@@ -76,7 +71,6 @@ fn changed_impairment_blocks() {
 }
 
 #[test]
-#[ignore]
 fn changed_transmitted_frames_block() {
     let mut data = input();
     data["current"]["cases"]["qpsk/hdlc/12"]["sent"] = json!(["01", "03"]);
@@ -84,7 +78,6 @@ fn changed_transmitted_frames_block() {
 }
 
 #[test]
-#[ignore]
 fn missing_curve_blocks() {
     let mut data = input();
     data["current"]["cases"] = json!({});
@@ -92,7 +85,6 @@ fn missing_curve_blocks() {
 }
 
 #[test]
-#[ignore]
 fn malformed_measurement_blocks() {
     let mut data = input();
     data["current"]["cases"]["qpsk/hdlc/12"]["decoded"] = json!(["not-hex"]);
@@ -100,7 +92,6 @@ fn malformed_measurement_blocks() {
 }
 
 #[test]
-#[ignore]
 fn clean_control_must_recover_every_transmitted_frame() {
     let mut data = input();
     for side in ["baseline", "current"] {
@@ -116,7 +107,6 @@ fn clean_control_must_recover_every_transmitted_frame() {
 }
 
 #[test]
-#[ignore]
 fn recovered_frames_above_baseline_pass() {
     let mut data = input();
     data["baseline"]["cases"]["qpsk/hdlc/12"]["minimum"] = json!(1);

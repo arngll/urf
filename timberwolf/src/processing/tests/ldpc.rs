@@ -7,7 +7,7 @@ use twmodem::psk::{Mode, tx::Tx};
 const FRAME: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0LDPC frames span information blocks and audio chunks.";
 
 fn signal(mode: Mode, rate: f32) -> Vec<f32> {
-    let encoded = l2_encode(FRAME, config::Framing::Hdlc).unwrap();
+    let encoded = twmodem::framing::encode(FRAME, config::Framing::Hdlc).unwrap();
     let bytes: Vec<u8> = std::iter::repeat_n(0x7e, 128)
         .chain(encoded)
         .chain(std::iter::repeat_n(0x7e, 32))

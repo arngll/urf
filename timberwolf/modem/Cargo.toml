@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+bytes = "1"
+twl2 = { path = "../l2" }
 labrador-ldpc = "1.2"
 num-complex = "0.4"
 pulp = "0.22"

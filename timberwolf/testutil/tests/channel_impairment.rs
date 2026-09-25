@@ -16,7 +16,6 @@ fn exact(samples: &[Iq], expected: &[(f32, f32)]) {
 }
 
 #[test]
-#[ignore]
 fn frequency_translation_rotates_positive_and_negative_offsets() {
     let samples = vec![Iq::new(1.0, 0.0); 5];
     exact(
@@ -30,7 +29,6 @@ fn frequency_translation_rotates_positive_and_negative_offsets() {
 }
 
 #[test]
-#[ignore]
 fn analytic_tone_has_one_positive_frequency_and_preserves_dc_and_nyquist() {
     exact(
         &impairment::analytic(&[1.0, 0.0, -1.0, 0.0]),
@@ -52,7 +50,6 @@ fn analytic_tone_has_one_positive_frequency_and_preserves_dc_and_nyquist() {
 }
 
 #[test]
-#[ignore]
 fn drift_resamples_both_components_with_the_stated_clock_sign() {
     let samples: Vec<_> = (0..5).map(|n| Iq::new(n as f32, -(n as f32))).collect();
     exact(
@@ -78,7 +75,6 @@ fn drift_resamples_both_components_with_the_stated_clock_sign() {
 }
 
 #[test]
-#[ignore]
 fn deemphasis_has_the_exact_single_pole_impulse_response() {
     let samples = [Iq::new(1.0, 0.0), Iq::new(0.0, 0.0), Iq::new(0.0, 0.0)];
     exact(
@@ -109,7 +105,6 @@ fn noise_power(complex: bool) -> (f64, f64, f64, f64) {
 }
 
 #[test]
-#[ignore]
 fn real_awgn_has_seeded_zero_mean_and_requested_signal_to_noise_ratio() {
     let (re, im, rp, ip) = noise_power(false);
     assert!(re.abs() < 0.004);
@@ -119,7 +114,6 @@ fn real_awgn_has_seeded_zero_mean_and_requested_signal_to_noise_ratio() {
 }
 
 #[test]
-#[ignore]
 fn complex_awgn_splits_the_requested_power_between_independent_components() {
     let (re, im, rp, ip) = noise_power(true);
     assert!(re.abs() < 0.004 && im.abs() < 0.004);
