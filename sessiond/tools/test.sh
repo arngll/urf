@@ -7,9 +7,16 @@ cd "$(git rev-parse --show-toplevel)" || exit 1
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 
+log=$(mktemp) || exit 2
+trap 'rm -f "$log"' EXIT HUP INT TERM
+
 if [ $# -eq 0 ]; then set -- --workspace; fi
-cargo nextest run "$@" --cargo-message-format json \
-  --message-format libtest-json-plus 2>/dev/null | jq -L tools -s '
+{
+  cargo nextest run "$@" --cargo-message-format json \
+    --message-format libtest-json-plus 2>"$log"
+  printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
+    "$(tail -n 30 "$log" | jq -Rs .)"
+} | jq -L tools -s '
   include "diagnostics";
   { errors: diagnostics,
     tests: {
@@ -17,7 +24,9 @@ cargo nextest run "$@" --cargo-message-format json \
       failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,
       ignored:  [.[] | select(.type == "test" and .event == "ignored")] | length,
       failures: [.[] | select(.type == "test" and .event == "failed")
-                      | {name, exec_time, stdout}]}
+                      | {name, exec_time, stdout}]},
+    nextest: ([.[] | select(.reason == "nextest")] | first
+              | if .status == 0 then {status} else {status, stderr} end)
   } | .blocked = ((.errors | length) > 0 or .tests.failed > 0
-      or (.tests.passed + .tests.failed) == 0)
+      or (.tests.passed + .tests.failed) == 0 or .nextest.status != 0)
     | ., if .blocked then "" | halt_error(2) else empty end'

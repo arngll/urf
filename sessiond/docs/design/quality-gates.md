@@ -53,10 +53,16 @@ blocking sections alongside the Rust checks.
 
 `.config/nextest.toml` turns off nextest's fail-fast, so every tool that
 runs nextest runs the whole suite after a failure, and a red report counts
-and lists every test. `tools/test-test.sh` runs `tools/test.sh` on a fixture
-crate with one passing and two failing tests, one thread at a time, and
-requires passed 1, failed 2 and both failures listed. `tools/verify-build.sh`
-runs it as a blocking section.
+and lists every test. `tools/test.sh` records nextest's exit status under
+`nextest`, with the last lines of its standard error when the status is not
+zero, and blocks when that status is not zero or when no test passed or
+failed. `tools/test-test.sh` runs `tools/test.sh` on a fixture crate with one
+passing and two failing tests, one thread at a time, and requires passed 1,
+failed 2, both failures listed and nextest status 100. It also requires a
+blocked report with nextest's status for a filter that matches nothing (4), a
+config nextest rejects (96, with the reason as the last line of its standard
+error) and a nextest killed after one test passed (137, passed 1).
+`tools/verify-build.sh` runs it as a blocking section.
 
 ## Installed tools
 
