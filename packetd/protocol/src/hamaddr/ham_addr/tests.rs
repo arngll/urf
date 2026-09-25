@@ -149,6 +149,16 @@ fn encode_kj6qoh_portable() {
     assert_eq!(addr.len(), 6);
 }
 
+/// VI2BMARC50-1, twelve characters, fills all four chunks: 8B05-0E89-7118-AECC.
+#[test]
+fn encode_vi2bmarc50_1() {
+    let addr = HamAddr::try_from_callsign("VI2BMARC50-1").unwrap();
+    assert_eq!(addr.chunks(), [0x8B05, 0x0E89, 0x7118, 0xAECC]);
+    assert_eq!(addr.to_string(), "8B05-0E89-7118-AECC");
+    assert_eq!(addr.len(), 8);
+    assert_eq!(addr.to_callsign(), "VI2BMARC50-1");
+}
+
 // --- from_chunks roundtrip ---
 
 #[test]
@@ -168,8 +178,11 @@ fn from_bytes_4() {
 
 #[test]
 fn from_bytes_invalid_length() {
-    assert!(HamAddr::parse(&[0x5C]).is_err());
-    assert!(HamAddr::parse(&[0x5C, 0xAC, 0x70]).is_err());
+    assert_eq!(HamAddr::parse(&[0x5C]), Err(Error::InvalidLength(1)));
+    assert_eq!(
+        HamAddr::parse(&[0x5C, 0xAC, 0x70]),
+        Err(Error::InvalidLength(3))
+    );
 }
 
 // --- as_bytes trimming ---
@@ -184,21 +197,43 @@ fn as_bytes_trimmed() {
 
 #[test]
 fn empty_addr() {
-    assert!(HamAddr::EMPTY.is_empty());
     assert_eq!(HamAddr::EMPTY.len(), 2);
     assert_eq!(HamAddr::EMPTY.to_string(), "0000");
+}
+
+/// Only the all-zero address is empty.
+#[test]
+fn only_the_empty_address_is_empty() {
+    assert!(HamAddr::EMPTY.is_empty());
+    assert!(!HamAddr::try_from_callsign("N6DRC").unwrap().is_empty());
+    assert!(!HamAddr::BROADCAST.is_empty());
+}
+
+/// Debug names the address in its display form.
+#[test]
+fn debug_names_the_address() {
+    assert_eq!(
+        format!("{:?}", HamAddr::try_from_callsign("N6DRC").unwrap()),
+        "HamAddr(5CAC-70F8)"
+    );
 }
 
 // --- error cases ---
 
 #[test]
 fn invalid_char_rejected() {
-    assert!(HamAddr::try_from_callsign("N6DRC!").is_err());
+    assert_eq!(
+        HamAddr::try_from_callsign("N6DRC!"),
+        Err(Error::InvalidChar(5, b'!'))
+    );
 }
 
 #[test]
 fn too_long_rejected() {
-    assert!(HamAddr::try_from_callsign("ABCDEFGHIJKLM").is_err()); // 13 chars
+    assert_eq!(
+        HamAddr::try_from_callsign("ABCDEFGHIJKLM"),
+        Err(Error::TooLong)
+    );
 }
 
 // --- case insensitive ---

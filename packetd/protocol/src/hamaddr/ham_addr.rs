@@ -139,7 +139,7 @@ impl HamAddr {
     /// session interface uses for a HAM-64 address.
     pub fn to_callsign(&self) -> String {
         let mut out = String::new();
-        for chunk in self.chunks().into_iter().take(self.len() / 2) {
+        for chunk in self.chunks() {
             let Ok(chunk) = Chunk::try_from(chunk) else {
                 break;
             };
@@ -243,11 +243,6 @@ impl HamAddr {
     /// The trimmed byte representation (2, 4, 6, or 8 bytes).
     pub fn as_bytes(&self) -> &[u8] {
         &self.0[..self.len()]
-    }
-
-    /// The full 8-byte representation.
-    pub fn octets(&self) -> [u8; 8] {
-        self.0
     }
 }
 
