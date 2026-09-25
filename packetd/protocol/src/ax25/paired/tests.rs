@@ -17,11 +17,56 @@ use std::num::NonZeroU32;
 use bytes::Bytes;
 use proptest::prelude::*;
 
-use super::frame::{Frame, Pid};
+use super::frame::{CommandResponse, ControlField, Final, Frame, Pid, UnnumberedKind};
 use super::link::{Event, Link};
 use super::state::{Disconnected, Effects, Indication, LinkContext, NegotiatedParams, Version};
 use crate::timers::TimerChange;
 use crate::{station, strategy};
+
+/// What a station speaks: its version and what it offers, and whether
+/// it knows XID at all.
+#[derive(Debug, Clone, Copy)]
+struct Station {
+    version: Version,
+    params: NegotiatedParams,
+    answers_xid: bool,
+}
+
+/// A station speaking AX.25 2.0, at its defaults.
+fn v20() -> Station {
+    Station {
+        version: Version::V20,
+        params: NegotiatedParams::v2_0_defaults(),
+        answers_xid: true,
+    }
+}
+
+/// A station speaking AX.25 2.2, offering modulo 128.
+fn v22() -> Station {
+    Station {
+        version: Version::V22,
+        params: NegotiatedParams::defaults_at(super::frame::Modulus::Mod128),
+        answers_xid: true,
+    }
+}
+
+/// A station told by its operator that the far end takes SABME: it
+/// opens with one, asking nothing first.
+fn v20_plus() -> Station {
+    Station {
+        version: Version::V20Plus,
+        ..v22()
+    }
+}
+
+/// A 2.0 station with no XID in it, which answers one with DM as
+/// Linux `net/ax25` does.
+fn no_xid() -> Station {
+    Station {
+        answers_xid: false,
+        ..v20()
+    }
+}
 
 /// One end: its link, the timers it has running, what its session
 /// has written that the link has not yet taken, what its session has
@@ -29,6 +74,7 @@ use crate::{station, strategy};
 struct End {
     ctx: LinkContext,
     link: Link,
+    answers_xid: bool,
     running: [bool; 4],
     held: VecDeque<Bytes>,
     refused: Option<Bytes>,
@@ -42,18 +88,19 @@ const T3: usize = 2;
 const LIFETIME: usize = 3;
 
 impl End {
-    fn new(local: &str, remote: &str, version: Version, params: NegotiatedParams) -> Self {
+    fn new(local: &str, remote: &str, station: Station) -> Self {
         let id = |call: &str| station::Id::try_from(call).expect("a station");
         let mut ctx = LinkContext::new(
             id(local),
             id(remote),
-            params,
+            station.params,
             NonZeroU32::new(1200).expect("a baud rate"),
         );
-        ctx.version = version;
+        ctx.version = station.version;
         Self {
             ctx,
             link: Link::Disconnected(Disconnected),
+            answers_xid: station.answers_xid,
             running: [false; 4],
             held: VecDeque::new(),
             refused: None,
@@ -63,8 +110,32 @@ impl End {
     }
 
     /// Hand the link `event`, then let the session take what arrived;
-    /// what goes on the air is returned.
+    /// what goes on the air is returned.  A station with no XID in it
+    /// answers an XID command with DM, its link none the wiser.
     fn handle(&mut self, event: Event) -> Vec<Frame> {
+        if let Event::FrameReceived(frame) = &event
+            && !self.answers_xid
+            && frame.command_response() == CommandResponse::Command
+            && matches!(
+                frame.control,
+                ControlField::U {
+                    kind: UnnumberedKind::Xid,
+                    ..
+                }
+            )
+        {
+            let final_bit = if frame.is_poll() {
+                Final::Final
+            } else {
+                Final::NotFinal
+            };
+            return vec![Frame::response_u(
+                self.ctx.remote_id,
+                self.ctx.local_id,
+                UnnumberedKind::Dm,
+                final_bit,
+            )];
+        }
         let link = std::mem::replace(&mut self.link, Link::Disconnected(Disconnected));
         let (link, effects) = link.handle(&mut self.ctx, event);
         self.link = link;
@@ -81,7 +152,8 @@ impl End {
     }
 
     /// Offer the link what the session has written, oldest first,
-    /// while it is connected and not recovering and takes it, as the link thread does.
+    /// while it is connected, not recovering, and takes it, as the
+    /// link thread does.
     fn offer(&mut self) -> Vec<Frame> {
         let mut out = Vec::new();
         while matches!(self.link, Link::Connected(_)) {
@@ -155,12 +227,11 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
-/// Run `steps` between two ends set up as `version` and `params` say,
-/// checking the invariants after each.
-fn run(steps: &[Step], version: Version, params: NegotiatedParams) -> Result<(), TestCaseError> {
-    let window = usize::from(params.window_size.get());
-    let mut caller = End::new("N7LEM", "NJ7P", version, params);
-    let mut called = End::new("NJ7P", "N7LEM", version, params);
+/// Run `steps` between N7LEM set up as `caller` says and NJ7P as
+/// `called` says, checking the invariants after each.
+fn run(steps: &[Step], caller: Station, called: Station) -> Result<(), TestCaseError> {
+    let mut caller = End::new("N7LEM", "NJ7P", caller);
+    let mut called = End::new("NJ7P", "N7LEM", called);
     // The channel: frames in flight, and which end each is for.
     let mut air: Vec<(bool, Frame)> = caller
         .handle(Event::ConnectRequest)
@@ -225,9 +296,10 @@ fn run(steps: &[Step], version: Version, params: NegotiatedParams) -> Result<(),
         if !caller.reset && !called.reset {
             prop_assert_eq!(&called.delivered[..], &written[..called.delivered.len()]);
         }
-        // Neither side has more outstanding than its window.
-        prop_assert!(usize::from(caller.link.outstanding()) <= window);
-        prop_assert!(usize::from(called.link.outstanding()) <= window);
+        // Neither side has more outstanding than the window it holds.
+        for end in [&caller, &called] {
+            prop_assert!(end.link.outstanding() <= end.ctx.params.window_size.get());
+        }
     }
     // Once the channel stops losing frames and the timers are left to
     // run, everything written arrives, unless a side gave up.
@@ -259,14 +331,43 @@ proptest! {
     fn a_v20_link_delivers_in_order_once_over_a_faulty_channel(
         steps in prop::collection::vec(step(), 0..120),
     ) {
-        run(&steps, Version::V20, NegotiatedParams::v2_0_defaults())?;
+        run(&steps, v20(), v20())?;
     }
 
     #[test]
     fn a_v22_link_negotiated_to_mod128_delivers_in_order_once_over_a_faulty_channel(
         steps in prop::collection::vec(step(), 0..120),
     ) {
-        run(&steps, Version::V22, NegotiatedParams::defaults_at(super::frame::Modulus::Mod128))?;
+        run(&steps, v22(), v22())?;
+    }
+
+    /// A 2.2 station calling a 2.0 one: the XID answer offers modulo
+    /// 8, and the link made with SABM delivers as a 2.0 link does.
+    #[test]
+    fn a_v22_station_negotiates_down_to_a_v20_station_over_a_faulty_channel(
+        steps in prop::collection::vec(step(), 0..120),
+    ) {
+        run(&steps, v22(), v20())?;
+    }
+
+    /// A 2.2 station calling one with no XID in it: the DM to its XID
+    /// is taken for a 2.0 station, and the link made with SABM
+    /// delivers as a 2.0 link does.
+    #[test]
+    fn a_v22_station_falls_back_to_sabm_on_a_dm_to_its_xid_over_a_faulty_channel(
+        steps in prop::collection::vec(step(), 0..120),
+    ) {
+        run(&steps, v22(), no_xid())?;
+    }
+
+    /// A station opening with SABME to a 2.0 one is refused and makes
+    /// no link, whatever the channel does; nothing is delivered out of
+    /// order or twice on the way.
+    #[test]
+    fn a_sabme_refused_by_a_v20_station_makes_no_link_over_a_faulty_channel(
+        steps in prop::collection::vec(step(), 0..120),
+    ) {
+        run(&steps, v20_plus(), v20())?;
     }
 }
 
@@ -305,19 +406,24 @@ fn settle(caller: &mut End, called: &mut End, air: &mut Vec<(bool, Frame)>) {
     panic!("the air never went quiet");
 }
 
-/// On a channel that loses nothing, every piece written arrives, in
-/// order: the pair connects and moves data at either modulus.
+/// On a channel that loses nothing, each pairing opens the link it
+/// should and every piece written arrives, in order: two 2.0 stations
+/// at modulo 8, two 2.2 stations at modulo 128, a 2.2 station calling
+/// a 2.0 one at modulo 8 whether the XID is answered or refused with
+/// DM.  A SABME to a 2.0 station is refused, no link is made, and
+/// nothing arrives.
 #[test]
-fn a_clean_channel_delivers_every_piece_written() {
-    for (version, params) in [
-        (Version::V20, NegotiatedParams::v2_0_defaults()),
-        (
-            Version::V22,
-            NegotiatedParams::defaults_at(super::frame::Modulus::Mod128),
-        ),
+fn a_clean_channel_opens_the_link_each_pairing_should() {
+    use super::frame::Modulus::{Mod8, Mod128};
+    for (ours, theirs, modulus) in [
+        (v20(), v20(), Some(Mod8)),
+        (v22(), v22(), Some(Mod128)),
+        (v22(), v20(), Some(Mod8)),
+        (v22(), no_xid(), Some(Mod8)),
+        (v20_plus(), v20(), None),
     ] {
-        let mut caller = End::new("N7LEM", "NJ7P", version, params);
-        let mut called = End::new("NJ7P", "N7LEM", version, params);
+        let mut caller = End::new("N7LEM", "NJ7P", ours);
+        let mut called = End::new("NJ7P", "N7LEM", theirs);
         let mut air: Vec<(bool, Frame)> = caller
             .handle(Event::ConnectRequest)
             .into_iter()
@@ -330,10 +436,22 @@ fn a_clean_channel_delivers_every_piece_written() {
                 .push_back(Bytes::copy_from_slice(&n.to_be_bytes()));
             settle(&mut caller, &mut called, &mut air);
         }
+        let pairing = (ours, theirs);
+        let Some(modulus) = modulus else {
+            assert!(caller.reset, "{pairing:?}");
+            assert!(matches!(caller.link, Link::Disconnected(_)), "{pairing:?}");
+            assert_eq!(called.delivered, Vec::<u32>::new(), "{pairing:?}");
+            continue;
+        };
+        assert_eq!(
+            (caller.ctx.params.modulus, called.ctx.params.modulus),
+            (modulus, modulus),
+            "{pairing:?}"
+        );
         assert_eq!(
             called.delivered,
             (0..10).collect::<Vec<u32>>(),
-            "{version:?}"
+            "{pairing:?}"
         );
     }
 }
