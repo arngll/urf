@@ -3,7 +3,6 @@
 use twmodem::fec::ldpc::{LDPCCode, decode};
 
 #[test]
-#[ignore]
 fn malformed_codeword_lengths_return_none_for_every_code() {
     use LDPCCode::*;
     for (code, bytes) in [

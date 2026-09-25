@@ -249,6 +249,12 @@ marker. Preserving those bits permits the exact complete marker to be
 recognized as its remaining bits arrive. A marker inside a codeword never
 restarts collection; the receiver only accepts markers while searching.
 
+The byte-oriented LDPC decoder checks the exact codeword length for the
+selected code before calling Labrador. Empty, truncated and oversized inputs
+return None, as do codewords for which decoding does not converge. Malformed
+input is a decoding failure rather than an assertion failure. This boundary
+applies to every supported TC and TM code.
+
 This is a local stream format using the TC512 code and the LDPC start
 sequence from [CCSDS 231.0-B-4](https://ccsds.org/Pubs/231x0b4e1.pdf);
 it does not establish CCSDS link interoperability. The exact codeword

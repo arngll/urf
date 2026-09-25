@@ -40,25 +40,13 @@ pub fn encode(code: LDPCCode, data: &[u8]) -> Vec<u8> {
 /// or `None` if decoding did not converge within `max_iterations`.
 pub fn decode(code: LDPCCode, received: &[u8], max_iterations: usize) -> Option<Vec<u8>> {
     let n_bytes = code.n() / 8;
-    assert_eq!(
-        received.len(),
-        n_bytes,
-        "received length {} != expected {} for {:?}",
-        received.len(),
-        n_bytes,
-        code
-    );
+    let received = (received.len() == n_bytes).then_some(received)?;
 
     let mut working = vec![0u8; code.decode_bf_working_len()];
     let mut output = vec![0u8; code.output_len()];
 
     let (converged, _iters) = code.decode_bf(received, &mut output, &mut working, max_iterations);
-    if !converged {
-        return None;
-    }
-
-    let k_bytes = code.k() / 8;
-    Some(output[..k_bytes].to_vec())
+    converged.then(|| output[..code.k() / 8].to_vec())
 }
 
 /// Code parameters for display/selection.
