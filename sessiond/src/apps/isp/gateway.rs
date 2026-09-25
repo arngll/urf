@@ -309,7 +309,7 @@ fn enqueue_isp_messages(
         }
         let dst = resolve_outbound_email(
             &header.to,
-            header.at.as_deref().unwrap_or(""),
+            header.at.as_ref(),
             &config.my_domain,
             config.remote_email.as_deref(),
         );
@@ -350,7 +350,7 @@ fn collect_queued_outbound(
 
             let Some(dst_email) = resolve_outbound_email(
                 &header.to,
-                header.at.as_deref().unwrap_or(""),
+                header.at.as_ref(),
                 &config.my_domain,
                 config.remote_email.as_deref(),
             ) else {
@@ -489,30 +489,27 @@ struct IspOutbound {
 /// Messages addressed to the `remote_email` domain or with an `@` in the AT field
 /// are candidates for ISP forwarding.
 fn resolve_outbound_email(
-    to: &str,
-    at: &str,
+    to: &message::Recipient,
+    at: Option<&message::At>,
     my_domain: &str,
     remote_email: Option<&str>,
 ) -> Option<String> {
+    let Some(at) = at else {
+        return to.contains('@').then(|| to.to_string());
+    };
     // If the AT field contains '@', it's already an email address
     if at.contains('@') {
         return Some(at.to_string());
     }
-
     // If configured remote_email matches the AT destination, build email
     if let Some(remote) = remote_email
-        && at.eq_ignore_ascii_case(remote)
+        && at.is_named(remote)
     {
         return Some(format!("{}@{remote}", to.to_ascii_lowercase()));
     }
-
     // If AT is my_domain, it's local — no ISP forwarding needed
-    if at.eq_ignore_ascii_case(my_domain) {
-        return None;
-    }
-
     // If the TO itself contains '@', it's an email address
-    to.contains('@').then(|| to.to_string())
+    (!at.is_named(my_domain) && to.contains('@')).then(|| to.to_string())
 }
 
 /// Generate a BID for an ISP-received message.
@@ -846,33 +843,40 @@ mod tests {
         assert_eq!(bid("hello again"), "ISP_712DD764");
     }
 
+    fn resolve(to: &str, at: &str, remote_email: Option<&str>) -> Option<String> {
+        resolve_outbound_email(
+            &message::Recipient::from(to),
+            message::At::new(at).as_ref(),
+            "noded.local",
+            remote_email,
+        )
+    }
+
     #[test]
     fn resolve_outbound_at_has_email() {
-        let result = resolve_outbound_email("N7LEM", "user@example.com", "noded.local", None);
-        assert_eq!(result.as_deref(), Some("user@example.com"));
+        assert_eq!(resolve("N7LEM", "user@example.com", None).as_deref(), Some("USER@EXAMPLE.COM"));
     }
 
     #[test]
     fn resolve_outbound_remote_email_match() {
-        let result = resolve_outbound_email("N7LEM", "AMPR.ORG", "noded.local", Some("ampr.org"));
-        assert_eq!(result.as_deref(), Some("n7lem@ampr.org"));
+        assert_eq!(
+            resolve("N7LEM", "AMPR.ORG", Some("ampr.org")).as_deref(),
+            Some("n7lem@ampr.org")
+        );
     }
 
     #[test]
     fn resolve_outbound_local_domain_no_fwd() {
-        let result = resolve_outbound_email("N7LEM", "noded.local", "noded.local", None);
-        assert_eq!(result, None);
+        assert_eq!(resolve("N7LEM", "noded.local", None), None);
     }
 
     #[test]
     fn resolve_outbound_to_contains_at() {
-        let result = resolve_outbound_email("user@example.com", "", "noded.local", None);
-        assert_eq!(result.as_deref(), Some("user@example.com"));
+        assert_eq!(resolve("user@example.com", "", None).as_deref(), Some("USER@EXAMPLE.COM"));
     }
 
     #[test]
     fn resolve_outbound_no_match() {
-        let result = resolve_outbound_email("N7LEM", "NOAM", "noded.local", Some("ampr.org"));
-        assert_eq!(result, None);
+        assert_eq!(resolve("N7LEM", "NOAM", Some("ampr.org")), None);
     }
 }

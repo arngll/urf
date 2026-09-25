@@ -27,11 +27,6 @@ pub(crate) struct WpUpdateEntry {
     pub timestamp: Option<Timestamp>,
 }
 
-/// Check if a message is addressed to WP.
-pub(crate) fn is_wp_message(to: &str) -> bool {
-    to.eq_ignore_ascii_case("WP")
-}
-
 /// Parse a YYMMDD date to the unix timestamp of that day.
 ///
 /// Returns None if the format is invalid.
@@ -219,14 +214,5 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
             Some(1_771_113_600)
         );
         assert_eq!(parse_date_yymmdd("000101").map(jiff::Timestamp::as_second), Some(946_684_800));
-    }
-
-    #[test]
-    fn is_wp_message_check() {
-        assert!(is_wp_message("WP"));
-        assert!(is_wp_message("wp"));
-        assert!(is_wp_message("Wp"));
-        assert!(!is_wp_message("WX"));
-        assert!(!is_wp_message(""));
     }
 }
