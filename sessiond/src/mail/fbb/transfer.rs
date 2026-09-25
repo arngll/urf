@@ -436,3 +436,6 @@ mod tests {
         assert_eq!(consumed2, enc2.len());
     }
 }
+
+#[cfg(test)]
+mod properties;
