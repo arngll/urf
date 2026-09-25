@@ -14,17 +14,38 @@ use crate::types::config::{Security, SmtpAccount};
 /// SMTP client states.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum State {
-    WaitGreeting,
-    WaitEhlo,
-    WaitStartTls,
-    WaitAuthUser,
-    WaitAuthPass,
-    WaitMailFrom,
-    WaitRcptTo,
-    WaitData,
-    WaitBodyAck,
+    Waiting(Wait),
     Done,
     Error(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wait {
+    Greeting,
+    Ehlo,
+    StartTls,
+    AuthUser,
+    AuthPass,
+    MailFrom,
+    RcptTo,
+    Data,
+    BodyAck,
+}
+
+impl Wait {
+    fn refused(self) -> &'static str {
+        match self {
+            Self::Greeting => "Bad greeting",
+            Self::StartTls => "STARTTLS refused",
+            Self::Ehlo => "EHLO rejected",
+            Self::AuthUser => "AUTH rejected",
+            Self::AuthPass => "AUTH PASS rejected",
+            Self::MailFrom => "MAIL FROM rejected",
+            Self::RcptTo => "RCPT TO rejected",
+            Self::Data => "DATA rejected",
+            Self::BodyAck => "Message rejected",
+        }
+    }
 }
 
 /// Actions produced by the SMTP client for the caller to execute.
@@ -60,7 +81,7 @@ pub(crate) struct Client {
 impl Client {
     pub(crate) fn new(smtp: SmtpAccount, email: OutboundEmail) -> Self {
         Self {
-            state: State::WaitGreeting,
+            state: State::Waiting(Wait::Greeting),
             smtp,
             email,
             secured: false,
@@ -76,72 +97,69 @@ impl Client {
     ///
     /// Returns actions for the caller to execute (send data or close).
     pub(crate) fn process_line(&mut self, line: &str) -> Vec<Action> {
+        let State::Waiting(wait) = self.state else {
+            return Vec::new();
+        };
         let wire = format!("{line}\r\n");
         let code = match self.reply.parse(&mut wire.as_bytes().iter()) {
             Ok(reply) => {
                 self.reply = smtp_proto::response::parser::ResponseReceiver::default();
-                reply.code
+                Some(reply.code)
             }
             Err(smtp_proto::Error::NeedsMoreData { .. }) => return Vec::new(),
             Err(_) => {
                 self.reply = smtp_proto::response::parser::ResponseReceiver::default();
-                0
+                None
             }
         };
         let starttls_next = self.smtp.security == Security::StartTls && !self.secured;
-        match (self.state.clone(), code, self.smtp.login.clone()) {
-            (State::WaitGreeting, 220, _) => self.advance(State::WaitEhlo, vec![self.ehlo()]),
-            (State::WaitStartTls, 220, _) => {
+        match (wait, code, self.smtp.login.clone()) {
+            (Wait::Greeting, Some(220), _) => {
+                self.advance(State::Waiting(Wait::Ehlo), vec![self.ehlo()])
+            }
+            (Wait::StartTls, Some(220), _) => {
                 self.secured = true;
-                self.advance(State::WaitEhlo, vec![Action::StartTls, self.ehlo()])
+                self.advance(State::Waiting(Wait::Ehlo), vec![Action::StartTls, self.ehlo()])
             }
-            (State::WaitEhlo, 250, _) if starttls_next => {
-                self.advance(State::WaitStartTls, vec![Action::Send("STARTTLS\r\n".into())])
-            }
-            (State::WaitEhlo, 250, Some(_)) => {
-                self.advance(State::WaitAuthUser, vec![Action::Send("AUTH LOGIN\r\n".into())])
-            }
-            (State::WaitEhlo, 250, None) => self.send_mail_from(),
-            (State::WaitAuthUser, 334, Some(login)) => {
+            (Wait::Ehlo, Some(250), _) if starttls_next => self
+                .advance(State::Waiting(Wait::StartTls), vec![Action::Send("STARTTLS\r\n".into())]),
+            (Wait::Ehlo, Some(250), Some(_)) => self.advance(
+                State::Waiting(Wait::AuthUser),
+                vec![Action::Send("AUTH LOGIN\r\n".into())],
+            ),
+            (Wait::Ehlo, Some(250), None) => self.send_mail_from(),
+            (Wait::AuthUser, Some(334), Some(login)) => {
                 let user = base64(&login.name);
-                self.advance(State::WaitAuthPass, vec![Action::Send(format!("{user}\r\n"))])
+                self.advance(
+                    State::Waiting(Wait::AuthPass),
+                    vec![Action::Send(format!("{user}\r\n"))],
+                )
             }
-            (State::WaitAuthPass, 334, Some(login)) => {
+            (Wait::AuthPass, Some(334), Some(login)) => {
                 let pass = base64(&login.password);
-                self.advance(State::WaitMailFrom, vec![Action::Send(format!("{pass}\r\n"))])
+                self.advance(
+                    State::Waiting(Wait::MailFrom),
+                    vec![Action::Send(format!("{pass}\r\n"))],
+                )
             }
-            (State::WaitAuthPass | State::WaitMailFrom, 235, _) => self.send_mail_from(),
-            (State::WaitMailFrom, 250, _) => {
+            (Wait::AuthPass | Wait::MailFrom, Some(235), _) => self.send_mail_from(),
+            (Wait::MailFrom, Some(250), _) => {
                 let to = &self.email.to;
                 let rcpt = format!("RCPT TO:<{to}>\r\n");
-                self.advance(State::WaitRcptTo, vec![Action::Send(rcpt)])
+                self.advance(State::Waiting(Wait::RcptTo), vec![Action::Send(rcpt)])
             }
-            (State::WaitRcptTo, 250, _) => {
-                self.advance(State::WaitData, vec![Action::Send("DATA\r\n".into())])
+            (Wait::RcptTo, Some(250), _) => {
+                self.advance(State::Waiting(Wait::Data), vec![Action::Send("DATA\r\n".into())])
             }
-            (State::WaitData, 354, _) => {
+            (Wait::Data, Some(354), _) => {
                 let stuffed = self.build_message_body();
-                self.advance(State::WaitBodyAck, vec![Action::Send(stuffed)])
+                self.advance(State::Waiting(Wait::BodyAck), vec![Action::Send(stuffed)])
             }
-            (State::WaitBodyAck, 250, _) => {
+            (Wait::BodyAck, Some(250), _) => {
                 self.advance(State::Done, vec![Action::Send("QUIT\r\n".into()), Action::Close])
             }
-            (State::Done | State::Error(_), _, _) => Vec::new(),
-            (state, _, _) => {
-                let what = match state {
-                    State::WaitGreeting => "Bad greeting",
-                    State::WaitStartTls => "STARTTLS refused",
-                    State::WaitEhlo => "EHLO rejected",
-                    State::WaitAuthUser => "AUTH rejected",
-                    State::WaitAuthPass => "AUTH PASS rejected",
-                    State::WaitMailFrom => "MAIL FROM rejected",
-                    State::WaitRcptTo => "RCPT TO rejected",
-                    State::WaitData => "DATA rejected",
-                    State::WaitBodyAck => "Message rejected",
-                    State::Done | State::Error(_) => return Vec::new(),
-                };
-                self.advance(State::Error(format!("{what}: {line}")), vec![Action::Close])
-            }
+            (wait, _, _) => self
+                .advance(State::Error(format!("{}: {line}", wait.refused())), vec![Action::Close]),
         }
     }
 
@@ -154,10 +172,10 @@ impl Client {
         Action::Send(format!("EHLO {}\r\n", self.smtp.ehlo_name))
     }
 
-    /// Build a MAIL FROM command and transition to WaitMailFrom.
+    /// Build a MAIL FROM command and transition to Wait::MailFrom.
     fn send_mail_from(&mut self) -> Vec<Action> {
         let from = &self.email.from;
-        self.state = State::WaitMailFrom;
+        self.state = State::Waiting(Wait::MailFrom);
         vec![Action::Send(format!("MAIL FROM:<{from}>\r\n"))]
     }
 

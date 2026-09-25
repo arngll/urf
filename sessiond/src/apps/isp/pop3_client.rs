@@ -115,10 +115,6 @@ impl Client {
     ///
     /// Returns actions for the caller to execute.
     pub(crate) fn process_line(&mut self, line: &str) -> Vec<Action> {
-        if self.state == State::CollectingBody {
-            return self.collect_body_line(line);
-        }
-
         let is_ok = line.starts_with("+OK");
 
         match &self.state {
@@ -205,8 +201,9 @@ impl Client {
                 actions
             }
 
+            State::CollectingBody => self.collect_body_line(line),
+
             // Terminal states produce no actions
-            State::CollectingBody => unreachable!("handled above"),
             State::Done | State::Error(_) => Vec::new(),
         }
     }
