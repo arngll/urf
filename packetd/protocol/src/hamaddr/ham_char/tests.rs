@@ -230,3 +230,31 @@ fn chunk_len_one() {
     assert!(chunk.0[1].is_nul());
     assert!(chunk.0[2].is_nul());
 }
+
+#[test]
+fn chunk_display_renders_characters_without_nul_padding() {
+    for (encoded, expected) in [
+        (0x5CAC, "N6D"),
+        (0x70F8, "RC"),
+        (0x0640, "A"),
+        (0x0000, ""),
+        (0xED57, "/-^"),
+    ] {
+        let chunk = Chunk::try_from(encoded).unwrap();
+        assert_eq!(format!("{chunk}"), expected, "chunk {encoded:04X}");
+    }
+}
+
+#[test]
+fn chunk_debug_identifies_each_character_and_nul_padding() {
+    for (encoded, expected) in [
+        (0x5CAC, "Chunk('N', '6', 'D')"),
+        (0x70F8, "Chunk('R', 'C', NUL)"),
+        (0x0640, "Chunk('A', NUL, NUL)"),
+        (0x0000, "Chunk(NUL, NUL, NUL)"),
+        (0xED57, "Chunk('/', '-', '^')"),
+    ] {
+        let chunk = Chunk::try_from(encoded).unwrap();
+        assert_eq!(format!("{chunk:?}"), expected, "chunk {encoded:04X}");
+    }
+}
