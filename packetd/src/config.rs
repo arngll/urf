@@ -619,6 +619,14 @@ fn first_str<'a>(
         })
 }
 
+/// A refused node as the operator wrote it, without the whitespace,
+/// comments and terminator around it.
+fn as_written(node: &kdl::KdlNode) -> String {
+    let mut node = node.clone();
+    node.clear_format();
+    node.to_string()
+}
+
 /// A child node's first argument as a bool, when the child is there;
 /// one there with anything else is refused.
 fn opt_bool(
@@ -635,7 +643,7 @@ fn opt_bool(
         .ok_or_else(|| ConfigError::InvalidValue {
             node: label.to_owned(),
             field,
-            value: node.to_string(),
+            value: as_written(node),
             reason: "expected #true or #false".into(),
         })
 }
@@ -841,7 +849,7 @@ fn one_enum<T: std::str::FromStr>(
         return Err(ConfigError::InvalidValue {
             node: parent.to_owned(),
             field,
-            value: node.to_string().trim().to_owned(),
+            value: as_written(node),
             reason: "one value: a port transmits one way, and hears every way its modem does"
                 .into(),
         });
@@ -1461,7 +1469,7 @@ fn parse_arngll_keys(
                 return Err(ConfigError::InvalidValue {
                     node: label.to_owned(),
                     field: "key",
-                    value: node.to_string(),
+                    value: as_written(node),
                     reason: "a key names a peer= or an index=, and not both".into(),
                 });
             }

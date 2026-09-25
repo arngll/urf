@@ -2136,7 +2136,6 @@ fn an_inp3_block_may_be_empty_and_sets_its_rtt_retries() {
 }
 
 #[test]
-#[ignore = "ukza-831.89"]
 fn a_refused_node_is_quoted_as_written_without_the_text_around_it() {
     assert_eq!(
         refusal(&config_with_ax25("netrom { enabled \"no\"; }")),
