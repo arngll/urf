@@ -1,4 +1,4 @@
-include "coverage-report";
+include "coverage";
 
 def counts($covered; $count): {covered:$covered,count:$count};
 def file($name; $covered; $count):

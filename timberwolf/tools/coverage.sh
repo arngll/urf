@@ -1,51 +1,93 @@
 #!/bin/sh
-# coverage.sh — run the tests under cargo-llvm-cov and emit JSON:
-# totals, then per-file line, function and region coverage, least
-# covered first, paths relative to the workspace.
-# Accepts optional args passed through to nextest (e.g., -p crate,
-# -E filter, --run-ignored all).  Default: --workspace.
-# Exit 0 = the tests passed, exit 2 = blocked (a test failed or
-# nothing ran).  Coverage itself never blocks; the numbers are for
-# reading.
-cd "$(dirname "$0")/.." || exit 1
+set -eu
+cd "$(dirname "$0")/.."
 
-unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
+fail() {
+    jq -cn --arg error "$1" '{blocked:true,error:$error}'
+    exit 2
+}
 
-if [ $# -eq 0 ]; then set -- --workspace; fi
-
-report=$(mktemp)
-log=$(mktemp)
-trap 'rm -f "$report" "$log"' EXIT
-
-cargo llvm-cov nextest --json --summary-only --output-path "$report" "$@" >"$log" 2>&1
-status=$?
-
-if [ ! -s "$report" ]; then
-  # No report at all: the build failed before llvm-cov wrote one.
-  jq -cn --arg status "$status" --rawfile log "$log" \
-    '{status: ($status | tonumber), totals: null, files: [], blocked: true,
-      log: ($log | split("\n") | map(select(test("^(error|warning: unused|test result|FAIL|\\s+FAIL)|panicked"))) | .[:30] | join("\n"))}'
-  exit 2
+mode=report
+case "${1-}" in
+    --check|--rebaseline|--compare) mode=${1#--}; shift ;;
+esac
+if [ "$mode" != report ] && [ "$#" -ne 0 ]; then
+    fail 'ratchet requires complete workspace scope'
 fi
 
-root=$(pwd)
-jq -c --arg root "$root/" --arg status "$status" --rawfile log "$log" '
-  def pct(s): {covered: s.covered, count: s.count,
-               percent: ((s.percent // 0) * 10 | round / 10)};
-  (.data[0] // {files: [], totals: null}) as $d
-  | { status: ($status | tonumber),
-      totals: (if $d.totals then
-                 {lines: pct($d.totals.lines),
-                  functions: pct($d.totals.functions),
-                  regions: pct($d.totals.regions)}
-               else null end),
-      files: ($d.files
-              | map({file: (.filename | ltrimstr($root)),
-                     lines: pct(.summary.lines),
-                     functions: pct(.summary.functions),
-                     regions: pct(.summary.regions)})
-              | sort_by(.lines.percent, .file)),
-      log: (if $status == "0" then null else ($log | split("\n") | map(select(test("^(error|warning: unused|test result|FAIL|\\s+FAIL)|panicked"))) | .[:30] | join("\n")) end) }
-  | .blocked = (.status != 0 or .totals == null)
-  | ., if .blocked then "" | halt_error(2) else empty end
-' "$report"
+coverage_tmp=$(mktemp -d) || fail 'cannot create coverage directory'
+baseline_tmp=
+trap 'rm -rf "$coverage_tmp"; if [ -n "$baseline_tmp" ]; then rm -f "$baseline_tmp"; fi' EXIT HUP INT TERM
+
+if [ "$mode" = compare ]; then
+    if ! jq -cs -L tools 'include "coverage";
+        if length != 1 then error("expected one comparison")
+        else compare(.[0].baseline; .[0].current) end' >"$coverage_tmp/result.json"; then
+        fail 'invalid coverage comparison JSON'
+    fi
+    cat "$coverage_tmp/result.json"
+    jq -e '.blocked == false' "$coverage_tmp/result.json" >/dev/null || exit 2
+    exit 0
+fi
+
+scope=workspace-cpu
+if [ "$#" -eq 0 ]; then
+    set -- --workspace
+else
+    scope=filtered
+fi
+unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
+status=0
+cargo llvm-cov nextest --include-build-script --json --summary-only \
+    --output-path "$coverage_tmp/raw.json" "$@" >"$coverage_tmp/log" 2>&1 || status=$?
+if [ "$status" -ne 0 ] || [ ! -s "$coverage_tmp/raw.json" ]; then
+    fail "coverage collection failed (status $status): $(tail -n 30 "$coverage_tmp/log")"
+fi
+
+printf '%s\n' '[]' >"$coverage_tmp/sources.json"
+if [ "$scope" = workspace-cpu ]; then
+    if ! tools/metrics.sh --measure >"$coverage_tmp/metrics.json"; then
+        fail "cannot enumerate executable sources: $(cat "$coverage_tmp/metrics.json")"
+    fi
+    if ! jq '[.functions[].file | select(
+        (startswith("gpu/") or test("(^|/)(benches|tests)/|(^|/)tests\\.rs$")) | not)] | unique' \
+        "$coverage_tmp/metrics.json" >"$coverage_tmp/sources.json"; then
+        fail 'invalid executable source inventory'
+    fi
+fi
+if ! jq -cs -L tools --arg root "$PWD/" --arg scope "$scope" \
+    --slurpfile sources "$coverage_tmp/sources.json" \
+    'include "coverage"; if length != 1 then error("expected one LLVM report")
+     else .[0] | report($root; $scope; $sources[0]) end' \
+    "$coverage_tmp/raw.json" >"$coverage_tmp/report.json" 2>"$coverage_tmp/error"; then
+    fail "invalid coverage report: $(cat "$coverage_tmp/error")"
+fi
+if [ "$mode" = report ]; then
+    cat "$coverage_tmp/report.json"
+    exit 0
+fi
+
+jq -S '.snapshot' "$coverage_tmp/report.json" >"$coverage_tmp/current.json"
+baseline=tools/coverage-baseline.json
+if [ -f "$baseline" ]; then
+    if ! jq -n -L tools --slurpfile baseline "$baseline" --slurpfile current "$coverage_tmp/current.json" \
+        'include "coverage"; if ($baseline|length) != 1 then error("expected one baseline")
+         else compare($baseline[0]; $current[0]) end' \
+        >"$coverage_tmp/result.json" 2>"$coverage_tmp/error"; then
+        fail "invalid coverage baseline: $(cat "$coverage_tmp/error")"
+    fi
+elif [ "$mode" = rebaseline ]; then
+    printf '%s\n' '{"blocked":false,"initialized":true,"violations":[]}' >"$coverage_tmp/result.json"
+else
+    fail 'coverage baseline is missing; initialize explicitly with --rebaseline'
+fi
+if jq -e '.blocked == false' "$coverage_tmp/result.json" >/dev/null; then
+    if [ "$mode" = rebaseline ]; then
+        baseline_tmp=$(mktemp tools/coverage-baseline.json.XXXXXX) || fail 'cannot create baseline file'
+        cp -f "$coverage_tmp/current.json" "$baseline_tmp" || fail 'cannot write coverage baseline'
+        mv -f "$baseline_tmp" "$baseline" || fail 'cannot replace coverage baseline'
+    fi
+fi
+jq -c --arg mode "$mode" --slurpfile result "$coverage_tmp/result.json" \
+    '. + {mode:$mode,blocked:$result[0].blocked,comparison:$result[0]}' "$coverage_tmp/report.json"
+jq -e '.blocked == false' "$coverage_tmp/result.json" >/dev/null || exit 2

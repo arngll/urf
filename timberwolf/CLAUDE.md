@@ -259,7 +259,9 @@ decision, rationale, target architecture, examples.
 
 `coverage.sh` runs the tests under `cargo llvm-cov` and reports totals
 and per-file line, function and region coverage, least covered first;
-it blocks only when a test fails, never on the numbers.
+Use `--check` for the workspace CPU ratchet and `--rebaseline` for an
+explicit baseline update. GPU measurements remain separately visible.
+See [coverage gate](docs/design/coverage-gate.md) for scope and bounds.
 
 All emit compact JSON; exit 0 = clean, exit 2 = blocked.
 Each diagnostic: `{level, code, message, file, line, col, src, fix}`.

@@ -3,7 +3,6 @@
 use std::process::Command;
 
 #[test]
-#[ignore]
 fn coverage_ratchet_uses_exact_counts_and_complete_workspace_scope() {
     let output = Command::new("jq")
         .args(["-n", "-L", "tools", "-f", "tools/coverage-tests.jq"])
@@ -23,7 +22,6 @@ fn coverage_ratchet_uses_exact_counts_and_complete_workspace_scope() {
 }
 
 #[test]
-#[ignore]
 fn coverage_command_compares_snapshots_without_running_tests() {
     use std::io::Write;
     use std::process::Stdio;
@@ -65,7 +63,6 @@ fn coverage_command_compares_snapshots_without_running_tests() {
 }
 
 #[test]
-#[ignore]
 fn coverage_ratchet_rejects_filtered_measurements_before_collection() {
     for mode in ["--check", "--rebaseline"] {
         let output = Command::new("sh")
@@ -89,7 +86,6 @@ fn coverage_ratchet_rejects_filtered_measurements_before_collection() {
 }
 
 #[test]
-#[ignore]
 fn coverage_report_separates_gpu_and_rejects_missing_sources() {
     let output = Command::new("jq")
         .args(["-n", "-L", "tools", "-f", "tools/coverage-report-tests.jq"])
