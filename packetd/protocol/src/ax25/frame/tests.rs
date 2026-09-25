@@ -1569,5 +1569,82 @@ mod properties {
         fn every_pid_byte_reads_back(byte in any::<u8>()) {
             prop_assert_eq!(Pid::from_byte(byte).to_byte(), byte);
         }
+
+        /// A path from N7LEM to NJ7P through hops named from a pool of
+        /// four, the first `repeated` of them already repeated, and a
+        /// station answering to some of the four.
+        #[test]
+        fn a_station_repeats_the_run_of_its_own_hops_next_in_line_and_no_more(
+            (pool, hops, repeated, ours) in prop::collection::vec(strategy::id(), 4)
+                .prop_flat_map(|pool| {
+                    let hops = prop::collection::vec(0..4usize, 0..=8);
+                    let ours = prop::collection::vec(any::<bool>(), 4);
+                    (Just(pool), hops, ours)
+                })
+                .prop_flat_map(|(pool, hops, ours)| {
+                    let len = hops.len();
+                    (Just(pool), Just(hops), 0..=len, Just(ours))
+                }),
+        ) {
+            let our_ids: Vec<station::Id> = pool
+                .iter()
+                .zip(&ours)
+                .filter_map(|(id, &ours)| ours.then_some(*id))
+                .collect();
+            let mut path = path(
+                hops.iter()
+                    .enumerate()
+                    .map(|(i, &hop)| WireId::new(pool[hop], i < repeated))
+                    .collect(),
+            );
+            let before = path.clone();
+
+            let mut consumed = Vec::new();
+            while let Some(id) = path.repeat(&our_ids) {
+                consumed.push(id);
+                prop_assert!(consumed.len() <= hops.len(), "a hop repeated twice");
+            }
+
+            // Exactly the run of our hops that came next, in order.
+            let run: Vec<station::Id> = before.digipeaters[repeated..]
+                .iter()
+                .map(|hop| hop.id)
+                .take_while(|id| our_ids.contains(id))
+                .collect();
+            prop_assert_eq!(&consumed, &run);
+            // The H bits: the old prefix and the run, set; the rest,
+            // clear.  None is ever cleared.
+            for (i, hop) in path.digipeaters.iter().enumerate() {
+                prop_assert_eq!(hop.c_or_h, i < repeated + run.len(), "hop {}", i);
+                prop_assert_eq!(hop.id, before.digipeaters[i].id);
+            }
+            // What stops it: the path is done, or its next hop is not
+            // ours.
+            let next = path.digipeaters.iter().find(|hop| !hop.c_or_h);
+            prop_assert!(next.is_none_or(|hop| !our_ids.contains(&hop.id)));
+            prop_assert_eq!(path.complete(), next.is_none());
+            prop_assert_eq!((path.dst, path.src), (before.dst, before.src));
+        }
+
+        /// Stations each answering to one hop of a path, in turn, carry
+        /// the frame the whole way: each repeats its own hop and none
+        /// other, and the path is complete when the last one has.
+        #[test]
+        fn a_chain_of_digipeaters_completes_the_path_one_hop_each(
+            hops in prop::collection::vec(strategy::id(), 1..=8)
+                .prop_filter("distinct hops", |hops| {
+                    hops.iter().enumerate().all(|(i, id)| !hops[..i].contains(id))
+                }),
+        ) {
+            let mut path = path(hops.iter().map(|&id| WireId::new(id, false)).collect());
+            for (i, &station) in hops.iter().enumerate() {
+                prop_assert!(!path.complete());
+                prop_assert_eq!(path.repeat(&[station]), Some(station));
+                prop_assert_eq!(path.repeat(&[station]), None, "one hop each");
+                let set = path.digipeaters.iter().filter(|hop| hop.c_or_h).count();
+                prop_assert_eq!(set, i + 1);
+            }
+            prop_assert!(path.complete());
+        }
     }
 }
