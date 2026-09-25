@@ -138,3 +138,20 @@ fn a_stream_that_inflates_to_the_whole_bound_comes_back_whole() {
     let compressed = compress(&data).expect("a repeating pattern compresses");
     assert_eq!(decompress(&compressed, MAX_DECOMPRESS_OUTPUT), Ok(data));
 }
+
+/// A batch of exactly the limit is taken.  The stream is one stored
+/// block (RFC 1950, RFC 1951): 0xF0 then 65524 'A's, 65536 bytes in
+/// all.  Its Adler-32, 0x054A01B4, was computed by Python's
+/// zlib.adler32.
+#[test]
+fn a_batch_of_exactly_the_accumulate_limit_is_decompressed() {
+    let mut stream = std::vec![0x78, 0x01, 0x01, 0xF5, 0xFF, 0x0A, 0x00, 0xF0];
+    stream.extend_from_slice(&[b'A'; 65524]);
+    stream.extend_from_slice(&[0x05, 0x4A, 0x01, 0xB4]);
+    assert_eq!(stream.len(), MAX_ACCUMULATE);
+    let mut session = CompressSession::new(true, 256);
+    assert_eq!(
+        session.decompress_inbound(Pid::CompressedFinal, Bytes::from(stream)),
+        DecompressResult::Decompressed(Bytes::from(std::vec![b'A'; 65524]))
+    );
+}
