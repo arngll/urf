@@ -21,3 +21,6 @@ num_enum = "0.7"
 
 [dev-dependencies]
 proptest.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }

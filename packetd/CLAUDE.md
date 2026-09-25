@@ -272,6 +272,7 @@ decision, rationale, target architecture, examples.
 | TLA+ gate | `tools/tla.sh`; `tools/tla.sh --run [config.cfg ...]` |
 | Codec properties | `tools/proptests.sh` |
 | Loom models | `tools/loom.sh` |
+| Kani proofs | `tools/kani.sh` |
 
 `verify-build.sh` does not run the `#[ignore]`d tests that stand a
 real LinBPQ up; it names them under `not_run`, so a clean report is
@@ -297,6 +298,12 @@ built in `protocol/src/strategy.rs`, beside every other codec's.
 `src/sync.rs`'s primitives built with `--cfg ukza_loom`.  State that
 more than one thread or task changes takes its locks and atomics from
 `crate::sync`, and a change to it runs `tools/loom.sh` before commit.
+
+`kani.sh` runs the Kani proof harnesses (`#[cfg(kani)] mod proofs`
+beside the code in `protocol/`): for every input within its bound,
+each proves the code does not panic and does what the harness
+states.  A change to sequence arithmetic, the control field, the FCS
+or the address subfield runs it before commit.
 
 All emit compact JSON; exit 0 = clean, exit 2 = blocked.
 Each diagnostic: `{level, code, message, file, line, col, src, fix}`.

@@ -301,7 +301,7 @@ impl WireId {
         ))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, kani))]
     /// Seven bytes as a subfield and its extension bit.
     pub(crate) fn decode(bytes: [u8; 7]) -> Result<(Self, bool), DecodeError> {
         Self::parser(&mut Input::new(bytes.as_slice()))
@@ -333,6 +333,9 @@ impl WireId {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+#[cfg(kani)]
+mod proofs;
 
 #[cfg(test)]
 mod tests {
