@@ -30,8 +30,10 @@ enum Room {
     Gone,
 }
 
-/// How soon a frame a full tap refused is offered again.
-const TAP_RETRY: Duration = Duration::from_millis(20);
+/// How soon what a full session or tap could not take is offered again.
+/// A reader or a tap that makes room does not wake the link, so the
+/// link looks again this soon.
+const ROOM_RETRY: Duration = Duration::from_millis(20);
 
 /// How often to check for channel disconnect when no timers are pending.
 const SHUTDOWN_CHECK: Duration = Duration::from_secs(1);
@@ -418,11 +420,11 @@ impl LinkThread {
     }
 
     /// When the link next has something to do that nothing wakes it
-    /// for: a timer, a frame a full tap refused offered again, or the
-    /// kill timer reaping an idle link.
+    /// for: a timer, what a full session or tap could not take offered
+    /// again, or the kill timer reaping an idle link.
     pub(crate) fn deadline(&self) -> Option<Instant> {
-        let tap = if self.pending.tap.is_some() {
-            Some(self.timing.now + TAP_RETRY)
+        let retry = if self.waiting_for_room() {
+            Some(self.timing.now + ROOM_RETRY)
         } else {
             None
         };
@@ -430,10 +432,23 @@ impl LinkThread {
             (Some(kill_timeout), Some(last)) if self.is_up() => Some(last + kill_timeout),
             _ => None,
         };
-        [self.timing.timers.next(), tap, kill]
+        [self.timing.timers.next(), retry, kill]
             .into_iter()
             .flatten()
             .min()
+    }
+
+    /// Whether something waits for room its taker did not have: a
+    /// frame for a tap, text, or a reset for the session, or frames the
+    /// receive window holds for them.
+    fn waiting_for_room(&self) -> bool {
+        self.pending.tap.is_some()
+            || self.pending.text.is_some()
+            || self.pending.reset.is_some()
+            || self
+                .link
+                .connected()
+                .is_some_and(|link| link.next_rx_pid().is_some())
     }
 
     /// Act on what woke the link.  False when the link is finished

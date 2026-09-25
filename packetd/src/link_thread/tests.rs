@@ -915,6 +915,22 @@ fn a_session_that_stops_reading_tells_the_peer_to_wait() {
     );
 }
 
+/// A session that makes room does not wake its link, so a link holding
+/// what its session had no room for looks again soon.
+#[test]
+fn a_link_holding_what_its_session_had_no_room_for_looks_again_soon() {
+    let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(Received::Connected));
+    for n in 0..=UP_CAPACITY {
+        frame_tx.send(&i_frame((n % 8) as u8, b"x")).unwrap();
+        assert!(lt.process_one());
+    }
+    assert_eq!(
+        lt.deadline(),
+        Some(lt.timing.now + Duration::from_millis(20))
+    );
+}
+
 #[test]
 fn a_session_that_starts_reading_again_lets_the_peer_continue() {
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
