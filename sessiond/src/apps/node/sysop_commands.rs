@@ -14,7 +14,7 @@
 //! the old tree's success-printing stubs for those commands were left
 //! behind deliberately.
 
-use crate::apps::command::definitions::Definitions;
+use crate::apps::command::definitions::Binding;
 use std::sync::LazyLock;
 
 use tokio::sync::broadcast;
@@ -32,9 +32,9 @@ use async_trait::async_trait;
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
 
 /// The definitions, parsed once for the binary.
-pub(crate) fn definitions() -> &'static Definitions {
-    static PARSED: LazyLock<Definitions> =
-        LazyLock::new(|| Definitions::parse(DEFINITIONS).expect("checked by their test"));
+pub(crate) fn definitions() -> &'static Binding<SysopCommands> {
+    static PARSED: LazyLock<Binding<SysopCommands>> =
+        LazyLock::new(|| Binding::compiled_in(DEFINITIONS));
     &PARSED
 }
 
@@ -196,11 +196,8 @@ mod tests {
             forward: None,
             capture: crate::core::monitor::Capture::default(),
         };
-        let parser = DefinitionsParser::<SysopCommands>::new(
-            Definitions::parse(DEFINITIONS).unwrap(),
-            handles,
-        )
-        .unwrap();
+        let parser =
+            DefinitionsParser::<SysopCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
         ((CommandStack::new(vec![Box::new(parser)]), config), sessions)
     }
 

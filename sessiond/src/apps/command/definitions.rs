@@ -267,6 +267,44 @@ pub(crate) enum Error {
     Command(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum BindingError {
+    #[error("the definitions bind {bound}, not {expected}")]
+    Misbound { bound: String, expected: &'static str },
+    #[error("the definitions bind no set; {expected} was expected")]
+    Unbound { expected: &'static str },
+    #[error("{0}")]
+    Misaligned(String),
+}
+
+pub(crate) struct Binding<C> {
+    definitions: Definitions,
+    set: std::marker::PhantomData<fn() -> C>,
+}
+
+impl<C> Clone for Binding<C> {
+    fn clone(&self) -> Self {
+        Self { definitions: self.definitions.clone(), set: std::marker::PhantomData }
+    }
+}
+
+impl<C: super::eval::Bound> Binding<C> {
+    pub(crate) fn compiled_in(kdl: &str) -> Self {
+        Definitions::parse(kdl)
+            .expect("checked by their test")
+            .bound()
+            .expect("checked by their test")
+    }
+}
+
+impl<C> std::ops::Deref for Binding<C> {
+    type Target = Definitions;
+
+    fn deref(&self) -> &Definitions {
+        &self.definitions
+    }
+}
+
 /// What the user is shown for a line that evaluates to nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Diagnostic {
@@ -834,6 +872,18 @@ impl Definitions {
     /// The command set this file says it binds.
     pub(crate) fn binds(&self) -> Option<&str> {
         self.binds.as_deref()
+    }
+
+    pub(crate) fn bound<C: super::eval::Bound>(self) -> Result<Binding<C>, BindingError> {
+        match self.binds() {
+            Some(set) if set == C::NAME => {}
+            Some(set) => {
+                return Err(BindingError::Misbound { bound: set.to_owned(), expected: C::NAME });
+            }
+            None => return Err(BindingError::Unbound { expected: C::NAME }),
+        }
+        self.aligned_with(C::signatures()).map_err(BindingError::Misaligned)?;
+        Ok(Binding { definitions: self, set: std::marker::PhantomData })
     }
 
     /// Whether these commands and `signatures` agree: every command

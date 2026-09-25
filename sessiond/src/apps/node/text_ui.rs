@@ -238,8 +238,7 @@ impl TextUi {
                 super::sysop_commands::SysopCommands,
             >::new(
                 super::sysop_commands::definitions().clone(), self.sysop.clone()
-            )
-            .expect("sysop.kdl binds SysopCommands");
+            );
             self.stack.push_front(Box::new(sysop));
             said.push(Response::Output("Ok\n".into()));
         }

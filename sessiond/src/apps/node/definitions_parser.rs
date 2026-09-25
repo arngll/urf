@@ -10,13 +10,13 @@
 use async_trait::async_trait;
 
 use super::command::{CommandParser, HelpEntry};
-use crate::apps::command::definitions::{Command, Definitions, Diagnostic, Invocation};
+use crate::apps::command::definitions::{Binding, Command, Diagnostic, Invocation};
 use crate::apps::command::eval::{Commands, Evaluated};
 use crate::apps::session::State;
 
 /// Definitions and the command set their operations are bound to.
 pub(crate) struct DefinitionsParser<C: Commands> {
-    definitions: Definitions,
+    definitions: Binding<C>,
     context: C::Context,
 }
 
@@ -24,14 +24,8 @@ impl<C: Commands> DefinitionsParser<C> {
     /// A parser over `definitions`, whose operations run against
     /// `context`; the definitions must bind `C` and are held to its
     /// signatures.
-    pub(crate) fn new(definitions: Definitions, context: C::Context) -> Result<Self, String> {
-        match definitions.binds() {
-            Some(set) if set == C::NAME => {}
-            Some(set) => return Err(format!("the definitions bind {set}, not {}", C::NAME)),
-            None => return Err(format!("the definitions bind no set; {} was expected", C::NAME)),
-        }
-        definitions.aligned_with(C::signatures())?;
-        Ok(Self { definitions, context })
+    pub(crate) fn new(definitions: Binding<C>, context: C::Context) -> Self {
+        Self { definitions, context }
     }
 }
 

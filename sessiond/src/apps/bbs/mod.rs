@@ -24,7 +24,7 @@ pub(crate) use controller::{Bbs, Composition, KillResult, Outgoing, Read, SendRe
 use std::sync::LazyLock;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::apps::command::definitions::{Definitions, Diagnostic, Invocation};
+use crate::apps::command::definitions::{Binding, Definitions, Diagnostic, Invocation};
 use crate::apps::command::eval::{Bound, Signature};
 use crate::apps::node::definitions_parser::DefinitionsParser;
 use crate::apps::node::{CommandStack, Response};
@@ -45,10 +45,8 @@ const BBS: &str = include_str!("definitions/bbs.kdl");
 const OWN: &str = include_str!("definitions/ui.kdl");
 
 /// The BBS definitions, parsed once for the binary.
-fn bbs_definitions() -> &'static Definitions {
-    static PARSED: LazyLock<Definitions> = LazyLock::new(|| {
-        Definitions::parse(BBS).expect("the BBS definitions are checked by their test")
-    });
+fn bbs_definitions() -> &'static Binding<BbsCommands> {
+    static PARSED: LazyLock<Binding<BbsCommands>> = LazyLock::new(|| Binding::compiled_in(BBS));
     &PARSED
 }
 
@@ -136,8 +134,7 @@ impl TextUi {
     pub(crate) fn new(bbs: Bbs, identity: crate::identity::Local, caller: Caller) -> Self {
         let bbs = Arc::new(Mutex::new(bbs));
         let context = BbsContext::new(bbs.clone(), identity);
-        let parser = DefinitionsParser::<BbsCommands>::new(bbs_definitions().clone(), context)
-            .expect("the BBS definitions are held to BbsCommands by their test");
+        let parser = DefinitionsParser::new(bbs_definitions().clone(), context);
         let stack = CommandStack::new(vec![Box::new(parser)]);
         Self {
             bbs,

@@ -95,8 +95,7 @@ impl Wired {
                 sessions: self.engine.sessions.view(),
                 mheard: self.mheard.clone(),
             },
-        )
-        .expect("node.kdl binds NodeCommands");
+        );
         let station_tables = DefinitionsParser::<StationCommands>::new(
             station_commands::definitions().clone(),
             StationHandles {
@@ -105,57 +104,42 @@ impl Wired {
                 connector: self.engine.connector.clone(),
                 mheard: self.mheard.clone(),
             },
-        )
-        .expect("station.kdl binds StationCommands");
+        );
         let wp = DefinitionsParser::<WpCommands>::new(
             service_commands::wp_definitions().clone(),
             WpHandles { wp: self.wp.clone() },
-        )
-        .expect("wp.kdl binds WpCommands");
+        );
         let cms =
-            DefinitionsParser::<CmsCommands>::new(service_commands::cms_definitions().clone(), ())
-                .expect("cms.kdl binds CmsCommands");
+            DefinitionsParser::<CmsCommands>::new(service_commands::cms_definitions().clone(), ());
 
         let mut parsers: Vec<Box<dyn CommandParser>> =
             vec![Box::new(station_tables), Box::new(wp), Box::new(cms)];
         if self.mail_configured {
-            parsers.push(Box::new(
-                DefinitionsParser::<MailCommands>::new(
-                    service_commands::mail_definitions().clone(),
-                    (),
-                )
-                .expect("mail.kdl binds MailCommands"),
-            ));
+            parsers.push(Box::new(DefinitionsParser::<MailCommands>::new(
+                service_commands::mail_definitions().clone(),
+                (),
+            )));
         }
         if self.chat_configured {
-            parsers.push(Box::new(
-                DefinitionsParser::<ChatCommands>::new(
-                    service_commands::chat_definitions().clone(),
-                    (),
-                )
-                .expect("chat.kdl binds ChatCommands"),
-            ));
+            parsers.push(Box::new(DefinitionsParser::<ChatCommands>::new(
+                service_commands::chat_definitions().clone(),
+                (),
+            )));
         }
         if self.convers_configured {
-            parsers.push(Box::new(
-                DefinitionsParser::<ConversCommands>::new(
-                    service_commands::convers_definitions().clone(),
-                    (),
-                )
-                .expect("convers.kdl binds ConversCommands"),
-            ));
+            parsers.push(Box::new(DefinitionsParser::<ConversCommands>::new(
+                service_commands::convers_definitions().clone(),
+                (),
+            )));
         }
         if let Some(aprs) = &self.aprs {
-            parsers.push(Box::new(
-                DefinitionsParser::<AprsCommands>::new(
-                    service_commands::aprs_definitions().clone(),
-                    service_commands::AprsHandles {
-                        aprs: aprs.clone(),
-                        position: self.station.config.station.position,
-                    },
-                )
-                .expect("aprs.kdl binds AprsCommands"),
-            ));
+            parsers.push(Box::new(DefinitionsParser::<AprsCommands>::new(
+                service_commands::aprs_definitions().clone(),
+                service_commands::AprsHandles {
+                    aprs: aprs.clone(),
+                    position: self.station.config.station.position,
+                },
+            )));
         }
         parsers.push(Box::new(node));
         CommandStack::new(parsers)

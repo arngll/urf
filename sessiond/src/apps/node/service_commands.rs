@@ -9,7 +9,7 @@
 //! Design: [command-definitions](/docs/design/command-definitions.md)
 
 use crate::apps::command;
-use crate::apps::command::definitions::Definitions;
+use crate::apps::command::definitions::Binding;
 use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
 use crate::apps::commands;
@@ -28,21 +28,20 @@ pub(crate) const CONVERS: &str = include_str!("definitions/convers.kdl");
 pub(crate) const APRS: &str = include_str!("definitions/aprs.kdl");
 
 macro_rules! parsed_once {
-    ($name:ident, $kdl:expr) => {
+    ($name:ident, $kdl:expr, $set:ty) => {
         /// The definitions, parsed once for the binary.
-        pub(crate) fn $name() -> &'static Definitions {
-            static PARSED: LazyLock<Definitions> =
-                LazyLock::new(|| Definitions::parse($kdl).expect("checked by their test"));
+        pub(crate) fn $name() -> &'static Binding<$set> {
+            static PARSED: LazyLock<Binding<$set>> = LazyLock::new(|| Binding::compiled_in($kdl));
             &PARSED
         }
     };
 }
-parsed_once!(wp_definitions, WP);
-parsed_once!(cms_definitions, CMS);
-parsed_once!(mail_definitions, MAIL);
-parsed_once!(chat_definitions, CHAT);
-parsed_once!(convers_definitions, CONVERS);
-parsed_once!(aprs_definitions, APRS);
+parsed_once!(wp_definitions, WP, WpCommands);
+parsed_once!(cms_definitions, CMS, CmsCommands);
+parsed_once!(mail_definitions, MAIL, MailCommands);
+parsed_once!(chat_definitions, CHAT, ChatCommands);
+parsed_once!(convers_definitions, CONVERS, ConversCommands);
+parsed_once!(aprs_definitions, APRS, AprsCommands);
 
 // ── WP ──────────────────────────────────────────────────────────────
 
@@ -386,17 +385,37 @@ mod tests {
         assert!(mail.command("ma").is_none());
         assert!(mail.command("m").is_none());
         assert_eq!(defs(WP).command("wp").unwrap().usage(), "WP [call]");
+    }
+
+    #[test]
+    fn definitions_that_bind_another_set_are_refused() {
+        use crate::apps::command::definitions::BindingError;
+        let misbound = Definitions::parse(MAIL).unwrap().bound::<ChatCommands>().err();
         assert_eq!(
-            DefinitionsParser::<ChatCommands>::new(defs(MAIL), ()).err(),
-            Some("the definitions bind MailCommands, not ChatCommands".to_owned())
+            misbound,
+            Some(BindingError::Misbound { bound: "MailCommands".into(), expected: "ChatCommands" })
+        );
+        assert_eq!(
+            misbound.map(|e| e.to_string()).as_deref(),
+            Some("the definitions bind MailCommands, not ChatCommands")
+        );
+        let unbound = Definitions::parse(
+            "command \"n*ew\" category=\"Mail\" help=\"New\" returns=\"msglist\"",
+        )
+        .unwrap()
+        .bound::<ChatCommands>()
+        .err();
+        assert_eq!(unbound, Some(BindingError::Unbound { expected: "ChatCommands" }));
+        assert_eq!(
+            unbound.map(|e| e.to_string()).as_deref(),
+            Some("the definitions bind no set; ChatCommands was expected")
         );
     }
 
     #[tokio::test]
     async fn the_bbs_has_one_name() {
-        let mut stack = CommandStack::new(vec![Box::new(
-            DefinitionsParser::<MailCommands>::new(Definitions::parse(MAIL).unwrap(), ()).unwrap(),
-        )]);
+        let parser = DefinitionsParser::<MailCommands>::new(Binding::compiled_in(MAIL), ());
+        let mut stack = CommandStack::new(vec![Box::new(parser)]);
         let mut state = test_state();
         assert_eq!(
             stack.dispatch("mail", &mut state).await,
@@ -407,18 +426,9 @@ mod tests {
     #[tokio::test]
     async fn the_mode_commands_leave_for_their_mode() {
         let mut stack = CommandStack::new(vec![
-            Box::new(
-                DefinitionsParser::<MailCommands>::new(Definitions::parse(MAIL).unwrap(), ())
-                    .unwrap(),
-            ),
-            Box::new(
-                DefinitionsParser::<ChatCommands>::new(Definitions::parse(CHAT).unwrap(), ())
-                    .unwrap(),
-            ),
-            Box::new(
-                DefinitionsParser::<ConversCommands>::new(Definitions::parse(CONVERS).unwrap(), ())
-                    .unwrap(),
-            ),
+            Box::new(DefinitionsParser::<MailCommands>::new(Binding::compiled_in(MAIL), ())),
+            Box::new(DefinitionsParser::<ChatCommands>::new(Binding::compiled_in(CHAT), ())),
+            Box::new(DefinitionsParser::<ConversCommands>::new(Binding::compiled_in(CONVERS), ())),
         ]);
         let mut state = test_state();
         assert_eq!(stack.dispatch("bbs", &mut state).await, vec![Response::Transition(Next::Bbs)]);
@@ -443,14 +453,8 @@ mod tests {
         std::mem::forget(cancel);
         let handles = WpHandles { wp: shared.wp.clone() };
         let mut stack = CommandStack::new(vec![
-            Box::new(
-                DefinitionsParser::<CmsCommands>::new(Definitions::parse(CMS).unwrap(), ())
-                    .unwrap(),
-            ),
-            Box::new(
-                DefinitionsParser::<WpCommands>::new(Definitions::parse(WP).unwrap(), handles)
-                    .unwrap(),
-            ),
+            Box::new(DefinitionsParser::<CmsCommands>::new(Binding::compiled_in(CMS), ())),
+            Box::new(DefinitionsParser::<WpCommands>::new(Binding::compiled_in(WP), handles)),
         ]);
         let mut state = test_state();
         assert_eq!(

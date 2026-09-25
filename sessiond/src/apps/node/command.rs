@@ -694,8 +694,8 @@ mod tests {
              }",
         )
         .unwrap();
-        let info = DefinitionsParser::<InfoSet>::new(info, ()).unwrap();
-        let mail = DefinitionsParser::<MailSet>::new(mail, ()).unwrap();
+        let info = DefinitionsParser::<InfoSet>::new(info.bound().unwrap(), ());
+        let mail = DefinitionsParser::<MailSet>::new(mail.bound().unwrap(), ());
         CommandStack::new(vec![Box::new(info), Box::new(mail)])
     }
 

@@ -11,7 +11,7 @@
 //! Design: [session-interface](/docs/design/session-interface.md),
 //! [command-definitions](/docs/design/command-definitions.md)
 
-use crate::apps::command::definitions::Definitions;
+use crate::apps::command::definitions::Binding;
 use async_trait::async_trait;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -31,9 +31,9 @@ use crate::types::port;
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/station.kdl");
 
 /// The definitions, parsed once for the binary.
-pub(crate) fn definitions() -> &'static Definitions {
-    static PARSED: LazyLock<Definitions> =
-        LazyLock::new(|| Definitions::parse(DEFINITIONS).expect("checked by their test"));
+pub(crate) fn definitions() -> &'static Binding<StationCommands> {
+    static PARSED: LazyLock<Binding<StationCommands>> =
+        LazyLock::new(|| Binding::compiled_in(DEFINITIONS));
     &PARSED
 }
 
@@ -359,11 +359,8 @@ mod tests {
             connector,
             mheard: crate::apps::test_helpers::make_mheard(),
         };
-        let parser = DefinitionsParser::<StationCommands>::new(
-            Definitions::parse(DEFINITIONS).unwrap(),
-            handles,
-        )
-        .unwrap();
+        let parser =
+            DefinitionsParser::<StationCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
         CommandStack::new(vec![Box::new(parser)])
     }
 

@@ -7,7 +7,7 @@
 //!
 //! Design: [command-definitions](/docs/design/command-definitions.md)
 
-use crate::apps::command::definitions::Definitions;
+use crate::apps::command::definitions::Binding;
 use jiff::Timestamp;
 use std::num::NonZeroU16;
 use std::sync::LazyLock;
@@ -28,9 +28,9 @@ use async_trait::async_trait;
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/node.kdl");
 
 /// The definitions, parsed once for the binary.
-pub(crate) fn definitions() -> &'static Definitions {
-    static PARSED: LazyLock<Definitions> =
-        LazyLock::new(|| Definitions::parse(DEFINITIONS).expect("checked by their test"));
+pub(crate) fn definitions() -> &'static Binding<NodeCommands> {
+    static PARSED: LazyLock<Binding<NodeCommands>> =
+        LazyLock::new(|| Binding::compiled_in(DEFINITIONS));
     &PARSED
 }
 
@@ -352,10 +352,9 @@ mod tests {
 
     fn stack_with(config: station::Config) -> CommandStack {
         let parser = DefinitionsParser::<NodeCommands>::new(
-            Definitions::parse(DEFINITIONS).unwrap(),
+            Binding::compiled_in(DEFINITIONS),
             handles_with(config),
-        )
-        .unwrap();
+        );
         CommandStack::new(vec![Box::new(parser)])
     }
 
@@ -602,11 +601,8 @@ mod tests {
             sessions: ts.sessions.view(),
             mheard: crate::apps::test_helpers::make_mheard(),
         };
-        let parser = DefinitionsParser::<NodeCommands>::new(
-            Definitions::parse(DEFINITIONS).unwrap(),
-            handles,
-        )
-        .unwrap();
+        let parser =
+            DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
         let record = SessionRecord::new(
             id("N7LEM"),
@@ -670,11 +666,8 @@ mod tests {
             sessions: ts.sessions.view(),
             mheard: crate::apps::test_helpers::make_mheard(),
         };
-        let parser = DefinitionsParser::<NodeCommands>::new(
-            Definitions::parse(DEFINITIONS).unwrap(),
-            handles,
-        )
-        .unwrap();
+        let parser =
+            DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
 
         for (origin, user, src) in [

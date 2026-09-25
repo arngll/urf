@@ -28,9 +28,9 @@ fn make_ui_with_auth() -> (TextUi, crate::apps::auth::AuthService) {
     use super::super::node_commands::{NodeCommands, NodeHandles};
     use super::super::service_commands::{CmsCommands, WpCommands, WpHandles};
     use super::super::station_commands::{StationCommands, StationHandles};
-    use crate::apps::command::definitions::Definitions;
+    use crate::apps::command::definitions::Binding;
     let node = DefinitionsParser::<NodeCommands>::new(
-        Definitions::parse(super::super::node_commands::DEFINITIONS).unwrap(),
+        Binding::compiled_in(super::super::node_commands::DEFINITIONS),
         NodeHandles {
             clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             connector: shared.connector.clone(),
@@ -42,28 +42,24 @@ fn make_ui_with_auth() -> (TextUi, crate::apps::auth::AuthService) {
             sessions: sessions_view.clone(),
             mheard: mheard.clone(),
         },
-    )
-    .unwrap();
+    );
     let station = DefinitionsParser::<StationCommands>::new(
-        Definitions::parse(super::super::station_commands::DEFINITIONS).unwrap(),
+        Binding::compiled_in(super::super::station_commands::DEFINITIONS),
         StationHandles {
             clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             timezone: jiff::tz::TimeZone::UTC,
             connector: shared.connector.clone(),
             mheard: mheard.clone(),
         },
-    )
-    .unwrap();
+    );
     let wp = DefinitionsParser::<WpCommands>::new(
-        Definitions::parse(super::super::service_commands::WP).unwrap(),
+        Binding::compiled_in(super::super::service_commands::WP),
         WpHandles { wp: shared.wp.clone() },
-    )
-    .unwrap();
+    );
     let cms = DefinitionsParser::<CmsCommands>::new(
-        Definitions::parse(super::super::service_commands::CMS).unwrap(),
+        Binding::compiled_in(super::super::service_commands::CMS),
         (),
-    )
-    .unwrap();
+    );
     let parsers: Vec<Box<dyn super::super::command::CommandParser>> =
         vec![Box::new(station), Box::new(wp), Box::new(cms), Box::new(node)];
     let stack = CommandStack::new(parsers);
@@ -571,12 +567,11 @@ impl Commands for ReplCommands {
 }
 
 fn repl_ui() -> TextUi {
-    use crate::apps::command::definitions::Definitions;
+    use crate::apps::command::definitions::Binding;
     use crate::apps::node::definitions_parser::DefinitionsParser;
     let mut ui = make_ui();
-    ui.stack.push_front(Box::new(
-        DefinitionsParser::<ReplCommands>::new(Definitions::parse(REPL).unwrap(), ()).unwrap(),
-    ));
+    let parser = DefinitionsParser::<ReplCommands>::new(Binding::compiled_in(REPL), ());
+    ui.stack.push_front(Box::new(parser));
     ui
 }
 
