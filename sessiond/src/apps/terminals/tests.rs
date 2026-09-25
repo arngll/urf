@@ -308,8 +308,10 @@ async fn a_wrong_password_offers_nothing_and_asks_again() {
     caller.write_all(b"nope\r\n").await.unwrap();
     let said = expect(&mut caller, "Invalid password\r\nuser: ").await;
     assert!(said.ends_with("Invalid password\r\nuser: "), "{said:?}");
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!accepting.is_finished(), "nothing is offered for a failed login");
+    caller.write_all(b"w1aw\r\n").await.unwrap();
+    let (established, _circuit) = offered(accepting).await;
+    assert_eq!(established.circuit_id, 1);
+    assert_eq!(established.user, station("W1AW"), "nothing is offered for a failed login");
 }
 
 #[tokio::test]
