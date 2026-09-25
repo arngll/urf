@@ -23,20 +23,17 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore]
     fn block_round_trip(block_type in kind(), payload in prop::collection::vec(any::<u8>(), 0..=65535)) {
         let block = Block { block_type, payload };
         prop_assert_eq!(Block::decode(&block.encode()).unwrap(), block);
     }
 
     #[test]
-    #[ignore]
     fn block_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = Block::decode(&input);
     }
 
     #[test]
-    #[ignore]
     fn info_round_trip(
         filename in "[A-Za-z0-9_.-][A-Za-z0-9_. -]{0,78}[A-Za-z0-9_.-]",
         file_size in any::<u32>(),
@@ -51,13 +48,11 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn info_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = decode_info(&input);
     }
 
     #[test]
-    #[ignore]
     fn start_round_trip(offset in any::<u32>(), digest in prop::option::of(any::<[u8; 16]>())) {
         let fields = StartFields { offset, part_md5: digest.map(Digest) };
         let block = encode_start(&fields);
@@ -66,13 +61,11 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn start_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = decode_start(&input);
     }
 
     #[test]
-    #[ignore]
     fn data_round_trip(offset in any::<u32>(), data in prop::collection::vec(any::<u8>(), 0..4096)) {
         let block = encode_data(offset, &data);
         prop_assert_eq!(block.block_type, BlockType::Data);
@@ -80,13 +73,11 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn data_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = decode_data(&input);
     }
 
     #[test]
-    #[ignore]
     fn req_round_trip(entries in prop::collection::vec((any::<u32>(), any::<u32>()), 0..512)) {
         let block = encode_req(&entries);
         prop_assert_eq!(block.block_type, BlockType::Req);
@@ -94,13 +85,11 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn req_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = decode_req(&input);
     }
 
     #[test]
-    #[ignore]
     fn err_round_trip(message in any::<String>()) {
         let block = encode_err(&message);
         prop_assert_eq!(block.block_type, BlockType::Err);
@@ -108,20 +97,17 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn err_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = decode_err(&input);
     }
 
     #[test]
-    #[ignore]
     fn digest_round_trip(bytes in any::<[u8; 16]>()) {
         let digest = Digest(bytes);
         prop_assert_eq!(digest.to_string().parse::<Digest>().unwrap(), digest);
     }
 
     #[test]
-    #[ignore]
     fn digest_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = String::from_utf8_lossy(&input).parse::<Digest>();
     }
