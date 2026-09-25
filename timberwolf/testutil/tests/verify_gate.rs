@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT
+
+use serde_json::{Value, json};
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+fn records() -> Value {
+    json!([
+        {"reason":"metrics","status":0,"report":{"blocked":false}},
+        {"reason":"clippy_status","status":0},
+        {"reason":"nextest","status":0},
+        {"type":"test","event":"ok"}
+    ])
+}
+
+fn check(input: Value, blocked: bool) {
+    let mut child = Command::new("jq")
+        .args([
+            "-f",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/verify.jq"),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.to_string().as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(if blocked { 2 } else { 0 }),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["blocked"], blocked);
+}
+
+#[test]
+#[ignore]
+fn verification_requires_successful_metrics_and_build_processes() {
+    check(records(), false);
+    for (status, report) in [
+        (2, json!({"blocked":true})),
+        (2, json!({"blocked":false})),
+        (0, json!({"blocked":true})),
+        (0, json!({"error":"invalid metrics output"})),
+    ] {
+        let mut input = records();
+        input[0] = json!({"reason":"metrics","status":status,"report":report});
+        check(input, true);
+    }
+    for index in 0..3 {
+        let mut input = records();
+        input.as_array_mut().unwrap().remove(index);
+        check(input, true);
+    }
+    for index in 1..3 {
+        let mut input = records();
+        input[index]["status"] = json!(2);
+        check(input, true);
+    }
+    let mut input = records();
+    input.as_array_mut().unwrap().pop();
+    check(input, true);
+}
