@@ -88,20 +88,23 @@ Init ==
 
 Tick == events' = events + 1 /\ events < MaxEvents
 
-\* The call is over.
+\* The call is over: nothing queued or out, no timer (end); the flags
+\* are left as they were.
 End ==
     /\ state' = "Ready"
-    /\ outbox' = 0 /\ vs' = va /\ ack_pending' = FALSE
-    /\ timer' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
+    /\ outbox' = 0 /\ vs' = va
+    /\ timer' = FALSE
     /\ goodbye' = FALSE
+    /\ UNCHANGED <<ack_pending, peer_busy, own_busy>>
 
-\* CLEAR REQUEST goes, T3 runs, and what is queued is dropped.
+\* CLEAR REQUEST goes, T3 runs, and what is queued is dropped
+\* (clear_now); the flags are left as they were.
 Clearing ==
     /\ state' = "AwaitingClearConfirmation"
-    /\ outbox' = 0 /\ vs' = va /\ ack_pending' = FALSE
+    /\ outbox' = 0 /\ vs' = va
     /\ timer' = TRUE
     /\ goodbye' = FALSE
-    /\ UNCHANGED <<va, peer_busy, own_busy, vr, vl>>
+    /\ UNCHANGED <<va, peer_busy, own_busy, ack_pending, vr, vl>>
 
 \* Send from the outbox while the window has room (kick), in state
 \* `st` with the far end busy or not as `pb`, from `queued` pieces
@@ -307,11 +310,11 @@ PeerResetConfirm ==
     /\ LET n == IF outbox < Window THEN outbox ELSE Window IN
        /\ vs' = va + n
        /\ outbox' = outbox - n
-    /\ ack_pending' = FALSE
+    /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
     /\ timer' = FALSE
     /\ rejects' = 0
     /\ vl' = vr
-    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr>>
+    /\ UNCHANGED <<va, goodbye, vr>>
 
 \* --- the timers ---
 
