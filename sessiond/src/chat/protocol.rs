@@ -258,6 +258,8 @@ pub(crate) fn frame_user_info(
 mod tests {
     use super::*;
 
+    mod properties;
+
     fn id(text: &str) -> station::Id {
         station::Id::parse(text).unwrap()
     }
