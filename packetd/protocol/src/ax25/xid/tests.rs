@@ -317,6 +317,23 @@ fn parse_linbpq_compression_pi() {
     assert!(parsed.can_compress);
 }
 
+/// An XID that names no parameter leaves 6.3.2's default set standing.
+#[test]
+fn an_empty_group_leaves_the_default_set() {
+    assert_eq!(
+        XidParams::parse(&[0x82, 0x80, 0x00, 0x00]),
+        Ok(XidParams {
+            classes: Classes::from_bits_retain(0x0021),
+            hdlc_options: HdlcOptions::from_bits_retain(0x0002_A482),
+            i_field_length_rx: 256,
+            window_size_rx: 4,
+            ack_timer_ms: 3000,
+            retries: 10,
+            can_compress: false,
+        })
+    );
+}
+
 mod properties {
     use proptest::prelude::*;
 
