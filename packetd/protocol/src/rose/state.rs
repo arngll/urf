@@ -293,7 +293,6 @@ impl Call {
             return out;
         }
         self.state = State::DataTransfer;
-        self.zero();
         out.transmit.push(self.packet(PacketBody::CallAccepted));
         out.timers.idle = self.idle_start();
         self.kick(&mut out);
@@ -338,9 +337,7 @@ impl Call {
             State::Ready | State::AwaitingClearConfirmation => return,
             _ => {}
         }
-        self.outbox.clear();
-        self.window.restart();
-        self.goodbye = false;
+        self.clear_queues();
         self.state = State::AwaitingClearConfirmation;
         out.transmit.push(self.packet(PacketBody::ClearRequest {
             cause,
@@ -389,7 +386,6 @@ impl Call {
             State::AwaitingCallAccepted => match &packet.body {
                 PacketBody::CallAccepted => {
                     self.state = State::DataTransfer;
-                    self.zero();
                     out.timers.timer = Some(TimerChange::Stop);
                     out.timers.idle = self.idle_start();
                     out.tell(Indication::Connected);
@@ -466,8 +462,8 @@ impl Call {
             PacketBody::ResetRequest { .. } => {
                 out.transmit
                     .push(self.packet(PacketBody::ResetConfirmation));
-                self.zero();
                 self.requeue();
+                self.zero();
                 out.timers.timer = Some(TimerChange::Stop);
                 out.timers.idle = self.idle_start();
             }
@@ -557,8 +553,7 @@ impl Call {
         let mut out = Effects::default();
         match self.state {
             State::AwaitingCallAccepted | State::AwaitingResetConfirmation => {
-                self.outbox.clear();
-                self.window.restart();
+                self.clear_queues();
                 self.state = State::AwaitingClearConfirmation;
                 out.transmit.push(self.packet(PacketBody::ClearRequest {
                     cause: Cause::DteOriginated,
@@ -645,8 +640,8 @@ impl Call {
             cause: Cause::DteOriginated,
             diagnostic: 0,
         }));
-        self.zero();
         self.requeue();
+        self.zero();
         self.state = State::AwaitingResetConfirmation;
         out.timers.timer = Some(TimerChange::Start(self.params.t2));
         out.timers.idle = Some(TimerChange::Stop);
@@ -654,8 +649,8 @@ impl Call {
 
     /// The reset is confirmed either way: back to Data Transfer.
     fn reset_done(&mut self, out: &mut Effects) {
-        self.zero();
         self.requeue();
+        self.zero();
         self.state = State::DataTransfer;
         out.timers.timer = Some(TimerChange::Stop);
         out.timers.idle = self.idle_start();
@@ -669,11 +664,18 @@ impl Call {
     /// The call is over: no timers, nothing queued, the session told.
     fn end(&mut self, out: &mut Effects, why: Closed) {
         self.state = State::Ready;
-        self.outbox.clear();
-        self.window.restart();
+        self.clear_queues();
         out.timers.timer = Some(TimerChange::Stop);
         out.timers.idle = Some(TimerChange::Stop);
         out.tell(Indication::Closed(why));
+    }
+
+    /// Nothing waiting, nothing out, and so no goodbye waiting on
+    /// either (rose_clear_queues).
+    fn clear_queues(&mut self) {
+        self.outbox.clear();
+        self.window.restart();
+        self.goodbye = false;
     }
 
     fn zero(&mut self) {

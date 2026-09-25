@@ -393,6 +393,92 @@ fn a_frame_out_of_turn_is_not_taken_and_a_bad_nr_resets_the_call() {
     );
 }
 
+/// A reset sends again, from zero, what went and was not acknowledged.
+#[test]
+fn a_reset_sends_again_from_zero_what_was_not_acknowledged() {
+    let (mut a, _b) = connected();
+    let _ = a.send(Bytes::from_static(b"one"), false);
+    let _ = a.send(Bytes::from_static(b"two"), false);
+    let acked = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::Rr { nr: seq(1) },
+    });
+    assert_eq!(acked.transmit, vec![]);
+
+    let resetting = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::Rr { nr: seq(5) },
+    });
+    assert_eq!(
+        resetting.transmit,
+        vec![Packet {
+            lci: lci(1),
+            body: PacketBody::ResetRequest {
+                cause: Cause::DteOriginated,
+                diagnostic: 0
+            }
+        }]
+    );
+    assert_eq!(
+        resetting.transmit[0].encode(),
+        [0x10, 0x01, 0x1B, 0x00, 0x00]
+    );
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+
+    let again = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::ResetConfirmation,
+    });
+    assert_eq!(
+        again.transmit,
+        vec![Packet {
+            lci: lci(1),
+            body: PacketBody::Data {
+                ns: seq(0),
+                nr: seq(0),
+                q: false,
+                more: false,
+                data: Bytes::from_static(b"two")
+            }
+        }]
+    );
+    assert_eq!(
+        again.transmit[0].encode(),
+        [0x10, 0x01, 0x00, b't', b'w', b'o']
+    );
+    assert_eq!(again.timers.timer, Some(TimerChange::Stop));
+    assert_eq!(a.state(), State::DataTransfer);
+}
+
+/// Our clear, or the far end's, drops what waits and what is out.
+#[test]
+fn a_clear_either_way_drops_what_waits_and_what_is_out() {
+    let one = Params {
+        window: Window::new(1).unwrap(),
+        ..Params::default()
+    };
+    let (mut a, _b) = connected_with(one);
+    let _ = a.send(Bytes::from_static(b"one"), false);
+    let _ = a.send(Bytes::from_static(b"two"), false);
+    assert_eq!((a.window.outstanding(), a.queued()), (1, 1));
+    let _ = a.clear(Cause::DteOriginated, 0);
+    assert_eq!((a.window.outstanding(), a.queued()), (0, 0));
+
+    let (mut c, _d) = connected_with(one);
+    let _ = c.send(Bytes::from_static(b"one"), false);
+    let _ = c.send(Bytes::from_static(b"two"), false);
+    let _ = c.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::ClearRequest {
+            cause: Cause::DteOriginated,
+            diagnostic: 0,
+            facilities: Bytes::new(),
+        },
+    });
+    assert!(c.is_closed());
+    assert_eq!((c.window.outstanding(), c.queued()), (0, 0));
+}
+
 #[test]
 fn t1_and_then_t3_give_a_call_nobody_answers_up() {
     let (mut a, _) = Call::request(lci(9), facilities(), Params::default());
