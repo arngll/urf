@@ -47,6 +47,11 @@ fn relay_no_match() {
 }
 
 #[test]
+fn acknowledgment_is_crc16_x25() {
+    assert_eq!(acknowledgment(b"123456789"), 0x906E);
+}
+
+#[test]
 fn ack_generation() {
     let frame = FrameInfo {
         frame_type: FrameType::Data,
@@ -59,7 +64,7 @@ fn ack_generation() {
     let ack = generate_ack(&frame, &raw).unwrap();
     assert_eq!(ack.frame_type, FrameType::Ack);
     assert_eq!(ack.src, frame.dst);
-    assert_ne!(ack.ack_crc, 0); // CRC computed from raw bytes.
+    assert_eq!(ack.ack_crc, 0x10C9);
 }
 
 #[test]
@@ -76,7 +81,7 @@ fn ack_generation_via_relay() {
     let ack = generate_ack(&frame, &raw).unwrap();
     assert_eq!(ack.frame_type, FrameType::Ack);
     assert_eq!(ack.src, addr("VK3XX"));
-    assert_ne!(ack.ack_crc, 0);
+    assert_eq!(ack.ack_crc, 0xE697);
 }
 
 #[test]
@@ -89,19 +94,4 @@ fn no_ack_when_not_requested() {
         ..FrameInfo::EMPTY
     };
     assert!(generate_ack(&frame, &[]).is_none());
-}
-
-#[test]
-fn ack_crc_is_deterministic() {
-    let frame = FrameInfo {
-        frame_type: FrameType::Data,
-        ack_requested: true,
-        dst: addr("VK3XX"),
-        src: addr("HUXLEY"),
-        ..FrameInfo::EMPTY
-    };
-    let raw = frame.to_vec(b"determinism");
-    let ack1 = generate_ack(&frame, &raw).unwrap();
-    let ack2 = generate_ack(&frame, &raw).unwrap();
-    assert_eq!(ack1.ack_crc, ack2.ack_crc);
 }
