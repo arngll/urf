@@ -19,6 +19,9 @@ pub struct Tx {
     coding: Code,
     output_buf: Vec<Iq>,
     q_delay: Delay,
+    filter_tail: usize,
+    mode: Mode,
+    pending: bool,
 }
 
 impl Tx {
@@ -39,12 +42,29 @@ impl Tx {
             coding,
             output_buf: Vec::new(),
             q_delay: Delay::new(0.0),
+            filter_tail: rrc_taps.saturating_sub(1),
+            mode: Mode::Qpsk,
+            pending: false,
         }
     }
 
     pub fn mode(mut self, mode: Mode) -> Self {
+        self.mode = mode;
         self.q_delay = Delay::new(mode.delay(self.samples_per_symbol as f32));
         self
+    }
+
+    pub fn finish(&mut self) -> &[Iq] {
+        self.output_buf.clear();
+        if std::mem::take(&mut self.pending) {
+            let stagger = self.mode.delay(self.samples_per_symbol as f32).ceil() as usize;
+            for _ in 0..self.filter_tail + stagger {
+                let i = self.rrc_i.process(0.0);
+                let q = self.rrc_q.process(0.0);
+                self.output_buf.push(iq(i, self.q_delay.push(q)));
+            }
+        }
+        &self.output_buf
     }
 
     /// Modulate data bits into complex baseband samples.
@@ -54,6 +74,7 @@ impl Tx {
         self.output_buf.clear();
 
         let channel_bits = self.coding.encode(data_bits);
+        self.pending |= !channel_bits.is_empty();
 
         // Map pairs of bits to QPSK symbols.
         let bits_per_sym = self.constellation.bits_per_symbol() as usize;
@@ -86,6 +107,17 @@ impl Tx {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finish_is_empty_until_symbols_are_pending() {
+        let mut tx = Tx::new(16000.0, 48000.0, 0.25, 65, Code::None);
+        assert_eq!(tx.finish(), &[]);
+        assert_eq!(tx.modulate(&[false, false]).len(), 3);
+        assert_eq!(tx.finish().len(), 64);
+        assert_eq!(tx.finish(), &[]);
+        assert_eq!(tx.modulate(&[]), &[]);
+        assert_eq!(tx.finish(), &[]);
+    }
 
     #[test]
     fn modulate_produces_samples() {

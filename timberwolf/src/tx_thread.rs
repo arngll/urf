@@ -54,8 +54,25 @@ impl TxEncoder {
         match (self, framing) {
             (Self::Afsk(tx), config::Framing::Il2p) => tx.encode_symbols(bits),
             (Self::G3ruh(tx), config::Framing::Il2p) => tx.encode_symbols(bits),
-            (encoder, _) => encoder.encode(bits),
+            (encoder, _) => {
+                let mut samples = encoder.encode(bits);
+                if let Self::Psk {
+                    modulator,
+                    iq_adapter,
+                } = encoder
+                {
+                    samples.extend(Self::psk_audio(modulator.finish(), iq_adapter));
+                }
+                samples
+            }
         }
+    }
+
+    fn psk_audio(samples: &[twmodem::iq::Iq], adapter: &mut IqAdapter) -> Vec<f32> {
+        let mut real = vec![0.0; samples.len() * 2];
+        let len = adapter.from_iq(samples, &mut real);
+        real.truncate(len);
+        real
     }
 
     /// Encode bits to audio samples.
@@ -66,14 +83,7 @@ impl TxEncoder {
             TxEncoder::Psk {
                 modulator,
                 iq_adapter,
-            } => {
-                let iq_samples = modulator.modulate(bits).to_vec();
-                let max_real = iq_samples.len() * 2;
-                let mut real = vec![0.0f32; max_real];
-                let len = iq_adapter.from_iq(&iq_samples, &mut real);
-                real.truncate(len);
-                real
-            }
+            } => Self::psk_audio(modulator.modulate(bits), iq_adapter),
         }
     }
 }

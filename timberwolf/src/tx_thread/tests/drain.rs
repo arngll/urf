@@ -3,7 +3,6 @@
 use super::*;
 
 #[test]
-#[ignore]
 fn complete_psk_pulse_includes_filter_and_stagger_tail() {
     let pulse: [f32; 65] = [
         0.000576139,

@@ -25,7 +25,7 @@ fn ieee802154_request_spreads_every_byte_before_modulation() {
     let expected = build_encoders(std::slice::from_ref(&modulation), 48000.0)
         .remove(&Modulation::Oqpsk)
         .unwrap()
-        .encode(&chips);
+        .encode_frame(&chips, config::Framing::Ieee802154);
     let (output, mut input) = loopback_pair(4096);
     let (requests, receiver) = std::sync::mpsc::channel();
     let (reply, mut response) = tokio::sync::oneshot::channel();
@@ -55,6 +55,6 @@ fn ieee802154_request_spreads_every_byte_before_modulation() {
     let mut actual = vec![0.0; 4096];
     let received = input.read(&mut actual);
     actual.truncate(received);
-    assert_eq!(actual.len(), 3264);
+    assert_eq!(actual.len(), 3396);
     assert_eq!(actual, expected);
 }

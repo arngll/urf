@@ -252,6 +252,27 @@ in Labrador LDPC 1.2.1's encoder tests. Receiver regressions assert literal
 HDLC frame bytes across blocks and single-IQ-sample chunks for QPSK and
 O-QPSK. The longer-chunk tests cover 1600 and 16000 symbols/s.
 
+### Transmission boundaries
+
+PSK modulation accepts streaming bit slices. It retains the RRC filter and
+O-QPSK stagger state between calls, and its output length remains the number
+of symbols times samples per symbol. Ending a packet is a separate operation.
+
+At a packet boundary, `Tx::finish` emits the pending zero-input filter
+response before the daemon completes audio output and releases PTT. It
+processes `tap_count - 1 + ceil(stagger_samples)` input samples, enough to
+empty both the pulse-shaping filter and Q delay. It emits nothing before
+the first symbol or after a completed drain until new symbols arrive.
+The drain introduces no protocol bits, extra flags or receiver-only padding.
+
+The previous packet path stopped after the last symbol's input samples.
+That truncated the physical pulse response; a later transmission could expose
+the pending samples, making only the final frame disappear in a clean run.
+A literal 65-tap impulse response now checks the complete waveform and
+repeated bursts. Configured finite-packet tests check QPSK/O-QPSK with
+uncoded and Viterbi HDLC/FX.25/IL2P, plus O-QPSK DSSS, using default lead
+and tail settings with no subsequent transmission.
+
 ### Quadrant ambiguity
 
 A QPSK Costas loop can lock at any of four quarter-turn phases.

@@ -121,7 +121,6 @@ fn psk(oqpsk: bool, fec: config::FecType) -> ModulationConfig {
 }
 
 #[test]
-#[ignore]
 fn finite_psk_packets_recover_without_another_transmission() {
     for oqpsk in [false, true] {
         for fec in [config::FecType::None, config::FecType::ViterbiK7] {
@@ -137,7 +136,6 @@ fn finite_psk_packets_recover_without_another_transmission() {
 }
 
 #[test]
-#[ignore]
 fn finite_dsss_packet_recovers_without_another_transmission() {
     recovers(
         psk(true, config::FecType::None),
