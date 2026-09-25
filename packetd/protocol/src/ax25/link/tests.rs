@@ -421,11 +421,12 @@ fn the_first_frame_on_a_port_with_a_frame_lifetime_starts_its_timer() {
 }
 
 #[test]
-fn a_new_frame_waits_while_those_acknowledged_within_a_lifetime_would_wrap_the_window() {
-    // Mod 8, window 4.  Seven acknowledged within a lifetime and
-    // one more new frame make eight: a stale RR from the first of
-    // them could then fall inside the window, so the frame waits
-    // until two epochs have forgotten them.
+fn a_new_frame_waits_while_those_acknowledged_within_a_lifetime_and_the_window_would_wrap() {
+    // Mod 8, window 4.  Four acknowledged within a lifetime and the
+    // four the peer may keep ahead of V(R) make eight: the peer could
+    // then keep a stale copy of one of the four as the new frame
+    // (ukza-831.50), and a stale RR could fall inside the window, so
+    // the frame waits until two epochs have forgotten them.
     let lifetime = Duration::from_millis(200);
     let mut ctx = test_ctx().with_frame_lifetime(lifetime);
     let mut link = connected_link(&mut ctx);
@@ -434,18 +435,12 @@ fn a_new_frame_waits_while_those_acknowledged_within_a_lifetime_would_wrap_the_w
         assert!(!refused(&effects));
         link = next;
     }
-    let (mut link, _effects) = link.handle(&mut ctx, Event::FrameReceived(rr(4)));
-    for _ in 0..3 {
-        let (next, effects) = send(link, &mut ctx);
-        assert!(!refused(&effects));
-        link = next;
-    }
-    let (link, _effects) = link.handle(&mut ctx, Event::FrameReceived(rr(7)));
+    let (link, _effects) = link.handle(&mut ctx, Event::FrameReceived(rr(4)));
 
     let (link, effects) = send(link, &mut ctx);
     assert!(
         refused(&effects),
-        "0 outstanding + 1 + 7 acknowledged is the modulus"
+        "0 outstanding + a window of 4 + 4 acknowledged is the modulus"
     );
 
     let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
@@ -453,7 +448,7 @@ fn a_new_frame_waits_while_those_acknowledged_within_a_lifetime_would_wrap_the_w
     let (link, effects) = send(link, &mut ctx);
     assert!(
         refused(&effects),
-        "one epoch on, the seven are still counted"
+        "one epoch on, the four are still counted"
     );
 
     let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);

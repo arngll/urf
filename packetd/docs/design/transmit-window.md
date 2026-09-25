@@ -135,8 +135,9 @@ Same TLA+ invariants, now checked on TransmitWindow:
 
 And over a channel that duplicates, reorders and holds copies up to a
 lifetime, `ax25_frame_lifetime.tla` checks `DeliveredInOrder` with the
-guard: the frames outstanding, a new one and those acknowledged
-within a lifetime stay below the modulus
+guard: the frames outstanding, the window and those acknowledged
+within a lifetime stay below the modulus, over a receiver that keeps
+frames ahead of V(R)
 ([architecture](ax25-netrom-architecture.md), "Stale copies and the
 frame lifetime").
 

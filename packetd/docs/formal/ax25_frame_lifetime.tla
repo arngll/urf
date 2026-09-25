@@ -9,13 +9,16 @@
 \* frames the receiver never had, the sender moves on, and the next
 \* frame it sends has the number the receiver is waiting for.  The
 \* receiver takes it, and the frames between are lost without either
-\* end knowing.  A stale I-frame does the same at the receiver.
+\* end knowing.  A stale I-frame does the same at the receiver, which
+\* keeps a frame up to k - 1 ahead of V(R) until the gap before it
+\* fills: a copy of an earlier use of a number it would keep is kept,
+\* and handed up in a later frame's place (ukza-831.50).
 \*
 \* The guard: a new frame is sent only while the frames outstanding,
-\* the new one, and the frames acknowledged within one lifetime come
-\* to less than the modulus.  A stale N(R) is then never inside the
-\* window, and no N(S) is used again while a copy of its last use may
-\* be in flight.  The sender counts acknowledgments in two epochs of a
+\* the window, and the frames acknowledged within one lifetime come to
+\* less than the modulus.  A stale N(R) is then never inside the
+\* window, and no number the receiver could keep has a copy of an
+\* earlier use in flight.  The sender counts acknowledgments in two epochs of a
 \* lifetime each, turned by a timer that starts with a new frame and
 \* runs while anything is outstanding or counted, so an
 \* acknowledgment is forgotten no sooner than a lifetime after it was
@@ -58,11 +61,12 @@ VARIABLES
     epoch,          \* acknowledgments taken this epoch and the one before
     epochLeft,      \* ticks until the epoch turns; 0 when not running
     vr,             \* receiver: V(R)
+    held,           \* receiver: [seq -> data id] kept ahead of V(R); 0 is none
     delivered,      \* receiver: data ids handed up, in order
     channel,        \* bag: [kind, seq, data, age] -> copies
     ticks, sends
 
-vars == <<va, vs, buffer, nextData, epoch, epochLeft, vr, delivered,
+vars == <<va, vs, buffer, nextData, epoch, epochLeft, vr, held, delivered,
           channel, ticks, sends>>
 
 Outstanding == ModSub(vs, va)
@@ -89,6 +93,7 @@ Init ==
     /\ epoch = <<0, 0>>
     /\ epochLeft = 0
     /\ vr = 0
+    /\ held = [s \in 0..(Modulus - 1) |-> 0]
     /\ delivered = <<>>
     /\ channel = [m \in {} |-> 0]
     /\ ticks = 0 /\ sends = 0
@@ -98,14 +103,14 @@ SendNew ==
     /\ nextData <= MaxData
     /\ sends < MaxSends
     /\ Outstanding < Window
-    /\ Guard => Outstanding + 1 + Recent < Modulus
+    /\ Guard => Outstanding + Window + Recent < Modulus
     /\ buffer' = [buffer EXCEPT ![vs] = nextData]
     /\ channel' = Put(channel, Copy("I", vs, nextData))
     /\ vs' = (vs + 1) % Modulus
     /\ nextData' = nextData + 1
     /\ sends' = sends + 1
     /\ epochLeft' = IF Guard /\ epochLeft = 0 THEN Lifetime ELSE epochLeft
-    /\ UNCHANGED <<va, epoch, vr, delivered, ticks>>
+    /\ UNCHANGED <<va, epoch, vr, held, delivered, ticks>>
 
 \* T1, REJ or SREJ: an outstanding frame goes again.
 Retransmit ==
@@ -115,16 +120,28 @@ Retransmit ==
          LET s == (va + d) % Modulus IN
          channel' = Put(channel, Copy("I", s, buffer[s]))
     /\ sends' = sends + 1
-    /\ UNCHANGED <<va, vs, buffer, nextData, epoch, epochLeft, vr, delivered, ticks>>
+    /\ UNCHANGED <<va, vs, buffer, nextData, epoch, epochLeft, vr, held, delivered, ticks>>
 
-\* The receiver takes an I-frame: in sequence it is handed up; either
-\* way the receiver says where it is.
+\* How many frames from V(R) the receiver holds with no gap between.
+Run(kept) ==
+    CHOOSE k \in 0..Window :
+      /\ \A j \in 0..(k - 1) : kept[(vr + j) % Modulus] # 0
+      /\ (k = Window \/ kept[(vr + k) % Modulus] = 0)
+
+\* The receiver takes an I-frame: one up to k - 1 ahead of V(R) is kept
+\* until the gap before it fills, and the run from V(R) is handed up;
+\* either way the receiver says where it is.
 ReceiveI ==
     \E m \in DOMAIN channel :
       /\ m.kind = "I"
-      /\ LET inSeq == m.seq = vr
-             vr2 == IF inSeq THEN (vr + 1) % Modulus ELSE vr
-         IN /\ delivered' = IF inSeq THEN Append(delivered, m.data) ELSE delivered
+      /\ LET kept == IF ModSub(m.seq, vr) < Window /\ held[m.seq] = 0
+                       THEN [held EXCEPT ![m.seq] = m.data]
+                       ELSE held
+             run == Run(kept)
+             vr2 == (vr + run) % Modulus
+         IN /\ delivered' = delivered \o [i \in 1..run |-> kept[(vr + i - 1) % Modulus]]
+            /\ held' = [s \in 0..(Modulus - 1) |->
+                           IF ModSub(s, vr) < run THEN 0 ELSE kept[s]]
             /\ vr' = vr2
             /\ channel' = Put(Take(channel, m), Copy("RR", vr2, 0))
       /\ UNCHANGED <<va, vs, buffer, nextData, epoch, epochLeft, ticks, sends>>
@@ -138,14 +155,14 @@ ReceiveRR ==
            THEN /\ va' = m.seq
                 /\ epoch' = [epoch EXCEPT ![1] = @ + ModSub(m.seq, va)]
            ELSE UNCHANGED <<va, epoch>>
-      /\ UNCHANGED <<vs, buffer, nextData, epochLeft, vr, delivered, ticks, sends>>
+      /\ UNCHANGED <<vs, buffer, nextData, epochLeft, vr, held, delivered, ticks, sends>>
 
 \* The channel copies something in it.
 Duplicate ==
     \E m \in DOMAIN channel :
       /\ channel[m] < MaxCopies
       /\ channel' = Put(channel, m)
-      /\ UNCHANGED <<va, vs, buffer, nextData, epoch, epochLeft, vr, delivered, ticks, sends>>
+      /\ UNCHANGED <<va, vs, buffer, nextData, epoch, epochLeft, vr, held, delivered, ticks, sends>>
 
 Older(m) == [m EXCEPT !.age = m.age + 1]
 
@@ -163,7 +180,7 @@ Tick ==
               /\ epochLeft' = IF epoch[1] > 0 \/ Outstanding > 0 THEN Lifetime ELSE 0
          ELSE /\ epochLeft' = IF epochLeft > 0 THEN epochLeft - 1 ELSE 0
               /\ UNCHANGED epoch
-    /\ UNCHANGED <<va, vs, buffer, nextData, vr, delivered, sends>>
+    /\ UNCHANGED <<va, vs, buffer, nextData, vr, held, delivered, sends>>
 
 Next == SendNew \/ Retransmit \/ ReceiveI \/ ReceiveRR \/ Duplicate \/ Tick
 
@@ -174,6 +191,7 @@ DeliveredInOrder == \A i \in 1..Len(delivered) : delivered[i] = i
 
 TypeOK ==
     /\ va \in 0..(Modulus - 1) /\ vs \in 0..(Modulus - 1) /\ vr \in 0..(Modulus - 1)
+    /\ held \in [0..(Modulus - 1) -> 0..MaxData]
     /\ Outstanding <= Window
 
 ====

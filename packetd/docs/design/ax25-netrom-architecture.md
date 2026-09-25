@@ -2475,23 +2475,30 @@ one, so the fix bounds age instead, as TCP does with its maximum
 segment lifetime.  A port whose medium may hold a copy of a frame for
 a while declares how long (`frame-lifetime`, milliseconds): an AXIP
 path, or a ring of digipeaters, rather than a radio.  A link on such a
-port sends a new frame only while the frames outstanding, the new one,
+port sends a new frame only while the frames outstanding, the window,
 and the frames acknowledged within one lifetime come to less than the
-modulus.  Then no stale N(R) lies inside the window, and no N(S) is
-used again while a copy of its last use may still be in flight, which
-protects the peer's receiver as well.  `TransmitWindow` counts the
+modulus.  Then no stale N(R) lies inside the window, and no number the
+peer's receiver could keep has a copy of an earlier use in flight: the
+receiver keeps a frame up to k - 1 ahead of V(R) until the gap before
+it fills, so the window counts, not only the frame being sent.
+Counting only the new frame let the simulation find a stale copy kept
+ahead and handed up in a later frame's place (ukza-831.50).  `TransmitWindow` counts the
 acknowledgments in two epochs of a lifetime each, turned by a lifetime
 timer (`TimerId::Lifetime`) that starts with a new frame and runs while
 anything is outstanding or counted, so each is forgotten no sooner
 than a lifetime after it was taken; a window it holds shut opens when
 the timer turns, and the link thread offers its held data again then.
-The cost is throughput: at modulo 8 at most seven frames a lifetime
-once the window has cycled, so the lifetime should be the medium's and
-no longer.  A port that declares none runs as before.
+The cost is throughput: at modulo 8 with a window of four, at most
+three frames a lifetime once the window has cycled, so the lifetime
+should be the medium's and no longer, and modulo 128 is the better
+answer where both ends have it.  A port that declares none runs as before.
 `docs/formal/ax25_frame_lifetime.tla` models the channel: without the
 guard TLC finds the loss, and it showed the bound must be strictly
-less than the modulus.  What a link reset does to copies from before
-it is not covered: the counts start again with the windows.
+less than the modulus.  A copy of the SABM(E) that
+brought a link up is answered again and does not start it over, for
+two turns of the lifetime timer (ukza-831.49).  What a later reset
+does to copies from before it is not covered: the counts start again
+with the windows.
 
 #### Session consumption
 

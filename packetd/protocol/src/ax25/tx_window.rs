@@ -265,15 +265,17 @@ impl TransmitWindow {
 
     /// True if the send window will take no new frame: k frames are
     /// outstanding, or, guarding a frame lifetime, the frames
-    /// outstanding, a new one and those acknowledged within a lifetime
+    /// outstanding, the window and those acknowledged within a lifetime
     /// would reach the modulus.  Past that, a copy of an acknowledgment
-    /// from the last cycle could fall inside [V(A), V(S)], and a copy of
-    /// an I-frame could be taken for the new frame with its number.
+    /// from the last cycle could fall inside [V(A), V(S)], and the peer,
+    /// which keeps a frame up to k - 1 ahead of V(R), could keep a copy
+    /// of an earlier use of a number for the frame now sent with it
+    /// (ukza-831.50).
     pub(crate) fn is_full(&self) -> bool {
         let outstanding = usize::from(self.outstanding());
         self.unacked.is_full()
             || self.recent.is_some_and(|recent| {
-                outstanding + 1 + recent.acknowledged()
+                outstanding + usize::from(self.unacked.at_once().get()) + recent.acknowledged()
                     >= usize::from(self.unacked.va().modulus().value())
             })
     }
