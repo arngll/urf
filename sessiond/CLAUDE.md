@@ -212,7 +212,8 @@ detailed usage references.
 * Serena MCP: symbol navigation, find-references, rename-symbol.
 * `tools/` build scripts (all emit JSON, exit 0 = clean, 2 = blocked):
   - `check.sh`: quick compile check
-  - `lint.sh`: fmt + clippy --fix + clippy
+  - `lint.sh`: fmt + clippy --fix + clippy; `--check` fixes nothing and
+    only reports (verify-build runs it that way)
   - `test.sh`: build + test (`-p crate` to scope)
   - `verify-build.sh`: full validation.  Its `not_run` names the
     binaries whose tests it did not run, and how many — a clean

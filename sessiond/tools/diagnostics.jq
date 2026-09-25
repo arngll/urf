@@ -16,3 +16,12 @@ def unused_dependencies:
 
 def machete_record:
   {reason: "machete", status: $status, output: $output};
+
+def unformatted_files:
+  [.[] | select(.reason == "rustfmt" and .status != 0)
+      | .root as $root | .output | split("\n")[] | select(length > 0)
+      | {level: "error", code: "rustfmt", message: "not formatted as rustfmt formats it",
+         file: ltrimstr($root)}];
+
+def rustfmt_record:
+  {reason: "rustfmt", status: $status, output: $output, root: $root};

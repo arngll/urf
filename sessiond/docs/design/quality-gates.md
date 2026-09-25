@@ -78,6 +78,23 @@ failed 2, both failures listed and nextest status 100. It also requires a
 blocked report with nextest's status for a filter that matches nothing (4), a
 config nextest rejects (96, with the reason as the last line of its standard
 error) and a nextest killed after one test passed (137, passed 1).
+`tools/test.sh` lists under `not_run` each test binary with tests it
+ignored, and how many; `tools/test-test.sh` requires the fixture's one
+ignored test there.
+`tools/verify-build.sh` runs `tools/lint.sh --check` and
+`tools/test.sh --workspace` rather than repeating their steps, reports their
+output under `lint` and `tests`, and runs `tools/test-test.sh` as a blocking
+section.
+
+## Lint runs
+
+`tools/lint.sh` formats the workspace and applies clippy's fixes before it
+reports what is left. `tools/lint.sh --check` changes nothing: it reports each
+file rustfmt would change as a `rustfmt` diagnostic, and every clippy warning
+instead of fixing it, so the gate never edits the tree it measures.
+`tools/lint-test.sh` runs the check on a fixture crate with one unformatted
+file holding a needless `return`, and requires the file unchanged, a blocked
+report and exactly the `clippy::needless_return` and `rustfmt` diagnostics.
 `tools/verify-build.sh` runs it as a blocking section.
 
 ## Installed tools
