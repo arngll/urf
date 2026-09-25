@@ -1,0 +1,92 @@
+# Deterministic simulation
+
+## Problem
+
+The model tests (ukza-831.4) check the protocol crate's machines in
+pairs over a faulty channel, and the integration tests run whole
+daemons end to end.  Neither checks the daemon's own layer — the link
+thread's session attachment, held queue, flow control and reaping, the
+switch's routing and link table, the NET/ROM router and ROSE — under
+channel faults, reproducibly.  The integration tests' channel (the
+`ether` modem) draws its faults from a seed, but the daemons run on OS
+threads and the wall clock: the same seed does not give the same run,
+and a run takes seconds, so hundreds of seeds are out of reach.
+
+The simulation gate (ukza-831.11) asks for 500 seeds, each run the same
+way every time, over loss, corruption, delay, reordering and link
+resets, with AX.25, NET/ROM and ROSE circuits served to sessions: every
+byte a session writes arrives in order exactly once, or the circuit is
+reset and both sessions are told; and nothing is left running at
+quiescence.
+
+## Options
+
+1. **A deterministic runtime** (madsim, turmoil).  These replace tokio's
+   scheduler and clock.  ukza's protocol state lives on OS threads that
+   block in `crossbeam_channel::select!`, which no such runtime
+   controls; adopting one means moving every thread onto tokio first.
+   Rejected: a rewrite of the concurrency model to test it.
+2. **Seeded ether and real daemons, many times.**  What the integration
+   tests do.  Real time and scheduling make a seed's run vary, and 500
+   runs take hours.  Kept for what it is, interop, not as this gate.
+3. **Step-driven components.**  Each thread that owns protocol state
+   does its work in a step that is told the time and never blocks; its
+   run loop is a wait, the wall clock read once, and the step.  The
+   simulation drives two stations' components on one thread, with a
+   virtual clock and a seeded channel between their ports.  Chosen.
+
+## Decision
+
+Time is an argument.  A component's step takes `now: Instant`; nothing
+inside it reads the clock.  The run loop is the imperative shell: it
+waits (blocking `select!` with the step's next deadline as timeout),
+reads `Instant::now()` once, and steps.  The simulation is another
+shell: it hands each step the virtual time, and advances the clock to
+the earliest deadline when nothing is ready.  This is how the protocol
+crate already works (its machines take `now`), and the link thread's
+`_at` methods are most of the way there.
+
+Where a component starts a thread for another — the switch spawning a
+link thread per link — the spawn is injected: the daemon passes a
+function that starts an OS thread running the component's run loop;
+the simulation passes one that keeps the component to step itself.
+
+The one source of randomness in the daemon, the ARNGLL nonce, is
+drawn through the same injection the simulation seeds.
+
+## Target architecture
+
+- `LinkThread::step(woke, now)`: what one wake does, from `on_woke`
+  through `disconnect_if_sent`, at `now`; `LinkThread::poll()` is the
+  non-blocking form of `wait`.  `run` is `wait` + `Instant::now()` +
+  `step`.
+- The switch takes the link spawner; its own clock reads move into the
+  steps that call them.
+- The router and ROSE get the same shape: `step(woke, now)`, `run`
+  around it.
+- `src/sim/` (test only): a station is a switch, its ports as channels,
+  and the components the switch started; the channel between two
+  stations' ports takes a seed and draws each frame's fate from it
+  (lost, corrupted, duplicated, delayed by up to a bound, which
+  reorders), and at seeded moments resets a port as a modem coming back
+  does.  Sessions attach through `session::attach`, as the link-thread
+  tests do.
+- `tools/sim.sh`: runs the seeds, 500 by default, and blocks naming the
+  first failing seed; a seed run twice gives the same trace, which the
+  gate checks on a sample.
+
+## Properties per seed
+
+- Every piece a session writes reaches the far session in order,
+  exactly once; or the circuit was reset or closed, and both sessions
+  were told.
+- At quiescence, every component the switch started has finished and
+  the link table is empty: nothing is left running.
+
+## Phases
+
+1. AX.25: link threads and the switch, sessions on both ends.
+2. NET/ROM: the router's circuits over those links.
+3. ROSE: calls over those links.
+
+Each phase lands with its seeds in `tools/sim.sh`.
