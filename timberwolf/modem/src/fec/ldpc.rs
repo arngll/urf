@@ -11,6 +11,8 @@
 
 pub use labrador_ldpc::LDPCCode;
 
+pub mod stream;
+
 /// Encode data bytes using the given LDPC code.
 ///
 /// Returns the full codeword (systematic data + parity) as bytes.

@@ -20,7 +20,7 @@ fn bits() -> Vec<bool> {
 }
 
 fn independent_signal() -> Vec<Iq> {
-    let mut tx = Tx::new(1600.0, 48000.0, 0.25, 65, false);
+    let mut tx = Tx::new(1600.0, 48000.0, 0.25, 65, twmodem::psk::coding::Code::None);
     let aligned = tx.modulate(&bits());
     aligned
         .iter()
@@ -59,7 +59,8 @@ fn staggered_receive_survives_single_sample_chunks() {
 
 #[test]
 fn offset_transmitter_and_receiver_recover_the_exact_frame() {
-    let mut tx = Tx::new(1600.0, 48000.0, 0.25, 65, false).mode(Mode::Oqpsk);
+    let mut tx =
+        Tx::new(1600.0, 48000.0, 0.25, 65, twmodem::psk::coding::Code::None).mode(Mode::Oqpsk);
     let signal = tx.modulate(&bits());
     assert_eq!(signal, independent_signal());
     assert_eq!(receive(signal, 1), vec![FRAME.to_vec()]);

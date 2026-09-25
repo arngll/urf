@@ -4,8 +4,8 @@
 //! constellation mapping, and RRC pulse shaping to produce
 //! complex baseband I/Q samples ready for the audio adapter.
 
+use super::coding::Code;
 use super::constellation::Constellation;
-use super::viterbi::ConvEncoder;
 use super::{Mode, delay::Delay};
 use crate::g3ruh::rrc_filter::RrcFilter;
 use crate::iq::{Iq, iq};
@@ -16,22 +16,19 @@ pub struct Tx {
     rrc_i: RrcFilter,
     rrc_q: RrcFilter,
     samples_per_symbol: usize,
-    fec: Option<ConvEncoder>,
+    coding: Code,
     output_buf: Vec<Iq>,
     q_delay: Delay,
 }
 
 impl Tx {
     /// Create a QPSK transmitter.
-    ///
-    /// If `use_fec` is true, applies rate-1/2 K=7 convolutional encoding
-    /// before constellation mapping.
     pub fn new(
         symbol_rate: f32,
         sample_rate: f32,
         rrc_alpha: f32,
         rrc_taps: usize,
-        use_fec: bool,
+        coding: Code,
     ) -> Self {
         let sps = (sample_rate / symbol_rate).round() as usize;
         Self {
@@ -39,11 +36,7 @@ impl Tx {
             rrc_i: RrcFilter::new(rrc_alpha, symbol_rate, sample_rate, rrc_taps),
             rrc_q: RrcFilter::new(rrc_alpha, symbol_rate, sample_rate, rrc_taps),
             samples_per_symbol: sps,
-            fec: if use_fec {
-                Some(ConvEncoder::new())
-            } else {
-                None
-            },
+            coding,
             output_buf: Vec::new(),
             q_delay: Delay::new(0.0),
         }
@@ -60,27 +53,7 @@ impl Tx {
     pub fn modulate(&mut self, data_bits: &[bool]) -> &[Iq] {
         self.output_buf.clear();
 
-        // Optional FEC encoding (rate 1/2).
-        // A fresh encoder is used each call so that shift-register state
-        // from a previous frame does not leak into the next one.
-        let channel_bits: Vec<bool> = if self.fec.is_some() {
-            let mut enc = ConvEncoder::new();
-            let mut encoded = Vec::with_capacity(data_bits.len() * 2 + 12);
-            for &bit in data_bits {
-                let (g1, g2) = enc.encode_bit(bit);
-                encoded.push(g1);
-                encoded.push(g2);
-            }
-            // Flush with tail bits.
-            for _ in 0..6 {
-                let (g1, g2) = enc.encode_bit(false);
-                encoded.push(g1);
-                encoded.push(g2);
-            }
-            encoded
-        } else {
-            data_bits.to_vec()
-        };
+        let channel_bits = self.coding.encode(data_bits);
 
         // Map pairs of bits to QPSK symbols.
         let bits_per_sym = self.constellation.bits_per_symbol() as usize;
@@ -116,7 +89,7 @@ mod tests {
 
     #[test]
     fn modulate_produces_samples() {
-        let mut tx = Tx::new(1600.0, 48000.0, 0.25, 65, false);
+        let mut tx = Tx::new(1600.0, 48000.0, 0.25, 65, crate::psk::coding::Code::None);
         let bits: Vec<bool> = (0..32).map(|i| i % 3 == 0).collect();
         let samples = tx.modulate(&bits);
         // 32 bits / 2 bits per QPSK symbol = 16 symbols.
@@ -128,10 +101,16 @@ mod tests {
     fn modulate_with_fec_produces_more_samples() {
         let bits: Vec<bool> = (0..32).map(|i| i % 3 == 0).collect();
 
-        let mut tx_no_fec = Tx::new(1600.0, 48000.0, 0.25, 65, false);
+        let mut tx_no_fec = Tx::new(1600.0, 48000.0, 0.25, 65, crate::psk::coding::Code::None);
         let no_fec_len = tx_no_fec.modulate(&bits).len();
 
-        let mut tx_fec = Tx::new(1600.0, 48000.0, 0.25, 65, true);
+        let mut tx_fec = Tx::new(
+            1600.0,
+            48000.0,
+            0.25,
+            65,
+            crate::psk::coding::Code::ViterbiK7,
+        );
         let fec_len = tx_fec.modulate(&bits).len();
 
         // Rate 1/2 FEC doubles the channel bits + tail bits.
@@ -145,7 +124,7 @@ mod tests {
 
     #[test]
     fn output_has_energy() {
-        let mut tx = Tx::new(1600.0, 48000.0, 0.25, 65, false);
+        let mut tx = Tx::new(1600.0, 48000.0, 0.25, 65, crate::psk::coding::Code::None);
         let bits: Vec<bool> = (0..64).map(|i| i % 2 == 0).collect();
         let samples = tx.modulate(&bits);
 

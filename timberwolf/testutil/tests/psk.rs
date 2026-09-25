@@ -17,7 +17,7 @@ fn signal(phase: f32, frequency: f32, delay: usize) -> Vec<Iq> {
         .iter()
         .flat_map(|b| (0..8).rev().map(move |n| b & (1 << n) != 0))
         .collect();
-    let mut tx = Tx::new(1600.0, 48000.0, 0.25, 65, false);
+    let mut tx = Tx::new(1600.0, 48000.0, 0.25, 65, twmodem::psk::coding::Code::None);
     std::iter::repeat_n(Iq::default(), delay)
         .chain(
             tx.modulate(&bits)

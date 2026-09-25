@@ -9,6 +9,7 @@
 
 mod delay;
 
+pub mod coding;
 pub mod constellation;
 pub mod costas;
 pub mod dsss;
@@ -319,7 +320,13 @@ mod tests {
 
         // TX: modulate known data.
         let data: Vec<bool> = (0..128).map(|i| (i * 7 + 3) % 5 < 2).collect();
-        let mut modulator = tx::Tx::new(sym_rate, samp_rate, alpha, taps, false);
+        let mut modulator = tx::Tx::new(
+            sym_rate,
+            samp_rate,
+            alpha,
+            taps,
+            crate::psk::coding::Code::None,
+        );
         let signal = modulator.modulate(&data).to_vec();
 
         // Add preamble settling time (zeros before signal).
@@ -365,7 +372,13 @@ mod tests {
 
         // TX: modulate with FEC.
         let data: Vec<bool> = (0..64).map(|i| (i * 11 + 5) % 7 < 3).collect();
-        let mut modulator = tx::Tx::new(sym_rate, samp_rate, alpha, taps, true);
+        let mut modulator = tx::Tx::new(
+            sym_rate,
+            samp_rate,
+            alpha,
+            taps,
+            crate::psk::coding::Code::ViterbiK7,
+        );
         let signal = modulator.modulate(&data).to_vec();
 
         let preamble = vec![Iq::default(); 2000];

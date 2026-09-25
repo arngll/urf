@@ -19,7 +19,8 @@ fn signal(chip_offset: usize, sample_offset: usize) -> Vec<f32> {
         )
         .chain(std::iter::repeat_n(false, 128))
         .collect();
-    let mut tx = Tx::new(16000.0, 48000.0, 0.25, 65, false).mode(Mode::Oqpsk);
+    let mut tx =
+        Tx::new(16000.0, 48000.0, 0.25, 65, twmodem::psk::coding::Code::None).mode(Mode::Oqpsk);
     std::iter::repeat_n(0.0, 2 * sample_offset)
         .chain(tx.modulate(&chips).iter().flat_map(|iq| [iq.re, iq.im]))
         .collect()

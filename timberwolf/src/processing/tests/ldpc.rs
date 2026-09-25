@@ -20,12 +20,12 @@ fn signal(mode: Mode, rate: f32) -> Vec<f32> {
         wire.extend(marker);
         wire.extend(ldpc::encode(LDPCCode::TC512, &block));
     }
-    wire.extend(marker);
+    wire.extend([0; 8]);
     let bits: Vec<bool> = wire
         .iter()
         .flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0))
         .collect();
-    let mut tx = Tx::new(rate, 48000.0, 0.25, 65, false).mode(mode);
+    let mut tx = Tx::new(rate, 48000.0, 0.25, 65, twmodem::psk::coding::Code::None).mode(mode);
     tx.modulate(&bits)
         .iter()
         .flat_map(|iq| [iq.re, iq.im])
@@ -68,7 +68,6 @@ fn receive(mode: Mode, rate: f32, chunk: usize) -> Vec<Vec<u8>> {
 }
 
 #[test]
-#[ignore]
 fn configured_ldpc_recovers_the_exact_frame_across_blocks() {
     for mode in [Mode::Qpsk, Mode::Oqpsk] {
         for rate in [1600.0, 16000.0] {
@@ -82,7 +81,6 @@ fn configured_ldpc_recovers_the_exact_frame_across_blocks() {
 }
 
 #[test]
-#[ignore]
 fn configured_ldpc_recovers_with_single_iq_sample_chunks() {
     for mode in [Mode::Qpsk, Mode::Oqpsk] {
         assert_eq!(

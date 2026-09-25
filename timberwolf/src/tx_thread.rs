@@ -91,13 +91,18 @@ fn build_encoders(
                 );
             }
             ModulationConfig::Qpsk(psk) | ModulationConfig::Oqpsk(psk) => {
-                let use_fec = matches!(psk.fec, config::FecType::ViterbiK7);
-                let modulator = Tx::new(psk.symbol_rate, sample_rate, psk.rrc_alpha, 65, use_fec)
-                    .mode(if matches!(m, ModulationConfig::Oqpsk(_)) {
-                        twmodem::psk::Mode::Oqpsk
-                    } else {
-                        twmodem::psk::Mode::Qpsk
-                    });
+                let modulator = Tx::new(
+                    psk.symbol_rate,
+                    sample_rate,
+                    psk.rrc_alpha,
+                    65,
+                    psk.fec.into(),
+                )
+                .mode(if matches!(m, ModulationConfig::Oqpsk(_)) {
+                    twmodem::psk::Mode::Oqpsk
+                } else {
+                    twmodem::psk::Mode::Qpsk
+                });
                 let iq_mode = match &psk.baseband {
                     config::BasebandMode::Direct => IqMode::Direct,
                     config::BasebandMode::Carrier { carrier_hz } => IqMode::Carrier {

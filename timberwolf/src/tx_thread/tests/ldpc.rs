@@ -33,14 +33,13 @@ fn expected(data: &[u8], parity: &[u8], oqpsk: bool, rate: f32) -> Vec<f32> {
         .iter()
         .chain(data)
         .chain(parity)
-        .chain(&marker)
+        .chain(&[0; 8])
         .copied()
         .collect();
     encoder(config::FecType::None, oqpsk, rate).encode(&bits(&wire))
 }
 
 #[test]
-#[ignore]
 fn configured_ldpc_transmits_the_exact_upstream_codeword() {
     let data: Vec<u8> = (0..32).collect();
     let parity = [
@@ -58,7 +57,6 @@ fn configured_ldpc_transmits_the_exact_upstream_codeword() {
 }
 
 #[test]
-#[ignore]
 fn configured_ldpc_pads_a_partial_information_block() {
     let actual = encoder(config::FecType::LdpcTc512, false, 16000.0).encode(&[false; 17]);
     assert_eq!(actual.len(), 1920);

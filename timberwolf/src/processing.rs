@@ -71,7 +71,6 @@ use twmodem::nrzi::NrziDecoder;
 use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec, afsk_diversity_specs};
 use twmodem::psk::OqpskDemodBuilder;
 use twmodem::psk::dsss;
-use twmodem::psk::viterbi::ViterbiDecoder;
 
 use twl2::DecodedFrame;
 
@@ -487,14 +486,7 @@ fn run_psk(
     let mut dsss_receiver = dsss::receiver::Receiver::default();
     let mut ieee_buf = [0u8; 256];
 
-    let mut fec_decoder: Option<ViterbiDecoder> = match psk_config.fec {
-        config::FecType::ViterbiK7 => Some(ViterbiDecoder::new()),
-        config::FecType::None => None,
-        config::FecType::LdpcTc512 => {
-            tracing::warn!(channel = %channel_id, "LDPC FEC configured but not yet supported for streaming — running without FEC");
-            None
-        }
-    };
+    let mut fec_decoder = twmodem::psk::coding::Code::from(psk_config.fec).decoder();
 
     loop {
         if shutdown.load(Ordering::Relaxed) {
@@ -518,29 +510,7 @@ fn run_psk(
 
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
-        let decoded_bits: Vec<bool> = match fec_decoder {
-            Some(ref mut viterbi) => {
-                let llr_pairs: Vec<(f32, f32)> = soft_symbols
-                    .iter()
-                    .filter(|s| s.num_bits == 2)
-                    .map(|s| (s.llr[0], s.llr[1]))
-                    .collect();
-                if llr_pairs.is_empty() {
-                    Vec::new()
-                } else {
-                    viterbi.decode(&llr_pairs)
-                }
-            }
-            None => {
-                let mut bits = Vec::new();
-                for sym in soft_symbols {
-                    for b in 0..sym.num_bits {
-                        bits.push((sym.bits >> (sym.num_bits - 1 - b)) & 1 != 0);
-                    }
-                }
-                bits
-            }
-        };
+        let decoded_bits = fec_decoder.decode(soft_symbols);
 
         emitter.pending_frames.clear();
         emitter.pending_failures.clear();

@@ -214,6 +214,37 @@ with frequency offsets of -0.0002, 0 and +0.0002 radians per sample, all
 single-sample input chunks. Both recovery loops remain enabled. Each
 case must recover the literal AX.25 frame through the HDLC FCS check.
 
+### LDPC TC512 framing
+
+The explicit PSK coding choice is uncoded, Viterbi K=7, or LDPC TC512.
+The daemon maps configuration to the same modem coding choice for TX and
+RX. LDPC uses the existing Labrador codec with 256 information bits and
+512 codeword bits.
+
+Timberwolf's local LDPC stream places the 64-bit marker
+`034776C7272895B0` before each codeword. Marker, data and parity bytes
+are sent MSB first. Each transmit call partitions its L2 bit stream into
+256-bit blocks and zero-pads its final partial block. A 64-zero-bit tail
+provides additional channel symbols for pulse-shaping delay without starting
+a new codeword. Consecutive transmissions therefore reacquire their own
+leading markers. Empty input
+emits nothing. L2 framing determines the payload boundaries after decoding.
+
+The receiver hunts a complete marker, then collects exactly 512 bits.
+It does not interpret marker patterns inside a codeword. The existing
+bit-flipping decoder gets at most 100 iterations; a converged codeword
+emits its 256 information bits, and a failed codeword emits none.
+Both outcomes return to marker acquisition. Acquisition and partial-block
+storage persist across audio chunks.
+
+This is a local stream format using the TC512 code and the LDPC start
+sequence from [CCSDS 231.0-B-4](https://ccsds.org/Pubs/231x0b4e1.pdf);
+it does not establish CCSDS link interoperability. The exact codeword
+regression uses the 0-through-31 data and fixed parity fixture published
+in Labrador LDPC 1.2.1's encoder tests. Receiver regressions assert literal
+HDLC frame bytes across blocks and single-IQ-sample chunks for QPSK and
+O-QPSK. The longer-chunk tests cover 1600 and 16000 symbols/s.
+
 ### Viterbi decoder (optional FEC)
 
 Rate-1/2, constraint length K=7 convolutional code (64-state trellis).

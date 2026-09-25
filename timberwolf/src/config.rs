@@ -127,6 +127,16 @@ pub enum FecType {
     LdpcTc512,
 }
 
+impl From<FecType> for twmodem::psk::coding::Code {
+    fn from(value: FecType) -> Self {
+        match value {
+            FecType::None => Self::None,
+            FecType::ViterbiK7 => Self::ViterbiK7,
+            FecType::LdpcTc512 => Self::LdpcTc512,
+        }
+    }
+}
+
 /// Baseband mode for PSK channels.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BasebandMode {
