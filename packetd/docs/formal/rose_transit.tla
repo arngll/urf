@@ -5,9 +5,9 @@
 \* cleared or a link goes.  Matches src/rose.rs: on_tapped's held and
 \* paired branches, switch_call, refuse, end_transit and link_lost.
 \* Two neighbors, L and R, each with a few channels; either may send
-\* anything on any channel, and either link may go down and come back.
-\* This node's own calls are not modeled: they only make a channel
-\* busy, which a pairing does too.
+\* anything on any channel while its link is up, and either link may
+\* go down and come back.  This node's own calls are not modeled:
+\* they only make a channel busy, which a pairing does too.
 \*
 \* A channel this node has sent a CLEAR REQUEST on is not free until
 \* the neighbor confirms it, or the confirmation would end whatever
@@ -102,8 +102,11 @@ Init ==
 \* --- what a neighbor sends -------------------------------------
 
 \* A CALL REQUEST on a free channel, switched: a free channel on the
-\* other neighbor, the two paired, the request sent on.
+\* other neighbor, whose link is up (one open_link places counts as
+\* LinkUp first; one it cannot place is Refuse's out of order), the
+\* two paired, the request sent on.
 Switch(s, ch, ch2) ==
+    /\ up[Other(s)]
     /\ ch \in Free(s)
     /\ ch2 \in Free(Other(s))
     /\ pair' = [pair EXCEPT ![KeyOf(s, ch)] = KeyOf(Other(s), ch2),
@@ -219,6 +222,7 @@ LinkUp(s) ==
 \* as it handles any: forwarded across the pairing, ending it, or
 \* freeing a held channel.
 Answers(s) ==
+    /\ up[s]
     /\ Len(out[s]) > 0
     /\ Head(out[s]).kind = "ClearRequest"
     /\ LET ch == Head(out[s]).ch
@@ -236,6 +240,7 @@ Answers(s) ==
 
 \* A neighbor reads anything else it was sent.
 Reads(s) ==
+    /\ up[s]
     /\ Len(out[s]) > 0
     /\ Head(out[s]).kind # "ClearRequest"
     /\ out' = [out EXCEPT ![s] = Tail(@)]
@@ -243,18 +248,21 @@ Reads(s) ==
 
 \* --- the whole ------------------------------------------------------
 
+\* A neighbor sends only over its link, which is up: the code adopts a
+\* neighbor's link with the first frame off it (neighbor_of).
 Starts ==
     /\ events < MaxEvents
     /\ events' = events + 1
     /\ \/ \E s \in Sides, ch \in Chan:
-            \/ \E ch2 \in Chan: Switch(s, ch, ch2)
-            \/ Refuse(s, ch)
-            \/ CallOnPaired(s, ch)
-            \/ LoopOnPaired(s, ch)
-            \/ \E kind \in Kinds: Forward(s, ch, kind)
-            \/ ClearForNoCall(s, ch)
-            \/ \E kind \in Kinds: Dropped(s, ch, kind)
-            \/ \E kind \in Kinds: Ignored(s, ch, kind)
+            /\ up[s]
+            /\ \/ \E ch2 \in Chan: Switch(s, ch, ch2)
+               \/ Refuse(s, ch)
+               \/ CallOnPaired(s, ch)
+               \/ LoopOnPaired(s, ch)
+               \/ \E kind \in Kinds: Forward(s, ch, kind)
+               \/ ClearForNoCall(s, ch)
+               \/ \E kind \in Kinds: Dropped(s, ch, kind)
+               \/ \E kind \in Kinds: Ignored(s, ch, kind)
        \/ \E s \in Sides: LinkUp(s)
        \/ \E s \in Sides: LinkDown(s)
 
@@ -282,6 +290,13 @@ Symmetric ==
 \* The CLEAR REQUESTs out to s on channel ch.
 ClearsOut(s, ch) ==
     {i \in 1..Len(out[s]) : out[s][i] = [ch |-> ch, kind |-> "ClearRequest"]}
+
+\* A neighbor whose link is down has no pairing, no held channel and
+\* nothing waiting for it.
+DownIsEmpty ==
+    \A s \in Sides :
+        ~up[s] => /\ out[s] = <<>>
+                  /\ \A k \in Key : k.side = s => ~Paired(k) /\ k \notin held
 
 \* Every CLEAR REQUEST not yet answered is on a channel clearing or
 \* held, and so is not paired again until its confirmation; each such
