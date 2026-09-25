@@ -32,3 +32,23 @@ fn shipped() {}
 
 #[cfg(test)]
 mod tests;
+
+pub enum Clock {
+    Tokio,
+    #[cfg(test)]
+    Manual(u8),
+    #[cfg(not(test))]
+    Shipped,
+}
+
+impl Clock {
+    pub fn tick(&self) -> u8 {
+        match self {
+            Self::Tokio => 0,
+            #[cfg(test)]
+            Self::Manual(n) => *n,
+            #[cfg(not(test))]
+            Self::Shipped => 1,
+        }
+    }
+}

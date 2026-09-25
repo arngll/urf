@@ -57,7 +57,7 @@ fn a_sender_that_gave_up_is_forgotten() {
 async fn a_timeout_of_no_length_on_tokios_clock_ends_at_once() {
     let ended = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        Timer::Tokio.elapse(std::time::Duration::ZERO),
+        Tokio.elapse(std::time::Duration::ZERO),
     )
     .await;
     assert_eq!(ended, Ok(()));

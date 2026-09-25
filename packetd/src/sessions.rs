@@ -245,7 +245,7 @@ pub(crate) struct Inner {
     circuits: std::sync::Mutex<BTreeMap<u64, Live>>,
     next_circuit: AtomicU64,
     /// What measures how long an ARNGLL send awaits its acknowledgment.
-    ack_timer: crate::acks::Timer,
+    ack_timer: Box<dyn crate::acks::Timer>,
 }
 
 struct ListenerEntry {
@@ -265,7 +265,7 @@ impl Service {
         router: Option<router::Handle>,
         rose: Option<rose::Handle>,
     ) -> Self {
-        Self::with_ack_timer(switch, router, rose, crate::acks::Timer::Tokio)
+        Self::with_ack_timer(switch, router, rose, crate::acks::Tokio)
     }
 
     /// A service whose ARNGLL sends are timed by `ack_timer`.
@@ -273,7 +273,7 @@ impl Service {
         switch: switch::Handle,
         router: Option<router::Handle>,
         rose: Option<rose::Handle>,
-        ack_timer: crate::acks::Timer,
+        ack_timer: impl crate::acks::Timer + 'static,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -283,7 +283,7 @@ impl Service {
                 listeners: std::sync::Mutex::new(BTreeMap::new()),
                 circuits: std::sync::Mutex::new(BTreeMap::new()),
                 next_circuit: AtomicU64::new(1),
-                ack_timer,
+                ack_timer: Box::new(ack_timer),
             }),
         }
     }

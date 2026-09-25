@@ -15,6 +15,7 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
 
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::time::Duration;
 
 use protocol::arngll::relay::Ack;
@@ -72,29 +73,18 @@ impl Awaited {
     }
 }
 
-/// What measures a sender's acknowledgment timeout: Tokio's clock, or,
-/// under test, the test.
-pub(crate) enum Timer {
-    /// Tokio's clock.
-    Tokio,
-    /// Each timeout started goes to the test, with its length and the
-    /// trigger that ends it, fired or dropped.
-    #[cfg(test)]
-    Manual(tokio::sync::mpsc::UnboundedSender<(Duration, oneshot::Sender<()>)>),
+/// What measures a sender's acknowledgment timeout.
+pub(crate) trait Timer: Send + Sync {
+    /// Returns once `after` has passed.
+    fn elapse(&self, after: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
 }
 
-impl Timer {
-    /// Returns once `after` has passed.
-    pub(crate) async fn elapse(&self, after: Duration) {
-        match self {
-            Self::Tokio => tokio::time::sleep(after).await,
-            #[cfg(test)]
-            Self::Manual(started) => {
-                let (trigger, fired) = oneshot::channel();
-                started.send((after, trigger)).ok();
-                fired.await.ok();
-            }
-        }
+/// Tokio's clock.
+pub(crate) struct Tokio;
+
+impl Timer for Tokio {
+    fn elapse(&self, after: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(tokio::time::sleep(after))
     }
 }
 

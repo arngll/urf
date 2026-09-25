@@ -133,13 +133,15 @@ report=$(jq -nc -L tools --argjson inline "$inline" --argjson outline "$outline"
      got: $harness,
      want: {blocked: false, status: 0, inline: [], measured: [], items: []}},
 
-    {name: "a test item in a production file blocks, named by file and line",
+    {name: "a test item, enum variant or match arm in a production file blocks, named by file and line",
      got: $items,
      want: {blocked: true, status: 2, inline: [], measured: [],
             items: ["tools/testdata/coverage/items.rs:11",
                     "tools/testdata/coverage/items.rs:18",
                     "tools/testdata/coverage/items.rs:25",
-                    "tools/testdata/coverage/items.rs:28"]}}
+                    "tools/testdata/coverage/items.rs:28",
+                    "tools/testdata/coverage/items.rs:39",
+                    "tools/testdata/coverage/items.rs:48"]}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,

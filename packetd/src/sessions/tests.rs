@@ -132,6 +132,23 @@ struct Engine {
 /// that ends it.
 type Started = tokio::sync::mpsc::UnboundedReceiver<(Duration, tokio::sync::oneshot::Sender<()>)>;
 
+/// A timer that hands each timeout started to the test, with its
+/// length and the trigger that ends it, fired or dropped.
+struct Manual(tokio::sync::mpsc::UnboundedSender<(Duration, tokio::sync::oneshot::Sender<()>)>);
+
+impl crate::acks::Timer for Manual {
+    fn elapse(
+        &self,
+        after: Duration,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+        Box::pin(async move {
+            let (trigger, fired) = tokio::sync::oneshot::channel();
+            self.0.send((after, trigger)).ok();
+            fired.await.ok();
+        })
+    }
+}
+
 /// A service whose ARNGLL sends' timeouts the test ends.
 fn timed(
     switch: switch::Handle,
@@ -139,8 +156,10 @@ fn timed(
     rose: Option<crate::rose::Handle>,
 ) -> (Service, Started) {
     let (started, timers) = tokio::sync::mpsc::unbounded_channel();
-    let timer = crate::acks::Timer::Manual(started);
-    (Service::with_ack_timer(switch, router, rose, timer), timers)
+    (
+        Service::with_ack_timer(switch, router, rose, Manual(started)),
+        timers,
+    )
 }
 
 async fn engine() -> Engine {

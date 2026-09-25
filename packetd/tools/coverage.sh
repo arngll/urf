@@ -18,9 +18,10 @@
 #
 # `--inline-tests [path ...]` names, as file:line, each #[cfg(test)]
 # module with an inline body (inline), each whose file of its own
-# cargo-llvm-cov measures (measured), and each other #[cfg(test)] item
-# in a file it measures (items), by tools/coverage-inline.yml (default
-# the workspace, less tools/testdata), and blocks when there is one.
+# cargo-llvm-cov measures (measured), and each other #[cfg(test)] item,
+# enum variant or match arm in a file it measures (items), by
+# tools/coverage-inline.yml (default the workspace, less
+# tools/testdata), and blocks when there is one.
 # cargo-llvm-cov leaves tests.rs, *_tests.rs and tests/ out, so test
 # code in a file so named is not measured; anywhere else it is
 # measured as production code.

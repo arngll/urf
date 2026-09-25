@@ -68,9 +68,11 @@ rule:
         - not: {follows: {matches: test-path-attribute, stopBy: {not: {matches: decoration}}}}
 ---
 # Any other item under #[cfg(test)] in a file cargo-llvm-cov measures:
-# a helper, an impl block, a constant or an import.  It belongs in the
-# module's tests file, which as a child module may hold impl blocks and
-# see private items.
+# a helper, an impl block, a constant or an import; and an enum variant
+# or match arm under it, which is no item but is measured all the same.
+# It belongs in the module's tests file, which as a child module may
+# hold impl blocks and see private items; a variant the tests need is a
+# dependency they supply instead.
 id: test-item
 language: Rust
 ignores:
@@ -86,23 +88,29 @@ utils:
       - kind: attribute_item
       - kind: line_comment
       - kind: block_comment
-rule:
-  any:
-    - kind: const_item
-    - kind: enum_item
-    - kind: extern_crate_declaration
-    - kind: foreign_mod_item
-    - kind: function_item
-    - kind: impl_item
-    - kind: macro_definition
-    - kind: macro_invocation
-    - kind: static_item
-    - kind: struct_item
-    - kind: trait_item
-    - kind: type_item
-    - kind: union_item
-    - kind: use_declaration
-  follows:
+  cfg-test:
     kind: attribute_item
     regex: '^#\[cfg\(test\)\]$'
-    stopBy: {not: {matches: decoration}}
+rule:
+  any:
+    - any:
+        - kind: const_item
+        - kind: enum_item
+        - kind: enum_variant
+        - kind: extern_crate_declaration
+        - kind: foreign_mod_item
+        - kind: function_item
+        - kind: impl_item
+        - kind: macro_definition
+        - kind: macro_invocation
+        - kind: static_item
+        - kind: struct_item
+        - kind: trait_item
+        - kind: type_item
+        - kind: union_item
+        - kind: use_declaration
+      follows:
+        matches: cfg-test
+        stopBy: {not: {matches: decoration}}
+    - kind: match_arm
+      has: {matches: cfg-test}
