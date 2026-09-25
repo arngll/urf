@@ -1619,7 +1619,7 @@ SVC abruptly and says undelivered data may go with it, which is what
 the D bit is for and what Linux and FPAC do; the session interface
 promises the other thing, that a goodbye follows what was written, as
 it does on an AX.25 link (`disconnect_when_sent`) and a NET/ROM
-circuit (`Connected { goodbye }`), and a client cannot see which of
+circuit (`goodbye`), and a client cannot see which of
 the three protocols is under its session.  The interface's promise
 wins.  Every other reason to clear -- a refused call, an invalid
 N(R), a timer, the idle timeout -- is `clear` and is abrupt, as X.25
@@ -2917,11 +2917,16 @@ LinBPQ does by waiting for the window to drain.
 
 A NET/ROM circuit's disconnect waits the same way, one layer up.
 `Circuit::disconnect` with anything owed (`owed_to_the_far_end`: the
-outbox plus the frames the far end has not acknowledged) stays in
-`Connected { goodbye: true }` rather than sending DISCONNECT
-REQUEST, and `pump` sends it when the last acknowledgment arrives.
-The goodbye is part of the state, not a flag beside it, so it cannot
-outlive the connection, and `send` after it is refused.  T1 and N2
+outbox plus the frames the far end has not acknowledged) sets
+`goodbye` rather than sending DISCONNECT REQUEST, and `pump` sends it
+when the last acknowledgment arrives.  `goodbye` is a flag on the
+circuit, not a field of `Connected`, because a goodbye given while
+our connect request is out (`AwaitingAck`) with pieces queued waits
+too: they go on the connect acknowledgment, and the request follows
+their acknowledgment.  Only `Connected` and `AwaitingAck` read it,
+and `send` after it is refused.  netrom_circuit.tla models it as
+`SessionGoodbye`, with `NothingOwedAtDisconnect` and
+`GoodbyeWaitsOnlyWhileOwed` (ukza-831.96.56).  T1 and N2
 bound this wait too.  ROSE clears abruptly, which is X.25's own
 semantics for an SVC; whether it should wait is ukza-5nd.6.
 
