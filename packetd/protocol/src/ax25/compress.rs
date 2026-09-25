@@ -58,18 +58,30 @@ pub(crate) fn decompress(data: &[u8], max_output: usize) -> Result<Vec<u8>, Erro
         if out.len() == out.capacity() {
             out.reserve_exact((max_output + 1 - out.len()).min(PIECE));
         }
-        let consumed = usize::try_from(inflate.total_in()).expect("no more than the input holds");
-        let status = inflate
-            .decompress_vec(&data[consumed..], &mut out, FlushDecompress::Finish)
-            .map_err(|_| Error::DecompressFailed)?;
+        let ended = inflate_piece(&mut inflate, data, &mut out)?;
         if out.len() > max_output {
             return Err(Error::OutputTooLarge);
         }
-        match status {
-            Status::StreamEnd => return Ok(out),
-            Status::Ok => {}
-            Status::BufError => return Err(Error::DecompressFailed),
+        if ended {
+            return Ok(out);
         }
+    }
+}
+
+/// Inflate what `out` has room for, and say whether the stream ended.
+///
+/// `out` always has room, so a call that neither takes input nor gives
+/// output has found the stream cut short.
+fn inflate_piece(inflate: &mut Decompress, data: &[u8], out: &mut Vec<u8>) -> Result<bool, Error> {
+    let before = (inflate.total_in(), inflate.total_out());
+    let consumed = usize::try_from(before.0).expect("no more than the input holds");
+    let status = inflate
+        .decompress_vec(&data[consumed..], out, FlushDecompress::None)
+        .map_err(|_| Error::DecompressFailed)?;
+    match status {
+        Status::StreamEnd => Ok(true),
+        _ if (inflate.total_in(), inflate.total_out()) == before => Err(Error::DecompressFailed),
+        _ => Ok(false),
     }
 }
 

@@ -129,3 +129,12 @@ fn a_batch_that_inflates_to_nothing_is_refused() {
         DecompressResult::Error(Error::DecompressFailed)
     );
 }
+
+/// A stream that inflates past one piece, up to the whole bound,
+/// comes back whole.
+#[test]
+fn a_stream_that_inflates_to_the_whole_bound_comes_back_whole() {
+    let data: Vec<u8> = (0..=250u8).cycle().take(MAX_DECOMPRESS_OUTPUT).collect();
+    let compressed = compress(&data).expect("a repeating pattern compresses");
+    assert_eq!(decompress(&compressed, MAX_DECOMPRESS_OUTPUT), Ok(data));
+}
