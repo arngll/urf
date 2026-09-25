@@ -16,7 +16,7 @@ fixture=$(mktemp -d) || exit 2
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 
 mkdir -p "$fixture/src/bin" "$fixture/tools" "$fixture/.config"
-cp tools/test.sh "$fixture/tools/"
+cp tools/test.sh tools/test-report.jq "$fixture/tools/"
 cp .config/nextest.toml "$fixture/.config/"
 cat >"$fixture/Cargo.toml" <<'EOF'
 [package]

@@ -13,7 +13,7 @@ fixture=$(mktemp -d) || exit 2
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 
 mkdir -p "$fixture/src" "$fixture/tools" "$fixture/linbpq"
-cp tools/interop.sh "$fixture/tools/"
+cp tools/interop.sh tools/test-report.jq "$fixture/tools/"
 printf '#!/bin/sh\nexit 1\n' >"$fixture/linbpq/linbpq"
 chmod +x "$fixture/linbpq/linbpq"
 cat >"$fixture/Cargo.toml" <<'EOF'

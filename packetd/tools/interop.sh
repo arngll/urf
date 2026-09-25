@@ -63,26 +63,8 @@ trap 'rm -f "$log"' EXIT HUP INT TERM
     --cargo-message-format json --message-format libtest-json-plus 2>"$log"
   printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
     "$(tail -n 30 "$log" | jq -Rs .)"
-} | jq -s '
-  { linbpq: env.LINBPQ_BIN,
-    errors: [.[] | select(.reason == "compiler-message") | .message
-        | select(.level == "warning" or .level == "error")
-        | (.spans[] | select(.is_primary)) as $primary
-        | {level, code: .code.code, message: .message,
-           file: $primary.file_name, line: $primary.line_start,
-           col: $primary.column_start,
-           src: ($primary.text[0].text // null),
-           fix: ([.children[] | (.spans // [])[]
-                  | .suggested_replacement // empty] | .[0] // null)}]
-      | unique,
-    tests: {
-      passed:   [.[] | select(.type == "test" and .event == "ok")]      | length,
-      failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,
-      failures: [.[] | select(.type == "test" and .event == "failed")
-                      | {name, exec_time, stdout}]},
-    nextest: ([.[] | select(.reason == "nextest")] | first
-              | if .status == 0 then {status} else {status, stderr} end)
-  } | .tests.ran = (.tests.passed + .tests.failed)
-    | .blocked = ((.errors | length) > 0 or .tests.failed > 0 or .tests.ran == 0
-                  or .nextest.status != 0)
-    | ., if .blocked then "" | halt_error(2) else empty end'
+} | jq -s -L tools '
+  include "test-report";
+  {linbpq: env.LINBPQ_BIN} + report
+  | .tests.ran = (.tests.passed + .tests.failed)
+  | ., if .blocked then "" | halt_error(2) else empty end'
