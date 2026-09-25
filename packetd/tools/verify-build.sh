@@ -16,6 +16,9 @@
 # underflows past zero.  A binary can report more than one suite event,
 # each repeating that binary's whole ignored count, so they are taken
 # one per binary rather than added up.
+#
+# The metrics ratchet (tools/metrics.sh) and its specification
+# (tools/metrics-test.sh) run first; either blocking blocks the build.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
@@ -28,12 +31,19 @@ build_log=$(mktemp)
 trap 'rm -f "$build_log"' EXIT
 
 {
+  for gate in metrics-test metrics; do
+    tools/$gate.sh >"$build_log" 2>&1
+    jq -nc --arg gate "$gate" --arg status "$?" --rawfile out "$build_log" \
+      '{reason: $gate, status: ($status | tonumber),
+        report: ($out | fromjson? // {blocked: true, error: $out})}'
+  done
   cargo clippy -q --workspace --all-targets --message-format=json 2>/dev/null
   RUSTDOCFLAGS='-D warnings' cargo doc -q --no-deps --workspace --message-format=json 2>/dev/null
   cargo nextest run --workspace --message-format libtest-json-plus 2>"$build_log"
   printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
     "$(tail -n 30 "$build_log" | jq -Rs .)"
 } | jq -s '
+  def gate($name): [.[] | select(.reason == $name)] | first | .report;
   { clippy: ([.[] | select(.reason == "compiler-message") | .message
         | select(.level == "warning" or .level == "error")
         | (.spans[] | select(.is_primary)) as $primary
@@ -53,10 +63,14 @@ trap 'rm -f "$build_log"' EXIT
                  | map({binary: .[0].binary, ignored: (map(.ignored) | max)})),
       failures: [.[] | select(.type == "test" and .event == "failed")
                       | {name, exec_time, stdout}]},
+    metrics: gate("metrics"),
+    metrics_spec: gate("metrics-test"),
     nextest: ([.[] | select(.reason == "nextest")] | first
               | if .status == 0 then {status} else . end)
   } | .tests.ignored = ([.tests.not_run[].ignored] | add // 0)
     | .tests.ran = (.tests.passed + .tests.failed + .tests.ignored)
     | .blocked = ((.clippy | length) > 0 or .tests.failed > 0
-                  or .nextest.status != 0 or .tests.ran == 0)
+                  or .nextest.status != 0 or .tests.ran == 0
+                  or .metrics.blocked != false
+                  or .metrics_spec.blocked != false)
     | ., if .blocked then "" | halt_error(2) else empty end'

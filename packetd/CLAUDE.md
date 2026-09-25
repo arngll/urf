@@ -261,6 +261,7 @@ decision, rationale, target architecture, examples.
 | Full validation | `tools/verify-build.sh` |
 | LinBPQ interop | `tools/interop.sh` |
 | Test coverage | `tools/coverage.sh [-p crate]` |
+| Metrics ratchet | `tools/metrics.sh [--rebaseline]` |
 
 `verify-build.sh` does not run the `#[ignore]`d tests that stand a
 real LinBPQ up; it names them under `not_run`, so a clean report is
@@ -270,6 +271,9 @@ is the only thing that does.
 `coverage.sh` runs the tests under `cargo llvm-cov` and reports totals
 and per-file line, function and region coverage, least covered first;
 it blocks only when a test fails, never on the numbers.
+
+`metrics.sh` is the metrics gate in the table above; `verify-build.sh`
+runs it and its specification, `tools/metrics-test.sh`.
 
 All emit compact JSON; exit 0 = clean, exit 2 = blocked.
 Each diagnostic: `{level, code, message, file, line, col, src, fix}`.

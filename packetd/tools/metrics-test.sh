@@ -1,11 +1,17 @@
 #!/bin/sh
 # metrics-test.sh — specification for the metrics ratchet in
-# metrics.jq.  Each case compares a baseline snapshot with a current
-# one and states the exact report.  Emits JSON; exit 0 = every case
-# holds, exit 2 = blocked.
+# metrics.sh and metrics.jq.  Each case states the exact result.
+# Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
-report=$(jq -nc -L tools '
+fixture=$(tools/metrics.sh --functions tools/testdata/metrics 2>/dev/null |
+  jq -c 'keys' 2>/dev/null)
+[ -n "$fixture" ] || fixture='"metrics.sh --functions failed"'
+unparsed=$(tools/metrics.sh --functions tools/testdata/metrics-unparsed 2>/dev/null |
+  jq -c '{blocked, unmeasured}' 2>/dev/null)
+[ -n "$unparsed" ] || unparsed='"metrics.sh --functions printed no report"'
+
+report=$(jq -nc -L tools --argjson fixture "$fixture" --argjson unparsed "$unparsed" '
   include "metrics";
   def snap($f; $c): {functions: $f, clones: $c};
   [
@@ -57,19 +63,25 @@ report=$(jq -nc -L tools '
      got: compare(snap({"a.rs::::f": [[3, 2, 10]]}; 5); snap({}; 5)),
      want: {blocked: false, violations: []}},
 
-    {name: "the snapshot keys by file, type and name and drops test modules",
-     got: snapshot(["src/x/tests.rs"]; {
+    {name: "the snapshot keys by file, type and name",
+     got: snapshot({
        functions: [
          {file: "src/x.rs", containing_type: "Port", name: "open",
           cyclomatic_complexity: 3, cognitive_complexity: 2, code_lines: 14},
          {file: "src/x.rs", containing_type: "", name: "main",
-          cyclomatic_complexity: 1, cognitive_complexity: 0, code_lines: 4},
-         {file: "src/x/tests.rs", containing_type: "", name: "opens",
-          cyclomatic_complexity: 1, cognitive_complexity: 0, code_lines: 9}],
+          cyclomatic_complexity: 1, cognitive_complexity: 0, code_lines: 4}],
        duplication: {type1_clones: 7}}),
      want: {functions: {"src/x.rs::::main": [[1, 0, 4]],
                         "src/x.rs::Port::open": [[3, 2, 14]]},
-            clones: 7}}
+            clones: 7}},
+
+    {name: "test modules, test files and cfg(test) items are not measured",
+     got: $fixture,
+     want: ["lib.rs::::open", "lib.rs::Port::close", "link.rs::::dial"]},
+
+    {name: "a file the analyzer cannot parse blocks rather than vanishing",
+     got: $unparsed,
+     want: {blocked: true, unmeasured: ["broken.rs"]}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,
