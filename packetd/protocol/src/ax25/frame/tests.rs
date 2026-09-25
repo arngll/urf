@@ -1524,6 +1524,89 @@ fn a_frame_that_ends_with_its_addresses_is_too_short_at_its_length() {
     );
 }
 
+/// A UI frame sent through two digipeaters names both, neither yet
+/// repeated.
+#[test]
+fn a_ui_frame_goes_by_way_of_its_digipeaters_none_yet_repeated() {
+    let frame = Frame::ui(
+        id("NJ7P"),
+        id("N7LEM"),
+        &[id("N7OO-1"), id("RELAY")],
+        Pid::NoLayer3,
+        b"hi",
+    );
+    assert_eq!(
+        frame.encode(),
+        &[
+            0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0, // dest NJ7P-0, C=1, ext=0
+            0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x60, // src  N7LEM-0, C=0, ext=0
+            0x9C, 0x6E, 0x9E, 0x9E, 0x40, 0x40, 0x62, // digi N7OO-1, H=0, ext=0
+            0xA4, 0x8A, 0x98, 0x82, 0xB2, 0x40, 0x61, // digi RELAY-0, H=0, ext=1
+            0x03, // control: UI, P=0
+            0xF0, // PID: No Layer 3
+            0x68, 0x69, // info: "hi"
+        ][..]
+    );
+    assert_eq!(frame.digipeaters(), vec![id("N7OO-1"), id("RELAY")]);
+    assert!(!frame.path_complete());
+    assert_eq!(frame.pid(), Some(Pid::NoLayer3));
+}
+
+/// A frame repeated by its first digipeater and not yet its second.
+#[test]
+fn a_path_says_which_hops_have_repeated_the_frame() {
+    let half_way = [
+        0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0, // dest NJ7P-0, C=1, ext=0
+        0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x60, // src  N7LEM-0, C=0, ext=0
+        0x9C, 0x6E, 0x9E, 0x9E, 0x40, 0x40, 0xE2, // digi N7OO-1, H=1, ext=0
+        0xA4, 0x8A, 0x98, 0x82, 0xB2, 0x40, 0x61, // digi RELAY-0, H=0, ext=1
+        0x03, // control: UI, P=0
+        0xF0, // PID: No Layer 3
+    ];
+    let addressed = Addressed::parse(&half_way).unwrap();
+    assert_eq!(addressed.digipeaters(), vec![id("N7OO-1"), id("RELAY")]);
+    assert!(addressed.digipeated());
+    assert!(!addressed.path_complete());
+    assert_eq!(
+        addressed.path().hops().collect::<Vec<_>>(),
+        vec![(id("N7OO-1"), true), (id("RELAY"), false)]
+    );
+    assert!(!Addressed::parse(&FIG34).unwrap().digipeated());
+    assert!(Frame::parse(&FIG38).unwrap().path_complete());
+}
+
+/// A DAMA master's frame differs from ours in the low reserved bit of
+/// its source SSID byte and nowhere else.
+#[test]
+fn a_dama_master_clears_the_low_reserved_bit_of_its_source_and_no_other() {
+    let master = Frame::ui(id("NJ7P"), id("N7LEM"), &[], Pid::NoLayer3, b"x").as_dama_master();
+    assert_eq!(
+        master.encode(),
+        &[
+            0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0, // dest NJ7P-0, C=1, ext=0
+            0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x41, // src  N7LEM-0, C=0, reserved=10, ext=1
+            0x03, // control: UI, P=0
+            0xF0, // PID: No Layer 3
+            0x78, // info: "x"
+        ][..]
+    );
+    assert!(master.from_dama_master());
+}
+
+/// Every U-frame kind is its control byte with the P/F bit clear, so
+/// setting that bit with `|` or `^` gives the same byte.
+#[test]
+fn every_unnumbered_kind_is_its_control_byte_with_the_pf_bit_clear() {
+    let kinds: Vec<u8> = (0..=u8::MAX)
+        .filter(|&byte| UnnumberedKind::from_repr(byte).is_some())
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![0x03, 0x0F, 0x2F, 0x43, 0x63, 0x6F, 0x87, 0xAF, 0xE3]
+    );
+    assert!(kinds.iter().all(|&byte| byte & 0x10 == 0));
+}
+
 #[test]
 fn a_frame_kind_displays_as_its_mnemonic() {
     assert_eq!(SupervisoryKind::Srej.to_string(), "SREJ");
