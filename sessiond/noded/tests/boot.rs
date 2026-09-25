@@ -278,6 +278,23 @@ services {
 }
 
 #[test]
+#[ignore]
+fn check_reports_the_work_factor_passwords_are_hashed_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        "station {\n    id \"N7LEM\"\n    password_hash {\n        memory_kib 65536\n        passes 3\n        lanes 4\n    }\n}\n",
+    );
+
+    let output = spawn_noded_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "station: N7LEM\ntnc: not attached\npassword_hash: memory_kib 65536, passes 3, lanes 4\n"
+    );
+}
+
+#[test]
 fn check_reports_a_daemon_section_and_fails() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
