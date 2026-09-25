@@ -1536,6 +1536,17 @@ fn timer_recovery_s_frame_no_f_stays_in_recovery() {
 }
 
 #[test]
+#[ignore = "ukza-831.20"]
+fn an_rr_without_final_leaves_t1_running_through_timer_recovery() {
+    let mut ctx = test_ctx();
+    let link = timer_recovery_link(&mut ctx);
+
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr_response(Final::NotFinal)));
+    assert!(matches!(link, Link::TimerRecovery(_)));
+    assert_eq!(effects.timers.t1, None);
+}
+
+#[test]
 fn timer_recovery_answers_the_peers_poll_without_ending_its_own() {
     let mut ctx = test_ctx();
     let link = timer_recovery_link(&mut ctx);
