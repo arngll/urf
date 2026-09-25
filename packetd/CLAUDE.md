@@ -223,7 +223,7 @@ yet written are tracked under ukza-831.
 | Concurrency | loom | `loom.sh` | Every lock, atomic and shared channel touched by more than one thread or task has an exhaustive interleaving test. |
 | Proofs | Kani | `kani.sh` | Every proof harness verifies. |
 | Fuzzing | cargo-fuzz | `fuzz.sh` | Every radio- and network-facing decoder runs 1e6 seeded executions without a crash, hang or OOM. |
-| Specifications | TLA+ (`tlc`) | `tla.sh` | Every config in `docs/formal/` gives its expected outcome, including the configs that must find a violation. |
+| Specifications | TLA+ (`tlc`) | `tla.sh` | TLC runs asynchronously (`tla.sh --run`) and records each result with the hashes of the spec and config it checked.  The gate reads the record: every config in `docs/formal/` has a current result with its expected outcome, including the configs that must find a violation. |
 | Simulation | seeded channel | `sim.sh` | 500 seeds pass; a failure names its seed. |
 | Mutation | cargo-mutants | `mutants.sh` | The caught ratio never drops; a missed mutant is a bead or an allow-file entry with a reason. |
 
