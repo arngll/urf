@@ -5,28 +5,6 @@ use bytes::Bytes;
 use std::time::Instant;
 
 #[test]
-fn which_frames_are_lost_is_decided_by_the_seed_and_nothing_else() {
-    // Seed 1, channel 0, a third lost: the same run loses the same
-    // frames, and another seed loses others.
-    let first: Vec<bool> = (0..12).map(|nth| lost(1, 0, nth, 1.0 / 3.0)).collect();
-    assert_eq!(
-        first,
-        (0..12)
-            .map(|nth| lost(1, 0, nth, 1.0 / 3.0))
-            .collect::<Vec<_>>()
-    );
-    assert!(first.iter().any(|l| *l) && !first.iter().all(|l| *l));
-    let other: Vec<bool> = (0..12).map(|nth| lost(2, 0, nth, 1.0 / 3.0)).collect();
-    assert_ne!(first, other);
-    // Nothing is lost at 0, everything at 1.
-    assert!((0..100).all(|nth| !lost(7, 0, nth, 0.0)));
-    assert!((0..100).all(|nth| lost(7, 0, nth, 1.0)));
-    // About a third, over many.
-    let share = (0..3000).filter(|nth| lost(3, 1, *nth, 1.0 / 3.0)).count();
-    assert!((900..=1100).contains(&share), "{share} of 3000");
-}
-
-#[test]
 fn a_frame_is_heard_on_its_channel_and_on_those_linked_to_it_as_theirs() {
     let names = ["2m".to_owned(), "70cm".to_owned(), "23cm".to_owned()];
     let links = [("2m".to_owned(), "70cm".to_owned())];
@@ -61,54 +39,6 @@ fn a_frame_is_heard_on_its_channel_and_on_those_linked_to_it_as_theirs() {
     );
     assert_eq!(heard.frame.payload, vec![1, 2, 3]);
     assert!(on_23cm.try_recv().is_err(), "23cm is not linked");
-}
-
-#[test]
-fn duplicates_and_jitter_are_decided_by_the_seed_and_each_draw_is_its_own() {
-    let twice: Vec<bool> = (0..12).map(|nth| duplicated(1, 0, nth, 0.5)).collect();
-    assert_eq!(
-        twice,
-        (0..12)
-            .map(|nth| duplicated(1, 0, nth, 0.5))
-            .collect::<Vec<_>>()
-    );
-    assert!(twice.iter().any(|d| *d) && !twice.iter().all(|d| *d));
-    assert!((0..100).all(|nth| !duplicated(7, 0, nth, 0.0)));
-    assert!((0..100).all(|nth| duplicated(7, 0, nth, 1.0)));
-    // Losing and duplicating are different draws of the same frame.
-    let lost_half: Vec<bool> = (0..64).map(|nth| lost(3, 1, nth, 0.5)).collect();
-    let twice_half: Vec<bool> = (0..64).map(|nth| duplicated(3, 1, nth, 0.5)).collect();
-    assert_ne!(lost_half, twice_half);
-
-    let air = Impairments {
-        delay: Duration::from_millis(10),
-        jitter: Duration::from_millis(100),
-        ..Impairments::default()
-    };
-    let waits: Vec<Duration> = (0..8).map(|nth| air.wait(5, 0, nth, 0)).collect();
-    assert_eq!(
-        waits,
-        (0..8).map(|nth| air.wait(5, 0, nth, 0)).collect::<Vec<_>>()
-    );
-    assert!(
-        waits
-            .iter()
-            .all(|w| (Duration::from_millis(10)..Duration::from_millis(110)).contains(w))
-    );
-    assert!(
-        waits.windows(2).any(|w| w[0] > w[1]),
-        "some frame overtakes another"
-    );
-    assert_ne!(
-        air.wait(5, 0, 3, 0),
-        air.wait(5, 0, 3, 1),
-        "a copy waits its own jitter"
-    );
-    let still = Impairments {
-        delay: Duration::from_millis(10),
-        ..Impairments::default()
-    };
-    assert!((0..8).all(|nth| still.wait(5, 0, nth, 0) == Duration::from_millis(10)));
 }
 
 #[tokio::test]
@@ -193,4 +123,74 @@ async fn what_a_station_transmits_is_heard_by_the_others_and_not_by_itself() {
             .is_err(),
         "the one that transmitted does not hear itself"
     );
+}
+
+#[test]
+fn a_share_is_a_named_number_from_zero_to_one() {
+    assert_eq!(parse_share("2m=0.25"), Ok(("2m".to_owned(), 0.25)));
+    assert_eq!(parse_share("2m=0"), Ok(("2m".to_owned(), 0.0)));
+    assert_eq!(parse_share("2m=1"), Ok(("2m".to_owned(), 1.0)));
+    assert_eq!(
+        parse_share("2m=1.5"),
+        Err("1.5 is not between 0 and 1".to_owned())
+    );
+    assert_eq!(
+        parse_share("0.25"),
+        Err("'0.25' is not channel=p".to_owned())
+    );
+}
+
+#[test]
+fn a_jitter_is_a_named_number_of_milliseconds() {
+    assert_eq!(parse_jitter("2m=60"), Ok(("2m".to_owned(), 60)));
+    assert_eq!(
+        parse_jitter("2m=soon"),
+        Err("'soon' is not a number of milliseconds: invalid digit found in string".to_owned())
+    );
+}
+
+#[test]
+fn a_link_joins_two_different_channels() {
+    assert_eq!(
+        parse_link("2m:70cm"),
+        Ok(("2m".to_owned(), "70cm".to_owned()))
+    );
+    assert_eq!(parse_link("2m"), Err("'2m' is not a:b".to_owned()));
+    assert_eq!(
+        parse_link("2m:2m"),
+        Err("'2m:2m' does not link two channels".to_owned())
+    );
+    assert_eq!(
+        parse_link(":70cm"),
+        Err("':70cm' does not link two channels".to_owned())
+    );
+}
+
+#[test]
+fn a_relay_is_a_channel_a_listening_address_and_two_peers() {
+    let relay = parse_udp("2m=127.0.0.1:9000,127.0.0.1:9001,127.0.0.1:9002").unwrap();
+    assert_eq!(relay.channel, "2m");
+    assert_eq!(relay.listen, "127.0.0.1:9000".parse().unwrap());
+    assert_eq!(
+        relay.peers,
+        [
+            "127.0.0.1:9001".parse().unwrap(),
+            "127.0.0.1:9002".parse().unwrap()
+        ]
+    );
+    assert_eq!(
+        parse_udp("2m=127.0.0.1:9000,127.0.0.1:9001").unwrap_err(),
+        "'127.0.0.1:9000,127.0.0.1:9001' is not listen,a,b"
+    );
+    assert_eq!(
+        parse_udp("2m=here,127.0.0.1:9001,127.0.0.1:9002").unwrap_err(),
+        "'here' is not the listen address: invalid socket address syntax"
+    );
+}
+
+#[test]
+fn the_channels_are_named_in_order() {
+    let names = ["70cm".to_owned(), "2m".to_owned()];
+    let channels = Channels::new(&names, &[], &[], &[], &[], Duration::ZERO).unwrap();
+    assert_eq!(channels.names(), vec!["2m".to_owned(), "70cm".to_owned()]);
 }

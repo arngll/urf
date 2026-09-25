@@ -62,6 +62,7 @@ pub mod modem {
 }
 
 use listen::{Connection, Listen, connection_of};
+use ukza::fault::Impairments;
 use ukza::listen;
 #[path = "../modems.rs"]
 mod modems;
@@ -152,28 +153,6 @@ fn parse_udp(text: &str) -> Result<Relay, String> {
     })
 }
 
-/// What a channel does to the frames on it: each decided per frame
-/// by the run's seed, so a run replays.
-#[derive(Clone, Copy, Debug, Default)]
-struct Impairments {
-    /// The share of frames lost.
-    loss: f64,
-    /// The share of frames delivered twice.
-    duplicate: f64,
-    /// What every frame waits.
-    delay: Duration,
-    /// The most a frame waits on top of that; each frame, and each
-    /// copy, draws its own share, so frames overtake one another.
-    jitter: Duration,
-}
-
-impl Impairments {
-    /// How long the `copy`th delivery of the `nth` frame waits.
-    fn wait(&self, seed: u64, channel: u64, nth: u64, copy: u64) -> Duration {
-        self.delay + self.jitter.mul_f64(draw(seed, channel, nth, JITTER + copy))
-    }
-}
-
 /// Relay datagrams between a pair of AXIP peers, losing, delaying,
 /// jittering and duplicating them as the channel does.
 ///
@@ -212,16 +191,14 @@ async fn relay(relay: Relay, index: u64, air: Impairments, seed: u64) {
             relay.peers[0]
         };
         nth += 1;
-        if lost(seed, index, nth, air.loss) {
+        if air.lost(seed, index, nth) {
             tracing::debug!(nth, %from, %to, "lost");
             continue;
         }
-        let copies = if duplicated(seed, index, nth, air.duplicate) {
+        let copies = air.copies(seed, index, nth);
+        if copies > 1 {
             tracing::debug!(nth, %from, %to, "a frame delivered twice");
-            2
-        } else {
-            1
-        };
+        }
         for copy in 0..copies {
             let wait = air.wait(seed, index, nth, copy);
             let datagram = buf[..len].to_vec();
@@ -258,40 +235,6 @@ fn parse_link(text: &str) -> Result<(String, String), String> {
         return Err(format!("'{text}' does not link two channels"));
     }
     Ok((a.to_owned(), b.to_owned()))
-}
-
-/// The draws a frame is subject to; a copy's jitter is `JITTER` plus
-/// its number, so the copies wait differently.
-const LOSS: u64 = 0;
-const DUPLICATE: u64 = 1;
-const JITTER: u64 = 2;
-
-/// A number in `[0, 1)` for the `nth` frame on a channel and a
-/// `draw`: SplitMix64 over the seed, the channel, the frame's number
-/// and the draw, so the same run makes the same decisions and each
-/// decision about a frame is its own.
-fn draw(seed: u64, channel: u64, nth: u64, draw: u64) -> f64 {
-    let mut z = seed
-        .wrapping_add(channel.wrapping_mul(0x9E37_79B9_7F4A_7C15))
-        .wrapping_add(nth.wrapping_mul(0xBF58_476D_1CE4_E5B9))
-        .wrapping_add(draw.wrapping_mul(0x94D0_49BB_1331_11EB))
-        .wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 53) as f64
-}
-
-/// Whether the `nth` frame on a channel is lost, given the share
-/// `loss` of frames to lose.
-fn lost(seed: u64, channel: u64, nth: u64, loss: f64) -> bool {
-    loss > 0.0 && draw(seed, channel, nth, LOSS) < loss
-}
-
-/// Whether the `nth` frame on a channel is delivered twice, given the
-/// share `duplicate` of frames to deliver twice.
-fn duplicated(seed: u64, channel: u64, nth: u64, duplicate: f64) -> bool {
-    duplicate > 0.0 && draw(seed, channel, nth, DUPLICATE) < duplicate
 }
 
 /// A frame on a channel, and the connection that put it there.
@@ -486,7 +429,7 @@ impl Modem for Ether {
         // The air took it either way; what it does with it is below.
         let accepted = Ok(accepted());
         let nth = channel.transmitted.fetch_add(1, Ordering::Relaxed);
-        if lost(self.seed, channel.index, nth, channel.air.loss) {
+        if channel.air.lost(self.seed, channel.index, nth) {
             tracing::debug!(
                 channel = %request.channel,
                 bytes = request.payload.len(),
@@ -495,17 +438,15 @@ impl Modem for Ether {
             );
             return accepted;
         }
-        let copies = if duplicated(self.seed, channel.index, nth, channel.air.duplicate) {
+        let copies = channel.air.copies(self.seed, channel.index, nth);
+        if copies > 1 {
             tracing::debug!(
                 channel = %request.channel,
                 bytes = request.payload.len(),
                 nth,
                 "a frame delivered twice"
             );
-            2
-        } else {
-            1
-        };
+        }
         tracing::debug!(
             channel = %request.channel,
             bytes = request.payload.len(),

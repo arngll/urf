@@ -18,6 +18,7 @@
 )]
 
 pub mod dial;
+pub mod fault;
 pub mod listen;
 
 /// A station as the session interface carries it: the callsign as
