@@ -90,18 +90,23 @@ fn configured_viterbi_recovers_with_single_iq_sample_chunks() {
     }
 }
 
-fn acquired_header(mode: Mode) -> usize {
+fn acquired_header(mode: Mode, rate: f32) -> usize {
     use twmodem::{
         iq::iq,
         psk::{quadrants::Quadrants, viterbi::ViterbiDecoder},
     };
     let expected: Vec<bool> = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61"
         .iter()
-        .flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0))
+        .flat_map(|byte| (0..8).map(move |n| byte & (1 << n) != 0))
         .collect();
-    let samples = signal(mode, 16000.0);
-    let iq: Vec<_> = samples.as_chunks::<2>().0.iter().map(|v| iq(v[0], v[1])).collect();
-    let mut demod = Quadrants::new(mode, 16000.0, 48000.0, 0.25);
+    let samples = signal(mode, rate);
+    let iq: Vec<_> = samples
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|v| iq(v[0], v[1]))
+        .collect();
+    let mut demod = Quadrants::new(mode, rate, 48000.0, 0.25);
     let mut matches = 0;
     demod.process(&iq, |_, symbols| {
         let pairs: Vec<_> = symbols.iter().map(|s| (s.llr[0], s.llr[1])).collect();
@@ -117,11 +122,16 @@ fn acquired_header(mode: Mode) -> usize {
 #[test]
 #[ignore]
 fn qpsk_acquires_the_literal_header_after_coded_flags() {
-    assert_eq!(acquired_header(Mode::Qpsk), 1);
+    assert_eq!(acquired_header(Mode::Qpsk, 16000.0), 1);
 }
 
 #[test]
-#[ignore]
 fn oqpsk_acquires_the_literal_header_after_coded_flags() {
-    assert_eq!(acquired_header(Mode::Oqpsk), 1);
+    assert_eq!(acquired_header(Mode::Oqpsk, 16000.0), 1);
+}
+
+#[test]
+fn coded_header_control_at_1600_symbols_per_second() {
+    assert_eq!(acquired_header(Mode::Qpsk, 1600.0), 1);
+    assert_eq!(acquired_header(Mode::Oqpsk, 1600.0), 1);
 }
