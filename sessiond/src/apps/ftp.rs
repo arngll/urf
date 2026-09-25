@@ -197,12 +197,8 @@ impl Storage {
         Self { messages, node_id, operator: None, opened }
     }
 
-    fn header_at(
-        &self,
-        path: &VPath<'_>,
-        file: &str,
-    ) -> storage::Result<crate::types::message::Header> {
-        header_at(&self.messages, path, file, self.operator.as_ref()).map_err(|e| match e {
+    fn header_at(&self, filed: Filed<'_>) -> storage::Result<crate::types::message::Header> {
+        header_at(&self.messages, filed, self.operator.as_ref()).map_err(|e| match e {
             NotServed::NoSuchFile => {
                 storage::Error::new(storage::ErrorKind::PermanentFileNotAvailable, e)
             }
@@ -227,22 +223,20 @@ pub(crate) enum NotServed {
 /// are allowed to read it.
 pub(crate) fn header_at(
     messages: &message::Handle,
-    path: &VPath<'_>,
-    file: &str,
+    filed: Filed<'_>,
     operator: Option<&station::Callsign>,
 ) -> Result<crate::types::message::Header, NotServed> {
-    let id = parse_msg_id(file).ok_or(NotServed::NoSuchFile)?;
+    let id = parse_msg_id(filed.file()).ok_or(NotServed::NoSuchFile)?;
     let hdr = messages.get_header(id)?.ok_or(NotServed::NoSuchFile)?;
-    let served = match path {
-        VPath::BulletinMessage(category, _) => {
+    let served = match filed {
+        Filed::Bulletin { category, .. } => {
             hdr.msg_type == crate::types::message::Type::Bulletin
                 && hdr.to.eq_ignore_ascii_case(category)
         }
-        VPath::PersonalMessage(_) => {
+        Filed::Personal { .. } => {
             hdr.msg_type == crate::types::message::Type::Personal
                 && operator.is_some_and(|operator| hdr.readable_by(operator, false))
         }
-        _ => false,
     };
     if !served {
         return Err(NotServed::NotYours);
@@ -281,10 +275,23 @@ pub(crate) enum VPath<'a> {
     Root,
     Bulletins,
     BulletinCategory(&'a str),
-    BulletinMessage(&'a str, &'a str),
     Personal,
-    PersonalMessage(&'a str),
+    Message(Filed<'a>),
     NotFound,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Filed<'a> {
+    Bulletin { category: &'a str, file: &'a str },
+    Personal { file: &'a str },
+}
+
+impl<'a> Filed<'a> {
+    fn file(self) -> &'a str {
+        match self {
+            Self::Bulletin { file, .. } | Self::Personal { file } => file,
+        }
+    }
 }
 
 pub(crate) fn classify_path(path: &Path) -> VPath<'_> {
@@ -306,9 +313,9 @@ pub(crate) fn classify_path(path: &Path) -> VPath<'_> {
         [] => VPath::Root,
         ["bulletins"] => VPath::Bulletins,
         ["bulletins", cat] => VPath::BulletinCategory(cat),
-        ["bulletins", cat, file] => VPath::BulletinMessage(cat, file),
+        ["bulletins", category, file] => VPath::Message(Filed::Bulletin { category, file }),
         ["personal"] => VPath::Personal,
-        ["personal", file] => VPath::PersonalMessage(file),
+        ["personal", file] => VPath::Message(Filed::Personal { file }),
         _ => VPath::NotFound,
     }
 }
@@ -354,8 +361,8 @@ impl StorageBackend<User> for Storage {
             VPath::Root | VPath::Bulletins | VPath::BulletinCategory(_) | VPath::Personal => {
                 Ok(Meta::dir(self.opened))
             }
-            path @ (VPath::BulletinMessage(_, file) | VPath::PersonalMessage(file)) => {
-                let hdr = self.header_at(&path, file)?;
+            VPath::Message(filed) => {
+                let hdr = self.header_at(filed)?;
                 Ok(Meta::file(hdr.body_length as u64, hdr.created))
             }
             VPath::NotFound => {
@@ -438,17 +445,13 @@ impl StorageBackend<User> for Storage {
         path: P,
         start_pos: u64,
     ) -> storage::Result<Box<dyn tokio::io::AsyncRead + Send + Sync + Unpin>> {
-        let path = classify_path(path.as_ref());
-        let file = match &path {
-            VPath::BulletinMessage(_, f) | VPath::PersonalMessage(f) => f.to_string(),
-            _ => {
-                return Err(storage::Error::new(
-                    storage::ErrorKind::PermanentFileNotAvailable,
-                    "not a file",
-                ));
-            }
+        let VPath::Message(filed) = classify_path(path.as_ref()) else {
+            return Err(storage::Error::new(
+                storage::ErrorKind::PermanentFileNotAvailable,
+                "not a file",
+            ));
         };
-        let hdr = self.header_at(&path, &file)?;
+        let hdr = self.header_at(filed)?;
         let body = self
             .messages
             .read_body(hdr.id)
@@ -666,7 +669,7 @@ mod tests {
     fn classify_bulletin_message() {
         assert!(matches!(
             classify_path(Path::new("/bulletins/WX/42_weather.txt")),
-            VPath::BulletinMessage("WX", "42_weather.txt")
+            VPath::Message(Filed::Bulletin { category: "WX", file: "42_weather.txt" })
         ));
     }
 
@@ -679,7 +682,7 @@ mod tests {
     fn classify_personal_message() {
         assert!(matches!(
             classify_path(Path::new("/personal/7_hello.txt")),
-            VPath::PersonalMessage("7_hello.txt")
+            VPath::Message(Filed::Personal { file: "7_hello.txt" })
         ));
     }
 

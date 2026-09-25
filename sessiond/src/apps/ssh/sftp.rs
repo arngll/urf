@@ -59,10 +59,9 @@ impl SftpSession {
 
     fn header_at(
         &self,
-        path: &ftp::VPath<'_>,
-        file: &str,
+        filed: ftp::Filed<'_>,
     ) -> Result<crate::types::message::Header, StatusCode> {
-        ftp::header_at(&self.messages, path, file, Some(&self.operator)).map_err(|e| match e {
+        ftp::header_at(&self.messages, filed, Some(&self.operator)).map_err(|e| match e {
             ftp::NotServed::NoSuchFile => StatusCode::NoSuchFile,
             ftp::NotServed::NotYours => StatusCode::PermissionDenied,
             ftp::NotServed::Store(_) => StatusCode::Failure,
@@ -170,9 +169,8 @@ impl SftpSession {
             | ftp::VPath::Bulletins
             | ftp::VPath::BulletinCategory(_)
             | ftp::VPath::Personal => Ok(Self::dir_attrs()),
-            ref
-            path @ (ftp::VPath::BulletinMessage(_, file) | ftp::VPath::PersonalMessage(file)) => {
-                let hdr = self.header_at(path, file)?;
+            ftp::VPath::Message(filed) => {
+                let hdr = self.header_at(filed)?;
                 Ok(Self::file_attrs(hdr.body_length as u64, hdr.created))
             }
             ftp::VPath::NotFound => Err(StatusCode::NoSuchFile),
@@ -295,12 +293,10 @@ impl russh_sftp::server::Handler for SftpSession {
             return Err(StatusCode::PermissionDenied);
         }
 
-        let hdr =
-            match ftp::classify_path(Path::new(&filename)) {
-                ref path @ (ftp::VPath::BulletinMessage(_, file)
-                | ftp::VPath::PersonalMessage(file)) => self.header_at(path, file)?,
-                _ => return Err(StatusCode::NoSuchFile),
-            };
+        let ftp::VPath::Message(filed) = ftp::classify_path(Path::new(&filename)) else {
+            return Err(StatusCode::NoSuchFile);
+        };
+        let hdr = self.header_at(filed)?;
         let body = self.messages.read_body(hdr.id).map_err(|_| StatusCode::Failure)?;
         let rendered = crate::mail::rfc822::render(&hdr, &body, &self.node_id);
 
