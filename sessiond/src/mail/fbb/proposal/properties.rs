@@ -51,31 +51,26 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore]
     fn proposal_round_trip(value in proposal()) {
         prop_assert_eq!(parse_proposal_line(&encode_proposal_line(&value)), Ok(value));
     }
 
     #[test]
-    #[ignore]
     fn proposal_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = parse_proposal_line(&String::from_utf8_lossy(&input));
     }
 
     #[test]
-    #[ignore]
     fn dispositions_round_trip(values in prop::collection::vec(disposition(), 0..64)) {
         prop_assert_eq!(parse_fs_line(&encode_fs_line(&values)), Some(values));
     }
 
     #[test]
-    #[ignore]
     fn dispositions_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = parse_fs_line(&String::from_utf8_lossy(&input));
     }
 
     #[test]
-    #[ignore]
     fn checksum_round_trip(values in prop::collection::vec(proposal(), 0..6)) {
         let (lines, trailer) = encode_proposals(&values);
         let mut expected = 0u8;
@@ -93,7 +88,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn checksum_arbitrary_input(
         sum in any::<u8>(),
         input in prop::collection::vec(any::<u8>(), 0..4096),
