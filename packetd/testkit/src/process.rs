@@ -320,6 +320,15 @@ mod tests {
             " listening on 127.0.0.1:4242 now"
         );
         assert_eq!(child.told(), "told\nx is listening on 127.0.0.1:4242 now\n");
+        // stderr has a reader of its own, which may not have taken
+        // "said" by the time stdout's last line is seen.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            std::thread::sleep(Duration::from_millis(10));
+            if !child.said().is_empty() || std::time::Instant::now() >= deadline {
+                break;
+            }
+        }
         assert_eq!(child.said(), "said\n");
     }
 
