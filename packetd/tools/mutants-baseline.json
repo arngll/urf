@@ -1,7 +1,6 @@
 {
   "caught": 1618,
   "missed": [
-    "protocol/src/arngll/security.rs: replace <impl fmt::Debug for Key>::fmt -> fmt::Result with Ok(Default::default())",
     "protocol/src/ax25/compress.rs: replace + with * in CompressSession::decompress_inbound",
     "protocol/src/ax25/compress.rs: replace - with + in decompress",
     "protocol/src/ax25/compress.rs: replace < with <= in compress",

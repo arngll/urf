@@ -122,3 +122,9 @@ fn an_unsecured_frame_is_neither_sealed_nor_opened() {
     assert_eq!(seal(&key(), &mut wire), Err(Error::NotSecured));
     assert_eq!(open(&key(), &wire), Err(Error::NotSecured));
 }
+
+/// A key's debug form names it without its octets.
+#[test]
+fn a_key_prints_without_its_octets() {
+    assert_eq!(format!("{:?}", key()), "Key(..)");
+}
