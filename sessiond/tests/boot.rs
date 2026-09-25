@@ -64,7 +64,6 @@ station {
 }
 
 #[test]
-#[ignore]
 fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("usrv.kdl");

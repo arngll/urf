@@ -4,6 +4,8 @@
 //!
 //! Design: [session-daemon](/docs/design/session-daemon.md)
 
+use anyhow::Context as _;
+
 use usrv::config::schema::Owner;
 use usrv::config::summary::summary;
 use usrv::config::{Command, Invocation};
@@ -16,24 +18,28 @@ fn engine_state(sc: &station::Config) -> String {
     }
 }
 
+fn check(invocation: &Invocation) -> anyhow::Result<()> {
+    for line in summary(&*invocation.load()?) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Parse config before telemetry so config-file settings take effect.
     // Errors go to stderr via anyhow — no logger needed yet.
     let invocation = Invocation::parse(std::env::args().skip(1), "usrv.kdl", Owner::Daemon)?;
+
+    let signals = match invocation.command {
+        Command::Run => {
+            usrv::shutdown::Signals::register().context("Failed to install signal handlers")?
+        }
+        Command::Check => return check(&invocation),
+        Command::AddSysop(_) => anyhow::bail!("--add-sysop is noded's: noded --add-sysop CALL"),
+    };
     let sc = invocation.load()?;
     let sc: &station::Config = &sc;
-
-    match invocation.command {
-        Command::Run => {}
-        Command::Check => {
-            for line in summary(sc) {
-                println!("{line}");
-            }
-            return Ok(());
-        }
-        Command::AddSysop(_) => anyhow::bail!("--add-sysop is noded's: noded --add-sysop CALL"),
-    }
 
     let _telemetry = usrv::telemetry::init("usrv", &sc.telemetry)?;
 
@@ -59,25 +65,8 @@ async fn main() -> anyhow::Result<()> {
 
     // ── Main loop: shutdown coordination only ───────────────────────
 
-    // SIGTERM is how service managers stop a daemon; both it and
-    // Ctrl-C must reach the graceful path so telemetry flushes.  The
-    // handler is installed before the "up" line so anything that
-    // waits for that line may signal immediately.
-    #[cfg(unix)]
-    {
-        let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .map_err(|e| anyhow::anyhow!("Failed to install SIGTERM handler: {e}"))?;
-        log::info!("usrv daemon up: {my_id} — {}", engine_state(sc));
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = sigterm.recv() => {}
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        log::info!("usrv daemon up: {my_id} — {}", engine_state(sc));
-        tokio::signal::ctrl_c().await.ok();
-    }
+    log::info!("usrv daemon up: {my_id} — {}", engine_state(sc));
+    signals.received().await;
     log::info!("Shutdown signal received");
     cancel.cancel();
 
