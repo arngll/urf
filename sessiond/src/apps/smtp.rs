@@ -470,6 +470,39 @@ fn bid(node: &station::Id, at: jiff::Timestamp, idx: usize) -> message::Bid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "usrv-6so.187.90: SMTP receipt uses the connection clock"]
+    async fn smtp_stores_the_bid_at_the_connection_time() {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let forward = crate::apps::bbs::controller::tests_support::forward_for(
+            &ts.messages,
+            &ts.profiles,
+            &ts.wp,
+            &ts.hadr,
+        );
+        let (stream, _peer) = tokio::io::duplex(4096);
+        let mut lines = Lines::new(stream);
+        let mut session = Session::new(ts.my_id.clone());
+        execute_smtp_actions(
+            &mut lines,
+            &mut session,
+            &[Response::StoreMessage {
+                from: crate::test_util::who("W1AW"),
+                to: vec!["N7LEM".into()],
+                subject: "Clock".into(),
+                body: "A message".into(),
+            }],
+            &ts.auth,
+            &ts.my_id,
+            Some(&forward),
+        )
+        .await
+        .unwrap();
+        let headers = ts.messages.all_headers().unwrap();
+        assert_eq!(headers.len(), 1);
+        assert_eq!(headers[0].bid.as_ref().unwrap().as_str(), "N7LEM_SMTP_1700000000500_0");
+    }
     use base64::Engine;
 
     #[test]

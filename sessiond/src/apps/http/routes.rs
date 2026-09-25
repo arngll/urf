@@ -519,9 +519,14 @@ mod tests {
     }
 
     fn app_for(ts: &crate::apps::test_helpers::TestStation) -> Router {
+        let metrics = std::sync::Arc::new(super::metrics::Metrics::new());
+        build_router(state_for(ts), metrics)
+    }
+
+    fn state_for(ts: &crate::apps::test_helpers::TestStation) -> HttpState {
         let auth_svc = ts.auth.clone();
         let services = crate::apps::ServiceHandles::default();
-        let state = HttpState {
+        HttpState {
             station: ts.station_view(),
             engine: ts.engine_handles(),
             stores: ts.store_handles(),
@@ -530,9 +535,41 @@ mod tests {
             app_modes: ts.app_modes(),
             auth: auth_svc,
             secure: false,
-        };
-        let metrics = std::sync::Arc::new(super::metrics::Metrics::new());
-        build_router(state, metrics)
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6so.187.90: HTTP uptime uses the state clock"]
+    async fn uptime_is_elapsed_time_at_the_http_clock() {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let mut state = state_for(&ts);
+        state.station.started_at = jiff::Timestamp::constant(1_699_999_940, 0);
+        assert_eq!(state.uptime(), jiff::SignedDuration::from_secs(60));
+        state.station.started_at = jiff::Timestamp::constant(1_700_000_001, 0);
+        assert_eq!(state.uptime(), jiff::SignedDuration::ZERO);
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6so.187.90: mail admin creates profiles at the HTTP clock"]
+    async fn mail_admin_creates_a_profile_at_the_http_time() {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let operator = crate::test_util::who("N7LEM");
+        ts.identity.set_password(&operator, "secret").await.unwrap();
+        ts.auth.grant(&operator, crate::identity::Role::Sysop).unwrap();
+        let req = Request::builder()
+            .method("POST")
+            .uri("/mail-admin/user/W1AW")
+            .header("authorization", "Basic TjdMRU06c2VjcmV0")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(axum::body::Body::from(
+                "name=Hiram&homebbs=&qth=&zip=&page_len=20&last_listed=0&ssh_keys=",
+            ))
+            .unwrap();
+        assert_eq!(app_for(&ts).oneshot(req).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(
+            ts.profiles.get(&crate::test_util::who("W1AW")).unwrap().unwrap().created,
+            jiff::Timestamp::constant(1_700_000_000, 0)
+        );
     }
 
     async fn get_from(app: &Router, path: &str) -> (StatusCode, String, String) {

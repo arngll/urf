@@ -311,6 +311,31 @@ fn bid(node: &station::Id, at: jiff::Timestamp) -> message::Bid {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    #[ignore = "usrv-6so.187.90: NNTP posting uses the connection clock"]
+    async fn nntp_stores_the_bid_at_the_connection_time() {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let forward = crate::apps::bbs::controller::tests_support::forward_for(
+            &ts.messages,
+            &ts.profiles,
+            &ts.wp,
+            &ts.hadr,
+        );
+        let (stream, _peer) = tokio::io::duplex(4096);
+        let mut conn = Connection {
+            lines: Lines::new(stream),
+            session: Session::new(ts.my_id.clone()),
+            auth: &ts.auth,
+            node_id: &ts.my_id,
+            messages: &ts.messages,
+            forward: Some(&forward),
+        };
+        conn.post("WX".into(), "Clock".into(), "A bulletin".into(), "W1AW".into()).await.unwrap();
+        let headers = ts.messages.all_headers().unwrap();
+        assert_eq!(headers.len(), 1);
+        assert_eq!(headers[0].bid.as_ref().unwrap().as_str(), "N7LEM_NNTP_1700000000500");
+    }
+
     #[test]
     fn a_posted_bulletins_bid_names_the_station_and_the_millisecond() {
         let node = station::Id::parse("N7LEM").unwrap();

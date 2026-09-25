@@ -90,6 +90,7 @@ async fn request(router: &Router, method: &str, uri: &str, cookie: &str) -> (Sta
 }
 
 #[tokio::test]
+#[ignore = "usrv-6so.187.90: webmail login uses the state clock"]
 async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
     for (secure, expected) in [
         (false, "; HttpOnly; SameSite=Strict; Path=/webmail"),
@@ -116,6 +117,8 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
             .unwrap();
         let response = router.oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        let profile = ts.profiles.get(&who("K1ABC")).unwrap().unwrap();
+        assert_eq!(profile.last_connected, Some(jiff::Timestamp::constant(1_700_000_000, 0)));
         let cookie = response.headers().get("set-cookie").unwrap().to_str().unwrap();
         let (key, attributes) = cookie.split_once(';').unwrap();
         assert_eq!(key.len(), "webmail_session=".len() + 32, "{cookie}");

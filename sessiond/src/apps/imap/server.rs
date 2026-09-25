@@ -650,6 +650,35 @@ mod tests {
     use super::*;
     use crate::types::message;
 
+    #[tokio::test]
+    #[ignore = "usrv-6so.187.90: IMAP STORE uses the connection clock"]
+    async fn imap_records_read_at_the_connection_time() {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let id =
+            ts.messages.create_message(test_header(0, "N7LEM", "W1AW", "Clock"), "text").unwrap();
+        let mut conn = Connection {
+            server: Server::new(Options::default(), Greeting::ok(None, "ready").unwrap()),
+            session: Session::new(),
+            auth: &ts.auth,
+            node_id: &ts.my_id,
+            messages: &ts.messages,
+        };
+        conn.session.authenticate(crate::test_util::who("W1AW"));
+        conn.select("A1".try_into().unwrap(), &Mailbox::Inbox);
+        conn.store(
+            "A2".try_into().unwrap(),
+            &SequenceSet::from(NonZeroU32::MIN),
+            StoreType::Add,
+            StoreResponse::Silent,
+            &[Flag::Seen],
+            false,
+        );
+        assert_eq!(
+            ts.messages.get_header(id).unwrap().unwrap().read_at,
+            Some(jiff::Timestamp::constant(1_700_000_000, 500_000_000))
+        );
+    }
+
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
         let mut header = crate::test_util::header(
             id,

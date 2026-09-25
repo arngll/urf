@@ -572,6 +572,38 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio_rustls::TlsAcceptor;
 
+    #[test]
+    #[ignore = "usrv-6so.187.90: ISP queue uses the poll timestamp"]
+    fn isp_queue_records_the_poll_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("messages.db");
+        let messages = crate::store::message::Handle::open(&path).unwrap();
+        let mut header = crate::test_util::header(
+            0,
+            message::Type::Personal,
+            "W1AW",
+            "N7LEM",
+            "Clock",
+            jiff::Timestamp::UNIX_EPOCH,
+        );
+        header.at = message::At::new("operator@example.net");
+        let id = messages.create_message(header, "text").unwrap();
+        let config = IspConfig {
+            smtp: None,
+            pop3: None,
+            gmail_mode: false,
+            my_domain: "example.org".into(),
+            poll_interval: std::time::Duration::from_secs(60),
+            remote_email: None,
+        };
+        enqueue_isp_messages(&messages, &config, &isp_remote_id());
+        assert_eq!(messages.pending_for_remote(&isp_remote_id()).unwrap(), vec![id]);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        let created: String =
+            db.query_row("SELECT created FROM send_queue", [], |row| row.get(0)).unwrap();
+        assert_eq!(created, "2023-11-14T22:13:20Z");
+    }
+
     enum Step {
         Say(&'static str),
         Expect(&'static str),
