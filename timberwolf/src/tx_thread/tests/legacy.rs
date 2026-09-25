@@ -73,37 +73,31 @@ fn recovers(modulation: ModulationConfig, framing: config::Framing) {
 }
 
 #[test]
-#[ignore]
 fn afsk_hdlc() {
     recovers(ModulationConfig::Afsk1200(vec![]), config::Framing::Hdlc);
 }
 
 #[test]
-#[ignore]
 fn afsk_fx25() {
     recovers(ModulationConfig::Afsk1200(vec![]), config::Framing::Fx25);
 }
 
 #[test]
-#[ignore]
 fn afsk_il2p() {
     recovers(ModulationConfig::Afsk1200(vec![]), config::Framing::Il2p);
 }
 
 #[test]
-#[ignore]
 fn g3ruh_hdlc() {
     recovers(ModulationConfig::G3ruh9600, config::Framing::Hdlc);
 }
 
 #[test]
-#[ignore]
 fn g3ruh_fx25() {
     recovers(ModulationConfig::G3ruh9600, config::Framing::Fx25);
 }
 
 #[test]
-#[ignore]
 fn g3ruh_il2p() {
     recovers(ModulationConfig::G3ruh9600, config::Framing::Il2p);
 }

@@ -1,11 +1,3 @@
-//! G3RUH 9600 TX encoder.
-//!
-//! Converts data bits to baseband audio samples by scrambling with the G3RUH
-//! polynomial, NRZI encoding, and then pulse-shaping with a root raised cosine
-//! filter.
-//!
-//! TX pipeline: data bits -> scramble -> NRZI encode -> NRZ baseband -> RRC filter -> output.
-
 use super::BAUD_RATE_9600;
 use super::descrambler::G3ruhScrambler;
 use super::rrc_filter::{DEFAULT_ALPHA, DEFAULT_NUM_TAPS, RrcFilter};
@@ -37,19 +29,23 @@ impl G3ruh9600Tx {
         }
     }
 
-    /// Encode data bits into audio samples.
-    ///
-    /// Each data bit is scrambled, NRZI-encoded, converted to NRZ baseband
-    /// (+1.0/-1.0), upsampled to the audio sample rate, and shaped by the
-    /// RRC filter. State is maintained across calls.
     pub fn encode_bits(&mut self, bits: &[bool]) -> Vec<f32> {
+        let symbols: Vec<bool> = bits
+            .iter()
+            .map(|&bit| {
+                let nrzi = self.nrzi.encode(bit);
+                self.scrambler.scramble_bit(nrzi)
+            })
+            .collect();
+        self.encode_symbols(&symbols)
+    }
+
+    pub fn encode_symbols(&mut self, bits: &[bool]) -> Vec<f32> {
         let approx_samples = (bits.len() as f32 * self.samples_per_bit).ceil() as usize + 1;
         let mut output = Vec::with_capacity(approx_samples);
 
         for &bit in bits {
-            let scrambled = self.scrambler.scramble_bit(bit);
-            let symbol = self.nrzi.encode(scrambled);
-            let level = if symbol { 1.0_f32 } else { -1.0 };
+            let level = if bit { 1.0_f32 } else { -1.0 };
 
             self.sample_accumulator += self.samples_per_bit;
             let num_samples = self.sample_accumulator.floor() as usize;
@@ -73,15 +69,14 @@ mod tests {
 
     const SAMPLE_RATE: f32 = 48000.0;
 
-    /// Apply NRZI decode + G3RUH descramble to raw symbols from the demod.
-    fn nrzi_descramble(symbols: &[bool]) -> Vec<bool> {
+    fn descramble_nrzi(symbols: &[bool]) -> Vec<bool> {
         let mut nrzi = NrziDecoder::new();
         let mut descrambler = G3ruhDescrambler::new();
         symbols
             .iter()
             .map(|&s| {
-                let nrzi_bit = nrzi.decode(s);
-                descrambler.descramble_bit(nrzi_bit)
+                let descrambled = descrambler.descramble_bit(s);
+                nrzi.decode(descrambled)
             })
             .collect()
     }
@@ -171,7 +166,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = nrzi_descramble(&demod.process(&samples));
+        let recovered = descramble_nrzi(&demod.process(&samples));
 
         // The payload should appear in the recovered bits.
         assert!(
@@ -211,7 +206,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = nrzi_descramble(&demod.process(&samples));
+        let recovered = descramble_nrzi(&demod.process(&samples));
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
 
@@ -242,7 +237,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = nrzi_descramble(&demod.process(&samples));
+        let recovered = descramble_nrzi(&demod.process(&samples));
 
         let found = recovered
             .windows(payload.len())

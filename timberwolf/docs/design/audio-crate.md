@@ -27,7 +27,7 @@ cpal input callback (RT thread)
                         ├─ NRZI decode → HDLC decoder → frames
                         ├─ NRZI decode → FX.25 decoder → frames
                         ├─ raw symbols → IL2P decoder → frames
-                        └─ (future: NRZI + descramble → HDLC for G3RUH)
+                        └─ descramble → NRZI → HDLC for G3RUH
                     → dedup by content hash
                     → frame channel (tokio broadcast)
                     → daemon consumes via gRPC stream

@@ -3,7 +3,6 @@
 use twmodem::g3ruh::{rrc_filter::RrcFilter, tx::G3ruh9600Tx};
 
 #[test]
-#[ignore]
 fn zero_data_uses_nrzi_before_the_wire_scrambler() {
     let symbols = [0x55u8, 0x50, 0x2a, 0xff, 0xef, 0xd4, 0x5f, 0xfa];
     let mut shaping = RrcFilter::new(0.5, 9600.0, 48000.0, 63);

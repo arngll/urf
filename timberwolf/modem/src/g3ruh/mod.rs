@@ -279,15 +279,14 @@ mod tests {
 
     const SAMPLE_RATE: f32 = 48000.0;
 
-    /// Apply NRZI decode + G3RUH descramble to raw symbols from the demod.
-    fn nrzi_descramble(symbols: &[bool]) -> Vec<bool> {
+    fn descramble_nrzi(symbols: &[bool]) -> Vec<bool> {
         let mut nrzi = NrziDecoder::new();
         let mut descrambler = G3ruhDescrambler::new();
         symbols
             .iter()
             .map(|&s| {
-                let nrzi_bit = nrzi.decode(s);
-                descrambler.descramble_bit(nrzi_bit)
+                let descrambled = descrambler.descramble_bit(s);
+                nrzi.decode(descrambled)
             })
             .collect()
     }
@@ -334,7 +333,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = nrzi_descramble(&demod.process(&samples));
+        let recovered = descramble_nrzi(&demod.process(&samples));
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
 
@@ -365,7 +364,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = nrzi_descramble(&demod.process(&samples));
+        let recovered = descramble_nrzi(&demod.process(&samples));
 
         // Look for a run of at least 20 consecutive ones.
         let target = vec![true; 20];
@@ -397,7 +396,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = nrzi_descramble(&demod.process(&samples));
+        let recovered = descramble_nrzi(&demod.process(&samples));
 
         // Look for a run of at least 20 consecutive zeros.
         let target = vec![false; 20];
@@ -430,7 +429,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = nrzi_descramble(&demod.process(&samples));
+        let recovered = descramble_nrzi(&demod.process(&samples));
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
 
@@ -459,7 +458,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = nrzi_descramble(&demod.process(&samples));
+        let recovered = descramble_nrzi(&demod.process(&samples));
 
         let found = recovered
             .windows(payload.len())

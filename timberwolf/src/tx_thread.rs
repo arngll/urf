@@ -50,6 +50,14 @@ enum TxEncoder {
 }
 
 impl TxEncoder {
+    fn encode_frame(&mut self, bits: &[bool], framing: config::Framing) -> Vec<f32> {
+        match (self, framing) {
+            (Self::Afsk(tx), config::Framing::Il2p) => tx.encode_symbols(bits),
+            (Self::G3ruh(tx), config::Framing::Il2p) => tx.encode_symbols(bits),
+            (encoder, _) => encoder.encode(bits),
+        }
+    }
+
     /// Encode bits to audio samples.
     fn encode(&mut self, bits: &[bool]) -> Vec<f32> {
         match self {
@@ -124,7 +132,6 @@ fn build_encoders(
     map
 }
 
-/// Preamble/tail flag count for HDLC-based framings.
 const TX_PREAMBLE_FLAGS: usize = 32;
 const TX_TAIL_FLAGS: usize = 4;
 
@@ -196,20 +203,21 @@ pub fn run_tx(
             }
         };
 
-        // Convert bytes to bits.  HDLC-based framings (HDLC, FX.25) need
-        // flag preamble/tail.  IL2P and 802.15.4 already include their own
-        // sync words / preamble in the encoded output.
-        let needs_flags = matches!(req.framing, config::Framing::Hdlc | config::Framing::Fx25);
+        let filler = match req.framing {
+            config::Framing::Hdlc | config::Framing::Fx25 => Some(0x7e),
+            config::Framing::Il2p => Some(0x55),
+            config::Framing::Ieee802154 => None,
+        };
         let bit_rate = modulations
             .iter()
             .find(|m| m.modulation_type() == req.modulation)
             .map_or(1200.0, config::ModulationConfig::bit_rate);
-        let preamble_count = if needs_flags {
+        let preamble_count = if filler.is_some() {
             flags_for(tx_delay, bit_rate, TX_PREAMBLE_FLAGS)
         } else {
             0
         };
-        let tail_count = if needs_flags {
+        let tail_count = if filler.is_some() {
             flags_for(tx_tail, bit_rate, TX_TAIL_FLAGS)
         } else {
             0
@@ -218,7 +226,7 @@ pub fn run_tx(
             Vec::with_capacity(preamble_count * 8 + encoded_bytes.len() * 8 + tail_count * 8);
         for _ in 0..preamble_count {
             for bit_idx in (0..8).rev() {
-                bits.push((0x7E >> bit_idx) & 1 != 0);
+                bits.push((filler.unwrap_or(0) >> bit_idx) & 1 != 0);
             }
         }
         if req.framing == config::Framing::Ieee802154 {
@@ -241,12 +249,12 @@ pub fn run_tx(
         }
         for _ in 0..tail_count {
             for bit_idx in (0..8).rev() {
-                bits.push((0x7E >> bit_idx) & 1 != 0);
+                bits.push((filler.unwrap_or(0) >> bit_idx) & 1 != 0);
             }
         }
 
         // Modulate.
-        let samples = encoder.encode(&bits);
+        let samples = encoder.encode_frame(&bits, req.framing);
 
         // Key PTT.
         ptt_active.store(true, Ordering::Relaxed);
@@ -285,8 +293,6 @@ pub fn run_tx(
     tracing::debug!(channel = %channel_id, "TX thread exiting");
 }
 
-/// How many 0x7E flags stand for `lead` at `bit_rate` bits a second,
-/// or `whole_flags` when the channel says nothing.
 fn flags_for(lead: Option<std::time::Duration>, bit_rate: f64, whole_flags: usize) -> usize {
     let Some(lead) = lead else { return whole_flags };
     if lead.is_zero() {
