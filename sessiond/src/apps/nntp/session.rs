@@ -211,45 +211,37 @@ impl Session {
         self.select_group(group_name)
     }
 
-    fn handle_article(&mut self, arg: &str, parts: ArticleParts) -> Vec<Response> {
+    fn article(&mut self, arg: &str) -> Result<(usize, message::Id), Response> {
         if self.current_group.is_none() {
-            return vec![Response::Reply("412 No newsgroup selected".into())];
+            return Err(Response::Reply("412 No newsgroup selected".into()));
         }
-
-        let article_num = if arg.is_empty() {
-            self.current_article.unwrap_or(0)
-        } else {
-            arg.parse().unwrap_or(0)
-        };
-
-        let Some(&msg_id) = article_num.checked_sub(1).and_then(|at| self.article_ids.get(at))
+        let article_num = if arg.is_empty() { self.current_article } else { arg.parse().ok() };
+        let Some((article_num, &msg_id)) =
+            article_num.and_then(|num| Some((num, self.article_ids.get(num.checked_sub(1)?)?)))
         else {
-            return vec![Response::Reply("423 No such article number".into())];
+            return Err(Response::Reply("423 No such article number".into()));
         };
         self.current_article = Some(article_num);
-        vec![Response::FetchArticle { msg_id, parts, article_num }]
+        Ok((article_num, msg_id))
+    }
+
+    fn handle_article(&mut self, arg: &str, parts: ArticleParts) -> Vec<Response> {
+        match self.article(arg) {
+            Ok((article_num, msg_id)) => {
+                vec![Response::FetchArticle { msg_id, parts, article_num }]
+            }
+            Err(refused) => vec![refused],
+        }
     }
 
     fn handle_stat(&mut self, arg: &str) -> Vec<Response> {
-        if self.current_group.is_none() {
-            return vec![Response::Reply("412 No newsgroup selected".into())];
+        match self.article(arg) {
+            Ok((article_num, msg_id)) => vec![Response::Reply(format!(
+                "223 {article_num} {} article exists",
+                crate::mail::rfc822::message_id(msg_id, &self.node_id),
+            ))],
+            Err(refused) => vec![refused],
         }
-
-        let article_num: usize = if arg.is_empty() {
-            self.current_article.unwrap_or(0)
-        } else {
-            arg.parse().unwrap_or(0)
-        };
-
-        let Some(&msg_id) = article_num.checked_sub(1).and_then(|at| self.article_ids.get(at))
-        else {
-            return vec![Response::Reply("423 No such article number".into())];
-        };
-        self.current_article = Some(article_num);
-        vec![Response::Reply(format!(
-            "223 {article_num} {} article exists",
-            crate::mail::rfc822::message_id(msg_id, &self.node_id),
-        ))]
     }
 
     fn handle_xover(&self, range: &str) -> Vec<Response> {
