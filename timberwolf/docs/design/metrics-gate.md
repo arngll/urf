@@ -5,8 +5,19 @@ on temporary copies of Rust sources. The inventory includes the daemon,
 audio, gpu, l2, modem and testutil crates, plus the root build script. Cargo
 workspace metadata must agree with that inventory; a newly added member
 blocks until the source scope is updated. Missing production-file
-measurements also block. Test directories and inline test modules use the
-stock analyzer's exclusion behavior.
+measurements also block. Source copies remain byte-for-byte unchanged.
+After checking the complete function inventory, the jq adapter excludes
+functions inside cfg(test) modules and standalone test functions using
+ast-grep declaration ranges. Out-of-line test modules and their descendant
+files are excluded by their module paths. cfg(not(test)) remains measured.
+
+Exact clones are recounted from type-1 clone pairs, excluding pairs that
+touch test code. The AST source text maps the analyzer's normalized line
+coordinates (without blank lines or full-line comments) back to source
+lines before checking test spans. Missing coordinates or an incomplete
+clone inventory block the measurement. The test-exclusion fixture asserts
+14 exact production identities and one production clone, including an
+inline test clone separated from production by blank lines.
 
 The normalized snapshot retains analyzer version, crate roots, relative
 file paths, lexical function identities, cyclomatic complexity, cognitive

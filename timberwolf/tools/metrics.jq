@@ -62,7 +62,7 @@ def scope_label:
   else .ruleId + " " + $vars.NAME.text end | gsub("\\s+"; " ");
 
 def qualify($scopes):
-  ($scopes | map(.file |= sub("^\\./"; "")) | group_by(.file) |
+  ($scopes | map(select(.ruleId | IN("function","module","trait","impl","trait_impl"))) | map(.file |= sub("^\\./"; "")) | group_by(.file) |
     map({key:.[0].file, value:.}) | from_entries) as $files |
   .functions |= [group_by(.file)[] as $functions |
     ($files[$functions[0].file] // []) as $nodes |
@@ -73,7 +73,7 @@ def qualify($scopes):
       $functions[$index] as $function | $declarations[$index] as $declaration |
       if $function.name != $declaration.metaVariables.single.NAME.text then
         error("function order differs for " + $function.file)
-      else $function | .containing_type =
+      else $function | ._range = $declaration.range | .containing_type =
         ([$nodes[] |
           select(.range.byteOffset.start < $declaration.range.byteOffset.start
             and .range.byteOffset.end >= $declaration.range.byteOffset.end)] |
@@ -81,10 +81,52 @@ def qualify($scopes):
       end
     end];
 
+def test_metadata($scopes):
+  ($scopes | map(.file |= sub("^\\./"; ""))) as $nodes |
+  {spans:([$nodes[] | select(.ruleId == "test_module" or .ruleId == "test_function")] |
+     group_by(.file) | map({key:.[0].file,value:map(.range)}) | from_entries),
+   paths:[$nodes[] | select(.ruleId == "test_module" and (.text|contains("{")|not)) |
+     (.file | if test("(^|/)(lib|main|mod)\\.rs$") then sub("[^/]+$"; "")
+       else sub("\\.rs$"; "/") end) + .metaVariables.single.NAME.text],
+   lines:([$nodes[] | select(.ruleId == "source") |
+     {key:.file,value:(.text|split("\n")|to_entries|
+       map(select(.value|gsub("^\\s+|\\s+$"; "")|length > 0 and (startswith("//")|not))|
+         .key))}] | from_entries)};
+
+def test_file($metadata; $file):
+  any($metadata.paths[]; . as $path | $file == $path + ".rs" or ($file|startswith($path + "/")));
+
+def test_function($metadata; $function):
+  test_file($metadata; $function.file) or
+  any($metadata.spans[$function.file][]?;
+    .byteOffset.start <= $function._range.byteOffset.start and
+    .byteOffset.end >= $function._range.byteOffset.end);
+
+def test_clone($metadata; $file; $line; $size):
+  $metadata.lines[$file] as $lines |
+  if ($lines|type) != "array" or ($line|count_value|not) or $line < 1 or
+     ($size|count_value|not) or $size < 1 or $line + $size - 1 > ($lines|length)
+  then error("invalid clone coordinates for " + $file)
+  else test_file($metadata; $file) or
+    any($lines[$line-1:$line+$size-1][]; . as $line |
+      any($metadata.spans[$file][]?; .start.line <= $line and .end.line >= $line))
+  end;
+
+def exclude_tests($scopes):
+  test_metadata($scopes) as $metadata |
+  if (.duplication.clone_pairs|type) != "array" or
+    .duplication.type1_clones != ([.duplication.clone_pairs[]|select(.clone_type==1)]|length)
+  then error("incomplete exact clone inventory") else . end |
+  .functions |= map(select(test_function($metadata; .)|not)) |
+  .duplication.type1_clones = ([.duplication.clone_pairs[] | select(.clone_type==1) | . as $clone |
+    select((test_clone($metadata; $clone.file1; $clone.line1; $clone.similar_lines) or
+      test_clone($metadata; $clone.file2; $clone.line2; $clone.similar_lines))|not)]|length);
+
 def snapshot($analyzer; $scopes):
   if .file_count != (.files | length) or (.functions | type != "array")
     then error("incomplete analyzer report") else . end |
   qualify($scopes) |
+  exclude_tests($scopes) |
   {schema:1, analyzer:$analyzer, roots:[".", "audio", "gpu", "l2", "modem", "testutil"],
    exact_clone_blocks:.duplication.type1_clones,
    functions:[.functions[] |

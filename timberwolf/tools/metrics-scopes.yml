@@ -50,3 +50,37 @@ rule:
     - has:
         field: trait
         pattern: $TRAIT
+---
+id: source
+language: Rust
+rule:
+  kind: source_file
+---
+id: test_module
+language: Rust
+rule:
+  kind: mod_item
+  has:
+    field: name
+    pattern: $NAME
+  follows:
+    pattern: '#[cfg(test)]'
+    stopBy:
+      not:
+        any:
+          - kind: attribute_item
+          - kind: line_comment
+          - kind: block_comment
+---
+id: test_function
+language: Rust
+rule:
+  kind: function_item
+  follows:
+    pattern: '#[test]'
+    stopBy:
+      not:
+        any:
+          - kind: attribute_item
+          - kind: line_comment
+          - kind: block_comment

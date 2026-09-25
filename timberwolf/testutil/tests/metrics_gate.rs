@@ -43,7 +43,6 @@ fn stock_metrics_tool_measures_every_crate_and_preserves_identity() {
 }
 
 #[test]
-#[ignore]
 fn metrics_exclude_test_functions_and_clones_but_keep_production() {
     let result = Command::new("sh")
         .args([
