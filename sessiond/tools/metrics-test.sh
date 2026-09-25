@@ -1,8 +1,96 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-if [ "${1-}" != --run-ignored ]; then
-    printf '%s\n' '{"ignored":1,"reason":"usrv-6so.189.1: metrics comparator not implemented","blocked":false}'
-    exit 0
-fi
-jq -n -L tools -f tools/metrics-tests.jq
+metrics_test_tmp=$(mktemp -d)
+trap 'rm -rf "$metrics_test_tmp"' EXIT HUP INT TERM
+jq -n -L tools -f tools/metrics-tests.jq >"$metrics_test_tmp/unit.json"
+mkdir -p "$metrics_test_tmp/project/tools" "$metrics_test_tmp/project/src" \
+    "$metrics_test_tmp/project/noded/src" "$metrics_test_tmp/project/ttylinkd/src"
+cp -f tools/metrics.sh tools/metrics.jq tools/metrics-scopes.yml "$metrics_test_tmp/project/tools/"
+printf 'fn main() {}\n' >"$metrics_test_tmp/project/noded/src/main.rs"
+printf 'fn main() {}\n' >"$metrics_test_tmp/project/ttylinkd/src/main.rs"
+printf 'fn existing() {\n    let _ = 1;\n}\n' >"$metrics_test_tmp/project/src/lib.rs"
+metrics_cases=0
+
+expect() {
+    metrics_label=$1
+    metrics_expected=$2
+    shift 2
+    if "$@" >"$metrics_test_tmp/result.json" 2>"$metrics_test_tmp/error"; then
+        metrics_actual=0
+    else
+        metrics_actual=$?
+    fi
+    if [ "$metrics_actual" != "$metrics_expected" ] ||
+        ! jq -e --argjson status "$metrics_expected" '.blocked == ($status != 0)' \
+            "$metrics_test_tmp/result.json" >/dev/null; then
+        jq -n --arg case "$metrics_label" --arg expected "$metrics_expected" \
+            --arg actual "$metrics_actual" --rawfile output "$metrics_test_tmp/result.json" \
+            --rawfile error "$metrics_test_tmp/error" \
+            '{blocked:true, case:$case, expected:$expected, actual:$actual, output:$output, error:$error}'
+        exit 2
+    fi
+    metrics_cases=$((metrics_cases + 1))
+}
+
+metrics_script="$metrics_test_tmp/project/tools/metrics.sh"
+expect 'missing baseline' 2 sh "$metrics_script"
+expect initialize 0 sh "$metrics_script" --rebaseline
+cp -f "$metrics_test_tmp/project/tools/metrics-baseline.json" "$metrics_test_tmp/baseline.json"
+expect unchanged 0 sh "$metrics_script"
+cmp -s "$metrics_test_tmp/baseline.json" "$metrics_test_tmp/project/tools/metrics-baseline.json"
+printf 'fn existing() { let _ = 1; }\n' >"$metrics_test_tmp/project/src/lib.rs"
+expect improvement 0 sh "$metrics_script"
+cmp -s "$metrics_test_tmp/baseline.json" "$metrics_test_tmp/project/tools/metrics-baseline.json"
+expect rebaseline 0 sh "$metrics_script" --rebaseline
+jq -e '.functions[] | select(.root == "src") | .code_lines == 1' \
+    "$metrics_test_tmp/project/tools/metrics-baseline.json" >/dev/null
+cp -f "$metrics_test_tmp/project/tools/metrics-baseline.json" "$metrics_test_tmp/baseline.json"
+printf 'fn existing() {\n    let _ = 1;\n}\n' >"$metrics_test_tmp/project/src/lib.rs"
+expect regression 2 sh "$metrics_script"
+jq -e '[.violations[].metric] == ["code_lines"]' "$metrics_test_tmp/result.json" >/dev/null
+expect 'rebaseline refuses increases' 2 sh "$metrics_script" --rebaseline
+cmp -s "$metrics_test_tmp/baseline.json" "$metrics_test_tmp/project/tools/metrics-baseline.json"
+printf 'fn invalid(\n' >"$metrics_test_tmp/project/src/lib.rs"
+expect 'invalid Rust source' 2 sh "$metrics_script"
+expect 'unknown argument' 2 sh "$metrics_script" --unknown
+rm -f "$metrics_test_tmp/project/tools/metrics-baseline.json"
+cat >"$metrics_test_tmp/project/src/lib.rs" <<'EOF'
+trait Show { fn same(); }
+struct A;
+struct B;
+impl Show for A { fn same() {} }
+impl Show for B { fn same() {
+    let _ = 1;
+} }
+mod a { fn same() {} }
+mod b { fn same() {} }
+EOF
+expect 'distinct implementors and modules' 0 sh "$metrics_script" --rebaseline
+cat >"$metrics_test_tmp/project/src/lib.rs" <<'EOF'
+mod b { fn same() {} }
+mod a { fn same() {} }
+struct B;
+struct A;
+trait Show { fn same(); }
+impl Show for B { fn same() {
+    let _ = 1;
+} }
+impl Show for A { fn same() {} }
+EOF
+expect 'reordered source functions' 0 sh "$metrics_script"
+cat >"$metrics_test_tmp/project/src/lib.rs" <<'EOF'
+mod b { fn same() {} }
+mod a { fn same() {} }
+struct B;
+struct A;
+trait Show { fn same(); }
+impl Show for B { fn same() {} }
+impl Show for A { fn same() {
+    let _ = 1;
+} }
+EOF
+expect 'one implementor grows while another shrinks' 2 sh "$metrics_script"
+jq -e '[.violations[] | {scope:.function.containing_type,metric}] ==
+    [{scope:"impl Show for A",metric:"code_lines"}]' "$metrics_test_tmp/result.json" >/dev/null
+jq --argjson integration "$metrics_cases" '. + {integration_passed:$integration}' "$metrics_test_tmp/unit.json"

@@ -1,0 +1,57 @@
+# Deterministic quality gates
+
+Bead `usrv-6so.189.1` makes the measurements behind `usrv-6so.158`,
+`usrv-6so.163` and `usrv-6so.168` enforceable on subsequent changes.
+
+## Code metrics
+
+`tools/metrics.sh` copies the Rust sources under `src`, `noded` and
+`ttylinkd` into a temporary tree and runs `rust-stats-generator analyze
+--skip-tests --format json` once over that tree. One analysis includes
+clones between crates. Build output directories are excluded. Measurements
+come from the installed stock analyzer, with its `--skip-tests` behavior.
+It parses source without expanding macros or selecting platform features.
+
+`tools/metrics-baseline.json` contains sorted, timestamp-free records.
+A function is identified by source root, relative file, enclosing modules
+and functions, impl self type and trait, and function name. Ambiguous
+identities stop the check; declaration order and source line numbers are
+not identities. Each root must have function records, and invalid or
+incomplete reports stop the check. `ast-grep` supplies the enclosing source
+scopes that the stock report does not distinguish. Its function inventory
+must match the analyzer's names and traversal order in each file before
+the records can be compared.
+
+Existing functions may not exceed their baseline cyclomatic complexity,
+cognitive complexity or length. New functions may have at most 10
+cyclomatic complexity, 15 cognitive complexity and 60 body lines.
+Length is the analyzer's `code_lines` field: this version counts the whole
+body, including blank lines and comments. The total number of exact clone
+blocks may not exceed the baseline. Documentation coverage is excluded,
+pending the decision in `usrv-6so.167`.
+
+An ordinary check never writes the baseline. `tools/metrics.sh --rebaseline`
+creates the initial snapshot, or, after a passing comparison, records
+improvements, removes deleted functions and includes new functions within
+their limits. It refuses metric increases even when explicitly rebaselining.
+The baseline is replaced atomically and its diff must be reviewed and
+committed with the source change. Both modes emit JSON and exit 2 on a
+violation or a failed analysis.
+
+`tools/metrics-test.sh` checks the comparison policy using exact synthetic
+snapshots. `tools/verify-build.sh` runs these tests and the metrics check as
+blocking sections alongside the Rust checks.
+
+## Installed tools
+
+The gate uses `rust-stats-generator`, `ast-grep`, `rg` and `jq` from the
+command search path. It does not build, patch or install the analyzer.
+The snapshot records the stock analyzer version, currently 0.1.0; a version
+mismatch stops comparison until the measurements are reviewed and the
+baseline explicitly migrated.
+
+`usrv-6so.189.16` records observed stock-tool limitations, including inline
+test functions still reported with `--skip-tests`. Those measurements stay
+in the baseline while the defect is unresolved. The wrapper rejects
+incomplete parse reports and ambiguous identities instead of dropping
+records or merging different functions.

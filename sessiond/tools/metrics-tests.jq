@@ -45,7 +45,10 @@ baseline as $base |
     {blocked:true, metrics:["code_lines"]}),
   ([($base | del(.exact_clone_blocks)), ($base | .functions[0].code_lines = "12"),
     ($base | .functions += [.functions[0]]), ($base | .roots = ["src"]),
-    ($base | .functions = []), ($base | .analyzer = "different")][] as $invalid |
+    ($base | .functions = []), ($base | .analyzer = "different"),
+    ($base | .functions[0].file = "/outside.rs"),
+    ($base | .functions[0].file = "../outside.rs"),
+    ($base | .functions[0].cognitive_complexity = -1)][] as $invalid |
     check("reject invalid or incompatible snapshot";
       (try (compare($base; $invalid) | false) catch true); true))
 ] |
