@@ -1712,7 +1712,8 @@ The virtual call is modeled in `docs/formal/rose_call.tla`, checked
 with TLC: the window holds; a piece waits only when the window is
 full or the far end is busy; the state's timer runs exactly in the
 states that have one, and the hold-back exactly while an
-acknowledgment is owed; data goes only in Data Transfer; a closed
+acknowledgment is owed, and the idle timer exactly in Data Transfer
+when one is set; data goes only in Data Transfer; a closed
 call has no timer and nothing queued; a reset loses nothing the
 session wrote, where with the requeue taken out
 (`rose_call_unrequeued.cfg`) TLC finds a reset that does; and a
