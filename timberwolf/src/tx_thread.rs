@@ -280,6 +280,7 @@ fn flags_for(lead: Option<std::time::Duration>, bit_rate: f64, whole_flags: usiz
 
 #[cfg(test)]
 mod tests {
+    mod dsss;
     mod oqpsk;
 
     use super::*;
