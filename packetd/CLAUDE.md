@@ -228,9 +228,9 @@ yet written are tracked under ukza-831.
 | Coverage | cargo-llvm-cov | `coverage.sh --check` | The total never drops; no file drops more than 0.5 points; a new file has at least 80% lines (90% under `protocol/`). |
 | Metrics | rust-stats-generator | `metrics.sh` | No function's cyclomatic complexity, cognitive complexity or length rises; a new function stays at or under 10, 15 and 60 lines; exact clones do not increase. |
 | Properties | proptest | `proptests.sh` | Every wire encode/decode pair round-trips and never panics, 1024 cases minimum. |
-| Models | proptest-state-machine | `test.sh` | AX.25 (mod 8 and 128), NET/ROM transport, ROSE and digipeating are checked in pairs over a lossy channel against models of the TLA+ invariants. |
-| Concurrency | loom | `loom.sh` | Every lock, atomic and shared channel touched by more than one thread or task has an exhaustive interleaving test. |
-| Proofs | Kani | `kani.sh` | Every proof harness verifies. |
+| Models | proptest | `test.sh` | Two AX.25 stations (at modulo 8 and 128, and across versions), two NET/ROM circuits and two ends of a ROSE call are checked against each other over a faulty channel for the TLA+ models' invariants, 1024 cases; digipeating's repeat rule is checked against `digipeat.tla`'s. |
+| Concurrency | loom | `loom.sh` | Every lock, atomic and shared channel touched by more than one thread or task has an exhaustive interleaving test, listed in `tools/loom.json`. |
+| Proofs | Kani | `kani.sh` | Every proof harness listed in `tools/kani.json` verifies. |
 | Fuzzing | cargo-fuzz | `fuzz.sh` | Every radio- and network-facing decoder runs 1e6 seeded executions without a crash, hang or OOM. |
 | Specifications | TLA+ (`tlc`) | `tla.sh` | TLC runs asynchronously (`tla.sh --run`) and records each result with the hashes of the spec and config it checked.  The gate reads the record: every config in `docs/formal/` has a current result with its expected outcome, including the configs that must find a violation. |
 | Simulation | seeded channel | `sim.sh` | 500 seeds pass; a failure names its seed. |
@@ -278,6 +278,7 @@ decision, rationale, target architecture, examples.
 | Kani proofs | `tools/kani.sh` |
 | Fuzzing | `tools/fuzz.sh` (nightly; `FUZZ_RUNS` executions per target) |
 | Mutation testing | `tools/mutants.sh` (the change); `--run`, `--rebaseline` (the crate) |
+| Every gate at once | `tools/quality.sh` (fuzzing short, mutation of the change) |
 
 `verify-build.sh` does not run the `#[ignore]`d tests that stand a
 real LinBPQ up; it names them under `not_run`, so a clean report is
@@ -303,12 +304,15 @@ built in `protocol/src/strategy.rs`, beside every other codec's.
 `src/sync.rs`'s primitives built with `--cfg ukza_loom`.  State that
 more than one thread or task changes takes its locks and atomics from
 `crate::sync`, and a change to it runs `tools/loom.sh` before commit.
+The models that run are held to `tools/loom.json`: one deleted,
+renamed or failing blocks, and a new one is listed there.
 
 `kani.sh` runs the Kani proof harnesses (`#[cfg(kani)] mod proofs`
 beside the code in `protocol/`): for every input within its bound,
 each proves the code does not panic and does what the harness
 states.  A change to sequence arithmetic, the control field, the FCS
-or the address subfield runs it before commit.
+or the address subfield runs it before commit.  The harnesses that run
+are held to `tools/kani.json` as the loom models are to theirs.
 
 `fuzz.sh` runs every target in `fuzz/` (one per protocol family, over
 the public decoders of `protocol`) for a fixed number of executions

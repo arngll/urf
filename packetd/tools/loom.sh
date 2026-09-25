@@ -3,13 +3,28 @@
 # built with `--cfg ukza_loom` so src/sync.rs gives them loom's primitives,
 # which explore every interleaving of the threads each model starts.
 # The build has a target directory of its own, so it leaves the usual
-# one alone.  Emits JSON as tools/test.sh does; exit 0 = every model
-# holds, exit 2 = blocked, and blocked too when no model ran.
+# one alone.  The models that ran are held to tools/loom.json through
+# tools/inventory.jq: one deleted, renamed or failing blocks, and so
+# does a new one until it is listed.  Emits JSON as tools/test.sh does,
+# with the comparison under `inventory`; exit 0 = every listed model
+# ran and held, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
 export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg ukza_loom"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/loom}"
+filter='test(/::loom_models::/)'
 
-tools/test.sh --workspace -E 'test(/::loom_models::/)' |
-  jq -c '.blocked = (.blocked or .tests.passed == 0)
-         | ., if .blocked then "" | halt_error(2) else empty end'
+names=$(cargo nextest list --workspace -E "$filter" --message-format json 2>/dev/null |
+  jq -c '[."rust-suites"[] | .["binary-id"] as $binary | .testcases | to_entries[]
+          | select(.value["filter-match"].status == "matches")
+          | "\($binary) \(.key)"]') || names='[]'
+
+tools/test.sh --workspace -E "$filter" |
+  jq -c -L tools --argjson names "$names" --slurpfile listed tools/loom.json '
+    include "inventory";
+    [.tests.failures[].name] as $failed
+    | .inventory = compare($listed[0];
+        [$names[] | (split(" ")[1]) as $path
+         | {name: ., ok: ($failed | any(endswith("$" + $path)) | not)}])
+    | .blocked = (.blocked or .inventory.blocked)
+    | ., if .blocked then "" | halt_error(2) else empty end'
