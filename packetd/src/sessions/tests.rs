@@ -653,57 +653,122 @@ async fn a_link_the_peer_starts_over_is_a_reset_on_the_circuit() {
     read_hello(&mut circuit).await;
 }
 
+/// The pump reads a client's requests only as the link takes them.
+///
+/// With the link taking nothing, it reads enough to fill the
+/// session's channel and one more, which it waits to hand over; for
+/// each request the link takes, it reads exactly one more.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_pump_reads_one_request_past_a_full_link() {
+    use std::sync::atomic::AtomicUsize;
+
+    let (link, session) = session::attach();
+    let (_reader, writer) = session.split();
+    let read = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&read);
+    let requests = tokio_stream::iter((0u8..).map(move |n| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(FromClient::Data(Bytes::from(vec![n])))
+    }));
+    let _pump = pump_into_link(requests, writer);
+
+    let full = async |read: &AtomicUsize, count: usize| {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while read.load(Ordering::SeqCst) < count || !link.requests().is_full() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the pump should fill the channel");
+        read.load(Ordering::SeqCst)
+    };
+    assert_eq!(
+        full(&read, session::DOWN_CAPACITY + 1).await,
+        session::DOWN_CAPACITY + 1
+    );
+
+    assert_eq!(
+        link.requests().recv_timeout(Duration::from_secs(5)),
+        Ok(session::Request::Data {
+            pid: Pid::NoLayer3,
+            data: Bytes::from_static(&[0]),
+        })
+    );
+    assert_eq!(
+        full(&read, session::DOWN_CAPACITY + 2).await,
+        session::DOWN_CAPACITY + 2
+    );
+}
+
+/// A client that writes faster than the link can send is made to
+/// wait, and everything it wrote is sent once the peer acknowledges.
+///
+/// The client writes `FLOOD` messages of a kilobyte each.  That is
+/// more than everything between it and the link can hold together,
+/// counted in messages (`HELD`):
+///
+/// - the channel the test writes into: 1;
+/// - h2's send buffer on the client, which hyper hands one chunk
+///   from tonic's encoder whenever the stream has a byte of window
+///   left: at most 32, since tonic closes a chunk at 32 KiB;
+/// - the stream window the engine offers, [`WINDOW`]: 16;
+/// - the window the engine gives back for what it reads: the
+///   [`ON_THE_WAY`] messages it holds toward the link, and the rest
+///   of the data frame the last of them came in, at most 16 KiB.
+///
+/// So the client cannot have finished writing when the link has sent
+/// its window and stopped, however its tasks and the engine's are
+/// scheduled.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_that_outruns_the_link_is_stopped_within_the_window() {
+    const HELD: usize = 1 + 32 + WINDOW as usize / 1024 + ON_THE_WAY + 16;
+    const FLOOD: u8 = 128;
+    const _: () = assert!(HELD < FLOOD as usize);
+
     let engine = engine().await;
     let mut client = client(&engine).await;
     let (to_engine, mut circuit) = accepted_circuit(&engine, &mut client).await;
+    let written: Vec<u8> = (0..FLOOD)
+        .flat_map(|n| [n; 1024])
+        .chain(*b"the last word")
+        .collect();
 
-    // The peer never acknowledges, so nothing leaves the transmit
-    // window after the first four frames.  A client that keeps
-    // writing must be stopped by the stream's window, not absorbed:
-    // what it gets through is the window's worth of kilobytes plus
-    // what the engine holds along the way to the link.
-    let chunk = vec![0x42; 1024];
-    let mut accepted = 0usize;
-    while let Ok(result) = tokio::time::timeout(
-        Duration::from_millis(250),
-        to_engine.send(Inbound {
-            message: Some(usession::inbound::Message::Data(chunk.clone())),
-        }),
-    )
-    .await
-    {
-        result.expect("the circuit is still open");
-        accepted += 1;
-        assert!(
-            accepted < 256,
-            "the client never stopped: {accepted} KiB went in"
+    let flood = tokio::spawn(async move {
+        for n in 0..FLOOD {
+            to_engine
+                .send(Inbound {
+                    message: Some(usession::inbound::Message::Data(vec![n; 1024])),
+                })
+                .await
+                .expect("the circuit is still open");
+        }
+        to_engine
+    });
+
+    // The peer never acknowledges, so the link sends its window of
+    // four frames and stops.
+    let mut sent = Vec::new();
+    for n in 0..4 {
+        let ns = Seq::new(n, Modulus::Mod8).unwrap();
+        let frame = wait_for(
+            &engine.wire,
+            |f| matches!(f.control(), ControlField::I { ns: got, .. } if *got == ns),
         );
+        sent.extend_from_slice(frame.info());
     }
-    // How many got in before that is HTTP/2's to decide, within
-    // bounds that are ours: the window's worth always gets in, and
-    // no more than the window, what is on the way to the link, the
-    // data frames the decoder took the window back for before the
-    // messages in them were taken (16 KiB each, the largest hyper
-    // accepts; under load a second is in flight), and the message
-    // the encoder holds.  h2 gives the window back half at a time,
-    // which is why the count moves between runs.  The window
-    // itself is asserted exactly where h2 reports it, in
-    // each_circuit_is_offered_a_window_of_the_engines_size.
-    let window = WINDOW as usize / 1024;
-    let frame = 16;
-    assert!(
-        (window - 1..=window + ON_THE_WAY + 2 * frame + 1).contains(&accepted),
-        "the engine's window is {window} KiB and it holds {ON_THE_WAY} more toward the link, \
-         but {accepted} KiB went in"
-    );
+    assert!(!flood.is_finished(), "the client was never stopped");
 
     // It is backpressure, not a hang: the client writes again once
-    // the peer acknowledges.  The window is given back to the
-    // client half at a time, so the peer has to keep acknowledging
-    // for the backlog to move.
-    let peer = acknowledging_peer(&engine);
+    // the peer acknowledges, and every byte it wrote is sent.
+    let peer = acknowledging_peer(
+        &engine,
+        Seq::new(4, Modulus::Mod8).unwrap(),
+        written.len() - sent.len(),
+    );
+    let to_engine = tokio::time::timeout(Duration::from_secs(5), flood)
+        .await
+        .expect("the client resumed")
+        .unwrap();
     tokio::time::timeout(
         Duration::from_secs(5),
         to_engine.send(Inbound {
@@ -713,9 +778,11 @@ async fn a_client_that_outruns_the_link_is_stopped_within_the_window() {
     .await
     .expect("the client resumed")
     .expect("the circuit is still open");
+    sent.extend(peer.join().unwrap());
+    assert_eq!(sent, written);
 
-    // The peer hangs up.  That frees everything waiting on the
-    // link, and the client hears that the circuit is closed.
+    // The peer hangs up, and the client hears that the circuit is
+    // closed.
     let disc =
         protocol::ax25::Frame::command_u(id("NJ7P"), id("N7LEM"), UnnumberedKind::Disc, Poll::Poll);
     engine.switch.route_frame(VHF, &disc.encode());
@@ -731,36 +798,45 @@ async fn a_client_that_outruns_the_link_is_stopped_within_the_window() {
         None => panic!("the stream ended without Close"),
     };
     assert_eq!(closed.reason, usession::CloseReason::Normal as i32);
-    peer.join().unwrap();
 }
 
-/// A peer that acknowledges every I-frame it hears, until the link
-/// answers its DISC.
-fn acknowledging_peer(engine: &Engine) -> std::thread::JoinHandle<()> {
+/// A peer that takes the I-frames it hears in sequence from `next`,
+/// acknowledging each, until it has taken `want` bytes: what it
+/// took, in order.  It acknowledges everything before `next` first.
+fn acknowledging_peer(
+    engine: &Engine,
+    mut next: Seq,
+    want: usize,
+) -> std::thread::JoinHandle<Vec<u8>> {
     let wire = engine.wire.clone();
     let switch = engine.switch.clone();
     std::thread::spawn(move || {
-        while let Ok(raw) = wire.recv_timeout(Duration::from_secs(5)) {
+        let acknowledge = |nr| {
+            let rr = protocol::ax25::Frame::response_s(
+                id("NJ7P"),
+                id("N7LEM"),
+                SupervisoryKind::Rr,
+                nr,
+                Final::NotFinal,
+            );
+            switch.route_frame(VHF, &rr.encode());
+        };
+        acknowledge(next);
+        let mut taken = Vec::with_capacity(want);
+        while taken.len() < want {
+            let raw = wire
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the link stopped sending");
             let frame = protocol::ax25::Frame::parse(&raw).expect("valid AX.25");
-            match frame.control() {
-                ControlField::I { ns, .. } => {
-                    let rr = protocol::ax25::Frame::response_s(
-                        id("NJ7P"),
-                        id("N7LEM"),
-                        protocol::ax25::frame::SupervisoryKind::Rr,
-                        ns.next(),
-                        protocol::ax25::frame::Final::NotFinal,
-                    );
-                    switch.route_frame(VHF, &rr.encode());
+            if let ControlField::I { ns, .. } = frame.control() {
+                if *ns == next {
+                    taken.extend_from_slice(frame.info());
+                    next = next.next();
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Ua,
-                    ..
-                } => return,
-                _ => {}
+                acknowledge(next);
             }
         }
-        panic!("the link never answered the DISC");
+        taken
     })
 }
 
