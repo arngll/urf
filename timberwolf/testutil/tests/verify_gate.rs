@@ -43,7 +43,6 @@ fn check(input: Value, blocked: bool) {
 }
 
 #[test]
-#[ignore]
 fn verification_requires_successful_metrics_and_build_processes() {
     check(records(), false);
     for (status, report) in [

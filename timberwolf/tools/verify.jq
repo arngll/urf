@@ -1,0 +1,24 @@
+{ clippy: ([.[] | select(.reason == "compiler-message") | .message
+        | select(.level == "warning" or .level == "error")
+        | (.spans[] | select(.is_primary)) as $primary
+        | {level, code: .code.code, message: .message,
+           file: $primary.file_name, line: $primary.line_start,
+           col: $primary.column_start,
+           src: ($primary.text[0].text // null),
+           fix: ([.children[] | (.spans // [])[]
+                  | .suggested_replacement // empty] | .[0] // null)}]
+      | unique),
+    metrics: ([.[] | select(.reason == "metrics")] | first | del(.reason)),
+    clippy_process: ([.[] | select(.reason == "clippy_status")] | first | del(.reason)),
+    nextest: ([.[] | select(.reason == "nextest")] | first | del(.reason)),
+    tests: {
+      passed:   [.[] | select(.type == "test" and .event == "ok")]      | length,
+      failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,
+      ignored:  [.[] | select(.type == "test" and .event == "ignored")] | length,
+      failures: [.[] | select(.type == "test" and .event == "failed")
+                      | {name, exec_time, stdout}]}
+  } | .blocked = ((.clippy | length) > 0 or .tests.failed > 0
+      or .metrics.status != 0 or .metrics.report.blocked != false
+      or .clippy_process.status != 0 or .nextest.status != 0
+      or (.tests.passed + .tests.failed) == 0)
+    | ., if .blocked then "" | halt_error(2) else empty end

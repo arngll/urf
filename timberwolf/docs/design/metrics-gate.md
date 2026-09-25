@@ -34,3 +34,10 @@ cases: per-crate and build-script completeness, test exclusion, workspace
 membership, identity stability, metric regressions, and refusal to
 rebaseline regressions. The same scope adapter and comparison rules are
 used by the established usrv metrics gate.
+
+tools/verify-build.sh runs the metrics check and includes its status and
+report in the aggregate JSON. Missing, malformed or blocked metrics reports
+fail the build gate even when Rust tests pass. The reducer also requires
+successful clippy and nextest process results and at least one executed
+test; an aborted build cannot appear green merely because no test failures
+were emitted. A fixture test specifies these failure combinations.

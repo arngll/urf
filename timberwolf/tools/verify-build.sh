@@ -9,25 +9,17 @@ export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 cargo fmt
 cargo clippy --fix --allow-dirty --all-targets >/dev/null 2>&1
 
+build_log=$(mktemp) || exit 1
+trap 'rm -f "$build_log"' EXIT HUP INT TERM
+
 {
-  cargo clippy -q --all-targets --message-format=json 2>/dev/null
-  cargo nextest run --workspace --message-format libtest-json-plus 2>/dev/null
-} | jq -s '
-  { clippy: ([.[] | select(.reason == "compiler-message") | .message
-        | select(.level == "warning" or .level == "error")
-        | (.spans[] | select(.is_primary)) as $primary
-        | {level, code: .code.code, message: .message,
-           file: $primary.file_name, line: $primary.line_start,
-           col: $primary.column_start,
-           src: ($primary.text[0].text // null),
-           fix: ([.children[] | (.spans // [])[]
-                  | .suggested_replacement // empty] | .[0] // null)}]
-      | unique),
-    tests: {
-      passed:   [.[] | select(.type == "test" and .event == "ok")]      | length,
-      failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,
-      ignored:  [.[] | select(.type == "test" and .event == "ignored")] | length,
-      failures: [.[] | select(.type == "test" and .event == "failed")
-                      | {name, exec_time, stdout}]}
-  } | .blocked = ((.clippy | length) > 0 or .tests.failed > 0)
-    | ., if .blocked then "" | halt_error(2) else empty end'
+  tools/metrics.sh >"$build_log" 2>&1
+  jq -n --argjson status "$?" --rawfile output "$build_log" \
+    '{reason:"metrics",status:$status,report:($output | fromjson? // {error:$output})}'
+  cargo clippy -q --all-targets --message-format=json 2>"$build_log"
+  jq -n --argjson status "$?" --rawfile error "$build_log" \
+    '{reason:"clippy_status",status:$status} + (if $status == 0 then {} else {error:$error} end)'
+  cargo nextest run --workspace --message-format libtest-json-plus 2>"$build_log"
+  jq -n --argjson status "$?" --rawfile error "$build_log" \
+    '{reason:"nextest",status:$status} + (if $status == 0 then {} else {error:$error} end)'
+} | jq -s -f tools/verify.jq
