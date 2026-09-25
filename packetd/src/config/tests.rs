@@ -1813,6 +1813,328 @@ fn a_duration_that_is_not_one_is_refused_by_name() {
     );
 }
 
+/// The error `text` is refused with, as the operator reads it.
+fn refusal(text: &str) -> String {
+    Config::parse(text).unwrap_err().to_string()
+}
+
+#[test]
+fn a_modem_on_a_unix_socket_is_written_as_a_unix_address() {
+    assert_eq!(
+        ModemAddress::Unix("/run/timberwolf/modem.sock".into()).to_string(),
+        "unix:/run/timberwolf/modem.sock"
+    );
+}
+
+#[test]
+fn the_rose_routes_make_a_route_table_longest_mask_first() {
+    let cfg = Config::parse(FULL_CONFIG).unwrap();
+    let routes = cfg.rose.unwrap().routes();
+    assert_eq!(
+        routes.iter().cloned().collect::<Vec<_>>(),
+        vec![
+            protocol::rose::route::Route {
+                prefix: RoseAddress::parse_str("3020123456").unwrap(),
+                mask: Mask::new(6).unwrap(),
+                neighbors: vec![protocol::netrom::routing::Via {
+                    id: station::Id::try_from("VK3ABC").unwrap(),
+                    port: port::num(2),
+                }],
+            },
+            protocol::rose::route::Route {
+                prefix: RoseAddress::parse_str("2080000000").unwrap(),
+                mask: Mask::new(4).unwrap(),
+                neighbors: vec![protocol::netrom::routing::Via {
+                    id: station::Id::try_from("VK2RZA").unwrap(),
+                    port: port::num(1),
+                }],
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_node_with_a_bad_hamaddr_is_refused() {
+    let with = |line: &str| refusal(&MINIMAL_CONFIG.replace("    hamaddr \"VK3XX\"", line));
+    assert_eq!(
+        with("    hamaddr \"VK3XX-1-TOOLONG\""),
+        "invalid value \"VK3XX-1-TOOLONG\" for 'hamaddr' in node 'node': callsign exceeds 12 ARNCE characters"
+    );
+    assert_eq!(
+        with("    hamaddr 5"),
+        "field 'hamaddr' in node 'node' must be a string"
+    );
+}
+
+#[test]
+fn a_stanza_without_its_block_or_its_name_is_refused() {
+    assert_eq!(
+        refusal(&MINIMAL_CONFIG.replace(
+            "sessions {\n    address tcp \"127.0.0.1\" 50052\n}",
+            "sessions"
+        )),
+        "missing required field 'children block' in node 'sessions'"
+    );
+    assert_eq!(
+        refusal(&MINIMAL_CONFIG.replace("port \"vhf\" {", "port {")),
+        "missing required field 'name (first argument)' in node 'port'"
+    );
+}
+
+#[test]
+fn an_address_without_its_host_or_port_is_refused() {
+    assert_eq!(
+        refusal(&MINIMAL_CONFIG.replace("address tcp \"127.0.0.1\" 50052", "address tcp")),
+        "field 'address tcp' in node 'sessions' must be a host"
+    );
+    assert_eq!(
+        refusal(&MINIMAL_CONFIG.replace(
+            "address tcp \"127.0.0.1\" 50052",
+            "address tcp \"127.0.0.1\""
+        )),
+        "field 'address tcp' in node 'sessions' must be a port"
+    );
+    assert_eq!(
+        refusal(&format!(
+            "{MINIMAL_CONFIG}mqtt {{\n    address tcp \"127.0.0.1\"\n}}\n"
+        )),
+        "field 'address tcp' in node 'mqtt' must be a port"
+    );
+}
+
+#[test]
+fn a_port_with_a_bad_callsign_hamaddr_or_modulation_is_refused() {
+    assert_eq!(
+        refusal(&config_with_ax25("callsign \"TOOLONG7\"")),
+        "invalid value \"TOOLONG7\" for 'callsign' in node 'port \"vhf\"': invalid callsign: callsign must not exceed 6 characters"
+    );
+    assert_eq!(
+        refusal(&config_with_ax25("hamaddr \"VK3XX-1-TOOLONG\"")),
+        "invalid value \"VK3XX-1-TOOLONG\" for 'hamaddr' in node 'port \"vhf\"': callsign exceeds 12 ARNCE characters"
+    );
+    assert_eq!(
+        refusal(&MINIMAL_CONFIG.replace("modulation \"AFSK1200\"", "modulation 1200")),
+        "field 'modulation' in node 'port \"vhf\"' must be a string"
+    );
+    assert_eq!(
+        refusal(&config_with_ax25("t1 -1")),
+        "value -1 for 't1' in node 'port \"vhf\"' out of range (0..=2^64-1 (milliseconds))"
+    );
+}
+
+#[test]
+fn a_port_names_the_port_it_digipeats_to() {
+    let cfg = Config::parse(&config_with_ax25("digipeat-to 2")).unwrap();
+    assert_eq!(cfg.ports["vhf"].digipeat_to, Some(port::num(2)));
+    assert_eq!(
+        refusal(&config_with_ax25("digipeat-to 0")),
+        "value 0 for 'digipeat-to' in node 'port \"vhf\"' out of range (1..=65535)"
+    );
+}
+
+#[test]
+fn a_port_sets_its_xid_retries() {
+    let cfg = Config::parse(&config_with_ax25("xid-retries 4")).unwrap();
+    assert_eq!(cfg.ports["vhf"].ax25.link.xid_retries, 4);
+}
+
+#[test]
+fn digipeat_aliases_are_positional_callsigns() {
+    let cfg = Config::parse(&config_with_ax25("digipeat-aliases \"RELAY\" note=\"x\"")).unwrap();
+    assert_eq!(
+        cfg.ports["vhf"].digipeat_aliases,
+        vec![station::Id::try_from("RELAY").unwrap()]
+    );
+    assert_eq!(
+        refusal(&config_with_ax25("digipeat-aliases 5")),
+        "field 'digipeat-aliases' in node 'port \"vhf\"' must be string arguments"
+    );
+    assert_eq!(
+        refusal(&config_with_ax25("digipeat-aliases \"TOOLONG7\"")),
+        "invalid value \"TOOLONG7\" for 'digipeat-aliases' in node 'port \"vhf\"': invalid callsign: callsign must not exceed 6 characters"
+    );
+}
+
+#[test]
+fn a_ports_netrom_and_arngll_blocks_may_be_empty_or_turn_netrom_off() {
+    let cfg = Config::parse(&config_with_ax25("netrom\n    arngll")).unwrap();
+    assert_eq!(cfg.ports["vhf"].netrom, PortNetrom::default());
+    assert_eq!(cfg.ports["vhf"].arngll, PortArngll::default());
+
+    let cfg = Config::parse(&config_with_ax25("netrom { enabled #false; }")).unwrap();
+    assert_eq!(
+        cfg.ports["vhf"].netrom,
+        PortNetrom {
+            enabled: false,
+            ..PortNetrom::default()
+        }
+    );
+    assert_eq!(
+        refusal(&config_with_ax25(
+            "arngll { network-name \"SEVENTEEN-LETTERS\"; }"
+        )),
+        "invalid value \"SEVENTEEN-LETTERS\" for 'network-name' in node 'port \"vhf\" arngll': at most 16 bytes"
+    );
+}
+
+#[test]
+fn arngll_security_takes_every_mic_length_and_refuses_others() {
+    let mic = |length: &str| {
+        Config::parse(&port_with(&format!(
+            "modulation \"AFSK1200\"\n    framing \"HDLC\"\n    arngll {{ security {{ mic {length}; counter-file \"c\" }} }}"
+        )))
+    };
+    let length = |length: &str| {
+        mic(length).unwrap().ports["axip"]
+            .arngll
+            .security
+            .clone()
+            .unwrap()
+    };
+    assert_eq!(length("4").mic, protocol::arngll::MicLen::Octets4);
+    assert_eq!(length("16").mic, protocol::arngll::MicLen::Octets16);
+    assert_eq!(length("16").send_key, None);
+    assert_eq!(
+        mic("5").unwrap_err().to_string(),
+        "value 5 for 'mic' in node 'port \"axip\" arngll security' out of range (4, 8, 12 or 16 octets)"
+    );
+}
+
+#[test]
+fn an_arngll_key_names_a_good_peer_or_index_and_not_both() {
+    let with = |key: &str| {
+        refusal(&port_with(&format!(
+            "modulation \"AFSK1200\"\n    framing \"HDLC\"\n    arngll {{ security {{ counter-file \"c\"; {key} }} }}"
+        )))
+    };
+    assert_eq!(
+        with(r#"key peer="VK3XX-1-TOOLONG" "000102030405060708090a0b0c0d0e0f""#),
+        "invalid value \"VK3XX-1-TOOLONG\" for 'key peer' in node 'port \"axip\" arngll security': callsign exceeds 12 ARNCE characters"
+    );
+    assert_eq!(
+        with(r#"key index=256 "000102030405060708090a0b0c0d0e0f""#),
+        "invalid value \"256\" for 'key index' in node 'port \"axip\" arngll security': an index is 0-255"
+    );
+}
+
+#[test]
+fn a_peers_block_may_be_empty_and_names_good_callsigns() {
+    let cfg = Config::parse(&format!("{MINIMAL_CONFIG}peers\n")).unwrap();
+    assert_eq!(cfg.peers, BTreeMap::new());
+    assert_eq!(
+        refusal(&format!(
+            "{MINIMAL_CONFIG}peers {{\n    \"TOOLONG7\" \"v22\"\n}}\n"
+        )),
+        "invalid value \"TOOLONG7\" for 'callsign' in node 'peers': invalid callsign: callsign must not exceed 6 characters"
+    );
+}
+
+#[test]
+fn a_rose_stanza_with_a_bad_address_prefix_neighbor_port_or_window_is_refused() {
+    let rose = |body: &str| refusal(&format!("{MINIMAL_CONFIG}rose {{\n    {body}\n}}\n"));
+    let route = |route: &str| rose(&format!("address \"2080931214\"\n    {route}"));
+    assert_eq!(
+        rose("address \"208093121\""),
+        "invalid value \"208093121\" for 'address' in node 'rose': ROSE address must be 10 digits, got 9"
+    );
+    assert_eq!(
+        route("route \"20X0\" via=\"VK2RZA\" port=\"vhf\""),
+        "invalid value \"20X0\" for 'prefix' in node 'rose route': 1 to 10 digits"
+    );
+    assert_eq!(
+        route("route \"2080\" via=\"TOOLONG7\" port=\"vhf\""),
+        "invalid value \"TOOLONG7\" for 'via' in node 'rose route': invalid callsign: callsign must not exceed 6 characters"
+    );
+    assert_eq!(
+        route("route \"2080\" via=\"VK2RZA\""),
+        "missing required field 'port' in node 'rose route'"
+    );
+    assert_eq!(
+        route("route \"2080\" via=\"VK2RZA\" port=\"hf\""),
+        "invalid value \"hf\" for 'port' in node 'rose route': no such port; the ports are \"vhf\""
+    );
+    assert_eq!(
+        rose("address \"2080931214\"\n    window 8"),
+        "value 8 for 'window' in node 'rose' out of range (1..=7)"
+    );
+}
+
+#[test]
+fn the_netrom_stanza_sets_its_paclen_and_n2() {
+    let cfg =
+        Config::parse(&FULL_CONFIG.replace("    ttl 7\n", "    ttl 7\n    paclen 200\n    n2 8\n"))
+            .unwrap();
+    let netrom = cfg.netrom.unwrap();
+    assert_eq!((netrom.paclen.get(), netrom.n2), (200, 8));
+}
+
+#[test]
+fn a_netrom_stanza_with_a_bad_callsign_or_quality_is_refused() {
+    let with = |from: &str, to: &str| refusal(&FULL_CONFIG.replace(from, to));
+    assert_eq!(
+        with("    ttl 7\n", "    ttl 7\n    callsign \"TOOLONG7\"\n"),
+        "invalid value \"TOOLONG7\" for 'callsign' in node 'netrom': invalid callsign: callsign must not exceed 6 characters"
+    );
+    assert_eq!(
+        with("    quality 200\n", ""),
+        "missing required field 'quality' in node 'netrom'"
+    );
+    assert_eq!(
+        with("    quality 200\n", "    quality \"high\"\n"),
+        "field 'quality' in node 'netrom' must be an integer"
+    );
+    assert_eq!(
+        with("    broadcast-interval 3600\n", ""),
+        "missing required field 'broadcast-interval' in node 'netrom'"
+    );
+    assert_eq!(
+        with("    broadcast-interval 3600\n", "    broadcast-interval\n"),
+        "field 'broadcast-interval' in node 'netrom' must be an integer, or a duration with units such as \"10m\""
+    );
+}
+
+#[test]
+fn a_netrom_route_with_a_bad_callsign_quality_or_inp3_is_refused() {
+    let with = |route: &str| {
+        refusal(&FULL_CONFIG.replace("    route \"VK2RZA\" port=\"vhf\" quality=200\n", route))
+    };
+    assert_eq!(
+        with("    route \"TOOLONG7\" port=\"vhf\" quality=200\n"),
+        "invalid value \"TOOLONG7\" for 'callsign' in node 'netrom route': invalid callsign: callsign must not exceed 6 characters"
+    );
+    assert_eq!(
+        with("    route \"VK2RZA\" port=\"vhf\"\n"),
+        "missing required field 'quality' in node 'netrom route \"VK2RZA\"'"
+    );
+    assert_eq!(
+        with("    route \"VK2RZA\" port=\"vhf\" quality=200 inp3=1\n"),
+        "invalid value \"1\" for 'inp3' in node 'netrom route \"VK2RZA\"': expected #true or #false"
+    );
+}
+
+#[test]
+fn an_inp3_block_may_be_empty_and_sets_its_rtt_retries() {
+    let with = |inp3: &str| {
+        Config::parse(&FULL_CONFIG.replace(
+            "    inp3 {\n        max-hops 3\n        rtt-interval 30\n    }\n",
+            inp3,
+        ))
+        .unwrap()
+        .netrom
+        .unwrap()
+        .inp3
+        .unwrap()
+    };
+    assert_eq!(with("    inp3\n"), Inp3Config::default());
+    assert_eq!(
+        with("    inp3 {\n        rtt-retries 5\n    }\n"),
+        Inp3Config {
+            rtt_retries: 5,
+            ..Inp3Config::default()
+        }
+    );
+}
+
 mod properties {
     use proptest::prelude::*;
 
