@@ -1,5 +1,7 @@
 {
   "protocol/src/arngll/beacon.rs: replace | with ^ in Beacon::encode": "The delta nibble shifted left four and the length nibble, each under 16, share no bit, so | and ^ agree.",
   "protocol/src/arngll/beacon.rs: replace | with ^ in be_u16": "acc shifted left eight has a zero low byte and the new byte fits in it, so | and ^ agree.",
-  "protocol/src/arngll/beacon.rs: replace | with ^ in put_varint": "byte is value & 0x7F, so bit 7 is clear and | 0x80 and ^ 0x80 agree."
+  "protocol/src/arngll/beacon.rs: replace | with ^ in put_varint": "byte is value & 0x7F, so bit 7 is clear and | 0x80 and ^ 0x80 agree.",
+  "protocol/src/arngll/frame.rs: replace + with * in FrameInfo::to_vec": "header_max is only a capacity hint; to_vec's bytes are the same.",
+  "protocol/src/arngll/frame.rs: replace + with - in FrameInfo::to_vec": "header_max is only a capacity hint; to_vec's bytes are the same."
 }

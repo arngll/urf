@@ -38,12 +38,12 @@ fn parse_beacon_spec_vector() {
     ];
     let (frame, payload) = FrameInfo::parse(&bytes).unwrap();
 
-    assert_eq!(frame.frame_type, FrameType::Beacon);
-    assert_eq!(frame.network_id, Some(NetworkId(0x1337)));
-    assert_eq!(frame.dst, addr("N6DRC"));
-    assert_eq!(frame.src, addr("N6NFI"));
-    assert!(!frame.ack_requested);
-    assert!(frame.relay.is_none());
+    assert_eq!(frame.frame_type(), FrameType::Beacon);
+    assert_eq!(frame.network_id(), Some(NetworkId(0x1337)));
+    assert_eq!(frame.dst(), addr("N6DRC"));
+    assert_eq!(frame.src(), addr("N6NFI"));
+    assert!(!frame.ack_requested());
+    assert_eq!(frame.relay(), None);
     assert_eq!(
         payload,
         &[
@@ -98,7 +98,48 @@ fn roundtrip_data_ack_requested_from_relay() {
     let bytes = frame.to_vec(payload);
     let (decoded, decoded_payload) = FrameInfo::parse(&bytes).unwrap();
     assert_eq!(decoded, frame);
+    assert!(decoded.ack_requested());
     assert_eq!(decoded_payload, payload);
+}
+
+#[test]
+fn the_builders_set_type_network_and_ack_request() {
+    let frame = FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None)
+        .as_type(FrameType::Beacon)
+        .with_network_id(Some(NetworkId::new(0x1337)))
+        .with_ack_requested(true);
+    assert_eq!(
+        frame.to_vec(b""),
+        [
+            0x05, 0x60, 0x13, 0x37, 0x5C, 0xAC, 0x70, 0xF8, 0x5C, 0xB6, 0x26, 0xE8
+        ]
+    );
+}
+
+#[test]
+fn a_six_octet_address_has_length_code_2() {
+    let frame = FrameInfo::data(addr("N6DRC"), addr("KJ6QOH/P"), None);
+    assert_eq!(frame.frame_type(), FrameType::Data);
+    assert_eq!(
+        frame.to_vec(b""),
+        [
+            0x16, 0x00, 0x5C, 0xAC, 0x70, 0xF8, 0x46, 0x71, 0x6C, 0xA0, 0xE9, 0xC0
+        ]
+    );
+}
+
+#[test]
+fn a_network_id_shows_as_four_hex_digits() {
+    assert_eq!(format!("{:?}", NetworkId::new(0x00AB)), "[00AB]");
+}
+
+#[test]
+fn an_ack_names_the_checksum_it_answers() {
+    let (frame, payload) = FrameInfo::parse(&[0x21, 0x5C, 0xB6, 0x26, 0xE8, 0xBE, 0xEF]).unwrap();
+    assert_eq!(
+        (frame.frame_type(), frame.src(), frame.ack_crc(), payload),
+        (FrameType::Ack, addr("N6NFI"), 0xBEEF, &[][..])
+    );
 }
 
 #[test]
@@ -149,6 +190,17 @@ fn a_secured_frame_reads_back_as_it_was_written() {
     let (frame, wire) = secured();
     let (read, payload) = FrameInfo::parse(&wire).unwrap();
     assert_eq!((read, payload), (frame, &b"hi"[..]));
+}
+
+#[test]
+fn a_secured_frame_names_its_key_counter_and_mic_length() {
+    let (_, wire) = secured();
+    let (read, _) = FrameInfo::parse(&wire).unwrap();
+    let security = read.security().unwrap();
+    assert_eq!(
+        (security.key(), security.counter(), security.mic_len()),
+        (KeyId::Index(7), 0x0102_0304, MicLen::Octets8)
+    );
 }
 
 #[test]
@@ -279,7 +331,7 @@ fn roundtrip_relay_direction_toward() {
     );
     let bytes = frame.to_vec(b"test");
     let (decoded, payload) = FrameInfo::parse(&bytes).unwrap();
-    assert_eq!(decoded.relay, Some((addr("VK3XX"), Direction::Inbound)));
+    assert_eq!(decoded.relay(), Some((addr("VK3XX"), Direction::Inbound)));
     assert_eq!(payload, b"test");
 }
 
@@ -293,17 +345,17 @@ fn roundtrip_relay_direction_from() {
     );
     let bytes = frame.to_vec(b"relayed");
     let (decoded, payload) = FrameInfo::parse(&bytes).unwrap();
-    assert_eq!(decoded.relay, Some((addr("N6DRC"), Direction::Outbound)));
+    assert_eq!(decoded.relay(), Some((addr("N6DRC"), Direction::Outbound)));
     assert_eq!(payload, b"relayed");
 }
 
 #[test]
 fn no_relay_means_no_direction() {
     let frame = FrameInfo::data(addr("X1X"), addr("HUXLEY"), None);
-    assert!(frame.relay.is_none());
+    assert_eq!(frame.relay(), None);
     let bytes = frame.to_vec(b"");
     let (decoded, _) = FrameInfo::parse(&bytes).unwrap();
-    assert!(decoded.relay.is_none());
+    assert_eq!(decoded.relay(), None);
 }
 
 // --- parsing ---

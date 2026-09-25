@@ -429,7 +429,6 @@ impl FrameInfo {
     /// Build a data frame with the given addresses and optional relay.
     pub fn data(dst: HamAddr, src: HamAddr, relay: Option<(HamAddr, Direction)>) -> Self {
         Self {
-            frame_type: FrameType::Data,
             dst,
             src,
             relay,
