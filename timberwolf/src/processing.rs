@@ -846,6 +846,7 @@ impl FrameEmitter {
 #[cfg(test)]
 mod tests {
     mod dsss;
+    mod ldpc;
 
     use super::*;
 
