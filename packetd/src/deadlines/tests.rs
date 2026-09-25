@@ -7,17 +7,6 @@ fn ms(n: u64) -> Duration {
 }
 
 #[test]
-fn the_time_until_the_earliest_timer_is_measured_from_now_and_never_negative() {
-    let now = Instant::now();
-    let mut deadlines = Deadlines::default();
-    assert_eq!(deadlines.until_next(now), None);
-    deadlines.set(TimerId::T1, now + ms(500));
-    deadlines.set(TimerId::T3, now + ms(900));
-    assert_eq!(deadlines.until_next(now + ms(200)), Some(ms(300)));
-    assert_eq!(deadlines.until_next(now + ms(700)), Some(Duration::ZERO));
-}
-
-#[test]
 fn a_timer_started_again_has_the_new_deadline_and_no_other() {
     let now = Instant::now();
     let mut deadlines = Deadlines::default();

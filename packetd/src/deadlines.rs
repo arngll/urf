@@ -69,12 +69,6 @@ impl Deadlines {
         self.0.iter().flatten().min().copied()
     }
 
-    /// How long from `now` until the earliest deadline, while any
-    /// timer runs; nothing at all once it has passed.
-    pub(crate) fn until_next(&self, now: Instant) -> Option<Duration> {
-        self.next().map(|at| at.saturating_duration_since(now))
-    }
-
     /// Push `id`'s deadline back by `by`, if it runs: a timer paused
     /// while the channel was busy resumes with the time it had left.
     pub(crate) fn shift(&mut self, id: TimerId, by: Duration) {

@@ -42,9 +42,10 @@ inside it reads the clock.  The run loop is the imperative shell: it
 waits (blocking `select!` with the step's next deadline as timeout),
 reads `Instant::now()` once, and steps.  The simulation is another
 shell: it hands each step the virtual time, and advances the clock to
-the earliest deadline when nothing is ready.  This is how the protocol
-crate already works (its machines take `now`), and the link thread's
-`_at` methods are most of the way there.
+the earliest deadline when nothing is ready.  A component keeps its
+step's time for the handlers the step calls, which reckon every
+deadline and timestamp from it.  This is how the protocol
+crate already works: its machines take `now`.
 
 Where a component starts a thread for another — the switch spawning a
 link thread per link — the spawn is injected: the daemon passes a
@@ -58,8 +59,11 @@ drawn through the same injection the simulation seeds.
 
 - `LinkThread::step(woke, now)`: what one wake does, from `on_woke`
   through `disconnect_if_sent`, at `now`; `LinkThread::poll()` is the
-  non-blocking form of `wait`.  `run` is `wait` + `Instant::now()` +
-  `step`.
+  non-blocking form of `wait`, and `LinkThread::deadline()` the next
+  time the link has something to do unwoken.  `run` is `wait` +
+  `Instant::now()` + `step`.  `LinkThread::build` builds what management
+  was told to build (`switch::Born`), attached and called as a spawned
+  thread's is.
 - The switch takes the link spawner; its own clock reads move into the
   steps that call them.
 - The router and ROSE get the same shape: `step(woke, now)`, `run`

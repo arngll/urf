@@ -1622,13 +1622,13 @@ pub(crate) fn run_management(rx: &crossbeam_channel::Receiver<Command>, handle: 
 
 /// A link as management is told to build it: what [`Command::NewLink`]
 /// names.
-struct Born {
-    key: LinkKey,
-    port: port::Id,
-    inbox: Inbox,
-    link_params: LinkParams,
-    origin: Origin,
-    served: Served,
+pub(crate) struct Born {
+    pub(crate) key: LinkKey,
+    pub(crate) port: port::Id,
+    pub(crate) inbox: Inbox,
+    pub(crate) link_params: LinkParams,
+    pub(crate) origin: Origin,
+    pub(crate) served: Served,
 }
 
 /// The link threads management has spawned, by link, with the port
@@ -1640,46 +1640,19 @@ impl LinkThreads {
     /// Spawn the thread for a new link, or take the link back out of
     /// the table when the thread cannot be built.
     fn spawn(&mut self, mgmt: &Arc<Shared>, tx: &Sender<Command>, born: Born) {
-        let Born {
-            key,
-            port: port_id,
-            inbox,
-            link_params,
-            origin,
-            served,
-        } = born;
-        let port_name = mgmt.ports.get(&port_id).map_or_else(
-            || crate::port::Name::of_unknown(port_id),
+        let key = born.key;
+        let port_name = mgmt.ports.get(&born.port).map_or_else(
+            || crate::port::Name::of_unknown(born.port),
             |m| m.name().clone(),
         );
         let switch = mgmt.link_handle(tx);
         let thread_name = format!("link-{}-{}", key.0, key.1);
-        let spawn_name = port_name.clone();
         let spawned = std::thread::Builder::new()
             .name(thread_name)
             .spawn(move || {
                 with_link_guard(key, &switch, || {
-                    let mut lt = crate::link_thread::LinkThread::new(
-                        key,
-                        port_id,
-                        spawn_name,
-                        inbox,
-                        &link_params,
-                        switch.clone(),
-                        &origin,
-                    );
-                    match served {
-                        // A link is never born owing an offer:
-                        // it makes its own when it comes up.
-                        Served::Nobody | Served::Offer => {}
-                        Served::Session(session) => lt.attach(session),
-                        Served::Router(router) => lt.attach_owner(Owner::Netrom, router),
-                        Served::Rose(rose) => lt.attach_owner(Owner::Rose, rose),
-                    }
-                    if matches!(origin, Origin::Outbound { .. }) {
-                        lt.call();
-                    }
-                    lt.run();
+                    crate::link_thread::LinkThread::build(born, switch.clone(), Instant::now())
+                        .run();
                 });
             });
         match spawned {

@@ -27,6 +27,35 @@ fn test_id(call: &str) -> station::Id {
     station::Id::try_from(call).unwrap()
 }
 
+/// What the link does at a time the test chooses: the step's time set
+/// to `now`, and the link's own method called at it.
+impl LinkThread {
+    fn reap_if_idle_at(&mut self, now: Instant) {
+        self.timing.now = now;
+        self.reap_if_idle();
+    }
+
+    fn process_effects_at(&mut self, effects: Effects, now: Instant) {
+        self.timing.now = now;
+        self.process_effects(effects);
+    }
+
+    fn apply_timer_at(&mut self, id: TimerId, change: TimerChange, now: Instant) {
+        self.timing.now = now;
+        self.apply_timer(id, change);
+    }
+
+    fn on_dcd_change_at(&mut self, active: bool, now: Instant) {
+        self.timing.now = now;
+        self.on_dcd_change(active);
+    }
+
+    fn fire_expired_timers_at(&mut self, now: Instant) {
+        self.timing.now = now;
+        self.fire_expired_timers();
+    }
+}
+
 /// Build a test Mac with a "vhf" port and its transmit channel.
 fn test_mac(tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
     Arc::new(
@@ -65,12 +94,12 @@ fn test_link_thread() -> (
     crossbeam_channel::Receiver<Bytes>,
     crossbeam_channel::Receiver<switch::Command>,
 ) {
-    test_link_thread_speaking(&test_link_params())
+    test_link_thread_speaking(test_link_params())
 }
 
 /// A link thread whose link starts from `params`.
 fn test_link_thread_speaking(
-    params: &LinkParams,
+    params: LinkParams,
 ) -> (
     LinkThread,
     FrameTx,
@@ -86,21 +115,24 @@ fn test_link_thread_speaking(
     let frame_tx = FrameTx(frame_tx);
     let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
-    let lt = LinkThread::new(
-        key,
-        port::num(1),
-        "vhf".into(),
-        switch::Inbox {
-            frames: frame_rx,
-            attach: crossbeam_channel::never(),
-            control: crossbeam_channel::never(),
+    let lt = LinkThread::build(
+        switch::Born {
+            key,
+            port: port::num(1),
+            inbox: switch::Inbox {
+                frames: frame_rx,
+                attach: crossbeam_channel::never(),
+                control: crossbeam_channel::never(),
+            },
+            link_params: params,
+            origin: switch::Origin::Inbound {
+                via: std::vec::Vec::new(),
+                admitted: switch::Admitted::TextService,
+            },
+            served: switch::Served::Nobody,
         },
-        params,
         switch,
-        &switch::Origin::Inbound {
-            via: std::vec::Vec::new(),
-            admitted: switch::Admitted::TextService,
-        },
+        Instant::now(),
     );
     (lt, frame_tx, port_rx, mgmt_rx)
 }
@@ -124,32 +156,52 @@ fn disc_frame() -> Frame {
     )
 }
 
+/// A link stepped at a time of the caller's choosing times what it
+/// does from then, not from the wall clock: the SABM's UA goes, and T3
+/// runs from the SABM's arrival.
+#[test]
+fn a_step_at_a_given_time_runs_the_timers_from_that_time() {
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+    let then = Instant::now() + Duration::from_secs(3600);
+    frame_tx.send(&sabm_frame()).unwrap();
+    let woke = lt.poll().expect("the SABM wakes the link");
+    assert!(lt.step(woke, then));
+    port_rx.try_recv().expect("the UA");
+    assert!(lt.poll().is_none(), "nothing more to do");
+    assert_eq!(lt.deadline(), Some(then + Duration::from_secs(180)));
+}
+
 #[test]
 fn link_thread_construction() {
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::bounded(16);
-    let ports = Arc::new(BTreeMap::new());
-    let switch = switch::Handle::new(ports, test_id("NJ7P"), mgmt_tx);
+    let (port_tx, _port_rx) = crossbeam_channel::unbounded();
+    let mut ports = BTreeMap::new();
+    ports.insert(port::num(1), test_mac(port_tx));
+    let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
     let (_frame_tx, frame_rx) = crossbeam_channel::bounded(16);
     let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
-    let lt = LinkThread::new(
-        key,
-        port::num(1),
-        "vhf".into(),
-        switch::Inbox {
-            frames: frame_rx,
-            attach: crossbeam_channel::never(),
-            control: crossbeam_channel::never(),
+    let lt = LinkThread::build(
+        switch::Born {
+            key,
+            port: port::num(1),
+            inbox: switch::Inbox {
+                frames: frame_rx,
+                attach: crossbeam_channel::never(),
+                control: crossbeam_channel::never(),
+            },
+            link_params: test_link_params(),
+            origin: switch::Origin::Inbound {
+                via: std::vec::Vec::new(),
+                admitted: switch::Admitted::TextService,
+            },
+            served: switch::Served::Nobody,
         },
-        &test_link_params(),
         switch,
-        &switch::Origin::Inbound {
-            via: std::vec::Vec::new(),
-            admitted: switch::Admitted::TextService,
-        },
+        Instant::now(),
     );
 
-    assert_eq!(lt.port_name(), "vhf");
+    assert_eq!(lt.port_name(), "vhf", "the name the port was given");
     assert_eq!(*lt.key(), key);
 }
 
@@ -262,14 +314,13 @@ fn link_thread_graceful_shutdown_sends_disc() {
 // -- timer management --
 
 #[test]
-fn nearest_timeout_empty() {
+fn no_deadline_with_no_timers() {
     let (lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
-    let now = Instant::now();
-    assert_eq!(lt.nearest_timeout_at(now), Duration::MAX);
+    assert_eq!(lt.deadline(), None);
 }
 
 #[test]
-fn nearest_timeout_with_timers() {
+fn the_deadline_is_the_earliest_timer() {
     let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
     let now = Instant::now();
 
@@ -284,8 +335,7 @@ fn nearest_timeout_with_timers() {
         now,
     );
 
-    let timeout = lt.nearest_timeout_at(now);
-    assert_eq!(timeout, Duration::from_millis(100));
+    assert_eq!(lt.deadline(), Some(now + Duration::from_millis(100)));
 }
 
 #[test]
@@ -306,7 +356,7 @@ fn apply_timer_start_and_stop() {
 
     lt.apply_timer_at(TimerId::T1, TimerChange::Stop, now);
     assert!(lt.timing.timers.is_empty());
-    assert_eq!(lt.nearest_timeout_at(now), Duration::MAX);
+    assert_eq!(lt.deadline(), None);
 }
 
 #[test]
@@ -327,7 +377,7 @@ fn a_timer_started_while_it_runs_has_one_deadline() {
         now,
     );
     assert_eq!(lt.timing.timers.len(), 1, "one T1, not two");
-    assert_eq!(lt.nearest_timeout_at(now), Duration::from_millis(300));
+    assert_eq!(lt.deadline(), Some(now + Duration::from_millis(300)));
 }
 
 #[test]
@@ -357,8 +407,7 @@ fn apply_timer_restart() {
         Some(later + Duration::from_millis(200))
     );
 
-    // nearest_timeout from `later` should be 200ms.
-    assert_eq!(lt.nearest_timeout_at(later), Duration::from_millis(200));
+    assert_eq!(lt.deadline(), Some(later + Duration::from_millis(200)));
 }
 
 #[test]
@@ -1189,7 +1238,7 @@ fn connected_at(
     session::Session,
 ) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) =
-        test_link_thread_speaking(&params_at(modulus, compression));
+        test_link_thread_speaking(params_at(modulus, compression));
     let (attachment, mut session) = session::attach();
     lt.attach(attachment);
     let kind = match modulus {
@@ -1717,9 +1766,8 @@ fn a_peer_that_never_answers_ends_the_link_as_a_timeout() {
         nr: Seq::zero(Modulus::Mod8),
         poll_final: PollFinal::Poll(Poll::Poll),
     };
-    let mut now = Instant::now();
     for retry in 1..=10 {
-        now += lt.nearest_timeout_at(now) + Duration::from_millis(1);
+        let now = lt.deadline().expect("T1 runs") + Duration::from_millis(1);
         lt.fire_expired_timers_at(now);
         assert_eq!(controls(&port_rx), vec![poll], "poll {retry}");
         assert_eq!(
@@ -1728,7 +1776,7 @@ fn a_peer_that_never_answers_ends_the_link_as_a_timeout() {
             "still trying after {retry} expiries"
         );
     }
-    now += lt.nearest_timeout_at(now) + Duration::from_millis(1);
+    let now = lt.deadline().expect("T1 runs") + Duration::from_millis(1);
     lt.fire_expired_timers_at(now);
     assert_eq!(controls(&port_rx), vec![], "nothing more is sent");
     assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Timeout)));
@@ -1752,7 +1800,7 @@ fn a_peer_asking_for_v22_on_a_v20_only_link_ends_it_and_the_session_hears() {
         version: Version::V20,
         ..test_link_params()
     };
-    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(&params);
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let (attachment, mut session) = session::attach();
     lt.attach(attachment);
     frame_tx.send(&sabm_frame()).unwrap();
@@ -1883,7 +1931,7 @@ fn a_session_given_a_link_that_is_still_calling_waits_for_it_to_come_up() {
         version: Version::V20,
         ..test_link_params()
     };
-    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(&params);
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     lt.call();
     port_rx.try_recv().expect("SABM for the call");
 
@@ -1917,30 +1965,31 @@ fn a_call_through_a_digipeater_is_addressed_through_it() {
     let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
     let frame_tx = FrameTx(frame_tx);
     let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
-    let mut lt = LinkThread::new(
-        key,
-        port::num(1),
-        "vhf".into(),
-        switch::Inbox {
-            frames: frame_rx,
-            attach: crossbeam_channel::never(),
-            control: crossbeam_channel::never(),
-        },
-        &LinkParams {
-            version: Version::V20,
-            ..test_link_params()
+    let (attachment, mut session) = session::attach();
+    // The call is placed as the link is made, and its SABM goes out
+    // addressed through the digipeaters, in the order it visits them,
+    // none of them repeated yet.
+    let mut lt = LinkThread::build(
+        switch::Born {
+            key,
+            port: port::num(1),
+            inbox: switch::Inbox {
+                frames: frame_rx,
+                attach: crossbeam_channel::never(),
+                control: crossbeam_channel::never(),
+            },
+            link_params: LinkParams {
+                version: Version::V20,
+                ..test_link_params()
+            },
+            origin: switch::Origin::Outbound {
+                via: std::vec![test_id("VK3XX"), test_id("VK2DOT")],
+            },
+            served: switch::Served::Session(attachment),
         },
         switch,
-        &switch::Origin::Outbound {
-            via: std::vec![test_id("VK3XX"), test_id("VK2DOT")],
-        },
+        Instant::now(),
     );
-    let (attachment, mut session) = session::attach();
-    lt.attach(attachment);
-
-    // The SABM goes out addressed through the digipeaters, in the
-    // order it visits them, none of them repeated yet.
-    lt.call();
     let raw = port_rx.try_recv().expect("the SABM");
     let sabm = Frame::parse(&raw).expect("valid AX.25 frame");
     assert_eq!(

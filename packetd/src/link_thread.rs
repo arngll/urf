@@ -21,7 +21,7 @@ use protocol::timers::TimerChange;
 
 use crate::deadlines::Deadlines;
 use crate::session;
-use crate::switch::{self, LinkKey, LinkParams, Owner};
+use crate::switch::{self, LinkKey, Owner};
 
 /// Whether the session can take a message now.
 enum Room {
@@ -86,6 +86,11 @@ pub(crate) struct LinkThread {
 
 /// When the link's timers are due and what they measure.
 struct Timing {
+    /// The time of the step the link is in.  Every deadline and
+    /// timestamp is reckoned from it, and nothing but the run loop
+    /// reads the clock: a simulation steps the link at the times it
+    /// chooses (docs/design/simulation.md).
+    now: Instant,
     /// When each timer is due, while it runs.
     timers: Deadlines,
     /// When the link was last in use: data delivered to the session,
@@ -142,34 +147,28 @@ struct Pending {
 // ---------------------------------------------------------------------------
 
 impl LinkThread {
-    /// Construct a new link thread for a single AX.25 connection.
+    /// The link management was told to build, made at `now`: whoever
+    /// it is for attached, and, for a link we place, the call made.
     ///
     /// The `key` is (remote, local) — `LinkContext` takes (local, remote).
-    pub(crate) fn new(
-        key: LinkKey,
-        port_id: crate::port::Id,
-        port_name: crate::port::Name,
-        inbox: switch::Inbox,
-        link_params: &LinkParams,
-        switch: switch::Handle,
-        origin: &switch::Origin,
-    ) -> Self {
-        let ctx = link_params.context(&key);
-
-        Self {
-            key,
-            port_id,
-            port_name,
+    pub(crate) fn build(born: switch::Born, switch: switch::Handle, now: Instant) -> Self {
+        let mut lt = Self {
+            key: born.key,
+            port_id: born.port,
+            port_name: switch
+                .port_name(born.port)
+                .unwrap_or(crate::port::Name::of_unknown(born.port)),
             link: Link::Disconnected(Disconnected),
-            ctx,
-            inbox,
+            ctx: born.link_params.context(&born.key),
+            inbox: born.inbox,
             taps: switch.taps(),
             switch,
             timing: Timing {
+                now,
                 timers: Deadlines::default(),
                 last_data: None,
                 round_trip_began: None,
-                kill_timeout: link_params.kill_timeout,
+                kill_timeout: born.link_params.kill_timeout,
                 dcd: None,
             },
             session: None,
@@ -183,9 +182,16 @@ impl LinkThread {
             compression: CompressSession::disabled(),
             pending: Pending::default(),
             session_connected: false,
-            path: origin.path(),
-            admitted_by_a_text_service: origin.admitted_by_a_text_service(),
+            path: born.origin.path(),
+            admitted_by_a_text_service: born.origin.admitted_by_a_text_service(),
+        };
+        // A link not yet up owes nobody an offer: it makes its own when
+        // it comes up.
+        lt.serve(born.served);
+        if matches!(born.origin, switch::Origin::Outbound { .. }) {
+            lt.call();
         }
+        lt
     }
 
     /// Address a frame through the digipeaters this link goes by.
@@ -311,7 +317,7 @@ impl LinkThread {
 // ---------------------------------------------------------------------------
 
 /// What woke the link thread's loop, with what came.
-enum Woke {
+pub(crate) enum Woke {
     Control(Result<switch::Control, crossbeam_channel::RecvError>),
     Attach(Result<switch::Served, crossbeam_channel::RecvError>),
     Frame(Result<Addressed, crossbeam_channel::RecvError>),
@@ -329,22 +335,12 @@ impl LinkThread {
     /// On exit, notifies the switch via [`switch::Handle::link_down`].
     pub(crate) fn run(&mut self) {
         loop {
-            self.poll_dcd();
-            let woke = self.wait();
-            if !self.on_woke(woke) {
-                break;
-            }
-            // Anything at all may have made room: an ack that opened
-            // the transmit window, or a session that read.
-            self.drain_to_session();
-            self.offer_held();
-            self.disconnect_if_sent();
-
-            if self.finished() {
-                debug!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                    "link finished"
-                );
+            let patience = self.deadline().map_or(SHUTDOWN_CHECK, |due| {
+                due.saturating_duration_since(Instant::now())
+                    .min(SHUTDOWN_CHECK)
+            });
+            let woke = self.wait(patience);
+            if !self.step(woke, Instant::now()) {
                 break;
             }
         }
@@ -358,14 +354,10 @@ impl LinkThread {
         }
     }
 
-    /// Block until something wakes the link: control, an attachment,
-    /// a frame, a request from the session or an owner, or the
-    /// nearest timer.
-    fn wait(&mut self) -> Woke {
-        let mut timeout = self.nearest_timeout().min(SHUTDOWN_CHECK);
-        if self.pending.tap.is_some() {
-            timeout = timeout.min(TAP_RETRY);
-        }
+    /// Wait up to `patience` for something to wake the link: control,
+    /// an attachment, a frame, or a request from the session or an
+    /// owner.  `Timeout` when nothing did.
+    fn wait(&self, patience: Duration) -> Woke {
         // A link with no session has nothing to hear from one, so
         // that arm simply never fires.  Nor does it while the link
         // holds a frame the window refused: the next request stays
@@ -388,8 +380,62 @@ impl LinkThread {
             recv(session_rx) -> result => Woke::Session(result),
             recv(router_rx) -> result => Woke::Owner(Owner::Netrom, result),
             recv(rose_rx) -> result => Woke::Owner(Owner::Rose, result),
-            default(timeout) => Woke::Timeout,
+            default(patience) => Woke::Timeout,
         }
+    }
+
+    /// What woke the link, if anything has, without waiting: the
+    /// simulation's wait, where the run loop blocks.
+    #[cfg(test)]
+    pub(crate) fn poll(&self) -> Option<Woke> {
+        match self.wait(Duration::ZERO) {
+            Woke::Timeout => None,
+            woke => Some(woke),
+        }
+    }
+
+    /// One wake's work, done at `now`: `Timeout` when a deadline came
+    /// and nothing else did.  False when the link is finished with.
+    pub(crate) fn step(&mut self, woke: Woke, now: Instant) -> bool {
+        self.timing.now = now;
+        self.poll_dcd();
+        if !self.on_woke(woke) {
+            return false;
+        }
+        // Anything at all may have made room: an ack that opened the
+        // transmit window, or a session that read.
+        self.drain_to_session();
+        self.offer_held();
+        self.disconnect_if_sent();
+        if self.finished() {
+            debug!(
+                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                "link finished"
+            );
+            return false;
+        }
+        true
+    }
+
+    /// When the link next has something to do that nothing wakes it
+    /// for: a timer, a frame a full tap refused offered again, or the
+    /// kill timer reaping an idle link.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        let tap = if self.pending.tap.is_some() {
+            Some(self.timing.now + TAP_RETRY)
+        } else {
+            None
+        };
+        let kill = match (self.timing.kill_timeout, self.timing.last_data) {
+            (Some(kill_timeout), Some(last)) if !matches!(self.link, Link::Disconnected(_)) => {
+                Some(last + kill_timeout)
+            }
+            _ => None,
+        };
+        [self.timing.timers.next(), tap, kill]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Act on what woke the link.  False when the link is finished
@@ -448,10 +494,12 @@ impl LinkThread {
         self.session.is_none() && matches!(self.link, Link::Disconnected(_))
     }
 
-    /// Process one event (non-blocking).  Returns `false` if the
-    /// frame channel is disconnected.  Intended for tests.
+    /// Process one event (non-blocking), at the time on the clock.
+    /// Returns `false` if the frame channel is disconnected.  Intended
+    /// for tests.
     #[cfg(test)]
     fn process_one(&mut self) -> bool {
+        self.timing.now = Instant::now();
         match self.inbox.frames.try_recv() {
             Ok(frame) => {
                 self.handle_frame(frame);
@@ -649,7 +697,7 @@ impl LinkThread {
                 self.queued.held.push_front(refused);
                 return;
             }
-            self.timing.last_data = Some(Instant::now());
+            self.timing.last_data = Some(self.timing.now);
         }
     }
 
@@ -1015,7 +1063,7 @@ impl LinkThread {
             port = %self.port_name, remote = %self.key.0, local = %self.key.1,
             ?pid, len = data.len(), "delivering to session"
         );
-        self.timing.last_data = Some(Instant::now());
+        self.timing.last_data = Some(self.timing.now);
         slot.send(session::Received::Data { pid, data });
     }
 
@@ -1180,11 +1228,6 @@ impl LinkThread {
 
     /// Kill timer: disconnect if no user data for `kill_timeout`.
     fn reap_if_idle(&mut self) {
-        self.reap_if_idle_at(Instant::now());
-    }
-
-    /// The kill timer with explicit `now` for testability.
-    fn reap_if_idle_at(&mut self, now: Instant) {
         let Some(kill_timeout) = self.timing.kill_timeout else {
             return;
         };
@@ -1192,7 +1235,7 @@ impl LinkThread {
             return;
         }
         let stale = match self.timing.last_data {
-            Some(ts) => now.duration_since(ts) >= kill_timeout,
+            Some(ts) => self.timing.now.duration_since(ts) >= kill_timeout,
             None => false,
         };
         if stale {
@@ -1210,20 +1253,16 @@ impl LinkThread {
 // ---------------------------------------------------------------------------
 
 impl LinkThread {
+    /// Effects applied at the step's time, which the round trips they
+    /// begin and end are measured from.
     fn process_effects(&mut self, effects: Effects) {
-        self.process_effects_at(effects, Instant::now());
-    }
-
-    /// Effects applied with an explicit `now`, for the round trips
-    /// they begin and end.
-    fn process_effects_at(&mut self, effects: Effects, now: Instant) {
         match effects.round_trip {
             RoundTrip::None => {}
-            RoundTrip::Begin => self.timing.round_trip_began = Some(now),
+            RoundTrip::Begin => self.timing.round_trip_began = Some(self.timing.now),
             RoundTrip::Discard => self.timing.round_trip_began = None,
             RoundTrip::End { allowance } => {
                 if let Some(began) = self.timing.round_trip_began.take() {
-                    let round_trip = now.saturating_duration_since(began) + allowance;
+                    let round_trip = self.timing.now.saturating_duration_since(began) + allowance;
                     self.ctx.measured(round_trip);
                     trace!(
                         port = %self.port_name, remote = %self.key.0, local = %self.key.1,
@@ -1284,7 +1323,7 @@ impl LinkThread {
         match ind {
             Indication::Connect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link connected");
-                self.timing.last_data = Some(Instant::now());
+                self.timing.last_data = Some(self.timing.now);
                 // The peer opened this, and a text service is what let
                 // it: offer the connection now, so that whoever serves
                 // the address it dialled can greet the caller without
@@ -1299,7 +1338,7 @@ impl LinkThread {
             }
             Indication::ConnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "connection confirmed");
-                self.timing.last_data = Some(Instant::now());
+                self.timing.last_data = Some(self.timing.now);
                 self.tell_connected();
             }
             Indication::Disconnect { remote: ref r } => {
@@ -1375,11 +1414,6 @@ impl LinkThread {
 
 impl LinkThread {
     fn apply_timer(&mut self, id: TimerId, change: TimerChange) {
-        self.apply_timer_at(id, change, Instant::now());
-    }
-
-    /// Timer application with explicit `now` for testability.
-    fn apply_timer_at(&mut self, id: TimerId, change: TimerChange, now: Instant) {
         match change {
             // A timer has one deadline: starting one that runs sets
             // it, which is what starting it over is too.
@@ -1388,7 +1422,7 @@ impl LinkThread {
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                     timer = %id, duration_ms = dur.as_millis(), "timer start"
                 );
-                self.timing.timers.set(id, now + dur);
+                self.timing.timers.set(id, self.timing.now + dur);
             }
             TimerChange::Stop => {
                 debug!(
@@ -1407,23 +1441,18 @@ impl LinkThread {
     /// the peer gets the remaining clear-channel time to respond.
     /// T3 is not paused (minutes-scale idle supervision).
     fn on_dcd_change(&mut self, active: bool) {
-        self.on_dcd_change_at(active, Instant::now());
-    }
-
-    /// DCD change with explicit `now` for testability.
-    fn on_dcd_change_at(&mut self, active: bool, now: Instant) {
         if active == self.timing.dcd.is_some() {
             return; // no edge
         }
         if active {
-            self.timing.dcd = Some(now);
+            self.timing.dcd = Some(self.timing.now);
             debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                 "DCD active — T1 paused"
             );
         } else if let Some(since) = self.timing.dcd.take() {
             // Resume: T1 gets the time it had left.
-            let paused_for = now.saturating_duration_since(since);
+            let paused_for = self.timing.now.saturating_duration_since(since);
             self.timing.timers.shift(TimerId::T1, paused_for);
             debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
@@ -1434,11 +1463,6 @@ impl LinkThread {
     }
 
     fn fire_expired_timers(&mut self) {
-        self.fire_expired_timers_at(Instant::now());
-    }
-
-    /// Fire timers with explicit `now` for testability.
-    fn fire_expired_timers_at(&mut self, now: Instant) {
         // T1 is paused while carrier is detected: it stays due, and
         // is pushed back by the pause when the channel clears.
         let held: &[TimerId] = if self.timing.dcd.is_some() {
@@ -1446,7 +1470,7 @@ impl LinkThread {
         } else {
             &[]
         };
-        for timer_id in self.timing.timers.expired(now, held) {
+        for timer_id in self.timing.timers.expired(self.timing.now, held) {
             crate::metrics::record_timer_fire(&self.port_name, timer_id);
             debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
@@ -1460,15 +1484,6 @@ impl LinkThread {
             };
             self.handle_event(event);
         }
-    }
-
-    fn nearest_timeout(&self) -> Duration {
-        self.nearest_timeout_at(Instant::now())
-    }
-
-    /// Nearest timeout with explicit `now` for testability.
-    fn nearest_timeout_at(&self, now: Instant) -> Duration {
-        self.timing.timers.until_next(now).unwrap_or(Duration::MAX)
     }
 }
 
