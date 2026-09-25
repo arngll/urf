@@ -17,6 +17,8 @@ tokio-util = { workspace = true }
 rpassword = "7.5.4"
 
 [dev-dependencies]
+rcgen = "0.14"
 russh = { workspace = true }
+rustix = { version = "1", features = ["fs"] }
 tempfile = { workspace = true }
 testkit = { workspace = true }

@@ -155,6 +155,78 @@ fn noded_accepts_a_spawn_service() {
     );
 }
 
+#[test]
+#[ignore]
+fn noded_stops_gracefully_when_signaled_after_it_binds() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    let cert = dir.path().join("cert.pem");
+    rustix::fs::mkfifoat(rustix::fs::CWD, &cert, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR)
+        .unwrap();
+    let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let key = write_file(dir.path(), "key.pem", &certified.signing_key.serialize_pem());
+    let config = write_config(
+        dir.path(),
+        &format!(
+            r#"
+{}services {{
+    http {{
+        address tcp "127.0.0.1" 0
+    }}
+    bbs {{
+        smtp {{
+            address tcp "127.0.0.1" 0 {{
+                tls {{
+                    cert "{}"
+                    key "{}"
+                }}
+            }}
+        }}
+    }}
+}}
+"#,
+            station(&data_dir),
+            cert.display(),
+            key.display()
+        ),
+    );
+
+    let child = spawn_noded(&config);
+    let fifo = testkit::wait::tried(Duration::from_secs(10), || {
+        rustix::fs::open(
+            &cert,
+            rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::NONBLOCK,
+            rustix::fs::Mode::empty(),
+        )
+    })
+    .expect("noded opens the SMTP certificate");
+    child.bound("HTTP", Duration::from_secs(10));
+
+    child.sigterm();
+    let _ = std::fs::File::from(fifo).write_all(certified.cert.pem().as_bytes());
+    let output = child.wait_exit(Duration::from_secs(10));
+    let stdout = testkit::process::plain(&String::from_utf8_lossy(&output.stdout));
+    let said: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| line.split_once(" log: ")?.1.split_once(" log.target=\"noded\""))
+        .map(|(message, _)| message)
+        .collect();
+    assert_eq!(
+        (output.status.code(), &said[said.len().saturating_sub(3)..]),
+        (
+            Some(0),
+            &[
+                "noded up: N7LEM — protocol engine not attached",
+                "Shutdown signal received",
+                "Shutdown complete."
+            ][..]
+        ),
+        "status: {:?}; stderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// Two services cannot answer at one callsign.
 #[test]
 fn noded_rejects_two_services_at_one_callsign() {
