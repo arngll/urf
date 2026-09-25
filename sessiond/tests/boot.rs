@@ -9,6 +9,7 @@
 //! sections — those belong in noded.kdl.  The application half of
 //! the boot test lives in the noded package.
 
+use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
@@ -57,6 +58,56 @@ station {
     assert!(
         output.status.success(),
         "daemon exit status: {:?}; stderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+#[ignore]
+fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("usrv.kdl");
+    rustix::fs::mkfifoat(rustix::fs::CWD, &config, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR)
+        .unwrap();
+
+    let child = spawn_usrv(&config);
+    let fifo = testkit::wait::tried(Duration::from_secs(10), || {
+        rustix::fs::open(
+            &config,
+            rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::NONBLOCK,
+            rustix::fs::Mode::empty(),
+        )
+    })
+    .expect("usrv opens its config");
+
+    child.sigterm();
+    let _ = std::fs::File::from(fifo).write_all(
+        format!(
+            "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
+            dir.path().join("data").display(),
+            dir.path().join("usrv.sock").display()
+        )
+        .as_bytes(),
+    );
+    let output = child.wait_exit(Duration::from_secs(10));
+    let stdout = testkit::process::plain(&String::from_utf8_lossy(&output.stdout));
+    let said: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| line.split_once(" log: ")?.1.split_once(" log.target=\"usrv\""))
+        .map(|(message, _)| message)
+        .collect();
+    assert_eq!(
+        (output.status.code(), &said[said.len().saturating_sub(3)..]),
+        (
+            Some(0),
+            &[
+                "usrv daemon up: N7LEM — protocol engine not attached",
+                "Shutdown signal received",
+                "Shutdown complete."
+            ][..]
+        ),
+        "status: {:?}; stderr: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
