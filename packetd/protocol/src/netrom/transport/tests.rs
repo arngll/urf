@@ -389,6 +389,22 @@ fn a_nak_for_every_resend_is_answered_at_once_only_n2_times() {
 }
 
 #[test]
+#[ignore = "ukza-831.47"]
+fn a_choke_with_a_piece_queued_and_nothing_outstanding_runs_t1() {
+    let mut c = connected(params());
+    let _ = c.on_frame(t0(), &iack(0).with_flags(false, false, true), Bytes::new());
+    let effects = c.send(t0(), Bytes::from_static(b"a"));
+    assert_eq!(effects.transmit, vec![]);
+    assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO)));
+
+    // The withdrawal of the choke is lost: T1 stops waiting on it.
+    let effects = c.t1_expired(t0());
+    assert!(!c.peer_choked());
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b"a"[..])]);
+    assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO * 2)));
+}
+
+#[test]
 fn a_choke_holds_sending_until_it_is_withdrawn_or_t1_gives_up_waiting() {
     let mut c = connected(params());
     let _ = c.send(t0(), Bytes::from_static(b"a"));
