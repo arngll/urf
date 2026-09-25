@@ -72,3 +72,24 @@ fn t0_asks_again_and_a_lost_link_forgets_what_waited() {
     let asked = a.send(call_accepted(4));
     assert_eq!(asked.transmit.len(), 1, "the request, not the packet");
 }
+
+/// What waits for the restart is counted until it goes, and forgotten
+/// when the link is lost.
+#[test]
+fn what_waits_for_the_restart_is_counted() {
+    let mut a = Neighbor::default();
+    assert_eq!(a.waiting(), 0);
+    let _ = a.send(call_accepted(1));
+    let _ = a.send(call_accepted(2));
+    assert_eq!(a.waiting(), 2);
+    let _ = a.on_channel_zero(&Packet {
+        lci: Lci::ZERO,
+        body: PacketBody::RestartConfirmation,
+    });
+    assert_eq!(a.waiting(), 0);
+    a.link_lost();
+    let _ = a.send(call_accepted(3));
+    assert_eq!(a.waiting(), 1);
+    a.link_lost();
+    assert_eq!(a.waiting(), 0);
+}

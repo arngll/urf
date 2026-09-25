@@ -53,8 +53,6 @@
     "protocol/src/ax25/state.rs: replace Windows::outstanding -> u8 with 1",
     "protocol/src/ax25/state.rs: replace Windows::untouched -> bool with false",
     "protocol/src/ax25/state.rs: replace match guard agreed.modulus == modulus with true in Connected::on_xid_command",
-    "protocol/src/rose/neighbor.rs: replace Neighbor::waiting -> usize with 0",
-    "protocol/src/rose/neighbor.rs: replace Neighbor::waiting -> usize with 1",
     "protocol/src/rose/packet.rs: replace <impl fmt::Debug for Lci>::fmt -> fmt::Result with Ok(Default::default())",
     "protocol/src/rose/packet.rs: replace <impl fmt::Display for Lci>::fmt -> fmt::Result with Ok(Default::default())",
     "protocol/src/rose/packet.rs: replace | with ^ in Lci::from_wire"
