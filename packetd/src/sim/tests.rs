@@ -5,6 +5,7 @@ use super::*;
 /// Air that does nothing to frames, and no modem that goes away.
 fn clean(pieces: u32) -> Plan {
     Plan {
+        protocol: Protocol::Ax25,
         pieces,
         air: Impairments::default(),
         resets: false,
@@ -16,6 +17,7 @@ fn clean(pieces: u32) -> Plan {
 /// modems that may go away.
 fn faulty(pieces: u32) -> Plan {
     Plan {
+        protocol: Protocol::Ax25,
         pieces,
         air: Impairments {
             loss: 0.1,
@@ -122,7 +124,8 @@ fn the_first_seeds_hold() {
 }
 
 /// The seeds tools/sim.sh asks for: SIM_FIRST (default 0) and the
-/// SIM_SEEDS after it (default 500).  A failure names its seed.
+/// SIM_SEEDS after it (default 500), each run as an AX.25 link and as
+/// a NET/ROM circuit.  A failure names its seed and the protocol.
 #[test]
 #[ignore = "tools/sim.sh runs the seeds"]
 fn seeds() {
@@ -135,7 +138,85 @@ fn seeds() {
     let first = number("SIM_FIRST", 0);
     for seed in first..first + number("SIM_SEEDS", 500) {
         if let Err(failure) = check(seed, &run(seed, faulty(40))) {
-            panic!("{failure}");
+            panic!("{failure} (AX.25)");
+        }
+        if let Err(failure) = check(seed, &run(seed, faulty_netrom(40))) {
+            panic!("{failure} (NET/ROM)");
+        }
+    }
+}
+
+/// [`clean`], the call a NET/ROM circuit between the nodes.
+fn clean_netrom(pieces: u32) -> Plan {
+    Plan {
+        protocol: Protocol::Netrom,
+        ..clean(pieces)
+    }
+}
+
+/// [`faulty`], the call a NET/ROM circuit between the nodes.
+fn faulty_netrom(pieces: u32) -> Plan {
+    Plan {
+        protocol: Protocol::Netrom,
+        ..faulty(pieces)
+    }
+}
+
+#[test]
+fn a_clean_channel_carries_a_circuit_everything_both_ways_and_leaves_nothing_behind() {
+    let outcome = run(7, clean_netrom(50));
+    assert_eq!(outcome.heard[1], (0..50).collect::<Vec<u32>>());
+    assert_eq!(
+        outcome.heard[0],
+        (1_000_000..1_000_050).collect::<Vec<u32>>()
+    );
+    assert_eq!(
+        outcome.closed,
+        [Some(session::Closed::Normal), Some(session::Closed::Normal)]
+    );
+    assert_eq!(outcome.left, [(0, 0), (0, 0)]);
+    assert_eq!(check(7, &outcome), Ok(()));
+}
+
+/// A few NET/ROM seeds on every build; tools/sim.sh runs hundreds.
+#[test]
+fn the_first_circuit_seeds_hold() {
+    for seed in 0..16 {
+        let outcome = run(seed, faulty_netrom(40));
+        assert_eq!(check(seed, &outcome), Ok(()));
+    }
+}
+
+/// Over air that loses, repeats and delays frames but takes no modem
+/// away, a call ends as its caller ends it, whatever it is: each end
+/// heard all the other wrote, and both were told the call ended
+/// normally.
+#[test]
+#[ignore = "NET/ROM does not yet: ukza-831.55, ukza-831.56"]
+fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
+    for seed in 0..16 {
+        for plan in [faulty(40), faulty_netrom(40)] {
+            let outcome = run(
+                seed,
+                Plan {
+                    resets: false,
+                    ..plan
+                },
+            );
+            let protocol = plan.protocol;
+            assert_eq!(
+                outcome.heard[1], outcome.written[0],
+                "seed {seed}, {protocol:?}"
+            );
+            assert_eq!(
+                outcome.heard[0], outcome.written[1],
+                "seed {seed}, {protocol:?}"
+            );
+            assert_eq!(
+                outcome.closed,
+                [Some(session::Closed::Normal), Some(session::Closed::Normal)],
+                "seed {seed}, {protocol:?}"
+            );
         }
     }
 }

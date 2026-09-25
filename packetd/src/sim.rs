@@ -4,11 +4,12 @@
 //! ports joined by air that loses, delays and repeats frames, and so
 //! reorders them, and that now and then takes a station's modem away
 //! and gives it back: every choice drawn from a seed.  The links the
-//! switches start are stepped here, on one thread, at the times the
-//! simulation chooses, so a seed runs the same way every time.
+//! switches start, and the nodes' routers, are stepped here, on one
+//! thread, at the times the simulation chooses, so a seed runs the same way every time.
 //!
-//! N7LEM calls NJ7P and both write numbered pieces; what each hears is
-//! checked against what the other wrote.  Then N7LEM hangs up, and
+//! N7LEM calls NJ7P, as a station over an AX.25 link or as a node over
+//! a NET/ROM circuit, and both write numbered pieces; what each hears
+//! is checked against what the other wrote.  Then N7LEM hangs up, and
 //! both stations are left to run until nothing is left to do.
 //!
 //! Design: [simulation](/docs/design/simulation.md)
@@ -24,10 +25,13 @@ use protocol::hamaddr::HamAddr;
 use protocol::station;
 use ukza::fault::{Impairments, draw};
 
+use crate::config::{NetromConfig, PortNetrom, StaticRoute};
 use crate::link_thread::{LinkThread, Woke};
 use crate::listener::{Address, Calls, Incoming, Kind, Ports};
+use crate::router::{self, Router};
+use crate::served::Picked;
 use crate::session::{self, Received};
-use crate::switch::{self, Born, Command, LinkKey, Links, Management};
+use crate::switch::{self, Born, Command, LinkKey, Links, Management, Taps};
 use crate::{config, port};
 
 /// The one port each station has.
@@ -119,13 +123,16 @@ impl Stepped {
     }
 }
 
-/// One station: its switch, management and the commands for it, what
-/// its port transmits, its links, and the calls a listener for it
-/// takes.  Its port is set up as an operator sets up one on a medium
+/// One station: its switch, its router when it is a NET/ROM node,
+/// management and the commands for it, what its port transmits, its
+/// links, and the calls a listener for it takes.  Its port is set up as an operator sets up one on a medium
 /// that holds copies of frames: with the longest a copy is held as its
 /// frame lifetime.
 struct Station {
     switch: switch::Handle,
+    /// The node's NET/ROM router, stepped here, while it runs.
+    router: Option<Router>,
+    netrom: Option<router::Handle>,
     management: Management,
     commands: crossbeam_channel::Receiver<Command>,
     wire: crossbeam_channel::Receiver<Bytes>,
@@ -134,7 +141,8 @@ struct Station {
 }
 
 impl Station {
-    fn new(call: &str, now: Instant, air: &Impairments) -> Self {
+    fn new(call: &str, neighbor: &str, now: Instant, plan: &Plan) -> Self {
+        let air = &plan.air;
         let id = station::Id::try_from(call).expect("a callsign");
         let (wire_tx, wire) = crossbeam_channel::unbounded();
         let mut mac = port::Mac::for_tests("vhf", id, wire_tx)
@@ -144,13 +152,29 @@ impl Station {
             mac = mac.with_frame_lifetime(held);
         }
         let (mgmt_tx, commands) = crossbeam_channel::unbounded();
+        let (tap_tx, tap) = crossbeam_channel::unbounded();
         let switch = switch::Handle::new(
             Arc::new(BTreeMap::from([(PORT, Arc::new(mac))])),
             id,
             mgmt_tx,
-        );
+        )
+        .with_taps(Taps {
+            netrom: (plan.protocol == Protocol::Netrom).then_some(tap_tx),
+            rose: None,
+        });
+        let (netrom, router) = match plan.protocol {
+            Protocol::Ax25 => (None, None),
+            Protocol::Netrom => {
+                let (handle, router) = router::build(netrom_setup(&switch, id, neighbor, tap), now);
+                (Some(handle), Some(router))
+            }
+        };
+        let kind = match plan.protocol {
+            Protocol::Ax25 => Kind::Ax25,
+            Protocol::Netrom => Kind::Netrom,
+        };
         let (_listener, calls) = switch.listeners().register(
-            Kind::Ax25,
+            kind,
             Address::Station(id),
             Ports::Every,
             std::num::NonZeroUsize::new(4).expect("four"),
@@ -158,6 +182,8 @@ impl Station {
         Self {
             management: Management::new(switch.clone()),
             switch,
+            router,
+            netrom,
             commands,
             wire,
             links: Stepped {
@@ -166,6 +192,33 @@ impl Station {
             },
             calls,
         }
+    }
+
+    /// Start the router, if the station has one.
+    fn begin(&mut self) {
+        if let Some(router) = &mut self.router {
+            router.begin();
+        }
+    }
+
+    /// Step the router at `now` until nothing is ready for it, once
+    /// even so, for its timers; a router that has stopped is gone.
+    /// True if anything was ready.
+    fn route(&mut self, now: Instant) -> bool {
+        let mut routed = false;
+        while let Some(router) = &mut self.router {
+            let picked = router.poll();
+            let nothing = matches!(picked, Picked::Nothing);
+            if !router.step(picked, now) {
+                self.router = None;
+                return true;
+            }
+            if nothing {
+                break;
+            }
+            routed = true;
+        }
+        routed
     }
 
     /// Act on what management has been told.  True if it was told
@@ -180,10 +233,57 @@ impl Station {
     }
 }
 
-/// What a run does: how many pieces each end writes, and what the
-/// air does to frames.
+/// What the call is: an AX.25 link between the stations, or a NET/ROM
+/// circuit between their nodes over one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Protocol {
+    Ax25,
+    Netrom,
+}
+
+/// A node whose one neighbor is `neighbor`, on the one port, locked,
+/// so the table knows the way without a broadcast heard.
+fn netrom_setup(
+    switch: &switch::Handle,
+    node: station::Id,
+    neighbor: &str,
+    tap: crossbeam_channel::Receiver<switch::Tapped>,
+) -> router::Setup {
+    let quality = |q| protocol::netrom::routing::Quality::new(q).expect("a quality");
+    router::Setup {
+        switch: switch.clone(),
+        node,
+        alias: protocol::netrom::routing::Alias::BLANK,
+        config: NetromConfig {
+            callsign: None,
+            quality: quality(192),
+            broadcast_interval: Duration::from_secs(600),
+            ttl: 7,
+            min_quality: 10,
+            max_destinations: std::num::NonZeroU16::new(50).expect("room"),
+            obsolescence_init: 6,
+            window: protocol::netrom::transport::Window::new(4).expect("a window"),
+            paclen: std::num::NonZeroU16::new(236).expect("a paclen"),
+            n2: 5,
+            ack_delay: Duration::from_secs(1),
+            routes: vec![StaticRoute {
+                neighbor: station::Id::try_from(neighbor).expect("a callsign"),
+                port: PORT,
+                quality: quality(200),
+                inp3: false,
+            }],
+            inp3: None,
+        },
+        ports: BTreeMap::from([(PORT, PortNetrom::default())]),
+        tap,
+    }
+}
+
+/// What a run does: the call it makes, how many pieces each end
+/// writes, and what the air does to frames.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Plan {
+    pub(crate) protocol: Protocol,
     pub(crate) pieces: u32,
     pub(crate) air: Impairments,
     /// Whether a station's modem may go away and come back.
@@ -385,7 +485,9 @@ pub(crate) fn run(seed: u64, plan: Plan) -> Outcome {
     run.call();
     run.until(talk, Run::talked);
     run.hang_up();
-    run.until(talk + CLEAR, Run::quiet);
+    run.until(talk + CLEAR, Run::over);
+    run.shut_down();
+    run.until(talk + CLEAR + CLEAR, Run::quiet);
     run.outcome()
 }
 
@@ -396,13 +498,13 @@ impl Run {
             let chance = draw(seed, RESETS + station, 0, 0);
             (plan.resets && chance < 0.3).then(|| start + TALK.mul_f64(chance / 0.3))
         };
-        Self {
+        let mut run = Self {
             seed,
             start,
             now: start,
             stations: [
-                Station::new("N7LEM", start, &plan.air),
-                Station::new("NJ7P", start, &plan.air),
+                Station::new("N7LEM", "NJ7P", start, &plan),
+                Station::new("NJ7P", "N7LEM", start, &plan),
             ],
             ends: [End::new(0, plan.pieces), End::new(1_000_000, plan.pieces)],
             air: Air {
@@ -416,11 +518,27 @@ impl Run {
             modem_resets: 0,
             trace: DefaultHasher::new(),
             shown: std::env::var_os("SIM_TRACE").is_some(),
+        };
+        for station in &mut run.stations {
+            station.begin();
         }
+        run
     }
 
-    /// N7LEM calls NJ7P.
+    /// N7LEM calls NJ7P: its station, or its node.
     fn call(&mut self) {
+        if let Some(netrom) = &self.stations[0].netrom {
+            let (session, _routed) = netrom
+                .connect(
+                    station::Id::try_from("NJ7P").expect("a callsign"),
+                    station::Id::try_from("N7LEM").expect("a callsign"),
+                )
+                .expect("the router runs");
+            let (reader, writer) = session.split();
+            self.ends[0].reader = Some(reader);
+            self.ends[0].writer = Some(writer);
+            return;
+        }
         let caller = &self.stations[0].switch;
         let me = caller
             .identity(
@@ -475,13 +593,34 @@ impl Run {
             && b.reader.is_some())
     }
 
-    /// Nothing left to do: no frame on the air, and no link left.
+    /// The call is over: the caller has been told so, and the called
+    /// end too, if it ever answered.
+    fn over(&self) -> bool {
+        let [a, b] = &self.ends;
+        a.closed.is_some() && (b.closed.is_some() || b.reader.is_none())
+    }
+
+    /// The nodes stop: their routers let their links go.
+    fn shut_down(&mut self) {
+        for station in &self.stations {
+            if let Some(netrom) = &station.netrom {
+                netrom.shutdown();
+            }
+        }
+    }
+
+    /// Nothing left to do: no frame on the air, and no router or link
+    /// left.
     fn quiet(&self) -> bool {
-        self.air.arriving.is_empty() && self.stations.iter().all(|s| s.links.links.is_empty())
+        self.air.arriving.is_empty()
+            && self
+                .stations
+                .iter()
+                .all(|s| s.router.is_none() && s.links.links.is_empty())
     }
 
     /// One round: what the air delivers, what each station's
-    /// management and links do, what they transmit, and what the ends
+    /// management, router and links do, what they transmit, and what the ends
     /// write and read.  True if anything happened.
     fn round(&mut self) -> bool {
         let mut busy = self.deliver();
@@ -489,6 +628,7 @@ impl Run {
         for station in &mut self.stations {
             station.links.now = self.now;
             busy |= station.manage();
+            busy |= station.route(self.now);
             busy |= station.links.step(self.now);
             busy |= station.manage();
         }
@@ -524,12 +664,15 @@ impl Run {
         sent
     }
 
-    /// NJ7P takes the call it was offered, once.
+    /// NJ7P takes the call it was offered, once: its link, or its
+    /// node's circuit.
     fn answer(&mut self) -> bool {
         if self.ends[1].reader.is_some() {
             return false;
         }
-        let Some(Incoming::Link { session, .. }) = self.stations[1].calls.try_take() else {
+        let Some(Incoming::Link { session, .. } | Incoming::Circuit { session, .. }) =
+            self.stations[1].calls.try_take()
+        else {
             return false;
         };
         let (reader, writer) = session.split();
@@ -556,16 +699,21 @@ impl Run {
         reset
     }
 
-    /// When something is next due: a frame, a link's deadline, a
-    /// modem's reset, or an end's pause ending.
+    /// When something is next due: a frame, a router's or a link's
+    /// deadline, a modem's reset, or an end's pause ending.
     fn next(&self) -> Option<Instant> {
         let links = self.stations.iter().filter_map(|s| s.links.deadline());
+        let routers = self
+            .stations
+            .iter()
+            .filter_map(|s| s.router.as_ref().and_then(Router::deadline));
         let pauses = self.ends.iter().filter_map(|end| end.paused_until);
         let resets = self.resets.iter().flatten().copied();
         self.air
             .next()
             .into_iter()
             .chain(links)
+            .chain(routers)
             .chain(pauses)
             .chain(resets)
             .filter(|at| *at > self.now)

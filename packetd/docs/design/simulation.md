@@ -69,8 +69,12 @@ drawn through the same injection the simulation seeds.
   running each link in the daemon, and the simulation keeps each link
   to step.  The switch's own clock reads move into the steps that call
   them.
-- The router and ROSE get the same shape: `step(woke, now)`, `run`
-  around it.
+- The router has the same shape: `router::build(setup, now)` builds
+  it unstarted, `begin` places its configured INP3 links,
+  `Router::step(picked, now)` is what one wake does, `poll` the
+  non-blocking wait and `deadline` its next timer or probe; `run` is
+  `begin`, then the wait, `Instant::now()` and `step`.  ROSE gets the
+  same shape.
 - `src/sim/` (test only): a station is a switch, its ports as channels,
   and the components the switch started; the channel between two
   stations' ports takes a seed and draws each frame's fate from it
@@ -105,10 +109,15 @@ in some runs.
 
 ## Running it
 
-`tools/sim.sh` runs 500 seeds from `SIM_FIRST`; a failure names its
-seed, `SIM_FIRST=<seed> SIM_SEEDS=1` runs that one alone, and
+`tools/sim.sh` runs 500 seeds from `SIM_FIRST`.  Each seed runs
+twice: N7LEM calling NJ7P as a station, over an AX.25 link, and
+N7LEM's node calling NJ7P's over a NET/ROM circuit, each node's one
+neighbor locked in its table.  A NET/ROM run ends by waiting for the
+call to be over, stopping both routers, which lets their links go,
+and waiting for quiet.  A failure names its seed and the protocol,
+`SIM_FIRST=<seed> SIM_SEEDS=1` runs that seed alone, and
 `SIM_TRACE=1` shows every frame each station sends and hears, with
-the time.  Sixteen seeds run in every build.
+the time.  Sixteen seeds of each run in every build.
 
 ## Phases
 

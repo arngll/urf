@@ -96,7 +96,7 @@ fn test_router_holding(
         tap: crossbeam_channel::never(),
     };
     (
-        Router::new(setup, commands_rx, nodes_rx),
+        Router::new(setup, commands_rx, nodes_rx, Instant::now()),
         small,
         large,
         small_rx,

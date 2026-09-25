@@ -120,7 +120,7 @@ pub(crate) enum Routing {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NoRoute;
 
-enum Command {
+pub(crate) enum Command {
     /// A circuit to `node` for `user`; what becomes of it is said on
     /// the attachment, and whose word the route is on `routing`.
     Connect {
@@ -256,15 +256,24 @@ pub(crate) struct Setup {
 
 /// Start the router on a thread of its own.
 pub(crate) fn start(setup: Setup) -> std::io::Result<(Handle, std::thread::JoinHandle<()>)> {
+    let (handle, router) = build(setup, Instant::now());
+    let thread = std::thread::Builder::new()
+        .name("router".into())
+        .spawn(move || router.run())?;
+    Ok((handle, thread))
+}
+
+/// The router, built at `now` and not started, and the way to it.
+pub(crate) fn build(setup: Setup, now: Instant) -> (Handle, Router) {
     let (commands, commands_rx) = crossbeam_channel::unbounded();
     let nodes_rx = setup.switch.datagrams().subscribe(crate::datagram::Filter {
         protocols: [crate::datagram::Protocol::Ax25Ui].into_iter().collect(),
         ports: crate::listener::Ports::Every,
     });
-    let thread = std::thread::Builder::new()
-        .name("router".into())
-        .spawn(move || Router::new(setup, commands_rx, nodes_rx).run())?;
-    Ok((Handle { commands }, thread))
+    (
+        Handle { commands },
+        Router::new(setup, commands_rx, nodes_rx, now),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -313,7 +322,7 @@ enum Timer {
     Inp3Refresh,
 }
 
-struct Router {
+pub(crate) struct Router {
     switch: switch::Handle,
     node: station::Id,
     ttl: u8,
@@ -336,6 +345,9 @@ struct Router {
     nodes_call: station::Id,
     /// The neighbors the switch was last told of.
     told_switch: BTreeSet<Via<port::Id>>,
+    /// The time of the step in hand, from which every deadline and
+    /// timestamp the step's handlers make is reckoned.
+    now: Instant,
 }
 
 impl Router {
@@ -343,6 +355,7 @@ impl Router {
         setup: Setup,
         commands: crossbeam_channel::Receiver<Command>,
         nodes_heard: tokio::sync::mpsc::Receiver<Datagram>,
+        now: Instant,
     ) -> Self {
         let config = setup.config;
         let mut table = Table::new(protocol::netrom::routing::Params {
@@ -368,7 +381,6 @@ impl Router {
                 inp3_neighbors.insert(via);
             }
         }
-        let now = Instant::now();
         let mut timers = Timers::default();
         timers.set(Timer::Broadcast, now + FIRST_BROADCAST);
         if let Some(inp3) = &config.inp3 {
@@ -404,6 +416,7 @@ impl Router {
             nodes_heard,
             nodes_call: station::Id::try_from("NODES").expect("a callsign"),
             told_switch: BTreeSet::new(),
+            now,
         }
     }
 
@@ -432,67 +445,99 @@ impl Router {
 
     fn run(mut self) {
         info!(node = %self.node, "router started");
-        // Configured INP3 neighbors: their links are placed now, and
-        // measured once up.
-        for via in self.inp3_neighbors.clone() {
-            self.open_link(via);
-        }
+        self.begin();
         loop {
-            self.poll_links();
-            self.poll_probes();
-            self.poll_nodes_heard();
-            self.deliver_pending();
-            self.tell_switch_neighbors();
-
-            // What is waited on: the tap, the commands, and every
-            // served circuit's requests while its window has room for
-            // them.  The links' readers and the NODES heard are polled.
-            let requests = self.requests(|id| {
-                self.circuits
-                    .get(id)
-                    .is_some_and(|c| c.queued() < CIRCUIT_QUEUE)
-            });
-            let now = Instant::now();
-            let probes = self
-                .links
-                .owns()
-                .filter_map(|(_, probe)| probe.as_ref().map(Probe::next_deadline))
-                .min();
-            let timeout = [
-                self.timers.until_next(now),
-                probes.map(|at| at.saturating_duration_since(now)),
-            ]
-            .into_iter()
-            .flatten()
-            .min()
-            .unwrap_or(POLL)
-            .min(POLL);
-            match served::pick(&self.tap, &self.commands, &requests, timeout) {
-                Picked::Tap(tapped) => self.on_tapped(tapped),
-                Picked::TapGone => {
-                    info!("the switch is gone; router stopping");
-                    break;
-                }
-                Picked::Command(Command::Shutdown) | Picked::CommandsGone => {
-                    self.shutdown();
-                    break;
-                }
-                Picked::Command(command) => self.on_command(command),
-                Picked::Session(id, Ok(Request::Data { data, .. })) => {
-                    let now = Instant::now();
-                    self.drive(id, |c| c.send(now, data));
-                }
-                Picked::Session(id, Ok(Request::Disconnect)) => {
-                    self.drive(id, Circuit::disconnect);
-                }
-                Picked::Session(id, Err(session::Gone)) => self.session_gone(id),
-                Picked::Nothing => {}
+            let timeout = self
+                .deadline()
+                .map_or(POLL, |at| at.saturating_duration_since(Instant::now()))
+                .min(POLL);
+            let picked = self.pick(timeout);
+            if !self.step(picked, Instant::now()) {
+                break;
             }
-            self.fire_timers();
         }
         info!("router stopped");
     }
 
+    /// What the router does as it starts: configured INP3 neighbors
+    /// have their links placed now, and are measured once up.
+    pub(crate) fn begin(&mut self) {
+        for via in self.inp3_neighbors.clone() {
+            self.open_link(via);
+        }
+        self.tend();
+    }
+
+    /// What the router polls rather than waits on: the links' readers,
+    /// the probes, and the NODES heard; then what is held for them.
+    fn tend(&mut self) {
+        self.poll_links();
+        self.poll_probes();
+        self.poll_nodes_heard();
+        self.deliver_pending();
+        self.tell_switch_neighbors();
+    }
+
+    /// What is waited on: the tap, the commands, and every served
+    /// circuit's requests while its window has room for them.
+    fn pick(&self, timeout: Duration) -> Picked<Tapped, Command, CircuitId> {
+        let requests = self.requests(|id| {
+            self.circuits
+                .get(id)
+                .is_some_and(|c| c.queued() < CIRCUIT_QUEUE)
+        });
+        served::pick(&self.tap, &self.commands, &requests, timeout)
+    }
+
+    /// What is ready now, without waiting.
+    #[cfg(test)]
+    pub(crate) fn poll(&self) -> Picked<Tapped, Command, CircuitId> {
+        self.pick(Duration::ZERO)
+    }
+
+    /// The next time the router has something to do unwoken: a timer,
+    /// or a probe.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        let probes = self
+            .links
+            .owns()
+            .filter_map(|(_, probe)| probe.as_ref().map(Probe::next_deadline))
+            .min();
+        [self.timers.next(), probes].into_iter().flatten().min()
+    }
+
+    /// What one wake does at `now`: what woke the router, the timers
+    /// due, and what it polls.  False once the router has stopped.
+    pub(crate) fn step(
+        &mut self,
+        picked: Picked<Tapped, Command, CircuitId>,
+        now: Instant,
+    ) -> bool {
+        self.now = now;
+        match picked {
+            Picked::Tap(tapped) => self.on_tapped(tapped),
+            Picked::TapGone => {
+                info!("the switch is gone; router stopping");
+                return false;
+            }
+            Picked::Command(Command::Shutdown) | Picked::CommandsGone => {
+                self.shutdown();
+                return false;
+            }
+            Picked::Command(command) => self.on_command(command),
+            Picked::Session(id, Ok(Request::Data { data, .. })) => {
+                self.drive(id, |c| c.send(now, data));
+            }
+            Picked::Session(id, Ok(Request::Disconnect)) => {
+                self.drive(id, Circuit::disconnect);
+            }
+            Picked::Session(id, Err(session::Gone)) => self.session_gone(id),
+            Picked::Nothing => {}
+        }
+        self.fire_timers();
+        self.tend();
+        true
+    }
     // --- inputs ---
 
     /// A NET/ROM frame off a link.
@@ -598,7 +643,7 @@ impl Router {
             return;
         };
         info!(neighbor = %via.id, port = %via.port, "INP3: measuring the interlink");
-        *probe = Some(Probe::new(params, Instant::now()));
+        *probe = Some(Probe::new(params, self.now));
         self.poll_probes();
     }
 
@@ -625,7 +670,7 @@ impl Router {
     /// Our RTT message came back from `via`: the probe measures the
     /// round trip, and what it makes of it goes into the table.
     fn own_probe_reflected(&mut self, via: Via<port::Id>, message: &RttMessage) {
-        let now = Instant::now();
+        let now = self.now;
         let Some(probe) = self.links.own_mut(via).and_then(Option::as_mut) else {
             return;
         };
@@ -687,7 +732,7 @@ impl Router {
 
     /// What the probes want: messages sent, neighbors lost.
     fn poll_probes(&mut self) {
-        let now = Instant::now();
+        let now = self.now;
         let mut to_send = Vec::new();
         let mut lost = Vec::new();
         for (via, probe) in self.links.owns_mut() {
@@ -757,7 +802,7 @@ impl Router {
     fn on_local(&mut self, port: port::Id, frame: Frame) {
         let origin = frame.network.origin().id();
         let dialled = frame.network.destination().id();
-        let now = Instant::now();
+        let now = self.now;
         match self
             .circuits
             .on_frame(now, origin, &frame.transport, frame.info, &self.params)
@@ -944,7 +989,7 @@ impl Router {
         effects: Effects,
         heard_on: Option<port::Id>,
     ) {
-        let now = Instant::now();
+        let now = self.now;
         debug!(
             circuit = %id, %remote, frames = effects.transmit.len(),
             t1 = ?effects.timers.t1, t2 = ?effects.timers.t2,
@@ -1104,7 +1149,7 @@ impl Router {
     // --- timers ---
 
     fn fire_timers(&mut self) {
-        let now = Instant::now();
+        let now = self.now;
         for timer in self.timers.expired(now) {
             debug!(?timer, "timer fired");
             match timer {
