@@ -726,6 +726,42 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn a_mime_message_stores_its_text_part() {
+        let mut session = authenticated();
+        session.process_line("MAIL FROM:<sysop@bbs.local>");
+        session.process_line("RCPT TO:<vk2dot@bbs.local>");
+        session.process_line("DATA");
+        for line in [
+            "Subject: Report",
+            "MIME-Version: 1.0",
+            "Content-Type: multipart/mixed; boundary=\"b\"",
+            "",
+            "--b",
+            "Content-Type: text/plain",
+            "",
+            "See the file.",
+            "--b",
+            "Content-Type: text/plain; name=\"wx.txt\"",
+            "Content-Disposition: attachment; filename=\"wx.txt\"",
+            "",
+            "Sunny",
+            "--b--",
+        ] {
+            session.process_line(line);
+        }
+        assert_eq!(
+            session.process_line("."),
+            vec![Response::StoreMessage {
+                from: crate::test_util::who("SYSOP"),
+                to: vec!["VK2DOT".into()],
+                subject: "Report".into(),
+                body: "See the file.".into(),
+            }]
+        );
+    }
+
+    #[test]
     fn rset_forgets_the_envelope() {
         let mut session = authenticated();
         session.process_line("MAIL FROM:<sysop@bbs.local>");

@@ -555,6 +555,25 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn a_folded_subject_is_one_line() {
+        let mut session = make_auth_session();
+        session.process_line("POST", NOW);
+        for line in ["Newsgroups: bbs.wx", "Subject: Weather", " Report", "", "Sunny skies today"] {
+            session.process_line(line, NOW);
+        }
+        assert_eq!(
+            session.process_line(".", NOW),
+            vec![Response::PostMessage {
+                category: "WX".into(),
+                subject: "Weather Report".into(),
+                body: "Sunny skies today".into(),
+                from: "SYSOP".into(),
+            }]
+        );
+    }
+
+    #[test]
     fn authinfo_asks_for_the_password_and_has_the_pair_verified() {
         let mut session = make_session();
         assert_eq!(
