@@ -71,6 +71,42 @@ impl Receiver {
 mod tests {
     use super::*;
 
+    fn bits(bytes: &[u8]) -> Vec<bool> {
+        bytes
+            .iter()
+            .flat_map(|byte| (0..8).rev().map(move |bit| byte & (1 << bit) != 0))
+            .collect()
+    }
+
+    #[test]
+    #[ignore]
+    fn marker_prefix_survives_the_previous_block_boundary() {
+        let mut wire = encode_bits(&bits(&[0x55; 32]));
+        wire.truncate(64 + 512 - 2);
+        wire.extend(encode_bits(&bits(&[0x11; 32])));
+        let mut receiver = Receiver::default();
+        let actual: Vec<_> = wire
+            .into_iter()
+            .filter_map(|bit| receiver.push(bit))
+            .collect();
+        assert_eq!(actual, vec![vec![0x55; 32], vec![0x11; 32]]);
+    }
+
+    #[test]
+    fn marker_inside_a_codeword_does_not_restart_reception() {
+        let first = [
+            0x03, 0x47, 0x76, 0xc7, 0x27, 0x28, 0x95, 0xb0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let input: Vec<_> = first.into_iter().chain([0x33; 32]).collect();
+        let mut receiver = Receiver::default();
+        let actual: Vec<_> = encode_bits(&bits(&input))
+            .into_iter()
+            .filter_map(|bit| receiver.push(bit))
+            .collect();
+        assert_eq!(actual, vec![first.to_vec(), vec![0x33; 32]]);
+    }
+
     #[test]
     fn consecutive_transmissions_preserve_the_first_block() {
         let first = [false; 256];
