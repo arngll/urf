@@ -193,18 +193,20 @@ SessionSend ==
 \* is ignored), with or without NAK and choke; then pump().  A NAK
 \* sends the oldest unacknowledged frame again, which acknowledges --
 \* at most N2 times in a row without progress, past which the far end
-\* waits for T1 (the class of linux-netdev/mod-orphan PR 8).
+\* waits for T1 (the class of linux-netdev/mod-orphan PR 8).  Progress
+\* in the same acknowledgment starts the count again before the NAK
+\* is counted, as on_ack does.
 PeerAck ==
     /\ state = "Connected"
     /\ Tick
     /\ \E nr \in va..vs, nak \in BOOLEAN, choke \in BOOLEAN :
         LET hold1 == vs - nr
             k == IF choke THEN 0 ELSE Min(outbox, Window - hold1)
-            resends == nak /\ hold1 > 0 /\ naks < MaxRetries
+            in_a_row == IF nr > va THEN 0 ELSE naks
+            resends == nak /\ hold1 > 0 /\ in_a_row < MaxRetries
         IN /\ va' = nr
            /\ retries' = IF nr > va THEN 0 ELSE retries
-           /\ naks' = IF nr > va THEN 0
-                      ELSE IF resends THEN naks + 1 ELSE naks
+           /\ naks' = IF resends THEN in_a_row + 1 ELSE in_a_row
            /\ peer_choked' = choke
            /\ vs' = vs + k
            /\ outbox' = outbox - k
