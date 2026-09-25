@@ -17,11 +17,12 @@
 # each repeating that binary's whole ignored count, so they are taken
 # one per binary rather than added up.
 #
-# The metrics ratchet (tools/metrics.sh) and the specifications of both
-# ratchets run first.  The tests run once, under cargo-llvm-cov, and
-# their coverage is held to tools/coverage-baseline.json as
-# `tools/coverage.sh --check` holds its own run.  Any gate blocking
-# blocks the build.
+# The metrics ratchet (tools/metrics.sh), the TLA+ gate (tools/tla.sh,
+# which reads recorded TLC results and runs no model) and the
+# specifications of the gates run first.  The tests run once, under
+# cargo-llvm-cov, and their coverage is held to
+# tools/coverage-baseline.json as `tools/coverage.sh --check` holds its
+# own run.  Any gate blocking blocks the build.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
@@ -35,7 +36,7 @@ coverage=$(mktemp)
 trap 'rm -f "$build_log" "$coverage"' EXIT
 
 {
-  for gate in metrics-test coverage-test metrics; do
+  for gate in metrics-test coverage-test tla-test metrics tla; do
     tools/$gate.sh >"$build_log" 2>&1
     jq -nc --arg gate "$gate" --arg status "$?" --rawfile out "$build_log" \
       '{reason: $gate, status: ($status | tonumber),
@@ -79,6 +80,8 @@ trap 'rm -f "$build_log" "$coverage"' EXIT
     metrics_spec: gate("metrics-test"),
     coverage: gate("coverage"),
     coverage_spec: gate("coverage-test"),
+    tla: gate("tla"),
+    tla_spec: gate("tla-test"),
     nextest: ([.[] | select(.reason == "nextest")] | first
               | if .status == 0 then {status} else . end)
   } | .tests.ignored = ([.tests.not_run[].ignored] | add // 0)
@@ -88,5 +91,7 @@ trap 'rm -f "$build_log" "$coverage"' EXIT
                   or .metrics.blocked != false
                   or .metrics_spec.blocked != false
                   or .coverage.blocked != false
-                  or .coverage_spec.blocked != false)
+                  or .coverage_spec.blocked != false
+                  or .tla.blocked != false
+                  or .tla_spec.blocked != false)
     | ., if .blocked then "" | halt_error(2) else empty end'

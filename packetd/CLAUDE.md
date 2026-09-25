@@ -137,6 +137,12 @@ This project uses Jujutsu (`jj`) for version control (colocated with git).
 * If the change touches protocol logic, review the TLA+ model
   (`docs/formal/ax25_connected.tla`).  Disagreement between model
   and code is a bug.
+* A change to a specification or configuration in `docs/formal/`
+  leaves its recorded result stale, and `verify-build.sh` blocks until
+  it is rechecked: run `tools/tla.sh --run` detached and commit the
+  new `docs/formal/results.json` with the change.  A new
+  configuration goes into `docs/formal/manifest.json` with what it is
+  meant to show.
 
 ### Memory
 
@@ -263,6 +269,7 @@ decision, rationale, target architecture, examples.
 | Test coverage | `tools/coverage.sh [-p crate]` |
 | Coverage ratchet | `tools/coverage.sh --check`, `--rebaseline` |
 | Metrics ratchet | `tools/metrics.sh [--rebaseline]` |
+| TLA+ gate | `tools/tla.sh`; `tools/tla.sh --run [config.cfg ...]` |
 
 `verify-build.sh` does not run the `#[ignore]`d tests that stand a
 real LinBPQ up; it names them under `not_run`, so a clean report is

@@ -15,6 +15,7 @@ docs/*.pdf
 # Serena MCP
 .serena/
 docs/formal/states/
+docs/formal/results.json.lock
 
 # Beads / Dolt files (added by bd init)
 .beads-credential-key
