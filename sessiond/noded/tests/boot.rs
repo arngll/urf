@@ -156,7 +156,6 @@ fn noded_accepts_a_spawn_service() {
 }
 
 #[test]
-#[ignore]
 fn noded_stops_gracefully_when_signaled_after_it_binds() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");

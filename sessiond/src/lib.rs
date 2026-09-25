@@ -34,6 +34,7 @@ pub mod core;
 pub mod identity;
 pub mod mail;
 pub mod protocol;
+pub mod shutdown;
 pub mod store;
 pub mod telemetry;
 pub mod types;

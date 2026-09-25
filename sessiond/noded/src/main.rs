@@ -18,8 +18,8 @@
 
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use rand::thread_rng;
-
 use tokio_util::sync::CancellationToken;
 
 use usrv::apps::auth;
@@ -46,6 +46,9 @@ async fn main() -> anyhow::Result<()> {
     if matches!(preflight(&invocation, &sc)?, Preflight::Done) {
         return Ok(());
     }
+
+    let signals =
+        usrv::shutdown::Signals::register().context("Failed to install signal handlers")?;
 
     let _telemetry = usrv::telemetry::init("noded", &sc.telemetry)?;
     log::info!("noded starting");
@@ -75,7 +78,16 @@ async fn main() -> anyhow::Result<()> {
         None => log::info!("noded up: {station_label} — protocol engine not attached"),
     }
 
-    wait_for_shutdown().await?;
+    shut_down(signals, &cancel, server_handles).await;
+    Ok(())
+}
+
+async fn shut_down(
+    signals: usrv::shutdown::Signals,
+    cancel: &CancellationToken,
+    server_handles: Vec<tokio::task::JoinHandle<()>>,
+) {
+    signals.received().await;
     log::info!("Shutdown signal received");
 
     cancel.cancel();
@@ -84,7 +96,6 @@ async fn main() -> anyhow::Result<()> {
     }
 
     log::info!("Shutdown complete.");
-    Ok(())
 }
 
 enum Preflight {
@@ -564,24 +575,6 @@ async fn start_servers(
         )));
     }
     Ok(server_handles)
-}
-
-// SIGTERM is how service managers stop a daemon; both it and
-// Ctrl-C must reach the graceful path so telemetry flushes and
-// UPnP mappings are released.
-async fn wait_for_shutdown() -> anyhow::Result<()> {
-    #[cfg(unix)]
-    {
-        let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .map_err(|e| anyhow::anyhow!("Failed to install SIGTERM handler: {e}"))?;
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = sigterm.recv() => {}
-        }
-    }
-    #[cfg(not(unix))]
-    tokio::signal::ctrl_c().await.ok();
-    Ok(())
 }
 
 async fn serve<F, Fut>(
