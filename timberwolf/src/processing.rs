@@ -848,6 +848,8 @@ impl FrameEmitter {
 
 #[cfg(test)]
 mod tests {
+    mod dsss;
+
     use super::*;
 
     #[test]
