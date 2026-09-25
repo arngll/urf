@@ -1328,3 +1328,261 @@ mod theorems {
         }
     }
 }
+
+// --- two circuits over a faulty channel ---
+
+mod paired {
+    use super::*;
+    use crate::strategy;
+    use proptest::prelude::*;
+
+    /// What the schedule does next; `true` names A, `false` B.
+    #[derive(Debug, Clone)]
+    enum Step {
+        /// That end's session writes its next piece.
+        Write(bool),
+        /// The oldest frame in flight to that end arrives.
+        Deliver(bool),
+        /// It is lost.
+        Drop(bool),
+        /// It arrives and stays in flight, to arrive again.
+        Duplicate(bool),
+        /// That end's T1 runs out, if running.
+        T1(bool),
+        /// That end's T2 runs out, if running.
+        T2(bool),
+        /// B's session has room, or has none.
+        Room(bool),
+    }
+
+    fn step() -> impl Strategy<Value = Step> {
+        prop_oneof![
+            3 => any::<bool>().prop_map(Step::Write),
+            6 => any::<bool>().prop_map(Step::Deliver),
+            1 => any::<bool>().prop_map(Step::Drop),
+            1 => any::<bool>().prop_map(Step::Duplicate),
+            1 => any::<bool>().prop_map(Step::T1),
+            1 => any::<bool>().prop_map(Step::T2),
+            1 => any::<bool>().prop_map(Step::Room),
+        ]
+    }
+
+    /// One end, what its session wrote and what it was handed.
+    struct Side {
+        end: End,
+        written: Vec<u32>,
+        delivered: Vec<u32>,
+        closed: bool,
+    }
+
+    impl Side {
+        fn new(end: End) -> Self {
+            Self {
+                end,
+                written: Vec::new(),
+                delivered: Vec::new(),
+                closed: false,
+            }
+        }
+
+        fn act(&mut self, act: impl FnOnce(&mut Circuit) -> Effects) -> Vec<Outgoing> {
+            let out = self.end.act(act);
+            for indication in self.end.take() {
+                match indication {
+                    Indication::Data { data, .. } => self
+                        .delivered
+                        .push(u32::from_be_bytes(data[..].try_into().expect("four bytes"))),
+                    Indication::Closed(_) => self.closed = true,
+                    Indication::ConnectRequest { .. } | Indication::Connected { .. } => {}
+                }
+            }
+            out
+        }
+    }
+
+    /// A and B connected over a clean channel, each end's frames in
+    /// flight to the other in order, oldest first.
+    struct Pair {
+        a: Side,
+        b: Side,
+        to_a: VecDeque<Outgoing>,
+        to_b: VecDeque<Outgoing>,
+        next: u32,
+        now: Instant,
+    }
+
+    impl Pair {
+        fn new(window: u8) -> Self {
+            let now = t0();
+            let params = Params {
+                n2: 10,
+                ..windowed(window)
+            };
+            let (a_circuit, effects) = Circuit::connect(
+                CircuitId::new(1, 1),
+                id("B"),
+                id("A-5"),
+                id("A"),
+                params.clone(),
+            );
+            let (mut a, to_b) = End::new(a_circuit, effects);
+            let request = ConnectRequestInfo::parse(&to_b[0].info).expect("a connect request");
+            let (b_circuit, effects) = Circuit::answer(
+                CircuitId::new(7, 7),
+                id("A"),
+                &to_b[0].header,
+                &request,
+                params,
+            );
+            let (mut b, _) = End::new(b_circuit, effects);
+            let to_a = b.act(Circuit::accept);
+            exchange(&mut a, &mut b, now, vec![], to_a, &mut |_| false);
+            a.take();
+            b.take();
+            assert!(a.circuit.is_connected() && b.circuit.is_connected());
+            Self {
+                a: Side::new(a),
+                b: Side::new(b),
+                to_a: VecDeque::new(),
+                to_b: VecDeque::new(),
+                next: 0,
+                now,
+            }
+        }
+
+        /// Hand the end `at_a` names `act`, and put what it sends in
+        /// flight to the other.
+        fn act(&mut self, at_a: bool, act: impl FnOnce(&mut Circuit) -> Effects) {
+            let (side, air) = if at_a {
+                (&mut self.a, &mut self.to_b)
+            } else {
+                (&mut self.b, &mut self.to_a)
+            };
+            air.extend(side.act(act));
+        }
+
+        fn step(&mut self, step: &Step) {
+            let now = self.now;
+            match *step {
+                Step::Write(at_a) => {
+                    let piece = Bytes::copy_from_slice(&self.next.to_be_bytes());
+                    let side = if at_a { &mut self.a } else { &mut self.b };
+                    side.written.push(self.next);
+                    self.next += 1;
+                    self.act(at_a, |c| c.send(now, piece));
+                }
+                Step::Deliver(to_a) | Step::Duplicate(to_a) => {
+                    let air = if to_a { &mut self.to_a } else { &mut self.to_b };
+                    let frame = if matches!(step, Step::Duplicate(_)) {
+                        air.front().cloned()
+                    } else {
+                        air.pop_front()
+                    };
+                    if let Some(frame) = frame {
+                        self.act(to_a, |c| c.on_frame(now, &frame.header, frame.info));
+                    }
+                }
+                Step::Drop(to_a) => {
+                    let air = if to_a { &mut self.to_a } else { &mut self.to_b };
+                    air.pop_front();
+                }
+                Step::T1(at_a) => {
+                    if self.end_mut(at_a).t1.take().is_some() {
+                        self.act(at_a, |c| c.t1_expired(now));
+                    }
+                }
+                Step::T2(at_a) => {
+                    if self.end_mut(at_a).t2.take().is_some() {
+                        self.act(at_a, Circuit::t2_expired);
+                    }
+                }
+                Step::Room(has_room) => self.act(false, |c| c.room(has_room)),
+            }
+        }
+
+        fn end_mut(&mut self, at_a: bool) -> &mut End {
+            if at_a {
+                &mut self.a.end
+            } else {
+                &mut self.b.end
+            }
+        }
+
+        fn end(&self, at_a: bool) -> &End {
+            if at_a { &self.a.end } else { &self.b.end }
+        }
+
+        /// Pass everything in flight until the air is quiet, ending
+        /// T2 where it holds an acknowledgment back.
+        fn settle(&mut self) {
+            for _ in 0..10_000 {
+                if !self.to_b.is_empty() {
+                    self.step(&Step::Deliver(false));
+                } else if !self.to_a.is_empty() {
+                    self.step(&Step::Deliver(true));
+                } else if let Some(at_a) = [true, false]
+                    .into_iter()
+                    .find(|&at_a| self.end(at_a).t2.is_some())
+                {
+                    self.step(&Step::T2(at_a));
+                } else {
+                    return;
+                }
+            }
+            panic!("the air never went quiet");
+        }
+    }
+
+    /// Everything said by `from` reached `to` in order, once; and, with
+    /// neither end closed, nothing was skipped.
+    fn check(from: &Side, to: &Side) -> Result<(), TestCaseError> {
+        prop_assert!(
+            to.delivered.windows(2).all(|w| w[0] < w[1]),
+            "out of order or repeated: {:?}",
+            to.delivered
+        );
+        prop_assert!(to.delivered.iter().all(|n| from.written.contains(n)));
+        if !from.closed && !to.closed {
+            prop_assert_eq!(&to.delivered[..], &from.written[..to.delivered.len()]);
+        }
+        Ok(())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+
+        /// Two circuits over a channel that loses and repeats frames
+        /// but keeps each direction in order: each end hands its
+        /// session an in-order run of what the other wrote, nothing
+        /// repeated, and neither holds more outstanding than its
+        /// window.  Left to run once the channel stops losing frames
+        /// and B has room, everything written arrives unless a
+        /// circuit gave up.
+        #[test]
+        fn two_circuits_deliver_in_order_once_over_a_faulty_channel(
+            steps in prop::collection::vec(step(), 0..120),
+            window in 1u8..=8,
+        ) {
+            let mut pair = Pair::new(window);
+            for step in &steps {
+                pair.step(step);
+                check(&pair.a, &pair.b)?;
+                check(&pair.b, &pair.a)?;
+                prop_assert!(pair.a.end.circuit.outstanding() <= window);
+                prop_assert!(pair.b.end.circuit.outstanding() <= window);
+            }
+            pair.step(&Step::Room(true));
+            for _ in 0..64 {
+                pair.settle();
+                let Some(at_a) = [true, false].into_iter().find(|&at_a| pair.end(at_a).t1.is_some()) else {
+                    break;
+                };
+                pair.step(&Step::T1(at_a));
+            }
+            if !pair.a.closed && !pair.b.closed {
+                prop_assert_eq!(&pair.b.delivered, &pair.a.written);
+                prop_assert_eq!(&pair.a.delivered, &pair.b.written);
+            }
+        }
+    }
+}
