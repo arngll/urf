@@ -409,12 +409,14 @@ mod tests {
 
     #[test]
     fn file_attrs_sets_size_and_permissions() {
-        let dt = jiff::Timestamp::now();
-        let attrs = SftpSession::file_attrs(1024, dt);
+        let attrs = SftpSession::file_attrs(1024, jiff::Timestamp::constant(1_700_000_000, 0));
         assert_eq!(attrs.size, Some(1024));
+        assert_eq!((attrs.uid, attrs.gid), (Some(0), Some(0)));
+        assert_eq!((attrs.user, attrs.group), (None, None));
         assert_eq!(attrs.permissions, Some(0o100444));
-        assert!(attrs.mtime.is_some());
+        assert_eq!((attrs.mtime, attrs.atime), (Some(1_700_000_000), Some(1_700_000_000)));
     }
+
     fn seeded() -> (SftpSession, MsgId, MsgId) {
         use crate::types::message::{Header, Id, Type};
         let store = message::Handle::open(Path::new(":memory:")).unwrap();

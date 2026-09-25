@@ -21,7 +21,7 @@ use crate::store::StoreError;
 use crate::types::{message, station};
 
 /// A message in the selected mailbox snapshot.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MailboxMessage {
     /// Message UID (= message::Id).
     pub uid: NonZeroU32,
@@ -302,7 +302,7 @@ mod tests {
         s.authenticate(who("N7LEM"));
         s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20)]);
         assert!(s.is_selected());
-        assert_eq!(s.messages().len(), 2);
+        assert_eq!(s.messages(), [test_msg(10), test_msg(20)]);
     }
 
     // ── resolve_set ──────────────────────────────────────────
@@ -335,7 +335,7 @@ mod tests {
     fn resolve_set_empty_mailbox() {
         let s = Session::new();
         let indices = s.resolve_set(&[(1, 5)], false);
-        assert!(indices.is_empty());
+        assert_eq!(indices, Vec::<usize>::new());
     }
 
     #[test]
@@ -378,24 +378,18 @@ mod tests {
         s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20), test_msg(30)]);
         s.set_deleted_at(1, true); // msg 20
 
-        let expunged = s.expunge();
-        assert_eq!(expunged.len(), 1);
-        assert_eq!(expunged[0].0.get(), 2); // seq number
-        assert_eq!(expunged[0].1, message::Id(20)); // message id
+        assert_eq!(s.expunge(), vec![(NonZeroU32::new(2).unwrap(), message::Id(20))]);
 
         // Remaining messages should be renumbered.
-        assert_eq!(s.messages().len(), 2);
-        assert_eq!(s.messages()[0].uid.get(), 10);
-        assert_eq!(s.messages()[1].uid.get(), 30);
+        assert_eq!(s.messages(), [test_msg(10), test_msg(30)]);
     }
 
     #[test]
     fn expunge_no_deleted_is_noop() {
         let mut s = Session::new();
         s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20)]);
-        let expunged = s.expunge();
-        assert!(expunged.is_empty());
-        assert_eq!(s.messages().len(), 2);
+        assert_eq!(s.expunge(), Vec::<(NonZeroU32, message::Id)>::new());
+        assert_eq!(s.messages(), [test_msg(10), test_msg(20)]);
     }
 
     #[test]
@@ -404,8 +398,10 @@ mod tests {
         s.select(Mailbox::Inbox, vec![test_msg(10), test_msg(20)]);
         s.set_deleted_at(0, true);
         s.set_deleted_at(1, true);
-        let expunged = s.expunge();
-        assert_eq!(expunged.len(), 2);
+        assert_eq!(
+            s.expunge(),
+            vec![(NonZeroU32::MIN, message::Id(10)), (NonZeroU32::MIN, message::Id(20))]
+        );
         assert!(s.messages().is_empty());
     }
 
@@ -446,9 +442,17 @@ mod tests {
         store.create_message(hdr, "body text").unwrap();
 
         let msgs = load_mailbox(&store, &who("N7LEM"), &Mailbox::Inbox).unwrap();
-        assert_eq!(msgs.len(), 1);
-        assert_eq!(msgs[0].header.from, "W1AW");
-        assert_eq!(msgs[0].header.to, "N7LEM");
+        assert_eq!(
+            msgs,
+            [MailboxMessage {
+                uid: NonZeroU32::MIN,
+                header: message::Header {
+                    body_length: 9,
+                    ..test_header(1, "W1AW", "N7LEM", "Hello")
+                },
+                deleted: false,
+            }]
+        );
     }
 
     #[test]
@@ -460,8 +464,18 @@ mod tests {
         store.create_message(hdr, "wx data").unwrap();
 
         let msgs = load_mailbox(&store, &who("N7LEM"), &Mailbox::Bulletins("WX".into())).unwrap();
-        assert_eq!(msgs.len(), 1);
-        assert_eq!(msgs[0].header.subject, "Weather report");
+        assert_eq!(
+            msgs,
+            [MailboxMessage {
+                uid: NonZeroU32::MIN,
+                header: message::Header {
+                    msg_type: message::Type::Bulletin,
+                    body_length: 7,
+                    ..test_header(1, "W1AW", "WX", "Weather report")
+                },
+                deleted: false,
+            }]
+        );
     }
 
     #[test]

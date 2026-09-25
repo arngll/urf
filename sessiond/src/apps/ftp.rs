@@ -270,7 +270,7 @@ pub(crate) fn parse_msg_id(filename: &str) -> Option<crate::types::message::Id> 
 }
 
 /// Decompose a virtual path into its logical parts.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum VPath<'a> {
     Root,
     Bulletins,
@@ -280,7 +280,7 @@ pub(crate) enum VPath<'a> {
     NotFound,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Filed<'a> {
     Bulletin { category: &'a str, file: &'a str },
     Personal { file: &'a str },
@@ -636,11 +636,17 @@ mod tests {
     #[tokio::test]
     async fn a_bulletin_is_served_from_its_category_only() {
         let (storage, _, bulletin) = seeded();
-        assert!(
-            fetched(&storage, &format!("/bulletins/WX/{bulletin}_x.txt"))
-                .await
-                .unwrap()
-                .contains("weather")
+        assert_eq!(
+            fetched(&storage, &format!("/bulletins/WX/{bulletin}_x.txt")).await,
+            Ok(format!(
+                "From: <w1aw@n7lem>\r\n\
+                 To: <wx@n7lem>\r\n\
+                 Subject: x\r\n\
+                 Date: Thu, 1 Jan 1970 00:00:00 +0000\r\n\
+                 Message-ID: <{bulletin}@n7lem>\r\n\
+                 \r\n\
+                 weather"
+            ))
         );
         assert_eq!(
             fetched(&storage, &format!("/bulletins/DX/{bulletin}_x.txt")).await,
@@ -650,63 +656,61 @@ mod tests {
 
     #[test]
     fn classify_root() {
-        assert!(matches!(classify_path(Path::new("/")), VPath::Root));
-        assert!(matches!(classify_path(Path::new("")), VPath::Root));
+        assert_eq!(classify_path(Path::new("/")), VPath::Root);
+        assert_eq!(classify_path(Path::new("")), VPath::Root);
     }
 
     #[test]
     fn classify_bulletins() {
-        assert!(matches!(classify_path(Path::new("/bulletins")), VPath::Bulletins));
-        assert!(matches!(classify_path(Path::new("/bulletins/")), VPath::Bulletins));
+        assert_eq!(classify_path(Path::new("/bulletins")), VPath::Bulletins);
+        assert_eq!(classify_path(Path::new("/bulletins/")), VPath::Bulletins);
     }
 
     #[test]
     fn classify_bulletin_category() {
-        assert!(matches!(classify_path(Path::new("/bulletins/WX")), VPath::BulletinCategory("WX")));
+        assert_eq!(classify_path(Path::new("/bulletins/WX")), VPath::BulletinCategory("WX"));
     }
 
     #[test]
     fn classify_bulletin_message() {
-        assert!(matches!(
+        assert_eq!(
             classify_path(Path::new("/bulletins/WX/42_weather.txt")),
             VPath::Message(Filed::Bulletin { category: "WX", file: "42_weather.txt" })
-        ));
+        );
     }
 
     #[test]
     fn classify_personal() {
-        assert!(matches!(classify_path(Path::new("/personal")), VPath::Personal));
+        assert_eq!(classify_path(Path::new("/personal")), VPath::Personal);
     }
 
     #[test]
     fn classify_personal_message() {
-        assert!(matches!(
+        assert_eq!(
             classify_path(Path::new("/personal/7_hello.txt")),
             VPath::Message(Filed::Personal { file: "7_hello.txt" })
-        ));
+        );
     }
 
     #[test]
     fn classify_not_found() {
-        assert!(matches!(classify_path(Path::new("/nonexistent")), VPath::NotFound));
-        assert!(matches!(classify_path(Path::new("/bulletins/WX/42/extra")), VPath::NotFound));
+        assert_eq!(classify_path(Path::new("/nonexistent")), VPath::NotFound);
+        assert_eq!(classify_path(Path::new("/bulletins/WX/42/extra")), VPath::NotFound);
     }
 
     #[test]
     fn parse_msg_id_valid() {
-        let id = parse_msg_id("42_hello_world.txt");
-        assert_eq!(id.unwrap().0, 42);
+        assert_eq!(parse_msg_id("42_hello_world.txt"), Some(crate::types::message::Id(42)));
     }
 
     #[test]
     fn parse_msg_id_no_underscore() {
-        assert!(parse_msg_id("nodigits.txt").is_none());
+        assert_eq!(parse_msg_id("nodigits.txt"), None);
     }
 
     #[test]
     fn parse_msg_id_zero() {
-        let id = parse_msg_id("0_zero.txt");
-        assert_eq!(id.unwrap().0, 0);
+        assert_eq!(parse_msg_id("0_zero.txt"), Some(crate::types::message::Id(0)));
     }
 
     #[test]

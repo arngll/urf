@@ -939,17 +939,19 @@ mod tests {
 
     // ── string_to_nstring ────────────────────────────────────
 
+    fn quoted(text: &'static str) -> NString<'static> {
+        NString(Some(IString::Quoted(imap_next::imap_types::core::Quoted::try_from(text).unwrap())))
+    }
+
     #[test]
     fn nstring_from_ascii() {
-        let ns = string_to_nstring("hello");
-        assert!(ns.0.is_some());
+        assert_eq!(string_to_nstring("hello"), quoted("hello"));
     }
 
     #[test]
     fn nstring_from_empty() {
-        let ns = string_to_nstring("");
         // Empty string should still produce Some.
-        assert!(ns.0.is_some());
+        assert_eq!(string_to_nstring(""), quoted(""));
     }
 
     // ── build_fetch_response ─────────────────────────────────
@@ -958,16 +960,14 @@ mod tests {
     fn build_fetch_uid_only() {
         let msg = test_msg(42);
         let items = build_fetch_response(&msg, None, &[FetchItem::Uid], false, &node());
-        assert_eq!(items.len(), 1);
-        assert!(matches!(items[0], MessageDataItem::Uid(uid) if uid.get() == 42));
+        assert_eq!(items, vec![MessageDataItem::Uid(NonZeroU32::new(42).unwrap())]);
     }
 
     #[test]
     fn build_fetch_flags() {
         let msg = test_msg(10);
         let items = build_fetch_response(&msg, None, &[FetchItem::Flags], false, &node());
-        assert_eq!(items.len(), 1);
-        assert!(matches!(&items[0], MessageDataItem::Flags(f) if f.is_empty()));
+        assert_eq!(items, vec![MessageDataItem::Flags(vec![])]);
     }
 
     #[test]
@@ -975,8 +975,13 @@ mod tests {
         let msg = test_msg(42);
         // Request only flags, but uid_mode=true should append UID.
         let items = build_fetch_response(&msg, None, &[FetchItem::Flags], true, &node());
-        assert_eq!(items.len(), 2);
-        assert!(items.iter().any(|i| matches!(i, MessageDataItem::Uid(uid) if uid.get() == 42)));
+        assert_eq!(
+            items,
+            vec![
+                MessageDataItem::Flags(vec![]),
+                MessageDataItem::Uid(NonZeroU32::new(42).unwrap())
+            ]
+        );
     }
 
     #[test]
@@ -984,24 +989,34 @@ mod tests {
         let msg = test_msg(10);
         // Without body, should fall back to header.body_length.
         let items = build_fetch_response(&msg, None, &[FetchItem::Rfc822Size], false, &node());
-        assert_eq!(items.len(), 1);
-        assert!(matches!(items[0], MessageDataItem::Rfc822Size(42)));
+        assert_eq!(items, vec![MessageDataItem::Rfc822Size(42)]);
     }
 
     #[test]
     fn build_fetch_envelope_fields() {
         let msg = test_msg(10);
         let items = build_fetch_response(&msg, None, &[FetchItem::Envelope], false, &node());
-        assert_eq!(items.len(), 1);
-        match &items[0] {
-            MessageDataItem::Envelope(env) => {
-                // From field should contain N7LEM.
-                assert_eq!(env.from.len(), 1);
-                // To field should contain W1AW.
-                assert_eq!(env.to.len(), 1);
-            }
-            other => panic!("expected Envelope, got {other:?}"),
-        }
+        let address = |mailbox| Address {
+            name: NString(None),
+            adl: NString(None),
+            mailbox: quoted(mailbox),
+            host: quoted("n7lem"),
+        };
+        assert_eq!(
+            items,
+            vec![MessageDataItem::Envelope(Envelope {
+                date: quoted("Tue, 14 Nov 2023 22:13:20 +0000"),
+                subject: quoted("Test subject"),
+                from: vec![address("n7lem")],
+                sender: vec![address("n7lem")],
+                reply_to: vec![address("n7lem")],
+                to: vec![address("w1aw")],
+                cc: vec![],
+                bcc: vec![],
+                in_reply_to: NString(None),
+                message_id: quoted("<10@n7lem>"),
+            })]
+        );
     }
 
     // ── is_body_item ─────────────────────────────────────────
