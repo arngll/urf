@@ -1,29 +1,18 @@
 # metrics.jq — the pure half of the metrics ratchet.
 #
-# A snapshot is {functions: {key: [[cyclomatic, cognitive, lines], ...]},
-# clones}.  The key is file::containing_type::name.  rust-stats-generator
-# drops the Self type from a trait impl's containing_type, so two impls
-# of one trait in one file share a key (ukza-831.87).  A key therefore
-# holds a list.  Entries equal in all three metrics in the baseline and
-# the current list cancel first; the rest are compared as a multiset,
-# one metric at a time.  Where the current list is longer than the
-# baseline's, the extra entries are new functions: each adds the fixed
-# limit to the pool of values the current list must fit under, largest
-# against largest.
+# A snapshot is {functions: {key: [cyclomatic, cognitive, lines]},
+# clones}.  A key names one function: file::containing_type::name, or
+# file::Type as Trait::name for a function of a trait impl, and two
+# functions sharing one fail the snapshot.
 #
 # An existing function's complexity may not rise, but its lines may: a
 # function may grow in lines when growing makes sense, as when rustfmt
-# breaks a struct literal onto one line per field (ukza-831.86).  An
-# existing entry therefore adds no bound on lines to the pool.
+# breaks a struct literal onto one line per field (ukza-831.86).  A new
+# function stays within the fixed limits.
 
 def limits: [10, 15, 60];
 def metric_names: ["cyclomatic", "cognitive", "lines"];
 def ratchets: [true, true, false];
-
-def unmatched($old; $cur):
-  reduce $cur[] as $entry ({old: $old, cur: []};
-    (.old | index([$entry])) as $i
-    | if $i == null then .cur += [$entry] else .old |= del(.[$i]) end);
 
 # Each function the analyzer reports, with the range of its
 # declaration: the analyzer lists a file's functions in source order,
@@ -77,21 +66,43 @@ def touches_test($spans; $lines; $file; $line; $size):
       | $spans[$file][]?
       | .start.line <= $at and .end.line >= $at; .);
 
+def trait_impls($scopes):
+  [$scopes[] | select(.ruleId == "trait-impl")] | group_by(.file)
+  | map({key: .[0].file, value: .}) | from_entries;
+
+# A function's key: file::containing_type::name, or for a function of a
+# trait impl, whose Self type the analyzer leaves out of its
+# containing_type, file::Type as Trait::name from the innermost impl
+# around it.
+def key($impls):
+  . as $function
+  | [$impls[.file][]?
+     | select(.range.byteOffset.start <= $function.range.byteOffset.start
+              and .range.byteOffset.end >= $function.range.byteOffset.end)]
+  | max_by(.range.byteOffset.start)
+  | if . == null
+    then "\($function.file)::\($function.containing_type)::\($function.name)"
+    else .metaVariables.single
+         | "\($function.file)::\(.SELF.text | gsub("\\s+"; " ")) as \(.TRAIT.text | gsub("\\s+"; " "))::\($function.name)"
+    end;
+
 # The snapshot of $report, the analyzer's report of a tree, less every
 # function and exact-clone pair in test code: in a file outside $tree
 # (the files measured_files leaves) or in a `test-item` span.
 def snapshot($report; $scopes; $tree):
   test_spans($scopes) as $spans
   | code_lines($scopes) as $lines
+  | trait_impls($scopes) as $impls
   | ($tree | map({key: ., value: true}) | from_entries) as $measured
   | { functions:
         ([located($report; $scopes)[]
           | select($measured[.file] and (in_test($spans; .) | not))
-          | {key: "\(.file)::\(.containing_type)::\(.name)",
+          | {key: key($impls),
              value: [.cyclomatic_complexity, .cognitive_complexity,
                      .code_lines]}]
          | group_by(.key)
-         | map({key: .[0].key, value: [.[].value] | sort})
+         | map(if length > 1 then error("two functions share the key \(.[0].key)")
+               else .[0] end)
          | from_entries),
       clones:
         ([$report.duplication.clone_pairs[]
@@ -103,19 +114,15 @@ def snapshot($report; $scopes; $tree):
          | length) };
 
 def compare($base; $now):
-  [ $now.functions | to_entries[] | .key as $key
-    | unmatched($base.functions[$key] // []; .value) as {old: $old, cur: $cur}
+  [ $now.functions | to_entries[] | .key as $key | .value as $current
+    | $base.functions[$key] as $old
     | range(0; 3) as $m
-    | ([$old[] | if ratchets[$m] then .[$m] else infinite end]
-       + [range(0; [($cur | length) - ($old | length), 0] | max)
-          | limits[$m]]
-       | sort | reverse) as $pool
-    | [$cur[][$m]] | sort | reverse
-    | to_entries[]
-    | $pool[.key] as $limit
-    | select(.value > $limit)
+    | (if $old == null then limits[$m]
+       elif ratchets[$m] then $old[$m]
+       else infinite end) as $limit
+    | select($current[$m] > $limit)
     | {function: $key, metric: metric_names[$m], limit: $limit,
-       current: .value} ]
+       current: $current[$m]} ]
   + (if $now.clones > $base.clones then
        [{function: null, metric: "clones", limit: $base.clones,
          current: $now.clones}]

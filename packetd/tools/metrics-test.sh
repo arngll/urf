@@ -18,49 +18,53 @@ report=$(jq -nc -L tools --argjson fixture "$fixture" --argjson unparsed "$unpar
     {ruleId: $rule, file: "src/x.rs",
      range: {byteOffset: {start: $start, end: $end}},
      metaVariables: {single: {NAME: {text: $name}}}};
+  def implemented($start; $end; $type; $trait):
+    {ruleId: "trait-impl", file: "src/x.rs",
+     range: {byteOffset: {start: $start, end: $end}},
+     metaVariables: {single: {SELF: {text: $type}, TRAIT: {text: $trait}}}};
   def measured($name; $type; $metrics):
     {file: "src/x.rs", containing_type: $type, name: $name,
      cyclomatic_complexity: $metrics[0], cognitive_complexity: $metrics[1],
      code_lines: $metrics[2]};
   [
     {name: "unchanged",
-     got: compare(snap({"a.rs::::f": [[3, 2, 10]]}; 5);
-                  snap({"a.rs::::f": [[3, 2, 10]]}; 5)),
+     got: compare(snap({"a.rs::::f": [3, 2, 10]}; 5);
+                  snap({"a.rs::::f": [3, 2, 10]}; 5)),
      want: {blocked: false, violations: []}},
 
     {name: "an existing function grows",
-     got: compare(snap({"a.rs::T::f": [[3, 2, 10]]}; 5);
-                  snap({"a.rs::T::f": [[4, 2, 11]]}; 5)),
+     got: compare(snap({"a.rs::T::f": [3, 2, 10]}; 5);
+                  snap({"a.rs::T::f": [4, 2, 11]}; 5)),
      want: {blocked: true, violations: [
        {function: "a.rs::T::f", metric: "cyclomatic", limit: 3, current: 4}]}},
 
     {name: "an existing function rises in complexity alone",
-     got: compare(snap({"a.rs::::f": [[3, 2, 10]]}; 5);
-                  snap({"a.rs::::f": [[3, 3, 10]]}; 5)),
+     got: compare(snap({"a.rs::::f": [3, 2, 10]}; 5);
+                  snap({"a.rs::::f": [3, 3, 10]}; 5)),
      want: {blocked: true, violations: [
        {function: "a.rs::::f", metric: "cognitive", limit: 2, current: 3}]}},
 
     {name: "an existing function grows in lines within 60",
-     got: compare(snap({"a.rs::::f": [[3, 2, 3]]}; 5);
-                  snap({"a.rs::::f": [[3, 2, 10]]}; 5)),
+     got: compare(snap({"a.rs::::f": [3, 2, 3]}; 5);
+                  snap({"a.rs::::f": [3, 2, 10]}; 5)),
      want: {blocked: false, violations: []}},
 
     {name: "an existing function grows past 60 lines",
-     got: compare(snap({"a.rs::::f": [[3, 2, 3]]}; 5);
-                  snap({"a.rs::::f": [[3, 2, 61]]}; 5)),
+     got: compare(snap({"a.rs::::f": [3, 2, 3]}; 5);
+                  snap({"a.rs::::f": [3, 2, 61]}; 5)),
      want: {blocked: false, violations: []}},
 
     {name: "an existing function shrinks",
-     got: compare(snap({"a.rs::::f": [[9, 9, 90]]}; 5);
-                  snap({"a.rs::::f": [[2, 1, 5]]}; 4)),
+     got: compare(snap({"a.rs::::f": [9, 9, 90]}; 5);
+                  snap({"a.rs::::f": [2, 1, 5]}; 4)),
      want: {blocked: false, violations: []}},
 
     {name: "a new function within the limits",
-     got: compare(snap({}; 5); snap({"b.rs::::g": [[10, 15, 60]]}; 5)),
+     got: compare(snap({}; 5); snap({"b.rs::::g": [10, 15, 60]}; 5)),
      want: {blocked: false, violations: []}},
 
     {name: "a new function over every limit",
-     got: compare(snap({}; 5); snap({"b.rs::::g": [[11, 16, 61]]}; 5)),
+     got: compare(snap({}; 5); snap({"b.rs::::g": [11, 16, 61]}; 5)),
      want: {blocked: true, violations: [
        {function: "b.rs::::g", metric: "cyclomatic", limit: 10, current: 11},
        {function: "b.rs::::g", metric: "cognitive", limit: 15, current: 16},
@@ -71,30 +75,23 @@ report=$(jq -nc -L tools --argjson fixture "$fixture" --argjson unparsed "$unpar
      want: {blocked: true, violations: [
        {function: null, metric: "clones", limit: 5, current: 6}]}},
 
-    {name: "colliding functions reordered",
-     got: compare(snap({"h.rs::fmt :: Display::fmt": [[1, 0, 3], [4, 3, 12]]}; 5);
-                  snap({"h.rs::fmt :: Display::fmt": [[4, 3, 12], [1, 0, 3]]}; 5)),
-     want: {blocked: false, violations: []}},
-
-    {name: "a third colliding function is new",
-     got: compare(snap({"h.rs::fmt :: Display::fmt": [[4, 3, 12], [1, 0, 3]]}; 5);
-                  snap({"h.rs::fmt :: Display::fmt": [[4, 3, 12], [1, 0, 3], [12, 0, 3]]}; 5)),
+    {name: "a function of one impl rises beside another impl of its trait",
+     got: compare(snap({"h.rs::Open as Display::fmt": [1, 0, 3],
+                        "h.rs::Shut as Display::fmt": [4, 3, 12]}; 5);
+                  snap({"h.rs::Open as Display::fmt": [4, 0, 3],
+                        "h.rs::Shut as Display::fmt": [1, 3, 12]}; 5)),
      want: {blocked: true, violations: [
-       {function: "h.rs::fmt :: Display::fmt", metric: "cyclomatic", limit: 10, current: 12}]}},
+       {function: "h.rs::Open as Display::fmt", metric: "cyclomatic", limit: 1, current: 4}]}},
 
-    {name: "a third colliding function over 60 lines",
-     got: compare(snap({"h.rs::fmt :: Display::fmt": [[4, 3, 12], [1, 0, 3]]}; 5);
-                  snap({"h.rs::fmt :: Display::fmt": [[4, 3, 12], [1, 0, 3], [1, 0, 61]]}; 5)),
+    {name: "a new impl of a trait beside an existing one",
+     got: compare(snap({"h.rs::Open as Display::fmt": [4, 3, 12]}; 5);
+                  snap({"h.rs::Open as Display::fmt": [4, 3, 90],
+                        "h.rs::Shut as Display::fmt": [1, 0, 61]}; 5)),
      want: {blocked: true, violations: [
-       {function: "h.rs::fmt :: Display::fmt", metric: "lines", limit: 60, current: 61}]}},
-
-    {name: "a colliding function grows in lines beside a new one",
-     got: compare(snap({"h.rs::fmt :: Display::fmt": [[4, 3, 12], [1, 0, 3]]}; 5);
-                  snap({"h.rs::fmt :: Display::fmt": [[4, 3, 90], [1, 0, 3], [1, 0, 5]]}; 5)),
-     want: {blocked: false, violations: []}},
+       {function: "h.rs::Shut as Display::fmt", metric: "lines", limit: 60, current: 61}]}},
 
     {name: "a removed function",
-     got: compare(snap({"a.rs::::f": [[3, 2, 10]]}; 5); snap({}; 5)),
+     got: compare(snap({"a.rs::::f": [3, 2, 10]}; 5); snap({}; 5)),
      want: {blocked: false, violations: []}},
 
     {name: "the snapshot keys by file, type and name, less test items",
@@ -109,9 +106,34 @@ report=$(jq -nc -L tools --argjson fixture "$fixture" --argjson unparsed "$unpar
         declared("function"; 80; 90; "main"),
         declared("test-item"; 45; 75; null)];
        ["src/x.rs"]),
-     want: {functions: {"src/x.rs::::main": [[1, 0, 4]],
-                        "src/x.rs::Port::open": [[3, 2, 14]]},
+     want: {functions: {"src/x.rs::::main": [1, 0, 4],
+                        "src/x.rs::Port::open": [3, 2, 14]},
             clones: 0}},
+
+    {name: "a function of a trait impl is keyed by its type and trait",
+     got: snapshot(
+       {files: [{path: "src/x.rs"}],
+        functions: [measured("fmt"; "fmt :: Display"; [1, 0, 3]),
+                    measured("fmt"; "fmt :: Display"; [2, 1, 5])],
+        duplication: {clone_pairs: []}};
+       [declared("function"; 20; 40; "fmt"),
+        declared("function"; 70; 90; "fmt"),
+        implemented(10; 45; "Open"; "fmt::Display"),
+        implemented(60; 95; "Shut<T,\n    U>"; "fmt::Display")];
+       ["src/x.rs"]),
+     want: {functions: {"src/x.rs::Open as fmt::Display::fmt": [1, 0, 3],
+                        "src/x.rs::Shut<T, U> as fmt::Display::fmt": [2, 1, 5]},
+            clones: 0}},
+
+    {name: "two functions share a key",
+     got: (try snapshot(
+             {files: [{path: "src/x.rs"}],
+              functions: [measured("f"; ""; [1, 0, 3]), measured("f"; ""; [1, 0, 4])],
+              duplication: {clone_pairs: []}};
+             [declared("function"; 10; 20; "f"), declared("function"; 30; 40; "f")];
+             ["src/x.rs"])
+           catch .),
+     want: "two functions share the key src/x.rs::::f"},
 
     {name: "the analyzer and the source disagree on the functions in a file",
      got: (try snapshot(
@@ -126,7 +148,9 @@ report=$(jq -nc -L tools --argjson fixture "$fixture" --argjson unparsed "$unpar
     {name: "test modules, test files and cfg(test) items are not measured",
      got: $fixture,
      want: {functions: ["again.rs::::twice", "lib.rs::::open", "lib.rs::Port::close",
-                        "link.rs::::dial", "once.rs::::twice"],
+                        "link.rs::::dial", "once.rs::::twice",
+                        "shown.rs::Open as fmt::Display::fmt",
+                        "shown.rs::Shut as fmt::Display::fmt"],
             clones: 1}},
 
     {name: "a file the analyzer cannot parse blocks rather than vanishing",

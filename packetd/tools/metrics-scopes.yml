@@ -1,8 +1,10 @@
 # metrics-scopes.yml — the ast-grep rules whose matches metrics.sh
 # reads beside rust-stats-generator's report of the tree.  The analyzer
 # reports a file's functions in source order without their lines, so
-# `function` names each one where it stands; the `test-*` rules find
-# the test code whose functions and clones the snapshot leaves out.
+# `function` names each one where it stands; `trait-impl` gives the
+# Self type the analyzer leaves out of a trait impl's functions, and the
+# `test-*` rules find the test code whose functions and clones the
+# snapshot leaves out.
 id: function
 language: Rust
 rule:
@@ -73,3 +75,17 @@ id: source
 language: Rust
 rule:
   kind: source_file
+---
+# An impl of a trait: its Self type is part of the key of each function
+# in it.
+id: trait-impl
+language: Rust
+rule:
+  kind: impl_item
+  all:
+    - has:
+        field: type
+        pattern: $SELF
+    - has:
+        field: trait
+        pattern: $TRAIT
