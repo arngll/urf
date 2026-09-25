@@ -81,8 +81,6 @@ pub(crate) enum Error {
     BadBody(String),
     #[error("bad File header {0:?}")]
     BadFile(String),
-    #[error("truncated B2 payload")]
-    Truncated,
 }
 
 const DATE_LAYOUT: &str = "%Y/%m/%d %H:%M";
@@ -105,10 +103,10 @@ fn headers(data: &[u8]) -> Result<(Vec<&str>, &[u8]), Error> {
     Ok((lines, input))
 }
 
-fn payload(input: &mut &[u8], size: usize) -> Result<Vec<u8>, Error> {
-    let (taken, rest) = input.split_at_checked(size).ok_or(Error::Truncated)?;
+fn payload(input: &mut &[u8], size: usize) -> Vec<u8> {
+    let (taken, rest) = input.split_at(size.min(input.len()));
     *input = rest;
-    Ok(taken.to_vec())
+    taken.to_vec()
 }
 
 struct Entry {
@@ -168,21 +166,16 @@ impl Em {
         em.msg_type = msg_type.ok_or(Error::MissingType)?;
         em.date = date.ok_or(Error::MissingDate)?;
 
-        em.read_payloads(rest, body_size, entries)
+        Ok(em.read_payloads(rest, body_size, entries))
     }
 
-    fn read_payloads(
-        mut self,
-        mut input: &[u8],
-        body_size: usize,
-        entries: Vec<Entry>,
-    ) -> Result<Self, Error> {
-        self.body = payload(&mut input, body_size)?;
+    fn read_payloads(mut self, mut input: &[u8], body_size: usize, entries: Vec<Entry>) -> Self {
+        self.body = payload(&mut input, body_size);
         self.files = entries
             .into_iter()
-            .map(|entry| Ok(File { data: payload(&mut input, entry.size)?, name: entry.name }))
-            .collect::<Result<_, Error>>()?;
-        Ok(self)
+            .map(|entry| File { data: payload(&mut input, entry.size), name: entry.name })
+            .collect();
+        self
     }
 
     /// Encode a B2 encapsulated message.
@@ -336,7 +329,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_short_body_is_what_arrived() {
         let data =
             b"MID: SHORT\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 10\r\n\r\nHello";
@@ -344,7 +336,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn no_separator_means_no_body() {
         let data = b"MID: NOSEP\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 10\r\n";
         assert_eq!(Em::parse(data).map(|em| em.body), Ok(Vec::new()));
@@ -421,7 +412,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_missing_file_is_empty() {
         let data =
             b"MID: OFF\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 4\r\nFile: 3 f.bin\r\nFile: 2 g.bin\r\n\r\nbodyXY";

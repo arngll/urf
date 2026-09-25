@@ -377,6 +377,11 @@ short output is truncated; excess output is a size mismatch. The declared size
 must also fit the caller's limit before decompression starts.
 
 The B2 container parses header lines as UTF-8 and treats the body and file
-attachments as bytes. Each payload must contain its declared number of bytes;
-a short body or attachment rejects the container as truncated. Binary data in
-a body or attachment does not affect header text decoding.
+attachments as bytes. Each payload consumes up to its declared number of bytes
+from the remaining container. A short body or attachment retains what arrived;
+an attachment after the buffer is exhausted is empty. JNOS2's `fbbfwd.c` records
+that RMS Express and WL2K can declare a body two bytes longer than the data,
+and accepts early EOF for both bodies and attachments. LinBPQ also accepts
+these containers. Transfer checksums and LZHUF length checks still detect
+transport truncation. Binary data in a body or attachment does not affect
+header text decoding.
