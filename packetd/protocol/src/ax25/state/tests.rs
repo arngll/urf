@@ -153,8 +153,8 @@ fn a_frame_that_arrives_starts_t2_and_taking_it_says_nothing() {
     assert!(conn.conditions.ack_pending);
 
     // Taking it tells the peer nothing it does not know.
-    let (_pid, _data, effects) = conn.take_rx_data(&ctx).expect("the frame");
-    assert_eq!(effects, Effects::EMPTY);
+    let _ = conn.take_rx_data(&ctx).expect("the frame");
+    assert_eq!(conn.take_frames(), vec![]);
 }
 
 #[test]
@@ -219,14 +219,14 @@ fn the_rr_that_clears_busy_acknowledges_only_what_it_names() {
 
     // The first take makes room and withdraws the RNR at once,
     // with the same N(R): the peer may send again.
-    let (_pid, _data, effects) = conn.take_rx_data(&ctx).expect("first");
-    assert_eq!(effects.transmit, vec![rr_response(&ctx, 4)]);
+    let _ = conn.take_rx_data(&ctx).expect("first");
+    assert_eq!(conn.take_frames(), vec![rr_response(&ctx, 4)]);
     assert!(!conn.conditions.ack_pending);
 
     // The rest are read in silence: the peer knows we have them.
     for _ in 0..3 {
-        let (_pid, _data, effects) = conn.take_rx_data(&ctx).expect("more");
-        assert_eq!(effects, Effects::EMPTY);
+        let _ = conn.take_rx_data(&ctx).expect("more");
+        assert_eq!(conn.take_frames(), vec![]);
     }
     let _ = conn.on_t2_expired(&ctx);
     assert_eq!(conn.take_frames(), vec![]);
@@ -1750,15 +1750,8 @@ fn a_window_the_session_has_not_emptied_says_so_with_rnr() {
 
     // The session takes one: there is room again, and the peer is
     // told with an RR at the same N(R).
-    let (_, _, effects) = conn.take_rx_data(&ctx).expect("a frame to take");
-    assert_eq!(
-        effects.transmit.last().map(|f| f.control),
-        Some(ControlField::S {
-            kind: SupervisoryKind::Rr,
-            nr: Seq::new(4, Modulus::Mod8).unwrap(),
-            poll_final: PollFinal::Final(Final::NotFinal),
-        })
-    );
+    let _ = conn.take_rx_data(&ctx).expect("a frame to take");
+    assert_eq!(conn.take_frames(), vec![rr_response(&ctx, 4)]);
     assert!(!conn.flow.contains(Busy::RX));
 }
 
@@ -1887,7 +1880,7 @@ fn take_rx_data_delivers_and_syncs_vr() {
     let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"hello"));
 
     // take_rx_data returns the frame and syncs vr.
-    let (_pid, data, effects) = conn.take_rx_data(&ctx).expect("data should be available");
+    let (_pid, data) = conn.take_rx_data(&ctx).expect("data should be available");
     assert_eq!(&data[..], b"hello");
     assert_eq!(
         conn.windows.rx.vr().value(),
@@ -1896,7 +1889,7 @@ fn take_rx_data_delivers_and_syncs_vr() {
     );
     // Not busy, and nothing is owed by the taking: the peer was
     // told what we had when we had it.
-    assert_eq!(effects, Effects::EMPTY);
+    assert_eq!(conn.take_frames(), vec![]);
 }
 
 #[test]
@@ -1921,14 +1914,14 @@ fn take_rx_data_clears_rx_busy_and_sends_rr() {
     let _ = conn.take_frames();
 
     // Consume one frame — clears RxBusy, produces RR.
-    let (_pid, data, effects) = conn.take_rx_data(&ctx).expect("data available");
+    let (_pid, data) = conn.take_rx_data(&ctx).expect("data available");
     assert_eq!(&data[..], b"a");
     assert!(!conn.flow.contains(Busy::RX));
     assert_eq!(conn.flow, Busy::empty());
 
     // The RR names the three we have, which is what it named
     // before: what changed is that there is room again.
-    let frames = effects.transmit;
+    let frames = conn.take_frames();
     assert_eq!(frames.len(), 1);
     let frame = &frames[0];
     assert_eq!(
@@ -3016,13 +3009,13 @@ fn tla_trace1_compressed_batch_delivery() {
     );
 
     // Feed frames through CompressSession: first accumulates, second decompresses.
-    let (pid0, data0, _effects0) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
+    let (pid0, data0) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
     assert_eq!(
         cs.decompress_inbound(pid0, data0),
         DecompressResult::Accumulating
     );
 
-    let (pid1, data1, _effects1) = conn.take_rx_data(&ctx).expect("slot 1 occupied");
+    let (pid1, data1) = conn.take_rx_data(&ctx).expect("slot 1 occupied");
     let result = cs.decompress_inbound(pid1, data1);
     assert_eq!(
         result,
@@ -3057,7 +3050,7 @@ fn tla_trace1b_single_frame_compressed() {
         &inbound_i_frame_with_pid(0, 0, Pid::CompressedFinal, &compressed),
     );
 
-    let (pid, data, _effects) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
+    let (pid, data) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
     let result = cs.decompress_inbound(pid, data);
     assert_eq!(
         result,
@@ -3098,14 +3091,14 @@ fn tla_trace2_interleaving_triggers_reset() {
     );
 
     // Feed slot 0 (CompressedMore) — accumulates.
-    let (pid0, data0, _effects0) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
+    let (pid0, data0) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
     assert_eq!(
         cs.decompress_inbound(pid0, data0),
         DecompressResult::Accumulating
     );
 
     // Feed slot 1 (Normal PID while accumulating) — interleaving error.
-    let (pid1, data1, _effects1) = conn.take_rx_data(&ctx).expect("slot 1 occupied");
+    let (pid1, data1) = conn.take_rx_data(&ctx).expect("slot 1 occupied");
     assert_eq!(
         cs.decompress_inbound(pid1, data1),
         DecompressResult::Error(CompressError::Interleaving),
@@ -3165,7 +3158,7 @@ fn tla_trace3_accumulation_overflow_resets() {
 
     // Feed frames through CompressSession — overflow detected.
     let mut saw_error = false;
-    while let Some((pid, data, _effects)) = conn.take_rx_data(&ctx) {
+    while let Some((pid, data)) = conn.take_rx_data(&ctx) {
         match cs.decompress_inbound(pid, data) {
             DecompressResult::Error(CompressError::OutputTooLarge) => {
                 saw_error = true;
@@ -3198,7 +3191,7 @@ fn tla_trace4_disconnect_clears_compress_session() {
         &ctx,
         &inbound_i_frame_with_pid(0, 0, Pid::CompressedMore, b"frag"),
     );
-    let (pid, data, _effects) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
+    let (pid, data) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
     assert_eq!(
         cs.decompress_inbound(pid, data),
         DecompressResult::Accumulating
@@ -3215,7 +3208,7 @@ fn tla_trace4_disconnect_clears_compress_session() {
         &ctx,
         &inbound_i_frame_with_pid(0, 0, Pid::NoLayer3, b"clean"),
     );
-    let (pid2, data2, _effects) = conn2
+    let (pid2, data2) = conn2
         .take_rx_data(&ctx)
         .expect("normal delivery after reconnect");
     assert_eq!(
@@ -3274,7 +3267,7 @@ fn tla_trace5_gap_mid_batch_srej_recovery() {
     );
 
     // Slot 0 delivers (CompressedMore) — accumulates in session.
-    let (pid0, data0, _effects0) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
+    let (pid0, data0) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
     assert_eq!(
         cs.decompress_inbound(pid0, data0),
         DecompressResult::Accumulating
@@ -3290,14 +3283,14 @@ fn tla_trace5_gap_mid_batch_srej_recovery() {
     );
 
     // Slot 1 now delivers — completes the compressed batch.
-    let (pid1, data1, _effects1) = conn.take_rx_data(&ctx).expect("slot 1 after gap fill");
+    let (pid1, data1) = conn.take_rx_data(&ctx).expect("slot 1 after gap fill");
     assert_eq!(
         cs.decompress_inbound(pid1, data1),
         DecompressResult::Decompressed(Bytes::from(original_data.as_slice())),
     );
 
     // Slot 2: Normal frame.
-    let (pid2, data2, _effects2) = conn.take_rx_data(&ctx).expect("normal frame after batch");
+    let (pid2, data2) = conn.take_rx_data(&ctx).expect("normal frame after batch");
     assert_eq!(
         cs.decompress_inbound(pid2, data2),
         DecompressResult::Data(Bytes::from_static(b"after"))
@@ -3344,7 +3337,7 @@ fn tx_rx_compression_roundtrip() {
     let mut rx_cs = CompressSession::new(true, 256);
     let rx_frame = inbound_i_frame_with_pid(0, 0, Pid::CompressedFinal, &frames[0].info);
     let _ = rx_conn.on_i_frame(&rx_ctx, &rx_frame);
-    let (rx_pid, rx_data, _effects) = rx_conn.take_rx_data(&rx_ctx).expect("slot 0 occupied");
+    let (rx_pid, rx_data) = rx_conn.take_rx_data(&rx_ctx).expect("slot 0 occupied");
     let result = rx_cs.decompress_inbound(rx_pid, rx_data);
     assert_eq!(result, DecompressResult::Decompressed(original));
 }

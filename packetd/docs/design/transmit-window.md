@@ -209,6 +209,10 @@ inside the state — so it returns an empty `transmit` while holding
 and the whole batch when a poll grants a turn.  `Link::holding` is
 what tells that apart from having nothing to send, which is the
 distinction `Transmit::Held` was added for (ukza-6tc.3, ukza-6tc).
+The session taking a frame is the one drain outside `Link::handle`:
+the RR that withdraws an RNR goes into the window, and
+`Link::take_rx_data` drains it by the same rule, holding it under a
+master for the turn (ukza-831.93).
 
 A frame composed in hand rather than through the window is the
 reverse case.  While the windows were caller-owned, the comments on

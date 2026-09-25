@@ -737,11 +737,7 @@ impl LinkThread {
         // In recovery too: that is about the peer answering our
         // poll, and what it sent before is delivered as the model
         // has it (SessionConsumes in TimerRecovery).
-        let Some((pid, data, effects)) = self
-            .link
-            .connected_mut()
-            .and_then(|connected| connected.take_rx_data(&self.ctx))
-        else {
+        let Some((pid, data, effects)) = self.link.take_rx_data(&self.ctx) else {
             return false;
         };
         // The drain may have cleared the busy condition, in which

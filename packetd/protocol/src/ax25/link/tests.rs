@@ -1921,6 +1921,105 @@ fn a_link_under_a_dama_master_holds_what_it_sends_until_a_poll() {
     assert!(effects.transmit.is_empty() && link.holding());
 }
 
+/// The master's I frame `ns`, unpolled, acknowledging nothing of ours.
+fn masters_text(ns: u8, text: &'static [u8]) -> Frame {
+    as_master(Frame::command_i(
+        local_id(),
+        remote_id(),
+        Seq::new(ns, Modulus::Mod8).unwrap(),
+        Seq::zero(Modulus::Mod8),
+        Poll::NoPoll,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(text),
+    ))
+}
+
+#[test]
+fn a_frame_the_session_takes_under_a_master_waits_for_the_turn() {
+    let (link, mut ctx) = under_master();
+    let (mut link, _) = link.handle(&mut ctx, data(b"one"));
+    for (ns, text) in [(0, b"a"), (1, b"b"), (2, b"c"), (3, b"d")] {
+        let (next, _) = link.handle(&mut ctx, Event::FrameReceived(masters_text(ns, text)));
+        link = next;
+    }
+
+    let taken = link.take_rx_data(&ctx);
+    assert_eq!(
+        taken,
+        Some((
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"a"),
+            Effects::EMPTY
+        ))
+    );
+    assert!(link.holding());
+
+    let (_link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    assert_eq!(
+        said(&effects.transmit),
+        vec![
+            (
+                ControlField::S {
+                    kind: SupervisoryKind::Rnr,
+                    nr: Seq::new(4, Modulus::Mod8).unwrap(),
+                    poll_final: PollFinal::Final(Final::NotFinal),
+                },
+                vec![]
+            ),
+            (
+                ControlField::S {
+                    kind: SupervisoryKind::Rr,
+                    nr: Seq::new(4, Modulus::Mod8).unwrap(),
+                    poll_final: PollFinal::Final(Final::Final),
+                },
+                vec![]
+            ),
+            (
+                ControlField::I {
+                    ns: Seq::zero(Modulus::Mod8),
+                    nr: Seq::zero(Modulus::Mod8),
+                    poll: Poll::NoPoll,
+                },
+                b"one".to_vec()
+            ),
+        ],
+        "the poll's turn has the RNR held, its answer, then the data"
+    );
+}
+
+#[test]
+fn a_frame_the_session_takes_off_dama_withdraws_the_rnr_at_once() {
+    let mut ctx = test_ctx();
+    let mut link = connected_link(&mut ctx);
+    for ns in 0..4 {
+        let frame = Frame::command_i(
+            local_id(),
+            remote_id(),
+            Seq::new(ns, Modulus::Mod8).unwrap(),
+            Seq::zero(Modulus::Mod8),
+            Poll::NoPoll,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"x"),
+        );
+        let (next, _) = link.handle(&mut ctx, Event::FrameReceived(frame));
+        link = next;
+    }
+
+    let (_, _, effects) = link.take_rx_data(&ctx).expect("the first frame");
+    assert_eq!(
+        said(&effects.transmit),
+        vec![(
+            ControlField::S {
+                kind: SupervisoryKind::Rr,
+                nr: Seq::new(4, Modulus::Mod8).unwrap(),
+                poll_final: PollFinal::Final(Final::NotFinal),
+            },
+            vec![]
+        )]
+    );
+    assert!(!link.holding());
+}
+
 #[test]
 fn a_link_under_a_master_sends_when_another_link_of_the_port_is_polled() {
     let (link, mut ctx) = under_master();

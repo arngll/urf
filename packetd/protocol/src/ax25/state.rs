@@ -880,36 +880,24 @@ impl Connected {
 
     /// Consume the next deliverable frame for the session.
     ///
-    /// Returns `Some((pid, data, effects))` if the head slot is occupied.
+    /// Returns `Some((pid, data))` if the head slot is occupied.
     /// Advances V(R).  The caller (or a compression layer above) interprets
     /// the PID to handle compressed batches.
     ///
     /// The frame was acknowledged when it arrived, so taking it says
     /// nothing to the peer -- except where the buffer was full and
     /// this made room, which is the RNR withdrawn: an RR at the same
-    /// N(R) tells the peer it may send again.
-    pub fn take_rx_data(&mut self, ctx: &LinkContext) -> Option<(super::Pid, Bytes, Effects)> {
-        let (pid, data) = self.windows.rx.take_next()?;
-
-        let transmit = if self.flow.contains(Busy::RX) && !self.windows.rx.is_full() {
+    /// N(R), queued in the window, tells the peer it may send again.
+    pub(crate) fn take_rx_data(&mut self, ctx: &LinkContext) -> Option<(super::Pid, Bytes)> {
+        let taken = self.windows.rx.take_next()?;
+        if self.flow.contains(Busy::RX) && !self.windows.rx.is_full() {
             self.flow.remove(Busy::RX);
             self.windows
                 .tx
                 .push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
             self.conditions.ack_pending = false;
-            self.windows.tx.take_frames()
-        } else {
-            Vec::new()
-        };
-
-        Some((
-            pid,
-            data,
-            Effects {
-                transmit,
-                ..Effects::EMPTY
-            },
-        ))
+        }
+        Some(taken)
     }
 
     /// What the session has not taken, in order, as the indications a

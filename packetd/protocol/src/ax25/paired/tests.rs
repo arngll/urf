@@ -141,10 +141,7 @@ impl End {
         let (link, effects) = link.handle(&mut self.ctx, event);
         self.link = link;
         let mut out = self.apply(effects);
-        while let Some(connected) = self.link.connected_mut() {
-            let Some((_, data, effects)) = connected.take_rx_data(&self.ctx) else {
-                break;
-            };
+        while let Some((_, data, effects)) = self.link.take_rx_data(&self.ctx) {
             self.delivered.push(number(&data));
             out.extend(self.apply(effects));
         }

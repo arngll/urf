@@ -114,6 +114,29 @@ impl Link {
             .map_or_else(Vec::new, |w| w.tx.take_frames())
     }
 
+    /// The next frame the peer sent, for the session, and what taking
+    /// it puts on the air.
+    ///
+    /// None while the link is not up or the head of its receive window
+    /// is empty.
+    pub fn take_rx_data(&mut self, ctx: &LinkContext) -> Option<(super::Pid, Bytes, Effects)> {
+        let (pid, data) = self.connected_mut()?.take_rx_data(ctx)?;
+        let effects = Effects {
+            transmit: self.unheld_frames(ctx),
+            ..Effects::EMPTY
+        };
+        Some((pid, data, effects))
+    }
+
+    /// What the window may put on the air now: all of it, unless a
+    /// DAMA master holds it for the turn its poll grants.
+    fn unheld_frames(&mut self, ctx: &LinkContext) -> Vec<Frame> {
+        match ctx.dama() {
+            Dama::UnderMaster { .. } => Vec::new(),
+            Dama::None | Dama::Slave => self.take_frames(),
+        }
+    }
+
     /// I frames sent and not yet acknowledged by the peer, which a
     /// DISC would discard.
     ///
