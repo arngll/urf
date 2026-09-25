@@ -21,7 +21,7 @@ pub mod dial;
 pub mod fault;
 pub mod listen;
 
-/// A station as the session interface carries it: the callsign as
+/// A station as the session interface has it: the callsign as
 /// text and the SSID as a number.
 pub fn wire_station(id: protocol::station::Id) -> usession::Station {
     usession::Station {
@@ -29,3 +29,6 @@ pub fn wire_station(id: protocol::station::Id) -> usession::Station {
         ssid: u32::from(id.ssid().get()),
     }
 }
+
+#[cfg(test)]
+mod tests;
