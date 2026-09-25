@@ -768,6 +768,15 @@ fn acknowledging_peer(engine: &Engine) -> std::thread::JoinHandle<()> {
 ///
 /// The response future is returned with the stream: the caller
 /// keeps it, so that h2 has no reason to give the stream up.
+/// The path a raw HTTP/2 request takes to `rpc` on `engine`.
+fn method(engine: &Engine, rpc: &str) -> String {
+    format!(
+        "{}/{}/{rpc}",
+        engine.address,
+        usession::sessions_server::SERVICE_NAME
+    )
+}
+
 async fn raw_stream(
     h2: h2::client::SendRequest<Bytes>,
     engine: &Engine,
@@ -779,7 +788,7 @@ async fn raw_stream(
     let mut h2 = h2.ready().await.unwrap();
     let request = tonic::codegen::http::Request::builder()
         .method("POST")
-        .uri(format!("{}/usession.Sessions/Accept", engine.address))
+        .uri(method(engine, "Accept"))
         .header("content-type", "application/grpc")
         .header("te", "trailers")
         .body(())
@@ -802,7 +811,7 @@ async fn each_circuit_is_offered_a_window_of_the_engines_size() {
     // once one request has been answered they are in force.
     let ports = tonic::codegen::http::Request::builder()
         .method("POST")
-        .uri(format!("{}/usession.Sessions/Ports", engine.address))
+        .uri(method(&engine, "Ports"))
         .header("content-type", "application/grpc")
         .header("te", "trailers")
         .body(())
@@ -815,6 +824,11 @@ async fn each_circuit_is_offered_a_window_of_the_engines_size() {
         .expect("the engine should answer")
         .unwrap();
     assert_eq!(answered.status(), 200);
+    assert_eq!(
+        answered.headers().get("grpc-status"),
+        None,
+        "a call answered with a status at once is an error"
+    );
 
     // Two circuits, each with a window of its own: the window is
     // per stream, and the connection holds more than one of them.
