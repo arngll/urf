@@ -9,7 +9,9 @@
 #
 # The selection is `--run-ignored only`: every ignored test in the
 # workspace, not a list of binaries to keep in sync.  A list is the
-# thing that rots.
+# thing that rots.  The simulation's module is left out: its ignored
+# tests are its seeds and the properties it does not yet hold, and
+# tools/sim.sh is what runs it.
 #
 # LINBPQ_BIN, if set, is taken as the operator's word for where a
 # built LinBPQ is, and is neither built over nor removed.  Otherwise
@@ -51,7 +53,7 @@ else
   export LINBPQ_BIN="$build"
 fi
 
-cargo nextest run --workspace --run-ignored only --test-threads 1 \
+cargo nextest run --workspace --run-ignored only -E 'not test(/^sim::/)' --test-threads 1 \
   --cargo-message-format json --message-format libtest-json-plus 2>/dev/null | jq -s '
   { linbpq: env.LINBPQ_BIN,
     errors: [.[] | select(.reason == "compiler-message") | .message
