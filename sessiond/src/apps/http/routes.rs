@@ -108,12 +108,12 @@ async fn handle_mheard(State(state): State<HttpState>) -> Result<Markup, StatusC
 
 async fn handle_stats(State(state): State<HttpState>) -> Markup {
     let session_count = state.engine.sessions.view().len();
-    let uptime_secs = state.uptime().as_secs();
+    let uptime = state.uptime(state.clock.now());
     let engine = state.engine.connector.status().await;
     pages::page_stats(
         &state.station.my_id,
         state.station.my_alias.as_ref(),
-        uptime_secs,
+        uptime,
         session_count,
         engine.as_ref(),
     )
@@ -544,9 +544,9 @@ mod tests {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let mut state = state_for(&ts);
         state.station.started_at = jiff::Timestamp::constant(1_699_999_940, 0);
-        assert_eq!(state.uptime(), jiff::SignedDuration::from_secs(60));
+        assert_eq!(state.uptime(state.clock.now()), std::time::Duration::from_secs(60));
         state.station.started_at = jiff::Timestamp::constant(1_700_000_001, 0);
-        assert_eq!(state.uptime(), jiff::SignedDuration::ZERO);
+        assert_eq!(state.uptime(state.clock.now()), std::time::Duration::ZERO);
     }
 
     #[tokio::test]

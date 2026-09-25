@@ -126,13 +126,11 @@ pub(crate) fn page_mheard(call: &station::Id, all: &[mheard::Entry], now: Timest
 pub(crate) fn page_stats(
     id: &crate::types::station::Id,
     alias: Option<&crate::types::netrom::Alias>,
-    uptime_secs: i64,
+    uptime: std::time::Duration,
     session_count: usize,
     engine: Result<&Status, &EngineError>,
 ) -> Markup {
-    let uptime = crate::types::duration::friendly(std::time::Duration::from_secs(
-        u64::try_from(uptime_secs).unwrap_or(0),
-    ));
+    let uptime = crate::types::duration::friendly(uptime);
 
     let body = html! {
         h2 { "Statistics" }
@@ -594,8 +592,14 @@ mod tests {
 
     #[test]
     fn stats_page_names_the_version_uptime_sessions_and_engine() {
-        let body = page_stats(&n7lem(), Some(&test_alias()), 3600, 6, Ok(&Status::default()))
-            .into_string();
+        let body = page_stats(
+            &n7lem(),
+            Some(&test_alias()),
+            std::time::Duration::from_secs(3600),
+            6,
+            Ok(&Status::default()),
+        )
+        .into_string();
         assert!(body.contains("<tr><td>Station</td><td>N7LEM (TEST)</td></tr>"), "{body}");
         assert!(body.contains("<tr><td>Version</td><td>usrv 0.1.0</td></tr>"), "{body}");
         assert!(body.contains("<tr><td>Uptime</td><td>1h</td></tr>"), "{body}");

@@ -57,7 +57,9 @@ pub(crate) async fn handle_metrics(
     State(state): State<super::HttpState>,
     Extension(metrics): Extension<Arc<Metrics>>,
 ) -> impl IntoResponse {
-    metrics.uptime.set(state.uptime().as_secs());
+    metrics
+        .uptime
+        .set(i64::try_from(state.uptime(state.clock.now()).as_secs()).unwrap_or(i64::MAX));
     metrics.sessions.set(i64::try_from(state.engine.sessions.view().len()).unwrap_or(i64::MAX));
 
     let body = metrics.encode();

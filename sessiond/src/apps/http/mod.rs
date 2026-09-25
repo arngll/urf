@@ -21,7 +21,6 @@ pub(crate) mod ws_io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use jiff::SignedDuration;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio::time::Duration;
@@ -59,9 +58,9 @@ pub struct HttpState {
 }
 
 impl HttpState {
-    /// Station uptime, derived from wall-clock time.
-    pub(crate) fn uptime(&self) -> SignedDuration {
-        self.clock.now().duration_since(self.station.started_at).max(SignedDuration::ZERO)
+    /// Station uptime at wall-clock time `now`.
+    pub(crate) fn uptime(&self, now: jiff::Timestamp) -> Duration {
+        Duration::try_from(now.duration_since(self.station.started_at)).unwrap_or_default()
     }
 }
 
