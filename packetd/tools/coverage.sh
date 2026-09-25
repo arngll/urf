@@ -7,45 +7,61 @@
 # Exit 0 = the tests passed, exit 2 = blocked (a test failed or
 # nothing ran).  Coverage itself never blocks; the numbers are for
 # reading.
+#
+# `--check` runs the whole workspace and holds the result to
+# tools/coverage-baseline.json through tools/coverage.jq: the total may
+# not drop, no file may drop more than half a point, and a new file
+# meets a floor (90% of lines under protocol/src, 80% under src).
+# tools/coverage-test.sh specifies it, and verify-build.sh applies the
+# same check to its own test run.  `--rebaseline` rewrites the
+# baseline, one file per line, in a commit of its own.
 cd "$(dirname "$0")/.." || exit 1
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 
+mode=report
+case $1 in
+  --check|--rebaseline)
+    mode=${1#--}
+    shift
+    if [ $# -gt 0 ]; then
+      jq -nc --arg mode "$mode" \
+        '{blocked: true, error: "--\($mode) measures the whole workspace and takes no other arguments"}'
+      exit 2
+    fi ;;
+esac
 if [ $# -eq 0 ]; then set -- --workspace; fi
+baseline=tools/coverage-baseline.json
 
 report=$(mktemp)
+summary=$(mktemp)
 log=$(mktemp)
-trap 'rm -f "$report" "$log"' EXIT
+trap 'rm -f "$report" "$log" "$summary"' EXIT
 
 cargo llvm-cov nextest --json --summary-only --output-path "$report" "$@" >"$log" 2>&1
 status=$?
+# No report at all: the build failed before llvm-cov wrote one.
+[ -s "$report" ] || echo '{}' >"$report"
 
-if [ ! -s "$report" ]; then
-  # No report at all: the build failed before llvm-cov wrote one.
-  jq -cn --arg status "$status" --rawfile log "$log" \
-    '{status: ($status | tonumber), totals: null, files: [], blocked: true,
-      log: ($log | split("\n") | map(select(test("^(error|warning: unused|test result|FAIL|\\s+FAIL)|panicked"))) | .[:30] | join("\n"))}'
-  exit 2
-fi
+jq -c -L tools --arg root "$(pwd)/" --argjson status "$status" --rawfile log "$log" \
+  'include "coverage"; summary($root; $status; $log)' "$report" >"$summary"
 
-root=$(pwd)
-jq -c --arg root "$root/" --arg status "$status" --rawfile log "$log" '
-  def pct(s): {covered: s.covered, count: s.count,
-               percent: ((s.percent // 0) * 10 | round / 10)};
-  (.data[0] // {files: [], totals: null}) as $d
-  | { status: ($status | tonumber),
-      totals: (if $d.totals then
-                 {lines: pct($d.totals.lines),
-                  functions: pct($d.totals.functions),
-                  regions: pct($d.totals.regions)}
-               else null end),
-      files: ($d.files
-              | map({file: (.filename | ltrimstr($root)),
-                     lines: pct(.summary.lines),
-                     functions: pct(.summary.functions),
-                     regions: pct(.summary.regions)})
-              | sort_by(.lines.percent, .file)),
-      log: (if $status == "0" then null else ($log | split("\n") | map(select(test("^(error|warning: unused|test result|FAIL|\\s+FAIL)|panicked"))) | .[:30] | join("\n")) end) }
-  | .blocked = (.status != 0 or .totals == null)
-  | ., if .blocked then "" | halt_error(2) else empty end
-' "$report"
+case $mode in
+  report)
+    cat "$summary"
+    jq -e '.blocked | not' "$summary" >/dev/null || exit 2 ;;
+  rebaseline)
+    if jq -e '.blocked' "$summary" >/dev/null; then cat "$summary"; exit 2; fi
+    jq -r -L tools 'include "coverage"; snapshot(.)
+      | "{\"lines\": \(.lines),",
+        " \"files\": {",
+        (.files | to_entries | map("  \(.key | tojson): \(.value | tojson)")
+         | join(",\n")),
+        " }}"' "$summary" >"$baseline"
+    jq -c '{rebaselined: true, lines: (.lines / 10), files: (.files | length)}' "$baseline" ;;
+  check)
+    if jq -e '.blocked' "$summary" >/dev/null; then cat "$summary"; exit 2; fi
+    jq -c -L tools --slurpfile base "$baseline" '
+      include "coverage"; check($base[0])
+      | ., if .blocked then "" | halt_error(2) else empty end' "$summary" ;;
+esac

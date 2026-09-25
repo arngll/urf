@@ -17,8 +17,11 @@
 # each repeating that binary's whole ignored count, so they are taken
 # one per binary rather than added up.
 #
-# The metrics ratchet (tools/metrics.sh) and its specification
-# (tools/metrics-test.sh) run first; either blocking blocks the build.
+# The metrics ratchet (tools/metrics.sh) and the specifications of both
+# ratchets run first.  The tests run once, under cargo-llvm-cov, and
+# their coverage is held to tools/coverage-baseline.json as
+# `tools/coverage.sh --check` holds its own run.  Any gate blocking
+# blocks the build.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
@@ -28,10 +31,11 @@ cargo fmt
 cargo clippy --fix --allow-dirty --workspace --all-targets >/dev/null 2>&1
 
 build_log=$(mktemp)
-trap 'rm -f "$build_log"' EXIT
+coverage=$(mktemp)
+trap 'rm -f "$build_log" "$coverage"' EXIT
 
 {
-  for gate in metrics-test metrics; do
+  for gate in metrics-test coverage-test metrics; do
     tools/$gate.sh >"$build_log" 2>&1
     jq -nc --arg gate "$gate" --arg status "$?" --rawfile out "$build_log" \
       '{reason: $gate, status: ($status | tonumber),
@@ -39,9 +43,17 @@ trap 'rm -f "$build_log"' EXIT
   done
   cargo clippy -q --workspace --all-targets --message-format=json 2>/dev/null
   RUSTDOCFLAGS='-D warnings' cargo doc -q --no-deps --workspace --message-format=json 2>/dev/null
-  cargo nextest run --workspace --message-format libtest-json-plus 2>"$build_log"
+  cargo llvm-cov nextest --json --summary-only --output-path "$coverage" \
+    --workspace --message-format libtest-json-plus 2>"$build_log"
   printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
     "$(tail -n 30 "$build_log" | jq -Rs .)"
+  [ -s "$coverage" ] || echo '{}' >"$coverage"
+  jq -c -L tools --arg root "$(pwd)/" --slurpfile base tools/coverage-baseline.json '
+    include "coverage";
+    {reason: "coverage",
+     report: (summary($root; 0; "")
+              | if .totals then check($base[0])
+                else {blocked: true, error: "no coverage report"} end)}' "$coverage"
 } | jq -s '
   def gate($name): [.[] | select(.reason == $name)] | first | .report;
   { clippy: ([.[] | select(.reason == "compiler-message") | .message
@@ -65,6 +77,8 @@ trap 'rm -f "$build_log"' EXIT
                       | {name, exec_time, stdout}]},
     metrics: gate("metrics"),
     metrics_spec: gate("metrics-test"),
+    coverage: gate("coverage"),
+    coverage_spec: gate("coverage-test"),
     nextest: ([.[] | select(.reason == "nextest")] | first
               | if .status == 0 then {status} else . end)
   } | .tests.ignored = ([.tests.not_run[].ignored] | add // 0)
@@ -72,5 +86,7 @@ trap 'rm -f "$build_log"' EXIT
     | .blocked = ((.clippy | length) > 0 or .tests.failed > 0
                   or .nextest.status != 0 or .tests.ran == 0
                   or .metrics.blocked != false
-                  or .metrics_spec.blocked != false)
+                  or .metrics_spec.blocked != false
+                  or .coverage.blocked != false
+                  or .coverage_spec.blocked != false)
     | ., if .blocked then "" | halt_error(2) else empty end'

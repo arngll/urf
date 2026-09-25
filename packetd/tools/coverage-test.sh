@@ -57,7 +57,42 @@ report=$(jq -nc -L tools '
                             {file: "protocol/src/b.rs", lines: {percent: 97.2},
                              functions: {percent: 100}}]}),
      want: {lines: 894, files: {"protocol/src/b.rs": [972, 1000],
-                                "src/a.rs": [900, 845]}}}
+                                "src/a.rs": [900, 845]}}},
+
+    {name: "the summary of an llvm-cov report is relative and least covered first",
+     got: {data: [{totals: {lines: {covered: 9, count: 10, percent: 90},
+                            functions: {covered: 1, count: 1, percent: 100},
+                            regions: {covered: 3, count: 4, percent: 75}},
+                   files: [{filename: "/w/src/a.rs",
+                            summary: {lines: {covered: 9, count: 9, percent: 100},
+                                      functions: {covered: 1, count: 1, percent: 100},
+                                      regions: {covered: 3, count: 3, percent: 100}}},
+                           {filename: "/w/src/b.rs",
+                            summary: {lines: {covered: 0, count: 1, percent: 0},
+                                      functions: {covered: 0, count: 0, percent: 0},
+                                      regions: {covered: 0, count: 1, percent: 0}}}]}]}
+          | summary("/w/"; 0; ""),
+     want: {status: 0,
+            totals: {lines: {covered: 9, count: 10, percent: 90},
+                     functions: {covered: 1, count: 1, percent: 100},
+                     regions: {covered: 3, count: 4, percent: 75}},
+            files: [{file: "src/b.rs",
+                     lines: {covered: 0, count: 1, percent: 0},
+                     functions: {covered: 0, count: 0, percent: 0},
+                     regions: {covered: 0, count: 1, percent: 0}},
+                    {file: "src/a.rs",
+                     lines: {covered: 9, count: 9, percent: 100},
+                     functions: {covered: 1, count: 1, percent: 100},
+                     regions: {covered: 3, count: 3, percent: 100}}],
+            log: null, blocked: false}},
+
+    {name: "check holds a summary to a baseline and reports both totals",
+     got: {totals: {lines: {percent: 89.3}},
+           files: [{file: "src/a.rs", lines: {percent: 90}, functions: {percent: 85}}]}
+          | check({lines: 894, files: {"src/a.rs": [900, 850]}}),
+     want: {blocked: true,
+            violations: [{file: null, metric: "lines", limit: 89.4, current: 89.3}],
+            lines: {baseline: 89.4, current: 89.3}}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,
