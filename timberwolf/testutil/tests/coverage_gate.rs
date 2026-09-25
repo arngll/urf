@@ -87,3 +87,23 @@ fn coverage_ratchet_rejects_filtered_measurements_before_collection() {
         );
     }
 }
+
+#[test]
+#[ignore]
+fn coverage_report_separates_gpu_and_rejects_missing_sources() {
+    let output = Command::new("jq")
+        .args(["-n", "-L", "tools", "-f", "tools/coverage-report-tests.jq"])
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["passed"], 10);
+    assert_eq!(report["failures"], serde_json::json!([]));
+    assert_eq!(report["blocked"], false);
+}
