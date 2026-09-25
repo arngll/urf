@@ -1343,6 +1343,56 @@ mod tests {
         );
     }
 
+    /// A session that lets go of its circuit brings the circuit down.
+    /// An integration test reaches this only when its caller happens
+    /// to go before its circuit does, so it is asserted here.
+    #[test]
+    fn a_session_that_lets_go_of_its_circuit_brings_it_down() {
+        let (mut router, small, _large, _frames) = test_router();
+        let call = |s: &str| station::Id::try_from(s).expect("a station");
+        let via = Via {
+            id: call("VK2AAA"),
+            port: small,
+        };
+        let policy = PortPolicy {
+            quality: Quality::new(200).expect("a quality"),
+            normalize: false,
+        };
+        let nodes = Nodes {
+            alias: Alias::BLANK,
+            entries: vec![protocol::netrom::routing::NodesEntry {
+                destination: call("W1AW"),
+                alias: Alias::BLANK,
+                best_neighbor: via.id,
+                quality: Some(Quality::new(150).expect("a quality")),
+            }],
+        };
+        router.table.heard_nodes(via, policy, &nodes);
+        let (session, user_end) = session::attach();
+        let (routing, _routed) = tokio::sync::oneshot::channel();
+        router.on_command(Command::Connect {
+            node: call("W1AW"),
+            user: call("N7LEM"),
+            session,
+            routing,
+        });
+        let id = *router.served.keys().next().expect("the circuit is served");
+
+        drop(user_end);
+        assert_eq!(
+            router.served[&id].attachment().requests().try_recv(),
+            Err(crossbeam_channel::TryRecvError::Disconnected),
+            "the session is gone"
+        );
+        router.session_gone(id);
+
+        assert!(!router.served.contains_key(&id), "served no more");
+        assert!(
+            router.circuits.get(id).is_none(),
+            "a circuit still waiting for its ack closes and is dropped"
+        );
+    }
+
     /// A circuit to a callsign this node answers at is served here.
     ///
     /// It used to be refused as "no route": the connect path only ever
