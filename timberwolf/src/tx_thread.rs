@@ -304,6 +304,7 @@ fn flags_for(lead: Option<std::time::Duration>, bit_rate: f64, whole_flags: usiz
 
 #[cfg(test)]
 mod tests {
+    mod drain;
     mod dsss;
     mod ldpc;
     mod legacy;

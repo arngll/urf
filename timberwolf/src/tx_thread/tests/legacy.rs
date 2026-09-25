@@ -41,7 +41,11 @@ fn transmit(modulation: ModulationConfig, framing: config::Framing) -> Vec<f32> 
 
 fn recovers(modulation: ModulationConfig, framing: config::Framing) {
     let samples = transmit(modulation.clone(), framing);
-    for chunk_size in [1, 1024] {
+    let sizes = match modulation {
+        ModulationConfig::Qpsk(_) | ModulationConfig::Oqpsk(_) => [2, 1024],
+        _ => [1, 1024],
+    };
+    for chunk_size in sizes {
         let (audio_tx, audio_rx) = crossbeam_channel::unbounded();
         for chunk in samples.chunks(chunk_size) {
             audio_tx.send(Arc::from(chunk)).unwrap();
@@ -100,4 +104,43 @@ fn g3ruh_fx25() {
 #[test]
 fn g3ruh_il2p() {
     recovers(ModulationConfig::G3ruh9600, config::Framing::Il2p);
+}
+
+fn psk(oqpsk: bool, fec: config::FecType) -> ModulationConfig {
+    let config = config::PskConfig {
+        symbol_rate: 16000.0,
+        rrc_alpha: 0.25,
+        fec,
+        baseband: config::BasebandMode::Direct,
+    };
+    if oqpsk {
+        ModulationConfig::Oqpsk(config)
+    } else {
+        ModulationConfig::Qpsk(config)
+    }
+}
+
+#[test]
+#[ignore]
+fn finite_psk_packets_recover_without_another_transmission() {
+    for oqpsk in [false, true] {
+        for fec in [config::FecType::None, config::FecType::ViterbiK7] {
+            for framing in [
+                config::Framing::Hdlc,
+                config::Framing::Fx25,
+                config::Framing::Il2p,
+            ] {
+                recovers(psk(oqpsk, fec), framing);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn finite_dsss_packet_recovers_without_another_transmission() {
+    recovers(
+        psk(true, config::FecType::None),
+        config::Framing::Ieee802154,
+    );
 }
