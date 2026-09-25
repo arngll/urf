@@ -406,12 +406,6 @@ impl Maker {
         &self.station
     }
 
-    /// The engine handles the modes are made over.
-    #[cfg(test)]
-    pub fn engine(&self) -> &EngineHandles {
-        &self.engine
-    }
-
     /// Create a `Maker` from daemon-side sub-structs.
     #[cfg(test)]
     pub(crate) fn new(station: StationView, engine: EngineHandles) -> Self {
