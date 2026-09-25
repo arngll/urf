@@ -1462,6 +1462,25 @@ fn a_change_in_transport_time_moves_every_route_through_the_neighbor() {
     assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 105), (b, 1, 115)]);
 }
 
+/// Routes move by what the transport time moved, not by what was
+/// asked, and never to no time at all (LinBPQ's UpdateTTforRoute).
+#[test]
+fn routes_move_by_the_transport_change_applied_and_never_to_zero() {
+    let mut t = table();
+    let a = via("N0X", 1);
+    t.interlink(a, peer(10), PORT);
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100), rip("W2AW", 1, 0)]));
+    assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 110)]);
+    assert_eq!(inp3(&t, "W2AW"), vec![(a, 1, 10)]);
+    t.transport_changed(a, -110);
+    assert_eq!(t.neighbors().next().unwrap().inp3.unwrap().transport, 1);
+    assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 101)]);
+    assert_eq!(inp3(&t, "W2AW"), vec![(a, 1, 1)]);
+    t.interlink(a, peer(0), PORT);
+    assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 100)]);
+    assert_eq!(inp3(&t, "W2AW"), vec![(a, 1, 1)]);
+}
+
 #[test]
 fn an_interlink_made_again_moves_what_it_taught_to_the_new_transport_time() {
     let mut t = table();

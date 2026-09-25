@@ -462,6 +462,16 @@ pub struct Peer {
     pub max_time: Option<TargetTime>,
 }
 
+impl Peer {
+    /// The transport time moved by `change` (in 10 ms), kept within 1
+    /// to 60000; returns how far it moved.
+    fn move_transport(&mut self, change: i32) -> i32 {
+        let before = self.transport;
+        self.transport = u16::try_from((i32::from(before) + change).clamp(1, 60_000)).unwrap_or(1);
+        i32::from(self.transport) - i32::from(before)
+    }
+}
+
 /// A way to a destination by measured time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Inp3Route<P> {
@@ -1169,14 +1179,15 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         }
     }
 
-    /// The transport time to `via` moved by `change` (in 10 ms): every
-    /// INP3 route through it moves with it (LinBPQ's UpdateTTforRoute).
+    /// The transport time to `via` moved by `change` (in 10 ms), kept
+    /// within 1 to 60000: every INP3 route through it moves as far as
+    /// it did (LinBPQ's UpdateTTforRoute).
     pub fn transport_changed(&mut self, via: Via<P>, change: i32) {
-        if let Some(peer) = self.neighbors.get_mut(&via).and_then(|n| n.inp3.as_mut()) {
-            peer.transport =
-                u16::try_from((i32::from(peer.transport) + change).clamp(1, 60_000)).unwrap_or(1);
-        }
-        self.move_routes_through(via, change);
+        let Some(peer) = self.neighbors.get_mut(&via).and_then(|n| n.inp3.as_mut()) else {
+            return;
+        };
+        let applied = peer.move_transport(change);
+        self.move_routes_through(via, applied);
     }
 
     fn move_routes_through(&mut self, via: Via<P>, change: i32) {
