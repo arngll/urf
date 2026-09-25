@@ -855,9 +855,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn empty_stack_dispatches_to_unknown() {
-        let stack = CommandStack::new(vec![]);
-        assert!(stack.help_entries().is_empty());
+    #[tokio::test]
+    async fn empty_stack_dispatches_to_unknown() {
+        let mut stack = CommandStack::new(vec![]);
+        assert_eq!(stack.help_entries(), Vec::<HelpEntry>::new());
+        assert_eq!(
+            stack.dispatch("version", &mut test_state()).await,
+            vec![Response::Output("*** Unknown command: version\n".into())]
+        );
     }
 }

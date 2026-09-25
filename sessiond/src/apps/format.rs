@@ -543,15 +543,13 @@ mod tests {
     #[test]
     fn wp_not_found() {
         let data = command::WpResult::NotFound { call: station::Callsign::of("N0CALL").unwrap() };
-        let text = data.format();
-        assert!(text.contains("N0CALL not found"));
+        assert_eq!(data.format(), "WP: N0CALL not found\n");
     }
 
     #[test]
     fn wp_summary() {
         let data = command::WpResult::Summary { record_count: 42 };
-        let text = data.format();
-        assert!(text.contains("42 records"));
+        assert_eq!(data.format(), "WP database: 42 records\nUsage: WP <callsign>\n");
     }
 
     #[test]

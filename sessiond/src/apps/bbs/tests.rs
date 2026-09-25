@@ -52,11 +52,11 @@ fn left_to_compose(ui: &mut TextUi) -> Composition {
     }
 }
 
-async fn compose(ui: &mut TextUi, to: &str, subject: &str, body: &str) {
+async fn compose(ui: &mut TextUi, number: u32, to: &str, subject: &str, body: &str) {
     say(ui, &format!("S {to}")).await;
     let composition = left_to_compose(ui);
     let sent = ui.store_message(&composition, subject, body).await;
-    assert!(matches!(&sent[..], [Response::Output(text)] if text.contains("saved")), "{sent:?}");
+    assert_eq!(sent, said(&format!("Message {number} saved.\n")));
 }
 
 #[test]
@@ -198,7 +198,7 @@ async fn send_settles_the_header_and_leaves_the_message_to_collect() {
     assert_eq!(composition.subject, None, "SEND knows no subject; it is asked for");
 
     let sent = ui.store_message(&composition, "Hello there", "Line 1\nLine 2").await;
-    assert!(matches!(&sent[..], [Response::Output(text)] if text.contains("saved")), "{sent:?}");
+    assert_eq!(sent, said("Message 1 saved.\n"));
 }
 
 #[tokio::test]
@@ -243,18 +243,14 @@ async fn read_and_kill_by_selection() {
         say(&mut ui, "R x").await,
         said("*** READ: which takes a message list, not \"x\"\n")
     );
-    compose(&mut ui, "N7LEM", "Test subject", "Test body").await;
+    compose(&mut ui, 1, "N7LEM", "Test subject", "Test body").await;
     let read = say(&mut ui, "R 1").await;
     let [Response::Output(text)] = &read[..] else { panic!("{read:?}") };
     assert!(text.contains("Test subject") && text.contains("Test body"), "{text}");
-    let killed = say(&mut ui, "K 1").await;
-    assert!(
-        matches!(&killed[..], [Response::Output(text)] if text.contains("killed")),
-        "{killed:?}"
-    );
+    assert_eq!(say(&mut ui, "K 1").await, said("Message 1 killed.\n"));
     assert_eq!(say(&mut ui, "k").await, said("*** Usage: K[ILL] which\n"));
-    compose(&mut ui, "N7LEM", "Second", "body").await;
-    compose(&mut ui, "N7LEM", "Third", "body").await;
+    compose(&mut ui, 2, "N7LEM", "Second", "body").await;
+    compose(&mut ui, 3, "N7LEM", "Third", "body").await;
     let both = say(&mut ui, "r [list [mine]]").await;
     let [Response::Output(text)] = &both[..] else { panic!("{both:?}") };
     assert!(text.contains("Second") && text.contains("Third"), "{text}");
@@ -267,8 +263,8 @@ async fn read_and_kill_by_selection() {
 #[tokio::test]
 async fn a_listing_lines_its_columns_up_under_the_header() {
     let mut ui = make_text_ui();
-    compose(&mut ui, "VK2DOT", "Test", "body").await;
-    compose(&mut ui, "KZ2X", "Another", "body").await;
+    compose(&mut ui, 1, "VK2DOT", "Test", "body").await;
+    compose(&mut ui, 2, "KZ2X", "Another", "body").await;
     assert_eq!(
         say(&mut ui, "L 1-2").await,
         said(concat!(
@@ -289,7 +285,7 @@ async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
     assert_eq!(say(&mut ui, "date -7").await, shown(today.checked_sub(7.days()).unwrap()));
     assert_eq!(say(&mut ui, "date 2").await, shown(today.checked_add(2.days()).unwrap()));
 
-    compose(&mut ui, "VK2DOT", "Test", "body").await;
+    compose(&mut ui, 1, "VK2DOT", "Test", "body").await;
     assert_eq!(say(&mut ui, "l [since [date -1]]").await, say(&mut ui, "l [all]").await);
     assert_eq!(say(&mut ui, "l [since [date 1]]").await, said("No messages.\n"));
 }
@@ -297,7 +293,7 @@ async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
 #[tokio::test]
 async fn since_without_a_year_uses_the_bbs_clock() {
     let mut ui = make_text_ui();
-    compose(&mut ui, "VK2DOT", "Test", "body").await;
+    compose(&mut ui, 1, "VK2DOT", "Test", "body").await;
     assert_eq!(
         say(&mut ui, "l [since 0101]").await,
         said(concat!(
@@ -311,15 +307,16 @@ async fn since_without_a_year_uses_the_bbs_clock() {
 #[tokio::test]
 async fn list_commands() {
     let mut ui = make_text_ui();
-    let empty = say(&mut ui, "L").await;
-    assert!(
-        matches!(&empty[..], [Response::Output(text)] if text.contains("No messages")),
-        "{empty:?}"
-    );
-    compose(&mut ui, "VK2DOT", "Test", "body").await;
+    assert_eq!(say(&mut ui, "L").await, said("No messages.\n"));
+    compose(&mut ui, 1, "VK2DOT", "Test", "body").await;
     let listed = say(&mut ui, "L").await;
-    let [Response::Output(text)] = &listed[..] else { panic!("{listed:?}") };
-    assert!(text.contains("ID") && text.contains("Test"), "{text}");
+    assert_eq!(
+        listed,
+        said(concat!(
+            "   ID Typ Stat From       To         Subject\n",
+            "    1 P   N    N7LEM      VK2DOT     Test\n",
+        ))
+    );
     assert_eq!(say(&mut ui, "L 1").await, listed);
     assert_eq!(say(&mut ui, "l [last 1]").await, listed);
     assert_eq!(say(&mut ui, "l [from n7lem]").await, listed);
@@ -496,8 +493,8 @@ async fn reading_someone_elses_message_is_refused_in_words() {
 #[tokio::test]
 async fn a_macro_composes_the_bbs_commands() {
     let mut ui = make_text_ui();
-    compose(&mut ui, "N7LEM", "One", "body").await;
-    compose(&mut ui, "N7LEM", "Two", "body").await;
+    compose(&mut ui, 1, "N7LEM", "One", "body").await;
+    compose(&mut ui, 2, "N7LEM", "Two", "body").await;
     assert_eq!(
         say(&mut ui, "def sw*eep /d*ays:int=30").await,
         vec![Response::Output("Defining SWEEP; end ends it\n".into())]
@@ -538,27 +535,19 @@ async fn dd_and_ddu_hand_the_session_to_didadit() {
 }
 
 #[tokio::test]
-async fn welcome_message() {
-    let ui = make_text_ui();
-    let welcome = ui.welcome();
-    assert!(welcome.contains("Welcome to the BBS, N7LEM"));
-    assert!(welcome.contains("0 messages"));
-}
-
-#[tokio::test]
 async fn the_welcome_counts_one_message_in_the_singular() {
     let mut ui = make_text_ui();
-    let sid = Offer::to(None).sid.line();
+    let sid = format!("[noded-{}-FHB$]", env!("CARGO_PKG_VERSION"));
     assert_eq!(
         ui.welcome(),
         format!("{sid}\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n")
     );
-    compose(&mut ui, "N7LEM", "One", "the first").await;
+    compose(&mut ui, 1, "N7LEM", "One", "the first").await;
     assert_eq!(
         ui.welcome(),
         format!("{sid}\nWelcome to the BBS, N7LEM.\n1 message, 1 new for you.\n")
     );
-    compose(&mut ui, "N7LEM", "Two", "the second").await;
+    compose(&mut ui, 2, "N7LEM", "Two", "the second").await;
     assert_eq!(
         ui.welcome(),
         format!("{sid}\nWelcome to the BBS, N7LEM.\n2 messages, 2 new for you.\n")
@@ -566,18 +555,15 @@ async fn the_welcome_counts_one_message_in_the_singular() {
 }
 
 #[tokio::test]
-async fn welcome_includes_sid() {
-    let ui = make_text_ui();
-    let welcome = ui.welcome();
-    assert!(welcome.contains("[noded-"), "welcome should start with SID, got: {welcome}");
-    assert!(welcome.starts_with(&Offer::to(None).sid.line()), "got: {welcome}");
-}
-
-#[tokio::test]
 async fn sysop_welcome() {
     let ui = make_sysop_ui();
-    let welcome = ui.welcome();
-    assert!(welcome.contains("[Sysop]"), "got: {welcome}");
+    assert_eq!(
+        ui.welcome(),
+        format!(
+            "[noded-{}-FHB$]\nWelcome to the BBS, N7LEM [Sysop].\n0 messages, 0 new for you.\n",
+            env!("CARGO_PKG_VERSION")
+        )
+    );
 }
 
 #[tokio::test]

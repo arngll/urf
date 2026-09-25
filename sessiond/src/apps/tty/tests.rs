@@ -218,8 +218,7 @@ async fn inline_write_during_read() {
     assert_eq!(read_handle.await.unwrap(), Ok(Read::Line(Bytes::from_static(b"hello"))));
 
     // The prompt was written to the network.
-    let w = all_writes(&writes);
-    assert!(w.starts_with(b"prompt> "));
+    assert_eq!(all_writes(&writes), b"prompt> ");
 }
 
 #[tokio::test]
@@ -390,7 +389,7 @@ fn process_byte_ctrl_u() {
     let mut echo = Vec::new();
     process_byte(&mut buf, 0x15, &mut echo, LineEnding::CrLf);
     assert!(buf.is_empty());
-    assert_eq!(echo.len(), 15); // 5 chars × 3 bytes each
+    assert_eq!(&echo, b"\x08 \x08\x08 \x08\x08 \x08\x08 \x08\x08 \x08");
 }
 
 #[test]
@@ -418,8 +417,7 @@ fn process_byte_tab_echo() {
     process_byte(&mut buf, 0x09, &mut echo, LineEnding::CrLf);
     assert_eq!(&buf, b"ab\t");
     // "ab" is column 2, next tab stop is 8 → 6 spaces.
-    assert_eq!(echo.len(), 6);
-    assert!(echo.iter().all(|&b| b == b' '));
+    assert_eq!(&echo, b"      ");
 }
 
 #[test]
