@@ -218,7 +218,7 @@ yet written are tracked under timberwolf-z1r.
 | Concurrency | loom | `loom.sh` | Every lock, atomic and shared channel between the audio, DSP and TX threads has an exhaustive interleaving test. |
 | Proofs | Kani | `kani.sh` | Every proof harness verifies. |
 | Fuzzing | cargo-fuzz | `fuzz.sh` | Every decoder runs 1e6 seeded executions without a crash, hang or OOM. |
-| Specifications | TLA+ (`tlc`) | `tla.sh` | Every spec gives its expected outcome. |
+| Specifications | TLA+ (`tlc`) | `tla.sh` | TLC runs asynchronously (`tla.sh --run`) and records each result with the hashes of the spec and config it checked.  The gate reads the record: every spec has a current result with its expected outcome. |
 | Mutation | cargo-mutants | `mutants.sh` | The caught ratio never drops; a missed mutant is a bead or an allow-file entry with a reason. |
 | Real time | criterion | `bench.sh` | No demodulator's real-time margin regresses more than 10% on the reference machine. |
 
