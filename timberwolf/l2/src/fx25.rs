@@ -204,9 +204,6 @@ impl Fx25Decoder {
         }
     }
 
-    /// Feed one bit. Returns a corrected AX.25 frame (as raw bytes
-    /// including FCS) when a complete FX.25 block is received and
-    /// RS decoding succeeds.
     pub fn push_bit(&mut self, bit: bool) -> Result<Option<Fx25Frame>, Fx25Error> {
         self.bit_count += 1;
 
@@ -257,12 +254,6 @@ impl Fx25Decoder {
         let data = &block[..tag.k_radio];
         let parity = &block[tag.k_radio..];
 
-        // Build the 255-byte RS codeword.
-        // Try Direwolf convention: [data] [zero fill] [parity]
-        // And standard convention: [zero fill] [data] [parity]
-        // The correct one depends on the RS library's shortening convention.
-        //
-        // Direwolf: [data | zeros | parity]
         let mut codeword = [0u8; 255];
         codeword[..tag.k_radio].copy_from_slice(data);
         // Zero fill in [k_radio..k_full] is implicit (array is zeroed).
@@ -274,23 +265,23 @@ impl Fx25Decoder {
             .decode(&mut codeword)
             .map_err(|_| Fx25Error::RsDecodeFailed)?;
 
-        let corrected_data = &codeword[..tag.k_radio];
-
-        // Find the HDLC closing flag (0x7E) scanning backwards.
-        let frame_len = corrected_data
-            .iter()
-            .rposition(|&b| b == 0x7E)
-            .map(|i| i + 1)
-            .unwrap_or(0);
-
-        if frame_len < 15 {
-            return Err(Fx25Error::NoFrameFound);
+        let mut hdlc = crate::hdlc::HdlcDecoder::new();
+        let mut payload = [0; 4096];
+        for byte in &codeword[..tag.k_radio] {
+            for bit in 0..8 {
+                match hdlc.push_bit(byte & (1 << bit) != 0, &mut payload) {
+                    Ok(Some(data)) => {
+                        return Ok(Some(Fx25Frame {
+                            data,
+                            rs_corrections: corrections,
+                        }));
+                    }
+                    Ok(None) => {}
+                    Err(_) => return Err(Fx25Error::NoFrameFound),
+                }
+            }
         }
-
-        Ok(Some(Fx25Frame {
-            data: Bytes::copy_from_slice(&corrected_data[..frame_len]),
-            rs_corrections: corrections,
-        }))
+        Err(Fx25Error::NoFrameFound)
     }
 }
 

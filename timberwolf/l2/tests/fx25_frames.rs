@@ -35,13 +35,11 @@ fn receive(wire: &[u8]) -> Result<Vec<Vec<u8>>, Fx25Error> {
 }
 
 #[test]
-#[ignore]
 fn corrected_block_yields_only_the_validated_payload() {
     assert_eq!(receive(&envelope(HDLC)).unwrap(), vec![PAYLOAD.to_vec()]);
 }
 
 #[test]
-#[ignore]
 fn valid_rs_does_not_admit_an_invalid_inner_fcs() {
     let mut invalid = HDLC.to_vec();
     invalid[22] ^= 1;
@@ -52,7 +50,6 @@ fn valid_rs_does_not_admit_an_invalid_inner_fcs() {
 }
 
 #[test]
-#[ignore]
 fn closing_flag_can_cross_radio_octets() {
     let hdlc = [
         126, 97, 17, 38, 81, 49, 113, 7, 65, 33, 70, 97, 17, 81, 134, 192, 15, 128, 50, 191, 0,
@@ -64,7 +61,6 @@ fn closing_flag_can_cross_radio_octets() {
 }
 
 #[test]
-#[ignore]
 fn encoder_packs_hdlc_for_lsb_first_radio_octets() {
     let wire = twl2::fx25_encode::fx25_encode(HDLC).unwrap();
     assert_eq!(

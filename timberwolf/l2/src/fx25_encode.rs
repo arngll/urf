@@ -33,11 +33,11 @@ pub fn fx25_encode(hdlc_frame: &[u8]) -> Result<Vec<u8>, Fx25EncodeError> {
 
     // Build the data block: HDLC frame padded with 0x00 to k_radio bytes.
     let mut data = vec![0u8; tag.k_radio];
-    data[..hdlc_frame.len()].copy_from_slice(hdlc_frame);
+    for (radio, packed) in data.iter_mut().zip(hdlc_frame) {
+        *radio = packed.reverse_bits();
+    }
 
     // RS encode.  FX.25 uses fcr=1, prim=1.
-    // The RS codec operates on 255-byte blocks.  For shortened codes
-    // (n_radio < 255), we prepend virtual zeros.
     let rs = RsCodec::fx25(tag.check_bytes);
     let check = rs.encode(&data);
 
@@ -141,6 +141,6 @@ mod tests {
 
         // Extract the HDLC frame from the decoded data.
         let recovered = &block255[..hdlc_frame.len()];
-        assert_eq!(recovered, &hdlc_frame[..]);
+        assert_eq!(recovered, &[0x7e, 0x80, 0x40, 0xc0, 0x20, 0xa0, 0x7e]);
     }
 }

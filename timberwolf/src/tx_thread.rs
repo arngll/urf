@@ -230,7 +230,12 @@ pub fn run_tx(
         } else {
             for &byte in &encoded_bytes {
                 for bit_idx in (0..8).rev() {
-                    bits.push((byte >> bit_idx) & 1 != 0);
+                    let shift = if req.framing == config::Framing::Fx25 {
+                        7 - bit_idx
+                    } else {
+                        bit_idx
+                    };
+                    bits.push((byte >> shift) & 1 != 0);
                 }
             }
         }
