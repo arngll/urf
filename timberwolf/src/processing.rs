@@ -69,8 +69,8 @@ use twmodem::g3ruh::descrambler::G3ruhDescrambler;
 use twmodem::iq::Iq;
 use twmodem::nrzi::NrziDecoder;
 use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec, afsk_diversity_specs};
-use twmodem::psk::OqpskDemodBuilder;
 use twmodem::psk::dsss;
+use twmodem::psk::quadrants::Quadrants;
 
 use twl2::DecodedFrame;
 
@@ -437,6 +437,28 @@ pub(crate) fn l2_encode(payload: &[u8], framing: config::Framing) -> Result<Vec<
     }
 }
 
+struct PskPath {
+    pd: PathDecoders,
+    ieee_decoder: Option<Ieee802154Decoder>,
+    dsss_receiver: dsss::receiver::Receiver,
+    ieee_buf: [u8; 256],
+    fec_decoder: twmodem::psk::coding::Decoder,
+}
+
+impl PskPath {
+    fn new(framings: &[config::Framing], code: twmodem::psk::coding::Code) -> Self {
+        Self {
+            pd: PathDecoders::new(framings),
+            ieee_decoder: framings
+                .contains(&config::Framing::Ieee802154)
+                .then(Ieee802154Decoder::new),
+            dsss_receiver: dsss::receiver::Receiver::default(),
+            ieee_buf: [0; 256],
+            fec_decoder: code.decoder(),
+        }
+    }
+}
+
 /// PSK (QPSK/O-QPSK) processing with I/Q adapter.
 #[allow(clippy::too_many_arguments)]
 fn run_psk(
@@ -463,30 +485,12 @@ fn run_psk(
     };
     let mut iq_adapter = IqAdapter::new(iq_mode, sr);
 
-    // O-QPSK/QPSK demodulator.
-    let mut demod = OqpskDemodBuilder::new(psk_config.symbol_rate, sr)
-        .mode(mode)
-        .rrc_alpha(psk_config.rrc_alpha)
-        .build();
-
+    let mut demod = Quadrants::new(mode, psk_config.symbol_rate, sr, psk_config.rrc_alpha);
     let proto_mod: proto::Modulation = mod_type.into();
-
-    // L2 decoders (single path for PSK).
-    let mut pd = PathDecoders::new(&framings);
+    let mut paths: [PskPath; 4] =
+        std::array::from_fn(|_| PskPath::new(&framings, psk_config.fec.into()));
     let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
-
     let mut iq_buf = vec![Iq::default(); CHUNK_SIZE * 2];
-
-    let has_802154 = framings.contains(&config::Framing::Ieee802154);
-    let mut ieee_decoder = if has_802154 {
-        Some(Ieee802154Decoder::new())
-    } else {
-        None
-    };
-    let mut dsss_receiver = dsss::receiver::Receiver::default();
-    let mut ieee_buf = [0u8; 256];
-
-    let mut fec_decoder = twmodem::psk::coding::Code::from(psk_config.fec).decoder();
 
     loop {
         if shutdown.load(Ordering::Relaxed) {
@@ -501,8 +505,6 @@ fn run_psk(
         let num_iq = iq_adapter.to_iq(samples, &mut iq_buf);
         let iq_samples = &iq_buf[..num_iq];
 
-        let soft_symbols = demod.process(iq_samples);
-
         let (sig_rms, noise_rms) = {
             let t = shared_telemetry.lock().unwrap();
             (t.signal_rms, t.noise_rms)
@@ -510,81 +512,88 @@ fn run_psk(
 
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
-        let decoded_bits = fec_decoder.decode(soft_symbols);
-
         emitter.pending_frames.clear();
         emitter.pending_failures.clear();
+        demod.process(iq_samples, |quadrant, soft_symbols| {
+            let PskPath {
+                pd,
+                ieee_decoder,
+                dsss_receiver,
+                ieee_buf,
+                fec_decoder,
+            } = &mut paths[quadrant];
+            let decoded_bits = fec_decoder.decode(soft_symbols);
 
-        for &bit in &decoded_bits {
-            // PSK: no NRZI, IL2P gets the same decoded bit.
-            pd.feed_bit(
-                bit,
-                bit,
-                Heard {
-                    modulation: mod_type,
-                    proto_mod,
-                    sig_rms,
-                    noise_rms,
-                    timestamp_ns,
-                },
-                &channel_id,
-                &mut emitter,
-            );
-        }
+            for &bit in &decoded_bits {
+                // PSK: no NRZI, IL2P gets the same decoded bit.
+                pd.feed_bit(
+                    bit,
+                    bit,
+                    Heard {
+                        modulation: mod_type,
+                        proto_mod,
+                        sig_rms,
+                        noise_rms,
+                        timestamp_ns,
+                    },
+                    &channel_id,
+                    &mut emitter,
+                );
+            }
 
-        // 802.15.4 DSSS path.
-        if let Some(ref mut ieee_dec) = ieee_decoder {
-            for chip in soft_symbols.iter().flat_map(|symbol| {
-                symbol.llr[..usize::from(symbol.num_bits)]
-                    .iter()
-                    .map(|llr| -llr)
-            }) {
-                let Some(event) = dsss_receiver.push(chip) else {
-                    continue;
-                };
-                let byte = match event {
-                    dsss::receiver::Event::Start => {
-                        *ieee_dec = Ieee802154Decoder::new();
-                        let _ = ieee_dec.push_byte(0, &mut ieee_buf);
-                        0xa7
-                    }
-                    dsss::receiver::Event::Byte(byte) => byte,
-                };
-                match ieee_dec.push_byte(byte, &mut ieee_buf) {
-                    Ok(Some(frame)) => {
-                        dsss_receiver.reset();
-                        emitter
-                            .pending_frames
-                            .push((config::Framing::Ieee802154, mod_type, 0));
-                        emitter.emit(
-                            proto::Framing::Ieee802154,
-                            frame,
-                            0,
-                            Heard {
-                                modulation: mod_type,
-                                proto_mod,
-                                sig_rms,
-                                noise_rms,
-                                timestamp_ns,
-                            },
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        dsss_receiver.reset();
-                        emitter
-                            .pending_failures
-                            .push((config::Framing::Ieee802154, mod_type));
-                        crate::metrics::record_failed(
-                            &channel_id,
-                            "Ieee802154",
-                            &format!("{:?}", mod_type),
-                        );
+            // 802.15.4 DSSS path.
+            if let Some(ieee_dec) = ieee_decoder {
+                for chip in soft_symbols.iter().flat_map(|symbol| {
+                    symbol.llr[..usize::from(symbol.num_bits)]
+                        .iter()
+                        .map(|llr| -llr)
+                }) {
+                    let Some(event) = dsss_receiver.push(chip) else {
+                        continue;
+                    };
+                    let byte = match event {
+                        dsss::receiver::Event::Start => {
+                            *ieee_dec = Ieee802154Decoder::new();
+                            let _ = ieee_dec.push_byte(0, ieee_buf);
+                            0xa7
+                        }
+                        dsss::receiver::Event::Byte(byte) => byte,
+                    };
+                    match ieee_dec.push_byte(byte, ieee_buf) {
+                        Ok(Some(frame)) => {
+                            dsss_receiver.reset();
+                            emitter
+                                .pending_frames
+                                .push((config::Framing::Ieee802154, mod_type, 0));
+                            emitter.emit(
+                                proto::Framing::Ieee802154,
+                                frame,
+                                0,
+                                Heard {
+                                    modulation: mod_type,
+                                    proto_mod,
+                                    sig_rms,
+                                    noise_rms,
+                                    timestamp_ns,
+                                },
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            dsss_receiver.reset();
+                            emitter
+                                .pending_failures
+                                .push((config::Framing::Ieee802154, mod_type));
+                            crate::metrics::record_failed(
+                                &channel_id,
+                                "Ieee802154",
+                                &format!("{:?}", mod_type),
+                            );
+                        }
                     }
                 }
             }
-        }
-
+        });
         emitter.flush_telemetry();
     }
 }

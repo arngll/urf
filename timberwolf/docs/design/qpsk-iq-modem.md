@@ -245,6 +245,26 @@ in Labrador LDPC 1.2.1's encoder tests. Receiver regressions assert literal
 HDLC frame bytes across blocks and single-IQ-sample chunks for QPSK and
 O-QPSK. The longer-chunk tests cover 1600 and 16000 symbols/s.
 
+### Quadrant ambiguity
+
+A QPSK Costas loop can lock at any of four quarter-turn phases.
+Receive composition evaluates the four fixed IQ rotations with independent
+demodulator and FEC/framing state. Rotation precedes O-QPSK alignment so
+exchanged I and Q components receive the appropriate timing treatment.
+All hypotheses use the same default recovery settings.
+
+A hypothesis only delivers frames after the existing protocol checks,
+including FCS. The daemon suppresses duplicate valid payloads through its
+existing frame emitter. Rejected hypotheses still contribute per-path
+failure observations, like AFSK diversity paths. This requires four PSK
+demodulators per configured PSK receive path; real-time cost is measured
+by the performance gate.
+
+Exact configured tests cover QPSK and O-QPSK at 1600 and 16000 symbols/s,
+all four rotations, and 1024-float and single-IQ-sample input chunks.
+They require one exact payload and reject a frame with a corrupted FCS.
+No differential encoding or transmitter wire-format change is introduced.
+
 ### Viterbi decoder (optional FEC)
 
 Rate-1/2, constraint length K=7 convolutional code (64-state trellis).

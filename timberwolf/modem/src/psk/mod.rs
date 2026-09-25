@@ -14,6 +14,7 @@ pub mod constellation;
 pub mod costas;
 pub mod dsss;
 pub mod gardner;
+pub mod quadrants;
 pub mod tx;
 pub mod viterbi;
 
