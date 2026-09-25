@@ -16,6 +16,8 @@
 #
 # A mutant is named as cargo-mutants names it, less its line and
 # column, so that edits elsewhere in a file do not rename it.
+# The Kani harnesses in proofs.rs files are not built by the tests, so
+# they are not mutated.
 # Emits JSON; exit 0 = clean, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
@@ -34,7 +36,7 @@ case $mode in
   *) jq -nc '{blocked: true, error: "usage: tools/mutants.sh [--run | --rebaseline]"}'; exit 2 ;;
 esac
 
-cargo mutants -p protocol --jobs "${MUTANTS_JOBS:-8}" --output "$scratch" "$@" \
+cargo mutants -p protocol --jobs "${MUTANTS_JOBS:-8}" --output "$scratch" --exclude '**/proofs.rs' "$@" \
   >"$scratch/log" 2>&1
 status=$?
 
