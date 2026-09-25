@@ -49,6 +49,15 @@ violation or a failed analysis.
 snapshots. `tools/verify-build.sh` runs these tests and the metrics check as
 blocking sections alongside the Rust checks.
 
+## Test runs
+
+`.config/nextest.toml` turns off nextest's fail-fast, so every tool that
+runs nextest runs the whole suite after a failure, and a red report counts
+and lists every test. `tools/test-test.sh` runs `tools/test.sh` on a fixture
+crate with one passing and two failing tests, one thread at a time, and
+requires passed 1, failed 2 and both failures listed. `tools/verify-build.sh`
+runs it as a blocking section.
+
 ## Installed tools
 
 The gate uses `rust-stats-generator`, `ast-grep`, `rg` and `jq` from the

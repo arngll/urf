@@ -18,6 +18,9 @@ trap 'rm -f "$build_log"' EXIT
   tools/metrics-test.sh >"$build_log" 2>&1
   jq -n --arg status "$?" --rawfile output "$build_log" \
     '{reason:"metrics_tests", status:($status | tonumber), report:($output | fromjson? // {error:$output})}'
+  tools/test-test.sh >"$build_log" 2>&1
+  jq -n --arg status "$?" --rawfile output "$build_log" \
+    '{reason:"test_tests", status:($status | tonumber), report:($output | fromjson? // {error:$output})}'
   tools/metrics.sh >"$build_log" 2>&1
   jq -n --arg status "$?" --rawfile output "$build_log" \
     '{reason:"metrics", status:($status | tonumber), report:($output | fromjson? // {error:$output})}'
@@ -37,6 +40,7 @@ trap 'rm -f "$build_log"' EXIT
   { clippy: diagnostics,
     metrics: ([.[] | select(.reason == "metrics")] | first | del(.reason)),
     metrics_tests: ([.[] | select(.reason == "metrics_tests")] | first | del(.reason)),
+    test_tests: ([.[] | select(.reason == "test_tests")] | first | del(.reason)),
     tests: {
       passed:   [.[] | select(.type == "test" and .event == "ok")]      | length,
       failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,
@@ -57,6 +61,7 @@ trap 'rm -f "$build_log"' EXIT
     | .blocked = ((.clippy | length) > 0 or .tests.failed > 0
                   or .metrics.status != 0 or .metrics.report.blocked != false
                   or .metrics_tests.status != 0 or .metrics_tests.report.blocked != false
+                  or .test_tests.status != 0 or .test_tests.report.blocked != false
                   or .machete.status != 0 or .nextest.status != 0
                   or .doctest.status != 0 or .tests.total == 0)
     | ., if .blocked then "" | halt_error(2) else empty end'
