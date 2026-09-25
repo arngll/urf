@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MIT
+
+//! Round-trip and never-panic properties of segmentation and header
+//! compression, the two layers between a session's data and its
+//! frames.
+
+use bytes::Bytes;
+use proptest::prelude::*;
+
+use super::compress::{CompressSession, DecompressResult};
+use super::frame::Pid;
+use super::segment::{ReassembleResult, SegmentSession};
+use crate::strategy;
+
+/// Data a session might send: random bytes, which do not compress,
+/// and runs of a short pattern, which do.
+fn data() -> impl Strategy<Value = Vec<u8>> {
+    prop_oneof![
+        prop::collection::vec(any::<u8>(), 0..2048),
+        (prop::collection::vec(any::<u8>(), 1..8), 0usize..512)
+            .prop_map(|(pattern, times)| pattern.repeat(times)),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+
+    #[test]
+    fn segments_fit_their_frames_and_reassemble_to_the_whole(
+        data in data(),
+        max_info_len in 3u16..=512,
+        pid in any::<u8>().prop_map(Pid::from_byte),
+    ) {
+        let Ok(segments) = SegmentSession::new().segment_outbound(pid, &data, max_info_len) else {
+            return Ok(());
+        };
+        prop_assert!(segments.iter().all(|(_, s)| s.len() <= usize::from(max_info_len)));
+        let mut session = SegmentSession::new();
+        let results: Vec<_> = segments
+            .into_iter()
+            .map(|(pid, segment)| session.reassemble_inbound(pid, segment))
+            .collect();
+        let (last, rest) = results.split_last().expect("at least one segment");
+        prop_assert!(rest.iter().all(|r| *r == ReassembleResult::Accumulating));
+        let whole = Bytes::from(data);
+        prop_assert!(
+            *last == ReassembleResult::Data(pid, whole.clone())
+                || *last == ReassembleResult::Reassembled(pid, whole),
+            "{last:?}"
+        );
+    }
+
+    #[test]
+    fn what_is_compressed_decompresses_to_what_was_sent(
+        data in data(),
+        max_info_len in 16u16..=512,
+    ) {
+        let (pid, sent) = CompressSession::new(true, max_info_len).compress_outbound(&data);
+        let received = CompressSession::new(true, max_info_len).decompress_inbound(pid, sent);
+        let whole = Bytes::from(data);
+        prop_assert_eq!(
+            received,
+            if pid == Pid::CompressedFinal {
+                DecompressResult::Decompressed(whole)
+            } else {
+                DecompressResult::Data(whole)
+            }
+        );
+    }
+
+    #[test]
+    fn any_segments_or_compressed_pieces_are_taken_or_refused(
+        pieces in prop::collection::vec(
+            (any::<u8>().prop_map(Pid::from_byte), prop::collection::vec(any::<u8>(), 0..300)),
+            0..8,
+        ),
+    ) {
+        let mut segments = SegmentSession::new();
+        let mut compressed = CompressSession::new(true, 256);
+        for (pid, piece) in pieces {
+            let piece = Bytes::from(piece);
+            let _ = segments.reassemble_inbound(pid, piece.clone());
+            let _ = compressed.decompress_inbound(pid, piece);
+        }
+    }
+}

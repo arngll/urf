@@ -1808,3 +1808,38 @@ fn a_duration_that_is_not_one_is_refused_by_name() {
         ]
     );
 }
+
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    /// Text shaped like a configuration: nodes, arguments, properties
+    /// and blocks in any order, with random text between.
+    fn kdl_ish() -> impl Strategy<Value = String> {
+        prop::collection::vec(
+            prop_oneof![
+                "[a-z-]{1,12}",
+                "\"[ -~]{0,12}\"",
+                "[a-z-]{1,8}=[0-9]{1,6}",
+                "[0-9]{1,8}",
+                Just("{".to_owned()),
+                Just("}".to_owned()),
+                Just("\n".to_owned()),
+                Just(" ".to_owned()),
+                ".{0,4}",
+            ],
+            0..40,
+        )
+        .prop_map(|pieces| pieces.concat())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn any_text_is_a_configuration_or_is_refused(text in kdl_ish()) {
+            let _ = Config::parse(&text);
+        }
+    }
+}

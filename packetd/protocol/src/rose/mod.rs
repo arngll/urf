@@ -11,5 +11,7 @@ pub mod address;
 pub mod facility;
 pub mod neighbor;
 pub mod packet;
+#[cfg(test)]
+mod properties;
 pub mod route;
 pub mod state;

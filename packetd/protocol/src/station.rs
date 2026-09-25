@@ -654,4 +654,38 @@ mod tests {
             Ok(Id::new(Callsign::try_from("N7LEM0").unwrap(), Ssid(15)))
         );
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::*;
+        use crate::strategy;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+
+            #[test]
+            fn a_station_reads_back_as_it_displays(id in strategy::id()) {
+                prop_assert_eq!(Id::try_from(id.to_string().as_str()), Ok(id));
+            }
+
+            #[test]
+            fn any_text_is_a_station_or_is_refused(text in ".{0,16}") {
+                let _ = Id::try_from(text.as_str());
+            }
+
+            #[test]
+            fn a_subfield_decodes_to_what_encoded_it(
+                wire in strategy::wire_id(),
+                extension in any::<bool>(),
+            ) {
+                prop_assert_eq!(WireId::decode(wire.encode(extension)), Ok((wire, extension)));
+            }
+
+            #[test]
+            fn any_seven_bytes_decode_or_are_refused(bytes in any::<[u8; 7]>()) {
+                let _ = WireId::decode(bytes);
+            }
+        }
+    }
 }

@@ -20,4 +20,4 @@ strum.workspace = true
 num_enum = "0.7"
 
 [dev-dependencies]
-proptest = "1.11.0"
+proptest.workspace = true

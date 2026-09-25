@@ -16,7 +16,7 @@ use winnow::token::{one_of, take_while};
 /// First 4 digits are the DNIC (Data Network Identification Code),
 /// remaining 6 digits are the node address within that network.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct RoseAddress(pub [u8; 5]);
+pub struct RoseAddress([u8; 5]);
 
 /// Error parsing a ROSE address.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -61,7 +61,7 @@ impl RoseAddress {
 
     /// Five bytes from ten digits, two to a byte, the first in the
     /// high nibble.
-    fn from_nibbles(digits: [u8; 10]) -> Self {
+    pub(crate) fn from_nibbles(digits: [u8; 10]) -> Self {
         let mut bytes = [0u8; 5];
         for (byte, pair) in bytes.iter_mut().zip(digits.chunks(2)) {
             *byte = (pair[0] << 4) | pair[1];

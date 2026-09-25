@@ -1530,3 +1530,44 @@ fn a_frame_kind_displays_as_its_mnemonic() {
     assert_eq!(UnnumberedKind::Sabme.to_string(), "SABME");
     assert_eq!(UnnumberedKind::Ui.to_string(), "UI");
 }
+
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::strategy;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+
+        #[test]
+        fn a_frame_parses_back_at_its_modulus(
+            (modulus, frame) in strategy::modulus()
+                .prop_flat_map(|modulus| (Just(modulus), strategy::frame(modulus))),
+        ) {
+            prop_assert_eq!(Frame::parse_with_modulus(&frame.encode(), modulus), Ok(frame));
+        }
+
+        #[test]
+        fn a_frame_read_to_its_addresses_encodes_as_it_came(
+            frame in strategy::modulus().prop_flat_map(strategy::frame),
+        ) {
+            let bytes = frame.encode();
+            prop_assert_eq!(Addressed::parse(&bytes).map(|a| a.encode()), Ok(bytes));
+        }
+
+        #[test]
+        fn any_bytes_parse_or_are_refused(
+            bytes in prop::collection::vec(any::<u8>(), 0..128),
+            modulus in strategy::modulus(),
+        ) {
+            let _ = Frame::parse_with_modulus(&bytes, modulus);
+            let _ = Addressed::parse(&bytes);
+        }
+
+        #[test]
+        fn every_pid_byte_reads_back(byte in any::<u8>()) {
+            prop_assert_eq!(Pid::from_byte(byte).to_byte(), byte);
+        }
+    }
+}

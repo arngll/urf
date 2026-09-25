@@ -486,4 +486,43 @@ mod tests {
         let lower = HamAddr::try_from_callsign("n6drc").unwrap();
         assert_eq!(upper, lower);
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::*;
+        use crate::strategy;
+
+        /// A callsign as HAM-64 writes one: letters, digits, `/` and
+        /// `-`, whose first chunk makes it a station's address.
+        fn station() -> impl Strategy<Value = String> {
+            "[A-Z0-9/-]{1,12}".prop_filter("a station's address", |text| {
+                HamAddr::try_from_callsign(text).is_ok_and(|a| a.kind() == Kind::Station)
+            })
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+
+            #[test]
+            fn a_callsign_reads_back_from_its_address(text in station()) {
+                let address = HamAddr::try_from_callsign(&text).expect("filtered");
+                prop_assert_eq!(address.to_callsign(), text);
+                prop_assert_eq!(HamAddr::parse(address.as_bytes()), Ok(address));
+            }
+
+            #[test]
+            fn any_bytes_or_text_are_an_address_or_are_refused(
+                bytes in prop::collection::vec(any::<u8>(), 0..12),
+                text in ".{0,14}",
+            ) {
+                if let Ok(address) = HamAddr::parse(&bytes) {
+                    let _ = format!("{address} {address:?} {}", address.to_callsign());
+                }
+                if let Ok(address) = HamAddr::try_from_callsign(&text) {
+                    let _ = format!("{address} {address:?} {}", address.to_callsign());
+                }
+            }
+        }
+    }
 }

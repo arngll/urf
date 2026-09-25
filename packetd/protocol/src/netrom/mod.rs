@@ -8,5 +8,7 @@
 pub mod frame;
 pub mod header;
 pub mod inp3;
+#[cfg(test)]
+mod properties;
 pub mod routing;
 pub mod transport;

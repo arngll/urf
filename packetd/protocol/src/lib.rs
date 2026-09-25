@@ -27,6 +27,8 @@ pub mod ax25;
 pub mod netrom;
 pub mod rose;
 pub mod seq;
+#[cfg(test)]
+mod strategy;
 
 pub mod fcs;
 pub mod hamaddr;

@@ -800,4 +800,50 @@ mod tests {
             "501 bytes with the trailer, and the peer reads 500"
         );
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        /// A frame as short as AX.25 allows and longer: two addresses
+        /// and a control byte make fifteen.
+        fn frame() -> impl Strategy<Value = Vec<u8>> {
+            prop::collection::vec(any::<u8>(), 15..=330)
+        }
+
+        fn decode_all(stream: &[u8]) -> Vec<Vec<u8>> {
+            let mut src = BytesMut::from(stream);
+            std::iter::from_fn(|| Kiss.decode(&mut src).expect("decoding reads memory")).collect()
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn a_datagram_s_trailer_gives_back_its_frame(frame in frame()) {
+                let datagram = with_trailer(&frame);
+                prop_assert_eq!(frame_in(&datagram), Some(frame.as_slice()));
+            }
+
+            #[test]
+            fn escaping_is_undone(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
+                prop_assert_eq!(unescaped(&escaped(&bytes)), bytes);
+            }
+
+            #[test]
+            fn frames_on_the_stream_decode_in_order(frames in prop::collection::vec(frame(), 1..6)) {
+                let mut stream = BytesMut::new();
+                for frame in &frames {
+                    Kiss.encode(frame.as_slice(), &mut stream).expect("encoding writes memory");
+                }
+                prop_assert_eq!(decode_all(&stream), frames);
+            }
+
+            #[test]
+            fn any_stream_decodes_or_is_skipped(bytes in prop::collection::vec(any::<u8>(), 0..1024)) {
+                decode_all(&bytes);
+            }
+        }
+    }
 }

@@ -1,0 +1,69 @@
+#!/bin/sh
+# proptests-test.sh — specification for the codec property gate in
+# proptests.jq.  Each case states the exact result.  Emits JSON;
+# exit 0 = every case holds, exit 2 = blocked.
+cd "$(dirname "$0")/.." || exit 1
+
+report=$(jq -nc -L tools '
+  include "proptests";
+  def tested: {round_trip: "p a::rt", never_panics: "p a::np"};
+  def tests: ["p a::rt", "p a::np"];
+  def enough: [{file: "a.rs", cases: 1024}];
+  [
+    {name: "every codec registered and tested",
+     got: check({"a.rs::A": tested, "a.rs::B": {covered_by: "a.rs::A"},
+                 "a.rs::C": {not_a_codec: "a window, not bytes"}};
+                ["a.rs::A", "a.rs::B", "a.rs::C"]; tests; enough),
+     want: {blocked: false, codecs: 3, problems: []}},
+
+    {name: "a codec nobody registered",
+     got: check({"a.rs::A": tested}; ["a.rs::A", "b.rs::New"]; tests; enough),
+     want: {blocked: true, codecs: 1, problems: [
+       {codec: "b.rs::New", problem: "not registered"}]}},
+
+    {name: "a registered codec that is gone",
+     got: check({"a.rs::A": tested, "a.rs::Old": tested}; ["a.rs::A"]; tests; enough),
+     want: {blocked: true, codecs: 2, problems: [
+       {codec: "a.rs::Old", problem: "no such codec"}]}},
+
+    {name: "a named test that does not exist",
+     got: check({"a.rs::A": {round_trip: "p a::rt", never_panics: "p a::gone"}};
+                ["a.rs::A"]; tests; enough),
+     want: {blocked: true, codecs: 1, problems: [
+       {codec: "a.rs::A", problem: "no test p a::gone"}]}},
+
+    {name: "a codec with only one of its properties",
+     got: check({"a.rs::A": {round_trip: "p a::rt"}}; ["a.rs::A"]; tests; enough),
+     want: {blocked: true, codecs: 1, problems: [
+       {codec: "a.rs::A", problem: "no never_panics property"}]}},
+
+    {name: "covered by a codec that is not tested",
+     got: check({"a.rs::A": {covered_by: "a.rs::Z"}}; ["a.rs::A"]; tests; enough),
+     want: {blocked: true, codecs: 1, problems: [
+       {codec: "a.rs::A", problem: "covered by a.rs::Z, which is not tested"}]}},
+
+    {name: "a decoder with no encoder needs only its never-panic property and a reason",
+     got: check({"a.rs::A": {decode_only: "written by the sealing, not by A", never_panics: "p a::np"},
+                 "a.rs::B": {decode_only: "no encoder"}};
+                ["a.rs::A", "a.rs::B"]; tests; enough),
+     want: {blocked: true, codecs: 2, problems: [
+       {codec: "a.rs::B", problem: "no never_panics property"}]}},
+
+    {name: "a property file that runs too few cases",
+     got: check({"a.rs::A": tested}; ["a.rs::A"]; tests;
+                [{file: "a.rs", cases: 1024}, {file: "b.rs", cases: 256}]),
+     want: {blocked: true, codecs: 1, problems: [
+       {codec: null, problem: "b.rs runs 256 cases, fewer than 1024"}]}}
+  ]
+  | map(select(.got != .want) | {name, got, want}) as $failures
+  | {cases: length, failed: ($failures | length), failures: $failures,
+     blocked: ($failures | length > 0)}
+  | ., if .blocked then "" | halt_error(2) else empty end
+' 2>&1)
+status=$?
+if printf '%s' "$report" | jq -e 'objects' >/dev/null 2>&1; then
+  printf '%s\n' "$report"
+  exit $status
+fi
+jq -nc --arg error "$report" '{blocked: true, error: $error}'
+exit 2

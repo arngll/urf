@@ -198,4 +198,25 @@ mod tests {
         );
         assert_eq!(input, "-1");
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::*;
+        use crate::strategy;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+
+            #[test]
+            fn a_callsign_reads_back_as_it_displays(call in strategy::callsign()) {
+                prop_assert_eq!(Callsign::try_from(call.to_string().as_str()), Ok(call));
+            }
+
+            #[test]
+            fn any_text_parses_or_is_refused(text in ".{0,12}") {
+                let _ = Callsign::try_from(text.as_str());
+            }
+        }
+    }
 }

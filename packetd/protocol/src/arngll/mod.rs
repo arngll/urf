@@ -8,6 +8,8 @@
 pub mod beacon;
 pub mod counter;
 pub mod frame;
+#[cfg(test)]
+mod properties;
 pub mod relay;
 pub mod security;
 pub use frame::{Direction, Error, FrameInfo, FrameType, KeyId, MicLen, NetworkId, Security};

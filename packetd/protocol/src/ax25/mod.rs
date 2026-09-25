@@ -18,6 +18,8 @@ pub(crate) mod tx_window;
 pub(crate) mod xid;
 
 #[cfg(test)]
+mod properties;
+#[cfg(test)]
 mod proptest_connected;
 
 pub use frame::{

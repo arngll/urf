@@ -1,0 +1,16 @@
+# proptests-codecs.yml — what tools/proptests.sh calls a codec: a type
+# with a method that reads or writes it by one of these names.  Every
+# one it finds must be in tools/proptests.json.
+id: codec-fn
+language: Rust
+rule:
+  kind: function_item
+  has:
+    field: name
+    regex: '^(parse|parse_with_modulus|decode|from_bytes|from_wire|read|parser|encode|encode_into|to_bytes|to_wire|write|write_to|serialize|deframe|frame|unescape|escape)$'
+  inside:
+    kind: impl_item
+    stopBy: end
+    has:
+      field: type
+      pattern: $T

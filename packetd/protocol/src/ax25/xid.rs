@@ -685,4 +685,27 @@ mod tests {
         let parsed = XidParams::parse(&data).unwrap();
         assert!(parsed.can_compress);
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::*;
+        use crate::strategy;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+
+            #[test]
+            fn xid_parameters_parse_back(params in strategy::xid_params()) {
+                prop_assert_eq!(XidParams::parse(&params.encode()), Ok(params));
+            }
+
+            #[test]
+            fn any_info_parses_or_is_refused(
+                bytes in prop::collection::vec(any::<u8>(), 0..96),
+            ) {
+                let _ = XidParams::parse(&bytes);
+            }
+        }
+    }
 }

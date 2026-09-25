@@ -1599,11 +1599,6 @@ mod theorems {
 
     proptest! {
         #[test]
-        fn the_codec_roundtrips(nodes in any_nodes()) {
-            prop_assert_eq!(Nodes::parse(&nodes.encode()).unwrap(), nodes);
-        }
-
-        #[test]
         fn fragments_fit_and_hold_every_entry(nodes in any_nodes(), paclen in 0usize..300) {
             let frames = nodes.fragments(paclen);
             prop_assert!(!frames.is_empty());

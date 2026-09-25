@@ -270,6 +270,7 @@ decision, rationale, target architecture, examples.
 | Coverage ratchet | `tools/coverage.sh --check`, `--rebaseline` |
 | Metrics ratchet | `tools/metrics.sh [--rebaseline]` |
 | TLA+ gate | `tools/tla.sh`; `tools/tla.sh --run [config.cfg ...]` |
+| Codec properties | `tools/proptests.sh` |
 
 `verify-build.sh` does not run the `#[ignore]`d tests that stand a
 real LinBPQ up; it names them under `not_run`, so a clean report is
@@ -285,6 +286,11 @@ applies the same check.
 `metrics.sh` and `coverage.sh --check` are the metrics and coverage
 gates in the table above.  `verify-build.sh` runs both, and their
 specifications `tools/metrics-test.sh` and `tools/coverage-test.sh`.
+
+`proptests.sh` holds every codec to its properties.  A type that reads
+or writes bytes goes into `tools/proptests.json` with a round-trip and
+a never-panic property at `strategy::CASES`; its valid values are
+built in `protocol/src/strategy.rs`, beside every other codec's.
 
 All emit compact JSON; exit 0 = clean, exit 2 = blocked.
 Each diagnostic: `{level, code, message, file, line, col, src, fix}`.

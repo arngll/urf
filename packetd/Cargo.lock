@@ -2594,6 +2594,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
+ "proptest",
  "prost 0.13.5",
  "protocol",
  "rumqttc",
