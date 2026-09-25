@@ -44,6 +44,17 @@ pub(crate) enum FrameType {
     PollResp = b'R',
 }
 
+impl FrameType {
+    fn parse_fields(self, text: &str) -> Vec<String> {
+        let count = match self {
+            Self::Join | Self::Leave | Self::NodeLink | Self::Send | Self::UserInfo => 3,
+            Self::Data | Self::Topic | Self::Keepalive => 2,
+            Self::NodeUnlink | Self::Poll | Self::PollResp => 1,
+        };
+        text.splitn(count, ' ').map(str::to_owned).collect()
+    }
+}
+
 /// A parsed chat wire protocol frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Frame {
@@ -70,7 +81,7 @@ impl Frame {
         )
         .parse_next(&mut input)
         .ok()?;
-        let fields = fields.map(|fields| fields.split(' ').map(str::to_owned).collect());
+        let fields = fields.map(|fields| frame_type.parse_fields(fields));
         let node = station::Id::parse(node).ok()?;
         Some(Self { frame_type, node, fields: fields.unwrap_or_default() })
     }
@@ -280,7 +291,7 @@ mod tests {
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::Data);
         assert_eq!(frame.node.to_string(), "MYNODE");
-        assert_eq!(frame.fields, vec!["USER1", "Hello", "world!"]);
+        assert_eq!(frame.fields, vec!["USER1", "Hello world!"]);
     }
 
     #[test]

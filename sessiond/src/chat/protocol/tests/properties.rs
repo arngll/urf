@@ -30,7 +30,6 @@ fn frame() -> impl Strategy<Value = Frame> {
 }
 
 #[test]
-#[ignore]
 fn final_fields_preserve_spaces() {
     let node = id("N1");
     let user = id("W1AW");
@@ -54,13 +53,11 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore]
     fn frame_round_trip(original in frame()) {
         prop_assert_eq!(Frame::parse(&original.encode()), Some(original));
     }
 
     #[test]
-    #[ignore]
     fn link_frame_round_trip(frame in frame()) {
         let original = LinkMessage::Frame(frame);
         let encoded = original.encode();
@@ -68,13 +65,11 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn frame_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = Frame::parse(&input);
     }
 
     #[test]
-    #[ignore]
     fn marked_frame_arbitrary_input(kind in any::<u8>(), input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let mut bytes = vec![FORMAT, kind];
         bytes.extend(input);

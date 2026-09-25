@@ -95,6 +95,13 @@ Only the exact handshake strings `OK` and `*RTL` advance the engine's
 handshake state. A line beginning with either string and additional text
 must not be shortened into a successful handshake.
 
+Frame decoding splits the positional fields according to the frame type.
+Join, Leave, UserInfo, Send and NodeLink have three fields; Data, Topic and
+Keepalive have two; NodeUnlink, Poll and PollResp have one. The final field
+retains its complete text, including spaces. This preserves multiword QTH,
+topics, messages and version strings for the engine and for relaying, matching
+the field splitting in LinBPQ's `HanksRT.c` `chkctl`.
+
 ```
 Engine ──send_to_link──▸ mpsc::Sender ──▸ Link Task
                                             │
