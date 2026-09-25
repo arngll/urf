@@ -22,17 +22,17 @@
 \*
 \* What is checked is safety: a pairing is symmetric, joins a channel
 \* on one neighbor to a channel on the other, and never doubles a
-\* channel; every CLEAR REQUEST not yet answered is on a channel that
-\* is clearing or held, so none is paired again before its
+\* channel; every CLEAR REQUEST not yet answered is on a channel
+\* that is clearing or held, so none is paired again before its
 \* confirmation, and no channel has two out at once; a link going
-\* down leaves no pairing on it and the partner of each has a CLEAR
-\* REQUEST out by the end of the step; and a pairing ends only when a
-\* CLEAR CONFIRMATION crosses it, a CALL REQUEST lands on it, or a
-\* link goes.  And liveness: once a CLEAR REQUEST is out on a paired
-\* channel, the pairing ends, and a held channel is freed, given that
-\* a neighbor answers a clear it is sent and reads what it is sent.  A
-\* neighbor's CLEAR CONFIRMATION on a held or clearing channel is its
-\* answer, Answers; it sends none there otherwise.
+\* down leaves no pairing on it, and the step sends exactly one CLEAR
+\* REQUEST to each partner that had none out; and a pairing ends only
+\* when a CLEAR CONFIRMATION crosses it, a CALL REQUEST lands on it,
+\* or a link goes.  And liveness: once a CLEAR REQUEST is out on a
+\* paired channel, the pairing ends, and a held channel is freed,
+\* given that a neighbor answers a clear it is sent and reads what
+\* it is sent.  A neighbor's CLEAR CONFIRMATION on a held or clearing
+\* channel is its answer, Answers; it sends none there otherwise.
 \*
 \* The neighbors' answers do not count as events, so the count that
 \* bounds the state space bounds what the neighbors start, not what
@@ -292,18 +292,22 @@ ClearsAreHeld ==
     /\ \A k \in Key :
          Cardinality(ClearsOut(k.side, k.ch)) = IF k \in clearing \cup held THEN 1 ELSE 0
 
-\* A link going down leaves no pairing on it, and the partner of each
-\* has a CLEAR REQUEST out by the end of the step.
+\* A link going down leaves no pairing on it, and what the other
+\* neighbor was sent gains, in that step, exactly one CLEAR REQUEST for
+\* each partner that had none out already, and nothing else.
 DownTellsPartners ==
     [][\A s \in Sides:
         (up[s] /\ ~up'[s]) =>
-            \A k \in Key:
-                (k.side = s /\ Paired(k)) =>
-                    /\ pair'[k] = NoKey
-                    /\ pair'[pair[k]] = NoKey
-                    /\ \E i \in 1..Len(out'[Other(s)]):
-                          out'[Other(s)][i] = [ch |-> pair[k].ch,
-                                               kind |-> "ClearRequest"]]_vars
+            LET t == Other(s)
+                gone == {k \in Key : k.side = s /\ Paired(k)}
+                told == {pair[k] : k \in gone} \ clearing
+                added == Len(out'[t]) - Len(out[t])
+            IN /\ \A k \in gone : pair'[k] = NoKey /\ pair'[pair[k]] = NoKey
+               /\ added = Cardinality(told)
+               /\ SubSeq(out'[t], 1, Len(out[t])) = out[t]
+               /\ \A p \in told :
+                    \E i \in 1..added :
+                        out'[t][Len(out[t]) + i] = [ch |-> p.ch, kind |-> "ClearRequest"]]_vars
 
 \* A pairing ends only when a CLEAR CONFIRMATION crosses it, a CALL
 \* REQUEST lands on it, or a link goes.
