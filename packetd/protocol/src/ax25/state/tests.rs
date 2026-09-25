@@ -1837,6 +1837,18 @@ fn recv_window_above_window_not_full_sends_rej() {
         vec![Indication::Error { code: ErrorCode::P }],
     );
 
+    // The same frame again while the REJ stands: error P again, and
+    // no second REJ.
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"c"));
+    assert_eq!(
+        effects,
+        Effects {
+            indications: vec![Indication::Error { code: ErrorCode::P }],
+            ..Effects::EMPTY
+        }
+    );
+    assert_eq!(conn.take_frames(), vec![]);
+
     // ns=4: distance=4=modulus/2 → "below low" (stale), sends RR.
     // No duplicate REJ because this frame takes a different code path.
     let _effects2 = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"d"));
@@ -1995,8 +2007,28 @@ fn recv_window_srej_gap_fill_no_spurious_reject() {
         WindowSize::new(4, Modulus::Mod8).unwrap(),
     );
 
-    // Frame 2 arrives — SREJ(0), SREJ(1) for the gap.
+    // Frame 2 arrives — SREJ(0), SREJ(1) for the gap: two is half
+    // the window, which is not yet a gap for REJ.
     let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+    assert_eq!(
+        conn.take_frames(),
+        vec![
+            Frame::response_s(
+                ctx.remote_id,
+                ctx.local_id,
+                SupervisoryKind::Srej,
+                Seq::new(0, Modulus::Mod8).unwrap(),
+                Final::NotFinal,
+            ),
+            Frame::response_s(
+                ctx.remote_id,
+                ctx.local_id,
+                SupervisoryKind::Srej,
+                Seq::new(1, Modulus::Mod8).unwrap(),
+                Final::NotFinal,
+            ),
+        ]
+    );
 
     // Frame 1 fills part of the gap — should be silent.
     let effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
@@ -3307,4 +3339,211 @@ fn a_timer_is_named_as_logs_and_metrics_say_it() {
     assert_eq!(TimerId::T1.name(), "T1");
     assert_eq!(TimerId::Lifetime.name(), "lifetime");
     assert_eq!(TimerId::Lifetime.to_string(), "lifetime");
+}
+
+// --- The receive and recovery paths, as a mutation run asks (ukza-831.30) ---
+
+/// A modulo-128 I-frame from the peer.
+fn inbound_i_frame_128(ns: u8, data: &[u8]) -> Frame {
+    Frame {
+        path: Path::command(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+        ),
+        control: ControlField::I {
+            ns: Seq::new(ns, Modulus::Mod128).unwrap(),
+            nr: Seq::zero(Modulus::Mod128),
+            poll: Poll::NoPoll,
+        },
+        pid: Some(super::super::Pid::NoLayer3),
+        info: Bytes::copy_from_slice(data),
+    }
+}
+
+/// A modulo-128 supervisory response of ours.
+fn response_s_128(ctx: &LinkContext, kind: SupervisoryKind, nr: u8) -> Frame {
+    Frame::response_s(
+        ctx.remote_id,
+        ctx.local_id,
+        kind,
+        Seq::new(nr, Modulus::Mod128).unwrap(),
+        Final::NotFinal,
+    )
+}
+
+/// An I-frame of exactly N1 octets is taken; only a longer one is
+/// error O.
+#[test]
+fn an_i_frame_of_exactly_n1_octets_is_taken() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, &[0xAA; 256]));
+    assert_eq!(
+        effects,
+        Effects {
+            timers: Timers::start(TimerId::T2, Duration::from_millis(500)),
+            ..Effects::EMPTY
+        }
+    );
+    assert_eq!(
+        conn.windows.rx.take_next(),
+        Some((super::super::Pid::NoLayer3, Bytes::from(vec![0xAA; 256])))
+    );
+}
+
+/// An I-frame whose N(R) acknowledges the frame being timed ends
+/// its round trip.
+#[test]
+fn an_i_frame_acknowledging_the_timed_frame_ends_its_round_trip() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let effects = conn
+        .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
+        .expect("room to send");
+    assert_eq!(effects.round_trip, RoundTrip::Begin);
+
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 1, b"a"));
+    assert_eq!(
+        effects,
+        Effects {
+            timers: Timers::start(TimerId::T2, Duration::from_millis(500)),
+            round_trip: RoundTrip::End {
+                allowance: Duration::ZERO
+            },
+            ..Effects::EMPTY
+        }
+    );
+}
+
+/// An SREJ has the frame it names sent again, and Karn's rule
+/// discards the round trip being timed.
+#[test]
+fn an_srej_sends_its_frame_again_and_measures_nothing() {
+    let ctx = test_ctx();
+    let mut conn = Connected::initial(
+        Modulus::Mod8,
+        RejectMode::Srej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    );
+    let _ = conn
+        .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
+        .expect("room to send");
+    let _ = conn.take_frames();
+
+    let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Srej, 0, false));
+    assert_eq!(
+        effects,
+        Effects {
+            round_trip: RoundTrip::Discard,
+            ..Effects::EMPTY
+        }
+    );
+    let [ref again] = conn.take_frames()[..] else {
+        panic!("the one frame again");
+    };
+    assert_eq!(
+        again.control,
+        ControlField::I {
+            ns: Seq::zero(Modulus::Mod8),
+            nr: Seq::zero(Modulus::Mod8),
+            poll: Poll::NoPoll,
+        }
+    );
+    assert_eq!(&again.info[..], b"x");
+}
+
+/// The answer to recovery's enquiry that leaves a frame outstanding:
+/// the frame goes again, T1 runs on it, and the enquiry's round trip
+/// is measured with a data frame's allowance -- 276 octets both ways
+/// at 1200 baud and the peer's 500 ms.
+#[test]
+fn an_enquirys_answer_that_leaves_a_frame_outstanding_still_measures_the_channel() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _ = conn
+        .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
+        .expect("room to send");
+    let _ = conn.take_frames();
+    let Retry::Again(recovering, effects) =
+        (TimerRecovery { inner: conn }).on_first_t1_expired(&ctx)
+    else {
+        panic!("the first T1 asks");
+    };
+    assert_eq!(effects.round_trip, RoundTrip::Begin);
+
+    let (mut conn, effects) =
+        recovering.on_final_response(&ctx, &final_response(&ctx, SupervisoryKind::Rr, 0));
+    assert_eq!(
+        effects,
+        Effects {
+            timers: Timers::start(TimerId::T1, Duration::from_millis(3680)).and_stop(TimerId::T3),
+            round_trip: RoundTrip::End {
+                allowance: Duration::from_millis(4180)
+            },
+            ..Effects::EMPTY
+        }
+    );
+    let [ref again] = conn.take_frames()[..] else {
+        panic!("the frame again");
+    };
+    assert_eq!(&again.info[..], b"x");
+}
+
+/// Four ahead at k = 4 is no frame the peer may send yet, and so a
+/// stale copy: RR says where we are, and nothing is rejected.
+#[test]
+fn a_frame_the_window_ahead_is_a_stale_copy_answered_with_rr() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"4"));
+    assert_eq!(effects, Effects::EMPTY);
+    assert_eq!(conn.take_frames(), vec![rr_response(&ctx, 0)]);
+    assert!(!conn.conditions.reject_exception);
+    assert_eq!(conn.windows.rx.occupancy(), 0);
+}
+
+/// A gap of eight is asked for frame by frame; a gap of nine falls
+/// back to REJ, however large the window.
+#[test]
+fn a_gap_past_eight_falls_back_to_rej_even_in_a_wide_window() {
+    let ctx = test_ctx();
+    let wide = || {
+        Connected::initial(
+            Modulus::Mod128,
+            RejectMode::Srej,
+            WindowSize::new(32, Modulus::Mod128).unwrap(),
+        )
+    };
+
+    let mut conn = wide();
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame_128(8, b"8"));
+    assert_eq!(
+        conn.take_frames(),
+        (0..8)
+            .map(|nr| response_s_128(&ctx, SupervisoryKind::Srej, nr))
+            .collect::<Vec<_>>()
+    );
+
+    let mut conn = wide();
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame_128(9, b"9"));
+    assert_eq!(
+        conn.take_frames(),
+        vec![response_s_128(&ctx, SupervisoryKind::Rej, 0)]
+    );
+}
+
+/// The PID of the next frame the session may take, and none once
+/// it has.
+#[test]
+fn the_next_frames_pid_is_told_before_it_is_taken() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    assert_eq!(conn.next_rx_pid(), None);
+    let _ = conn.on_i_frame(
+        &ctx,
+        &inbound_i_frame_with_pid(0, 0, super::super::Pid::NetRom, b"n"),
+    );
+    assert_eq!(conn.next_rx_pid(), Some(super::super::Pid::NetRom));
+    let _ = conn.take_rx_data(&ctx).expect("the frame");
+    assert_eq!(conn.next_rx_pid(), None);
 }

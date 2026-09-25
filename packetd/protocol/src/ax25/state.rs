@@ -1354,12 +1354,10 @@ impl Connected {
     /// gap range `old_high..ns` (half-open).  If the gap is large
     /// (more than half the window or > 8), fall back to REJ(V(R)).
     ///
-    /// The extent arithmetic is measured from the read cursor, which
-    /// is what the buffer is indexed by; V(R) is what the frames it
-    /// sends name, since that is the first one missing.
+    /// The gap is what lies between the old high and `ns` when the
+    /// frame moved the window's high; V(R) is what a REJ names, since
+    /// that is the first one missing.
     fn reject_response(&mut self, ctx: &LinkContext, ns: Seq, old_high: Seq) {
-        let read = self.windows.rx.read();
-
         match self.reject_mode {
             RejectMode::Rej => {
                 if !self.conditions.reject_exception && self.windows.rx.has_gap() {
@@ -1375,8 +1373,7 @@ impl Connected {
                 // Only SREJ for newly revealed gaps (old_high..ns).
                 // If ns didn't extend high, this is a gap-fill — the
                 // missing frame was already requested.
-                let new_high = ns.next();
-                let gap_len = if new_high.distance_from(read) > old_high.distance_from(read) {
+                let gap_len = if self.windows.rx.high() != old_high {
                     ns.distance_from(old_high) as usize
                 } else {
                     0
@@ -1399,18 +1396,12 @@ impl Connected {
                 }
 
                 // Send SREJ for each sequence in the gap range.
-                if gap_len == 1 {
-                    self.windows
-                        .tx
-                        .push(response_s(ctx, SupervisoryKind::Srej, old_high));
-                } else {
-                    for i in 0..gap_len {
-                        self.windows.tx.push(response_s(
-                            ctx,
-                            SupervisoryKind::Srej,
-                            old_high.advance(u8::try_from(i).unwrap_or(u8::MAX)),
-                        ));
-                    }
+                for i in 0..gap_len {
+                    self.windows.tx.push(response_s(
+                        ctx,
+                        SupervisoryKind::Srej,
+                        old_high.advance(u8::try_from(i).unwrap_or(u8::MAX)),
+                    ));
                 }
             }
         }
