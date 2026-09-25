@@ -41,7 +41,8 @@ impl Serialize for StatusFlags {
 
 // --- Requests ---
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub(crate) enum RhpRequest {
     Open {
@@ -71,7 +72,8 @@ pub(crate) enum RhpRequest {
 
 // --- Responses ---
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub(crate) enum RhpResponse {
     OpenReply {
@@ -144,6 +146,8 @@ impl RhpResponse {
 
 #[cfg(test)]
 mod tests {
+    mod properties;
+
     use super::*;
 
     #[test]
