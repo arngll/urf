@@ -524,7 +524,7 @@ impl XidSent {
                 ControlField::U {
                     kind: UnnumberedKind::Sabme,
                     ..
-                } if ctx.version.speaks_v22() => {
+                } => {
                     let (next, out) = s.on_peer_sabme(ctx, &frame);
                     (Link::Connected(next), out)
                 }
