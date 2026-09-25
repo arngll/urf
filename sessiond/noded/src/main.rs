@@ -445,7 +445,7 @@ async fn start_servers(
     if let Some(cfg) = &svc.http {
         serve("HTTP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
             http::start_http_server(
-                http::Config { addr },
+                addr,
                 http::HttpState {
                     clock: usrv::types::time::Clock::system(),
                     station: w.station.clone(),

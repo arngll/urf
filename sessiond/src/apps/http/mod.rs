@@ -31,19 +31,6 @@ use tokio_util::sync::CancellationToken;
 use crate::apps::session;
 use crate::apps::tls::{self, TlsState};
 
-/// HTTP server configuration.
-#[derive(Debug, Clone)]
-pub struct Config {
-    /// Socket address to listen on.
-    pub addr: std::net::SocketAddr,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self { addr: std::net::SocketAddr::from(([0, 0, 0, 0], 8080)) }
-    }
-}
-
 /// Decomposed HTTP application state.
 ///
 /// Design: [maker-decomposition](/docs/design/maker-decomposition.md)
@@ -85,15 +72,15 @@ impl HttpState {
 /// via `TlsListener`. Returns the server [`JoinHandle`] that completes
 /// on cancellation.
 pub async fn start_http_server(
-    config: Config,
+    addr: SocketAddr,
     state: HttpState,
     metrics: Arc<metrics::Metrics>,
     cancel: CancellationToken,
     tls: Option<TlsState>,
 ) -> Result<JoinHandle<()>, std::io::Error> {
-    let listener = TcpListener::bind(config.addr).await?;
+    let listener = TcpListener::bind(addr).await?;
     let scheme = if tls.is_some() { "HTTPS" } else { "HTTP" };
-    log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(config.addr));
+    log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
 
     let router = routes::build_router(state, metrics);
 
