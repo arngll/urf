@@ -32,6 +32,10 @@ fn report(kdl: &str) -> Option<String> {
     }
 }
 
+fn refusal(problem: &str) -> Option<String> {
+    Some(format!("configuration does not match the schema:\n  {problem}"))
+}
+
 #[test]
 fn each_binary_refuses_the_keys_the_other_reads_and_says_where_they_go() {
     let kdl = "station {\n    id \"N7LEM\"\n    ctext \"hi\"\n}\nsessions {\n    address unix \"/run/s\"\n}\nisp {\n    pop3_host \"p\"\n}\nservices {\n    telnet {\n        address tcp \"*\" 8010\n    }\n    spawn \"WX\" {\n        command \"/bin/wx\"\n    }\n}\n";
@@ -199,20 +203,28 @@ services {
 
 #[test]
 fn config_nothing_reads_is_not_accepted() {
-    for (kdl, key) in [
-        ("wl2k { enabled #true }", "wl2k"),
-        ("logging { save_mh #true }", "logging"),
-        ("node_enabled #true", "node_enabled"),
-        ("host_cmd_enabled #true", "host_cmd_enabled"),
-        ("autosave #true", "autosave"),
-        ("simple #true", "simple"),
-        ("buffers 500", "buffers"),
-        ("embedded_configs { a \"1\" }", "embedded_configs"),
-        ("services { upnp { upnp_mapping { protocol \"TCP\" } } }", "upnp_mapping"),
-        ("station { srp_enable_internode #true }", "srp_enable_internode"),
+    for (kdl, problem) in [
+        ("wl2k { enabled #true }", "line 1: unknown key \"wl2k\" at the top level"),
+        ("logging { save_mh #true }", "line 1: unknown key \"logging\" at the top level"),
+        ("node_enabled #true", "line 1: unknown key \"node_enabled\" at the top level"),
+        ("host_cmd_enabled #true", "line 1: unknown key \"host_cmd_enabled\" at the top level"),
+        ("autosave #true", "line 1: unknown key \"autosave\" at the top level"),
+        ("simple #true", "line 1: unknown key \"simple\" at the top level"),
+        ("buffers 500", "line 1: unknown key \"buffers\" at the top level"),
+        (
+            "embedded_configs { a \"1\" }",
+            "line 1: unknown key \"embedded_configs\" at the top level",
+        ),
+        (
+            "services { upnp { upnp_mapping { protocol \"TCP\" } } }",
+            "line 1: unknown key \"upnp_mapping\" in services > upnp",
+        ),
+        (
+            "station { srp_enable_internode #true }",
+            "line 1: unknown key \"srp_enable_internode\" in station",
+        ),
     ] {
-        let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
-        assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
+        assert_eq!(report(kdl), refusal(problem), "{kdl}");
     }
     assert_eq!(
         report(
@@ -225,14 +237,16 @@ fn config_nothing_reads_is_not_accepted() {
 
 #[test]
 fn the_sections_the_station_stanza_replaced_are_not_accepted() {
-    for (kdl, key) in [
-        ("identity { node_id \"N7LEM\" }", "identity"),
-        ("beacons { ctext \"hi\" }", "beacons"),
-        ("location { locator \"FN20xx\" }", "location"),
-        ("storage { sqlite_data_dir \"/x\" }", "storage"),
+    for (kdl, problem) in [
+        ("identity { node_id \"N7LEM\" }", "line 1: unknown key \"identity\" at the top level"),
+        (
+            "beacons { ctext \"hi\" }",
+            "line 1: unknown key \"beacons\" at the top level (services belong under `services`)",
+        ),
+        ("location { locator \"FN20xx\" }", "line 1: unknown key \"location\" at the top level"),
+        ("storage { sqlite_data_dir \"/x\" }", "line 1: unknown key \"storage\" at the top level"),
     ] {
-        let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
-        assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
+        assert_eq!(report(kdl), refusal(problem), "{kdl}");
     }
     assert_eq!(
         report(
@@ -244,14 +258,16 @@ fn the_sections_the_station_stanza_replaced_are_not_accepted() {
 
 #[test]
 fn the_bbs_is_one_service_under_services() {
-    let err = report("bbs { personal_lifetime_days 60 }").expect("the bbs is a service");
-    assert!(
-        err.contains("unknown key \"bbs\" at the top level (services belong under `services`)"),
-        "{err}"
+    assert_eq!(
+        report("bbs { personal_lifetime_days 60 }"),
+        refusal("line 1: unknown key \"bbs\" at the top level (services belong under `services`)"),
+        "the bbs is a service"
     );
-    let err =
-        report("services { smtp { address tcp \"*\" 25 } }").expect("a protocol is the BBS's");
-    assert!(err.contains("unknown key \"smtp\" in services"), "{err}");
+    assert_eq!(
+        report("services { smtp { address tcp \"*\" 25 } }"),
+        refusal("line 1: unknown key \"smtp\" in services (did you mean \"http\"?)"),
+        "a protocol is the BBS's"
+    );
     assert_eq!(
         report(
             "services { bbs { personal_lifetime_days 60; address ax25 \"N7LEM-1\"; smtp { address tcp \"*\" 25 } } }"
@@ -284,88 +300,97 @@ tnc {
         None
     );
     assert_eq!(report("tnc { address url \"http://127.0.0.1:50052\" }"), None);
-    let err = report("services { telnet { tcp \"127.0.0.1\" 8010 } }").expect("bare tcp");
-    assert!(err.contains("unknown key \"tcp\" in services > telnet"), "{err}");
-    let err = report("services { telnet { port 8010 } }").expect("legacy port");
-    assert!(err.contains("unknown key \"port\" in services > telnet"), "{err}");
-    let err = report("services { node { address { ax25 \"N7LEM-2\" } } }").expect("block");
-    assert!(
-        err.contains("line 1: \"address\" in services > node takes a kind: ax25, netrom or tcp"),
-        "{err}"
-    );
-    let err = report("services { telnet { address tpc \"127.0.0.1\" 8010 } }").expect("kind");
-    assert!(
-        err.contains(
-            "line 1: unknown address kind \"tpc\" in services > telnet (did you mean \"tcp\"?)"
+    let cases = [
+        (
+            "services { telnet { tcp \"127.0.0.1\" 8010 } }",
+            "line 1: unknown key \"tcp\" in services > telnet",
         ),
-        "{err}"
-    );
-    let err = report("services { telnet { address ax25 \"N7LEM\" } }").expect("wrong kind");
-    assert!(
-        err.contains(
-            "line 1: unknown address kind \"ax25\" in services > telnet; a telnet address is tcp"
+        ("services { telnet { port 8010 } }", "line 1: unknown key \"port\" in services > telnet"),
+        (
+            "services { node { address { ax25 \"N7LEM-2\" } } }",
+            "line 1: \"address\" in services > node takes a kind: ax25, netrom or tcp",
         ),
-        "{err}"
-    );
-    let err = report("services { telnet { address tcp \"127.0.0.1\" } }").expect("short");
-    assert!(
-        err.contains("line 1: \"address tcp\" in services > telnet takes 2 values, got 1"),
-        "{err}"
-    );
-    let err = report("services { bbs { address netrom \"HUB\" qualiti=200 } }").expect("property");
-    assert!(
-            err.contains("line 1: unknown property \"qualiti\" on \"address netrom\" in services > bbs (did you mean \"quality\"?)"),
-            "{err}"
-        );
-    let err = report("services { node { address ax25 \"N7LEM-2\" { junk 1 } } }").expect("block");
-    assert!(
-        err.contains("line 1: \"address ax25\" in services > node takes a value, not a block"),
-        "{err}"
-    );
-    let err =
-        report("services { telnet { address tcp \"*\" 1 { tls { certt \"c\" } } } }").expect("tls");
-    assert!(err.contains("unknown key \"certt\" in services > telnet > address > tls"), "{err}");
-    let err = report("tnc { address tcp \"127.0.0.1\" 50052 }").expect("tnc kind");
-    assert!(
-        err.contains("unknown address kind \"tcp\" in tnc; a tnc address is url or unix"),
-        "{err}"
-    );
+        (
+            "services { telnet { address tpc \"127.0.0.1\" 8010 } }",
+            "line 1: unknown address kind \"tpc\" in services > telnet (did you mean \"tcp\"?)",
+        ),
+        (
+            "services { telnet { address ax25 \"N7LEM\" } }",
+            "line 1: unknown address kind \"ax25\" in services > telnet; a telnet address is tcp",
+        ),
+        (
+            "services { telnet { address tcp \"127.0.0.1\" } }",
+            "line 1: \"address tcp\" in services > telnet takes 2 values, got 1",
+        ),
+        (
+            "services { bbs { address netrom \"HUB\" qualiti=200 } }",
+            "line 1: unknown property \"qualiti\" on \"address netrom\" in services > bbs (did you mean \"quality\"?)",
+        ),
+        (
+            "services { node { address ax25 \"N7LEM-2\" { junk 1 } } }",
+            "line 1: \"address ax25\" in services > node takes a value, not a block",
+        ),
+        (
+            "services { telnet { address tcp \"*\" 1 { tls { certt \"c\" } } } }",
+            "line 1: unknown key \"certt\" in services > telnet > address > tls (did you mean \"cert\"?)",
+        ),
+        (
+            "tnc { address tcp \"127.0.0.1\" 50052 }",
+            "line 1: unknown address kind \"tcp\" in tnc; a tnc address is url or unix",
+        ),
+    ];
+    assert_eq!(cases.map(|(kdl, _)| report(kdl)), cases.map(|(_, problem)| refusal(problem)));
 }
 
 #[test]
 fn upnp_is_a_service() {
-    let err = report("upnp { enabled #true }").expect("upnp is a service");
-    assert!(err.contains("unknown key \"upnp\""), "{err}");
+    assert_eq!(
+        report("upnp { enabled #true }"),
+        refusal("line 1: unknown key \"upnp\" at the top level (services belong under `services`)"),
+        "upnp is a service"
+    );
     assert_eq!(report("services { upnp {} }"), None);
-    let err = report("services { upnp { enabled #true } }").expect("presence is enough");
-    assert!(err.contains("unknown key \"enabled\" in services > upnp"), "{err}");
+    assert_eq!(
+        report("services { upnp { enabled #true } }"),
+        refusal("line 1: unknown key \"enabled\" in services > upnp"),
+        "presence is enough"
+    );
 }
 
 #[test]
 fn tls_is_at_the_top_level() {
-    let err = report("station { id \"N7LEM\"; tls { auto_cert #true } }")
-        .expect("tls left the station stanza");
-    assert!(err.contains("unknown key \"tls\" in station"), "{err}");
+    assert_eq!(
+        report("station { id \"N7LEM\"; tls { auto_cert #true } }"),
+        refusal("line 1: unknown key \"tls\" in station"),
+        "tls left the station stanza"
+    );
     assert_eq!(report("tls { auto_cert #true }"), None);
 }
 
 #[test]
 fn srp_is_the_bbs_s_own() {
-    let err = report("station { id \"N7LEM\"; srp_enable_bbs #true }")
-        .expect("srp_enable_bbs left the station stanza");
-    assert!(err.contains("unknown key \"srp_enable_bbs\" in station"), "{err}");
+    assert_eq!(
+        report("station { id \"N7LEM\"; srp_enable_bbs #true }"),
+        refusal("line 1: unknown key \"srp_enable_bbs\" in station"),
+        "srp_enable_bbs left the station stanza"
+    );
     assert_eq!(report("services { bbs { srp #true } }"), None);
 }
 
 #[test]
 fn config_the_binary_sets_itself_is_not_accepted() {
-    for (kdl, key) in [
-        ("services { spawn \"X\" { command \"/bin/x\"; timeout 5 } }", "timeout"),
-        ("station { config_file_path \"/etc/noded.kdl\" }", "config_file_path"),
-        ("station { data_dir \"/var/lib/noded\" }", "data_dir"),
+    for (kdl, problem) in [
+        (
+            "services { spawn \"X\" { command \"/bin/x\"; timeout 5 } }",
+            "line 1: unknown key \"timeout\" in services > spawn",
+        ),
+        (
+            "station { config_file_path \"/etc/noded.kdl\" }",
+            "line 1: unknown key \"config_file_path\" in station",
+        ),
+        ("station { data_dir \"/var/lib/noded\" }", "line 1: unknown key \"data_dir\" in station"),
     ] {
-        let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
-        assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
+        assert_eq!(report(kdl), refusal(problem), "{kdl}");
     }
     assert_eq!(report("station { storage \"/var/lib/noded/db\" }"), None);
 }
@@ -435,8 +460,11 @@ telemetryy {
 
 #[test]
 fn the_protocol_engine_is_configured_as_the_tnc() {
-    let err = report("engine { address \"http://127.0.0.1:9100\" }").expect("engine is not a key");
-    assert!(err.contains("unknown key \"engine\""), "{err}");
+    assert_eq!(
+        report("engine { address \"http://127.0.0.1:9100\" }"),
+        refusal("line 1: unknown key \"engine\" at the top level"),
+        "engine is not a key"
+    );
     assert_eq!(report("tnc { address url \"http://127.0.0.1:9100\" }"), None);
 }
 
@@ -451,39 +479,40 @@ fn a_misspelled_tnc_key_is_reported_with_its_line() {
 
 #[test]
 fn a_value_key_may_not_have_a_block() {
-    let err = report("station { id \"N7LEM\" { surprise 1 } }").expect("block");
-    assert!(err.contains(r#""id" in station takes a value, not a block"#), "got: {err}");
+    assert_eq!(
+        report("station { id \"N7LEM\" { surprise 1 } }"),
+        refusal("line 1: \"id\" in station takes a value, not a block")
+    );
 }
 
 #[test]
 fn a_block_key_must_have_a_block() {
-    let err = report("station\n").expect("missing block");
-    assert!(err.contains(r#""station" at the top level takes a block"#), "got: {err}");
+    assert_eq!(report("station\n"), refusal("line 1: \"station\" at the top level takes a block"));
 }
 
 #[test]
 fn a_section_may_not_be_configured_twice() {
-    let err = report(
-        r#"station {
+    assert_eq!(
+        report(
+            r#"station {
     id "N7LEM"
 }
 station {
     netrom { id "N7LEM-2" }
 }
 "#,
-    )
-    .expect("duplicate");
-    assert!(
-        err.contains(r#"line 4: "station" is already configured at the top level"#),
-        "got: {err}"
+        ),
+        refusal("line 4: \"station\" is already configured at the top level"),
+        "the inner key is not blamed"
     );
-    assert!(!err.contains("netrom_id"), "the inner key is not blamed: {err}");
 }
 
 #[test]
 fn an_empty_block_does_not_hide_the_next_one() {
-    let err = report("isp { }\nisp { enabled #true }\n").expect("duplicate");
-    assert!(err.contains(r#""isp" is already configured"#), "got: {err}");
+    assert_eq!(
+        report("isp { }\nisp { enabled #true }\n"),
+        refusal("line 2: \"isp\" is already configured at the top level")
+    );
 }
 
 #[test]
@@ -506,8 +535,9 @@ fn repeated_blocks_are_allowed_where_the_schema_says_so() {
 
 #[test]
 fn junk_in_a_losing_alternative_is_still_reported() {
-    let err = report(
-        r#"services {
+    assert_eq!(
+        report(
+            r#"services {
     chat {
         welcome "in services"
     }
@@ -516,37 +546,42 @@ chat {
     welcome "at the top level"
 }
 "#,
-    )
-    .expect("a service at the top level");
-    assert!(
-        err.contains(r#"unknown key "chat" at the top level (services belong under `services`)"#),
-        "got: {err}"
+        ),
+        refusal("line 6: unknown key \"chat\" at the top level (services belong under `services`)"),
+        "a service at the top level"
     );
 }
 
 #[test]
 fn a_dash_list_says_what_it_takes() {
-    let err = report("services { bbs { filters { bad_words { call \"N7LEM\" } } } }")
-        .expect("named key in a list");
-    assert!(err.contains(r#"this list takes `- "value"` items"#), "got: {err}");
+    assert_eq!(
+        report("services { bbs { filters { bad_words { call \"N7LEM\" } } } }"),
+        refusal(
+            "line 1: \"call\" in services > bbs > filters > bad_words: this list takes `- \"value\"` items"
+        ),
+        "named key in a list"
+    );
 }
 
 #[test]
 fn a_block_list_says_what_it_takes() {
-    let err = report("services { bbs { lifetime_from { call \"N7LEM\" } } }")
-        .expect("named key in a list");
-    assert!(err.contains("this list takes `- { … }` items"), "got: {err}");
+    assert_eq!(
+        report("services { bbs { lifetime_from { call \"N7LEM\" } } }"),
+        refusal(
+            "line 1: \"call\" in services > bbs > lifetime_from: this list takes `- { … }` items"
+        ),
+        "named key in a list"
+    );
 }
 
 #[test]
 fn junk_inside_a_dash_item_is_reported() {
-    let err =
-        report("services { bbs { lifetime_from { - { cal \"N7LEM\" } } } }").expect("junk in item");
-    assert!(
-        err.contains(
-            r#"unknown key "cal" in services > bbs > lifetime_from (did you mean "call"?)"#
+    assert_eq!(
+        report("services { bbs { lifetime_from { - { cal \"N7LEM\" } } } }"),
+        refusal(
+            "line 1: unknown key \"cal\" in services > bbs > lifetime_from (did you mean \"call\"?)"
         ),
-        "got: {err}"
+        "junk in item"
     );
 }
 
@@ -558,25 +593,32 @@ fn the_aprs_service_is_the_daemon_and_the_icon_sheet() {
         ),
         None
     );
-    let err = report("services { aprs { id \"N7LEM-9\" } }").expect("APRS itself is uaprsd's");
-    assert!(err.contains("unknown key \"id\" in services > aprs"), "{err}");
-    let err = report("station { position 47.6 }").expect("half a position");
     assert_eq!(
-        err.lines().last().unwrap().trim(),
-        "line 1: \"position\" in station takes 2 values, got 1"
+        report("services { aprs { id \"N7LEM-9\" } }"),
+        refusal("line 1: unknown key \"id\" in services > aprs"),
+        "APRS itself is uaprsd's"
+    );
+    assert_eq!(
+        report("station { position 47.6 }"),
+        refusal("line 1: \"position\" in station takes 2 values, got 1"),
+        "half a position"
     );
 }
 
 #[test]
 fn a_misplaced_service_says_where_services_go() {
-    let err = report("bbs { telnet { port 8010 } }").expect("service inside the bbs");
-    assert!(err.contains("services belong under `services`"), "got: {err}");
+    assert_eq!(
+        report("bbs { telnet { port 8010 } }"),
+        refusal("line 1: unknown key \"bbs\" at the top level (services belong under `services`)"),
+        "service inside the bbs"
+    );
 }
 
 #[test]
 fn tls_inside_a_binding_is_audited() {
-    let err = report(
-        r#"services {
+    assert_eq!(
+        report(
+            r#"services {
     telnet {
         address tcp "127.0.0.1" 9000 {
             tls {
@@ -586,17 +628,19 @@ fn tls_inside_a_binding_is_audited() {
     }
 }
 "#,
-    )
-    .expect("junk in tls");
-    assert!(
-        err.contains(r#"unknown key "certt" in services > telnet > address > tls"#),
-        "got: {err}"
+        ),
+        refusal(
+            "line 5: unknown key \"certt\" in services > telnet > address > tls (did you mean \"cert\"?)"
+        ),
+        "junk in tls"
     );
 }
 
 #[test]
 fn a_quoted_key_reads_as_its_bare_spelling() {
-    let err = report("\"station\" { callsig \"N7LEM\" }").expect("unknown inner key");
-    assert!(err.contains(r#"unknown key "callsig" in station"#), "got: {err}");
-    assert!(!err.contains(r#""\"station\"""#), "no doubled quotes: {err}");
+    assert_eq!(
+        report("\"station\" { callsig \"N7LEM\" }"),
+        refusal("line 1: unknown key \"callsig\" in station"),
+        "no doubled quotes"
+    );
 }

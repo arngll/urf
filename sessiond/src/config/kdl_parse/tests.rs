@@ -566,7 +566,10 @@ services {
     assert!(!relay.fallback_to_relay);
 
     let err = parse("relay { address tcp \"*\" 8772 }").unwrap_err().to_string();
-    assert!(err.contains(r#"unknown key "relay""#), "{err}");
+    assert_eq!(
+        err,
+        "configuration does not match the schema:\n  line 1: unknown key \"relay\" at the top level (services belong under `services`)"
+    );
 }
 
 #[test]
@@ -1042,7 +1045,10 @@ services {
 "#,
     )
     .expect_err("an unparseable callsign is an error");
-    assert!(err.to_string().contains("address ax25"), "got: {err}");
+    assert_eq!(
+        err.to_string(),
+        "invalid value for address ax25: 'not a callsign' (callsign base too long (max 6 characters): not a callsign)"
+    );
 }
 
 /// How a partner is reached sits beside its callsign, and a
@@ -1209,7 +1215,7 @@ services {
 "#,
     )
     .expect_err("an alias with no quality is an error");
-    assert!(err.to_string().contains("quality=N"), "got: {err}");
+    assert_eq!(err.to_string(), "invalid value for address netrom: 'WX' (needs quality=N (1-255))");
 }
 
 #[test]
@@ -1497,7 +1503,10 @@ fn an_ax25_address_may_answer_on_some_ports_only() {
 fn a_legacy_application_block_is_no_longer_a_service() {
     let err = parse("services { application \"WX\" { command \"/usr/local/bin/wx\" } }")
         .expect_err("application blocks are gone");
-    assert!(err.to_string().contains(r#"unknown key "application" in services"#), "got: {err}");
+    assert_eq!(
+        err.to_string(),
+        "configuration does not match the schema:\n  line 1: unknown key \"application\" in services"
+    );
 }
 
 #[test]

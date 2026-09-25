@@ -290,10 +290,10 @@ mod tests {
             parse(&["--add-sysop"]),
             Err("missing argument for option '--add-sysop'".into())
         );
-        assert!(
-            parse(&["--add-sysop", "1234567890"])
-                .unwrap_err()
-                .starts_with("1234567890 is no callsign: ")
+        assert_eq!(
+            parse(&["--add-sysop", "1234567890"]),
+            Err("1234567890 is no callsign: callsign base too long (max 6 characters): 1234567890"
+                .into())
         );
         assert_eq!(parse(&["--verbose"]), Err("invalid option '--verbose'".into()));
         assert_eq!(parse(&["a.kdl", "b.kdl"]), Err("unexpected argument \"b.kdl\"".into()));
