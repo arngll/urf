@@ -1465,8 +1465,7 @@ fn wanted(
             None => true,
             Some(told) => {
                 let told = told.ticks();
-                time.ticks() < told
-                    && told - time.ticks() >= 3
+                told.saturating_sub(time.ticks()) >= 3
                     && u32::from(time.ticks()) * 100
                         <= u32::from(told) * u32::from(inp3.positive_percent)
             }

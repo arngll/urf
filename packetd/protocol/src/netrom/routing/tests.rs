@@ -107,6 +107,13 @@ fn quality_zero_is_a_withdrawal_and_arithmetic_rounds() {
     assert_eq!(q(2).derated(), q(1));
 }
 
+/// A quality shows as its number.
+#[test]
+fn a_quality_shows_as_its_number() {
+    assert_eq!(q(200).to_string(), "200");
+    assert_eq!(Quality::MAX.to_string(), "255");
+}
+
 #[test]
 fn an_alias_is_six_uppercase_bytes_and_shows_trimmed() {
     assert_eq!(alias("melb").bytes(), *b"MELB  ");
@@ -349,6 +356,40 @@ fn a_route_below_the_minimum_quality_is_not_taken() {
         &nodes(vec![entry("W1AW", "W1AW", 40)]),
     );
     assert!(t.find("W1AW").is_none());
+}
+
+/// A route at exactly the minimum quality is taken.
+#[test]
+fn a_route_at_exactly_the_minimum_quality_is_taken() {
+    let mut t = table();
+    let from = via("VK2RZA", 1);
+    // (255 * 10 + 128) / 256 = 10, the minimum.
+    t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 10)]));
+    assert_eq!(qualities(&t, "W1AW"), vec![(from, 10)]);
+}
+
+/// A route only as good as the worst of three does not replace it.
+#[test]
+fn a_route_only_as_good_as_the_worst_does_not_replace_it() {
+    let mut t = table();
+    for (i, quality) in [100u8, 150, 200].into_iter().enumerate() {
+        let from = via(&format!("N{i}X"), 1);
+        t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", quality)]));
+    }
+    // (255 * 100 + 128) / 256 = 100, the same as N0X's.
+    t.heard_nodes(
+        via("N3X", 1),
+        PORT,
+        &nodes(vec![entry("W1AW", "W1AW", 100)]),
+    );
+    assert_eq!(
+        qualities(&t, "W1AW"),
+        vec![
+            (via("N2X", 1), 199),
+            (via("N1X", 1), 149),
+            (via("N0X", 1), 100)
+        ]
+    );
 }
 
 #[test]
@@ -1479,6 +1520,160 @@ fn routes_move_by_the_transport_change_applied_and_never_to_zero() {
     t.interlink(a, peer(0), PORT);
     assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 100)]);
     assert_eq!(inp3(&t, "W2AW"), vec![(a, 1, 1)]);
+}
+
+/// An INP3 route only as fast as the slowest of three does not
+/// replace it.
+#[test]
+fn an_inp3_route_only_as_fast_as_the_slowest_does_not_replace_it() {
+    let mut t = table();
+    for (i, time) in [(0u8, 300u16), (1, 100), (2, 200), (3, 300)] {
+        let from = via(&format!("N{i}X"), 1);
+        t.interlink(from, peer(10), PORT);
+        t.heard_rif(from, &rif(vec![rip("W1AW", 1, time)]));
+    }
+    assert_eq!(
+        inp3(&t, "W1AW"),
+        vec![
+            (via("N1X", 1), 1, 110),
+            (via("N2X", 1), 1, 210),
+            (via("N0X", 1), 1, 310)
+        ]
+    );
+}
+
+/// A RIP at exactly our hop and time limits is taken.
+#[test]
+fn a_rip_at_the_limits_is_taken() {
+    let mut t = table();
+    let from = via("VK2RZA", 1);
+    t.interlink(from, peer(20), PORT);
+    t.heard_rif(from, &rif(vec![rip("EDGE", 4, 100), rip("LAST", 1, 8_980)]));
+    assert_eq!(inp3(&t, "EDGE"), vec![(from, 4, 120)]);
+    assert_eq!(inp3(&t, "LAST"), vec![(from, 1, 9_000)]);
+}
+
+/// Losing an interlink says whether it took a best route with it.
+#[test]
+fn interlink_lost_says_whether_a_best_route_was_lost() {
+    let mut t = table();
+    let a = via("N0X", 1);
+    let b = via("N1X", 1);
+    t.interlink(a, peer(10), PORT);
+    t.interlink(b, peer(10), PORT);
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+    t.heard_rif(b, &rif(vec![rip("W1AW", 1, 105)]));
+    assert!(!t.interlink_lost(b));
+    assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 110)]);
+    assert!(t.interlink_lost(a));
+    assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 60_000)]);
+}
+
+/// The options learned with a node go with it when everything or
+/// what is new is told; otherwise only its alias does.
+#[test]
+fn the_options_learned_with_a_node_go_with_it_only_when_everything_or_what_is_new_is_told() {
+    let mut t = table();
+    let a = via("N0X", 1);
+    let b = via("N1X", 1);
+    t.interlink(a, peer(10), PORT);
+    t.interlink(b, peer(10), PORT);
+    let ip = RipOption::Ip {
+        address: [44, 131, 2, 1],
+        mask: 24,
+    };
+    t.heard_rif(
+        a,
+        &rif(vec![Rip {
+            options: vec![RipOption::Alias(alias("HIRAM")), ip.clone()],
+            ..rip("W1AW", 1, 100)
+        }]),
+    );
+    let options = |rifs: Vec<Rif>| -> Vec<(station::Id, Vec<RipOption>)> {
+        rifs.into_iter()
+            .flat_map(|r| r.rips)
+            .map(|r| (r.node, r.options))
+            .collect()
+    };
+    assert_eq!(
+        options(t.rifs_for(b, Telling::New, 236)),
+        vec![(
+            id("W1AW"),
+            vec![RipOption::Alias(alias("HIRAM")), ip.clone()]
+        )]
+    );
+    t.forget_new();
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 190)]));
+    assert_eq!(t.find("W1AW").unwrap().alias, alias("HIRAM"));
+    assert_eq!(
+        options(t.rifs_for(b, Telling::Negative { always: false }, 236)),
+        vec![(id("W1AW"), vec![RipOption::Alias(alias("HIRAM"))])]
+    );
+    assert_eq!(
+        options(t.rifs_for(b, Telling::Everything, 236)),
+        vec![
+            (id("NJ7P"), vec![RipOption::Alias(alias("NJ7P"))]),
+            (id("W1AW"), vec![RipOption::Alias(alias("HIRAM")), ip])
+        ]
+    );
+}
+
+/// A route that got worse is told only when it changed at all, and,
+/// unless every change is told, by three ticks and 120 percent.
+#[test]
+fn worse_is_told_only_past_three_ticks_and_unchanged_is_never_told() {
+    let mut t = table();
+    let a = via("N0X", 1);
+    let b = via("N1X", 1);
+    t.interlink(a, peer(1), PORT);
+    t.interlink(b, peer(1), PORT);
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 4)]));
+    assert_eq!(
+        told(&t.rifs_for(b, Telling::New, 236)),
+        vec![(id("W1AW"), 2, 5)]
+    );
+    t.forget_new();
+    assert_eq!(
+        told(&t.rifs_for(b, Telling::Negative { always: true }, 236)),
+        vec![]
+    );
+    // 6 is 120 percent of 5, but only a tick worse.
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 5)]));
+    assert_eq!(
+        told(&t.rifs_for(b, Telling::Negative { always: false }, 236)),
+        vec![]
+    );
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 7)]));
+    assert_eq!(
+        told(&t.rifs_for(b, Telling::Negative { always: false }, 236)),
+        vec![(id("W1AW"), 2, 8)]
+    );
+}
+
+/// A route that got better is told only by three ticks and 80
+/// percent.
+#[test]
+fn better_is_told_only_past_three_ticks_and_eighty_percent() {
+    let mut t = table();
+    let a = via("N0X", 1);
+    let b = via("N1X", 1);
+    t.interlink(a, peer(1), PORT);
+    t.interlink(b, peer(1), PORT);
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 209), rip("W2AW", 1, 9)]));
+    assert_eq!(
+        told(&t.rifs_for(b, Telling::New, 236)),
+        vec![(id("W1AW"), 2, 210), (id("W2AW"), 2, 10)]
+    );
+    t.forget_new();
+    // W1AW: 200 is ten ticks better but over 80 percent of 210.
+    // W2AW: 8 is 80 percent of 10 but only two ticks better.
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 199), rip("W2AW", 1, 7)]));
+    assert_eq!(told(&t.rifs_for(b, Telling::Positive, 236)), vec![]);
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 109), rip("W2AW", 1, 6)]));
+    assert_eq!(
+        told(&t.rifs_for(b, Telling::Positive, 236)),
+        vec![(id("W1AW"), 2, 110), (id("W2AW"), 2, 7)]
+    );
 }
 
 #[test]
