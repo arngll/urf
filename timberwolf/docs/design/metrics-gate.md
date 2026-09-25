@@ -57,4 +57,6 @@ were emitted. A fixture test specifies these failure combinations.
 and lists every test rather than those that finished before the first
 failure. tools/test-test.sh runs tools/test.sh on a fixture crate with one
 passing and two failing tests, one thread at a time, and requires passed 1
-and failed 2; tools/verify-build.sh runs it and blocks when it does not hold.
+and failed 2. With a filter that matches nothing and with a config nextest
+rejects, no test runs, and it requires a blocked report.
+tools/verify-build.sh runs it and blocks when it does not hold.

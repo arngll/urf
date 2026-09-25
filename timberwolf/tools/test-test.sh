@@ -1,8 +1,11 @@
 #!/bin/sh
 # test-test.sh — specification for tools/test.sh: a red run reports
-# every test, not only those that finished before the first failure.
+# every test, not only those that finished before the first failure,
+# and a run in which no test ran blocks.
 # It runs this repo's test.sh and .config/nextest.toml on a fixture
-# crate with one passing and two failing tests, one thread at a time.
+# crate with one passing and two failing tests, one thread at a time;
+# then with a filter that matches nothing, and with a nextest config
+# nextest rejects.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
@@ -35,21 +38,34 @@ fn c_fails() {
     panic!("c");
 }
 EOF
+printf '[profile.default]\nfail-fast = "sometimes"\n' >"$fixture/bad.toml"
 git -C "$fixture" init -q
 
-got=$(cd "$fixture" && CARGO_TARGET_DIR="$fixture/target" \
-  tools/test.sh --workspace --test-threads 1 2>/dev/null)
-status=$?
+run() {
+  got=$(cd "$fixture" && CARGO_TARGET_DIR="$fixture/target" \
+    tools/test.sh "$@" 2>/dev/null)
+  jq -nc --argjson status "$?" --arg got "$got" \
+    '{status: $status, report: ($got | fromjson? // {error: $got})}'
+}
+red=$(run --workspace --test-threads 1)
+none=$(run --workspace -E 'test(=no_such_test)')
+rejected=$(run --workspace --config-file bad.toml)
 
-report=$(jq -nc --argjson status "$status" --arg got "$got" '
-  ($got | fromjson? // {error: $got}) as $report
-  | [
+report=$(jq -nc --argjson red "$red" --argjson none "$none" \
+  --argjson rejected "$rejected" '
+  def counts: {status, blocked: .report.blocked,
+               passed: .report.tests.passed, failed: .report.tests.failed};
+  [
     {name: "a red run counts every test and lists every failure",
-     got: {status: $status, blocked: $report.blocked,
-           passed: $report.tests.passed, failed: $report.tests.failed,
-           failures: [$report.tests.failures[]?.name]},
+     got: ($red | counts + {failures: [.report.tests.failures[]?.name]}),
      want: {status: 2, blocked: true, passed: 1, failed: 2,
-            failures: ["fixture::fixture$b_fails", "fixture::fixture$c_fails"]}}
+            failures: ["fixture::fixture$b_fails", "fixture::fixture$c_fails"]}},
+    {name: "a filter that matches nothing blocks",
+     got: ($none | counts),
+     want: {status: 2, blocked: true, passed: 0, failed: 0}},
+    {name: "a nextest config nextest rejects blocks",
+     got: ($rejected | counts),
+     want: {status: 2, blocked: true, passed: 0, failed: 0}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,
