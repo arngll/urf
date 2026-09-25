@@ -103,7 +103,7 @@ impl OqpskDemodBuilder {
             costas: CostasLoop::new(Constellation::Qpsk, self.costas_bw),
             ted: GardnerTed::new(sps, self.ted_bw),
             q_offset: self.q_offset,
-            _sps: sps,
+            samples_per_symbol: sps,
             symbol_buf: Vec::new(),
         }
     }
@@ -128,7 +128,7 @@ pub struct OqpskDemod {
     /// Used when O-QPSK timing split is implemented.
     pub q_offset: f32,
     /// Samples per symbol (for reference).
-    _sps: f32,
+    samples_per_symbol: f32,
     /// Reusable output buffer.
     symbol_buf: Vec<SoftSymbol>,
 }
@@ -165,12 +165,13 @@ impl OqpskDemod {
             let filtered = iq(self.rrc_i.process(sample.re), self.rrc_q.process(sample.im));
 
             // Carrier/phase recovery.
-            let corrected = self.costas.process(filtered);
+            let corrected = self.costas.correct(filtered);
 
             // Symbol timing recovery.
             // TODO: for O-QPSK, sample I and Q at different instants
             // (offset by q_offset * sps samples). For now, treat as QPSK.
             if let Some(symbol_sample) = self.ted.push(corrected) {
+                self.costas.track(symbol_sample, self.samples_per_symbol);
                 let soft = demap(Constellation::Qpsk, symbol_sample);
                 self.symbol_buf.push(soft);
             }

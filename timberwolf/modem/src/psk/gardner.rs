@@ -19,8 +19,7 @@ use crate::iq::Iq;
 pub struct GardnerTed {
     /// Samples per symbol (fractional).
     sps: f32,
-    /// Current phase (fractional sample offset, 0.0 to sps).
-    phase: f32,
+    period_correction: f32,
     /// PI loop filter: proportional gain.
     kp: f32,
     /// PI loop filter: integral gain.
@@ -46,12 +45,12 @@ impl GardnerTed {
     pub fn new(samples_per_symbol: f32, loop_bw: f32) -> Self {
         let damping = std::f32::consts::FRAC_1_SQRT_2;
         let denom = 1.0 + 2.0 * damping * loop_bw + loop_bw * loop_bw;
-        let kp = 4.0 * damping * loop_bw / denom;
-        let ki = 4.0 * loop_bw * loop_bw / denom;
+        let kp = samples_per_symbol * 4.0 * damping * loop_bw / denom;
+        let ki = samples_per_symbol * 4.0 * loop_bw * loop_bw / denom;
 
         Self {
             sps: samples_per_symbol,
-            phase: 0.0,
+            period_correction: 0.0,
             kp,
             ki,
             integrator: 0.0,
@@ -66,38 +65,37 @@ impl GardnerTed {
     /// Push one input sample.  Returns `Some(symbol)` at decision instants.
     pub fn push(&mut self, sample: Iq) -> Option<Iq> {
         self.counter += 1.0;
-        let half_sps = self.sps / 2.0;
+        let period = self.sps + self.period_correction;
+        let half_sps = period / 2.0;
 
         let mut result = None;
 
         // Check if we've crossed the midpoint.
-        if !self.have_midpoint && self.counter >= half_sps + self.phase {
+        if !self.have_midpoint && self.counter >= half_sps {
             // Linear interpolation at the midpoint.
-            let frac = (half_sps + self.phase) - (self.counter - 1.0);
+            let frac = half_sps - (self.counter - 1.0);
             self.midpoint = lerp_iq(self.prev_sample, sample, frac);
             self.have_midpoint = true;
         }
 
         // Check if we've crossed the symbol boundary.
-        if self.counter >= self.sps + self.phase {
+        if self.counter >= period {
             // Linear interpolation at the decision instant.
-            let frac = (self.sps + self.phase) - (self.counter - 1.0);
+            let frac = period - (self.counter - 1.0);
             let symbol = lerp_iq(self.prev_sample, sample, frac);
 
             // Gardner timing error.
             if self.have_midpoint {
                 let error = gardner_error(self.prev_symbol, symbol, self.midpoint);
                 // PI loop filter.
-                self.integrator += self.ki * error;
+                self.integrator -= self.ki * error;
                 self.integrator = self.integrator.clamp(-self.sps / 4.0, self.sps / 4.0);
-                self.phase += self.kp * error + self.integrator;
-                // Clamp phase adjustment to prevent instability.
-                self.phase = self.phase.clamp(-self.sps / 4.0, self.sps / 4.0);
+                self.period_correction = -self.kp * error + self.integrator;
             }
 
             self.prev_symbol = symbol;
             self.have_midpoint = false;
-            self.counter -= self.sps;
+            self.counter -= period;
             result = Some(symbol);
         }
 

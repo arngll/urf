@@ -56,21 +56,22 @@ impl CostasLoop {
     ///
     /// Returns the phase-corrected sample (carrier removed).
     pub fn process(&mut self, sample: Iq) -> Iq {
-        // Remove estimated carrier phase.
-        let corrected = sample * Iq::from_polar(1.0, -self.phase);
-
-        // Estimate phase error from the constellation decision.
-        let error = self.phase_error(corrected);
-
-        // PI loop filter.
-        self.integrator += self.ki * error;
-        self.freq = self.integrator + self.kp * error;
-        self.phase += self.freq;
-
-        // Wrap phase to [-π, π].
-        self.phase = wrap_phase(self.phase);
-
+        let corrected = self.correct(sample);
+        self.track(corrected, 1.0);
         corrected
+    }
+
+    pub(super) fn correct(&mut self, sample: Iq) -> Iq {
+        let corrected = sample * Iq::from_polar(1.0, -self.phase);
+        self.phase = wrap_phase(self.phase + self.freq);
+        corrected
+    }
+
+    pub(super) fn track(&mut self, symbol: Iq, samples_per_symbol: f32) {
+        let error = self.phase_error(symbol);
+        self.integrator += self.ki * error / samples_per_symbol;
+        self.freq = self.integrator;
+        self.phase = wrap_phase(self.phase + self.kp * error);
     }
 
     /// Estimate phase error from a corrected sample.

@@ -46,13 +46,11 @@ fn receive(samples: &[Iq], chunk: usize) -> Vec<Vec<u8>> {
 }
 
 #[test]
-#[ignore]
 fn clean_qpsk_recovers_the_exact_frame() {
     assert_eq!(receive(&signal(0.0, 0.0, 0), 1024), vec![FRAME.to_vec()]);
 }
 
 #[test]
-#[ignore]
 fn qpsk_recovers_phase_and_frequency_offset() {
     for frequency in [-0.0002, 0.0, 0.0002] {
         assert_eq!(
@@ -64,7 +62,6 @@ fn qpsk_recovers_phase_and_frequency_offset() {
 }
 
 #[test]
-#[ignore]
 fn qpsk_recovers_all_sample_phases() {
     for delay in 0..30 {
         assert_eq!(
@@ -76,7 +73,6 @@ fn qpsk_recovers_all_sample_phases() {
 }
 
 #[test]
-#[ignore]
 fn qpsk_recovery_survives_single_sample_chunks() {
     assert_eq!(receive(&signal(0.3, 0.0002, 11), 1), vec![FRAME.to_vec()]);
 }

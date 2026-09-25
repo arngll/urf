@@ -134,22 +134,44 @@ For QPSK, the phase error estimator is:
 e = Im(received * conj(decided))
 ```
 
+The oscillator advances at the input sample rate. Constellation decisions
+update its phase and frequency only when timing recovery emits a symbol.
+Pulse-shape transitions between symbols are not constellation points. The
+frequency correction divides the symbol-rate integral update by samples
+per symbol, so the oscillator frequency remains in radians per sample.
+
 The Costas loop has a 4-fold phase ambiguity for QPSK (any 90° rotation
 of the constellation is valid). This is resolved by a known preamble
 or by differential encoding.
 
 ### Symbol timing recovery
 
-Same DPLL structure as AFSK/G3RUH, but operating on the complex
-magnitude envelope. The Gardner TED works well for PSK:
+The Gardner detector uses successive complex symbol samples and their
+interpolated midpoint:
 
 ```
 e = Re((y[n] - y[n-1]) * conj(y_mid))
 ```
 
-where `y_mid` is the sample at the midpoint between symbols. This is
-the same Gardner detector we attempted for G3RUH, but now operating
-on complex samples.
+where `y_mid` is the sample at the midpoint between symbols. The timing
+controller schedules a variable interval between decisions and interpolates
+both the midpoint and the decision sample. Its PI gains are converted from
+symbol units to samples by multiplying by samples per symbol. The
+integrator estimates the symbol-period correction; the proportional term
+corrects the next interval, rather than accumulating another phase integral.
+
+For this error convention, positive error shortens the next interval. For
+example, a late sample on a transition from +1 to -1 gives a negative
+midpoint and a negative current-minus-previous value: their product is
+positive, so the next decision must move earlier. The period integrator
+is bounded to a quarter of the nominal period in either direction; initial
+phase acquisition is not clipped to a quarter-symbol window.
+
+The exact-frame regressions exercise clean QPSK, a 0.3-radian phase offset
+with frequency offsets of -0.0002, 0 and +0.0002 radians per sample, all
+30 initial sample phases at 1600 symbols/s and 48000 samples/s, and
+single-sample input chunks. Both recovery loops remain enabled. Each
+case must recover the literal AX.25 frame through the HDLC FCS check.
 
 ### Viterbi decoder (optional FEC)
 
