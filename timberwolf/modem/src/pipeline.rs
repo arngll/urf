@@ -40,6 +40,89 @@ pub struct PathSpec {
     pub timing: TimingSpec,
 }
 
+/// Build the standard AFSK diversity path specs for a given sample rate.
+///
+/// Six paths across two conditioning groups (flat, de-emphasized),
+/// three correlator widths, and varying phase corrections.  This is
+/// the set that produced 983/~1000 on WA8LMF Track 1.
+pub fn afsk_diversity_specs(sample_rate: f32) -> Vec<PathSpec> {
+    let window_default = (sample_rate / 1200.0) as usize;
+    let window_wide = ((sample_rate / 1200.0) * 1.5) as usize;
+    let window_long = ((sample_rate / 1200.0) * 1.25) as usize;
+
+    let flat = CondSpec {
+        dc_block: false,
+        agc: false,
+        pre_emphasis: false,
+    };
+    let deemph = CondSpec {
+        dc_block: false,
+        agc: false,
+        pre_emphasis: true,
+    };
+
+    vec![
+        // Flat conditioning, default correlator, two timing corrections.
+        PathSpec {
+            cond: flat.clone(),
+            corr: CorrSpec {
+                window_len: window_default,
+            },
+            timing: TimingSpec {
+                phase_correction: 0.07,
+            },
+        },
+        PathSpec {
+            cond: flat.clone(),
+            corr: CorrSpec {
+                window_len: window_default,
+            },
+            timing: TimingSpec {
+                phase_correction: 0.10,
+            },
+        },
+        // Flat, wide correlator.
+        PathSpec {
+            cond: flat.clone(),
+            corr: CorrSpec {
+                window_len: window_wide,
+            },
+            timing: TimingSpec {
+                phase_correction: 0.07,
+            },
+        },
+        // Flat, long correlator.
+        PathSpec {
+            cond: flat.clone(),
+            corr: CorrSpec {
+                window_len: window_long,
+            },
+            timing: TimingSpec {
+                phase_correction: 0.05,
+            },
+        },
+        // De-emphasized conditioning group.
+        PathSpec {
+            cond: deemph.clone(),
+            corr: CorrSpec {
+                window_len: window_default,
+            },
+            timing: TimingSpec {
+                phase_correction: 0.07,
+            },
+        },
+        PathSpec {
+            cond: deemph.clone(),
+            corr: CorrSpec {
+                window_len: window_long,
+            },
+            timing: TimingSpec {
+                phase_correction: 0.07,
+            },
+        },
+    ]
+}
+
 /// Compiled pipeline.
 pub struct Pipeline {
     groups: Vec<CondGroup>,

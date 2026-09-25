@@ -32,13 +32,11 @@ fn compare(input: Value, status: i32, violations: Value) {
 }
 
 #[test]
-#[ignore]
 fn unchanged_counts_pass() {
     compare(input(), 0, json!([]));
 }
 
 #[test]
-#[ignore]
 fn duplicate_frames_do_not_hide_a_count_drop() {
     let mut data = input();
     data["current"]["track"]["frames"]["single"] = json!(["01", "01"]);
@@ -46,7 +44,6 @@ fn duplicate_frames_do_not_hide_a_count_drop() {
 }
 
 #[test]
-#[ignore]
 fn unknown_frame_blocks_even_when_count_is_unchanged() {
     let mut data = input();
     data["current"]["track"]["frames"]["single"] = json!(["01", "ff"]);
@@ -54,7 +51,6 @@ fn unknown_frame_blocks_even_when_count_is_unchanged() {
 }
 
 #[test]
-#[ignore]
 fn additional_reference_frame_is_allowed() {
     let mut data = input();
     data["current"]["track"]["frames"]["single"] = json!(["01", "02", "03"]);
@@ -62,7 +58,6 @@ fn additional_reference_frame_is_allowed() {
 }
 
 #[test]
-#[ignore]
 fn missing_configuration_blocks() {
     let mut data = input();
     data["current"]["track"]["frames"]
@@ -73,7 +68,6 @@ fn missing_configuration_blocks() {
 }
 
 #[test]
-#[ignore]
 fn missing_track_blocks() {
     let mut data = input();
     data["current"] = json!({});
@@ -81,7 +75,6 @@ fn missing_track_blocks() {
 }
 
 #[test]
-#[ignore]
 fn changed_audio_blocks() {
     let mut data = input();
     data["current"]["track"]["sha256"] = json!("changed");
@@ -89,7 +82,6 @@ fn changed_audio_blocks() {
 }
 
 #[test]
-#[ignore]
 fn reference_for_different_audio_blocks() {
     let mut data = input();
     data["reference"]["track"]["sha256"] = json!("changed");
@@ -97,7 +89,6 @@ fn reference_for_different_audio_blocks() {
 }
 
 #[test]
-#[ignore]
 fn malformed_input_blocks() {
     compare(json!({}), 2, json!(["invalid decode report"]));
 }
