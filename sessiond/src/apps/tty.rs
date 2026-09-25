@@ -36,7 +36,7 @@ const FEED_CHANNEL_CAP: usize = 64;
 // ── Public types ─────────────────────────────────────────────────
 
 /// Result of a TTY read operation.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Read {
     /// Complete line extracted in cooked mode (without terminator).
     Line(Bytes),

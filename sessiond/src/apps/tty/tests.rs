@@ -48,12 +48,7 @@ async fn cooked_simple_line() {
     );
 
     feed_tx.send(Bytes::from_static(b"hello\r")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"hello"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"hello"))));
 
     // Character echo: "hello" + CRLF (configured line ending).
     assert_eq!(all_writes(&writes), b"hello\r\n");
@@ -66,12 +61,7 @@ async fn cooked_backspace() {
         spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
     feed_tx.send(Bytes::from_static(b"hellp\x08o\r")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"hello"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"hello"))));
 }
 
 #[tokio::test]
@@ -81,12 +71,7 @@ async fn cooked_ctrl_u() {
         spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
     feed_tx.send(Bytes::from_static(b"junk\x15nodes\r")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"nodes"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"nodes"))));
 }
 
 #[tokio::test]
@@ -98,12 +83,7 @@ async fn cooked_multi_chunk_line() {
     // Line split across two chunks (e.g., two radio packets).
     feed_tx.send(Bytes::from_static(b"hel")).await.unwrap();
     feed_tx.send(Bytes::from_static(b"lo\r")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"hello"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"hello"))));
 }
 
 #[tokio::test]
@@ -113,12 +93,7 @@ async fn raw_read() {
         spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Raw }, net);
 
     feed_tx.send(Bytes::from_static(b"\x01\x02\x03")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-
-    match result {
-        Read::Raw(bytes) => assert_eq!(&bytes[..], b"\x01\x02\x03"),
-        Read::Line(_) => panic!("expected Raw"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Raw(Bytes::from_static(b"\x01\x02\x03"))));
 }
 
 #[tokio::test]
@@ -129,18 +104,10 @@ async fn raw_read_max_size() {
 
     feed_tx.send(Bytes::from_static(b"abcdefgh")).await.unwrap();
     // Read only 3 bytes.
-    let result = reader.read(3).await.unwrap();
-    match result {
-        Read::Raw(bytes) => assert_eq!(&bytes[..], b"abc"),
-        Read::Line(_) => panic!("expected Raw"),
-    }
+    assert_eq!(reader.read(3).await, Ok(Read::Raw(Bytes::from_static(b"abc"))));
 
     // The remaining 5 bytes are in raw_pending.
-    let result = reader.read(10).await.unwrap();
-    match result {
-        Read::Raw(bytes) => assert_eq!(&bytes[..], b"defgh"),
-        Read::Line(_) => panic!("expected Raw"),
-    }
+    assert_eq!(reader.read(10).await, Ok(Read::Raw(Bytes::from_static(b"defgh"))));
 }
 
 #[tokio::test]
@@ -152,12 +119,7 @@ async fn line_echo_mode() {
     );
 
     feed_tx.send(Bytes::from_static(b"nodes\r")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"nodes"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"nodes"))));
 
     // Line echo: "nodes" + CR (transport convention).
     assert_eq!(all_writes(&writes), b"nodes\r");
@@ -170,12 +132,7 @@ async fn no_echo_mode() {
         spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
     feed_tx.send(Bytes::from_static(b"secret\r")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"secret"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"secret"))));
 
     // No echo.
     let w = writes.lock().unwrap();
@@ -204,11 +161,7 @@ async fn cooked_to_raw_drains_line_buf() {
 
     // In raw mode, data comes from channel directly.
     feed_tx.send(Bytes::from_static(b"partial")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-    match result {
-        Read::Raw(bytes) => assert_eq!(&bytes[..], b"partial"),
-        Read::Line(_) => panic!("expected Raw"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Raw(Bytes::from_static(b"partial"))));
 }
 
 #[tokio::test]
@@ -218,12 +171,7 @@ async fn nul_and_lf_stripped() {
         spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
     feed_tx.send(Bytes::from_static(b"a\x00b\nc\r")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"abc"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"abc"))));
 }
 
 #[tokio::test]
@@ -234,9 +182,7 @@ async fn line_too_long() {
 
     // Send 24 bytes, read with max_size 10.
     feed_tx.send(Bytes::from_static(b"this line is way too long")).await.unwrap();
-    let result = reader.read(10).await;
-
-    assert!(matches!(result, Err(Error::LineTooLong)));
+    assert_eq!(reader.read(10).await, Err(Error::LineTooLong));
 }
 
 #[tokio::test]
@@ -248,12 +194,7 @@ async fn escape_sequences_pass_through() {
     // Escape sequences (arrow keys) are just bytes — they
     // pass through and accumulate.  ^U clears them all.
     feed_tx.send(Bytes::from_static(b"info\x1b[A\x15nodes\r")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"nodes"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"nodes"))));
 }
 
 #[tokio::test]
@@ -274,11 +215,7 @@ async fn inline_write_during_read() {
     // Now complete the read by feeding data.
     feed_tx.send(Bytes::from_static(b"hello\r")).await.unwrap();
 
-    let result = read_handle.await.unwrap().unwrap();
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"hello"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(read_handle.await.unwrap(), Ok(Read::Line(Bytes::from_static(b"hello"))));
 
     // The prompt was written to the network.
     let w = all_writes(&writes);
@@ -303,11 +240,7 @@ async fn inline_write_during_raw_read() {
     // Complete the read.
     feed_tx.send(Bytes::from_static(b"\x01\x02")).await.unwrap();
 
-    let result = read_handle.await.unwrap().unwrap();
-    match result {
-        Read::Raw(bytes) => assert_eq!(&bytes[..], b"\x01\x02"),
-        Read::Line(_) => panic!("expected Raw"),
-    }
+    assert_eq!(read_handle.await.unwrap(), Ok(Read::Raw(Bytes::from_static(b"\x01\x02"))));
 
     // The inline write reached the network.
     let w = all_writes(&writes);
@@ -340,11 +273,7 @@ async fn cr_echo_uses_configured_line_ending() {
     );
 
     feed_tx.send(Bytes::from_static(b"ok\r")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"ok"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"ok"))));
 
     // CR echo should be bare CR (radio convention), not CRLF.
     assert_eq!(all_writes(&writes), b"ok\r");
@@ -367,11 +296,7 @@ async fn raw_overflow_separate_from_line_buf() {
 
     // Send 8 bytes, read only 3 — rest goes to raw_pending.
     feed_tx.send(Bytes::from_static(b"abcdefgh")).await.unwrap();
-    let result = reader.read(3).await.unwrap();
-    match result {
-        Read::Raw(bytes) => assert_eq!(&bytes[..], b"abc"),
-        Read::Line(_) => panic!("expected Raw"),
-    }
+    assert_eq!(reader.read(3).await, Ok(Read::Raw(Bytes::from_static(b"abc"))));
 
     // Switch to cooked. The 5 raw_pending bytes should be
     // drained as raw before the mode takes effect for reads.
@@ -382,22 +307,14 @@ async fn raw_overflow_separate_from_line_buf() {
     // leftover raw_pending is stale.
     //
     // For this test, read the remaining raw bytes first.
-    let result = reader.read(10).await.unwrap();
-    match result {
-        Read::Raw(bytes) => assert_eq!(&bytes[..], b"defgh"),
-        Read::Line(_) => panic!("expected Raw"),
-    }
+    assert_eq!(reader.read(10).await, Ok(Read::Raw(Bytes::from_static(b"defgh"))));
 
     // Now switch to cooked and verify clean state.
     writer.set_mode(Mode::Cooked).await.unwrap();
     tokio::task::yield_now().await;
 
     feed_tx.send(Bytes::from_static(b"test\r")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"test"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"test"))));
 }
 
 #[test]
@@ -591,28 +508,16 @@ async fn unread_prepends_to_next_read() {
 
     // Read a line, decide to unread it, then read again.
     feed_tx.send(Bytes::from_static(b"first\rsecond\r")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-    match &result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"first"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"first"))));
 
     // Unread: push "first" back.
     reader.unread(Bytes::from_static(b"first\n")).await.unwrap();
 
     // Next read should return the unread data.
-    let result = reader.read(4096).await.unwrap();
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"first"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"first"))));
 
     // Then the remaining "second" from the original feed.
-    let result = reader.read(4096).await.unwrap();
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"second"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"second"))));
 }
 
 #[tokio::test]
@@ -636,11 +541,7 @@ async fn inline_mode_switch_cooked_to_raw() {
     writer.set_mode(Mode::Raw).await.unwrap();
 
     // The read should re-dispatch as raw and drain line_buf.
-    let result = read_handle.await.unwrap().unwrap();
-    match result {
-        Read::Raw(bytes) => assert_eq!(&bytes[..], b"partial"),
-        Read::Line(_) => panic!("expected Raw after mode switch"),
-    }
+    assert_eq!(read_handle.await.unwrap(), Ok(Read::Raw(Bytes::from_static(b"partial"))));
 }
 
 #[tokio::test]
@@ -651,11 +552,7 @@ async fn raw_pending_cleared_on_mode_switch() {
 
     // Send 8 bytes, read only 3 — 5 go to raw_pending.
     feed_tx.send(Bytes::from_static(b"abcdefgh")).await.unwrap();
-    let result = reader.read(3).await.unwrap();
-    match result {
-        Read::Raw(bytes) => assert_eq!(&bytes[..], b"abc"),
-        Read::Line(_) => panic!("expected Raw"),
-    }
+    assert_eq!(reader.read(3).await, Ok(Read::Raw(Bytes::from_static(b"abc"))));
 
     // Switch to cooked — raw_pending should be cleared.
     writer.set_mode(Mode::Cooked).await.unwrap();
@@ -663,14 +560,8 @@ async fn raw_pending_cleared_on_mode_switch() {
 
     // Feed a cooked line.
     feed_tx.send(Bytes::from_static(b"test\r")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-    match result {
-        Read::Line(bytes) => {
-            // Should be "test", not "defgh" or "defghtest".
-            assert_eq!(&bytes[..], b"test");
-        }
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    // Should be "test", not "defgh" or "defghtest".
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"test"))));
 }
 
 // ── Tty adapter tests ─────────────────────────────────────
@@ -879,11 +770,7 @@ async fn canceled_read_does_not_poison_tty() {
     // The TTY task still holds the canceled Cmd::Read.  A
     // subsequent read must succeed, not return Disconnected.
     feed_tx.send(Bytes::from_static(b"hello\r")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"hello"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"hello"))));
 }
 
 #[tokio::test]
@@ -906,9 +793,5 @@ async fn canceled_read_preserves_partial_input() {
 
     // Complete the line on the next read.
     feed_tx.send(Bytes::from_static(b"lo\r")).await.unwrap();
-    let result = reader.read(4096).await.unwrap();
-    match result {
-        Read::Line(bytes) => assert_eq!(&bytes[..], b"hello"),
-        Read::Raw(_) => panic!("expected Line"),
-    }
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"hello"))));
 }
