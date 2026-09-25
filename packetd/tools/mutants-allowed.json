@@ -4,6 +4,7 @@
   "protocol/src/arngll/beacon.rs: replace | with ^ in put_varint": "byte is value & 0x7F, so bit 7 is clear and | 0x80 and ^ 0x80 agree.",
   "protocol/src/arngll/frame.rs: replace + with * in FrameInfo::to_vec": "header_max is only a capacity hint; to_vec's bytes are the same.",
   "protocol/src/arngll/frame.rs: replace + with - in FrameInfo::to_vec": "header_max is only a capacity hint; to_vec's bytes are the same.",
+  "protocol/src/ax25/compress.rs: replace - with + in decompress": "The reservation only sizes the buffer; the bound on output is the length check, and the mutant reserves at most one piece more.  It is the only - in decompress.",
   "protocol/src/ax25/xid.rs: replace | with ^ in XidParams::from_params": "Equivalent at all three sites: x ^ y equals x | y when x and y share no bit, and ABM (0x1) and HALF_DUPLEX (0x20) are disjoint, as are ALWAYS (0x02A080), the reject bit REJ (0x2) or SREJ (0x4), and the modulus bit MOD8 (0x400) or MOD128 (0x800).",
   "protocol/src/ax25/xid.rs: replace | with ^ in XidParams::parser": "Equivalent at all three sites: x ^ y equals x | y when x and y share no bit, and the defaults' operands ABM (0x1) and HALF_DUPLEX (0x20), and ALWAYS (0x02A080), REJ (0x2) and MOD8 (0x400), are pairwise disjoint.",
   "protocol/src/lib.rs: delete match arm 0 in classify": "Parse order only: AX.25 rejects every first byte under 0x40 (a shifted character under 0x20), so it falls back to ARNGLL and the result is the same."

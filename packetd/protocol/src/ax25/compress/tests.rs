@@ -82,3 +82,50 @@ fn decompress_corrupt_data() {
         Err(Error::DecompressFailed),
     );
 }
+
+/// An input whose zlib form is no shorter than itself is sent as is.
+#[test]
+fn an_input_that_compresses_to_its_own_length_is_not_compressed() {
+    let data = [b'A'; 11];
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
+    encoder.write_all(&data).unwrap();
+    assert_eq!(encoder.finish().unwrap().len(), 11);
+    assert_eq!(compress(&data), None);
+}
+
+/// A batch that compresses but not into one I-field goes out plain.
+#[test]
+fn a_compressed_batch_longer_than_the_info_field_is_sent_plain() {
+    let data = [b'A'; 100];
+    let mut plaintext = std::vec![Pid::NoLayer3.to_byte()];
+    plaintext.extend_from_slice(&data);
+    assert_eq!(compress(&plaintext).map(|c| c.len()), Some(23));
+    let session = CompressSession::new(true, 22);
+    assert_eq!(
+        session.compress_outbound(&data),
+        (Pid::NoLayer3, Bytes::from_static(&[b'A'; 100]))
+    );
+}
+
+/// A first piece longer than the limit is refused and not kept.
+#[test]
+fn a_first_piece_past_the_accumulate_limit_is_refused() {
+    let mut session = CompressSession::new(true, 256);
+    let past_the_limit = Bytes::from(std::vec![0u8; MAX_ACCUMULATE + 1]);
+    assert_eq!(
+        session.decompress_inbound(Pid::CompressedMore, past_the_limit),
+        DecompressResult::Error(Error::OutputTooLarge)
+    );
+    assert!(!session.is_accumulating());
+}
+
+/// A batch that inflates to nothing lacks its PID byte and is refused.
+#[test]
+fn a_batch_that_inflates_to_nothing_is_refused() {
+    let mut session = CompressSession::new(true, 256);
+    let empty_stream = Bytes::from_static(&[0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
+    assert_eq!(
+        session.decompress_inbound(Pid::CompressedFinal, empty_stream),
+        DecompressResult::Error(Error::DecompressFailed)
+    );
+}

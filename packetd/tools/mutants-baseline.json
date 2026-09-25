@@ -1,12 +1,7 @@
 {
   "caught": 1618,
   "missed": [
-    "protocol/src/ax25/compress.rs: replace + with * in CompressSession::decompress_inbound",
-    "protocol/src/ax25/compress.rs: replace - with + in decompress",
-    "protocol/src/ax25/compress.rs: replace < with <= in compress",
     "protocol/src/ax25/compress.rs: replace > with >= in CompressSession::decompress_inbound",
-    "protocol/src/ax25/compress.rs: replace match guard compressed.len() <= self.max_info_len as usize with true in CompressSession::compress_outbound",
-    "protocol/src/ax25/compress.rs: replace match guard decompressed.is_empty() with false in CompressSession::decompress_inbound",
     "protocol/src/ax25/frame.rs: delete ! in Frame::as_dama_master",
     "protocol/src/ax25/frame.rs: replace &= with |= in Frame::as_dama_master",
     "protocol/src/ax25/frame.rs: replace * with + in Path::encoded_len",
