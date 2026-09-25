@@ -817,6 +817,7 @@ impl FrameEmitter {
 mod tests {
     mod dsss;
     mod ldpc;
+    mod viterbi;
 
     use super::*;
 
