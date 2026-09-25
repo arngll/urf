@@ -47,3 +47,6 @@ mod models;
 
 #[cfg(all(test, some_model))]
 fn modelled() {}
+
+#[cfg(kani)]
+mod proofs;

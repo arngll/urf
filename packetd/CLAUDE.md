@@ -273,6 +273,7 @@ decision, rationale, target architecture, examples.
 | Codec properties | `tools/proptests.sh` |
 | Loom models | `tools/loom.sh` |
 | Kani proofs | `tools/kani.sh` |
+| Fuzzing | `tools/fuzz.sh` (nightly; `FUZZ_RUNS` executions per target) |
 
 `verify-build.sh` does not run the `#[ignore]`d tests that stand a
 real LinBPQ up; it names them under `not_run`, so a clean report is
@@ -304,6 +305,12 @@ beside the code in `protocol/`): for every input within its bound,
 each proves the code does not panic and does what the harness
 states.  A change to sequence arithmetic, the control field, the FCS
 or the address subfield runs it before commit.
+
+`fuzz.sh` runs every target in `fuzz/` (one per protocol family, over
+the public decoders of `protocol`) for a fixed number of executions
+from a fixed seed, starting from a copy of `fuzz/corpus/`.  A crash
+leaves its input in `fuzz/artifacts/`; it becomes a regression test
+before the fix, and a new decoder gets a target.
 
 All emit compact JSON; exit 0 = clean, exit 2 = blocked.
 Each diagnostic: `{level, code, message, file, line, col, src, fix}`.

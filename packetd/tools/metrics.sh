@@ -7,12 +7,12 @@
 # comparison is tools/metrics.jq; tools/metrics-test.sh specifies it.
 #
 # The analyzer's `--skip-tests` leaves test modules in, so the tree is
-# copied and stripped first: integration tests under tests/, test
-# module files and files marked `#![cfg(test)]` are dropped, and
-# tools/metrics-strip.yml removes every `#[cfg(test)]` item from the
-# rest.  A file the analyzer cannot parse drops out of its report
-# without a word, so every file left in the stripped tree must be in
-# the report, or the run blocks.
+# copied and stripped first: integration tests under tests/, fuzz
+# targets under fuzz/, test module files and files marked
+# `#![cfg(test)]` are dropped, and tools/metrics-strip.yml removes every
+# `#[cfg(test)]` item from the rest.  A file the analyzer cannot parse
+# drops out of its report without a word, so every file left in the
+# stripped tree must be in the report, or the run blocks.
 #
 # `--rebaseline` rewrites the baseline from the tree as it stands, one
 # function per line, and belongs in a commit of its own.
@@ -31,14 +31,14 @@ trap 'rm -rf "$scratch"' EXIT
 # directory named for any other file.
 test_files() {
   rg -U --no-heading -o -r '$1' --glob '*.rs' \
-      '#\[cfg\((?:test|all\(test, [a-z_]+\))\)\]\s*\n\s*mod (\w+);' . |
+      '#\[cfg\((?:test|kani|all\(test, [a-z_]+\))\)\]\s*\n\s*mod (\w+);' . |
     sed -E 's~^\./~~; s~(^|/)(lib|main|mod)\.rs:~\1~; s~\.rs:~/~; s~$~.rs~'
   rg -l --glob '*.rs' '^#!\[cfg\(test\)\]' . | sed 's~^\./~~'
 }
 
 snapshot() (
   cd "$1" || exit 1
-  rg --files --glob '*.rs' --glob '!tools/testdata' --glob '!tests/' | tar -cf - -T - | tar -xf - -C "$scratch/tree" &&
+  rg --files --glob '*.rs' --glob '!tools/testdata' --glob '!tests/' --glob '!fuzz/' | tar -cf - -T - | tar -xf - -C "$scratch/tree" &&
   test_files | (cd "$scratch/tree" && xargs -r rm -f) &&
   ast-grep scan --rule "$tools/metrics-strip.yml" -U "$scratch/tree" >/dev/null 2>"$scratch/error" &&
   rust-stats-generator analyze --format json --skip-tests "$scratch/tree" \

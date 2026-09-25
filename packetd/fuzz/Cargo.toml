@@ -1,0 +1,52 @@
+[package]
+name = "ukza-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+protocol = { path = "../protocol" }
+
+# The fuzzers build with a nightly toolchain and sanitizer flags of
+# their own, so they are a workspace apart from the daemon's.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "ax25"
+path = "fuzz_targets/ax25.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "netrom"
+path = "fuzz_targets/netrom.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rose"
+path = "fuzz_targets/rose.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arngll"
+path = "fuzz_targets/arngll.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "addresses"
+path = "fuzz_targets/addresses.rs"
+test = false
+doc = false
+bench = false
